@@ -2245,7 +2245,37 @@ export class WorkspaceStateService {
 
   // Invalidates the active memory reader without retaining conversation bodies.
   private conversationRevision = 0
-  getConversationRevision(): number {
+  private memoryWorkspaceId?: string
+
+  /** Resolve storage under the normal workspace queue, release it before reading any bodies. */
+  async memoryConversationIndex(root: string, ownerKey: string) {
+    const path = await this.resolveLocalWorkspacePath(root)
+    const key = getWorkspaceId(path, ownerKey)
+    return this.trackOperation(
+      this.enqueueWorkspaceMutation(key, async () => {
+        const local = await this.getLocalIndexSnapshot(path, ownerKey, root, false, true)
+        const section = local.snapshot.sections.agentConversations
+        const project = local.storage === 'project'
+        return {
+          ids: isPlainObject(section) ? toStoredConversationIndex(section).conversationOrder : [],
+          dir: project
+            ? this.getProjectConversationsDirPath(path, ownerKey)
+            : this.getCentralConversationsDirPath(key),
+          projectId: local.projectId,
+          allowNullProjectId: !project,
+        }
+      }),
+    )
+  }
+
+  // There is only one active memory reader. Changing project or local identity
+  // invalidates its token without retaining revisions for every visited project.
+  getConversationRevision(root: string, ownerKey: string): number {
+    const id = getWorkspaceId(root, ownerKey)
+    if (id !== this.memoryWorkspaceId) {
+      this.memoryWorkspaceId = id
+      this.conversationRevision++
+    }
     return this.conversationRevision
   }
 
@@ -2320,7 +2350,8 @@ export class WorkspaceStateService {
     })
     try {
       const snapshot = await this.trackOperation(operation)
-      if (section === 'agentConversations') this.conversationRevision++
+      if (section === 'agentConversations' && snapshot.workspaceId === this.memoryWorkspaceId)
+        this.conversationRevision++
       await this.recoveryDiagnostics.flush()
       return snapshot
     } catch (error) {
@@ -2436,6 +2467,7 @@ export class WorkspaceStateService {
           context.projectId,
         )
         await this.saveState()
+        if (canonicalId === this.memoryWorkspaceId) this.conversationRevision++
       })
     })
     await this.trackOperation(operation)

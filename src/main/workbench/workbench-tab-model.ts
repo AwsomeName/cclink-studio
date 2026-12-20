@@ -45,6 +45,18 @@ export class WorkbenchTabModel {
 
   constructor(private readonly workspaceStateService: WorkspaceStateService) {}
 
+  /** Read only the already loaded order. Never start a workspace read for a CPU sample. */
+  diagnosticPosition(tabId: string, workspaceKey: string | null, detached: Set<string>) {
+    let position: number | null = null
+    for (const state of this.states.values()) {
+      if (state.workspaceKey !== workspaceKey || !state.descriptors.has(tabId)) continue
+      const index = state.orderedTabIds.filter((id) => !detached.has(id)).indexOf(tabId)
+      if (index < 0 || position !== null) return null
+      position = index + 1
+    }
+    return position
+  }
+
   getProjection(
     workspaceKey: string | null,
     ownerKey: string | null = null,

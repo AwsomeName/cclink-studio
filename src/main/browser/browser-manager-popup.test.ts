@@ -243,6 +243,22 @@ describe('BrowserManager popup adoption', () => {
     return { manager, source: electronMocks.createdViews[0].webContents }
   }
 
+  it('does not label a warm background project as the current project in CPU diagnostics', async () => {
+    const { manager, source } = await createSource()
+    Object.assign(source, { id: 27, getOSProcessId: () => 104 })
+    const read = () => manager.diagnosticViews(() => 2)
+    expect(read()).toMatchObject([
+      { pid: 104, tab: { view: 27, otherWorkspace: false, position: 2 } },
+    ])
+    manager.reconcileViews({ workspaceKey: '/workspace/b', views: [], activeTabId: null })
+    const rows = read()
+    expect(rows).toMatchObject([
+      { pid: 104, tab: { view: 27, otherWorkspace: true, active: false } },
+    ])
+    expect(JSON.stringify(rows)).not.toMatch(/workspace\/a|source-tab|wechat|weixin/)
+    manager.destroy()
+  })
+
   it('only allows an explicit new tab from an unloaded, declared page of this run and workspace', async () => {
     const manager = new BrowserManager(electronMocks.mainWindow as never)
     const runtime = new BrowserTaskRuntime(electronMocks.mainWindow as never)

@@ -551,6 +551,38 @@ export class BrowserManager {
     })
   }
 
+  /** Only numeric identifiers cross the diagnostic boundary. Hidden warm views still use CPU. */
+  diagnosticViews(
+    position: (tabId: string, workspace: string | null, host: string) => number | null,
+  ) {
+    return [...this.views].flatMap(([tabId, entry]) => {
+      try {
+        const host = this.hosts.get(entry.ownerWindowId)
+        const contents = entry.view.webContents
+        if (!host || contents.isDestroyed()) return []
+        const pid = contents.getOSProcessId()
+        if (pid <= 0) return []
+        return [
+          {
+            pid,
+            tab: {
+              view: contents.id,
+              navigation: entry.fitDocumentGeneration,
+              window: host.nativeWindow.id,
+              main: entry.ownerWindowId === MAIN_BROWSER_HOST_ID,
+              otherWorkspace: host.workspaceKey !== entry.workspaceKey,
+              active: host.workspaceKey === entry.workspaceKey && host.activeViewId === tabId,
+              position: position(tabId, entry.workspaceKey, entry.ownerWindowId),
+            },
+          },
+        ]
+      } catch {
+        // A disappearing view must not invalidate the rest of a sample.
+        return []
+      }
+    })
+  }
+
   unregisterHost(windowId: string): string[] {
     if (windowId === MAIN_BROWSER_HOST_ID && this.hosts.size > 1) {
       // 主窗口重建由 WindowService 协调；这里仍精确移除，绝不把 aux 当 main。

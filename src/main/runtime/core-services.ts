@@ -1,6 +1,6 @@
 import { AiReviews } from '../agent-core/tools/ai-review'
 import { agentIpcEvents } from '../../shared/ipc/agent'
-import { conversationEvidence, type Evidence } from '../workspace/workspace-memory-evidence'
+import { isWorkTaskPath } from '../../shared/work-task/work-task-file'
 import { registerEdaIpc } from '../eda/eda-ipc'
 import { KicadFootprintLibraries } from '../eda/kicad-footprint-library'
 import { KicadSymbolLibraries } from '../eda/kicad-symbol-library'
@@ -435,7 +435,6 @@ export async function bootstrapMainProcessServices(
     const win = runtime.mainWindow
     if (win && !win.isDestroyed()) win.webContents.send(workspaceStateIpcEvents.briefChanged, path)
   })
-  let recentReplies: { root: string; revision: number; rows: Evidence } | undefined
   registerWorkspaceStateIpc(
     runtime.workspaceStateService!,
     runtime.trustedRendererGuard,
@@ -466,44 +465,38 @@ export async function bootstrapMainProcessServices(
       })
     },
     async (root) => {
-      const rows: Evidence = []
-      const revision = runtime.workspaceStateService!.getConversationRevision()
-      const cached =
-        recentReplies?.root === root && recentReplies.revision === revision
-          ? recentReplies.rows
-          : null
-      const [works, longterm, affairs, snapshot] = await Promise.all([
-        workTaskService.list(root).catch(() => []),
-        longtermTaskService.list(root).catch(() => []),
-        ownerAffairs.list().catch(() => null),
-        cached ? null : runtime.workspaceStateService!.getSnapshot(root).catch(() => null),
-      ])
-      for (const w of works.filter((w) => !w.error).slice(0, 12))
-        rows.push(['工作 ' + w.relativePath, w.title + ' · ' + w.status])
-      for (const w of longterm.filter((w) => !w.error).slice(0, 6))
-        rows.push(['长期任务 ' + w.relativePath, w.title])
-      for (const a of affairs?.items
-        .filter((a) => a.workspaceHome?.kind === 'local' && a.workspaceHome.path === root)
-        .slice(0, 8) ?? [])
-        rows.push([
-          '交办 ' + a.id,
-          a.title +
-            ' · ' +
-            (a.paused ? '暂停' : a.result ? '有回执' : a.confirmed ? '已确认' : '待确认') +
-            ' · ' +
-            a.updated,
-        ])
-      let running = false
-      const replies =
-        cached ??
-        conversationEvidence(snapshot?.sections.agentConversations, (id) => {
-          const busy = !!runtime.agentRuntimeStateStore?.getActiveRun(id)
-          if (busy) running = true
-          return busy
-        })
-      if (snapshot && !running) recentReplies = { root, revision, rows: replies }
-      rows.push(...replies)
-      return rows
+      const identity = await runtime.localIdentityService?.ensureIdentity()
+      if (!identity) throw Error('无法核验本机用户')
+      return {
+        ownerKey: 'local:' + identity.localId,
+        workspace: runtime.workspaceStateService!,
+        busy: (id) => !!runtime.agentRuntimeStateStore?.getActiveRun(id),
+        task: async (path) => {
+          if (isWorkTaskPath(path)) {
+            const work = await workTaskService.read(path, root)
+            const properties = work.document?.properties
+            return properties
+              ? ['工作 ' + work.relativePath, properties.title + ' · ' + properties.status]
+              : null
+          }
+          const task = await longtermTaskService.read(path, root)
+          return task.document
+            ? ['长期任务 ' + task.relativePath, task.document.properties.title]
+            : null
+        },
+        affairs: async () =>
+          (await ownerAffairs.list()).items
+            .filter((a) => a.workspaceHome?.kind === 'local' && a.workspaceHome.path === root)
+            .slice(0, 8)
+            .map((a) => [
+              '交办 ' + a.id,
+              a.title +
+                ' · ' +
+                (a.paused ? '暂停' : a.result ? '有回执' : a.confirmed ? '已确认' : '待确认') +
+                ' · ' +
+                a.updated,
+            ]),
+      }
     },
     async (input) => {
       const identity = await runtime.localIdentityService?.ensureIdentity()

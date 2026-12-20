@@ -27,6 +27,7 @@ export async function sendMemory(root: string, request: MemoryRequest) {
       (request.action === 'check' && old?.updated === data.updated
         ? useMemory.getState().notice
         : '')
+    if (request.action === 'check' && !data.check && old?.check) data.check = old.check
     useMemory.setState({ data, notice })
     return !data.error
   } catch {

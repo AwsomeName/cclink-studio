@@ -1,7 +1,7 @@
 import { setImmediate } from 'node:timers/promises'
 import type { FileService } from '../fs/file-service'
 
-const SKIP_DIRS = new Set(['node_modules', 'dist', 'out', 'build'])
+export const SKIP_DIRS = new Set(['node_modules', 'dist', 'out', 'build'])
 const BATCH_SIZE = 5000
 const MAX_DIRECTORIES = 5000
 const MAX_TASKS = 5000
@@ -12,6 +12,7 @@ export async function scanTaskFiles(
   root: string,
   matches: (name: string) => boolean,
   warn?: (message: string) => void,
+  onDirectory?: (dir: string) => void,
 ): Promise<string[]> {
   const found: string[] = []
   const pending = [root]
@@ -21,6 +22,7 @@ export async function scanTaskFiles(
   let entries = 0
   while (pending.length) {
     const dir = pending.pop()!
+    onDirectory?.(dir)
     visited++
     if (found.length >= MAX_TASKS) {
       truncated = true

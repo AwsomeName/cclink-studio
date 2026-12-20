@@ -26,6 +26,9 @@ describe('WorkbenchTabModel', () => {
     })
 
     expect(updated).toMatchObject({ revision: 1, activeTabId: 'editor-1' })
+    expect(model.diagnosticPosition('browser-1', '/workspace-a', new Set())).toBe(2)
+    expect(model.diagnosticPosition('browser-1', '/workspace-a', new Set(['editor-1']))).toBe(1)
+    expect(model.diagnosticPosition('browser-1', '/workspace-b', new Set())).toBeNull()
     expect(workspaceState.setSection).toHaveBeenCalledWith(
       '/workspace-a',
       'tabs',

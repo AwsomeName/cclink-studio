@@ -7,13 +7,16 @@ import { GitExecutor } from '../git-backup/git-executor'
 import { excerpt, filterAgentEvidence, stripUrlCredentials } from './workspace-brief-ai'
 
 export type Evidence = [string, string][]
-const safe = (s: string) =>
+export const safeEvidence = (s: string) =>
   filterAgentEvidence(stripUrlCredentials(s))
     .replace(/https?:\/\/\S*[?#]\S*/gi, '[链接已隐藏]')
     .trim()
 const sensitive = /secret|credential|password|token|private|\.pem$|\.key$|\.env|密钥|密码|凭证/i
 
 export function conversationEvidence(section: unknown, busy: (id: string) => boolean): Evidence {
+  return finalReplies(section, busy).map((r) => r.row)
+}
+export function finalReplies(section: unknown, busy: (id: string) => boolean) {
   const rows = z.object({ conversations: z.record(z.string(), z.unknown()) }).safeParse(section)
   if (!rows.success) return []
   const results: { time: number; row: [string, string] }[] = []
@@ -50,36 +53,52 @@ export function conversationEvidence(section: unknown, busy: (id: string) => boo
         ],
       })
   }
-  return results
-    .sort((a, b) => b.time - a.time)
-    .slice(0, 5)
-    .map((r) => r.row)
+  return results.sort((a, b) => b.time - a.time).slice(0, 5)
 }
 
-export async function gather(root: string, extra: Evidence): Promise<Evidence> {
+export interface DocumentCache {
+  root?: string
+  logs?: string[]
+  git?: Evidence
+  documents: Map<string, string>
+}
+export async function gather(
+  root: string,
+  extra: Evidence,
+  cache: DocumentCache = { documents: new Map() },
+  check?: import('../../shared/workspace-memory').MemoryCheck,
+): Promise<Evidence> {
   const rows: Evidence = []
-  const names = (await readdir(root, { withFileTypes: true }))
-    .filter(
-      (e) =>
-        !e.isSymbolicLink() &&
-        !e.name.startsWith('.') &&
-        !sensitive.test(e.name) &&
-        !['node_modules', 'dist', 'build', 'out'].includes(e.name),
-    )
-    .map((e) => e.name + (e.isDirectory() ? '/' : ''))
-    .sort()
-    .slice(0, 100)
-  rows.push(['根目录', names.join('\n')])
+  if (cache.root === undefined) {
+    if (check) check.directories++
+    const names = (await readdir(root, { withFileTypes: true }))
+      .filter(
+        (e) =>
+          !e.isSymbolicLink() &&
+          !e.name.startsWith('.') &&
+          !sensitive.test(e.name) &&
+          !['node_modules', 'dist', 'build', 'out'].includes(e.name),
+      )
+      .map((e) => e.name + (e.isDirectory() ? '/' : ''))
+      .sort()
+      .slice(0, 100)
+    cache.root = names.join('\n')
+  }
+  rows.push(['根目录', cache.root])
   const journal = join(root, PROJECT_JOURNAL_DIR)
-  const logs =
-    (await realpath(journal).catch(() => null)) === journal
-      ? (await readdir(journal))
-          .filter((f) => JOURNAL_FILE_PATTERN.test(f))
-          .sort()
-          .reverse()
-          .slice(0, 3)
-          .map((f) => join(PROJECT_JOURNAL_DIR, f))
-      : []
+  if (!cache.logs) {
+    const logs =
+      (await realpath(journal).catch(() => null)) === journal
+        ? (await readdir(journal))
+            .filter((f) => JOURNAL_FILE_PATTERN.test(f))
+            .sort()
+            .reverse()
+            .slice(0, 3)
+            .map((f) => join(PROJECT_JOURNAL_DIR, f))
+        : []
+    cache.logs = logs
+    if (check && logs.length) check.directories++
+  }
   for (const file of [
     'README.md',
     'AGENTS.md',
@@ -89,23 +108,35 @@ export async function gather(root: string, extra: Evidence): Promise<Evidence> {
     'ROADMAP.md',
     'TODO.md',
     '项目说明.md',
-    ...logs,
+    ...cache.logs,
   ]) {
-    const text = await excerpt(join(root, file), file === 'README.md' ? 3500 : 1600)
+    let text = cache.documents.get(file)
+    if (text === undefined) {
+      text = await excerpt(join(root, file), file === 'README.md' ? 3500 : 1600)
+      if (check && text) check.files++
+      cache.documents.set(file, text)
+    }
     if (text) rows.push([file, text])
   }
-  if ((await lstat(join(root, '.git')).catch(() => null))?.isDirectory()) {
-    const log = await new GitExecutor({ isolatedConfig: true, timeoutMs: 5000 })
-      .run(root, ['log', '--no-show-signature', '-8', '--format=%h %cs %s'])
-      .catch(() => null)
-    for (const line of log?.stdout.trim().split('\n') ?? [])
-      if (line) rows.push(['Git ' + line.slice(0, line.indexOf(' ')), line])
+  if (!cache.git) {
+    const git: Evidence = []
+    if ((await lstat(join(root, '.git')).catch(() => null))?.isDirectory()) {
+      const log = await new GitExecutor({ isolatedConfig: true, timeoutMs: 5000 })
+        .run(root, ['log', '--no-show-signature', '-8', '--format=%h %cs %s'])
+        .catch(() => null)
+      for (const line of log?.stdout.trim().split('\n') ?? [])
+        if (line) git.push(['Git ' + line.slice(0, line.indexOf(' ')), line])
+    }
+    cache.git = git
   }
-  rows.push(...extra)
+  rows.push(...cache.git, ...extra)
   return rows
     .map(([label, text]): [string, string] => [
-      safe(label).slice(0, 120),
-      safe(text).slice(0, label === 'README.md' ? 3500 : label.startsWith('Agent ') ? 500 : 1600),
+      safeEvidence(label).slice(0, 120),
+      safeEvidence(text).slice(
+        0,
+        label === 'README.md' ? 3500 : label.startsWith('Agent ') ? 500 : 1600,
+      ),
     ])
     .filter(([label, text]) => !!label && !!text)
 }
@@ -137,7 +168,8 @@ export function parseMemory(raw: string, rows: Evidence): Memory['items'] {
   const items: Memory['items'] = []
   for (const { area, text, ref, quote } of parsed) {
     const row = rows[ref]
-    if (!row || !row[1].includes(quote) || safe(text) !== text || /[\r\n]/.test(text)) continue
+    if (!row || !row[1].includes(quote) || safeEvidence(text) !== text || /[\r\n]/.test(text))
+      continue
     if (
       items.filter((i) => i.area === area).length >=
       { intro: 1, progress: 5, next: 5, memo: 5, resources: 8 }[area]

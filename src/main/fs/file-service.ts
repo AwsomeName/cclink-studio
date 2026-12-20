@@ -1910,13 +1910,15 @@ export class FileService {
   async watchDir(
     dirPath: string,
     onChange: (event: 'add' | 'change' | 'unlink', filePath: string) => void,
+    onInvalidated?: () => void,
   ): Promise<{ stop: () => void }> {
     const safe = await this.validatePath(dirPath)
     const watcher = watch(safe, { recursive: true }, (event, filename) => {
       if (filename) {
         onChange(event === 'rename' ? 'add' : 'change', join(safe, filename))
-      }
+      } else onInvalidated?.()
     })
+    if (onInvalidated) watcher.on('error', onInvalidated)
     return {
       stop: () => watcher.close(),
     }

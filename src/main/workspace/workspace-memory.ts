@@ -7,8 +7,11 @@ import {
   type Memory,
   type MemoryRequest,
   type MemoryView,
+  type MemoryCheck,
 } from '../../shared/workspace-memory'
 import { gather, parseMemory, promptFor, type Evidence } from './workspace-memory-evidence'
+import { WorkspaceMemoryIndex } from './workspace-memory-index'
+import { getRuntimeLagSampler } from '../diagnostics/runtime-lag-sampler'
 import type { FileService } from '../fs/file-service'
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -21,6 +24,33 @@ const empty = (): Memory => ({
   locked: [],
 })
 export class WorkspaceMemory {
+  private current?: { index: WorkspaceMemoryIndex; sender: WebContents; dispose: () => void }
+  dispose() {
+    this.current?.dispose()
+    for (const job of this.jobs.values()) job.abort()
+  }
+
+  private release(root: string) {
+    this.jobs.get(root)?.abort()
+    if (this.current?.index.root === root) this.current.dispose()
+  }
+  private indexFor(root: string, sender: WebContents) {
+    if (this.current?.index.root === root && this.current.sender === sender)
+      return this.current.index
+    this.current?.dispose()
+    const index = new WorkspaceMemoryIndex(root)
+    const dispose = () => {
+      sender.removeListener('destroyed', dispose)
+      index.stop()
+      if (this.current?.index === index) {
+        this.current = undefined
+        this.jobs.get(root)?.abort()
+      }
+    }
+    this.current = { index, sender, dispose }
+    sender.once('destroyed', dispose)
+    return index
+  }
   private queue = Promise.resolve()
   private jobs = new Map<string, AbortController>()
   private retry = new Map<string, number>()
@@ -38,11 +68,15 @@ export class WorkspaceMemory {
     sender: WebContents,
     files: FileService,
     active: () => boolean,
-    extra: () => Promise<Evidence>,
+    extra: (
+      index: WorkspaceMemoryIndex,
+      check: MemoryCheck,
+      signal: AbortSignal,
+    ) => Promise<Evidence>,
     generate: (prompt: string, signal: AbortSignal) => Promise<string>,
   ): Promise<MemoryView> {
     if (request.action === 'stop') {
-      this.jobs.get(root)?.abort()
+      this.release(root)
       return { ...empty(), paths: {} }
     }
     const dir = join(app.getPath('userData'), 'workspace-memory')
@@ -70,7 +104,7 @@ export class WorkspaceMemory {
     }
     let state = await this.serial(async () => {
       const current = await read()
-      if (request.action === 'enable' && !request.enabled) this.jobs.get(root)?.abort()
+      if (request.action === 'enable' && !request.enabled) this.release(root)
       if (request.action === 'enable') return save({ ...current, enabled: request.enabled })
       if (request.action === 'edit') {
         if (current.revision !== request.revision) throw Error('记忆已更新，请重新打开编辑器')
@@ -88,22 +122,37 @@ export class WorkspaceMemory {
       return current
     })
     let error: string | undefined
+    let check: MemoryCheck | undefined
     const auto = request.action === 'check'
     if (
       ((request.action === 'refresh' && state.enabled !== undefined) ||
         (auto &&
           state.enabled &&
           Date.now() >= Math.max(state.updated + 60000, this.retry.get(root) ?? 0))) &&
+      active() &&
       !this.jobs.has(root) &&
       state.locked.length < 5
     ) {
+      const index = this.indexFor(root, sender)
+      check = {
+        at: Date.now(),
+        manual: !auto,
+        directories: 0,
+        files: 0,
+        conversations: 0,
+        generations: 0,
+        readMs: 0,
+        totalMs: 0,
+        outcome: 'unchanged',
+      }
       const controller = new AbortController()
-      const abort = () => controller.abort()
       this.jobs.set(root, controller)
-      sender.once('destroyed', abort)
       let phase = '读取依据失败'
       try {
-        const rows = await gather(root, await extra())
+        const business = await extra(index, check, controller.signal)
+        controller.signal.throwIfAborted()
+        const rows = await gather(root, business, index.documents, check)
+        check.readMs = Date.now() - check.at
         const digest = hash(JSON.stringify(rows))
         if (
           (!auto || digest !== state.digest) &&
@@ -112,6 +161,7 @@ export class WorkspaceMemory {
           !controller.signal.aborted
         ) {
           phase = 'Agent 不可用或超时'
+          check.generations++
           const raw = await generate(
             promptFor(
               rows,
@@ -141,16 +191,25 @@ export class WorkspaceMemory {
               fingerprints: rows.map((row) => hash(JSON.stringify(row))),
             })
           })
+          check.outcome = error ? 'protected' : 'updated'
           if (!error) this.retry.delete(root)
-        } else if (!rows.length) error = '暂无可用依据'
+        } else if (!rows.length) {
+          check.outcome = 'empty'
+          error = '暂无可用依据'
+        }
       } catch {
+        check.outcome = 'failed'
         if (!controller.signal.aborted) {
           error = phase + '，未覆盖上次内容'
           this.retry.set(root, Date.now() + 300000)
         }
       } finally {
-        sender.removeListener('destroyed', abort)
         this.jobs.delete(root)
+        if (controller.signal.aborted || !active()) check.outcome = 'cancelled'
+        check.totalMs = Date.now() - check.at
+        if (!check.generations) check.readMs = check.totalMs
+        getRuntimeLagSampler()?.recordMemoryCheck(check)
+        if (!state.enabled || !active()) this.release(root)
       }
     }
     const paths: MemoryView['paths'] = Object.create(null)
@@ -176,6 +235,6 @@ export class WorkspaceMemory {
             paths[part] = stat.type === 'directory' ? 'dir' : 'file'
         }
       })
-    return { ...state, paths, error }
+    return { ...state, paths, error, check }
   }
 }

@@ -9,6 +9,9 @@ import {
   RUNTIME_LAG_MAX_TOP,
   RUNTIME_LAG_MAX_WINDOWS,
   RUNTIME_LAG_WINDOW_MS,
+  type LagProcess,
+  type LagTab,
+  type RuntimeLagWindow,
   type RendererLagScriptStat,
   type RendererWorkStat,
   type RendererLagWindowInput,
@@ -40,6 +43,7 @@ const MAX_PROFILES = 6
 const PROFILE_TOP = 15
 
 export interface AppProcessMetric {
+  creationTime?: number
   pid: number
   type: string
   cpu: { percentCPUUsage: number }
@@ -176,8 +180,21 @@ export class RuntimeLagSampler {
     this.scheduleTick()
   }
 
-  /** 主窗口的推送全部计数；renderer 进程 pid 每个窗口重新读取，界面进程重启后仍然对得上。 */
-  attachMainWindow(window: BrowserWindow): void {
+  private tabSource: () => { pid: number; tab: LagTab }[] = () => []
+  private lastOwners = new Map<number, string>()
+  private readTabs() {
+    try {
+      return this.tabSource()
+    } catch {
+      return undefined
+    }
+  }
+  /** 主窗口的推送全部计数。每个采样窗口重新读取 renderer PID 以处理进程重启。 */
+  attachMainWindow(
+    window: BrowserWindow,
+    tabs: () => { pid: number; tab: LagTab }[] = () => [],
+  ): void {
+    this.tabSource = tabs
     const contents = window.webContents
     this.rendererPid = () => {
       try {
@@ -275,7 +292,7 @@ export class RuntimeLagSampler {
       start,
       durationMs,
       loopDelay,
-      cpu: this.sampleCpu(durationMs),
+      ...this.sampleCpu(durationMs),
       mainHeapMb: round(process.memoryUsage().heapUsed / 1024 / 1024),
       loadAvg1m: round(loadavg()[0] ?? 0),
       invokeCount: invokes.reduce((sum, stat) => sum + stat.count, 0),
@@ -305,11 +322,25 @@ export class RuntimeLagSampler {
     this.persist()
   }
 
+  recordMemoryCheck(check: import('../../shared/workspace-memory').MemoryCheck) {
+    const checks = (this.run.memoryChecks ??= [])
+    checks.push({ ...check })
+    if (checks.length > 30) checks.shift()
+  }
+
   report(): RuntimeLagReport {
-    return { current: this.snapshot(), previous: this.previous }
+    return {
+      current: this.snapshot(),
+      previous: this.previous,
+      liveTabs: this.readTabs()
+        ?.map((item) => item.tab)
+        .slice(0, 512),
+    }
   }
 
   dispose(): void {
+    this.tabSource = () => []
+    this.lastOwners.clear()
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     this.histogram?.disable()
@@ -349,31 +380,77 @@ export class RuntimeLagSampler {
     this.timer.unref?.()
   }
 
-  private sampleCpu(durationMs: number): RuntimeLagCpu {
+  private sampleCpu(
+    durationMs: number,
+  ): Pick<RuntimeLagWindow, 'cpu' | 'processes' | 'remainingCpu'> {
     const usage = process.cpuUsage(this.cpuMark)
     this.cpuMark = process.cpuUsage()
     // 主进程用自身计数（含 worker 与 libuv 线程），不依赖 Electron 的跨进程采样。
     const main = round(((usage.user + usage.system) / 1000 / durationMs) * 100)
-    const unavailable: RuntimeLagCpu = { main, renderer: null, gpu: null, other: null }
+    const unavailable = { cpu: { main, renderer: null, gpu: null, other: null } }
     if (!this.getAppMetrics) return unavailable
     try {
       const metrics = this.getAppMetrics()
       // getAppMetrics 返回的是"距上次调用"的占用；第一次调用只建立基线。
-      if (!this.metricsPrimed) {
+      const owners = new Map<number, LagTab[]>()
+      for (const { pid, tab } of this.readTabs() ?? []) {
+        const group = owners.get(pid) ?? []
+        group.push(tab)
+        owners.set(pid, group)
+      }
+      const previous = this.lastOwners
+      this.lastOwners = new Map(
+        metrics.map((m) => [
+          m.pid,
+          JSON.stringify([m.creationTime, owners.get(m.pid)?.map((t) => [t.view, t.navigation])]),
+        ]),
+      )
+      if (!metrics.length || !this.metricsPrimed) {
         this.metricsPrimed = metrics.length > 0
         return unavailable
       }
+      const processes: LagProcess[] = []
+      const seen = new Set<number>()
       const rendererPid = this.rendererPid()
       const cpu: RuntimeLagCpu = { main, renderer: null, gpu: null, other: 0 }
       for (const metric of metrics) {
-        const value = metric.cpu.percentCPUUsage * this.cpuCount
+        if (seen.has(metric.pid)) continue
+        seen.add(metric.pid)
+        const value = round(metric.cpu.percentCPUUsage * this.cpuCount)
         if (metric.type === 'Browser') continue
         if (metric.pid === rendererPid) cpu.renderer = round(value)
         else if (metric.type === 'GPU') cpu.gpu = round(value)
-        else cpu.other = round((cpu.other ?? 0) + value)
+        else {
+          cpu.other = round((cpu.other ?? 0) + value)
+          if (value <= 0) continue
+          const tabs = owners.get(metric.pid) ?? []
+          const kind =
+            metric.type === 'Tab' || metric.type === 'Renderer'
+              ? 'Renderer'
+              : metric.type === 'Utility'
+                ? 'Utility'
+                : 'Other'
+          processes.push({
+            pid: metric.pid,
+            kind,
+            cpu: value,
+            tabs: tabs.slice(0, 8),
+            omitted: Math.max(0, tabs.length - 8),
+            changed:
+              previous.has(metric.pid) &&
+              previous.get(metric.pid) !== this.lastOwners.get(metric.pid),
+          })
+        }
       }
-      return cpu
+      processes.sort((a, b) => b.cpu - a.cpu)
+      const top = processes.slice(0, RUNTIME_LAG_MAX_TOP)
+      return {
+        cpu,
+        processes: top,
+        remainingCpu: round(processes.slice(top.length).reduce((n, p) => n + p.cpu, 0)),
+      }
     } catch {
+      this.metricsPrimed = false
       return unavailable
     }
   }

@@ -79,7 +79,27 @@ export interface RuntimeLagCpu {
   other: number | null
 }
 
+export interface LagTab {
+  window: number
+  main: boolean
+  view: number
+  otherWorkspace?: boolean
+  navigation: number
+  position: number | null
+  active: boolean
+}
+export interface LagProcess {
+  pid: number
+  kind: 'Renderer' | 'Utility' | 'Other'
+  cpu: number
+  tabs: LagTab[]
+  changed?: boolean
+  omitted?: number
+}
+
 export interface RuntimeLagWindow {
+  processes?: LagProcess[]
+  remainingCpu?: number
   start: number
   durationMs: number
   loopDelay: { p50: number; p99: number; max: number }
@@ -118,6 +138,7 @@ export interface RuntimeLagMainProfile {
 }
 
 export interface RuntimeLagRun {
+  memoryChecks?: import('./workspace-memory').MemoryCheck[]
   startedAt: string
   appVersion: string
   pid: number
@@ -135,6 +156,7 @@ export interface RuntimeLagRun {
 }
 
 export interface RuntimeLagReport {
+  liveTabs?: LagTab[]
   current: RuntimeLagRun
   previous: RuntimeLagRun | null
 }
@@ -370,7 +392,78 @@ function formatSlowCalls(calls: RuntimeLagSlowCall[]): string[] {
   )
 }
 
-function formatRun(label: string, run: RuntimeLagRun, onlyLagging: boolean): string[] {
+function formatTab(tab: LagTab, live?: LagTab[]) {
+  const location = (t: LagTab) =>
+    (t.main ? '主窗口' : '辅助窗口') +
+    ' W' +
+    t.window +
+    (t.otherWorkspace ? ' 其他项目 ' : ' ') +
+    (t.position ? '第 ' + t.position + ' 页' : '位置未知')
+  const current = live?.find((t) => t.view === tab.view)
+  const suffix = !live
+    ? ''
+    : !current
+      ? ' · 已关闭或未关联'
+      : current.navigation !== tab.navigation
+        ? ' · 已换页'
+        : current.position !== tab.position ||
+            current.window !== tab.window ||
+            current.otherWorkspace !== tab.otherWorkspace
+          ? ' · 当前' + location(current)
+          : ''
+  return 'B' + tab.view + ' ' + location(tab) + (tab.active ? ' 前台' : ' 后台') + suffix
+}
+function formatProcesses(windows: RuntimeLagWindow[], live?: LagTab[]) {
+  const ranked = windows
+    .filter((w) => w.processes?.length)
+    .sort((a, b) => (b.cpu.other ?? 0) - (a.cpu.other ?? 0) || b.start - a.start)
+  if (!ranked.length)
+    return [
+      windows.some((w) => w.processes)
+        ? '- 无非零子进程占用'
+        : '- 无明细（旧记录、采样基线或指标不可用）',
+    ]
+  const lines = [
+    '- 按其他进程 CPU 降序，单核为 100%。B 为浏览器视图编号。文件和模型预览共用工作台进程。',
+  ]
+  let budget = 12500
+  for (const [index, w] of ranked.entries()) {
+    const block = ['- ' + time(w.start) + ' · 其他合计 ' + w.cpu.other + '%']
+    for (const p of w.processes ?? []) {
+      const targets =
+        p.tabs.map((t) => formatTab(t, live)).join('，') ||
+        (p.kind === 'Renderer' ? '未匹配到标签' : '无标签关联')
+      block.push(
+        '  - PID ' +
+          p.pid +
+          ' · ' +
+          p.kind +
+          ' · ' +
+          p.cpu +
+          '% · ' +
+          (p.changed ? '窗口内归属变化，期末关联 · ' : '') +
+          targets +
+          (p.omitted ? ' 等 ' + (p.tabs.length + p.omitted) + ' 页' : '') +
+          (p.tabs.length > 1 ? ' · 共享进程，仅计一次' : ''),
+      )
+    }
+    if (w.remainingCpu) block.push('  - 其余进程 ' + w.remainingCpu + '%')
+    budget -= block.join('\n').length
+    if (budget < 0) {
+      lines.push('- 另有 ' + (ranked.length - index) + ' 个低占用窗口未展开')
+      break
+    }
+    lines.push(...block)
+  }
+  return lines
+}
+
+function formatRun(
+  label: string,
+  run: RuntimeLagRun,
+  onlyLagging: boolean,
+  live?: LagTab[],
+): string[] {
   const windows = onlyLagging ? run.windows.filter(isRuntimeLagWindowLagging) : run.windows
   return [
     `### ${label}`,
@@ -380,6 +473,42 @@ function formatRun(label: string, run: RuntimeLagRun, onlyLagging: boolean): str
     ...(windows.length === 0
       ? ['- 无']
       : [...WINDOW_TABLE_HEADER, ...windows.slice(-RUNTIME_LAG_MAX_WINDOWS).map(formatWindowRow)]),
+    '',
+    '#### 子进程 CPU 明细（UTC）',
+    ...formatProcesses(windows, live),
+    '',
+    '#### 项目记忆检查（UTC）',
+    ...(run.memoryChecks?.length
+      ? run.memoryChecks.slice(-12).map(
+          (m) =>
+            '- ' +
+            time(m.at) +
+            ' · ' +
+            (m.manual ? '手动' : '自动') +
+            ' · ' +
+            ({
+              updated: '已更新',
+              unchanged: '依据无变化',
+              failed: '失败',
+              cancelled: '已取消',
+              protected: '保留锁定内容',
+              empty: '没有可用依据',
+            }[m.outcome] ?? '未知') +
+            ' · 遍历目录 ' +
+            m.directories +
+            ' · 复读文件 ' +
+            m.files +
+            ' · 读取会话正文 ' +
+            m.conversations +
+            ' · 模型调用 ' +
+            m.generations +
+            ' · 采集 ' +
+            m.readMs +
+            'ms · 总 ' +
+            m.totalMs +
+            'ms',
+        )
+      : ['- 无记录']),
     '',
     '#### 主进程卡顿时的 CPU 采样（持续卡顿时自动抓取 8 秒，按自身耗时排序，← 后为调用者）',
     ...formatProfiles(run.profiles),
@@ -405,7 +534,7 @@ export function formatRuntimeLagReport(report: RuntimeLagReport): string {
   return [
     '- 说明：每 10 秒一个窗口，保留最近 15 分钟；CPU 为单核百分比（多核可超过 100）；主循环延迟反映主进程能否及时处理 IPC 与界面请求。',
     '',
-    ...formatRun('本次运行', report.current, false),
+    ...formatRun('本次运行', report.current, false, report.liveTabs),
     '',
     ...(report.previous
       ? formatRun('上一次运行（只列卡顿窗口）', report.previous, true)

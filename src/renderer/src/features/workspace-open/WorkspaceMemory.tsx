@@ -171,6 +171,19 @@ export function WorkspaceMemory({
           </button>
         )}
       </footer>
+      {data?.enabled && data.check && !notice && (
+        <p className="memory-disclosure">
+          {new Date(data.check.at).toLocaleTimeString()} ·{' '}
+          {data.check.manual ? '手动核对' : '增量检查'} ·{' '}
+          {data.check.outcome === 'unchanged'
+            ? '依据无变化，已跳过更新'
+            : data.check.outcome === 'updated'
+              ? '已更新记忆'
+              : '本轮未更新'}
+          {' · '}读取文件 {data.check.files} · 读取会话 {data.check.conversations} · 模型调用{' '}
+          {data.check.generations}
+        </p>
+      )}
       {(notice || copied) && <p role="status">{notice || copied}</p>}
       <dialog ref={panel}>
         <h2>{mode === 'sources' ? '首页内容依据' : '编辑首页'}</h2>

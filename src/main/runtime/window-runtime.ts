@@ -56,7 +56,25 @@ export function createWindowRuntime(
     title: runtime.personalizationService?.getAppearance().name,
   })
   installRendererHangMonitor(runtime.mainWindow)
-  getRuntimeLagSampler()?.attachMainWindow(runtime.mainWindow)
+  getRuntimeLagSampler()?.attachMainWindow(runtime.mainWindow, () => {
+    const windows = runtime.workbenchWindowService
+    const detached = new Set(
+      windows
+        ?.getPlacementSnapshot()
+        .filter((p) => p.windowId !== 'main')
+        .map((p) => p.tabId),
+    )
+    return (
+      runtime.browserManager?.diagnosticViews((tabId, workspace, host) => {
+        if (host === 'main')
+          return runtime.workbenchTabModel?.diagnosticPosition(tabId, workspace, detached) ?? null
+        const placement = windows?.getPlacement(tabId)
+        return placement?.windowId === host && placement.state === 'attached'
+          ? placement.index + 1
+          : null
+      }) ?? []
+    )
+  })
   runtime.trustedRendererGuard = createTrustedRendererGuard(
     runtime.mainWindow,
     resolveMainRendererEntryUrl({

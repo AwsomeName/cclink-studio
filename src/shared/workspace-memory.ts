@@ -31,4 +31,19 @@ export const memorySchema = z.object({
   items: z.array(memoryItem).max(60),
 })
 export type Memory = z.infer<typeof memorySchema>
-export type MemoryView = Memory & { paths: Record<string, 'dir' | 'file'>; error?: string }
+export interface MemoryCheck {
+  at: number
+  manual: boolean
+  directories: number
+  files: number
+  conversations: number
+  generations: number
+  readMs: number
+  totalMs: number
+  outcome: 'updated' | 'unchanged' | 'failed' | 'cancelled' | 'protected' | 'empty'
+}
+export type MemoryView = Memory & {
+  check?: MemoryCheck
+  paths: Record<string, 'dir' | 'file'>
+  error?: string
+}

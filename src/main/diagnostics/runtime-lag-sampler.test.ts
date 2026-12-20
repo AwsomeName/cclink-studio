@@ -124,6 +124,55 @@ describe('RuntimeLagSampler', () => {
     expect(typeof second?.cpu.main).toBe('number')
   })
 
+  it('attributes once per PID, keeps original and live positions separate and handles navigation and closure', async () => {
+    const sampler = create(() =>
+      [4, 4, 5].map((pid) => ({
+        pid,
+        type: pid === 4 ? 'Tab' : 'Utility',
+        cpu: { percentCPUUsage: pid === 4 ? 106 : 12 },
+      })),
+    )
+    let tabs = [11, 12].map((view, index) => ({
+      pid: 4,
+      tab: {
+        window: 1,
+        main: true,
+        view,
+        navigation: 2,
+        position: 3 + index,
+        active: false,
+        otherWorkspace: index === 1,
+      },
+    }))
+    sampler.attachMainWindow(
+      {
+        isDestroyed: () => false,
+        webContents: { getOSProcessId: () => 2, send: vi.fn() },
+      } as never,
+      () => tabs,
+    )
+    for (let i = 0; i < 2; i++) {
+      clock += WINDOW
+      sampler.closeWindow()
+    }
+    const w = sampler.report().current.windows[1]!
+    expect(w.cpu.other).toBe(236)
+    expect(w.processes).toHaveLength(2)
+    expect(w.processes![0]).toMatchObject({ cpu: 212, changed: false })
+    tabs = [{ pid: 4, tab: { ...tabs[0]!.tab, position: 5 } }]
+    const text = formatRuntimeLagReport(sampler.report())
+    expect(text).toContain('共享进程，仅计一次')
+    expect(text).toContain('第 3 页 后台 · 当前主窗口 W1 第 5 页')
+    expect(text).toContain('其他项目 第 4 页 后台 · 已关闭或未关联')
+    tabs[0]!.tab.navigation++
+    expect(formatRuntimeLagReport(sampler.report())).toContain('已换页')
+    clock += WINDOW
+    sampler.closeWindow()
+    expect(sampler.report().current.windows.at(-1)?.processes?.[0]?.changed).toBe(true)
+    await sampler.whenPersisted()
+    expect(readFileSync(join(dir, 'runtime-lag.json'), 'utf8')).not.toContain('liveTabs')
+  })
+
   it('主窗口推送经过计数后仍原样送达', () => {
     const sampler = create()
     const send = vi.fn()

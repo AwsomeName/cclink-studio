@@ -1,7 +1,7 @@
 import type { BackgroundWorkRequest, BackgroundWorkResult } from '../../shared/background-work'
 import { workspaceHomeFile } from './studio-home'
 import { WorkspaceMemory } from './workspace-memory'
-import type { Evidence } from './workspace-memory-evidence'
+import type { MemorySources } from './workspace-memory-index'
 import {
   type PersonalDiarySource,
   personalDiarySourceSchema,
@@ -34,7 +34,7 @@ export function registerWorkspaceStateIpc(
   assertDiarySourceChange?: (previous: PersonalDiarySource) => Promise<void>,
   getDiaryChangeTracker?: () => DiaryChangeTracker | null,
   requestBriefText?: (prompt: string, signal: AbortSignal) => Promise<string>,
-  businessEvidence?: (root: string) => Promise<Evidence>,
+  businessEvidence?: (root: string) => Promise<MemorySources>,
   backgroundWork?: (input: BackgroundWorkRequest) => Promise<BackgroundWorkResult>,
 ): void {
   registerTrustedIpcContract(
@@ -56,11 +56,18 @@ export function registerWorkspaceStateIpc(
     },
   )
   const memory = new WorkspaceMemory()
+  const unsubscribe = workspaceStateService.onActiveWorkspaceChanged?.(() => memory.dispose())
+  trustedRendererGuard.ipcRegistrations?.onDispose(() => {
+    unsubscribe?.()
+    memory.dispose()
+  })
   registerTrustedIpcContract(
     workspaceStateIpcContracts.memory,
     trustedRendererGuard,
     async (event, path, request) => {
+      const generation = workspaceStateService.getActiveLocalWorkspace().generation
       const active = () =>
+        workspaceStateService.getActiveLocalWorkspace().generation === generation &&
         workspaceStateService.getActiveLocalWorkspace().workspacePath === path &&
         !event.sender.isDestroyed()
       if (
@@ -79,7 +86,10 @@ export function registerWorkspaceStateIpc(
         event.sender,
         fileService,
         active,
-        () => fileService.withAccess({ rendererId: event.sender.id }, () => businessEvidence(root)),
+        (index, check, signal) =>
+          fileService.withAccess({ rendererId: event.sender.id }, async () =>
+            index.collect(fileService, await businessEvidence(root), check, signal),
+          ),
         requestBriefText,
       )
     },

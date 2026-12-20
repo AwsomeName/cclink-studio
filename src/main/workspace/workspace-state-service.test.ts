@@ -2120,6 +2120,28 @@ describe('WorkspaceStateService', () => {
     expect(copiedSnapshot.sections).toEqual({})
   })
 
+  it('invalidates the memory reader only on writes or clears for its project and identity', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const owner = 'local:one'
+    const token = () => service.getConversationRevision(workspaceA, owner)
+    const initial = token()
+    const section = {
+      conversations: { c: { id: 'c', createdAt: 1, messages: [] } },
+      conversationOrder: ['c'],
+      activeConversationId: 'c',
+    }
+    await service.setSection(workspaceB, 'agentConversations', section, owner)
+    await service.setSection(workspaceA, 'agentConversations', section, 'local:two')
+    expect(token()).toBe(initial)
+    await service.setSection(workspaceA, 'agentConversations', section, owner)
+    const written = token()
+    expect(written).toBeGreaterThan(initial)
+    await service.clear(workspaceA, owner)
+    expect(token()).toBeGreaterThan(written)
+    expect((await service.memoryConversationIndex(workspaceA, owner)).ids).toEqual([])
+  })
+
   it('skips conversation file reads on other sections and skips unchanged writes', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()
