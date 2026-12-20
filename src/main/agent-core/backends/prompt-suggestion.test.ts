@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { parseAgentStreamEvent } from '../../../shared/ipc/agent'
 import { parseSettingsUpdate } from '../../../shared/ipc/settings-schema'
 import { DEFAULT_SETTINGS } from '../../../shared/settings-constants'
-import { CodexSuggestionLine, waitForSuggestion } from './prompt-suggestion'
+import { PromptSuggestionLine, waitForSuggestion } from './prompt-suggestion'
 
 describe('next prompt boundaries', () => {
   it('defaults on, accepts only a boolean and validates the complete source identity', () => {
@@ -23,22 +23,57 @@ describe('next prompt boundaries', () => {
     expect(parseAgentStreamEvent({ ...event, suggestion: 'x'.repeat(241) })).toBeNull()
   })
 
-  it('separates only the trailing Codex hint at every possible chunk boundary', () => {
-    const body = '检查完成。\n\n- [x] 移动端\n- [x] 网页端'
-    const value = body + '\n[[CCLINK_NEXT:再试试横屏]]\n'
-    for (let cut = 0; cut <= value.length; cut++) {
-      const line = new CodexSuggestionLine()
-      const output = line.push(value.slice(0, cut)) + line.push(value.slice(cut)) + line.finish()
-      expect(output).toBe(body)
+  it.each(['\n', '\r\n', '\n  ', '\r\n   '])(
+    'separates a trailing hint after %j across chunk boundaries',
+    (separator) => {
+      const body = '检查完成。\n\n- [x] 移动端\n- [x] 网页端'
+      const value = body + separator + '[[CCLINK_NEXT:再试试横屏]]\n'
+      for (let cut = 0; cut <= value.length; cut++) {
+        const line = new PromptSuggestionLine()
+        const output = line.push(value.slice(0, cut)) + line.push(value.slice(cut)) + line.finish()
+        expect(output).toBe(body)
+        expect(line.suggestion).toBe('再试试横屏')
+      }
+      const line = new PromptSuggestionLine()
+      expect(Array.from(value, (char) => line.push(char)).join('') + line.finish()).toBe(body)
       expect(line.suggestion).toBe('再试试横屏')
+    },
+  )
+  it.each([
+    ['正文\n[[CCLINK_NEXT：下一步]]', '下一步'],
+    ['正文\r\n  [[CCLINK_NEXT:第一句]]\r\n[[CCLINK_NEXT：第二句]]', undefined],
+    ['正文\n[[CCLINK_NEXT:第一句]]\n[[CCLINK_NEXT:第二句]]\n', undefined],
+  ])('keeps only an unambiguous hint for %j', (value, expected) => {
+    for (let cut = 0; cut <= value.length; cut++) {
+      const line = new PromptSuggestionLine()
+      const visible = line.push(value.slice(0, cut)) + line.push(value.slice(cut)) + line.finish()
+      expect(visible).toBe('正文')
+      expect(line.suggestion).toBe(expected)
     }
+    const line = new PromptSuggestionLine()
+    expect(Array.from(value, (char) => line.push(char)).join('') + line.finish()).toBe('正文')
+    expect(line.suggestion).toBe(expected)
+  })
+  it('does not mistake the end of an already streamed sentence for a standalone hint', () => {
+    const line = new PromptSuggestionLine()
+    const visible =
+      line.push('正文的示例是') +
+      line.push('[[CCLINK_NEXT:示例]]\n[[CCLINK_NEXT:下一步]]') +
+      line.finish()
+    expect(visible).toBe('正文的示例是[[CCLINK_NEXT:示例]]')
+    expect(line.suggestion).toBe('下一步')
+  })
+  it('preserves normal whitespace, Markdown examples and nonterminal markers', () => {
     for (const original of [
       '第一行\n[链接](url)\n',
       '保留文字\n[[CCLINK_NEXT:不完整',
       '示例\n[[CCLINK_NEXT:保留]]\n后文',
+      '示例\n[[CCLINK_NEXT：保留]]\n[[CCLINK_NEXT:也保留]]\n后文',
       '正文和 [[CCLINK_NEXT:示例]]',
+      '正文\r\n    [[CCLINK_NEXT:缩进代码]]',
+      '正文\r\n  下一行\r\n',
     ]) {
-      const line = new CodexSuggestionLine()
+      const line = new PromptSuggestionLine()
       expect(
         Array.from(original)
           .map((char) => line.push(char))

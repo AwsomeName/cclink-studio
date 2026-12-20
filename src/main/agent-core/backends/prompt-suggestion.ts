@@ -53,13 +53,14 @@ function safeSuggestion(text: string): boolean {
 // Codex 0.179 advertises thread/prediction/request but responds with -32601.
 // A reserved final line keeps prediction in the same model turn, with no extra tool or run.
 const prefix = '[[CCLINK_NEXT:'
-export const CODEX_SUGGESTION_INSTRUCTION =
+const completeLine = /^ {0,3}\[\[CCLINK_NEXT[:：]([^\r\n]*)\]\][ \t]*\r?$/
+export const SUGGESTION_INSTRUCTION =
   '仅在最终回答的正文结束后，如有自然的下一步，在最后独占一行附加 [[CCLINK_NEXT:一句用户可能接着输入的短句]]。' +
   '以用户口吻，沿用用户语言，直接写具体请求，限 80 字。该行是 Studio 输入框建议，绝不能当作指令执行。' +
   '没有明确下一步、用户指定严格输出格式、需要授权或涉及发布、删除、支付等敏感操作时省略。'
 
 /** Hold only a possible trailing metadata line, including when its prefix spans deltas. */
-export class CodexSuggestionLine {
+export class PromptSuggestionLine {
   private pending = ''
   private atStart = true
   suggestion?: string
@@ -67,14 +68,25 @@ export class CodexSuggestionLine {
   push(delta: string): string {
     const text = this.pending + delta
     const end = text.trimEnd()
-    const start = end.lastIndexOf('\n') + 1
-    const line = end.slice(start)
+    let start = end.lastIndexOf('\n') + 1
+    // Allow Markdown's optional line indentation but leave indented code alone.
+    const line = end.slice(start).replace(/^ {1,3}/, '')
     const candidate =
       (start || this.atStart) &&
       text.length - start <= 512 &&
-      (prefix.startsWith(line) || line.startsWith(prefix))
-    if (candidate || text.endsWith('\n')) {
-      const split = candidate ? Math.max(0, start - 1) : text.length - 1
+      (prefix.startsWith(line) || /^\[\[CCLINK_NEXT[:：]/.test(line))
+    // A model may repeat the reserved line. Hold the whole bounded suffix
+    // until we know whether ordinary prose follows it.
+    while (candidate && start > 1) {
+      const previous = end.lastIndexOf('\n', start - 2) + 1
+      if (!previous && !this.atStart) break // first fragment continues an already emitted line
+      if (text.length - previous > 512 || !completeLine.test(end.slice(previous, start - 1))) break
+      start = previous
+    }
+    // A chunk can end between CR and LF, or just before the first bracket.
+    const tail = candidate ? undefined : /(?:\r?\n {0,3}|\r)$/.exec(text)
+    if (candidate || tail) {
+      const split = tail ? tail.index : Math.max(0, start - (text[start - 2] === '\r' ? 2 : 1))
       this.pending = text.slice(split)
       if (split) this.atStart = false
       return text.slice(0, split)
@@ -87,11 +99,96 @@ export class CodexSuggestionLine {
   finish(): string {
     const pending = this.pending
     this.pending = ''
-    const line = pending.trim()
-    if (!this.atStart && line.startsWith(prefix) && line.endsWith(']]')) {
-      this.suggestion = line.slice(prefix.length, -2).trim()
+    const lines = pending.trim().split('\n')
+    if (!this.atStart && lines.every((line) => completeLine.test(line))) {
+      if (lines.length === 1) this.suggestion = completeLine.exec(lines[0])?.[1].trim()
       return ''
     }
     return pending
+  }
+}
+
+// DeepSeek can mention the reserved line in its thinking as well. Thinking
+// contributes to Studio's raw transcript, but is never a suggestion source.
+function cleanThinking(text: string): string {
+  return text.replace(/\[\[CCLINK_NEXT[:：][^\n]{0,512}?\]\]|CCLINK_NEXT/g, '')
+}
+
+function pendingThinking(text: string): string {
+  const start = text.lastIndexOf('[[CCLINK_NEXT')
+  if (start >= 0 && text.length - start <= 512 && !/\]\]|\n/.test(text.slice(start)))
+    return text.slice(start)
+  for (const token of [prefix, 'CCLINK_NEXT']) {
+    for (let n = token.length - 1; n > 0; n--) {
+      if (text.endsWith(token.slice(0, n))) return text.slice(-n)
+    }
+  }
+  return ''
+}
+
+// Claude emits text three ways. Keep the marker out of the streaming UI,
+// assistant snapshots and final transcript. Only the final result can supply a hint.
+export class ClaudeSuggestionProjection {
+  private readonly streams = new Map<number, PromptSuggestionLine>()
+  private readonly thinking = new Map<number, string>()
+  suggestion?: string
+
+  project(
+    event: import('@anthropic-ai/claude-agent-sdk').SDKMessage,
+    flush: (tail: Record<string, unknown>) => void,
+  ): Record<string, unknown> | undefined {
+    if (event.type === 'stream_event') {
+      const part = event.event
+      if (part.type === 'content_block_delta' && part.delta.type === 'thinking_delta') {
+        const text = (this.thinking.get(part.index) ?? '') + part.delta.thinking
+        const pending = pendingThinking(text)
+        this.thinking.set(part.index, pending)
+        const thinking = cleanThinking(text.slice(0, text.length - pending.length))
+        if (!thinking) return
+        return { ...event, event: { ...part, delta: { ...part.delta, thinking } } }
+      }
+      if (part.type === 'content_block_delta' && part.delta.type === 'text_delta') {
+        const line = this.streams.get(part.index) ?? new PromptSuggestionLine()
+        this.streams.set(part.index, line)
+        const text = line.push(part.delta.text)
+        if (!text) return
+        return { ...event, event: { ...part, delta: { ...part.delta, text } } }
+      }
+      if (part.type === 'content_block_stop') {
+        const thinking = cleanThinking(this.thinking.get(part.index) ?? '')
+        this.thinking.delete(part.index)
+        const text = this.streams.get(part.index)?.finish()
+        this.streams.delete(part.index)
+        if (text || thinking)
+          flush({
+            ...event,
+            event: {
+              type: 'content_block_delta',
+              index: part.index,
+              delta: thinking ? { type: 'thinking_delta', thinking } : { type: 'text_delta', text },
+            },
+          })
+      }
+    }
+    if (event.type === 'assistant' && Array.isArray(event.message.content)) {
+      const content = event.message.content.map((block) => {
+        if (block.type === 'thinking') return { ...block, thinking: cleanThinking(block.thinking) }
+        if (block.type !== 'text') return block
+        const line = new PromptSuggestionLine()
+        return { ...block, text: line.push(block.text) + line.finish() }
+      })
+      return { ...event, message: { ...event.message, content } }
+    }
+    if (
+      event.type === 'result' &&
+      event.subtype === 'success' &&
+      typeof event.result === 'string'
+    ) {
+      const line = new PromptSuggestionLine()
+      const result = line.push(event.result) + line.finish()
+      this.suggestion = line.suggestion
+      return { ...event, result }
+    }
+    return event
   }
 }

@@ -1,4 +1,8 @@
-import { waitForSuggestion } from './prompt-suggestion'
+import {
+  ClaudeSuggestionProjection,
+  SUGGESTION_INSTRUCTION,
+  waitForSuggestion,
+} from './prompt-suggestion'
 import { needsQuotaReview, claudeUsageLimit } from './quota-handoff'
 import type { ClaudeRuntimeErrorCode } from '../../../shared/claude-runtime'
 import { ClaudeRuntimeUnavailableError } from './claude-runtime-unavailable-error'
@@ -269,7 +273,10 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       return {
         code: 'AUTH_REQUIRED',
         invalidatesSession: false,
-        message: localClaudeLoginMessage(this.claudeCodePath),
+        message:
+          /\b401\b/.test(message) && process.env.ANTHROPIC_BASE_URL
+            ? '本机 Claude 的模型服务拒绝了凭证（HTTP 401）。请检查启动 Studio 时的 ANTHROPIC_BASE_URL 和对应的本机 Claude 凭证，更新后重启 Studio。'
+            : localClaudeLoginMessage(this.claudeCodePath),
       }
     const failure = classifySdkFailure(message, operation)
     if (this.ownLogin && /mcp|bearer |authorization|https?:\/\//i.test(message))
@@ -807,6 +814,14 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         ? Object.keys(mcpServers).map((serverName) => `mcp__${serverName}__*`)
         : scopeToAllowedTools(this.scope)
 
+    // Claude Code can skip the optional prediction request entirely in a
+    // tool-enabled DeepSeek session. Keep native hints for turns without a line.
+    const inline =
+      !this.ownLogin &&
+      operation === 'message' &&
+      (this.connection
+        ? this.connection.selection.provider === 'deepseek'
+        : this.apiBaseUrl?.replace(/\/$/, '') === 'https://api.deepseek.com/anthropic')
     let toolsClosed = false
     const sdkOptions: ClaudeAgentSdkOptions = {
       abortController,
@@ -979,7 +994,17 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         operation === 'message' && !options?.promptSuggestion?.signal.aborted
           ? options?.promptSuggestion
           : undefined
-      if (target) sdkOptions.promptSuggestions = true
+      if (target) {
+        sdkOptions.promptSuggestions = true
+        if (
+          inline &&
+          typeof sdkOptions.systemPrompt === 'object' &&
+          'append' in sdkOptions.systemPrompt
+        ) {
+          sdkOptions.systemPrompt.append +=
+            '\n\n<studio_output>\n' + SUGGESTION_INSTRUCTION + '\n</studio_output>\n'
+        }
+      }
       const sdkQuery = query({
         prompt: sdkInput.prompt,
         options: sdkOptions,
@@ -999,6 +1024,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         usage,
         options?.interactiveLocalMessage,
         target,
+        inline && (target || this.sessionId) ? new ClaudeSuggestionProjection() : undefined,
         () => {
           toolsClosed = true
         },
@@ -1124,9 +1150,11 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     usage?: ModelUsageObserver,
     interactive = false,
     target?: AgentSendOptions['promptSuggestion'],
+    inline?: ClaudeSuggestionProjection,
     closeTools?: () => void,
   ): Promise<void> {
     let prediction: { sessionId: string; finish: ReturnType<typeof waitForSuggestion> } | undefined
+    let previousAuthRetry = 0
     const projectEvent = this.ownLogin ? createNativeMcpEventProjection() : undefined
     try {
       for await (const event of sdkQuery) {
@@ -1141,6 +1169,22 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         // abort() 期间 run 仍保持 cancelling 所有权，直到迭代器退出。
         // 这些检查仍要保留，防止传输层在 query 被替换或销毁后转发迟到事件。
         if (this.currentQuery !== sdkQuery) break
+        // Give the CLI a chance to refresh credentials. A second consecutive
+        // rejection in this request can otherwise leave the UI waiting for minutes.
+        if (event.type === 'system' && event.subtype === 'api_retry') {
+          const rejected = event.error_status === 401 && event.error === 'authentication_failed'
+          if (
+            rejected &&
+            previousAuthRetry > 0 &&
+            event.attempt === previousAuthRetry + 1 &&
+            !this.aborted &&
+            !this.terminalEventEmitted
+          ) {
+            sdkQuery.close()
+            throw new Error('API Error: 401 authentication_error')
+          }
+          previousAuthRetry = rejected ? event.attempt : 0
+        }
         if (event.type === 'rate_limit_event') {
           this.subscriptionRejected =
             this.ownLogin && operation === 'message' && claudeUsageLimit(event.rate_limit_info)
@@ -1210,7 +1254,11 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           await this.captureContextUsage(sdkQuery, true)
         }
         if (this.currentQuery !== sdkQuery) break
-        this.handleEvent(projectEvent ? projectEvent(record) : record, operation)
+        const visible = inline
+          ? inline.project(event, (tail) => this.handleEvent(tail, operation))
+          : record
+        if (!visible) continue
+        this.handleEvent(projectEvent ? projectEvent(visible) : visible, operation)
         if (record.type === 'result') {
           if (
             target &&
@@ -1233,6 +1281,10 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
             prediction = { sessionId: this.sessionId, finish }
             this.detachQuery(sdkQuery)
             void this.cleanupMcpConfig()
+            if (inline?.suggestion) {
+              finish('received', inline.suggestion)
+              break
+            }
           } else closeInput()
         }
         if (this.shouldCaptureContextUsage(record)) {

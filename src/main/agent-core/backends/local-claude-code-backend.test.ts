@@ -424,6 +424,134 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
   const flushEvents = async () => {
     for (let i = 0; i < 10; i++) await Promise.resolve()
   }
+  const authRetry = {
+    type: 'system',
+    subtype: 'api_retry',
+    error: 'authentication_failed',
+    error_status: 401,
+    attempt: 1,
+  }
+  it('separates a split DeepSeek suggestion from all three SDK representations and emits only after completion', async () => {
+    const { backend } = createBackendFixture(undefined, undefined, undefined, {
+      apiBaseUrl: 'https://api.deepseek.com/anthropic',
+    })
+    const events = vi.fn()
+    backend.onEvent(events)
+    const publish = vi.fn()
+    const body = '登录页检查完成'
+    const result = body + '\n[[CCLINK_NEXT:补充窄屏用例]]'
+    const session_id = 'deepseek-session'
+    const event = (part: unknown) => ({ type: 'stream_event', session_id, event: part })
+    const thought = 'before [[CCLINK_NEXT:other]] after CCLINK_NEXT.'
+    const records = [
+      { type: 'system', subtype: 'init', session_id },
+      ...Array.from(thought).map((thinking) =>
+        event({
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'thinking_delta', thinking },
+        }),
+      ),
+      event({ type: 'content_block_stop', index: 0 }),
+      {
+        type: 'assistant',
+        session_id,
+        message: { content: [{ type: 'thinking', thinking: thought }] },
+      },
+      ...Array.from(result).map((text) =>
+        event({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text } }),
+      ),
+      event({ type: 'content_block_stop', index: 1 }),
+      { type: 'assistant', session_id, message: { content: [{ type: 'text', text: result }] } },
+      { type: 'result', session_id, subtype: 'success', is_error: false, result },
+    ]
+    queryMock.mockReturnValueOnce(createMockQuery(records))
+    await backend.sendMessage('test', {
+      interactiveLocalMessage: true,
+      promptSuggestion: { signal: new AbortController().signal, publish },
+    })
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledExactlyOnceWith('补充窄屏用例'))
+    expect(getLastQueryParams().options.systemPrompt.append).toContain('[[CCLINK_NEXT:')
+    expect(JSON.stringify(events.mock.calls)).not.toContain('CCLINK_NEXT')
+    expect(events.mock.calls.map(([, e]) => e.event?.delta?.thinking ?? '').join('')).toBe(
+      'before  after .',
+    )
+    expect(events.mock.calls.map(([, e]) => e.event?.delta?.text ?? '').join('')).toBe(body)
+    expect(events.mock.calls.at(-1)).toEqual([
+      'complete',
+      expect.objectContaining({ result: body }),
+    ])
+    expect(events.mock.invocationCallOrder.at(-1)!).toBeLessThan(
+      publish.mock.invocationCallOrder[0],
+    )
+    events.mockClear()
+    queryMock.mockReturnValueOnce(createMockQuery(records))
+    await backend.sendMessage('disabled')
+    await vi.waitFor(() =>
+      expect(events).toHaveBeenCalledWith('complete', expect.objectContaining({ result: body })),
+    )
+    expect(getLastQueryParams().options.systemPrompt.append).not.toContain('[[CCLINK_NEXT:')
+    expect(getLastQueryParams().options.promptSuggestions).toBeUndefined()
+    expect(publish).toHaveBeenCalledOnce()
+    await backend.destroy()
+  })
+  it.each([
+    ['own-login', 'AUTH_REQUIRED', 'ANTHROPIC_BASE_URL'],
+    ['studio-api-key', 'authentication_failed', 'API Key'],
+  ] as const)(
+    'stops repeated 401 retries in %s without suggesting a follow-up',
+    async (credentialMode, code, hint) => {
+      vi.stubEnv('ANTHROPIC_BASE_URL', 'https://fixture.invalid')
+      const query = createDeferredQuery()
+      queryMock.mockReturnValueOnce(query)
+      const { backend, releaseToolSession } = createBackendFixture(
+        undefined,
+        undefined,
+        undefined,
+        { credentialMode },
+      )
+      const events = vi.fn()
+      backend.onEvent(events)
+      const publish = vi.fn()
+      await backend.sendMessage('test', {
+        interactiveLocalMessage: true,
+        promptSuggestion: { signal: new AbortController().signal, publish },
+      })
+      query.release(authRetry)
+      await flushEvents()
+      expect(query.close).not.toHaveBeenCalled()
+      query.release({ ...authRetry, attempt: 2 })
+      await flushEvents()
+      expect(events.mock.calls.filter(([type]) => type === 'error')).toEqual([
+        ['error', expect.objectContaining({ code, message: expect.stringContaining(hint) })],
+      ])
+      expect(query.close).toHaveBeenCalledOnce()
+      expect(releaseToolSession).toHaveBeenCalledOnce()
+      expect(backend.getStatus().connected).toBe(false)
+      expect(publish).not.toHaveBeenCalled()
+      await backend.destroy()
+    },
+  )
+
+  it('lets the CLI recover from isolated authentication errors and unrelated retries', async () => {
+    const { backend } = createBackendFixture()
+    queryMock.mockReturnValueOnce(
+      createMockQuery([
+        authRetry,
+        { ...authRetry, attempt: 2, error_status: 429, error: 'rate_limit' },
+        { ...authRetry, attempt: 3 },
+        { ...authRetry, attempt: 1 },
+        { type: 'result', is_error: false, subtype: 'success' },
+      ]),
+    )
+    const events = vi.fn()
+    backend.onEvent(events)
+    await backend.sendMessage('test')
+    await vi.waitFor(() => expect(events).toHaveBeenCalledWith('complete', expect.anything()))
+    expect(events).not.toHaveBeenCalledWith('error', expect.anything())
+    await backend.destroy()
+  })
+
   it.each(['own-login', 'studio-api-key'] as const)(
     'accepts one matching post-result hint with %s',
     async (credentialMode) => {

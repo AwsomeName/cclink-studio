@@ -8,9 +8,10 @@ import { chromium } from 'playwright-core'
 import { createSmokeRuntime } from './smoke-runtime.mjs'
 
 // Default uses a synthetic terminal event and prediction with real Electron, settings and input.
-// --live=codex or --live=claude-local makes up to two short requests using the local CLI.
+// Live runs make up to three short requests, including the edited follow-up.
 const live = process.argv.find((a) => a.startsWith('--live='))?.slice(7)
-if (live && !['codex', 'claude-local'].includes(live)) throw Error('Unsupported runtime')
+if (live && !['codex', 'claude-local', 'claude-code'].includes(live))
+  throw Error('Unsupported runtime')
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(homedir(), '.studio-suggestions-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(43500 + Math.floor(Math.random() * 1000))
 const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
@@ -32,6 +33,17 @@ try {
     join(userData, 'settings.json'),
     JSON.stringify({
       componentSetupPageSeenVersion: 99,
+      ...(live === 'claude-code' && {
+        claudeRuntimeSource: 'custom',
+        claudeCodePath:
+          process.env.STUDIO_SUGGESTION_RUNTIME ||
+          join(
+            rootDir,
+            '.agent-runtime-staging',
+            process.platform + '-' + process.arch,
+            process.platform === 'win32' ? 'claude.exe' : 'claude',
+          ),
+      }),
       lastWorkspacePath: workspace,
       recentWorkspacePaths: [workspace],
     }),
@@ -71,6 +83,7 @@ try {
   }
   const deadline = Date.now() + 120000
   while (Date.now() < deadline) {
+    assert(child.exitCode === null && !child.signalCode, 'Studio exited during startup')
     const log = await readFile(logFile, 'utf8').catch(() => '')
     const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
     if (match) {
@@ -85,12 +98,31 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 300))
   }
   assert(page, 'Studio renderer did not start')
-  await page.waitForSelector('.main-window', { timeout: 30000 })
+  await page.waitForSelector('.main-window', { timeout: 75000 })
   await page
     .getByRole('button', { name: '关闭首次使用' })
     .first()
     .click({ timeout: 3000 })
     .catch(() => {})
+  // Configure a disposable account in the normal settings UI. The test never
+  // reads a key or points Electron at the user's real profile.
+  if (live === 'claude-code') {
+    await page.evaluate(async () => {
+      const { useAppPageStore } = await import('/src/stores/app-page-store.ts')
+      useAppPageStore.getState().openSettings('provider-keys')
+    })
+    console.log(
+      '在临时设置中添加测试连接，在「Agent 与模型」关联内置 Claude 并设为默认。请确认测试会话使用 API。',
+    )
+    await page.waitForFunction(
+      async () => {
+        const result = await window.cclinkStudio.credentials.connections({ action: 'status' })
+        return result.success && result.state.items.some((item) => item.bindings.claude?.preferred)
+      },
+      null,
+      { polling: 1000, timeout: 300000 },
+    )
+  }
   await page.evaluate(
     async ({ workspace, id, live }) => {
       const { openWorkspaceRef } =
@@ -102,10 +134,20 @@ try {
       const { deliverPromptSuggestion } =
         await import('/src/features/agent-composer/use-prompt-suggestion.ts')
       const store = useAgentStore.getState()
+      let selection
+      if (live === 'claude-code') {
+        const { useAppPageStore } = await import('/src/stores/app-page-store.ts')
+        useAppPageStore.getState().showWorkbench()
+        const result = await window.cclinkStudio.credentials.connections({ action: 'status' })
+        const item = result.success && result.state.items.find((i) => i.bindings.claude?.preferred)
+        if (!item) throw Error('Missing default Claude connection')
+        const { generation, model, effort } = item.bindings.claude
+        selection = { id: item.id, provider: item.provider, generation, model, effort }
+      }
       store.createConversation({
         id,
         activate: true,
-        runtimeBinding: { kind: live || 'codex' },
+        runtimeBinding: { kind: live || 'codex', ...(selection && { selection }) },
         runtime: {
           location: 'local',
           transport: 'local',
@@ -114,6 +156,11 @@ try {
         },
       })
       const ui = useUIStore.getState()
+      if (live) {
+        window.cclinkStudio.agent.onError((event) => {
+          if (event.conversationId === id) window.suggestionSmoke.failure = event.code
+        })
+      }
       ui.showAgentChat()
       ui.setAgentPanelMode('right', 'user')
       window.suggestionSmoke = {
@@ -158,24 +205,36 @@ try {
   )
   if (live) {
     let sent = 0
-    for (const message of [
-      '我想给登录页做移动端适配，先帮我整理一份简短的测试计划，之后还要把它展开为测试用例。不要调用工具或读写文件。',
-      '先列出两个手机窄屏用例，下一步还有横屏用例。不要调用工具。',
-    ]) {
+    const prompts =
+      live === 'codex'
+        ? [
+            '我想给登录页做移动端适配，先帮我整理一份简短的测试计划，之后还要把它展开为测试用例。不要调用工具或读写文件。',
+            '先列出两个手机窄屏用例，下一步还有横屏用例。不要调用工具。',
+          ]
+        : [
+            '我们在准备产品更新公告。新功能是切换项目时自动恢复上次打开的标签页。先帮我写一段简短的公告，后面我还想打磨标题。不需要调用工具或读写文件。',
+            '正文再短一点吧，定稿后还想选一个更吸引人的标题。请不要调用工具。',
+          ]
+    for (const message of prompts) {
       sent++
       await input.fill(message)
-      await input.press('Enter')
-      await page.waitForFunction(
-        () =>
-          window.suggestionSmoke.current().loading ||
-          window.suggestionSmoke.current().runStatus === 'failed',
-      )
+      // The native API consent dialog can hold the key event until dismissed.
+      await input.press('Enter', { timeout: live === 'claude-code' ? 300000 : 12000 })
+      const started = Date.now()
+      await page.waitForFunction((count) => {
+        const c = window.suggestionSmoke.current()
+        return (
+          c.runStatus === 'failed' ||
+          (c.messages.filter((m) => m.role === 'user').length === count &&
+            (c.loading || c.runStatus === 'completed'))
+        )
+      }, sent)
       await page.waitForFunction(() => !window.suggestionSmoke.current().loading, null, {
         timeout: 90000,
       })
       const status = await page.evaluate(() => window.suggestionSmoke.current().runStatus)
-      console.log({ status })
-      if (status !== 'completed') break
+      console.log({ status, elapsedMs: Date.now() - started })
+      assert(status === 'completed', 'live request failed')
       if (
         await ghost.waitFor({ timeout: 10000 }).then(
           () => true,
@@ -191,8 +250,10 @@ try {
       ),
       'marker in transcript',
     )
+    const suggestion = await ghost.locator('span').textContent()
     await input.press('Enter')
-    assert((await input.inputValue()).length > 0, 'empty adoption')
+    const draft = await input.inputValue()
+    assert(draft.length > 0 && suggestion === draft, 'wrong adoption')
     const userMessages = () =>
       page.evaluate(() =>
         window.suggestionSmoke
@@ -201,35 +262,36 @@ try {
           .map((m) => m.rawText),
       )
     assert((await userMessages()).length === sent, 'adoption sent a message')
-    if (sent === 1 && live === 'codex') {
-      const edited = '先给一个简短的窄屏用例，后面还要测试横屏。不要调用工具。'
-      await input.fill(edited)
-      assert(
-        await page.evaluate(() =>
-          window.suggestionSmoke.settings().updateSettings({ promptSuggestions: false }),
-        ),
-        'disable failed',
-      )
-      await input.press('Enter')
-      await page.waitForFunction(() => window.suggestionSmoke.current().loading)
-      await page.waitForFunction(() => !window.suggestionSmoke.current().loading, null, {
-        timeout: 90000,
-      })
-      const messages = await userMessages()
-      assert(messages.length === 2 && messages.at(-1) === edited, 'wrong message sent')
-      assert(
-        await page.evaluate(
-          () =>
-            window.suggestionSmoke.current().runStatus === 'completed' &&
-            window.suggestionSmoke
-              .current()
-              .messages.every((m) => !m.rawText?.includes('CCLINK_NEXT')),
-        ),
-        'resumed output failed',
-      )
-      assert(!(await ghost.isVisible()), 'hint after disable')
-      console.log({ editedFollowUp: true })
-    }
+    const edited =
+      live === 'codex'
+        ? '先给一个简短的窄屏用例，后面还要测试横屏。不要调用工具。'
+        : '再给我三个适合这段公告的标题，不用调用工具。'
+    await input.fill(edited)
+    assert(
+      await page.evaluate(() =>
+        window.suggestionSmoke.settings().updateSettings({ promptSuggestions: false }),
+      ),
+      'disable failed',
+    )
+    await input.press('Enter')
+    await page.waitForFunction(() => window.suggestionSmoke.current().loading)
+    await page.waitForFunction(() => !window.suggestionSmoke.current().loading, null, {
+      timeout: 90000,
+    })
+    const messages = await userMessages()
+    assert(messages.length === sent + 1 && messages.at(-1) === edited, 'wrong message sent')
+    assert(
+      await page.evaluate(
+        () =>
+          window.suggestionSmoke.current().runStatus === 'completed' &&
+          window.suggestionSmoke
+            .current()
+            .messages.every((m) => !m.rawText?.includes('CCLINK_NEXT')),
+      ),
+      'resumed output failed',
+    )
+    assert(!(await ghost.isVisible()), 'hint after disable')
+    console.log({ editedFollowUp: true })
   } else {
     await page.evaluate(async () => {
       const { useAppPageStore } = await import('/src/stores/app-page-store.ts')
@@ -301,12 +363,28 @@ try {
       await input.waitFor()
       const run = await start()
       await predict(run, { workspaceKey: 'wrong' })
+      await predict(run, { conversationId: 'wrong' })
+      await predict(run, { runId: 'wrong' })
+      await page.evaluate(() => new Promise(requestAnimationFrame))
       assert(!(await ghost.isVisible()), 'wrong workspace')
       await predict(run)
       await ghost.waitFor()
       assert((await input.inputValue()) === '', 'leaked into draft')
       await input.press('Tab')
       assert((await input.inputValue()) === '补充窄屏测试', 'Tab failed')
+      assert(
+        await input.evaluate(
+          (node) =>
+            node.selectionStart === node.value.length && node.selectionEnd === node.value.length,
+        ),
+        'caret not at end',
+      )
+      await input.fill('')
+      await predict(await start())
+      await ghost.waitFor()
+      await input.press('Shift+Enter')
+      assert((await input.inputValue()) === '\n', 'Shift+Enter adopted a suggestion')
+      await ghost.waitFor({ state: 'hidden' })
       await input.fill('')
       await predict(await start())
       await ghost.waitFor()
@@ -335,35 +413,47 @@ try {
       await ghost.waitFor()
       await input.press('Escape')
       await ghost.waitFor({ state: 'hidden' })
+      const pending = await start()
+      await input.press('Escape')
+      await predict(pending)
+      await page.evaluate(() => new Promise(requestAnimationFrame))
+      assert(!(await ghost.isVisible()), 'hint appeared after Escape')
+      await predict(await start())
+      await ghost.waitFor()
+      await setting(false)
+      await ghost.waitFor({ state: 'hidden' })
+      await setting(true)
+      assert(!(await ghost.isVisible()), 'old hint restored after re-enabling')
       console.log({ mode, ok: true })
     }
   }
   console.log({ ok: true, live })
 } catch (error) {
   console.error(error.message)
-  console.error(
-    await page
-      ?.evaluate(() => {
+  // A native model confirmation or unresponsive renderer can block evaluate().
+  // Even then, always reach the isolated process group cleanup below.
+  if (page) {
+    const report = page
+      .evaluate(async (id) => {
         const c = window.suggestionSmoke?.current()
-        return {
+        const summary = {
           runStatus: c?.runStatus,
           binding: c?.runtimeBinding?.kind,
           inputLength: c?.input?.length,
           mounts: c?.mountedResources?.length,
-          error:
-            c?.messages?.at(-1)?.role === 'system'
-              ? c.messages.at(-1).rawText.slice(0, 150)
-              : undefined,
+          code: window.suggestionSmoke?.failure,
         }
-      })
-      .catch(() => null),
-  )
-  await page
-    ?.evaluate(async (id) => {
-      const active = window.suggestionSmoke?.current()?.activeRunId
-      if (active) await window.cclinkStudio.agent.abort(id, active)
-    }, id)
-    .catch(() => {})
+        if (c?.activeRunId) await window.cclinkStudio.agent.abort(id, c.activeRunId)
+        return summary
+      }, id)
+      .catch(() => null)
+    console.error(
+      await Promise.race([
+        report,
+        new Promise((resolve) => setTimeout(() => resolve('renderer unavailable'), 3000).unref()),
+      ]),
+    )
+  }
   process.exitCode = 1
 } finally {
   const log = await readFile(logFile, 'utf8').catch(() => '')
@@ -373,7 +463,6 @@ try {
       .filter((line) => line.includes('[AgentSuggestion]'))
       .slice(-6),
   )
-  await browser?.close().catch(() => {})
   if (child?.pid) {
     try {
       process.kill(-child.pid, 'SIGTERM')
@@ -383,5 +472,6 @@ try {
       process.kill(-child.pid, 'SIGKILL')
     } catch {}
   }
+  await browser?.close().catch(() => {})
   await rm(runDir, { force: true, recursive: true, maxRetries: 3 })
 }

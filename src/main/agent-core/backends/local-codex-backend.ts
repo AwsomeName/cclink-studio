@@ -1,6 +1,6 @@
 import {
-  CodexSuggestionLine,
-  CODEX_SUGGESTION_INSTRUCTION,
+  PromptSuggestionLine,
+  SUGGESTION_INSTRUCTION,
   publishSuggestion,
 } from './prompt-suggestion'
 import { codexCommand, codexPatch, expandsCodexGrant } from '../tools/codex-approval'
@@ -156,7 +156,7 @@ export class LocalCodexBackend implements IAgentBackend {
   /** Final answer only: the last agent message item, matching Claude Code's `result`. */
   private finalText = ''
   private textItemId: unknown = null
-  private suggestionLine?: CodexSuggestionLine
+  private suggestionLine?: PromptSuggestionLine
   private externalTools = new Map<string, Set<string>>()
   private allowedStudioTools = new Set<string>()
   private runDone: Promise<void> | null = null
@@ -238,7 +238,7 @@ export class LocalCodexBackend implements IAgentBackend {
     // A resumed thread may repeat the previous developer instructions after the switch
     // was turned off. Keep stripping the reserved line, but never deliver it without a target.
     const resumedChat = operation === 'message' && this.sessionId && options.interactiveLocalMessage
-    this.suggestionLine = target || resumedChat ? new CodexSuggestionLine() : undefined
+    this.suggestionLine = target || resumedChat ? new PromptSuggestionLine() : undefined
     this.items.clear()
     this.externalTools.clear()
     const workspacePath = backendWorkspacePath(options, this.getWorkspacePath)
@@ -599,7 +599,7 @@ export class LocalCodexBackend implements IAgentBackend {
           '当前作用域：' + JSON.stringify(this.scope),
           options.agentProfile?.systemInstructions ?? '',
           ...(target && !target.signal.aborted
-            ? [CODEX_SUGGESTION_INSTRUCTION]
+            ? [SUGGESTION_INSTRUCTION]
             : resumedChat
               ? ['本轮关闭了输入建议。仅输出正文，不要附加此前的建议元数据行。']
               : []),
@@ -974,7 +974,7 @@ export class LocalCodexBackend implements IAgentBackend {
         if (params.itemId !== this.textItemId) {
           if (this.suggestionLine) {
             this.appendMessageDelta(this.suggestionLine.finish())
-            this.suggestionLine = new CodexSuggestionLine()
+            this.suggestionLine = new PromptSuggestionLine()
           }
           if (this.currentText) this.currentText += '\n\n'
           this.finalText = ''
