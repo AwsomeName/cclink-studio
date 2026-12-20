@@ -247,7 +247,7 @@ it('cancelling a Run after its first rename restores the source and releases its
   expect(await readFile(path('note.md'), 'utf8')).toBe('note')
   expect(send).toHaveBeenCalledWith(editorIpcEvents.relocationAbort, expect.anything())
 })
-it('applies the four authorization modes to a single, six-entry, large directory and diary move', async () => {
+it('applies automatic and strict authorization to a single, six-entry, large directory and diary move', async () => {
   const { module } = editorFixture()
   await expect(
     module.getExecutionPolicy('editor_move', { moves: [move('.', 'renamed')] }, context()),
@@ -284,11 +284,11 @@ it('applies the four authorization modes to a single, six-entry, large directory
   for (const [index, moves] of cases.entries()) {
     const params = { moves }
     const policy = await module.getExecutionPolicy('editor_move', params, context())
-    for (const mode of ['auto', 'auto-except-destructive', 'categorized', 'strict'] as const) {
+    for (const mode of ['auto', 'strict'] as const) {
       const confirm = vi.fn(async () => false)
       const broker = new AgentToolAuthorizationBroker({
         getMode: () => mode,
-        needsConfirmation: () => mode === 'strict' || mode === 'categorized',
+        needsConfirmation: () => mode === 'strict',
         requestConfirmation: confirm,
       })
       const answer = await broker.authorizeInternalTool({
@@ -299,9 +299,7 @@ it('applies the four authorization modes to a single, six-entry, large directory
         executionPolicy: policy,
       })
       const guarded = index > 0
-      expect(answer.behavior).toBe(
-        guarded || mode === 'strict' || mode === 'categorized' ? 'deny' : 'allow',
-      )
+      expect(answer.behavior).toBe(guarded || mode === 'strict' ? 'deny' : 'allow')
       if (guarded && mode === 'auto') {
         expect(confirm).not.toHaveBeenCalled()
         expect(answer.reason).toContain('AI 审核拒绝')

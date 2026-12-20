@@ -42,7 +42,7 @@ import type { AgentEventHandler, AgentSendOptions, IAgentBackend } from './types
 import { CodexAppServer, type CodexMessage } from './codex-app-server'
 import { CodexThreadTools } from './codex-thread-tools'
 import { EDITOR_WRITE_GUIDANCE, agentImageOutputGuidance } from './editor-write-guidance'
-import { MACHINE_ACCESS_GUIDANCE } from './machine-access-guidance'
+import { MACHINE_ACCESS_GUIDANCE, LIMITED_ACCESS_GUIDANCE } from './machine-access-guidance'
 import {
   CodexRuntimeError,
   assertCodexPermissionBoundary,
@@ -329,10 +329,12 @@ export class LocalCodexBackend implements IAgentBackend {
       const fullAccess = !!authority && authority.level === 'full' && !authority.memoryOnly
       this.ownerFullAccess = fullAccess
       const commandAbort =
-        brokeredCommand && (fullAccess || process.platform === 'darwin')
+        machine?.automaticProject ||
+        (brokeredCommand && (fullAccess || process.platform === 'darwin'))
           ? new AbortController()
           : undefined
       this.commandAbort = commandAbort
+      if (machine?.automaticProject) this.context.abortSignal = commandAbort?.signal
       const macRunner =
         authority && commandAbort && !fullAccess
           ? createMacOwnerCommandRunner(authority, commandAbort.signal)
@@ -617,6 +619,9 @@ export class LocalCodexBackend implements IAgentBackend {
                   : this.nativeToolsAllowed
                     ? '当前允许使用 Codex 原生命令与补丁工具处理文件；它们的授权同样由 Studio 宿主处理，被拒绝后停止。'
                     : '当前作用域或权限模式不允许原生命令或补丁写入，只使用本次开放的 Studio MCP 工具；需要原生命令的任务请说明限制，不能绕过。')),
+          !machine && !fullLocal && !global && this.context.nativeMcp
+            ? LIMITED_ACCESS_GUIDANCE
+            : '',
           this.nativeToolsAllowed
             ? EDITOR_WRITE_GUIDANCE
             : '目录整理使用 editor_mkdir、editor_move；先列出文件并说明方案，再一次提交搬移清单。',
@@ -1186,7 +1191,13 @@ export class LocalCodexBackend implements IAgentBackend {
    * one into the running turn before declining, so the Agent can change course or explain it.
    */
   private async explainDenial(result: { behavior: string; reason?: string }): Promise<void> {
-    if (result.behavior !== 'deny' || !result.reason || result.reason.startsWith('用户拒绝')) return
+    if (
+      result.behavior !== 'deny' ||
+      !result.reason ||
+      result.reason.startsWith('用户拒绝') ||
+      /(?:^| · )USER_DECLINED\b/.test(result.reason)
+    )
+      return
     if (!this.active || this.cancelled || !this.server || !this.sessionId || !this.turnId) return
     await this.server
       .request('turn/steer', {

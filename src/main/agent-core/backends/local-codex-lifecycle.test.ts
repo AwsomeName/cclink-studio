@@ -346,7 +346,7 @@ describe('Codex lifecycle and authorization', () => {
     },
   )
 
-  it('follows the My Space grant per run: full access, then back to the workspace', async () => {
+  it('checks approvals and scope on every run for My Space and automatic local projects', async () => {
     const { backend, host } = fixture()
     host.authorizeClassifiedTool.mockResolvedValue({ behavior: 'allow' })
     const grant = { protectedRoots: ['/studio-data'] }
@@ -366,6 +366,7 @@ describe('Codex lifecycle and authorization', () => {
     }
     for (const [method, machineAccess, sandbox] of [
       ['thread/start', grant, 'danger-full-access'],
+      ['thread/resume', { ...grant, automaticProject: true }, 'danger-full-access'],
       ['thread/resume', undefined, 'workspace-write'],
     ] as const) {
       fake.messages = []
@@ -657,7 +658,7 @@ describe('Codex lifecycle and authorization', () => {
   it('forces native patch deletion confirmation in the real default permission mode', async () => {
     const confirmation = vi.fn(async () => false)
     const realHost = new McpToolHost({
-      getMode: () => 'auto-except-destructive',
+      getMode: () => 'strict',
       needsConfirmation: () => false,
       requestConfirmation: confirmation,
     })
@@ -907,6 +908,9 @@ describe('Codex lifecycle and authorization', () => {
   it.each([
     ['AI 审核拒绝：范围过大', true],
     ['用户拒绝了操作：Bash', false],
+    ['USER_DECLINED 本人拒绝了这条命令，不要重试', false],
+    ['AI_TIMEOUT 审核超时 · USER_DECLINED 本人拒绝了本次操作，不要重试', false],
+    ['USER_TIMEOUT 审批已失效，命令未执行', true],
   ])('steers the reason into the turn before declining: %s', async (reason, steered) => {
     const { backend, host } = fixture()
     host.authorizeSdkTool.mockResolvedValue({ behavior: 'deny', reason } as never)

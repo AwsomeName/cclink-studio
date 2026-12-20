@@ -102,7 +102,7 @@ try {
       lastWorkspacePath: project,
       recentWorkspacePaths: [project],
       componentSetupPageSeenVersion: 2,
-      permissionMode: 'auto-except-destructive',
+      permissionMode: 'auto',
     }),
   )
   page = (await studio.launch()).page

@@ -137,7 +137,7 @@ it('runs command escapes at full access without a card (ADR 0055)', async () => 
   expect(confirmation).not.toHaveBeenCalled()
 })
 it('lets full access ignore the Studio mode while other levels keep their limits', async () => {
-  for (const studio of ['auto', 'auto-except-destructive', 'categorized', 'strict'] as const) {
+  for (const studio of ['auto', 'strict'] as const) {
     mode = studio
     for (const desk of [false, true]) {
       auth.affairId = desk ? undefined : 'task'
@@ -226,7 +226,7 @@ it('uses desk and protected boundaries before confirmation, while allowing direc
   expect(confirmation).not.toHaveBeenCalled()
 })
 
-it.each(['auto', 'auto-except-destructive', 'strict', 'categorized'] as const)(
+it.each(['auto', 'strict'] as const)(
   'admits scripts without a card only at full access, desk or worker, in %s',
   async (studioMode) => {
     mode = studioMode
@@ -288,7 +288,7 @@ it.each(OWNER_AFFAIR_TOOLS)(
         },
         executionPolicy: null,
       })
-    for (const studio of ['strict', 'categorized', 'auto', 'auto-except-destructive'] as const) {
+    for (const studio of ['strict', 'auto'] as const) {
       mode = studio
       for (const level of ['ask', 'edits', 'delegate', 'full'] as const) {
         auth.level = level

@@ -145,7 +145,7 @@ describe('remote tools use the Studio authorization broker', () => {
     )
   })
 
-  it.each<PermissionMode>(['auto', 'auto-except-destructive'])(
+  it.each<PermissionMode>(['auto'])(
     'continuously permits ordinary work in %s and truthfully marks app decisions',
     async (mode) => {
       const { handle, event, request, tool } = await setup(mode)
@@ -191,7 +191,7 @@ describe('remote tools use the Studio authorization broker', () => {
     { input: { command: 'pwsh -Command Remove-Item canary' } },
     { tool: 'NotebookEdit', input: { notebook_path: '/srv/project/a.ipynb', edit_mode: 'delete' } },
   ])('retains a human decision for unsafe or incomplete evidence: %j', async (extra) => {
-    const { handle, event, request, tool } = await setup('auto-except-destructive')
+    const { handle, event, request, tool } = await setup('auto')
     await handle(event(extra))
     expect(request).not.toHaveBeenCalled()
     expect(tool()).toMatchObject({
@@ -224,14 +224,14 @@ describe('remote tools use the Studio authorization broker', () => {
     await handle(event())
     await handle(event({ tool_use_id: 'delete', input: { command: 'rm canary' } }))
     expect(request).not.toHaveBeenCalled()
-    permissions.setMode('auto-except-destructive')
+    permissions.setMode('auto')
     await vi.waitFor(() => expect(tool()).toMatchObject({ tool: { requiresApproval: false } }))
     expect(tool('delete')).toMatchObject({ tool: { requiresApproval: true } })
     expect(request).toHaveBeenCalledOnce()
   })
 
-  it('permits reads but asks for writes in categorized mode', async () => {
-    const { handle, event, request, tool } = await setup('categorized')
+  it('asks for reads and writes in strict mode', async () => {
+    const { handle, event, request, tool } = await setup('strict')
     await handle(event({ tool: 'Read', input: { file_path: '/srv/project/a' } }))
     await handle(
       event({
@@ -240,7 +240,7 @@ describe('remote tools use the Studio authorization broker', () => {
         input: { file_path: '/srv/project/a', content: 'x' },
       }),
     )
-    expect(request).toHaveBeenCalledOnce()
+    expect(request).not.toHaveBeenCalled()
     expect(tool('write')).toMatchObject({ tool: { requiresApproval: true } })
   })
 

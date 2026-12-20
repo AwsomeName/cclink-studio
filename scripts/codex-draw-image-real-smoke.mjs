@@ -23,7 +23,7 @@ await writeFile(
     lastWorkspacePath: workspace,
     recentWorkspacePaths: [workspace],
     componentSetupPageSeenVersion: 99,
-    permissionMode: 'auto-except-destructive',
+    permissionMode: 'auto',
   }),
 )
 

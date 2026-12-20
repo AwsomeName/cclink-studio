@@ -74,3 +74,30 @@ it('drops the grant from every restricted run', () => {
       retainMachineAccess('chat-1', { machineAccess, ...restriction } as never),
     ).toBeUndefined()
 })
+
+it('requires explicit automatic scope, keeps My Space independent and drops non-interactive grants', async () => {
+  const workspace = { kind: 'local' as const, path: join(root, 'project') }
+  const conversationId = 'agent-123-abc'
+  const input = { workspace, conversationId, enabled: () => false }
+  expect(await issue(input)).toBeUndefined()
+  const automaticProjects = () => true
+  expect(await issue({ conversationId, enabled: () => false, automaticProjects })).toBeUndefined()
+  expect(
+    await issue({ ...input, automaticProjects, conversationId: 'owner-desk-a' }),
+  ).toBeUndefined()
+  const machineAccess = await issue({ ...input, automaticProjects })
+  expect(machineAccess).toEqual({ protectedRoots: [join(root, 'data')], automaticProject: true })
+  const ctx = { machineAccess, workspaceRef: workspace, interactiveLocalMessage: true as const }
+  expect(retainMachineAccess(conversationId, ctx)).toBe(machineAccess)
+  for (const restrictions of [
+    { interactiveLocalMessage: undefined },
+    { automaticRuntime: true },
+    { allowedTools: [] },
+    { workspaceRef: { kind: 'global' as const } },
+    { disableBuiltinTools: true },
+    { ownerExecutionId: 'worker' },
+  ]) {
+    expect(retainMachineAccess(conversationId, { ...ctx, ...restrictions })).toBeUndefined()
+  }
+  expect(retainMachineAccess('internal-ai-review-123', ctx)).toBeUndefined()
+})

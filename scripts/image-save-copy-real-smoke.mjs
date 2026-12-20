@@ -60,7 +60,7 @@ await writeFile(
     lastWorkspacePath: workspace,
     recentWorkspacePaths: [workspace],
     componentSetupPageSeenVersion: 99,
-    permissionMode: 'auto-except-destructive',
+    permissionMode: 'auto',
   }),
 )
 await writeFile(join(workspace, 'README.md'), '# Image Save/Copy Acceptance Workspace\n')

@@ -1,3 +1,4 @@
+import { automaticAccessRisk } from './automatic-access-policy'
 import { commandCard, isWorkspaceCommand } from './workspace-command'
 import { sanitizeDiagnosticText } from '../../../shared/diagnostics'
 import { sourceDenial } from './space-source-protection'
@@ -210,6 +211,7 @@ export class AgentToolAuthorizationBroker {
   private async confirmWorkspaceCommand(
     input: ToolConfirmationInput,
     signal?: AbortSignal,
+    manual = false,
   ): Promise<ToolAuthorizationResult> {
     const deny = (reason: string): ToolAuthorizationResult => ({ behavior: 'deny', reason })
     const allow = (reason: string): ToolAuthorizationResult => ({
@@ -219,9 +221,17 @@ export class AgentToolAuthorizationBroker {
     })
     const mode = this.currentMode()
     let review = ''
-    if (mode === 'auto') {
+    if (mode === 'auto' && !manual) {
       const row = await this.permissionController.reviews?.review(
-        { ...input, summary: [{ label: '操作', value: '工作空间命令' }] },
+        {
+          ...input,
+          summary: [
+            {
+              label: '操作',
+              value: input.machineAccess ? '全机 · ' + input.toolName : '工作空间命令',
+            },
+          ],
+        },
         signal,
       )
       if (signal?.aborted || mode !== this.currentMode())
@@ -232,7 +242,12 @@ export class AgentToolAuthorizationBroker {
         return deny('REVIEW_BLOCKED ' + reason + '，请检查后重新申请')
       review = (row?.failure === 'timeout' ? 'AI_TIMEOUT' : 'AI_NOT_APPROVED') + ' ' + reason
     }
-    const summary = commandCard(input.params, input.workspaceRoot)
+    const summary = commandCard(
+      input.params,
+      input.workspaceRoot,
+      input.machineAccess,
+      input.machineAccess && input.toolName !== 'Bash' && input.toolName !== 'workspace_command',
+    )
     if (!summary)
       return deny(review + ' CARD_UNSAFE 操作过长或含敏感信息，请移除敏感参数或拆分后重新申请')
     if (review) summary.push({ label: '审核', value: review })
@@ -248,6 +263,11 @@ export class AgentToolAuthorizationBroker {
     )
     const prefix = review ? review + ' · ' : ''
     const control = input.toolName === 'workspace_process'
+    const file =
+      input.machineAccess &&
+      input.toolName !== 'Bash' &&
+      input.toolName !== 'workspace_command' &&
+      !control
     if (signal?.aborted || decision === 'cancelled')
       return deny(prefix + 'RUN_CANCELLED 运行已取消')
     if (mode !== this.currentMode() || decision === 'mode-changed')
@@ -256,16 +276,20 @@ export class AgentToolAuthorizationBroker {
     if (decision === 'denied')
       return deny(
         prefix +
-          (control
-            ? 'USER_DECLINED 本人拒绝了本次进程操作，不要重试'
-            : 'USER_DECLINED 本人拒绝了这条命令，不要重试'),
+          (file
+            ? 'USER_DECLINED 本人拒绝了本次操作，不要重试'
+            : control
+              ? 'USER_DECLINED 本人拒绝了本次进程操作，不要重试'
+              : 'USER_DECLINED 本人拒绝了这条命令，不要重试'),
       )
     if (decision === 'timeout')
       return deny(
         prefix +
-          (control
-            ? 'USER_TIMEOUT 审批已失效，本次进程操作未执行'
-            : 'USER_TIMEOUT 审批已失效，命令未执行'),
+          (file
+            ? 'USER_TIMEOUT 审批已失效，本次操作未执行'
+            : control
+              ? 'USER_TIMEOUT 审批已失效，本次进程操作未执行'
+              : 'USER_TIMEOUT 审批已失效，命令未执行'),
       )
     return deny(prefix + 'WINDOW_CLOSED 确认窗口不可用，本次操作未执行')
   }
@@ -430,6 +454,42 @@ export class AgentToolAuthorizationBroker {
       return this.authorizeOwner(request, annotations, plan)
     if (this.hasFullLocalAccess(context) && !executionPolicy?.humanOnly)
       return { behavior: 'allow', confirmationGranted: true }
+    const workspace = context.trustedWorkspace
+    if (
+      workspace?.kind === 'local' &&
+      workspace.machineAccess?.automaticProject &&
+      !executionPolicy?.humanOnly &&
+      this.currentMode() === 'auto'
+    ) {
+      const risk = await automaticAccessRisk(
+        toolName,
+        params,
+        workspace.rootPath,
+        workspace.machineAccess,
+      )
+      if (context.abortSignal?.aborted || this.currentMode() !== 'auto')
+        return { behavior: 'deny', reason: '本轮已取消或权限已变更' }
+      if (risk?.decision === 'deny') return { behavior: 'deny', reason: risk.reason }
+      if (risk || (!plan.allowed && toolName === 'Bash')) {
+        const reason = risk?.reason ?? plan.reason
+        return this.confirmWorkspaceCommand(
+          {
+            conversationId: context.conversationId,
+            runId: context.agentRunId ?? undefined,
+            toolName,
+            params,
+            workspaceRoot: workspace.rootPath,
+            machineAccess: true,
+            riskLevel: risk?.decision === 'manual' ? 'destructive' : plan.riskLevel,
+            reason,
+            guard: reason,
+            allowAlways: false,
+          },
+          context.abortSignal,
+          risk?.decision === 'manual',
+        )
+      }
+    }
     if (plan.allowed) return { behavior: 'allow' }
     const outcome = await this.confirm(
       {
@@ -534,7 +594,7 @@ export class AgentToolAuthorizationBroker {
       const workerAuto =
         fullAccess &&
         (fullLocal || ((command || !executionPolicy?.requireConfirmation) && !owner.confirm))
-      const studioAsks = !fullAccess && (mode === 'strict' || (mode === 'categorized' && !read))
+      const studioAsks = !fullAccess && mode === 'strict'
       const levelAsks =
         authority.level === 'ask' ||
         (authority.level === 'delegate' && !read) ||
@@ -637,9 +697,7 @@ export class AgentToolAuthorizationBroker {
     return {
       riskLevel,
       requireConfirmation:
-        (mode !== 'auto' && mode !== 'auto-except-destructive') ||
-        riskLevel === 'destructive' ||
-        deleteKillReason !== null,
+        mode !== 'auto' || riskLevel === 'destructive' || deleteKillReason !== null,
       allowAlways: false,
       ...(reason ? { reason } : {}),
       guard: deleteKillReason ?? '工具风险分类：' + riskLevel,
@@ -675,6 +733,8 @@ export class AgentToolAuthorizationBroker {
       request.authorizationId,
       request.context.nativeMcp ? 'native-mcp' : '',
       ...(isOwnerConversationId(request.context.conversationId) ||
+      (request.context.trustedWorkspace?.kind === 'local' &&
+        request.context.trustedWorkspace.machineAccess?.automaticProject) ||
       request.toolName.startsWith('mcp__')
         ? [createHash('sha256').update(JSON.stringify(request.params)).digest('hex')]
         : []),
@@ -746,8 +806,19 @@ export class AgentToolAuthorizationBroker {
 
     // 内置 WebFetch 只读抓取在所有权限模式下直接放行，不按 URL 逐次确认。
     // 仅匹配 SDK 精确工具名；同名外部 MCP 仍需单独授权。
-    if (request.toolName === 'WebFetch' && !isOwnerConversationId(request.context.conversationId))
+    if (request.toolName === 'WebFetch' && !ownerSession) {
+      const workspace = request.context.trustedWorkspace
+      if (workspace?.kind === 'local' && workspace.machineAccess?.automaticProject) {
+        const risk = await automaticAccessRisk(
+          request.toolName,
+          request.params,
+          workspace.rootPath,
+          workspace.machineAccess,
+        )
+        if (risk) return { behavior: 'deny', reason: risk.reason }
+      }
       return { behavior: 'allow' }
+    }
 
     // Bash 按命令内容判定删除/终止类（ADR 0020）：命中才映射为 destructive 注解。
     const deleteKillReason = deleteKillReasonFor(request.toolName, request.params)
@@ -810,10 +881,6 @@ export class AgentToolAuthorizationBroker {
    *
    * - 删除/终止类（deleteKillReason）在所有模式下逐次确认，且不可「始终允许」、
    *   不可被任务预授权（authorizationSatisfied）豁免。
-   * - `auto-except-destructive` 模式：除删除/终止类与产品级 requireConfirmation 守卫外
-   *   自动放行（含自声明 destructive 但非删除/终止的工具，如 browser_evaluate）。
-   * - 旧三模式（auto/categorized/strict）维持原语义：destructive 注解下限 +
-   *   PermissionManager.needsConfirmation 的模式判定。
    */
   private planConfirmation(input: {
     toolName: string
@@ -823,12 +890,10 @@ export class AgentToolAuthorizationBroker {
     fallbackReason?: string
     useRememberedDecision?: boolean
   }): ConfirmationPlan {
-    const guardedMode = this.currentMode() === 'auto-except-destructive'
     const deleteKillReason = deleteKillReasonFor(input.toolName, input.params)
     const riskLevel = input.executionPolicy?.riskLevel ?? riskLevelFor(input.annotations)
 
-    const destructiveFloor =
-      deleteKillReason !== null || (!guardedMode && riskLevel === 'destructive')
+    const destructiveFloor = deleteKillReason !== null || riskLevel === 'destructive'
     if (input.executionPolicy?.humanOnly)
       return { allowed: false, riskLevel, reason: input.executionPolicy.reason, allowAlways: false }
     if (input.executionPolicy?.authorizationSatisfied === true && !destructiveFloor) {
@@ -837,11 +902,13 @@ export class AgentToolAuthorizationBroker {
 
     const mandatoryConfirmation =
       destructiveFloor || input.executionPolicy?.requireConfirmation === true
-    const modeConfirmation = guardedMode
-      ? false
-      : this.permissionController.needsConfirmation(input.toolName, input.annotations, {
-          useRememberedDecision: input.useRememberedDecision,
-        })
+    const modeConfirmation = this.permissionController.needsConfirmation(
+      input.toolName,
+      input.annotations,
+      {
+        useRememberedDecision: input.useRememberedDecision,
+      },
+    )
     if (!mandatoryConfirmation && !modeConfirmation) {
       return { allowed: true, riskLevel }
     }

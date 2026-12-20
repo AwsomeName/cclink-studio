@@ -784,3 +784,38 @@ it('never assigns a newly saved Claude key to a missing legacy search account, i
     expect(web.getStatus().state).toBe('missing-key')
   }
 })
+
+it.each(['categorized', 'auto-except-destructive'])(
+  'migrates %s without widening access, including on restart',
+  async (permissionMode) => {
+    const file = join(tempDir, 'settings.json')
+    await writeFile(file, JSON.stringify({ permissionMode, autoProjectAccess: 'machine' }))
+    const service = createSettingsService()
+    await service.loadState()
+    expect(service.getAll()).toMatchObject({
+      permissionMode: 'strict',
+      autoProjectAccess: 'migrated',
+    })
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({
+      permissionMode: 'strict',
+      autoProjectAccess: 'migrated',
+    })
+    await service.set({ autoProjectAccess: 'workspace' })
+    const next = createSettingsService()
+    await next.loadState()
+    expect(next.getAll()).toMatchObject({
+      permissionMode: 'strict',
+      autoProjectAccess: 'workspace',
+    })
+  },
+)
+it('never expands an existing auto setting before opt-in', async () => {
+  await writeFile(join(tempDir, 'settings.json'), JSON.stringify({ permissionMode: 'auto' }))
+  const service = createSettingsService()
+  await service.loadState()
+  expect(service.getAll().autoProjectAccess).toBe('pending')
+  await service.set({ autoProjectAccess: 'machine' })
+  const next = createSettingsService()
+  await next.loadState()
+  expect(next.getAll().autoProjectAccess).toBe('machine')
+})

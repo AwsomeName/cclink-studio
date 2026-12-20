@@ -50,9 +50,12 @@ export function codexPermissionFacts(
     sandboxType: requested
       ? label(requestedSandbox, ['workspace-write', 'read-only', 'danger-full-access'])
       : label(sandbox.type, ['workspaceWrite', 'readOnly', 'dangerFullAccess', 'externalSandbox']),
-    networkAccess: flag(
-      requested ? config['sandbox_workspace_write.network_access'] : sandbox.networkAccess,
-    ),
+    // Full access does not use the workspace-write profile or report a network field.
+    networkAccess: (
+      requested ? requestedSandbox === 'danger-full-access' : sandbox.type === 'dangerFullAccess'
+    )
+      ? true
+      : flag(requested ? config['sandbox_workspace_write.network_access'] : sandbox.networkAccess),
     writableRootsCount: Array.isArray(roots) ? roots.length : label(roots, []),
     writableRootsMatchingCwd: matching(roots),
     runtimeRootsCount: Array.isArray(runtimeRoots) ? runtimeRoots.length : label(runtimeRoots, []),

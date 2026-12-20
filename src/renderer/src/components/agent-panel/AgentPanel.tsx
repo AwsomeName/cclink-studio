@@ -590,7 +590,16 @@ export function LocalAgentPanelController({
     [removePendingConfirmation],
   )
 
-  const machineAccess = useMachineAccess(activeConversationId)
+  const machineAccess = useMachineAccess(
+    activeConversationId,
+    activeWorkspaceRef,
+    ['codex', 'claude-local', 'claude-code'].includes(
+      (activeConversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING).kind,
+    ) &&
+      scope.kind === 'all' &&
+      !activeTabConversationTask,
+  )
+  const settingsLoading = useSettingsStore((s) => s.loading)
   const handleRoleChange = useCallback(
     async (role: AgentRoleSummary) => {
       const conversation = useAgentStore.getState().conversations[activeConversationId]
@@ -1209,6 +1218,57 @@ export function LocalAgentPanelController({
             : undefined,
         context: { activeWorkspaceRef, scope, activeTab, tabs, editorFiles },
         notices: [
+          ...(!settingsLoading &&
+          settings.autoProjectAccess === 'migrated' &&
+          permissionMode === 'strict'
+            ? [
+                {
+                  id: 'permission-migrated',
+                  tone: 'info' as const,
+                  title: '权限已迁移至严格模式',
+                  detail:
+                    '原「分类」和「除删除/终止外自动」已移除。你可以在输入框权限菜单切换到自动审批。',
+                  actions: [
+                    {
+                      id: 'ack-permission',
+                      label: '知道了',
+                      disabled: loading,
+                      onInvoke: () =>
+                        void useSettingsStore
+                          .getState()
+                          .updateSettings({ autoProjectAccess: 'workspace' }),
+                    },
+                  ],
+                },
+              ]
+            : []),
+          ...(!settingsLoading &&
+          !loading &&
+          !activeConversation.archivedAt &&
+          machineAccess?.project &&
+          settings.autoProjectAccess === 'pending'
+            ? [
+                {
+                  id: 'auto-project-scope',
+                  tone: 'info' as const,
+                  title: '允许自动模式访问全机？',
+                  detail:
+                    '普通本机对话将可跨项目读写、删除、执行命令并联网。风险操作由独立 AI 审批，高危操作由你决定。AI 可能误判，无法看到脚本内部的全部行为。Bot 和远端不扩权。',
+                  actions: [
+                    {
+                      id: 'enable',
+                      label: '启用全机自动审批',
+                      onInvoke: () => machineAccess.onChange(true),
+                    },
+                    {
+                      id: 'keep',
+                      label: '保留原范围',
+                      onInvoke: () => machineAccess.onChange(false),
+                    },
+                  ],
+                },
+              ]
+            : []),
           ...(!loading && !input && !activeConversation.archivedAt
             ? commandNotice(messages, (text) => {
                 setInput(text, activeConversationId)

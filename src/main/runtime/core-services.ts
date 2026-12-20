@@ -1688,6 +1688,9 @@ export async function bootstrapMainProcessServices(
         conversationId,
         workspace,
         enabled: () => runtime.settingsService!.getAll().personalSpaceFullAccess,
+        automaticProjects: () =>
+          runtime.permissionManager?.getMode() === 'auto' &&
+          runtime.settingsService!.getAll().autoProjectAccess === 'machine',
         personalPath: () =>
           runtime.workspaceStateService!.getFixedSpaces().personal?.workspacePath ?? null,
         protectedRoots: [app.getPath('userData')],

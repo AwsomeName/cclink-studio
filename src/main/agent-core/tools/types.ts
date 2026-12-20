@@ -34,9 +34,10 @@ export interface ToolDefinition {
 
 /**
  * ADR 0060: this run may use any path the macOS user can. Issued by the main process for one
- * user-sent message in My Space; IPC, tool inputs and session history can never provide it.
+ * user-sent local message; IPC, tool inputs and session history can never provide it.
  */
 export interface MachineAccessGrant {
+  automaticProject?: true
   /** Canonical folders Studio's own file tools may read but never write (Studio's userData). */
   protectedRoots: readonly string[]
 }

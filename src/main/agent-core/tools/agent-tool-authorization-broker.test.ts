@@ -39,14 +39,14 @@ describe('AgentToolAuthorizationBroker', () => {
       params: { command, cwd: '/workspace/a' },
     },
   })
-  it.each<PermissionMode>(['auto', 'auto-except-destructive', 'categorized', 'strict', 'full'])(
+  it.each<PermissionMode>(['auto', 'strict', 'full'])(
     'applies one policy to the entire sync command on both executors in %s mode',
     async (mode) => {
       const requestConfirmation = vi.fn(async () => true)
       const review = vi.fn(async () => ({ decision: 'deny', reason: '未授权删除' }))
       const broker = new AgentToolAuthorizationBroker({
         getMode: () => mode,
-        needsConfirmation: () => mode === 'strict' || mode === 'categorized',
+        needsConfirmation: () => mode === 'strict',
         requestConfirmation,
         reviews: { review } as unknown as import('./ai-review').AiReviews,
       })
@@ -130,7 +130,7 @@ describe('AgentToolAuthorizationBroker', () => {
     },
   )
 
-  it.each<PermissionMode>(['auto', 'categorized', 'strict', 'auto-except-destructive'])(
+  it.each<PermissionMode>(['auto', 'strict'])(
     'allows built-in WebFetch across URLs and runs without confirmation in %s mode',
     async (mode) => {
       const { broker, requestConfirmation } = createBroker({
@@ -261,8 +261,8 @@ describe('AgentToolAuthorizationBroker', () => {
     ).resolves.toMatchObject({ behavior: 'deny' })
   })
 
-  it('classifies SDK Bash by command: plain commands pass, delete commands confirm once', async () => {
-    const { broker, requestConfirmation } = createBroker({ mode: 'auto-except-destructive' })
+  it('enforces deletion confirmation even when base permission check allows ordinary commands', async () => {
+    const { broker, requestConfirmation } = createBroker({ mode: 'strict' })
 
     await expect(
       broker.authorizeSdkTool({ toolName: 'Bash', params: { command: 'pwd' }, context }),
@@ -371,7 +371,7 @@ describe('AgentToolAuthorizationBroker', () => {
   })
 })
 
-describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
+describe('AgentToolAuthorizationBroker approval floors', () => {
   it('auto-allows ordinary Bash in auto mode', async () => {
     const { broker, requestConfirmation } = createBroker({ mode: 'auto' })
     await expect(
@@ -380,8 +380,8 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
     expect(requestConfirmation).not.toHaveBeenCalled()
   })
 
-  it('keeps ordinary Bash confirmation in categorized and strict modes', async () => {
-    for (const mode of ['categorized', 'strict'] as const) {
+  it('keeps ordinary Bash confirmation in strict mode', async () => {
+    for (const mode of ['strict'] as const) {
       const { broker, requestConfirmation } = createBroker({ mode, needsConfirmation: true })
       await broker.authorizeSdkTool({
         toolName: 'Bash',
@@ -400,7 +400,7 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
     'xargs -I {} rm {}',
   ])('confirms reviewed shell regression: %s', async (command) => {
     const { broker, requestConfirmation } = createBroker({
-      mode: 'auto-except-destructive',
+      mode: 'strict',
       approved: false,
     })
     await expect(
@@ -411,7 +411,7 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
     )
   })
   it('auto-allows ordinary SDK tools including non-delete Bash without confirmation', async () => {
-    const { broker, requestConfirmation } = createBroker({ mode: 'auto-except-destructive' })
+    const { broker, requestConfirmation } = createBroker({ mode: 'auto' })
 
     await expect(
       broker.authorizeSdkTool({
@@ -438,7 +438,7 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
   })
 
   it('confirms delete/kill Bash and KillShell per call without always-allow', async () => {
-    const { broker, requestConfirmation } = createBroker({ mode: 'auto-except-destructive' })
+    const { broker, requestConfirmation } = createBroker({ mode: 'strict' })
 
     await broker.authorizeSdkTool({
       toolName: 'Bash',
@@ -470,8 +470,8 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
     )
   })
 
-  it('auto-allows annotation-destructive but non-delete tools like browser_evaluate', async () => {
-    const { broker, requestConfirmation } = createBroker({ mode: 'auto-except-destructive' })
+  it('retains the destructive floor for browser_evaluate in strict mode', async () => {
+    const { broker, requestConfirmation } = createBroker({ mode: 'strict' })
 
     await expect(
       broker.authorizeInternalTool({
@@ -481,8 +481,8 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
         executionPolicy: null,
         context,
       }),
-    ).resolves.toEqual({ behavior: 'allow' })
-    expect(requestConfirmation).not.toHaveBeenCalled()
+    ).resolves.toMatchObject({ behavior: 'allow', confirmationGranted: true })
+    expect(requestConfirmation).toHaveBeenCalledOnce()
   })
 
   it('does not show a card for annotation-destructive tools in auto mode', async () => {
@@ -498,8 +498,8 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
     expect(requestConfirmation).not.toHaveBeenCalled()
   })
 
-  it('confirms structured delete tools in guarded mode even when they are annotation-writes', async () => {
-    const { broker, requestConfirmation } = createBroker({ mode: 'auto-except-destructive' })
+  it('confirms structured delete tools in strict mode even when they are annotation-writes', async () => {
+    const { broker, requestConfirmation } = createBroker({ mode: 'strict' })
 
     await broker.authorizeInternalTool({
       toolName: 'cad_clear_cache',
@@ -513,8 +513,8 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
     )
   })
 
-  it('keeps module product guards (requireConfirmation) in guarded mode', async () => {
-    const { broker, requestConfirmation } = createBroker({ mode: 'auto-except-destructive' })
+  it('keeps module product guards (requireConfirmation) in strict mode', async () => {
+    const { broker, requestConfirmation } = createBroker({ mode: 'strict' })
 
     await broker.authorizeInternalTool({
       toolName: 'browser_click',
@@ -528,8 +528,8 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
     )
   })
 
-  it('does not duplicate confirmation for task-authorized actions in guarded mode', async () => {
-    const { broker, requestConfirmation } = createBroker({ mode: 'auto-except-destructive' })
+  it('does not duplicate confirmation for task-authorized actions in strict mode', async () => {
+    const { broker, requestConfirmation } = createBroker({ mode: 'strict' })
 
     await expect(
       broker.authorizeInternalTool({
@@ -544,7 +544,7 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
   })
 
   it('never lets task preauthorization waive the delete/kill floor', async () => {
-    const { broker, requestConfirmation } = createBroker({ mode: 'auto-except-destructive' })
+    const { broker, requestConfirmation } = createBroker({ mode: 'strict' })
 
     await broker.authorizeInternalTool({
       toolName: 'browser_clear_cookies',
@@ -558,8 +558,8 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
     )
   })
 
-  it('auto-allows read/write classified ACP tools but keeps destructive classified ones confirmed', async () => {
-    const { broker, requestConfirmation } = createBroker({ mode: 'auto-except-destructive' })
+  it('requires approval for both writes and destructive classified calls in strict mode', async () => {
+    const { broker, requestConfirmation } = createBroker({ mode: 'strict' })
 
     await expect(
       broker.authorizeClassifiedTool({
@@ -568,7 +568,7 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
         riskLevel: 'write',
         context,
       }),
-    ).resolves.toEqual({ behavior: 'allow' })
+    ).resolves.toMatchObject({ behavior: 'allow', confirmationGranted: true })
 
     await expect(
       broker.authorizeClassifiedTool({
@@ -578,7 +578,7 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
         context,
       }),
     ).resolves.toMatchObject({ behavior: 'allow', confirmationGranted: true })
-    expect(requestConfirmation).toHaveBeenCalledOnce()
+    expect(requestConfirmation).toHaveBeenCalledTimes(2)
   })
 
   it('auto-allows a Codex file patch in auto mode but denies deletions without a reviewer', async () => {
@@ -606,7 +606,7 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
     expect(requestConfirmation).not.toHaveBeenCalled()
   })
 
-  it.each<PermissionMode>(['categorized', 'strict'])(
+  it.each<PermissionMode>(['strict'])(
     'keeps confirming classified writes in %s mode',
     async (mode) => {
       const { broker, requestConfirmation } = createBroker({ mode })
@@ -622,8 +622,8 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
     },
   )
 
-  it('keeps the scheduled-task read-only policy unaffected by guarded mode', async () => {
-    const { broker } = createBroker({ mode: 'auto-except-destructive' })
+  it('keeps the scheduled-task read-only policy unaffected by strict mode', async () => {
+    const { broker } = createBroker({ mode: 'strict' })
 
     await expect(
       broker.authorizeInternalTool({
@@ -647,8 +647,8 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
     ).resolves.toMatchObject({ behavior: 'deny', reason: expect.stringContaining('定时任务') })
   })
 
-  it('keeps unknown SDK tools denied in guarded mode', async () => {
-    const { broker } = createBroker({ mode: 'auto-except-destructive' })
+  it('keeps unknown SDK tools denied in strict mode', async () => {
+    const { broker } = createBroker({ mode: 'strict' })
 
     await expect(
       broker.authorizeSdkTool({ toolName: 'FutureDangerousTool', params: {}, context }),

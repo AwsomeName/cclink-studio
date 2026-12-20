@@ -30,7 +30,7 @@ try {
   await writeFile(join(dirname(project), '保留.md'), 'keep')
   await writeFile(facts, JSON.stringify({ project, port: server.address().port }))
   const bot = await page.evaluate(async () => {
-    await window.cclinkStudio.agent.setPermissionMode('auto-except-destructive')
+    await window.cclinkStudio.agent.setPermissionMode('auto')
     return window.cclinkStudio.ownerProfiles.create({
       name: '运维员',
       level: 'full',

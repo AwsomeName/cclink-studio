@@ -537,9 +537,6 @@ export class AgentBridge {
       )
       const ownerSession = desk?.session ?? context?.ownerSession
       if (desk) ownerNotes = await this.ownerIdentity!.notes(desk.session, message, conversationId)
-      const machineAccess =
-        workTask || desk || ownerSession ? undefined : retainMachineAccess(conversationId, context)
-      this.conversationFileScopes.set(conversationId, machineAccess ? 'machine' : 'workspace')
       const studioContext =
         workTask?.contextText ??
         (desk && ownerNotes
@@ -586,6 +583,20 @@ export class AgentBridge {
         sendPlan.workspaceKey,
         runId,
       )
+      // Recheck after the run lock is held. Settings may have changed during IPC preparation.
+      const grant =
+        workTask || desk || ownerSession ? undefined : retainMachineAccess(conversationId, context)
+      const machineAccess =
+        grant?.automaticProject &&
+        (settings.permissionMode !== 'auto' ||
+          settings.autoProjectAccess !== 'machine' ||
+          !['codex', 'claude-code', 'claude-local'].includes(effectiveRuntime.kind) ||
+          !!browserTask ||
+          sendPlan.options.forceVisibleBrowser ||
+          this.runtime.getScope(conversationId).kind !== 'all')
+          ? undefined
+          : grant
+      this.conversationFileScopes.set(conversationId, machineAccess ? 'machine' : 'workspace')
       await context?.onRunPrepared?.({
         conversationId,
         runId,

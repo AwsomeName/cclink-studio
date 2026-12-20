@@ -12,7 +12,7 @@ export const PERMISSION_MODE_OPTIONS: PermissionModeOption[] = [
   {
     value: 'auto',
     label: '自动（AI 自评）',
-    description: '常规操作直接放行，有风险的由 AI 审核。本机 Codex 工作区命令可转本人确认',
+    description: '可启用跨项目读写与联网。风险操作由 AI 审批，高危操作由你决定',
     color: '#22c55e',
   },
   {
@@ -20,18 +20,6 @@ export const PERMISSION_MODE_OPTIONS: PermissionModeOption[] = [
     label: '完全访问',
     description: '本机和远程 Agent、Bot 自动执行，无需审批或答题。可跨项目读写、删除和联网',
     color: '#ef4444',
-  },
-  {
-    value: 'auto-except-destructive',
-    label: '除删除/终止外自动',
-    description: '常规操作自动放行；删除、终止及额外风险仍需确认',
-    color: '#f97316',
-  },
-  {
-    value: 'categorized',
-    label: '分类',
-    description: '写入和高风险操作需要确认',
-    color: '#eab308',
   },
   {
     value: 'strict',
@@ -43,7 +31,8 @@ export const PERMISSION_MODE_OPTIONS: PermissionModeOption[] = [
 
 export function getPermissionModeOption(mode: PermissionMode): PermissionModeOption {
   return (
-    PERMISSION_MODE_OPTIONS.find((option) => option.value === mode) ?? PERMISSION_MODE_OPTIONS[0]
+    PERMISSION_MODE_OPTIONS.find((option) => option.value === mode) ??
+    PERMISSION_MODE_OPTIONS.find((option) => option.value === 'strict')!
   )
 }
 

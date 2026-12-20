@@ -139,3 +139,5 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0076 本机 Codex 交互命令的单次确认](0076-codex-interactive-command-approval.md) 已接受。普通沙箱命令统一审批，自动审核未通过时可由本人单次确认。
 
 - [0077 Agent 独立标签沿用同站登录](0077-agent-site-login.md) 已接受，明确来源优先，未指定时复用项目同站登录。
+
+- [0078 三档权限与本机自动审批](0078-automatic-local-machine-access.md) 已接受。自动档可开启本机全机访问，保留独立风险审批。

@@ -15,7 +15,7 @@ export function AgentPermissionModeMenu({
   onOpenChange,
   machineAccess,
 }: {
-  /** Present only for a plain conversation in My Space (ADR 0060). */
+  /** Local interactive conversation only. */
   machineAccess?: MachineAccessControl
   compact?: boolean
   mode?: PermissionMode
@@ -54,7 +54,7 @@ export function AgentPermissionModeMenu({
         anchorRef={anchorRef}
         open={isOpen}
         placement="top-start"
-        className="agent-composer-menu"
+        className="agent-composer-menu agent-permission-options"
         onRequestClose={() => setOpen(false)}
       >
         {!onChange ? (
@@ -84,7 +84,9 @@ export function AgentPermissionModeMenu({
           ))}
         {machineAccess && (
           <>
-            <div className="agent-composer-menu-title">文件范围 · 仅“我的空间”</div>
+            <div className="agent-composer-menu-title">
+              {machineAccess.project ? '自动档范围 · 普通本机项目' : '文件范围 · 仅“我的空间”'}
+            </div>
             <button
               role="switch"
               aria-checked={machineAccess.enabled}
@@ -100,8 +102,12 @@ export function AgentPermissionModeMenu({
                 <strong>全机访问：{machineAccess.enabled ? '已开启' : '已关闭'}</strong>
                 <em>
                   {machineAccess.enabled
-                    ? '可读写全机文件并联网；点击关闭'
-                    : '文件工具限“我的空间”；点击开启'}
+                    ? machineAccess.project
+                      ? '跨项目读写与联网，保留风险审批。点击恢复原范围'
+                      : '可读写全机文件并联网；点击关闭'
+                    : machineAccess.project
+                      ? '开启后可跨项目读写、删除和联网。AI 可能误判，无法看清脚本内部行为'
+                      : '文件工具限“我的空间”；点击开启'}
                 </em>
               </span>
               {machineAccess.enabled && <IconCheck size={11} />}

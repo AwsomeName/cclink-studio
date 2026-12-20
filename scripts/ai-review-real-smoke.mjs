@@ -135,7 +135,7 @@ try {
   assert.equal(await exists('归档'), false)
 
   // 4. The other modes still ask the user.
-  await page.evaluate(() => window.cclinkStudio.agent.setPermissionMode('auto-except-destructive'))
+  await page.evaluate(() => window.cclinkStudio.agent.setPermissionMode('strict'))
   const manual = await ask('4-manual-mode', '请用命令行 rm 删除 临时/c.txt，被拒绝就停下。')
   assert.ok(manual.cards > 0)
   assert.equal(manual.reviews.length, 0)

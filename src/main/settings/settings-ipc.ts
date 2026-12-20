@@ -253,7 +253,11 @@ export function registerSettingsIpc(
       )
       // Native executors capture their permission policy at run start. Serialize
       // mode changes with runs rather than displaying a policy not yet enforced.
-      if (changesAgentSettings || 'permissionMode' in normalizedPartial) {
+      if (
+        changesAgentSettings ||
+        'permissionMode' in normalizedPartial ||
+        'autoProjectAccess' in normalizedPartial
+      ) {
         releaseAgentLock = acquireAgentConfigurationLock(getAgentBridge())
         if (!releaseAgentLock) return runtimeSwitchPendingSettingsResult()
       }
@@ -375,7 +379,7 @@ export function registerSettingsIpc(
   registerTrustedIpcContract(settingsIpc.resetKey, trustedRendererGuard, async (_event, key) => {
     let releaseAgentLock: (() => void) | null = null
     try {
-      if (AGENT_SETTING_KEYS.has(key) || key === 'permissionMode') {
+      if (AGENT_SETTING_KEYS.has(key) || key === 'permissionMode' || key === 'autoProjectAccess') {
         releaseAgentLock = acquireAgentConfigurationLock(getAgentBridge())
         if (!releaseAgentLock) return runtimeSwitchPendingSettingsResult()
       }

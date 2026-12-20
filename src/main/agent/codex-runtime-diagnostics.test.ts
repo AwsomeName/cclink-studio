@@ -7,7 +7,24 @@ import {
   codexRpcError,
   assertCodexPermissionBoundary,
 } from '../agent-core/backends/codex-runtime-policy'
+import { codexPermissionFacts } from '../agent-core/backends/codex-permission-diagnostics'
 import { formatCodexDiagnostic } from '../../shared/codex-diagnostic-report'
+
+it('reports machine networking independently of unused workspace-write configuration', () => {
+  expect(
+    codexPermissionFacts(
+      {
+        sandbox: 'danger-full-access',
+        config: { 'sandbox_workspace_write.network_access': false },
+      },
+      '/project',
+      true,
+    ).networkAccess,
+  ).toBe(true)
+  expect(
+    codexPermissionFacts({ sandbox: { type: 'dangerFullAccess' } }, '/project').networkAccess,
+  ).toBe(true)
+})
 
 const fixture = vi.hoisted(() => ({
   missing: false,

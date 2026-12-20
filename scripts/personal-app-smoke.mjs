@@ -265,7 +265,7 @@ try {
     const base = JSON.parse(await readFile(settings, 'utf8'))
     await writeFile(
       settings,
-      JSON.stringify({ ...base, permissionMode: 'auto-except-destructive' }),
+      JSON.stringify({ ...base, permissionMode: 'auto' }),
     )
   }
   await launch()

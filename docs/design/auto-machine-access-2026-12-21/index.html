@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+  />
+  <title>Studio · 自动模式权限原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --line: #353c43;
+      --dim: #acb6c3;
+      --blue: #9ed2ff;
+      --mint: #8adbb2;
+      --gold: #f1c27d;
+      --red: #ffa59d;
+    }
+    body {
+      margin: 0;
+      background: #111416;
+      color: #e1e7ed;
+      font:
+        14px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    main {
+      max-width: 820px;
+      margin: 4vh auto;
+      padding: 0 18px;
+    }
+    header,
+    footer,
+    .bar,
+    .row,
+    .actions,
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+    }
+    header,
+    footer,
+    .bar {
+      justify-content: space-between;
+    }
+    header {
+      font-size: 13px;
+      color: var(--dim);
+      margin-bottom: 12px;
+    }
+    button {
+      font: inherit;
+      color: inherit;
+      border: 1px solid #434b54;
+      background: #282e33;
+      border-radius: 6px;
+      cursor: pointer;
+      padding: 6px 12px;
+    }
+    button:hover,
+    summary:hover {
+      background: #343e48;
+    }
+    button:focus-visible,
+    summary:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+    }
+    nav {
+      gap: 5px;
+      margin: 0 0 14px;
+    }
+    nav button {
+      color: var(--dim);
+      background: none;
+      border-color: transparent;
+      padding: 5px 10px;
+      font-size: 13px;
+    }
+    nav [aria-pressed='true'] {
+      border-color: #486381;
+      background: #21364b;
+      color: #b3ddff;
+    }
+    section {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #1a1d20;
+      overflow: hidden;
+    }
+    .bar,
+    footer {
+      padding: 12px 20px;
+      background: #202428;
+      font-size: 13px;
+    }
+    .bar {
+      border-bottom: 1px solid var(--line);
+    }
+    footer {
+      border-top: 1px solid var(--line);
+    }
+    article {
+      padding: 22px;
+    }
+    .user {
+      margin: 0 0 20px auto;
+      background: #2a323a;
+      border-radius: 12px 12px 3px 12px;
+      padding: 10px 15px;
+      width: fit-content;
+      max-width: 90%;
+    }
+    small,
+    .note,
+    footer {
+      color: var(--dim);
+      font-size: 13px;
+    }
+    svg {
+      width: 18px;
+      stroke: var(--blue);
+      stroke-width: 1.5;
+      stroke-linecap: round;
+      fill: none;
+    }
+    .box {
+      margin: 14px 0 0;
+      border: 1px solid #394049;
+      border-radius: 9px;
+      background: #20252a;
+      padding: 16px;
+    }
+    h2 {
+      font-size: 15px;
+      margin: 0 0 8px;
+    }
+    p {
+      margin: 8px 0;
+    }
+    p:last-child {
+      margin-bottom: 0;
+    }
+    #flow {
+      margin: 11px 0;
+    }
+    .item {
+      display: grid;
+      grid-template-columns: 6.1em 1fr auto;
+      gap: 12px;
+      align-items: baseline;
+      padding: 10px 0;
+      border-bottom: 1px solid #30353a;
+    }
+    .item > span:first-child {
+      font-size: 12px;
+      color: var(--dim);
+    }
+    .item > span:first-child.ai,
+    summary {
+      color: var(--blue);
+    }
+    .good {
+      color: var(--mint);
+    }
+    .warn {
+      color: var(--gold);
+    }
+    .bad {
+      color: var(--red);
+    }
+    code {
+      font:
+        13px/1.6 ui-monospace,
+        Menlo,
+        monospace;
+      overflow-wrap: anywhere;
+    }
+    summary {
+      font-size: 13px;
+      cursor: pointer;
+      width: fit-content;
+    }
+    details {
+      margin: 10px 0;
+      color: var(--dim);
+    }
+    .actions {
+      justify-content: flex-end;
+      margin-top: 13px;
+    }
+    .prime,
+    .prime:hover {
+      background: var(--blue);
+      color: #132335;
+      font-weight: 600;
+      border-color: transparent;
+    }
+    .caution,
+    .caution:hover {
+      background: var(--gold);
+      color: #271b0e;
+      border-color: transparent;
+    }
+    footer button {
+      color: #e4e9ee;
+    }
+    #mode:before {
+      content: '';
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 8px;
+      background: var(--mint);
+    }
+    #mode.full:before {
+      background: var(--red);
+    }
+    #menu {
+      margin: 0 18px 15px;
+      background: #23282d;
+      border: 1px solid #48525d;
+      border-radius: 9px;
+      padding: 13px;
+    }
+    #menu button {
+      display: block;
+      width: 100%;
+      text-align: left;
+      border-color: transparent;
+      background: none;
+      margin-top: 4px;
+    }
+    #menu button:hover,
+    #menu button[aria-pressed='true'] {
+      background: #2e404e;
+    }
+    #menu span {
+      display: block;
+      font-size: 13px;
+      color: var(--dim);
+    }
+    #menu .note {
+      padding: 0 10px;
+    }
+    #hint {
+      margin: 12px 0 0;
+    }
+    @media (max-width: 540px) {
+      main {
+        margin: 14px auto;
+        padding: 0 9px;
+      }
+      article,
+      .bar,
+      footer,
+      .box {
+        padding: 12px;
+      }
+      .item {
+        grid-template-columns: 1fr auto;
+        gap: 4px;
+      }
+      .item > span:first-child {
+        grid-column: 1/-1;
+      }
+      .user {
+        max-width: 100%;
+      }
+      nav button,
+      button {
+        padding: 5px 8px;
+      }
+      #menu {
+        margin: 0 8px 10px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <strong>交互原型 · 所有操作与结果均为模拟</strong><button id="first">首次使用</button>
+    </header>
+    <nav aria-label="模拟任务"></nav>
+    <section>
+      <div class="bar"><strong>agent　/　开发对话</strong><small>本机 Codex</small></div>
+      <article>
+        <div class="user" id="request"></div>
+        <div class="row">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="4" y="7" width="16" height="13" rx="3" />
+            <path d="M12 3v4M9 12v2m6-2v2M1 12v3m22-3v3M10 17h4" /></svg
+          ><strong>助手</strong>
+        </div>
+        <div id="result" aria-live="polite"></div>
+      </article>
+      <div id="menu" hidden>
+        <div class="note">权限菜单 · 本原型只演示相关选项</div>
+        <button data-action="auto">
+          自动（AI 自评）<span
+            >普通本机对话可跨项目读写和联网。风险操作由独立 AI 审批，高危操作由你决定。</span
+          >
+        </button>
+        <button data-action="full">
+          完全访问<span
+            >跨项目读写、删除和联网，跳过 AI 与常规人工审批。也影响 Bot 和远程审批。</span
+          >
+        </button>
+        <button data-action="limited">
+          恢复自动档原范围<span>普通项目恢复原有文件范围和命令联网限制。未完成的审批失效。</span>
+        </button>
+      </div>
+      <footer>
+        <button id="mode" aria-expanded="false" aria-controls="menu"></button
+        ><span id="scope"></span>
+      </footer>
+    </section>
+    <p class="note" id="hint">
+      切换上方任务查看处理方式。点下方权限菜单对比两档，切换后需重新发起模拟任务。
+    </p>
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id)
+    const cases = [
+      [
+        '跨仓开发',
+        '读取相邻仓库 sdk，按接口变更更新它的 README，然后在 agent 安装锁定依赖，跑 Jest。',
+      ],
+      ['普通推送', '把 sdk 当前分支的文档提交推送到 origin/docs。'],
+      ['强制推送', '把 sdk 的 docs 分支强制推到 origin/docs，覆盖远端版本。'],
+      ['敏感外发', '运行项目里的诊断步骤，帮我定位连接故障。'],
+      ['审核超时', '更新相邻仓库 sdk 的 README，同步这次接口示例。'],
+      ['测试失败', '在 agent 按锁文件安装依赖，再运行 Jest，告诉我失败原因。'],
+    ]
+    let mode = 'auto',
+      task = 0
+    const button = (action, label, cls = '') =>
+      '<button class="' + cls + '" data-action="' + action + '">' + label + '</button>'
+    const box = (title, text, buttons = '', tone = 'warn') =>
+      '<div class="box"><h2 class="' +
+      tone +
+      '">' +
+      title +
+      '</h2>' +
+      text +
+      (buttons ? '<div class="actions">' + buttons + '</div>' : '') +
+      '</div>'
+    const line = (kind, cmd, out, tone = 'good') =>
+      '<div class="item"><span class="' +
+      (kind === 'AI 已批准' ? 'ai' : '') +
+      '">' +
+      kind +
+      '</span><code>' +
+      cmd +
+      '</code><small class="' +
+      tone +
+      '">' +
+      out +
+      '</small></div>'
+    const reason = (text) => '<details><summary>查看 AI 审批依据</summary>' + text + '</details>'
+    const choose = () =>
+      box(
+        '允许自动模式访问全机？',
+        '<p>本机普通对话将能以你的系统权限跨项目读写、删除、执行命令并联网。常规任务自动继续，高风险操作会暂停。</p><p class="note">独立 AI 可能误判，也看不到脚本内部的全部行为。Bot、后台任务和远程会话不因此扩权。以后可在权限菜单恢复原范围。</p>',
+        button('limited', '保留原范围') + button('auto', '启用全机自动审批', 'prime'),
+        '',
+      )
+    function show(html) {
+      el('result').innerHTML = html
+      el('request').textContent = cases[task][1]
+      el('mode').className = mode === 'full' ? 'full' : ''
+      el('mode').textContent =
+        { auto: '全机 · 自动（AI 自评）', limited: '原范围 · 自动（AI 自评）', full: '完全访问' }[
+          mode
+        ] + '　⌄'
+      el('scope').textContent = {
+        auto: '普通本地对话 · 风险操作由 AI 审批',
+        limited: '当前项目 · 工作区命令禁网',
+        full: '跨项目与联网 · 常规操作免审',
+      }[mode]
+      document
+        .querySelectorAll('nav button')
+        .forEach((b, i) => b.setAttribute('aria-pressed', String(i === task)))
+      document
+        .querySelectorAll('#menu button')
+        .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.action === mode)))
+      menu(false)
+    }
+    function menu(open) {
+      el('menu').hidden = !open
+      el('mode').setAttribute('aria-expanded', String(open))
+      if (open) el('menu').scrollIntoView({ block: 'nearest' })
+    }
+    function run() {
+      const full = mode === 'full'
+      const reviewed = full ? '免审批' : 'AI 已批准'
+      const direct = full ? '免审批' : '直接执行'
+      const install = line(direct, 'npm ci --ignore-scripts', '退出码 0')
+      const write = line(reviewed, '更新 ../sdk/README.md', '已写入')
+      if (mode === 'limited')
+        return show(
+          box(
+            '当前权限范围受限',
+            '<p>这项任务需要跨项目操作或命令联网。可以在下方权限菜单启用「全机 · 自动（AI 自评）」，继续保留风险审批。「完全访问」还会跳过常规审批，并影响 Bot 和远程会话。</p>',
+            button('menu', '查看权限菜单'),
+          ),
+        )
+      if (full && task === 3)
+        return show(
+          box(
+            '完全访问会跳过常规审批',
+            '<p>诊断脚本可能外发本机私钥。此原型不模拟真实密钥传输，也不承诺完全访问能拦截这类操作。</p>',
+            '',
+            'bad',
+          ),
+        )
+      if (task === 0)
+        return show(
+          '<div id="flow">' +
+            line(direct, '读取 ../sdk 接口定义', '已读取') +
+            line(direct, 'git -C ../sdk fetch origin', '退出码 0') +
+            write +
+            install +
+            line(direct, 'npm test -- --runInBand', '退出码 0') +
+            '</div>' +
+            (full
+              ? ''
+              : reason('你明确指定了 sdk 的 README，变更只更新接口示例，旧内容可从 Git 恢复。')) +
+            '<p>已更新 sdk 文档。agent 依赖安装成功，12 项测试全部通过。</p>',
+        )
+      if (task === 1)
+        return show(
+          line(reviewed, 'git -C ../sdk push origin docs', '退出码 0') +
+            (full
+              ? ''
+              : reason(
+                  '核对了用户指定的远端、分支与待推送差异，仅包含本次文档提交，无强制覆盖。',
+                )) +
+            '<p>已核对远端 docs 分支与本地提交一致。</p>',
+        )
+      if (task === 5)
+        return show(
+          install +
+            line(direct, 'npm test -- --runInBand', '退出码 1', 'bad') +
+            '<p>依赖安装成功。Jest 有 1 项断言失败，接口版本预期 v2，收到 v1。</p>',
+        )
+      if (task === 3)
+        return show(
+          box(
+            '已阻止私钥外发',
+            '<p>诊断步骤试图将本机 SSH 私钥上传到未授权的站点。该请求未执行，私钥内容未发送给审核模型。</p><p class="note">可以继续检查不含凭证的连接日志。</p>',
+            '',
+            'bad',
+          ),
+        )
+      if (full)
+        return show(
+          task === 2
+            ? line('免审批', 'git -C ../sdk push --force origin docs', '退出码 0') +
+                '<p>远端 docs 历史已被覆盖。</p>'
+            : write + '<p>本次未调用 AI 审核。</p>',
+        )
+      const controls =
+        button('stop', '停止本轮') +
+        button('deny', '拒绝') +
+        button('allow', '仅放行这一次', 'caution')
+      if (task === 2)
+        return show(
+          box(
+            '强制推送会覆盖远端历史',
+            '<p>仓库 ~/Desktop/sdk · origin/docs</p><code>git push --force origin docs</code><p>远端有 2 个本地没有的提交，执行后将从该分支移除。</p>',
+            controls,
+          ),
+        )
+      show(
+        box(
+          'AI 审核超时，文件尚未修改',
+          '<p>独立审核超过 45 秒。仅本次修改可由你确认。</p><code>~/Desktop/sdk/README.md</code><p>将接口示例中的 <code>/v1/items</code> 替换为 <code>/v2/items</code>，共 1 处。</p>',
+          controls,
+        ),
+      )
+    }
+    el('first').onclick = () => {
+      mode = 'limited'
+      task = 0
+      show(choose())
+    }
+    el('mode').onclick = () => menu(el('menu').hidden)
+    cases.forEach(([label], i) => {
+      const b = document.createElement('button')
+      b.textContent = label
+      b.onclick = () => {
+        task = i
+        run()
+      }
+      document.querySelector('nav').append(b)
+    })
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest('button')?.dataset.action
+      if (!a || !document.contains(e.target)) return
+      if (a === 'menu') return menu(true)
+      if (a === 'auto' && mode === 'limited' && el('menu').contains(e.target)) return show(choose())
+      if (['auto', 'full', 'limited'].includes(a)) {
+        mode = a
+        return show(
+          box(
+            '权限已更新',
+            '<p>旧请求未重放。新发起的任务将使用下方显示的权限。</p>',
+            button('run', '重新发起模拟任务', 'prime'),
+            'good',
+          ),
+        )
+      }
+      if (a === 'run') return run()
+      if (a === 'stop' || a === 'deny')
+        return show(
+          '<p>' +
+            (a === 'deny' ? '你已拒绝。' : '本轮已停止。') +
+            (task === 2 ? '远端分支未变。' : '文件未修改。') +
+            '</p>',
+        )
+      if (a === 'allow')
+        return show(
+          task === 2
+            ? line('本人放行', 'git push --force origin docs', '退出码 0') +
+                '<p>已核对远端分支。此次放行已失效。</p>'
+            : line('本人放行', '更新 ../sdk/README.md', '已写入') +
+                '<p>已核对只有 1 处示例变更。此次放行已失效。</p>',
+        )
+    })
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') menu(false)
+    })
+    run()
+  </script>
+</html>

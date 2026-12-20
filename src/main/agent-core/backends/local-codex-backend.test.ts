@@ -59,7 +59,7 @@ describe.skipIf(process.env.CCLINK_CODEX_REAL_SMOKE !== '1')('real local Codex',
     const calls: string[] = []
     const confirmations: string[] = []
     const host = new McpToolHost({
-      getMode: () => 'auto-except-destructive',
+      getMode: () => 'strict',
       needsConfirmation: (_name, annotations) => annotations?.readOnlyHint !== true,
       requestConfirmation: async (input) => {
         confirmations.push(input.toolName)

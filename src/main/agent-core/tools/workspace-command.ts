@@ -113,12 +113,17 @@ export const workspaceCommandModule: ToolModule = {
 }
 
 // Only the active user's card sees the operation. Never use this as the persisted AI review summary.
-export function commandCard(params: Record<string, unknown>, root?: string) {
+export function commandCard(
+  params: Record<string, unknown>,
+  root?: string,
+  machine = false,
+  structured = false,
+) {
   const display = (s: string) => s.replaceAll(homedir() + '/', '~/')
   const command = display(
-    typeof params.command === 'string' ? params.command : JSON.stringify(params),
+    !structured && typeof params.command === 'string' ? params.command : JSON.stringify(params),
   )
-  const raw = display(String(params.workdir ?? '.'))
+  const raw = display(String(params.workdir ?? params.cwd ?? (machine ? root : undefined) ?? '.'))
   const location =
     raw.startsWith('/') || raw.startsWith('~/') ? raw : basename(root ?? '') + ' / ' + raw
   const safe = sanitizeDiagnosticText(command, 16384)
@@ -135,12 +140,17 @@ export function commandCard(params: Record<string, unknown>, root?: string) {
     return
   const rows = [
     { label: '工作目录', value: location },
-    { label: '限制', value: '仅本次，禁止联网、越界写入和修改受保护目录' },
+    {
+      label: '限制',
+      value: machine
+        ? '仅本次，全机访问，可跨项目读写和联网'
+        : '仅本次，禁止联网、越界写入和修改受保护目录',
+    },
   ]
   return [
     ...rows,
     ...(command.match(/[\s\S]{1,1024}/g) ?? []).map((value, i) => ({
-      label: i ? '续' : '命令',
+      label: i ? '续' : structured ? '操作参数' : '命令',
       value,
       monospace: true,
     })),

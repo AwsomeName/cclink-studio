@@ -231,7 +231,7 @@ describe('agent diagnostic report', () => {
       ],
       messages,
       backendState: 'streaming',
-      permissionMode: 'categorized',
+      permissionMode: 'strict',
       scope: { kind: 'browser', instanceId: 'tab-1' },
       browser: {
         tabId: 'tab-1',

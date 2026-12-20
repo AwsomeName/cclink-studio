@@ -1,3 +1,4 @@
+import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import { realpath } from 'node:fs/promises'
 import type { WorkspaceRef } from '../../shared/workspace-ref'
 import { isOwnerConversationId } from '../../shared/owner/profile'
@@ -16,6 +17,7 @@ export async function issuePersonalSpaceAccess(input: {
   conversationId: string
   workspace: WorkspaceRef
   enabled: () => boolean
+  automaticProjects?: () => boolean
   personalPath: () => string | null
   protectedRoots: string[]
 }): Promise<MachineAccessGrant | undefined> {
@@ -28,17 +30,14 @@ export async function issuePersonalSpaceAccess(input: {
     return undefined
   try {
     const personal = input.personalPath()
-    if (!personal || (await realpath(personal)) !== (await realpath(workspace.path)))
-      return undefined
-    if (!input.enabled()) {
-      console.info('[MachineAccess] 未签发：开关已关闭')
-      return undefined
-    }
+    const root = await realpath(workspace.path)
+    const personalSpace = !!personal && (await realpath(personal)) === root
+    if (!personalSpace && !ordinaryAgentChat(conversationId)) return undefined
     const protectedRoots = await Promise.all(
       input.protectedRoots.map((root) => resolveProjectedSymlinkTarget(root)),
     )
-    console.info('[MachineAccess] 已签发全机访问', { conversationId })
-    return { protectedRoots }
+    if (personalSpace) return input.enabled() ? { protectedRoots } : undefined
+    return input.automaticProjects?.() ? { protectedRoots, automaticProject: true } : undefined
   } catch {
     console.warn('[MachineAccess] 未签发：无法核对“我的空间”目录，按普通项目权限运行')
     return undefined
@@ -50,6 +49,14 @@ export function retainMachineAccess(
   conversationId: string,
   context: AgentSendMessageContext | undefined,
 ): MachineAccessGrant | undefined {
+  if (
+    context?.machineAccess?.automaticProject &&
+    (!ordinaryAgentChat(conversationId) ||
+      !context.interactiveLocalMessage ||
+      context.automaticRuntime ||
+      context.workspaceRef?.kind !== 'local')
+  )
+    return
   return isOwnerConversationId(conversationId) ||
     context?.ownerExecutionId ||
     context?.ownerSession ||

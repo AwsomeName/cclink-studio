@@ -1496,3 +1496,14 @@
   max-width: 720px;
   margin: 0 auto;
 }
+
+.agent-composer-menu.agent-permission-options {
+  width: 310px;
+  max-width: min(310px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+}
+.agent-composer-menu.agent-permission-options em {
+  white-space: normal;
+  line-height: 1.45;
+}

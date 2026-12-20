@@ -107,15 +107,12 @@ it.each(['timeout', 'run', 'mode'])('interrupts a stalled model on %s', async (k
   finish(yes)
   expect(reviews.list()[0].decision).toBe('deny')
 })
-it.each(['strict', 'categorized', 'auto-except-destructive'] as const)(
-  'retains %s cards',
-  async (mode) => {
-    const { run, card, model } = setup(mode)
-    await run()
-    expect(card).toHaveBeenCalledOnce()
-    expect(model).not.toHaveBeenCalled()
-  },
-)
+it.each(['strict'] as const)('retains %s cards', async (mode) => {
+  const { run, card, model } = setup(mode)
+  await run()
+  expect(card).toHaveBeenCalledOnce()
+  expect(model).not.toHaveBeenCalled()
+})
 it('keeps human-only cards', async () => {
   const { broker, card, model } = setup()
   await broker.authorizeInternalTool({
@@ -148,7 +145,7 @@ it('sets a damaged history aside instead of denying every later operation', asyn
 
 it.each([
   ['auto', 1, 0],
-  ['categorized', 0, 1],
+  ['strict', 0, 1],
 ] as const)(
   'routes an outside delete of a granted run in %s mode',
   async (mode, reviewed, asked) => {

@@ -32,7 +32,7 @@ it('offers three runtime choices and selects own-login Claude', async () => {
               onOpenSettings: vi.fn(),
             },
           }}
-          permissionMode="categorized"
+          permissionMode="strict"
           menu={{ openMenu: 'runtime', setOpenMenu: vi.fn() }}
           loading={false}
           contextUsage={null}

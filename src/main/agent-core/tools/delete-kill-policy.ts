@@ -636,3 +636,33 @@ function tokenize(segment: string): ShellToken[] {
   }
   return tokens
 }
+
+// Share the quote-aware scanner with the full-machine review policy. This is not a shell interpreter.
+export function commandSegments(command: string) {
+  return splitSegments(command.replace(/\\\r?\n/g, '')).map((segment) => {
+    const tokens = tokenize(segment).map((token) => token.text)
+    let i = 0
+    while (i < tokens.length) {
+      const word = tokens[i]
+      if (
+        ['(', '{', '!'].includes(word) ||
+        TRANSPARENT_CONTROL_KEYWORDS.has(word) ||
+        /^[A-Za-z_]\w*=/.test(word)
+      ) {
+        i++
+        continue
+      }
+      const wrapper = commandBasename(word)
+      // Keep sudo visible to the high-risk rule even though the deletion scanner unwraps it.
+      if (wrapper === 'sudo' || (!WRAPPER_COMMANDS.has(wrapper) && wrapper !== 'exec')) break
+      i++
+      while (tokens[i]?.startsWith('-')) {
+        const option = tokens[i++]
+        if (option === '--') break
+        if (wrapper === 'env' && ['-u', '--unset', '-C', '--chdir'].includes(option)) i++
+        if (wrapper === 'nice' && ['-n', '--adjustment'].includes(option)) i++
+      }
+    }
+    return tokens.slice(i)
+  })
+}

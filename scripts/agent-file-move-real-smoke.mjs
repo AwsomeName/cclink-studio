@@ -21,7 +21,7 @@ await writeFile(
     lastWorkspacePath: workspace,
     recentWorkspacePaths: [workspace],
     componentSetupPageSeenVersion: 99,
-    permissionMode: 'auto-except-destructive',
+    permissionMode: 'auto',
     // AC-3 needs a draft that stays unsaved while the agent runs.
     markdownAutoSave: false,
   }),

@@ -314,7 +314,9 @@ describe('AgentPanelView product contract', () => {
         const html = renderToStaticMarkup(<AgentPanelView model={compact} />)
         expect(html.includes('agent-context-usage-menu')).toBe(openMenu === 'context')
         expect(html.includes('agent-runtime-menu')).toBe(openMenu === 'runtime')
-        expect(html.includes('class="agent-composer-menu"')).toBe(openMenu === 'permission')
+        expect(html.includes('class="agent-composer-menu agent-permission-options"')).toBe(
+          openMenu === 'permission',
+        )
       }
     } finally {
       surface.mockRestore()
@@ -407,7 +409,7 @@ function localToolbarModel(variant: 'side' | 'center', usagePercent: number): Ag
         onOpenSettings: vi.fn(),
       },
     },
-    permissionMode: 'categorized',
+    permissionMode: 'strict',
     loading: false,
     contextUsage: {
       model: 'gpt-5.3-codex',

@@ -117,7 +117,7 @@ export class PermissionManager {
    */
   needsConfirmation(
     toolName: string,
-    annotations: ToolAnnotations | undefined,
+    _annotations: ToolAnnotations | undefined,
     options?: { useRememberedDecision?: boolean },
   ): boolean {
     // 已被"始终允许"的工具不需要确认
@@ -130,14 +130,6 @@ export class PermissionManager {
       case 'auto':
         // 全部放行
         return false
-
-      case 'auto-except-destructive':
-        // 除删除/终止类外自动放行；删除/终止类由 broker 强制确认，不经过这里
-        return false
-
-      case 'categorized':
-        // 只读放行，写操作和破坏性操作需确认
-        return annotations ? !annotations.readOnlyHint : true
 
       case 'strict':
         // 全部需确认

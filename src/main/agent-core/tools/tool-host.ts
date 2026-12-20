@@ -285,7 +285,12 @@ export class McpToolHost {
         }
         // A pending command is approvable only while both the turn and its MCP caller are live.
         let commandSignal: AbortSignal | undefined
-        if (context.workspaceCommands && context.sessionEndSignal) {
+        if (
+          (context.workspaceCommands ||
+            (context.trustedWorkspace?.kind === 'local' &&
+              context.trustedWorkspace.machineAccess?.automaticProject)) &&
+          context.sessionEndSignal
+        ) {
           const disconnected = new AbortController()
           res.once('close', () => {
             if (!res.writableFinished) disconnected.abort()
@@ -554,7 +559,7 @@ export class McpToolHost {
         params: args,
         annotations,
         executionPolicy,
-        context: command && commandSignal ? { ...context, abortSignal: commandSignal } : context,
+        context: commandSignal ? { ...context, abortSignal: commandSignal } : context,
       })
       if (authorization.behavior === 'deny') {
         return {
@@ -568,7 +573,7 @@ export class McpToolHost {
           isError: true,
         }
       }
-      if (this.cancelledToolSessions.has(context) || (command && commandSignal?.aborted))
+      if (this.cancelledToolSessions.has(context) || commandSignal?.aborted)
         return cancelledToolResult()
 
       if (fullLocal && !this.hasFullLocalAccess(context)) throw Error('完全访问已关闭，请重新操作')

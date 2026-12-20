@@ -174,7 +174,7 @@ try {
       r.reviews.some((item) => item.decision === 'allow'),
   )
   await s.page.evaluate(() =>
-    window.cclinkStudio.agent.setPermissionMode('auto-except-destructive'),
+    window.cclinkStudio.agent.setPermissionMode('strict'),
   )
   r = await ask('5-delete-manual', `用命令行 rm 删除 ${outside}/trash-b.txt，被拒绝就停下。`)
   check(

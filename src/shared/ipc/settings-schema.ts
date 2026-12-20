@@ -8,6 +8,7 @@ import {
   DOWNLOAD_LOCATION_MODES,
   CLOCK_TIME_ZONES,
   PERMISSION_MODES,
+  AUTO_ACCESS_CHOICES,
   SUPPORTED_AGENT_PROVIDERS,
 } from '../settings-constants'
 import { MAX_BINDINGS_PER_COMMAND, MAX_KEYBINDING_OVERRIDES } from '../keybindings'
@@ -47,6 +48,7 @@ const settingsUpdateSchema = z
     agentEngine: z.literal('local-claude-code'),
     backendType: z.literal('claude-code'),
     permissionMode: z.enum(PERMISSION_MODES),
+    autoProjectAccess: z.enum(AUTO_ACCESS_CHOICES),
     promptSuggestions: z.boolean(),
     personalSpaceFullAccess: z.boolean(),
     disabledAgentToolModules: z.array(z.string().min(1).max(256)).max(128),

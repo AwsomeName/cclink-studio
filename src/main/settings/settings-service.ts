@@ -21,6 +21,7 @@ import {
   DOWNLOAD_LOCATION_MODES,
   CLOCK_TIME_ZONES,
   PERMISSION_MODES,
+  AUTO_ACCESS_CHOICES,
 } from '../../shared/settings-constants'
 import type { SettingsSecretKey } from '../../shared/ipc/settings'
 import type { SettingsSecretStatus } from '../../shared/ipc/settings'
@@ -53,6 +54,7 @@ const VALID_VALUES: Record<string, Set<string>> = {
   updateTrack: new Set<string>(['stable', 'beta']),
   backendType: new Set<string>(['claude-code']),
   permissionMode: new Set<string>(PERMISSION_MODES),
+  autoProjectAccess: new Set<string>(AUTO_ACCESS_CHOICES),
   browserAutomationMode: new Set(BROWSER_AUTOMATION_MODES),
   defaultZoomMode: new Set<string>(['fit', 'manual']),
   defaultDeviceMode: new Set<string>(['desktop', 'mobile']),
@@ -119,6 +121,18 @@ export class SettingsService {
     this.store = { ...DEFAULT_SETTINGS }
     // 旧版默认的“跟随系统”与现在的“不接管”行为相同；统一迁移为默认关闭。
     if (parsed.networkProxyMode === 'system') parsed.networkProxyMode = 'off'
+    const retiredMode =
+      parsed.permissionMode === 'categorized' || parsed.permissionMode === 'auto-except-destructive'
+    if (retiredMode) {
+      parsed.permissionMode = 'strict'
+      parsed.autoProjectAccess = 'migrated'
+    } else if (
+      'permissionMode' in parsed &&
+      !VALID_VALUES.permissionMode.has(String(parsed.permissionMode))
+    ) {
+      parsed.permissionMode = 'strict'
+      parsed.autoProjectAccess = 'workspace'
+    }
     this.applyPersistedSettings(parsed)
     // Missing/invalid version on an existing installation is an upgrade, even without custom keys.
     if (
@@ -175,7 +189,8 @@ export class SettingsService {
       this.migrationBlocked = false
       if (
         settingsFileExists &&
-        (hasLegacySecretFields ||
+        (retiredMode ||
+          hasLegacySecretFields ||
           needsClaudeRuntimeMigration ||
           needsComponentSetupMigration ||
           needsTabTwoRowsMigration ||

@@ -413,7 +413,7 @@ try {
         if (downloadResult instanceof Error) throw downloadResult
       } finally {
         await browser.fixture('releaseSession')
-        await mainPage.evaluate(() => window.cclinkStudio.agent.setPermissionMode('categorized'))
+        await mainPage.evaluate(() => window.cclinkStudio.agent.setPermissionMode('strict'))
       }
       await auxiliaryPage.waitForFunction(
         (id) =>

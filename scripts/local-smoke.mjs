@@ -230,7 +230,7 @@ async function main() {
     assert(result.status && typeof result.status === 'object', 'agent status is missing')
     assert(Array.isArray(result.capabilities), 'agent capabilities should be an array')
     assert(
-      ['auto', 'categorized', 'strict'].includes(result.mode),
+      ['auto', 'full', 'strict'].includes(result.mode),
       `bad permission mode: ${result.mode}`,
     )
     return `capabilities=${result.capabilities.length}, permission=${result.mode}`

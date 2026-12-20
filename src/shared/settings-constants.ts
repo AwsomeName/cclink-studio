@@ -24,17 +24,9 @@ export type ClaudeRuntimeSource = 'bundled' | 'managed' | 'system' | 'custom'
 /** 当前 Studio 允许按需安装的 Claude Code Runtime 版本。 */
 export const MANAGED_CLAUDE_RUNTIME_VERSION = '2.1.211'
 
-/**
- * 权限模式唯一声明源（ADR 0020）。
- * `auto-except-destructive` 表示除删除/终止类操作外自动放行；full 为用户主动开启的本机完全访问。
- */
-export const PERMISSION_MODES = [
-  'auto',
-  'full',
-  'auto-except-destructive',
-  'categorized',
-  'strict',
-] as const
+// ADR 0078. Retired modes are accepted only by the on-disk migration.
+export const PERMISSION_MODES = ['auto', 'full', 'strict'] as const
+export const AUTO_ACCESS_CHOICES = ['pending', 'workspace', 'machine', 'migrated'] as const
 
 /** 权限模式 */
 export type PermissionMode = (typeof PERMISSION_MODES)[number]
@@ -118,6 +110,7 @@ export interface AppSettings {
   promptSuggestions: boolean
   /** Agent 权限模式 */
   permissionMode: PermissionMode
+  autoProjectAccess: (typeof AUTO_ACCESS_CHOICES)[number]
   /** “我的空间”里用户亲自发起的对话可访问全机（ADR 0060）。 */
   personalSpaceFullAccess: boolean
   /** 被用户禁用的内置 Agent 工具模块 */
@@ -327,6 +320,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   backendType: 'claude-code',
   promptSuggestions: true,
   permissionMode: 'auto',
+  autoProjectAccess: 'pending',
   personalSpaceFullAccess: true,
   disabledAgentToolModules: [],
   defaultAgentRoleRef: DEFAULT_AGENT_ROLE_REF,

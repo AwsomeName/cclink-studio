@@ -93,32 +93,6 @@ describe('PermissionManager.needsConfirmation', () => {
     })
   })
 
-  describe('categorized 模式', () => {
-    it('只读工具不需要确认', () => {
-      const pm = createManager()
-      pm.setMode('categorized')
-      expect(pm.needsConfirmation('browser_screenshot', readAnnotations)).toBe(false)
-    })
-
-    it('写入工具需要确认', () => {
-      const pm = createManager()
-      pm.setMode('categorized')
-      expect(pm.needsConfirmation('browser_click', writeAnnotations)).toBe(true)
-    })
-
-    it('破坏性工具需要确认', () => {
-      const pm = createManager()
-      pm.setMode('categorized')
-      expect(pm.needsConfirmation('browser_evaluate', destructiveAnnotations)).toBe(true)
-    })
-
-    it('没有 annotations 时需要确认（默认视为写入）', () => {
-      const pm = createManager()
-      pm.setMode('categorized')
-      expect(pm.needsConfirmation('unknown_tool', undefined)).toBe(true)
-    })
-  })
-
   describe('strict 模式', () => {
     it('所有工具都需要确认', () => {
       const pm = createManager()
@@ -151,8 +125,8 @@ describe('PermissionManager 模式管理', () => {
     const pm = createManager()
     pm.setMode('strict')
     expect(pm.getMode()).toBe('strict')
-    pm.setMode('categorized')
-    expect(pm.getMode()).toBe('categorized')
+    pm.setMode('full')
+    expect(pm.getMode()).toBe('full')
   })
 })
 
@@ -243,7 +217,7 @@ describe('PermissionManager confirmation IPC boundary', () => {
     })
     const requestPayload = send.mock.calls[0]?.[1] as { id: string }
 
-    manager.setMode('auto-except-destructive')
+    manager.setMode('strict')
 
     await expect(pending).resolves.toBe(false)
     const invalidation = send.mock.calls[1]?.[1] as { ids: string[]; reason: string }
@@ -257,7 +231,7 @@ describe('PermissionManager confirmation IPC boundary', () => {
       isDestroyed: () => false,
       webContents: { send },
     } as never)
-    manager.setMode('auto-except-destructive')
+    manager.setMode('strict')
     const pending = manager.requestConfirmation({
       conversationId: 'conversation-a',
       runId: 'run-a',
@@ -267,7 +241,7 @@ describe('PermissionManager confirmation IPC boundary', () => {
       allowAlways: false,
     })
 
-    manager.setMode('auto-except-destructive')
+    manager.setMode('strict')
 
     // 未变化不撤销；确认仍等待用户处理。
     expect(send).toHaveBeenCalledTimes(1)
@@ -288,7 +262,7 @@ describe('PermissionManager.requestDecision', () => {
           isDestroyed: () => false,
           webContents: { send },
         } as unknown as Electron.BrowserWindow)
-        manager.setMode('categorized')
+        manager.setMode('strict')
         const input = {
           conversationId: 'chat',
           runId: 'run',
@@ -429,7 +403,7 @@ it.each(['release', 'cancel', 'disconnect', 'approve', 'approve-after-ai-denial'
       { isDestroyed: () => false, webContents: { send } } as unknown as Electron.BrowserWindow,
       directory ? new AiReviews(join(directory, 'reviews.json'), model, () => {}) : undefined,
     )
-    manager.setMode(auto ? 'auto' : 'categorized')
+    manager.setMode(auto ? 'auto' : 'strict')
     const host = new McpToolHost(manager)
     host.registerModule(workspaceCommandModule)
     const run = vi.fn(async () => ({ stdout: 'ok', stderr: '', exitCode: 0, truncated: false }))

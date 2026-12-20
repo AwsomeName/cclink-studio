@@ -289,7 +289,7 @@ try {
   await panel.locator('[data-agent-action="permissionMode"]').click()
   await page
     .getByRole('button')
-    .filter({ has: page.locator('strong', { hasText: '除删除/终止外自动' }) })
+    .filter({ has: page.locator('strong', { hasText: '自动（AI 自评）' }) })
     .click()
   await page.waitForFunction(
     () =>
@@ -315,12 +315,12 @@ try {
   assert.equal(rejection.explicit_user_decision, true)
   assert.equal(
     await page.evaluate(async () => (await window.cclinkStudio.settings.getAll()).permissionMode),
-    'auto-except-destructive',
+    'auto',
   )
   await page.reload()
   assert.equal(
     await page.evaluate(async () => (await window.cclinkStudio.settings.getAll()).permissionMode),
-    'auto-except-destructive',
+    'auto',
   )
   await writeFile(
     join(runDir, 'result.json'),

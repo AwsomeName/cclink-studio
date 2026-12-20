@@ -1,3 +1,4 @@
+import { PERMISSION_MODE_OPTIONS } from '../../features/agent-composer/composer-view-model'
 import { AiReviews } from '../AiReviews'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type {
@@ -298,11 +299,11 @@ export function AgentCapabilitiesSettings({
               updateSettings({ permissionMode: event.target.value as PermissionMode })
             }
           >
-            <option value="auto">自动（AI 自评）</option>
-            <option value="full">完全访问</option>
-            <option value="auto-except-destructive">除删除/终止外自动</option>
-            <option value="categorized">按风险确认</option>
-            <option value="strict">每次确认</option>
+            {PERMISSION_MODE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </select>
         </div>
         <p className="agent-capabilities-note">
@@ -312,11 +313,25 @@ export function AgentCapabilitiesSettings({
           发送消息会开启该主机的对话。远程命令和文件修改会自动批准，提问交由 Agent
           自行处理。恶意网页或文件可能诱导 Agent 泄露数据或误删文件。
         </p>
+        {settings.permissionMode === 'auto' && (
+          <label className="agent-capabilities-note">
+            <input
+              type="checkbox"
+              checked={settings.autoProjectAccess === 'machine'}
+              onChange={(event) =>
+                updateSettings({
+                  autoProjectAccess: event.target.checked ? 'machine' : 'workspace',
+                })
+              }
+            />{' '}
+            自动模式下，普通本机项目的 Codex 和 Claude
+            对话可访问全机，跨项目读写、删除和联网。Bot、后台和远程任务不因此扩权。
+          </label>
+        )}
         <p className="agent-capabilities-note">
-          本机和从这里发起的 CodexHost
-          对话共用此策略。远程请求信息不完整或要求额外授权时仍需确认。选“自动（AI
-          自评）”时，常规操作直接放行，有风险的由 AI 审核。每次独立审核会消耗模型额度。本机 Codex
-          交互会话的工作区命令若未通过审核或审核超时，可由你确认一次，仍受原沙箱限制。其他操作沿用原审核规则。模型可能误判，脚本内部行为不可见，删除可能无法恢复。希望亲自确认删除和终止，请选“除删除/终止外自动”。
+          自动模式下，常规开发操作直接执行，风险操作交独立 AI
+          审批，消耗模型额度。全机自动审批下，强推等高危操作需要本人确认，审核失败不会自动放行。AI
+          可能误判，无法识别脚本内部的全部行为。停用全机访问可恢复原范围。
         </p>
         <p className="agent-capabilities-note">
           付款、验证码、扫码、人脸、电子签名、法律声明、账号与权限变更、浏览器未授权的对外提交仍由人处理，完全访问下遇到这些操作直接返回原因，不弹审批。远程服务自身的权限要求不变。

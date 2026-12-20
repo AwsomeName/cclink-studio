@@ -47,7 +47,9 @@ Claude 分两套通道并行（ADR 0050），互不回退：
 
 **本机权限与文件范围**
 
-- 主进程统一执行权限模式。新安装默认「自动（AI 自评）」，常规操作按规则放行，需要确认的操作交给独立 AI 审核。审核失败即拒绝，AI 无权扩大文件范围或推翻硬性拒绝（[ADR 0061](../decisions/0061-auto-mode-ai-self-review.md)）。
+- 主进程统一执行「自动（AI 自评）」「完全访问」「严格」三档权限。新安装默认自动，旧版「分类」和「除删除/终止外自动」迁到严格并提示。严格档保留逐次确认。
+- 本人在普通本地项目使用本机 Codex、内置 Claude 或本机 Claude 时，可在自动档首次提示或输入框权限菜单开启「全机访问」。该选择适用于所有普通本机项目，下一轮生效。默认保留原范围，不扩大 Bot、委派、定时、专用工作和远端的权限。可从同一菜单恢复原范围（[ADR 0078](../decisions/0078-automatic-local-machine-access.md)）。
+- 开启后，普通跨仓读取、拉取引用、安装依赖、构建和测试直接执行。跨仓写入、覆盖、普通删除、推送和未知脚本交独立 AI 审核。强推、提权、批量删除等需本人单次确认。审核未通过不能自动执行，符合条件的操作可转本人。凭证外发和无法安全展示的危险操作直接拒绝。命令检查无法识别脚本或安装钩子内的全部行为。
 - 用户显式选择「完全访问」后，本机 Codex、两套 Claude 和 Bot 在普通本地项目也可以当前系统用户身份跨项目读写、删除、联网和执行命令。授权范围内无需审批卡或 AI 审核。切回其他档后，下一轮恢复对应策略（[ADR 0062](../decisions/0062-agent-full-access.md)）。
 - 「我的空间」另有默认开启的全机访问开关。即使没选「完全访问」，主进程也可为该空间中用户亲自发起的普通对话逐条授权，风险操作仍按所选档位处理。此授权不允许文件工具写入 Studio 数据目录，也不授予 Bot 或专用任务（[ADR 0060](../decisions/0060-personal-space-full-machine-access.md)）。
 - 限定工具、短工作、定时任务、发布等沿用各自边界。保留 Bot 身份与托管记录保护、人工专属操作、浏览器对外提交及远端强制授权。远程会话不继承本机文件权限。
@@ -59,7 +61,6 @@ Claude 分两套通道并行（ADR 0050），互不回退：
 - Codex 采用 app-server 的有效配置，保留禁用项、工具过滤和凭证来源。请将 `cclink_studio` 留给 Studio 内部工具。
 - 本机 Claude 读取用户级来源（`user`），不加载项目或 `local` 设置、仓库 `.mcp.json` 和自动发现的云端连接器。CLI 的项目级禁用状态按它识别的项目根目录生效。
 - 绑定可视浏览器、指定工具范围、Bot、短工作、定时任务、文章发布、图片调研和内部审核等均不继承。Studio 内置 Claude 继续使用独立配置。设置页单独保存的外部服务器不参与这条链路。
-
 
 ```
 ┌──────────┐    IPC    ┌────────────┐   stdin/stdout   ┌──────────────┐
@@ -80,7 +81,7 @@ CCLink Studio 设置页（VSCode 风格，在主工作区 Tab 中打开）
 ├── Agent 引擎：Local Claude Code
 ├── Runtime 来源：内置 / 本机 / 自定义路径
 ├── Provider：格式 / API 地址 / 模型 / 本地凭证引用
-├── 权限模式：auto / full / auto-except-destructive / categorized / strict
+├── 权限模式：auto / full / strict
 └── 费用策略：只统计，不设置预算或阻止调用
 ```
 
@@ -99,7 +100,7 @@ macOS 下 Studio 内置 Claude 的进程（含版本探测与连接测试）受�
 
 验证模型列表不启动推理。首发及重启后单独确认计费，模型偏好只影响新会话。Go 发送前检查订阅用量，超限或未知时暂停，服务端余额策略仍可能产生费用。OpenCode 不参与自动接力。用量统计来自 Responses 或 Chat Completions 事件，赠金抵扣以服务商账单为准。
 
-每轮启动独立 ACP 进程，原生工具默认拒绝，只暴露本轮 Studio MCP 工具。工具走现有五档权限，交接不转移原生会话。验证范围和剩余限制见 [设置页与实际验证](../design/studio-connections-2026-12-19/implementation.md)。
+每轮启动独立 ACP 进程，原生工具默认拒绝，只暴露本轮 Studio MCP 工具。工具走现有三档权限，交接不转移原生会话。验证范围和剩余限制见 [设置页与实际验证](../design/studio-connections-2026-12-19/implementation.md)。
 
 ### 当前开发阶段
 
@@ -596,21 +597,21 @@ interface Message {
 
 ## 当前能力矩阵
 
-| 能力                                  | 状态     | 边界                                                                                                |
-| ------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
-| Agent Panel、消息和流式事件           | 已实现   | 同一 Thread 可在右侧和 Workbench 展示                                                               |
-| Codex backend                         | 已实现   | 新会话默认后端（ADR 0022）                                                                          |
-| Claude Code backend                   | 已实现   | Studio 内置 Claude 与本机 Claude 两条通道（ADR 0050）                                               |
-| Runtime 来源                          | 已实现   | 内置 Claude 的 `managed` / `system` / `custom`；新安装默认 `managed`（ADR 0051）                    |
-| Provider 与 API Key                   | 已实现   | Key 由主进程 `CredentialService` 保存                                                               |
-| 工具调用与权限确认                    | 已实现   | 修改性和高风险操作按权限模型确认                                                                    |
-| Browser、Editor、FS、Terminal 工具    | 已实现   | 通过主进程和 MCP 边界调用                                                                           |
-| 工作空间 Thread 持久化                | 已实现   | 可见消息可恢复；Runtime Session 按主进程信任严格恢复                                                |
-| 取消、错误状态和诊断复制              | 已实现   | 精确取消、`cancelling` 和近期持久终态；真实 Runtime 待验收                                          |
+| 能力                                  | 状态     | 边界                                                                                                   |
+| ------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------ |
+| Agent Panel、消息和流式事件           | 已实现   | 同一 Thread 可在右侧和 Workbench 展示                                                                  |
+| Codex backend                         | 已实现   | 新会话默认后端（ADR 0022）                                                                             |
+| Claude Code backend                   | 已实现   | Studio 内置 Claude 与本机 Claude 两条通道（ADR 0050）                                                  |
+| Runtime 来源                          | 已实现   | 内置 Claude 的 `managed` / `system` / `custom`；新安装默认 `managed`（ADR 0051）                       |
+| Provider 与 API Key                   | 已实现   | Key 由主进程 `CredentialService` 保存                                                                  |
+| 工具调用与权限确认                    | 已实现   | 修改性和高风险操作按权限模型确认                                                                       |
+| Browser、Editor、FS、Terminal 工具    | 已实现   | 通过主进程和 MCP 边界调用                                                                              |
+| 工作空间 Thread 持久化                | 已实现   | 可见消息可恢复；Runtime Session 按主进程信任严格恢复                                                   |
+| 取消、错误状态和诊断复制              | 已实现   | 精确取消、`cancelling` 和近期持久终态；真实 Runtime 待验收                                             |
 | 图片输入                              | 已实现   | PNG/JPEG/GIF/WebP；单条最多 5 张、原图最多 100MiB，自动处理为单张最多 3MiB；处理后可直接发送，预览可选 |
-| HTTP/OpenAI Compatible 完整工具 Agent | 未实现   | 不与普通 Chat Completion 混为一谈                                                                   |
-| ACP / 用户自带 Agent                  | 非目标   | 不开放任意 Agent；固定档案 agy 例外（ADR 0030、0047）                                               |
-| 多 Agent、跨会话记忆、操作回放        | 部分实现 | Bot 已有跨会话记忆和多会话推进（ADR 0039、0040）；操作回放未实现                                    |
+| HTTP/OpenAI Compatible 完整工具 Agent | 未实现   | 不与普通 Chat Completion 混为一谈                                                                      |
+| ACP / 用户自带 Agent                  | 非目标   | 不开放任意 Agent；固定档案 agy 例外（ADR 0030、0047）                                                  |
+| 多 Agent、跨会话记忆、操作回放        | 部分实现 | Bot 已有跨会话记忆和多会话推进（ADR 0039、0040）；操作回放未实现                                       |
 
 图片可以通过文件选择、粘贴或拖放加入 Composer。图片正文只进入当前待发送消息，
 发送成功后从 Composer 清除，不写入工作空间或 conversation 持久化快照。当前本地
