@@ -7,6 +7,11 @@ import type { HomeLocation } from '@shared/owner/affair'
 
 /** Empty and disabled Bots also have homes. Resolve these independently of their affairs. */
 export function useProfileLocations() {
+  return useProfileLocationStatus().locations
+}
+export function useProfileLocationStatus() {
+  const [requestId, setRequestId] = useState(0)
+  const [error, setError] = useState('')
   const profiles = useOwnerProfiles((s) => s.items)
   const [locations, setLocations] = useState<Record<string, HomeLocation>>({})
   useEffect(() => {
@@ -14,8 +19,18 @@ export function useProfileLocations() {
     let generation = 0
     const refresh = async () => {
       const request = ++generation
-      const map = await window.cclinkStudio.ownerProfiles.locateHomes().catch(() => ({}))
-      if (request === generation) setLocations(map)
+      try {
+        const map = await window.cclinkStudio.ownerProfiles.locateHomes()
+        if (request === generation) {
+          setLocations(map)
+          setError('')
+        }
+      } catch (e) {
+        if (request === generation) {
+          setLocations({})
+          setError(String(e))
+        }
+      }
     }
     void refresh()
     window.addEventListener('focus', refresh)
@@ -23,6 +38,6 @@ export function useProfileLocations() {
       generation++
       window.removeEventListener('focus', refresh)
     }
-  }, [profiles])
-  return locations
+  }, [profiles, requestId])
+  return { locations, error, retry: () => setRequestId((id) => id + 1) }
 }

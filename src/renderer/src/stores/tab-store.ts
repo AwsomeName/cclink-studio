@@ -266,7 +266,26 @@ function normalizeTabsSnapshot(
     const key = homeKey(tab)
     if (!homes.has(key) || tab.id === parsed.activeTabId) homes.set(key, tab)
   }
+  // Old snapshots can contain both a board and settings for the same Bot.
+  const botKey = (tab: Tab) =>
+    tab.type === 'owner' && tab.ownerAffair?.ownerId && !tab.ownerAffair.affairId
+      ? JSON.stringify([homeKey(tab), tab.ownerAffair.ownerId])
+      : null
+  const botPages = new Map<string, Tab>()
+  for (const tab of restored) {
+    const key = botKey(tab)
+    if (key && (!botPages.has(key) || tab.id === parsed.activeTabId)) botPages.set(key, tab)
+  }
   const tabs = restored
+    .filter((tab) => {
+      const key = botKey(tab)
+      return !key || botPages.get(key) === tab
+    })
+    .map((tab) =>
+      botKey(tab) && tab.icon === '⚙'
+        ? { ...tab, icon: '◉', title: tab.title.replace(/ · 设置$/, '') }
+        : tab,
+    )
     .filter((tab) => tab.type !== 'workspace-home' || homes.get(homeKey(tab)) === tab)
     .map((tab) =>
       tab.type === 'workspace-home'
@@ -508,7 +527,7 @@ interface TabState {
 /** Identity of an Owner workbench Tab: an affair, a Bot board, or one of the home views. */
 function ownerTabKey(ref: Tab['ownerAffair']): string {
   if (ref?.affairId) return 'affair:' + ref.affairId
-  if (ref?.ownerId) return (ref.view === 'settings' ? 'settings:' : 'owner:') + ref.ownerId
+  if (ref?.ownerId) return 'owner:' + ref.ownerId
   return 'home:' + (ref?.home ?? 'list')
 }
 
@@ -701,8 +720,7 @@ export const useTabStore = create<TabState>((set, get) => ({
               activeTabId: existing.id,
             }
         }
-        // One Tab per Owner affair, one per Owner board, and one per Owner home view: 新建事务,
-        // Boards, instance settings and home views each keep their own Tab.
+        // A Bot's board and settings share a tab. Individual affairs retain their own tabs.
         if (type === 'owner') {
           const key = ownerTabKey(ownerAffair)
           const existing = scoped.find(

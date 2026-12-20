@@ -1,5 +1,7 @@
+import { forgetBotEdits, confirmBotPageClose } from './bot-setting-drafts'
 import { useEffect, useState } from 'react'
 import {
+  OWNER_LEVEL_LABELS,
   ownerDeskConversation,
   type OwnerDeletion,
   type DeletedOwner,
@@ -14,11 +16,17 @@ import type { AgentMessage } from '../../types'
 import { useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { homeLabel } from './affair-home'
 import { useAppPageStore } from '../../stores/app-page-store'
-import { openOwnerHome, openOwnerDesk, openOwnerSettings } from './owner-workbench'
+import { useUIStore } from '../../stores/ui-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
+import { homeMatches } from './affair-home'
+import { openOwnerDesk, openOwnerSettings } from './owner-workbench'
 
 export function DeleteOwner({ p }: { p: OwnerProfile }) {
   const [check, setCheck] = useState<OwnerDeletion>()
   const [target, setTarget] = useState('')
+  const recipient = useOwnerProfiles((s) => s.items.find((b) => b.id === target))
+  const full = useAgentStore((s) => s.permissionMode === 'full')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const api = window.cclinkStudio.ownerProfiles
@@ -34,18 +42,20 @@ export function DeleteOwner({ p }: { p: OwnerProfile }) {
     }
   }
   async function inspect(confirmed = false) {
+    if (confirmed && !(await confirmBotPageClose(p.id, 'delete'))) return
     const next = await api.delete(p.id, confirmed)
     setCheck(next)
     if (next.status === 'blocked' && !next.candidates.some((c) => c.id === target))
       setTarget(next.candidates[0]?.id ?? '')
     if (next.status !== 'deleted') return
+    forgetBotEdits(p.id)
     await useOwnerProfiles.getState().load()
     useOwnerMemory.setState(({ entries }) => {
       const next = { ...entries }
       delete next[p.id]
       return { entries: next }
     })
-    openOwnerHome('settings')
+    useUIStore.getState().showPanel('bots')
     const desk = ownerDeskConversation(p.id)
     const agent = useAgentStore.getState()
     if (agent.conversations[desk] && !agent.conversations[desk].archivedAt)
@@ -77,6 +87,12 @@ export function DeleteOwner({ p }: { p: OwnerProfile }) {
               ))}
             </select>
           </label>
+          {recipient && (
+            <p>
+              接手后按「{full ? '全局完全访问' : OWNER_LEVEL_LABELS[recipient.level]}
+              」运行。保留交办记录和产物，不移交私人记忆。
+            </p>
+          )}
           <button disabled={!target} onClick={() => void run(() => resolve(check.affairs, target))}>
             全部改派
           </button>
@@ -125,7 +141,11 @@ export function ArchivedDesk({ messages }: { messages: AgentMessage[] }) {
   )
 }
 
-export function DeletedOwners() {
+export function DeletedOwners({ projectOnly = false }: { projectOnly?: boolean }) {
+  const active = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const spaces = useFixedSpacesStore((s) => s.spaces)
+  const deletedNames = useOwnerProfiles((s) => s.deletedNames)
+  const [expanded, setExpanded] = useState(false)
   const [items, setItems] = useState<DeletedOwner[]>([])
   const [history, setHistory] = useState<{ id: string; messages: AgentMessage[] }>()
   const [busy, setBusy] = useState(false)
@@ -140,7 +160,7 @@ export function DeletedOwners() {
     return () => {
       live = false
     }
-  }, [api])
+  }, [api, deletedNames])
   async function act(work: () => Promise<void>) {
     setBusy(true)
     setError('')
@@ -152,11 +172,18 @@ export function DeletedOwners() {
       setBusy(false)
     }
   }
-  return (
+  const visible = projectOnly
+    ? items.filter(
+        (p) =>
+          homeMatches(p.workspaceHome, active, spaces) ||
+          (active.kind === 'local' && p.projectPath === active.path),
+      )
+    : items
+  const records = (
     <section className="own-set" aria-label="已删除 Bot">
-      <h3>已删除 Bot</h3>
-      {!items.length && <p>没有可恢复的 Bot。</p>}
-      {items.map((p) => (
+      {!projectOnly && <h3>已删除 Bot</h3>}
+      {!visible.length && <p>没有可恢复的 Bot。</p>}
+      {visible.map((p) => (
         <div key={p.id}>
           <p>
             {p.name} · {homeLabel(p.workspaceHome)} · 保留至{' '}
@@ -209,5 +236,14 @@ export function DeletedOwners() {
       ))}
       {error && <p role="alert">{error}</p>}
     </section>
+  )
+  if (!projectOnly) return records
+  return (
+    <div className="bot-recycle">
+      <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? '⌄' : '›'} 已删除 Bot · {visible.length}
+      </button>
+      {expanded && records}
+    </div>
   )
 }

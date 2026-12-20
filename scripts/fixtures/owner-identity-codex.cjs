@@ -206,7 +206,12 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       runtimeWorkspaceRoots: params.runtimeWorkspaceRoots,
       activePermissionProfile: { id: params.permissions },
       sandbox: {
-        type: params.config['features.shell_tool'] ? 'workspaceWrite' : 'readOnly',
+        type:
+          params.sandbox === 'danger-full-access'
+            ? 'dangerFullAccess'
+            : params.config['features.shell_tool']
+              ? 'workspaceWrite'
+              : 'readOnly',
         networkAccess: false,
         writableRoots: [],
       },

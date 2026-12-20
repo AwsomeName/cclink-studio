@@ -29,7 +29,7 @@ export function affairTitle(a: Pick<Affair, 'title' | 'goal'>): string {
   return a.title === a.goal.slice(0, 60) ? a.title.split(/[，。；！？]/u)[0] || a.title : a.title
 }
 
-export function openOwnerHome(view: OwnerHomeView): void {
+export function openOwnerHome(view: OwnerHomeView, newLevel?: BotPage['newLevel']): void {
   if (view === 'settings') {
     useAppPageStore.getState().openSettings('owner-defaults')
     return
@@ -38,7 +38,7 @@ export function openOwnerHome(view: OwnerHomeView): void {
     type: 'owner',
     title: view === 'new' ? '新建事务' : view === 'new-owner' ? '新建 Bot' : '我的事务',
     icon: '◈',
-    ownerAffair: { home: view },
+    ownerAffair: view === 'new-owner' ? { home: view, newLevel } : { home: view },
   })
 }
 
@@ -193,25 +193,25 @@ export function mountAffairReferences(affairIds: string[], conversationId: strin
   requestAnimationFrame(() => focusConversationComposer(conversationId))
 }
 
-/** Opens an Owner's board (ADR 0038): its affairs, what waits for you, and its description. */
-export function openOwnerBoard(ownerId: string): void {
+type BotPage = NonNullable<import('../../types').Tab['ownerAffair']>
+export type BotSettingsGroup = NonNullable<BotPage['settingsGroup']>
+
+export function openOwnerBoard(
+  ownerId: string,
+  view?: BotPage['view'],
+  settingsGroup?: BotSettingsGroup,
+): void {
   const p = useOwnerProfiles.getState().items.find((x) => x.id === ownerId)
   useTabStore.getState().openTab({
     type: 'owner',
-    title: p ? p.name : 'Bot',
+    title: p?.name ?? 'Bot',
     icon: '◉',
-    ownerAffair: { ownerId },
+    ownerAffair: { ownerId, view, settingsGroup },
   })
 }
 
-export function openOwnerSettings(ownerId: string): void {
-  const profile = useOwnerProfiles.getState().items.find((p) => p.id === ownerId)
-  useTabStore.getState().openTab({
-    type: 'owner',
-    title: (profile?.name ?? 'Bot') + ' · 设置',
-    icon: '⚙',
-    ownerAffair: { ownerId, view: 'settings' },
-  })
+export function openOwnerSettings(ownerId: string, group: BotSettingsGroup = 'identity'): void {
+  openOwnerBoard(ownerId, 'settings', group)
 }
 
 /** Starts the new-affair form with this Owner preselected. */

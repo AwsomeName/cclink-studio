@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { firstUse, makeHome, makeRoot } from './diary-acceptance-lib.mjs'
 
 const root = await makeRoot('.cclink-bot-overrides-')
-const session = await makeHome(root, 'settings')
+const session = await makeHome(root, 'settings', { browserAutomationMode: 'legacy-cdp' })
 try {
   const bin = join(root, 'bin')
   await mkdir(bin)
@@ -69,7 +69,12 @@ try {
   await asks.waitFor()
   const total = page.locator('.status-bar-running-work .work-pending')
   await total.waitFor({ state: 'detached' })
+  await desk.getByLabel('Bot 主聊天菜单').click()
   await desk.getByRole('button', { name: '覆写验收 · 设置' }).click()
+  await page
+    .locator('[data-owner-settings]')
+    .getByRole('button', { name: '提醒', exact: true })
+    .click()
   const settings = page.locator('[data-owner-settings="' + bot.id + '"]')
   const row = (key) => settings.locator('[data-setting="' + key + '"]')
   const changed = (key) => row(key).getByText('已覆写', { exact: true }).waitFor()
@@ -90,18 +95,17 @@ try {
   await asks.waitFor()
   await contact.locator('.own-tree-dot').waitFor({ state: 'detached' })
   await total.waitFor({ state: 'detached' })
-  await desk.getByRole('button', { name: '看板', exact: true }).click()
+  await desk.getByRole('button', { name: '主页', exact: true }).click()
   const board = page.locator('[data-owner-board="' + bot.id + '"]')
   await board.getByText('已覆写 1 项').waitFor()
   await board.locator('[data-affair-card="' + draft.id + '"].gray').waitFor()
-  await board.getByRole('button', { name: '去设置 ›' }).click()
+  await board.getByRole('button', { name: '设置', exact: true }).click()
+  await settings.getByRole('button', { name: '提醒', exact: true }).click()
   await restore('doNotDisturb')
   await asks.waitFor()
   await contact.locator('.own-tree-dot').waitFor()
 
-  const globals = settings
-    .getByRole('region', { name: '通知与提醒' })
-    .getByRole('button', { name: 'Bot 全局默认 ↗' })
+  const globals = settings.getByRole('button', { name: 'Bot 全局默认 ↗' })
   const reminders = page.getByRole('checkbox', { name: 'Bot 面板收起时在顶栏显示待决数量' })
   const back = page.getByRole('button', { name: '返回工作台', exact: true })
   await panel.click()
@@ -122,6 +126,7 @@ try {
   await count.getByText('1', { exact: true }).waitFor()
   await panel.click()
   await asks.waitFor()
+  await settings.getByRole('button', { name: '运行方式', exact: true }).click()
   await row('desk').getByRole('combobox').selectOption('local/claude-code')
   await changed('desk')
   assert.equal(
@@ -146,6 +151,7 @@ try {
       .locator('option[value="local/antigravity"]')
       .isDisabled(),
   )
+  await settings.getByRole('button', { name: '交办默认', exact: true }).click()
   await row('github').getByRole('checkbox').click()
   await changed('github')
   for (const [key, value] of [
@@ -153,6 +159,12 @@ try {
     ['writableSubdirs', '可写'],
   ]) {
     await row(key).locator('input, textarea').fill(value)
+    await settings.getByRole('button', { name: '记忆', exact: true }).click()
+    await page
+      .locator('[data-bot-home]')
+      .getByRole('button', { name: /新交办 · 联网/ })
+      .click()
+    assert.equal(await row(key).locator('input, textarea').inputValue(), value)
     await row(key).getByRole('button', { name: '保存', exact: true }).click()
     await changed(key)
   }
@@ -193,6 +205,7 @@ try {
   assert.equal(other.global.sources.github, true)
   assert.equal(other.p.affairOverride.webLimit, 7)
   await restore('webLimit')
+  await settings.getByRole('button', { name: '权限', exact: true }).click()
   await row('confirmAfterExternalRead').getByRole('checkbox').click()
   await changed('confirmAfterExternalRead')
   await desk.locator('textarea:visible').last().fill('DESK_R2_EXTERNAL')

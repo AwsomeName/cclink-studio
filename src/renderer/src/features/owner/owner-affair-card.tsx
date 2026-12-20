@@ -1,7 +1,6 @@
 import type { AffairSelection } from './use-affair-selection'
 import type { AffairPresentation } from '@shared/owner/affair-presentation'
 import type { Affair } from './affair'
-import { rowMeta } from './owner-status'
 import { useAffairPresentations } from './use-affair-presentations'
 import { affairTitle } from './owner-workbench'
 import { openAffair, openReport, presentationActions, QuickActions } from './owner-quick-actions'
@@ -41,7 +40,7 @@ export function AffairCard({
 
   const scope = p.scope
   const report = !a.directory?.error ? a.directory?.reportFile : undefined
-  const meta = rowMeta(p)
+  const meta = [p.stepSummary, p.timeHint].filter(Boolean).join(' · ')
   return (
     <article
       className={'own-card-affair ' + tone}
@@ -65,6 +64,7 @@ export function AffairCard({
         <b>{affairTitle(a)}</b>
         <span className={'own-badge ' + tone}>{badge.text}</span>
       </div>
+      <div className="own-card-affair-row">{p.summary}</div>
       {p.primaryAction.kind === 'resume' && (
         <div className="own-card-affair-ask gray">
           <small>恢复前不会派新工作，也不会动任何文件。</small>

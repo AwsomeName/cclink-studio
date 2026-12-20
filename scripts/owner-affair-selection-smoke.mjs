@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { makeHome, makeRoot, firstUse } from './diary-acceptance-lib.mjs'
 
 const root = await makeRoot('.cclink-owner-selection-')
-const s = await makeHome(root, 'selection')
+const s = await makeHome(root, 'selection', { browserAutomationMode: 'legacy-cdp' })
 let passed = false
 try {
   const page = await s.launch()
@@ -58,7 +58,7 @@ try {
   await page.getByRole('button', { name: 'Bot', exact: true }).click()
   const contact = page.locator(`[data-owner-contact="${ownerId}"]`)
   await contact.hover()
-  await contact.getByRole('button', { name: '看选择测试的看板' }).click()
+  await contact.getByRole('button', { name: '选择测试的主页' }).click()
   const board = page.locator('[data-owner-board]')
   const cards = board.locator('[data-affair-card]')
   await cards.nth(3).waitFor()

@@ -1,10 +1,10 @@
 import { useAffairWorkbench } from './use-affair-workbench'
-import { OwnerInstanceSettings } from './owner-instance-settings'
+import { BotHomePage } from './owner-instance-settings'
 import { useOwnerShared } from './owner-view-store'
 import { ResearchView } from './research-view'
 import { AffairProcessRecord } from './affair-process-record'
 import { OwnerHome, type HomeView, type PatchComposeDraft } from './owner-home'
-import { NewOwnerForm, OwnerBoard, finishNewOwner } from './owner-people'
+import { NewOwnerForm, finishNewOwner } from './owner-people'
 import { AffairPage } from './affair-now'
 import { useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { useCallback, useEffect, useState } from 'react'
@@ -316,18 +316,19 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
     [tabId],
   )
   const setSel = (id: string) => openOwnerAffair(id)
-  if (tab.ownerAffair?.ownerId && tab.ownerAffair.view === 'settings')
-    return <OwnerInstanceSettings key={tab.ownerAffair.ownerId} ownerId={tab.ownerAffair.ownerId} />
   if (tab.ownerAffair?.ownerId)
     return (
-      <section className="owner-dialog owner-host-tab" aria-label="Bot 看板">
-        <OwnerBoard ownerId={tab.ownerAffair.ownerId} />
-      </section>
+      <BotHomePage
+        key={tab.ownerAffair.ownerId}
+        ownerId={tab.ownerAffair.ownerId}
+        view={tab.ownerAffair.view}
+        group={tab.ownerAffair.settingsGroup}
+      />
     )
   if (tab.ownerAffair?.home === 'new-owner')
     return (
       <section className="owner-dialog owner-host-tab" aria-label="新建 Bot">
-        <NewOwnerForm done={(id) => finishNewOwner(tab.id, id)} />
+        <NewOwnerForm level={tab.ownerAffair.newLevel} done={(id) => finishNewOwner(tab.id, id)} />
       </section>
     )
   return (

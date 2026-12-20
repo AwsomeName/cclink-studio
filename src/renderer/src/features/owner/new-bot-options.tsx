@@ -15,7 +15,7 @@ export function NewBotOptions() {
         <option key={level} value={'new:' + level}>
           ＋ 新建 Bot · {OWNER_LEVEL_LABELS[level]}
           {level === 'full'
-            ? '（默认；仅自动模式的交办执行会话可在已验证沙箱中自动运行脚本）'
+            ? '（默认，命令可联网并读写项目外文件）'
             : level === 'delegate'
               ? '（独立 AI 审核）'
               : ''}

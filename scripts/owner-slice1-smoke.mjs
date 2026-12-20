@@ -10,7 +10,7 @@ import { delimiter, join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
 
 const root = await makeRoot('.cclink-owner-slice1-')
-const s = await makeHome(root, 'slice1')
+const s = await makeHome(root, 'slice1', { browserAutomationMode: 'legacy-cdp' })
 const assert = (value, message) => {
   if (!value) throw new Error(message)
 }
@@ -28,6 +28,10 @@ const openPanel = async (page, name) => {
 
 async function selectHelperAffairs(page) {
   const scope = page.getByRole('group', { name: '交办范围' })
+  if (await scope.getByLabel('按 Bot').isVisible()) {
+    await scope.getByLabel('按 Bot').selectOption({ label: '助理' })
+    return
+  }
   await scope.getByRole('button', { name: /负责/ }).waitFor()
   const mine = scope.getByRole('button', { name: /^助理负责/ })
   await ((await mine.count()) ? mine : scope.getByRole('button', { name: /本项目其他/ })).click()
@@ -73,6 +77,7 @@ try {
 
   // 2. 新建 is one click: a name and an avatar are generated and its main chat opens on the right.
   // Change the name and avatar on the board and verify that the Bot keeps its permission level.
+  await contacts.getByText('新建选项').click()
   const newLevel = contacts.getByLabel('新建 Bot 权限级别')
   assert((await newLevel.inputValue()) === 'full', '默认级别应为完全访问')
   await contacts.getByText(/命令和项目内写入不再逐次确认/).waitFor()
@@ -88,11 +93,11 @@ try {
   await page.locator('.own-desk-who b').getByText('小研', { exact: true }).waitFor()
   await page.locator(`[data-owner-desk="${ownerId}"]`).waitFor()
   await shot('2-new-bot-one-click')
-  await page.locator(`[data-owner-desk="${ownerId}"]`).getByRole('button', { name: '看板' }).click()
+  await page.locator(`[data-owner-desk="${ownerId}"]`).getByRole('button', { name: '主页' }).click()
   const board = page.locator('[data-owner-board]')
   await board.waitFor()
   await board.getByLabel('Bot 设置摘要').filter({ hasText: '写入时确认' }).waitFor()
-  await board.getByRole('button', { name: '去设置 ›' }).click()
+  await board.getByRole('button', { name: '设置', exact: true }).click()
   const settings = page.locator('[data-owner-settings]')
   await settings.getByRole('button', { name: '编辑资料' }).click()
   await page.getByLabel('Bot 名字').fill('研究员')
@@ -107,13 +112,15 @@ try {
     .getByRole('region', { name: '编辑资料' })
     .getByRole('button', { name: '保存', exact: true })
     .click()
-  await settings.getByRole('heading', { name: '研究员 · 设置' }).waitFor()
+  const home = page.locator('[data-bot-home]')
+  await home.getByRole('heading', { name: /研究员/ }).waitFor()
+  await settings.getByRole('button', { name: '权限', exact: true }).click()
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).getByText('研究员').waitFor()
   assert(
     await settings.getByRole('radio', { name: '写入时确认' }).isChecked(),
     '编辑资料改变了权限级别',
   )
-  await page.getByRole('tab', { name: '研究员', exact: true }).click()
+  await home.getByRole('button', { name: '工作看板' }).click()
   // The readable folder keeps the name it was created with; 描述.md belongs to the user.
   await readFile(join(space, 'Owner', '小研', '描述.md'), 'utf8')
   await shot('3-owner-board')
@@ -135,7 +142,7 @@ try {
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).hover()
   await contacts
     .locator(`[data-owner-contact="${ownerId}"]`)
-    .getByRole('button', { name: '看研究员的看板' })
+    .getByRole('button', { name: '研究员的主页' })
     .click()
   await board.waitFor()
   step('3b 中间在看别的页面时点员工，只换右侧聊天，中间不动；“看板”按钮再打开看板')
@@ -191,7 +198,9 @@ try {
   await writeFile(journalPath, JSON.stringify(journal))
   await tree.getByRole('button', { name: '刷新交办' }).click()
   const legacy = tree.locator(`[data-handoff-group="active"] [data-owner-row="${legacyId}"]`)
-  await tree.getByRole('button', { name: /本项目其他/ }).click()
+  if (await tree.getByRole('button', { name: /本项目其他/ }).isVisible())
+    await tree.getByRole('button', { name: /本项目其他/ }).click()
+  else await tree.getByLabel('按 Bot').selectOption('unassigned')
   await legacy.waitFor()
   await openPanel(page, 'Bot')
   assert(!(await contacts.getByText(/待指派/).count()), '待指派出现在 Bot 列表里')
@@ -219,7 +228,9 @@ try {
   // The previous project's tree can still be mounted for a moment after the switch.
   await page.waitForTimeout(800)
   if (!(await tree.isVisible())) await openPanel(page, '交办')
-  await tree.getByRole('button', { name: /本项目其他/ }).click()
+  if (await tree.getByRole('button', { name: /本项目其他/ }).isVisible())
+    await tree.getByRole('button', { name: /本项目其他/ }).click()
+  else await tree.getByLabel('按 Bot').selectOption('unassigned')
   await legacy.waitFor()
   assert((await botCount()) === beforeSwitch, '仅切换项目创建了额外 Bot')
   await shot('5-legacy-assign')
@@ -403,7 +414,7 @@ try {
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).hover()
   await contacts
     .locator(`[data-owner-contact="${ownerId}"]`)
-    .getByRole('button', { name: '看研究员的看板' })
+    .getByRole('button', { name: '研究员的主页' })
     .click()
   const affairCard = board.locator(`[data-affair-card="${legacyId}"]`)
   await affairCard.waitFor()
@@ -415,10 +426,13 @@ try {
   assert(!(await affairCard.locator('[data-affair-home]').count()), '正常卡片重复显示归属')
   await page.locator('.status-bar-running-work .work-pending').waitFor()
   await shot('7b-board-cards')
-  await board.getByLabel('看板更多操作').click()
-  await board.getByRole('button', { name: '暂停名下全部交办' }).click()
+  await board.getByRole('button', { name: '管理', exact: true }).click()
+  await home.getByRole('button', { name: '暂停名下全部交办' }).click()
+  await home.getByRole('button', { name: '工作看板' }).click()
   await affairCard.locator('.own-badge').filter({ hasText: '已暂停' }).waitFor()
-  await board.getByRole('button', { name: '恢复名下已暂停交办' }).click()
+  await board.getByRole('button', { name: '管理', exact: true }).click()
+  await home.getByRole('button', { name: '恢复名下已暂停交办' }).click()
+  await home.getByRole('button', { name: '工作看板' }).click()
   await affairCard.locator('.own-badge').filter({ hasText: '已暂停' }).waitFor({ state: 'hidden' })
   await affairCard.locator('.own-card-affair-head').click()
   const back = page.getByRole('button', { name: '在主聊天中讨论' })
@@ -468,13 +482,14 @@ try {
   await contacts.locator(`[data-owner-contact="${ownerId}"]`).hover()
   await contacts
     .locator(`[data-owner-contact="${ownerId}"]`)
-    .getByRole('button', { name: '看研究员的看板' })
+    .getByRole('button', { name: '研究员的主页' })
     .click()
-  await board.getByRole('button', { name: '去设置 ›' }).click()
-  const card = settings.locator('[data-memory-card]').first()
+  await board.getByRole('button', { name: /记忆 / }).click()
+  await settings.getByRole('button', { name: /在主聊天查看/ }).click()
+  const card = page.locator('[data-owner-desk] [data-memory-card]').first()
   await card.waitFor()
   await shot('8-memory-card')
-  await card.getByRole('button', { name: '记住' }).click()
+  await card.getByRole('button', { name: /^记住/ }).click()
   await settings.locator('[data-memory]').getByText('简报首段先列三条结论').waitFor()
   const injected = await page.evaluate(
     (owner) => window.cclinkStudio.ownerMemory.inject(owner, '简报'),
@@ -515,13 +530,10 @@ try {
   await contacts.locator(`[data-owner-contact="${helperId}"]`).hover()
   await contacts
     .locator(`[data-owner-contact="${helperId}"]`)
-    .getByRole('button', { name: '看助理的看板' })
+    .getByRole('button', { name: '助理的主页' })
     .click()
-  await board.getByLabel('看板更多操作').click()
-  await page
-    .locator(`[data-owner-board="${helperId}"]`)
-    .getByRole('button', { name: '停用' })
-    .click()
+  await board.getByRole('button', { name: '管理', exact: true }).click()
+  await page.locator(`[data-bot-home="${helperId}"]`).getByRole('button', { name: '停用' }).click()
   await openPanel(page, '交办')
   await selectHelperAffairs(page)
   await tree
@@ -572,9 +584,9 @@ try {
   await openPanel(again, 'Bot')
   const helper = again.locator(`[data-owner-contact="${helperId}"]`)
   await helper.hover()
-  await helper.getByRole('button', { name: '看助理的看板' }).click()
-  const helperBoard = again.locator(`[data-owner-board="${helperId}"]`)
-  await helperBoard.getByLabel('看板更多操作').click()
+  await helper.getByRole('button', { name: '助理的主页' }).click()
+  const helperBoard = again.locator(`[data-bot-home="${helperId}"]`)
+  await helperBoard.getByRole('button', { name: '管理', exact: true }).click()
   await helperBoard.getByRole('button', { name: '恢复启用' }).click()
   await helperBoard.getByRole('button', { name: '停用', exact: true }).waitFor()
   await openPanel(again, '交办')
@@ -588,15 +600,24 @@ try {
   )
   step('11 恢复启用后，交办列表即时解除因停用写入的暂停')
   await openPanel(again, 'Bot')
-  await again.getByRole('button', { name: '填写资料后创建' }).click()
+  await again.getByText('新建选项').click()
+  const openForm = again.getByRole('button', { name: '填写资料后创建' })
+  await openForm.click()
   const form = again.getByRole('region', { name: '新建 Bot' })
   await form.getByLabel('Bot 名字').fill('权限验收')
   assert(
     await form.getByRole('radio', { name: /完全访问/ }).isChecked(),
     '表单默认级别应为完全访问',
   )
+  await again.getByLabel('新建 Bot 权限级别').selectOption('edits')
+  await openForm.click()
+  assert(await form.getByRole('radio', { name: /写入时确认/ }).isChecked(), '表单未继承新建权限')
+  assert(
+    (await form.getByLabel('Bot 名字').inputValue()) === '权限验收',
+    '同步新建权限后表单丢失已填名字',
+  )
   await form.getByRole('radio', { name: /逐项确认/ }).check()
-  await form.getByRole('button', { name: '创建并打开看板' }).click()
+  await form.getByRole('button', { name: '创建并打开主页' }).click()
   await again
     .locator('[data-owner-board]:visible')
     .getByLabel('Bot 设置摘要')

@@ -6,7 +6,7 @@ import { join, delimiter } from 'node:path'
 import { firstUse, makeHome, makeRoot } from './diary-acceptance-lib.mjs'
 
 const root = await makeRoot('.cclink-owner-identity-')
-const s = await makeHome(root, 'identity')
+const s = await makeHome(root, 'identity', { browserAutomationMode: 'legacy-cdp' })
 try {
   const bin = join(root, 'bin')
   await mkdir(bin)
@@ -166,7 +166,12 @@ try {
   assert.ok(previous)
   const desk = page.locator('[data-owner-desk="' + fixture.owner + '"]')
   const settings = page.locator('[data-owner-settings="' + fixture.owner + '"]')
+  await desk.getByLabel('Bot 主聊天菜单').click()
   await desk.getByRole('button', { name: '研究员 · 设置' }).click()
+  await page
+    .locator('[data-owner-settings]')
+    .getByRole('button', { name: '运行方式', exact: true })
+    .click()
   await page.evaluate((id) => {
     window.cclinkStudio.agent.onRunStatus((run) => {
       if (run.conversationId === id && run.runId.startsWith('compact-'))
@@ -179,6 +184,7 @@ try {
   assert.equal(await nativeSession(), previous)
   console.log('PASS 设置页触发同一原生会话的手动压缩')
   const contact = page.locator('[data-owner-contact="' + fixture.owner + '"]')
+  await settings.getByRole('button', { name: '记忆', exact: true }).click()
   await settings.locator('[data-memory="M-1"]').getByRole('button', { name: '撤销' }).click()
   await settings.locator('[data-memory="M-1"]').waitFor({ state: 'detached' })
   assert.equal(await nativeSession(), null)

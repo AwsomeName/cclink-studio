@@ -1,8 +1,10 @@
+import { setBotEdit, useBotEdits, useBotSaveState, saveBotSettings } from './bot-setting-drafts'
 import { LEVEL_NOTES } from './new-bot-options'
-import { useAgentRoles } from '../agent-profiles/use-agent-profiles'
 import { OwnerRoleSelect } from './owner-role-select'
-import { OwnerLifecycleActions } from './owner-lifecycle-actions'
-import { useDescriptionDrafts } from './owner-description-drafts'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+} from '../../stores/workspace-store'
 import { AffairBoardSelection } from './affair-board-selection'
 import { useAffairSelection } from './use-affair-selection'
 import { sameHome } from '@shared/owner/affair'
@@ -14,19 +16,18 @@ import {
   type OwnerLevel,
   type OwnerProfile,
 } from '@shared/owner/profile'
-import { agentRoleRefsEqual, type AgentRoleSummary } from '@shared/agent-role'
+import type { AgentRoleSummary } from '@shared/agent-role'
 import { useOwners } from './owner-store'
 import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import type { MemoryEntry } from '@shared/owner/memory'
 import { useAffairPresentations } from './use-affair-presentations'
 import { useBotRuntimeState } from './owner-signals'
 import { AffairCard } from './owner-affair-card'
-import { newAffairFor, openOwnerSettings, openOwnerBoard } from './owner-workbench'
+import { openOwnerDesk, openOwnerBoard, openOwnerHome } from './owner-workbench'
 import { useTabStore } from '../../stores/tab-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { ownerDeskConversation } from '@shared/owner/profile'
 import type { Affair } from './affair'
-import { homeLabel } from './affair-home'
 import { PAUSED_BY_USER, pauseAffair, reassignAffair, resumeAffair } from './owner-affair-actions'
 
 // Owner as a long-lived responsible party (ADR 0038; design: docs/design/owner-first-slice-2026-12-03,
@@ -48,7 +49,13 @@ export function OwnerAvatar({ p, size = 18 }: { p: Pick<OwnerProfile, 'avatar'>;
 const LEVELS_VISIBLE = true
 
 /** 新建 Owner: a center Tab, so the conversation on the right is not interrupted. */
-export function NewOwnerForm({ done }: { done: (id: string) => void }) {
+export function NewOwnerForm({
+  done,
+  level = 'full',
+}: {
+  done: (id: string) => void
+  level?: OwnerLevel
+}) {
   const create = useOwnerProfiles((s) => s.create)
   const [name, setName] = useState('')
   const [glyph, setGlyph] = useState('')
@@ -56,7 +63,6 @@ export function NewOwnerForm({ done }: { done: (id: string) => void }) {
   const [roles, setRoles] = useState<AgentRoleSummary[]>([])
   const [role, setRole] = useState('')
   const [duty, setDuty] = useState('')
-  const [level, setLevel] = useState<OwnerLevel>('full')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   useEffect(() => {
@@ -71,6 +77,8 @@ export function NewOwnerForm({ done }: { done: (id: string) => void }) {
     setSaving(true)
     setError('')
     try {
+      const target = captureActiveWorkspaceTarget()
+      if (target.ref.kind !== 'local') throw new Error('请先打开本机项目。')
       const chosen = roles.find((r) => r.roleId === role)
       const p = await create({
         name: name.trim(),
@@ -79,7 +87,7 @@ export function NewOwnerForm({ done }: { done: (id: string) => void }) {
         duty: duty.trim(),
         level,
       })
-      done(p.id)
+      if (isWorkspaceTargetCurrent(target)) done(p.id)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -157,7 +165,7 @@ export function NewOwnerForm({ done }: { done: (id: string) => void }) {
                   type="radio"
                   name="owner-level"
                   checked={level === l}
-                  onChange={() => setLevel(l)}
+                  onChange={() => openOwnerHome('new-owner', l)}
                 />
                 <b>
                   {OWNER_LEVEL_LABELS[l]}
@@ -167,15 +175,14 @@ export function NewOwnerForm({ done }: { done: (id: string) => void }) {
               </label>
             ))}
             <small className="own-people-floor">
-              命令的路径检查不是 OS 级沙箱。 任何级别都会停下来问你：付款、验证码 / 扫码 /
-              签名、账号与权限变更、没在方案里确认过内容的公开发布或发送、事务范围以外的删除、修改它自己的权限。
+              完全访问下命令可读写和删除项目外文件。付款、验证码、账号权限与未经授权的对外提交仍受保护。
             </small>
           </fieldset>
         )}
         {error && <p role="alert">{error}</p>}
         <div className="own-people-actions">
           <button className="own-primary" disabled={!name.trim() || saving} onClick={submit}>
-            {saving ? '正在创建…' : '创建并打开看板'}
+            {saving ? '正在创建…' : '创建并打开主页'}
           </button>
         </div>
       </main>
@@ -186,19 +193,20 @@ export function NewOwnerForm({ done }: { done: (id: string) => void }) {
 /** Name, avatar and duty of an existing Bot; 新建 gives generated ones (bot-create.ts). */
 export function ProfileEditor({ p, done }: { p: OwnerProfile; done: () => void }) {
   const update = useOwnerProfiles((s) => s.update)
-  const [name, setName] = useState(p.name)
-  const [glyph, setGlyph] = useState(p.avatar.glyph)
-  const [color, setColor] = useState(p.avatar.color)
-  const [roleRef, setRoleRef] = useState(p.roleRef)
-  const [duty, setDuty] = useState(p.duty)
-  const [error, setError] = useState('')
-  const [saving, setSaving] = useState(false)
+  const { name, avatar, roleRef, duty } = useBotEdits((s) => s[p.id]?.identity) ?? p
+  const { glyph, color } = avatar
+  const patch = (change: Partial<Pick<OwnerProfile, 'name' | 'avatar' | 'duty' | 'roleRef'>>) =>
+    setBotEdit(p.id, 'identity', { name, avatar, roleRef, duty, ...change })
+  const setName = (name: string) => patch({ name })
+  const setGlyph = (glyph: string) => patch({ avatar: { glyph, color } })
+  const setColor = (color: typeof avatar.color) => patch({ avatar: { glyph, color } })
+  const setRoleRef = (roleRef: OwnerProfile['roleRef']) => patch({ roleRef })
+  const setDuty = (duty: string) => patch({ duty })
+  const saving = useBotSaveState((s) => s[p.id]?.busy)
   const shownGlyph = glyph.trim() || name.trim().slice(0, 1) || '◉'
   async function save() {
     if (!name.trim() || saving) return
-    setSaving(true)
-    setError('')
-    try {
+    await saveBotSettings(p.id, async () => {
       await update(p.id, {
         name: name.trim(),
         avatar: { glyph: shownGlyph, color },
@@ -211,14 +219,10 @@ export function ProfileEditor({ p, done }: { p: OwnerProfile; done: () => void }
       if (useAgentStore.getState().conversations[desk]?.title === p.name + ' · 主聊天')
         useAgentStore.getState().renameConversation(desk, name.trim() + ' · 主聊天')
       done()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setSaving(false)
-    }
+    })
   }
   return (
-    <section className="own-people-form own-profile-edit" aria-label="编辑资料">
+    <section className="own-people-form own-profile-edit" aria-label="编辑资料" inert={saving}>
       <label>
         名字
         <input
@@ -265,7 +269,6 @@ export function ProfileEditor({ p, done }: { p: OwnerProfile; done: () => void }
           placeholder="例如：调研开源芯片，交付带出处的简报"
         />
       </label>
-      {error && <p role="alert">{error}</p>}
       <div className="own-people-actions">
         <button
           className="own-primary"
@@ -296,121 +299,82 @@ export function BotRuntimeBadge({
   )
 }
 
-/**
- * An employee's board (docs/design/owner-im-2026-12-04 §5): one card per affair, grouped by what
- * it needs, so its state, blocker, sources and files show without opening it. The settings summary links to the instance Tab. Affair facts are read from the affairs; nothing is copied here.
- */
-export function OwnerBoard({ ownerId }: { ownerId: string }) {
-  const { roles } = useAgentRoles()
+export function OwnerBoard({ p }: { p: OwnerProfile }) {
   const views = useAffairPresentations()
-  const profiles = useOwnerProfiles((s) => s.items)
-  const loaded = useOwnerProfiles((s) => s.loaded)
-  const p = profiles.find((x) => x.id === ownerId)
-  const affairs = useOwners((s) => s.items).filter((a) => a.ownerId === ownerId)
-  const description = useDescriptionDrafts((s) => s.byOwner[ownerId])
-  const memory = useOwnerMemory((s) => s.entries[ownerId])
-
-  useEffect(() => {
-    void useDescriptionDrafts.getState().load(ownerId)
-    void useOwnerMemory.getState().load(ownerId)
-  }, [ownerId])
-  const byUpdate = [...affairs].sort((x, y) => y.updated - x.updated)
-
-  const open = byUpdate.filter(
-    (a) => views[a.id].lifecycle === 'active' && views[a.id].group !== 'paused',
+  const items = useOwners((s) => s.items)
+  const [filter, setFilter] = useState('all')
+  const byUpdate = items.filter((a) => a.ownerId === p.id).sort((x, y) => y.updated - x.updated)
+  const groups: Array<{ key: string; label: string; items: Affair[] }> = [
+    {
+      key: 'wait',
+      label: '待处理',
+      items: byUpdate.filter((a) => !a.closedAt && views[a.id].group === 'wait'),
+    },
+    {
+      key: 'open',
+      label: '进行中',
+      items: byUpdate.filter((a) => !a.closedAt && views[a.id].group === 'active'),
+    },
+    {
+      key: 'paused',
+      label: '已暂停',
+      items: byUpdate.filter((a) => !a.closedAt && views[a.id].group === 'paused'),
+    },
+    {
+      key: 'done',
+      label: '最近交付',
+      items: byUpdate.filter((a) => views[a.id].lifecycle === 'done' && !a.closedAt),
+    },
+    { key: 'closed', label: '已关闭', items: byUpdate.filter((a) => a.closedAt) },
+  ]
+  const shown = groups.filter((g) => g.items.length)
+  const active = shown.some((g) => g.key === filter) ? filter : 'all'
+  const visible = shown.filter((g) => active === 'all' || g.key === active)
+  const selection = useAffairSelection(
+    visible.flatMap((g) => g.items),
+    p.id,
   )
-  const paused = byUpdate.filter((a) => views[a.id].group === 'paused')
-  const delivered = byUpdate.filter((a) => views[a.id].lifecycle === 'done').slice(0, 6)
-  const selection = useAffairSelection(p ? [...open, ...paused, ...delivered] : [], ownerId)
-  if (!p) return <p className="own-tab-empty">{loaded ? '这个 Bot 已不存在。' : '读取中…'}</p>
-  const role = p.roleRef
-    ? (roles.find((r) => agentRoleRefsEqual(r, p.roleRef))?.label ?? p.roleRef.roleId) +
-      ' · v' +
-      p.roleRef.version
-    : null
-  const section = (label: string, list: Affair[], empty: string, key: string) => (
-    <section className="own-people-sec" aria-label={label} data-board-section={key}>
-      <h2>
-        {label} · {list.length}
-      </h2>
-      {list.length ? (
-        <div className="own-card-grid">
-          {list.map((a) => (
-            <AffairCard key={a.id} a={a} selection={selection} quiet={p.doNotDisturb} />
-          ))}
-        </div>
-      ) : (
-        <small className="own-side-note">{empty}</small>
-      )}
-    </section>
-  )
+  const loaded = useOwners((s) => s.loaded)
+  const error = useOwners((s) => s.error)
   return (
-    <div className="own-detail own-people-board" data-owner-board={p.id}>
-      <div className="own-people-top">
-        <header className="own-people-head">
-          <OwnerAvatar p={p} size={44} />
-          <div className="own-people-title">
-            <h1>
-              {p.name} 的看板
-              <BotRuntimeBadge profile={p} />
-            </h1>
-            <div className="own-people-meta">
-              <span>{p.duty || '还没写职责'}</span>
-              <span>· 所在项目：{homeLabel(p.workspaceHome)}</span>
-            </div>
-          </div>
-          <div className="own-flex" />
-          <div className="own-people-head-actions">
-            <button
-              className="own-primary"
-              disabled={p.status !== 'active'}
-              onClick={() => newAffairFor(p.id)}
-            >
-              ＋ 给{p.name}派活
-            </button>
-            <button
-              aria-label={p.name + ' · 设置'}
-              title="Bot 设置"
-              onClick={() => openOwnerSettings(p.id)}
-            >
-              ⚙
-            </button>
-            <details className="own-desk-menu">
-              <summary aria-label="看板更多操作">⋯</summary>
-              <div>
-                <OwnerLifecycleActions p={p} />
-              </div>
-            </details>
-          </div>
-        </header>
-        <div className="own-board-summary" aria-label="Bot 设置摘要">
-          <span>
-            角色 {role ?? '未绑定'} · 权限 {OWNER_LEVEL_LABELS[p.level]} · 记忆{' '}
-            {memory ? memory.filter((e) => e.status === 'active').length : '—'} · 描述{' '}
-            {description?.error
-              ? '读取失败'
-              : description?.base
-                ? description.base.content.trim()
-                  ? '已填写'
-                  : '未填写'
-                : '读取中'}
-          </span>
-          <small>
-            已覆写{' '}
-            {Object.keys(p.runtimeOverride ?? {}).length +
-              Object.keys(p.affairOverride ?? {}).length +
-              Number(p.doNotDisturb !== undefined) +
-              Number(p.confirmAfterExternalRead !== undefined)}{' '}
-            项
-          </small>
-          <button onClick={() => openOwnerSettings(p.id)}>去设置 ›</button>
-        </div>
-        <AffairBoardSelection key={selection.surfaceId} selection={selection}>
-          {section('进行中', open, '没有进行中的事。', 'open')}
-          {!!paused.length && section('已暂停', paused, '', 'paused')}
-          {!!delivered.length && section('最近交付', delivered, '', 'done')}
-        </AffairBoardSelection>
-      </div>
+    <div>
+      {error && <p role="alert">{error}</p>}
+      {!byUpdate.length ? (
+        <p className="own-side-note">
+          {!loaded ? '正在读取交办…' : '还没有交办。可以先聊天，或点「派活」交给它一件调研。'}
+        </p>
+      ) : (
+        <>
+          <nav className="bot-subnav" aria-label="筛选交办">
+            {[{ key: 'all', label: '全部' }, ...shown].map((g) => (
+              <button key={g.key} aria-pressed={g.key === active} onClick={() => setFilter(g.key)}>
+                {g.label}
+              </button>
+            ))}
+            <span className="own-flex" />
+            <small>共 {byUpdate.length} 件</small>
+          </nav>
+          <AffairBoardSelection key={selection.surfaceId} selection={selection}>
+            {visible.map((g) => (
+              <section
+                className="own-people-sec"
+                aria-label={g.label}
+                data-board-section={g.key}
+                key={g.key}
+              >
+                <h2>
+                  {g.label} · {g.items.length}
+                </h2>
+                <div className="own-card-grid">
+                  {g.items.map((a) => (
+                    <AffairCard key={a.id} a={a} selection={selection} quiet={p.doNotDisturb} />
+                  ))}
+                </div>
+              </section>
+            ))}
+          </AffairBoardSelection>
+        </>
+      )}
     </div>
   )
 }
@@ -419,8 +383,20 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
 export function HabitChip({ ownerId, e }: { ownerId: string; e: MemoryEntry }) {
   const { confirm, remove } = useOwnerMemory.getState()
   const [error, setError] = useState('')
-  const act = (fn: () => Promise<unknown>) =>
-    void fn().catch((err) => setError(err instanceof Error ? err.message : String(err)))
+  const [draft, setDraft] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  async function act(fn: () => Promise<unknown>) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await fn()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <span
       className="own-habit"
@@ -432,13 +408,54 @@ export function HabitChip({ ownerId, e }: { ownerId: string; e: MemoryEntry }) {
       }
     >
       {e.trust === 'external' && '⚠ '}
-      {e.text}
-      <button aria-label={'记住：' + e.text} onClick={() => act(() => confirm(ownerId, e.id))}>
-        记住
-      </button>
-      <button aria-label={'不记：' + e.text} onClick={() => act(() => remove(ownerId, e.id))}>
-        ×
-      </button>
+      {draft === null ? (
+        <>
+          {e.text}
+          <button
+            disabled={busy}
+            aria-label={'记住：' + e.text}
+            onClick={() => void act(() => confirm(ownerId, e.id))}
+          >
+            记住
+          </button>
+          <button
+            disabled={busy}
+            aria-label={'修改后记住：' + e.text}
+            onClick={() => setDraft(e.text)}
+          >
+            改一下
+          </button>
+          <button
+            disabled={busy}
+            aria-label={'不记：' + e.text}
+            onClick={() => void act(() => remove(ownerId, e.id))}
+          >
+            ×
+          </button>
+        </>
+      ) : (
+        <>
+          <input
+            autoFocus
+            aria-label="修改记忆"
+            value={draft}
+            disabled={busy}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') setDraft(null)
+            }}
+          />
+          <button
+            disabled={busy || !draft.trim()}
+            onClick={() => void act(() => confirm(ownerId, e.id, draft.trim()))}
+          >
+            确认记住
+          </button>
+          <button disabled={busy} onClick={() => setDraft(null)}>
+            取消
+          </button>
+        </>
+      )}
       {error && <small role="alert">{error}</small>}
     </span>
   )
@@ -447,6 +464,7 @@ export function HabitChip({ ownerId, e }: { ownerId: string; e: MemoryEntry }) {
 /** Closes the new-Owner Tab and opens the created Owner's board. */
 export function finishNewOwner(tabId: string, ownerId: string): void {
   openOwnerBoard(ownerId)
+  void openOwnerDesk(ownerId)
   useTabStore.getState().closeTab(tabId)
 }
 
@@ -537,43 +555,7 @@ export function AffairOwnerBar({ a }: { a: Affair }) {
   )
 }
 
-/** A memory waiting for the user: remember as is, reword, or drop (ADR 0040 §3). */
-export function MemoryCard({ ownerId, e }: { ownerId: string; e: MemoryEntry }) {
-  const { confirm, remove } = useOwnerMemory.getState()
-  const [error, setError] = useState('')
-  const act = (fn: () => Promise<unknown>) =>
-    void fn().catch((err) => setError(err instanceof Error ? err.message : String(err)))
-  return (
-    <div className="own-memory-card" data-memory-card={e.id}>
-      <small>
-        ◆ 记住这条{e.kind === 'rule' ? '规则' : '事实'}？
-        {e.kind === 'rule' ? '会改变以后的做法' : ''}
-        {e.trust === 'external' ? ' · 来自外部资料，请核对' : ''}
-      </small>
-      <b>“{e.text}”</b>
-      <small>
-        {e.id} · 来源：{e.source.note || '对话'}
-      </small>
-      <div className="own-memory-actions">
-        <button className="own-primary" onClick={() => act(() => confirm(ownerId, e.id))}>
-          记住
-        </button>
-        <button
-          onClick={() => {
-            const text = window.prompt('改成：', e.text)
-            if (text && text.trim()) act(() => confirm(ownerId, e.id, text))
-          }}
-        >
-          改一下
-        </button>
-        <button onClick={() => act(() => remove(ownerId, e.id))}>不记</button>
-      </div>
-      {error && <small role="alert">{error}</small>}
-    </div>
-  )
-}
-
-/** Instance memory: pending first, then what the Owner remembers, each removable. */
+/** Proposed memories are decided only in the main chat. */
 export function MemoryList({ ownerId }: { ownerId: string }) {
   const entries = useOwnerMemory((s) => s.entries[ownerId])
   const error = useOwnerMemory((s) => s.error)
@@ -583,9 +565,11 @@ export function MemoryList({ ownerId }: { ownerId: string }) {
   return (
     <div className="own-memory-list">
       {error && <small role="alert">{error}</small>}
-      {pendingMemory(entries).map((e) => (
-        <MemoryCard key={e.id} ownerId={ownerId} e={e} />
-      ))}
+      {!!pendingMemory(entries).length && (
+        <button onClick={() => void openOwnerDesk(ownerId)}>
+          在主聊天查看 {pendingMemory(entries).length} 条记忆建议 →
+        </button>
+      )}
       {!active.length && !pendingMemory(entries).length && (
         <small className="own-side-note">
           还没有记忆。你在对话里说“以后都…”这类要求时，Bot 会提议记住，规则要你确认。

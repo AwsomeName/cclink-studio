@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react'
+import { setBotEdit, useBotEdits, useBotSaveState, saveBotSettings } from './bot-setting-drafts'
+import type { ReactNode } from 'react'
 import { useRuntimeQuotaStore } from '../runtime-quota/runtime-quota-store'
 import { RUNTIME_STATUS } from '../../components/settings/compute-slots/compute-slots-view'
 import {
@@ -17,24 +18,27 @@ type Group = 'runtime' | 'affair' | 'security' | 'notifications'
 const enabled = (value: boolean) => (value ? '开启' : '关闭')
 
 function TextSetting({
+  ownerId,
   label,
   value,
   multiline,
   numeric,
   save,
 }: {
+  ownerId: string
   label: string
   value: string
   multiline?: boolean
   numeric?: boolean
   save: (value: string) => void
 }) {
-  const [draft, setDraft] = useState(value)
+  const key = numeric ? 'webLimit' : 'writableSubdirs'
+  const draft = useBotEdits((s) => s[ownerId]?.[key]) ?? value
   const props = {
     'aria-label': label,
     value: draft,
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-      setDraft(e.target.value),
+      setBotEdit(ownerId, key, e.target.value === value ? undefined : e.target.value),
   }
   return (
     <>
@@ -63,26 +67,23 @@ export function OwnerOverrideSettings({
   p,
   prefs,
   group,
+  locked = false,
 }: {
+  locked?: boolean
   p: OwnerProfile
   prefs?: OwnerPreferencesView | null
   group: Group
 }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const busy = useBotSaveState((s) => s[p.id]?.busy)
   const board = useRuntimeQuotaStore((s) => s.board)
   const rt = p.runtimeOverride
   const af = p.affairOverride
   async function save(change: BotSettingChange) {
-    setError('')
-    setBusy(true)
-    try {
+    await saveBotSettings(p.id, async () => {
       await useOwnerProfiles.getState().setSetting(p.id, change)
-    } catch (e) {
-      setError(String(e))
-    } finally {
-      setBusy(false)
-    }
+      if (change.key === 'webLimit' || change.key === 'writableSubdirs')
+        setBotEdit(p.id, change.key, undefined)
+    })
   }
   function row(
     key: BotSettingChange['key'],
@@ -96,6 +97,7 @@ export function OwnerOverrideSettings({
         <div>
           <b>{label}</b>{' '}
           <small>{own === undefined ? '继承全局（' + global + '）' : '已覆写'}</small>
+          {own !== undefined && <small> · 默认 {global}</small>}
         </div>
         <div>
           {control}{' '}
@@ -179,7 +181,9 @@ export function OwnerOverrideSettings({
         )}
         <small>
           {security
-            ? '本轮传入的网页或文件资料、已放行的读取工具，以及可能读取资料的命令都计入。后续每次写入或运行命令均需单独确认。'
+            ? locked
+              ? '外来内容确认暂不可用。这里保留 Bot 自己的设置。'
+              : '本轮传入的网页或文件资料、已放行的读取工具，以及可能读取资料的命令都计入。后续每次写入或运行命令均需单独确认。'
             : '这个 Bot 的待决只在它自己的面板里出现，其他地方不提醒。'}
         </small>
       </>
@@ -266,6 +270,7 @@ export function OwnerOverrideSettings({
           af?.webLimit,
           prefs.webLimit + ' 次',
           <TextSetting
+            ownerId={p.id}
             key={limit}
             numeric
             label="每件交办联网上限"
@@ -294,6 +299,7 @@ export function OwnerOverrideSettings({
           af?.writableSubdirs,
           '无',
           <TextSetting
+            ownerId={p.id}
             key={JSON.stringify(af?.writableSubdirs)}
             multiline
             label="默认可写子目录建议"
@@ -314,9 +320,8 @@ export function OwnerOverrideSettings({
     )
   }
   return (
-    <fieldset className="own-override-fields" disabled={busy}>
+    <fieldset className="own-override-fields" disabled={busy || locked}>
       {body}
-      {error && <p role="alert">{error}</p>}
     </fieldset>
   )
 }

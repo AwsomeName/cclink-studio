@@ -49,10 +49,35 @@ export async function reassignAffair(a: Affair, ownerId: string): Promise<Affair
   return userPaused ? assigned : resumeAffair(assigned)
 }
 
-/** Disabling an Owner stops its affairs until they are reassigned (ADR 0038 §4). */
-export async function disableOwner(ownerId: string): Promise<void> {
-  await useOwnerProfiles.getState().setStatus(ownerId, 'disabled')
-  for (const a of useOwners.getState().items)
-    if (a.ownerId === ownerId && a.directory && !a.paused && a.research?.phase !== 'done')
-      await pauseAffair(a, PAUSED_OWNER_DISABLED).catch(() => {})
+export type BatchAction = 'pause' | 'resume' | 'disable'
+export type AffairFailure = { id: string; title: string; message: string }
+
+/** Only retry failed items that still belong to this Bot and still need this action. */
+export async function applyAffairAction(
+  ownerId: string,
+  action: BatchAction,
+  retryIds?: Set<string>,
+): Promise<AffairFailure[]> {
+  if (action === 'disable' && !retryIds)
+    await useOwnerProfiles.getState().setStatus(ownerId, 'disabled')
+  const failures: AffairFailure[] = []
+  for (const { id } of useOwners.getState().items) {
+    if (retryIds && !retryIds.has(id)) continue
+    const a = useOwners.getState().items.find((item) => item.id === id)
+    if (!a || a.ownerId !== ownerId || !a.directory || a.closedAt || a.research?.phase === 'done')
+      continue
+    try {
+      if (action === 'resume') {
+        if (a.paused?.reason.startsWith(PAUSED_BY_USER)) await resumeAffair(a)
+      } else if (!a.paused)
+        await pauseAffair(a, action === 'disable' ? PAUSED_OWNER_DISABLED : PAUSED_BY_USER)
+    } catch (error) {
+      failures.push({
+        id,
+        title: a.title,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+  return failures
 }

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>轻量眼镜 · Bot 主页设计预览</title>
+    <link rel="stylesheet" href="studio.css" />
+  </head>
+  <body>
+    <header id="top"></header>
+    <div id="layout">
+      <aside id="left"></aside>
+      <main>
+        <div id="tabs"></div>
+        <div id="content"></div>
+      </main>
+      <aside id="right"></aside>
+    </div>
+    <footer>
+      <b>CCLink Studio</b><span>交互原型 · 仅模拟，刷新复原</span><i></i>
+      <label
+        >演示场景
+        <select id="scene" aria-label="演示场景">
+          <option value="norm">日常工作</option>
+          <option value="full">全局完全访问</option>
+          <option value="fail">下次保存失败</option>
+          <option value="empty">空项目</option>
+          <option value="remote">远程项目</option>
+        </select></label
+      ><button data-act="reset">重置演示</button>
+    </footer>
+    <dialog></dialog>
+    <div id="toast" role="status"></div>
+    <script src="demo.js"></script>
+  </body>
+</html>

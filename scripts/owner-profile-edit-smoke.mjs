@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path'
 import { firstUse, makeHome, makeRoot } from './diary-acceptance-lib.mjs'
 
 const root = await makeRoot('.cclink-owner-profile-edit-')
-const session = await makeHome(root, 'profile-edit')
+const session = await makeHome(root, 'profile-edit', { browserAutomationMode: 'legacy-cdp' })
 let passed = false
 try {
   const bin = join(root, 'bin')
@@ -21,6 +21,12 @@ try {
   )
   await writeFile(join(root, 'scenario.json'), JSON.stringify({ tidySmoke: true }))
   const env = { CODEX_HOME: root, PATH: bin + delimiter + process.env.PATH }
+  const settingsFile = join(session.profile, 'settings.json')
+  const setTestPermission = async (permissionMode) => {
+    const initial = JSON.parse(await readFile(settingsFile, 'utf8'))
+    await writeFile(settingsFile, JSON.stringify({ ...initial, permissionMode }))
+  }
+  await setTestPermission('full')
   let page = await session.launch(env)
   const space = await firstUse(session)
   const { ownerId, affairId, role, firstRole } = await page.evaluate(async () => {
@@ -72,7 +78,7 @@ try {
       await page.getByRole('button', { name: 'Bot', exact: true }).click()
     }
     await contact.hover()
-    await contact.getByRole('button', { name: '看资料测试的看板' }).click()
+    await contact.getByRole('button', { name: '资料测试的主页' }).click()
     await board().waitFor()
   }
   await page.reload()
@@ -87,7 +93,7 @@ try {
   const openSettings = async () => {
     if (await settings().isVisible()) return
     await openBoard()
-    await board().getByRole('button', { name: '资料测试 · 设置' }).click()
+    await board().getByRole('button', { name: '设置', exact: true }).click()
     await settings().waitFor()
   }
   assert.equal(await board().locator('.own-people-bottom, [role=separator]').count(), 0)
@@ -95,20 +101,62 @@ try {
     .getByLabel('Bot 设置摘要')
     .getByText(/记忆 1/)
     .waitFor()
-  await board().getByLabel('看板更多操作').click()
-  await board().getByRole('button', { name: '停用', exact: true }).waitFor()
-  await board().getByLabel('看板更多操作').click()
-  await openSettings()
-  assert.equal(await settings().getByRole('navigation').getByRole('button').count(), 10)
+  const home = () => page.locator('[data-bot-home="' + ownerId + '"]')
+  const switchTo = (name) => home().getByRole('button', { name, exact: true }).click()
+  await switchTo('全局完全访问')
+  await settings().getByText('当前生效 · Studio 全局完全访问').waitFor()
+  const ask = () => settings().getByRole('radio', { name: /逐项确认/ })
+  assert.ok(await ask().isDisabled())
+  assert.ok(await ask().isChecked())
+  assert.ok(
+    await settings()
+      .locator('[data-setting="confirmAfterExternalRead"]')
+      .getByRole('checkbox')
+      .isDisabled(),
+  )
+  await session.close()
+  await setTestPermission('auto')
+  page = await session.launch(env)
+  await openBoard()
+  const capture = async (name) => {
+    if (process.env.BOT_HOME_SCREENS)
+      await home().screenshot({
+        path: join(process.env.BOT_HOME_SCREENS, name + '.png'),
+        scale: 'css',
+      })
+  }
+  await board().locator('[data-board-section=wait] [data-affair-card]').waitFor()
+  await capture('board')
+  await switchTo('逐项确认')
+  await ask().waitFor()
+  assert.ok(await ask().isEnabled())
+  await capture('permissions')
+  assert.ok(await ask().isChecked())
+  console.log('✓ 全局完全访问覆盖期间锁定权限、切回后保留 Bot 档位')
+  const originalTab = await page
+    .getByRole('tab', { name: '资料测试', exact: true })
+    .getAttribute('data-workbench-tab-id')
+  await switchTo('管理')
+  await button('停用').waitFor()
   await settings()
     .locator('[data-owner-sandbox]')
     .filter({ hasText: /启动成功|未能启动|不适用/ })
     .waitFor()
+  await switchTo('设置')
+  assert.equal(await settings().getByRole('navigation').getByRole('button').count(), 6)
   const contact = page.locator('[data-owner-contact="' + ownerId + '"]')
   await contact.click()
   const desk = page.locator('[data-owner-desk="' + ownerId + '"]')
+  await desk.getByLabel('Bot 主聊天菜单').click()
   await desk.getByRole('button', { name: '资料测试 · 设置' }).click()
-  assert.equal(await page.locator('[role=tab][aria-label="资料测试 · 设置"]').count(), 1)
+  assert.ok(originalTab)
+  assert.equal(
+    await page
+      .getByRole('tab', { name: '资料测试', exact: true })
+      .getAttribute('data-workbench-tab-id'),
+    originalTab,
+  )
+  assert.equal(await page.locator('[role=tab][aria-label="资料测试 · 设置"]').count(), 0)
   await desk.getByLabel('Bot 主聊天菜单').click()
   await desk.getByRole('button', { name: '压缩当前上下文' }).waitFor()
   assert.ok(await desk.getByRole('button', { name: /新开原生会话/ }).isDisabled())
@@ -118,7 +166,7 @@ try {
     .getByRole('heading', { name: 'Bot 全局默认' })
     .waitFor()
   await page.getByRole('button', { name: '返回工作台' }).click()
-  await button('描述文件').click()
+  await button('身份与职责').click()
   await editor().fill('应用内保存的描述')
   await button('保存描述').click()
   await settings().getByText('已保存', { exact: true }).waitFor()
@@ -127,12 +175,12 @@ try {
     await page.locator('[data-home-tab]').first().click()
     await settings().waitFor({ state: 'hidden' })
     await openSettings()
-    await button('描述文件').click()
+    await button('身份与职责').click()
   }
   await editor().fill('我的草稿')
   await switchWorkbenchTab()
   await button('记忆').click()
-  await button('描述文件').click()
+  await button('身份与职责').click()
   assert.equal(await editor().inputValue(), '我的草稿')
   await writeFile(file, '外部版本一')
   await button('保存描述').click()
@@ -165,7 +213,7 @@ try {
   assert.equal(await readFile(file, 'utf8'), '确认保留的本地版本')
   console.log('✓ 保存并核对磁盘，保留未保存草稿，载入外部版本，连续冲突后显式覆盖')
 
-  await button('基本身份').click()
+  await button('身份与职责').click()
   await button('编辑资料').click()
   await settings()
     .getByRole('combobox', { name: '类型' })
@@ -181,7 +229,7 @@ try {
   await board()
     .locator('[data-affair-card="' + affairId + '"]')
     .waitFor()
-  console.log('✓ 两处齿轮复用实例 Tab、九个分组、沙箱探测、全局默认和无抽屉看板')
+  console.log('✓ 主页与设置复用同一标签、六个设置分组、沙箱探测、全局默认和无抽屉看板')
 
   // Start cold with trusted native sessions on disk and a broken optional local role registry.
   await session.close()
@@ -213,11 +261,11 @@ try {
   await openSettings()
   await button('记忆').click()
   await settings().getByText('原稿放在蓝色文件夹').waitFor()
-  await button('描述文件').click()
+  await button('身份与职责').click()
   await page.waitForFunction(
     () => document.querySelector('.own-people-desc')?.value === '确认保留的本地版本',
   )
-  await button('基本身份').click()
+  await button('身份与职责').click()
   await button('编辑资料').click()
   assert.equal(
     await settings().getByRole('combobox', { name: '类型' }).inputValue(),
@@ -353,7 +401,7 @@ try {
     },
     { ownerId, savedSettings },
   )
-  await button('启停与删除').click()
+  await switchTo('管理')
   await button('删除 Bot…').click()
   await settings().getByRole('heading', { name: '批量改派向导' }).waitFor()
   assert.equal(
@@ -397,6 +445,7 @@ try {
   ])
   await button('全部改派').click()
   await button('确认删除 Bot').click()
+  await page.locator('.bot-recycle > button').click()
   const archive = page.getByRole('region', { name: '已删除 Bot' })
   await archive.getByRole('button', { name: '查看主聊天归档' }).click()
   await archive.getByRole('heading', { name: '主聊天 · 只读归档' }).waitFor()
@@ -440,13 +489,10 @@ try {
     { space, ownerId },
   )
   assert.ok(archiveSnapshot.archivedAt && archiveSnapshot.messages.length)
-  await page.getByRole('button', { name: '返回工作台' }).click()
   await page.locator('.status-bar-running-work .work-pending').waitFor({ state: 'detached' })
   assert.equal(await page.getByRole('tab', { name: '资料测试 · 设置', exact: true }).count(), 0)
   assert.equal(await page.getByRole('tab', { name: '资料测试', exact: true }).count(), 0)
   const nav = page.locator('[data-project-nav-button]:not([aria-pressed=true])')
-  if (await nav.isVisible()) await nav.click()
-  await page.getByRole('button', { name: 'Bot', exact: true }).click()
   await page.locator('[data-owner-contact="' + other + '"]').waitFor()
   assert.equal(await page.locator('[data-owner-contact="' + ownerId + '"]').count(), 0)
   if (await nav.isVisible()) await nav.click()
@@ -508,6 +554,7 @@ try {
     return { runtimeOverride, affairOverride, doNotDisturb, confirmAfterExternalRead }
   }, ownerId)
   assert.deepEqual(restored, savedSettings)
+  await button('提醒').click()
   const quiet = settings().locator('[data-setting="doNotDisturb"]')
   assert.equal(await quiet.getByRole('checkbox').isChecked(), true)
   await quiet.getByText('已覆写', { exact: true }).waitFor()

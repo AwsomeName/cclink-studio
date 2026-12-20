@@ -504,14 +504,41 @@ describe('新建事务 becomes the affair Tab in place', () => {
     expect(ownerTabs()).toHaveLength(2)
   })
 
-  it('keeps boards and settings distinct and reuses each instance tab', () => {
+  it('reuses one homepage per Bot across board, management and settings', () => {
     openOwnerBoard('one')
-    openOwnerSettings('one')
+    const boardId = useTabStore.getState().activeTabId
+    openOwnerSettings('one', 'permissions')
+    expect(useTabStore.getState().activeTabId).toBe(boardId)
+    expect(ownerTabs()[0].ownerAffair?.settingsGroup).toBe('permissions')
     const id = useTabStore.getState().activeTabId
     openOwnerSettings('two')
     openOwnerSettings('one')
     expect(useTabStore.getState().activeTabId).toBe(id)
-    expect(ownerTabs()).toHaveLength(3)
+    expect(ownerTabs()).toHaveLength(2)
+    openOwnerBoard('one', 'manage')
+    expect(useTabStore.getState().activeTabId).toBe(boardId)
+    expect(ownerTabs()[0].ownerAffair?.view).toBe('manage')
+  })
+
+  it('merges legacy board and settings on restore, keeping the active tab and distinct affairs', () => {
+    openOwnerBoard('one')
+    const board = ownerTabs()[0]
+    const settings = {
+      ...board,
+      id: 'old',
+      icon: '⚙',
+      title: '小研 · 设置',
+      ownerAffair: { ownerId: 'one', view: 'settings' },
+    }
+    const affair = { ...board, id: 'affair', ownerAffair: { affairId: 'one' } }
+    for (const activeTabId of [board.id, settings.id]) {
+      useTabStore
+        .getState()
+        .hydrateFromWorkspaceState({ tabs: [board, settings, affair], activeTabId })
+      expect(ownerTabs().map((t) => t.id)).toEqual([activeTabId, affair.id])
+      expect(ownerTabs()[0].icon).toBe('◉')
+      expect(useTabStore.getState().activeTabId).toBe(activeTabId)
+    }
   })
 
   it('restores old owner settings into Studio and keeps a live fallback Tab', () => {

@@ -10,7 +10,7 @@ import { firstUse, makeHome, makeRoot } from './diary-acceptance-lib.mjs'
 const shots = process.argv[2]
 if (shots) await mkdir(shots, { recursive: true })
 const root = await makeRoot('.cclink-settings-width-')
-const session = await makeHome(root, 'a')
+const session = await makeHome(root, 'a', { browserAutomationMode: 'legacy-cdp' })
 const problems = []
 const deadline = setTimeout(() => {
   console.error('FAIL timed out')
@@ -97,11 +97,12 @@ try {
   await page.reload()
   await page.getByRole('button', { name: 'Bot', exact: true }).click()
   await page.locator(`[data-owner-contact="${bot.id}"]`).click()
+  await page.locator('[data-owner-desk]').getByLabel('Bot 主聊天菜单').click()
   await page
     .locator(`[data-owner-desk="${bot.id}"]`)
     .getByRole('button', { name: '宽度验收 · 设置' })
     .click()
-  const botBody = page.locator(`[data-owner-settings="${bot.id}"] .own-instance-body`)
+  const botBody = page.locator(`[data-owner-settings="${bot.id}"]`)
   await botBody.waitFor()
   await botBody.getByRole('button', { name: '编辑资料', exact: true }).click()
   // A very narrow multi-tab strip must not oscillate between showing and hiding +N.
@@ -216,11 +217,13 @@ try {
         check(name + '-form', await measure(content, ':scope > *'))
       }
       if (section === 'shortcuts') {
-        const gap = await content.locator('.keybindings-toolbar').evaluate((bar) => {
-          const search = bar.querySelector('input').getBoundingClientRect()
-          const reset = bar.querySelector('button').getBoundingClientRect()
-          return reset.left - search.right - parseFloat(getComputedStyle(bar).columnGap)
-        })
+        const gap = await content
+          .locator('.keybindings-toolbar:has(.keybindings-search)')
+          .evaluate((bar) => {
+            const search = bar.querySelector('input').getBoundingClientRect()
+            const reset = bar.querySelector('button').getBoundingClientRect()
+            return reset.left - search.right - parseFloat(getComputedStyle(bar).columnGap)
+          })
         if (Math.abs(gap) > 1) problems.push(`${name}: unused search space ${gap}px`)
       }
       if (section === 'connections') {

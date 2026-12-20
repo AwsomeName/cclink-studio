@@ -33,7 +33,7 @@ export function OwnerSettings() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [web, setWeb] = useState<OwnerWebStatus | null>(null)
-  const [limitDraft, setLimitDraft] = useState('')
+  const [limitDraft, setLimitDraft] = useState<string | null>(null)
   const [board, setBoard] = useState<ComputeSlotBoard | null>(null)
   useEffect(() => {
     // Read the board as last observed; opening settings never probes other machines.
@@ -78,6 +78,8 @@ export function OwnerSettings() {
       </div>
     )
   // An older main process may not report runtimes yet; show the defaults it would use.
+  const limit = Number(limitDraft)
+  const validLimit = Number.isInteger(limit) && limit >= 1 && limit <= 200
   const runtimes = prefs.runtimes ?? defaultRuntimeOrder()
   const fixed = prefs.runtimeFixed ?? defaultRuntimeFixed()
   // Slots on other machines show up so the user sees why they cannot be chosen (ADR 0043 §4).
@@ -97,7 +99,7 @@ export function OwnerSettings() {
     <div className="own-settings">
       <h1>Bot 全局默认</h1>
       <div className="own-banner">
-        这里只设定默认值，不授予任何权限。读取本地目录必须在具体事务里单独授权。
+        适用于所有项目中跟随默认的 Bot。单个 Bot 已自定义的设置保持不变。登记目录不会授予读取权限。
       </div>
       {error && <p role="alert">{error}</p>}
 
@@ -164,23 +166,36 @@ export function OwnerSettings() {
               type="number"
               min={1}
               max={200}
-              value={limitDraft || String(prefs.webLimit ?? DEFAULT_WEB_LIMIT)}
+              value={limitDraft ?? String(prefs.webLimit ?? DEFAULT_WEB_LIMIT)}
               disabled={busy}
               onChange={(e) => setLimitDraft(e.target.value)}
-              onBlur={() => {
-                const v = Math.round(Number(limitDraft))
-                setLimitDraft('')
-                if (Number.isFinite(v) && v >= 1 && v <= 200 && v !== prefs.webLimit)
-                  void run(() => api.update({ webLimit: v }))
-              }}
               style={{ width: 64 }}
             />{' '}
             次
           </label>
+          {limitDraft !== null && (
+            <div className="own-settings-row">
+              <button
+                disabled={busy || !validLimit}
+                onClick={() =>
+                  void run(async () => {
+                    const next = await api.update({ webLimit: limit })
+                    setLimitDraft(null)
+                    return next
+                  })
+                }
+              >
+                保存联网上限
+              </button>
+              <button disabled={busy} onClick={() => setLimitDraft(null)}>
+                取消
+              </button>
+              {!validLimit && <small role="alert">请输入 1 到 200 的整数</small>}
+            </div>
+          )}
           <small>
-            搜索和读取一页各算 1 次；新事务的约定按这个值起草。用到上限时在交办页问你是否追加 10
-            次，60 秒无回应就停止联网，用已有资料继续。模型自带的搜索只算线索，Studio
-            搜索或读取存档后才能被引用。
+            搜索和读取一页各算 1
+            次。新调研按这个值起草，已有方案不变。是否需要确认追加次数取决于当前权限。
           </small>
         </div>
       </section>
@@ -283,7 +298,7 @@ export function OwnerSettings() {
           )}
           <small>
             新开会话时按顺序取第一个就绪的算力位；勾选“固定”后只用首选，不可用时这一步报错等你处理。单件交办可以在交办详情里指定算力位，它也不回落。原因写进事务的分工和工作记录；已有会话不换算力位。各算力位的账号和额度在“设置
-            → 运行时额度”查看。独立构思、写作文案、审查核对和 Gemini CLI 会在后续接入。
+            → 运行时额度”查看。agy 仅支持纯文本交办。
           </small>
         </div>
       </section>

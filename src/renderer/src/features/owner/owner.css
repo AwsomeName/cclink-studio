@@ -2170,13 +2170,6 @@
   display: flex;
   justify-content: flex-end;
 }
-.own-people-board {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
-}
 .own-people-top {
   min-height: 120px;
   flex: 1;
@@ -2492,17 +2485,13 @@
   flex: none;
 }
 .owner-dialog .own-contact-board {
-  display: none;
+  display: inline-block;
   border: 0;
   background: transparent;
   color: var(--text-secondary);
   font-size: 11px;
   padding: 1px 4px;
   flex: none;
-}
-.own-contact:hover .own-contact-board,
-.own-contact:focus-within .own-contact-board {
-  display: inline-block;
 }
 .owner-dialog .own-contact-board:hover {
   color: var(--text-primary);
@@ -2543,6 +2532,9 @@
 }
 .own-habit {
   display: inline-flex;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 3px 4px 3px 10px;
@@ -3110,52 +3102,171 @@ aside[data-owner-officer] .own-answer > .own-directive {
   flex-wrap: wrap;
   gap: 8px;
 }
+.bot-page .own-people-top {
+  padding: 22px clamp(12px, 4cqw, 36px) 44px;
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
+}
+.bot-page .own-people-head {
+  padding: 0;
+  border: 0;
+}
+.bot-page .own-people-head h1 {
+  font-size: 20px;
+  margin: 0 0 4px;
+}
+.bot-page .own-people-head small {
+  font-size: 12px;
+  font-weight: 400;
+}
+.bot-page .own-people-meta button {
+  margin: 0;
+  padding: 0;
+  color: var(--accent);
+  border: 0;
+}
 .own-board-summary {
-  flex-wrap: nowrap;
-  margin: 8px 0;
-  color: var(--text-secondary);
+  margin: 12px 0 4px;
+  gap: 4px 14px;
   font-size: 12px;
 }
-.own-board-summary span {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.own-board-summary button {
-  flex: none;
-}
-.own-instance-layout {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  container-type: inline-size;
-}
-.own-instance-layout nav {
-  flex: 0 0 125px;
-  padding: 14px 8px;
-  border-right: 1px solid var(--border-color);
-  overflow-y: auto;
-}
-.own-instance-layout nav button {
-  width: 100%;
-  text-align: left;
+.bot-page .own-board-summary button {
+  padding: 4px 0;
   border: 0;
-  margin-bottom: 3px;
-  background: transparent;
+  color: var(--accent);
+}
+.bot-page .own-board-summary button:first-child {
+  color: var(--text-secondary);
+}
+.bot-page-nav,
+.bot-subnav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.bot-page-nav {
+  border-bottom: 1px solid var(--border-color);
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.bot-page .bot-page-nav button,
+.bot-page .bot-subnav button {
+  color: var(--text-secondary);
+  border: 0;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+.bot-page .bot-page-nav button {
+  font-size: 14px;
+  border-radius: 0;
+  padding: 11px 0;
+}
+.bot-page-nav button[aria-pressed='true'] {
+  box-shadow: inset 0 -2px var(--accent);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.bot-page .bot-subnav button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--text-primary);
+}
+.bot-page .bot-subnav button:hover,
+.bot-page .bot-page-nav button:hover,
+.bot-page .own-board-summary button:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.bot-page .own-card-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.bot-page .own-card-affair {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border-color: var(--border-color);
+  gap: 4px;
+}
+.bot-page .own-card-affair:hover {
+  background: var(--bg-hover);
+}
+.bot-policy {
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  border-left: 2px solid var(--accent);
+  margin: 10px 0;
+}
+.bot-policy.warning,
+.bot-page .own-board-summary button.bot-warning {
+  border-color: var(--warning-color, #cf9537);
+  color: var(--warning-color, #cf9537);
+}
+.bot-page :is(input, button, textarea, select, fieldset) {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.bot-page .own-override-row {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+.bot-page .own-override-row > div:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.bot-page .own-override-row input[type='number'] {
+  width: 78px;
+}
+.bot-page .own-override-row textarea {
+  width: 240px;
+}
+.bot-page .own-override-row :is(select, textarea, input[type='number']) {
+  padding: 5px 8px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+}
+.bot-page .own-settings-row {
+  margin: 12px 0;
+}
+.bot-page .own-settings-row button {
+  white-space: normal;
 }
 .own-instance-body {
-  flex: 1;
   min-width: 0;
-  overflow: auto;
-  padding: 12px 20px 40px;
   overflow-wrap: anywhere;
 }
 .own-instance-body > section {
-  padding: 12px 0 18px;
-  border-top: 1px solid var(--border-color);
+  margin: 18px 0;
 }
-.own-instance-body h1 {
-  font-size: 20px;
+.bot-recycle {
+  margin: 8px 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.bot-recycle .own-set {
+  display: block;
+  padding: 6px;
+  margin: 0;
+}
+.bot-recycle button {
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.bot-recycle .own-archived-desk {
+  overflow-wrap: anywhere;
+}
+.own-bot-list .own-tree-foot summary {
+  cursor: pointer;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.own-bot-list .own-tree-foot {
+  overflow-y: auto;
+  max-height: 50%;
 }
 .own-instance-body h2 {
   font-size: 15px;
@@ -3179,10 +3290,6 @@ aside[data-owner-officer] .own-answer > .own-directive {
   overflow: visible;
 }
 @container (max-width: 480px) {
-  .own-instance-layout nav {
-    flex-basis: 74px;
-    padding-inline: 2px;
-  }
   .own-instance-body {
     padding-inline: 10px;
   }

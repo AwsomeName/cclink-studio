@@ -6,7 +6,7 @@ import { firstUse, makeHome, makeRoot } from './diary-acceptance-lib.mjs'
 import { findCentralConversation, saveStoredConversation } from './stored-conversations.mjs'
 
 const root = await makeRoot('.cclink-owner-revision-')
-const s = await makeHome(root, 'revision')
+const s = await makeHome(root, 'revision', { browserAutomationMode: 'legacy-cdp' })
 try {
   const bin = join(root, 'bin')
   await mkdir(bin)
@@ -120,7 +120,7 @@ try {
   await input.press('Enter')
   await page.getByText('修订员的交办，待恢复', { exact: true }).waitFor({ timeout: 60000 })
   await contact.hover()
-  await contact.getByRole('button', { name: '看修订员的看板' }).click()
+  await contact.getByRole('button', { name: '修订员的主页' }).click()
   await page.locator('[data-affair-card="' + setup.id + '"] .own-card-affair-head').click()
   const discuss = page.getByRole('button', { name: '在主聊天中讨论/修订', exact: true })
   const read = () => page.evaluate((id) => window.cclinkStudio.ownerDirectories.get(id), setup.id)
@@ -163,7 +163,11 @@ try {
     setup.id,
   )
   await send('修订第 2 条，增加可写目录')
-  await page.getByText('请先在交办页暂停', { exact: true }).waitFor({ timeout: 60000 })
+  await page
+    .locator('[data-owner-desk]')
+    .getByText('请先在交办页暂停', { exact: true })
+    .last()
+    .waitFor({ timeout: 60000 })
   assert.equal((await read()).directory.deskRevision, undefined)
   assert.ok(!(await read()).paused)
   assert.ok(await readFile(join(root, 'coordinator-started'), 'utf8'))
@@ -213,9 +217,8 @@ try {
   const rejected = await read()
   assert.deepEqual(rejected.writableSubdirs, accepted.writableSubdirs)
   assert.deepEqual(rejected.research.plan, accepted.research.plan)
-  // Restart on the board, so no affair inspector has hydrated the legacy composer.
-  await contact.hover()
-  await contact.getByRole('button', { name: '看修订员的看板' }).click()
+  // The left pane now shows handoffs. Return through the Bot chat header.
+  await page.locator('[data-owner-desk]').getByRole('button', { name: '主页', exact: true }).click()
   await page.locator('[data-owner-board]').waitFor()
   await s.close()
   const legacy = 'owner-' + setup.id + '-main'

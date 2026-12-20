@@ -430,6 +430,10 @@ async function closeOneTab(tabId: string, options: CloseOptions): Promise<boolea
 
   if (tab.type === 'remote-file') return closeRemoteFile(tab)
 
+  if (tab.type === 'owner' && tab.ownerAffair?.ownerId) {
+    const { confirmBotPageClose } = await import('../features/owner/bot-setting-drafts')
+    if (!(await confirmBotPageClose(tab.ownerAffair.ownerId))) return false
+  }
   if (tab.type === 'agent-role') {
     if (!(await confirmAgentRoleDraftExit(tab.id))) return false
     clearAgentRoleDraftController(tab.id)

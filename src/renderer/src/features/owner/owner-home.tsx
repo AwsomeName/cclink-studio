@@ -148,8 +148,7 @@ function Compose({
     <div className="own-home-new">
       <h1>交给 Bot 一件事</h1>
       <p className="own-lead">
-        Bot
-        是这件事的负责人：先拟定方案，再自己安排会话去查、用证据核对、交付成品。你只在需要决定时出面。
+        目前支持调研交办。Bot 先起草方案，你在右栏确认后再开始取证和交付。agy 仅用于纯文本交办。
       </p>
       <div className="own-compose">
         <textarea

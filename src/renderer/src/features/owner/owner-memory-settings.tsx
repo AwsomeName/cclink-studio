@@ -1,10 +1,13 @@
+import { setBotEdit, useBotEdits, useBotSaveState, saveBotSettings } from './bot-setting-drafts'
 import { useState } from 'react'
 import { MEMORY_TIDY_THRESHOLD, type MemoryTidyPlan } from '@shared/owner/memory'
 import { useOwnerMemory } from './owner-profiles-store'
 import { MemoryList } from './owner-people'
 
 export function OwnerMemorySettings({ ownerId }: { ownerId: string }) {
-  const [text, setText] = useState('')
+  const saving = useBotSaveState((s) => s[ownerId]?.busy)
+  const text = useBotEdits((s) => s[ownerId]?.rule) ?? ''
+  const setText = (value: string) => setBotEdit(ownerId, 'rule', value || undefined)
   const [plan, setPlan] = useState<MemoryTidyPlan>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -32,7 +35,7 @@ export function OwnerMemorySettings({ ownerId }: { ownerId: string }) {
   return (
     <>
       <MemoryList ownerId={ownerId} />
-      <fieldset disabled={busy}>
+      <fieldset disabled={busy || saving}>
         <legend>手动新增规则</legend>
         <textarea
           aria-label="新规则"
@@ -43,7 +46,7 @@ export function OwnerMemorySettings({ ownerId }: { ownerId: string }) {
         <button
           disabled={!text.trim()}
           onClick={() =>
-            void run(async () => {
+            void saveBotSettings(ownerId, async () => {
               await api.addRule(ownerId, text)
               setText('')
               await useOwnerMemory.getState().load(ownerId)

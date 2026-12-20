@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
 
 const root = await makeRoot('.cclink-right-channel-smoke-')
-const s = await makeHome(root, 'channel')
+const s = await makeHome(root, 'channel', { browserAutomationMode: 'legacy-cdp' })
 const observed = []
 const step = (name, detail = {}) => {
   observed.push({ name, ...detail })
@@ -187,9 +187,9 @@ try {
   await header.getByText('主管', { exact: true }).waitFor()
   await header.getByText('保留原备注').waitFor()
   await header.getByLabel('Bot 主聊天菜单').click()
-  await header.getByRole('button', { name: '看板' }).click()
+  await header.getByRole('button', { name: '主页' }).click()
   const board = page.locator('[data-owner-board]')
-  await board.getByRole('button', { name: '去设置 ›' }).click()
+  await board.getByRole('button', { name: '设置', exact: true }).click()
   const settings = page.locator('[data-owner-settings]')
   await settings.getByRole('button', { name: '编辑资料' }).click()
   await page.getByLabel('Bot 名字').fill('改名后的 Bot')
@@ -323,19 +323,23 @@ try {
     .locator('[data-bot-state=idle]')
     .filter({ hasText: /^空闲$/ })
     .waitFor()
+  // Opening a report keeps its affair selected. Expand pending decisions for the whole Bot.
+  await desk.getByRole('button', { name: '全部待决 · 1' }).click()
   await desk.getByRole('region', { name: '待决', exact: true }).waitFor()
   await desk.locator('.own-desk-ask-title').filter({ hasText: '等待确认' }).click()
   await page.locator('.owner-host-tab .own-affair-page').waitFor()
   await header.getByText('改名后的 Bot', { exact: true }).waitFor()
-  await header.getByRole('button', { name: '看板' }).click()
+  await header.getByRole('button', { name: '主页' }).click()
   await board
     .locator('[data-bot-state=waiting]')
     .filter({ hasText: /^待决$/ })
     .waitFor()
-  await board.getByLabel('看板更多操作').click()
-  await board.getByRole('button', { name: '停用', exact: true }).click()
-  await board.locator('[data-bot-state=disabled]').waitFor()
+  await board.getByRole('button', { name: '管理' }).click()
+  const botPage = page.locator('[data-bot-home]')
+  await botPage.getByRole('button', { name: '停用', exact: true }).click()
+  await botPage.locator('[data-bot-state=disabled]').waitFor()
   await header.locator('[data-bot-state=disabled]').waitFor()
+  await openBots()
   await blockedBot.getByText('已停用', { exact: true }).waitFor()
   assert(!(await blockedBot.getByRole('status').count()), 'Bot 列表重复提醒')
   await nav.click()

@@ -159,7 +159,7 @@ async function runAction(a: Affair, cmd: PresentationAction) {
     case 'resume':
       return resumeAffair(a)
     case 'ownerBoard':
-      return openOwnerBoard(a.ownerId!)
+      return openOwnerBoard(a.ownerId!, 'manage')
     case 'confirm':
       return confirmResearch(a)
     case 'acceptDesk':

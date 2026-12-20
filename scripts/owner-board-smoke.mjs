@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { makeHome, makeRoot, firstUse } from './diary-acceptance-lib.mjs'
 
 const root = await makeRoot('.cclink-board-')
-const session = await makeHome(root, 'desktop')
+const session = await makeHome(root, 'desktop', { browserAutomationMode: 'legacy-cdp' })
 const shots = process.env.OWNER_BOARD_SCREENS
 try {
   const bin = join(root, 'bin'),
@@ -218,7 +218,12 @@ try {
   await tree.getByRole('button', { name: '刷新交办' }).click()
   await pending.getByRole('button', { name: '接受缺口并结束' }).waitFor()
   await snap('06-delivery-gaps')
+  await desk.getByLabel('Bot 主聊天菜单').click()
   await desk.getByRole('button', { name: '资料核对 · 设置' }).click()
+  await page
+    .locator('[data-owner-settings]')
+    .getByRole('button', { name: '提醒', exact: true })
+    .click()
   const quiet = page.locator('[data-setting="doNotDisturb"]').getByRole('checkbox')
   await quiet.click()
   await page.getByRole('checkbox', { name: '单 Bot 免打扰', checked: true }).waitFor()
@@ -238,7 +243,12 @@ try {
   assert.equal(await otherPending.count(), 0)
   assert.equal(await projectMark.count(), 0)
   await page.locator('.project-strip-item[data-project-path="' + project + '"]').click()
+  await desk.getByLabel('Bot 主聊天菜单').click()
   await desk.getByRole('button', { name: '资料核对 · 设置' }).click()
+  await page
+    .locator('[data-owner-settings]')
+    .getByRole('button', { name: '提醒', exact: true })
+    .click()
   await quiet.click()
   await page.getByRole('checkbox', { name: '单 Bot 免打扰', checked: false }).waitFor()
   await page.locator('.project-strip-item[data-project-path="' + other + '"]').click()

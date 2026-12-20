@@ -28,6 +28,7 @@ import {
   openOwnerDesk,
   openOwnerHome,
   openOwnerSettings,
+  newAffairFor,
   openOwnerBoard,
 } from './owner-workbench'
 import { affairAsk, openAffair, QuickActions } from './owner-quick-actions'
@@ -43,8 +44,12 @@ function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
   const affairs = useOwners((s) => s.items)
   const deleted = useOwnerProfiles((s) => ownerId && s.deletedNames[ownerId])
   const messages = useAgentStore((s) => s.conversations[activeId]?.messages)
-  const viewed = useTabStore(
-    (s) => s.tabs.find((t) => t.id === s.activeTabId)?.ownerAffair?.affairId,
+  const page = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.ownerAffair)
+  const viewed = page?.affairId
+  const centerId =
+    page?.ownerId ?? (viewed ? affairs.find((a) => a.id === viewed)?.ownerId : undefined)
+  const center = useOwnerProfiles((s) =>
+    centerId && centerId !== ownerId ? s.items.find((x) => x.id === centerId) : undefined,
   )
   const legacy = affairs.find((a) => a.id === viewed && !a.ownerId && !a.research)
   const views = useAffairPresentations()
@@ -118,17 +123,28 @@ function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
                     {homeLabel(p.workspaceHome)}
                   </small>
                 </div>
-                <button onClick={() => openOwnerBoard(p.id)}>看板</button>
-                <button
-                  aria-label={p.name + ' · 设置'}
-                  title="Bot 设置"
-                  onClick={() => openOwnerSettings(p.id)}
-                >
-                  ⚙
-                </button>
+                <button onClick={() => openOwnerBoard(p.id)}>主页</button>
                 <details className="own-desk-menu" key={ownerId}>
                   <summary aria-label="Bot 主聊天菜单">⋯</summary>
                   <div>
+                    <button
+                      disabled={p.status !== 'active'}
+                      onClick={(e) => {
+                        e.currentTarget.closest('details')?.removeAttribute('open')
+                        newAffairFor(p.id)
+                      }}
+                    >
+                      派活
+                    </button>
+                    <button
+                      aria-label={p.name + ' · 设置'}
+                      onClick={(e) => {
+                        e.currentTarget.closest('details')?.removeAttribute('open')
+                        openOwnerSettings(p.id)
+                      }}
+                    >
+                      设置
+                    </button>
                     <span>{header.runtimeLabel}</span>
                     <span title={header.status.detail}>{header.status.label}</span>
                     <OwnerDeskContext ownerId={p.id} />
@@ -152,6 +168,12 @@ function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
                   </div>
                 </details>
               </header>
+              {center && sameHome(center.workspaceHome, p.workspaceHome) && (
+                <div className="own-current-affair">
+                  消息发给 {p.name}，中栏是 {center.name} 的{viewed ? '交办' : '主页'}。
+                  <button onClick={() => void openOwnerDesk(center.id)}>切到 {center.name}</button>
+                </div>
+              )}
               <DeskAsks key={p.id + '/' + (viewed ?? '')} p={p} orphan={orphan} />
             </div>
           ) : (

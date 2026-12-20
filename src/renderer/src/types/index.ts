@@ -205,7 +205,9 @@ export interface Tab {
   ownerAffair?: {
     affairId?: string
     ownerId?: string
-    view?: 'settings'
+    newLevel?: import('@shared/owner/profile').OwnerLevel
+    view?: 'settings' | 'manage'
+    settingsGroup?: 'identity' | 'permissions' | 'memory' | 'runtime' | 'affair' | 'notifications'
     home?: 'list' | 'new' | 'settings' | 'new-owner'
   }
   /**

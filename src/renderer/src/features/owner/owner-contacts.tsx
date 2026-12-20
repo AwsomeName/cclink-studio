@@ -7,7 +7,6 @@ import {
   affairTitle,
   newAffairFor,
   openOwnerBoard,
-  openOwnerSettings,
   openOwnerDesk,
   openOwnerHome,
 } from './owner-workbench'
@@ -23,7 +22,12 @@ import {
   OWNER_LEVEL_LABELS,
   type OwnerLevel,
 } from '@shared/owner/profile'
-import { useWorkspaceStore } from '../../stores/workspace-store'
+import { DeletedOwners } from './owner-deletion'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+  useWorkspaceStore,
+} from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { homeMatches, homeForPath } from './affair-home'
 import type { HomeLocation, WorkspaceHome } from '@shared/owner/affair'
@@ -39,10 +43,13 @@ async function createAndOpen(
   setError: (e: string) => void,
 ): Promise<void> {
   try {
+    const target = captureActiveWorkspaceTarget()
     const profile = await createBotNow(home, level)
+    if (!isWorkspaceTargetCurrent(target)) return
+    openOwnerBoard(profile.id)
     useToastStore
       .getState()
-      .show('已新建「' + profile.name + '」，可以从主聊天的 ⚙ 编辑资料', 'info')
+      .show('已新建「' + profile.name + '」，可在主页的设置中编辑资料', 'info')
     await openOwnerDesk(profile.id)
   } catch (e) {
     setError(e instanceof Error ? e.message : String(e))
@@ -57,7 +64,9 @@ export async function createBotInActiveProject(level: OwnerLevel = 'full'): Prom
   const workspace = useWorkspaceStore.getState().activeWorkspaceRef
   if (workspace.kind === 'remote') throw new Error(REMOTE_PROJECT_REASON)
   if (workspace.kind !== 'local') throw new Error(NO_PROJECT_REASON)
+  const target = captureActiveWorkspaceTarget()
   const project = await window.cclinkStudio.workspaceState.resolveLocalWorkspace(workspace.path)
+  if (!isWorkspaceTargetCurrent(target)) return
   if (!project.valid) throw new Error('项目目录不可用：' + (project.error || workspace.path))
   let failure = ''
   await createAndOpen(
@@ -72,6 +81,7 @@ export function BotListPanel() {
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const spaces = useFixedSpacesStore((s) => s.spaces)
   const profiles = useOwnerProfiles((s) => s.items)
+  const [creating, setCreating] = useState(false)
   const [level, setLevel] = useState<OwnerLevel>('full')
   const [error, setError] = useState('')
   const [check, setCheck] = useState<{
@@ -184,6 +194,13 @@ export function BotListPanel() {
                   (p.status === 'disabled' ? ' disabled' : '')
                 }
                 data-owner-contact={p.id}
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.currentTarget === e.target && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault()
+                    void openOwnerDesk(p.id)
+                  }
+                }}
                 onClick={() => void openOwnerDesk(p.id)}
                 title={p.duty || p.name}
               >
@@ -199,28 +216,21 @@ export function BotListPanel() {
                 ) : null}
                 <button
                   className="own-contact-board"
-                  title={'看' + p.name + '的看板'}
-                  aria-label={'看' + p.name + '的看板'}
+                  title={p.name + '的主页'}
+                  aria-label={p.name + '的主页'}
                   onClick={(e) => {
                     e.stopPropagation()
                     openOwnerBoard(p.id)
                   }}
                 >
-                  看板
-                </button>
-                <button
-                  className="own-contact-board"
-                  aria-label={p.name + ' · 设置'}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    openOwnerSettings(p.id)
-                  }}
-                >
-                  ⚙
+                  主页
                 </button>
               </div>
             )
           })}
+        {!reason && (
+          <DeletedOwners key={workspace.kind === 'local' ? workspace.path : ''} projectOnly />
+        )}
         {!reason && rows.some(({ p }) => p.status === 'active') && (
           <button className="own-bot-list-new" onClick={() => newAffairFor(null)}>
             ＋ 交办一件事
@@ -228,35 +238,51 @@ export function BotListPanel() {
         )}
       </div>
       <div className="own-tree-foot">
-        <label>
-          新建权限{' '}
-          <select
-            aria-label="新建 Bot 权限级别"
-            value={level}
-            onChange={(e) => setLevel(e.target.value as OwnerLevel)}
+        <div className="own-settings-row">
+          <button
+            type="button"
+            className="own-flex"
+            disabled={creating || !!reason || !!profileError}
+            aria-label="新建 Bot"
+            onClick={async () => {
+              if (workspace.kind !== 'local') return
+              setCreating(true)
+              setError('')
+              try {
+                await createAndOpen(homeForPath(workspace.path, spaces), level, setError)
+              } finally {
+                setCreating(false)
+              }
+            }}
           >
-            {OWNER_LEVELS.map((l) => (
-              <option key={l} value={l}>
-                {OWNER_LEVEL_LABELS[l]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <small className="own-side-note">{LEVEL_NOTES[level]}</small>
-        <button
-          type="button"
-          disabled={!!reason || !!profileError}
-          aria-label="新建 Bot"
-          onClick={() => {
-            if (workspace.kind === 'local')
-              void createAndOpen(homeForPath(workspace.path, spaces), level, setError)
-          }}
-        >
-          ＋ 新建 Bot
-        </button>
-        <button disabled={!!reason || !!profileError} onClick={() => openOwnerHome('new-owner')}>
-          填写资料后创建
-        </button>
+            ＋ 新建 Bot · {OWNER_LEVEL_LABELS[level]}
+          </button>
+        </div>
+        <details>
+          <summary>新建选项</summary>
+          <label>
+            新建权限{' '}
+            <select
+              aria-label="新建 Bot 权限级别"
+              value={level}
+              onChange={(e) => setLevel(e.target.value as OwnerLevel)}
+            >
+              {OWNER_LEVELS.map((l) => (
+                <option key={l} value={l}>
+                  {OWNER_LEVEL_LABELS[l]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <small className="own-side-note">{LEVEL_NOTES[level]}</small>
+          <button
+            disabled={!!reason || !!profileError}
+            onClick={() => openOwnerHome('new-owner', level)}
+          >
+            填写资料后创建
+          </button>
+        </details>
+        <button onClick={() => openOwnerHome('settings')}>Bot 全局默认 ↗</button>
       </div>
     </div>
   )
