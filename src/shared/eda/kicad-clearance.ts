@@ -5,11 +5,10 @@
  * obstacles: KiCad refills zones around new copper. KiCad's DRC after saving stays the authority;
  * `kicad-clearance.test.ts` compares the two on KiCad's own demo board.
  */
-import type { KicadBoard } from './kicad-pcb'
+import type { KicadBoard, PcbGraphic } from './kicad-pcb'
 import { copperLayers, expandLayers, expandViaLayers } from './kicad-pcb-connectivity'
-import { footprintToBoard } from './kicad-pcb-geometry'
+import { footprintToBoard, padReach, rotatePoint } from './kicad-pcb-geometry'
 import {
-  arcPoints,
   closestOnArc,
   visitCopperCells,
   copperArc,
@@ -159,10 +158,13 @@ export function checkCopperBatch(
         const pads = f.pads.filter((p) =>
           near(
             footprintToBoard(f, p.at),
-            Math.max(Math.hypot(p.size.x, p.size.y), p.drill) / 2 + Math.max(0, p.clearance ?? 0),
+            Math.max(padReach(p), p.drill / 2, (p.drillHeight ?? 0) / 2) +
+              Math.max(0, p.clearance ?? 0),
           ),
         )
-        return pads.length ? [{ ...f, pads }] : []
+        return pads.length || f.graphics.some((g) => g.layer === 'Edge.Cuts')
+          ? [{ ...f, pads }]
+          : []
       }),
     },
     rules,
@@ -196,8 +198,7 @@ export class ClearanceIndex {
             shape: padShape(center, pad),
             box: boxOf(
               [center],
-              (pad.angle ? Math.hypot(pad.size.x, pad.size.y) : Math.max(pad.size.x, pad.size.y)) /
-                2 +
+              (pad.angle || pad.rectDelta ? padReach(pad) : Math.max(pad.size.x, pad.size.y) / 2) +
                 0.01,
             ),
             label,
@@ -206,15 +207,26 @@ export class ClearanceIndex {
           })
         }
         if (pad.drill > 0) {
-          this.add({
+          const w = pad.drill,
+            h = pad.drillHeight ?? w
+          const radius = Math.min(w, h) / 2
+          const offset = rotatePoint({ x: w / 2 - radius, y: h / 2 - radius }, pad.angle)
+          const a = { x: center.x - offset.x, y: center.y - offset.y },
+            b = { x: center.x + offset.x, y: center.y + offset.y }
+          const shape: ClearanceShape =
+            w === h ? { kind: 'circle', center, radius } : { kind: 'capsule', a, b, radius }
+          const hole: Obstacle = {
             type: 'hole',
             net: pad.type === 'np_thru_hole' ? '' : pad.net,
             layers: '*',
-            shape: { kind: 'circle', center, radius: pad.drill / 2 },
-            box: boxOf([center], pad.drill / 2),
+            shape,
+            box: boxOf([a, b], radius),
             label: `孔 ${footprint.reference}.${pad.number || '（安装孔）'}`,
             uuid: pad.uuid,
-          })
+          }
+          // KiCad treats routed NPTH slots as cutouts as well as holes.
+          if (w !== h && pad.type === 'np_thru_hole') this.add({ ...hole, type: 'edge' })
+          this.add(hole)
         }
       }
     }
@@ -253,35 +265,56 @@ export class ClearanceIndex {
         uuid: via.uuid,
       })
     }
-    for (const graphic of board.graphics) {
-      if (graphic.layer !== 'Edge.Cuts' || graphic.kind === 'text') continue
-      const [a, b, c] = graphic.points
-      const points =
-        graphic.kind === 'line'
-          ? [a, b]
-          : graphic.kind === 'rect'
-            ? [...rectCorners(a, b), a]
-            : graphic.kind === 'arc'
-              ? arcPoints(a, b, c)
-              : graphic.kind === 'circle'
-                ? Array.from({ length: 65 }, (_, index) => {
-                    const radius = Math.hypot(b.x - a.x, b.y - a.y)
-                    const angle = (index / 64) * Math.PI * 2
-                    return { x: a.x + Math.cos(angle) * radius, y: a.y + Math.sin(angle) * radius }
-                  })
-                : [...graphic.points, graphic.points[0]]
-      for (let index = 1; index < points.length; index += 1) {
+    // Keep circular cutouts analytic, including Edge.Cuts owned by a
+    // footprint. Transform rectangle corners before rotation.
+    const edge = (graphic: PcbGraphic, map: (p: Point) => Point) => {
+      if (graphic.layer !== 'Edge.Cuts' || graphic.kind === 'text' || !graphic.points.length) return
+      const add = (shape: Extract<ClearanceShape, { kind: 'arc' | 'polyline' }>) =>
         this.add({
           type: 'edge',
           net: '',
           layers: '*',
-          shape: { kind: 'polyline', points: [points[index - 1], points[index]] },
-          box: boxOf([points[index - 1], points[index]], 0),
+          shape,
+          box: boxOf(shape.points, 0),
           label: '板框',
           uuid: graphic.uuid,
         })
+      const [a, b, c] = graphic.points
+      if (graphic.kind === 'arc') {
+        const arc = copperArc(map(a), map(b), map(c), 0)
+        if (arc) {
+          add(arc)
+          return
+        }
       }
+      if (graphic.kind === 'circle') {
+        const center = map(a),
+          r = Math.hypot(b.x - a.x, b.y - a.y)
+        for (const sign of [1, -1]) {
+          const arc = copperArc(
+            { x: center.x + sign * r, y: center.y },
+            { x: center.x, y: center.y + sign * r },
+            { x: center.x - sign * r, y: center.y },
+            0,
+          )
+          if (arc) add(arc)
+        }
+        return
+      }
+      const points = (
+        graphic.kind === 'rect'
+          ? [...rectCorners(a, b), a]
+          : graphic.kind === 'poly'
+            ? [...graphic.points, a]
+            : [a, b]
+      ).map(map)
+      for (let i = 1; i < points.length; i++)
+        add({ kind: 'polyline', points: [points[i - 1], points[i]] })
     }
+    for (const g of board.graphics) edge(g, (p) => p)
+    for (const f of board.footprints)
+      for (const g of f.graphics)
+        if (g.layer === 'Edge.Cuts') edge(g, (p) => footprintToBoard(f, p))
     for (const zone of board.zones) {
       if (!zone.keepout || (!zone.keepout.tracks && !zone.keepout.vias) || zone.outline.length < 3)
         continue
@@ -417,7 +450,7 @@ export class ClearanceIndex {
           layer: '*',
         })
         const actual = edgeDistance - copper.radius
-        if (rule.value > 0 && actual < rule.value - 1e-6)
+        if (actual < rule.value - 1e-6)
           keep({
             kind: 'hole',
             other: obstacle.label,
@@ -479,6 +512,8 @@ export { expandViaLayers } from './kicad-pcb-connectivity'
 export function describeViolation(violation: Violation): string {
   const mm = (value: number): string => `${Math.round(value * 1000) / 1000} mm`
   switch (violation.kind) {
+    case 'width':
+      return `线宽 ${mm(violation.actual)} ${violation.actual < violation.required ? '<' : '>'} ${mm(violation.required)}（${violation.source}）`
     case 'short':
       return `碰到 ${violation.other}（短路）`
     case 'keepout':

@@ -6,7 +6,7 @@ import type { Point } from './kicad-schematic'
 export type ClearanceShape =
   | { kind: 'capsule'; a: Point; b: Point; radius: number }
   | { kind: 'circle'; center: Point; radius: number }
-  | { kind: 'polygon'; points: Point[]; radius?: number; corners?: CopperArc[] }
+  | { kind: 'polygon'; points: Point[]; radius?: number; corners?: CopperArc[]; axisRect?: boolean }
   | CopperArc
   | { kind: 'polyline'; points: Point[] }
 
@@ -332,21 +332,28 @@ export function padShape(
     const size = { x: pad.size.x - 2 * radius, y: pad.size.y - 2 * radius }
     return { kind: 'polygon', points: padOutline(center, { ...pad, shape: 'rect', size }), radius }
   }
-  return { kind: 'polygon', points: padOutline(center, pad) }
+  return {
+    kind: 'polygon',
+    points: padOutline(center, pad),
+    axisRect: pad.shape === 'rect' && pad.angle % 90 === 0,
+  }
 }
 
 export const contactEpsilon = 1e-6
-// KiCad requires overlap for finite-width copper against a chamfered
-// outline. An exact tangent is open, a 1 nm overlap is connected. Keep
-// the small lobes formed by adjacent cuts wider than half a side: KiCad
-// also connects copper landing there. Only cancel floating-point noise.
-export function copperContact(shape: ClearanceShape, distance: number, radius: number) {
-  if (shape.kind === 'polygon' && shape.corners && radius > 0) return distance < radius - 1e-10
-  return distance <= radius + contactEpsilon
+// KiCad 10 distinguishes a finite-width segment/disc touching a pad
+// from an arc. Only cancel numerical noise, never bridge a 1 nm gap.
+const noise = 1e-10
+export function padContact(shape: ClearanceShape, distance: number, radius: number, arc = false) {
+  if (!radius) return distance <= noise
+  if (!arc) return distance < radius - noise
+  // SHAPE_RECT against an arc accepts a centreline intersection or an
+  // exact tangent, but not a cap partially outside the axis-aligned rect.
+  if (shape.kind === 'polygon' && shape.axisRect && distance > noise)
+    return Math.abs(distance - radius) <= noise
+  return distance <= radius + noise
 }
-
 export function touches(shape: ClearanceShape, a: Point, b: Point, radius: number) {
-  return copperContact(shape, distanceTo(shape, a, b), radius)
+  return padContact(shape, distanceTo(shape, a, b), radius)
 }
 export function crossingPoint(a: Point, b: Point, c: Point, d: Point): Point | undefined {
   if (!segmentsIntersect(a, b, c, d)) return

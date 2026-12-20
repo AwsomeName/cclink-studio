@@ -1,3 +1,4 @@
+import { parseKicadBoard } from '../../shared/eda/kicad-pcb'
 import { readFileSync } from 'node:fs'
 import { blankSchematic } from '../../shared/eda/kicad-schematic-create'
 import { parseKicadSchematic } from '../../shared/eda/kicad-schematic'
@@ -325,7 +326,7 @@ describe('KicadDocumentService on boards', () => {
   })
 })
 
-it('keeps a sheet port and its parent pin together through review, undo and a closed child tab', async () => {
+async function pendingPort() {
   const childPath = '/workspace/board/nested.kicad_sch'
   const uuid = crypto.randomUUID()
   const root = blankSchematic()
@@ -369,6 +370,11 @@ it('keeps a sheet port and its parent pin together through review, undo and a cl
     access,
     { root: PATH, instance: rootPath + '/' + uuid },
   )
+  return { service, disk, parent, child, childPath }
+}
+
+it('keeps a sheet port and its parent pin together through review, undo and a closed child tab', async () => {
+  const { service, parent, child, childPath } = await pendingPort()
   expect(service.snapshot(PATH).text).toContain('(pin "CLK"')
   expect(service.review(childPath, 'revert').text).toBe(child)
   expect(service.snapshot(PATH).text).toBe(parent)
@@ -459,4 +465,160 @@ it('does not pair reloaded bytes with the timestamp of a later external edit', a
   const loaded = await service.reload(PATH, access)
   expect(loaded.text).toContain('"21k"')
   expect((await service.poll(PATH, loaded.revision, access))?.text).toContain('"22k"')
+})
+
+it.each(['edit', 'external', 'reload', 'discard'])(
+  'invalidates linked redo on child %s',
+  async (action) => {
+    const { service, disk, child, childPath, parent } = await pendingPort()
+    service.edit(PATH, [{ op: 'add_label', at: { x: 4, y: 5 }, text: 'Later' }], 'user')
+    service.undo(PATH)
+    const original = service.undo(PATH)
+    expect(original.canRedo).toBe(true)
+    if (action === 'edit') {
+      service.edit(childPath, [{ op: 'add_label', at: { x: 10, y: 10 }, text: 'Branch' }], 'user')
+      expect(service.undo(childPath).canRedo).toBe(true)
+    } else if (action === 'discard') service.close(childPath, true)
+    else {
+      disk.set(childPath, child + '\n')
+      if (action === 'external')
+        await service.poll(childPath, service.snapshot(childPath).revision, access)
+      else await service.reload(childPath, access)
+    }
+    const current = service.snapshot(PATH)
+    expect(current.revision).toBeGreaterThan(original.revision)
+    expect(current.canRedo).toBe(false)
+    expect(service.redo(PATH).text).toBe(parent)
+  },
+)
+
+it('restores the pending group and reverts both pages from either page', async () => {
+  const { service, parent, child, childPath } = await pendingPort()
+  service.undo(PATH)
+  expect(service.redo(childPath).review?.origin).toBe('agent')
+  expect(service.snapshot(PATH).review?.baselineText).toBe(parent)
+  expect(service.review(PATH, 'revert').text).toBe(parent)
+  expect(service.snapshot(childPath)).toMatchObject({ text: child, review: null })
+})
+
+it.each(['agent', 'autorouter'] as const)(
+  'restores only pending %s reviews across redo',
+  async (origin) => {
+    const path = '/workspace/board/review.kicad_pcb'
+    const board = readFileSync(
+      'scripts/fixtures/kicad-editing-regressions/arc-across.kicad_pcb',
+      'utf8',
+    )
+    const { service, setDisk, writes } = setup()
+    setDisk(board)
+    await service.open(path, access)
+    const changed = service.edit(
+      path,
+      [{ op: 'move_footprint', uuids: [parseKicadBoard(board).footprints[2].uuid], dx: -1, dy: 0 }],
+      origin,
+    ).snapshot
+    expect(service.undo(path)).toMatchObject({ text: board, review: null })
+    expect(service.redo(path)).toMatchObject({
+      text: changed.text,
+      review: { origin, baselineText: board },
+    })
+    expect(service.review(path, 'revert').text).toBe(board)
+    expect(writes).toEqual([])
+  },
+)
+
+it('does not revive an accepted review or silently revert mixed edits after redo', async () => {
+  const { service } = setup()
+  await service.open(PATH, access)
+  service.edit(PATH, setValue('17k'), 'agent')
+  service.edit(PATH, setValue('33k'), 'user')
+  service.undo(PATH)
+  service.undo(PATH)
+  service.redo(PATH)
+  service.redo(PATH)
+  expect(() => service.review(PATH, 'revert')).toThrow(/REVIEW_MIXED/)
+  service.review(PATH, 'accept')
+  service.undo(PATH)
+  service.undo(PATH)
+  expect(service.redo(PATH).review).toBeNull()
+  expect(service.redo(PATH).review).toBeNull()
+})
+
+for (const force of [false, true]) {
+  for (const stage of ['validate', 'write', 'readback']) {
+    it.each(['edit', 'undo', 'external'])(
+      'keeps the expected buffer on ' + stage + ' (force=' + force + ') during %s',
+      async (action) => {
+        let disk = SMALL_SCHEMATIC,
+          writes = 0,
+          expected = ''
+        const external = SMALL_SCHEMATIC.replace('"10k"', '"777k"')
+        function inject(when: string) {
+          if (when !== stage) return
+          if (action === 'edit')
+            expected = service.edit(PATH, setValue('27k'), 'user').snapshot.text
+          else if (action === 'undo') expected = service.undo(PATH).text
+          else disk = external
+        }
+        const service = new KicadDocumentService(
+          {
+            withAccess: (_, fn) => fn(),
+            readTextDocument: async () => snapshotOf(disk),
+            saveTextDocument: async ({ content, expectedHash, force }) => {
+              inject('write')
+              if (!force && snapshotOf(disk).hash !== expectedHash)
+                return { status: 'conflict', current: snapshotOf(disk) }
+              disk = content
+              writes++
+              inject('readback')
+              return { status: 'saved', snapshot: snapshotOf(disk) }
+            },
+          },
+          {
+            checkSchematic: async () => {
+              inject('validate')
+              return { status: 'ok', version: '10' }
+            },
+            ercSchematic: async () => ({ status: 'missing' }),
+          },
+        )
+        await service.open(PATH, access)
+        const local = service.edit(PATH, setValue('33k'), 'user').snapshot.text
+        expected = local
+        const stale = stage === 'validate' && action !== 'external'
+        const conflict = action === 'external' && (!force || stage === 'readback')
+        const request = service.save(PATH, force, access)
+        if (stale) await expect(request).rejects.toThrow(/文档已变化/)
+        else expect((await request).status).toBe(conflict ? 'conflict' : 'saved')
+        expect(writes).toBe(stale || (conflict && stage !== 'readback') ? 0 : 1)
+        expect(disk).toBe(conflict ? external : stale ? SMALL_SCHEMATIC : local)
+        expect(service.snapshot(PATH)).toMatchObject({
+          text: expected,
+          dirty: conflict || expected !== disk,
+          externalChange: conflict,
+        })
+      },
+    )
+  }
+}
+
+it('reports conflict if polling discovers the external replacement during validation', async () => {
+  const { service, kicad, setDisk, writes, disk } = setup()
+  await service.open(PATH, access)
+  const local = service.edit(PATH, setValue('4.7k'), 'user').snapshot.text
+  const external = SMALL_SCHEMATIC.replace('"10k"', '"22k"')
+  kicad.checkSchematic.mockImplementationOnce(async () => {
+    setDisk(external)
+    await service.checkDisk(PATH, access)
+    return { status: 'ok', version: '10.0.8' }
+  })
+  await expect(service.save(PATH, false, access)).resolves.toMatchObject({
+    status: 'conflict',
+    snapshot: { externalChange: true, text: local },
+  })
+  expect(writes).toHaveLength(0)
+  expect(disk()).toBe(external)
+  service.undo(PATH)
+  await service.checkDisk(PATH, access)
+  expect(service.redo(PATH).text).toBe(local)
 })

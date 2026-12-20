@@ -60,6 +60,7 @@ export interface CustomRule {
 }
 
 export interface BoardRules {
+  explicitTrackMinimum?: number
   board: BoardMinimums
   useViaHeight?: boolean
   profiles?: Array<{
@@ -90,10 +91,10 @@ const DEFAULT_CLASS: NetClassRules = {
 
 const DEFAULT_MINIMUMS: BoardMinimums = {
   clearance: 0,
-  trackWidth: 0,
+  trackWidth: 0.2,
   // KiCad 10's board setup without a project. An explicit zero overrides it.
   copperEdgeClearance: 0.5,
-  holeClearance: 0,
+  holeClearance: 0.25,
   holeToHole: 0,
   viaDiameter: 0,
   throughHoleDiameter: 0,
@@ -184,6 +185,7 @@ export function parseBoardRules(projectJson: string | null, druText: string | nu
     : []
   return bindRules({
     board,
+    explicitTrackMinimum: numberOr(rules.min_track_width, 0),
     classes,
     assignments,
     patterns,
@@ -303,17 +305,27 @@ export function trackWidthFor(
   rules: BoardRules,
   net: string,
   layer: string,
-): { width: number; min: number; max: number; source: string } {
+): {
+  width: number
+  min: number
+  max: number
+  source: string
+  minSource: string
+  maxSource: string
+} {
   const item: RuleItem = { type: 'track', net, layer }
   const custom = customConstraint(rules, 'track_width', item, null)
   const netclass = netClassOf(rules, net)
-  const min = Math.max(rules.board.trackWidth, custom?.constraint.min ?? 0)
+  const min = custom?.constraint.min ?? rules.board.trackWidth
   const max = custom?.constraint.max ?? Number.POSITIVE_INFINITY
   const width = custom?.constraint.opt ?? netclass.trackWidth
   return {
-    width: Math.min(Math.max(width, min), max),
+    width: Math.min(Math.max(width, min, rules.explicitTrackMinimum ?? 0), max),
     min,
     max,
+    minSource:
+      custom?.constraint.min !== undefined ? `规则 ${custom.rule.name}` : '板设置：最小线宽',
+    maxSource: custom ? `规则 ${custom.rule.name}` : '板设置：最大线宽',
     source:
       custom?.constraint.opt !== undefined ? `规则 ${custom.rule.name}` : `网络类 ${netclass.name}`,
   }
@@ -348,7 +360,13 @@ export function pairDimensions(rules: BoardRules, net: string, layer: string) {
     min: number,
   ) => Math.min(limits?.max ?? Infinity, Math.max(min, limits?.min ?? 0, value))
   return {
-    width: bounded(width?.opt ?? entry?.width ?? nc.diffPairWidth, width, rules.board.trackWidth),
+    width: bounded(
+      width?.opt ?? entry?.width ?? nc.diffPairWidth,
+      width,
+      entry || width?.min !== undefined
+        ? (rules.explicitTrackMinimum ?? 0)
+        : rules.board.trackWidth,
+    ),
     gap: bounded(gap?.opt ?? entry?.gap ?? nc.diffPairGap, gap, rules.board.clearance),
     viaSize: nc.viaDiameter,
     viaDrill: nc.viaDrill,

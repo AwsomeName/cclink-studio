@@ -3,6 +3,7 @@
  * the footprint orientation (counter-clockwise as seen, Y down) and offset by the footprint
  * position. Back-side footprints already store their children mirrored in the file.
  */
+import type { PcbPad } from './kicad-pcb'
 import type { Point } from './kicad-schematic'
 
 export function rotatePoint(point: Point, degrees: number): Point {
@@ -23,4 +24,14 @@ export function footprintToBoard(footprint: { at: Point; angle: number }, local:
 
 export function round(value: number): number {
   return Math.round(value * 1e6) / 1e6
+}
+
+// Conservative search bounds must include both protruding trapezoid corners.
+export function padReach(pad: PcbPad) {
+  return (
+    Math.hypot(
+      pad.size.x + Math.abs(pad.rectDelta?.y ?? 0),
+      pad.size.y + Math.abs(pad.rectDelta?.x ?? 0),
+    ) / 2
+  )
 }

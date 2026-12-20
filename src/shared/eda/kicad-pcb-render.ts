@@ -40,6 +40,7 @@ export const PCB_COLORS: Record<string, string> = {
   Margin: '#ff26e2',
   pad: '#c8a23c',
   via: '#c2c2c2',
+  hole: '#001023',
   ratsnest: '#f5f5f5',
 }
 
@@ -94,6 +95,16 @@ export function padOutline(
       const angle = (index / 24) * Math.PI * 2
       return { x: Math.cos(angle) * hx, y: Math.sin(angle) * hx }
     })
+  } else if (pad.shape === 'trapezoid' && pad.rectDelta) {
+    // KiCad rect_delta.x changes the two vertical sides, .y the horizontal ones.
+    const dx = pad.rectDelta.x / 2,
+      dy = pad.rectDelta.y / 2
+    local = [
+      { x: -hx + dy, y: -hy - dx },
+      { x: hx - dy, y: -hy + dx },
+      { x: hx + dy, y: hy - dx },
+      { x: -hx - dy, y: hy + dx },
+    ]
   } else if (pad.shape === 'oval' || pad.shape === 'roundrect') {
     const radius =
       pad.shape === 'oval' ? Math.min(hx, hy) : Math.min(hx, hy) * 2 * pad.roundrectRatio
@@ -286,7 +297,21 @@ function renderFootprint(footprint: PcbFootprint): BoardDrawnItem {
             primitive: { kind: 'polygon', points: outline, width: 0, fill: true },
           })
     }
-    if (pad.drill > 0)
+    if (pad.drillHeight && pad.drillHeight !== pad.drill)
+      primitives.push({
+        layer: 'hole',
+        primitive: {
+          kind: 'polygon',
+          points: padOutline(center, {
+            ...pad,
+            shape: 'oval',
+            size: { x: pad.drill, y: pad.drillHeight },
+          }),
+          width: 0,
+          fill: true,
+        },
+      })
+    else if (pad.drill > 0)
       primitives.push({ layer: 'hole', primitive: { kind: 'hole', center, radius: pad.drill / 2 } })
   }
   // Courtyard (or the parts drawn) frames the footprint for picking.

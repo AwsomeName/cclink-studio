@@ -4,6 +4,7 @@
  * file, footprint children are local), footprint fields, deleting items, a rectangular board
  * outline, and the changes "update from schematic" computes (new footprints, values, pad nets).
  */
+import { padContact } from './kicad-copper-geometry'
 import {
   insidePad,
   placedPads,
@@ -317,7 +318,7 @@ export function prepareFootprintMove(board: KicadBoard, uuids: string[]) {
     movingPads.get(track.net)?.some(
       (p) =>
         p.layers.includes(track.layer) &&
-        insidePad(p, point, track.width / 2) &&
+        insidePad(p, point, track.width / 2, !!track.mid) &&
         // A wide trace touching a nearby pad may still terminate at the
         // centre of a stationary pad. Stretch from that fixed endpoint.
         (insidePad(p, point) ||
@@ -334,7 +335,12 @@ export function prepareFootprintMove(board: KicadBoard, uuids: string[]) {
     vias.some(
       (v) =>
         v.net === track.net &&
-        Math.hypot(point.x - v.at.x, point.y - v.at.y) <= (v.size + track.width) / 2 + 1e-6 &&
+        padContact(
+          { kind: 'circle', center: v.at, radius: v.size / 2 },
+          Math.max(0, Math.hypot(point.x - v.at.x, point.y - v.at.y) - v.size / 2),
+          track.width / 2,
+          !!track.mid,
+        ) &&
         expandViaLayers(v.layers, copper).includes(track.layer),
     )
   // A point travelling with the pad must not leave a fixed kink behind.
@@ -512,6 +518,7 @@ function flipFootprint(text: string, footprint: PcbFootprint): TextEdit[] {
         case 'end':
         case 'center':
         case 'mid':
+        case 'rect_delta':
         case 'xy': {
           const y = atom(child, 2)
           if (y) edits.push({ start: y.start, end: y.end, text: negate(y.value) })

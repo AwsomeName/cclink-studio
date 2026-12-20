@@ -15,7 +15,7 @@ import {
   type ClearanceShape,
 } from './kicad-clearance'
 import { clearanceHull, lineLength, samePoint, simplifyLine, walkHull } from './kicad-pns-geometry'
-import type { BoardRules } from './kicad-rules'
+import { trackWidthFor, type BoardRules } from './kicad-rules'
 import type { KicadBoard, PcbTrack, PcbVia } from './kicad-pcb'
 import { boardItemLocked, copperGroupMembership, type CopperChanges } from './kicad-pcb-edit'
 import {
@@ -390,6 +390,24 @@ export class PnsRouter {
     prior = emptyCopper(),
     guards: Guard[] = [],
   ): RoutingResult {
+    const limits = trackWidthFor(this.rules, line.net, line.layer)
+    const narrow = line.width < limits.min - 1e-9
+    if (line.points.length > 1 && (narrow || line.width > limits.max + 1e-9))
+      return {
+        points: line.points,
+        changes: prior,
+        problems: [
+          {
+            kind: 'width',
+            other: '线宽',
+            actual: line.width,
+            required: narrow ? limits.min : limits.max,
+            at: line.points[0],
+            uuid: '',
+            source: narrow ? limits.minSource : limits.maxSource,
+          },
+        ],
+      }
     const first = this.first(line, this.world(prior, guards))
     if (!first) return { points: line.points, changes: prior, problems: [] }
     if (mode === 'highlight')
@@ -406,6 +424,17 @@ export class PnsRouter {
       )
         return this.route(line, 'walk', prior, guards)
       return result
+    }
+    // Try the other valid 45° posture before stopping. Only a fresh
+    // two-leg head may change posture, never discard user waypoints.
+    if (line.points.length === 3) {
+      const [start, corner, end] = line.points
+      const normal = posture(start, end)
+      if (normal.length === 3 && samePoint(normal[1], corner)) {
+        const points = posture(end, start).reverse()
+        if (!this.first({ ...line, points }, this.world(prior, guards)))
+          return { points, changes: prior, problems: [] }
+      }
     }
     const safe: Point[] = [line.points[0]]
     const check = this.world(prior, guards)

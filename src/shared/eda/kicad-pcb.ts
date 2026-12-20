@@ -57,6 +57,8 @@ export interface PcbPad {
   angle: number
   size: { x: number; y: number }
   drill: number
+  drillHeight?: number
+  rectDelta?: Point
   layers: string[]
   net: string
   roundrectRatio: number
@@ -233,6 +235,8 @@ function parsePad(node: SList): PcbPad {
     angle: num(at, 3),
     size: { x: num(size, 1), y: num(size, 2, num(size, 1)) },
     drill: drillSize && drillSize.kind === 'atom' ? Number(drillSize.value) : 0,
+    ...(str(drill, 1) === 'oval' ? { drillHeight: num(drill, 3) } : {}),
+    ...(list(node, 'rect_delta') ? { rectDelta: xy(list(node, 'rect_delta')) } : {}),
     layers: stringList(list(node, 'layers')),
     net: netName(list(node, 'net')),
     roundrectRatio: num(list(node, 'roundrect_rratio'), 1, 0.25),

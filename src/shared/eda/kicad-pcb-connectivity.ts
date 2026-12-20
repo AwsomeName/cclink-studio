@@ -7,7 +7,8 @@
 import {
   arcContacts,
   copperArc,
-  copperContact,
+  padContact,
+  distanceTo,
   distanceFromArc,
   contactEpsilon,
   visitCopperCells,
@@ -16,7 +17,7 @@ import {
   touches,
   type ClearanceShape,
 } from './kicad-copper-geometry'
-import { footprintToBoard, rotatePoint } from './kicad-pcb-geometry'
+import { footprintToBoard, padReach } from './kicad-pcb-geometry'
 import type { KicadBoard, PcbFootprint, PcbPad, PcbTrack, PcbVia, PcbZone } from './kicad-pcb'
 import type { Point } from './kicad-schematic'
 
@@ -82,15 +83,18 @@ function shapeOf(p: PlacedPad) {
   }
   return shape
 }
-export function insidePad(placed: PlacedPad, point: Point, slack = 0): boolean {
+export function insidePad(placed: PlacedPad, point: Point, slack = 0, arc = false): boolean {
   const size = placed.pad.size
   const r =
-    (placed.pad.angle ? Math.hypot(size.x, size.y) : Math.max(size.x, size.y)) / 2 +
+    (placed.pad.angle || placed.pad.rectDelta
+      ? padReach(placed.pad)
+      : Math.max(size.x, size.y) / 2) +
     slack +
     contactEpsilon
   if (Math.abs(placed.center.x - point.x) > r || Math.abs(placed.center.y - point.y) > r)
     return false
-  return touches(shapeOf(placed), point, point, slack)
+  const shape = shapeOf(placed)
+  return padContact(shape, distanceTo(shape, point, point), slack, arc)
 }
 
 export function expandViaLayers(layers: string[], copper: string[]): string[] {
@@ -180,7 +184,7 @@ export function interiorJoints(
       moving?.has(pad.center)
     )
       continue
-    if (!near(pad.center, (pad.pad.size.x + pad.pad.size.y) / 2)) continue
+    if (!near(pad.center, padReach(pad.pad))) continue
     if (
       (!moving?.has(start) && insidePad(pad, start, width / 2)) ||
       (!moving?.has(end) && insidePad(pad, end, width / 2))
@@ -247,14 +251,14 @@ function polygonIndex(polygon: Point[]) {
     const seen = new Set<[Point, Point]>()
     for (let i = first; i <= last; i++) {
       for (const edge of bands.get(i) ?? []) {
-        if (seen.has(edge)) continue
-        seen.add(edge)
         const [a, b] = edge
         if (
           Math.min(a.x, b.x) > maxX + contactEpsilon ||
           Math.max(a.x, b.x) < minX - contactEpsilon
         )
           continue
+        if (seen.has(edge)) continue
+        seen.add(edge)
         if (touches(pad.shape!, a, b, 0)) return true
       }
     }
@@ -327,33 +331,6 @@ function boxOf(points: Point[], pad: number): Conductor['box'] {
   return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad }
 }
 
-/**
- * Points just outside the pad outline (side midpoints and corners, or a ring): a zone reaches
- * a pad through thermal spokes that start at its edge; a pad kept clear of the zone has a
- * clearance gap there instead.
- */
-function padEdge(placed: PlacedPad): Point[] {
-  const hx = placed.pad.size.x / 2 + 0.02
-  const hy = placed.pad.size.y / 2 + 0.02
-  if (placed.pad.shape === 'circle') return ringPoints(placed.center, hx)
-  if (placed.pad.chamfer) return [] // Exact fill contact in zoneHits.
-  const inset = placed.pad.shape === 'oval' || placed.pad.shape === 'roundrect' ? 0.7 : 1
-  const local = [
-    { x: hx, y: 0 },
-    { x: -hx, y: 0 },
-    { x: 0, y: hy },
-    { x: 0, y: -hy },
-    { x: hx * inset, y: hy * inset },
-    { x: -hx * inset, y: hy * inset },
-    { x: hx * inset, y: -hy * inset },
-    { x: -hx * inset, y: -hy * inset },
-  ]
-  return local.map((point) => {
-    const rotated = rotatePoint(point, placed.pad.angle)
-    return { x: placed.center.x + rotated.x, y: placed.center.y + rotated.y }
-  })
-}
-
 function padConductors(footprint: PcbFootprint, copper: string[]) {
   const placed = footprint.pads.map((pad) => ({
     footprint,
@@ -364,19 +341,16 @@ function padConductors(footprint: PcbFootprint, copper: string[]) {
   const conductors: Conductor[] = []
   for (const item of placed) {
     if (!item.pad.net || item.pad.type === 'np_thru_hole') continue
-    const reach = Math.hypot(item.pad.size.x, item.pad.size.y) / 2
     const shape = shapeOf(item)
-    // A diagonal-sized square for a long, thin pad visits remote islands.
-    // Include the true extrema of the remaining rounded corners as well.
     const box =
-      shape.kind === 'polygon' && shape.corners
-        ? boxOf([...shape.points, ...shape.corners.flatMap((arc) => arc.points)], 0)
-        : {
-            minX: item.center.x - reach,
-            minY: item.center.y - reach,
-            maxX: item.center.x + reach,
-            maxY: item.center.y + reach,
-          }
+      shape.kind === 'circle'
+        ? boxOf([item.center], shape.radius)
+        : boxOf(
+            shape.corners
+              ? [...shape.points, ...shape.corners.flatMap((arc) => arc.points)]
+              : shape.points,
+            shape.radius ?? 0,
+          )
     conductors.push({
       key: `pad:${footprint.uuid}:${item.pad.number}:${item.pad.uuid}`,
       net: item.pad.net,
@@ -384,7 +358,6 @@ function padConductors(footprint: PcbFootprint, copper: string[]) {
       layers: item.layers,
       anchors: [item.center],
       shape,
-      edge: padEdge(item),
       placed: item,
       box,
     })
@@ -454,7 +427,7 @@ function zoneConductors(zone: PcbZone): Conductor[] {
 }
 
 function overlap(a: ClearanceShape, b: ClearanceShape): boolean {
-  if (a.kind === 'arc') return copperContact(b, distanceFromArc(a, b), a.radius)
+  if (a.kind === 'arc') return padContact(b, distanceFromArc(a, b), a.radius, true)
   if (b.kind === 'arc') return overlap(b, a)
   if (a.kind === 'capsule') return touches(b, a.a, a.b, a.radius)
   if (a.kind === 'circle') return touches(b, a.center, a.center, a.radius)
@@ -590,7 +563,7 @@ function connectedItems(
     let hits = cache.zoneHits.get(conductor)
     if (hits) return hits
     const found = new Set<Conductor>()
-    if (conductor.placed?.pad.chamfer) {
+    if (conductor.placed) {
       const { minX, minY, maxX, maxY } = conductor.box
       const checked = new Set<number>()
       for (const layer of conductor.layers) {
@@ -710,23 +683,36 @@ export function computeBoardConnectivity(
   for (const [net, clusters] of byNet) {
     const groups = [...clusters.values()]
     if (groups.length < 2) continue
-    const joined = new Set<number>([0])
-    while (joined.size < groups.length) {
-      let best: { distance: number; from: PlacedPad; to: PlacedPad; group: number } | null = null
-      for (const index of joined) {
-        for (let other = 0; other < groups.length; other += 1) {
-          if (joined.has(other)) continue
-          for (const a of groups[index]) {
-            for (const b of groups[other]) {
-              const distance = Math.hypot(a.center.x - b.center.x, a.center.y - b.center.y)
-              if (!best || distance < best.distance)
-                best = { distance, from: a, to: b, group: other }
-            }
+    // Prim frontier: update only from the newly joined component. Each
+    // unordered pad pair is measured at most once. Preserve the previous
+    // first-match tie order (join order, then target cluster index).
+    type Link = { distance: number; from: PlacedPad; to: PlacedPad; group: number; order: number }
+    const nearest: (Link | undefined)[] = new Array(groups.length)
+    const joined = new Uint8Array(groups.length)
+    let current = 0
+    for (let order = 0; order < groups.length - 1; order++) {
+      joined[current] = 1
+      let best: Link | undefined
+      for (let other = 0; other < groups.length; other++) {
+        if (joined[other]) continue
+        let candidate = nearest[other]
+        for (const a of groups[current])
+          for (const b of groups[other]) {
+            const distance = Math.hypot(a.center.x - b.center.x, a.center.y - b.center.y)
+            if (!candidate || distance < candidate.distance)
+              candidate = { distance, from: a, to: b, group: other, order }
           }
-        }
+        nearest[other] = candidate
+        if (
+          candidate &&
+          (!best ||
+            candidate.distance < best.distance ||
+            (candidate.distance === best.distance && candidate.order < best.order))
+        )
+          best = candidate
       }
       if (!best) break
-      joined.add(best.group)
+      current = best.group
       ratsnest.push({
         net,
         from: best.from.center,
@@ -773,7 +759,7 @@ export function splitCopperNet(
       for (const pad of fp.pads)
         if (pad.net) {
           nets.add(pad.net)
-          include(footprintToBoard(fp, pad.at), Math.hypot(pad.size.x, pad.size.y) / 2)
+          include(footprintToBoard(fp, pad.at), padReach(pad))
         }
     }
   }
@@ -806,8 +792,7 @@ export function splitCopperNet(
       vias: board.vias.filter((v) => nets.has(v.net) && near(v.at, v.size / 2)),
       footprints: board.footprints.flatMap((f) => {
         const pads = f.pads.filter(
-          (p) =>
-            nets.has(p.net) && near(footprintToBoard(f, p.at), Math.hypot(p.size.x, p.size.y) / 2),
+          (p) => nets.has(p.net) && near(footprintToBoard(f, p.at), padReach(p)),
         )
         return pads.length ? [{ ...f, pads }] : []
       }),

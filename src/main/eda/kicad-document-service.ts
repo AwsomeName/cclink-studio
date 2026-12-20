@@ -218,6 +218,16 @@ export class KicadDocumentService {
     NonNullable<OpenDocument['review']>,
     Set<OpenDocument>
   >()
+  // Only the transition back to a pending review's baseline needs metadata.
+  // Redo already has the baseline text in memory, even on a large board.
+  private readonly redoReviews = new WeakMap<
+    HistoryStep,
+    {
+      origin: NonNullable<OpenDocument['review']>['origin']
+      mixed: boolean
+      group?: Set<OpenDocument>
+    }
+  >()
   private readonly routingJobs = new WeakMap<
     OpenDocument,
     { controller: AbortController; status: AutorouteStatus }
@@ -940,14 +950,32 @@ export class KicadDocumentService {
         )
       return { target, step: item.step }
     })
-    for (const item of entries) {
-      item.target[direction].pop()
-      item.target[direction === 'undo' ? 'redo' : 'undo'].push(item.step)
-      item.target.text = (direction === 'undo' ? applyBackward : applyForward)(
-        item.target.text,
-        item.step,
-      )
-      this.afterHistoryMove(item.target, direction === 'undo' ? invertChange(item.step) : item.step)
+    for (const { target, step } of entries) {
+      const before = target.text
+      const next = (direction === 'undo' ? applyBackward : applyForward)(before, step)
+      target[direction].pop()
+      target[direction === 'undo' ? 'redo' : 'undo'].push(step)
+      if (direction === 'redo') {
+        const pending = this.redoReviews.get(step)
+        this.redoReviews.delete(step)
+        if (pending && !target.review) {
+          target.review = { origin: pending.origin, baselineText: before }
+          target.editedDuringReview = pending.mixed
+          if (pending.group) this.reviewPeers.set(target.review, pending.group)
+        }
+      }
+      if (target.review?.baselineText === next) {
+        if (direction === 'undo')
+          this.redoReviews.set(step, {
+            origin: target.review.origin,
+            mixed: target.editedDuringReview,
+            group: this.reviewPeers.get(target.review),
+          })
+        target.review = null
+        target.editedDuringReview = false
+      }
+      target.text = next
+      this.bump(target, direction === 'undo' ? invertChange(step) : step)
     }
     return this.toSnapshot(document)
   }
@@ -996,7 +1024,7 @@ export class KicadDocumentService {
 
   async save(path: string, force: boolean, access: FileAccessContext): Promise<KicadSaveResult> {
     const document = this.require(path)
-    const { text, revision, savedHash } = document
+    const { text, revision, savedHash, externalChange } = document
     // KiCad must be able to read the result before anything is written.
     const check =
       document.kind === 'board'
@@ -1009,6 +1037,19 @@ export class KicadDocumentService {
         snapshot: this.toSnapshot(document),
       }
     }
+    // A poll may be the first to notice an external replacement while
+    // KiCad validates. Surface the normal conflict without writing anything.
+    if (
+      !force &&
+      !externalChange &&
+      document.externalChange &&
+      this.documents.get(document.path) === document &&
+      document.revision === revision + 1 &&
+      document.text === text &&
+      document.savedHash === savedHash &&
+      !document.writing
+    )
+      return { status: 'conflict', snapshot: this.toSnapshot(document) }
     // The validated text and its expected disk hash must describe one revision,
     // even for an explicit overwrite. A reload may have won during validation.
     if (
@@ -1073,7 +1114,7 @@ export class KicadDocumentService {
     parseDocument(document.kind, disk.content)
     document.diskStamp = stamp
     this.pushHistory(document, changeBetween(document.text, disk.content))
-    document.redo = []
+    this.clearRedo(document)
     document.text = disk.content
     document.savedText = disk.content
     document.savedHash = disk.hash
@@ -1155,7 +1196,10 @@ export class KicadDocumentService {
     if (!document) return
     document.views = Math.max(0, document.views - 1)
     if (document.views === 0) this.routingJobs.get(document)?.controller.abort()
-    if (document.views === 0 && discard) this.documents.delete(document.path)
+    if (document.views === 0 && discard) {
+      this.clearRedo(document)
+      this.documents.delete(document.path)
+    }
     this.releaseIdle(path)
   }
 
@@ -1235,7 +1279,7 @@ export class KicadDocumentService {
       document.editedDuringReview = false
     }
     this.pushHistory(document, changeBetween(document.text, disk.content))
-    document.redo = []
+    this.clearRedo(document)
     document.text = disk.content
     document.savedText = disk.content
     document.savedHash = disk.hash
@@ -1259,15 +1303,29 @@ export class KicadDocumentService {
   private replaceText(document: OpenDocument, next: string, change?: TextChange): void {
     const step = change ?? changeBetween(document.text, next)
     this.pushHistory(document, step)
-    document.redo = []
+    this.clearRedo(document)
     document.text = next
     if (document.review && document.review.baselineText === next) document.review = null
     this.bump(document, step)
   }
 
-  private afterHistoryMove(document: OpenDocument, change: TextChange): void {
-    if (document.review && document.review.baselineText === document.text) document.review = null
-    this.bump(document, change)
+  /** Redo runs from the top. Drop the lost branch and everything based on
+   * it, including further linked operations, preserving earlier valid steps. */
+  private clearRedo(document: OpenDocument): void {
+    if (!document.redo.length) return
+    const removed = document.redo.splice(0)
+    const changed = new Set<OpenDocument>()
+    for (const step of removed) {
+      for (const item of this.linkedSteps.get(step) ?? []) {
+        const peer = this.documents.get(item.path)
+        if (!peer) continue
+        const index = peer.redo.indexOf(item.step)
+        if (index < 0) continue
+        removed.push(...peer.redo.splice(0, index + 1))
+        changed.add(peer)
+      }
+    }
+    for (const peer of changed) this.bump(peer, null)
   }
 
   /** A new revision; `change` (when the text changed) is kept for patching views. */

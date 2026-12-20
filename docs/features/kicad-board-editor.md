@@ -23,6 +23,13 @@
 - **旧格式电路板（P1）**：KiCad 9 及更早格式（编号网络表）的板，从原理图更新、布线、铺铜、填充都按文件原有写法写网络（新网络追加编号声明），不改变文件格式。工具栏“升级到 KiCad 10 格式”由 KiCad 在临时副本上整体改写，作为一步可撤销的修改，⌘S 才写盘；不会自动升级。
 - Agent：`board_read`（封装、焊盘网络与坐标、板框、飞线）、`board_edit`（移动、旋转、换面、改位号/值、删除、加板框）、`board_update_from_schematic`、`board_create`、`board_fill_zones`；`board_edit` 还能布线（route：按层给点和过孔）和铺铜（add_zone）。改动标在图上等你审阅，不写盘。
 
+### 拖动、布线和审阅的边界
+
+- 拖动时，直线端、过孔和圆焊盘恰好相切不构成替代通路。切角焊盘与圆弧的相切按圆弧接触处理。梯形焊盘按 `rect_delta` 和旋转角度绘制、检查间距和跟随。真正相连的锁定走线仍会阻止跟随。
+- 飞线按已填充的铜区边界与焊盘轮廓求交，不再把焊盘外 0.02 mm 的点当作接触。修改后旧填充可能已经过时，请重新填充并执行 DRC。单网有大量孤立焊盘时，新增一个连通分量只需更新它到剩余分量的最近距离。
+- 按 X 布线时也检查手选线宽。无工程设置时，KiCad 10 的默认最小线宽为 0.2 mm，铜到孔最小间距为 0.25 mm。支持圆孔、旋转槽孔、封装内 Edge.Cuts 和圆形开孔。遇到障碍时绕行和推挤会尝试另一种 45° 拐角。高亮冲突模式下主动允许违规仍可能产生 DRC 错误。
+- Agent 或自动布线的待审阅修改撤销到基线后，按 ⌘⇧Z 可恢复改动和审阅条。点过“全部保留”的改动不再重新要求审阅。审阅期间混入手工编辑时，仍会阻止整体撤销。校验时若轮询先发现外部替换，普通保存报告冲突并保留本地版本。
+
 ## 手动绕行与推挤（P4）
 
 按 X，从焊盘、过孔或线端起线。工具栏可选“高亮冲突 / 绕行 / 推挤”，默认推挤。高亮冲突保留 P2 的违规提示和显式“允许违规”选项。绕行沿障碍物的间距边界选路；推挤可改变其他网络的直线段、角点或过孔，金色预览显示移动的铜线和过孔。过孔移动时，所跨铜层上的相连线端一起移动。点入同网络的目标铜皮完成。Backspace 回到上一个点击时的布线和推挤状态，完成后按 ⌘Z 同时撤回新线和被推开的铜。
@@ -124,6 +131,9 @@ Studio 从当前未保存版本导出 Specctra DSN，后台运行固定引擎，
 | 界面         | `features/eda/KicadBoardEditor.tsx`、`use-kicad-document.ts`                 | 画布、图层、检查栏、审阅条；文档生命周期（打开/关闭、跟随外部改动、标签未保存标记、编辑/撤销/保存/审阅）由 `useKicadDocument` 统一，原理图和电路板编辑器共用                                                                                |
 
 ## 验证
+
+- `scripts/fixtures/kicad-audit` 固定了审计基线 `90de558b` 和 KiCad 10.0.8 的输入与结果。设置 `KICAD_CLI` 后运行 `pnpm exec vitest run src/main/eda/kicad-audit.test.ts`，逐网统计 1,456 个接触样本、32 个覆铜样本（已有填充和重新填充）及 48 个双向布线组合的消除、新增、残留偏差。另查原错误落位、60 个锁定组合、6 个 DSN 排除项和 80 至 640 个孤立焊盘。未设置 CLI 时只做本地回归。
+- 真实应用复验用 `node scripts/kicad-audit-smoke.mjs`。在 `rect-tangent-before` 和 `pad-pair-before` 左拖 A3 两毫米应拒绝。在 `cut-arc-before`、`trap-move-before` 左拖 A0 两毫米应跟随。在 `lock-tangent` 左拖 A1 不牵动锁定线。用 0.15 mm 连接 `width-before` 的 B1、B2 应拒绝。用 0.3 mm 连接 `arc-edge-before` 的 B1、B2 应通过。用 0.2 mm 连接 `trap-before`、`roundhole-before`、`slot-before`、`fp-before` 的 J1、J2 应避开障碍。脚本检查每次成功落位的副本并验证逐字节撤销。大板另跑 `node scripts/kicad-board-perf-smoke.mjs`。
 
 - `src/main/eda/kicad-board-route.test.ts`（设 `KICAD_CLI`）：Studio 布的走线、过孔加 KiCad 填充的 GND 覆铜，KiCad DRC 0 错误、0 未连接、0 处与原理图不一致；填充前 Studio 正确认为 GND 还差一条连接，填充后飞线为 0。
 

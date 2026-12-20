@@ -22,6 +22,8 @@
 - 放器件会检查整个工程。相同文件引用两次，使用 KiCad 原生实例路径分别存储位号。点“重新编号（全工程）”后，各页按同一步撤销或重做；保存时逐个保存标记为已修改的页。跨页操作之后若又在另一页编辑，先撤销该页较新的操作。
 - Agent 的 `schematic_read` 返回实例路径，`schematic_edit` 可指定 `root`、`instance`。多实例编辑必须明确目标实例。
 
+联动撤销后，若任一页另作编辑、载入磁盘的新内容或丢弃文档，其他页会同步移除依赖旧分支的重做项。此前仍可执行的本页重做项保留。撤销待审阅的 Agent 修改再重做时，父子页恢复同一组审阅，可在任一页点“全部撤销”。已明确保留的修改不会重新进入审阅。
+
 ### 可重复的验收动作
 
 打开 `scripts/fixtures/kicad-editing-regressions/alias.kicad_sch`，分别点选 R1 两端的导线。2026-12-19 的真实应用回归中，局部 D0 和 X0 两侧均高亮 R1.1、R1.2，KiCad 10.0.8 网表名称为 `/D0`。向量同序号不能直接合并不同的全局网络。单页高亮和工程网络按同一套作用域规则处理。
@@ -71,6 +73,8 @@ DNP 器件的灰显打叉画法尚未实现。层级工程需要能够读取其�
 失败降级：没装 KiCad 时查看、编辑、保存可用，保存标“未经 KiCad 校验”，检查栏给出与组件管理相同的安装卡片；Studio 读不了的文件回退到 KiCad 出图的只读预览并说明原因。
 
 ## 验证
+
+- 在子图添加 CLK 层级标签并同步父图引脚。从父图撤销，在子图另加普通标签，再撤销普通标签。子图仍可重做普通标签，父图不再提供旧 CLK 的重做。用磁盘替换子页复验同一分支失效行为。`kicad-document-service.test.ts` 还覆盖跨页审阅恢复，以及普通保存和强制覆盖在校验、写入、回读期间发生编辑、撤销或外部替换的 18 种时序。
 
 - 单元测试：`src/shared/eda/*.test.ts`、`src/main/eda/kicad-document-service.test.ts`、`src/main/mcp/modules/eda/index.test.ts`、`src/main/kicad/kicad-cli.test.ts`。
 - 真实应用验收：`node scripts/kicad-schematic-design-smoke.mjs [--agent]`（MVP-2，空工程起步）；`node scripts/kicad-schematic-editor-smoke.mjs <KiCad DMG 里的 demos 目录> [--agent]`（MVP-1），隔离用户配置的真实 Electron，示例工程复制到 `.cache/` 下的临时工作区，结束即删除。
