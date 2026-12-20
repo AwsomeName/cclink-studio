@@ -1,13 +1,75 @@
-import type { Editor } from '@tiptap/core'
+import type { Editor, EditorEvents } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import { NodeSelection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
+import {
+  NodeSelection,
+  TextSelection,
+  type EditorState,
+  type Selection,
+  type Transaction,
+} from '@tiptap/pm/state'
 import { canSplit } from '@tiptap/pm/transform'
 import { resolveMarkdownImageSource } from './markdown-image-source'
 
+const IMAGE_INSERTION = 'markdownImageInsertion'
+
+/** Follow the paste through document edits, not the user's subsequent cursor movements. */
+export function trackMarkdownImageInsertion(editor: Editor) {
+  let anchor: Selection | null = editor.state.selection
+  const map = (tr: Transaction) => {
+    if (!anchor || !tr.docChanged) return
+    const inserted = tr.getMeta(IMAGE_INSERTION) as { at: Selection; next: Selection } | undefined
+    // Multiple files or consecutive paste events at the same anchor stay in input order.
+    if (inserted && anchor.eq(inserted.at)) {
+      anchor = inserted.next
+      return
+    }
+    if (tr.getMeta('preventUpdate')) {
+      anchor = null
+      return
+    }
+    if (anchor.empty) {
+      // Typing at the pending position belongs after the image.
+      const { pos, deletedAcross } = tr.mapping.mapResult(anchor.from, -1)
+      anchor =
+        !deletedAcross && tr.doc.resolve(pos).parent.inlineContent
+          ? TextSelection.create(tr.doc, pos)
+          : null
+    } else {
+      const mapped = anchor.map(tr.doc, tr.mapping)
+      // Never overwrite new content in a range that was edited during the import.
+      anchor = anchor.content().eq(mapped.content()) ? mapped : null
+    }
+  }
+  const update = ({ transaction, appendedTransactions }: EditorEvents['transaction']) => {
+    map(transaction)
+    appendedTransactions.forEach(map)
+  }
+  editor.on('transaction', update)
+  return {
+    insert: (path: string, relativePath: string) =>
+      !!anchor &&
+      anchor.$from.doc === editor.state.doc &&
+      insertMarkdownImage(editor, path, relativePath, anchor),
+    dispose: () => editor.off('transaction', update),
+  }
+}
+
 /** A clicked picture is an insertion anchor, never a range to overwrite on the next paste. */
-export function insertMarkdownImage(editor: Editor, path: string, relativePath: string): boolean {
-  const { schema, selection, tr } = editor.state
+export function insertMarkdownImage(
+  editor: Editor,
+  path: string,
+  relativePath: string,
+  selection = editor.state.selection,
+): boolean {
+  const { schema, selection: live, tr } = editor.state
+  const finish = (transaction: Transaction) => {
+    transaction.setMeta(IMAGE_INSERTION, { at: selection, next: transaction.selection })
+    if (!live.eq(selection)) {
+      transaction.setSelection(live.map(transaction.doc, transaction.mapping))
+    } else transaction.scrollIntoView()
+    return true
+  }
   const { $from, $to } = selection
   const attrs = {
     src: resolveMarkdownImageSource(path),
@@ -18,13 +80,23 @@ export function insertMarkdownImage(editor: Editor, path: string, relativePath: 
   const selected = selection instanceof NodeSelection ? selection.node : null
   if (
     !inline ||
-    editor.isActive('table') ||
+    $from.parent.type.spec.tableRole ||
+    ($from.depth > 0 && $from.node(-1).type.spec.tableRole) ||
     !$from.sameParent($to) ||
     ($from.parent.type !== schema.nodes.paragraph && selected?.type !== schema.nodes.image)
   ) {
-    return editor.chain().focus().insertContent({ type: 'image', attrs }).run()
+    return editor
+      .chain()
+      .command(({ tr }) => {
+        tr.setSelection(selection)
+        return true
+      })
+      .insertContent({ type: 'image', attrs })
+      .command(({ tr }) => finish(tr))
+      .run()
   }
 
+  tr.setSelection(selection)
   const image = inline.create(attrs)
   if (selected?.type === schema.nodes.image) {
     // A previously saved, standalone figure becomes a row only on explicit insertion.
@@ -36,7 +108,8 @@ export function insertMarkdownImage(editor: Editor, path: string, relativePath: 
     if (selected?.type === inline) tr.setSelection(TextSelection.create(tr.doc, selection.to))
     tr.replaceSelectionWith(image, false)
   }
-  editor.view.dispatch(tr.scrollIntoView())
+  finish(tr)
+  editor.view.dispatch(tr)
   return true
 }
 

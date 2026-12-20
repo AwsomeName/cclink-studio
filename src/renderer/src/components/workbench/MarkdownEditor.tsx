@@ -54,7 +54,7 @@ import {
   type MarkdownRevealRange,
 } from '../../features/markdown/markdown-navigation'
 import { MarkdownImageDrag } from '../../features/markdown/markdown-image-drag'
-import { insertMarkdownImage } from '../../features/markdown/markdown-image-flow'
+import { trackMarkdownImageInsertion } from '../../features/markdown/markdown-image-flow'
 import { resolveMarkdownImageSource } from '../../features/markdown/MarkdownImage'
 import { MarkdownTableControls } from '../../features/markdown/MarkdownTableControls'
 import { markdownTableSelectionToTsv } from '../../features/markdown/markdown-table-ops'
@@ -198,6 +198,7 @@ export function MarkdownEditor({
   const fileKeyRef = useRef(fileKey)
   const filePathRef = useRef(filePath)
   const tiptapEditorRef = useRef<Editor | null>(null)
+  const imageQueue = useRef<Promise<void> | undefined>(undefined)
   const saveRef = useRef<() => void | Promise<void>>(() => undefined)
   const onRecordDateClickRef = useRef(onRecordDateClick)
   onRecordDateClickRef.current = onRecordDateClick
@@ -513,17 +514,21 @@ export function MarkdownEditor({
 
   useEffect(() => {
     if (!editor || embeddedSource) return
-    return registerEditorSaveGuard(fileKey, () => {
-      const current = useEditorStore.getState().files[fileKey]
-      const inspection = inspectMarkdownEditorBeforeSave(editor, current?.currentContent)
-      useEditorStore.getState().setDiagnostics(fileKey, inspection.diagnostics)
-      if (!inspection.safeToSave) {
-        throw new Error(
-          inspection.diagnostics.find((diagnostic) => diagnostic.severity === 'error')?.message ??
-            '当前 Markdown 无法安全保存',
-        )
-      }
-    })
+    return registerEditorSaveGuard(
+      fileKey,
+      () => {
+        const current = useEditorStore.getState().files[fileKey]
+        const inspection = inspectMarkdownEditorBeforeSave(editor, current?.currentContent)
+        useEditorStore.getState().setDiagnostics(fileKey, inspection.diagnostics)
+        if (!inspection.safeToSave) {
+          throw new Error(
+            inspection.diagnostics.find((diagnostic) => diagnostic.severity === 'error')?.message ??
+              '当前 Markdown 无法安全保存',
+          )
+        }
+      },
+      () => imageQueue.current,
+    )
   }, [editor, fileKey, embeddedSource])
 
   // Source tabs persist the user-edited buffer directly. A stale rich-parser diagnostic
@@ -699,7 +704,6 @@ export function MarkdownEditor({
 
   // Serialize imports across paste/drop events as well as within a multi-file selection.
   // Only the current, writable document may receive the result of asynchronous asset I/O.
-  const imageQueue = useRef(Promise.resolve())
   function queueImages(files: Array<File | string>) {
     const currentPath = filePathRef.current
     const target = tiptapEditorRef.current
@@ -712,9 +716,19 @@ export function MarkdownEditor({
       !target.isDestroyed &&
       target.isEditable &&
       filePathRef.current === currentPath
-    imageQueue.current = imageQueue.current.then(async () => {
+    const anchor = trackMarkdownImageInsertion(target)
+    const previous = imageQueue.current
+    // A failed paste must not skip the next queued batch. Report the failure to
+    // anyone waiting on the whole queue, after also trying the remaining images.
+    const task = (async () => {
+      let failure: Error | undefined
+      try {
+        await previous
+      } catch (error) {
+        failure = error instanceof Error ? error : new Error('图片导入失败')
+      }
       for (const file of files) {
-        if (!current()) return
+        if (!current()) throw new Error('文档已切换，图片未插入，请重新粘贴')
         try {
           const asset =
             typeof file === 'string'
@@ -726,15 +740,23 @@ export function MarkdownEditor({
                   content: arrayBufferToBase64(await file.arrayBuffer()),
                   encoding: 'base64',
                 })
-          if (!current()) return
-          if (!insertMarkdownImage(target, asset.path, asset.relativePath)) {
-            throw new Error('当前位置不能插入图片')
+          if (!current()) throw new Error('文档已切换，图片未插入，请重新粘贴')
+          if (!anchor.insert(asset.path, asset.relativePath)) {
+            throw new Error('原插入位置已失效，请重新插入图片')
           }
         } catch (error) {
-          showToast(error instanceof Error ? error.message : '图片导入失败', 'error')
+          failure ??= error instanceof Error ? error : new Error('图片导入失败')
         }
       }
+      if (failure) throw failure
+    })().finally(() => {
+      anchor.dispose()
+      if (imageQueue.current === task) imageQueue.current = undefined
     })
+    imageQueue.current = task
+    void task.catch((error: unknown) =>
+      showToast(error instanceof Error ? error.message : '图片导入失败', 'error'),
+    )
   }
 
   const refreshResourceInspection = useCallback(async () => {

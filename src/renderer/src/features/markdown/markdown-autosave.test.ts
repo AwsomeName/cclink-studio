@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FsSaveTextDocumentResult } from '@shared/ipc/fs'
-import { useEditorStore } from '../../stores/editor-store'
+import {
+  beginEditorFileRelocation,
+  endEditorFileRelocation,
+  useEditorStore,
+} from '../../stores/editor-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useTabStore } from '../../stores/tab-store'
 import { flushMarkdownAutosaves, startMarkdownAutosave } from './markdown-autosave'
@@ -49,6 +53,72 @@ afterEach(() => {
 })
 
 describe('Markdown autosave', () => {
+  it('refuses to relocate a conflicted draft before changing paths on disk', async () => {
+    useEditorStore.setState({
+      files: {
+        [path]: {
+          ...file(),
+          currentContent: 'local',
+          dirty: true,
+          externalContent: 'external',
+          externalHash: 'new',
+        },
+      },
+    })
+    await expect(beginEditorFileRelocation(path).then(endEditorFileRelocation)).rejects.toThrow(
+      '冲突',
+    )
+    expect(useEditorStore.getState().files[path].currentContent).toBe('local')
+  })
+
+  it('rechecks a dirty file before relocation even if the watcher has not fired', async () => {
+    useEditorStore.setState({
+      files: { [path]: { ...file(), currentContent: 'local', dirty: true } },
+    })
+    window.cclinkStudio.fs.readTextDocument = vi
+      .fn()
+      .mockResolvedValue({ path, hash: 'new', content: 'external', size: 8, modifiedAt: 1 })
+    await expect(beginEditorFileRelocation(path).then(endEditorFileRelocation)).rejects.toThrow(
+      '冲突',
+    )
+    expect(useEditorStore.getState().files[path].externalContent).toBe('external')
+  })
+
+  it('retains a conflict detected during a committed move until an explicit overwrite', async () => {
+    useEditorStore.setState({
+      files: {
+        [path]: {
+          ...file(),
+          currentContent: 'local',
+          dirty: true,
+          externalContent: 'external',
+          externalHash: 'new',
+        },
+      },
+    })
+    const next = '/workspace/renamed.md'
+    const editor = useEditorStore.getState()
+    editor.relocateMarkdownFile(path, next, {
+      path: next,
+      hash: 'moved',
+      content: 'external',
+      size: 8,
+      modifiedAt: 1,
+    })
+    editor.updateContent(next, 'local edited')
+    await vi.advanceTimersByTimeAsync(1800)
+    expect(window.cclinkStudio.fs.saveTextDocument).not.toHaveBeenCalled()
+    expect(useEditorStore.getState().files[next]).toMatchObject({
+      externalContent: 'external',
+      externalHash: 'moved',
+      dirty: true,
+    })
+    expect(await editor.saveFile(next)).toBe('conflict')
+    expect(await editor.saveFile(next, { force: true })).toBe('saved')
+    expect(window.cclinkStudio.fs.saveTextDocument).toHaveBeenCalledTimes(1)
+    expect(useEditorStore.getState().files[next].externalContent).toBeUndefined()
+  })
+
   it('debounces the latest content and excludes unnamed and other file types', async () => {
     useEditorStore.setState({
       files: {

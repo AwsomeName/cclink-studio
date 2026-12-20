@@ -62,7 +62,18 @@ function continueEditing(
     const file = state.files[fileKey]
     if (!file) return state
     const dirty = file.currentContent !== written
-    return { files: { ...state.files, [fileKey]: { ...file, savedContent: written, dirty } } }
+    return {
+      files: {
+        ...state.files,
+        [fileKey]: {
+          ...file,
+          savedContent: written,
+          dirty,
+          externalContent: undefined,
+          externalHash: undefined,
+        },
+      },
+    }
   })
   useEditorStore.getState().relocateMarkdownFile(fileKey, targetPath, snapshot)
 }

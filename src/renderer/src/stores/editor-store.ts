@@ -405,6 +405,18 @@ export async function beginEditorFileRelocation(sourcePrefix: string): Promise<n
       .filter(([filePath]) => isPathWithinPrefix(filePath, sourcePrefix))
       .map(([, save]) => save)
     await Promise.all(pending)
+    // Check the original path before a move can replace its version hash. A file watcher
+    // may not have reported an external edit yet, especially on an inactive tab.
+    const editor = useEditorStore.getState()
+    for (const [path, file] of Object.entries(editor.files)) {
+      if (!isPathWithinPrefix(path, sourcePrefix) || !isMarkdownDocumentPath(path)) continue
+      if (
+        file.externalContent !== undefined ||
+        (file.dirty && file.versionHash && (await editor.checkExternalChange(path)) === 'conflict')
+      ) {
+        throw new Error('文件有外部修改冲突，请先重新载入、另存为或确认覆盖，再移动或重命名')
+      }
+    }
     return id
   } catch (error) {
     endEditorFileRelocation(id)
@@ -617,6 +629,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         if (!guarded) return 'moved'
         const [guardedPath, file] = guarded
         if (guardedPath !== filePath) return 'moved'
+        if (file.externalContent !== undefined && !options?.force) return 'conflict'
+
         const blockingDiagnostic = file.diagnostics?.find(
           (diagnostic) => diagnostic.severity === 'error',
         )
@@ -888,6 +902,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const { [oldPath]: _removed, ...remainingFiles } = state.files
       const files = { ...remainingFiles }
       if (existing) {
+        // A watcher can report a conflict after relocation started, or during journal replay.
+        const conflict = existing.externalContent !== undefined
         const currentContent = existing.dirty
           ? rewriteRelocatedMarkdownDraft(
               existing.currentContent,
@@ -906,9 +922,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           versionHash: snapshot.hash || undefined,
           modifiedAt: snapshot.modifiedAt,
           sourceLineOffset: cclinkMarkdownMetadataLineOffset(snapshot.content) || undefined,
-          externalContent: undefined,
-          externalHash: undefined,
-          error: undefined,
+          externalContent: conflict ? nextSavedContent : undefined,
+          externalHash: conflict ? snapshot.hash : undefined,
+          error: conflict ? '文件已被外部修改' : undefined,
         }
       }
       const pendingUpdates = state.pendingUpdates.map((update) =>

@@ -286,7 +286,8 @@ export class MarkdownDocumentService {
       const sourceContent = sourcePrepared?.content ?? input.content
       const metadata = parseCclinkMarkdownMetadata(sourceContent)
       let content = stripCclinkMarkdownMetadata(sourceContent)
-      if (sourcePath && sourceAssetDir) {
+      // Loose relative images and links still need rebasing when no companion folder exists.
+      if (sourcePath) {
         content = rewriteDocumentReferences(
           content,
           sourcePath,

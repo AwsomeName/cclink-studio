@@ -4,7 +4,7 @@ import { useTabStore } from '../stores/tab-store'
 import { resolveConversationTab } from './conversation-tab'
 import { resolveDraftSavePath } from './draft-save-location'
 import { recordTerminalLifecycleEvent } from './terminal-lifecycle'
-import { runEditorSaveGuard } from '../features/editor-save-guard'
+import { pendingEditorChanges, runEditorSaveGuard } from '../features/editor-save-guard'
 import { clearRemoteFileDraft, getRemoteFileDraft } from './remote-file-draft-registry'
 import { confirmAgentRoleDraftExit } from '../features/agent-roles/agent-role-draft-policy'
 import { clearAgentRoleDraftController } from '../features/agent-roles/agent-role-draft-registry'
@@ -102,6 +102,19 @@ async function closeVirtualDraft(tab: Tab, fileKey: string): Promise<boolean> {
 }
 
 async function closeNamedEditorFile(tab: Tab, fileKey: string): Promise<boolean> {
+  const pending = pendingEditorChanges(fileKey)
+  if (pending) {
+    try {
+      await pending
+    } catch (error) {
+      await showSaveError(error)
+      return false
+    }
+    if (
+      !useTabStore.getState().tabs.some((item) => item.id === tab.id && item.filePath === fileKey)
+    )
+      return false
+  }
   const editorStore = useEditorStore.getState()
   const file = editorStore.files[fileKey]
 
