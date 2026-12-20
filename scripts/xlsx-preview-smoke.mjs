@@ -3,18 +3,16 @@
 // Usage: node scripts/xlsx-preview-smoke.mjs <path/to/file.xlsx>
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { spawn } from 'node:child_process'
-import { openSync, closeSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
 
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR ??= `/tmp/cclink-xlsx-acceptance-${Date.now()}`
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
+
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= '39877'
-const { rootDir, runDir, logFile, rendererOrigin } = createSmokeRuntime(import.meta.url)
+const studio = createDevelopmentSmoke(import.meta.url)
+const { rootDir, runDir } = studio
 const xlsxPath = resolve(
-  process.argv.slice(2).find((arg) => arg !== '--') ||
+  process.argv.slice(2).find((arg) => arg !== '--' && arg !== '--offline') ||
     join(rootDir, '生产/CF2605060/CF2605060/CF2605060.xlsx'),
 )
 const workspacePath = dirname(xlsxPath)
@@ -26,7 +24,6 @@ const hash = async () =>
 const before = await hash()
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const errors = []
-let child, browser
 
 async function waitFor(predicate, label, timeout = 45_000) {
   const end = Date.now() + timeout
@@ -65,39 +62,7 @@ try {
       componentSetupPageSeenVersion: 2,
     }),
   )
-  const fd = openSync(logFile, 'w')
-  child = spawn('bash', ['scripts/dev.sh'], {
-    cwd: rootDir,
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '',
-      CCLINK_STUDIO_TEST_USER_DATA_PATH: join(runDir, 'user-data'),
-      CCLINK_STUDIO_RENDERER_PORT: process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT,
-    },
-    detached: true,
-    stdio: ['ignore', fd, fd],
-  })
-  closeSync(fd)
-  const port = await waitFor(
-    async () => {
-      const log = await readFile(logFile, 'utf8').catch(() => '')
-      return (
-        log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ||
-        log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)?.[1]
-      )
-    },
-    'Electron CDP',
-    90_000,
-  )
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  const page = await waitFor(
-    () =>
-      browser
-        .contexts()
-        .flatMap((c) => c.pages())
-        .find((p) => p.url().startsWith(`${rendererOrigin}/`)),
-    'renderer',
-  )
+  const { page } = await studio.launch()
   page.on('pageerror', (error) => errors.push(error.message))
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.waitForSelector('.main-window')
@@ -159,14 +124,5 @@ try {
   console.error(error)
   process.exitCode = 1
 } finally {
-  await browser?.close()
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(750)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
+  await studio.stop()
 }

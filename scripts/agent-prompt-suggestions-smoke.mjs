@@ -1,25 +1,22 @@
 #!/usr/bin/env node
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn } from 'node:child_process'
-import { openSync, closeSync } from 'node:fs'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 // Default uses a synthetic terminal event and prediction with real Electron, settings and input.
 // Live runs make up to three short requests, including the edited follow-up.
 const live = process.argv.find((a) => a.startsWith('--live='))?.slice(7)
 if (live && !['codex', 'claude-local', 'claude-code'].includes(live))
   throw Error('Unsupported runtime')
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(homedir(), '.studio-suggestions-'))
+process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), '.studio-suggestions-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(43500 + Math.floor(Math.random() * 1000))
-const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
-const workspace = join(runDir, 'workspace')
+const studio = createDevelopmentSmoke(import.meta.url, { requires: live ? 'agent' : undefined })
+const { rootDir, runDir, logFile } = studio
+if (live && studio.offline) throw Error('Live Agent disabled in offline mode')
+const workspace = join(studio.home, 'workspace')
 console.log(JSON.stringify({ runDir, live }))
 const userData = join(runDir, 'user-data')
-let child
-let browser
 let page
 const id = 'agent-123-suggestions'
 const assert = (value, message) => {
@@ -65,38 +62,7 @@ try {
       },
     }),
   )
-  const fd = openSync(logFile, 'w')
-  try {
-    child = spawn('bash', ['scripts/dev.sh'], {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-        CCLINK_STUDIO_RENDERER_PORT: new URL(rendererOrigin).port,
-      },
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-  } finally {
-    closeSync(fd)
-  }
-  const deadline = Date.now() + 120000
-  while (Date.now() < deadline) {
-    assert(child.exitCode === null && !child.signalCode, 'Studio exited during startup')
-    const log = await readFile(logFile, 'utf8').catch(() => '')
-    const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
-    if (match) {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${match[1]}`)
-      page = browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(rendererOrigin))
-      if (page) break
-      await browser.close()
-    }
-    await new Promise((resolve) => setTimeout(resolve, 300))
-  }
+  page = (await studio.launch()).page
   assert(page, 'Studio renderer did not start')
   await page.waitForSelector('.main-window', { timeout: 75000 })
   await page
@@ -463,15 +429,6 @@ try {
       .filter((line) => line.includes('[AgentSuggestion]'))
       .slice(-6),
   )
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
-  await browser?.close().catch(() => {})
+  await studio.stop()
   await rm(runDir, { force: true, recursive: true, maxRetries: 3 })
 }

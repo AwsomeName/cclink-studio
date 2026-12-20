@@ -7,21 +7,20 @@
 //   CCLINK_VOICE_FAKE_MIC_WAV=/abs/speech.wav node scripts/voice-input-smoke.mjs
 // WAV 需含开头静音、若干句语音和足够长的结尾静音。
 import assert from 'node:assert/strict'
-import { spawn, execFileSync } from 'node:child_process'
-import { openSync, closeSync, existsSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 const wav = process.env.CCLINK_VOICE_FAKE_MIC_WAV
 if (!wav || !existsSync(wav)) throw new Error('Set CCLINK_VOICE_FAKE_MIC_WAV to a 16 kHz WAV')
 const expectTerms = (process.env.CCLINK_VOICE_EXPECT ?? 'pnpm,typecheck,ci,日志').split(',')
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR ??= '/tmp/cclink-voice-input-acceptance'
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= '39893'
-const { rootDir, runDir, logFile, rendererOrigin } = createSmokeRuntime(import.meta.url)
-const workspace = join(rootDir, '.cache', 'voice-input-acceptance-workspace')
+const studio = createDevelopmentSmoke(import.meta.url, { requires: 'components' })
+const { runDir, logFile } = studio
+const workspace = join(studio.home, 'voice-input-acceptance-workspace')
 const userData = join(runDir, 'user-data')
 for (const path of [runDir, workspace, userData]) await mkdir(path, { recursive: true })
 if (!existsSync(join(workspace, '.git')))
@@ -59,7 +58,7 @@ await new Promise((r) => web.listen(0, '127.0.0.1', r))
 const url = `http://127.0.0.1:${web.address().port}`
 const checks = []
 const errors = []
-let child, browser, page
+let browser, page
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function waitFor(fn, label, timeout = 45000) {
   const end = Date.now() + timeout
@@ -87,39 +86,8 @@ const squash = (text) => text.toLowerCase().replace(/\s+/g, '')
 const inputValue = () => page.locator('textarea.agent-input:visible').first().inputValue()
 
 try {
-  const fd = openSync(logFile, 'w')
-  child = spawn('bash', ['scripts/dev.sh'], {
-    cwd: rootDir,
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '',
-      CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-      CCLINK_STUDIO_RENDERER_PORT: process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT,
-    },
-    detached: true,
-    stdio: ['ignore', fd, fd],
-  })
-  closeSync(fd)
-  const port = await waitFor(
-    async () => {
-      const log = await readFile(logFile, 'utf8').catch(() => '')
-      return (
-        log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ||
-        log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)?.[1]
-      )
-    },
-    'CDP',
-    90000,
-  )
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  page = await waitFor(
-    () =>
-      browser
-        .contexts()
-        .flatMap((c) => c.pages())
-        .find((p) => p.url().startsWith(rendererOrigin + '/')),
-    'renderer',
-  )
+  browser = await studio.launch()
+  page = browser.page
   page.on('pageerror', (e) => errors.push(e.message))
   await page.setViewportSize({ width: 1440, height: 940 })
   await page.waitForSelector('.main-window')
@@ -151,6 +119,7 @@ try {
     assert.equal((await voiceState()).phase, 'idle')
     await shot('01-needs-model')
     check('first click explains the model download and does not open the mic')
+    assert(!studio.offline, 'Offline voice test requires an installed model')
     await page.getByRole('button', { name: '下载并安装', exact: true }).click()
     let last = ''
     await waitFor(
@@ -311,20 +280,19 @@ try {
   check('silence timeout from settings (30 s) finishes automatically and keeps the text')
 
   // 7. 内嵌网页不能拿到麦克风。
-  await page.evaluate(async (url) => {
-    const { useTabStore } = await import('/src/stores/tab-store.ts')
-    useTabStore
-      .getState()
-      .openTab({ type: 'browser', title: '麦克风越权验收', icon: '🌐', initialUrl: url })
+  const id = await page.evaluate(async (url) => {
+    const { currentTabWorkspace } = await import('/src/stores/tab-store.ts')
+    const { openDefaultBrowserTab } =
+      await import('/src/features/web-resources/open-default-browser-tab.ts')
+    const result = await openDefaultBrowserTab(currentTabWorkspace(), {
+      title: '麦克风越权验收',
+      initialUrl: url,
+      reuseSiteLogin: false,
+    })
+    if (!result.tabId) throw Error(result.error)
+    return result.tabId
   }, url)
-  const webPage = await waitFor(
-    () =>
-      browser
-        .contexts()
-        .flatMap((c) => c.pages())
-        .find((p) => p.url().startsWith(url)),
-    'embedded browser view',
-  )
+  const webPage = await browser.view(id, new URL(url).href)
   await webPage.waitForSelector('p')
   const denied = await webPage.evaluate(() =>
     navigator.mediaDevices
@@ -354,15 +322,6 @@ try {
   console.error('page errors', errors)
   process.exitCode = 1
 } finally {
-  await browser?.close()
   web.close()
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(700)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
+  await studio.stop()
 }

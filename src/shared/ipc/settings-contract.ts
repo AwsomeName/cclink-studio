@@ -78,6 +78,7 @@ export const settingsIpcContracts = {
     settingsIpc.revealDownloadDirectory,
     parseDownloadDirectoryArgs,
   ),
+  getActiveBrowserAutomationMode: bindNoArgsIpc(settingsIpc.getActiveBrowserAutomationMode),
   getAll: bindNoArgsIpc(settingsIpc.getAll),
   getSecretStatus: bindNoArgsIpc(settingsIpc.getSecretStatus),
   set: bindIpcParser(

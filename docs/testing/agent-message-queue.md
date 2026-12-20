@@ -33,7 +33,6 @@ Claude Code 真实模型验收通过：
 
 队列编辑后重新发送会排到队尾。重启只恢复文字和引用，图片需重新添加；恢复队列默认暂停。进程崩溃时不能承诺消息恰好执行一次，手动继续前应核对消息历史。现有权限和敏感操作确认仍由 Runtime 执行。
 
-
 ## 2026-11-05：共用输入区与远程队列
 
 ### 用户功能进度
@@ -61,7 +60,7 @@ Claude Code 真实模型验收通过：
 
 - `pnpm typecheck`（web/node）、受影响代码 ESLint 与 Prettier 检查、`git diff --check` 均通过。7 个定向测试文件共 65 项回归通过；本地真实模型 smoke、本地 UI smoke 与远程 Electron IPC 夹具 smoke 均通过。
 - 远程定向回归覆盖真实终态驱动、先完成后接受的竞态、重复草稿及图片隔离、新建会话原子绑定、跨会话/端点/工作空间隔离、失败/断线/停止跟踪暂停、归档、容量、订阅释放和账号切换。
-- 新增 `scripts/remote-message-queue-smoke.mjs`：默认使用隔离 Electron 和远程 IPC 夹具；显式 `--real` 模式需要已登录实例的 CDP 地址和 RemoteWorkspaceRef。不会读取或复制凭证文件。
+- 新增 `scripts/remote-message-queue-smoke.mjs`：默认使用隔离 Electron 和远程 IPC 夹具；离线运行使用 `--offline`。显式 `--real` 模式需要 RemoteWorkspaceRef，并等待在单独启动的测试窗口中登录。可用 `--profile-root=<专用测试目录>` 复用测试资料。不会附加到正在使用的 Studio。
 - UI 验证发现并修复了发送区外层 `aria-disabled` 将空草稿时的停止按钮一并标成不可用的问题。按钮现在分别表达自身可用状态。
 - 本次提交前补跑全仓 `pnpm verify`：424 个测试文件、3597 项通过，10 项按原条件跳过；补齐了图片上传进度监听迁移后的 IPC 事件清单。
 - 隔离远程 Electron IPC 夹具复验通过（`runtimeWasStubbed=true`）：`/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/studio-remote-queue-gSR19X/result.json`。本次未打包或发布。

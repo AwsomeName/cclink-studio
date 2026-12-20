@@ -1,4 +1,5 @@
 import { app, BrowserWindow, protocol } from 'electron'
+import { initializeBrowserAutomationMode } from './playwright/browser-automation-mode'
 import { DOCUMENT_SCHEME } from '../shared/ipc/remote'
 import { MEDIA_SCHEME } from './codexhost/codexhost-media'
 import { join } from 'path'
@@ -7,6 +8,8 @@ import {
   ensureSingleInstance,
   registerProcessErrorHandlers,
 } from './runtime/app-lifecycle'
+import { preparePackagedCheck } from './runtime/packaged-check-profile'
+import { seedCheck, runPackagedCheck } from './runtime/packaged-self-check'
 import { createRuntimeState } from './runtime/app-runtime'
 import { bootstrapRuntime, rebuildRuntime } from './runtime/bootstrap-runtime'
 import { shutdownRuntime } from './runtime/shutdown-runtime'
@@ -82,6 +85,20 @@ function startMainApplication(): void {
     { scheme: DOCUMENT_SCHEME, privileges: { standard: true, secure: true, corsEnabled: true } },
     { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true } },
   ])
+  let check: ReturnType<typeof preparePackagedCheck>
+  try {
+    check = preparePackagedCheck(app.isPackaged)
+  } catch {
+    console.error('Invalid packaged check environment')
+    app.exit(1)
+    return
+  }
+  if (check) {
+    app.setPath('home', check.home)
+    app.setPath('appData', check.home)
+    app.setAppLogsPath(check.home)
+    app.setPath('downloads', check.home)
+  }
   configureFixedUserDataPath(app, resolveMainUserDataOverride(app.isPackaged))
   if (!ensureSingleInstance(app)) return
   initWorkspaceSwitchTrace({ userDataPath: app.getPath('userData'), appVersion: app.getVersion() })
@@ -90,6 +107,7 @@ function startMainApplication(): void {
     appVersion: app.getVersion(),
     getAppMetrics: () => (app.isReady() ? app.getAppMetrics() : []),
   })
+  initializeBrowserAutomationMode(app.getPath('userData'))
   configureAppCommandLine(app)
   registerProcessErrorHandlers()
   networkProxyController.installSessionTracking(app)
@@ -125,14 +143,20 @@ function startMainApplication(): void {
     rendererHtmlPath: join(__dirname, '../renderer/index.html'),
   }
 
-  void app.whenReady().then(async () => {
+  const startup = app.whenReady().then(async () => {
     protocol.handle(
       MEDIA_SCHEME,
       (request) =>
         runtime.codexHostRemoteProvider?.media.respond(request) ??
         new Response(null, { status: 404 }),
     )
+    if (check) await seedCheck(check)
     await bootstrapRuntime(runtime, windowOptions)
+    if (check) {
+      await runPackagedCheck(runtime, check, windowOptions.rendererHtmlPath)
+      app.quit()
+      return
+    }
     const updated = await runtime.updateService?.acknowledgeStartup(process.argv)
     if (updated && process.platform === 'darwin') runtime.enterFullscreenAfterUpdate?.()
 
@@ -160,6 +184,13 @@ function startMainApplication(): void {
     })
   })
 
+  let checkFailed = false
+  if (check)
+    void startup.catch((error) => {
+      checkFailed = true
+      console.error('Packaged check failed', error)
+      app.quit()
+    })
   let shutdownStarted = false
 
   async function gracefulShutdown(): Promise<void> {
@@ -178,7 +209,7 @@ function startMainApplication(): void {
     } catch (error) {
       console.error('[CCLink Studio] 优雅退出失败:', error)
     }
-    app.exit(0)
+    app.exit(checkFailed ? 1 : 0)
   })
 
   app.on('window-all-closed', () => {

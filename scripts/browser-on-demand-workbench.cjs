@@ -87,6 +87,52 @@ async function controlCheck({ host, wc, tasks, task, call, wait, idle }) {
   console.log('STAGE6 pause, diagnostic copy, resumed read, confirmed stop and manual edit')
 }
 
+async function checkModeSettings(host, wait, current, next) {
+  const ui = (code) => host.webContents.executeJavaScript(code)
+  const click = (selector) =>
+    wait(
+      () =>
+        ui(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)})
+    if(!el || el.disabled || !el.getClientRects().length) return false
+    el.click()
+    return true
+  })()`),
+      'missing ' + selector,
+    )
+  await click('button[aria-controls="studio-settings-page"]')
+  await wait(
+    () =>
+      ui(`(() => {
+    const item = [...document.querySelectorAll('.settings-nav-item')].find(b=>b.textContent.trim()==='浏览器')
+    item?.click()
+    return !!item
+  })()`),
+    'browser settings unavailable',
+  )
+  const active = '[data-active-mode="' + current + '"]'
+  const button = (mode) => '[data-automation-mode="' + mode + '"]'
+  const verify = (mode) =>
+    wait(
+      () =>
+        ui(`!!document.querySelector('${active}') &&
+    !!document.querySelector('${button(mode)}[aria-pressed="true"]:enabled') &&
+    !!document.querySelector('.browser-automation-change') === ${mode !== current}`),
+      'expected active ' + current + ', selected ' + mode,
+    )
+  await verify(current)
+  if (next) {
+    await click(button(next))
+    await verify(next)
+    await click('.browser-automation-change button')
+    await verify(current)
+    await click(button(next))
+    await verify(next)
+    assert.equal((await ui('window.cclinkStudio.settings.getAll()')).browserAutomationMode, next)
+  }
+  console.log('STAGE6 settings active', current, 'next', next ?? current)
+}
+
 async function exercise(runtime) {
   const { app, webContents } = require('electron')
   const { PROFILE, ORIGIN, MODE } = process.env
@@ -109,7 +155,10 @@ async function exercise(runtime) {
   const portFile = path.join(PROFILE, 'DevToolsActivePort')
   const idle = () => {
     if (legacy) return
-    if (installed) {
+    if (MODE === 'restored') {
+      if (fs.existsSync(portFile))
+        assert(fs.readFileSync(portFile).equals(fs.readFileSync(path.join(PROFILE, 'prior.port'))))
+    } else if (installed) {
       assert(fs.readFileSync(portFile).equals(fs.readFileSync(path.join(PROFILE, 'prior.port'))))
     } else assert(!fs.existsSync(portFile))
     assert(!app.commandLine.hasSwitch('remote-debugging-pipe'))
@@ -134,6 +183,14 @@ async function exercise(runtime) {
   )
   await delay(900)
   const workspaceKey = manager.getHostWorkspaceKey()
+  if (MODE === 'restored') {
+    assert(bridge.availableOnDemand)
+    await checkModeSettings(host, wait, 'on-demand')
+    idle()
+    console.log('STAGE6 PASS restored')
+    app.quit()
+    return
+  }
   if (MODE === 'review') {
     const ui = (code) => host.webContents.executeJavaScript(code)
     await wait(
@@ -164,6 +221,9 @@ async function exercise(runtime) {
     assert.equal(summary.action, '核验发布结果')
     assert(summary.complete > 0 && summary.unknown > 0 && summary.evidence)
     idle()
+    await checkModeSettings(host, wait, 'on-demand', 'legacy-cdp')
+    idle()
+    assert(!app.commandLine.hasSwitch('remote-debugging-port'))
     console.log('STAGE6 PASS review')
     app.quit()
     return
@@ -256,6 +316,9 @@ async function exercise(runtime) {
       meta.resources.accounts[0].id,
     )
     if (seed) {
+      await manager.navigate(tabId, ORIGIN + '/history')
+      await manager.navigate(tabId, ORIGIN + '/form')
+      assert.equal(wc.getURL(), ORIGIN + '/form')
       await wc.executeJavaScript("localStorage.setItem('prior','original')")
       await wc.session.cookies.set({
         url: ORIGIN,
@@ -281,6 +344,19 @@ async function exercise(runtime) {
       )
       assert(original.session.storagePath.startsWith(PROFILE + '/'))
       assert.equal(await original.executeJavaScript("localStorage.getItem('prior')"), 'original')
+      for (const [method, route] of [
+        ['goBack', '/history'],
+        ['goForward', '/form'],
+      ]) {
+        manager[method](prior.tabId)
+        await wait(
+          () => original.getURL() === ORIGIN + route && !original.isLoading(),
+          'restored navigation failed: ' + method,
+        )
+        assert.equal(manager.getViewProfileId(prior.tabId), prior.profileId)
+        assert.equal(await original.executeJavaScript("localStorage.getItem('prior')"), 'original')
+      }
+      console.log('STAGE6 restored history back and forward', MODE)
       assert.equal(
         await original.executeJavaScript("fetch('/identity').then(r=>r.text())"),
         'known',
@@ -456,6 +532,14 @@ async function exercise(runtime) {
     await wait(() => !wc.debugger.isAttached(), 'debugger not released')
     idle()
   }
+  if (!installed && MODE === 'rollback') {
+    await checkModeSettings(host, wait, 'legacy-cdp', 'on-demand')
+    assert(
+      bridge.isConnected() &&
+        !bridge.onDemand &&
+        app.commandLine.hasSwitch('remote-debugging-port'),
+    )
+  }
   console.log('STAGE6 PASS', MODE)
   app.quit()
 }
@@ -577,17 +661,10 @@ async function run() {
         main: 'index.cjs',
       }),
     )
-    const build = (legacy = false) => {
+    if (!installed) {
       execFileSync(
         'node_modules/.bin/electron-vite',
-        [
-          'build',
-          '--outDir',
-          path.join(appDir, 'out'),
-          '--logLevel',
-          'error',
-          ...(legacy ? [] : ['--config', 'scripts/vite/browser-on-demand.config.ts']),
-        ],
+        ['build', '--outDir', path.join(appDir, 'out'), '--logLevel', 'error'],
         { stdio: 'inherit' },
       )
       const entry = path.join(appDir, 'out/main/index.js')
@@ -598,9 +675,8 @@ async function run() {
         entry,
         code.replace(marker, marker + ' globalThis.offlineWorkbench(runtime);'),
       )
-      console.log('STAGE6 build', legacy ? 'legacy' : 'candidate')
+      console.log('STAGE6 default build')
     }
-    if (!installed) build()
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const origin = 'http://127.0.0.1:' + server.address().port
@@ -836,8 +912,11 @@ async function run() {
       await pack()
       await test(mode, profile(), binary)
     }
-    build(true)
+    fs.writeFileSync(entry, normal)
     await test('rollback', fixture)
+    const port = path.join(fixture, 'DevToolsActivePort')
+    if (fs.existsSync(port)) fs.copyFileSync(port, path.join(fixture, 'prior.port'))
+    await test('restored', fixture)
   } finally {
     server.closeAllConnections()
     server.close()

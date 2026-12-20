@@ -1,49 +1,32 @@
 #!/usr/bin/env node
-import { readFile, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
 
-const { runDir, logFile, rendererOrigin, runRestart } = createSmokeRuntime(import.meta.url)
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
+
+const studio = createDevelopmentSmoke(import.meta.url, { requires: 'components', persistent: true })
+const { runDir } = studio
 const userDataPath = join(runDir, 'user-data')
 const screenshotPath = join(runDir, 'managed-runtime-installed.png')
 const reuseUserData = process.argv.includes('--reuse-user-data')
-let started = false
-
-async function readLog() {
-  return readFile(logFile, 'utf8').catch(() => '')
-}
-
-async function waitForCdpPort(timeoutMs = 30_000) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const log = await readLog()
-    const matches = [...log.matchAll(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//g)]
-    const match = matches.at(-1)
-    if (match) return match[1]
-    await new Promise((resolve) => setTimeout(resolve, 300))
+async function connectRenderer(firstRun = false) {
+  const browser = await studio.launch()
+  const { page } = browser
+  await page.setViewportSize({ width: 1440, height: 920 })
+  await page.waitForSelector('.main-window', { timeout: 20000 })
+  const dismiss = page.getByRole('button', { name: '关闭首次使用', exact: true })
+  await page.locator('.status-bar').waitFor()
+  if (firstRun) {
+    await page.locator('.settings-page .component-table').waitFor({ timeout: 15000 })
+    await dismiss.waitFor()
   }
-  throw new Error('没有找到开发版 CDP 端口')
-}
-
-async function connectRenderer() {
-  const port = await waitForCdpPort()
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 20_000) {
-    const page = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`))
-    if (page) {
-      await page.setViewportSize({ width: 1440, height: 920 })
-      await page.waitForSelector('.main-window', { timeout: 20_000 })
-      return { browser, page }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 300))
+  // The first-use portal bubbles clicks through the top bar, returning to
+  // the workbench. Escape dismisses just the overlay, preserving the section.
+  if (await dismiss.isVisible()) {
+    await page.keyboard.press('Escape')
+    await dismiss.waitFor({ state: 'hidden' })
   }
-  await browser.close()
-  throw new Error('没有找到 CCLink Studio renderer')
+  return { browser, page }
 }
 
 async function openComponents(page) {
@@ -68,19 +51,10 @@ function assertIncludes(values, expected, message) {
 
 async function main() {
   try {
-    try {
-      runRestart('stop')
-    } catch {
-      // 没有旧进程也可以继续。
-    }
     if (!reuseUserData) await rm(userDataPath, { recursive: true, force: true })
-    await rm(logFile, { force: true })
-    runRestart('start')
-    started = true
-
-    const first = await connectRenderer()
+    const first = await connectRenderer(!reuseUserData)
     if (!reuseUserData) {
-      await first.page.waitForSelector('.settings-page', { timeout: 15_000 })
+      await first.page.locator('.settings-page .component-table').waitFor({ timeout: 15000 })
     }
     const firstRow = await openComponents(first.page)
     const before = await firstRow.locator('td').allTextContents()
@@ -97,6 +71,13 @@ async function main() {
     }
     assertIncludes(before, '仅 2.1.211', '没有显示限定版本')
     assertIncludes(before, '2.1.211', '没有显示可用版本')
+    if (studio.offline) {
+      await first.page.screenshot({ path: join(runDir, 'components-offline.png') })
+      console.log(
+        'PASS offline component list and version; skipped installation, update and activation',
+      )
+      return
+    }
     const installButton = firstRow.getByRole('button', { name: /^(安装并启用|启用 Studio 版本)$/ })
     if (!before.some((value) => value.includes('已启用 · Studio 管理'))) {
       if (!(await installButton.isEnabled())) throw new Error('Claude Runtime 安装按钮不可用')
@@ -135,7 +116,6 @@ async function main() {
     await first.page.screenshot({ path: screenshotPath, fullPage: true })
     await first.browser.close()
 
-    runRestart('restart')
     const replacement = await connectRenderer()
     const replacementRow = await openComponents(replacement.page)
     const afterReplacement = await replacementRow.locator('td').allTextContents()
@@ -167,13 +147,7 @@ async function main() {
       )}\n`,
     )
   } finally {
-    if (started) {
-      try {
-        runRestart('stop')
-      } catch {
-        // best effort
-      }
-    }
+    await studio.stop()
   }
 }
 

@@ -4,18 +4,17 @@
 // second version is confirmed as current, Studio is restarted, and the confirmed version must
 // still be current. Finally a version folder is deleted on disk and the Tab must say so.
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir, homedir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { spawn } from 'node:child_process'
-import { openSync, closeSync } from 'node:fs'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), 'studio-part-tab-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(45500 + Math.floor(Math.random() * 1000))
-const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
-const workspace = await mkdtemp(join(homedir(), '.cclink-studio-part-tab-smoke-'))
+const studio = createDevelopmentSmoke(import.meta.url)
+const { runDir } = studio
+const workspace = await mkdtemp(join(studio.home, '.cclink-studio-part-tab-smoke-'))
 const userData = join(runDir, 'user-data')
 await mkdir(userData)
 await writeFile(
@@ -103,45 +102,10 @@ async function writeVersion({ parentId, generation, brief, size, createdAt }) {
   return id
 }
 
-let child
-let browser
 let page
 
-async function launch(label) {
-  const fd = openSync(logFile, 'a')
-  try {
-    child = spawn('bash', ['scripts/dev.sh'], {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-        CCLINK_STUDIO_RENDERER_PORT: new URL(rendererOrigin).port,
-      },
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-  } finally {
-    closeSync(fd)
-  }
-  const seen = (await readFile(logFile, 'utf8').catch(() => '')).length
-  const deadline = Date.now() + 120_000
-  page = undefined
-  while (Date.now() < deadline) {
-    const log = (await readFile(logFile, 'utf8').catch(() => '')).slice(seen)
-    const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
-    if (match) {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${match[1]}`)
-      page = browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(rendererOrigin))
-      if (page) break
-      await browser.close()
-    }
-    await sleep(300)
-  }
-  assert(page, `Studio renderer did not start (${label})`)
+async function launch() {
+  page = (await studio.launch(userData)).page
   await page.setViewportSize({ width: 1500, height: 950 }).catch(() => {})
   await page.waitForSelector('.main-window', { timeout: 30_000 })
   await page.evaluate(async (workspace) => {
@@ -151,20 +115,7 @@ async function launch(label) {
   }, workspace)
 }
 
-async function stop() {
-  await browser?.close().catch(() => {})
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(1500)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
-  child = undefined
-  await sleep(1000)
-}
+const stop = studio.stop
 
 async function openPartChooser() {
   await page.evaluate(async (workspace) => {
@@ -201,7 +152,7 @@ try {
     createdAt: '2026-11-30T08:00:00.000Z',
   })
 
-  await launch('first')
+  await launch()
   await openPartChooser()
   const adopt = page.locator('.part-chooser-row').filter({ hasText: '3 个版本' })
   await adopt.waitFor({ timeout: 15_000 })
@@ -232,7 +183,7 @@ try {
   step('current version confirmed and written', { manifest })
 
   await stop()
-  await launch('after restart')
+  await launch()
   const restoredTab = await page.evaluate(async () => {
     const { useTabStore } = await import('/src/stores/tab-store.ts')
     return useTabStore

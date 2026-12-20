@@ -1,5 +1,6 @@
 import { WechatSettings } from '../../features/wechat-inbox/WechatSettings'
 import { OwnerSettings } from '../../features/owner/owner-settings'
+import { BrowserAutomationSettings } from './BrowserAutomationSettings'
 import { DownloadLocationSettings } from './DownloadLocationSettings'
 import { NetworkProxySettings } from './NetworkProxySettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
@@ -328,6 +329,12 @@ const SETTINGS_SEARCH_INDEX: Array<{
       '图片',
       '另存为',
     ],
+  },
+  {
+    sectionId: 'browser',
+    label: 'Agent 接管网页',
+    description: '选择按需接管或旧版 CDP，下次启动生效。',
+    keywords: ['playwright', 'cdp', '浏览器', '自动化', '按需接管', '旧版'],
   },
   {
     sectionId: 'browser',
@@ -1649,6 +1656,15 @@ export function SettingsPage({
                 </div>
               </SettingsRow>
             </div>
+          </section>
+        )}
+
+        {activeSection === 'browser' && (
+          <section className="settings-section">
+            <h3>Agent 接管网页</h3>
+            <SettingsRow settingKey="browserAutomationMode" settings={settings} onReset={resetOne}>
+              <BrowserAutomationSettings />
+            </SettingsRow>
           </section>
         )}
 

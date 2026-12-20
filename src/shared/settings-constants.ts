@@ -102,6 +102,9 @@ export interface ProviderPreset {
 export const DOWNLOAD_LOCATION_MODES = ['system', 'custom', 'ask'] as const
 export type DownloadLocationMode = (typeof DOWNLOAD_LOCATION_MODES)[number]
 
+export const BROWSER_AUTOMATION_MODES = ['on-demand', 'legacy-cdp'] as const
+export type BrowserAutomationMode = (typeof BROWSER_AUTOMATION_MODES)[number]
+
 export interface AppSettings {
   /** 已展示过的组件管理首次配置页版本；0 表示从未展示。 */
   componentSetupPageSeenVersion: number
@@ -127,6 +130,8 @@ export interface AppSettings {
   claudeCodePath: string
   /** Studio 管理的 Claude Runtime 固定版本；仅在 claudeRuntimeSource=managed 时生效。 */
   claudeManagedVersion: string
+  /** 下次启动时使用的网页接管方式 */
+  browserAutomationMode: BrowserAutomationMode
   /** 新浏览器 Tab 默认缩放模式 */
   defaultZoomMode: ZoomMode
   /** 把网页的本页栏并入切页栏（单行紧凑模式）；左右分栏时仍是两行。 */
@@ -329,6 +334,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   claudeRuntimeSource: 'managed',
   claudeCodePath: '',
   claudeManagedVersion: MANAGED_CLAUDE_RUNTIME_VERSION,
+  browserAutomationMode: 'on-demand',
   defaultZoomMode: 'fit',
   browserAddressBarAutoHide: false,
   tabTwoRowsMigrated: true,

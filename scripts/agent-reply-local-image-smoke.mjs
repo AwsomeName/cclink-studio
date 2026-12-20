@@ -2,19 +2,18 @@
 // Real Electron check that a Markdown image in an Agent reply pointing at a workspace file shows
 // inline and opens in the image preview tab. Only the model's reply is injected; file reads, the
 // fs boundary and the tab are the real ones. Runs in an isolated profile and temp workspace.
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir, homedir } from 'node:os'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn } from 'node:child_process'
-import { openSync, closeSync } from 'node:fs'
 import { deflateSync } from 'node:zlib'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), 'studio-reply-image-smoke-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(43500 + Math.floor(Math.random() * 1500))
-const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
-const workspace = await mkdtemp(join(homedir(), '.cclink-studio-reply-image-smoke-'))
+const studio = createDevelopmentSmoke(import.meta.url)
+const { runDir, logFile } = studio
+const workspace = await mkdtemp(join(studio.home, '.cclink-studio-reply-image-smoke-'))
 const outside = await mkdtemp(join(tmpdir(), 'studio-reply-image-outside-'))
 const userData = join(runDir, 'user-data')
 await mkdir(userData)
@@ -83,67 +82,9 @@ await writeFile(imagePath, png(360, 480, [22, 52, 73]))
 await writeFile(join(outside, 'outside.png'), png(40, 40, [200, 0, 0]))
 
 let browser
-let runtimeChild
-function startRuntime() {
-  const fd = openSync(logFile, 'w')
-  try {
-    runtimeChild = spawn('bash', ['scripts/dev.sh'], {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-        CCLINK_STUDIO_RENDERER_PORT: new URL(rendererOrigin).port,
-        CLAUDE_CONFIG_DIR: join(runDir, 'claude-config'),
-      },
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-  } finally {
-    closeSync(fd)
-  }
-}
-async function stopRuntime() {
-  if (!runtimeChild) return
-  const pid = runtimeChild.pid
-  try {
-    process.kill(-pid, 'SIGTERM')
-  } catch {
-    return
-  }
-  await new Promise((resolve) => setTimeout(resolve, 1000))
-  try {
-    process.kill(-pid, 'SIGKILL')
-  } catch {
-    // Already exited.
-  }
-  runtimeChild = null
-}
 function assert(value, message) {
   if (!value) throw new Error(message)
 }
-async function connect() {
-  const deadline = Date.now() + 60000
-  while (Date.now() < deadline) {
-    const log = await readFile(logFile, 'utf8').catch(() => '')
-    const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
-    if (match) {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${match[1]}`)
-      const page = browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(rendererOrigin))
-      if (page) {
-        await page.waitForSelector('.main-window', { timeout: 30000 })
-        return page
-      }
-      await browser.close()
-    }
-    await new Promise((resolve) => setTimeout(resolve, 300))
-  }
-  throw new Error('Isolated Studio renderer did not become ready')
-}
-
 const encodedRelative = encodeURI(`${folder}/${fileName}`)
 const reply = [
   '架构图如下：',
@@ -157,8 +98,9 @@ const reply = [
 
 let failed = false
 try {
-  startRuntime()
-  const page = await connect()
+  browser = await studio.launch()
+  const { page } = browser
+  await page.waitForSelector('.main-window')
   await page.evaluate(async (path) => {
     const { openWorkspaceRef } =
       await import('/src/features/workspace-open/workspace-open-controller.ts')
@@ -250,7 +192,7 @@ try {
 } catch (error) {
   failed = true
   console.error(error)
-  const page = browser?.contexts().flatMap((context) => context.pages())[0]
+  const page = browser?.page
   await page?.screenshot({ path: join(runDir, 'failure.png') }).catch(() => undefined)
   console.error(
     await page
@@ -271,8 +213,7 @@ try {
   )
   console.error('Log: ' + logFile)
 } finally {
-  await browser?.close().catch(() => undefined)
-  await stopRuntime()
+  await studio.stop()
   await rm(workspace, { recursive: true, force: true })
   await rm(outside, { recursive: true, force: true })
   if (failed) process.exitCode = 1

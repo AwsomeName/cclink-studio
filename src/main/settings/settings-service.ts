@@ -16,6 +16,7 @@ import {
   type AppSettings,
 } from './types'
 import {
+  BROWSER_AUTOMATION_MODES,
   BROWSER_SEARCH_ENGINES,
   DOWNLOAD_LOCATION_MODES,
   CLOCK_TIME_ZONES,
@@ -52,6 +53,7 @@ const VALID_VALUES: Record<string, Set<string>> = {
   updateTrack: new Set<string>(['stable', 'beta']),
   backendType: new Set<string>(['claude-code']),
   permissionMode: new Set<string>(PERMISSION_MODES),
+  browserAutomationMode: new Set(BROWSER_AUTOMATION_MODES),
   defaultZoomMode: new Set<string>(['fit', 'manual']),
   defaultDeviceMode: new Set<string>(['desktop', 'mobile']),
   browserSearchEngine: new Set<string>(BROWSER_SEARCH_ENGINES),

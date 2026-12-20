@@ -81,6 +81,10 @@ async function main() {
       launcher,
     )
   }
+  fs.writeFileSync(
+    path.join(userDataPath, 'settings.json'),
+    JSON.stringify({ browserAutomationMode: 'legacy-cdp' }),
+  )
   child = spawn(electronPath, args, {
     cwd: rootDir,
     env: {

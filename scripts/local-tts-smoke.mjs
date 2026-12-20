@@ -1,18 +1,17 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
-import { spawn, execFileSync } from 'node:child_process'
-import { openSync, closeSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
 
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR ??= '/tmp/cclink-local-tts-acceptance'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
+
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= '39891'
-const { rootDir, runDir, logFile, rendererOrigin } = createSmokeRuntime(import.meta.url)
-const workspace = join(rootDir, '.cache', `local-tts-acceptance-workspace-${Date.now()}`),
-  otherWorkspace = join(rootDir, '.cache', 'local-tts-acceptance-other-workspace'),
+const studio = createDevelopmentSmoke(import.meta.url, { requires: 'components' })
+const { runDir } = studio
+const workspace = join(studio.home, `local-tts-acceptance-workspace-${Date.now()}`),
+  otherWorkspace = join(studio.home, 'local-tts-acceptance-other-workspace'),
   userData = join(runDir, 'user-data')
 for (const path of [runDir, workspace, otherWorkspace, userData])
   await mkdir(path, { recursive: true })
@@ -59,7 +58,7 @@ await new Promise((r) => web.listen(0, '127.0.0.1', r))
 const url = `http://127.0.0.1:${web.address().port}`
 const checks = [],
   errors = []
-let child, browser, page
+let browser, page
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function waitFor(fn, label, timeout = 45000) {
   const end = Date.now() + timeout
@@ -107,39 +106,8 @@ async function openWorkspace(path) {
   }, path)
 }
 try {
-  const fd = openSync(logFile, 'w')
-  child = spawn('bash', ['scripts/dev.sh'], {
-    cwd: rootDir,
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '',
-      CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-      CCLINK_STUDIO_RENDERER_PORT: process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT,
-    },
-    detached: true,
-    stdio: ['ignore', fd, fd],
-  })
-  closeSync(fd)
-  const port = await waitFor(
-    async () => {
-      const log = await readFile(logFile, 'utf8').catch(() => '')
-      return (
-        log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ||
-        log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)?.[1]
-      )
-    },
-    'CDP',
-    90000,
-  )
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  page = await waitFor(
-    () =>
-      browser
-        .contexts()
-        .flatMap((c) => c.pages())
-        .find((p) => p.url().startsWith(rendererOrigin + '/')),
-    'renderer',
-  )
+  browser = await studio.launch()
+  page = browser.page
   page.on('pageerror', (e) => errors.push(e.message))
   await page.setViewportSize({ width: 1440, height: 940 })
   await page.waitForSelector('.main-window')
@@ -164,6 +132,7 @@ try {
   let first = await snap()
   if (first.resource?.health !== 'healthy') {
     assert.equal(first.phase, 'needs-model')
+    assert(!studio.offline, 'Offline playback requires an installed TTS model')
     if ((await page.getByLabel('展开本地朗读播放器').getAttribute('aria-expanded')) !== 'true')
       await page.getByLabel('展开本地朗读播放器').click()
     await page.getByRole('button', { name: '下载并安装', exact: true }).click()
@@ -231,14 +200,9 @@ try {
   }, url)
   await page.getByLabel('浏览器地址', { exact: true }).waitFor()
   assert.equal(await page.getByLabel('朗读正文', { exact: true }).count(), 0)
-  const webPage = await waitFor(
-    () =>
-      browser
-        .contexts()
-        .flatMap((c) => c.pages())
-        .find((p) => p.url().startsWith(url)),
-    'real native browser view',
-  )
+  const tabId = await page.evaluate(() => window.cclinkStudio.browser.getActiveViewId())
+  assert(tabId)
+  const webPage = await browser.view(tabId, new URL(url).href)
   await webPage.waitForSelector('article p')
   assert.equal((await snap()).sessionId, oldSession)
   check('switching tabs retains current speech session')
@@ -419,15 +383,6 @@ try {
   }
   process.exitCode = 1
 } finally {
-  await browser?.close()
   web.close()
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(700)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
+  await studio.stop()
 }

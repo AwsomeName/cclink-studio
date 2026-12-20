@@ -7,6 +7,7 @@ describe('browser load diagnostics', () => {
     let installs = 0
     const session = {
       webRequest: {
+        onBeforeRedirect: () => {},
         onCompleted: (fn: typeof completed) => {
           completed = fn
           installs++

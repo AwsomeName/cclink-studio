@@ -6,6 +6,53 @@ const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { createHash } = require('node:crypto')
 
+// Overlay only build inputs in the disposable tree. Never stage changes in the checkout.
+function overlayCandidate(cwd, commit) {
+  const inputs = [
+    'src',
+    'scripts',
+    'resources',
+    'package.json',
+    'pnpm-lock.yaml',
+    'electron-builder.yml',
+    'electron.vite.config.ts',
+    'tsconfig.json',
+    'tsconfig.node.json',
+    'tsconfig.web.json',
+  ]
+  const list = (...args) =>
+    execFileSync('git', [...args, '-z', '--', ...inputs], { encoding: 'utf8' })
+      .split('\0')
+      .filter(Boolean)
+  const files = new Set([
+    ...list('diff', '--name-only', '--no-renames', commit),
+    ...list('ls-files', '--others', '--exclude-standard'),
+  ])
+  const hash = createHash('sha256')
+  for (const file of [...files].sort()) {
+    const target = path.resolve(cwd, file)
+    assert(target.startsWith(cwd + '/'))
+    // A tracked symlink in an exported parent must not redirect writes outside the copy.
+    let parent = cwd
+    for (const part of file.split('/').slice(0, -1)) {
+      parent = path.join(parent, part)
+      if (!fs.existsSync(parent)) fs.mkdirSync(parent)
+      assert(fs.lstatSync(parent).isDirectory())
+    }
+    hash.update(file + '\0')
+    if (!fs.existsSync(file)) {
+      fs.rmSync(target, { force: true })
+      hash.update('deleted\0')
+      continue
+    }
+    assert(fs.lstatSync(file).isFile() && fs.realpathSync(file).startsWith(process.cwd() + '/'))
+    fs.rmSync(target, { force: true })
+    fs.copyFileSync(file, target, fs.constants.COPYFILE_EXCL)
+    hash.update(createHash('sha256').update(fs.readFileSync(target)).digest())
+  }
+  console.log('STAGE6 candidate overlay', files.size, hash.digest('hex'))
+}
+
 function install(root, legacy) {
   assert.equal(process.platform, 'darwin')
   assert.equal(process.arch, 'arm64')
@@ -36,16 +83,12 @@ function install(root, legacy) {
   const tar = path.join(stage, 'source.tar')
   run('git', ['archive', '-o', tar, commit], process.cwd())
   run('/usr/bin/tar', ['-xf', tar])
+  if (!legacy && process.argv.includes('--worktree')) overlayCandidate(cwd, commit)
   console.log('STAGE6 standalone build', label, commit)
   // Clone the installed pnpm tree. The installed executable must not be able
   // to resolve packages through this directory or through the checkout.
   run('/bin/cp', ['-cR', path.resolve('node_modules'), cwd])
-  run('node_modules/.bin/electron-vite', [
-    'build',
-    '--logLevel',
-    'error',
-    ...(legacy ? [] : ['--config', 'scripts/vite/browser-on-demand.config.ts']),
-  ])
+  run('node_modules/.bin/electron-vite', ['build', '--logLevel', 'error'])
   run(process.execPath, ['scripts/build-update-helper.mjs'])
   const entry = path.join(cwd, 'out/main/index.js')
   const code = fs.readFileSync(entry, 'utf8')
@@ -70,6 +113,15 @@ function install(root, legacy) {
   const appName = manifest.productName + '.app'
   const buildDir = path.join(cwd, 'dist', 'mac-arm64')
   assert(fs.existsSync(path.join(buildDir, appName)))
+  // Ad hoc only. No signing identity, timestamp server or notarization.
+  run('/usr/bin/codesign', [
+    '--force',
+    '--deep',
+    '--sign',
+    '-',
+    '--timestamp=none',
+    path.join(buildDir, appName),
+  ])
   const dest = path.join(stage, 'Applications')
   const mount = path.join(stage, 'volume')
   const dmg = path.join(stage, label + '.dmg')
@@ -104,6 +156,7 @@ function install(root, legacy) {
     run('/usr/bin/hdiutil', ['detach', '-quiet', mount])
   }
   const app = path.join(dest, appName)
+  run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app])
   for (const file of fs.readdirSync(app, { recursive: true, withFileTypes: true })) {
     if (file.isSymbolicLink())
       assert(fs.realpathSync(path.join(file.parentPath, file.name)).startsWith(app + '/'))

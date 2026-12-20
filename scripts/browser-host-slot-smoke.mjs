@@ -1,21 +1,18 @@
 #!/usr/bin/env node
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
-// Real Electron acceptance for W1 短工作 · 写作 (ADR 0035): isolated Studio, real main process and
-// the real local Agent. It walks the six user acceptance steps (plus three follow-ups) of
-// docs/features/work-modes-development-plan.md through the UI.
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { tmpdir, homedir } from 'node:os'
+// Verify the same offline browser view across workbench and task slots.
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn, execFileSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { openSync, closeSync, existsSync } from 'node:fs'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), 'studio-host-slot-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(46500 + Math.floor(Math.random() * 1000))
-const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
-const workspace = await mkdtemp(join(homedir(), '.cclink-studio-host-slot-smoke-'))
+const studio = createDevelopmentSmoke(import.meta.url)
+const { runDir } = studio
+const workspace = await mkdtemp(join(studio.home, '.cclink-studio-host-slot-smoke-'))
 let userData = join(runDir, 'user-data')
 const writeSettings = async () => {
   await mkdir(userData, { recursive: true })
@@ -51,45 +48,12 @@ git('config', 'user.name', 'Studio Smoke')
 git('add', '-A')
 git('commit', '-q', '-m', 'init')
 
-let child
 let browser
 let page
 
-async function launch(label) {
-  const fd = openSync(logFile, 'a')
-  try {
-    child = spawn('bash', ['scripts/dev.sh'], {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-        CCLINK_STUDIO_RENDERER_PORT: new URL(rendererOrigin).port,
-      },
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-  } finally {
-    closeSync(fd)
-  }
-  const seen = (await readFile(logFile, 'utf8').catch(() => '')).length
-  const deadline = Date.now() + 120_000
-  page = undefined
-  while (Date.now() < deadline) {
-    const log = (await readFile(logFile, 'utf8').catch(() => '')).slice(seen)
-    const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
-    if (match) {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${match[1]}`)
-      page = browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(rendererOrigin))
-      if (page) break
-      await browser.close()
-    }
-    await sleep(300)
-  }
-  assert(page, `Studio renderer did not start (${label})`)
+async function launch() {
+  browser = await studio.launch()
+  page = browser.page
   await page.setViewportSize({ width: 1500, height: 950 }).catch(() => {})
   await page.waitForSelector('.main-window', { timeout: 30_000 })
   await page.evaluate(async (workspace) => {
@@ -110,54 +74,7 @@ async function launch(label) {
   })
 }
 
-async function stop() {
-  await browser?.close().catch(() => {})
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(1500)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
-  child = undefined
-  await sleep(1000)
-}
-
-function readTask(path) {
-  const text = existsSync(path) ? execFileSync('cat', [path], { encoding: 'utf8' }) : ''
-  return { text, status: text.match(/^status: (\w+)$/m)?.[1] ?? null }
-}
-
-async function waitStatus(path, wanted, timeout) {
-  const deadline = Date.now() + timeout
-  let last = null
-  while (Date.now() < deadline) {
-    last = readTask(path).status
-    if (wanted.includes(last)) return last
-    await sleep(1500)
-  }
-  throw new Error(`任务状态没有变成 ${wanted.join('/')}，最后是 ${last}`)
-}
-
-async function nav(name) {
-  const already =
-    name === '周期值守'
-      ? '.work-task-sidebar[aria-label="周期值守"]'
-      : name === '写作'
-        ? '.work-task-sidebar[aria-label="写作"]'
-        : '.file-tree-shell'
-  if (
-    await page
-      .locator(already)
-      .isVisible()
-      .catch(() => false)
-  )
-    return
-  const button = await sidebarEntry(page, name)
-  await button.click()
-}
+const stop = studio.stop
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>slot</title></head><body style="margin:0">
 <div id="wide" style="width:300vw;height:40px;background:#eee">overflow</div><p>正文</p>
@@ -169,18 +86,6 @@ const server = createServer((_req, res) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const pageUrl = `http://127.0.0.1:${server.address().port}/slot`
 
-const webPage = async () => {
-  const deadline = Date.now() + 30_000
-  while (Date.now() < deadline) {
-    const found = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith(pageUrl))
-    if (found) return found
-    await sleep(300)
-  }
-  throw new Error('没有找到内嵌网页')
-}
 const measure = async (web) =>
   web.evaluate(() => ({
     width: window.innerWidth,
@@ -198,7 +103,7 @@ const settle = () => sleep(1800)
 const near = (a, b) => Math.abs(a - b) <= 2
 
 try {
-  await launch('first')
+  await launch()
   const browserTabId = await page.evaluate(
     async ({ url, workspace }) => {
       const { openDefaultBrowserTab } =
@@ -208,7 +113,7 @@ try {
     },
     { url: pageUrl, workspace },
   )
-  const web = await webPage()
+  const web = await browser.view(browserTabId, pageUrl)
   await settle()
   const full = await measure(web)
   assert(full.scale === 1, `全屏时视觉缩放不是 1：${JSON.stringify(full)}`)
@@ -290,13 +195,19 @@ try {
   step('4 在浏览器 Tab 与短工作之间切换，同一网页不重载', { backFull })
   assert((await measure(web)).loads === full.loads, '切换时网页被重新加载了')
 
-  // 5. Another Tab without a slot: the page is not projected anywhere.
-  await page.evaluate(async () => {
-    const { useTabStore } = await import('/src/stores/tab-store.ts')
-    useTabStore
-      .getState()
-      .openTab({ type: 'editor', title: '说明.md', filePath: '', icon: '📄', forceNew: true })
-  })
+  // 5. Verify a real in-workspace file became active, then check the projection.
+  await page.evaluate(
+    async (filePath) => {
+      const { useTabStore } = await import('/src/stores/tab-store.ts')
+      useTabStore
+        .getState()
+        .openTab({ type: 'editor', title: '说明.md', filePath, icon: '📄', forceNew: true })
+      const { tabs, activeTabId } = useTabStore.getState()
+      if (tabs.find((t) => t.id === activeTabId)?.filePath !== filePath)
+        throw Error('File tab not active')
+    },
+    join(workspace, '说明.md'),
+  )
   await settle()
   const hidden = await page.evaluate(async () => {
     const { useBrowserHostSlotStore } = await import('/src/features/browser/browser-host-slot.ts')

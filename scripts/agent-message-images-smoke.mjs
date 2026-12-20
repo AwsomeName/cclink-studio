@@ -1,19 +1,17 @@
 #!/usr/bin/env node
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { tmpdir, homedir } from 'node:os'
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn } from 'node:child_process'
-import { openSync, closeSync } from 'node:fs'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 // Use an isolated App profile; never restart the user's running Studio instance.
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(
   join(tmpdir(), 'studio-message-images-smoke-'),
 )
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(42000 + Math.floor(Math.random() * 1500))
-const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
-const workspace = await mkdtemp(join(homedir(), '.cclink-studio-message-images-smoke-'))
+const studio = createDevelopmentSmoke(import.meta.url)
+const { runDir } = studio
+const workspace = await mkdtemp(join(studio.home, '.cclink-studio-message-images-smoke-'))
 const userData = join(runDir, 'user-data')
 await mkdir(userData)
 await writeFile(
@@ -41,70 +39,8 @@ await writeFile(
     },
   }),
 )
-let browser
-let runtimeChild
-
-function startRuntime() {
-  const fd = openSync(logFile, 'w')
-  try {
-    runtimeChild = spawn('bash', ['scripts/dev.sh'], {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-        CCLINK_STUDIO_RENDERER_PORT: new URL(rendererOrigin).port,
-        CLAUDE_CONFIG_DIR: join(runDir, 'claude-config'),
-      },
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-  } finally {
-    closeSync(fd)
-  }
-}
-
-async function stopRuntime() {
-  if (!runtimeChild) return
-  // Only stop this smoke's process group; restart.sh can reuse/stop the user's Studio.
-  const pid = runtimeChild.pid
-  try {
-    process.kill(-pid, 'SIGTERM')
-  } catch {
-    return
-  }
-  await new Promise((resolve) => setTimeout(resolve, 1000))
-  try {
-    process.kill(-pid, 'SIGKILL')
-  } catch {
-    // The isolated runtime already exited.
-  }
-  runtimeChild = null
-}
-
 function assert(value, message) {
   if (!value) throw new Error(message)
-}
-async function connect() {
-  const deadline = Date.now() + 120000
-  while (Date.now() < deadline) {
-    const log = await readFile(logFile, 'utf8').catch(() => '')
-    const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
-    if (match) {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${match[1]}`)
-      const page = browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(rendererOrigin))
-      if (page) {
-        await page.waitForSelector('.main-window', { timeout: 120000 })
-        return page
-      }
-      await browser.close()
-    }
-    await new Promise((resolve) => setTimeout(resolve, 300))
-  }
-  throw new Error('Isolated Studio renderer did not become ready')
 }
 
 async function setPanelMode(page, mode) {
@@ -206,20 +142,26 @@ async function checkImageCopy(page, image, width, height) {
   await page.evaluate(() => navigator.clipboard.writeText('before-image-copy'))
   await image.click({ button: 'right' })
   await page.getByRole('menuitem', { name: '复制图片', exact: true }).click()
-  await page.waitForFunction(
-    async () => {
-      const items = await navigator.clipboard.read()
-      return items.some((item) => item.types.includes('image/png'))
-    },
-    undefined,
-    { timeout: 5000 },
-  )
+  // macOS may publish a new clipboard representation between read() and getType().
   const copied = await page.evaluate(async () => {
-    const [item] = await navigator.clipboard.read()
-    const bitmap = await createImageBitmap(await item.getType('image/png'))
-    const size = [bitmap.width, bitmap.height]
-    bitmap.close()
-    return size
+    const deadline = Date.now() + 5000
+    do {
+      try {
+        const item = (await navigator.clipboard.read()).find((item) =>
+          item.types.includes('image/png'),
+        )
+        if (item) {
+          const bitmap = await createImageBitmap(await item.getType('image/png'))
+          const size = [bitmap.width, bitmap.height]
+          bitmap.close()
+          return size
+        }
+      } catch (error) {
+        if (error.name !== 'DataError') throw error
+      }
+      await new Promise((resolve) => setTimeout(resolve, 60))
+    } while (Date.now() < deadline)
+    throw Error('Clipboard did not return a PNG within 5 seconds')
   })
   assert(
     copied?.[0] === width && copied[1] === height,
@@ -268,8 +210,7 @@ async function checkImagePreview(page, image, width, height) {
 }
 
 try {
-  startRuntime()
-  let page = await connect()
+  let page = (await studio.launch()).page
   await page.evaluate(async (path) => {
     const { openWorkspaceRef } =
       await import('/src/features/workspace-open/workspace-open-controller.ts')
@@ -373,10 +314,7 @@ try {
     })
   await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
 
-  await browser.close()
-  await stopRuntime()
-  startRuntime()
-  page = await connect()
+  page = (await studio.launch()).page
   await page.evaluate(async (path) => {
     const { openWorkspaceRef } =
       await import('/src/features/workspace-open/workspace-open-controller.ts')
@@ -462,14 +400,18 @@ try {
   assert(multiNarrow.noHorizontalOverflow, 'Narrow multi-image conversation overflows')
   await page.screenshot({ path: join(runDir, 'multi-narrow.png') })
   // Serve a cross-origin attachment without contacting a real image host.
-  const sourceUrl = 'https://images.example.invalid/sent.png'
+  // The offline request filter runs before Playwright interception. Use a distinct
+  // loopback HTTPS origin and require interception before accepting any image.
+  const sourceUrl = `https://127.0.0.1:${new URL(studio.rendererOrigin).port}/sent.png`
   const longImage = await page.locator('.message-image-preview').last().getAttribute('src')
-  await page.route(sourceUrl, (route) =>
-    route.fulfill({
+  let intercepted = false
+  await page.route(sourceUrl, (route) => {
+    intercepted = true
+    return route.fulfill({
       contentType: 'image/png',
       body: Buffer.from(longImage.split(',')[1], 'base64'),
-    }),
-  )
+    })
+  })
   await page.evaluate(
     async ({ id, sourceUrl }) => {
       const { useAgentStore } = await import('/src/stores/agent-store.ts')
@@ -487,6 +429,7 @@ try {
   const remote = page.locator('img.message-image-preview[alt="sent.png"]')
   await remote.scrollIntoViewIfNeeded()
   await remote.evaluate((image) => image.decode())
+  assert(intercepted, 'No cross-origin image interception')
   await checkImagePreview(page, remote, 240, 5280)
   await page.evaluate(async (id) => {
     const { useAgentStore } = await import('/src/stores/agent-store.ts')
@@ -528,6 +471,5 @@ try {
   await writeFile(join(runDir, 'result.json'), JSON.stringify(result, null, 2))
   console.log(JSON.stringify(result, null, 2))
 } finally {
-  await browser?.close().catch(() => undefined)
-  await stopRuntime()
+  await studio.stop()
 }

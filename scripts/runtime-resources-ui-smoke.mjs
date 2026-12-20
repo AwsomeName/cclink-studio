@@ -1,58 +1,25 @@
 #!/usr/bin/env node
-import { readFile, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
-const { runDir, logFile, rendererOrigin, runRestart } = createSmokeRuntime(import.meta.url)
+const studio = createDevelopmentSmoke(import.meta.url, { requires: 'components' })
+const { runDir } = studio
 const userDataPath = join(runDir, 'user-data')
 const screenshotPath = join(runDir, 'runtime-resources-installed.png')
 const stepFixturePath = join(
   process.cwd(),
   'node_modules/occt-import-js/test/testfiles/cube-10x10mm/Cube 10x10.stp',
 )
-let started = false
-
-async function waitForCdpPort(timeoutMs = 30_000) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const log = await readFile(logFile, 'utf8').catch(() => '')
-    const matches = [...log.matchAll(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//g)]
-    const match = matches.at(-1)
-    if (match) return match[1]
-    await new Promise((resolve) => setTimeout(resolve, 300))
-  }
-  throw new Error('没有找到开发版 CDP 端口')
-}
-
 async function connectRenderer() {
-  const port = await waitForCdpPort()
-  let browser = null
-  const connectStartedAt = Date.now()
-  while (!browser && Date.now() - connectStartedAt < 20_000) {
-    try {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 300))
-    }
-  }
-  if (!browser) throw new Error(`无法连接开发版 CDP 端口 ${port}`)
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 20_000) {
-    const page = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`))
-    if (page) {
-      await page.setViewportSize({ width: 1440, height: 920 })
-      await page.waitForSelector('.main-window', { timeout: 20_000 })
-      return { browser, page }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 300))
-  }
-  throw new Error('没有找到 CCLink Studio renderer')
+  const browser = await studio.launch()
+  const { page } = browser
+  await page.setViewportSize({ width: 1440, height: 920 })
+  await page.locator('.status-bar').waitFor()
+  const dismiss = page.getByRole('button', { name: '关闭首次使用', exact: true })
+  if (await dismiss.isVisible()) await page.keyboard.press('Escape')
+  return { browser, page }
 }
-
 async function openComponents(page) {
   if ((await page.locator('.settings-page').count()) === 0) {
     await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
@@ -123,19 +90,16 @@ async function verifyInstalledRows(page) {
 
 async function main() {
   try {
-    try {
-      runRestart('stop')
-    } catch {
-      // 没有旧进程也可以继续。
-    }
     await rm(userDataPath, { recursive: true, force: true })
-    await rm(logFile, { force: true })
-    runRestart('start')
-    started = true
-
     const first = await connectRenderer()
     await first.page.waitForSelector('.settings-page', { timeout: 15_000 })
     await openComponents(first.page)
+    if (studio.offline) {
+      for (const name of ['OCCT Runtime', 'Android scrcpy server', 'agent-device Android Helper'])
+        await rowFor(first.page, name)
+      console.log('PASS offline resource list; installation and dependent actions skipped')
+      return
+    }
     const occt = await installRow(first.page, 'OCCT Runtime', '已安装 · Studio 管理')
     const scrcpy = await installRow(first.page, 'Android scrcpy server', '已安装 · Studio 管理')
     const helpers = await installRow(
@@ -161,7 +125,6 @@ async function main() {
     await first.page.screenshot({ path: screenshotPath, fullPage: true })
     await first.browser.close()
 
-    runRestart('restart')
     const replacement = await connectRenderer()
     await openComponents(replacement.page)
     await verifyInstalledRows(replacement.page)
@@ -189,13 +152,7 @@ async function main() {
       )}\n`,
     )
   } finally {
-    if (started) {
-      try {
-        runRestart('stop')
-      } catch {
-        // best effort
-      }
-    }
+    await studio.stop()
   }
 }
 

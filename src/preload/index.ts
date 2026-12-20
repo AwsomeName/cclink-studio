@@ -142,6 +142,8 @@ const settingsApi: SettingsApiContract = {
   chooseDownloadDirectory: () => invokeIpcContract(settingsIpc.chooseDownloadDirectory),
   getDownloadLocationStatus: () => invokeIpcContract(settingsIpc.getDownloadLocationStatus),
   revealDownloadDirectory: () => invokeIpcContract(settingsIpc.revealDownloadDirectory),
+  getActiveBrowserAutomationMode: () =>
+    invokeIpcContract(settingsIpc.getActiveBrowserAutomationMode),
   getAll: () => invokeIpcContract(settingsIpc.getAll),
   getSecretStatus: () => invokeIpcContract(settingsIpc.getSecretStatus),
   set: (updates) => invokeIpcContract(settingsIpc.set, updates),

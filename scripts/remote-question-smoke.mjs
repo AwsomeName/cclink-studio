@@ -1,55 +1,20 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn } from 'node:child_process'
-import { openSync, closeSync } from 'node:fs'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 // Real Electron UI with fixture question events, no account or remote model calls.
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), 'studio-question-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(44500 + Math.floor(Math.random() * 1000))
-const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
+const studio = createDevelopmentSmoke(import.meta.url)
+const { runDir } = studio
 const userData = join(runDir, 'user-data')
 await mkdir(userData)
-let child
-let browser
 let page
 try {
-  const fd = openSync(logFile, 'w')
-  try {
-    child = spawn('bash', ['scripts/dev.sh'], {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-        CCLINK_STUDIO_RENDERER_PORT: new URL(rendererOrigin).port,
-        CLAUDE_CONFIG_DIR: join(runDir, 'claude-config'),
-      },
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-  } finally {
-    closeSync(fd)
-  }
-  const deadline = Date.now() + 60_000
-  while (Date.now() < deadline) {
-    const log = await readFile(logFile, 'utf8').catch(() => '')
-    const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
-    if (match) {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${match[1]}`)
-      page = browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(rendererOrigin))
-      if (page) break
-      await browser.close()
-    }
-    await new Promise((resolve) => setTimeout(resolve, 300))
-  }
+  page = (await studio.launch()).page
   assert(page, 'Studio renderer did not start')
   await page.waitForSelector('.main-window', { timeout: 30_000 })
   await page.evaluate(async () => {
@@ -624,14 +589,5 @@ try {
   console.error(JSON.stringify({ ok: false, error: error.message, changes, runDir }))
   process.exitCode = 1
 } finally {
-  await browser?.close().catch(() => {})
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
+  await studio.stop()
 }

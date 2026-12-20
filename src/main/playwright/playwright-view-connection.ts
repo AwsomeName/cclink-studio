@@ -275,7 +275,14 @@ export class PlaywrightViewConnection {
   private closing?: Promise<void>
   private readonly released = new AbortController()
 
-  constructor(private readonly target: PlaywrightViewTarget) {}
+  constructor(
+    private readonly target: PlaywrightViewTarget,
+    private readonly awaitingDialog?: (page: Page) => boolean,
+  ) {}
+
+  returnForegroundDialogToUser() {
+    this.transport?.dialogs?.returnForegroundToUser()
+  }
 
   get debuggerListeners(): number {
     return this.transport?.ownedListeners ?? 0
@@ -348,6 +355,7 @@ export class PlaywrightViewConnection {
         transport.dialogs = scopeViewDialogs(
           contents,
           () => transport.valid() && isBackgroundTask(),
+          () => transport.valid() && this.awaitingDialog?.(pages[0]) === true,
         )
       return pages[0]
     } catch (e) {

@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 import { rmSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createViewSmokeRuntime } from './smoke-view-driver.mjs'
 
-const { logFile, rendererOrigin, runDir, runRestart } = createSmokeRuntime(import.meta.url)
+const { runDir, home, launch, stop } = createViewSmokeRuntime(import.meta.url)
 const keepRunning = process.argv.includes('--keep-running')
 const results = []
 let startedBySmoke = false
@@ -29,42 +27,9 @@ function assert(condition, message) {
   if (!condition) throw new Error(message)
 }
 
-async function readLog() {
-  return readFile(logFile, 'utf8').catch(() => '')
-}
-
-async function waitForCdpPort(timeoutMs = 30_000, previousLog = '') {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const completeLog = await readLog()
-    const log =
-      previousLog && completeLog.startsWith(previousLog)
-        ? completeLog.slice(previousLog.length)
-        : completeLog
-    const portMatch =
-      log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//) ||
-      log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)
-    if (portMatch) return portMatch[1]
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`CDP port not found in ${logFile}`)
-}
-
-async function findRendererPage(browser) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 20_000) {
-    const pages = browser.contexts().flatMap((context) => context.pages())
-    const page = pages.find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`))
-    if (page) return page
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`Renderer page ${rendererOrigin}/ not found`)
-}
-
-async function connectRenderer(previousLog = '') {
-  const cdpPort = await waitForCdpPort(30_000, previousLog)
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`)
-  const page = await findRendererPage(browser)
+async function connectRenderer() {
+  const browser = await launch()
+  const page = browser.page
   await page.setViewportSize({ width: 1440, height: 920 })
   await page.waitForLoadState('domcontentloaded')
   await page.waitForSelector('.main-window', { timeout: 15_000 })
@@ -75,7 +40,7 @@ async function connectRenderer(previousLog = '') {
 
 async function closeRenderer() {
   if (!browserRef) return
-  await browserRef.close().catch(() => {})
+  await browserRef.close()
   browserRef = null
   pageRef = null
 }
@@ -120,10 +85,8 @@ function cleanupWorkspaceDir() {
 }
 
 async function restartAndReconnect() {
-  const previousLog = await readLog()
   await closeRenderer()
-  runRestart('restart')
-  return connectRenderer(previousLog)
+  return connectRenderer()
 }
 
 async function prepareWorkspaceCapability(path) {
@@ -149,13 +112,11 @@ async function prepareWorkspaceCapability(path) {
 }
 
 async function main() {
-  workspaceDir = join(homedir(), `cclink-studio-restore-smoke-${Date.now()}`)
+  workspaceDir = join(home, `cclink-studio-restore-smoke-${Date.now()}`)
   await prepareWorkspaceCapability(workspaceDir)
-  const initialLog = await readLog()
-  runRestart('restart')
   startedBySmoke = true
 
-  const { page } = await connectRenderer(initialLog)
+  const { page } = await connectRenderer()
   let workspaceName = null
 
   await runCheck('prepare persisted startup workspace', async () => {
@@ -270,7 +231,7 @@ async function main() {
     await closeRenderer()
   } else {
     await closeRenderer()
-    runRestart('stop')
+    await stop()
   }
   cleanupWorkspaceDir()
 
@@ -288,11 +249,11 @@ main().catch(async (error) => {
   } catch {
     // best effort restore
   }
-  await closeRenderer()
+  await closeRenderer().catch(() => {})
   cleanupWorkspaceDir()
   if (startedBySmoke && !keepRunning) {
     try {
-      runRestart('stop')
+      await stop()
     } catch {
       // best effort cleanup
     }

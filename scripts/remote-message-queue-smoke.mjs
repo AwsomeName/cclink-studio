@@ -3,18 +3,25 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { _electron, chromium } from 'playwright-core'
-import electronPath from 'electron'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
-// Requires a running dev renderer. Fixtures run in an isolated Electron/profile and replace
-// only its remote IPC responses. --real uses an explicitly selected signed-in dev instance.
+// --real uses a separately launched development profile, with interactive login if needed.
 const real = process.argv.includes('--real')
 const arg = (name) =>
   process.argv.find((value) => value.startsWith(`--${name}=`))?.slice(name.length + 3)
-const rendererOrigin = arg('renderer') || 'http://localhost:5173'
-const rootDir = fileURLToPath(new URL('..', import.meta.url))
-const runDir = await mkdtemp(join(tmpdir(), 'studio-remote-queue-'))
+if (
+  arg('profile-root') &&
+  (!real || process.argv.includes('--offline') || process.env.npm_config_offline === 'true')
+)
+  throw Error('Only an explicitly online test can reuse a dedicated profile')
+const directory = arg('profile-root') || (await mkdtemp(join(tmpdir(), 'studio-remote-queue-')))
+const studio = createDevelopmentSmoke(import.meta.url, {
+  directory,
+  requires: real ? 'components' : undefined,
+  scenario: real ? undefined : 'remote-queue',
+})
+if (real && studio.offline) throw Error('Real remote mode requires online access')
+const { runDir } = studio
 const ref = real
   ? JSON.parse(arg('workspace-ref') || 'null')
   : {
@@ -25,214 +32,29 @@ const ref = real
       path: '/queue-fixture',
     }
 assert(ref?.kind === 'remote', '--real requires --workspace-ref=<RemoteWorkspaceRef JSON>')
-let app, browser, page
+let page
 try {
-  if (real) {
-    assert(arg('cdp-url'), '--real requires --cdp-url=http://127.0.0.1:<port>')
-    browser = await chromium.connectOverCDP(arg('cdp-url'))
-    page = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith(rendererOrigin))
-    assert(page, 'Studio renderer not found')
-  } else {
+  if (!real) {
     const userData = join(runDir, 'user-data')
     await mkdir(userData)
     await writeFile(
       join(userData, 'settings.json'),
       JSON.stringify({ componentSetupPageSeenVersion: 2 }),
     )
-    app = await _electron.launch({
-      executablePath: electronPath,
-      args: [rootDir],
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        ELECTRON_RENDERER_URL: rendererOrigin,
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-        CLAUDE_CONFIG_DIR: join(runDir, 'claude-config'),
-      },
-      timeout: 30_000,
-    })
-    page = await app.firstWindow()
-    await page.waitForSelector('.main-window', { timeout: 30_000 })
+  }
+  const browser = await studio.launch()
+  page = browser.page
+  const queueFixture = (action, value) => browser.fixture('scenario:' + action, value)
+  if (!real) {
     await page.getByRole('button', { name: '关闭首次使用', exact: true }).click()
-    await app.evaluate(({ ipcMain, BrowserWindow }, ref) => {
-      const session = {
-        id: 'remote-queue-fixture',
-        name: '队列验收',
-        serverId: ref.endpointId,
-        workspaceId: ref.workspaceId,
-        workspacePath: ref.path,
-        status: 'idle',
-        createdAt: 1,
-        updatedAt: 1,
-        messageCount: 0,
-        contextUsage: 0,
-      }
-      const messages = []
-      const sent = []
-      const answers = []
-      let holdSend = false
-      let releaseSendReceipt
-      let pendingAnswer
-      let answerReady
-      let signalAnswerReady
-      const prepareAnswer = () => {
-        answerReady = new Promise((resolve) => {
-          signalAnswerReady = resolve
-        })
-      }
-      const emit = (phase, message) => {
-        if (message) {
-          const index = messages.findIndex((item) => item.id === message.id)
-          if (index >= 0) messages[index] = message
-          else messages.push(message)
-        }
-        for (const window of BrowserWindow.getAllWindows())
-          window.webContents.send('cclink:realtimeEvent', {
-            type: 'conversation',
-            serverId: ref.endpointId,
-            sessionId: session.id,
-            phase,
-            ...(message ? { message } : {}),
-          })
-      }
-      const handle = (channel, fn) => {
-        ipcMain.removeHandler(channel)
-        ipcMain.handle(channel, (_event, input) => fn(input))
-      }
-      handle('remote:getStatus', () => ({
-        ref,
-        state: 'online',
-        compatibility: 'compatible',
-        workspacePath: ref.path,
-        capabilities: {
-          file: { tree: true, read: true },
-          shell: { pty: false },
-          agent: { session: true, stream: true, imageInput: true },
-        },
-      }))
-      handle('cclink:listMessages', () => messages)
-      handle('cclink:listSessions', () => [session])
-      handle('cclink:createSession', () => session)
-      handle('cclink:answerQuestion', (input) => {
-        answers.push(input)
-        return new Promise((resolve) => {
-          pendingAnswer = { input, resolve }
-          signalAnswerReady()
-        })
-      })
-      handle('cclink:sendAgentMessage', (input) => {
-        assertIdle()
-        sent.push(input.content)
-        session.status = 'active'
-        emit('started', {
-          type: 'user',
-          id: `user-${sent.length}`,
-          timestamp: sent.length,
-          content: input.content,
-        })
-        if (holdSend) {
-          holdSend = false
-          return new Promise((resolve) => {
-            releaseSendReceipt = resolve
-          })
-        }
-        return { success: true }
-      })
-      function assertIdle() {
-        if (session.status === 'active') throw new Error('Duplicate active remote dispatch')
-      }
-      handle('cclink:stopTrackingAgentRun', () => {
-        session.status = 'idle'
-        emit('untracked')
-        return { success: true }
-      })
-      handle('cclink:stopAgentRun', () => {
-        session.status = 'idle'
-        emit('completed')
-        return { success: true }
-      })
-      globalThis.remoteQueueSmoke = {
-        sent,
-        answers,
-        session,
-        holdNextSend() {
-          holdSend = true
-        },
-        acceptSend() {
-          if (!releaseSendReceipt) throw new Error('No pending send receipt')
-          const resolve = releaseSendReceipt
-          releaseSendReceipt = null
-          resolve({ success: true })
-        },
-        ask() {
-          prepareAnswer()
-          emit('message', {
-            type: 'userQuestion',
-            id: `question-${sent.length}`,
-            timestamp: sent.length + 1,
-            requestId: `question-request-${sent.length}`,
-            toolUseId: `question-tool-${sent.length}`,
-            questions: [
-              {
-                id: 'market',
-                header: '大盘链',
-                question: '恢复大盘研判链？',
-                options: [{ label: '恢复' }, { label: '暂停' }],
-              },
-              {
-                id: 'breadth',
-                header: '宽度数据',
-                question: '保留宽度数据？',
-                options: [{ label: '保留' }, { label: '停掉' }],
-              },
-            ],
-          })
-        },
-        async confirmAnswer(success) {
-          await answerReady
-          const pending = pendingAnswer
-          pendingAnswer = null
-          prepareAnswer()
-          if (success) {
-            const question = messages.find(
-              (message) =>
-                message.type === 'userQuestion' && message.toolUseId === pending.input.toolUseId,
-            )
-            emit('message', {
-              ...question,
-              answered: true,
-              status: 'resolved',
-              resolution: 'original_turn',
-            })
-          }
-          pending.resolve(
-            success ? { success: true } : { success: false, error: '夹具：回复未确认，请重试' },
-          )
-        },
-        complete() {
-          session.status = 'idle'
-          emit('completed', {
-            type: 'agentText',
-            id: `reply-${sent.length}`,
-            timestamp: sent.length + 1,
-            content: `REMOTE_QUEUE_${sent.length}`,
-          })
-        },
-        fail() {
-          session.status = 'idle'
-          emit('error', {
-            type: 'system',
-            id: `error-${sent.length}`,
-            timestamp: sent.length + 1,
-            content: '夹具：远程任务失败',
-          })
-        },
-      }
-    }, ref)
+    await queueFixture('install', ref)
+  } else {
+    console.log('Waiting for sign-in in the isolated Studio window', runDir)
+    await page.waitForFunction(
+      async () => (await window.cclinkStudio.auth.checkSession()).loggedIn,
+      undefined,
+      { timeout: 180000, polling: 1000 },
+    )
   }
   await page.evaluate(
     async ({ ref, real }) => {
@@ -277,7 +99,7 @@ try {
   const input = panel.locator('textarea')
   const queue = panel.getByRole('region', { name: '待发送消息' })
   const sendDirect = async (text, screenshotName) => {
-    if (!real) await app.evaluate(() => globalThis.remoteQueueSmoke.holdNextSend())
+    if (!real) await queueFixture('holdNextSend')
     await input.fill(text)
     await input.press('Enter')
     if (!real) {
@@ -292,7 +114,7 @@ try {
         '正在发送当前消息…',
       )
       await page.screenshot({ path: join(runDir, screenshotName) })
-      await app.evaluate(() => globalThis.remoteQueueSmoke.acceptSend())
+      await queueFixture('acceptSend')
     }
   }
   await input.waitFor({ state: 'visible' })
@@ -324,17 +146,17 @@ try {
 
   if (!real) {
     await queue.getByRole('button', { name: '暂停队列', exact: true }).click()
-    await app.evaluate(() => globalThis.remoteQueueSmoke.complete())
-    assert.equal(await app.evaluate(() => globalThis.remoteQueueSmoke.sent.length), 1)
+    await queueFixture('complete')
+    assert.equal(await queueFixture('count'), 1)
     await queue.getByRole('button', { name: '继续队列', exact: true }).click()
     await page.waitForFunction(
       () => document.querySelectorAll('.agent-message-queue li').length === 1,
     )
-    await app.evaluate(() => globalThis.remoteQueueSmoke.complete())
+    await queueFixture('complete')
     await page.waitForFunction(
       () => document.querySelectorAll('.agent-message-queue li').length === 0,
     )
-    await app.evaluate(() => globalThis.remoteQueueSmoke.complete())
+    await queueFixture('complete')
   }
   await page.waitForFunction(
     async () => {
@@ -374,13 +196,13 @@ try {
         const { useUIStore } = await import('/src/stores/ui-store.ts')
         useUIStore.getState().setAgentPanelMode(mode, 'user')
       }, mode)
-      const sentBeforeFailure = await app.evaluate(() => globalThis.remoteQueueSmoke.sent.length)
+      const sentBeforeFailure = await queueFixture('count')
       await sendDirect(`FAIL_THEN_RETRY_${mode}`, `remote-direct-${mode}.png`)
       await panel.getByRole('button', { name: '停止', exact: true }).waitFor()
       await page.waitForFunction(
         () => document.querySelectorAll('.agent-message-queue li').length === 0,
       )
-      await app.evaluate(() => globalThis.remoteQueueSmoke.fail())
+      await queueFixture('fail')
       await panel.getByRole('button', { name: '发送', exact: true }).waitFor()
       assert.equal(await queue.count(), 0, 'A failed single message must not leave a paused queue')
       assert.equal(
@@ -389,7 +211,7 @@ try {
         'A failed single message must not leave a queue hint',
       )
       assert.equal(
-        await app.evaluate(() => globalThis.remoteQueueSmoke.sent.length),
+        await queueFixture('count'),
         sentBeforeFailure + 1,
         'A failure must not retry automatically',
       )
@@ -401,16 +223,10 @@ try {
       await page.waitForFunction(
         () => document.querySelectorAll('.agent-message-queue li').length === 0,
       )
-      assert.equal(
-        await app.evaluate(() => globalThis.remoteQueueSmoke.sent.length),
-        sentBeforeFailure + 2,
-      )
-      assert.equal(
-        await app.evaluate(() => globalThis.remoteQueueSmoke.sent.at(-1)),
-        `MANUAL_RETRY_${mode}`,
-      )
+      assert.equal(await queueFixture('count'), sentBeforeFailure + 2)
+      assert.equal(await queueFixture('last'), `MANUAL_RETRY_${mode}`)
       await page.screenshot({ path: join(runDir, `remote-failure-retry-${mode}.png`) })
-      await app.evaluate(() => globalThis.remoteQueueSmoke.complete())
+      await queueFixture('complete')
       await panel.getByRole('button', { name: '发送', exact: true }).waitFor()
     }
     for (const mode of ['right', 'center']) {
@@ -424,14 +240,14 @@ try {
       await page.waitForFunction(
         () => document.querySelectorAll('.agent-message-queue li').length === 0,
       )
-      const sentBeforeReply = await app.evaluate(() => globalThis.remoteQueueSmoke.sent.length)
+      const sentBeforeReply = await queueFixture('count')
       const text = '先全部停掉，后面需要恢复哪个我再说。'
       if (mode === 'center') {
         await input.fill(text)
         await input.press('Enter')
         await queue.waitFor()
       }
-      await app.evaluate(() => globalThis.remoteQueueSmoke.ask())
+      await queueFixture('ask')
       const card = panel.locator('.agent-question-card').last()
       await card.getByRole('button', { name: '直接用文字回复', exact: true }).waitFor()
       assert.equal(
@@ -453,7 +269,7 @@ try {
       )
       if (mode === 'right') {
         assert.equal(await input.inputValue(), text)
-        await app.evaluate(() => globalThis.remoteQueueSmoke.confirmAnswer(false))
+        await queueFixture('confirmAnswer', false)
         await card.getByText('夹具：回复未确认，请重试', { exact: true }).waitFor()
         assert.equal(await input.inputValue(), text)
         await panel.getByRole('button', { name: '直接回复', exact: true }).click()
@@ -463,30 +279,24 @@ try {
           await queue.getByRole('button', { name: '删除', exact: true }).isDisabled(),
           true,
         )
-        await app.evaluate(() => globalThis.remoteQueueSmoke.confirmAnswer(false))
+        await queueFixture('confirmAnswer', false)
         await card.getByText('夹具：回复未确认，请重试', { exact: true }).waitFor()
         assert.equal(await queue.locator('li').count(), 1)
         await queue.getByRole('button', { name: '用此消息回复', exact: true }).click()
       }
       await page.screenshot({ path: join(runDir, `remote-question-reply-pending-${mode}.png`) })
-      await app.evaluate(() => globalThis.remoteQueueSmoke.confirmAnswer(true))
+      await queueFixture('confirmAnswer', true)
       await card.getByRole('button', { name: '已回答', exact: true }).waitFor()
       await page.waitForFunction(
         () => document.querySelectorAll('.agent-message-queue li').length === 0,
       )
       assert.equal(await input.inputValue(), '')
-      assert.equal(
-        await app.evaluate(() => globalThis.remoteQueueSmoke.sent.length),
-        sentBeforeReply,
-      )
-      assert.deepEqual(
-        await app.evaluate(() => globalThis.remoteQueueSmoke.answers.at(-1).answers),
-        { market: text, breadth: text },
-      )
+      assert.equal(await queueFixture('count'), sentBeforeReply)
+      assert.deepEqual(await queueFixture('answers'), { market: text, breadth: text })
       assert.equal(await card.getByLabel('大盘链').inputValue(), '')
       assert.equal(await card.getByLabel('宽度数据').inputValue(), '')
       await page.screenshot({ path: join(runDir, `remote-question-replied-${mode}.png`) })
-      await app.evaluate(() => globalThis.remoteQueueSmoke.complete())
+      await queueFixture('complete')
       await panel.getByRole('button', { name: '发送', exact: true }).waitFor()
     }
     await page.evaluate(async () => {
@@ -558,6 +368,5 @@ try {
   )
   process.exitCode = 1
 } finally {
-  await app?.close().catch(() => {})
-  await browser?.close().catch(() => {})
+  await studio.stop()
 }

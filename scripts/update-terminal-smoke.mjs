@@ -1,22 +1,15 @@
 #!/usr/bin/env node
 // Real-app check: idle terminals are recognised; busy ones are named, shown and ended from the
 // update panel. Everything it creates stays in one run directory, printed at the end.
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { spawn } from 'node:child_process'
-import { openSync, closeSync } from 'node:fs'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
-// Studio only opens projects under the home directory, so the run lives in ~/.cache.
-const cache = join(homedir(), '.cache')
-await mkdir(cache, { recursive: true })
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(cache, 'studio-update-terminal-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(43500 + Math.floor(Math.random() * 1500))
-const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
-const projectA = join(runDir, 'project-a')
-const projectB = join(runDir, 'project-b')
+const studio = createDevelopmentSmoke(import.meta.url)
+const { runDir } = studio
+const projectA = join(studio.home, 'project-a'),
+  projectB = join(studio.home, 'project-b')
 const userData = join(runDir, 'user-data')
 for (const directory of [projectA, projectB, userData]) await mkdir(directory)
 await writeFile(
@@ -44,21 +37,6 @@ await writeFile(
   }),
 )
 
-const fd = openSync(logFile, 'w')
-const child = spawn('bash', ['scripts/dev.sh'], {
-  cwd: rootDir,
-  env: {
-    ...process.env,
-    ELECTRON_RUN_AS_NODE: '',
-    CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-    CCLINK_STUDIO_RENDERER_PORT: new URL(rendererOrigin).port,
-    CLAUDE_CONFIG_DIR: join(runDir, 'claude-config'),
-  },
-  detached: true,
-  stdio: ['ignore', fd, fd],
-})
-closeSync(fd)
-
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 function assert(value, message) {
   if (!value) throw new Error(message)
@@ -70,24 +48,6 @@ async function until(read, accept, message) {
     if (accept(last)) return last
   }
   throw new Error(`${message}: ${JSON.stringify(last)}`)
-}
-async function connect() {
-  for (const end = Date.now() + 90_000; Date.now() < end; await sleep(300)) {
-    const log = await readFile(logFile, 'utf8').catch(() => '')
-    const port = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1]
-    if (!port) continue
-    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-    const page = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith(rendererOrigin))
-    if (page) {
-      await page.waitForSelector('.main-window', { timeout: 30_000 })
-      return page
-    }
-    await browser.close()
-  }
-  throw new Error('Isolated Studio renderer did not become ready')
 }
 
 let page
@@ -152,7 +112,7 @@ const showBlocked = (id, cwd, command) =>
   )
 
 try {
-  page = await connect()
+  page = (await studio.launch()).page
   await openProject(projectA)
   const idle = await openTerminal(projectA)
   await until(
@@ -222,15 +182,6 @@ try {
   console.error(`FAIL ${error.stack}`)
   process.exitCode = 1
 } finally {
-  // Only this run's process group.
-  for (const signal of ['SIGTERM', 'SIGKILL']) {
-    try {
-      process.kill(-child.pid, signal)
-    } catch {
-      break
-    }
-    await sleep(1_500)
-  }
+  await studio.stop()
   console.log(`Run directory: ${runDir}`)
-  process.exit()
 }

@@ -1,38 +1,44 @@
 // Isolated Electron and synthetic local login. --real-codex explicitly uses the installed Codex through Studio.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { resolve, join } from 'node:path'
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chromium } from 'playwright-core'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
+import { tmpdir } from 'node:os'
+import { readFile } from 'node:fs/promises'
 
 const realCodex = process.argv.includes('--real-codex')
-await mkdir(resolve('.cache'), { recursive: true })
-const dir = await mkdtemp(resolve('.cache/browser-login-'))
-const workspace = join(dir, 'workspace')
-const profile = join(dir, 'profile')
-const out = join(dir, 'out')
-const rendererPort = 46000 + Math.floor(Math.random() * 5000)
+const dir = await mkdtemp(join(tmpdir(), 'browser-login-'))
+const studio = createDevelopmentSmoke(import.meta.url, {
+  directory: dir,
+  requires: realCodex ? 'agent' : undefined,
+  scenario: 'login',
+})
+if (realCodex && studio.offline) throw Error('Live Agent disabled in offline mode')
+const workspace = join(studio.home, 'workspace')
+const profile = join(dir, 'user-data')
 let documentRequests = 0
 let firstNavigationRequests = 0
 const site = createServer((req, res) => {
   if (req.url === '/login') documentRequests++
   if (req.url === '/login?navigate') firstNavigationRequests++
   res.setHeader('Cache-Control', 'no-store')
-  res.setHeader('X-Fixture-Login', req.headers.cookie?.includes('fixture=active') ? 'yes' : 'no')
+  const login = req.headers.cookie?.includes('fixture=active') ? 'yes' : 'no'
+  res.setHeader('X-Fixture-Login', login)
   res.setHeader('Content-Type', 'text/html; charset=utf-8')
   res.end(
-    '<title>本地网站</title><input id="draft"><button onclick="document.cookie=\'fixture=active; Max-Age=3600; Path=/\'; this.textContent=\'已登录\'">登录</button><button type="button" id="record" onclick="window.receipts.push(document.querySelector(\'#draft\').value);document.querySelector(\'#receipt\').textContent=window.receipts.join(\' / \')">记录</button><output id="receipt"></output><div hidden id="saved">已就绪</div><script>window.boot=crypto.randomUUID(); window.receipts=[]</script>',
+    `<html data-login="${login}">` +
+      '<title>本地网站</title><input id="draft"><button onclick="document.cookie=\'fixture=active; Max-Age=3600; Path=/\'; this.textContent=\'已登录\'">登录</button><button type="button" id="record" onclick="window.receipts.push(document.querySelector(\'#draft\').value);document.querySelector(\'#receipt\').textContent=window.receipts.join(\' / \')">记录</button><output id="receipt"></output><div hidden id="saved">已就绪</div><script>window.boot=crypto.randomUUID(); window.receipts=[]</script>',
   )
 })
-let child, browser, page, log
+let browser, page
 async function waitFor(fn, reason, timeout = 45000) {
   const end = Date.now() + timeout
   do {
-    if (child.exitCode !== null) throw Error('Studio exited: ' + child.exitCode)
+    if (!studio.running()) throw Error('Studio exited')
     const result = await fn()
     if (result) return result
     await delay(200)
@@ -40,39 +46,10 @@ async function waitFor(fn, reason, timeout = 45000) {
   throw Error(reason)
 }
 async function launch() {
-  log = ''
-  child = spawn(
-    'node_modules/.bin/electron-vite',
-    ['dev', '--outDir', out, '--entry', join(out, 'main/index.js')],
-    {
-      detached: true,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: profile,
-        CCLINK_STUDIO_RENDERER_PORT: String(rendererPort),
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  )
-  for (const stream of [child.stdout, child.stderr])
-    stream.on('data', (chunk) => {
-      log += chunk.toString()
-    })
-  const ws = await waitFor(
-    () => log.match(/DevTools listening on (ws:\/\/\S+)/)?.[1],
-    'missing CDP',
-    240000,
-  )
-  browser = await chromium.connectOverCDP(ws)
-  page = await waitFor(
-    () =>
-      browser
-        .contexts()
-        .flatMap((c) => c.pages())
-        .find((p) => p.url().includes(':' + rendererPort + '/')),
-    'missing renderer',
-  )
+  browser = await studio.launch()
+  page = browser.page
+  const dismiss = page.getByRole('button', { name: '关闭首次使用' })
+  if (await dismiss.isVisible()) await dismiss.click()
   page.setDefaultTimeout(30000)
   page.on('pageerror', (error) => console.error('renderer error', error.message))
   // A cold renderer can outlast the main bundle on a busy development machine.
@@ -87,19 +64,7 @@ async function launch() {
     showWorkspaceHome(ref)
   }, workspace)
 }
-async function stop() {
-  await browser?.close().catch(() => {})
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await delay(1500)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
-  child = browser = undefined
-}
+const stop = studio.stop
 async function startCodexProbe(target, url) {
   const conversationId = 'browser-login-' + randomUUID()
   const runId = 'run-' + randomUUID()
@@ -126,7 +91,9 @@ async function startCodexProbe(target, url) {
   const initial = await waitFor(identity, 'missing visible page')
   assert.ok(initial.draft && !initial.account && initial.webContentsId && initial.profile)
   const boot = await target.evaluate(() => window.boot)
-  const receipt = async () => target.evaluate(() => window.receipts)
+  await browser.fixture('releasePage', initial.id)
+  const observe = () => browser.fixture('scenario:observe', initial.id)
+  const receipt = async () => (await observe()).receipts
   // sendMessage resolves at the end of the run. Observe live BrowserTask events while it runs.
   await page.evaluate(
     async ({ conversationId, runId, workspace, tabId, url, before, after }) => {
@@ -230,6 +197,7 @@ async function startCodexProbe(target, url) {
   console.log('PASS Codex before save', before, 'webContents', initial.webContentsId)
   return {
     before,
+    observe,
     async finish(account) {
       const saved = await waitFor(async () => {
         const live = await identity()
@@ -237,9 +205,7 @@ async function startCodexProbe(target, url) {
       }, 'account binding missing')
       assert.deepEqual(saved, { ...initial, account, draft: undefined })
       assert.deepEqual(await receipt(), [before])
-      await target.evaluate(() => {
-        document.querySelector('#saved').hidden = false
-      })
+      await browser.fixture('scenario:show', initial.id)
       const end = await waitFor(
         async () => {
           const info = await check()
@@ -267,9 +233,10 @@ async function startCodexProbe(target, url) {
         ['fill', 'click', 'fill', 'click'],
       )
       assert.deepEqual(await receipt(), [before, after])
-      assert.equal(await target.locator('#draft').inputValue(), after)
-      assert.equal(await target.evaluate(() => window.boot), boot)
-      assert.equal(await target.evaluate(() => document.cookie.includes('fixture=active')), true)
+      const result = await observe()
+      assert.equal(result.draft, after)
+      assert.equal(result.boot, boot)
+      assert.equal(result.loggedIn, true)
       assert.deepEqual(await identity(), saved)
       assert.equal(documentRequests, 1)
       console.log(
@@ -304,18 +271,22 @@ try {
       facts: [{ id: 'url', label: '网站', value: url }],
     }),
   )
-  const findSite = () =>
-    waitFor(
+  async function activePage(expected) {
+    const id = await waitFor(
       () =>
-        browser
-          .contexts()
-          .flatMap((c) => c.pages())
-          .find((p) => p.url() === url),
-      'missing fixture',
+        page.evaluate(async () => {
+          const { useTabStore } = await import('/src/stores/tab-store.ts')
+          const tab = useTabStore.getState().getActiveTab()
+          return tab?.type === 'browser' ? tab.id : null
+        }),
+      'Missing active browser',
     )
+    return browser.view(id, expected)
+  }
+  const findSite = () => activePage(url)
   await launch()
   await page.getByRole('button', { name: url, exact: true }).first().click()
-  const target = await findSite()
+  let target = await findSite()
   const save = page.getByRole('button', { name: '保存账号和登录状态', exact: true })
   await save.waitFor()
   const tabById = (id) => page.locator(`[data-workbench-tab-id="${id}"]`).first()
@@ -337,17 +308,12 @@ try {
     )
     if (blank) {
       const address = page.locator('.url-input:visible').first()
+      if (!(await address.isVisible()))
+        await page.locator('.browser-site-chip:visible').first().click()
       await address.fill(requested)
       await address.press('Enter')
     }
-    return waitFor(
-      () =>
-        browser
-          .contexts()
-          .flatMap((c) => c.pages())
-          .find((p) => p.url() === requested),
-      'missing ' + suffix,
-    )
+    return activePage(requested)
   }
   async function checkRefresh(view, expected) {
     const reload = page.locator('.browser-reload-button[aria-label="刷新"]:visible').first()
@@ -356,10 +322,11 @@ try {
       view.waitForResponse((r) => r.url() === view.url() && r.request().isNavigationRequest(), {
         timeout: 45000,
       }),
+      // Response headers can arrive while the previous document still reports "loaded".
+      view.waitForEvent('load', { timeout: 45000 }),
       reload.click(),
     ])
     assert.equal(loaded.headers()['x-fixture-login'], expected)
-    await view.waitForLoadState('domcontentloaded')
   }
   let shared
   if (!realCodex) {
@@ -417,8 +384,14 @@ try {
     .locator('.browser-account-button:visible')
     .getByText('local-user', { exact: true })
     .waitFor()
-  assert.equal(await target.evaluate(() => window.boot), boot)
-  assert.equal(await target.locator('#draft').inputValue(), probe?.before ?? '保留内容')
+  const live = probe
+    ? await probe.observe()
+    : await target.evaluate(() => ({
+        boot: window.boot,
+        draft: document.querySelector('#draft').value,
+      }))
+  assert.equal(live.boot, boot)
+  assert.equal(live.draft, probe?.before ?? '保留内容')
   const account = await page.evaluate(async (path) => {
     const result = await window.cclinkStudio.webResources.getSnapshot({
       workspaceRef: { kind: 'local', path },
@@ -426,7 +399,10 @@ try {
     return result.data.accounts.find((a) => a.label === 'local-user')?.id
   }, workspace)
   assert.ok(account)
-  if (probe) await probe.finish(account)
+  if (probe) {
+    await probe.finish(account)
+    target = await browser.view(existing, url)
+  }
   console.log('PASS project home → login → save, same live document')
   const newTabId = 'browser-request-' + randomUUID()
   if (!realCodex) {
@@ -443,14 +419,8 @@ try {
       }
     })
     assert.deepEqual(reopened, { count: 1, account, draft: false, url: url + '?before-login' })
-    const restored = await waitFor(
-      () =>
-        browser
-          .contexts()
-          .flatMap((c) => c.pages())
-          .find((p) => p !== shared && p.url() === reopened.url),
-      'missing restored peer',
-    )
+    const restored = await activePage(reopened.url)
+    assert.notEqual(restored, shared)
     await checkRefresh(restored, 'yes')
     console.log('PASS close peer → save account → reopen peer with same account, URL and login')
     const after = await ordinary('after-save', true)
@@ -461,14 +431,8 @@ try {
       .first()
       .click()
     await save.waitFor()
-    const isolated = await waitFor(
-      () =>
-        browser
-          .contexts()
-          .flatMap((c) => c.pages())
-          .find((p) => p.url() === url && p !== target),
-      'missing isolated page',
-    )
+    const isolated = await activePage(url)
+    assert.notEqual(isolated, target)
     await checkRefresh(isolated, 'no')
     await isolated.getByRole('button', { name: '登录' }).click()
     const normal = await ordinary('after-other')
@@ -484,6 +448,35 @@ try {
       'PASS saved login via blank address bar, Add account isolated, logout only affects ordinary tabs',
     )
   }
+  // Exercise the same background projection used by web_account_open, without an external Agent.
+  const priorIds = await page.evaluate(async () =>
+    (await import('/src/stores/tab-store.ts')).useTabStore.getState().tabs.map((t) => t.id),
+  )
+  const originalDocument = await target.evaluate(() => window.boot)
+  const accountTab = await page.evaluate(
+    async ({ workspace, account, requestId }) => {
+      const { openResolvedWebResourceTab } =
+        await import('/src/features/web-resources/web-resource-tab.ts')
+      const { useTabStore } = await import('/src/stores/tab-store.ts')
+      const workspaceRef = { kind: 'local', path: workspace }
+      const result = await window.cclinkStudio.webResources.resolveLaunch({
+        workspaceRef,
+        accountId: account,
+      })
+      if (!result.success) throw Error(result.error.message)
+      const id = openResolvedWebResourceTab(result.data, workspaceRef, requestId)
+      return { id, active: useTabStore.getState().activeTabId, url: result.data.entryUrl }
+    },
+    { workspace, account, requestId: randomUUID() },
+  )
+  assert.equal(accountTab.active, existing)
+  assert.notEqual(accountTab.id, existing)
+  await tabById(accountTab.id).click()
+  assert(!priorIds.includes(accountTab.id))
+  const peer = await browser.view(accountTab.id, accountTab.url)
+  assert.equal(await peer.locator('html').getAttribute('data-login'), 'yes')
+  assert.equal(await target.evaluate(() => window.boot), originalDocument)
+  console.log('PASS explicit account → separate task page with login on initial load')
   // Agent requests create background tabs. Select that exact tab before checking its toolbar.
   await page.evaluate(
     async ({ workspace, url, newTabId }) => {
@@ -500,14 +493,8 @@ try {
   )
   await tabById(newTabId).click()
   await save.waitFor()
-  const second = await waitFor(
-    () =>
-      browser
-        .contexts()
-        .flatMap((c) => c.pages())
-        .find((p) => p.url() === url + '?second'),
-    'missing new tab',
-  )
+  const second = await browser.view(newTabId, url + '?second')
+  assert.equal(await second.locator('html').getAttribute('data-login'), 'no')
   assert.equal(await second.evaluate(() => document.cookie.includes('fixture=active')), false)
   console.log('PASS Agent request → visible saveable page, separate account')
   const mountedOn = await page.evaluate(
@@ -601,14 +588,7 @@ try {
     },
     { workspace, url },
   )
-  await waitFor(
-    () =>
-      browser
-        .contexts()
-        .flatMap((c) => c.pages())
-        .find((p) => p.url() === url + '?legacy'),
-    'missing repaired old tab',
-  )
+  await activePage(url + '?legacy')
   await save.waitFor()
   assert.ok(
     await page.evaluate(async () => {
@@ -620,7 +600,7 @@ try {
   assert.equal(firstNavigationRequests, 1)
   console.log('PASS first navigation → one request, exact blank tab visible and saveable')
   await delay(1500)
-  await stop()
+  await browser.close({ restarting: true })
   await launch()
   await page.evaluate(
     async ({ workspace, account }) => {
@@ -636,7 +616,8 @@ try {
   )
   console.log('PASS restart → reopen saved account, session preserved')
 } catch (error) {
-  console.error(log?.slice(-1400))
+  if (!realCodex)
+    console.error((await readFile(studio.logFile, 'utf8').catch(() => '')).slice(-600))
   if (page)
     console.error(
       (

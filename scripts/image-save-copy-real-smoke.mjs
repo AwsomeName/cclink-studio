@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Real Electron acceptance harness for Phase 1 image save / context menu / Cmd+C copy
 // (docs/design/agent-image-save-copy-2026-12-08/README.md).
-// Launches an isolated Studio instance via scripts/dev.sh (never touching any running Studio),
-// connects over CDP, runs all 6 acceptance domains without aborting early on a single failure,
+// Launches an isolated Studio instance using the isolated view driver (never touching any running Studio),
+// drives individual test views, runs all 6 acceptance domains without aborting early on a single failure,
 // captures screenshots/evidence, and cleans up child processes, temp directories, and only the
-// exact files this run created in ~/Downloads.
+// files this run created in the fixture's downloads directory.
 import {
   copyFile,
   mkdtemp,
@@ -15,13 +15,12 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises'
-import { closeSync, existsSync, openSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 const args = process.argv.slice(2)
 const exportDirIndex = args.indexOf('--export-dir')
@@ -42,13 +41,16 @@ const SAMPLE_WEBP = Buffer.from(
   'base64',
 )
 
-const DOWNLOADS_DIR = join(homedir(), 'Downloads')
 const REAL_NET_URL = 'https://www.baidu.com/img/flexible/logo/pc/result.png'
 
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), 'studio-image-save-copy-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(46500 + Math.floor(Math.random() * 1000))
-const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
-const workspace = await mkdtemp(join(homedir(), '.cclink-studio-image-save-copy-smoke-'))
+const studio = createDevelopmentSmoke(import.meta.url, { requires: 'agent' })
+const { runDir, logFile, rendererOrigin } = studio
+if (studio.offline)
+  throw Error('Full image acceptance requires the system clipboard and real external services')
+const DOWNLOADS_DIR = studio.home
+const workspace = await mkdtemp(join(studio.home, 'image-work-'))
 const userData = join(runDir, 'user-data')
 
 await mkdir(userData, { recursive: true })
@@ -230,25 +232,8 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const baseUrl = `http://127.0.0.1:${server.address().port}`
 report.serverOrigin = baseUrl
 
-let mainInspector
-let child
-let browser
-let page
-
-async function stopChild() {
-  await browser?.close().catch(() => {})
-  browser = undefined
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(1500)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-    child = undefined
-  }
-}
+let browser, page
+const stopChild = studio.stop
 
 let cleaningUp = false
 async function cleanupAll() {
@@ -317,41 +302,8 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 }
 
 async function launchStudio() {
-  const fd = openSync(logFile, 'a')
-  try {
-    child = spawn('bash', ['scripts/dev.sh'], {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        V8_INSPECTOR_PORT: '0',
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-        CCLINK_STUDIO_RENDERER_PORT: new URL(rendererOrigin).port,
-      },
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-  } finally {
-    closeSync(fd)
-  }
-
-  const deadline = Date.now() + 120_000
-  while (Date.now() < deadline) {
-    const log = await readFile(logFile, 'utf8').catch(() => '')
-    const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
-    mainInspector = log.match(/Debugger listening on (ws:\/\/127\.0\.0\.1:\d+\/[\w-]+)/)?.[1]
-    if (match) {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${match[1]}`, { noDefaults: true })
-      page = browser
-        .contexts()
-        .flatMap((ctx) => ctx.pages())
-        .find((p) => p.url().startsWith(rendererOrigin))
-      if (page) break
-      await browser.close()
-    }
-    await sleep(300)
-  }
-  if (!page) throw new Error('Isolated Studio renderer did not become ready')
+  browser = await studio.launch()
+  page = browser.page
   await page.bringToFront()
   await page.setViewportSize({ width: 1480, height: 920 }).catch(() => {})
   await page.waitForSelector('.main-window', { timeout: 30_000 })
@@ -365,58 +317,9 @@ async function launchStudio() {
   await sleep(1000)
 }
 
-// Only the spawned test main process has this loopback inspector. Verify its profile
-// before sending input to the exact embedded WebContents (CDP page input bypasses Electron).
-async function pressBrowserCopy(targetPage, alt = false) {
-  if (!mainInspector) {
-    report.browserInputFallback = 'Isolated main inspector unavailable; CDP key input only'
-    return targetPage.keyboard.press(alt ? 'Alt+Meta+c' : 'Meta+c')
-  }
-  const socket = new WebSocket(mainInspector)
-  const url = targetPage.url()
-  try {
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Main-process input timed out')), 5000)
-      socket.onopen = () =>
-        socket.send(
-          JSON.stringify({
-            id: 1,
-            method: 'Runtime.evaluate',
-            params: {
-              expression: `(() => {
-          const {app,webContents,BrowserWindow} = process.mainModule.require('electron')
-          if (app.getPath('userData') !== ${JSON.stringify(userData)}) throw Error('Unexpected profile')
-          const wc = webContents.getAllWebContents().find(w => w.getURL() === ${JSON.stringify(url)})
-          if (!wc) throw Error('Missing test WebContents')
-          BrowserWindow.fromWebContents(wc)?.focus()
-          wc.focus()
-          const input = {keyCode: 'C', modifiers: ${JSON.stringify(alt ? ['meta', 'alt'] : ['meta'])}}
-          wc.sendInputEvent({...input, type:'keyDown'})
-          wc.sendInputEvent({...input, type:'keyUp'})
-        })()`,
-            },
-          }),
-        )
-      socket.onmessage = ({ data }) => {
-        const reply = JSON.parse(data)
-        if (reply.id !== 1) return
-        clearTimeout(timer)
-        const failure = reply.error || reply.result?.exceptionDetails
-        if (failure)
-          reject(new Error(failure.exception?.description || failure.text || failure.message))
-        else resolve()
-      }
-      socket.onerror = () => {
-        clearTimeout(timer)
-        reject(new Error('Main inspector connection failed'))
-      }
-    })
-  } catch (error) {
-    report.browserInputFallback = error.message
-    await targetPage.keyboard.press(alt ? 'Alt+Meta+c' : 'Meta+c')
-  } finally {
-    socket.close()
-  }
+// Native key events exercise Electron's before-input-event, unlike DOM shortcuts.
+async function pressBrowserCopy(tabId, alt = false) {
+  await browser.fixture(alt ? 'copyImageAlt' : 'copyImage', tabId)
 }
 
 async function shot(name) {
@@ -424,19 +327,6 @@ async function shot(name) {
   await page.screenshot({ path: join(runDir, filename) })
   if (!report.screenshots.includes(filename)) report.screenshots.push(filename)
   return filename
-}
-
-async function waitForBrowserPage(urlPrefix, timeoutMs = 20_000) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    const found = browser
-      .contexts()
-      .flatMap((ctx) => ctx.pages())
-      .find((p) => p.url().startsWith(urlPrefix))
-    if (found) return found
-    await sleep(200)
-  }
-  throw new Error(`Embedded browser page not found: ${urlPrefix}`)
 }
 
 async function waitForAnyToast(timeoutMs = 10_000) {
@@ -777,7 +667,7 @@ try {
 
   // Open direct PNG image Tab
   const directPngTabId = await openBrowserTab(urls.directPng)
-  const directPngPage = await waitForBrowserPage(urls.directPng)
+  const directPngPage = await browser.view(directPngTabId, urls.directPng)
   await directPngPage.waitForLoadState('load')
   await sleep(1000)
   const directPngDims = await directPngPage.evaluate(() => {
@@ -803,7 +693,7 @@ try {
   await sleep(300)
   setClipboardSentinel('SENTINEL_DIRECT_PNG_CMDC')
   await dismissToast()
-  await pressBrowserCopy(directPngPage)
+  await pressBrowserCopy(directPngTabId)
   await sleep(700)
   const clipDirectPngCmdC = clipboardInfo()
   const toastDirectPngCmdC = await page
@@ -814,7 +704,7 @@ try {
 
   setClipboardSentinel('SENTINEL_DIRECT_PNG_OPT_CMDC_UNSAVED')
   await dismissToast()
-  await pressBrowserCopy(directPngPage, true)
+  await pressBrowserCopy(directPngTabId, true)
   await sleep(500)
   const pastedDirectPngUrl = pbpaste()
 
@@ -834,8 +724,8 @@ try {
   }
 
   // Standalone WebP Tab ⌘C (bitmap -> PNG in clipboard!)
-  await openBrowserTab(urls.directWebp)
-  const directWebpPage = await waitForBrowserPage(urls.directWebp)
+  const directWebpTabId = await openBrowserTab(urls.directWebp)
+  const directWebpPage = await browser.view(directWebpTabId, urls.directWebp)
   await directWebpPage.waitForLoadState('load')
   await sleep(1000)
   const directWebpDims = await directWebpPage.evaluate(() => {
@@ -849,13 +739,13 @@ try {
   await directWebpPage.mouse.click(200, 200)
   await sleep(300)
   setClipboardSentinel('SENTINEL_DIRECT_WEBP_CMDC')
-  await pressBrowserCopy(directWebpPage)
+  await pressBrowserCopy(directWebpTabId)
   await sleep(700)
   const clipDirectWebpCmdC = clipboardInfo()
 
   // Normal HTML page: text selection ⌘C + <img> right-click + manual <a download> (Playwright decoupling!)
   const normalPageTabId = await openBrowserTab(urls.normalPage)
-  const normalPage = await waitForBrowserPage(urls.normalPage)
+  const normalPage = await browser.view(normalPageTabId, urls.normalPage)
   await normalPage.waitForLoadState('load')
   await sleep(800)
   await shot('05-browser-normal-page')
@@ -976,7 +866,7 @@ try {
     await sleep(300)
     setClipboardSentinel('SENTINEL_DIRECT_PNG_OPT_CMDC_SAVED')
     await dismissToast()
-    await pressBrowserCopy(directPngPage, true)
+    await pressBrowserCopy(directPngTabId, true)
     await sleep(500)
     pastedDirectPngSavedPath = pbpaste()
   }

@@ -1,28 +1,44 @@
 #!/usr/bin/env node
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { tmpdir, homedir } from 'node:os'
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn } from 'node:child_process'
-import { openSync, closeSync } from 'node:fs'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 // Isolated Electron with injected Runtime failure events; no model-service requests.
-const realRuntime = false
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(
   join(tmpdir(), 'studio-compaction-recovery-'),
 )
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(43500 + Math.floor(Math.random() * 1000))
-const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
-const workspace = await mkdtemp(join(homedir(), '.cclink-studio-compaction-smoke-'))
+const studio = createDevelopmentSmoke(import.meta.url)
+const { runDir } = studio
+const workspace = await mkdtemp(join(studio.home, '.cclink-studio-compaction-smoke-'))
 const userData = join(runDir, 'user-data')
 await mkdir(userData)
 await writeFile(
   join(userData, 'settings.json'),
-  JSON.stringify({ lastWorkspacePath: workspace, recentWorkspacePaths: [workspace] }),
+  JSON.stringify({
+    componentSetupPageSeenVersion: 99,
+    lastWorkspacePath: workspace,
+    recentWorkspacePaths: [workspace],
+  }),
 )
-let child
-let browser
+await writeFile(
+  join(userData, 'workspace-state.json'),
+  JSON.stringify({
+    version: 2,
+    workspaces: {},
+    localWorkspaces: {
+      [workspace]: {
+        workspaceKey: workspace,
+        workspacePath: workspace,
+        ownerKey: null,
+        updatedAt: Date.now(),
+        storage: 'fallback',
+        projectId: null,
+      },
+    },
+  }),
+)
 let page
 const id = 'compaction-recovery-smoke'
 const assert = (value, message) => {
@@ -30,42 +46,14 @@ const assert = (value, message) => {
 }
 
 try {
-  const fd = openSync(logFile, 'w')
-  try {
-    child = spawn('bash', ['scripts/dev.sh'], {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-        CCLINK_STUDIO_RENDERER_PORT: new URL(rendererOrigin).port,
-        ...(!realRuntime ? { CLAUDE_CONFIG_DIR: join(runDir, 'claude-config') } : {}),
-      },
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-  } finally {
-    closeSync(fd)
-  }
-  const deadline = Date.now() + 60000
-  while (Date.now() < deadline) {
-    const log = await readFile(logFile, 'utf8').catch(() => '')
-    const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
-    if (match) {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${match[1]}`)
-      page = browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(rendererOrigin))
-      if (page) break
-      await browser.close()
-    }
-    await new Promise((resolve) => setTimeout(resolve, 300))
-  }
+  page = (await studio.launch()).page
   assert(page, 'Studio renderer did not start')
   await page.waitForSelector('.main-window', { timeout: 30000 })
+  const close = page.getByRole('button', { name: '关闭首次使用' })
+  if (await close.isVisible()) await close.click()
   await page.evaluate(
     async ({ workspace, id }) => {
+      await window.cclinkStudio.workspaceState.listLocalWorkspaces(null)
       const { openWorkspaceRef } =
         await import('/src/features/workspace-open/workspace-open-controller.ts')
       await openWorkspaceRef({ kind: 'local', path: workspace })
@@ -75,6 +63,7 @@ try {
       const store = useAgentStore.getState()
       store.createConversation({
         id,
+        activate: true,
         runtime: {
           location: 'local',
           transport: 'local',
@@ -230,14 +219,5 @@ try {
   console.error(JSON.stringify({ ok: false, error: error.message, runDir }))
   process.exitCode = 1
 } finally {
-  await browser?.close().catch(() => {})
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
+  await studio.stop()
 }

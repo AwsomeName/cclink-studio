@@ -1,15 +1,28 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, writeFile, realpath, rename, chmod, appendFile } from 'node:fs/promises'
+import {
+  rm,
+  mkdir,
+  readFile,
+  writeFile,
+  realpath,
+  rename,
+  chmod,
+  appendFile,
+} from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { chromium } from 'playwright-core'
+import { fileURLToPath } from 'node:url'
 
 // Explicit isolated fixture root only; never touch an installed user application.
 const root = await realpath(process.argv[2] ?? '')
-assert(root.startsWith('/private/tmp/cclink-update-signed-smoke-'))
+assert.match(root, /^\/private\/tmp\/cclink-update-signed-smoke-[a-zA-Z0-9_-]+$/)
 const helper = resolve('out/update-helper/cclink-update-helper')
-const env = { ...process.env, ELECTRON_RUN_AS_NODE: '', CCLINK_STUDIO_PACKAGED_SMOKE: '1' }
+const env = {
+  PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+  ELECTRON_RUN_AS_NODE: '',
+  CCLINK_STUDIO_PACKAGED_SMOKE: '1',
+}
 const children = new Set()
 const mounted = []
 const fixturePaths = []
@@ -37,34 +50,24 @@ async function record(path) {
   return JSON.parse(await readFile(path, 'utf8').catch(() => 'null'))
 }
 
-async function connect(pid) {
-  const port = await waitFor(async () => {
-    try {
-      const output = execFileSync(
-        '/usr/sbin/lsof',
-        ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN'],
-        { encoding: 'utf8' },
-      )
-      const ports = [...output.matchAll(/127\.0\.0\.1:(\d+)/g)].map((match) => match[1])
-      for (const value of ports) {
-        const response = await fetch(`http://127.0.0.1:${value}/json/version`).catch(() => null)
-        if (response?.ok) return value
-      }
-    } catch {
-      /* process is still starting */
-    }
-    return null
-  })
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  const page = await waitFor(() =>
-    browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((value) => value.url().startsWith('file:')),
-  )
-  await page.waitForSelector('.main-window', { timeout: 60000 })
-  await page.waitForFunction(() => !!window.cclinkStudio?.update)
-  return { browser, page }
+// The historic signed builds cannot load a new fixture. Check the real,
+// versioned status-bar label of the exact launched process via macOS Accessibility.
+const observer = join(root, 'observer-' + experimentId)
+execFileSync('/usr/bin/xcrun', [
+  'swiftc',
+  fileURLToPath(new URL('./signed-window.swift', import.meta.url)),
+  '-o',
+  observer,
+])
+async function observe(pid, target, version) {
+  assert(Number.isSafeInteger(pid) && pid > 1)
+  const check = (action) =>
+    execFileSync(observer, [String(pid), target, version, action], {
+      timeout: 70000,
+      stdio: 'inherit',
+    })
+  check('verify')
+  return { verify: () => check('verify'), close: () => check('close') }
 }
 
 try {
@@ -114,17 +117,24 @@ try {
     const teamId = spawnSync('/usr/bin/codesign', ['-dv', '--verbose=4', targetPath], {
       encoding: 'utf8',
     }).stderr.match(/TeamIdentifier=(\w+)/)[1]
-    const testEnv = { ...env, CCLINK_STUDIO_TEST_USER_DATA_PATH: join(testRoot, 'user-data') }
+    const home = join(testRoot, 'home')
+    await mkdir(home, { mode: 0o700 })
+    const testEnv = {
+      ...env,
+      HOME: home,
+      USERPROFILE: home,
+      CFFIXED_USER_HOME: home,
+      TMPDIR: home,
+      CODEX_HOME: join(home, 'codex'),
+      CLAUDE_CONFIG_DIR: join(home, 'claude'),
+      CCLINK_STUDIO_TEST_USER_DATA_PATH: join(testRoot, 'user-data'),
+    }
     const old = spawn(join(targetPath, 'Contents/MacOS/CCLink Studio 开源版'), [], {
       env: testEnv,
       stdio: 'ignore',
     })
     children.add(old)
-    const oldUi = await connect(old.pid)
-    assert.equal(
-      (await oldUi.page.evaluate(() => window.cclinkStudio.update.getSnapshot())).currentVersion,
-      '0.1.103',
-    )
+    const oldUi = await observe(old.pid, targetPath, '0.1.103')
     const nonce = randomUUID()
     await writeFile(
       join(transactionRoot, 'transaction.json'),
@@ -148,12 +158,8 @@ try {
     if (mode === 'signature-tamper') {
       await waitFor(() => install.exitCode !== null)
       assert.equal(install.exitCode, 3)
-      assert.equal(
-        (await oldUi.page.evaluate(() => window.cclinkStudio.update.getSnapshot())).currentVersion,
-        '0.1.103',
-      )
-      await oldUi.page.evaluate(() => window.cclinkStudio.window.requestClose()).catch(() => {})
-      await oldUi.browser.close()
+      oldUi.verify()
+      oldUi.close()
       console.log('PASS damaged candidate is rejected without closing or replacing the old App')
       continue
     }
@@ -170,12 +176,8 @@ try {
       })
       await waitFor(() => install.exitCode !== null)
       assert.equal(install.exitCode, 5)
-      assert.equal(
-        (await oldUi.page.evaluate(() => window.cclinkStudio.update.getSnapshot())).currentVersion,
-        '0.1.103',
-      )
-      await oldUi.page.evaluate(() => window.cclinkStudio.window.requestClose()).catch(() => {})
-      await oldUi.browser.close()
+      oldUi.verify()
+      oldUi.close()
       console.log(
         'PASS parent stays running until explicit normal shutdown; cancellation leaves it intact',
       )
@@ -184,18 +186,13 @@ try {
     await writeFile(join(transactionRoot, 'commit.json'), JSON.stringify({ nonce }), {
       mode: 0o600,
     })
-    await oldUi.page.evaluate(() => window.cclinkStudio.window.requestClose()).catch(() => {})
-    await oldUi.browser.close()
+    oldUi.close()
     const launched =
       mode === 'permission-denied'
         ? null
         : await waitFor(() => record(join(transactionRoot, 'launched.json')))
     if (mode === 'success') {
-      const newUi = await connect(launched.pid)
-      assert.equal(
-        (await newUi.page.evaluate(() => window.cclinkStudio.update.getSnapshot())).currentVersion,
-        '0.1.104',
-      )
+      const newUi = await observe(launched.pid, targetPath, '0.1.104')
       // Published baseline predates built-in startup receipts. This observer verifies the actual UI.
       await writeFile(
         join(transactionRoot, 'started.json'),
@@ -206,8 +203,7 @@ try {
         (await waitFor(() => record(join(transactionRoot, 'result.json')))).status,
         'succeeded',
       )
-      await newUi.page.evaluate(() => window.cclinkStudio.window.requestClose()).catch(() => {})
-      await newUi.browser.close()
+      newUi.close()
       console.log('PASS signed 0.1.103 → 0.1.104 atomic swap and real UI startup')
     } else {
       if (mode === 'worker-crash') {
@@ -233,20 +229,13 @@ try {
       ).trim()
       assert.equal(version, '0.1.103')
       const restored = await waitFor(() => record(join(transactionRoot, 'restored.json')))
-      const oldRestoredUi = await connect(restored.pid)
-      assert.equal(
-        (await oldRestoredUi.page.evaluate(() => window.cclinkStudio.update.getSnapshot()))
-          .currentVersion,
-        '0.1.103',
-      )
-      await oldRestoredUi.page
-        .evaluate(() => window.cclinkStudio.window.requestClose())
-        .catch(() => {})
-      await oldRestoredUi.browser.close()
+      const oldRestoredUi = await observe(restored.pid, targetPath, '0.1.103')
+      oldRestoredUi.close()
       console.log(`PASS ${mode}: old signed App restored and actual old UI reopened`)
     }
   }
 } finally {
+  await rm(observer, { force: true })
   for (const child of children) if (child.exitCode === null) child.kill('SIGTERM')
   const { spawnSync } = await import('node:child_process')
   const processes = spawnSync('/bin/ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).stdout

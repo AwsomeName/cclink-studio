@@ -15,7 +15,11 @@ function fakePage(url: string, title: string): Page {
   } as unknown as Page
 }
 
-describe('PlaywrightBridge diagnostics', () => {
+// This suite exercises browser-wide discovery, port recovery and globally registered pages.
+// The single-view path is exercised independently in playwright-bridge-view.test.ts.
+vi.mock('./browser-automation-mode', () => ({ onDemandAutomation: false }))
+
+describe('PlaywrightBridge port transport', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.useRealTimers()

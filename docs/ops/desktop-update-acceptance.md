@@ -58,7 +58,7 @@ company-accounts 文件的格式问题阻塞。提交、首个修复版手工引
 - native 实验使用公开签名、公证 v0.1.103 与 v0.1.104 的隔离副本和独立 Profile；
   没有修改实际安装路径或真实用户工作数据。
 
-命令：node scripts/update-helper-signed-smoke.mjs <隔离 fixture root>。
+当前命令为 `node scripts/update-helper-signed-smoke.mjs <隔离目录>`。测试目录必须为 `/private/tmp/cclink-update-signed-smoke-<随机后缀>`，内含配套新旧 DMG。现在由 [Swift 检查程序](../../scripts/signed-window.swift) 核对临时应用路径、进程号、包版本和工作台中的完整版本文本，并请求正常退出。需要 macOS 已授权的辅助功能和 Swift 编译器，权限缺失时失败，不附加调试端口。下表为迁移前实测结果。
 
 | 原生实验                                       | 结果                                               |
 | ---------------------------------------------- | -------------------------------------------------- |

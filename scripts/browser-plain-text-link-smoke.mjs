@@ -1,63 +1,22 @@
 #!/usr/bin/env node
-import { readFile, rm } from 'node:fs/promises'
-import { basename } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createServer } from 'node:http'
+import { mkdir, writeFile, mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
-const { logFile, rendererOrigin, runRestart } = createSmokeRuntime(import.meta.url)
+const studio = createDevelopmentSmoke(import.meta.url)
 let browser = null
 let page = null
 let workspacePath = null
+const site = createServer((req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8')
+  res.end(
+    '<!doctype html><html><body style="margin: 0; overflow-x: hidden"><main style="width: 1800px; padding: 24px"><p>系统访问地址：<u><span id="plain-url" style="color: blue">https://example.com/plain-text-target</span></u>。</p><a id="real-link" href="#native-link">真实链接</a></main></body></html>',
+  )
+})
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
-}
-
-async function readLog() {
-  return readFile(logFile, 'utf8').catch(() => '')
-}
-
-async function waitForCdpPort(previousLog, timeoutMs = 30_000) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const completeLog = await readLog()
-    const log =
-      previousLog && completeLog.startsWith(previousLog)
-        ? completeLog.slice(previousLog.length)
-        : completeLog
-    const match =
-      log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//) ||
-      log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)
-    if (match) return match[1]
-    await new Promise((resolve) => setTimeout(resolve, 250))
-  }
-  throw new Error(`CDP port not found in ${logFile}`)
-}
-
-async function findRendererPage(timeoutMs = 20_000) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const found = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`))
-    if (found) return found
-    await new Promise((resolve) => setTimeout(resolve, 250))
-  }
-  throw new Error('Studio renderer page not found')
-}
-
-async function waitForBrowserPage(url, timeoutMs = 10_000) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const found = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url() === url)
-    if (found) return found
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  }
-  throw new Error(`Browser page not found: ${url}`)
 }
 
 async function browserTabCount() {
@@ -94,43 +53,40 @@ async function restoreSourceTab(sourceTabId) {
 }
 
 async function main() {
-  const initialLog = await readLog()
-  runRestart('restart')
-  const cdpPort = await waitForCdpPort(initialLog)
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`)
-  page = await findRendererPage()
-  await page.waitForSelector('.main-window', { timeout: 20_000 })
-
-  const setup = await page.evaluate(async () => {
-    const home = await window.cclinkStudio.fs.getHomePath()
-    const path = `${home}/.cclink-studio-plain-link-smoke-${Date.now()}`
-    const htmlPath = `${path}/plain-link.html`
-    await window.cclinkStudio.fs.mkdir(path)
-    await window.cclinkStudio.fs.writeFile(
-      htmlPath,
-      '<!doctype html><html><body style="margin: 0; overflow-x: hidden"><main style="width: 1800px; padding: 24px"><p>系统访问地址：<u><span id="plain-url" style="color: blue">https://example.com/plain-text-target</span></u>。</p><a id="real-link" href="#native-link">真实链接</a></main></body></html>',
-    )
-    const { useFsStore } = await import('/src/stores/fs-store.ts')
-    const opened = await useFsStore.getState().openRecentWorkspace(path)
-    if (!opened) return { opened: false, path, htmlPath }
-    const { useTabStore } = await import('/src/stores/tab-store.ts')
-    const workspaceRef = { kind: 'local', path }
-    useTabStore.getState().openTab({
-      type: 'browser',
-      title: '纯文本 URL smoke',
-      icon: '🌐',
-      initialUrl: `file://${htmlPath}`,
-      workspaceRef,
-      forceNew: true,
-    })
-    return { opened: true, path, htmlPath }
-  })
-  workspacePath = setup.path
-  assert(setup.opened, `temporary workspace could not be opened: ${basename(setup.path)}`)
-
-  const sourceUrl = `file://${setup.htmlPath}`
-  const browserPage = await waitForBrowserPage(sourceUrl)
-  const sourceTabId = await page.evaluate(() => window.cclinkStudio.browser.getActiveViewId())
+  workspacePath = await mkdtemp(join(studio.home, 'plain-link-'))
+  await new Promise((ok) => site.listen(0, '127.0.0.1', ok))
+  const sourceUrl = 'http://127.0.0.1:' + site.address().port + '/plain-link.html'
+  const profile = join(studio.runDir, 'user-data')
+  await mkdir(profile, { recursive: true })
+  await writeFile(
+    join(profile, 'settings.json'),
+    JSON.stringify({
+      lastWorkspacePath: workspacePath,
+      recentWorkspacePaths: [workspacePath],
+      componentSetupPageSeenVersion: 99,
+    }),
+  )
+  browser = await studio.launch()
+  page = browser.page
+  const dismiss = page.getByRole('button', { name: '关闭首次使用' })
+  if (await dismiss.isVisible()) await dismiss.click()
+  const sourceTabId = await page.evaluate(
+    async ({ path, url }) => {
+      const { openWorkspaceRef } =
+        await import('/src/features/workspace-open/workspace-open-controller.ts')
+      const workspaceRef = { kind: 'local', path }
+      await openWorkspaceRef(workspaceRef)
+      const { openDefaultBrowserTab } =
+        await import('/src/features/web-resources/open-default-browser-tab.ts')
+      const result = await openDefaultBrowserTab(workspaceRef, {
+        title: '纯文本 URL smoke',
+        initialUrl: url,
+      })
+      return result.tabId
+    },
+    { path: workspacePath, url: sourceUrl },
+  )
+  const browserPage = await browser.view(sourceTabId, sourceUrl)
   assert(sourceTabId, 'source Browser tab is not active')
 
   await page.evaluate((tabId) => window.cclinkStudio.browser.setZoom(tabId, 1), sourceTabId)
@@ -184,7 +140,8 @@ async function main() {
 try {
   await main()
 } finally {
-  await browser?.close().catch(() => {})
-  runRestart('stop')
+  site.close()
+  site.closeAllConnections()
+  await studio.stop()
   if (workspacePath) await rm(workspacePath, { recursive: true, force: true })
 }

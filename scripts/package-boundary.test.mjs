@@ -6,6 +6,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const projectRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
+const source = (file) => readFileSync(join(projectRoot, file), 'utf8')
 const packageJson = JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8'))
 const builderConfig = readFileSync(join(projectRoot, 'electron-builder.yml'), 'utf8')
 const localPackageScript = readFileSync(join(projectRoot, 'scripts', 'package.sh'), 'utf8')
@@ -155,4 +156,169 @@ test('packaged main keeps the utility module used by pairing certificates', () =
   // electron-builder missed this transitive dependency of selfsigned in the pnpm graph.
   // Loading the pairing service then failed before the first window or CDP port existed.
   assert.equal(packageJson.dependencies?.['@peculiar/utils'], '2.0.3')
+})
+
+test('workbench CI and original package checks need no debugging listener or discovery', () => {
+  for (const name of [
+    'local',
+    'ui',
+    'workflow',
+    'restore',
+    'update-recovery',
+    'windows-packaged',
+    'local-tts-packaged',
+  ]) {
+    const script = source('scripts/' + name + '-smoke.mjs')
+    assert.doesNotMatch(
+      script,
+      /DevToolsActivePort|connectOverCDP|DevTools listening|waitForCdpPort|remote-debugging-(port|pipe)/,
+      name,
+    )
+    assert.match(script, name.endsWith('packaged') ? /checkPackage\(/ : /createViewSmokeRuntime\(/)
+  }
+  const packaged =
+    source('scripts/packaged-check.mjs') + source('src/main/runtime/packaged-self-check.ts')
+  assert.doesNotMatch(
+    packaged,
+    /DevToolsActivePort|connectOverCDP|remote-debugging-(port|pipe)|smoke-view-host|startSmokeHost|process\.on\(['"]message|executeJavaScript\(/,
+  )
+  assert.match(source('.github/workflows/ci.yml'), /^ +- run: pnpm verify$/m)
+  assert.match(packageJson.scripts.verify, /&& pnpm test:browser-on-demand$/)
+  assert.match(
+    packageJson.scripts['test:browser-on-demand'],
+    /^vitest run --config scripts\/vite\/vitest-browser-on-demand\.config\.ts /,
+  )
+})
+
+test('development checks use isolated view drivers without debugging endpoints', () => {
+  const commands = [
+    'smoke:local-tts',
+    'smoke:cclink-agent',
+    'smoke:managed-runtime-ui',
+    'smoke:managed-runtime-packaged',
+    'smoke:agent-reply-image',
+    'smoke:cad-script-real',
+    'smoke:part-tab-real',
+    'smoke:work-task-real',
+    'smoke:work-task-board-real',
+    'smoke:work-task-longterm-real',
+    'smoke:browser-host-slot',
+    'smoke:work-task-part-real',
+    'smoke:video-project-folder',
+    'smoke:work-task-video-real',
+    'smoke:altium-preview',
+    'smoke:xlsx-preview',
+    'smoke:media-production',
+    'smoke:tab-recovery',
+    'smoke:tab-conversation',
+    'smoke:tab-two-rows',
+    'smoke:scheduled-tasks',
+    'smoke:scheduled-task-git-sharing',
+    'smoke:detachable-tabs-m1',
+  ]
+  const portDriver =
+    /DevToolsActivePort|DevTools listening|\bconnectOverCDP\b|\/json\/version|remote-debugging-(port|pipe)|waitForCdpPort|runRestart|scripts\/(?:dev|restart)\.sh/
+  for (const name of commands) {
+    const [, file] = assertNodeCommand(packageJson.scripts[name])
+    const script = source(file)
+    assert.doesNotMatch(script, portDriver, name)
+    assert.match(
+      script,
+      name === 'smoke:managed-runtime-packaged'
+        ? /runCopy\(replacementSourceApp, 'app-b'\)/
+        : /createDevelopmentSmoke\(import.meta.url/,
+      name,
+    )
+    assert.match(
+      script,
+      name === 'smoke:managed-runtime-packaged' ? /finally \{/ : /\.launch\(/,
+      name,
+    )
+  }
+  for (const file of ['smoke-view-driver.mjs', 'managed-runtime-fixture.mjs']) {
+    assert.doesNotMatch(source('scripts/' + file), portDriver)
+  }
+  const fixture = source('scripts/managed-runtime-fixture.mjs')
+  assert.match(fixture, /new PlaywrightViewConnection/)
+  assert.doesNotMatch(fixture, /process\.on\(['"]message|executeJavaScript|createServer/)
+  assert.match(source('scripts/smoke-view-host.cjs'), /!app\.isPackaged/)
+  assert.match(source('scripts/smoke-view-offline.cjs'), /Non-loopback socket denied/)
+  function assertNodeCommand(command) {
+    const match = /^node (scripts\/[a-z0-9-]+\.mjs)$/.exec(command)
+    assert(match, command)
+    return match
+  }
+})
+
+test('standalone checks no longer require a Studio debugging endpoint', () => {
+  const standalone = [
+    'scripts/agent-compaction-recovery-smoke.mjs',
+    'scripts/agent-follow-up-smoke.mjs',
+    'scripts/agent-message-images-smoke.mjs',
+    'scripts/agent-message-queue-smoke.mjs',
+    'scripts/agent-prompt-suggestions-smoke.mjs',
+    'scripts/browser-agent-background-smoke.mjs',
+    'scripts/browser-login-entry-smoke.mjs',
+    'scripts/browser-plain-text-link-smoke.mjs',
+    'scripts/conversation-command-smoke.mjs',
+    'scripts/image-save-copy-real-smoke.mjs',
+    'scripts/kicad-board-editor-smoke.mjs',
+    'scripts/kicad-board-perf-smoke.mjs',
+    'scripts/kicad-board-routing-smoke.mjs',
+    'scripts/kicad-p1-smoke.mjs',
+    'scripts/kicad-p2-smoke.mjs',
+    'scripts/kicad-p3-smoke.mjs',
+    'scripts/kicad-p4-smoke.mjs',
+    'scripts/kicad-p5-smoke.mjs',
+    'scripts/kicad-p6-smoke.mjs',
+    'scripts/kicad-schematic-design-smoke.mjs',
+    'scripts/kicad-schematic-editor-smoke.mjs',
+    'scripts/mcp-credential-security-smoke.mjs',
+    'scripts/remote-message-queue-smoke.mjs',
+    'scripts/remote-question-smoke.mjs',
+    'scripts/runtime-resources-ui-smoke.mjs',
+    'scripts/tab-persistence-pin-smoke.mjs',
+    'scripts/update-helper-signed-smoke.mjs',
+    'scripts/update-terminal-smoke.mjs',
+    'scripts/voice-input-smoke.mjs',
+    'scripts/workbench-personalization-smoke.mjs',
+  ]
+  const forbidden =
+    /\bconnectOverCDP\b|DevToolsActivePort|DevTools listening|Debugger listening on|V8_INSPECTOR_PORT|\/json\/version|remote-debugging-(?:port|pipe)|--cdp-url|runRestart|scripts\/(?:restart|dev)\.sh|(?:_?electron|chromium)\.launch\(/
+  assert.equal(new Set(standalone).size, 30)
+  for (const file of standalone) {
+    const script = source(file)
+    assert.doesNotMatch(script, forbidden, file)
+    if (file.endsWith('/update-helper-signed-smoke.mjs')) {
+      assert.match(script, /signed-window\.swift/)
+      assert.match(source('scripts/signed-window.swift'), /AXWebArea/)
+    } else if (file.endsWith('/workbench-personalization-smoke.mjs')) {
+      assert.match(script, /prepareFixtureCopy\(/)
+      const fixed = source('scripts/personalization-fixture.mjs')
+      assert.match(fixed, /new PlaywrightViewConnection/)
+      assert.doesNotMatch(fixed, /process\.on\(['"]message|executeJavaScript|createServer/)
+    } else {
+      assert.match(script, /createDevelopmentSmoke\(import.meta.url/, file)
+      assert.match(script, /\.launch\(/, file)
+    }
+  }
+  for (const file of [
+    'packaged-fixture-copy.mjs',
+    'personalization-fixture.mjs',
+    'signed-window.swift',
+    'smoke-background-fixture.cjs',
+    'smoke-remote-queue-fixture.cjs',
+    'smoke-login-fixture.cjs',
+  ]) {
+    assert.doesNotMatch(source('scripts/' + file), forbidden, file)
+  }
+  const report = execFileSync(
+    process.execPath,
+    ['scripts/browser-on-demand-smoke.cjs', '--inventory'],
+    { cwd: projectRoot, encoding: 'utf8' },
+  )
+  const { driverGroups, portCommands } = JSON.parse(report.slice(report.indexOf('{')))
+  assert.deepEqual(driverGroups.externalPortDriver, [])
+  assert.deepEqual(driverGroups.reviewPortReferences ?? [], [])
+  assert.deepEqual(portCommands, [])
 })

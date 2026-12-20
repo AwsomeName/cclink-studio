@@ -8,6 +8,7 @@
  */
 
 import { agentRuntimeBindingsEqual } from '../../shared/agent-runtime'
+import { onDemandAutomation } from '../playwright/browser-automation-mode'
 import type { SettingsService } from './settings-service'
 import type { AppSettings } from './types'
 import type { AgentCredentialMutation } from '../credentials/credentials-ipc'
@@ -118,7 +119,12 @@ export function registerSettingsIpc(
     },
   )
 
-  /** 获取所有设置 */
+  // 当前进程实际使用的模式与下次启动的偏好可以不同。
+  registerTrustedIpcContract(
+    settingsIpc.getActiveBrowserAutomationMode,
+    trustedRendererGuard,
+    () => (onDemandAutomation ? 'on-demand' : 'legacy-cdp'),
+  )
   registerTrustedIpcContract(settingsIpc.getAll, trustedRendererGuard, () => {
     return settingsService.getAll()
   })

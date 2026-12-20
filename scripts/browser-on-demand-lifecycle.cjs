@@ -198,8 +198,50 @@ module.exports = async function lifecycleTest(fixture, host, checkNoPort, metric
     native.documentGeneration,
   )
   controller.abort()
-  manager.destroyView(never.tabId)
   console.log('PASS never-presented background click without focus transfer')
+
+  // A page that was once visible keeps nonzero dimensions after detaching.
+  // Navigating it can suspend the new document's animation frames on macOS.
+  manager.setRendererProjectionActive(never.tabId)
+  await until(() => !wc.debugger.isAttached(), 'foreground zoom did not finish')
+  manager.setRendererProjectionActive('A')
+  const before = webContents.getFocusedWebContents()
+  const attached = [...host.contentView.children]
+  const initialThrottle = wc.getBackgroundThrottling()
+  const firstOwner = new AbortController()
+  const detachedGrant = { ...a.grant, ...native, signal: firstOwner.signal }
+  const detached = await manager.acquirePlaywrightView(detachedGrant)
+  await manager.navigate(never.tabId, ORIGIN + '/other')
+  const generation = manager.getViewRuntimeIdentity(never.tabId).documentGeneration
+  assert(generation > native.documentGeneration)
+  await wc.executeJavaScript(
+    `window.hits=0;document.querySelector('#edit').addEventListener('click',()=>window.hits++)`,
+  )
+  const exercise = async (grant, count) => {
+    const activePage = await manager.acquirePlaywrightView(grant)
+    const size = await activePage.evaluate(() => [innerWidth, innerHeight])
+    assert(size.every((n) => n > 0))
+    await activePage.locator('#edit').click({ timeout: 3500 })
+    assert.equal(await activePage.evaluate(() => window.hits), count)
+    assert.deepEqual(await activePage.evaluate(() => [innerWidth, innerHeight]), size)
+    assert.equal(manager.getViewRuntimeIdentity(never.tabId).documentGeneration, generation)
+    assert.equal(webContents.getFocusedWebContents(), before)
+    assert.equal(manager.getActiveViewId(), 'A')
+    assert(!manager.isViewVisible(never.tabId))
+    assert.deepEqual(host.contentView.children, attached)
+  }
+  await exercise(detachedGrant, 1)
+  firstOwner.abort()
+  await until(() => detached.isClosed() && !wc.debugger.isAttached(), 'detached grant not released')
+  assert.equal(wc.getBackgroundThrottling(), initialThrottle)
+  await assert.rejects(manager.acquirePlaywrightView(detachedGrant), /授权/)
+  const secondOwner = new AbortController()
+  await exercise({ ...detachedGrant, signal: secondOwner.signal }, 2)
+  secondOwner.abort()
+  assert(!wc.debugger.isAttached())
+  assert.equal(wc.getBackgroundThrottling(), initialThrottle)
+  manager.destroyView(never.tabId)
+  console.log('PASS detached navigation, stable single clicks and reacquisition')
 
   // DevTools has its own inspector session. Neither opening it nor revoking
   // Studio's task grant may close the user's inspector or reload its page.
@@ -253,6 +295,76 @@ module.exports = async function lifecycleTest(fixture, host, checkNoPort, metric
   ])
   assert.equal(duplicate, pageA)
   assert.equal(bridge.getConnectionDiagnostics().pageCount, 2)
+  if (MODE === 'lifecycle') {
+    const stamp = await pageA.evaluate('window.stamp')
+    const paused = Date.now()
+    assert.equal(await pageA.evaluate('fetch("/pause-child").then(r=>r.text())'), 'resumed')
+    assert(Date.now() - paused >= 400)
+    assert.equal(await pageA.evaluate('window.stamp'), stamp)
+    assert.equal(await pageA.inputValue('#draft'), 'draft')
+    assert.equal(await pageB.inputValue('#draft'), 'draft')
+    assert.equal(await manager.acquirePlaywrightView(a.grant), pageA)
+    checkNoPort()
+    console.log('PASS isolated process pause/resume with two active pages')
+  }
+  const recovery = new fixture.BrowserRecoveryHostRegistry(manager)
+  const aux = new BrowserWindow({
+    show: false,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+  })
+  try {
+    await aux.loadURL('about:blank')
+    manager.registerHost('lost', aux, PROFILE)
+    manager.transferViewToHost('A', 'main', 'lost')
+    const doc = await pageA.evaluate('window.stamp')
+    aux.destroy()
+    assert(aux.isDestroyed())
+    const recoveryId = recovery.recover('A', 'lost', PROFILE)
+    assert.deepEqual(manager.unregisterHost('lost'), [])
+    assert.equal(manager.getViewOwnerWindowId('A'), recoveryId)
+    assert.equal(await pageB.inputValue('#draft'), 'draft')
+    recovery.restore('A', 'main')
+    assert(!recovery.has('A'))
+    assert.equal(manager.getViewOwnerWindowId('A'), 'main')
+    assert.equal(await manager.acquirePlaywrightView(a.grant), pageA)
+    assert.equal(await pageA.evaluate('window.stamp'), doc)
+    assert.equal(await pageA.inputValue('#draft'), 'draft')
+    assert.equal(bridge.getConnectionDiagnostics().pageCount, 2)
+    checkNoPort()
+    console.log('PASS lost auxiliary window, recovered original document, independent second page')
+  } finally {
+    recovery.destroy()
+    if (!aux.isDestroyed()) aux.destroy()
+  }
+  // Project C displays exactly the same URL as the background page A, signed in as B.
+  const otherProject = PROFILE + '/other-workspace'
+  const otherTab = { tabId: 'C', profileId: tabs[1].profileId }
+  manager.reconcileViews({ workspaceKey: otherProject, views: [otherTab], activeTabId: null })
+  await manager.createView('C', ORIGIN + '/work', {
+    workspaceKey: otherProject,
+    profileId: otherTab.profileId,
+  })
+  await manager.navigate('C', ORIGIN + '/work')
+  manager.setRendererProjectionActive('C')
+  const c = webContents.fromId(manager.getViewRuntimeIdentity('C').webContentsId)
+  await until(() => !c.debugger.isAttached(), 'project C zoom still active')
+  assert.equal(c.getURL(), pageA.url())
+  assert.equal(await c.executeJavaScript('fetch("/echo").then(r=>r.text())'), 'B')
+  await c.executeJavaScript('draft.value="foreground"')
+  const active = webContents.getFocusedWebContents()
+  await assert.rejects(manager.acquirePlaywrightView({ ...a.grant, workspaceKey: otherProject }))
+  assert.equal(await manager.acquirePlaywrightView(a.grant), pageA)
+  assert.equal(await pageA.evaluate('fetch("/echo").then(r=>r.text())'), 'A')
+  await pageA.fill('#edit', 'background')
+  assert.equal(await pageA.inputValue('#edit'), 'background')
+  assert.equal(await c.executeJavaScript('draft.value+":"+edit.value'), 'foreground:')
+  assert.equal(await pageB.inputValue('#edit'), '')
+  assert.equal(manager.getActiveViewId(), 'C')
+  assert.equal(webContents.getFocusedWebContents(), active)
+  assert(!c.debugger.isAttached())
+  manager.destroyView('C')
+  manager.reconcileViews({ workspaceKey, views: tabs, activeTabId: 'A' })
+  console.log('PASS cross-project same URL, wrong workspace rejected, foreground unchanged')
   await assert.rejects(
     manager.acquirePlaywrightView({
       ...a.grant,
@@ -291,14 +403,36 @@ module.exports = async function lifecycleTest(fixture, host, checkNoPort, metric
   const fresh = await open(rebuilt, 0, false)
   await assert.rejects(rebuilt.acquirePlaywrightView(a.grant), /授权/)
   assert.equal(runtime.playwrightBridge.getConnectionDiagnostics().pageCount, 0)
-  const opening = rebuilt.acquirePlaywrightView(fresh.grant)
-  const rejected = assert.rejects(opening)
-  await stopBrowserAutomation(runtime)
-  await rejected
-  assert(!fresh.wc.debugger.isAttached())
+  const closingAux = new BrowserWindow({
+    show: false,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+  })
+  try {
+    await closingAux.loadURL('about:blank')
+    const sibling = await open(rebuilt, 1, false)
+    rebuilt.registerHost('closing', closingAux, PROFILE)
+    rebuilt.transferViewToHost('B', 'main', 'closing')
+    const bound = await rebuilt.acquirePlaywrightView(sibling.grant)
+    const stopping = runtime.playwrightBridge
+    const waiter = assert.rejects(stopping.waitForDownload(bound, 8000), /下载 Tab 已关闭/)
+    const rejected = assert.rejects(rebuilt.acquirePlaywrightView(fresh.grant))
+    await stopBrowserAutomation(runtime)
+    await Promise.all([rejected, waiter])
+    assert(!fresh.wc.debugger.isAttached())
+    assert(!sibling.wc.debugger.isAttached())
+    assert(bound.isClosed())
+    assert.equal(stopping.getConnectionDiagnostics().pageCount, 0)
+    assert.equal(stopping.getConnectionDiagnostics().reconnectInFlight, false)
+    assert.equal(sibling.wc.getURL(), ORIGIN + '/login')
+    console.log('PASS shutdown cancels main acquisition and auxiliary download wait')
+  } finally {
+    rebuilt.unregisterHost('closing')
+    closingAux.destroy()
+  }
   await stopBrowserAutomation(runtime)
   rebuilt.destroy()
   assert.equal(sessions[0].listenerCount('will-download'), 0)
+  assert.equal(sessions[1].listenerCount('will-download'), 0)
   assert.equal(foreign, 0)
   checkNoPort()
   console.log('RESULT', JSON.stringify(metrics))

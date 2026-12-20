@@ -215,6 +215,7 @@ export interface SettingsApiContract {
   chooseDownloadDirectory(): Promise<DownloadDirectoryChoice>
   getDownloadLocationStatus(): Promise<DownloadLocationStatus>
   revealDownloadDirectory(): Promise<void>
+  getActiveBrowserAutomationMode(): Promise<AppSettings['browserAutomationMode']>
   getAll(): Promise<AppSettings>
   getSecretStatus(): Promise<SettingsSecretStatus>
   set(updates: Partial<AppSettings>): Promise<SettingsOperationResult>
@@ -248,6 +249,9 @@ export const settingsIpc = {
     'settings:getDownloadLocationStatus',
   ),
   revealDownloadDirectory: defineIpcCall<[], void>('settings:revealDownloadDirectory'),
+  getActiveBrowserAutomationMode: defineIpcCall<[], AppSettings['browserAutomationMode']>(
+    'settings:getActiveBrowserAutomationMode',
+  ),
   getAll: defineIpcCall<[], AppSettings>('settings:getAll'),
   getSecretStatus: defineIpcCall<[], SettingsSecretStatus>('settings:getSecretStatus'),
   set: defineIpcCall<[Partial<AppSettings>], SettingsOperationResult>('settings:set'),

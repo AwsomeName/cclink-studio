@@ -1,6 +1,6 @@
 # 浏览器按需接管验收清单
 
-对应[改造计划](../features/browser-on-demand-automation-plan.md)。**以下是切换默认路径前的验收要求。** [单页连接验证](browser-on-demand-stage-0-1.md)、[第 2 阶段生命周期验证](browser-on-demand-stage-2.md)、[第 3 阶段任务与工具验证](browser-on-demand-stage-3.md)、[第 4 阶段页面与会话验证](browser-on-demand-stage-4.md)和[第 5 阶段事务与故障验证](browser-on-demand-stage-5.md)使用隔离环境。[第 6 阶段工作台与切换评估](browser-on-demand-stage-6.md)列出各项已测范围与待验内容。每项分别记录旧版、新版、证据及差异，不把未测记为通过。
+对应[改造计划](../features/browser-on-demand-automation-plan.md)。**源码已默认按需接管，以下清单用于回归和正式制品验收。** [单页连接验证](browser-on-demand-stage-0-1.md)、[第 2 阶段生命周期验证](browser-on-demand-stage-2.md)、[第 3 阶段任务与工具验证](browser-on-demand-stage-3.md)、[第 4 阶段页面与会话验证](browser-on-demand-stage-4.md)和[第 5 阶段事务与故障验证](browser-on-demand-stage-5.md)使用隔离环境。[第 6 阶段工作台与切换评估](browser-on-demand-stage-6.md)列出各项已测范围与待验内容。每项分别记录旧版、新版、证据及差异，不把未测记为通过。
 
 **A12 的断线防重与重启后工作台核验、A13 的 macOS 独立测试包升级回退已通过。** 用 `pnpm smoke:browser-on-demand-installed` 复查 v0.3.21 → 候选 → 原旧包，检查原分区、独立草稿、下载和未知事务。两份测试包均含隔离入口，正式签名制品和人工发布流程仍待验收。 常规回归已包含 `--reset-probe` 的严格断言。服务器在发出响应头前断线，未启用保护的原生对照收到两条 POST，按需发布收到一条。另测同分区并发传输、页面主动重试和超时。详见[第 5 阶段记录](browser-on-demand-stage-5.md)。
 
@@ -8,7 +8,7 @@
 
 - 同一台设备、相同 Electron 和 Playwright 锁定版本、同一源码基线、相同测试数据生成方式。旧版和新版分别启动独立进程与空白 userData。复用已有工具入口、真实 WebContentsView 与 MCP 权限链。只在专门的升级及回退测试中按顺序复用同一个临时 Profile。
 - 本机测试服务仅监听回环地址。两个项目、两个站点、同站两个账号、同 URL 两个独立分区、一个未命名草稿、一个登录后可记录写入次数的表单。提供 HTTP 和本机 HTTPS、跨源 iframe、重定向、弹窗、图片和下载夹具。阻断外部网络，不读取真实凭证、真实浏览器目录或系统钥匙串。全程不使用用户真实账号。
-- 分开验证两种环境。**无端口组**用一次性测试构建的进程间测试指令和原生窗口操作驱动，测试接口不进入发行包。再以无测试入口的打包应用人工复验。**旧脚本对照组**可在隔离测试构建保留外部驱动，禁止用该组证明无端口。不得靠开启生产调试入口修复测试。
+- 分开验证两种环境。**无端口组**用一次性测试构建的进程间测试指令和原生窗口操作驱动，测试进程的控制接口不进入发行包。经确认，安装包可在新建临时目录里执行[固定自检](browser-on-demand-stage-6.md#安装包固定自检)，不接收外部操作指令。再以未启用自检的正常安装包人工复验。**旧脚本对照组**可在隔离测试构建保留外部驱动，禁止用该组证明无端口。不得靠开启生产调试入口修复测试。
 - 开始实现前扫描 `scripts/`、CI 和开发启动器中对 `DevToolsActivePort`、`connectOverCDP`、启动端口日志、Electron 自动化启动参数的依赖。按“控制测试窗口、被测功能、仅日志匹配”分类，登记迁移或保留原因。覆盖跨模块脚本，不能只查名称带 browser 的文件。
 - 每次运行单独记录临时根目录和进程 ID。结束时由 finally 或 trap 先停子进程、再回收目录，核对无遗留。失败留存脱敏日志、版本、最小复现与必要差异，不保存账号数据。
 
@@ -50,6 +50,12 @@
 | A13  | 升级与回退演练，保留同一批模拟账号、下载记录、标签历史和未知结果任务。模拟打包缺失适配文件和不兼容版本                              | 明确失败并保留人工浏览，正常退出后旧构建可读取原数据。新旧路径都不会补发未知动作或清空分区                                                                                    |
 
 ## 四、现有测试怎样接入
+
+运行 `pnpm smoke:browser-on-demand-inventory`，查看 `driverGroups` 和 `portCommands`。后者列出 package.json 命令直接引用的外部端口驱动及在工作流里的直接调用点。扫描不解析间接调用、动态命令和运行条件，实际兼容性以隔离运行结果为准。
+
+[23 个开发命令的迁移和离线结果](browser-on-demand-stage-6.md#开发测试命令的端口依赖)由 `node --test scripts/package-boundary.test.mjs` 检查脚本入口。离线复验示例为 `node scripts/detachable-tabs-m1-smoke.mjs --offline` 和 `node scripts/managed-runtime-ui-smoke.mjs --offline`。使用全新临时 HOME、TMPDIR 和测试资料目录，复验结束后清理。共享驱动接受 `--offline` 或 `npm_config_offline=true`，在测试应用中阻止外部连接及 Agent CLI。真实 Agent 和组件安装命令在未启用离线选项时仍可调用外部依赖。离线时不要执行需要真实 Agent 的业务步骤。
+
+[30 个独立脚本](browser-on-demand-stage-6.md#独立脚本的端口依赖)也纳入同一回归检查。可用 `node scripts/browser-login-entry-smoke.mjs --offline` 验证本地模拟登录与重启。检查 `driverGroups.externalPortDriver`、`portCommands` 均为空，同时检查未分类端口引用。Playwright 自行启动隔离 Electron 的脚本与连接 Studio 常驻端口的脚本分开统计。
 
 | 复用入口                                                                                                                                               | 迁移或补充内容                                                                                                                   |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |

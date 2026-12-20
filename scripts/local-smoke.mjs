@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 import { rmSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createViewSmokeRuntime } from './smoke-view-driver.mjs'
 
-const { logFile, rendererOrigin, runRestart } = createSmokeRuntime(import.meta.url)
+const { launch, stop } = createViewSmokeRuntime(import.meta.url)
 const packageMetadata = JSON.parse(
   await readFile(new URL('../package.json', import.meta.url), 'utf8'),
 )
@@ -28,38 +27,6 @@ function assert(condition, message) {
   if (!condition) throw new Error(message)
 }
 
-async function readLog() {
-  return readFile(logFile, 'utf8').catch(() => '')
-}
-
-async function waitForCdpPort(timeoutMs = 30_000, previousLog = '') {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const completeLog = await readLog()
-    const log =
-      previousLog && completeLog.startsWith(previousLog)
-        ? completeLog.slice(previousLog.length)
-        : completeLog
-    const portMatch =
-      log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//) ||
-      log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)
-    if (portMatch) return portMatch[1]
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`CDP port not found in ${logFile}`)
-}
-
-async function findRendererPage(browser) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 20_000) {
-    const pages = browser.contexts().flatMap((context) => context.pages())
-    const page = pages.find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`))
-    if (page) return page
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`Renderer page ${rendererOrigin}/ not found`)
-}
-
 async function runCheck(name, fn) {
   try {
     const detail = await fn()
@@ -70,13 +37,10 @@ async function runCheck(name, fn) {
 }
 
 async function main() {
-  const initialLog = await readLog()
-  runRestart('restart')
   startedBySmoke = true
 
-  const cdpPort = await waitForCdpPort(60_000, initialLog)
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`)
-  const page = await findRendererPage(browser)
+  const browser = await launch()
+  const page = browser.page
   const rendererDiagnostics = []
   page.on('pageerror', (error) => rendererDiagnostics.push(`pageerror: ${error.message}`))
   page.on('console', (message) => {
@@ -350,7 +314,7 @@ async function main() {
   await browser.close()
 
   const failed = results.filter((result) => result.status === 'fail')
-  if (startedBySmoke && !keepRunning) runRestart('stop')
+  if (startedBySmoke && !keepRunning) await stop()
   if (tempWorkspaceDir) rmSync(tempWorkspaceDir, { recursive: true, force: true })
   if (failed.length > 0) {
     console.error(`\nLocal smoke failed: ${failed.length}/${results.length}`)
@@ -359,10 +323,10 @@ async function main() {
   console.log(`\nLocal smoke passed: ${results.length}/${results.length}`)
 }
 
-main().catch((error) => {
+main().catch(async (error) => {
   if (startedBySmoke && !keepRunning) {
     try {
-      runRestart('stop')
+      await stop()
     } catch {
       // best effort cleanup
     }

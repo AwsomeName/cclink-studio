@@ -4,17 +4,16 @@
 // Turn 1 creates a part, turn 2 revises it; Studio's own confirmation button is clicked,
 // and the version chain on disk plus the auto-opened model tab are checked.
 import { mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
-import { tmpdir, homedir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn } from 'node:child_process'
-import { openSync, closeSync } from 'node:fs'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), 'studio-cad-script-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(44500 + Math.floor(Math.random() * 1000))
-const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
-const workspace = await mkdtemp(join(homedir(), '.cclink-studio-cad-script-smoke-'))
+const studio = createDevelopmentSmoke(import.meta.url, { requires: 'agent' })
+const { runDir } = studio
+const workspace = await mkdtemp(join(studio.home, '.cclink-studio-cad-script-smoke-'))
 const userData = join(runDir, 'user-data')
 await mkdir(userData)
 await writeFile(
@@ -30,8 +29,6 @@ const assert = (value, message) => {
   if (!value) throw new Error(message)
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-let child
-let browser
 let page
 const observed = { confirmations: [], turns: [] }
 
@@ -120,38 +117,7 @@ async function runTurn(text, expectedVersions) {
 }
 
 try {
-  const fd = openSync(logFile, 'w')
-  try {
-    child = spawn('bash', ['scripts/dev.sh'], {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-        CCLINK_STUDIO_RENDERER_PORT: new URL(rendererOrigin).port,
-      },
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-  } finally {
-    closeSync(fd)
-  }
-  const deadline = Date.now() + 90_000
-  while (Date.now() < deadline) {
-    const log = await readFile(logFile, 'utf8').catch(() => '')
-    const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
-    if (match) {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${match[1]}`)
-      page = browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(rendererOrigin))
-      if (page) break
-      await browser.close()
-    }
-    await sleep(300)
-  }
-  assert(page, 'Studio renderer did not start')
+  page = (await studio.launch()).page
   await page.setViewportSize({ width: 1600, height: 1000 }).catch(() => {})
   await page.waitForSelector('.main-window', { timeout: 30_000 })
   await page.evaluate(
@@ -205,14 +171,5 @@ try {
   console.error(JSON.stringify({ ok: false, error: error.message, runDir, workspace }))
   process.exitCode = 1
 } finally {
-  await browser?.close().catch(() => {})
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(1000)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
+  await studio.stop()
 }

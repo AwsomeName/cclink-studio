@@ -1,53 +1,15 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { openSync, closeSync } from 'node:fs'
-import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
+import { mkdir, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { homedir } from 'node:os'
 import { createServer } from 'node:http'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 import { createFromTabMenu } from './tab-create-menu.mjs'
 
 // Isolated userData and local fixture server; never uses the user's websites or login state.
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR ??= `/tmp/cclink-tab-pin-smoke-${Date.now()}`
-process.env.CCLINK_STUDIO_SCREEN_NAME ??= `cclink-tab-pin-${Date.now()}`
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= '39871'
-const runtime = createSmokeRuntime(import.meta.url)
-let child
-async function startApp() {
-  const fd = openSync(runtime.logFile, 'w')
-  child = spawn('bash', ['scripts/dev.sh'], {
-    cwd: runtime.rootDir,
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '',
-      CCLINK_STUDIO_TEST_USER_DATA_PATH: join(runtime.runDir, 'user-data'),
-      CCLINK_STUDIO_RENDERER_PORT: '39871',
-    },
-    detached: true,
-    stdio: ['ignore', fd, fd],
-  })
-  closeSync(fd)
-}
-async function stopApp() {
-  if (!child) return
-  const exited = new Promise((resolve) => child.once('exit', resolve))
-  try {
-    process.kill(-child.pid, 'SIGTERM')
-  } catch {
-    return
-  }
-  await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 3000))])
-  try {
-    process.kill(-child.pid, 'SIGKILL')
-  } catch {
-    /* already exited */
-  }
-  child = null
-}
-const fixtureDir = join(homedir(), `.cclink-tab-pin-smoke-${Date.now()}`)
+const runtime = createDevelopmentSmoke(import.meta.url)
+const fixtureDir = join(runtime.home, 'projects')
 const a = join(fixtureDir, 'workspace-a')
 const b = join(fixtureDir, 'workspace-b')
 const server = createServer((req, res) => {
@@ -64,31 +26,10 @@ const url = `http://127.0.0.1:${server.address().port}`
 let browser
 let page
 async function connect() {
-  const deadline = Date.now() + 60000
-  while (Date.now() < deadline) {
-    const log = await readFile(runtime.logFile, 'utf8').catch(() => '')
-    const port = [...log.matchAll(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//g)].at(-1)?.[1]
-    if (port) {
-      try {
-        browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-        page = browser
-          .contexts()
-          .flatMap((ctx) => ctx.pages())
-          .find((candidate) => candidate.url().startsWith(runtime.rendererOrigin))
-        if (page) {
-          await page.waitForSelector('.main-window', { timeout: 20000 })
-          const closeFirstUse = page.getByRole('button', { name: '关闭首次使用' })
-          if (await closeFirstUse.isVisible()) await closeFirstUse.click()
-          return
-        }
-        await browser.close()
-      } catch {
-        /* startup retry */
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`Renderer unavailable: ${runtime.logFile}`)
+  browser = await runtime.launch()
+  page = browser.page
+  const first = page.getByRole('button', { name: '关闭首次使用' })
+  if (await first.isVisible()) await first.click()
 }
 async function openWorkspace(path) {
   await page.evaluate(async (path) => {
@@ -152,7 +93,6 @@ try {
       ),
     }),
   )
-  await startApp()
   await connect()
   await openWorkspace(a)
   const opened = await page.evaluate(
@@ -169,25 +109,13 @@ try {
   assert.equal(opened.saveable, true, opened.error)
   const id = opened.tabId
   await waitForFixturePage(id, `${url}/`)
-  await browser.close()
-  await connect()
-  let webPage = browser
-    .contexts()
-    .flatMap((ctx) => ctx.pages())
-    .find((candidate) => candidate.url().startsWith(url))
-  assert(
-    webPage,
-    `real Browser WebContentsView created: ${browser
-      .contexts()
-      .flatMap((ctx) => ctx.pages())
-      .map((p) => p.url())
-      .join(', ')}`,
-  )
+  let webPage = await browser.view(id, url + '/')
   await webPage.goto(`${url}/next`)
   assert(
     (await webPage.evaluate(() => document.cookie)).includes('tab_restore=kept'),
     'fixture cookie exists before restart',
   )
+  await browser.fixture('releasePage', id)
   const binding = (await tabSnapshot()).find((tab) => tab.id === id)
   // Verify the original bug without pinning first.
   await openWorkspace(b)
@@ -284,17 +212,9 @@ try {
   assert((await tabSnapshot()).some((tab) => tab.id === id && tab.pinned))
   console.log('PASS browser and editor pin through real context menus; bulk close protects pins')
   await flush()
-  const appExited = new Promise((resolve) => child.once('exit', resolve))
-  await page.evaluate(() => window.cclinkStudio.window.requestClose()).catch(() => {})
-  await Promise.race([
-    appExited,
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('App did not close gracefully')), 15000),
-    ),
-  ])
-  await browser.close()
-  await stopApp()
-  await startApp()
+  const closed = await page.evaluate(() => window.cclinkStudio.window.requestClose())
+  assert(closed.success, 'Trusted request to close the main window was refused')
+  await browser.waitForExit()
   await connect()
   await page.locator(`[data-workbench-tab-id="${id}"].pinned`).waitFor({ timeout: 20000 })
   assert.equal(
@@ -306,12 +226,7 @@ try {
   assert.deepEqual(restored.webResourceDraftRef, binding.webResourceDraftRef)
   await page.locator(`[data-workbench-tab-id="${id}"]`).click()
   await waitForFixturePage(id, `${url}/next`)
-  await browser.close()
-  await connect()
-  webPage = browser
-    .contexts()
-    .flatMap((ctx) => ctx.pages())
-    .find((candidate) => candidate.url() === `${url}/next`)
+  webPage = await browser.view(id, url + '/next')
   assert(webPage, 'restored real browser page')
   await webPage.waitForLoadState('domcontentloaded')
   assert(
@@ -330,8 +245,7 @@ try {
   console.log('PASS unpin persists on workspace round trip')
   console.log(`Evidence: ${runtime.runDir}`)
 } finally {
-  await browser?.close().catch(() => {})
-  await stopApp()
+  await runtime.stop()
   server.close()
   await rm(fixtureDir, { recursive: true, force: true })
 }

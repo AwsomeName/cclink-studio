@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createViewSmokeRuntime } from './smoke-view-driver.mjs'
 
 process.env.CCLINK_STUDIO_UPDATE_CURRENT_VERSION = '1.0.0'
 
-const { logFile, rendererOrigin, runDir, runRestart } = createSmokeRuntime(import.meta.url)
+const { runDir, launch, stop } = createViewSmokeRuntime(import.meta.url)
 const userDataPath = join(runDir, 'user-data')
 const cacheRoot = join(userDataPath, 'updates')
 const releaseDirectory = join(cacheRoot, '1.2.3-arm64-smoke')
@@ -52,12 +51,9 @@ async function main() {
     { mode: 0o600 },
   )
 
-  const initialLog = await readFile(logFile, 'utf8').catch(() => '')
-  runRestart('restart')
-  const cdpPort = await waitForCdpPort(30_000, initialLog)
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`)
+  const browser = await launch()
   try {
-    const page = await findRendererPage(browser)
+    const page = browser.page
     await page.waitForSelector('.main-window', { timeout: 30_000 })
     const updateButton = page.locator('[title="检查和下载 CCLink Studio 更新"]')
     await updateButton.waitFor({ state: 'visible', timeout: 10_000 })
@@ -105,7 +101,7 @@ async function main() {
     await checkBackgroundInstallation(page, panel)
   } finally {
     await browser.close()
-    runRestart('stop')
+    await stop()
     await rm(userDataPath, { recursive: true, force: true })
   }
 }
@@ -185,43 +181,13 @@ function stableStringify(value) {
   return JSON.stringify(value)
 }
 
-async function waitForCdpPort(timeoutMs = 30_000, previousLog = '') {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const completeLog = await readFile(logFile, 'utf8').catch(() => '')
-    const log =
-      previousLog && completeLog.startsWith(previousLog)
-        ? completeLog.slice(previousLog.length)
-        : completeLog
-    const match =
-      log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//) ||
-      log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)
-    if (match) return match[1]
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`CDP port not found in ${logFile}`)
-}
-
-async function findRendererPage(browser) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 20_000) {
-    const page = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`))
-    if (page) return page
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`Renderer page ${rendererOrigin}/ not found`)
-}
-
 function assert(condition, message) {
   if (!condition) throw new Error(message)
 }
 
 main().catch(async (error) => {
   try {
-    runRestart('stop')
+    await stop()
   } catch {
     // Best effort process cleanup.
   }

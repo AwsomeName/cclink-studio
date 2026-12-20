@@ -9,6 +9,15 @@ module.exports = async function testTasks({ fixture, runtime, host, a, b, tabs, 
   const { PROFILE, ORIGIN } = process.env
   const { browserManager: manager, browserTaskRuntime: tasks, playwrightBridge: bridge } = runtime
   const originalDialogs = b.wc.rawListeners('-run-dialog')
+  const [nativeDialog] = a.wc.rawListeners('-run-dialog')
+  let foregroundNativePrompts = 0
+  // Observe the real Electron handler. An explicitly awaited dialog must
+  // have one respondent, even if the native prompt would close very quickly.
+  a.wc.off('-run-dialog', nativeDialog)
+  a.wc.on('-run-dialog', function observe(details, answer) {
+    foregroundNativePrompts++
+    return nativeDialog.call(this, details, answer)
+  })
   const files = new fixture.FileService({ getActiveWorkspace: () => PROFILE })
   const service = { resolveAccountIdByProfile: () => null }
   const module = new fixture.BrowserToolModule(bridge, tasks, manager, service, null, files)
@@ -287,6 +296,8 @@ module.exports = async function testTasks({ fixture, runtime, host, a, b, tabs, 
     const confirmed = a.wc.executeJavaScript('confirm("local fixture")')
     assert.equal((await dialog).type, 'confirm')
     assert.equal(await confirmed, false)
+    assert.equal(foregroundNativePrompts, 0, 'native handler raced explicit handle_dialog')
+    console.log('PASS foreground explicit dialog has one respondent')
     const popupWait = act('wait_for_popup', { timeout: 8000 })
     await until(() => working(taskA, 'waitForPopup'), 'popup not waiting')
     await a.wc.executeJavaScript('void window.open("/other","_blank")')

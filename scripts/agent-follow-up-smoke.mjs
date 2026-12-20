@@ -1,12 +1,9 @@
 #!/usr/bin/env node
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn } from 'node:child_process'
-import { openSync, closeSync } from 'node:fs'
-import { chromium } from 'playwright-core'
 import { startTestHost, checkTestHost } from './agent-follow-up-host.mjs'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 // Isolated Electron using the selected local runtime. No Runtime stubs.
 // Default: stop and replace. --supplement: Cmd/Ctrl+Enter steers the same Run.
@@ -19,15 +16,15 @@ const runtimeKind = process.argv.includes('--codex')
 const editor = process.argv.includes('--editor')
 const workbench = process.argv.includes('--workbench')
 const center = process.argv.includes('--center')
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(homedir(), '.studio-follow-up-'))
+process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), '.studio-follow-up-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(43500 + Math.floor(Math.random() * 1000))
-const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
-const workspace = join(runDir, 'workspace')
+const studio = createDevelopmentSmoke(import.meta.url, { requires: 'agent' })
+const { runDir } = studio
+const workspace = join(studio.home, 'workspace')
 console.log(JSON.stringify({ runDir, runtimeKind }))
 const userData = join(runDir, 'user-data')
+if (studio.offline) throw Error('Follow-up requires a live runtime')
 let host
-let child
-let browser
 let page
 const id = 'follow-up-smoke'
 const assert = (value, message) => {
@@ -64,37 +61,7 @@ try {
   )
   if (process.env.STUDIO_TEST_HOST_RUNTIME)
     host = await startTestHost(runDir, userData, process.env.STUDIO_TEST_HOST_RUNTIME)
-  const fd = openSync(logFile, 'w')
-  try {
-    child = spawn('bash', ['scripts/dev.sh'], {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-        CCLINK_STUDIO_RENDERER_PORT: new URL(rendererOrigin).port,
-      },
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-  } finally {
-    closeSync(fd)
-  }
-  const deadline = Date.now() + 60000
-  while (Date.now() < deadline) {
-    const log = await readFile(logFile, 'utf8').catch(() => '')
-    const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
-    if (match) {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${match[1]}`)
-      page = browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(rendererOrigin))
-      if (page) break
-      await browser.close()
-    }
-    await new Promise((resolve) => setTimeout(resolve, 300))
-  }
+  page = (await studio.launch()).page
   assert(page, 'Studio renderer did not start')
   await page.waitForSelector('.main-window', { timeout: 30000 })
   await page
@@ -348,16 +315,7 @@ try {
   console.error(JSON.stringify({ ok: false, error: error.message, state, runDir }))
   process.exitCode = 1
 } finally {
-  await browser?.close().catch(() => {})
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
+  await studio.stop()
   await host?.stop()
   await rm(runDir, { force: true, recursive: true, maxRetries: 3 })
 }

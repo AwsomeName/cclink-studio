@@ -1,18 +1,15 @@
 #!/usr/bin/env node
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { openSync, closeSync } from 'node:fs'
-import { spawn } from 'node:child_process'
 import { join } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
 
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR ??= `/tmp/cclink-media-workflow-${Date.now()}`
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
+
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= '39874'
-const { rootDir, runDir, logFile, rendererOrigin } = createSmokeRuntime(import.meta.url)
-const workspacePath = await mkdtemp(join(rootDir, '.tmp-media-smoke-'))
+const studio = createDevelopmentSmoke(import.meta.url)
+const { runDir } = studio
+const workspacePath = await mkdtemp(join(studio.home, 'media-smoke-'))
 const sourcePath = join(workspacePath, 'launch.md')
 let browser = null
-let child
 
 async function startApp() {
   await mkdir(join(runDir, 'user-data'), { recursive: true })
@@ -41,72 +38,10 @@ async function startApp() {
       },
     }),
   )
-  const fd = openSync(logFile, 'w')
-  child = spawn('bash', ['scripts/dev.sh'], {
-    cwd: rootDir,
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '',
-      CCLINK_STUDIO_TEST_USER_DATA_PATH: join(runDir, 'user-data'),
-      CCLINK_STUDIO_RENDERER_PORT: process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT,
-    },
-    detached: true,
-    stdio: ['ignore', fd, fd],
-  })
-  closeSync(fd)
-}
-
-async function stopApp() {
-  if (!child) return
-  try {
-    process.kill(-child.pid, 'SIGTERM')
-  } catch {
-    return
-  }
-  await new Promise((resolve) => setTimeout(resolve, 1000))
-  try {
-    process.kill(-child.pid, 'SIGKILL')
-  } catch {
-    /* already exited */
-  }
 }
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
-}
-
-async function readLog() {
-  return readFile(logFile, 'utf8').catch(() => '')
-}
-
-async function waitForCdpPort(previousLog, timeoutMs = 30_000) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const completeLog = await readLog()
-    const log =
-      previousLog && completeLog.startsWith(previousLog)
-        ? completeLog.slice(previousLog.length)
-        : completeLog
-    const match =
-      log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//) ||
-      log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)
-    if (match) return match[1]
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error('CDP port not found')
-}
-
-async function findRendererPage() {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 20_000) {
-    const page = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`))
-    if (page) return page
-    await new Promise((resolve) => setTimeout(resolve, 300))
-  }
-  throw new Error('renderer page not found')
 }
 
 try {
@@ -114,11 +49,9 @@ try {
     sourcePath,
     '# CCLink Studio 新品发布\n\n更快地整理本地资料，生成可审计的宣发内容。\n\n所有本地能力免登录使用。\n',
   )
-  const initialLog = await readLog()
   await startApp()
-  const port = await waitForCdpPort(initialLog)
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  const page = await findRendererPage()
+  browser = await studio.launch()
+  const { page } = browser
   await page.setViewportSize({ width: 1440, height: 920 })
   await page.waitForSelector('.main-window', { timeout: 30_000 })
 
@@ -425,10 +358,7 @@ try {
     `Media workflow smoke passed: independent narration edit/reorder/delete/confirm/reopen, persisted candidate fixture adoption/staleness, 3 disabled skeleton pages, responsive screenshots, and legacy media regression. No live model call. Screenshots: ${runDir}`,
   )
 } catch (error) {
-  const failedPage = browser
-    ?.contexts()
-    .flatMap((context) => context.pages())
-    .find((page) => page.url().startsWith(rendererOrigin))
+  const failedPage = browser?.page
   if (failedPage) {
     await failedPage
       .screenshot({ path: join(runDir, 'media-workflow-failed.png') })
@@ -443,7 +373,6 @@ try {
   console.error(`Smoke evidence: ${runDir}`)
   throw error
 } finally {
-  await browser?.close().catch(() => undefined)
-  await stopApp()
+  await studio.stop()
   await rm(workspacePath, { recursive: true, force: true })
 }

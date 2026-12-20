@@ -1,14 +1,11 @@
 #!/usr/bin/env node
 import { openAffairHistory, openPanelCommand, sidebarEntry } from './sidebar-entry-lib.mjs'
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createViewSmokeRuntime } from './smoke-view-driver.mjs'
 import {
   checkBrowserToolbar,
   openBrowserAddressInput,
@@ -16,8 +13,16 @@ import {
 } from './browser-toolbar-check.mjs'
 import { createFromTabMenu } from './tab-create-menu.mjs'
 
-const { rootDir, runDir, logFile, rendererOrigin, runRestart } = createSmokeRuntime(import.meta.url)
-const smokeFixtureRoot = join(homedir(), `.cclink-studio-ui-smoke-${new URL(rendererOrigin).port}`)
+const {
+  rootDir: sourceRoot,
+  rendererOrigin,
+  runDir,
+  home,
+  launch,
+  stop,
+} = createViewSmokeRuntime(import.meta.url)
+const smokeFixtureRoot = join(home, `.cclink-studio-ui-smoke-${new URL(rendererOrigin).port}`)
+const rootDir = join(smokeFixtureRoot, 'repository')
 const workspaceFixtureRoot = join(smokeFixtureRoot, 'projects')
 const keepRunning = process.argv.includes('--keep-running')
 const agentPanelOnly = process.argv.includes('--agent-panel-only')
@@ -161,38 +166,6 @@ function readPngDimensions(dataUrl) {
   const bytes = Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64')
   assert(bytes.length >= 24, 'browser capture PNG is truncated')
   return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
-}
-
-async function readLog() {
-  return readFile(logFile, 'utf8').catch(() => '')
-}
-
-async function waitForCdpPort(timeoutMs = 45_000, previousLog = '') {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const completeLog = await readLog()
-    const log =
-      previousLog && completeLog.startsWith(previousLog)
-        ? completeLog.slice(previousLog.length)
-        : completeLog
-    const portMatch =
-      log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//) ||
-      log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)
-    if (portMatch) return portMatch[1]
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`CDP port not found in ${logFile}`)
-}
-
-async function findRendererPage(browser) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 20_000) {
-    const pages = browser.contexts().flatMap((context) => context.pages())
-    const page = pages.find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`))
-    if (page) return page
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`Renderer page ${rendererOrigin}/ not found`)
 }
 
 async function runCheck(name, fn, options = {}) {
@@ -387,26 +360,30 @@ async function runGit(cwd, args) {
   return execFileAsync('git', args, { cwd, encoding: 'utf8' })
 }
 
-/**
- * Pages left by an earlier run change which login a new page reuses, so every run starts clean.
- * Project state is stored per identity: only this smoke profile's own files are removed, never
- * those of a real Studio profile that has the same project open.
- */
+// Keep Git, upload and relocation operations away from the checkout.
 async function clearPreviousRun() {
-  runRestart('stop')
-  const userDataPath = join(runDir, 'user-data')
-  const localId = await readFile(join(userDataPath, 'local-identity.json'), 'utf8')
-    .then((value) => JSON.parse(value).identity?.localId)
-    .catch(() => null)
-  if (localId) {
-    const owner = createHash('sha256').update(`local:${localId}`).digest('hex').slice(0, 16)
-    for (const suffix of ['.json', '.json.bak', '.conversations'])
-      await rm(join(rootDir, '.cclink-studio', 'state', `${owner}${suffix}`), {
-        recursive: true,
-        force: true,
-      })
-  }
-  await rm(userDataPath, { recursive: true, force: true })
+  await stop()
+  await rm(join(runDir, 'user-data'), { recursive: true, force: true })
+  await rm(smokeFixtureRoot, { recursive: true, force: true })
+  const fixtures = 'scripts/fixtures/pptx-preview'
+  await mkdir(join(rootDir, fixtures), { recursive: true })
+  await copyFile(
+    join(sourceRoot, fixtures, 'three-slides.pptx'),
+    join(rootDir, fixtures, 'three-slides.pptx'),
+  )
+  await runGit(rootDir, ['init', '-b', 'main'])
+  await writeFile(join(rootDir, 'README.md'), '# Test project\n')
+  await runGit(rootDir, ['add', 'README.md'])
+  await runGit(rootDir, [
+    '-c',
+    'user.name=UI Smoke',
+    '-c',
+    'user.email=ui@example.test',
+    'commit',
+    '-m',
+    'initial',
+  ])
+  await writeFile(join(rootDir, 'README.md'), '# Edited test project\n')
 }
 
 async function prepareSmokeWorkspaceCapabilities() {
@@ -455,13 +432,10 @@ async function prepareSmokeWorkspaceCapabilities() {
 async function main() {
   await clearPreviousRun()
   await prepareSmokeWorkspaceCapabilities()
-  const initialLog = await readLog()
-  runRestart('restart')
   startedBySmoke = true
 
-  const cdpPort = await waitForCdpPort(45_000, initialLog)
-  let browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`)
-  let page = await findRendererPage(browser)
+  let browser = await launch()
+  let page = browser.page
   await page.setViewportSize({ width: 1440, height: 920 })
   await page.waitForLoadState('domcontentloaded')
   await page.waitForSelector('.main-window', { timeout: uiReadyTimeoutMs })
@@ -1011,23 +985,7 @@ async function main() {
           { tabId, expectedUrl: uploadUrl },
           { timeout: uiReadyTimeoutMs },
         )
-        let browserViewPage = null
-        const claimDeadline = Date.now() + uiReadyTimeoutMs
-        while (!browserViewPage && Date.now() < claimDeadline) {
-          browserViewPage =
-            browser
-              .contexts()
-              .flatMap((context) => context.pages())
-              .find((candidate) => candidate.url().startsWith(uploadUrl)) ?? null
-          if (!browserViewPage) await new Promise((resolve) => setTimeout(resolve, 250))
-        }
-        assert(
-          browserViewPage,
-          `real Browser WebContentsView page was not claimed over CDP: ${browser
-            .contexts()
-            .flatMap((context) => context.pages().map((candidate) => candidate.url()))
-            .join(', ')}`,
-        )
+        const browserViewPage = await browser.view(tabId, uploadUrl)
         await browserViewPage.locator('#file-upload').setInputFiles(uploadFixture)
         await browserViewPage.waitForFunction(
           (expected) => document.querySelector('#uploaded-name')?.textContent === expected,
@@ -1097,12 +1055,9 @@ async function main() {
         )
         assert(prepared.persistence.success && prepared.tabId, 'stale source tab was not persisted')
 
-        await browser.close()
-        const restartLog = await readLog()
-        runRestart('restart')
-        const restartedCdpPort = await waitForCdpPort(45_000, restartLog)
-        browser = await chromium.connectOverCDP(`http://127.0.0.1:${restartedCdpPort}`)
-        page = await findRendererPage(browser)
+        await browser.interrupt()
+        browser = await launch()
+        page = browser.page
         await page.setViewportSize({ width: 1440, height: 920 })
         await page.waitForLoadState('domcontentloaded')
         await page.waitForSelector('.main-window', { timeout: uiReadyTimeoutMs })
@@ -1831,7 +1786,7 @@ async function main() {
     await browser.close()
     await stopWebFixture()
     const failed = results.filter((result) => result.status === 'fail')
-    if (startedBySmoke && !keepRunning) runRestart('stop')
+    if (startedBySmoke && !keepRunning) await stop()
     if (failed.length > 0) {
       console.error(`\nAgent Panel UI smoke failed: ${failed.length}/${results.length}`)
       process.exit(1)
@@ -2879,18 +2834,10 @@ async function main() {
     const draftBrowser = await openedDraft.jsonValue()
     await openedDraft.dispose()
 
-    const sourcePage = await (async () => {
-      const startedAt = Date.now()
-      while (Date.now() - startedAt < 10_000) {
-        const candidate = browser
-          .contexts()
-          .flatMap((context) => context.pages())
-          .find((item) => item.url() === `${webFixtureOrigin}/login-popup-source`)
-        if (candidate) return candidate
-        await new Promise((resolve) => setTimeout(resolve, 100))
-      }
-      throw new Error('embedded browser fixture page was not found over CDP')
-    })()
+    const sourcePage = await browser.view(
+      draftBrowser.tabId,
+      webFixtureOrigin + '/login-popup-source',
+    )
     await sourcePage.locator('#open-login').click()
     const popupTab = await waitForAsyncFunction(
       page,
@@ -2916,18 +2863,7 @@ async function main() {
     assert(popup?.profileId === draftBrowser.profileId, 'login popup replaced the source Profile')
     assert(popup?.draftId === draftBrowser.draftId, 'login popup lost the source account draft')
 
-    const popupPage = await (async () => {
-      const startedAt = Date.now()
-      while (Date.now() - startedAt < 10_000) {
-        const candidate = browser
-          .contexts()
-          .flatMap((context) => context.pages())
-          .find((item) => item.url() === `${webFixtureOrigin}/login-popup-target`)
-        if (candidate) return candidate
-        await new Promise((resolve) => setTimeout(resolve, 100))
-      }
-      throw new Error('embedded login popup page was not found over CDP')
-    })()
+    const popupPage = await browser.view(popup.tabId, webFixtureOrigin + '/login-popup-target')
     const pageInstanceMarker = `account-save-instance-${Date.now()}`
     await popupPage.evaluate((marker) => {
       window.__cclinkAccountSaveInstance = marker
@@ -3316,13 +3252,25 @@ async function main() {
       if (!tabId) throw new Error('no active Browser Tab for fit-width reload regression')
       const before = await window.cclinkStudio.browser.getRuntimeDiagnostics(tabId)
       await window.cclinkStudio.browser.reload(tabId)
-      return { tabId, previousClaimAt: before.lastClaim?.timestamp ?? 0 }
+      return {
+        tabId,
+        id: before.webContentsId,
+        url: before.visibleUrl,
+        generation: before.fitWidth?.documentGeneration ?? 0,
+      }
     })
     await waitForAsyncFunction(
       page,
-      async ({ tabId, previousClaimAt }) => {
+      async ({ tabId, id, url, generation }) => {
         const diagnostic = await window.cclinkStudio.browser.getRuntimeDiagnostics(tabId)
-        return (diagnostic.lastClaim?.timestamp ?? 0) > previousClaimAt
+        // Reload is a document change. In passive browsing there is no Playwright claim.
+        return (
+          diagnostic.webContentsId === id &&
+          diagnostic.visibleUrl === url &&
+          diagnostic.fitWidth?.documentGeneration > generation &&
+          diagnostic.automationConnection?.mode === 'on-demand' &&
+          diagnostic.playwrightTabId === null
+        )
       },
       reloadTarget,
       { timeout: 10_000 },
@@ -3533,16 +3481,14 @@ async function main() {
         const { useFsStore } = await import('/src/stores/fs-store.ts')
         return useFsStore.getState().openRecentWorkspace(workspacePath)
       }, rootDir)
-      await rm(secondProjectPath, { recursive: true, force: true })
       await ensureActivityPanel(page, 'operations', '网站与账号')
     }
 
+    // The old workspace can still flush project metadata during shutdown.
     await browser.close()
-    const resourceRestartLog = await readLog()
-    runRestart('restart')
-    const restartedCdpPort = await waitForCdpPort(45_000, resourceRestartLog)
-    browser = await chromium.connectOverCDP(`http://127.0.0.1:${restartedCdpPort}`)
-    page = await findRendererPage(browser)
+    await rm(secondProjectPath, { recursive: true, force: true, maxRetries: 4 })
+    browser = await launch()
+    page = browser.page
     await page.setViewportSize({ width: 1440, height: 920 })
     await page.waitForLoadState('domcontentloaded')
     await page.waitForSelector('.main-window', { timeout: uiReadyTimeoutMs })
@@ -3641,11 +3587,8 @@ async function main() {
       )
 
       await browser.close()
-      const affairRestartLog = await readLog()
-      runRestart('restart')
-      const restartedCdpPort = await waitForCdpPort(45_000, affairRestartLog)
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${restartedCdpPort}`)
-      page = await findRendererPage(browser)
+      browser = await launch()
+      page = browser.page
       await page.setViewportSize({ width: 1440, height: 920 })
       await page.waitForLoadState('domcontentloaded')
       await page.waitForSelector('.main-window', { timeout: uiReadyTimeoutMs })
@@ -4013,7 +3956,20 @@ async function main() {
       },
       { tabId: activeBrowserTabId, url: recentUrl },
       { timeout: 10_000 },
-    )
+    ).catch(async (error) => {
+      const state = await page.evaluate(async (id) => {
+        const { useBrowserStore } = await import('/src/stores/browser-store.ts')
+        const runtime = await window.cclinkStudio.browser.getRuntimeDiagnostics(id)
+        const tab = useBrowserStore.getState().tabs[id]
+        return {
+          url: tab?.url,
+          visible: runtime.visibleUrl,
+          navigation: tab?.navigation,
+          active: (await window.cclinkStudio.browser.getActiveViewId()) === id,
+        }
+      }, activeBrowserTabId)
+      throw new Error(error.message + ' ' + JSON.stringify(state))
+    })
     await waitForAsyncFunction(
       page,
       async (tabId) => {
@@ -4186,7 +4142,7 @@ async function main() {
 
   const failed = results.filter((result) => result.status === 'fail')
   const skipped = results.filter((result) => result.status === 'skip')
-  if (startedBySmoke && !keepRunning) runRestart('stop')
+  if (startedBySmoke && !keepRunning) await stop()
   if (!keepRunning) await rm(smokeFixtureRoot, { recursive: true, force: true })
   if (failed.length > 0) {
     console.error(
@@ -4205,7 +4161,7 @@ main().catch(async (error) => {
   }
   if (startedBySmoke && !keepRunning) {
     try {
-      runRestart('stop')
+      await stop()
     } catch {
       // best effort cleanup
     }

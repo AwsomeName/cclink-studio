@@ -189,7 +189,8 @@ export async function checkBrowserToolbar({
     })
     assert(geometry.site.width >= 60, `site name squeezed: ${JSON.stringify(geometry)}`)
     assert(geometry.more.right <= geometry.toolbar.right + 1, 'toolbar controls overflow')
-    if (compact) assert(geometry.actions.right <= geometry.toolbar.x + 1, 'toolbar overlaps new actions')
+    if (compact)
+      assert(geometry.actions.right <= geometry.toolbar.x + 1, 'toolbar overlaps new actions')
     assert(geometry.actions.right <= geometry.bar.right + 1, 'new actions overflow tab bar')
     assert(await actions.isVisible(), 'creation entry hidden')
     const collapsedLayout = await checkBounds()
@@ -230,11 +231,12 @@ export async function checkBrowserToolbar({
       .screenshot({ path: join(evidenceDir, `save-${viewportWidth}.png`) })
     await page.keyboard.press('Escape')
     await page.locator('.browser-resource-save').waitFor({ state: 'hidden' })
-    assert(
-      await page
-        .getByRole('button', { name: '保存账号和登录状态', exact: true })
-        .evaluate((el) => el === document.activeElement),
-      'Escape did not restore account trigger focus',
+    // Focus is restored on the next animation frame after the form is unmounted.
+    const trigger = page.getByRole('button', { name: '保存账号和登录状态', exact: true })
+    await page.waitForFunction(
+      (el) => el === document.activeElement,
+      await trigger.elementHandle(),
+      { timeout: 3000 },
     )
     await page.getByRole('button', { name: '更多浏览器操作', exact: true }).click()
     await page.getByLabel('浏览器缩放百分比').waitFor({ state: 'visible' })
@@ -463,7 +465,9 @@ export async function checkBrowserToolbar({
   await page.locator('.tab-strip').evaluate(async (strip) => {
     if (strip.scrollLeft === 0) return
     // Let the tab bar record the manual scroll before the zoom badge resizes it.
-    const scrolled = new Promise((resolve) => strip.addEventListener('scroll', resolve, { once: true }))
+    const scrolled = new Promise((resolve) =>
+      strip.addEventListener('scroll', resolve, { once: true }),
+    )
     strip.scrollLeft = 0
     await scrolled
   })

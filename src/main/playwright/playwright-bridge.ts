@@ -248,7 +248,10 @@ export class PlaywrightBridge {
         reconnects: previous?.owner === (target.taskId ?? grant) ? previous.count : 0,
         debuggerListeners: 0,
       }
-      const connection = new PlaywrightViewConnection(target)
+      const connection = new PlaywrightViewConnection(
+        target,
+        (page) => this.waitingForDialog.has(page) && this.canHandleDialog(page),
+      )
       const dispose = () => {
         if (this.viewConnections.get(tabId)?.connection !== connection) return
         const lost =
@@ -1098,9 +1101,18 @@ export class PlaywrightBridge {
     this.waitingForDialog.add(page)
     try {
       return await page.waitForEvent('dialog', { timeout: 5000 })
+    } catch (error) {
+      this.returnForegroundDialogToUser(page)
+      throw error
     } finally {
       this.waitingForDialog.delete(page)
     }
+  }
+
+  returnForegroundDialogToUser(page: Page): void {
+    if (!this.onDemand) return
+    const tabId = this.getTabIdForPage(page)
+    if (tabId) this.viewConnections.get(tabId)?.connection.returnForegroundDialogToUser()
   }
 
   /** Check at the instant the dialog opens, including when an earlier tool is still waiting. */

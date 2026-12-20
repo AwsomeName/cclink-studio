@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { onDemandAutomation } from '../playwright/browser-automation-mode'
 
 const electronMocks = vi.hoisted(() => {
   type Listener = (...args: any[]) => void
@@ -12,7 +13,12 @@ const electronMocks = vi.hoisted(() => {
       set: vi.fn().mockResolvedValue(undefined),
       get: vi.fn().mockResolvedValue([]),
     },
-    webRequest: { onBeforeSendHeaders: vi.fn() },
+    webRequest: {
+      onBeforeSendHeaders: vi.fn(),
+      onBeforeRedirect: vi.fn(),
+      onCompleted: vi.fn(),
+      onErrorOccurred: vi.fn(),
+    },
     flushStorageData: vi.fn().mockResolvedValue(undefined),
     clearCache: vi.fn().mockResolvedValue(undefined),
     clearCodeCaches: vi.fn().mockResolvedValue(undefined),
@@ -28,6 +34,8 @@ const electronMocks = vi.hoisted(() => {
     const onceListeners = new Map<string, Listener[]>()
     const webContents = {
       session: browserSession,
+      getBackgroundThrottling: vi.fn(() => true),
+      setBackgroundThrottling: vi.fn(),
       executeJavaScriptInIsolatedWorld: vi.fn().mockResolvedValue(800),
       currentUrl: '',
       currentTitle: '',
@@ -340,12 +348,17 @@ describe('BrowserManager popup adoption', () => {
     expect(background.webContents.loadURL.mock.calls).toEqual([[url]])
     expect(background.webContents.focus).not.toHaveBeenCalled()
     expect(electronMocks.mainWindow.contentView.addChildView).not.toHaveBeenCalledWith(background)
-    expect(background.webContents.debugger.sendCommand).toHaveBeenCalledWith(
-      'Emulation.setDeviceMetricsOverride',
-      expect.objectContaining({ width: expect.any(Number), height: expect.any(Number) }),
-    )
+    if (onDemandAutomation) {
+      expect(background.webContents.debugger.attach).not.toHaveBeenCalled()
+      expect(background.webContents.debugger.sendCommand).not.toHaveBeenCalled()
+    } else {
+      expect(background.webContents.debugger.sendCommand).toHaveBeenCalledWith(
+        'Emulation.setDeviceMetricsOverride',
+        expect.objectContaining({ width: expect.any(Number), height: expect.any(Number) }),
+      )
+    }
     manager.setRendererProjectionActive(id)
-    expect(background.webContents.debugger.detach).toHaveBeenCalled()
+    if (!onDemandAutomation) expect(background.webContents.debugger.detach).toHaveBeenCalled()
     expect(background.webContents.loadURL).toHaveBeenCalledTimes(1)
     manager.destroy()
   })
@@ -389,14 +402,16 @@ describe('BrowserManager popup adoption', () => {
     manager.prepareBlankViewsForCdp()
     manager.prepareBlankViewsForCdp()
     for (const wc of [first, second]) {
-      expect(wc.loadURL.mock.calls).toEqual([['about:blank']])
+      expect(wc.loadURL.mock.calls).toEqual(onDemandAutomation ? [] : [['about:blank']])
       expect(wc.focus).not.toHaveBeenCalled()
     }
     for (const wc of [loaded, loading, closed, deferred]) expect(wc.loadURL).not.toHaveBeenCalled()
     await manager.navigate('first', url)
     manager.setRendererProjectionActive('first')
     manager.prepareBlankViewsForCdp()
-    expect(first.loadURL.mock.calls).toEqual([['about:blank'], [url]])
+    expect(first.loadURL.mock.calls).toEqual(
+      onDemandAutomation ? [[url]] : [['about:blank'], [url]],
+    )
     manager.destroy()
   })
 

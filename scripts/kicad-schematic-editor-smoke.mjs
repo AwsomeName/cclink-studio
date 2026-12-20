@@ -5,19 +5,20 @@
 // schematic_edit and checks the review highlights, then undoes them.
 // The demos folder ships in the KiCad DMG; the script copies pic_programmer to a temporary
 // workspace, never into the repository, and removes it afterwards.
+import { homedir } from 'node:os'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { execFileSync, spawn } from 'node:child_process'
-import { closeSync, existsSync, openSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR ??= `/tmp/cclink-kicad-editor-acceptance-${Date.now()}`
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= '39877'
-const { rootDir, runDir, logFile, rendererOrigin } = createSmokeRuntime(import.meta.url)
+const studio = createDevelopmentSmoke(import.meta.url, {
+  requires: process.argv.includes('--agent') ? 'agent' : undefined,
+})
+const { runDir } = studio
 const withAgent = process.argv.includes('--agent')
 const demos = resolve(
   process.argv.slice(2).find((arg) => !arg.startsWith('--')) ??
@@ -51,8 +52,7 @@ function symbolUuid(text, reference) {
 }
 
 // Workspaces must live under the home folder; .cache is git-ignored.
-await mkdir(join(rootDir, '.cache'), { recursive: true })
-const workspace = await mkdtemp(join(rootDir, '.cache', 'kicad-editor-smoke-'))
+const workspace = await mkdtemp(join(studio.home, 'kicad-editor-smoke-'))
 const project = join(workspace, 'pic_programmer')
 await cp(join(demos, 'pic_programmer'), project, { recursive: true })
 await rm(join(project, 'pic_programmer.kicad_prl'), { force: true })
@@ -69,8 +69,6 @@ const R2 = symbolUuid(original, 'R2')
 const C1 = symbolUuid(original, 'C1')
 const firstWire = /\n\t\(wire\n[\s\S]*?\(uuid "([^"]+)"\)/.exec(original)[1]
 
-let child
-let browser
 let page
 const errors = []
 const checks = []
@@ -107,39 +105,7 @@ try {
       permissionMode: 'auto-except-destructive',
     }),
   )
-  const fd = openSync(logFile, 'w')
-  child = spawn('bash', ['scripts/dev.sh'], {
-    cwd: rootDir,
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '',
-      CCLINK_STUDIO_TEST_USER_DATA_PATH: join(runDir, 'user-data'),
-      CCLINK_STUDIO_RENDERER_PORT: process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT,
-    },
-    detached: true,
-    stdio: ['ignore', fd, fd],
-  })
-  closeSync(fd)
-  const port = await waitFor(
-    async () => {
-      const log = await readFile(logFile, 'utf8').catch(() => '')
-      return (
-        log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ||
-        log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)?.[1]
-      )
-    },
-    'Electron CDP',
-    120_000,
-  )
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  page = await waitFor(
-    () =>
-      browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((p) => p.url().startsWith(`${rendererOrigin}/`)),
-    'renderer',
-  )
+  page = (await studio.launch()).page
   page.on('pageerror', (error) => errors.push(error.message))
   await page.setViewportSize({ width: 1560, height: 1000 })
   await page.waitForSelector('.main-window', { timeout: 60_000 })
@@ -503,15 +469,6 @@ try {
   await page?.screenshot({ path: join(runDir, 'failure.png') }).catch(() => undefined)
   process.exitCode = 1
 } finally {
-  await browser?.close()
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(750)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
+  await studio.stop()
   await rm(workspace, { recursive: true, force: true })
 }

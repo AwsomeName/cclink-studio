@@ -41,13 +41,18 @@ function inventory() {
     'scripts',
     /connectOverCDP|DevToolsActivePort|CDP 端口|remote-debugging-port|remote-debugging-pipe|DevTools listening|_?electron\.launch/,
   )
-  const driverGroups = {}
+  const driverGroups = { externalPortDriver: [] }
   for (const file of drivers) {
     const source = read(file)
     const group =
       {
         'browser-on-demand-workbench.cjs': 'candidateAndRollbackAssertions',
         'browser-cdp-recovery-smoke.cjs': 'legacyRecovery',
+        'smoke-view-host.cjs': 'candidateAssertions',
+        'smoke-view-driver.mjs': /\bconnectOverCDP\b/.test(source)
+          ? 'externalPortDriver'
+          : 'candidateInMemoryDriver',
+        'package-boundary.test.mjs': 'candidateAssertions',
         'auth-window-smoke.cjs': 'isolatedPort',
         'detachable-tabs-p0.cjs': 'isolatedPort',
         'baidu-login.mjs': 'externalExcluded',
@@ -64,6 +69,16 @@ function inventory() {
     /\bPlaywrightBridge\b|\bplaywrightBridge\b|ensurePlaywrightPage\(|\.debugger\b|discoverCdpPort\(|resetVisualPageScale\(/,
   )
   const workflows = files('.github/workflows', /connectOverCDP|DevToolsActivePort|pnpm smoke:/)
+  const packageScripts = JSON.parse(read('package.json')).scripts
+  const portCommands = Object.entries(packageScripts).flatMap(([name, command]) =>
+    (driverGroups.externalPortDriver ?? [])
+      .filter((file) => command.includes(file))
+      .map((file) => ({
+        name,
+        file,
+        workflows: workflows.filter((workflow) => read(workflow).split(/\s+/).includes(name)),
+      })),
+  )
   const hash = (file) => createHash('sha256').update(read(file)).digest('hex')
   const sources = [
     ...new Set([
@@ -73,6 +88,21 @@ function inventory() {
       actions,
       'src/main/runtime/app-lifecycle.ts',
       'src/main/playwright/browser-automation-mode.ts',
+      'scripts/smoke-view-driver.mjs',
+      'scripts/smoke-view-host.cjs',
+      'scripts/smoke-view-offline.cjs',
+      'scripts/packaged-fixture-copy.mjs',
+      'scripts/personalization-fixture.mjs',
+      'scripts/signed-window.swift',
+      'scripts/smoke-login-fixture.cjs',
+      'scripts/smoke-background-fixture.cjs',
+      'scripts/smoke-remote-queue-fixture.cjs',
+      ...files(
+        'scripts',
+        /createDevelopmentSmoke\(import.meta.url|prepareFixtureCopy\(|signed-window\.swift/,
+      ),
+      'scripts/managed-runtime-fixture.mjs',
+      'scripts/managed-runtime-packaged-smoke.mjs',
       'scripts/browser-on-demand-lifecycle.cjs',
       'scripts/browser-on-demand-tasks.cjs',
       'scripts/browser-on-demand-pages.cjs',
@@ -81,7 +111,7 @@ function inventory() {
       'scripts/browser-on-demand-install.cjs',
       'scripts/browser-cdp-recovery-smoke.cjs',
       'scripts/browser-cookie-security-smoke.cjs',
-      'scripts/vite/browser-on-demand.config.ts',
+      'scripts/vite/vitest-browser-on-demand.config.ts',
       'src/renderer/src/features/diagnostics/browser-automation-diagnostic.ts',
       ...workflows,
       'src/main/playwright/playwright-view-actions.ts',
@@ -100,6 +130,8 @@ function inventory() {
     'driver candidates,',
     callers.length,
     'main process consumers',
+    portCommands.length,
+    'direct package script references to external port drivers',
   )
   if (process.argv.includes('--inventory')) {
     console.log(
@@ -108,6 +140,7 @@ function inventory() {
           names,
           drivers,
           driverGroups,
+          portCommands,
           workflows,
           callers,
           hashes: Object.fromEntries(
@@ -167,6 +200,7 @@ async function main(onTransaction) {
     const buildOptions = {
       stdin: {
         contents: [
+          "export {initializeBrowserAutomationMode} from './src/main/playwright/browser-automation-mode'",
           "export {PlaywrightViewConnection} from './src/main/playwright/playwright-view-connection'",
           "export {startBrowserAutomation, stopBrowserAutomation} from './src/main/runtime/browser-automation'",
           "export {RuntimeCapabilityRegistry} from './src/main/runtime/capability-registry'",
@@ -182,12 +216,6 @@ async function main(onTransaction) {
       outfile: path.join(app, 'fixture.cjs'),
     }
     const compare = process.argv.includes('--compare')
-    if (compare)
-      await esbuild.build({
-        ...buildOptions,
-        define: { __STUDIO_ISOLATED_VIEW_AUTOMATION__: 'true' },
-        outfile: path.join(app, 'candidate.cjs'),
-      })
     const packagedPagesOnly = process.argv.includes('--pages-asar')
     const publishingOnly =
       !!onTransaction ||
@@ -212,6 +240,7 @@ async function main(onTransaction) {
           "export {WebResourceService} from './src/main/web-resources/web-resource-service'",
           "export {executePlaywrightAction} from './src/main/playwright/playwright-actions'",
           "export {BrowserManager} from './src/main/browser/browser-manager'",
+          "export {BrowserRecoveryHostRegistry} from './src/main/workbench/browser-recovery-host-registry'",
           "export {BrowserTaskRuntime} from './src/main/browser/browser-task-runtime'",
           "export {BrowserToolModule} from './src/main/mcp/modules/browser'",
           "export {McpToolHost} from './src/main/mcp/tool-host'",
@@ -220,7 +249,6 @@ async function main(onTransaction) {
           "export {browserProfilePartition} from './src/shared/browser-profile'",
         ].join('\n'),
       },
-      define: { __STUDIO_ISOLATED_VIEW_AUTOMATION__: 'true' },
       outfile: path.join(app, 'lifecycle.cjs'),
     })
     server.listen(0, '127.0.0.1')
@@ -280,7 +308,17 @@ async function main(onTransaction) {
       let held, peer
       const dispatchIds = new Map()
       const warmedSockets = new Map()
+      let resumeTimer
       const handler = async (r, s) => {
+        if (mode === 'lifecycle' && r.url === '/pause-child' && !resumeTimer) {
+          // Only pause the disposable main process we spawned, never the workstation.
+          if (!child.kill('SIGSTOP')) return s.destroy()
+          resumeTimer = setTimeout(() => {
+            if (!child.kill('SIGCONT')) return s.destroy()
+            s.end('resumed')
+          }, 450)
+          return
+        }
         if (mode === 'rollback') {
           submitted.push(r.method)
           return s.destroy()
@@ -551,7 +589,10 @@ async function main(onTransaction) {
         }
         if (mode.startsWith('lifecycle')) {
           assert.deepEqual(logins, ['A', 'B'])
-          assert.deepEqual(opened, logins)
+          assert.deepEqual(
+            opened,
+            ['lifecycle', 'lifecycle-restart'].includes(mode) ? ['A', 'B', 'B'] : logins,
+          )
           assert.deepEqual(written, [])
           assert.deepEqual(submitted, [])
           console.log('PASS', mode, packaged ? 'asar' : 'dev')
@@ -574,6 +615,7 @@ async function main(onTransaction) {
           JSON.stringify(written),
         )
       } finally {
+        clearTimeout(resumeTimer)
         clearTimeout(timer)
         server.off('request', handler)
         if (child.pid && child.exitCode === null && !child.signalCode) {
@@ -690,12 +732,7 @@ async function childTest() {
   for (const k of ['userData', 'sessionData', 'downloads', 'crashDumps']) app.setPath(k, PROFILE)
   app.setAppLogsPath(PROFILE)
   const lifecycle = MODE.startsWith('lifecycle')
-  const fixture =
-    MODE === 'compare-candidate'
-      ? require('./candidate.cjs')
-      : lifecycle
-        ? require('./lifecycle.cjs')
-        : require('./fixture.cjs')
+  const fixture = lifecycle ? require('./lifecycle.cjs') : require('./fixture.cjs')
   const {
     startBrowserAutomation,
     stopBrowserAutomation,
@@ -704,6 +741,13 @@ async function childTest() {
     executePlaywrightAction: act,
     configureAppCommandLine,
   } = fixture
+  if (legacy) {
+    fs.writeFileSync(
+      path.join(PROFILE, 'settings.json'),
+      JSON.stringify({ browserAutomationMode: 'legacy-cdp' }),
+    )
+    fixture.initializeBrowserAutomationMode(PROFILE)
+  }
   if (legacy || lifecycle || comparison) configureAppCommandLine(app)
   await app.whenReady()
   assert.equal(app.isPackaged, PACKED === '1')
@@ -744,7 +788,12 @@ async function childTest() {
   checkNoPort()
   if (lifecycle) return require('./lifecycle-test.cjs')(fixture, host, checkNoPort, metrics)
   const runtime = { capabilities: new RuntimeCapabilityRegistry() }
-  if (comparison) runtime.browserManager = { attachPlaywright() {}, detachPlaywright() {} }
+  if (comparison)
+    runtime.browserManager = {
+      prepareBlankViewsForCdp() {},
+      attachPlaywright() {},
+      detachPlaywright() {},
+    }
   if (legacy || comparison) await startBrowserAutomation(runtime)
   const bridge = runtime.playwrightBridge
   if (legacy) assert(bridge?.isConnected() && !bridge.onDemand)

@@ -1,17 +1,16 @@
 #!/usr/bin/env node
 // 真实 Electron 验收：批量关闭可撤销、最近关闭可找回、⌘⇧T、重启后仍可恢复。
 // 使用隔离 userData 与临时项目目录，网页来自本机临时 HTTP 服务，不访问外网。
-import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { rmSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 import { createFromTabMenu } from './tab-create-menu.mjs'
 
-const { logFile, rendererOrigin, runDir, runRestart } = createSmokeRuntime(import.meta.url)
+const studio = createDevelopmentSmoke(import.meta.url)
+const { runDir } = studio
 const keepRunning = process.argv.includes('--keep-running')
 const screenshotDir = process.env.CCLINK_TAB_RECOVERY_SCREENSHOTS || join(runDir, 'screenshots')
 const results = []
@@ -19,7 +18,6 @@ let browserRef = null
 let pageRef = null
 let workspaceDir = null
 let server = null
-let startedBySmoke = false
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -27,113 +25,11 @@ function assert(condition, message) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function readLog() {
-  return readFile(logFile, 'utf8').catch(() => '')
-}
-
-/** 本次隔离运行目录启动的 Electron 主进程（按环境变量识别，不碰用户自己的实例）。 */
-function smokeElectronPids() {
-  let pids = []
-  try {
-    pids = execFileSync('pgrep', ['-f', 'electron-dev/.*/MacOS/Electron \\.'], { encoding: 'utf8' })
-      .split('\n')
-      .filter(Boolean)
-  } catch {
-    return []
-  }
-  return pids.filter((pid) => {
-    try {
-      return execFileSync('ps', ['eww', '-p', pid], { encoding: 'utf8' }).includes(
-        `CCLINK_STUDIO_RUN_DIR=${runDir}`,
-      )
-    } catch {
-      return false
-    }
-  })
-}
-
-function killSmokeElectron() {
-  for (const pid of smokeElectronPids()) {
-    try {
-      process.kill(Number(pid), 'SIGTERM')
-    } catch {
-      // 已退出。
-    }
-  }
-}
-
-async function probeCdpPort() {
-  for (const pid of smokeElectronPids()) {
-    let output = ''
-    try {
-      output = execFileSync('lsof', ['-a', '-p', pid, '-iTCP', '-sTCP:LISTEN', '-Fn'], {
-        encoding: 'utf8',
-      })
-    } catch {
-      continue
-    }
-    for (const line of output.split('\n')) {
-      const port = line.startsWith('n') ? line.split(':').pop() : null
-      if (!port) continue
-      const ok = await fetch(`http://127.0.0.1:${port}/json/version`)
-        .then((response) => response.ok)
-        .catch(() => false)
-      if (ok) return port
-    }
-  }
-  return null
-}
-
-/** 先看日志里的 CDP 行；本机日志未收到 Electron 输出时，直接探测本次 Electron 的监听端口。 */
-async function waitForCdpPort(previousLog) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 120_000) {
-    const completeLog = await readLog()
-    const log =
-      previousLog && completeLog.startsWith(previousLog)
-        ? completeLog.slice(previousLog.length)
-        : completeLog
-    const match =
-      log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//) ||
-      log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)
-    if (match) return match[1]
-    const probed = await probeCdpPort()
-    if (probed) return probed
-    await sleep(1_000)
-  }
-  throw new Error(`CDP port not found in ${logFile} or by probing the smoke Electron`)
-}
-
-function restartFresh() {
-  runRestart('stop')
-  killSmokeElectron()
-  runRestart('start')
-}
-
-async function connectRenderer(previousLog) {
-  const port = await waitForCdpPort(previousLog)
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  const startedAt = Date.now()
-  let page = null
-  while (!page && Date.now() - startedAt < 20_000) {
-    page = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`))
-    if (!page) await sleep(500)
-  }
-  assert(page, `Renderer page ${rendererOrigin}/ not found`)
-  await page.waitForSelector('.main-window', { timeout: 20_000 })
-  browserRef = browser
-  pageRef = page
-  return page
-}
-
 async function restartAndReconnect() {
-  const previousLog = await readLog()
-  if (browserRef) await browserRef.close().catch(() => {})
-  restartFresh()
-  return connectRenderer(previousLog)
+  browserRef = await studio.launch()
+  pageRef = browserRef.page
+  await pageRef.waitForSelector('.main-window', { timeout: 20000 })
+  return pageRef
 }
 
 async function check(name, fn) {
@@ -239,20 +135,23 @@ async function contextMenuClick(page, tabTitle, labelPrefix) {
   return label
 }
 
-async function webPageCookie(urlPart) {
-  const pages = browserRef.contexts().flatMap((context) => context.pages())
-  const target = pages.find((candidate) => candidate.url().includes(urlPart))
-  if (!target) return null
-  return target.evaluate(() => document.cookie)
+async function memberPage() {
+  const tab = tabByTitle(pageRef, 'Smoke Member')
+  assert((await tab.count()) === 1, '会员页标签不唯一')
+  const id = await tab.getAttribute('data-workbench-tab-id')
+  assert(id, '找不到会员页 Tab')
+  return browserRef.view(id, memberUrl)
 }
+let memberUrl
 
 /** 未激活的网页 Tab 不会加载，切过去再读 Cookie。 */
 async function memberCookieAfterActivate(page) {
   await tabByTitle(page, 'Smoke Member').first().click()
   const startedAt = Date.now()
+  const target = await memberPage()
   let cookie = null
   while (Date.now() - startedAt < 15_000 && !cookie?.includes('smoke_login=yes')) {
-    cookie = await webPageCookie('/member')
+    cookie = await target.evaluate(() => document.cookie)
     await sleep(500)
   }
   return cookie
@@ -262,13 +161,10 @@ async function main() {
   await mkdir(screenshotDir, { recursive: true })
   const port = await startPageServer()
   const orderUrl = `http://127.0.0.1:${port}/order`
-  const memberUrl = `http://127.0.0.1:${port}/member`
-  workspaceDir = join(homedir(), `cclink-studio-tab-recovery-smoke-${Date.now()}`)
+  memberUrl = `http://127.0.0.1:${port}/member`
+  workspaceDir = join(studio.home, `cclink-studio-tab-recovery-smoke-${Date.now()}`)
   await prepareWorkspace(workspaceDir)
-  const initialLog = await readLog()
-  restartFresh()
-  startedBySmoke = true
-  let page = await connectRenderer(initialLog)
+  let page = await restartAndReconnect()
   await page.evaluate(async (path) => {
     const result = await window.cclinkStudio.workspaceState.setActiveLocalWorkspace(path)
     if (!result.success) throw new Error(result.error || '无法打开测试项目')
@@ -289,7 +185,10 @@ async function main() {
     await openFile(page, 'a.md')
     await openFile(page, 'b.md')
     await waitForTabs(page, allTabs)
-    assert((await webPageCookie('/member'))?.includes('smoke_login=yes'), '同站登录环境未共享')
+    assert(
+      (await (await memberPage()).evaluate(() => document.cookie))?.includes('smoke_login=yes'),
+      '同站登录环境未共享',
+    )
     return (await tabTitles(page)).join(' | ')
   })
 
@@ -391,15 +290,8 @@ try {
   results.push({ name: 'setup', status: 'fail' })
   console.error(`FAIL setup - ${error instanceof Error ? error.message : String(error)}`)
 } finally {
-  if (browserRef) await browserRef.close().catch(() => {})
-  if (startedBySmoke && !keepRunning) {
-    try {
-      runRestart('stop')
-    } catch {
-      // 停止失败不覆盖验收结论。
-    }
-    killSmokeElectron()
-  }
+  if (keepRunning) await browserRef?.close()
+  else await studio.stop()
   server?.close()
   if (workspaceDir && !keepRunning) rmSync(workspaceDir, { recursive: true, force: true })
   const failed = results.filter((result) => result.status === 'fail')

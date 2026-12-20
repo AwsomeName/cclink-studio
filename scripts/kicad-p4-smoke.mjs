@@ -1,18 +1,17 @@
 #!/usr/bin/env node
 // Route twenty open networks on a copy of KiCad's video board in Studio. Includes
 // actual shove detours, via displacement, independent KiCad DRC and connectivity.
-import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import { closeSync, existsSync, openSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR ??= `/tmp/cclink-kicad-p4-acceptance-${Date.now()}`
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= '39884'
-const { rootDir, runDir, logFile, rendererOrigin } = createSmokeRuntime(import.meta.url)
+const studio = createDevelopmentSmoke(import.meta.url)
+const { rootDir, runDir } = studio
 const demos = resolve(
   process.argv.slice(2).find((arg) => !arg.startsWith('--')) ??
     new URL('./fixtures/kicad-demos', import.meta.url).pathname,
@@ -33,14 +32,11 @@ async function waitFor(predicate, label, timeout = 45_000) {
   throw new Error(`Timeout: ${label}`)
 }
 
-await mkdir(join(rootDir, '.cache'), { recursive: true })
-const workspace = await mkdtemp(join(rootDir, '.cache', 'kicad-p4-smoke-'))
+const workspace = await mkdtemp(join(studio.home, 'kicad-p4-smoke-'))
 const project = join(workspace, 'video')
 await cp(join(demos, 'video'), project, { recursive: true })
 const boardPath = join(project, 'video.kicad_pcb')
 
-let child
-let browser
 let page
 const errors = []
 const checks = []
@@ -80,39 +76,7 @@ try {
       componentSetupPageSeenVersion: 2,
     }),
   )
-  const fd = openSync(logFile, 'w')
-  child = spawn('bash', ['scripts/dev.sh'], {
-    cwd: rootDir,
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '',
-      CCLINK_STUDIO_TEST_USER_DATA_PATH: join(runDir, 'user-data'),
-      CCLINK_STUDIO_RENDERER_PORT: process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT,
-    },
-    detached: true,
-    stdio: ['ignore', fd, fd],
-  })
-  closeSync(fd)
-  const port = await waitFor(
-    async () => {
-      const log = await readFile(logFile, 'utf8').catch(() => '')
-      return (
-        log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ||
-        log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)?.[1]
-      )
-    },
-    'Electron CDP',
-    120_000,
-  )
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  page = await waitFor(
-    () =>
-      browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`)),
-    'renderer',
-  )
+  page = (await studio.launch()).page
   page.on('pageerror', (error) => errors.push(error.message))
   await page.setViewportSize({ width: 1560, height: 1000 })
   await page.waitForSelector('.main-window', { timeout: 60_000 })
@@ -380,18 +344,10 @@ try {
   console.log(`PASS ${checks.length} checks; evidence: ${runDir}`)
 } catch (error) {
   console.error(error)
+  if (page) console.error(await toasts().catch(() => []))
   await page?.screenshot({ path: join(runDir, 'failure.png') }).catch(() => undefined)
   process.exitCode = 1
 } finally {
-  await browser?.close()
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(750)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
+  await studio.stop()
   await rm(workspace, { recursive: true, force: true })
 }

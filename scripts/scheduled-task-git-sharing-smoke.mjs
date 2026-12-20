@@ -2,55 +2,28 @@
 
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
 
-const baseRuntime = createSmokeRuntime(import.meta.url)
-const fixtureRoot = await mkdtemp(join(homedir(), '.cclink-scheduled-task-sharing-'))
-const workspaceA = join(fixtureRoot, 'computer-a', 'project')
-const workspaceB = join(fixtureRoot, 'computer-b', 'cloned-project')
-const remotePath = join(fixtureRoot, 'remote.git')
-const rendererPort = Number(new URL(baseRuntime.rendererOrigin).port)
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
+
+const baseRuntime = createDevelopmentSmoke(import.meta.url)
+const fixtureRoot = await mkdtemp(join(baseRuntime.home, '.cclink-scheduled-task-sharing-'))
 const runtimes = [createRuntime('computer-a'), createRuntime('computer-b')]
+const workspaceA = join(runtimes[0].home, 'project')
+const workspaceB = join(runtimes[1].home, 'cloned-project')
+const remotePath = join(fixtureRoot, 'remote.git')
 let activeRuntime = null
-let browser = null
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
 }
 
 function createRuntime(name) {
-  const runDir = join(tmpdir(), `cclink-scheduled-task-sharing-${process.pid}-${name}`)
-  const logFile = join(runDir, 'cclink-studio-dev.log')
-  const env = {
-    ...process.env,
-    CCLINK_STUDIO_RUN_DIR: runDir,
-    CCLINK_STUDIO_SCREEN_NAME: `cclink-sharing-${process.pid}-${name}`,
-    CCLINK_STUDIO_DEV_PORTS: String(rendererPort),
-    CCLINK_STUDIO_RENDERER_PORT: String(rendererPort),
-    CCLINK_STUDIO_TEST_USER_DATA_PATH: join(runDir, 'user-data'),
-  }
+  const directory = join(fixtureRoot, name)
   return {
     name,
-    runDir,
-    logFile,
+    ...createDevelopmentSmoke(import.meta.url, { directory, requires: 'agent' }),
     initialized: false,
-    run(action) {
-      try {
-        return execFileSync('bash', ['scripts/restart.sh', action], {
-          cwd: baseRuntime.rootDir,
-          env,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-        })
-      } catch (error) {
-        throw new Error(
-          `${name} restart ${action} failed: ${String(error.stderr || error.message || error)}`,
-        )
-      }
-    },
   }
 }
 
@@ -58,26 +31,8 @@ function git(cwd, args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8' })
 }
 
-async function waitForCdpPort(runtime, previousLog = '', timeoutMs = 30_000) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const completeLog = await readFile(runtime.logFile, 'utf8').catch(() => '')
-    const log =
-      previousLog && completeLog.startsWith(previousLog)
-        ? completeLog.slice(previousLog.length)
-        : completeLog
-    const match =
-      log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//) ||
-      log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)
-    if (match) return match[1]
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`CDP port not found for ${runtime.name}`)
-}
-
 async function start(runtime, workspacePath) {
   if (!runtime.initialized) {
-    await rm(runtime.runDir, { recursive: true, force: true })
     await mkdir(join(runtime.runDir, 'user-data'), { recursive: true })
     await writeFile(
       join(runtime.runDir, 'user-data', 'workspace-state.json'),
@@ -99,20 +54,8 @@ async function start(runtime, workspacePath) {
     )
     runtime.initialized = true
   }
-  const previousLog = await readFile(runtime.logFile, 'utf8').catch(() => '')
-  runtime.run('start')
   activeRuntime = runtime
-  let cdpPort
-  try {
-    cdpPort = await waitForCdpPort(runtime, previousLog)
-  } catch {
-    // restart.sh may discover another dev Electron from this repository while switching the two
-    // isolated runtimes. A forced retry makes this runtime own the renderer port and log again.
-    runtime.run('restart')
-    cdpPort = await waitForCdpPort(runtime)
-  }
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`)
-  const page = await findRendererPage(browser)
+  const { page } = await runtime.launch()
   await page.waitForSelector('.main-window', { timeout: 30_000 })
   const apiReadyStartedAt = Date.now()
   while (Date.now() - apiReadyStartedAt < 30_000) {
@@ -149,23 +92,8 @@ async function start(runtime, workspacePath) {
 }
 
 async function stop() {
-  if (browser) await browser.close().catch(() => {})
-  browser = null
-  if (activeRuntime) activeRuntime.run('stop')
+  await activeRuntime?.stop()
   activeRuntime = null
-}
-
-async function findRendererPage(connectedBrowser) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 20_000) {
-    const page = connectedBrowser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith(baseRuntime.rendererOrigin))
-    if (page) return page
-    await new Promise((resolve) => setTimeout(resolve, 250))
-  }
-  throw new Error('renderer page not found')
 }
 
 async function waitForRuntime(page) {
@@ -196,7 +124,7 @@ async function waitForRun(page, workspacePath, taskId, timeoutMs = 180_000) {
 async function main() {
   await mkdir(workspaceA, { recursive: true })
   await writeFile(join(workspaceA, 'README.md'), '# Shared scheduled task smoke\n', 'utf8')
-  git(fixtureRoot, ['init', '--bare', remotePath])
+  git(fixtureRoot, ['init', '--bare', '-b', 'main', remotePath])
   git(workspaceA, ['init', '-b', 'main'])
   git(workspaceA, ['config', 'user.name', 'Smoke User'])
   git(workspaceA, ['config', 'user.email', 'smoke@example.com'])
@@ -237,8 +165,7 @@ async function main() {
   git(workspaceA, ['push', '-u', 'origin', 'main'])
   await stop()
 
-  await mkdir(join(fixtureRoot, 'computer-b'), { recursive: true })
-  git(join(fixtureRoot, 'computer-b'), ['clone', remotePath, workspaceB])
+  git(runtimes[1].home, ['clone', remotePath, workspaceB])
   git(workspaceB, ['config', 'user.name', 'Smoke User'])
   git(workspaceB, ['config', 'user.email', 'smoke@example.com'])
   const pageB = await start(runtimes[1], workspaceB)
@@ -418,6 +345,5 @@ try {
   process.exitCode = 1
 } finally {
   await stop().catch(() => {})
-  await Promise.all(runtimes.map((runtime) => rm(runtime.runDir, { recursive: true, force: true })))
   await rm(fixtureRoot, { recursive: true, force: true })
 }

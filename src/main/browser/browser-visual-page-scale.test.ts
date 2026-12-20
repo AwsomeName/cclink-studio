@@ -1,6 +1,8 @@
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 import { resetVisualPageScale } from './browser-visual-page-scale'
+import { onDemandAutomation } from '../playwright/browser-automation-mode'
+import { registerViewDebugger } from './browser-debugger-access'
 
 function createClient(options: { attached?: boolean; scale?: number } = {}) {
   let attached = options.attached ?? false
@@ -40,10 +42,24 @@ describe('resetVisualPageScale', () => {
   it('does not detach a debugger session owned by another caller', async () => {
     const client = createClient({ attached: true })
 
-    await resetVisualPageScale(client)
+    if (onDemandAutomation) {
+      await expect(resetVisualPageScale(client)).rejects.toThrow('调试器已被占用')
+      expect(client.sendCommand).not.toHaveBeenCalled()
+    } else await resetVisualPageScale(client)
 
     expect(client.attach).not.toHaveBeenCalled()
     expect(client.detach).not.toHaveBeenCalled()
+  })
+
+  it('borrows the current Studio session without taking over its lifetime', async () => {
+    const client = createClient({ attached: true })
+    const release = registerViewDebugger(client, () => true)
+    try {
+      await expect(resetVisualPageScale(client)).resolves.toEqual({ before: 0.3, after: 1 })
+      expect(client.detach).not.toHaveBeenCalled()
+    } finally {
+      release()
+    }
   })
 
   it('stops before the next command and leaves a replacement owner attached', async () => {

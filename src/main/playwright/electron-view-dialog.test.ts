@@ -8,7 +8,8 @@ function fixture() {
   const native = vi.fn((_details: object, _answer: () => void) => {})
   events.on('-run-dialog', native)
   const background = vi.fn(() => true)
-  const install = () => scopeViewDialogs(events as unknown as WebContents, background)
+  const install = (explicit?: () => boolean) =>
+    scopeViewDialogs(events as unknown as WebContents, background, explicit)
   return { events, native, background, install }
 }
 
@@ -31,6 +32,29 @@ describe('per-view native dialogs', () => {
     scope.dispose()
     expect(answer).not.toHaveBeenCalled()
     expect(events.rawListeners('-run-dialog')).toEqual([native])
+  })
+
+  it('reserves only an explicitly awaited foreground dialog and returns it on timeout', () => {
+    const { events, native, background, install } = fixture()
+    background.mockReturnValue(false)
+    const explicit = vi.fn(() => true)
+    const scope = install(explicit)
+    const answer = vi.fn()
+    events.emit('-run-dialog', { dialogType: 'confirm' }, answer)
+    expect(scope.pending).toBe(false)
+    expect(native).not.toHaveBeenCalled()
+    scope.closed()
+    scope.returnForegroundToUser()
+    expect(native).not.toHaveBeenCalled()
+    events.emit('-run-dialog', { dialogType: 'alert' }, answer)
+    scope.returnForegroundToUser()
+    scope.returnForegroundToUser()
+    expect(native).toHaveBeenCalledExactlyOnceWith({ dialogType: 'alert' }, answer)
+    explicit.mockReturnValue(false)
+    events.emit('-run-dialog', { dialogType: 'confirm' }, answer)
+    expect(native).toHaveBeenCalledTimes(2)
+    scope.dispose()
+    expect(answer).not.toHaveBeenCalled()
   })
 
   it('cancels only the still pending question if ownership ends during a dialog', () => {

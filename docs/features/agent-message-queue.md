@@ -54,10 +54,10 @@ pnpm typecheck
 pnpm exec vitest run src/renderer/src/features/agent-conversations/conversation-message-queue.test.ts src/renderer/src/features/agent-conversations/conversation-run-controller.test.ts src/renderer/src/features/agent-conversations/conversation-workspace-state.test.ts src/renderer/src/stores/agent-store.test.ts src/renderer/src/components/agent-panel/agent-panel-view.test.tsx src/renderer/src/components/agent-panel/unified-agent-panel-architecture.test.ts src/renderer/src/bootstrap/use-agent-conversation-restore.test.ts
 node scripts/agent-message-queue-smoke.mjs
 node scripts/agent-message-queue-smoke.mjs --real-runtime
-# 启动 pnpm dev 后，隔离 Electron + 远程 IPC 夹具：
-node scripts/remote-message-queue-smoke.mjs
-# 已登录实例的真实远程纯文本验收，显式选择 CDP 和 RemoteWorkspaceRef：
-node scripts/remote-message-queue-smoke.mjs --real --cdp-url=http://127.0.0.1:PORT --workspace-ref='<RemoteWorkspaceRef JSON>'
+# 自动启动隔离 Electron 和远程 IPC 夹具
+node scripts/remote-message-queue-smoke.mjs --offline
+# 仅在获准使用真实远程服务后，在独立测试窗口中登录
+node scripts/remote-message-queue-smoke.mjs --real --workspace-ref='<RemoteWorkspaceRef JSON>'
 ```
 
 默认 smoke 在隔离 Electron 中操作真实输入框，检查入队、编辑、删除和两种布局，发送 Runtime 使用替身；它只证明对应 UI/工程门禁。`--real-runtime` 复用本机 Claude 配置执行三轮纯文本消息，必须看到三轮真实回复，才证明真实模型接续。具体结果见本次测试记录。

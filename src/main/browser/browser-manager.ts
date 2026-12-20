@@ -17,6 +17,7 @@ import {
   dialog,
   BaseWindow,
   BrowserWindow,
+  View,
   WebContentsView,
   session,
   type BrowserWindowConstructorOptions,
@@ -300,6 +301,7 @@ interface ViewEntry {
   deferredHttpAuth?: boolean
   ownsBackgroundViewport?: boolean
   clearTaskViewport?: () => void
+  backgroundFrameGeneration?: number
   deferredAuthUrl?: string
   /** 仅 popup View 存在；普通工作台 View 为 null。 */
   popup: {
@@ -2113,6 +2115,7 @@ export class BrowserManager {
       const viewport = metrics.cssLayoutViewport
       if (viewport.clientWidth > 0 && viewport.clientHeight > 0) {
         if (!taskOwnsDebugger) this.releaseBackgroundViewport(entry)
+        else this.resumeDetachedFrames(entry)
         return
       }
       if (taskOwnsDebugger) {
@@ -2173,7 +2176,53 @@ export class BrowserManager {
     }
   }
 
+  // On macOS a previously presented View can navigate while detached. Its new
+  // document retains the old viewport dimensions but gets no animation frames,
+  // even with throttling disabled. Playwright needs real frames for stable clicks.
+  private resumeDetachedFrames(entry: ViewEntry): void {
+    if (
+      process.platform !== 'darwin' ||
+      entry.backgroundFrameGeneration === entry.fitDocumentGeneration
+    )
+      return
+    const host = this.hostForEntry(entry)
+    const parent = host?.nativeWindow.contentView
+    const { view } = entry
+    if (
+      !host ||
+      !parent ||
+      view.getVisible() ||
+      parent.children.includes(view) ||
+      (host.activeViewId && this.views.get(host.activeViewId) === entry)
+    )
+      return
+    const { x, y, width, height } = view.getBounds()
+    if (!width || !height) return
+    // Intersect the host by just one native point at the back. Keep the page's
+    // bounds unchanged. No event-loop turn, focus call or input while mounted.
+    const clip = new View()
+    clip.setBounds({ x: -x, y: -y, width: x + 1, height: y + 1 })
+    try {
+      parent.addChildView(clip, 0)
+      try {
+        view.setVisible(true)
+        clip.addChildView(view)
+      } finally {
+        try {
+          view.setVisible(false)
+        } finally {
+          clip.removeChildView(view)
+        }
+      }
+    } finally {
+      parent.removeChildView(clip)
+    }
+    if (!view.webContents.isLoadingMainFrame())
+      entry.backgroundFrameGeneration = entry.fitDocumentGeneration
+  }
+
   private releaseBackgroundViewport(entry: ViewEntry): void {
+    entry.backgroundFrameGeneration = undefined
     entry.clearTaskViewport?.()
     entry.clearTaskViewport = undefined
     if (!entry.ownsBackgroundViewport) return

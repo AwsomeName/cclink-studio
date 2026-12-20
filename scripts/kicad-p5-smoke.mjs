@@ -1,17 +1,16 @@
 #!/usr/bin/env node
 // Route the USB pair across both layers, tune DDR, and check the saved board with KiCad.
-import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import { closeSync, existsSync, openSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR ??= `/tmp/cclink-kicad-p5-acceptance-${Date.now()}`
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= '39885'
-const { rootDir, runDir, logFile, rendererOrigin } = createSmokeRuntime(import.meta.url)
+const studio = createDevelopmentSmoke(import.meta.url)
+const { rootDir, runDir } = studio
 const kicadCli =
   process.env.KICAD_CLI ?? join(homedir(), 'Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli')
 assert(existsSync(kicadCli), 'KiCad 10 is required')
@@ -27,8 +26,7 @@ async function waitFor(predicate, label, timeout = 45_000) {
   throw new Error(`Timeout: ${label}`)
 }
 
-await mkdir(join(rootDir, '.cache'), { recursive: true })
-const workspace = await mkdtemp(join(rootDir, '.cache', 'kicad-p5-smoke-'))
+const workspace = await mkdtemp(join(studio.home, 'kicad-p5-smoke-'))
 const project = join(workspace, 'usb-ddr')
 await cp(join(rootDir, 'scripts/fixtures/kicad-tuning'), project, { recursive: true })
 const boardPath = join(project, 'usb-ddr.kicad_pcb')
@@ -123,8 +121,6 @@ await writeFile(branchesPath, branches)
 await writeFile(offsetPath, offset)
 await writeFile(teePath, tee)
 await writeFile(lockedPath, locked)
-let child
-let browser
 let page
 const errors = []
 const checks = []
@@ -159,39 +155,7 @@ try {
       componentSetupPageSeenVersion: 2,
     }),
   )
-  const fd = openSync(logFile, 'w')
-  child = spawn('bash', ['scripts/dev.sh'], {
-    cwd: rootDir,
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '',
-      CCLINK_STUDIO_TEST_USER_DATA_PATH: join(runDir, 'user-data'),
-      CCLINK_STUDIO_RENDERER_PORT: process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT,
-    },
-    detached: true,
-    stdio: ['ignore', fd, fd],
-  })
-  closeSync(fd)
-  const port = await waitFor(
-    async () => {
-      const log = await readFile(logFile, 'utf8').catch(() => '')
-      return (
-        log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ||
-        log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)?.[1]
-      )
-    },
-    'Electron CDP',
-    120_000,
-  )
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  page = await waitFor(
-    () =>
-      browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`)),
-    'renderer',
-  )
+  page = (await studio.launch()).page
   page.on('pageerror', (error) => errors.push(error.message))
   await page.setViewportSize({ width: 1560, height: 1000 })
   await page.waitForSelector('.main-window', { timeout: 60_000 })
@@ -771,15 +735,6 @@ try {
   await page?.screenshot({ path: join(runDir, 'failure.png') }).catch(() => undefined)
   process.exitCode = 1
 } finally {
-  await browser?.close()
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(750)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
+  await studio.stop()
   await rm(workspace, { recursive: true, force: true })
 }

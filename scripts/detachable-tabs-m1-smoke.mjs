@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { createServer } from 'node:http'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
 
-const { runDir, logFile, rendererOrigin, runRestart } = createSmokeRuntime(import.meta.url)
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
+
+const studio = createDevelopmentSmoke(import.meta.url)
+const { logFile } = studio
 const results = []
 
 function assert(condition, message) {
@@ -17,40 +17,9 @@ async function readLog() {
   return readFile(logFile, 'utf8').catch(() => '')
 }
 
-async function waitForCdpPort(previousLog, timeoutMs = 45_000) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    const complete = await readLog()
-    const log =
-      previousLog && complete.startsWith(previousLog)
-        ? complete.slice(previousLog.length)
-        : complete
-    const match =
-      log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//) ||
-      log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)
-    if (match) return match[1]
-    await new Promise((resolve) => setTimeout(resolve, 300))
-  }
-  throw new Error(`CDP port not found in ${logFile}`)
-}
-
-async function waitForMcpPort(previousLog, timeoutMs = 45_000) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    const complete = await readLog()
-    const log =
-      previousLog && complete.startsWith(previousLog)
-        ? complete.slice(previousLog.length)
-        : complete
-    const match = log.match(/MCP server 已启动(?: \(端口:|: 127\.0\.0\.1:)(\d+)/)
-    if (match) return Number(match[1])
-    await new Promise((resolve) => setTimeout(resolve, 300))
-  }
-  throw new Error(`MCP port not found in ${logFile}`)
-}
-
-async function callMcpTool(port, name, args = {}) {
-  const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
+async function callMcpTool(endpoint, name, args = {}) {
+  const response = await fetch(endpoint, {
+    signal: AbortSignal.timeout(20000),
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -72,47 +41,35 @@ async function callMcpTool(port, name, args = {}) {
 
 async function switchWorkspaceInApp(page, ref) {
   return page.evaluate(async (targetRef) => {
-    const { prepareWorkspaceRuntimeTransition, applyWorkspaceRuntimeTransition } =
-      await import('/src/utils/workspace-transition.ts')
-    const transition = await prepareWorkspaceRuntimeTransition(targetRef)
-    return applyWorkspaceRuntimeTransition(transition)
+    const { openWorkspaceRef } =
+      await import('/src/features/workspace-open/workspace-open-controller.ts')
+    return openWorkspaceRef(targetRef)
   }, ref)
 }
 
-async function waitForPage(browser, predicate, timeoutMs = 20_000) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    const page = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find(predicate)
-    if (page) return page
-    await new Promise((resolve) => setTimeout(resolve, 200))
-  }
-  throw new Error('Expected CDP page did not appear')
-}
-
-async function waitForCleanAppExit(previousLog, cdpPort, timeoutMs = 15_000) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    const complete = await readLog()
-    const latest =
-      previousLog && complete.startsWith(previousLog)
-        ? complete.slice(previousLog.length)
-        : complete
-    let cdpStopped = false
-    try {
-      const response = await fetch(`http://127.0.0.1:${cdpPort}/json/version`, {
-        signal: AbortSignal.timeout(500),
-      })
-      cdpStopped = !response.ok
-    } catch {
-      cdpStopped = true
-    }
-    if (latest.includes('[CCLink Studio] 优雅退出完成') && cdpStopped) return
-    await new Promise((resolve) => setTimeout(resolve, 200))
-  }
-  throw new Error('Electron CDP endpoint remained reachable after main window close')
+// The store also retains detached tabs owned by other workspaces.
+async function assertHiddenInOtherWorkspace(page, tabId, home, other) {
+  const state = await page.evaluate(
+    async ({ id, home, other }) => {
+      const { useTabStore, currentTabWorkspace } = await import('/src/stores/tab-store.ts')
+      const { tabs, activeTabId } = useTabStore.getState()
+      const tab = tabs.find((t) => t.id === id)
+      const current = currentTabWorkspace()
+      return {
+        inOther: current.kind === 'local' && current.path === other,
+        active: activeTabId === id,
+        owned: !tab || (tab.workspaceRef?.kind === 'local' && tab.workspaceRef.path === home),
+        visible: Array.from(document.querySelectorAll('[data-workbench-tab-id]')).some(
+          (node) => node.dataset.workbenchTabId === id,
+        ),
+      }
+    },
+    { id: tabId, home, other },
+  )
+  assert(
+    state.inOther && state.owned && !state.active && !state.visible,
+    'Cross-workspace projection: ' + JSON.stringify(state),
+  )
 }
 
 async function check(name, operation) {
@@ -123,6 +80,7 @@ async function check(name, operation) {
   } catch (error) {
     results.push({ name, ok: false, error })
     console.error(`FAIL ${name} - ${error instanceof Error ? error.message : String(error)}`)
+    throw error
   }
 }
 
@@ -150,26 +108,52 @@ let browser
 let mainPage
 let alternateWorkspace
 try {
-  alternateWorkspace = await mkdtemp(join(homedir(), '.cclink-detachable-m1-'))
+  alternateWorkspace = await mkdtemp(join(studio.home, 'workspace-b-'))
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('Local smoke server did not bind')
   const testUrl = `http://127.0.0.1:${address.port}/form`
-  try {
-    runRestart('stop')
-  } catch {
-    // A stale test process must not make the isolated userData cleanup unsafe.
-  }
-  await rm(join(runDir, 'user-data'), { recursive: true, force: true })
-  const initialLog = await readLog()
-  runRestart('start')
-  const cdpPort = await waitForCdpPort(initialLog)
-  let activeCdpPort = cdpPort
-  const mcpPort = await waitForMcpPort(initialLog)
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`)
-  mainPage = await waitForPage(browser, (page) => page.url().startsWith(`${rendererOrigin}/`))
+  const primaryWorkspace = await mkdtemp(join(studio.home, 'workspace-a-'))
+  const profile = join(studio.runDir, 'user-data')
+  await mkdir(profile, { recursive: true })
+  const localWorkspaces = Object.fromEntries(
+    [primaryWorkspace, alternateWorkspace].map((path, index) => [
+      String(index),
+      {
+        workspaceKey: path,
+        workspacePath: path,
+        ownerKey: null,
+        updatedAt: Date.now(),
+        storage: 'fallback',
+        projectId: null,
+      },
+    ]),
+  )
+  await writeFile(
+    join(profile, 'workspace-state.json'),
+    JSON.stringify({ version: 2, workspaces: {}, localWorkspaces }),
+  )
+  await writeFile(
+    join(profile, 'settings.json'),
+    JSON.stringify({
+      lastWorkspacePath: primaryWorkspace,
+      recentWorkspacePaths: [primaryWorkspace, alternateWorkspace],
+      componentSetupPageSeenVersion: 99,
+    }),
+  )
+  browser = await studio.launch()
+  mainPage = browser.page
+  let endpoint
   await mainPage.waitForSelector('.main-window', { timeout: 30_000 })
 
+  await mainPage.locator('.status-bar').waitFor()
+  const dismiss = mainPage.getByRole('button', { name: '关闭首次使用', exact: true })
+  if (await dismiss.isVisible()) await dismiss.click()
+  await mainPage.evaluate(async (path) => {
+    const { openWorkspaceRef } =
+      await import('/src/features/workspace-open/workspace-open-controller.ts')
+    if (!(await openWorkspaceRef({ kind: 'local', path }))) throw Error('Workspace A not opened')
+  }, primaryWorkspace)
   let tabId
   let identityBefore
   let browserPage
@@ -178,44 +162,58 @@ try {
   await check(
     'create an authenticated Browser View and establish volatile page state',
     async () => {
-      tabId = await mainPage.evaluate(async (url) => {
-        const { useTabStore } = await import('/src/stores/tab-store.ts')
-        const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
-        const workspaceRef = useWorkspaceStore.getState().activeWorkspaceRef
-        useTabStore.getState().openTab({
-          type: 'browser',
-          title: 'Detachable M1',
-          icon: '🌐',
-          initialUrl: url,
-          webResourceDraftRef: { draftId: 'detachable-smoke-draft' },
-          workspaceRef,
-          forceNew: true,
-        })
-        return useTabStore.getState().activeTabId
-      }, testUrl)
+      tabId = await mainPage.evaluate(
+        async ({ url, path }) => {
+          const { openDefaultBrowserTab } =
+            await import('/src/features/web-resources/open-default-browser-tab.ts')
+          const result = await openDefaultBrowserTab(
+            { kind: 'local', path },
+            { title: 'Detachable M1', initialUrl: url, reuseSiteLogin: false },
+          )
+          if (!result.saveable) throw Error(result.error || 'Draft not allocated')
+          return result.tabId
+        },
+        { url: testUrl, path: primaryWorkspace },
+      )
       assert(tabId, 'Browser tab was not created')
       await mainPage.waitForFunction(
         async (id) => Boolean(await window.cclinkStudio.browser.getRuntimeIdentity(id)),
         tabId,
         { timeout: 15_000 },
       )
-      browserPage = await waitForPage(browser, (page) => page.url() === testUrl)
+      browserPage = await browser.view(tabId, testUrl)
       await browserPage.locator('#draft').fill('unsent draft')
       await browserPage.evaluate(() => {
         window.__volatileMarker = 'preserve-me'
         document.documentElement.scrollTop = 640
         history.pushState({ smokeStep: 2 }, '', '/form?step=2')
       })
+      await browserPage.waitForURL(testUrl + '?step=2', { waitUntil: 'commit', timeout: 8000 })
       await browserPage.waitForFunction(() => window.scrollY > 500)
-      const sessionCookie = (await browserPage.context().cookies()).find(
-        (cookie) => cookie.name === 'detachableSmokeSession',
+      await mainPage.waitForFunction(
+        async ({ id, url }) => {
+          const { useBrowserStore } = await import('/src/stores/browser-store.ts')
+          return useBrowserStore.getState().tabs[id]?.url === url
+        },
+        { id: tabId, url: testUrl + '?step=2' },
+        { timeout: 8000 },
       )
-      assert(sessionCookie?.value === 'authenticated', 'Authenticated Session cookie was not set')
+      assert(
+        await browser.fixture('hasTestCookie', tabId),
+        'Authenticated Session cookie was not set',
+      )
       await mainPage.evaluate((id) => window.cclinkStudio.browser.setZoom(id, 1.2), tabId)
       zoomBefore = await browserPage.evaluate(() => window.devicePixelRatio)
-      const visualZoomSession = await browserPage.context().newCDPSession(browserPage)
-      await visualZoomSession.send('Emulation.setPageScaleFactor', { pageScaleFactor: 0.3 })
-      await visualZoomSession.detach()
+      await mainPage.waitForFunction(
+        async (id) =>
+          Math.abs(
+            (await window.cclinkStudio.browser.getRuntimeDiagnostics(id))?.fitWidth
+              ?.actualVisualScale - 1,
+          ) < 0.001,
+        tabId,
+        { timeout: 10000 },
+      )
+      await browser.fixture('visualZoom', tabId)
       const visualScaleBeforeMove = await browserPage.evaluate(
         () => window.visualViewport?.scale ?? 1,
       )
@@ -223,11 +221,9 @@ try {
         Math.abs(visualScaleBeforeMove - 0.3) < 0.001,
         `Visual zoom precondition failed: ${visualScaleBeforeMove}`,
       )
-      const task = await mainPage.evaluate(
-        (id) => window.cclinkStudio.browser.startTask(id, 'detachable owner routing smoke'),
-        tabId,
-      )
-      taskRunId = task.id
+      const task = await browser.fixture('startDetachedTask', tabId)
+      taskRunId = task.taskId
+      endpoint = task.endpoint
       identityBefore = await mainPage.evaluate(
         (id) => window.cclinkStudio.browser.getRuntimeIdentity(id),
         tabId,
@@ -241,13 +237,11 @@ try {
     'move the Browser Tab through the production context-menu command into a visible auxiliary surface',
     async () => {
       const browserTab = mainPage.getByRole('tab').filter({ hasText: 'Detachable M1' }).first()
+      await browser.fixture('focusMain')
       await browserTab.click({ button: 'right' })
       await mainPage.getByRole('menu', { name: '上下文菜单' }).waitFor({ state: 'visible' })
       await mainPage.getByRole('menuitem', { name: '移至新窗口' }).click()
-      auxiliaryPage = await waitForPage(
-        browser,
-        (page) => page.url().startsWith(`${rendererOrigin}/`) && page.url().includes('#auxiliary'),
-      )
+      auxiliaryPage = await browser.auxiliary()
       await auxiliaryPage.waitForSelector('.auxiliary-browser-window', { timeout: 10_000 })
       const surfaceBounds = await auxiliaryPage.locator('.auxiliary-browser-surface').boundingBox()
       assert(
@@ -280,11 +274,8 @@ try {
       await mainPage.evaluate(async (id) => {
         const { useTabStore } = await import('/src/stores/tab-store.ts')
         const { flushPendingWorkbenchTabWrites } = await import('/src/utils/workbench-tab-model.ts')
-        useTabStore.setState((state) => ({
-          tabs: state.tabs.map((tab) =>
-            tab.id === id ? { ...tab, webResourceDraftRef: undefined } : tab,
-          ),
-        }))
+        const moved = useTabStore.getState().tabs.find((t) => t.id === id)
+        if (!moved?.webResourceDraftRef || !moved.browserProfile) throw Error('Draft lost on move')
         await flushPendingWorkbenchTabWrites()
       }, tabId)
       return `${mainProjection.windowId} with ${surfaceBounds.width}x${surfaceBounds.height} surface; transient draft move succeeded before persistence`
@@ -347,6 +338,8 @@ try {
         draft: document.querySelector('#draft')?.value,
         marker: window.__volatileMarker,
         scrollY: window.scrollY,
+        href: location.href,
+        step: history.state?.smokeStep,
       }))
       const identityAfter = await mainPage.evaluate(
         (id) => window.cclinkStudio.browser.getRuntimeIdentity(id),
@@ -359,10 +352,14 @@ try {
       assert(state.draft === 'unsent draft', 'Unsubmitted form state was lost')
       assert(state.marker === 'preserve-me', 'Volatile JavaScript state was lost')
       assert(state.scrollY > 500, 'Scroll position was lost')
-      assert(browserPage.url().endsWith('/form?step=2'), 'In-page history position was lost')
-      const authenticated = (await browserPage.context().cookies()).some(
-        (cookie) => cookie.name === 'detachableSmokeSession' && cookie.value === 'authenticated',
+      assert(
+        browserPage.url() === testUrl + '?step=2' &&
+          state.href === browserPage.url() &&
+          state.step === 2,
+        'In-page history position was lost: ' +
+          JSON.stringify({ url: browserPage.url(), ...state }),
       )
+      const authenticated = await browser.fixture('hasTestCookie', tabId)
       assert(authenticated, 'Authenticated Session was lost')
       const zoomAfter = await browserPage.evaluate(() => window.devicePixelRatio)
       assert(Math.abs(zoomAfter - zoomBefore) < 0.001, 'Browser zoom state changed')
@@ -371,6 +368,7 @@ try {
         Math.abs(visualScaleAfter - 1) < 0.001,
         `Detached Browser retained stale visual zoom: ${visualScaleAfter}`,
       )
+      await browser.fixture('restoreZoomLimits', tabId)
       const runtimeDiagnostic = await mainPage.evaluate(
         (id) => window.cclinkStudio.browser.getRuntimeDiagnostics(id),
         tabId,
@@ -400,17 +398,21 @@ try {
         ),
       )
       await mainPage.evaluate((id) => window.cclinkStudio.browser.resumeTask(id), taskRunId)
-      await callMcpTool(mcpPort, 'browser_screenshot', {})
+      // Electron has one native debugger per view. Give the authenticated
+      // task exclusive ownership, then inspect the same native page again.
+      await browser.fixture('releasePage', tabId)
+      await callMcpTool(endpoint, 'browser_screenshot', {})
 
       await mainPage.evaluate(() => window.cclinkStudio.agent.setPermissionMode('auto'))
       try {
-        const downloadPromise = callMcpTool(mcpPort, 'browser_wait_for_download', {
+        const downloadPromise = callMcpTool(endpoint, 'browser_wait_for_download', {
           timeout: 10_000,
         }).catch((error) => error)
-        await callMcpTool(mcpPort, 'browser_click', { selector: '#download' })
+        await callMcpTool(endpoint, 'browser_click', { selector: '#download' })
         const downloadResult = await downloadPromise
         if (downloadResult instanceof Error) throw downloadResult
       } finally {
+        await browser.fixture('releaseSession')
         await mainPage.evaluate(() => window.cclinkStudio.agent.setPermissionMode('categorized'))
       }
       await auxiliaryPage.waitForFunction(
@@ -431,12 +433,18 @@ try {
       )
       assert(taskAfterDownload?.downloadIds.length === 1, 'Download was not linked to BrowserTask')
 
+      browserPage = await browser.view(tabId, testUrl + '?step=2')
+      assert(
+        await browserPage.evaluate(() => window.__volatileMarker === 'preserve-me'),
+        'MCP reloaded the page',
+      )
       await browserPage.locator('h1').click({ button: 'right' })
       await auxiliaryPage.waitForFunction(
         (id) => window.__detachableOwnerEvents.nativeMenus.some((event) => event.tabId === id),
         tabId,
       )
       await browserPage.keyboard.press('Escape').catch(() => undefined)
+      await browser.fixture('focusAuxiliary')
 
       await mainPage.evaluate(
         (id) => window.cclinkStudio.browser.dispatchFindShortcutForSmoke(id),
@@ -492,11 +500,7 @@ try {
         await auxiliaryPage.locator('.auxiliary-browser-window').isVisible(),
         'Auxiliary shell disappeared',
       )
-      const tabPresentInB = await mainPage.evaluate(async (id) => {
-        const { useTabStore } = await import('/src/stores/tab-store.ts')
-        return useTabStore.getState().tabs.some((tab) => tab.id === id)
-      }, tabId)
-      assert(!tabPresentInB, 'Workspace A Browser leaked into workspace B renderer projection')
+      await assertHiddenInOtherWorkspace(mainPage, tabId, primaryWorkspace, alternateWorkspace)
       const marker = await browserPage.evaluate(() => window.__volatileMarker)
       assert(marker === 'preserve-me', 'Browser state changed after workspace switch')
       return 'auxiliary remains bound to original workspace'
@@ -507,7 +511,7 @@ try {
     'return while main is in workspace B, then restore the Tab only in workspace A',
     async () => {
       await auxiliaryPage.getByRole('button', { name: '送回主窗口' }).click()
-      await auxiliaryPage.waitForEvent('close', { timeout: 10_000 }).catch(() => undefined)
+      if (!auxiliaryPage.isClosed()) await auxiliaryPage.waitForEvent('close', { timeout: 10000 })
       await mainPage.waitForFunction(
         async (id) => {
           const { useWorkbenchWindowStore } = await import('/src/stores/workbench-window-store.ts')
@@ -525,13 +529,11 @@ try {
         'Return rebuilt runtime',
       )
       assert(!browserPage.isClosed(), 'Browser Page closed during return')
-      const leakedIntoB = await mainPage.evaluate(async (id) => {
-        const { useTabStore } = await import('/src/stores/tab-store.ts')
-        return useTabStore.getState().tabs.some((tab) => tab.id === id)
-      }, tabId)
-      assert(!leakedIntoB, 'Returned workspace A Tab leaked into workspace B')
-
-      const switchedBack = await switchWorkspaceInApp(mainPage, { kind: 'global' })
+      await assertHiddenInOtherWorkspace(mainPage, tabId, primaryWorkspace, alternateWorkspace)
+      const switchedBack = await switchWorkspaceInApp(mainPage, {
+        kind: 'local',
+        path: primaryWorkspace,
+      })
       assert(switchedBack, 'Production workspace transition back to A was rejected')
       await mainPage.waitForFunction(
         async (id) => {
@@ -549,16 +551,15 @@ try {
   )
 
   await check('move through the real command palette and native-close back to main', async () => {
+    await browser.fixture('focusMain')
     await mainPage.keyboard.press('Meta+Shift+P')
     const paletteInput = mainPage.getByPlaceholder('输入命令...')
     await paletteInput.waitFor({ state: 'visible', timeout: 5_000 })
     await paletteInput.fill('移至新窗口')
     await mainPage.locator('.command-palette-item').filter({ hasText: '移至新窗口' }).click()
-    const nativeClosePage = await waitForPage(
-      browser,
-      (page) => page.url().startsWith(`${rendererOrigin}/`) && page.url().includes('#auxiliary'),
-    )
-    await nativeClosePage.close()
+    const nativeClosePage = await browser.auxiliary()
+    await nativeClosePage.locator('.auxiliary-browser-window').waitFor()
+    await browser.fixture('closeAuxiliary')
     await mainPage.waitForFunction(
       async (id) => {
         const { useWorkbenchWindowStore } = await import('/src/stores/workbench-window-store.ts')
@@ -588,21 +589,14 @@ try {
   await check('normalize a detached Tab to main across a real App restart', async () => {
     const browserTab = mainPage.getByRole('tab').filter({ hasText: 'Detachable M1' }).first()
     await browserTab.click()
+    await browser.fixture('focusMain')
     await browserTab.click({ button: 'right' })
     await mainPage.getByRole('menu', { name: '上下文菜单' }).waitFor({ state: 'visible' })
     await mainPage.getByRole('menuitem', { name: '移至新窗口' }).click()
-    const detachedBeforeRestart = await waitForPage(
-      browser,
-      (page) => page.url().startsWith(`${rendererOrigin}/`) && page.url().includes('#auxiliary'),
-    )
+    const detachedBeforeRestart = await browser.auxiliary()
     await detachedBeforeRestart.waitForSelector('.auxiliary-browser-window', { timeout: 10_000 })
-    const previousLog = await readLog()
-
-    runRestart('restart')
-    const restartedCdpPort = await waitForCdpPort(previousLog)
-    activeCdpPort = restartedCdpPort
-    browser = await chromium.connectOverCDP(`http://127.0.0.1:${restartedCdpPort}`)
-    mainPage = await waitForPage(browser, (page) => page.url().startsWith(`${rendererOrigin}/`))
+    browser = await studio.launch()
+    mainPage = browser.page
     await mainPage.waitForSelector('.main-window', { timeout: 30_000 })
     await mainPage.waitForFunction(
       async (id) => {
@@ -612,11 +606,10 @@ try {
       tabId,
       { timeout: 15_000 },
     )
-    const auxiliaryPages = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .filter((page) => page.url().includes('#auxiliary'))
-    assert(auxiliaryPages.length === 0, 'M1 unexpectedly restored an auxiliary placement')
+    assert(
+      (await browser.fixture('auxiliaryCount')) === 0,
+      'M1 unexpectedly restored an auxiliary placement',
+    )
 
     const restoredTab = mainPage.getByRole('tab').filter({ hasText: 'Detachable M1' }).first()
     await restoredTab.waitFor({ state: 'visible', timeout: 10_000 })
@@ -626,11 +619,7 @@ try {
       tabId,
       { timeout: 15_000 },
     )
-    restoredBrowserPage = await waitForPage(
-      browser,
-      (page) => page.url().startsWith(testUrl),
-      15_000,
-    )
+    restoredBrowserPage = await browser.view(tabId, [testUrl, testUrl + '?step=2'])
     assert(!restoredBrowserPage.isClosed(), 'Restored Browser Page did not become usable in main')
     return 'logical tabId restored in main and no auxiliary placement was recreated'
   })
@@ -687,36 +676,29 @@ try {
       shutdownTabId,
       { timeout: 15_000 },
     )
-    const shutdownTab = mainPage.getByRole('tab').filter({ hasText: 'Detachable Shutdown' }).first()
+    const shutdownTab = mainPage.locator('[data-workbench-tab-id="' + shutdownTabId + '"]')
+    await browser.fixture('focusMain')
     await shutdownTab.click({ button: 'right' })
     await mainPage.getByRole('menu', { name: '上下文菜单' }).waitFor({ state: 'visible' })
     await mainPage.getByRole('menuitem', { name: '移至新窗口' }).click()
-    const shutdownAuxiliary = await waitForPage(
-      browser,
-      (page) => page.url().startsWith(`${rendererOrigin}/`) && page.url().includes('#auxiliary'),
-    )
+    const shutdownAuxiliary = await browser.auxiliary()
     await shutdownAuxiliary.waitForSelector('.auxiliary-browser-window', { timeout: 10_000 })
 
     const beforeCloseLog = await readLog()
     const closeResult = await mainPage.evaluate(() => window.cclinkStudio.window.requestClose())
     assert(closeResult.success, 'Trusted main renderer close request was rejected')
-    await waitForCleanAppExit(beforeCloseLog, activeCdpPort)
+    await browser.waitForExit()
     const shutdownLog = await readLog()
     assert(
-      shutdownLog.includes('[CCLink Studio] 优雅退出完成'),
+      shutdownLog.slice(beforeCloseLog.length).includes('[CCLink Studio] 优雅退出完成'),
       'App did not complete graceful shutdown',
     )
     return 'main close requested App quit; auxiliary did not orphan the process'
   })
 } finally {
-  if (browser) await browser.close().catch(() => undefined)
   server.close()
+  await studio.stop()
   if (alternateWorkspace) await rm(alternateWorkspace, { recursive: true, force: true })
-  try {
-    runRestart('stop')
-  } catch {
-    // Best-effort cleanup; report the functional checks below.
-  }
 }
 
 const failed = results.filter((result) => !result.ok)

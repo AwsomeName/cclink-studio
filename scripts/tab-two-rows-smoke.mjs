@@ -1,17 +1,16 @@
 #!/usr/bin/env node
 // 真实 Electron 验收：切页栏（标签）与本页栏（当前页操作）两行顶栏。
 // 使用隔离 userData 与临时项目目录，网页来自本机临时 HTTP 服务，不访问外网。
-import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { rmSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 import { createFromTabMenu, openTabCreateMenu } from './tab-create-menu.mjs'
 
-const { logFile, rendererOrigin, runDir, runRestart } = createSmokeRuntime(import.meta.url)
+const studio = createDevelopmentSmoke(import.meta.url)
+const { runDir } = studio
 const keepRunning = process.argv.includes('--keep-running')
 const screenshotDir = process.env.CCLINK_TAB_TWO_ROWS_SCREENSHOTS || join(runDir, 'screenshots')
 const results = []
@@ -19,7 +18,6 @@ let browserRef = null
 let pageRef = null
 let workspaceDir = null
 let server = null
-let startedBySmoke = false
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -27,113 +25,11 @@ function assert(condition, message) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function readLog() {
-  return readFile(logFile, 'utf8').catch(() => '')
-}
-
-/** 本次隔离运行目录启动的 Electron 主进程（按环境变量识别，不碰用户自己的实例）。 */
-function smokeElectronPids() {
-  let pids = []
-  try {
-    pids = execFileSync('pgrep', ['-f', 'electron-dev/.*/MacOS/Electron \\.'], { encoding: 'utf8' })
-      .split('\n')
-      .filter(Boolean)
-  } catch {
-    return []
-  }
-  return pids.filter((pid) => {
-    try {
-      return execFileSync('ps', ['eww', '-p', pid], { encoding: 'utf8' }).includes(
-        `CCLINK_STUDIO_RUN_DIR=${runDir}`,
-      )
-    } catch {
-      return false
-    }
-  })
-}
-
-function killSmokeElectron() {
-  for (const pid of smokeElectronPids()) {
-    try {
-      process.kill(Number(pid), 'SIGTERM')
-    } catch {
-      // 已退出。
-    }
-  }
-}
-
-async function probeCdpPort() {
-  for (const pid of smokeElectronPids()) {
-    let output = ''
-    try {
-      output = execFileSync('lsof', ['-a', '-p', pid, '-iTCP', '-sTCP:LISTEN', '-Fn'], {
-        encoding: 'utf8',
-      })
-    } catch {
-      continue
-    }
-    for (const line of output.split('\n')) {
-      const port = line.startsWith('n') ? line.split(':').pop() : null
-      if (!port) continue
-      const ok = await fetch(`http://127.0.0.1:${port}/json/version`)
-        .then((response) => response.ok)
-        .catch(() => false)
-      if (ok) return port
-    }
-  }
-  return null
-}
-
-/** 先看日志里的 CDP 行；本机日志未收到 Electron 输出时，直接探测本次 Electron 的监听端口。 */
-async function waitForCdpPort(previousLog) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 120_000) {
-    const completeLog = await readLog()
-    const log =
-      previousLog && completeLog.startsWith(previousLog)
-        ? completeLog.slice(previousLog.length)
-        : completeLog
-    const match =
-      log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//) ||
-      log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)
-    if (match) return match[1]
-    const probed = await probeCdpPort()
-    if (probed) return probed
-    await sleep(1_000)
-  }
-  throw new Error(`CDP port not found in ${logFile} or by probing the smoke Electron`)
-}
-
-function restartFresh() {
-  runRestart('stop')
-  killSmokeElectron()
-  runRestart('start')
-}
-
-async function connectRenderer(previousLog) {
-  const port = await waitForCdpPort(previousLog)
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  const startedAt = Date.now()
-  let page = null
-  while (!page && Date.now() - startedAt < 20_000) {
-    page = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`))
-    if (!page) await sleep(500)
-  }
-  assert(page, `Renderer page ${rendererOrigin}/ not found`)
-  await page.waitForSelector('.main-window', { timeout: 20_000 })
-  browserRef = browser
-  pageRef = page
-  return page
-}
-
 async function restartAndReconnect() {
-  const previousLog = await readLog()
-  if (browserRef) await browserRef.close().catch(() => {})
-  restartFresh()
-  return connectRenderer(previousLog)
+  browserRef = await studio.launch()
+  pageRef = browserRef.page
+  await pageRef.waitForSelector('.main-window', { timeout: 20000 })
+  return pageRef
 }
 
 async function check(name, fn) {
@@ -335,25 +231,17 @@ async function main() {
   await mkdir(screenshotDir, { recursive: true })
   const port = await startPageServer()
   const origin = `http://127.0.0.1:${port}`
-  workspaceDir = join(homedir(), `cclink-studio-tab-two-rows-smoke-${Date.now()}`)
+  workspaceDir = join(studio.home, `cclink-studio-tab-two-rows-smoke-${Date.now()}`)
   await prepareWorkspace(workspaceDir)
-  const initialLog = await readLog()
-  restartFresh()
-  startedBySmoke = true
-  let page = await connectRenderer(initialLog)
-
+  let page = await restartAndReconnect()
   await page.evaluate(async (path) => {
     const result = await window.cclinkStudio.workspaceState.setActiveLocalWorkspace(path)
     if (!result.success) throw new Error(result.error || '无法打开测试项目')
   }, workspaceDir)
   // 首次启动可能已经提示过并清掉标记：停掉应用，写回旧设置，再验证升级。
-  const logBeforeUpgrade = await readLog()
-  await browserRef.close().catch(() => {})
-  runRestart('stop')
-  killSmokeElectron()
+  await browserRef.close({ restarting: true })
   await writeOldSettings()
-  runRestart('start')
-  page = await connectRenderer(logBeforeUpgrade)
+  page = await restartAndReconnect()
   await check('旧设置升级：单行改为两行，提示一次', async () => {
     await page.locator('.toast', { hasText: '单独一行' }).waitFor({ timeout: 20_000 })
     const settings = await page.evaluate(async () => {
@@ -426,6 +314,7 @@ async function main() {
   await check('焦点在网页里按 ⌘T：新建网页并聚焦网址；在文件里新建 Markdown', async () => {
     const before = await activeTab(page)
     const count = await tabs(page).count()
+    await browserRef.fixture('focusMain')
     // 原生按键进入网页，经主进程 before-input-event 转发。
     await page.evaluate(
       (id) => window.cclinkStudio.browser.dispatchFindShortcutForSmoke(id, 'workbench.newTab'),
@@ -633,11 +522,14 @@ async function main() {
     const rows = await rowGeometry(page, '分栏')
     assert(rows.length === 2 && rows.every((row) => row.rowHeight === 36), '有一组没有本页栏')
     // 点未聚焦组的本页栏按钮：一次点击就聚焦并执行。
-    await page
+    const more = page
       .getByTestId('editor-group-left')
       .getByRole('button', { name: '更多浏览器操作' })
-      .click()
-    await page.getByTestId('editor-group-left').locator('.browser-options-panel').waitFor()
+    await more.click()
+    // The floating panel is portalled outside the editor group.
+    const panelId = await more.getAttribute('aria-controls')
+    assert(panelId, 'Missing browser options association')
+    await page.locator('#' + panelId + '.browser-options-panel').waitFor({ timeout: 5000 })
     await page.keyboard.press('Escape')
     await nativeBounds(page)
     const left = page.getByTestId('editor-group-left')
@@ -660,6 +552,7 @@ async function main() {
     await page.locator('.tab-strip .tab', { hasText: 'p3' }).click()
     await page.getByRole('button', { name: '更多浏览器操作' }).click()
     await shot(page, '14-more-panel')
+    await page.getByRole('button', { name: /显示与设备/ }).click()
     await page.getByRole('button', { name: '并入标签行' }).click()
     await page.locator('.browser-strip-controls').waitFor()
     await sleep(800)
@@ -693,15 +586,8 @@ try {
   results.push({ name: 'setup', status: 'fail' })
   console.error(`FAIL setup - ${error instanceof Error ? error.message : String(error)}`)
 } finally {
-  if (browserRef) await browserRef.close().catch(() => {})
-  if (startedBySmoke && !keepRunning) {
-    try {
-      runRestart('stop')
-    } catch {
-      // 停止失败不覆盖验收结论。
-    }
-    killSmokeElectron()
-  }
+  if (keepRunning) await browserRef?.close()
+  else await studio.stop()
   server?.close()
   if (workspaceDir && !keepRunning) rmSync(workspaceDir, { recursive: true, force: true })
   const failed = results.filter((result) => result.status === 'fail')

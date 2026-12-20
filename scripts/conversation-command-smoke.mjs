@@ -1,22 +1,21 @@
 #!/usr/bin/env node
-import { mkdtemp, mkdir, readFile, writeFile, rename } from 'node:fs/promises'
-import { tmpdir, homedir } from 'node:os'
+import { mkdtemp, mkdir, writeFile, rename } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn } from 'node:child_process'
-import { openSync, closeSync } from 'node:fs'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 // Use an isolated App profile; never restart the user's running Studio instance.
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), 'studio-command-run-smoke-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(42000 + Math.floor(Math.random() * 1500))
-const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
-const workspace = await mkdtemp(join(homedir(), '.cclink-studio-command-run-smoke-'))
+const studio = createDevelopmentSmoke(import.meta.url)
+const { runDir } = studio
+const workspace = await mkdtemp(join(studio.home, '.cclink-studio-command-run-smoke-'))
 const userData = join(runDir, 'user-data')
 await mkdir(userData)
 await writeFile(
   join(userData, 'settings.json'),
   JSON.stringify({
+    componentSetupPageSeenVersion: 99,
     lastWorkspacePath: workspace,
     recentWorkspacePaths: [workspace],
   }),
@@ -27,7 +26,7 @@ await writeFile(
     version: 2,
     workspaces: {},
     localWorkspaces: {
-      'command-run-smoke': {
+      [workspace]: {
         workspaceKey: workspace,
         workspacePath: workspace,
         ownerKey: null,
@@ -38,70 +37,8 @@ await writeFile(
     },
   }),
 )
-let browser
-let runtimeChild
-
-function startRuntime() {
-  const fd = openSync(logFile, 'w')
-  try {
-    runtimeChild = spawn('bash', ['scripts/dev.sh'], {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-        CCLINK_STUDIO_RENDERER_PORT: new URL(rendererOrigin).port,
-        CLAUDE_CONFIG_DIR: join(runDir, 'claude-config'),
-      },
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-  } finally {
-    closeSync(fd)
-  }
-}
-
-async function stopRuntime() {
-  if (!runtimeChild) return
-  // Only stop this smoke's process group; restart.sh can reuse/stop the user's Studio.
-  const pid = runtimeChild.pid
-  try {
-    process.kill(-pid, 'SIGTERM')
-  } catch {
-    return
-  }
-  await new Promise((resolve) => setTimeout(resolve, 1000))
-  try {
-    process.kill(-pid, 'SIGKILL')
-  } catch {
-    // The isolated runtime already exited.
-  }
-  runtimeChild = null
-}
-
 function assert(value, message) {
   if (!value) throw new Error(message)
-}
-async function connect() {
-  const deadline = Date.now() + 45000
-  while (Date.now() < deadline) {
-    const log = await readFile(logFile, 'utf8').catch(() => '')
-    const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
-    if (match) {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${match[1]}`)
-      const page = browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(rendererOrigin))
-      if (page) {
-        await page.waitForSelector('.main-window', { timeout: 30000 })
-        return page
-      }
-      await browser.close()
-    }
-    await new Promise((resolve) => setTimeout(resolve, 300))
-  }
-  throw new Error('Isolated Studio renderer did not become ready')
 }
 
 const results = []
@@ -130,7 +67,10 @@ async function seedMessage(id, source, streaming = false) {
     },
     { id, source, streaming },
   )
-  await page.locator('.conversation-markdown-code-block').first().waitFor({ state: 'visible' })
+  await page
+    .locator('.conversation-markdown-code-block:visible')
+    .first()
+    .waitFor({ state: 'visible' })
 }
 async function sessions() {
   return page.evaluate(() => window.cclinkStudio.terminal.listSessions())
@@ -204,9 +144,11 @@ try {
     join(workspace, 'background.py'),
     "import time\nprint('BACKGROUND-START', flush=True)\ntime.sleep(3)\nprint('BACKGROUND-END', flush=True)\n",
   )
-  startRuntime()
-  page = await connect()
+  page = (await studio.launch()).page
+  const dismiss = page.getByRole('button', { name: '关闭首次使用' })
+  if (await dismiss.isVisible()) await dismiss.click()
   await page.evaluate(async (path) => {
+    await window.cclinkStudio.workspaceState.listLocalWorkspaces(null)
     const { openWorkspaceRef } =
       await import('/src/features/workspace-open/workspace-open-controller.ts')
     await openWorkspaceRef({ kind: 'local', path })
@@ -214,6 +156,8 @@ try {
     const { useUIStore } = await import('/src/stores/ui-store.ts')
     useAgentStore.getState().createConversation({
       id: 'command-run-smoke',
+      // The code-run button belongs to Claude conversations. Messages are local fixtures.
+      runtimeBinding: { kind: 'claude-code' },
       activate: true,
       runtime: {
         location: 'local',
@@ -370,7 +314,5 @@ try {
         .evaluate((id) => window.cclinkStudio.terminal.terminatePty(id), session.sessionId)
         .catch(() => {})
     }
-  if (browser) await browser.close()
-  if (!process.env.CCLINK_COMMAND_SMOKE_KEEP_OPEN) await stopRuntime()
-  else runtimeChild?.unref()
+  if (!process.env.CCLINK_COMMAND_SMOKE_KEEP_OPEN) await studio.stop()
 }

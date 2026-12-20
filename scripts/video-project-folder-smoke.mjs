@@ -3,17 +3,18 @@
 // process. Through the UI: create a video project in a folder you chose, open it from the file
 // tree, move an old hidden project into the project, and check what Git sees.
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir, homedir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn, execFileSync } from 'node:child_process'
-import { openSync, closeSync, existsSync } from 'node:fs'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), 'studio-video-folder-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(46500 + Math.floor(Math.random() * 1000))
-const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
-const workspace = await mkdtemp(join(homedir(), '.cclink-studio-video-folder-smoke-'))
+const studio = createDevelopmentSmoke(import.meta.url)
+const { runDir } = studio
+const workspace = await mkdtemp(join(studio.home, '.cclink-studio-video-folder-smoke-'))
 const userData = join(runDir, 'user-data')
 await mkdir(userData)
 await writeFile(
@@ -29,7 +30,6 @@ await writeFile(
 const assert = (value, message) => {
   if (!value) throw new Error(message)
 }
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const observed = { steps: [] }
 const step = (name, detail = {}) => {
   observed.steps.push({ name, at: new Date().toISOString(), ...detail })
@@ -50,45 +50,10 @@ git('config', 'user.name', 'Studio Smoke')
 git('add', '-A')
 git('commit', '-q', '-m', 'init')
 
-let child
-let browser
 let page
 
-async function launch(label) {
-  const fd = openSync(logFile, 'a')
-  try {
-    child = spawn('bash', ['scripts/dev.sh'], {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-        CCLINK_STUDIO_RENDERER_PORT: new URL(rendererOrigin).port,
-      },
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-  } finally {
-    closeSync(fd)
-  }
-  const seen = (await readFile(logFile, 'utf8').catch(() => '')).length
-  const deadline = Date.now() + 120_000
-  page = undefined
-  while (Date.now() < deadline) {
-    const log = (await readFile(logFile, 'utf8').catch(() => '')).slice(seen)
-    const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
-    if (match) {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${match[1]}`)
-      page = browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(rendererOrigin))
-      if (page) break
-      await browser.close()
-    }
-    await sleep(300)
-  }
-  assert(page, `Studio renderer did not start (${label})`)
+async function launch() {
+  page = (await studio.launch(userData)).page
   await page.setViewportSize({ width: 1500, height: 950 }).catch(() => {})
   await page.waitForSelector('.main-window', { timeout: 30_000 })
   await page.evaluate(async (workspace) => {
@@ -109,20 +74,7 @@ async function launch(label) {
   })
 }
 
-async function stop() {
-  await browser?.close().catch(() => {})
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(1500)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
-  child = undefined
-  await sleep(1000)
-}
+const stop = studio.stop
 
 async function nav(name) {
   const panel = name === '文件' ? 'files' : 'video-creation'
@@ -133,7 +85,7 @@ async function nav(name) {
 }
 
 try {
-  await launch('first')
+  await launch()
   page.on('dialog', (dialog) => void dialog.accept())
 
   // 1. 视频侧栏：打开稿件，「保存到」填项目里的文件夹，创建。
@@ -206,7 +158,7 @@ try {
   await rm(join(workspace, '临时'), { recursive: true })
   // Restart, as a user would come back to an old project.
   await stop()
-  await launch('second')
+  await launch()
   page.on('dialog', (dialog) => void dialog.accept())
   await nav('视频创作')
   const sidebar2 = page.locator('.promotional-video-sidebar')

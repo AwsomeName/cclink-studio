@@ -1,13 +1,11 @@
 #!/usr/bin/env node
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
-import { chromium } from 'playwright-core'
 import { openPanelCommand } from './sidebar-entry-lib.mjs'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createViewSmokeRuntime } from './smoke-view-driver.mjs'
 import { createFromTabMenu } from './tab-create-menu.mjs'
 
-const { logFile, rendererOrigin, runDir, runRestart } = createSmokeRuntime(import.meta.url)
+const { runDir, home, launch, stop } = createViewSmokeRuntime(import.meta.url)
 const keepRunning = process.argv.includes('--keep-running')
 const results = []
 let startedBySmoke = false
@@ -29,38 +27,6 @@ function fail(name, error) {
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
-}
-
-async function readLog() {
-  return readFile(logFile, 'utf8').catch(() => '')
-}
-
-async function waitForCdpPort(timeoutMs = 30_000, previousLog = '') {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const completeLog = await readLog()
-    const log =
-      previousLog && completeLog.startsWith(previousLog)
-        ? completeLog.slice(previousLog.length)
-        : completeLog
-    const portMatch =
-      log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//) ||
-      log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)
-    if (portMatch) return portMatch[1]
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`CDP port not found in ${logFile}`)
-}
-
-async function findRendererPage(browser) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 20_000) {
-    const pages = browser.contexts().flatMap((context) => context.pages())
-    const page = pages.find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`))
-    if (page) return page
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`Renderer page ${rendererOrigin}/ not found`)
 }
 
 async function runCheck(name, fn) {
@@ -227,16 +193,13 @@ async function prepareWorkspaceCapability(path) {
 }
 
 async function main() {
-  workspaceDir = join(homedir(), `.cclink-studio-workflow-smoke-${Date.now()}`)
+  workspaceDir = join(home, `.cclink-studio-workflow-smoke-${Date.now()}`)
   workspaceDirsToCleanup.add(workspaceDir)
   await prepareWorkspaceCapability(workspaceDir)
-  const initialLog = await readLog()
-  runRestart('restart')
   startedBySmoke = true
 
-  const cdpPort = await waitForCdpPort(30_000, initialLog)
-  let browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`)
-  let page = await findRendererPage(browser)
+  let browser = await launch()
+  let page = browser.page
   pageRef = page
   await page.setViewportSize({ width: 1440, height: 920 })
   await page.waitForLoadState('domcontentloaded')
@@ -599,12 +562,9 @@ async function main() {
       await page.locator('.page-bar-find').waitFor({ state: 'visible', timeout: 5_000 })
       await page.keyboard.press('Escape')
 
-      const logBeforeRestart = await readLog()
       await browser.close()
-      runRestart('restart')
-      const restartedCdpPort = await waitForCdpPort(30_000, logBeforeRestart)
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${restartedCdpPort}`)
-      page = await findRendererPage(browser)
+      browser = await launch()
+      page = browser.page
       pageRef = page
       await page.setViewportSize({ width: 1440, height: 920 })
       await page.waitForSelector('.main-window', { timeout: 30_000 })
@@ -1412,17 +1372,7 @@ async function main() {
       async ({ tabId, url }) => window.cclinkStudio.browser.navigate(tabId, url),
       { tabId: browserTabId, url: targetUrl },
     )
-    const startedAt = Date.now()
-    let browserPage = null
-    while (Date.now() - startedAt < 10_000) {
-      browserPage = browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url() === targetUrl)
-      if (browserPage) break
-      await page.waitForTimeout(100)
-    }
-    assert(browserPage, 'Browser WebContents page was not visible over CDP')
+    const browserPage = await browser.view(browserTabId, targetUrl)
     await page.evaluate(async (tabId) => window.cclinkStudio.browser.setActive(tabId), browserTabId)
     await browserPage.bringToFront()
     await browserPage.locator('body').click()
@@ -1945,7 +1895,7 @@ async function main() {
   await browser.close()
 
   const failed = results.filter((result) => result.status === 'fail')
-  if (startedBySmoke && !keepRunning) runRestart('stop')
+  if (startedBySmoke && !keepRunning) await stop()
   if (personalSpaceDir && !keepRunning) await rm(personalSpaceDir, { recursive: true, force: true })
   if (failed.length > 0) {
     console.error(`\nWorkflow smoke failed: ${failed.length}/${results.length}`)
@@ -1972,7 +1922,7 @@ main().catch(async (error) => {
   }
   if (startedBySmoke && !keepRunning) {
     try {
-      runRestart('stop')
+      await stop()
     } catch {
       // best effort cleanup
     }

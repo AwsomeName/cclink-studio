@@ -1,47 +1,13 @@
 #!/usr/bin/env node
 
-import { readFile, rm } from 'node:fs/promises'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
-const { logFile, rendererOrigin, runRestart } = createSmokeRuntime(import.meta.url)
+const studio = createDevelopmentSmoke(import.meta.url, { requires: 'agent' })
+
 const conversationId = `cclink-agent-smoke-${Date.now()}`
 const workspacePath = process.cwd()
-let browser
-let started = false
-
 function assert(condition, message) {
   if (!condition) throw new Error(message)
-}
-
-async function readLog() {
-  return readFile(logFile, 'utf8').catch(() => '')
-}
-
-async function waitForCdpPort(timeoutMs = 45_000) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const log = await readLog()
-    const match =
-      log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//) ||
-      log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)
-    if (match) return match[1]
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`CDP port not found in ${logFile}`)
-}
-
-async function findRendererPage() {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 20_000) {
-    const page = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`))
-    if (page) return page
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`Renderer page ${rendererOrigin}/ not found`)
 }
 
 async function runTurn(page, input) {
@@ -101,12 +67,7 @@ async function main() {
     'set CCLINK_STUDIO_EXPERIMENTAL_AGENT_BACKEND=cclink-agent',
   )
   assert(process.env.CCLINK_AGENT_CLI_PATH, 'set CCLINK_AGENT_CLI_PATH to the chatcc executable')
-  runRestart('stop')
-  await rm(logFile, { force: true })
-  runRestart('start')
-  started = true
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${await waitForCdpPort()}`)
-  const page = await findRendererPage()
+  const { page } = await studio.launch()
   await page.waitForSelector('.main-window', { timeout: 30_000 })
   assert(
     !(await page.locator('body').innerText()).includes('登录后继续'),
@@ -193,11 +154,4 @@ main()
     console.error(`[cclink-agent-smoke] ${error instanceof Error ? error.message : String(error)}`)
     process.exitCode = 1
   })
-  .finally(async () => {
-    await browser?.close().catch(() => undefined)
-    if (started) {
-      try {
-        runRestart('stop')
-      } catch {}
-    }
-  })
+  .finally(studio.stop)

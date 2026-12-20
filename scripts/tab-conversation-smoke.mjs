@@ -2,21 +2,20 @@
 // 真实 Electron 验收：标签右键发送到会话、选其他会话、从会话移除。隔离 userData，不发消息给模型。
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const temp = await realpath(await mkdtemp(join(tmpdir(), 'cclink-tab-conversation-')))
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = join(temp, 'run')
-process.env.CCLINK_STUDIO_SCREEN_NAME = `cclink-tab-conversation-${process.pid}`
-const { chromium } = await import('playwright-core')
-const { createSmokeRuntime } = await import('./smoke-runtime.mjs')
-const { logFile, rendererOrigin, runDir, runRestart } = createSmokeRuntime(import.meta.url)
+
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
+const studio = createDevelopmentSmoke(import.meta.url)
+const { runDir } = studio
 const shots = process.env.CCLINK_SMOKE_SCREENSHOTS || join(temp, 'shots')
 // 项目必须在用户主目录下。
-const project = await mkdtemp(join(homedir(), 'cclink-tab-conversation-'))
+const project = await mkdtemp(join(studio.home, 'cclink-tab-conversation-'))
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-let browser
 let page
 let passed = false
 
@@ -27,25 +26,6 @@ const server = createServer((request, response) => {
 })
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const origin = `http://127.0.0.1:${server.address().port}`
-
-async function connect() {
-  for (let i = 0; i < 120; i++) {
-    const log = await readFile(logFile, 'utf8').catch(() => '')
-    const port =
-      log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ??
-      log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)?.[1]
-    if (port) {
-      browser ??= await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => undefined)
-      const found = browser
-        ?.contexts()
-        .flatMap((context) => context.pages())
-        .find((item) => item.url().startsWith(`${rendererOrigin}/`))
-      if (found) return found
-    }
-    await sleep(1_000)
-  }
-  throw new Error(`应用没有启动，日志：${logFile}`)
-}
 
 const open = (tab) =>
   page.evaluate(async (draft) => {
@@ -101,8 +81,7 @@ try {
       },
     }),
   )
-  runRestart('start')
-  page = await connect()
+  page = (await studio.launch()).page
   await page.waitForSelector('.main-window', { timeout: 30_000 })
   await page.evaluate(async (path) => {
     const result = await window.cclinkStudio.workspaceState.setActiveLocalWorkspace(path)
@@ -175,12 +154,7 @@ try {
   await page?.screenshot({ path: join(shots, 'fail.png') }).catch(() => {})
   process.exitCode = 1
 } finally {
-  await browser?.close().catch(() => {})
-  try {
-    runRestart('stop')
-  } catch {
-    // 停止失败不覆盖验收结论。
-  }
+  await studio.stop()
   server.close()
   await rm(project, { recursive: true, force: true }).catch(() => {})
   if (passed) await rm(temp, { recursive: true, force: true, maxRetries: 5 }).catch(() => {})

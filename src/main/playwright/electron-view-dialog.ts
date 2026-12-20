@@ -12,7 +12,11 @@ export function assertViewDialogSupport() {
 // Electron starts its own modal before Playwright delivers Page.dialog. On a
 // detached View that modal has no parent and can take focus from the workbench.
 // This private event belongs to one WebContents, never the global dialog API.
-export function scopeViewDialogs(contents: WebContents, background: () => boolean) {
+export function scopeViewDialogs(
+  contents: WebContents,
+  background: () => boolean,
+  explicit: () => boolean = () => false,
+) {
   const event = '-run-dialog'
   const events = contents as unknown as NodeJS.EventEmitter<{ '-run-dialog': NativeDialog }>
   const listeners = events.rawListeners(event)
@@ -20,20 +24,27 @@ export function scopeViewDialogs(contents: WebContents, background: () => boolea
     throw new Error('当前 Electron 网页对话框接口不兼容')
   const [native] = listeners
 
-  let pending: Answer | undefined
+  let pending: { args: NativeDialog; foreground: boolean } | undefined
   let disposed = false
   const run = (...[details, answer]: NativeDialog) => {
-    if (!background() || !['confirm', 'alert'].includes(details.dialogType))
+    const foreground = !background()
+    // A visible page stays native unless this exact page already has an
+    // authorized waiter. Opening both prompts races the CDP response.
+    if ((foreground && !explicit()) || !['confirm', 'alert'].includes(details.dialogType))
       return native.call(contents, details, answer)
-    // Playwright answers via Page.handleJavaScriptDialog. Retain the native
-    // cancellation callback only until Chromium acknowledges or we disconnect.
-    pending = answer
+    pending = { args: [details, answer], foreground }
   }
   events.off(event, native)
   events.on(event, run)
   return {
     get pending() {
-      return !!pending
+      return pending?.foreground === false
+    },
+    returnForegroundToUser() {
+      if (!pending?.foreground || disposed || contents.isDestroyed()) return
+      const { args } = pending
+      pending = undefined
+      native.call(contents, ...args)
     },
     closed() {
       pending = undefined
@@ -42,7 +53,7 @@ export function scopeViewDialogs(contents: WebContents, background: () => boolea
       if (disposed) return
       disposed = true
       events.off(event, run)
-      const cancel = pending
+      const cancel = pending?.args[1]
       pending = undefined
       if (contents.isDestroyed()) return
       events.on(event, native)

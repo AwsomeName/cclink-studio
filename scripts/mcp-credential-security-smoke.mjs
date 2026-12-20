@@ -3,24 +3,19 @@
 import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chromium } from 'playwright-core'
 
 const smokeRoot = await mkdtemp(join(tmpdir(), 'cclink-mcp-credential-smoke-'))
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = smokeRoot
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT = String(30_000 + (process.pid % 20_000))
 
-const { createSmokeRuntime } = await import('./smoke-runtime.mjs')
-const runtime = createSmokeRuntime(import.meta.url)
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
+const runtime = createDevelopmentSmoke(import.meta.url)
 const canaryPath = join(smokeRoot, 'external-server-started.txt')
 const envCanary = 'mcp-smoke-env-canary'
 const headerCanary = 'mcp-smoke-header-canary'
-let browser = null
 
 try {
-  runtime.runRestart('restart')
-  const cdpPort = await waitForCdpPort(runtime.logFile)
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`)
-  const page = await findRendererPage(browser, runtime.rendererOrigin)
+  const { page } = await runtime.launch()
   await page.waitForFunction(() => Boolean(window.cclinkStudio?.agent), undefined, {
     timeout: 30_000,
   })
@@ -125,39 +120,11 @@ try {
     }),
   )
 } finally {
-  await browser?.close().catch(() => undefined)
   try {
-    runtime.runRestart('stop')
-  } catch {
-    // Cleanup continues even if the smoke-owned process already exited.
+    await runtime.stop()
+  } finally {
+    await rm(smokeRoot, { recursive: true, force: true })
   }
-  await rm(smokeRoot, { recursive: true, force: true })
-}
-
-async function waitForCdpPort(logFile, timeoutMs = 30_000) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const log = await readFile(logFile, 'utf8').catch(() => '')
-    const match =
-      log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//) ||
-      log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)
-    if (match) return match[1]
-    await new Promise((resolve) => setTimeout(resolve, 250))
-  }
-  throw new Error('MCP credential smoke could not find Electron CDP port')
-}
-
-async function findRendererPage(browserInstance, rendererOrigin, timeoutMs = 20_000) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const page = browserInstance
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`))
-    if (page) return page
-    await new Promise((resolve) => setTimeout(resolve, 250))
-  }
-  throw new Error('MCP credential smoke could not find the Renderer page')
 }
 
 async function expectMissing(path, message) {

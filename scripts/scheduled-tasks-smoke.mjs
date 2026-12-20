@@ -2,55 +2,18 @@
 import { sidebarEntry } from './sidebar-entry-lib.mjs'
 
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
 
-const { runDir, logFile, rendererOrigin, runRestart } = createSmokeRuntime(import.meta.url)
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
+
+const studio = createDevelopmentSmoke(import.meta.url, { requires: 'agent' })
+const { runDir, logFile } = studio
 const workspacePath = join(
-  homedir(),
+  studio.home,
   `.cclink-studio-scheduled-task-smoke-${process.pid}-${Date.now()}`,
 )
-let browser = null
-let started = false
-
 function assert(condition, message) {
   if (!condition) throw new Error(message)
-}
-
-async function readLog() {
-  return readFile(logFile, 'utf8').catch(() => '')
-}
-
-async function waitForCdpPort(timeoutMs = 30_000, previousLog = '') {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    const completeLog = await readLog()
-    const log =
-      previousLog && completeLog.startsWith(previousLog)
-        ? completeLog.slice(previousLog.length)
-        : completeLog
-    const match =
-      log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//) ||
-      log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)
-    if (match) return match[1]
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`CDP port not found in ${logFile}`)
-}
-
-async function findRendererPage() {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < 20_000) {
-    const page = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`))
-    if (page) return page
-    await new Promise((resolve) => setTimeout(resolve, 500))
-  }
-  throw new Error(`Renderer page ${rendererOrigin}/ not found`)
 }
 
 async function openScheduledTaskPanel(page) {
@@ -142,7 +105,6 @@ async function assertFileMissing(filePath, message) {
 async function main() {
   await mkdir(workspacePath, { recursive: true })
   await writeFile(join(workspacePath, 'README.md'), '# Scheduled task smoke\n', 'utf8')
-  runRestart('stop')
   await rm(join(dirname(logFile), 'user-data'), { recursive: true, force: true })
   await mkdir(join(runDir, 'user-data'), { recursive: true })
   await writeFile(
@@ -165,13 +127,8 @@ async function main() {
   )
   await rm(logFile, { force: true })
 
-  const previousLog = await readLog()
-  runRestart('start')
-  started = true
-  browser = await chromium.connectOverCDP(
-    `http://127.0.0.1:${await waitForCdpPort(30_000, previousLog)}`,
-  )
-  let page = await findRendererPage()
+  let browser = await studio.launch()
+  let page = browser.page
   await page.setViewportSize({ width: 1440, height: 920 })
   await page.waitForSelector('.main-window', { timeout: 30_000 })
 
@@ -627,26 +584,15 @@ async function main() {
   )
   assert(exitSaved.success, exitSaved.error?.message || 'failed to save exit task')
   await browser.close()
-  browser = null
-  runRestart('stop')
-  started = false
   await new Promise((resolve) => setTimeout(resolve, 6_000))
   await assertFileMissing(
     join(workspacePath, 'docs/定时任务/exit-should-not-exist.md'),
     'App exit task created a file while Studio was stopped',
   )
-  assert(
-    runRestart('status').includes('not running'),
-    'Studio still has a managed background process after stop',
-  )
+  assert(!studio.running(), 'Studio still has a managed background process after stop')
 
-  const restartLog = await readLog()
-  runRestart('start')
-  started = true
-  browser = await chromium.connectOverCDP(
-    `http://127.0.0.1:${await waitForCdpPort(30_000, restartLog)}`,
-  )
-  page = await findRendererPage()
+  browser = await studio.launch()
+  page = browser.page
   await page.waitForSelector('.main-window', { timeout: 30_000 })
   const missedRun = await waitForTerminalRun(page, exitSaved.task.definition.id, 30_000)
   assert(
@@ -677,13 +623,6 @@ try {
   console.error(`FAIL scheduled task M8.2 - ${error.stack || error.message || String(error)}`)
   process.exitCode = 1
 } finally {
-  if (browser) await browser.close().catch(() => {})
-  if (started) {
-    try {
-      runRestart('stop')
-    } catch {
-      // The smoke result above is more actionable than a redundant shutdown error.
-    }
-  }
+  await studio.stop()
   await rm(workspacePath, { recursive: true, force: true })
 }

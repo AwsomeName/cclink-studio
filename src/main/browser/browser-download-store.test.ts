@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import type { Page } from 'playwright-core'
 import { PlaywrightBridge } from '../playwright/playwright-bridge'
+import { PlaywrightViewConnection } from '../playwright/playwright-view-connection'
 import { executePlaywrightAction } from '../playwright/playwright-actions'
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -54,6 +55,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   await Promise.all(stores.map((store) => store.flushPersistence()))
   vi.clearAllMocks()
   if (tempDir) await rm(tempDir, { recursive: true, force: true })
@@ -479,8 +481,25 @@ it('serves Agent wait/info/save from one native download, even when save starts 
   const { store } = createStore()
   await store.load()
   const bridge = new PlaywrightBridge(store)
-  const page = new EventEmitter() as unknown as Page
-  bridge.registerPage(page, 'agent-tab')
+  const bind = async (tab: string, taskId: string) => {
+    const page = Object.assign(new EventEmitter(), { isClosed: () => false }) as unknown as Page
+    if (!bridge.onDemand) bridge.registerPage(page, tab)
+    else {
+      vi.spyOn(PlaywrightViewConnection.prototype, 'acquire').mockResolvedValueOnce(page)
+      vi.spyOn(PlaywrightViewConnection.prototype, 'current', 'get').mockReturnValue(true)
+      await bridge.acquireView(tab, {
+        taskId,
+        signal: new AbortController().signal,
+        isCurrent: () => true,
+        contents: {
+          id: tab === 'agent-tab' ? 1 : 2,
+          isDestroyed: () => false,
+        } as Electron.WebContents,
+      })
+    }
+    return page
+  }
+  const page = await bind('agent-tab', 'task')
   const call = (type: string, params = {}) =>
     executePlaywrightAction(page, { type, ...params }, bridge)
   const waiting = call('waitForDownload', { timeout: 1000 })
@@ -488,6 +507,7 @@ it('serves Agent wait/info/save from one native download, even when save starts 
     id: 'native',
     trigger: 'agent' as const,
     tabId: 'agent-tab',
+    taskRunId: 'task',
     workspaceKey: workspaceDir,
     sourceUrl: 'https://example.test/file',
     suggestedFilename: 'file.txt',
@@ -496,8 +516,7 @@ it('serves Agent wait/info/save from one native download, even when save starts 
   const expected = { suggestedFilename: 'file.txt', url: options.sourceUrl }
   expect(await waiting).toEqual({ downloadId: 'native', ...expected })
   expect(await call('downloadInfo', { downloadId: 'native' })).toEqual(expected)
-  const other = new EventEmitter() as unknown as Page
-  bridge.registerPage(other, 'other-tab')
+  const other = await bind('other-tab', 'other')
   await expect(
     executePlaywrightAction(other, { type: 'downloadInfo', downloadId: 'native' }, bridge),
   ).rejects.toThrow('下载不存在')
@@ -518,4 +537,12 @@ it('serves Agent wait/info/save from one native download, even when save starts 
   store.failDownload('cancel', new Error('下载已取消'), 'cancelled')
   await expect(cancelled).rejects.toThrow('下载已取消')
   await expect(call('waitForDownload', { timeout: 5 })).rejects.toThrow('超时')
+  if (bridge.onDemand) {
+    bridge.unregisterPage('agent-tab')
+    const next = await bind('agent-tab', 'replacement')
+    await expect(
+      executePlaywrightAction(next, { type: 'downloadInfo', downloadId: 'native' }, bridge),
+    ).rejects.toThrow('下载不存在')
+  }
+  await bridge.disconnect()
 })

@@ -6,19 +6,20 @@
 // with a layer change, a GND zone filled by KiCad. Saves and checks KiCad's DRC: every net
 // connected, no errors. --agent leaves +3V3 for the real default Agent to route.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import { closeSync, existsSync, openSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR ??= `/tmp/cclink-kicad-routing-acceptance-${Date.now()}`
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= '39880'
-const { rootDir, runDir, logFile, rendererOrigin } = createSmokeRuntime(import.meta.url)
+const studio = createDevelopmentSmoke(import.meta.url, {
+  requires: process.argv.includes('--agent') ? 'agent' : undefined,
+})
+const { rootDir, runDir } = studio
 const withAgent = process.argv.includes('--agent')
-const kicadApp = join(homedir(), 'Applications/KiCad/KiCad.app')
+const kicadApp = process.env.KICAD_APP ?? join(homedir(), 'Applications/KiCad/KiCad.app')
 const kicadCli = process.env.KICAD_CLI ?? join(kicadApp, 'Contents/MacOS/kicad-cli')
 const template = join(kicadApp, 'Contents/SharedSupport/template/kicad.kicad_pro')
 assert(existsSync(kicadCli) && existsSync(template), 'KiCad 10 in ~/Applications is required')
@@ -34,16 +35,13 @@ async function waitFor(predicate, label, timeout = 45_000) {
   throw new Error(`Timeout: ${label}`)
 }
 
-await mkdir(join(rootDir, '.cache'), { recursive: true })
-const workspace = await mkdtemp(join(rootDir, '.cache', 'kicad-routing-smoke-'))
+const workspace = await mkdtemp(join(studio.home, 'kicad-routing-smoke-'))
 const project = join(workspace, 'ring')
 await mkdir(project)
 await copyFile(template, join(project, 'ring.kicad_pro'))
 const schematicPath = join(project, 'ring.kicad_sch')
 const boardPath = join(project, 'ring.kicad_pcb')
 
-let child
-let browser
 let page
 const errors = []
 const checks = []
@@ -80,39 +78,7 @@ try {
       permissionMode: 'auto-except-destructive',
     }),
   )
-  const fd = openSync(logFile, 'w')
-  child = spawn('bash', ['scripts/dev.sh'], {
-    cwd: rootDir,
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '',
-      CCLINK_STUDIO_TEST_USER_DATA_PATH: join(runDir, 'user-data'),
-      CCLINK_STUDIO_RENDERER_PORT: process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT,
-    },
-    detached: true,
-    stdio: ['ignore', fd, fd],
-  })
-  closeSync(fd)
-  const port = await waitFor(
-    async () => {
-      const log = await readFile(logFile, 'utf8').catch(() => '')
-      return (
-        log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ||
-        log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)?.[1]
-      )
-    },
-    'Electron CDP',
-    120_000,
-  )
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  page = await waitFor(
-    () =>
-      browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((p) => p.url().startsWith(`${rendererOrigin}/`)),
-    'renderer',
-  )
+  page = (await studio.launch()).page
   page.on('pageerror', (error) => errors.push(error.message))
   await page.setViewportSize({ width: 1560, height: 1000 })
   await page.waitForSelector('.main-window', { timeout: 60_000 })
@@ -404,15 +370,6 @@ try {
   await page?.screenshot({ path: join(runDir, 'failure.png') }).catch(() => undefined)
   process.exitCode = 1
 } finally {
-  await browser?.close()
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(750)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
+  await studio.stop()
   await rm(workspace, { recursive: true, force: true })
 }

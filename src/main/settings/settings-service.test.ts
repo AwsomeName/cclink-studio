@@ -29,6 +29,19 @@ afterEach(async () => {
   await rm(tempDir, { recursive: true, force: true })
 })
 
+it('persists the selected automation mode and resets to on-demand', async () => {
+  const first = createSettingsService()
+  await first.loadState()
+  expect(first.getAll().browserAutomationMode).toBe('on-demand')
+  await first.set({ browserAutomationMode: 'legacy-cdp' })
+  const restarted = createSettingsService()
+  await restarted.loadState()
+  expect(restarted.getAll().browserAutomationMode).toBe('legacy-cdp')
+  await restarted.resetKey('browserAutomationMode')
+  const saved = JSON.parse(await readFile(join(tempDir, 'settings.json'), 'utf8'))
+  expect(saved.browserAutomationMode).toBe('on-demand')
+})
+
 describe('macOS shortcut settings', () => {
   it('uses the terminal only for a new profile and keeps blank bindings across an upgrade and restart', async () => {
     const fresh = createSettingsService()

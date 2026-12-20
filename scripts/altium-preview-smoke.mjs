@@ -2,18 +2,17 @@
 // Actual Electron + real user-supplied Altium files. Never adds fixtures to the repository.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { spawn } from 'node:child_process'
-import { openSync, closeSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
 
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR ??= `/tmp/cclink-altium-acceptance-${Date.now()}`
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
+
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= '39876'
-const { rootDir, runDir, logFile, rendererOrigin } = createSmokeRuntime(import.meta.url)
+const studio = createDevelopmentSmoke(import.meta.url)
+const { rootDir, runDir } = studio
 const workspacePath = resolve(
-  process.argv.slice(2).find((arg) => arg !== '--') || join(rootDir, '生产/20260210_pcb_原理图'),
+  process.argv.slice(2).find((arg) => arg !== '--' && arg !== '--offline') ||
+    join(rootDir, '生产/20260210_pcb_原理图'),
 )
 const names = [
   'power_audio.SchDoc',
@@ -43,7 +42,6 @@ await writeFile(
   join(corruptWorkspace, names[0]),
   Buffer.concat([await readFile(join(workspacePath, names[0])), Buffer.alloc(512)]),
 )
-let child, browser
 const results = []
 const errors = []
 const wheelErrors = []
@@ -120,39 +118,7 @@ try {
       componentSetupPageSeenVersion: 2,
     }),
   )
-  const fd = openSync(logFile, 'w')
-  child = spawn('bash', ['scripts/dev.sh'], {
-    cwd: rootDir,
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '',
-      CCLINK_STUDIO_TEST_USER_DATA_PATH: join(runDir, 'user-data'),
-      CCLINK_STUDIO_RENDERER_PORT: process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT,
-    },
-    detached: true,
-    stdio: ['ignore', fd, fd],
-  })
-  closeSync(fd)
-  const port = await waitFor(
-    async () => {
-      const log = await readFile(logFile, 'utf8').catch(() => '')
-      return (
-        log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ||
-        log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)?.[1]
-      )
-    },
-    'Electron CDP',
-    90_000,
-  )
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  const page = await waitFor(
-    () =>
-      browser
-        .contexts()
-        .flatMap((c) => c.pages())
-        .find((p) => p.url().startsWith(`${rendererOrigin}/`)),
-    'renderer',
-  )
+  const { page } = await studio.launch()
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => {
     if (message.text().includes('Unable to preventDefault inside passive'))
@@ -608,15 +574,6 @@ try {
   console.error(error)
   process.exitCode = 1
 } finally {
-  await browser?.close()
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(750)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
+  await studio.stop()
   await rm(corruptWorkspace, { recursive: true, force: true })
 }

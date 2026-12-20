@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>设置 · 浏览器接管方式 | CCLink Studio 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #181a1e;
+      color: #e5e7eb;
+      font:
+        14px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    header,
+    footer,
+    .row,
+    .notice,
+    .segment {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    header,
+    footer {
+      border-bottom: 1px solid #35373c;
+      padding: 11px 24px;
+      background: #202226;
+      color: #c2c7cf;
+      font-size: 13px;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 190px 1fr;
+      max-width: 1080px;
+      margin: auto;
+    }
+    aside {
+      padding: 26px 16px;
+      border-right: 1px solid #36383d;
+    }
+    aside div {
+      padding: 5px 14px;
+      color: #c0c5cd;
+    }
+    .active {
+      background: #253c58;
+      color: #a5cdff;
+      border-radius: 5px;
+    }
+    small {
+      display: block;
+      margin: 16px 14px 6px;
+      color: #989fa9;
+    }
+    main {
+      padding: 30px clamp(18px, 4vw, 54px);
+      min-height: 72vh;
+    }
+    h1 {
+      font-size: 23px;
+      margin: 0 0 28px;
+    }
+    h2 {
+      font-size: 15px;
+      margin: 26px 0 10px;
+    }
+    .row,
+    .notice {
+      padding: 18px;
+      border-radius: 7px;
+      background: #23252a;
+      border: 1px solid #393b40;
+    }
+    p {
+      margin: 4px 0 0;
+      color: #aab1bc;
+      font-size: 13px;
+    }
+    .segment {
+      gap: 2px;
+      flex: none;
+      padding: 3px;
+      background: #15171b;
+      border-radius: 6px;
+    }
+    button {
+      font: inherit;
+      cursor: pointer;
+      border: 0;
+      background: none;
+      color: #bdc5ce;
+      padding: 5px 13px;
+      border-radius: 4px;
+    }
+    button[aria-pressed='true'],
+    .primary {
+      background: #2864ad;
+      color: white;
+    }
+    button:hover {
+      filter: brightness(1.25);
+      text-decoration: underline;
+    }
+    .notice {
+      margin-top: 10px;
+      background: #202c3b;
+      border-color: #374f69;
+      flex-wrap: wrap;
+    }
+    [hidden] {
+      display: none;
+    }
+    #warning {
+      color: #e9bd80;
+      margin-top: 10px;
+    }
+    #status {
+      color: #95c4ff;
+    }
+    footer {
+      border-top: 1px solid #34373e;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    @media (max-width: 730px) {
+      aside {
+        display: none;
+      }
+      .layout {
+        display: block;
+      }
+      .row {
+        align-items: start;
+        flex-direction: column;
+      }
+    }
+  </style>
+  <header><strong>CCLink Studio　/　设置</strong><span>交互原型 · 不修改实际设置</span></header>
+  <div class="layout">
+    <aside>
+      <small>通用</small>
+      <div>外观</div>
+      <div>编辑器</div>
+      <div>快捷键</div>
+      <small>工作台</small>
+      <div class="active">浏览器</div>
+      <div>网络与代理</div>
+    </aside>
+    <main>
+      <h1>浏览器</h1>
+      <h2>网页</h2>
+      <div class="row">
+        <div>
+          默认缩放
+          <p>新浏览器 Tab 的默认缩放模式。</p>
+        </div>
+        <span>适应宽度</span>
+      </div>
+      <h2>Agent 接管网页</h2>
+      <div class="row">
+        <div>
+          <strong id="status" aria-live="polite"></strong>
+          <p>
+            按需接管只连接任务授权的网页。旧版会在启动时打开本机调试端口，建议仅在遇到兼容问题时使用。
+          </p>
+        </div>
+        <div class="segment" role="group" aria-label="下次启动时使用">
+          <button id="normal">按需接管</button><button id="legacy">旧版 CDP</button>
+        </div>
+      </div>
+      <p id="warning" hidden>旧版运行期间，本机其他程序可能通过调试端口访问网页。</p>
+      <div role="status" class="notice" id="notice" hidden>
+        <div>
+          <strong id="next"></strong>
+          <p>本次运行保持不变。请先保存网页内容，结束任务后再退出并重新打开 Studio。</p>
+        </div>
+        <button id="cancel">撤销</button>
+      </div>
+    </main>
+  </div>
+  <footer>
+    仅模拟切换与重启，不访问任何账号。<button id="restart" class="primary">模拟重启</button
+    ><button id="reset">还原原型</button>
+  </footer>
+  <script>
+    const element = (id) => document.getElementById(id)
+    const modes = ['按需接管', '旧版 CDP']
+    let current = 0
+    let pending = 0
+    function select(mode) {
+      pending = mode
+      element('normal').setAttribute('aria-pressed', String(!mode))
+      element('legacy').setAttribute('aria-pressed', String(!!mode))
+      element('status').textContent = '当前使用' + modes[current]
+      element('warning').hidden = !(current || pending)
+      element('notice').hidden = current === pending
+      element('next').textContent = '下次启动将使用' + modes[pending]
+    }
+    element('normal').onclick = () => select(0)
+    element('legacy').onclick = () => select(1)
+    element('cancel').onclick = () => select(current)
+    element('restart').onclick = () => {
+      current = pending
+      select(current)
+    }
+    element('reset').onclick = () => {
+      current = 0
+      select(0)
+    }
+    select(0)
+  </script>
+</html>

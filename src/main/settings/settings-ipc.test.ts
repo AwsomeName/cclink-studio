@@ -114,6 +114,7 @@ describe('registerSettingsIpc', () => {
     expect(() => handler?.({ sender: 'other' })).toThrow('untrusted')
     for (const operation of [
       'chooseDownloadDirectory',
+      'getActiveBrowserAutomationMode',
       'getDownloadLocationStatus',
       'revealDownloadDirectory',
     ]) {
@@ -231,6 +232,9 @@ describe('registerSettingsIpc', () => {
     )
 
     const handler = mockIpcMain.handlers.get('settings:set')
+    await expect(
+      handler?.({ sender: 'trusted' }, { browserAutomationMode: 'legacy' }),
+    ).resolves.toEqual({ success: false, error: '设置参数无效' })
     await expect(
       handler?.({ sender: 'trusted' }, { permissionMode: 'unrestricted' }),
     ).resolves.toEqual({ success: false, error: '设置参数无效' })

@@ -4,17 +4,18 @@ import { sidebarEntry } from './sidebar-entry-lib.mjs'
 // the real local Agent. It walks the six user acceptance steps (plus three follow-ups) of
 // docs/features/work-modes-development-plan.md through the UI.
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { tmpdir, homedir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn, execFileSync } from 'node:child_process'
-import { openSync, closeSync, existsSync } from 'node:fs'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), 'studio-work-task-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(46500 + Math.floor(Math.random() * 1000))
-const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
-const workspace = await mkdtemp(join(homedir(), '.cclink-studio-work-task-smoke-'))
+const studio = createDevelopmentSmoke(import.meta.url, { requires: 'agent' })
+const { runDir } = studio
+const workspace = await mkdtemp(join(studio.home, '.cclink-studio-work-task-smoke-'))
 const userData = join(runDir, 'user-data')
 await mkdir(userData)
 await writeFile(
@@ -53,45 +54,10 @@ git('config', 'user.name', 'Studio Smoke')
 git('add', '-A')
 git('commit', '-q', '-m', 'init')
 
-let child
-let browser
 let page
 
-async function launch(label) {
-  const fd = openSync(logFile, 'a')
-  try {
-    child = spawn('bash', ['scripts/dev.sh'], {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-        CCLINK_STUDIO_RENDERER_PORT: new URL(rendererOrigin).port,
-      },
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-  } finally {
-    closeSync(fd)
-  }
-  const seen = (await readFile(logFile, 'utf8').catch(() => '')).length
-  const deadline = Date.now() + 120_000
-  page = undefined
-  while (Date.now() < deadline) {
-    const log = (await readFile(logFile, 'utf8').catch(() => '')).slice(seen)
-    const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
-    if (match) {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${match[1]}`)
-      page = browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(rendererOrigin))
-      if (page) break
-      await browser.close()
-    }
-    await sleep(300)
-  }
-  assert(page, `Studio renderer did not start (${label})`)
+async function launch() {
+  page = (await studio.launch(userData)).page
   await page.setViewportSize({ width: 1500, height: 950 }).catch(() => {})
   await page.waitForSelector('.main-window', { timeout: 30_000 })
   await page.evaluate(async (workspace) => {
@@ -112,20 +78,7 @@ async function launch(label) {
   })
 }
 
-async function stop() {
-  await browser?.close().catch(() => {})
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(1500)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
-  child = undefined
-  await sleep(1000)
-}
+const stop = studio.stop
 
 function readTask(path) {
   const text = existsSync(path) ? execFileSync('cat', [path], { encoding: 'utf8' }) : ''
@@ -159,7 +112,7 @@ async function nav(name) {
 const taskDir = join(workspace, '任务', '短工作')
 
 try {
-  await launch('first')
+  await launch()
 
   // 1. 点「短工作」：导航收成图标条，空任务树显示新建入口。
   await nav('写作')
@@ -288,7 +241,7 @@ try {
 
   // 5. 重启后进入短工作，会话、记录和状态都还在。
   await stop()
-  await launch('after restart')
+  await launch()
   await nav('写作')
   await page.getByRole('radio', { name: '全部' }).click()
   await page.locator('.work-task-tree-task', { hasText: '整理需求说明' }).click()
@@ -422,7 +375,7 @@ try {
     await waitTool(3 * 60_000)
     await stop()
     assert(readTask(path).status === 'running', '退出前任务应在进行中')
-    await launch('after quitting mid-run')
+    await launch()
     await nav('写作')
     await page.getByRole('radio', { name: '全部' }).click()
     await page.locator('.work-task-tree-task', { hasText: '中途退出' }).click()

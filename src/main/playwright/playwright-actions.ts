@@ -427,18 +427,23 @@ export async function executePlaywrightAction(
       const dialog = bridge
         ? await bridge.waitForDialog(activePage)
         : await activePage.waitForEvent('dialog', { timeout: 5000 })
-      if (bridge && !bridge.canHandleDialog(activePage)) {
-        throw new Error('浏览器任务未运行，对话框已交由用户处理')
+      try {
+        if (bridge && !bridge.canHandleDialog(activePage)) {
+          throw new Error('浏览器任务未运行，对话框已交由用户处理')
+        }
+        assertDispatchStillCurrent?.()
+        const info = {
+          type: dialog.type(),
+          message: dialog.message(),
+          defaultValue: dialog.defaultValue(),
+        }
+        if (action.action === 'accept') await dialog.accept(action.text)
+        else await dialog.dismiss()
+        return info
+      } catch (error) {
+        bridge?.returnForegroundDialogToUser(activePage)
+        throw error
       }
-      assertDispatchStillCurrent?.()
-      const info = {
-        type: dialog.type(),
-        message: dialog.message(),
-        defaultValue: dialog.defaultValue(),
-      }
-      if (action.action === 'accept') await dialog.accept(action.text)
-      else await dialog.dismiss()
-      return info
     }
 
     case 'setAutoDialog': {

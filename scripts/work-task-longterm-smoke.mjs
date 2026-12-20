@@ -3,18 +3,19 @@ import { openPanelCommand, sidebarEntry } from './sidebar-entry-lib.mjs'
 // Real Electron acceptance for W1 短工作 · 写作 (ADR 0035): isolated Studio, real main process and
 // the real local Agent. It walks the six user acceptance steps (plus three follow-ups) of
 // docs/features/work-modes-development-plan.md through the UI.
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { tmpdir, homedir } from 'node:os'
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawn, execFileSync } from 'node:child_process'
-import { openSync, closeSync, existsSync } from 'node:fs'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), 'studio-longterm-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(46500 + Math.floor(Math.random() * 1000))
-const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
-const workspace = await mkdtemp(join(homedir(), '.cclink-studio-longterm-smoke-'))
+const studio = createDevelopmentSmoke(import.meta.url, { requires: 'agent' })
+const { runDir } = studio
+const workspace = await mkdtemp(join(studio.home, '.cclink-studio-longterm-smoke-'))
 let userData = join(runDir, 'user-data')
 const writeSettings = async () => {
   await mkdir(userData, { recursive: true })
@@ -58,45 +59,10 @@ git('config', 'user.name', 'Studio Smoke')
 git('add', '-A')
 git('commit', '-q', '-m', 'init')
 
-let child
-let browser
 let page
 
-async function launch(label) {
-  const fd = openSync(logFile, 'a')
-  try {
-    child = spawn('bash', ['scripts/dev.sh'], {
-      cwd: rootDir,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: '',
-        CCLINK_STUDIO_TEST_USER_DATA_PATH: userData,
-        CCLINK_STUDIO_RENDERER_PORT: new URL(rendererOrigin).port,
-      },
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-  } finally {
-    closeSync(fd)
-  }
-  const seen = (await readFile(logFile, 'utf8').catch(() => '')).length
-  const deadline = Date.now() + 120_000
-  page = undefined
-  while (Date.now() < deadline) {
-    const log = (await readFile(logFile, 'utf8').catch(() => '')).slice(seen)
-    const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
-    if (match) {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${match[1]}`)
-      page = browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(rendererOrigin))
-      if (page) break
-      await browser.close()
-    }
-    await sleep(300)
-  }
-  assert(page, `Studio renderer did not start (${label})`)
+async function launch() {
+  page = (await studio.launch(userData)).page
   await page.setViewportSize({ width: 1500, height: 950 }).catch(() => {})
   await page.waitForSelector('.main-window', { timeout: 30_000 })
   await page.evaluate(async (workspace) => {
@@ -117,20 +83,7 @@ async function launch(label) {
   })
 }
 
-async function stop() {
-  await browser?.close().catch(() => {})
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(1500)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
-  child = undefined
-  await sleep(1000)
-}
+const stop = studio.stop
 
 function readTask(path) {
   const text = existsSync(path) ? execFileSync('cat', [path], { encoding: 'utf8' }) : ''
@@ -161,7 +114,7 @@ const ltPath = join(ltDir, '主板资料核对.longterm.md')
 const sharedDir = join(workspace, '.cclink-studio', 'shared', 'scheduled-tasks')
 
 try {
-  await launch('first')
+  await launch()
 
   // 1. 长期任务面板为空；右键资料目录「为它建长期任务」，填写后「创建并试运行一次」。
   await nav('周期值守')
@@ -228,7 +181,7 @@ try {
   await stop()
   userData = join(runDir, 'user-data-other-computer')
   await writeSettings()
-  await launch('other computer')
+  await launch()
   await nav('周期值守')
   const other = page.locator('.longterm-tree-task', { hasText: '主板资料核对' })
   await other.waitFor({ timeout: 20_000 })

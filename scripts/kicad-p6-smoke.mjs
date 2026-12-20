@@ -1,18 +1,17 @@
 #!/usr/bin/env node
 // Route a stripped pic_programmer copy in Electron with the pinned official native engine.
 import { createHash } from 'node:crypto'
-import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import { closeSync, existsSync, openSync } from 'node:fs'
-import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium } from 'playwright-core'
-import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR ??= `/tmp/cclink-kicad-p6-acceptance-${Date.now()}`
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= '39886'
-const { rootDir, runDir, logFile, rendererOrigin } = createSmokeRuntime(import.meta.url)
+const studio = createDevelopmentSmoke(import.meta.url, { requires: 'components' })
+const { rootDir, runDir } = studio
 const kicadCli =
   process.env.KICAD_CLI ?? join(homedir(), 'Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli')
 assert(existsSync(kicadCli), 'KiCad 10 is required')
@@ -28,8 +27,7 @@ async function waitFor(predicate, label, timeout = 45_000) {
   throw new Error(`Timeout: ${label}`)
 }
 
-await mkdir(join(rootDir, '.cache'), { recursive: true })
-const workspace = await mkdtemp(join(rootDir, '.cache', 'kicad-p6-smoke-'))
+const workspace = await mkdtemp(join(studio.home, 'kicad-p6-smoke-'))
 const project = join(workspace, 'pic_programmer')
 await cp(join(rootDir, 'scripts/fixtures/kicad-demos/pic_programmer'), project, { recursive: true })
 const boardPath = join(project, 'pic_programmer.kicad_pcb')
@@ -40,8 +38,6 @@ await writeFile(
   join(project, 'width.kicad_dru'),
   `(version 1)\n(rule "DQ0 trace" (condition "A.NetName == 'DQ0'") (constraint track_width (min 0.25mm)))\n`,
 )
-let child
-let browser
 let page
 const errors = []
 const checks = []
@@ -50,6 +46,8 @@ const pass = (name) => {
   console.log(`  ok ${name}`)
 }
 try {
+  if (studio.offline && !process.env.FREEROUTING_TEST_ARCHIVE)
+    throw Error('Offline test requires FREEROUTING_TEST_ARCHIVE')
   const archive = process.env.FREEROUTING_TEST_ARCHIVE ?? join(workspace, 'freerouting-cli.tar.gz')
   if (!process.env.FREEROUTING_TEST_ARCHIVE)
     execFileSync('curl', [
@@ -95,40 +93,7 @@ try {
       componentSetupPageSeenVersion: 2,
     }),
   )
-  const fd = openSync(logFile, 'w')
-  child = spawn('bash', ['scripts/dev.sh'], {
-    cwd: rootDir,
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '',
-      CCLINK_STUDIO_TEST_FREEROUTING: engine,
-      CCLINK_STUDIO_TEST_USER_DATA_PATH: join(runDir, 'user-data'),
-      CCLINK_STUDIO_RENDERER_PORT: process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT,
-    },
-    detached: true,
-    stdio: ['ignore', fd, fd],
-  })
-  closeSync(fd)
-  const port = await waitFor(
-    async () => {
-      const log = await readFile(logFile, 'utf8').catch(() => '')
-      return (
-        log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ||
-        log.match(/\[CCLink Studio\] CDP .*?:\s*(\d+)/)?.[1]
-      )
-    },
-    'Electron CDP',
-    120_000,
-  )
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-  page = await waitFor(
-    () =>
-      browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((candidate) => candidate.url().startsWith(`${rendererOrigin}/`)),
-    'renderer',
-  )
+  page = (await studio.launch(undefined, { freerouting: engine })).page
   page.on('pageerror', (error) => errors.push(error.message))
   await page.setViewportSize({ width: 1560, height: 1000 })
   await page.waitForSelector('.main-window', { timeout: 60_000 })
@@ -313,15 +278,6 @@ try {
   await page?.screenshot({ path: join(runDir, 'failure.png') }).catch(() => undefined)
   process.exitCode = 1
 } finally {
-  await browser?.close()
-  if (child?.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch {}
-    await sleep(750)
-    try {
-      process.kill(-child.pid, 'SIGKILL')
-    } catch {}
-  }
+  await studio.stop()
   await rm(workspace, { recursive: true, force: true })
 }

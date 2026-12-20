@@ -1,67 +1,39 @@
-import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { symlink, mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { resolve, join } from 'node:path'
+import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
-import { _electron, chromium } from 'playwright-core'
-import electron from 'electron'
+import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 const root = await mkdtemp(join(tmpdir(), 'studio-agent-background-'))
-const workspace = join(root, 'workspace')
-console.log(root)
-let app, page, browser
+const studio = createDevelopmentSmoke(import.meta.url, { directory: root, scenario: 'background' })
+const workspace = join(studio.home, 'workspace')
+let page
 const server = createServer((req, res) => {
   res.setHeader('Content-Type', 'text/html;charset=utf-8')
   res.end(
-    '<title>cs</title><input autofocus id=q><button id=b onclick="this.textContent=123">test</button><a id=link href="/child" target="_blank">查看详情</a><button id=pay>付款</button>',
+    '<title>cs</title><input autofocus id=q><button id=b onclick="this.textContent=123;this.dataset.hits=Number(this.dataset.hits||0)+1">test</button><a id=link href="/child" target="_blank">查看详情</a><button id=pay>付款</button>',
   )
 })
-let guard
 try {
-  await symlink(resolve('node_modules'), join(root, 'node_modules'), 'dir')
-  execFileSync(
-    'node_modules/.bin/electron-vite',
-    ['build', '--outDir', join(root, 'out'), '--logLevel', 'error'],
-    { stdio: 'inherit' },
-  )
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const url = 'http://127.0.0.1:' + server.address().port + '/focus'
-  for (const name of ['home', 'profile', 'documents', 'workspace']) await mkdir(join(root, name))
+  await mkdir(workspace)
+  await mkdir(join(root, 'user-data'))
   await writeFile(
-    join(root, 'profile/settings.json'),
+    join(root, 'user-data/settings.json'),
     JSON.stringify({
       lastWorkspacePath: workspace,
       recentWorkspacePaths: [workspace],
       componentSetupPageSeenVersion: 99,
     }),
   )
-  // Expose the existing tool instance only inside the disposable build, never to renderer IPC.
-  const main = join(root, 'out/main/index.js')
-  const code = await readFile(main, 'utf8')
-  const marker = 'class BrowserToolModule {'
-  assert(code.includes(marker))
-  await writeFile(main, code.replace(marker, marker + ' smoke = (globalThis.browserTools = this);'))
-  const entry = join(root, 'launch.cjs')
-  await writeFile(
-    entry,
-    `const {app}=require('electron');app.setPath('home',${JSON.stringify(join(root, 'home'))});app.setPath('documents',${JSON.stringify(join(root, 'documents'))});app.setAppPath(${JSON.stringify(resolve('.'))});require(${JSON.stringify(join(root, 'out/main/index.js'))})`,
-  )
-  app = await _electron.launch({
-    executablePath: electron,
-    args: [entry],
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: '',
-      ELECTRON_RENDERER_URL: '',
-      CCLINK_STUDIO_TEST_USER_DATA_PATH: join(root, 'profile'),
-    },
-  })
-  guard = setTimeout(() => app.process().kill('SIGTERM'), 65000)
-  page = await app.firstWindow()
+  const browser = await studio.launch()
+  page = browser.page
+  const fixture = (name, arg) => browser.fixture('scenario:' + name, arg)
+  await browser.fixture('focusMain')
   page.setDefaultTimeout(8000)
-  await page.locator('.agent-workspace').waitFor()
   await page
     .getByRole('button', { name: '关闭首次使用' })
     .click({ timeout: 2500 })
@@ -71,48 +43,56 @@ try {
     .click({ timeout: 2000 })
     .catch(() => {})
   await wait(350)
-  const port = (await readFile(join(root, 'profile/DevToolsActivePort'), 'utf8')).split('\n')[0]
-  browser = await chromium.connectOverCDP('http://127.0.0.1:' + port, { noDefaults: true })
-  const input = page.locator('.agent-workspace textarea.agent-input:visible').first()
+  await page.evaluate(async (path) => {
+    const { openWorkspaceRef } =
+      await import('/src/features/workspace-open/workspace-open-controller.ts')
+    await openWorkspaceRef({ kind: 'local', path })
+    const { useUIStore } = await import('/src/stores/ui-store.ts')
+    const { useAgentStore } = await import('/src/stores/agent-store.ts')
+    useAgentStore.getState().createConversation({
+      id: 'background-smoke',
+      activate: true,
+      runtime: {
+        location: 'local',
+        transport: 'local',
+        backend: 'cclink-studio-agent',
+        workspaceRef: { kind: 'local', path },
+      },
+    })
+    useUIStore.getState().setAgentPanelMode('right', 'user')
+  }, workspace)
+  const input = page.locator('[data-agent-panel-runtime="local"] textarea:visible').first()
 
-  const conversationId = await page
-    .locator('[data-agent-command-conversation]')
-    .first()
-    .getAttribute('data-agent-command-conversation')
+  const conversationId = await page.evaluate(
+    async () =>
+      (await import('/src/stores/agent-store.ts')).useAgentStore.getState().activeConversationId,
+  )
   assert(conversationId)
   const context = {
     conversationId,
     agentRunId: randomUUID(),
-    workspaceKey: null,
+    workspaceKey: workspace,
     agentGoal: '检查后台网页',
   }
-  const invoke = (name, params = {}) =>
-    app.evaluate(
-      async (_, args) =>
-        globalThis.browserTools.execute('browser_' + args.name, args.params, args.context),
-      { name, params, context },
-    )
+  const invoke = async (name, params = {}) => {
+    try {
+      return await fixture('invoke', { name, params, context })
+    } catch (error) {
+      throw new Error([name, params.selector ?? params.url ?? '', error.message].join(' '), {
+        cause: error,
+      })
+    }
+  }
   const current = () =>
     page
       .locator('.tab.active')
       .first()
       .getAttribute('data-workbench-tab-id', { timeout: 500 })
       .catch(() => null)
-  const focused = () => app.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.id)
-  const status = () =>
-    app.evaluate(() => globalThis.browserTools.browserManager.listViewsForWorkspace(null))
+  const focused = () => fixture('focused')
+  const status = () => fixture('list', workspace)
   const view = page.getByRole('button', { name: '查看网页', exact: true }).first()
-  const waitWeb = async (u) => {
-    for (let i = 0; i < 80; i++) {
-      const web = browser
-        .contexts()
-        .flatMap((c) => c.pages())
-        .find((p) => p.url() === u)
-      if (web) return web
-      await wait(100)
-    }
-    throw new Error('page missing ' + u)
-  }
+  const observe = (tabId, url) => fixture('observe', { tabId, url })
   await input.click()
   await input.fill('测试输入')
   const firstFocus = await focused()
@@ -122,12 +102,10 @@ try {
   console.log('created', first, await current(), await focused(), await status())
   assert.equal(await focused(), firstFocus)
   assert.equal(await current(), firstActive)
-  await app.evaluate(({ webContents }) => webContents.getFocusedWebContents().insertText('继续'))
+  await fixture('insert')
   assert.equal(await input.inputValue(), '测试输入继续')
-  console.log(
-    'dimensions',
-    await (await waitWeb(url + '?one')).evaluate(() => [innerWidth, innerHeight]),
-  )
+  await invoke('wait_for_selector', { selector: '#q' })
+  console.log('dimensions', (await observe(first.tabId, url + '?one')).size)
   await invoke('fill', { selector: '#q', value: '后台一' })
   await invoke('click', { selector: '#b' })
   assert.equal((await invoke('extract', { selector: '#b' })).text, '123')
@@ -152,106 +130,61 @@ try {
   const noteId = await current()
   assert(noteId && noteId !== first.tabId)
   const noteFocus = await focused()
-  const ime = await page.context().newCDPSession(page)
   await editor.evaluate((el) => {
     globalThis.imeEnds = 0
     el.addEventListener('compositionend', () => globalThis.imeEnds++)
   })
-  await ime.send('Input.imeSetComposition', { text: 'zhong', selectionStart: 5, selectionEnd: 5 })
+  await fixture('compose')
   assert((await editor.innerText()).includes('zhong'))
   await invoke('navigate', { url: url + '?note' })
   await invoke('wait_for_selector', { selector: '#b' })
   await invoke('click', { selector: '#b' })
+  const afterClick = await observe(first.tabId, url + '?note')
+  assert.equal(afterClick.hits, 1)
+  assert.equal(afterClick.attached, false)
   assert.equal(await current(), noteId)
   assert.equal(await focused(), noteFocus)
   assert.equal(
     await editor.evaluate((el) => el.contains(document.activeElement) && globalThis.imeEnds === 0),
     true,
   )
-  await ime.send('Input.insertText', { text: '中' })
+  console.log('PASS detached navigation, single click and uninterrupted composition')
+  await fixture('commit')
   assert((await editor.innerText()).includes('笔记内容中'))
-  await ime.detach()
-  // A separate focused window must stay in front while the page navigates.
-  const foreground = await app.evaluate(async ({ BrowserWindow }) => {
-    const win = new BrowserWindow({
-      width: 320,
-      height: 160,
-      show: false,
-      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
-    })
-    await win.loadURL('data:text/html,<textarea autofocus></textarea>')
-    globalThis.foregroundBlurs = 0
-    win.on('blur', () => globalThis.foregroundBlurs++)
-    win.show()
-    win.focus()
-    return win.id
-  })
+  const foreground = await fixture('front')
   await wait(150)
-  const frontWindow = () =>
-    app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.id)
+  const frontWindow = () => fixture('frontId')
   assert.equal(await frontWindow(), foreground)
   await invoke('navigate', { url: url + '?one' })
   await invoke('wait_for_selector', { selector: '#b' })
   await invoke('click', { selector: '#b' })
+  assert.equal((await observe(first.tabId, url + '?one')).hits, 1)
   assert.equal(await frontWindow(), foreground)
-  assert.equal(await app.evaluate(() => globalThis.foregroundBlurs), 0)
-  await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).destroy(), foreground)
+  assert.equal(await fixture('frontBlurs'), 0)
+  await fixture('destroyFront')
   await view.click()
   await wait(350)
-  const userWeb = await waitWeb(url + '?one')
-  await app.evaluate(
-    ({ webContents }, u) =>
-      webContents
-        .getAllWebContents()
-        .find((w) => w.getURL() === u)
-        .focus(),
-    url + '?one',
-  )
-  console.log(
-    'on screen',
-    await userWeb.evaluate(() => [innerWidth, innerHeight, visualViewport.scale]),
-  )
-  await userWeb.locator('#q').fill('我在前台')
-  await userWeb.locator('#q').evaluate((el) => el.setSelectionRange(1, 3))
+  const userWeb = () => observe(first.tabId, url + '?one')
+  console.log('on screen', (await userWeb()).size)
+  await fixture('select', { tabId: first.tabId, url: url + '?one' })
   const webFocus = await focused()
   assert.notEqual(webFocus, firstFocus)
-  const watch = () =>
-    app.evaluate(({ webContents }) => {
-      globalThis.blurs = 0
-      webContents.getFocusedWebContents().on('blur', () => globalThis.blurs++)
-    })
-  await watch()
+  await fixture('watch')
   const keep = async () => {
     assert.equal(await current(), first.tabId)
-    assert(
-      await app.evaluate(
-        ({ webContents, BrowserWindow }, id) =>
-          webContents.fromId(id)?.isFocused() &&
-          BrowserWindow.getFocusedWindow()?.contentView.children.some(
-            (v) => v.webContents?.id === id,
-          ),
-        webFocus,
-      ),
-    )
-    assert.equal(await app.evaluate(() => globalThis.blurs), 0)
-    assert.deepEqual(
-      await userWeb.locator('#q').evaluate((e) => [e.value, e.selectionStart, e.selectionEnd]),
-      ['我在前台', 1, 3],
-    )
+    assert(await fixture('stillVisible', webFocus))
+    assert.equal(await fixture('blurs'), 0)
+    assert.deepEqual((await userWeb()).input, ['我在前台', 1, 3])
   }
   // Leave the first page with the user. A separate run must never take it back.
-  await app.evaluate((_, id) => {
-    const runtime = globalThis.browserTools.browserTaskRuntime
-    runtime.finishTask(runtime.getActiveTaskForConversation(id).id)
-  }, conversationId)
+  await fixture('finish', conversationId)
   context.agentRunId = randomUUID()
   const second = await invoke('new_tab', { url: url + '?two' })
   console.log('second', second, await current(), await focused())
   await keep()
   await invoke('navigate', { url: url + '?three' })
   await invoke('fill', { selector: '#q', value: '后台二' })
-  const agentWeb = await waitWeb(url + '?three')
-  assert.equal(await agentWeb.locator('#q').inputValue(), '后台二')
+  assert.equal((await observe(second.tabId, url + '?three')).input[0], '后台二')
   await keep()
   await invoke('click', { selector: '#link' })
   await wait(550)
@@ -267,11 +200,7 @@ try {
   await assert.rejects(invoke('close_tab', { tabId: first.tabId }), /只允许/)
   const other = { ...context, conversationId: randomUUID(), agentRunId: randomUUID() }
   await assert.rejects(
-    app.evaluate(
-      async (_, args) =>
-        globalThis.browserTools.execute('browser_close_tab', { tabId: args.id }, args.context),
-      { id: first.tabId, context: other },
-    ),
+    fixture('invoke', { name: 'close_tab', params: { tabId: first.tabId }, context: other }),
     /未绑定/,
   )
   await keep()
@@ -295,10 +224,9 @@ try {
   await wait(350)
   await assert.rejects(invoke('navigate', { url: url + '?unwanted' }), /中断|失效|关闭/)
   assert.equal(await current(), first.tabId)
-  assert.equal(userWeb.url(), url + '?one')
+  assert.equal((await userWeb()).url, url + '?one')
   console.log('PASS')
 } catch (e) {
-  console.error(e)
   console.error(
     (
       await page
@@ -307,11 +235,11 @@ try {
         .catch(() => '')
     )?.slice(0, 400),
   )
+  console.error(String(e.stack || e).slice(0, 800))
   process.exitCode = 1
 } finally {
-  clearTimeout(guard)
-  await browser?.close().catch(() => {})
-  await app?.close().catch(() => {})
   server.close()
+  server.closeAllConnections()
+  await studio.stop()
   await rm(root, { recursive: true, force: true, maxRetries: 3 })
 }
