@@ -3,7 +3,10 @@ import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FileService } from '../../src/main/fs/file-service'
-import { useEditorStore as store } from '../../src/renderer/src/stores/editor-store'
+import {
+  assertMarkdownMoveDrafts,
+  useEditorStore as store,
+} from '../../src/renderer/src/stores/editor-store'
 import { useSettingsStore as settings } from '../../src/renderer/src/stores/settings-store'
 import {
   startMarkdownAutosave,
@@ -254,4 +257,46 @@ it('S09 invalid UTF8 must not be silently converted on an unrelated edit', async
   }
   const now = await readFile(path)
   expect(now.subarray(0, initial.length)).toEqual(initial)
+})
+
+it('S10 same version restored after external rename clears only the missing-file conflict', async () => {
+  await writeFile(path, 'unchanged')
+  await ed.openFile(path)
+  const other = join(root, 'temp')
+  await rename(path, other)
+  expect(await ed.checkExternalChange(path)).toBe('conflict')
+  ed.updateContent(path, 'my draft')
+  await rename(other, path)
+  expect(await ed.checkExternalChange(path)).toBe('same')
+  expect(state().externalContent).toBeUndefined()
+  expect(state().currentContent).toBe('my draft')
+  expect(state().dirty).toBe(true)
+})
+
+it('S11 stale conflicting read cannot win over a newer watcher for a dirty draft', async () => {
+  await writeFile(path, 'v1')
+  await ed.openFile(path)
+  ed.updateContent(path, 'keep me')
+  await writeFile(path, 'v2')
+  const gate = holdRead()
+  const pending = ed.checkExternalChange(path)
+  await gate.started
+  try {
+    await writeFile(path, 'v3')
+    expect(await ed.checkExternalChange(path)).toBe('conflict')
+  } finally {
+    gate.resume()
+  }
+  await pending
+  expect(state()).toMatchObject({ externalContent: 'v3', currentContent: 'keep me', dirty: true })
+})
+
+it('S12 a second dirty document can be the only reference to a companion folder', async () => {
+  const other = join(root, 'other.md')
+  await writeFile(other, 'empty')
+  await ed.openFile(other)
+  ed.updateContent(other, '![draft](test.assets/new.png)')
+  expect(() => assertMarkdownMoveDrafts(path, store.getState().files)).toThrow('共享引用')
+  ed.updateContent(other, '![draft](other.assets/new.png)')
+  expect(() => assertMarkdownMoveDrafts(path, store.getState().files)).not.toThrow()
 })

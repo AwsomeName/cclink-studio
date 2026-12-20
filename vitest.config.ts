@@ -10,6 +10,7 @@ export default defineConfig({
   },
   test: {
     include: [
+      'scripts/markdown-stability/*.spec.ts',
       'src/shared/**/*.test.ts',
       'src/main/**/*.test.ts',
       'src/preload/**/*.test.ts',

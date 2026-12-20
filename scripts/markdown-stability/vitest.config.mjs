@@ -1,4 +1,4 @@
-// Opt-in audit. Does not change the normal test suite or mark known failures as successful.
+// Focused rerun of the same regression tests included in the normal suite.
 import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'

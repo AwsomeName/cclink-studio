@@ -53,6 +53,7 @@ import type {
   FsTextDocumentSnapshot,
 } from '../../shared/ipc/fs'
 import { usesMarkdownResources } from '../../shared/markdown-paths'
+import { isUtf8 } from 'node:buffer'
 import { isMarkdownDocumentPath, markdownAssetDirectoryName } from '../../shared/markdown-document'
 import {
   MarkdownDocumentService,
@@ -166,7 +167,10 @@ export class FileService {
     this.kicad = options.kicad ?? new KicadCli()
     this.now = options.now ?? Date.now
     this.linkedDirectories = new LinkedDirectoryGrants(options.linkedDirectoryGrantsPath)
-    this.markdownDocuments = new MarkdownDocumentService((filePath) => this.validatePath(filePath))
+    this.markdownDocuments = new MarkdownDocumentService(
+      (filePath) => this.validatePath(filePath),
+      (path, dir) => this.assertMovableMarkdownResources(path, dir),
+    )
     this.relocationJournal = options.relocationJournalPath
       ? new FileRelocationJournal(options.relocationJournalPath, this.now)
       : null
@@ -1329,7 +1333,9 @@ export class FileService {
       if (saveTargetQueueKey(diskPath) !== queueKey) {
         throw new Error('LINK_CHANGED: 保存排队期间目标路径发生变化')
       }
-      await mkdir(dirname(diskPath), { recursive: true })
+      // An update must not recreate a directory moved outside Studio.
+      if (input.force || typeof input.expectedHash !== 'string')
+        await mkdir(dirname(diskPath), { recursive: true })
       await this.validatePath(safe, 'write')
 
       const current = await readTextDocumentIfExists(safe)
@@ -1566,7 +1572,16 @@ export class FileService {
     return this.markdownDocuments.inspect(safe)
   }
 
+  async captureMarkdownSaveTarget(rendererId: number, path: string) {
+    if (!isMarkdownDocumentPath(path)) return undefined
+    return this.withAccess({ rendererId }, async () => {
+      const target = await this.validatePath(path, 'write')
+      return (await readTextDocumentIfExists(target))?.hash ?? null
+    })
+  }
+
   async saveMarkdownDocumentAs(input: {
+    expectedHash?: string | null
     sourcePath?: string
     targetPath: string
     content: string
@@ -1574,12 +1589,16 @@ export class FileService {
     const sourcePath = input.sourcePath ? await this.validatePath(input.sourcePath) : undefined
     const targetPath = await this.validatePath(input.targetPath, 'write')
     if (!isMarkdownDocumentPath(targetPath)) throw new Error('目标必须是 Markdown 文件')
+    const original = await readTextDocumentIfExists(targetPath)
+    const expectedHash =
+      input.expectedHash === undefined ? (original?.hash ?? null) : input.expectedHash
+    if ((original?.hash ?? null) !== expectedHash) throw new Error('另存为的目标已变化，请重新选择')
     return this.markdownDocuments.saveAs({
       sourcePath,
       targetPath,
       content: input.content,
       save: async (filePath, content) => {
-        const result = await this.saveTextDocument({ filePath, content, force: true })
+        const result = await this.saveTextDocument({ filePath, content, expectedHash })
         if (result.status !== 'saved') throw new Error('另存为时发生文件冲突')
         return result.snapshot
       },
@@ -1595,12 +1614,16 @@ export class FileService {
     if (!isMarkdownDocumentPath(sourcePath) || !isMarkdownDocumentPath(targetPath)) {
       throw new Error('仅支持移动或重命名 Markdown 文档资源组')
     }
+    const assetDir = markdownAssetDirectoryPath(sourcePath)
+    if (assetDir !== markdownAssetDirectoryPath(targetPath) && (await entryExists(assetDir))) {
+      await this.assertMovableMarkdownResources(sourcePath, assetDir)
+    }
     return this.markdownDocuments.relocate({
       batch,
       sourcePath,
       targetPath,
-      save: async (filePath, content) => {
-        const result = await this.saveTextDocument({ filePath, content, force: true })
+      save: async (filePath, content, expectedHash) => {
+        const result = await this.saveTextDocument({ filePath, content, expectedHash })
         if (result.status !== 'saved') throw new Error('移动文档时发生文件冲突')
         return result.snapshot
       },
@@ -1614,27 +1637,30 @@ export class FileService {
     if (extname(targetPath).toLowerCase() !== '.zip')
       throw new Error('导出文件必须使用 .zip 扩展名')
     const current = await this.readTextDocument(documentPath)
-    const saved = await this.saveTextDocument({
-      filePath: documentPath,
-      content: current.content,
-      expectedHash: current.hash,
-      force: true,
-    })
-    if (saved.status !== 'saved') throw new Error('导出前保存 Markdown 资源组失败')
-    return this.markdownDocuments.exportZip(documentPath, targetPath)
+    return this.markdownDocuments.exportZip(documentPath, targetPath, current.content)
   }
 
-  /** Only scan on an explicit request to trash assets. Fail closed before the first trash call. */
+  private async assertMovableMarkdownResources(documentPath: string, assetDir: string) {
+    const root = this.getCurrentAccessRoot()
+    if (!root || !isPathWithin(root, documentPath))
+      throw new Error('无法在当前工作空间核对图片引用，已保留原资源')
+    await this.assertExclusiveMarkdownResources(root, documentPath, [assetDir], false)
+  }
+
+  /** Shared by trash, relocation and retiring legacy originals. */
   private async assertExclusiveMarkdownResources(
     workspace: string,
     documentPath: string,
     resources: string[],
+    trash = true,
   ) {
     const pending = [workspace]
     const root = await realpath(workspace)
     let entriesLeft = 50_000
     let bytesLeft = 32 * 1024 * 1024
-    const incomplete = '无法完整检查资源引用，请选择“仅 Markdown”保留资源目录'
+    const incomplete = trash
+      ? '无法完整检查资源引用，请选择“仅 Markdown”保留资源目录'
+      : '无法完整检查共享资源引用，已保留原资源'
     while (pending.length) {
       const directory = pending.pop()!
       if (!isPathWithin(root, await realpath(directory))) throw new Error(incomplete)
@@ -1657,7 +1683,9 @@ export class FileService {
         bytesLeft -= buffer.length
         if (usesMarkdownResources(path, buffer.toString('utf8'), resources)) {
           throw new Error(
-            '资源目录也被 ' + relative(workspace, path) + ' 使用，请选择“仅 Markdown”保留共享资源',
+            '资源目录也被 ' +
+              relative(workspace, path) +
+              (trash ? ' 使用，请选择“仅 Markdown”保留共享资源' : ' 使用，已停止移动共享资源'),
           )
         }
       }
@@ -2024,6 +2052,9 @@ function textDocumentSnapshot(
   buffer: Buffer,
   modifiedAt: number,
 ): FsTextDocumentSnapshot {
+  if (isMarkdownDocumentPath(filePath) && !isUtf8(buffer)) {
+    throw new Error('Markdown 文件包含无效的 UTF-8 字节，已保护原件。请转换编码后再打开。')
+  }
   return {
     path: filePath,
     content: buffer.toString('utf-8'),

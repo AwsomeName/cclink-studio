@@ -216,6 +216,7 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
                   if (target.canceled || !target.filePath) return
                   await window.cclinkStudio.fs.saveMarkdownDocumentAs({
                     targetPath: target.filePath,
+                    expectedHash: target.markdownTargetHash,
                     content: brief(a),
                   })
                   setNote('已保存：' + target.filePath)

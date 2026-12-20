@@ -1,4 +1,25 @@
-import { Node } from '@tiptap/core'
+import { Extension, Node } from '@tiptap/core'
+import { decodeMarkdownEntity } from './markdown-codec'
+
+// Decode only an inline token, after Markdown has distinguished text from code,
+// URLs and escapes. Decoded punctuation must never be parsed a second time.
+export const MarkdownEntity = Extension.create({
+  name: 'markdownEntity',
+  markdownTokenizer: {
+    name: 'markdownEntity',
+    level: 'inline',
+    start: (source) => source.indexOf('&'),
+    tokenize(source) {
+      const raw = /^&(?:[a-z][a-z0-9]{1,31}|#\d{1,7}|#x[0-9a-f]{1,6});/i.exec(source)?.[0]
+      if (!raw) return
+      const text = decodeMarkdownEntity(raw)
+      if (text !== raw) return { type: 'markdownEntity', raw, text }
+    },
+  },
+  parseMarkdown(token, helpers) {
+    return helpers.createTextNode(token.text ?? '')
+  },
+})
 
 /** A locally editable source fragment. Its content is always a DOM text node. */
 export const MarkdownLiteralBlock = Node.create({

@@ -858,6 +858,35 @@ describe('WorkspaceStateService', () => {
     expect(backup.snapshot.sections.tabs).toEqual({ activeTabId: 'first-tab' })
   })
 
+  it.each(['local', 'global'])(
+    'never acknowledges an identical draft after a failed %s fallback write',
+    async (kind) => {
+      const key = kind === 'local' ? workspaceA : null
+      if (key) await writeFile(join(workspaceA, '.cclink-studio'), 'blocked')
+      const service = new WorkspaceStateService()
+      await service.loadState()
+      const save = (currentContent: string) =>
+        service.setSection(
+          key,
+          'editorDrafts',
+          { files: { draft: { dirty: true, currentContent } } },
+          'local:a',
+        )
+      await save('before')
+      const blocked = join(tempDir, 'workspace-state.json.' + process.pid + '.tmp')
+      await mkdir(blocked)
+      await expect(save('after')).rejects.toThrow()
+      await expect(save('after')).rejects.toThrow()
+      await rm(blocked, { recursive: true })
+      await save('after')
+      const reopened = new WorkspaceStateService()
+      await reopened.loadState()
+      expect((await reopened.getSnapshot(key, 'local:a')).sections.editorDrafts).toMatchObject({
+        files: { draft: { currentContent: 'after' } },
+      })
+    },
+  )
+
   it('uses the central fallback only when project metadata cannot be written', async () => {
     await writeFile(join(workspaceA, '.cclink-studio'), 'blocked', 'utf-8')
     const service = new WorkspaceStateService()

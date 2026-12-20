@@ -322,3 +322,63 @@ it.each(['exclusive', 'shared'])(
     if (mode === 'shared') await assertImage(reader)
   },
 )
+
+it.each(['created', 'modified', 'deleted', 'same'])(
+  'D20 target %s after picker returns but before Save As starts',
+  async (mode) => {
+    const targetPath = join(root, 'copy.md')
+    if (mode !== 'created') await writeFile(targetPath, 'confirmed')
+    const expectedHash = await service.captureMarkdownSaveTarget(7, targetPath)
+    expect(expectedHash === null).toBe(mode === 'created')
+    if (mode === 'deleted') await rename(targetPath, join(root, 'removed.md'))
+    else if (mode !== 'same') await writeFile(targetPath, 'late')
+    const save = service.saveMarkdownDocumentAs({ targetPath, expectedHash, content: 'mine' })
+    if (mode === 'same')
+      await expect(save).resolves.toMatchObject({ snapshot: { content: 'mine' } })
+    else await expect(save).rejects.toThrow('目标已变化')
+    expect(await body(targetPath).catch(() => null)).toBe(
+      mode === 'deleted' ? null : mode === 'same' ? 'mine' : 'late',
+    )
+  },
+)
+
+it('D21 legacy ZIP has valid assets and does not migrate or write a source manifest', async () => {
+  const legacy = join(root, '.assets', 'note')
+  await mkdir(legacy, { recursive: true })
+  await writeFile(join(legacy, 'x.png'), 'image')
+  const content = '![x](.assets/note/x.png)'
+  await writeFile(doc, content)
+  const targetPath = join(root, 'copy.zip')
+  await service.exportMarkdownDocumentZip({ documentPath: doc, targetPath })
+  const { targetDir } = await service.extractZip(targetPath)
+  expect(await body(join(targetDir, 'note', 'note.md'))).toContain('note.assets/x.png')
+  expect(await readFile(join(targetDir, 'note', 'note.assets', 'x.png'), 'utf8')).toBe('image')
+  expect(await readFile(doc, 'utf8')).toBe(content)
+  expect(await readFile(join(legacy, 'x.png'), 'utf8')).toBe('image')
+  await expect(stat(join(root, 'note.assets'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('D22 rollback retains an externally rewritten image even under the original name', async () => {
+  const targetPath = join(root, 'copy.md')
+  await mkdir(join(root, 'note.assets'))
+  await writeFile(join(root, 'note.assets', 'x.png'), 'first')
+  const content = '![x](note.assets/x.png)'
+  await writeFile(doc, content)
+  const other = join(root, 'copy.assets', 'x.png')
+  vi.spyOn(service, 'saveTextDocument').mockImplementationOnce(async () => {
+    await writeFile(other, 'later')
+    throw Error('injected failure')
+  })
+  await expect(
+    service.saveMarkdownDocumentAs({ sourcePath: doc, targetPath, content }),
+  ).rejects.toThrow('injected failure')
+  expect(await readFile(other, 'utf8')).toBe('later')
+})
+it('D23 literal percent sequences survive rebasing without turning into path delimiters', async () => {
+  const content = '![x](a%2523b.png?style=x#y)'
+  await writeFile(doc, content)
+  await writeFile(join(root, 'a%23b.png'), 'one')
+  const targetPath = join(root, 'sub', 'clone.md')
+  await service.saveMarkdownDocumentAs({ sourcePath: doc, targetPath, content })
+  expect(await body(targetPath)).toBe('![x](../a%2523b.png?style=x#y)')
+})

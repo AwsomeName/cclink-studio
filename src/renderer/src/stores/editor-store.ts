@@ -21,7 +21,12 @@ import {
   splitMarkdownDestinationSuffix,
   stripCclinkMarkdownMetadata,
 } from '@shared/markdown-document'
-import { normalizeDirectoryPath, resolvePosixPath, relativePosixPath } from '@shared/markdown-paths'
+import {
+  normalizeDirectoryPath,
+  resolvePosixPath,
+  relativePosixPath,
+  usesMarkdownResources,
+} from '@shared/markdown-paths'
 import type { MarkdownDiagnostic } from '../features/markdown/markdown-codec'
 import type { MarkdownTableColumnWidths } from '../features/markdown/markdown-table-widths'
 import { runEditorSaveGuard } from '../features/editor-save-guard'
@@ -33,6 +38,9 @@ import {
   workspaceSectionPersistenceKey,
   persistWorkspaceSectionNow,
 } from '../utils/workspace-state'
+
+// A later watcher read supersedes an earlier request, even when it reports no change.
+const pendingExternalReads = new Map<number, symbol>()
 
 /** 单个文件的编辑器状态 */
 export interface EditorFileState {
@@ -95,14 +103,17 @@ interface EditorState {
   /** 保存文件：写入磁盘，清 dirty */
   saveFile: (
     filePath: string,
-    options?: { force?: boolean },
+    options?: { force?: boolean; confirmedHash?: string | null },
   ) => Promise<'saved' | 'conflict' | 'moved'>
 
   /** 重新从磁盘载入文件 */
   reloadFile: (filePath: string) => Promise<void>
 
   /** 检查文件是否被外部程序修改 */
-  checkExternalChange: (filePath: string) => Promise<'same' | 'reloaded' | 'conflict'>
+  checkExternalChange: (
+    filePath: string,
+    preflight?: boolean,
+  ) => Promise<'same' | 'reloaded' | 'conflict'>
 
   /** 更新 Markdown 诊断 */
   setDiagnostics: (filePath: string, diagnostics: MarkdownDiagnostic[]) => void
@@ -390,6 +401,27 @@ function findEditorFileRelocationLock(filePath: string): EditorFileRelocationLoc
   )
 }
 
+// The main process scans saved files. Also protect references that only exist in drafts.
+export function assertMarkdownMoveDrafts(
+  sourcePath: string,
+  files: Record<string, EditorFileState>,
+) {
+  if (!isMarkdownDocumentPath(sourcePath)) return
+  const dir = normalizeDirectoryPath(sourcePath)
+  if (!dir) return
+  const resource = resolvePosixPath(dir, markdownAssetDirectoryName(sourcePath))
+  if (!resource) return
+  for (const [path, file] of Object.entries(files)) {
+    if (
+      path !== sourcePath &&
+      file.dirty &&
+      isMarkdownDocumentPath(path) &&
+      usesMarkdownResources(path, file.currentContent, [resource])
+    )
+      throw new Error('另一个未保存的文档使用了这些图片，请先处理共享引用')
+  }
+}
+
 /**
  * Freeze saves below a path before a file/directory relocation reaches the main process.
  * Existing saves are allowed to finish; later saves wait until the editor session has either
@@ -417,7 +449,9 @@ export async function beginEditorFileRelocation(sourcePrefix: string): Promise<n
       if (!isPathWithinPrefix(path, sourcePrefix) || !isMarkdownDocumentPath(path)) continue
       if (
         file.externalContent !== undefined ||
-        (file.dirty && file.versionHash && (await editor.checkExternalChange(path)) === 'conflict')
+        (file.dirty &&
+          file.versionHash &&
+          (await editor.checkExternalChange(path, true)) === 'conflict')
       ) {
         throw new Error('文件有外部修改冲突，请先重新载入、另存为或确认覆盖，再移动或重命名')
       }
@@ -635,7 +669,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         if (!guarded) return 'moved'
         const [guardedPath, file] = guarded
         if (guardedPath !== filePath) return 'moved'
-        if (file.externalContent !== undefined && !options?.force) return 'conflict'
+        if (
+          file.externalContent !== undefined &&
+          !options?.force &&
+          options?.confirmedHash === undefined
+        )
+          return 'conflict'
 
         const blockingDiagnostic = file.diagnostics?.find(
           (diagnostic) => diagnostic.severity === 'error',
@@ -649,7 +688,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           const result = await fsApi.saveTextDocument({
             filePath,
             content: file.currentContent,
-            expectedHash: file.versionHash,
+            expectedHash:
+              options?.confirmedHash !== undefined ? options.confirmedHash : file.versionHash,
             force: options?.force,
           })
           const completed = findEditorFileSession(get().files, sessionId)
@@ -778,23 +818,60 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     })
   },
 
-  checkExternalChange: async (filePath) => {
+  checkExternalChange: async (filePath, preflight = false) => {
     const sessionId = ensureEditorFileSessionId(filePath, set, get)
     if (sessionId === undefined) return 'same'
+    const baseline = get().files[filePath]
+    const request = Symbol()
+    pendingExternalReads.set(sessionId, request)
+    const stale = () => {
+      const current = get().files[filePath]
+      return (
+        current?.sessionId !== sessionId ||
+        pendingExternalReads.get(sessionId) !== request ||
+        current.versionHash !== baseline.versionHash ||
+        current.externalHash !== baseline.externalHash
+      )
+    }
     let snapshot: FsTextDocumentSnapshot
     try {
       snapshot = await readTextSnapshot(filePath)
+      if (stale()) {
+        // A move must not treat an obsolete preflight as permission to replace a version.
+        if (preflight) return 'conflict'
+        return 'same'
+      }
     } catch (error) {
       // The watcher can see the old path disappear before the move has
       // projected the new path. A failed preflight must still abort the move.
       const lock = findEditorFileRelocationLock(filePath)
       if (lock?.committing) await lock.completion
-      if (get().files[filePath]?.sessionId !== sessionId) return 'same'
-      throw error
+      else if (preflight) throw error
+      if (stale()) return 'same'
+      if (!baseline.versionHash || !/\bENOENT\b/.test(String(error))) throw error
+      set((state) => ({
+        files: {
+          ...state.files,
+          [filePath]: {
+            ...state.files[filePath],
+            externalContent: '',
+            externalHash: undefined,
+            error: '文件已被外部移走或删除',
+          },
+        },
+      }))
+      return 'conflict'
+    } finally {
+      if (pendingExternalReads.get(sessionId) === request) pendingExternalReads.delete(sessionId)
     }
     const latest = get().files[filePath]
     if (latest?.sessionId !== sessionId) return 'same'
-    if (!latest.versionHash || snapshot.hash === latest.versionHash) return 'same'
+    if (!latest.versionHash || snapshot.hash === latest.versionHash) {
+      // An atomic replace can briefly remove the watched name.
+      if (latest.externalContent === '' && latest.externalHash === undefined)
+        get().clearConflict(filePath)
+      return 'same'
+    }
     if (!latest.dirty) {
       set((state) => {
         const current = state.files[filePath]

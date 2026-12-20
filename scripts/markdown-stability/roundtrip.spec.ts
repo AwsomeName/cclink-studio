@@ -101,3 +101,23 @@ for (const [name, text] of Object.entries({
     expect(editor.state.doc.textContent, 'stored: ' + saved.markdown).toBe(before)
   })
 }
+
+it.each([
+  '&amp;copy;',
+  '`&copy;`',
+  '&#42;',
+  '&copy;',
+  '[中文](<a b.md> "title")',
+  '[中文](<a b.md>) <b>raw</b>',
+])('F03 retain the original spelling next to %s', (source) => {
+  const original = source + '\n\nend'
+  loadMarkdownDocument(editor, original)
+  const end = editor.state.doc.content.size - 1
+  editor.view.dispatch(editor.state.tr.insertText('!', end))
+  const result = inspectMarkdownEditorBeforeSave(editor, original)
+  expect(result.safeToSave).toBe(true)
+  expect(result.markdown).toBe(original + '!')
+  if (source === '&copy;') expect(editor.state.doc.textContent).toBe('©end!')
+  if (source === '&amp;copy;' || source === '`&copy;`')
+    expect(editor.state.doc.textContent).toBe('&copy;end!')
+})

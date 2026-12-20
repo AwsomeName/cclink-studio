@@ -4,6 +4,7 @@ import { fileTreeRelocationProjection, useFsStore } from '../../stores/fs-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useBrowserStore } from '../../stores/browser-store'
 import {
+  assertMarkdownMoveDrafts,
   beginEditorFileRelocation,
   endEditorFileRelocation,
   useEditorStore,
@@ -228,6 +229,7 @@ async function runTransition(
   const editorLock = await beginEditorFileRelocation(input.sourcePath)
 
   try {
+    assertMarkdownMoveDrafts(input.sourcePath, useEditorStore.getState().files)
     await window.cclinkStudio.fs.beginFileRelocation({
       operationId,
       workspacePath: input.workspacePath,

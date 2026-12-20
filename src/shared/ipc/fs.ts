@@ -271,7 +271,7 @@ export interface FsExtractZipResult {
 export interface FsSaveTextDocumentInput {
   filePath: string
   content: string
-  expectedHash?: string
+  expectedHash?: string | null
   force?: boolean
 }
 
@@ -284,6 +284,8 @@ export interface FsSaveDocumentAssetInput {
 }
 
 export interface FsMarkdownSaveAsInput {
+  /** Picker snapshot. null requires exclusive creation. */
+  expectedHash?: string | null
   sourcePath?: string
   targetPath: string
   content: string

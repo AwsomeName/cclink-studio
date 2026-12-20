@@ -2271,7 +2271,12 @@ export class WorkspaceStateService {
             }
             const current = this.getCentralSnapshot(workspaceKey, ownerKey)
             const protectedValue = this.protectSectionValue(current, section, value)
-            if (isDeepStrictEqual(current.sections[section], protectedValue)) return current
+            if (isDeepStrictEqual(current.sections[section], protectedValue)) {
+              // Failed writes leave a newer snapshot in memory. An identical retry must
+              // wait for the central file to be durable before acknowledging a draft.
+              if (section === 'editorDrafts') await this.saveQueue.catch(() => this.saveState())
+              return current
+            }
             const next = this.withSection(current, workspaceKey, ownerKey, section, protectedValue)
             this.state.workspaces[next.workspaceId] = next
             await this.saveState()
@@ -2303,7 +2308,11 @@ export class WorkspaceStateService {
         const local = await this.getLocalIndexSnapshot(workspacePath, ownerKey, workspaceKey, false)
         const current = local.snapshot
         const protectedValue = this.protectSectionValue(current, section, value)
-        if (isDeepStrictEqual(current.sections[section], protectedValue)) return current
+        if (isDeepStrictEqual(current.sections[section], protectedValue)) {
+          if (section === 'editorDrafts' && local.storage === 'fallback')
+            await this.saveQueue.catch(() => this.saveState())
+          return current
+        }
         const next = this.withSection(current, workspacePath, ownerKey, section, protectedValue)
         await this.persistLocalSnapshot(workspacePath, ownerKey, next, local.storage)
         return next

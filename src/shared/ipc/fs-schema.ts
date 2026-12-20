@@ -101,6 +101,7 @@ export const fsSaveTextDocumentSchema = z
     expectedHash: z
       .string()
       .regex(/^[a-f0-9]{64}$/i)
+      .nullable()
       .optional(),
     force: z.boolean().optional(),
   })
@@ -125,6 +126,7 @@ export const fsSaveDocumentAssetSchema = z
 
 export const fsMarkdownSaveAsSchema = z
   .object({
+    expectedHash: fsSaveTextDocumentSchema.shape.expectedHash,
     sourcePath: fsPathSchema.optional(),
     targetPath: fsPathSchema,
     content: fsTextContentSchema,

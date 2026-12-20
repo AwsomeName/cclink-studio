@@ -79,7 +79,11 @@ export async function exportReport(a: Affair) {
         ),
       ].join('\n\n')
     : brief(a)
-  await window.cclinkStudio.fs.saveMarkdownDocumentAs({ targetPath: target.filePath, content })
+  await window.cclinkStudio.fs.saveMarkdownDocumentAs({
+    targetPath: target.filePath,
+    expectedHash: target.markdownTargetHash,
+    content,
+  })
 }
 
 async function runAction(a: Affair, cmd: PresentationAction) {

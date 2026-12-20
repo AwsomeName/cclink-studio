@@ -1,6 +1,6 @@
 import {
   copyFile,
-  cp,
+  mkdtemp,
   link,
   lstat,
   mkdir,
@@ -13,6 +13,7 @@ import {
   unlink,
   writeFile,
 } from 'fs/promises'
+import { tmpdir } from 'node:os'
 import type { RelocationEdits } from './relocation-batch'
 import type { FsFileRelocationMove } from '../../shared/ipc/fs'
 import { constants as fsConstants, createReadStream, createWriteStream } from 'node:fs'
@@ -65,6 +66,7 @@ interface LegacyAssetMigration {
 }
 
 interface PreparedMarkdownSave {
+  documentPath: string
   content: string
   assetDir: string
   legacyAssetDir: string
@@ -76,6 +78,7 @@ export class MarkdownDocumentService {
   constructor(
     private validateReferencePath: (filePath: string) => string | Promise<string> = (filePath) =>
       filePath,
+    private assertExclusive?: (path: string, dir: string) => Promise<void>,
   ) {}
 
   async importAsset(documentPath: string, sourcePath: string): Promise<FsDocumentAssetResult> {
@@ -131,6 +134,7 @@ export class MarkdownDocumentService {
 
     return {
       content,
+      documentPath,
       assetDir,
       legacyAssetDir,
       legacyMigration,
@@ -151,6 +155,8 @@ export class MarkdownDocumentService {
     const { legacyAssetDir, legacyMigration } = prepared
     if (!legacyMigration) return
     try {
+      // The migration copy can be used even if the old directory has other readers.
+      await this.assertExclusive?.(prepared.documentPath, legacyAssetDir)
       await retireMigratedLegacyAssets(legacyAssetDir, migratedAssetDir, legacyMigration)
     } catch (error) {
       console.warn('[MarkdownDocument] 旧资源未能整理，原文件保留', {
@@ -275,12 +281,10 @@ export class MarkdownDocumentService {
     const sourcePrepared = sourcePath ? await this.prepareSave(sourcePath, input.content) : null
     const sourceAssetDir = sourcePrepared?.assetCount ? sourcePrepared.assetDir : null
     let copiedAssets = 0
-    let createdTargetAssets = false
+    const rollback: Array<() => Promise<void>> = []
     try {
       if (sourceAssetDir) {
-        await copyAssetDirectory(sourceAssetDir, targetAssetDir)
-        createdTargetAssets = true
-        copiedAssets = (await listAssetEntries(targetAssetDir)).length
+        copiedAssets = await copyAssetDirectory(sourceAssetDir, targetAssetDir, rollback)
       }
 
       const sourceContent = sourcePrepared?.content ?? input.content
@@ -305,7 +309,9 @@ export class MarkdownDocumentService {
         snapshot,
       }
     } catch (error) {
-      if (createdTargetAssets) await rm(targetAssetDir, { recursive: true, force: true })
+      // Never recursively remove a published directory. A different writer may now own entries.
+      for (const undo of rollback.reverse()) await undo().catch(() => {})
+
       throw error
     }
   }
@@ -314,7 +320,11 @@ export class MarkdownDocumentService {
     sourcePath: string
     targetPath: string
     batch?: { edits: RelocationEdits; companionMoves?: FsFileRelocationMove[] }
-    save: (filePath: string, content: string) => Promise<FsTextDocumentSnapshot>
+    save: (
+      filePath: string,
+      content: string,
+      expectedHash: string,
+    ) => Promise<FsTextDocumentSnapshot>
   }): Promise<FsMarkdownRelocateResult> {
     const { sourcePath, targetPath } = input
     if (input.batch) {
@@ -382,7 +392,11 @@ export class MarkdownDocumentService {
       throw new Error('EEXIST: 目标资源目录已存在')
     }
 
-    const sourceContent = await readFile(sourcePath, 'utf-8')
+    const original = await readFile(sourcePath)
+    const sourceContent = original.toString('utf8')
+    if (!Buffer.from(sourceContent).equals(original))
+      throw new Error('移动 Markdown 需要有效的 UTF-8 编码')
+    const originalHash = createHash('sha256').update(original).digest('hex')
     const sourcePrepared = await this.prepareSave(sourcePath, sourceContent)
     const sourceAssetDir = sourcePrepared.assetCount > 0 ? sourcePrepared.assetDir : null
     const metadata = parseCclinkMarkdownMetadata(sourcePrepared.content)
@@ -404,9 +418,11 @@ export class MarkdownDocumentService {
         await rename(sourceAssetDir, targetAssetDir)
         movedAssets = true
       }
+      if ((await sha256IfExists(sourcePath)) !== originalHash || (await pathExists(targetPath)))
+        throw new Error('移动期间源文件或目标文件已变化')
       await rename(sourcePath, targetPath)
       movedDocument = true
-      const snapshot = await input.save(targetPath, content)
+      const snapshot = await input.save(targetPath, content, originalHash)
       await this.finalizeSave(sourcePrepared, sourceAssetDir ? targetAssetDir : undefined)
       return {
         oldPath: sourcePath,
@@ -426,11 +442,33 @@ export class MarkdownDocumentService {
     }
   }
 
-  async exportZip(documentPath: string, targetPath: string): Promise<FsMarkdownExportResult> {
-    const rawContent = await readFile(documentPath, 'utf-8')
-    const prepared = await this.prepareSave(documentPath, rawContent)
-    if (prepared.assetCount > 0) await this.writeManifest(documentPath)
-    const inspection = await this.inspectPrepared(documentPath, prepared.content)
+  async exportZip(
+    documentPath: string,
+    targetPath: string,
+    rawContent: string,
+  ): Promise<FsMarkdownExportResult> {
+    // Prepare manifests and migrate old layouts only inside a private snapshot.
+    const root = await mkdtemp(join(tmpdir(), 'studio-md-zip-'))
+    try {
+      const staged = join(root, basename(documentPath))
+      for (const directory of [markdownAssetDirectoryPath, legacyMarkdownAssetDirectoryPath]) {
+        const source = directory(documentPath)
+        if (isPathWithin(source, targetPath)) throw new Error('压缩包不能写入源资源目录')
+        if (await isDirectory(source)) await copyAssetDirectory(source, directory(staged))
+      }
+      const prepared = await this.prepareSave(staged, rawContent)
+      return await this.exportPrepared(documentPath, targetPath, prepared)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+
+  private async exportPrepared(
+    documentPath: string,
+    targetPath: string,
+    prepared: PreparedMarkdownSave,
+  ): Promise<FsMarkdownExportResult> {
+    const inspection = await this.inspectPrepared(documentPath, prepared.content, prepared.assetDir)
     if (inspection.missingAssets.length > 0) {
       throw new Error(`无法导出: 缺少 ${inspection.missingAssets.length} 个本地资源`)
     }
@@ -474,6 +512,7 @@ export class MarkdownDocumentService {
   private async inspectPrepared(
     documentPath: string,
     content: string,
+    snapshotDir: string,
   ): Promise<Pick<FsMarkdownDocumentInspection, 'missingAssets' | 'unmanagedLocalAssets'>> {
     const missingAssets: string[] = []
     const unmanagedLocalAssets: string[] = []
@@ -488,8 +527,10 @@ export class MarkdownDocumentService {
         missingAssets.push(destination.value)
         continue
       }
-      if (!(await pathExists(absolute))) missingAssets.push(destination.value)
-      else if (!isPathWithin(assetDir, absolute)) unmanagedLocalAssets.push(destination.value)
+      const managed = isPathWithin(assetDir, absolute)
+      const file = managed ? join(snapshotDir, relative(assetDir, absolute)) : absolute
+      if (!(await pathExists(file))) missingAssets.push(destination.value)
+      else if (!managed) unmanagedLocalAssets.push(destination.value)
     }
     return {
       missingAssets: uniqueSorted(missingAssets),
@@ -623,13 +664,49 @@ function resolveMarkdownReference(documentPath: string, destination: string): st
   return resolve(dirname(documentPath), decodeMarkdownPath(path))
 }
 
-async function copyAssetDirectory(source: string, target: string): Promise<void> {
-  await cp(source, target, {
-    recursive: true,
-    errorOnExist: true,
-    force: false,
-    filter: (sourcePath) => basename(sourcePath) !== MANIFEST_FILE_NAME,
-  })
+async function copyAssetDirectory(
+  source: string,
+  target: string,
+  rollback?: Array<() => Promise<void>>,
+): Promise<number> {
+  const files = await listAssetEntries(source)
+  await mkdir(dirname(target), { recursive: true })
+  await mkdir(target)
+  rollback?.push(() => rmdir(target))
+  const dirs = new Set([target])
+  for (const file of files) {
+    const dest = join(target, file.relativePath)
+    let dir = target
+    for (const part of file.relativePath.split('/').slice(0, -1)) {
+      dir = join(dir, part)
+      if (dirs.has(dir)) continue
+      const created = dir
+      await mkdir(created)
+      dirs.add(created)
+      rollback?.push(() => rmdir(created))
+    }
+    const hash = rollback ? await sha256File(file.absolutePath) : undefined
+    await copyFile(
+      file.absolutePath,
+      dest,
+      fsConstants.COPYFILE_EXCL | fsConstants.COPYFILE_FICLONE,
+    )
+    if (rollback) {
+      const owned = await lstat(dest)
+      rollback.push(async () => {
+        const current = await lstat(dest)
+        if (
+          current.isFile() &&
+          current.dev === owned.dev &&
+          current.ino === owned.ino &&
+          current.ctimeMs === owned.ctimeMs &&
+          (await sha256File(dest)) === hash
+        )
+          await unlink(dest)
+      })
+    }
+  }
+  return files.length
 }
 
 async function mergeLegacyAssets(source: string, target: string): Promise<LegacyAssetMigration> {

@@ -233,7 +233,14 @@ export function analyzeMarkdown(source: string, serialized?: string): MarkdownAn
       endLine: frontmatter.endLine,
     })
   }
-  const htmlMatch = RAW_HTML.exec(withoutTableCellBreaks(proseSource))
+  // An angle-delimited link destination may legally contain spaces. Mask only the
+  // destination of a complete link, keeping offsets and all adjacent HTML intact.
+  const htmlSource = withoutTableCellBreaks(proseSource).replace(
+    /(?<!\\)\[[^\]\n]*\]\([ \t]*(<[^<>\n]*>)(?=[ \t]*(?:(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\))[ \t]*)?\))/g,
+    (match: string, destination: string) =>
+      match.replace(destination, ' '.repeat(destination.length)),
+  )
+  const htmlMatch = RAW_HTML.exec(htmlSource)
   if (htmlMatch) {
     const htmlLine = proseSource.slice(0, htmlMatch.index).split('\n').length
     // Only report the tag name. Attributes and comment bodies can contain private diary text.
@@ -1093,8 +1100,17 @@ export function restoreUntouchedMarkdownBlocks(
 ): string {
   const referenceSource = normalizeMarkdownSource(stripCclinkMarkdownMetadata(reference))
   const referenceLines = referenceSource.split('\n')
-  const referenceBlocks = topLevelMarkdownBlocks(referenceSource).map((block) => {
-    const text = referenceLines.slice(block.startLine - 1, block.endLine).join('\n')
+  const ranges = topLevelMarkdownBlocks(referenceSource)
+  const referenceBlocks = ranges.map((block, index) => {
+    let text = referenceLines.slice(block.startLine - 1, block.endLine).join('\n')
+    // markdown-it omits definition-only lines from the block map. Include a directly
+    // following definition when resolving this block's own explicit reference.
+    const next = (ranges[index + 1]?.startLine ?? referenceLines.length + 1) - 1
+    if (text.includes('][') && next > block.endLine) {
+      const gap = referenceLines.slice(block.endLine, next).join('\n').trimEnd()
+      const label = /^\s*\[([^\]\n]+)\]:[^\n]+$/.exec(gap)?.[1]
+      if (label && text.includes('][' + label + ']')) text += '\n' + gap
+    }
     return { text, key: renderedBlockKey(text) }
   })
   if (referenceBlocks.length === 0) return markdown
@@ -1255,6 +1271,10 @@ function hasEquivalentMathExpressionContent(
     return false
   }
   return true
+}
+
+export function decodeMarkdownEntity(raw: string): string {
+  return markdownStructureParser.utils.unescapeAll(raw)
 }
 
 function decodeMarkdownHtmlEntities(value: string): string {

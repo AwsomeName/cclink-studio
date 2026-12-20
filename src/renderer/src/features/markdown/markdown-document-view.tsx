@@ -40,6 +40,7 @@ import { MarkdownListItem } from './markdown-list-item'
 import { MarkdownCode } from './markdown-code-mark'
 import { MarkdownCellBreak } from './markdown-table-breaks'
 import {
+  MarkdownEntity,
   MarkdownLiteralBlock,
   MarkdownFootnote,
   MarkdownFootnoteReference,
@@ -57,8 +58,25 @@ const MarkdownTable = Table.extend({
   },
 })
 
+// Keep destinations containing spaces a single token when Tiptap serializes links.
+const MarkdownLink = Link.extend({
+  renderMarkdown(node, helpers) {
+    const href = String(node.attrs?.href ?? '')
+    const destination = /\s/.test(href) ? '<' + href + '>' : href
+    const title = node.attrs?.title
+    return (
+      '[' +
+      helpers.renderChildren(node) +
+      '](' +
+      destination +
+      (title ? ' "' + title + '"' : '') +
+      ')'
+    )
+  },
+})
+
 // A document using scoped resources must never let Chromium follow a file path.
-const DocumentLink = Link.extend({
+const DocumentLink = MarkdownLink.extend({
   renderHTML({ mark }) {
     return [
       'a',
@@ -92,6 +110,7 @@ export function markdownDocumentExtensions(
     Markdown,
     MarkdownParagraph,
     MarkdownListItem,
+    MarkdownEntity,
     MarkdownLiteralBlock,
     MarkdownFootnote,
     MarkdownFootnoteReference,
@@ -112,7 +131,10 @@ export function markdownDocumentExtensions(
     TableRow,
     TableCell,
     TableHeader,
-    (resources ? DocumentLink : Link).configure({ openOnClick: false, autolink: !resources }),
+    (resources ? DocumentLink : MarkdownLink).configure({
+      openOnClick: false,
+      autolink: !resources,
+    }),
   ]
 }
 
