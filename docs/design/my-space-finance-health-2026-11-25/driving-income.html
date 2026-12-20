@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+  />
+  <title>财务 · 出车收入试算</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      font:
+        14px/1.65 system-ui,
+        sans-serif;
+      color: #e2e2e2;
+      background: #1e1e1e;
+    }
+    body {
+      max-width: 1060px;
+      margin: 5vh auto;
+      padding: 0 22px;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 21px;
+    }
+    h2 {
+      font-size: 15px;
+      margin-bottom: 12px;
+    }
+    header,
+    nav,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      justify-content: space-between;
+      border-bottom: 1px solid #424242;
+      padding-bottom: 15px;
+    }
+    small,
+    p,
+    footer {
+      color: #b7b7b7;
+      font-size: 13px;
+    }
+    nav {
+      margin: 20px 0 15px;
+      gap: 6px;
+    }
+    button,
+    input,
+    textarea {
+      color: inherit;
+      background: #303030;
+      border: 1px solid #484848;
+      border-radius: 4px;
+      padding: 6px 10px;
+      font: inherit;
+    }
+    button {
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button:hover {
+      background: #414141;
+    }
+    button[aria-pressed='true'] {
+      background: #164978;
+      border-color: #368ad8;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    section {
+      min-width: 0;
+      border: 1px solid #424242;
+      border-radius: 7px;
+      padding: 18px;
+      background: #222;
+    }
+    textarea {
+      resize: vertical;
+      display: block;
+      width: 100%;
+      min-height: 185px;
+      margin: 10px 0 16px;
+      font:
+        14px/1.9 ui-monospace,
+        monospace;
+      padding: 12px;
+    }
+    input {
+      margin-left: auto;
+      min-width: 0;
+      max-width: 53%;
+    }
+    label {
+      font-weight: 550;
+    }
+    #manual {
+      width: 100%;
+      margin: 8px 0;
+      max-width: none;
+    }
+    .bar {
+      display: grid;
+      grid-template-columns: 44px 1fr auto;
+      gap: 12px;
+      align-items: center;
+      margin: 12px 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .track {
+      background: #353535;
+      height: 14px;
+      border-radius: 3px;
+    }
+    .fill {
+      height: 100%;
+      background: #ed7339;
+      border-radius: 3px;
+    }
+    b {
+      font-size: 17px;
+      color: #ff9965;
+    }
+    article {
+      padding: 12px 0;
+      border-top: 1px solid #424242;
+      overflow-wrap: anywhere;
+    }
+    article p {
+      margin-top: 4px;
+    }
+    #summary {
+      margin: 14px 0;
+    }
+    footer {
+      margin: 18px 0 30px;
+    }
+    @media (max-width: 720px) {
+      main {
+        grid-template-columns: 1fr;
+      }
+      body {
+        margin: 18px auto;
+        padding: 0 12px;
+      }
+    }
+  </style>
+  <header>
+    <h1>财务 · 出车收入试算</h1>
+    <small>交互原型　仅在本页试算，不保存、不上传</small>
+  </header>
+  <nav aria-label="示例"></nav>
+  <main>
+    <section>
+      <div class="row">
+        <label for="date">日记日期</label><input id="date" type="date" value="2026-12-20" />
+      </div>
+      <textarea id="diary" aria-label="日记原文" spellcheck="false"></textarea>
+      <label for="manual">同一天已经记过的收入</label>
+      <input id="manual" placeholder="例如手记或次日日记的昨日收入" spellcheck="false" />
+      <p>可粘贴日记片段，保留「今日打卡」或「昨日总结」等小标题。已有收入请填所选日期的金额。</p>
+    </section>
+    <section aria-live="polite">
+      <h2>按出车日期统计的收入</h2>
+      <div id="chart"></div>
+      <p id="summary"></p>
+      <div id="details"></div>
+    </section>
+  </main>
+  <footer>
+    试算优先采用已记收入。当天没有收入记录时，从打卡或总结补入明确的出车收入。仅有流水、目标、单数或里程时不自动入账。多条记录可能重复时，先列出原文供核对。示例金额均为虚构。
+  </footer>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const samples = [
+      [
+        '打卡漏记',
+        '昨日收入：\n\n## 今日打卡\n20:30｜出车｜8 单，76 公里，收入 180 元，充电 30 元',
+      ],
+      ['次日补记', '## 今日打卡\n20:30 出车 8 单，收入 180 元', '出车 180 元'],
+      [
+        '昨日总结',
+        '昨日收入：\n\n## 昨日总结\n昨晚出车，到账 155.60 元\n\n## 今日打卡\n出车 5 单，收入 120 元',
+      ],
+      ['单数与费用', '今日收入：出车 8 单，收入 180 元，充电 30 元'],
+      ['只有流水', '## 今日打卡\n20:30 出车，流水 210 元，跑了 90 公里'],
+      ['计划与实际', '## 今日待做\n出车收入 250 元\n## 今日打卡\n出车 9 单，跑了 85 公里'],
+    ]
+    const yuan = (amount) => amount.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + ' 元'
+    function add(parent, tag, text, cls = '') {
+      const el = document.createElement(tag)
+      el.textContent = text
+      el.className = cls
+      parent.append(el)
+      return el
+    }
+    function readAmount(text, recorded) {
+      const explicit = [
+        ...text.matchAll(
+          /(?:收入|实收|到账|到手|赚了?)\s*[：:]?\s*[￥¥]?\s*(\d+(?:\.\d{1,2})?)\s*(?:元|块|(?=$|[，。；;｜|]|,(?!\d)))/g,
+        ),
+      ]
+      if (explicit.length === 1) return Number(explicit[0][1])
+      if (recorded && !explicit.length) {
+        const single = /^(?:出车)?\s*[￥¥]?\s*(\d+(?:\.\d{1,2})?)\s*(?:元|块)?[。！]?$/.exec(text)
+        if (single) return Number(single[1])
+      }
+      return null
+    }
+    function render() {
+      const date = $('date').value
+      const chart = $('chart'),
+        details = $('details')
+      chart.replaceChildren()
+      details.replaceChildren()
+      if (!date) {
+        $('summary').textContent = '请选择日记日期'
+        return
+      }
+      const prev = new Date(Date.parse(date) - 86400000).toISOString().slice(0, 10)
+      const days = { [prev]: [], [date]: [] }
+      let heading = ''
+      for (const raw of $('diary').value.split('\n')) {
+        const line = raw
+          .trim()
+          .replaceAll('**', '')
+          .replace(/^[-*]\s+/, '')
+        if (/^#{2,6}\s/.test(line)) {
+          heading = line
+          continue
+        }
+        const field = !heading && /^(今日|昨日)?(出车)?收入\s*[：:]\s*(.+)$/.exec(line)
+        const day = (
+          field
+            ? field[1] === '昨日'
+            : /昨日|昨天|昨晚/.test(line) || (!/今日|今天/.test(line) && /昨日|昨天/.test(heading))
+        )
+          ? prev
+          : date
+        if (!field && !/出车|跑车|跑单|滴滴|网约车/.test(line)) continue
+        const planned =
+          /待做|计划|目标|待办/.test(heading) ||
+          /目标|计划|预计|争取|希望|如果|准备|打算|预估|明天|未到账|没到账|待确认|可能|例如|示例/.test(
+            line,
+          )
+        days[day].push({
+          line,
+          source: field ? '日记开头' : '日记正文',
+          recorded: !!field,
+          planned,
+          amount: planned ? null : readAmount(field ? field[3] : line, !!field),
+        })
+      }
+      const saved = $('manual').value.trim()
+      if (saved)
+        days[date].push({
+          line: saved,
+          source: '已有记录',
+          recorded: true,
+          amount: readAmount(saved, true),
+        })
+      let count = 0
+      const bars = []
+      for (const [day, items] of Object.entries(days)) {
+        if (!items.length) continue
+        const existing = items.some((x) => x.recorded)
+        const valid = items.filter(
+          (x) => !x.planned && x.amount !== null && x.recorded === existing,
+        )
+        const chosen = valid.length === 1 ? valid[0] : null
+        if (chosen) bars.push([day, chosen.amount])
+        for (const item of items) {
+          const row = add(details, 'article', '')
+          const reason =
+            item === chosen
+              ? '计入 ' + yuan(item.amount)
+              : item.planned
+                ? '计划或未确认，未计入'
+                : item.amount === null
+                  ? '缺少明确的收入金额，待核对'
+                  : existing && !item.recorded
+                    ? chosen?.amount === item.amount
+                      ? '已有同额记录，正文不重复计入'
+                      : '与已有记录金额不同，待核对'
+                    : '多条金额，待核对'
+          add(row, 'div', day.slice(5).replace('-', '/') + ' · ' + item.source + ' · ' + reason)
+          add(row, 'p', item.line)
+          count++
+        }
+      }
+      const max = Math.max(1, ...bars.map((x) => x[1]))
+      for (const [day, amount] of bars) {
+        const bar = add(chart, 'div', '', 'bar')
+        add(bar, 'span', day.slice(5).replace('-', '/'))
+        add(add(bar, 'div', '', 'track'), 'div', '', 'fill').style.width =
+          (amount / max) * 100 + '%'
+        add(bar, 'b', yuan(amount))
+      }
+      $('summary').textContent = bars.length
+        ? '已计入 ' + bars.length + ' 天，以下可核对来源。'
+        : count
+          ? '这段记录没有自动计入的收入。'
+          : '未找到出车记录或收入字段。'
+    }
+    const nav = document.querySelector('nav')
+    const select = (button) =>
+      Array.from(nav.children).forEach((el) =>
+        el.setAttribute('aria-pressed', String(el === button)),
+      )
+    for (const [name, content, manual = ''] of samples) {
+      const button = add(nav, 'button', name)
+      button.onclick = () => {
+        select(button)
+        $('diary').value = content
+        $('manual').value = manual
+        render()
+      }
+    }
+    document.querySelector('main').oninput = () => {
+      select(null)
+      render()
+    }
+    nav.firstChild.click()
+  </script>
+</html>
