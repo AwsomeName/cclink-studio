@@ -50,7 +50,10 @@ export function startMarkdownAutosave(): () => void {
     writes.add(write)
     void write.finally(() => writes.delete(write))
   }
-  const reconcile = (previousFiles?: Record<string, EditorFileState>): void => {
+  const reconcile = (
+    previousFiles?: Record<string, EditorFileState>,
+    movedSessions?: Set<number>,
+  ): void => {
     const files = useEditorStore.getState().files
     if (!isWorkspaceStateRestoring()) {
       // Inactive editors are unmounted. Keep their tab indicators in sync with acknowledged saves.
@@ -68,6 +71,8 @@ export function startMarkdownAutosave(): () => void {
     }
     if (!enabled || isWorkspaceStateRestoring()) return
     for (const [path, file] of Object.entries(files)) {
+      if (movedSessions && (file.sessionId === undefined || !movedSessions.has(file.sessionId)))
+        continue
       if (!canAutoSave(path, file)) continue
       const previous = previousFiles?.[path]
       if (
@@ -91,7 +96,21 @@ export function startMarkdownAutosave(): () => void {
     }
   }
   const offEditor = useEditorStore.subscribe((state, previous) => {
-    if (state.files !== previous.files) reconcile(previous.files)
+    if (state.files === previous.files) return
+    reconcile(previous.files)
+    if (!isWorkspaceStateRestoring()) return
+    // The file tree projects a move inside a synchronous restore transaction.
+    // Its old timer has been removed. Resume only sessions carried to a new
+    // path, not arbitrary drafts hydrated while switching workspaces.
+    const removed = new Set<number>()
+    for (const [path, file] of Object.entries(previous.files)) {
+      if (!state.files[path] && file.dirty && file.sessionId !== undefined)
+        removed.add(file.sessionId)
+    }
+    if (removed.size)
+      queueMicrotask(() => {
+        if (!disposed && !isWorkspaceStateRestoring()) reconcile(state.files, removed)
+      })
   })
   const offSettings = useSettingsStore.subscribe((state, previous) => {
     if (

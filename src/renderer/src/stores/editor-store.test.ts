@@ -745,3 +745,109 @@ describe('useEditorStore', () => {
     })
   })
 })
+
+describe('Markdown disk transitions', () => {
+  const path = '/project/notes.md'
+  const snapshot = (content: string, target = path): FsTextDocumentSnapshot => ({
+    path: target,
+    content,
+    size: content.length,
+    hash: 'new',
+    modifiedAt: 2,
+  })
+  function draft(savedContent: string, currentContent: string) {
+    useEditorStore.setState({
+      files: {
+        [path]: {
+          savedContent,
+          currentContent,
+          dirty: true,
+          loading: false,
+          versionHash: 'previous',
+        },
+      },
+    })
+  }
+  it('rebases new images, sized images and links on a dirty move without redirecting managed assets', () => {
+    const saved = '![old](./other.png)'
+    const next = '/project/sub/moved.md'
+    const links = [
+      '![draft](./new.png)',
+      '[link](./ref%23name.md#text)',
+      '<img src="photos/a%20b.png" width="120">',
+      '![local](notes.assets/a.png)',
+      '[web](https://example.org)',
+      '[root](/root.md)',
+      '[note]: ../top.md',
+      '`![code](./new.png)`',
+    ]
+    draft(saved, [saved, ...links].join('\n\n'))
+    useEditorStore
+      .getState()
+      .relocateMarkdownFile(path, next, snapshot('![old](../other.png)', next))
+    expect(useEditorStore.getState().files[next].currentContent).toBe(
+      [
+        '![old](../other.png)',
+        '![draft](../new.png)',
+        '[link](../ref%23name.md#text)',
+        '<img src="../photos/a%20b.png" width="120">',
+        '![local](moved.assets/a.png)',
+        ...links.slice(4, 6),
+        '[note]: ../../top.md',
+        links[7],
+      ].join('\n\n'),
+    )
+  })
+  it.each([false, true])(
+    'keeps migrated image paths for the next save (concurrent typing %s)',
+    async (typing) => {
+      const original = '![old](.assets/notes/old.png)'
+      const migrated = '![old](notes.assets/old-2.png)'
+      draft('', original)
+      const saveTextDocument = vi.fn(async ({ content }: { content: string }) => {
+        if (saveTextDocument.mock.calls.length === 1) {
+          if (typing) useEditorStore.getState().updateContent(path, original + '\n新输入')
+          return {
+            status: 'saved',
+            snapshot: snapshot(
+              '<!-- cclink-document: {"version":1,"resources":"notes.assets/manifest.json"} -->\n\n' +
+                migrated,
+            ),
+          }
+        }
+        return { status: 'saved', snapshot: snapshot(content) }
+      })
+      vi.stubGlobal('window', { cclinkStudio: { fs: { saveTextDocument } } })
+      const editor = useEditorStore.getState()
+      await editor.saveFile(path)
+      const current = migrated + (typing ? '\n新输入' : '')
+      expect(useEditorStore.getState().files[path]).toMatchObject({
+        savedContent: migrated,
+        currentContent: current,
+        dirty: typing,
+      })
+      editor.updateContent(path, current + '\n再改')
+      await editor.saveFile(path)
+      expect(saveTextDocument.mock.calls[1][0].content).toBe(current + '\n再改')
+    },
+  )
+  it('retains input made after clicking reload and lets the user explicitly retry', async () => {
+    draft('原文', '本地')
+    vi.stubGlobal('window', {
+      cclinkStudio: { fs: { readTextDocument: async () => snapshot('外部') } },
+    })
+    const editor = useEditorStore.getState()
+    const pending = editor.reloadFile(path)
+    editor.updateContent(path, '本地新输入')
+    await expect(pending).rejects.toThrow('新修改')
+    expect(useEditorStore.getState().files[path]).toMatchObject({
+      currentContent: '本地新输入',
+      dirty: true,
+    })
+    await editor.reloadFile(path)
+    expect(useEditorStore.getState().files[path]).toMatchObject({
+      currentContent: '外部',
+      dirty: false,
+    })
+  })
+})

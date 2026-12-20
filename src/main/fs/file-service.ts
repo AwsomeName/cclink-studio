@@ -52,6 +52,7 @@ import type {
   FsSearchWorkspaceResult,
   FsTextDocumentSnapshot,
 } from '../../shared/ipc/fs'
+import { usesMarkdownResources } from '../../shared/markdown-paths'
 import { isMarkdownDocumentPath, markdownAssetDirectoryName } from '../../shared/markdown-document'
 import {
   MarkdownDocumentService,
@@ -79,11 +80,9 @@ import {
 
 const FILE_PICKER_CAPABILITY_TTL_MS = 2 * 60 * 1000
 const FILE_PICKER_CAPABILITY_MAX_USES = 32
+const NON_PROJECT_DIRECTORIES = new Set(['.git', '.hg', '.svn', 'node_modules'])
 const SEARCH_IGNORED_DIRECTORIES = new Set([
-  '.git',
-  '.hg',
-  '.svn',
-  'node_modules',
+  ...NON_PROJECT_DIRECTORIES,
   'dist',
   'build',
   'out',
@@ -1625,12 +1624,52 @@ export class FileService {
     return this.markdownDocuments.exportZip(documentPath, targetPath)
   }
 
+  /** Only scan on an explicit request to trash assets. Fail closed before the first trash call. */
+  private async assertExclusiveMarkdownResources(
+    workspace: string,
+    documentPath: string,
+    resources: string[],
+  ) {
+    const pending = [workspace]
+    const root = await realpath(workspace)
+    let entriesLeft = 50_000
+    let bytesLeft = 32 * 1024 * 1024
+    const incomplete = '无法完整检查资源引用，请选择“仅 Markdown”保留资源目录'
+    while (pending.length) {
+      const directory = pending.pop()!
+      if (!isPathWithin(root, await realpath(directory))) throw new Error(incomplete)
+      const dir = await opendir(await this.validatePath(directory))
+      for await (const entry of dir) {
+        if (--entriesLeft < 0) throw new Error(incomplete)
+        const path = join(directory, entry.name)
+        if (entry.isSymbolicLink() || path === documentPath || resources.includes(path)) continue
+        if (entry.isDirectory()) {
+          if (!NON_PROJECT_DIRECTORIES.has(entry.name)) pending.push(path)
+          continue
+        }
+        if (!entry.isFile() || !isMarkdownDocumentPath(path)) continue
+        const { buffer } = await this.readAuthorizedFile(
+          path,
+          Math.min(8 * 1024 * 1024, bytesLeft),
+        ).catch(() => {
+          throw new Error(incomplete)
+        })
+        bytesLeft -= buffer.length
+        if (usesMarkdownResources(path, buffer.toString('utf8'), resources)) {
+          throw new Error(
+            '资源目录也被 ' + relative(workspace, path) + ' 使用，请选择“仅 Markdown”保留共享资源',
+          )
+        }
+      }
+    }
+  }
+
   async trashMarkdownDocument(input: {
     workspacePath: string
     documentPath: string
     includeAssets: boolean
   }) {
-    const { targetPath: documentPath } = await this.validateWorkspaceTarget(
+    const { workspacePath, targetPath: documentPath } = await this.validateWorkspaceTarget(
       input.workspacePath,
       input.documentPath,
       { allowWorkspaceRoot: false },
@@ -1639,6 +1678,10 @@ export class FileService {
     const resourceDirectories = input.includeAssets
       ? await this.markdownDocuments.existingResourceDirectories(documentPath)
       : []
+    if (resourceDirectories.length) {
+      await this.assertExclusiveMarkdownResources(workspacePath, documentPath, resourceDirectories)
+      await this.validateWorkspaceTarget(workspacePath, documentPath, { allowWorkspaceRoot: false })
+    }
     const trashedPaths: string[] = []
     const failedPaths: string[] = []
     await shell.trashItem(documentPath)

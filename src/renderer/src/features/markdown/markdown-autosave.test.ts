@@ -5,6 +5,7 @@ import {
   endEditorFileRelocation,
   useEditorStore,
 } from '../../stores/editor-store'
+import { beginWorkspaceStateRestore, endWorkspaceStateRestore } from '../../utils/workspace-state'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useTabStore } from '../../stores/tab-store'
 import { flushMarkdownAutosaves, startMarkdownAutosave } from './markdown-autosave'
@@ -117,6 +118,64 @@ describe('Markdown autosave', () => {
     expect(await editor.saveFile(next, { force: true })).toBe('saved')
     expect(window.cclinkStudio.fs.saveTextDocument).toHaveBeenCalledTimes(1)
     expect(useEditorStore.getState().files[next].externalContent).toBeUndefined()
+  })
+
+  it('reschedules a moved draft after the file tree projects its new path without another edit', async () => {
+    const target = '/workspace/sub/note.md'
+    useEditorStore.setState({ files: { [path]: { ...file(), sessionId: 45 } } })
+    const editor = useEditorStore.getState()
+    editor.updateContent(path, '![draft](./new.png)')
+    window.cclinkStudio.fs.readTextDocument = vi
+      .fn()
+      .mockResolvedValueOnce({ path, hash: 'old', content: '# Original' })
+    const lock = await beginEditorFileRelocation(path)
+    try {
+      beginWorkspaceStateRestore()
+      try {
+        editor.relocateMarkdownFile(path, target, {
+          path: target,
+          hash: 'moved',
+          content: '# Original',
+          size: 10,
+          modifiedAt: 2,
+        })
+      } finally {
+        endWorkspaceStateRestore()
+      }
+    } finally {
+      endEditorFileRelocation(lock)
+    }
+    await vi.advanceTimersByTimeAsync(1800)
+    expect(window.cclinkStudio.fs.saveTextDocument).toHaveBeenCalledTimes(1)
+    expect(window.cclinkStudio.fs.saveTextDocument).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filePath: target,
+        expectedHash: 'moved',
+        content: '![draft](../new.png)',
+      }),
+    )
+    expect(useEditorStore.getState().files[target].dirty).toBe(false)
+  })
+  it('ignores failed reads of the retired path but still fails the preflight if the source is missing', async () => {
+    useEditorStore.setState({
+      files: { [path]: { ...file(), sessionId: 46, dirty: true, currentContent: 'draft' } },
+    })
+    const editor = useEditorStore.getState()
+    window.cclinkStudio.fs.readTextDocument = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('ENOENT'))
+      .mockResolvedValueOnce({ hash: 'old' })
+      .mockRejectedValue(new Error('ENOENT'))
+    await expect(beginEditorFileRelocation(path)).rejects.toThrow('ENOENT')
+    const lock = await beginEditorFileRelocation(path)
+    const pending = editor.checkExternalChange(path)
+    try {
+      await Promise.resolve()
+      editor.rebaseFilePaths(path, '/workspace/new.md')
+    } finally {
+      endEditorFileRelocation(lock)
+    }
+    await expect(pending).resolves.toBe('same')
   })
 
   it('debounces the latest content and excludes unnamed and other file types', async () => {

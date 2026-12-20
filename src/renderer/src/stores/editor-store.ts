@@ -13,12 +13,15 @@ import {
   collectMarkdownDestinations,
   decodeMarkdownPath,
   encodeMarkdownPath,
+  isExternalMarkdownDestination,
   isMarkdownDocumentPath,
+  markdownDocumentBaseName,
   markdownAssetDirectoryName,
   rewriteMarkdownDestinations,
   splitMarkdownDestinationSuffix,
   stripCclinkMarkdownMetadata,
 } from '@shared/markdown-document'
+import { normalizeDirectoryPath, resolvePosixPath, relativePosixPath } from '@shared/markdown-paths'
 import type { MarkdownDiagnostic } from '../features/markdown/markdown-codec'
 import type { MarkdownTableColumnWidths } from '../features/markdown/markdown-table-widths'
 import { runEditorSaveGuard } from '../features/editor-save-guard'
@@ -335,6 +338,7 @@ let editorRelocationSequence = 0
 
 interface EditorFileRelocationLock {
   id: number
+  committing: boolean
   sourcePrefix: string
   completion: Promise<void>
   release: () => void
@@ -398,7 +402,8 @@ export async function beginEditorFileRelocation(sourcePrefix: string): Promise<n
   const completion = new Promise<void>((resolve) => {
     release = resolve
   })
-  editorFileRelocationLocks.set(id, { id, sourcePrefix, completion, release })
+  const lock = { id, sourcePrefix, completion, release, committing: false }
+  editorFileRelocationLocks.set(id, lock)
 
   try {
     const pending = Array.from(pendingFileSaves.entries())
@@ -417,6 +422,7 @@ export async function beginEditorFileRelocation(sourcePrefix: string): Promise<n
         throw new Error('文件有外部修改冲突，请先重新载入、另存为或确认覆盖，再移动或重命名')
       }
     }
+    lock.committing = true
     return id
   } catch (error) {
     endEditorFileRelocation(id)
@@ -672,22 +678,24 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           set((state) => {
             const latest = state.files[filePath]
             if (latest?.sessionId !== sessionId) return state
-            const savedContent = file.currentContent
-            const currentContent = latest?.currentContent ?? savedContent
             const snapshotState = fileStateFromSnapshot(
               result.snapshot,
               latest.diagnostics ?? [],
               sessionId,
+            )
+            // Preserve the editor's whitespace and any typing during the write, but
+            // adopt the actual migrated names (including collision suffixes) on disk.
+            const { savedContent, currentContent } = reconcileMarkdownSave(
+              filePath,
+              file.currentContent,
+              latest.currentContent,
+              snapshotState.savedContent,
             )
             return {
               files: {
                 ...state.files,
                 [filePath]: {
                   ...snapshotState,
-                  // The snapshot may contain controlled metadata or normalized
-                  // line endings. Keep the exact editor buffer as the new local
-                  // baseline so Markdown hydration does not rewrite the document
-                  // immediately after its own save.
                   savedContent,
                   currentContent,
                   dirty: currentContent !== savedContent,
@@ -750,10 +758,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   reloadFile: async (filePath) => {
     const sessionId = ensureEditorFileSessionId(filePath, set, get)
     if (sessionId === undefined) return
+    const before = get().files[filePath]
     const snapshot = await readTextSnapshot(filePath)
     set((state) => {
       const current = state.files[filePath]
       if (current?.sessionId !== sessionId) return state
+      if (
+        current.currentContent !== before.currentContent ||
+        current.versionHash !== before.versionHash
+      ) {
+        throw new Error('读取期间有新修改，已保留当前内容，请重新确认是否载入磁盘版本')
+      }
       return {
         files: {
           ...state.files,
@@ -766,7 +781,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   checkExternalChange: async (filePath) => {
     const sessionId = ensureEditorFileSessionId(filePath, set, get)
     if (sessionId === undefined) return 'same'
-    const snapshot = await readTextSnapshot(filePath)
+    let snapshot: FsTextDocumentSnapshot
+    try {
+      snapshot = await readTextSnapshot(filePath)
+    } catch (error) {
+      // The watcher can see the old path disappear before the move has
+      // projected the new path. A failed preflight must still abort the move.
+      const lock = findEditorFileRelocationLock(filePath)
+      if (lock?.committing) await lock.completion
+      if (get().files[filePath]?.sessionId !== sessionId) return 'same'
+      throw error
+    }
     const latest = get().files[filePath]
     if (latest?.sessionId !== sessionId) return 'same'
     if (!latest.versionHash || snapshot.hash === latest.versionHash) return 'same'
@@ -907,7 +932,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         const currentContent = existing.dirty
           ? rewriteRelocatedMarkdownDraft(
               existing.currentContent,
-              existing.savedContent,
+              // An external conflict can have the same link count in a different order.
+              conflict ? '' : existing.savedContent,
               nextSavedContent,
               oldPath,
               newPath,
@@ -1049,6 +1075,44 @@ function editorContent(filePath: string, content: string): string {
   return isMarkdownDocumentPath(filePath) ? stripCclinkMarkdownMetadata(content) : content
 }
 
+function reconcileMarkdownSave(
+  filePath: string,
+  written: string,
+  currentContent: string,
+  disk: string,
+) {
+  if (written === disk || !isMarkdownDocumentPath(filePath))
+    return { savedContent: written, currentContent }
+  const legacy = '.assets/' + markdownDocumentBaseName(filePath) + '/'
+  const managed = markdownAssetDirectoryName(filePath) + '/'
+  const rewrites = new Map<string, string>()
+  const previous = collectMarkdownDestinations(written)
+  const next = collectMarkdownDestinations(disk)
+  if (previous.length === next.length) {
+    previous.forEach(({ value }, index) => {
+      const from = splitMarkdownDestinationSuffix(value).path
+      const to = splitMarkdownDestinationSuffix(next[index].value).path
+      if (
+        decodeMarkdownPath(from).replace(/^\.\//, '').replace(/\\/g, '/').startsWith(legacy) &&
+        decodeMarkdownPath(to).startsWith(managed)
+      ) {
+        rewrites.set(from, to)
+      }
+    })
+  }
+  if (!rewrites.size) return { savedContent: written, currentContent }
+  const apply = (source: string) =>
+    rewriteMarkdownDestinations(source, (destination) => {
+      const { path, suffix } = splitMarkdownDestinationSuffix(destination)
+      return (rewrites.get(path) ?? path) + suffix
+    })
+  const savedContent = apply(written)
+  return {
+    savedContent,
+    currentContent: currentContent === written ? savedContent : apply(currentContent),
+  }
+}
+
 function rewriteRelocatedMarkdownDraft(
   currentContent: string,
   previousSavedContent: string,
@@ -1056,6 +1120,10 @@ function rewriteRelocatedMarkdownDraft(
   oldPath: string,
   newPath: string,
 ): string {
+  const from = normalizeDirectoryPath(oldPath)
+  const to = normalizeDirectoryPath(newPath)
+  if (!from || !to || !isMarkdownDocumentPath(oldPath) || !isMarkdownDocumentPath(newPath))
+    return currentContent
   const previous = collectMarkdownDestinations(previousSavedContent)
   const next = collectMarkdownDestinations(nextSavedContent)
   const savedRewrites = new Map<string, string>()
@@ -1067,16 +1135,30 @@ function rewriteRelocatedMarkdownDraft(
       }
     })
   }
-  const oldAssetDir = markdownAssetDirectoryName(oldPath)
-  const newAssetDir = markdownAssetDirectoryName(newPath)
+  const oldAssets = resolvePosixPath(from, markdownAssetDirectoryName(oldPath))!
+  const newAssets = markdownAssetDirectoryName(newPath)
   return rewriteMarkdownDestinations(currentContent, (destination) => {
+    if (isExternalMarkdownDestination(destination)) return destination
+    const { path, suffix } = splitMarkdownDestinationSuffix(destination)
+    let decoded: string
+    try {
+      // Separate query and fragment first so encoded filename delimiters survive rebasing.
+      decoded = decodeURIComponent(path).replace(/\\/g, '/')
+    } catch {
+      decoded = path.replace(/\\/g, '/')
+    }
+    if (!decoded || decoded.startsWith('/')) return destination
     const savedRewrite = savedRewrites.get(destination)
     if (savedRewrite) return savedRewrite
-    const { path, suffix } = splitMarkdownDestinationSuffix(destination)
-    const normalized = decodeMarkdownPath(path).replace(/^\.\//, '').replace(/\\/g, '/')
-    if (normalized !== oldAssetDir && !normalized.startsWith(`${oldAssetDir}/`)) {
-      return destination
-    }
-    return `${encodeMarkdownPath(`${newAssetDir}${normalized.slice(oldAssetDir.length)}`)}${suffix}`
+    // A new reference may not exist in the on-disk relocation snapshot.
+    const absolute = resolvePosixPath(from, decoded)
+    if (!absolute) return destination
+    const managed = absolute === oldAssets || absolute.startsWith(oldAssets + '/')
+    if (!managed && from === to) return destination
+    const target = managed
+      ? newAssets + absolute.slice(oldAssets.length)
+      : relativePosixPath(to, absolute)
+    if (target === null) return destination
+    return encodeMarkdownPath((target || '.') + (decoded.endsWith('/') ? '/' : '')) + suffix
   })
 }

@@ -271,7 +271,7 @@ export function ScopedMarkdownDocument({
   const [error, setError] = useState(false)
   const [outlineOpen, setOutlineOpen] = useState(false)
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
-  const find = useMarkdownFind(editor, title, source)
+  const find = useMarkdownFind(editor, title)
   useLayoutEffect(() => {
     if (!editor) return
     if (loaded.current === editor && current.current === source) return

@@ -205,6 +205,14 @@ describe('file tree trash with unsaved drafts', () => {
       expect(useEditorStore.getState().files[path].currentContent).toBe('修改')
     },
   )
+  it('defaults to keeping assets and blocks an explicit shared deletion for unsaved references', async () => {
+    const path = '/workspace/sub/draft.md'
+    const { run, dialog, remove } = setup(path, 0, false, true)
+    useEditorStore.getState().updateContent(path, '![draft](../note.assets/new.png)')
+    await expect(run()).rejects.toThrow('仅 Markdown')
+    expect(dialog.mock.calls[0][0]).toMatchObject({ defaultId: 1 })
+    expect(remove).not.toHaveBeenCalled()
+  })
   it('saves before trashing and only discards on explicit confirmation', async () => {
     for (const answer of [1, 2]) {
       const { run, remove, saveTextDocument } = setup(fileTarget.path, answer)
