@@ -198,3 +198,57 @@ describe('saveEditorAs', () => {
     )
   })
 })
+
+it('preserves edits made in the destination tab during Save As', async () => {
+  const target = '/p/b.md'
+  pick(target)
+  disk[target] = 'old B'
+  useEditorStore.setState((s) => ({
+    files: { ...s.files, [target]: { ...file('old B'), versionHash: 'original-b' } },
+  }))
+  useTabStore.setState({
+    tabs: [editorTab('a', '/p/a.md'), editorTab('b', target)],
+    activeTabId: 'a',
+  })
+  saveMarkdownDocumentAs.mockImplementationOnce(async ({ targetPath, content }) => {
+    useTabStore.getState().activateTab('b')
+    useEditorStore.getState().updateContent(target, 'new B unsaved')
+    disk[targetPath] = content
+    return { filePath: targetPath, copiedAssets: 0, snapshot: snapshot(targetPath, content) }
+  })
+  expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(true)
+  expect(disk[target]).toBe('edited')
+  expect(useEditorStore.getState().files[target]).toMatchObject({
+    dirty: true,
+    currentContent: 'new B unsaved',
+    externalContent: 'edited',
+  })
+  expect(tab('b')?.filePath).toBe(target)
+  expect(tab('a')?.filePath).toBe('/p/a.md')
+  expect(useEditorStore.getState().files['/p/a.md'].dirty).toBe(true)
+})
+
+it('queues target saves during copying and releases them into conflict protection', async () => {
+  const target = '/p/b.md'
+  pick(target)
+  disk[target] = 'before'
+  useEditorStore.setState((s) => ({
+    files: { ...s.files, [target]: { ...file('before'), versionHash: 'before', sessionId: 1234 } },
+  }))
+  useTabStore.setState({
+    tabs: [editorTab('a', '/p/a.md'), editorTab('b', target)],
+    activeTabId: 'a',
+  })
+  let pending: Promise<string> | undefined
+  saveMarkdownDocumentAs.mockImplementationOnce(async ({ targetPath, content }) => {
+    const editor = useEditorStore.getState()
+    editor.updateContent(target, 'a later edit')
+    pending = editor.saveFile(target)
+    disk[target] = content
+    return { filePath: targetPath, copiedAssets: 0, snapshot: snapshot(target, content) }
+  })
+  expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(true)
+  expect(await pending).toBe('conflict')
+  expect(saveTextDocument).not.toHaveBeenCalled()
+  expect(useEditorStore.getState().files[target].currentContent).toBe('a later edit')
+})

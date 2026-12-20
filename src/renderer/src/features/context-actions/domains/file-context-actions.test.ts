@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useEditorStore } from '../../../stores/editor-store'
+import { useTabStore } from '../../../stores/tab-store'
 import { useFsStore } from '../../../stores/fs-store'
 import { createFileContextCommands, fileMenuContributions } from './file-context-actions'
 
@@ -118,5 +120,119 @@ describe('file context clipboard', () => {
     expect(command.enabled?.({ source: 'context-menu', target: fileTarget })).toBe(true)
     await command.action({ source: 'shortcut', target: fileTarget })
     expect(pasteClipboardEntry).toHaveBeenCalledWith('/workspace/note.md', 'file')
+  })
+})
+
+describe('file tree trash with unsaved drafts', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+  const trash = createFileContextCommands().find((c) => c.id === 'fileTree.trash')!
+  function setup(path: string, answer: number, folder = false, includeAssets = false) {
+    const root = folder ? '/workspace/folder' : fileTarget.path
+    const target = folder
+      ? { ...fileTarget, path: root, name: 'folder', fileType: 'directory' as const, extension: '' }
+      : fileTarget
+    const trashedPaths = includeAssets ? [root, '/workspace/note.assets'] : [root]
+    const remove = vi.fn(async () => ({ trashedPaths, trashedPath: root, failedPaths: [] }))
+    const dialog = vi
+      .fn()
+      .mockResolvedValueOnce({ response: includeAssets ? 2 : 1 })
+      .mockResolvedValue({ response: answer })
+    const saveTextDocument = vi.fn(async () => ({
+      status: 'saved',
+      snapshot: { path, content: '修改', hash: 'hash', size: 2, modifiedAt: 2 },
+    }))
+    vi.stubGlobal('window', {
+      cclinkStudio: {
+        dialog: { showMessageBox: dialog },
+        fs: {
+          inspectMarkdownDocument: async () => ({
+            assetDirectoryPresent: includeAssets,
+            assetDir: '/workspace/note.assets',
+          }),
+          trashPath: remove,
+          trashMarkdownDocument: remove,
+          saveTextDocument,
+        },
+      },
+    })
+    useFsStore.setState({
+      workspacePath: '/workspace',
+      tree: [{ name: target.name, path: root, type: target.fileType }],
+      refreshDir: async () => true,
+    })
+    useEditorStore.setState({
+      files: {
+        [path]: {
+          savedContent: '原文',
+          currentContent: '修改',
+          loading: false,
+          dirty: true,
+          sessionId: 1,
+        },
+      },
+    })
+    useTabStore.setState({
+      tabs: [{ id: 'a', type: 'editor', filePath: path, title: 'note.md', icon: '' }],
+      activeTabId: 'a',
+    })
+    return {
+      run: () => trash.action({ source: 'context-menu', target }),
+      dialog,
+      remove,
+      saveTextDocument,
+    }
+  }
+
+  it.each([fileTarget.path, '/workspace/folder/note.md', '/workspace/note.assets/nested.md'])(
+    'allows cancelling before trashing the draft at %s',
+    async (path) => {
+      const { run, dialog, remove } = setup(
+        path,
+        0,
+        path.includes('/folder/'),
+        path.includes('.assets/'),
+      )
+      await run()
+      expect(dialog).toHaveBeenCalledTimes(2)
+      expect(dialog.mock.calls[1][0]).toMatchObject({
+        defaultId: 0,
+        cancelId: 0,
+        detail: expect.stringContaining(path),
+      })
+      expect(remove).not.toHaveBeenCalled()
+      expect(useEditorStore.getState().files[path].currentContent).toBe('修改')
+    },
+  )
+  it('saves before trashing and only discards on explicit confirmation', async () => {
+    for (const answer of [1, 2]) {
+      const { run, remove, saveTextDocument } = setup(fileTarget.path, answer)
+      await run()
+      expect(saveTextDocument).toHaveBeenCalledTimes(answer === 1 ? 1 : 0)
+      if (answer === 1)
+        expect(saveTextDocument.mock.invocationCallOrder[0]).toBeLessThan(
+          remove.mock.invocationCallOrder[0],
+        )
+      expect(remove).toHaveBeenCalledOnce()
+      expect(useEditorStore.getState().files[fileTarget.path]).toBeUndefined()
+    }
+  })
+  it('cancels deletion if saving the affected file failed', async () => {
+    const { run, remove, saveTextDocument } = setup(fileTarget.path, 1)
+    saveTextDocument.mockRejectedValueOnce(new Error('磁盘已满'))
+    await expect(run()).rejects.toThrow('磁盘已满')
+    expect(remove).not.toHaveBeenCalled()
+    expect(useEditorStore.getState().files[fileTarget.path]?.dirty).toBe(true)
+  })
+  it('keeps edits made while trashing an earlier confirmed draft', async () => {
+    const { run, remove } = setup(fileTarget.path, 2)
+    remove.mockImplementationOnce(async () => {
+      useEditorStore.getState().updateContent(fileTarget.path, '更晚的修改')
+      return { trashedPaths: [fileTarget.path], trashedPath: fileTarget.path, failedPaths: [] }
+    })
+    await run()
+    expect(useEditorStore.getState().files[fileTarget.path]?.currentContent).toBe('更晚的修改')
+    expect(useTabStore.getState().tabs).toHaveLength(1)
   })
 })

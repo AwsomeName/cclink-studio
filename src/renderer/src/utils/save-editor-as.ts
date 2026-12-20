@@ -1,9 +1,14 @@
 import type { FsTextDocumentSnapshot } from '@shared/ipc/fs'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { useToastStore } from '../components/common/Toast'
-import { runEditorSaveGuard } from '../features/editor-save-guard'
-import { useEditorStore } from '../stores/editor-store'
+import { hasPendingEditorChanges, runEditorSaveGuard } from '../features/editor-save-guard'
+import {
+  useEditorStore,
+  beginEditorFileRelocation,
+  endEditorFileRelocation,
+} from '../stores/editor-store'
 import { useFsStore } from '../stores/fs-store'
+import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from '../stores/workspace-store'
 import { useTabStore } from '../stores/tab-store'
 import { resolveDraftSavePath } from './draft-save-location'
 
@@ -86,6 +91,8 @@ function continueEditing(
  */
 export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Promise<boolean> {
   const toast = useToastStore.getState().show
+  const workspace = captureActiveWorkspaceTarget()
+  let targetLock: number | undefined
   const fileKey = filePath ?? `virtual:${tabId}`
   try {
     // 重启后还没点开过的标签页没有载入内容
@@ -104,6 +111,22 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
     })
     if (result.canceled || !result.filePath) return false
     const targetPath = result.filePath
+    // A slow asset copy must not overwrite a later autosave of the destination. Reuse the
+    // editor's path lock so new saves wait and check the committed version before writing.
+    if (targetPath !== filePath) {
+      if (useEditorStore.getState().files[targetPath]?.dirty)
+        throw new Error(
+          '“' + baseName(targetPath) + '”正打开着且有未保存的修改，请先保存它或换个文件名',
+        )
+      targetLock = await beginEditorFileRelocation(targetPath)
+    }
+    const source = useEditorStore.getState().files[fileKey]
+    if (
+      !isWorkspaceTargetCurrent(workspace) ||
+      source?.sessionId !== opened?.sessionId ||
+      (opened && !source)
+    )
+      throw new Error('原文档已切换，请重新另存为')
 
     if (targetPath === filePath) {
       const status = await useEditorStore.getState().saveFile(filePath, { force: true })
@@ -111,21 +134,48 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
       toast('已保存', 'success')
       return true
     }
-    if (useEditorStore.getState().files[targetPath]?.dirty)
+    const destination = useEditorStore.getState().files[targetPath]
+    if (destination?.dirty || destination?.saving || hasPendingEditorChanges(targetPath))
       throw new Error(`“${baseName(targetPath)}”正打开着且有未保存的修改，请先保存它或换个文件名`)
 
-    const content = useEditorStore.getState().files[fileKey]?.currentContent ?? ''
+    const content = source?.currentContent ?? ''
     const saved = await writeCopy(filePath, targetPath, content)
     const name = baseName(targetPath)
     const assets = saved.copiedAssets > 0 ? `，并复制了 ${saved.copiedAssets} 个资源` : ''
 
+    if (!isWorkspaceTargetCurrent(workspace)) return true
     const tabs = useTabStore.getState().tabs
-    const ownsTab = tabs.some((tab) => tab.id === tabId && tab.type === 'editor')
+    const current = useEditorStore.getState().files[fileKey]
+    const ownsTab =
+      current?.sessionId === source?.sessionId &&
+      tabs.some((tab) => tab.id === tabId && tab.type === 'editor' && tab.filePath === filePath)
     const external = !isInProject(targetPath)
     if (!ownsTab || (external && filePath && isInProject(filePath))) {
       toast(
         `已另存副本“${name}”${assets}${ownsTab ? '。它在当前项目外，这里继续编辑原文件' : ''}`,
         'success',
+      )
+      return true
+    }
+    // The target can become editable while the main process is copying assets. Never close
+    // that editor or move the source over it after a new edit, save, or paste.
+    const latest = useEditorStore.getState().files[targetPath]
+    if (
+      latest?.dirty ||
+      latest?.saving ||
+      latest?.externalContent !== undefined ||
+      hasPendingEditorChanges(targetPath) ||
+      (latest && latest.sessionId !== destination?.sessionId)
+    ) {
+      if (latest?.dirty && latest.versionHash) {
+        await useEditorStore
+          .getState()
+          .checkExternalChange(targetPath)
+          .catch((error: unknown) => console.warn('[SaveAs] 目标版本复查失败，已保留草稿', error))
+      }
+      toast(
+        '已写入副本“' + name + '”，目标标签在保存期间有变化，已保留两个标签，请核对修改',
+        'info',
       )
       return true
     }
@@ -149,5 +199,7 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
   } catch (error) {
     toast(error instanceof Error ? error.message : '另存为失败', 'error')
     return false
+  } finally {
+    if (targetLock !== undefined) endEditorFileRelocation(targetLock)
   }
 }

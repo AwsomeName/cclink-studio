@@ -19,6 +19,10 @@ export function registerEditorSaveGuard(
   }
 }
 
+export function hasPendingEditorChanges(fileKey: string): boolean {
+  return !!editorSaveGuards.get(fileKey)?.pending?.()
+}
+
 /** Even a clean file can have an image paste in flight. Do not inspect a replacement editor. */
 export function pendingEditorChanges(fileKey: string): Promise<void> | undefined {
   const guard = editorSaveGuards.get(fileKey)
