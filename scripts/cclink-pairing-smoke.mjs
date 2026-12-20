@@ -98,7 +98,17 @@ try {
         ipcMain.handle('compute-slots:discover-local-codexhost',()=>({success:true,value:null}))
         const status={supported:true,enabled:true,phase:'unpaired'}
         ipcMain.handle('cclink-agent-host:getStatus',()=>status)
-        ipcMain.handle('cclink-agent-host:pair',(_,code)=>({success: code===${JSON.stringify(setup + '@demo')}, status}))
+        ipcMain.handle('cclink-agent-host:pair',(_,code)=>{
+          if(code==='CC-RETRY@demo'){
+            status.phase='waiting'
+            status.detail='暂时无法核验 Agent 授权，稍后自动重试'
+            return {success:false, error:status.detail, status}
+          }
+          const success=code===${JSON.stringify(setup + '@demo')}
+          if(success) status.phase='starting'
+          return {success, status}
+        })
+        globalThis.agentPhase=phase=>{status.phase=phase;status.detail=null}
         win.webContents.on('preload-error',(_event,_file,error)=>{globalThis.preloadError=error.message})
         win.loadURL(url)
       })
@@ -144,9 +154,21 @@ try {
   await p.waitForLoadState()
   const preloadError = await app.evaluate(() => globalThis.preloadError)
   if (preloadError) throw new Error(preloadError)
+  await p.getByLabel('配对码', { exact: true }).fill('CC-RETRY@demo')
+  await p.getByRole('button', { name: '确认配对并授权' }).click()
+  await p.getByText(/暂时无法核验 Agent 授权/).waitFor()
+  await app.evaluate(() => globalThis.agentPhase('online'))
+  await p.getByRole('status').filter({ hasText: '已连接，已配对设备' }).waitFor()
+  assert.equal(await p.getByText(/暂时无法核验 Agent 授权/).count(), 0)
   await p.getByLabel('配对码', { exact: true }).fill(setup + '@demo')
   await p.getByRole('button', { name: '确认配对并授权' }).click()
+  await p.getByRole('status').filter({ hasText: '正在连接…' }).waitFor()
+  assert.equal(await p.getByText(/已配对。请回到发码设备/).count(), 0)
+  await app.evaluate(() => globalThis.agentPhase('online'))
   await p.getByText(/已配对。请回到发码设备/).waitFor()
+  await app.evaluate(() => globalThis.agentPhase('waiting'))
+  await p.getByRole('status').filter({ hasText: '暂时未连接' }).waitFor()
+  assert.equal(await p.getByText(/已配对。请回到发码设备/).count(), 0)
   assert.equal(await p.getByLabel('配对码', { exact: true }).inputValue(), '')
   const d = p.locator('dialog.cc-pair')
   await p.getByRole('button', { name: '＋ 添加主机', exact: true }).click()

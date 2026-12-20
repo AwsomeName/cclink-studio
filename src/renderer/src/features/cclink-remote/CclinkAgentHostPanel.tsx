@@ -26,7 +26,9 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
   const [busy, setBusy] = useState<Action | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [setupCode, setSetupCode] = useState('')
-  const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null)
+  const [notice, setNotice] = useState<{ error: boolean; text: string; paired?: boolean } | null>(
+    null,
+  )
 
   const refresh = useCallback(() => {
     void api
@@ -51,9 +53,19 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
     try {
       const result = await operation()
       setStatus(result.status)
-      if (!result.success) setNotice({ error: true, text: result.error ?? '操作失败' })
-      else {
-        if (action === 'pair') setSetupCode('')
+      if (!result.success) {
+        // Phase details are live. Duplicating them here would outlive a successful retry.
+        if (!result.error || result.error !== result.status.detail)
+          setNotice({ error: true, text: result.error ?? '操作失败' })
+      } else {
+        if (action === 'pair') {
+          setSetupCode('')
+          setNotice({
+            error: false,
+            paired: true,
+            text: '已配对。请回到发码设备，刷新已配对设备列表。',
+          })
+        }
         if (done) setNotice({ error: false, text: done(result.status) })
       }
     } catch (error) {
@@ -129,11 +141,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
             className="settings-row"
             onSubmit={(event) => {
               event.preventDefault()
-              void run(
-                'pair',
-                () => api.pair(setupCode.trim()),
-                () => '已配对。请回到发码设备，刷新已配对设备列表。',
-              )
+              void run('pair', () => api.pair(setupCode.trim()))
             }}
           >
             <div className="settings-label">
@@ -213,7 +221,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
           </div>
         )}
       </div>
-      {notice && (
+      {notice && (!notice.paired || status.phase === 'online') && (
         <p className={notice.error ? 'settings-error' : 'settings-description'} role="status">
           {notice.text}
         </p>

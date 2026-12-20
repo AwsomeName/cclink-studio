@@ -6,6 +6,7 @@ import type {
   CclinkAgentHostResult,
   CclinkAgentHostStatus,
 } from '../../shared/ipc/cclink-agent-host'
+import { authorizationFailure, localAuthorization, pairingReceipt } from './cclink-agent-checks'
 import {
   placeHostComponents,
   type AgentHostComponents,
@@ -142,21 +143,44 @@ export class CclinkAgentHostService {
   async pair(setupCode: string): Promise<CclinkAgentHostResult> {
     return this.exclusive(async () => {
       const { current } = this.state
-      if (!this.state.enabled || !current) return this.result('请先开启远程访问')
+      if (!this.active() || !current) return this.result('请先开启远程访问')
       if (await this.foreignAgent()) return this.result(this.detail)
+      let error: string | null
       this.pairing = true
       try {
-        const { output } = await this.run(await this.target(current), ['pair'], `${setupCode}\n`)
-        // Only this invocation's save receipt counts. A later daemon start can fail independently.
-        if (!/^[ \t]*✓ (?:Paired client: .+|Pairing saved\.)[ \t]*$/m.test(output))
-          return this.result(pairingError(output))
-        this.failures = 0
-        if (!this.child) await this.start()
-        return this.result(null)
+        error = await this.submitPairing(await this.target(current), setupCode)
       } finally {
         this.pairing = false
       }
+      return this.result(error)
     })
+  }
+
+  private async submitPairing(
+    target: AgentLaunchTarget,
+    setupCode: string,
+  ): Promise<string | null> {
+    // With an expired identity the CLI switches to first-time setup. That can consume
+    // a code in the cloud before the local identity replacement guard rejects it.
+    const before = localAuthorization(await this.run(target, ['status', '--json']))
+    if (!before) return '无法核实本机授权，未提交配对码。请重试。'
+    if (before === 'renew') {
+      if (this.child) return '本机授权需要续期，未提交配对码。请在空闲时重启 Agent。'
+      await this.start()
+      if (!this.child || !this.state.current) return this.detail ?? '续期未完成，未提交配对码。'
+      target = await this.target(this.state.current)
+      if (localAuthorization(await this.run(target, ['status', '--json'])) !== 'paired')
+        return '未能确认续期成功，未提交配对码。'
+    }
+    if (!this.active()) return '远程访问已关闭'
+    const receipt = await this.run(target, ['pair'], `${setupCode}\n`)
+    if (!pairingReceipt(receipt)) return pairingError(receipt.output)
+    const after = localAuthorization(await this.run(target, ['status', '--json']))
+    if (after !== 'paired') return '未能核实新配对和有效凭证，请检查本机 Agent 状态。'
+    this.failures = 0
+    if (!this.child) await this.start()
+    if (!this.active() || !this.child) return this.detail ?? '未能启动 Agent，请检查连接状态。'
+    return null
   }
 
   async checkForUpdate(): Promise<CclinkAgentHostResult> {
@@ -209,6 +233,8 @@ export class CclinkAgentHostService {
 
   private async start(): Promise<void> {
     if (!this.active() || this.child) return
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    this.retryTimer = null
     if (await this.foreignAgent()) return
     await this.adoptPending()
     const version = this.state.current
@@ -216,7 +242,13 @@ export class CclinkAgentHostService {
     this.setPhase('starting')
     const missing = await this.placeComponents(this.deps.store, version, this.deps.components)
     const target = await this.target(version)
-    if ((await this.pairedClients(version)) === 0) {
+    const authorization = localAuthorization(await this.run(target, ['status', '--json']))
+    if (!this.active()) return
+    if (!authorization) {
+      this.waitAndRetry('无法读取 Agent 授权状态')
+      return
+    }
+    if (authorization === 'empty') {
       this.setPhase('unpaired')
       return
     }
@@ -225,8 +257,15 @@ export class CclinkAgentHostService {
     const check = await this.run(target, ['start'])
     if (!this.active()) return
     if (check.code !== 0) {
-      // The Agent reports a deleted pairing and an unreachable cloud the same way.
-      this.waitAndRetry('连不上 CCLink，或这台电脑的配对已失效')
+      // start hides the renewal failure. Only a definite rejection from the Agent's
+      // own cloud probe can stop retries. Never reset the user's identity here.
+      const rejection = authorizationFailure(await this.run(target, ['ping', '--json']))
+      if (!this.active()) return
+      if (rejection) {
+        this.setPhase('failed', rejection)
+      } else {
+        this.waitAndRetry('暂时无法核验 Agent 授权')
+      }
       return
     }
     this.launch(target, version, missing)
@@ -237,24 +276,28 @@ export class CclinkAgentHostService {
     this.child = child
     this.startedAt = this.now()
     this.lastMessageAt = this.startedAt
-    let buffer = ''
-    const read = (chunk: Buffer): void => {
-      buffer += chunk.toString('utf8')
-      const lines = buffer.split('\n')
-      buffer = (lines.pop() ?? '').slice(-4096)
-      for (const line of lines) {
-        if (line.includes('[Message]')) this.lastMessageAt = this.now()
-        if (
-          this.child === child &&
-          (line.includes('✓ Online as') || line.startsWith('[Presence] online'))
-        ) {
-          this.failures = 0
-          this.setPhase('online', missing.length ? `不可用：${missing.join('、')}` : null)
+    const reader = () => {
+      let buffer = ''
+      return (chunk: Buffer): void => {
+        if (this.child !== child) return
+        buffer += chunk.toString('utf8')
+        const lines = buffer.split('\n')
+        buffer = (lines.pop() ?? '').slice(-4096)
+        for (const line of lines) {
+          if (line.includes('[Message]')) this.lastMessageAt = this.now()
+          // "Online as" only confirms IM login. The remote list depends on the
+          // separate presence report; a failed heartbeat has the same prefix.
+          if (line.startsWith('[Presence] online failed')) {
+            this.setPhase('waiting', '未能向云端上报在线状态，Agent 将自动重试')
+          } else if (/^\[Presence\] online reason=\S+\s*$/.test(line)) {
+            this.failures = 0
+            this.setPhase('online', missing.length ? `不可用：${missing.join('、')}` : null)
+          }
         }
       }
     }
-    child.stdout?.on('data', read)
-    child.stderr?.on('data', read)
+    child.stdout?.on('data', reader())
+    child.stderr?.on('data', reader())
     child.on('message', (message: { type?: string }) => {
       if (message?.type === 'cclink-studio:update-requested') void this.checkForUpdate()
       if (message?.type === 'cclink-studio:restart-requested') void this.restart()
@@ -268,13 +311,11 @@ export class CclinkAgentHostService {
     child.once('exit', ended)
   }
 
-  /**
-   * The cloud check passed just before launch, so repeated exits before coming online point at the
-   * version, not the network.
-   */
+  // A daemon reporting failed heartbeats has already started. Network failures
+  // must not count towards rolling back a newly installed version.
   private async recover(version: string): Promise<void> {
     if (!this.active() || this.child) return
-    const early = this.phase !== 'online' && this.now() - this.startedAt < EARLY_EXIT_MS
+    const early = this.phase === 'starting' && this.now() - this.startedAt < EARLY_EXIT_MS
     this.earlyExits = early ? this.earlyExits + 1 : 0
     const { previous } = this.state
     if (
@@ -388,16 +429,6 @@ export class CclinkAgentHostService {
     return true
   }
 
-  private async pairedClients(version: string): Promise<number> {
-    const { output } = await this.run(await this.target(version), ['status', '--json'])
-    try {
-      const report = JSON.parse(output.slice(output.indexOf('{'), output.lastIndexOf('}') + 1))
-      return Number(report.paired_clients?.count) || 0
-    } catch {
-      return 0
-    }
-  }
-
   /** The preload script lives outside app.asar so that plain Node processes can read it. */
   private async target(version: string): Promise<AgentLaunchTarget> {
     const shimPath = join(this.deps.root, 'agent-host-shim.cjs')
@@ -493,6 +524,8 @@ export class CclinkAgentHostService {
 }
 
 function pairingError(output: string): string {
+  if (/could not save its local state|PAIR_LOCAL_COMMIT_FAILED/i.test(output))
+    return '云端已受理，但本机未保存配对。请在发码设备核对新增主机，不要重复提交。'
   if (/no longer exists|AGENT_IDENTITY_REPAIR_REQUIRED|Delete the old server/.test(output))
     return '这台电脑以前的配对已在云端失效。请先在手机 App 中删除旧的这台电脑，再清除本机配对后重试。'
   // Never relay Agent output to the renderer. It can include the submitted code.

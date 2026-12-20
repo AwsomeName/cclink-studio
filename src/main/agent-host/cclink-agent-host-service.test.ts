@@ -24,7 +24,10 @@ class FakeChild extends EventEmitter {
     this.emit('exit', code)
   }
   online(): void {
-    this.stdout.emit('data', Buffer.from('  ✓ Online as agent-1\n'))
+    this.stdout.emit(
+      'data',
+      Buffer.from('  ✓ Online as agent-1\n[Presence] online reason=im_login\n'),
+    )
   }
 }
 
@@ -33,6 +36,9 @@ describe('CclinkAgentHostService', () => {
   let latest: string | Error
   let installed: Set<string>
   let paired: number
+  let credentials: string | undefined
+  let pingCode: string
+  let pairCode: number
   let startCode: number
   let pairOutput: string
   let versionWorks: boolean
@@ -51,6 +57,9 @@ describe('CclinkAgentHostService', () => {
     latest = '1.0.0'
     installed = new Set()
     paired = 1
+    credentials = undefined
+    pingCode = 'NETWORK_ERROR'
+    pairCode = 0
     startCode = 0
     pairOutput = ''
     versionWorks = true
@@ -66,9 +75,14 @@ describe('CclinkAgentHostService', () => {
       if (args[0] === 'status')
         return {
           code: 0,
-          output: `log\n${JSON.stringify({ paired_clients: { count: paired } })}\n`,
+          output: `log\n${JSON.stringify({
+            paired_clients: { count: paired },
+            credentials: { status: credentials ?? (paired ? 'valid' : 'missing') },
+          })}\n`,
         }
-      if (args[0] === 'pair') return { code: 0, output: pairOutput }
+      if (args[0] === 'ping')
+        return { code: 1, output: JSON.stringify({ ok: false, code: pingCode }) }
+      if (args[0] === 'pair') return { code: pairCode, output: pairOutput }
       return { code: startCode, output: '' }
     })
   })
@@ -142,7 +156,7 @@ describe('CclinkAgentHostService', () => {
     pairOutput = '✗ Unexpected response with CC-SECRET@prod'
     expect((await service.pair('CC-SECRET@prod')).error).toMatch(/^未能确认配对[^@]*$/)
     paired = 1
-    pairOutput = '  ✓ Pairing saved.\n'
+    pairOutput = 'Setup complete.\n  ✓ Pairing saved.\n'
     expect((await service.pair('CC-SECRET@prod')).success).toBe(true)
     children[0].online()
     expect(service.getStatus().phase).toBe('online')
@@ -151,6 +165,141 @@ describe('CclinkAgentHostService', () => {
     expect(pairCall[1]).toEqual(['pair'])
     expect(pairCall[2]).toBe('CC-SECRET@prod\n')
     expect(await readFile(join(root, 'state.json'), 'utf8')).not.toContain('SECRET')
+  })
+
+  it.each([
+    [0, '✗ Setup Code 已过期\n  ✓ Pairing saved.\n', '已过期'],
+    [
+      0,
+      '✗ Cloud pairing succeeded, but the Agent could not save its local state.\n  ✓ Pairing saved.\n',
+      '本机未保存',
+    ],
+    [0, '  ✓ Pairing saved.\n', '未能确认配对'],
+    [1, 'Setup complete.\n  ✓ Pairing saved.\n', '未能确认配对'],
+  ] as const)('rejects a misleading receipt (exit %i, %s)', async (code, output, message) => {
+    const service = create()
+    await service.enable()
+    children[0].online()
+    pairCode = code
+    pairOutput = output
+    expect(await service.pair('CC-SECRET@prod')).toMatchObject({
+      success: false,
+      error: expect.stringContaining(message),
+    })
+    expect(service.getStatus().phase).toBe('online')
+    expect(children[0].kill).not.toHaveBeenCalled()
+  })
+
+  it('waits for cloud presence, handles a failed heartbeat and recovers without a second daemon', async () => {
+    const service = create()
+    await service.enable()
+    const child = children[0]
+    child.stdout.emit('data', Buffer.from('  ✓ Online as agent-1\n[Presence] on'))
+    expect(service.getStatus().phase).toBe('starting')
+    child.stderr.emit('data', Buffer.from('warning\n'))
+    child.stdout.emit('data', Buffer.from('line reason=im_login\n'))
+    expect(service.getStatus().phase).toBe('online')
+    child.stderr.emit('data', Buffer.from('[Presence] online failed reason=heartbeat: timeout\n'))
+    expect(service.getStatus().phase).toBe('waiting')
+    await vi.advanceTimersByTimeAsync(60_000)
+    await settle(service)
+    child.stdout.emit('data', Buffer.from('[Presence] online reason=heartbeat\n'))
+    expect(service.getStatus().phase).toBe('online')
+    expect(children).toHaveLength(1)
+  })
+
+  it('requires a usable local identity after a successful setup', async () => {
+    paired = 0
+    const service = create()
+    await service.enable()
+    pairOutput = 'Setup complete.\n  ✓ Pairing saved.\n'
+    expect(await service.pair('CC-SECRET@prod')).toMatchObject({ success: false })
+    expect(children).toHaveLength(0)
+  })
+
+  it('never rolls back a version that reaches the heartbeat but loses the network', async () => {
+    const service = create()
+    await service.enable()
+    children[0].online()
+    latest = '1.1.0'
+    await service.checkForUpdate()
+    await service.restart()
+    for (const child of [1, 2]) {
+      children[child].stderr.emit(
+        'data',
+        Buffer.from('[Presence] online failed reason=im_login: timeout\n'),
+      )
+      children[child].end(1)
+      await settle(service)
+      expect(service.getStatus()).toMatchObject({ phase: 'waiting', version: latest })
+      await vi.advanceTimersByTimeAsync(15_000)
+      await settle(service)
+    }
+    children[3].online()
+    expect(service.getStatus()).toMatchObject({ phase: 'online', version: latest })
+  })
+
+  it.each([0, 1])(
+    'retries startup without reusing the code after a verified save (pair exit %i)',
+    async (code) => {
+      paired = 0
+      const service = create()
+      await service.enable()
+      paired = 1
+      startCode = 1
+      pairCode = code
+      pairOutput = 'Setup complete.\n  ✓ Pairing saved.\n  Starting Agent...\n'
+      expect(await service.pair('CC-SECRET@prod')).toMatchObject({
+        success: false,
+        status: { phase: 'waiting' },
+      })
+      expect(children).toHaveLength(0)
+      startCode = 0
+      await vi.advanceTimersByTimeAsync(5_000)
+      await settle(service)
+      expect(children).toHaveLength(1)
+      expect(run.mock.calls.filter(([, args]) => args[0] === 'pair')).toHaveLength(1)
+    },
+  )
+
+  it('stops retrying on confirmed expiry and never consumes another code against the old identity', async () => {
+    credentials = 'expired'
+    startCode = 1
+    pingCode = 'TOKEN_EXPIRED'
+    const service = create()
+    expect(await service.enable()).toMatchObject({
+      success: false,
+      status: { phase: 'failed', detail: expect.stringContaining('已过期') },
+    })
+    run.mockClear()
+    await vi.advanceTimersByTimeAsync(600_000)
+    await settle(service)
+    expect(run).not.toHaveBeenCalled()
+    expect((await service.pair('CC-SECRET@prod')).success).toBe(false)
+    expect(run.mock.calls.some(([, args]) => ['pair', 'reset'].includes(args[0]))).toBe(false)
+    paired = 0
+    credentials = 'missing'
+    expect((await service.restart()).status.phase).toBe('unpaired')
+  })
+
+  it('restores the enabled host on next launch, renews and restarts after an unexpected exit', async () => {
+    const first = create()
+    await first.enable()
+    await first.shutdown()
+    credentials = 'expired'
+    const next = create()
+    await next.initialize()
+    await settle(next)
+    expect(next.getStatus().phase).toBe('starting')
+    children[1].online()
+    expect(next.getStatus().phase).toBe('online')
+    children[1].end(1)
+    await settle(next)
+    await vi.advanceTimersByTimeAsync(5_000)
+    await settle(next)
+    children[2].online()
+    expect(next.getStatus().phase).toBe('online')
+    expect(run.mock.calls.some(([, args]) => args[0] === 'ping')).toBe(false)
   })
 
   it('does not credit another client joining while this code is rejected', async () => {
