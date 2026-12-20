@@ -232,3 +232,111 @@
 .activity-bar:has(> .activity-plan-slot) > :is(.activity-bar-main, .activity-calendar) {
   flex: none;
 }
+
+/* Four CJK characters must fit even at the 44px column boundary. */
+.activity-bar:has(.project-mode-trigger) {
+  max-height: 45vh;
+}
+.project-grid .project-mode-button {
+  min-width: 0;
+  padding-inline: 0;
+}
+.project-grid .project-mode-button .activity-bar-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: -0.28px;
+}
+.project-grid .project-mode-trigger[aria-expanded='true'] {
+  background: var(--bg-hover);
+  color: var(--text-active);
+}
+.project-mode-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: var(--status-warning, #d99432);
+  border-radius: 50%;
+}
+.project-grid .project-mode-dot {
+  position: absolute;
+  right: 5px;
+  top: 4px;
+}
+.project-mode-manager {
+  width: min(228px, calc(100vw - 34px));
+  padding: 2px;
+}
+.project-mode-heading,
+.project-mode-caption,
+.project-mode-option {
+  display: flex;
+  align-items: center;
+}
+.project-mode-heading {
+  padding: 3px 2px 6px 6px;
+  font-size: 13px;
+}
+.project-mode-heading strong {
+  flex: 1;
+}
+.project-mode-heading button {
+  cursor: pointer;
+  color: var(--text-accent);
+  font-size: 11px;
+  padding: 4px;
+  border-radius: 3px;
+}
+.project-mode-heading button:hover,
+.project-mode-option label:hover {
+  background: var(--bg-hover);
+}
+.project-mode-caption {
+  justify-content: space-between;
+  padding: 3px 5px 6px 6px;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.project-mode-options {
+  overflow-y: auto;
+  max-height: min(45vh, 340px);
+  padding-block: 3px;
+}
+.project-mode-option .project-mode-button {
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+}
+.project-mode-option .activity-bar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project-mode-option small {
+  margin-left: auto;
+  font-size: 11px;
+}
+.project-mode-option label {
+  width: 54px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.project-mode-option input {
+  cursor: pointer;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--text-accent);
+  color-scheme: dark;
+}
+.project-mode-manager .project-mode-new {
+  border-top: 1px solid var(--border-color);
+  color: var(--text-primary);
+  font-size: 12px;
+  gap: 8px;
+}
+[data-theme='light'] .project-mode-option input {
+  color-scheme: light;
+}

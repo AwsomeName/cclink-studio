@@ -94,7 +94,12 @@ function Workbench({ root, tab, snapshot }: Props & { root: string }) {
     return () => {
       mounted.current = false
       if (useReviewPanels.getState().owner === tab.id)
-        useReviewPanels.setState({ owner: undefined, name: undefined, returnToWork: undefined })
+        useReviewPanels.setState({
+          owner: undefined,
+          name: undefined,
+          recipeId: undefined,
+          returnToWork: undefined,
+        })
     }
   }, [root, tab.id])
   useEffect(() => {
@@ -102,12 +107,12 @@ function Workbench({ root, tab, snapshot }: Props & { root: string }) {
   }, [props?.id, id, root])
   useEffect(() => {
     const name = rules?.name ?? original?.input.mode.rules.name ?? '新建工作模式'
-    useReviewPanels.setState({ name })
+    useReviewPanels.setState({ name, recipeId: id })
     if (!props)
       useTabStore
         .getState()
         .updateTabTitle(tab.id, mode ? (design ? '定制 · ' : '新建 · ') + name : '新建工作模式')
-  }, [rules?.name, tab.id, design, props?.id])
+  }, [rules?.name, tab.id, design, props?.id, id])
   useEffect(() => {
     let seq = 0
     const load = async () => {

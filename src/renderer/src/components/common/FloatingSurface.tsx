@@ -21,6 +21,8 @@ import { useContextMenuStore } from '../../features/context-actions/context-menu
 
 interface FloatingSurfaceProps {
   anchorRef: RefObject<HTMLElement | null>
+  /** Position against a wrapping group while only its trigger owns outside clicks. */
+  alignToParent?: boolean
   open: boolean
   children: ReactNode
   className?: string
@@ -37,6 +39,7 @@ interface FloatingSurfaceProps {
 
 export function FloatingSurface({
   anchorRef,
+  alignToParent = false,
   open,
   children,
   className,
@@ -59,7 +62,8 @@ export function FloatingSurface({
     const surface = surfaceRef.current
     if (!anchor || !surface || !anchor.isConnected) return
 
-    const anchorRect = anchor.getBoundingClientRect()
+    const bounds = alignToParent ? (anchor.parentElement ?? anchor) : anchor
+    const anchorRect = bounds.getBoundingClientRect()
     const surfaceRect = surface.getBoundingClientRect()
     if (matchAnchorWidth) {
       setAnchorWidth((current) => (current === anchorRect.width ? current : anchorRect.width))
@@ -84,7 +88,7 @@ export function FloatingSurface({
         ? current
         : next,
     )
-  }, [anchorRef, gap, matchAnchorWidth, placement, viewportPadding])
+  }, [anchorRef, alignToParent, gap, matchAnchorWidth, placement, viewportPadding])
 
   useLayoutEffect(() => {
     if (!open) {
@@ -95,6 +99,8 @@ export function FloatingSurface({
     const animationFrame = window.requestAnimationFrame(updatePosition)
     const resizeObserver = new ResizeObserver(updatePosition)
     if (anchorRef.current) resizeObserver.observe(anchorRef.current)
+    if (alignToParent && anchorRef.current?.parentElement)
+      resizeObserver.observe(anchorRef.current.parentElement)
     if (surfaceRef.current) resizeObserver.observe(surfaceRef.current)
     window.addEventListener('resize', updatePosition)
     window.addEventListener('scroll', updatePosition, true)
@@ -105,7 +111,7 @@ export function FloatingSurface({
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
-  }, [anchorRef, open, updatePosition])
+  }, [anchorRef, alignToParent, open, updatePosition])
 
   const visible = open && position !== null
   useLayoutEffect(() => {

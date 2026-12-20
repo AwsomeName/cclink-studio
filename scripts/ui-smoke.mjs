@@ -583,7 +583,11 @@ async function main() {
           'Bot',
           '文件',
           '浏览器',
-          '工作模式',
+          '写作',
+          '文章发布',
+          '视频创作',
+          '结构设计',
+          '模式',
           '更多',
         ]),
       'navigation grid order: ' + labels,
@@ -594,7 +598,7 @@ async function main() {
     ]) {
       await bar.locator(trigger).click()
       const items = await page
-        .locator('.activity-popup button')
+        .locator('.activity-popup button[aria-label]')
         .evaluateAll((buttons) => buttons.map((el) => el.getAttribute('aria-label')))
       assert(JSON.stringify(items) === JSON.stringify(expected), 'popup contents: ' + items)
       await page.keyboard.press('Escape')

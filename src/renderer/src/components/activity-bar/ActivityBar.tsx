@@ -16,7 +16,9 @@ import {
 import { PlanSidebarSlot } from '../../features/space-host/plan-sidebar'
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 import { openCompanyWorkspace } from '../../features/company-workspace/company-workspace-commands'
-import { FloatingSurface } from '../common/FloatingSurface'
+import { ActivityButton, EntryMenu } from './activity-entry'
+import { ProjectModeGrid } from './project-mode-grid'
+export { ActivityButton } from './activity-entry'
 import './ActivityBar.css'
 import React, { useEffect, useRef, useState } from 'react'
 import {
@@ -63,21 +65,16 @@ import {
   ActivityVideoCreationIcon,
   ActivityWebAccountsIcon,
 } from './activity-bar-icons'
-import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import { DiaryCalendar } from '../../features/workspace-open/DiaryCalendar'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import {
   countWorkByMode,
   DEFAULT_WORK_MODES,
   type WorkModeCount,
+  type WorkModeCounts,
   type WorkModeEntry,
 } from '../../features/work-task/work-modes'
 import type { WorkTaskMode } from '@shared/work-task/work-task-file'
-import {
-  buildKeyboardContextMenuInput,
-  isContextMenuKeyboardEvent,
-} from '../../features/context-actions/context-menu-trigger'
-
 interface ActivityBarItem {
   id: ActivityPanel
   Icon: React.ComponentType<{ size?: number }>
@@ -108,117 +105,6 @@ const WORK_MODE_ICONS: Record<WorkTaskMode, React.ComponentType<{ size?: number 
   'ai-video': ActivityVideoCreationIcon,
   'part-edit': IconCube,
   'board-check': ActivityProductionIcon,
-}
-
-function EntryMenu({
-  label,
-  trigger,
-  active,
-  children,
-  className,
-}: {
-  label: string
-  trigger: React.ReactNode
-  active: boolean
-  children: React.ReactNode
-  className: string
-}): React.ReactElement {
-  const [open, setOpen] = useState(false)
-  const anchor = useRef<HTMLButtonElement>(null)
-  const list = useRef<HTMLDivElement>(null)
-  const close = () => {
-    setOpen(false)
-    anchor.current?.focus()
-  }
-  return (
-    <>
-      <button
-        ref={anchor}
-        type="button"
-        className={`activity-bar-icon ${className} ${active ? 'active' : ''}`}
-        title={label}
-        aria-label={label}
-        aria-pressed={active}
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        onClick={() => setOpen(!open)}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            e.preventDefault()
-            setOpen(true)
-          }
-        }}
-      >
-        {trigger}
-      </button>
-      <FloatingSurface
-        anchorRef={anchor}
-        open={open}
-        onRequestClose={close}
-        initialFocusRef={list}
-        role="dialog"
-        className="activity-popup"
-        // Activity context actions open above this surface (ContextMenuHost uses 10000).
-        style={{ zIndex: 9990 }}
-      >
-        <div
-          role="group"
-          aria-label={label}
-          tabIndex={-1}
-          ref={list}
-          onFocus={(e) => {
-            if (e.target === list.current) list.current?.querySelector('button')?.focus()
-          }}
-          onClick={(e) => {
-            if ((e.target as Element).closest('button')) close()
-          }}
-          onKeyDown={(e) => {
-            if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
-            const items = Array.from(
-              e.currentTarget.querySelectorAll<HTMLElement>('button,summary'),
-            ).filter((el) => el.checkVisibility() && !el.matches(':disabled'))
-            const i = items.indexOf(document.activeElement as HTMLElement)
-            e.preventDefault()
-            items[
-              e.key === 'Home'
-                ? 0
-                : e.key === 'End'
-                  ? items.length - 1
-                  : (i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
-            ]?.focus()
-          }}
-        >
-          {children}
-        </div>
-      </FloatingSurface>
-    </>
-  )
-}
-
-export function ActivityButton({
-  Icon,
-  label,
-  active = false,
-  children,
-  className = '',
-  ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement> &
-  Pick<ActivityBarItem, 'Icon' | 'label'> & { active?: boolean }) {
-  return (
-    <button
-      type="button"
-      className={`activity-bar-icon ${className} ${active ? 'active' : ''}`}
-      aria-label={label}
-      title={label}
-      {...props}
-    >
-      <Icon size={18} />
-      <span className="activity-bar-label" aria-hidden="true">
-        {label}
-      </span>
-      {children}
-    </button>
-  )
 }
 
 export function ActivityMore({
@@ -319,9 +205,8 @@ function ProjectActivities(): React.ReactElement {
   const agentPanelMode = useUIStore((s) => s.agentPanelMode)
   const setActivePanel = useUIStore((s) => s.setActivePanel)
   const setAgentPanelMode = useUIStore((s) => s.setAgentPanelMode)
-  const showContextMenu = useContextMenuStore((s) => s.show)
   const [scheduledRunCount, setScheduledRunCount] = useState(0)
-  const [workCounts, setWorkCounts] = useState<Record<WorkTaskMode, WorkModeCount> | null>(null)
+  const [workCounts, setWorkCounts] = useState<WorkModeCounts | null>(null)
 
   // 每个做法未完成 / 等你确认的件数；任务文件经 Studio 变化时刷新。
   useEffect(() => {
@@ -417,6 +302,7 @@ function ProjectActivities(): React.ReactElement {
     !activeTab.settingsSection
   const companyPath = useFixedSpacesStore((s) => s.spaces?.company?.workspacePath)
   const hosting = activeRef.kind === 'local' && !isPersonal && activeRef.path !== companyPath
+  const projectGrid = hosting && !custom && workspaceType !== 'diary' && workspaceType !== 'company'
   const gridClass = !hosting
     ? 'activity-grid'
     : custom || workspaceType === 'diary'
@@ -500,22 +386,7 @@ function ProjectActivities(): React.ReactElement {
       onClick={() => handleClick(id)}
       aria-pressed={activePanel === id}
       title={hint ?? label}
-      onContextMenu={(event) => {
-        event.preventDefault()
-        showContextMenu({
-          target: { kind: 'activity', activityId: id },
-          x: event.clientX,
-          y: event.clientY,
-          focusReturn: event.currentTarget,
-        })
-      }}
-      onKeyDown={(event) => {
-        if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
-        event.preventDefault()
-        showContextMenu(
-          buildKeyboardContextMenuInput({ kind: 'activity', activityId: id }, event.currentTarget),
-        )
-      }}
+      contextId={id}
     >
       {badge}
       {id === 'handoffs' && <HandoffIndicator />}
@@ -749,9 +620,18 @@ function ProjectActivities(): React.ReactElement {
               </button>
             </>
           )}
-          {activeRef.kind === 'remote' && moreMenu}
+          {projectGrid && activeRef.kind === 'local' && (
+            <ProjectModeGrid
+              key={activeRef.path}
+              root={activeRef.path}
+              counts={workCounts}
+              icons={WORK_MODE_ICONS}
+              onSelect={handleClick}
+            />
+          )}
+          {(projectGrid || activeRef.kind === 'remote') && moreMenu}
         </ActivityGrid>
-        {activeRef.kind !== 'remote' && (
+        {!projectGrid && activeRef.kind !== 'remote' && (
           <div className="activity-tools-row">
             {activeRef.kind === 'local' && (
               <EntryMenu

@@ -84,7 +84,7 @@ try {
   await s.pickDirectory(project)
   await chooser.click()
   await page.getByRole('button', { name: /打开已有项目/ }).click()
-  await entry('工作模式').waitFor()
+  await entry('模式').waitFor()
   assert.deepEqual(await bar.locator('.activity-grid button').allInnerTexts(), [
     '首页',
     '应用',
@@ -94,9 +94,15 @@ try {
     'Bot',
     '文件',
     '浏览器',
+    '写作',
+    '文章发布',
+    '视频创作',
+    '结构设计',
+    '模式',
+    '更多',
   ])
   const bounds = await bar.boundingBox()
-  assert(bounds.height >= 118 && bounds.height <= 138)
+  assert(bounds.height >= 137 && bounds.height <= 139)
   const dock = page.locator('.dock-heading')
   if ((await dock.getAttribute('aria-expanded')) === 'false') await dock.click()
   await entry('项目首页').click()
@@ -157,10 +163,10 @@ try {
   const grid = bar.locator('.activity-grid[aria-label="项目功能"]')
   for (const width of [500, 360, 359, 316, 315, 272, 271, 250, 228, 227, 184, 183, 160]) {
     await resizeSidebar(width)
-    const columns = Math.min(8, Math.floor((width - 8) / 44))
+    const columns = Math.min(14, Math.floor((width - 8) / 44))
     const rows = await sidebarGridRows(grid.locator('button'))
-    const expected = Array.from({ length: Math.ceil(8 / columns) }, (_, i) =>
-      Math.min(columns, 8 - i * columns),
+    const expected = Array.from({ length: Math.ceil(14 / columns) }, (_, i) =>
+      Math.min(columns, 14 - i * columns),
     )
     assert.deepEqual(rows, expected, width + 'px')
     assert.equal(await entry('文件').getAttribute('aria-pressed'), 'true')
@@ -183,7 +189,7 @@ try {
   await checkPanelControls()
   await close.click()
   assert.equal(await tab(), original)
-  await entry('工作模式').click()
+  await entry('模式').click()
   await page
     .locator('.activity-popup')
     .getByRole('button', { name: '文章发布', exact: true })

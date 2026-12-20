@@ -10,11 +10,11 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { makeHome, makeRoot } from './diary-acceptance-lib.mjs'
 
-const shots = resolve('docs/design/work-entry-2026-12-03/acceptance')
+const shots = resolve(process.env.WORK_MODE_SHOTS ?? '.cache/work-entry-shots')
 await mkdir(shots, { recursive: true })
 
 const root = await makeRoot('.cclink-work-entry-')
-const s = await makeHome(root, 'work-entry')
+const s = await makeHome(root, 'work-entry', { browserAutomationMode: 'legacy-cdp' })
 const project = join(s.home, 'air-app')
 const workDir = join(project, '任务', '短工作')
 await mkdir(workDir, { recursive: true })
@@ -89,29 +89,76 @@ try {
   assert.equal(await page.getByRole('region', { name: '进行中的工作' }).count(), 0)
   await page.screenshot({ path: join(shots, '5-home.png') })
 
-  // W1: Bot remains a direct entry alongside the four modes in the popup.
-  assert(await bar.getByRole('button', { name: 'Bot', exact: true }).isVisible())
-  await sidebarEntry(page, '写作')
-  const labels = await modes
-    .locator('.activity-bar-icon')
-    .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))
-  assert.deepEqual(labels, ['写作', '文章发布', '视频创作', '结构设计', '新建工作模式'])
-  const barText = [await bar.innerText(), await modes.innerText()].join(' ')
-  for (const old of ['短工作', '长期任务']) assert.ok(!barText.includes(old), `左栏仍有「${old}」`)
+  // W1: local project modes are directly available in the grid.
+  const direct = (name) => bar.getByRole('button', { name, exact: true })
+  const manage = () => direct('模式').click()
+  const checkPlacement = () =>
+    page.waitForFunction(
+      () => {
+        const grid = document.querySelector('.project-grid')?.getBoundingClientRect()
+        const popup = document.querySelector('.activity-popup')?.getBoundingClientRect()
+        return (
+          grid &&
+          popup &&
+          popup.right <= grid.right + 1 &&
+          Math.abs(popup.top - grid.bottom - 8) <= 1
+        )
+      },
+      undefined,
+      { timeout: 3000 },
+    )
+  const check = (name) => modes.getByRole('checkbox', { name: '在顶部显示' + name, exact: true })
+  await direct('写作').waitFor()
+  assert.deepEqual(await bar.locator('.project-mode-button').allInnerTexts(), [
+    '写作',
+    '文章发布',
+    '视频创作',
+    '结构设计',
+  ])
 
-  // W2: badges count unfinished work per 做法; waiting ones are marked.
-  const badge = (name) =>
-    modes.getByRole('button', { name, exact: true }).locator('.activity-bar-badge')
-  await badge('视频创作').filter({ hasText: '2' }).waitFor()
-  assert.match(await badge('视频创作').getAttribute('class'), /activity-bar-badge-waiting/)
-  assert.equal(
-    await badge('视频创作').getAttribute('aria-label'),
-    '视频创作：2 件未完成，1 件等你确认',
-  )
-  assert.equal(await badge('文章发布').innerText(), '1')
-  assert.equal(await badge('写作').innerText(), '1')
-  assert.equal(await badge('写作').getAttribute('class'), 'activity-bar-badge')
-  assert.equal(await badge('结构设计').count(), 0)
+  // W2: pending dots on visible modes, counts in the manager. Hiding doesn't close a panel.
+  const dot = (name) => direct(name).locator('.project-mode-dot')
+  await dot('视频创作').waitFor()
+  assert.equal(await dot('写作').count(), 0)
+  assert.equal(await dot('模式').count(), 0)
+  await direct('写作').click()
+  await page.locator('.work-task-sidebar[aria-label="写作"]').getByText('整理需求说明').click()
+  const writing = page.locator('.work-task-header h2').filter({ hasText: '整理需求说明' })
+  await writing.waitFor()
+  await page.screenshot({ path: join(shots, 'expanded.png'), scale: 'css' })
+  await manage()
+  for (const [name, count] of [
+    ['写作', '1'],
+    ['文章发布', '1'],
+    ['视频创作', '2'],
+    ['结构设计', null],
+  ]) {
+    const badge = modes.getByRole('button', { name, exact: true }).locator('small')
+    if (count) assert.equal(await badge.innerText(), count)
+    else assert.equal(await badge.count(), 0)
+  }
+  await check('写作').uncheck()
+  await check('视频创作').uncheck()
+  assert.equal(await direct('写作').count(), 0)
+  assert.equal(await direct('模式').getAttribute('aria-pressed'), 'true')
+  assert.match(await dot('模式').getAttribute('aria-label'), /1 件等你确认/)
+  assert(await page.locator('.work-task-sidebar[aria-label="写作"]').isVisible())
+  assert(await writing.isVisible())
+  await checkPlacement()
+  await page.screenshot({ path: join(shots, 'modes.png'), scale: 'css' })
+  await modes.getByRole('button', { name: '视频创作', exact: true }).click()
+  await page.locator('.work-task-sidebar[aria-label="视频创作"]').waitFor()
+  assert.equal(await direct('视频创作').count(), 0)
+  await manage()
+  await modes.getByText('全部隐藏', { exact: true }).click()
+  assert.equal(await bar.locator('.project-mode-button').count(), 0)
+  await checkPlacement()
+  assert.match(await dot('模式').getAttribute('aria-label'), /2 件等你确认/)
+  await modes.getByText('全部显示', { exact: true }).click()
+  assert.equal(await bar.locator('.project-mode-button').count(), 4)
+  assert.equal(await dot('模式').count(), 0)
+  await page.keyboard.press('Escape')
+  await direct('写作').click()
 
   // W3: 工具 holds only general tools; the four former tool entries are gone.
   await sidebarEntry(page, '终端记录')
@@ -176,24 +223,18 @@ try {
   await page.getByText('这个项目还没有周期值守。').waitFor()
   await page.screenshot({ path: join(shots, '4-duty.png') })
 
-  // W9: right-click folds a 做法 into 更多工作模式 for this project, and puts it back.
+  // W9: the shared context menu and the manager use the same project preference.
   if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
     await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
-  await (await sidebarEntry(page, '结构设计')).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: /收进「更多工作模式」/ }).click()
-  await sidebarEntry(page, '写作')
-  const more = modes.locator('details.activity-more-modes')
-  await more.waitFor()
-  assert.equal(await modes.locator('[role=group] > button[aria-label="结构设计"]').count(), 0)
-  await more.locator('summary').click()
-  const folded = more.getByRole('button', { name: '结构设计', exact: true })
-  await folded.waitFor()
-  await page.screenshot({ path: join(shots, '6-more-modes.png') })
-  await folded.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: /放回工作模式/ }).click()
-  await sidebarEntry(page, '写作')
-  await modes.locator('[role=group] > button[aria-label="结构设计"]').waitFor()
-  assert.equal(await modes.locator('details.activity-more-modes').count(), 0)
+  await direct('结构设计').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: /隐藏工作模式入口/ }).click()
+  await direct('结构设计').waitFor({ state: 'detached' })
+  await manage()
+  assert.equal(await check('结构设计').isChecked(), false)
+  await modes.getByRole('button', { name: '结构设计', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: /显示工作模式入口/ }).click()
+  await direct('结构设计').waitFor()
+  await page.keyboard.press('Escape')
   await entry('结构设计')
   const design = page.locator('.work-task-sidebar[aria-label="结构设计"]')
   await design.getByRole('button', { name: '新建结构设计' }).first().waitFor()

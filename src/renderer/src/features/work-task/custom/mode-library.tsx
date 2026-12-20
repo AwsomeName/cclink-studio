@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import { z } from 'zod'
 import { create } from 'zustand'
+import type { WorkTaskListItemDto } from '@shared/ipc/work-task'
 import { modeRules, type ModeRules } from '@shared/work-task/custom-review'
 import { useTabStore, useUIStore, useWorkspaceStore } from '../../../stores'
 import { IconList } from '../../../components/common/Icons'
@@ -34,8 +35,15 @@ function subscribe(fn: () => void) {
     window.removeEventListener('storage', fn)
   }
 }
+function storedLibrary(root: string) {
+  try {
+    return localStorage.getItem(key(root))
+  } catch {
+    return null
+  }
+}
 export function useLibrary(root: string) {
-  const text = useSyncExternalStore(subscribe, () => localStorage.getItem(key(root)))
+  const text = useSyncExternalStore(subscribe, () => storedLibrary(root))
   return useMemo(() => {
     try {
       return library.parse(JSON.parse(text ?? '[]'))
@@ -59,7 +67,24 @@ export function updateRecipe(
     if (JSON.stringify(versions[(now?.active ?? 0) - 1]) === JSON.stringify(change))
       throw Error('规则没有变化')
     if (
-      ['写作', '视频创作', '文章发布', '结构设计', '新建工作模式'].includes(change.name) ||
+      (!versions.some((v) => v.name === change.name) &&
+        [
+          '写作',
+          '视频创作',
+          '文章发布',
+          '结构设计',
+          '新建工作模式',
+          '首页',
+          '应用',
+          '后台',
+          '进度',
+          '交办',
+          'Bot',
+          '文件',
+          '浏览器',
+          '模式',
+          '更多',
+        ].includes(change.name)) ||
       entries.some((e) => e.id !== id && e.versions.some((v) => v.name === change.name))
     )
       throw Error('模式名称已使用，请换一个名称')
@@ -82,6 +107,7 @@ export const memoryKey = (root: string, kind: string, id: string) =>
 export const useReviewPanels = create<{
   left: HTMLDivElement | null
   right: HTMLDivElement | null
+  recipeId?: string
   owner?: string
   returnToWork?: () => void
   name?: string
@@ -98,7 +124,10 @@ export function inRoot(root: string) {
   const ref = useWorkspaceStore.getState().activeWorkspaceRef
   return ref.kind === 'local' && ref.path === root
 }
+// A slow list() must not reopen a mode after a newer navigation.
+let resumeGeneration = 0
 export function openSetup(id?: string, form = false) {
+  resumeGeneration++
   const tabs = useTabStore.getState()
   const existing = tabs.tabs.find(
     (t) =>
@@ -122,12 +151,39 @@ export function openSetup(id?: string, form = false) {
   })
 }
 export async function resume(root: string, m: Recipe) {
-  const result = await window.cclinkStudio.workTask.list()
   if (!inRoot(root)) return
-  if (!result.success) return useToastStore.getState().show(result.error, 'error')
-  const last = localStorage.getItem(memoryKey(root, 'last', m.id))
-  const jobs = result.data.filter((t) => t.customMode?.id === m.id)
-  const job = jobs.find((t) => t.id === last) ?? jobs.at(-1)
+  const request = ++resumeGeneration
+  let navigated = false
+  const stopPanel = useUIStore.subscribe((next, prev) => {
+    if (next.activePanel !== prev.activePanel || next.sidebarVisible !== prev.sidebarVisible)
+      navigated = true
+  })
+  const stopTab = useTabStore.subscribe((next, prev) => {
+    if (next.activeTabId !== prev.activeTabId) navigated = true
+  })
+  const stopWorkspace = useWorkspaceStore.subscribe(() => {
+    if (!inRoot(root)) navigated = true
+  })
+  const current = () => !navigated && request === resumeGeneration && inRoot(root)
+  let job: WorkTaskListItemDto | undefined
+  try {
+    const result = await window.cclinkStudio.workTask.list()
+    if (!current()) return
+    if (!result.success) return useToastStore.getState().show(result.error, 'error')
+    const last = localStorage.getItem(memoryKey(root, 'last', m.id))
+    const jobs = result.data.filter((t) => t.customMode?.id === m.id)
+    job = jobs.find((t) => t.id === last) ?? jobs.at(-1)
+  } catch (error) {
+    if (current())
+      useToastStore
+        .getState()
+        .show(error instanceof Error ? error.message : '读取工作失败，请重试', 'error')
+    return
+  } finally {
+    stopPanel()
+    stopTab()
+    stopWorkspace()
+  }
   if (!job) return openSetup(m.id, !!m.active)
   revealReview()
   const panel = useReviewPanels.getState()

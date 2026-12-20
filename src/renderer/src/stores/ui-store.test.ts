@@ -334,6 +334,26 @@ describe('useUIStore', () => {
   })
 
   describe('工作模式', () => {
+    it('restores project visibility by recipe id, without inheriting it in another project', () => {
+      const key = 'custom:5fd50d41-1292-46d0-8e50-68092c835926'
+      const prior = useUIStore.getState()
+      try {
+        prior.hydrateFromWorkspaceState({
+          hiddenWorkModes: ['writing', key, 'custom:broken', 'files', key],
+        })
+        const saved = normalizeWorkspaceLayout(useUIStore.getState())
+        expect(saved.hiddenWorkModes).toEqual(['writing', key])
+        prior.hydrateFromWorkspaceState(undefined)
+        expect(useUIStore.getState().hiddenWorkModes).toEqual([])
+        prior.hydrateFromWorkspaceState(saved)
+        prior.setWorkModeHidden(['writing', key], false)
+        expect(useUIStore.getState().hiddenWorkModes).toEqual([])
+        expect(saved.hiddenWorkModes).toEqual(['writing', key])
+      } finally {
+        useUIStore.setState(prior, true)
+      }
+    })
+
     it('restores an old 短工作 panel as 写作 and keeps only hideable 做法 in the fold', () => {
       expect(normalizeWorkspaceLayout({ activePanel: 'short-work' }).activePanel).toBe('writing')
       expect(

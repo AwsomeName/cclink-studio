@@ -49,7 +49,7 @@ const checkSections = async (remote = false) => {
   assert.equal(await page.locator('.open-pages,[data-open-page]').count(), 0)
   assert.equal(await page.locator('.project-sessions-dock').count(), 1)
   await button('浏览器').waitFor()
-  assert.equal(await button('工作模式').count(), remote ? 0 : 1)
+  assert.equal(await page.locator('.activity-bar .activity-mode').count(), remote ? 0 : 1)
 }
 const checkMore = async (personal = false) => {
   await button('更多').click()
@@ -73,7 +73,7 @@ const resizeSidebar = async (width) => {
     width,
   )
 }
-const checkGrid = async () => {
+const checkGrid = async ({ company = false } = {}) => {
   await resizeSidebar(250)
   const buttons = page.locator('.activity-grid[aria-label="项目功能"] button')
   assert.deepEqual(await buttons.allInnerTexts(), [
@@ -85,8 +85,10 @@ const checkGrid = async () => {
     'Bot',
     '文件',
     '浏览器',
+    ...(company ? [] : ['写作', '文章发布', '视频创作', '结构设计', '模式', '更多']),
   ])
-  assert.deepEqual(await sidebarGridRows(buttons), [5, 3])
+  assert.deepEqual(await sidebarGridRows(buttons), company ? [5, 3] : [5, 5, 4])
+  if (company) await button('工作模式').waitFor()
   assert(
     await button('浏览器').evaluate((n) => {
       const label = n.querySelector('span'),
@@ -272,7 +274,7 @@ try {
   assert.equal(await button('新建事务').count(), 0)
   await page.getByText('当前项目没有历史网页事务记录。').waitFor()
   await resizeSidebar(160)
-  for (const name of ['工作模式', '更多']) {
+  for (const name of ['模式', '更多']) {
     await button(name).click()
     await page.locator('.activity-popup').waitFor()
     await page.keyboard.press('Escape')
@@ -348,7 +350,7 @@ try {
     .getByRole('button', { name: '业务项目', exact: true })
     .waitFor()
   await checkSections()
-  await checkGrid()
+  await checkGrid({ company: true })
   await checkMore()
   await shot('公司')
   // A restored offline CodexHost project exercises remote navigation without a live account.

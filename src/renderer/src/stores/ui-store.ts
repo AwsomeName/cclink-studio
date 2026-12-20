@@ -41,9 +41,10 @@ export type WorkContext =
   | 'settings'
   | 'data-source'
 
+export type WorkModeKey = ActivityPanel | `custom:${string}`
 export interface WorkspaceLayoutSnapshot {
-  /** 本项目收进「更多工作模式」的做法入口（右键收起）；只在本机生效。 */
-  hiddenWorkModes: ActivityPanel[]
+  /** 本机项目导航偏好，自定义模式使用稳定 ID，改名不影响可见性。 */
+  hiddenWorkModes: WorkModeKey[]
   /** 当前激活的 Activity Bar 面板 */
   activePanel: ActivityPanel
   /** 侧栏是否展开 */
@@ -79,7 +80,7 @@ interface UIState extends WorkspaceLayoutSnapshot {
   /** 展开左栏并落到项目导览；当前是子面板时回到项目首页导览。 */
   showProjectNav: (inHub?: boolean) => void
   setAgentDrawerOpen: (open: boolean) => void
-  setWorkModeHidden: (panel: ActivityPanel, hidden: boolean) => void
+  setWorkModeHidden: (panel: WorkModeKey | WorkModeKey[], hidden: boolean) => void
   // --- Actions ---
   setActivePanel: (panel: ActivityPanel) => void
   /** 程序化展示面板；与 Activity Bar 的再次点击折叠语义分离。 */
@@ -148,6 +149,14 @@ export const HIDEABLE_WORK_MODES = new Set<ActivityPanel>([
   'product-shape',
   'production', // 保留旧项目的折叠偏好。
 ])
+
+export function isHideableMode(key: unknown): key is WorkModeKey {
+  return (
+    typeof key === 'string' &&
+    (HIDEABLE_WORK_MODES.has(key as ActivityPanel) ||
+      /^custom:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(key))
+  )
+}
 
 const UI_STORAGE_KEY = 'cclink-studio-ui-state'
 const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
@@ -230,7 +239,7 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
   const mode = normalizeStoredAgentPanelMode(parsed.agentPanelMode, parsed.agentPanelVisible)
   return {
     hiddenWorkModes: Array.isArray(parsed.hiddenWorkModes)
-      ? [...new Set(parsed.hiddenWorkModes.filter((id) => HIDEABLE_WORK_MODES.has(id)))]
+      ? [...new Set(parsed.hiddenWorkModes.filter(isHideableMode))]
       : [],
     activePanel:
       parsed.activePanel === 'affairs'
@@ -595,9 +604,13 @@ export const useUIStore = create<UIState>((set) => ({
     })),
   setWorkModeHidden: (panel, hidden) =>
     set((state) => {
-      if (!HIDEABLE_WORK_MODES.has(panel)) return {}
-      const rest = state.hiddenWorkModes.filter((id) => id !== panel)
-      return { hiddenWorkModes: hidden ? [...rest, panel] : rest }
+      const keys = (Array.isArray(panel) ? panel : [panel]).filter(isHideableMode)
+      const next = new Set(state.hiddenWorkModes)
+      for (const key of keys) {
+        if (hidden) next.add(key)
+        else next.delete(key)
+      }
+      return next.size === state.hiddenWorkModes.length ? state : { hiddenWorkModes: [...next] }
     }),
   hydrateFromWorkspaceState: (value) => {
     set({

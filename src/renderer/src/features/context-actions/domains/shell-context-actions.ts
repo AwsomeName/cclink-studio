@@ -10,7 +10,7 @@ import { useFsStore } from '../../../stores/fs-store'
 import { useGitBackupStore } from '../../../stores/git-backup-store'
 import { useGitStore } from '../../../stores/git-store'
 import { useTabStore } from '../../../stores/tab-store'
-import { HIDEABLE_WORK_MODES, useUIStore } from '../../../stores/ui-store'
+import { isHideableMode, useUIStore } from '../../../stores/ui-store'
 import { useUpdateStore } from '../../../stores/update-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import type { ActivityPanel } from '../../../types'
@@ -178,6 +178,7 @@ export function createShellContextCommands(): Command[] {
     {
       id: 'activity.open',
       label: '打开面板',
+      visible: (context) => !activityTarget(context)?.activityId.startsWith('custom:'),
       contextOnly: true,
       category: '工作台',
       contextLabel: (context) => {
@@ -213,35 +214,35 @@ export function createShellContextCommands(): Command[] {
     },
     {
       id: 'activity.hideWorkMode',
-      label: '收进「更多工作模式」',
+      label: '隐藏工作模式入口',
       contextOnly: true,
       category: '工作台',
       visible: (context) => {
-        const panel = activityPanel(activityTarget(context)?.activityId ?? '')
+        const panel = activityTarget(context)?.activityId
         return Boolean(
-          panel &&
-          HIDEABLE_WORK_MODES.has(panel) &&
-          !useUIStore.getState().hiddenWorkModes.includes(panel),
+          panel && isHideableMode(panel) && !useUIStore.getState().hiddenWorkModes.includes(panel),
         )
       },
       action: (context) => {
-        const panel = activityPanel(activityTarget(context)?.activityId ?? '')
-        if (!panel) throw new Error('活动入口已失效')
+        const panel = activityTarget(context)?.activityId
+        if (!isHideableMode(panel)) throw new Error('活动入口已失效')
         useUIStore.getState().setWorkModeHidden(panel, true)
       },
     },
     {
       id: 'activity.showWorkMode',
-      label: '放回工作模式',
+      label: '显示工作模式入口',
       contextOnly: true,
       category: '工作台',
       visible: (context) => {
-        const panel = activityPanel(activityTarget(context)?.activityId ?? '')
-        return Boolean(panel && useUIStore.getState().hiddenWorkModes.includes(panel))
+        const panel = activityTarget(context)?.activityId
+        return Boolean(
+          isHideableMode(panel) && useUIStore.getState().hiddenWorkModes.includes(panel),
+        )
       },
       action: (context) => {
-        const panel = activityPanel(activityTarget(context)?.activityId ?? '')
-        if (!panel) throw new Error('活动入口已失效')
+        const panel = activityTarget(context)?.activityId
+        if (!isHideableMode(panel)) throw new Error('活动入口已失效')
         useUIStore.getState().setWorkModeHidden(panel, false)
       },
     },
