@@ -71,6 +71,13 @@
 .mc .mc-remove {
   color: var(--error, #e77e77);
 }
+.mc .mc-copy {
+  min-width: calc(3em + 20px);
+  text-align: center;
+}
+.mc .mc-copy[data-copied='true'] {
+  color: var(--success, #3cb993);
+}
 .mc-layout,
 .mc-web {
   margin: 0;

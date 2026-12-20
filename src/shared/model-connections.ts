@@ -118,6 +118,7 @@ export const connectionActionSchema = z.discriminatedUnion('action', [
     .object({ action: z.literal('rename'), ...existing, label: storedConnection.shape.label })
     .strict(),
   z.object({ action: z.literal('replace'), ...existing, key }).strict(),
+  z.object({ action: z.literal('copy'), ...existing }).strict(),
   z.object({ action: z.literal('remove'), ...existing }).strict(),
   z.object({ action: z.literal('refresh'), ...existing }).strict(),
   z.object({ action: z.literal('quota'), ...existing }).strict(),

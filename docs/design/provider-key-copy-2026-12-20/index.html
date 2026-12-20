@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>服务商与密钥 · 复制原型</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0;background:#1e1e1e;color:#ccc;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+main {margin:6px clamp(16px,3vw,32px);border-top:1px solid #3c3c3c;padding-top:22px;display:grid;gap:18px}
+.row,.actions {display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.row {justify-content:space-between}
+h2 {margin:0;font-size:18px}
+small {display:block;color:#a6a6a6;font-size:13px;margin-top:3px}
+button {font:inherit;background:transparent;color:#16a6ff;cursor:pointer;border:1px solid transparent;border-radius:5px;padding:6px 10px}
+button:enabled:hover,button[aria-pressed=true] {background:#1b2b37;border-color:#174d70}
+button:disabled {cursor:default}
+button:focus-visible {outline:1px solid #46adfa;outline-offset:2px}
+.card {padding:15px 17px;border:1px solid #3c3c3c;border-radius:7px;background:#242424}
+.remove,#error {color:#fa9185}
+#copy {min-width:66px;text-align:center}
+#copy.done {color:#62d4ad}
+footer {border-top:1px solid #383838;color:#999;font-size:12px;padding:12px 0;margin-top:10px}
+</style>
+<main>
+  <div class="row">
+    <div><h2>DeepSeek</h2><small>api.deepseek.com · DeepSeek 账户余额</small></div>
+    <button disabled>获取密钥 ↗</button>
+  </div>
+  <div class="actions" role="group" aria-label="选择密钥">
+    <button aria-pressed="true" data-demo="demo-main">主账户</button>
+    <button aria-pressed="false" data-demo="demo-search">搜索专用</button>
+  </div>
+  <section class="card row">
+    <div><strong><span id="account">主账户</span>　••••••••</strong><small>沿用原有配置</small></div>
+    <div class="actions">
+      <button id="copy" title="复制当前账户的完整 API Key 到系统剪贴板" aria-live="polite">复制</button>
+      <button disabled>改名</button><button disabled>替换</button><button class="remove" disabled>移除</button>
+    </div>
+  </section>
+  <div id="error" role="alert" hidden>复制失败，请检查剪贴板权限后重试。</div>
+  <footer>交互原型 · 切换账户后点「复制」可试用。示例值会覆盖系统剪贴板，不会读取真实密钥。</footer>
+</main>
+<script>
+const tabs = [...document.querySelectorAll('[data-demo]')]
+const copy = document.querySelector('#copy')
+const error = document.querySelector('#error')
+let selected = tabs[0], timer
+function reset() {
+  clearTimeout(timer)
+  copy.textContent = '复制'
+  copy.classList.remove('done')
+  error.hidden = true
+}
+for (const tab of tabs) tab.onclick = () => {
+  if (selected === tab) return
+  reset()
+  selected.setAttribute('aria-pressed', 'false')
+  selected = tab
+  selected.setAttribute('aria-pressed', 'true')
+  document.querySelector('#account').textContent = selected.textContent
+}
+copy.onclick = async () => {
+  reset()
+  copy.disabled = true
+  tabs.forEach(tab => tab.disabled = true)
+  try {
+    await navigator.clipboard.writeText(selected.dataset.demo)
+    copy.textContent = '已复制'
+    copy.classList.add('done')
+    timer = setTimeout(reset, 2000)
+  } catch {
+    error.hidden = false
+  } finally {
+    copy.disabled = false
+    tabs.forEach(tab => tab.disabled = false)
+  }
+}
+</script>
+</html>

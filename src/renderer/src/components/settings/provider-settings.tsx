@@ -73,7 +73,10 @@ export function ProviderSettings({
   const [agent, setAgent] = useState<Agent>(initialAgent)
   const [selected, setSelected] = useState<ModelProvider | undefined>(initialProvider)
   const [selectedId, setSelectedId] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [running, setRunning] = useState<ConnectionAction['action']>()
+  const busy = running !== undefined
+  const [copiedId, setCopiedId] = useState('')
+  const copyTimer = useRef<number | undefined>(undefined)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [editor, setEditor] = useState<'add' | 'replace' | 'rename'>()
@@ -124,6 +127,7 @@ export function ProviderSettings({
     void load()
     return () => {
       mounted.current = false
+      window.clearTimeout(copyTimer.current)
     }
   }, [])
   useEffect(() => {
@@ -131,6 +135,8 @@ export function ProviderSettings({
     return () => onDirty(false)
   }, [editor, pending, onDirty])
   const clean = () => {
+    window.clearTimeout(copyTimer.current)
+    setCopiedId('')
     setSecret('')
     setEditor(undefined)
     setPending(undefined)
@@ -139,7 +145,8 @@ export function ProviderSettings({
   }
   const run = async (input: ConnectionAction, message = '') => {
     if (busy) return
-    setBusy(true)
+    setRunning(input.action)
+    setCopiedId('')
     onBusy(true)
     setSecret('')
     setError('')
@@ -150,6 +157,12 @@ export function ProviderSettings({
       if (!mounted.current) return
       setState(result.state)
       if (input.action === 'open') return
+      if (input.action === 'copy') {
+        setCopiedId(input.id)
+        window.clearTimeout(copyTimer.current)
+        copyTimer.current = window.setTimeout(() => setCopiedId(''), 2000)
+        return
+      }
       if (input.action === 'add')
         setSelectedId(result.state.items.find((i) => !all.some((a) => a.id === i.id))?.id ?? '')
       clean()
@@ -168,7 +181,7 @@ export function ProviderSettings({
         setState(fresh.state)
       }
     } finally {
-      setBusy(false)
+      setRunning(undefined)
       onBusy(false)
     }
   }
@@ -558,7 +571,7 @@ export function ProviderSettings({
               </div>
             </div>
           )}
-          {(busy || error || notice) && (
+          {((busy && running !== 'copy') || error || notice) && (
             <div className={error ? 'mc-warn' : 'mc-note'} role="status">
               {busy ? '正在处理…' : error || notice}
             </div>
@@ -576,6 +589,15 @@ export function ProviderSettings({
                     </small>
                   </div>
                   <div className="mc-inline">
+                    <button
+                      className="mc-copy"
+                      title="复制当前账户的完整 API Key 到系统剪贴板"
+                      aria-live="polite"
+                      data-copied={copiedId === item.id}
+                      onClick={() => void run({ action: 'copy', id: item.id, version })}
+                    >
+                      {copiedId === item.id ? '已复制' : '复制'}
+                    </button>
                     <button onClick={() => edit('rename')}>改名</button>
                     <button onClick={() => edit('replace')}>替换</button>
                     <button

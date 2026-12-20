@@ -242,6 +242,15 @@ export class ModelConnections {
     if (versionOf(items) !== input.version) throw Error('连接已更新，请刷新后核对')
     const row = 'id' in input ? entries.find((e) => e.item.id === input.id) : undefined
     if (input.action !== 'add' && !row) throw Error('连接不存在')
+    if (input.action === 'copy' && row) {
+      // Legacy connections can have a different storage id. Only the main process resolves it.
+      try {
+        this.credentials.copyField(row.source, 'apiKey')
+      } catch {
+        throw Error('复制密钥失败，请检查剪贴板权限后重试')
+      }
+      return this.status()
+    }
     const original = row?.item
     const oldRev = original?.rev
     const oldKey = row ? this.credentials.resolveCredential(row.source)?.apiKey : undefined

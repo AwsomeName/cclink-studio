@@ -14,9 +14,11 @@ import { openResponsesEndpoint } from '../agent-core/backends/opencode-openai'
 vi.mock('electron', () => ({ app: {}, shell: {}, clipboard: {} }))
 let dir: string, credentials: CredentialService, registry: ModelConnections, web: WebSearchService
 const realFetch = global.fetch
+const copyText = vi.fn()
 const service = async (own = false, custom = false) => {
   credentials = new CredentialService(new PlaintextCredentialStore(join(dir, 'credentials.json')), {
     userDataPath: dir,
+    copyText,
   })
   await credentials.load()
   registry = new ModelConnections(
@@ -64,6 +66,7 @@ const link = () =>
     preferred: true,
   })
 beforeEach(async () => {
+  copyText.mockReset()
   dir = await mkdtemp(join(tmpdir(), 'model-keys-'))
   await service()
   await seed('agent:default', 'fixture-secret')
@@ -75,6 +78,43 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.unstubAllGlobals()
   await rm(dir, { recursive: true, force: true })
+})
+it('copies only the selected legacy API key without migrating, exposing or verifying it', async () => {
+  await seed(WEB_SEARCH_OWN_CREDENTIAL_ID, 'fixture-search')
+  await seed(OPEN_CODE_KEY, 'fixture-openai')
+  const state = get()
+  const before = await readFile(join(dir, 'credentials.json'), 'utf8')
+  for (const [label, key] of [
+    ['主账户', 'fixture-secret'],
+    ['搜索专用', 'fixture-search'],
+    ['OpenAI 项目', 'fixture-openai'],
+  ]) {
+    const id = state.items.find((i) => i.label === label)!.id
+    const result = await registry.action({ action: 'copy', id, version: state.version })
+    expect(copyText).toHaveBeenLastCalledWith(key)
+    expect(result).toEqual(state)
+    expect(JSON.stringify(result)).not.toContain('fixture-')
+  }
+  expect(copyText).toHaveBeenCalledTimes(3)
+  expect(await readFile(join(dir, 'credentials.json'), 'utf8')).toBe(before)
+  expect(global.fetch).not.toHaveBeenCalled()
+})
+it('rejects stale or absent targets and redacts clipboard failures for stored connections', async () => {
+  await link()
+  const request = { action: 'copy' as const, id: account().id, version: get().version }
+  await registry.action({ ...request, action: 'replace', key: 'rotated-key' })
+  await expect(registry.action(request)).rejects.toThrow('更新')
+  const current = { ...request, version: get().version }
+  await expect(registry.action({ ...current, id: 'agent:connection:absent' })).rejects.toThrow(
+    '不存在',
+  )
+  expect(copyText).not.toHaveBeenCalled()
+  copyText.mockImplementationOnce((text) => {
+    throw Error(text)
+  })
+  await expect(registry.action(current)).rejects.toThrow(/^复制密钥失败，请检查剪贴板权限后重试$/)
+  await registry.action(current)
+  expect(copyText).toHaveBeenLastCalledWith('rotated-key')
 })
 it('adopts a legacy key only on edit, retains original preferences, and restores one secret after restart', async () => {
   await seed(OPEN_CODE_KEY, 'fixture-openai')

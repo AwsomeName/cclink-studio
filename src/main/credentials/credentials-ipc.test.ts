@@ -45,6 +45,33 @@ describe('registerCredentialsIpc', () => {
     expect(service.copyField).not.toHaveBeenCalled()
   })
 
+  it('limits model key copying to trusted connection requests without a field selector', async () => {
+    const service = { ...createService(), connections: { action: vi.fn() } }
+    registerCredentialsIpc(service as never, createGuard('trusted') as never)
+    const invoke = mockIpcMain.handlers.get('credentials:connections')!
+    const event = { sender: 'trusted' }
+    const input = { action: 'copy', id: 'agent:connection:legacy-claude', version: 'a'.repeat(64) }
+    expect(() => invoke({ sender: 'other' }, input)).toThrow('untrusted')
+    for (const invalid of [
+      { ...input, field: 'connection' },
+      { ...input, id: 'agent:default' },
+    ]) {
+      await expect(invoke(event, invalid)).resolves.toMatchObject({ success: false })
+    }
+    expect(service.connections.action).not.toHaveBeenCalled()
+    for (const channel of ['credentials:copyField', 'credentials:revealField']) {
+      await expect(
+        mockIpcMain.handlers.get(channel)!(event, input.id, 'apiKey'),
+      ).resolves.toMatchObject({
+        success: false,
+      })
+    }
+    expect(service.copyField).not.toHaveBeenCalled()
+    expect(service.revealField).not.toHaveBeenCalled()
+    await invoke(event, input)
+    expect(service.connections.action).toHaveBeenCalledExactlyOnceWith(input)
+  })
+
   it('returns only the requested field for a trusted valid request', async () => {
     const service = createService()
     service.revealField.mockReturnValue('requested-secret')
