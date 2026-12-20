@@ -99,6 +99,8 @@ export class UpdateService {
     expiresAt: number
   } | null = null
   private installPromise: Promise<UpdateCommandResult> | null = null
+  private backupCleanup?: Promise<void>
+  private backupCleanupController?: AbortController
   private pendingInstallStartup: boolean
 
   constructor(private readonly options: UpdateServiceOptions) {
@@ -134,6 +136,7 @@ export class UpdateService {
     try {
       await this.updateCache.start()
       if (this.snapshot.phase !== 'disabled' && !this.pendingInstallStartup) {
+        this.scheduleBackupCleanup()
         this.verifiedUpdate = await this.updateCache.restore()
         if (this.verifiedUpdate) {
           const previousFailure = await this.options.installer
@@ -172,8 +175,11 @@ export class UpdateService {
     this.intervalTimer = null
     this.checkController?.abort()
     this.downloadController?.abort()
+    this.backupCleanupController?.abort()
     await Promise.allSettled(
-      [this.checkPromise, this.downloadPromise, this.installPromise].filter(Boolean),
+      [this.checkPromise, this.downloadPromise, this.installPromise, this.backupCleanup].filter(
+        Boolean,
+      ),
     )
     this.checkController = null
     this.downloadController = null
@@ -181,6 +187,16 @@ export class UpdateService {
 
   private get installInProgress(): boolean {
     return isAutomaticInstallPhase(this.snapshot.phase)
+  }
+
+  private scheduleBackupCleanup(): void {
+    const installer = this.options.installer
+    if (this.stopped || !installer?.cleanupBackups) return
+    const controller = new AbortController()
+    this.backupCleanupController = controller
+    this.backupCleanup = installer.cleanupBackups(controller.signal).catch(() => {
+      if (!controller.signal.aborted) console.warn('[UpdateService] 旧版备份清理失败，下次启动重试')
+    })
   }
 
   getSnapshot(): UpdateSnapshot {
@@ -202,6 +218,7 @@ export class UpdateService {
         await this.options.installLifecycle.flush()
         if (!(await this.options.installer.acknowledgeStartup(argv))) return false
         this.pendingInstallStartup = false
+        this.scheduleBackupCleanup()
         // Only now may the caught-up download be removed. A failed boot must leave it for rollback.
         await this.updateCache.restore().catch((error) => {
           console.warn('[UpdateService] 更新已成功，清理下载缓存失败:', error)

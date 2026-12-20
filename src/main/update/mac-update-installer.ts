@@ -9,6 +9,7 @@ import {
   type MacDmgVerificationInput,
 } from './mac-dmg-verifier'
 import type { StagedUpdateInstallation, UpdateInstaller } from './update-installer'
+import { cleanupMacUpdateBackups, readPrivateJson } from './mac-update-backups'
 
 const run = promisify(execFile)
 interface Options {
@@ -20,9 +21,12 @@ interface Options {
 }
 
 export class MacUpdateInstaller implements UpdateInstaller {
+  private publisherTeam?: string
+
   constructor(private readonly options: Options) {}
 
   async isAvailable(): Promise<boolean> {
+    this.publisherTeam = undefined
     try {
       const identity = await run('/usr/bin/codesign', [
         '--display',
@@ -44,10 +48,15 @@ export class MacUpdateInstaller implements UpdateInstaller {
         `=anchor apple generic and certificate leaf[subject.OU] = "${team}"`,
         this.options.helperPath,
       ])
+      this.publisherTeam = team
       return true
     } catch {
       return false
     }
+  }
+
+  async cleanupBackups(signal?: AbortSignal): Promise<void> {
+    if (this.publisherTeam) await cleanupMacUpdateBackups(this.options, this.publisherTeam, signal)
   }
 
   async previousFailure(): Promise<string | null> {
@@ -250,19 +259,6 @@ export class MacUpdateInstaller implements UpdateInstaller {
     }
     throw new Error('Install helper startup confirmation timed out')
   }
-}
-
-async function readPrivateJson(path: string): Promise<Record<string, unknown>> {
-  const info = await fs.lstat(path)
-  if (
-    !info.isFile() ||
-    info.isSymbolicLink() ||
-    info.size > 16_384 ||
-    info.mode & 0o077 ||
-    info.uid !== process.getuid?.()
-  )
-    throw new Error('Invalid installation record')
-  return JSON.parse(await fs.readFile(path, 'utf8')) as Record<string, unknown>
 }
 
 async function writePrivateJson(path: string, record: Record<string, unknown>): Promise<void> {

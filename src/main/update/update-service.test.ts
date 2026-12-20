@@ -129,6 +129,7 @@ describe('transactional automatic installation', () => {
     const receiptRoot = join(cacheRoot, 'installations', 'fixture')
     await fs.mkdir(receiptRoot, { recursive: true, mode: 0o700 })
     await fs.writeFile(join(receiptRoot, 'transaction.json'), 'fixture', { mode: 0o600 })
+    const cleanupBackups = vi.fn(async () => {})
     const acknowledgeStartup = vi.fn(async () => true)
     const next = new UpdateService({
       currentVersion: '1.2.3',
@@ -138,20 +139,52 @@ describe('transactional automatic installation', () => {
       provider: new FixtureProvider(result),
       automaticChecks: false,
       pendingInstallStartup: true,
-      installer: { stage: vi.fn(), acknowledgeStartup },
+      installer: { stage: vi.fn(), acknowledgeStartup, cleanupBackups },
       installLifecycle: { inspect: async () => [], flush: async () => {}, quit: vi.fn() },
     })
     await next.start()
     expect((await fs.stat(releaseDirectory)).isDirectory()).toBe(true)
     expect((await next.check()).ok).toBe(false)
     expect(await next.acknowledgeStartup([])).toBe(false)
+    expect(cleanupBackups).not.toHaveBeenCalled()
     expect(await next.acknowledgeStartup(['--cclink-update=fixture'])).toBe(true)
     expect(await next.acknowledgeStartup(['--cclink-update=fixture'])).toBe(false)
     expect(acknowledgeStartup).toHaveBeenCalledOnce()
+    expect(cleanupBackups).toHaveBeenCalledOnce()
+    expect(acknowledgeStartup.mock.invocationCallOrder[0]).toBeLessThan(
+      cleanupBackups.mock.invocationCallOrder[0],
+    )
     await expect(fs.stat(releaseDirectory)).rejects.toThrow()
     expect(await fs.readFile(join(receiptRoot, 'transaction.json'), 'utf8')).toBe('fixture')
     await next.stop()
   })
+
+  it('cancels background verification before waiting for shutdown', async () => {
+    const cleanupBackups = vi.fn(
+      (signal: AbortSignal) =>
+        new Promise<void>((resolve) =>
+          signal.addEventListener('abort', () => resolve(), { once: true }),
+        ),
+    )
+    const { service } = await createService(availableRelease(Buffer.from('data')), vi.fn(), {
+      installer: { stage: vi.fn(), cleanupBackups },
+    })
+    const [signal] = cleanupBackups.mock.calls[0]
+    expect(signal.aborted).toBe(false)
+    await service.stop()
+    expect(signal.aborted).toBe(true)
+  })
+
+  it('retries backup rotation on ordinary startup without blocking the workbench on failure', async () => {
+    const cleanupBackups = vi.fn().mockRejectedValue(new Error('read-only volume'))
+    const { service } = await createService(availableRelease(Buffer.from('data')), vi.fn(), {
+      installer: { stage: vi.fn(), cleanupBackups },
+    })
+    expect(service.getSnapshot().phase).toBe('idle')
+    await service.stop()
+    expect(cleanupBackups).toHaveBeenCalledOnce()
+  })
+
   async function fixture() {
     const data = Buffer.from('signed dmg fixture')
     const staged = {

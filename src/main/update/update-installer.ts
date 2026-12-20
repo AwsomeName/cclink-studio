@@ -12,6 +12,7 @@ export interface StagedUpdateInstallation {
 export interface UpdateInstaller {
   stage(input: MacDmgVerificationInput): Promise<StagedUpdateInstallation>
   acknowledgeStartup?: (argv: string[]) => Promise<boolean>
+  cleanupBackups?: (signal: AbortSignal) => Promise<void>
   previousFailure?: () => Promise<string | null>
 }
 

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -14,6 +15,7 @@ import { MacUpdateInstaller } from './mac-update-installer'
 
 const roots: string[] = []
 afterEach(async () => {
+  vi.restoreAllMocks()
   vi.clearAllMocks()
   await Promise.all(roots.splice(0).map((path) => fs.rm(path, { recursive: true, force: true })))
 })
@@ -143,5 +145,150 @@ describe('MacUpdateInstaller local transaction boundaries', () => {
       ),
     ).toMatchObject({ nonce, version: '1.1.0', pid: process.pid })
     await staged.cancel()
+  })
+})
+
+describe('MacUpdateInstaller backup rotation', () => {
+  async function history() {
+    const { root, installer, cacheRoot } = await fixture()
+    expect(await installer.isAvailable()).toBe(true)
+    async function transaction(currentVersion: string, targetVersion: string, cancelled = false) {
+      const nonce = randomUUID()
+      const receipt = join(cacheRoot, 'installations', nonce)
+      const stage = join(root, `.cclink-update-${nonce}`)
+      const candidate = join(stage, 'candidate.app')
+      await fs.mkdir(receipt, { recursive: true, mode: 0o700 })
+      await fs.mkdir(stage, { mode: 0o700 })
+      await fs.mkdir(candidate)
+      const write = (name: string, record: object) =>
+        fs.writeFile(join(receipt, name + '.json'), JSON.stringify(record), { mode: 0o600 })
+      const data = {
+        nonce,
+        currentVersion,
+        targetVersion,
+        teamId: 'H4NAWHF52C',
+        targetPath: join(root, 'Studio.app'),
+        candidatePath: candidate,
+      }
+      await write('transaction', data)
+      if (cancelled) {
+        await write('cancel', { nonce })
+        await write('worker', { pid: process.pid })
+      } else {
+        await write('commit', { nonce })
+        await write('swapped', { nonce })
+        await write('launched', { nonce, pid: 10 })
+        await write('started', { nonce, pid: 10, version: targetVersion })
+        await write('result', { status: 'succeeded' })
+      }
+      return { stage, candidate, receipt, write, data }
+    }
+    return { installer, root, transaction }
+  }
+
+  it('keeps the signed rollback app for the running version and removes only superseded copies', async () => {
+    const { installer, root, transaction } = await history()
+    const keep = await transaction('0.3.10', '1.0.0')
+    const old = await transaction('0.3.9', '0.3.10')
+    const older = await transaction('0.3.1', '0.3.9')
+    const unrelated = join(older.stage, 'unrelated')
+    await fs.writeFile(unrelated, 'keep')
+    await installer.cleanupBackups()
+    await installer.cleanupBackups()
+    await expect(fs.stat(old.stage)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(fs.stat(older.candidate)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await fs.readFile(unrelated, 'utf8')).toBe('keep')
+    for (const path of [old.receipt, keep.candidate, join(root, 'Studio.app')])
+      expect((await fs.stat(path)).isDirectory()).toBe(true)
+    expect(commands.run).toHaveBeenCalledWith(
+      '/usr/bin/codesign',
+      [
+        '--verify',
+        '--strict',
+        '-R',
+        expect.stringContaining('info[CFBundleShortVersionString] = "0.3.9"'),
+        old.candidate,
+      ],
+      expect.anything(),
+    )
+  })
+
+  it('requires a confirmed, verifiable replacement before deleting an older backup', async () => {
+    const { installer, transaction } = await history()
+    const old = await transaction('0.3.9', '0.3.10')
+    await installer.cleanupBackups()
+    const keep = await transaction('0.3.10', '1.0.0')
+    commands.run.mockRejectedValueOnce(new Error('bad signature'))
+    await expect(installer.cleanupBackups()).rejects.toThrow('bad signature')
+    expect((await fs.stat(old.candidate)).isDirectory()).toBe(true)
+    expect((await fs.stat(keep.candidate)).isDirectory()).toBe(true)
+    commands.run.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('unexpected publisher'))
+    await installer.cleanupBackups()
+    expect((await fs.stat(old.candidate)).isDirectory()).toBe(true)
+  })
+
+  it('leaves the old copy for the next startup if shutdown begins during signature checks', async () => {
+    const { installer, transaction } = await history()
+    await transaction('0.3.10', '1.0.0')
+    const old = await transaction('0.3.9', '0.3.10')
+    const controller = new AbortController()
+    commands.run.mockResolvedValueOnce({}).mockImplementationOnce(async () => controller.abort())
+    await installer.cleanupBackups(controller.signal)
+    expect(controller.signal.aborted).toBe(true)
+    expect((await fs.stat(old.candidate)).isDirectory()).toBe(true)
+    await installer.cleanupBackups()
+    await expect(fs.stat(old.stage)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('does not choose between conflicting rollback records for the running version', async () => {
+    const { installer, transaction } = await history()
+    const first = await transaction('0.3.10', '1.0.0')
+    const second = await transaction('0.3.11', '1.0.0')
+    const old = await transaction('0.3.9', '0.3.10')
+    await installer.cleanupBackups()
+    for (const item of [first, second, old])
+      expect((await fs.stat(item.candidate)).isDirectory()).toBe(true)
+  })
+
+  it('preserves active, failed, ambiguous, redirected and untrusted transactions', async () => {
+    const { installer, transaction, root } = await history()
+    await transaction('0.3.10', '1.0.0')
+    const previous = () => transaction('0.3.9', '0.3.10')
+    const pending = await previous()
+    await fs.unlink(join(pending.receipt, 'result.json'))
+    const failed = await previous()
+    await failed.write('result', { status: 'recovery_required' })
+    const other = await previous()
+    await other.write('transaction', { ...other.data, targetPath: join(root, 'Other.app') })
+    const redirect = await previous()
+    await redirect.write('transaction', { ...redirect.data, candidatePath: other.candidate })
+    const invalid = await previous()
+    await invalid.write('started', { nonce: invalid.data.nonce, pid: 28, version: '0.3.10' })
+    const exposed = await previous()
+    await fs.chmod(exposed.stage, 0o755)
+    const linked = await previous()
+    await fs.rename(linked.stage, join(root, 'elsewhere'))
+    await fs.symlink(join(root, 'elsewhere'), linked.stage)
+    const future = await transaction('1.0.0', '1.1.0')
+    await installer.cleanupBackups()
+    for (const item of [pending, failed, other, redirect, invalid, exposed, linked, future])
+      expect((await fs.stat(item.candidate)).isDirectory()).toBe(true)
+  })
+
+  it('only removes cancelled staging copies after worker exit and before any commit', async () => {
+    const { installer, transaction } = await history()
+    await transaction('0.3.10', '1.0.0')
+    const cancelled = await transaction('0.3.9', '0.3.10', true)
+    const committed = await transaction('0.3.9', '0.3.10', true)
+    await committed.write('commit', { nonce: committed.data.nonce })
+    await installer.cleanupBackups()
+    expect((await fs.stat(cancelled.candidate)).isDirectory()).toBe(true)
+    const probe = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('worker exited'), { code: 'ESRCH' })
+    })
+    await installer.cleanupBackups()
+    expect(probe).toHaveBeenCalledWith(process.pid, 0)
+    await expect(fs.stat(cancelled.stage)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect((await fs.stat(committed.candidate)).isDirectory()).toBe(true)
   })
 })
