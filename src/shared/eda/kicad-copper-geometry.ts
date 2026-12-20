@@ -335,11 +335,18 @@ export function padShape(
   return { kind: 'polygon', points: padOutline(center, pad) }
 }
 
-// A copper span is a closed capsule. Use the same distance calculation for
-// point-like items (a == b) and full tracks, including perpendicular crossings.
 export const contactEpsilon = 1e-6
+// KiCad requires overlap for finite-width copper against a chamfered
+// outline. An exact tangent is open, a 1 nm overlap is connected. Keep
+// the small lobes formed by adjacent cuts wider than half a side: KiCad
+// also connects copper landing there. Only cancel floating-point noise.
+export function copperContact(shape: ClearanceShape, distance: number, radius: number) {
+  if (shape.kind === 'polygon' && shape.corners && radius > 0) return distance < radius - 1e-10
+  return distance <= radius + contactEpsilon
+}
+
 export function touches(shape: ClearanceShape, a: Point, b: Point, radius: number) {
-  return distanceTo(shape, a, b) <= radius + contactEpsilon
+  return copperContact(shape, distanceTo(shape, a, b), radius)
 }
 export function crossingPoint(a: Point, b: Point, c: Point, d: Point): Point | undefined {
   if (!segmentsIntersect(a, b, c, d)) return

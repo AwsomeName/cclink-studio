@@ -37,6 +37,30 @@ it.each([false, true])('refuses a replaced file at save readback (force=%s)', as
       status: 'conflict',
       snapshot: { dirty: true, externalChange: true, text: local.text, lastSave: null },
     })
+    // Undo before the first disk check. A subsequent external write also
+    // invalidates the cached stamp while the user is at the saved baseline.
+    const baseline = service.undo(path)
+    expect(baseline).toMatchObject({
+      text: SMALL_SCHEMATIC,
+      dirty: false,
+      externalChange: true,
+      canRedo: true,
+    })
+    expect(await service.poll(path, baseline.revision, access)).toBeNull()
+    await writeFile(path, external + '\n')
+    expect(await service.checkDisk(path, access)).toMatchObject({
+      text: SMALL_SCHEMATIC,
+      externalChange: true,
+      canRedo: true,
+      review: null,
+    })
+    expect(service.redo(path)).toMatchObject({
+      text: local.text,
+      dirty: true,
+      externalChange: true,
+    })
+    expect(await readFile(path, 'utf8')).toBe(external + '\n')
+    await writeFile(path, external)
     expect(await service.poll(path, local.revision, access)).toMatchObject({ externalChange: true })
     const next = edit('33k')
     expect((await service.save(path, false, access)).status).toBe('conflict')

@@ -491,13 +491,12 @@ export class PnsRouter {
           options.push(points)
       }
     }
-    // A single enclosing hull can clear both sides of an arc at once.
-    // When an endpoint lies in its concavity, walk the contacted sections
-    // instead. Never subdivide arcs merely to score a speculative path.
+    // Keep both ways around an arc. The enclosing hull can clear both
+    // crossings at once, but its chord can close a corridor near an end.
+    // Only split the obstacle being walked, never speculative cost probes.
     for (const shape of hit.shapes) {
-      const before = options.length
       walk(shape)
-      if (shape.kind === 'arc' && options.length === before) {
+      if (shape.kind === 'arc') {
         for (const part of walkSections(shape))
           if (
             distanceTo(part, hit.copper.a, hit.copper.b) <=

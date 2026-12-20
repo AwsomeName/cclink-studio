@@ -91,7 +91,8 @@ const DEFAULT_CLASS: NetClassRules = {
 const DEFAULT_MINIMUMS: BoardMinimums = {
   clearance: 0,
   trackWidth: 0,
-  copperEdgeClearance: 0,
+  // KiCad 10's board setup without a project. An explicit zero overrides it.
+  copperEdgeClearance: 0.5,
   holeClearance: 0,
   holeToHole: 0,
   viaDiameter: 0,

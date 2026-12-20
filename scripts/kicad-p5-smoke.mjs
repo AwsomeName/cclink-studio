@@ -74,11 +74,19 @@ for (const name of [
   'arc-short',
   'arc-walk',
   'arc-across',
+  'arc-edge',
+  'tangent-drag',
+  'tangent-lock',
   'default-cut',
   'wide-cut',
   'cut-zone',
 ])
   await writeFile(join(project, name + '.kicad_pcb'), await readCase(name))
+await writeFile(join(project, 'edge-project.kicad_pcb'), await readCase('arc-edge'))
+await writeFile(
+  join(project, 'edge-project.kicad_pro'),
+  JSON.stringify({ board: { design_settings: { rules: { min_copper_edge_clearance: 0.5 } } } }),
+)
 const blocked = [
   ['locked-oval', 10, 23, 8, 23, /锁定连接/],
   ['contact-arc', 12, 25, 12, 28, /断开网络 DQ0/],
@@ -505,6 +513,51 @@ try {
   await page.keyboard.press('Meta+z')
   await waitFor(async () => (await memory(widePath)) === wide, 'wide cut undo')
   pass('60% chamfer does not pick up a disconnected locked track')
+  await openBoard('tangent-drag.kicad_pcb')
+  const tangentRevision = await revision()
+  const disconnected = async () => (await page.locator('body').innerText()).includes('断开网络 DQ0')
+  for (const mode of ['shove', 'walk', 'highlight']) {
+    await waitFor(async () => !(await disconnected()), 'previous protection message cleared')
+    await board.getByLabel('布线模式').selectOption(mode)
+    await dragPad(7.85, 15, 5.85, 15)
+    await waitFor(disconnected, mode + ' blocks a disconnected tangent')
+    assert.equal(await revision(), tangentRevision)
+    assert.equal(await verifyDrop('tangent-drag', 0, []), await readCase('tangent-drag'))
+    pass(mode + ' protects the true connection beside adjacent 60% chamfers')
+  }
+  await openBoard('tangent-lock.kicad_pcb')
+  const tangentPath = join(project, 'tangent-lock.kicad_pcb')
+  const originalCut = await readCase('tangent-lock')
+  const movedCut = originalCut.replace('(at 10 15)', '(at 8 15)')
+  await dragPad(10, 15, 8, 15)
+  await waitFor(
+    async () => (await memory(tangentPath)) === movedCut,
+    'locked tangent stays stationary',
+  )
+  assert.equal(await verifyDrop('tangent-lock', 1, []), movedCut)
+  pass('adjacent chamfers allow moving a pad past a disconnected locked tangent')
+  // Force another disk check after undo, irrespective of the normal polling interval.
+  const outside = originalCut.replace('"A2"', '"A200"')
+  await writeFile(tangentPath, outside)
+  const status = await page.evaluate(
+    async (path) => (await window.cclinkStudio.eda.saveDocument(path, false)).status,
+    tangentPath,
+  )
+  assert.equal(status, 'conflict')
+  await board.focus()
+  await page.keyboard.press('Meta+z')
+  await waitFor(async () => (await memory(tangentPath)) === originalCut, 'undo after save conflict')
+  await writeFile(tangentPath, outside + '\n')
+  const afterPoll = await page.evaluate(
+    (path) => window.cclinkStudio.eda.checkDocumentDisk(path),
+    tangentPath,
+  )
+  assert.equal(afterPoll.text, originalCut)
+  assert(afterPoll.externalChange && afterPoll.canRedo)
+  await page.keyboard.press('Meta+Shift+z')
+  await waitFor(async () => (await memory(tangentPath)) === movedCut, 'redo after external poll')
+  assert.equal(await readFile(tangentPath, 'utf8'), outside + '\n')
+  pass('conflict, keyboard undo, repeated external change and keyboard redo preserve both versions')
   await openBoard('cut-zone.kicad_pcb')
   const flightCount = async (n) =>
     (await board.locator('.sch-status').innerText()).includes('· ' + n + ' 条飞线')
@@ -554,9 +607,11 @@ try {
     'arc undo',
   )
   pass('KiCad short marked at the apex of the moved arc and cleared on undo')
-  for (const [name, x, y] of [
+  for (const [name, x, y, endY = y] of [
     ['arc-walk', 28, 24.4],
     ['arc-across', 38, 22],
+    ['arc-edge', 28, 24.4, 27],
+    ['edge-project', 28, 24.4, 27],
   ]) {
     await openBoard(name + '.kicad_pcb')
     for (const mode of ['walk', 'shove']) {
@@ -566,10 +621,10 @@ try {
       await page.keyboard.press('x')
       await clickAt({ x: 22, y })
       await waitFor(async () => (await hint.innerText()).includes('布线 GND'), 'arc walk start')
-      await clickAt({ x, y })
+      await clickAt({ x, y: endY })
       await checkEdit(
         join(project, name + '.kicad_pcb'),
-        await readCase(name),
+        await readCase(name === 'edge-project' ? 'arc-edge' : name),
         name + '-' + mode,
         /\(segment\s/,
       )

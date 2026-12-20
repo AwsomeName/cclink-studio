@@ -8,7 +8,8 @@ import { ClearanceIndex, checkCopperBatch, type NewCopper } from '../../shared/e
 import { parseKicadBoard } from '../../shared/eda/kicad-pcb'
 import { computeBoardConnectivity } from '../../shared/eda/kicad-pcb-connectivity'
 import { applyBoardEditsWithChange, planFootprintMove } from '../../shared/eda/kicad-pcb-edit'
-import { PnsRouter } from '../../shared/eda/kicad-pns'
+import { PnsRouter, posture } from '../../shared/eda/kicad-pns'
+import { lineLength } from '../../shared/eda/kicad-pns-geometry'
 import { parseBoardRules } from '../../shared/eda/kicad-rules'
 import { applyBackward, applyForward } from '../../shared/eda/text-change'
 
@@ -19,7 +20,13 @@ const fixture = (name: string) =>
     'utf8',
   )
 const cli = process.env.KICAD_CLI
-function verify(text: string, opens = 0, violations: string[] = [], refill = false) {
+function verify(
+  text: string,
+  opens = 0,
+  violations: string[] = [],
+  refill = false,
+  project?: string,
+) {
   expect(computeBoardConnectivity(parseKicadBoard(text)).ratsnest).toHaveLength(opens)
   if (!cli || !existsSync(cli)) return
   const dir = mkdtempSync(join(tmpdir(), 'kicad-copper-'))
@@ -27,6 +34,7 @@ function verify(text: string, opens = 0, violations: string[] = [], refill = fal
     const file = join(dir, 'probe.kicad_pcb'),
       out = join(dir, 'report.json')
     writeFileSync(file, text)
+    if (project) writeFileSync(join(dir, 'probe.kicad_pro'), project)
     execFileSync(
       cli,
       [
@@ -45,12 +53,13 @@ function verify(text: string, opens = 0, violations: string[] = [], refill = fal
       },
     )
     const report = JSON.parse(readFileSync(out, 'utf8'))
-    if (refill)
-      expect(
-        computeBoardConnectivity(parseKicadBoard(readFileSync(file, 'utf8'))).ratsnest,
-      ).toHaveLength(opens)
     expect(report.unconnected_items).toHaveLength(opens)
     expect(report.violations.map((v: { type: string }) => v.type)).toEqual(violations)
+    if (refill) {
+      const refilled = parseKicadBoard(readFileSync(file, 'utf8'))
+      expect(computeBoardConnectivity(refilled).ratsnest).toHaveLength(opens)
+      return refilled
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -339,4 +348,138 @@ it('translates a dense 2000-way crossing without constructing pairwise adjacency
   ])
   expect(applyBackward(edited.text, edited.change)).toBe(source)
   verify(edited.text)
+}, 60000)
+
+it('does not let a tangent to two 60% cuts hide a broken connection in any drag mode', () => {
+  const source = fixture('tangent-drag')
+  const board = parseKicadBoard(source)
+  const third = board.footprints.find((f) => f.reference === 'A3')!
+  const move = { op: 'move_footprint' as const, uuids: [third.uuid], dx: -2, dy: 0 }
+  verify(source)
+  const destination = {
+    ...board,
+    footprints: board.footprints.map((f) =>
+      f === third ? { ...f, at: { x: f.at.x - 2, y: f.at.y } } : f,
+    ),
+  }
+  const plan = planFootprintMove(board, move.uuids, move.dx, 0)
+  expect(() => applyBoardEditsWithChange(source, [move])).toThrow('DQ0')
+  for (const mode of ['walk', 'shove'] as const) {
+    const follow = new PnsRouter(destination, rules).followPads(plan.tracks, [], mode)
+    expect(follow).not.toBeNull()
+    expect(() =>
+      applyBoardEditsWithChange(source, [move, { op: 'reshape_copper', ...follow! }]),
+    ).toThrow('DQ0')
+  }
+  // The formerly accepted result kept the trace on A3 but separated A1.
+  verify(source.replaceAll('7.85 15', '5.85 15'), 1)
+}, 60000)
+
+it('distinguishes a locked tangent from 1 nm of copper across adjacent chamfers', () => {
+  const source = fixture('tangent-lock')
+  const move = {
+    op: 'move_footprint' as const,
+    uuids: [parseKicadBoard(source).footprints[0].uuid],
+    dx: -2,
+    dy: 0,
+  }
+  for (const text of [source, source.replace('start 12 14.5', 'start 11.75 14.5')]) {
+    verify(text, 1)
+    const step = applyBoardEditsWithChange(text, [move])
+    expect(step.text).toBe(text.replace('(at 10 15)', '(at 8 15)'))
+    expect(applyBackward(step.text, step.change)).toBe(text)
+    verify(step.text, 1)
+  }
+  for (const y of ['14.500001', '14.8']) {
+    const contact = source.replaceAll('14.5', y)
+    verify(contact)
+    expect(() => applyBoardEditsWithChange(contact, [move])).toThrow('锁定')
+  }
+}, 60000)
+
+const projectEdge = (value: number) =>
+  JSON.stringify({ board: { design_settings: { rules: { min_copper_edge_clearance: value } } } })
+
+it('uses KiCad’s standalone board edge clearance but respects an explicit zero', () => {
+  const trace = {
+    type: 'track' as const,
+    layers: ['F.Cu'],
+    net: 'GND',
+    radius: 0.1,
+    a: { x: 10, y: 4.49 },
+    b: { x: 30, y: 4.49 },
+  }
+  const bare = head + ')'
+  const probe = (project: string | null) =>
+    new ClearanceIndex(parseKicadBoard(bare), parseBoardRules(project, null)).check(trace)
+  expect(probe(null)[0]).toMatchObject({ kind: 'edge', required: 0.5 })
+  expect(probe(projectEdge(0))).toEqual([])
+  const withTrace = applyBoardEditsWithChange(bare, [
+    {
+      op: 'add_route',
+      net: trace.net,
+      width: 0.2,
+      runs: [{ layer: 'F.Cu', points: [trace.a, trace.b] }],
+      vias: [],
+    },
+  ]).text
+  verify(withTrace, 0, ['copper_edge_clearance'])
+  verify(withTrace, 0, [], false, projectEdge(0))
+}, 60000)
+
+it.each(['walk', 'shove'] as const)(
+  'can %s past the end of a locked arc beside a board edge',
+  (mode) => {
+    const source = fixture('arc-edge'),
+      board = parseKicadBoard(source)
+    const from = { x: 22, y: 24.4 },
+      to = { x: 28, y: 27 }
+    const line = { net: 'GND', layer: 'F.Cu', width: 0.2, points: posture(from, to) }
+    for (const project of [undefined, projectEdge(0.5)]) {
+      const routed = new PnsRouter(board, parseBoardRules(project ?? null, null)).route(line, mode)
+      expect(routed.problems).toEqual([])
+      expect(routed.points.at(-1)).toEqual(to)
+      expect(lineLength(routed.points)).toBeLessThan(11)
+      expect(routed.changes).toEqual({ tracks: [], vias: [] })
+      const result = applyBoardEditsWithChange(source, [
+        {
+          op: 'add_route',
+          net: line.net,
+          width: line.width,
+          runs: [{ layer: line.layer, points: routed.points }],
+          vias: [],
+        },
+      ])
+      verify(result.text, 0, [], false, project)
+      expect(applyBackward(result.text, result.change)).toBe(source)
+    }
+  },
+  60000,
+)
+
+it('bounds long pad checks against a comb fill before and after a KiCad refill', () => {
+  const points = ['(xy 11.3 10)']
+  for (let i = 0; i < 150; i++) {
+    const x = 11.3 + i * 0.4
+    points.push(
+      `(xy ${x.toFixed(1)} 160) (xy ${(x + 0.2).toFixed(1)} 160) (xy ${(x + 0.2).toFixed(1)} 10) (xy ${(x + 0.4).toFixed(1)} 10)`,
+    )
+  }
+  points.push('(xy 71.3 8) (xy 11.3 8)')
+  const source = fixture('cut-zone')
+    .replace('(at 10 15)', '(at 10 85)')
+    .replace('(size 4 4)', '(size 2 150)')
+    .replace('(at 30 15)', '(at 30 9)')
+    .replace('(end 62 32)', '(end 185 190)')
+    .replaceAll('(xy 11.8 14.8) (xy 31 14.8) (xy 31 15.2) (xy 11.8 15.2)', points.join(' '))
+  const check = (board: ReturnType<typeof parseKicadBoard>) => {
+    expect(board.zones[0].filled[0].points.length).toBeGreaterThan(600)
+    const start = performance.now()
+    const result = computeBoardConnectivity(board)
+    expect(performance.now() - start).toBeLessThan(250)
+    expect(result.ratsnest).toHaveLength(1)
+  }
+  check(parseKicadBoard(source))
+  const filled = verify(source, 1, [], true)
+  if (filled) check(filled)
 }, 60000)

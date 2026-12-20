@@ -7,6 +7,7 @@
 import {
   arcContacts,
   copperArc,
+  copperContact,
   distanceFromArc,
   contactEpsilon,
   visitCopperCells,
@@ -211,12 +212,13 @@ function polygonIndex(polygon: Point[]) {
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
     const a = polygon[i]
     const b = polygon[j]
+    const edge: [Point, Point] = [a, b]
     const from = Math.floor((Math.min(a.y, b.y) - minY) / band)
     const to = Math.floor((Math.max(a.y, b.y) - minY) / band)
     for (let index = from; index <= to; index += 1) {
       const bucket = bands.get(index)
-      if (bucket) bucket.push([a, b])
-      else bands.set(index, [[a, b]])
+      if (bucket) bucket.push(edge)
+      else bands.set(index, [edge])
     }
   }
   const inside = (point: Point) => {
@@ -238,12 +240,16 @@ function polygonIndex(polygon: Point[]) {
   const hitsPad = (pad: Conductor) => {
     if (inside(pad.anchors[0])) return true
     const { minX, maxX, minY: top, maxY: bottom } = pad.box
-    for (
-      let i = Math.floor((top - minY - contactEpsilon) / band);
-      i <= Math.floor((bottom - minY + contactEpsilon) / band);
-      i++
-    ) {
-      for (const [a, b] of bands.get(i) ?? []) {
+    // Every band crossed by a long edge references the same pair. Test
+    // that edge only once, even for a pad spanning hundreds of bands.
+    const first = Math.floor((top - minY - contactEpsilon) / band)
+    const last = Math.floor((bottom - minY + contactEpsilon) / band)
+    const seen = new Set<[Point, Point]>()
+    for (let i = first; i <= last; i++) {
+      for (const edge of bands.get(i) ?? []) {
+        if (seen.has(edge)) continue
+        seen.add(edge)
+        const [a, b] = edge
         if (
           Math.min(a.x, b.x) > maxX + contactEpsilon ||
           Math.max(a.x, b.x) < minX - contactEpsilon
@@ -359,21 +365,28 @@ function padConductors(footprint: PcbFootprint, copper: string[]) {
   for (const item of placed) {
     if (!item.pad.net || item.pad.type === 'np_thru_hole') continue
     const reach = Math.hypot(item.pad.size.x, item.pad.size.y) / 2
+    const shape = shapeOf(item)
+    // A diagonal-sized square for a long, thin pad visits remote islands.
+    // Include the true extrema of the remaining rounded corners as well.
+    const box =
+      shape.kind === 'polygon' && shape.corners
+        ? boxOf([...shape.points, ...shape.corners.flatMap((arc) => arc.points)], 0)
+        : {
+            minX: item.center.x - reach,
+            minY: item.center.y - reach,
+            maxX: item.center.x + reach,
+            maxY: item.center.y + reach,
+          }
     conductors.push({
       key: `pad:${footprint.uuid}:${item.pad.number}:${item.pad.uuid}`,
       net: item.pad.net,
       zone: false,
       layers: item.layers,
       anchors: [item.center],
-      shape: shapeOf(item),
+      shape,
       edge: padEdge(item),
       placed: item,
-      box: {
-        minX: item.center.x - reach,
-        minY: item.center.y - reach,
-        maxX: item.center.x + reach,
-        maxY: item.center.y + reach,
-      },
+      box,
     })
   }
   return { conductors, placed }
@@ -441,7 +454,7 @@ function zoneConductors(zone: PcbZone): Conductor[] {
 }
 
 function overlap(a: ClearanceShape, b: ClearanceShape): boolean {
-  if (a.kind === 'arc') return distanceFromArc(a, b) <= a.radius + contactEpsilon
+  if (a.kind === 'arc') return copperContact(b, distanceFromArc(a, b), a.radius)
   if (b.kind === 'arc') return overlap(b, a)
   if (a.kind === 'capsule') return touches(b, a.a, a.b, a.radius)
   if (a.kind === 'circle') return touches(b, a.center, a.center, a.radius)

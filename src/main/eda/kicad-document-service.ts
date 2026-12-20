@@ -1213,7 +1213,10 @@ export class KicadDocumentService {
     if (document.writing || revision !== document.revision) return this.toSnapshot(document)
     document.diskStamp = stamp
     if (disk.hash === document.savedHash) return this.toSnapshot(document)
-    if (document.text !== document.savedText) {
+    // Undo can return to the saved baseline while a conflict is unresolved.
+    // A poll must not adopt the other writer's text and erase local redo.
+    // Only an explicit reload or successful save resolves the conflict.
+    if (document.externalChange || document.text !== document.savedText) {
       if (!document.externalChange) {
         document.externalChange = true
         document.revision += 1
