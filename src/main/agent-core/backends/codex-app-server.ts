@@ -422,17 +422,22 @@ export class CodexAppServer {
     const stage = this.diagnostic.stage
     const id = ++this.sequence
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject(
-          new CodexRuntimeError(
-            'CODEX_REQUEST_TIMEOUT',
-            `Codex 请求超时：${method}`,
-            ['thread', 'tools', 'turn'].includes(stage) ? 'run-failed' : 'start-failed',
-            stage,
-          ),
-        )
-      }, this.requestTimeoutMs)
+      const timer = setTimeout(
+        () => {
+          this.pending.delete(id)
+          reject(
+            new CodexRuntimeError(
+              'CODEX_REQUEST_TIMEOUT',
+              `Codex 请求超时：${method}`,
+              ['thread', 'tools', 'turn'].includes(stage) ? 'run-failed' : 'start-failed',
+              stage,
+            ),
+          )
+        },
+        method === 'command/exec' && typeof params.timeoutMs === 'number'
+          ? Math.max(this.requestTimeoutMs, params.timeoutMs + 5000)
+          : this.requestTimeoutMs,
+      )
       this.pending.set(id, {
         resolve: (value) => resolve(value as T),
         reject,

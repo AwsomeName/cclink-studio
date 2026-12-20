@@ -1,5 +1,6 @@
 import { EdaToolModule } from '../mcp/modules/eda'
 import { edaIpcEvents } from '../../shared/ipc/eda'
+import { workspaceCommandModule } from '../agent-core/tools/workspace-command'
 import { ownerCodexCommand } from '../agent-core/tools/owner-codex-command'
 import { VideoToolModule } from '../mcp/modules/video'
 import { startBrowserAutomation, stopBrowserAutomation } from './browser-automation'
@@ -58,6 +59,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
   try {
     runtime.toolHost = new McpToolHost(runtime.permissionManager)
     runtime.toolHost.registerModule(ownerCodexCommand)
+    runtime.toolHost.registerModule(workspaceCommandModule)
     runtime.cclinkRemoteService?.setToolAuthorizationHost(runtime.toolHost)
   } catch (error) {
     runtime.toolHost = null

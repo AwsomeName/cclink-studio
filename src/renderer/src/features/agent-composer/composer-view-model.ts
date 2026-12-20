@@ -12,7 +12,7 @@ export const PERMISSION_MODE_OPTIONS: PermissionModeOption[] = [
   {
     value: 'auto',
     label: '自动（AI 自评）',
-    description: '常规操作直接放行，有风险的由 AI 审核，不再逐次问你',
+    description: '常规操作直接放行，有风险的由 AI 审核。本机 Codex 工作区命令可转本人确认',
     color: '#22c55e',
   },
   {

@@ -38,7 +38,8 @@ export function codexPermissionFacts(
     value.permissions.startsWith('studio-owner-') &&
     config['permissions.' + value.permissions]
   const requestedSandbox = deskProfile
-    ? config['features.shell_tool'] === true
+    ? record(record(record(deskProfile).filesystem)[':workspace_roots'])['.'] === 'write' ||
+      config['features.shell_tool'] === true
       ? 'workspace-write'
       : 'read-only'
     : value.sandbox

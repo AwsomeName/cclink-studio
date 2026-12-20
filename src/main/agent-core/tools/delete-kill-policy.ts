@@ -112,6 +112,7 @@ export function deleteKillReasonFor(
       return '删除类操作（卸载设备应用）需要逐次确认'
     case 'cad_clear_cache':
       return '删除类操作（清理 CAD 预览缓存）需要逐次确认'
+    case 'workspace_command':
     case 'owner_command':
     case 'Bash': {
       const command = params?.command

@@ -9133,6 +9133,8 @@ summary.agent-panel-activity-heading {
 .confirmation-params {
   font-family: 'SF Mono', 'Menlo', monospace;
   font-size: 10px;
+  white-space: pre-wrap;
+  min-width: 0;
 }
 
 .confirmation-actions {

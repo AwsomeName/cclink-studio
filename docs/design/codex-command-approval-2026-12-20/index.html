@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Studio · 命令审批交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f2f4f7;
+      color: #202831;
+      font:
+        14px/1.65 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    button {
+      font: inherit;
+      color: inherit;
+      background: white;
+      cursor: pointer;
+      border: 1px solid #ced6de;
+      border-radius: 6px;
+      padding: 5px 13px;
+    }
+    button:hover {
+      background: #eef4fb;
+    }
+    button:focus-visible,
+    summary:focus-visible {
+      outline: 3px solid #6daef1;
+      outline-offset: 2px;
+    }
+    main {
+      max-width: 1040px;
+      margin: 5vh auto;
+      padding: 0 25px;
+    }
+    header,
+    nav,
+    .line,
+    .bar,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      justify-content: space-between;
+    }
+    h1 {
+      font-size: 19px;
+      margin: 0;
+    }
+    small,
+    .muted {
+      color: #606e7d;
+      font-size: 13px;
+    }
+    nav {
+      margin: 20px 0 12px;
+      gap: 6px;
+    }
+    nav button {
+      border-color: transparent;
+      background: transparent;
+      color: #536477;
+    }
+    nav [aria-pressed='true'] {
+      background: #e1ebfb;
+      color: #134f9b;
+      font-weight: 600;
+    }
+    nav button:last-child {
+      margin-left: auto;
+    }
+    section,
+    aside {
+      background: white;
+      border: 1px solid #d9dfe6;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    article {
+      display: grid;
+      grid-template-columns: minmax(0, 1.86fr) minmax(275px, 1fr);
+      gap: 15px;
+      align-items: start;
+    }
+    .bar {
+      padding: 12px 19px;
+      border-bottom: 1px solid #e7ebf0;
+      font-weight: 600;
+    }
+    .bar small {
+      margin-left: auto;
+      font-weight: 400;
+    }
+    .body {
+      padding: 22px;
+    }
+    .bubble {
+      margin: 0 0 22px auto;
+      border-radius: 12px 12px 2px 12px;
+      background: #edf3fc;
+      max-width: 89%;
+      width: fit-content;
+      padding: 10px 15px;
+    }
+    .logo {
+      background: #222e3c;
+      display: grid;
+      place-items: center;
+      color: white;
+      width: 23px;
+      height: 23px;
+      border-radius: 7px;
+      font: 700 13px monospace;
+    }
+    p {
+      margin: 10px 0 16px;
+    }
+    .card {
+      border: 1px solid #d6dee7;
+      border-radius: 9px;
+      padding: 16px;
+      margin: 12px 0 0;
+    }
+    .flag {
+      color: #835308;
+    }
+    .ok {
+      color: #087249;
+    }
+    .stop {
+      color: #b02c30;
+    }
+    .dot {
+      background: currentColor;
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+    pre,
+    code {
+      font:
+        13px/1.65 'SF Mono',
+        Menlo,
+        monospace;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      margin: 0;
+    }
+    pre {
+      background: #f5f7fa;
+      padding: 12px;
+      border-radius: 5px;
+      margin: 12px 0;
+      color: #233d5e;
+    }
+    summary {
+      color: #245ea0;
+      cursor: pointer;
+      list-style-position: inside;
+      font-size: 13px;
+    }
+    details {
+      margin-top: 12px;
+    }
+    details pre {
+      margin-bottom: 0;
+    }
+    footer {
+      border-top: 1px solid #e7ebf0;
+      padding-top: 14px;
+      margin-top: 14px;
+    }
+    .primary {
+      background: #2162bc;
+      color: white;
+      border-color: #2162bc;
+    }
+    .primary:hover {
+      background: #124a97;
+    }
+    footer small {
+      margin-left: auto;
+    }
+    .scope {
+      background: #fafbfd;
+      border-top: 1px solid #e9edf1;
+      padding: 12px 20px;
+      font-size: 12px;
+      color: #536477;
+    }
+    aside .body {
+      padding: 17px 19px;
+    }
+    aside code {
+      display: block;
+      font-size: 12px;
+      color: #385a82;
+    }
+    aside p {
+      font-size: 13px;
+      line-height: 1.6;
+      margin: 4px 0 8px;
+    }
+    aside h3 {
+      font-size: 13px;
+      margin: 0 0 6px;
+    }
+    aside .step {
+      border-left: 2px solid #dce4ee;
+      padding: 0 0 16px 15px;
+      position: relative;
+    }
+    aside .step:before {
+      content: '';
+      position: absolute;
+      top: 5px;
+      left: -5px;
+      border: 2px solid white;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #6985a5;
+    }
+    aside .step:last-of-type {
+      padding-bottom: 0;
+      border-color: transparent;
+    }
+    aside .step:last-of-type:before {
+      background: #286fc9;
+    }
+    aside details {
+      border-top: 1px solid #e7ebf0;
+      padding-top: 13px;
+    }
+    aside pre {
+      font-size: 12px;
+    }
+    .note {
+      font-size: 12px;
+      color: #647283;
+    }
+    textarea {
+      width: 100%;
+      border: 1px solid #a6bcd7;
+      padding: 10px;
+      border-radius: 6px;
+      margin-top: 10px;
+      color: inherit;
+      font: inherit;
+      resize: vertical;
+    }
+    @media (max-width: 780px) {
+      article {
+        grid-template-columns: 1fr;
+      }
+      main {
+        margin: 22px auto;
+        padding: 0 12px;
+      }
+      .body {
+        padding: 15px;
+      }
+      nav button {
+        padding: 5px 8px;
+      }
+      nav button:last-child {
+        margin-left: 0;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <h1>命令审批 <small>　交互原型</small></h1>
+      <small>模拟会话 · 不执行命令，不改变权限</small>
+    </header>
+    <nav aria-label="演示场景"></nav>
+    <article>
+      <section>
+        <div class="bar"><span class="logo">›_</span> 检查项目状态 <small>本机 Codex</small></div>
+        <div id="chat" class="body" aria-live="polite"></div>
+        <div class="scope">air-app　 /　当前工作空间　 ·　 自动（AI 自评）　 ·　 禁止联网</div>
+      </section>
+      <aside>
+        <div class="bar">本次命令诊断<small>脱敏预览</small></div>
+        <div class="body" id="log" aria-live="polite"></div>
+      </aside>
+    </article>
+    <p class="note">
+      上方可切换场景。右侧展示「完整诊断日志」中的对应记录，正式会话中只显示左侧内容。
+    </p>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const tabs = ['只读命令', '需要确认', '审核超时', '沙箱外重试', '执行出错']
+    const original = 'pwd; cat sszz.json; git status --short --branch | head -60; ls -a | head -80'
+    const commands = [
+      original,
+      'node scripts/check.js --report ./report.txt',
+      'node scripts/check.js --report ./report.txt',
+      'git fetch origin',
+      'cat missing.json',
+    ]
+    const questions = [
+      '查看项目配置、分支和文件列表。',
+      '检查项目，把报告放在工作区。',
+      '检查项目，把报告放在工作区。',
+      '更新远端分支信息。',
+      '查看 missing.json 的内容。',
+    ]
+    let index = 0,
+      status = '',
+      attempt = 0
+    const action = (key, title, primary = false) =>
+      '<button data-act="' +
+      key +
+      '" class="' +
+      (primary ? 'primary' : '') +
+      '">' +
+      title +
+      '</button>'
+    function select(i) {
+      index = i
+      attempt = 1
+      status = ['ok', 'wait', 'wait', 'blocked', 'failed'][i]
+      draw()
+    }
+    function draw() {
+      const i = index,
+        review = i === 1 || i === 2,
+        waiting = status === 'wait',
+        cmd = commands[i]
+      document.querySelector('nav').innerHTML =
+        tabs
+          .map(
+            (t, j) =>
+              '<button aria-pressed="' + (i === j) + '" data-tab="' + j + '">' + t + '</button>',
+          )
+          .join('') + action('reset', '重置场景')
+      const events = [],
+        add = (label, detail, code) => events.push({ label, detail, code })
+      add(
+        '收到命令',
+        '本机 Codex 请求在当前工作空间执行，原始调用与本轮匹配。',
+        'INITIAL_IN_SANDBOX',
+      )
+      const why =
+        i === 1
+          ? 'AI 未批准。脚本可能覆盖已有报告，尚未确认能否覆盖。'
+          : 'AI 审核超过 45 秒，未返回决定。'
+      if (review) {
+        add('独立审核', why, i === 1 ? 'AI_NOT_APPROVED' : 'AI_TIMEOUT')
+        if (attempt > 1)
+          add('上次确认已过期', '未执行。你已申请重新审核，此次使用新请求。', 'USER_TIMEOUT')
+        add('等待本人确认', '仅限当前命令，沙箱权限保持不变。', 'PENDING_USER')
+      } else add('自动放行', '符合当前权限规则，保持沙箱限制。', 'RULE_ALLOW')
+      let title = '',
+        detail = '',
+        buttons = '',
+        tone = 'flag',
+        extra = ''
+      if (waiting) {
+        title = '需要你确认这条命令'
+        detail = why + ' 允许后，这条脚本可在工作空间内写入文件，仍禁止联网和修改受保护目录。'
+        buttons =
+          action('allow', '仅允许这一次', true) +
+          action('deny', '拒绝') +
+          action('expire', '模拟超时')
+      } else if (status === 'expired') {
+        title = '确认已超时，命令未执行'
+        detail = '上一张卡已失效。重新申请会按当前权限再次审核。'
+        buttons = action('again', '重新申请', true)
+        add('确认超时', '60 秒内未收到答复，旧请求已失效。', 'USER_TIMEOUT')
+      } else if (status === 'denied') {
+        tone = 'stop'
+        title = '你拒绝了这条命令'
+        detail = '命令未执行。你可以说明希望保留的文件，再让 Agent 调整做法。'
+        add('本人拒绝', '用户点击了拒绝，未启动进程。', 'USER_DECLINED')
+      } else if (status === 'blocked' || status === 'draft') {
+        tone = 'stop'
+        title = '沙箱已阻止联网'
+        detail =
+          '首次执行无法连接远端。Codex 请求脱离沙箱重试，这会同时放宽文件保护。你可以先查看本地已保存的远端分支信息。'
+        add('首次执行受限', '网络访问被沙箱拦截。', 'SANDBOX_NETWORK_DENIED')
+        add(
+          'Studio 拦截重试',
+          '申请脱离沙箱，超出当前授权。原有保护保留。',
+          'UNSANDBOXED_RETRY_BLOCKED',
+        )
+        buttons =
+          status === 'draft'
+            ? action('local', '模拟发送', true) + action('back', '取消')
+            : action('draft', '改查本地分支…', true)
+        if (status === 'draft')
+          extra =
+            '<textarea readonly aria-label="待发送的新请求">只查询本地已保存的分支信息，不访问网络。请注明数据可能已过期。</textarea>'
+      } else if (status === 'local') {
+        tone = 'ok'
+        title = '已查询本地记录'
+        detail = '没有连接远端，以下内容可能已过期。'
+        extra = '<pre>origin/main</pre>'
+        add('新请求已完成', 'git branch -r 仅查询本地，未重试联网。', 'LOCAL_QUERY_COMPLETED')
+      } else if (status === 'failed') {
+        tone = 'stop'
+        title = '命令已获准，文件不存在'
+        detail = 'cat 已运行并返回退出码 1。请检查文件名或路径。'
+        add('执行出错', '文件不存在，退出码 1。', 'EXEC_FAILED')
+      } else {
+        tone = 'ok'
+        title = review ? '你已允许一次 · 执行完成' : '自动放行 · 执行完成'
+        detail = review
+          ? '报告已写入 report.txt。本次允许不会用于其他命令。'
+          : '已读取项目配置、Git 状态和目录列表。'
+        if (review) add('本人允许', '仅批准当前命令，未放宽沙箱。', 'USER_ALLOWED_ONCE')
+        add('执行完成', '命令退出码 0。', 'EXEC_COMPLETED')
+        extra =
+          '<details><summary>查看模拟输出</summary><pre>' +
+          (review
+            ? 'Report saved to report.txt'
+            : '~/Desktop/air-app\n{}\n## main...origin/main\n.\n..\n.git\nsszz.json') +
+          '</pre></details>'
+      }
+      $('chat').innerHTML =
+        '<div class="bubble">' +
+        questions[i] +
+        '</div><div class="line"><span class="logo">›_</span><strong>Codex</strong></div><div class="card"><div class="line ' +
+        tone +
+        '"><i class="dot"></i><strong>' +
+        title +
+        '</strong></div><pre>' +
+        (status === 'local' ? 'git branch -r' : cmd) +
+        '</pre><p>' +
+        detail +
+        '</p>' +
+        extra +
+        (buttons ? '<footer>' + buttons + '</footer>' : '') +
+        '</div>'
+      $('log').innerHTML =
+        events
+          .map(
+            (e) =>
+              '<div class="step"><h3>' +
+              e.label +
+              '</h3><p>' +
+              e.detail +
+              '</p><code>' +
+              e.code +
+              '</code></div>',
+          )
+          .join('') +
+        '<details><summary>查看日志摘要</summary><pre>run=demo-' +
+        i +
+        '\nitem=cmd-' +
+        attempt +
+        '\nmode=auto\npolicy=untrusted\nprofile=workspaceWrite\nnetwork=false\n' +
+        events.map((e, j) => '[' + (j + 1) + '] ' + e.code + ' ' + e.detail).join('\n') +
+        '</pre></details>'
+    }
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('button')
+      if (!b) return
+      if (b.dataset.tab != null) return select(+b.dataset.tab)
+      if (b.dataset.act === 'reset') return select(index)
+      if (b.dataset.act === 'again') attempt++
+      status = {
+        allow: 'ok',
+        deny: 'denied',
+        again: 'wait',
+        expire: 'expired',
+        draft: 'draft',
+        local: 'local',
+        back: 'blocked',
+      }[b.dataset.act]
+      draw()
+    })
+    select(0)
+  </script>
+</html>

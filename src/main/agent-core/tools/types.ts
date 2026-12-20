@@ -43,6 +43,12 @@ export interface MachineAccessGrant {
 
 /** 单轮 MCP 调用的宿主归属；工具不得用当前可见项目覆盖这里的来源。 */
 export interface ToolExecutionContext {
+  /** Issued only for an interactive, sandboxed local Codex run. */
+  workspaceCommands?: {
+    run(
+      input: import('./workspace-command').WorkspaceCommand,
+    ): Promise<import('./workspace-command').WorkspaceCommandResult>
+  }
   /** Assigned by OwnerRuntime only; binds this worker run to its responsible Bot. */
   ownerExecutionId?: string
   /** This turn includes mounted resources or external research results. */

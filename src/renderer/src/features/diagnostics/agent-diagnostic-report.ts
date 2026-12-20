@@ -459,7 +459,18 @@ function messageToEvents(message: AgentMessage): TimelineEvent[] {
   return message.content.map((block) => ({
     timestamp: message.timestamp,
     kind: blockKind(block),
-    summary: blockSummary(block),
+    summary:
+      block.type === 'tool_result' &&
+      block.is_error &&
+      !block.content.trim() &&
+      message.content.some(
+        (use) =>
+          use.type === 'tool_use' &&
+          use.id === block.tool_use_id &&
+          use.name === 'commandExecution',
+      )
+        ? block.tool_use_id + ' 历史记录未保留失败或拒绝原因'
+        : blockSummary(block),
   }))
 }
 
@@ -503,8 +514,12 @@ function blockKind(block: ContentBlock): string {
 function blockSummary(block: ContentBlock): string {
   switch (block.type) {
     case 'tool_use':
+      if (block.name === 'workspace_command' || block.name === 'workspace_process')
+        return block.name + ' ' + block.id + '（已隐藏参数）'
       return `${block.name} ${safeJson(redactDiagnosticValue(block.name, block.input))}`
     case 'tool_result':
+      if (block.content.startsWith('命令审批 · '))
+        return block.tool_use_id + ' ' + block.content.split('\n', 1)[0]
       return `${block.tool_use_id} ${block.is_error ? 'error' : 'ok'} ${block.content}`
     case 'thinking':
       return block.thinking

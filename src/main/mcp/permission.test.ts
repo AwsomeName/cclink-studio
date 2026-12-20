@@ -272,6 +272,40 @@ describe('PermissionManager confirmation IPC boundary', () => {
 })
 
 describe('PermissionManager.requestDecision', () => {
+  it('expires a late click before the timer runs and never carries it into the next request', async () => {
+    vi.useFakeTimers()
+    try {
+      const send = vi.fn()
+      const manager = new PermissionManager({
+        isDestroyed: () => false,
+        webContents: { send },
+      } as unknown as Electron.BrowserWindow)
+      manager.setMode('categorized')
+      const input = {
+        toolName: 'workspace_command',
+        params: { command: 'pwd' },
+        riskLevel: 'write' as const,
+        allowAlways: false,
+      }
+      const old = manager.requestCommandDecision(input)
+      const id = send.mock.calls[0][1].id
+      vi.setSystemTime(Date.now() + 61_000)
+      manager.resolveConfirmation(id, true, true)
+      await expect(old).resolves.toBe('timeout')
+      expect(send.mock.calls[1][1].ids).toEqual([id])
+      expect(manager.needsConfirmation(input.toolName, undefined)).toBe(true)
+      const retry = manager.requestCommandDecision(input)
+      const next = send.mock.calls[2][1].id
+      expect(next).not.toBe(id)
+      manager.resolveConfirmation(id, true)
+      manager.resolveConfirmation(next, false)
+      await expect(retry).resolves.toBe('denied')
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('reports a timeout separately and removes the card', async () => {
     vi.useFakeTimers()
     const send = vi.fn()

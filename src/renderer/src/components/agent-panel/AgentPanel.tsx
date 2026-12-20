@@ -1,3 +1,4 @@
+import { commandNotice } from './command-notice'
 import { ProjectConversation } from './project-conversation'
 import { describeManagedRuntime } from '../../features/agent-composer/managed-runtime-options'
 import { getConversationActivity } from '../../features/agent-conversations/activity'
@@ -1163,7 +1164,7 @@ export function LocalAgentPanelController({
 
   const permissionModels: AgentPanelPermissionModel[] = pendingConfirmations.map((request) => ({
     id: request.id,
-    title: 'Agent 请求执行操作',
+    title: request.toolName.startsWith('workspace_') ? '需要你确认这条命令' : 'Agent 请求执行操作',
     rows: [
       { label: '操作', value: request.toolName },
       ...request.summary,
@@ -1173,7 +1174,7 @@ export function LocalAgentPanelController({
     actions: [
       {
         id: 'approve',
-        label: '允许',
+        label: request.toolName.startsWith('workspace_') ? '仅允许这一次' : '允许',
         tone: 'approve' as const,
         onInvoke: () => void handleConfirmApprove(request.id, false),
       },
@@ -1247,6 +1248,12 @@ export function LocalAgentPanelController({
             : undefined,
         context: { activeWorkspaceRef, scope, activeTab, tabs, editorFiles },
         notices: [
+          ...(!loading && !input && !activeConversation.archivedAt
+            ? commandNotice(messages, (text) => {
+                setInput(text, activeConversationId)
+                requestAnimationFrame(() => inputRef.current?.focus())
+              })
+            : []),
           ...(contextCompaction.status === 'failed'
             ? [
                 {

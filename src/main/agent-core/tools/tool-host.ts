@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { ToolModule, ToolDefinition, ToolAnnotations, ToolExecutionContext } from './types.js'
+import { commandReport, isWorkspaceCommand, type WorkspaceCommandResult } from './workspace-command'
 import { MIND_RECORD_FILE } from '../../../shared/personal-mind'
 import {
   AgentToolAuthorizationBroker,
@@ -517,6 +518,12 @@ export class McpToolHost {
       }
     }
 
+    const command = !!context.workspaceCommands && isWorkspaceCommand(toolName)
+    const start = Date.now()
+    const mode = command ? this.permissionManager.getMode?.() : undefined
+    const trace = () =>
+      `命令审批 · ${mode} · workspaceWrite · network=false · run=${context.agentRunId ?? '-'} · ${Date.now() - start}ms · `
+    let granted = ''
     try {
       // 权限检查
       const toolDef = module.tools.find((t) => t.name === toolName)
@@ -540,7 +547,8 @@ export class McpToolHost {
           content: [
             {
               type: 'text' as const,
-              text: authorization.reason ?? `工具授权被拒绝: ${toolName}`,
+              text:
+                (command ? trace() : '') + (authorization.reason ?? `工具授权被拒绝: ${toolName}`),
             },
           ],
           isError: true,
@@ -549,6 +557,7 @@ export class McpToolHost {
       if (this.cancelledToolSessions.has(context)) return cancelledToolResult()
 
       if (fullLocal && !this.hasFullLocalAccess(context)) throw Error('完全访问已关闭，请重新操作')
+      if (command) granted = authorization.reason ?? 'RULE_ALLOW 规则自动放行'
       const result = await module.execute(toolName, args, {
         ...callContext,
         ...(authorization.confirmationGranted ? { confirmationGranted: true } : {}),
@@ -563,6 +572,14 @@ export class McpToolHost {
           : {}),
       })
       if (this.cancelledToolSessions.has(context)) return cancelledToolResult()
+      if (command) {
+        const execution = result as WorkspaceCommandResult
+        const { approval, ...output } = commandReport(execution, granted)
+        return {
+          content: [{ type: 'text', text: trace() + approval + '\n' + JSON.stringify(output) }],
+          isError: !!execution.error || !!execution.exitCode,
+        }
+      }
       // Browser screenshots are visual evidence. Serializing the PNG as JSON text
       // makes clients truncate it and leaves the Agent unable to inspect the page.
       if (moduleName === 'browser' && toolName === 'browser_screenshot') {
@@ -582,6 +599,21 @@ export class McpToolHost {
         content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }],
       }
     } catch (err) {
+      if (command) {
+        const message = err instanceof Error ? err.message : ''
+        const reason =
+          /^(?:INVALID_REQUEST|RUN_EXPIRED|CWD_OUTSIDE|PROCESS_UNAVAILABLE|PROCESS_LIMIT) /.test(
+            message,
+          )
+            ? message
+            : (err as NodeJS.ErrnoException)?.code === 'ENOENT'
+              ? 'CWD_MISSING 工作目录不存在，请核对路径'
+              : 'COMMAND_ERROR 工作区命令请求失败，请检查工作目录和本机 Codex 状态'
+        return {
+          content: [{ type: 'text', text: trace() + (granted ? granted + ' · ' : '') + reason }],
+          isError: true,
+        }
+      }
       return {
         content: [{ type: 'text' as const, text: `操作失败: ${(err as Error).message}` }],
         isError: true,

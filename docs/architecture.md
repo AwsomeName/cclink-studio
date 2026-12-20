@@ -259,7 +259,8 @@ CCLink Studio 免费、免登录保留这些本地能力：
 - VSCode 风格布局：Activity Bar、Sidebar、Workbench、Agent Panel、Status Bar。
 - 本地工作空间、标签页、浏览器、Markdown 编辑器、Android/设备视图、Terminal。
 - 本地 Agent 会话：默认本机 Codex，另有 Studio 内置 Claude 与本机 Claude 两条独立通道（ADR 0022、
-  0050）；MCP 工具系统和权限确认。“自动”档与 Bot“代批”原本要确认的操作交给独立 AI 审核，未通过即拒绝；
+  0050）；MCP 工具系统和权限确认。“自动”档与 Bot“代批”原本要确认的操作交给独立 AI 审核。审核未通过时，
+  本机 Codex 交互会话中仍可授权的工作区命令转本人单次确认（ADR 0076），其他操作拒绝。
   付款、验证码、浏览器对外提交等仍由人处理（ADR 0061）。用户主动选择“完全访问”时，本机 Agent 和
   Bot 可跨项目读写、联网和执行命令，Studio 发起的远程轮次自动应答审批和提问，详见 ADR 0062。
 - Agent 产品边界由 Studio 统一拥有，不开放任意 Agent 可执行文件或外部 Agent Registry。例外只有固定

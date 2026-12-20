@@ -41,9 +41,11 @@ interface PermissionConfirmationInput {
 }
 
 /** 等待中的确认 */
+type Decision = 'approved' | 'denied' | 'timeout' | 'cancelled' | 'mode-changed' | 'window-closed'
 interface PendingConfirmation {
+  expiresAt: number
   /** Promise resolve 回调 */
-  resolve: (approved: boolean) => void
+  resolve: (decision: Decision) => void
   /** 超时定时器 */
   timeout: ReturnType<typeof setTimeout>
   /** 关联的确认请求 */
@@ -91,7 +93,7 @@ export class PermissionManager {
     const ids: string[] = []
     for (const [id, pending] of this.pending) {
       clearTimeout(pending.timeout)
-      pending.resolve(false)
+      pending.resolve('mode-changed')
       ids.push(id)
     }
     this.pending.clear()
@@ -161,8 +163,13 @@ export class PermissionManager {
    * Owner can skip the step and keep going instead of treating it as a user denial.
    */
   requestDecision(req: PermissionConfirmationInput): Promise<'approved' | 'denied' | 'timeout'> {
+    return this.requestCommandDecision(req).then((value) =>
+      value === 'approved' || value === 'timeout' ? value : 'denied',
+    )
+  }
+
+  requestCommandDecision(req: PermissionConfirmationInput): Promise<Decision> {
     return new Promise((settle) => {
-      const resolve = (approved: boolean) => settle(approved ? 'approved' : 'denied')
       const id = randomUUID()
       const request: ToolConfirmationRequest = {
         id,
@@ -185,21 +192,10 @@ export class PermissionManager {
       }
 
       // 超时自动拒绝
-      const timeout = setTimeout(() => {
-        this.pending.delete(id)
-        console.log(`[PermissionManager] 确认超时，自动拒绝: ${req.toolName}`)
-        // Remove the card too, so a late click cannot look like it still counts.
-        if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-          const event: AgentConfirmationsInvalidatedEvent = {
-            ids: [id],
-            reason: '60 秒无回应，已按拒绝处理',
-          }
-          this.mainWindow.webContents.send(agentIpcEvents.confirmationsInvalidated, event)
-        }
-        settle('timeout')
-      }, CONFIRMATION_TIMEOUT)
+      const expiresAt = Date.now() + CONFIRMATION_TIMEOUT
+      const timeout = setTimeout(() => this.expireConfirmation(id), CONFIRMATION_TIMEOUT)
 
-      this.pending.set(id, { resolve, timeout, request })
+      this.pending.set(id, { resolve: settle, timeout, request, expiresAt })
 
       // 发送确认请求到渲染进程
       if (this.mainWindow && !this.mainWindow.isDestroyed()) {
@@ -210,9 +206,24 @@ export class PermissionManager {
         // 窗口已关闭，直接拒绝
         clearTimeout(timeout)
         this.pending.delete(id)
-        resolve(false)
+        settle('window-closed')
       }
     })
+  }
+
+  private expireConfirmation(id: string) {
+    const pending = this.pending.get(id)
+    if (!pending) return
+    clearTimeout(pending.timeout)
+    this.pending.delete(id)
+    pending.resolve('timeout')
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      const event: AgentConfirmationsInvalidatedEvent = {
+        ids: [id],
+        reason: '60 秒无回应，已按拒绝处理',
+      }
+      this.mainWindow.webContents.send(agentIpcEvents.confirmationsInvalidated, event)
+    }
   }
 
   /**
@@ -246,7 +257,7 @@ export class PermissionManager {
       }
       clearTimeout(pending.timeout)
       this.pending.delete(id)
-      pending.resolve(false)
+      pending.resolve('cancelled')
     }
   }
 
@@ -264,6 +275,9 @@ export class PermissionManager {
       return
     }
 
+    // After sleep the renderer's IPC may arrive before the overdue timer runs.
+    if (Date.now() >= pending.expiresAt) return this.expireConfirmation(id)
+
     clearTimeout(pending.timeout)
     this.pending.delete(id)
 
@@ -276,7 +290,7 @@ export class PermissionManager {
     console.log(
       `[PermissionManager] 确认结果: ${pending.request.toolName} → ${approved ? '允许' : '拒绝'}`,
     )
-    pending.resolve(approved)
+    pending.resolve(approved ? 'approved' : 'denied')
   }
 
   /**
@@ -293,7 +307,7 @@ export class PermissionManager {
   destroy(): void {
     for (const [, pending] of this.pending) {
       clearTimeout(pending.timeout)
-      pending.resolve(false)
+      pending.resolve('window-closed')
     }
     this.pending.clear()
     this.mainWindow = null

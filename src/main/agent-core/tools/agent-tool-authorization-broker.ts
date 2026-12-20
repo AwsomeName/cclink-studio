@@ -1,3 +1,5 @@
+import { commandCard, isWorkspaceCommand } from './workspace-command'
+import { sanitizeDiagnosticText } from '../../../shared/diagnostics'
 import { sourceDenial } from './space-source-protection'
 import { createHash } from 'node:crypto'
 import type {
@@ -42,6 +44,9 @@ export interface ToolPermissionController {
     annotations: ToolAnnotations | undefined,
     options?: { useRememberedDecision?: boolean },
   ): boolean
+  requestCommandDecision?(
+    request: ToolConfirmationInput,
+  ): Promise<'approved' | 'denied' | 'timeout' | 'cancelled' | 'mode-changed' | 'window-closed'>
   requestConfirmation(request: ToolConfirmationInput): Promise<boolean>
   /** 当前权限模式；真实控制器（PermissionManager）始终提供。缺失时按旧模式语义处理。 */
   getMode?(): PermissionMode
@@ -177,10 +182,12 @@ export class AgentToolAuthorizationBroker {
     humanOnly = false,
     signal?: AbortSignal,
     messages?: string[],
+    workspaceCommand = false,
   ): Promise<ToolAuthorizationResult> {
     const allow = { behavior: 'allow' as const, confirmationGranted: true }
     if (input.conversationId?.startsWith('internal-ai-review-'))
       return { behavior: 'deny', reason: '审核会话不可请求确认' }
+    if (workspaceCommand) return this.confirmWorkspaceCommand(input, signal)
     if (this.currentMode() === 'full') {
       return humanOnly
         ? { behavior: 'deny', reason: input.reason ?? '此操作需要本人完成，完全访问下不弹出审批' }
@@ -197,6 +204,66 @@ export class AgentToolAuthorizationBroker {
     return (await this.permissionController.requestConfirmation(input))
       ? allow
       : { behavior: 'deny', reason: '用户拒绝了操作：' + input.toolName }
+  }
+
+  private async confirmWorkspaceCommand(
+    input: ToolConfirmationInput,
+    signal?: AbortSignal,
+  ): Promise<ToolAuthorizationResult> {
+    const deny = (reason: string): ToolAuthorizationResult => ({ behavior: 'deny', reason })
+    const allow = (reason: string): ToolAuthorizationResult => ({
+      behavior: 'allow',
+      confirmationGranted: true,
+      reason,
+    })
+    const mode = this.currentMode()
+    let review = ''
+    if (mode === 'auto') {
+      const row = await this.permissionController.reviews?.review(
+        { ...input, summary: [{ label: '操作', value: '工作空间命令' }] },
+        signal,
+      )
+      if (signal?.aborted || mode !== this.currentMode())
+        return deny('REQUEST_EXPIRED 审核已取消或权限发生变化，请重新申请')
+      if (row?.decision === 'allow') return allow('AI_ALLOWED 独立审核已批准')
+      const reason = sanitizeDiagnosticText(row?.reason ?? '审核服务不可用', 240)
+      if (row?.failure === 'cancelled' || row?.failure === 'audit' || row?.failure === 'sensitive')
+        return deny('REVIEW_BLOCKED ' + reason + '，请检查后重新申请')
+      review = (row?.failure === 'timeout' ? 'AI_TIMEOUT' : 'AI_NOT_APPROVED') + ' ' + reason
+    }
+    const summary = commandCard(input.params, input.workspaceRoot)
+    if (!summary)
+      return deny(review + ' CARD_UNSAFE 操作过长或含敏感信息，请移除敏感参数或拆分后重新申请')
+    if (review) summary.push({ label: '审核', value: review })
+    if (signal?.aborted || mode !== this.currentMode())
+      return deny('REQUEST_EXPIRED 运行已停止或权限已变更')
+    const decision = await this.permissionController.requestCommandDecision?.({
+      ...input,
+      summary,
+      allowAlways: false,
+    })
+    const prefix = review ? review + ' · ' : ''
+    const control = input.toolName === 'workspace_process'
+    if (signal?.aborted || decision === 'cancelled')
+      return deny(prefix + 'RUN_CANCELLED 运行已取消')
+    if (mode !== this.currentMode() || decision === 'mode-changed')
+      return deny(prefix + 'MODE_CHANGED 权限模式已切换，请重新申请')
+    if (decision === 'approved') return allow(prefix + 'USER_ALLOWED_ONCE 本人允许一次')
+    if (decision === 'denied')
+      return deny(
+        prefix +
+          (control
+            ? 'USER_DECLINED 本人拒绝了本次进程操作，不要重试'
+            : 'USER_DECLINED 本人拒绝了这条命令，不要重试'),
+      )
+    if (decision === 'timeout')
+      return deny(
+        prefix +
+          (control
+            ? 'USER_TIMEOUT 60 秒未收到答复，本次进程操作未执行，请先核对原进程状态'
+            : 'USER_TIMEOUT 60 秒未收到答复，命令未执行。请用户重新申请'),
+      )
+    return deny(prefix + 'WINDOW_CLOSED 确认窗口不可用，请回到工作台重新申请')
   }
 
   /** 当前权限模式；控制器未提供时按旧三模式语义处理。 */
@@ -381,6 +448,8 @@ export class AgentToolAuthorizationBroker {
       undefined,
       executionPolicy?.humanOnly,
       context.abortSignal,
+      undefined,
+      !!context.workspaceCommands && isWorkspaceCommand(toolName),
     )
     if (
       outcome.behavior === 'deny' &&

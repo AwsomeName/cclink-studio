@@ -74,6 +74,35 @@ function minimalReportInput(scope: AgentScope): Parameters<typeof buildAgentDiag
 }
 
 describe('agent diagnostic report', () => {
+  it('keeps decision, attribution and execution facts without the shell arguments or stdout', () => {
+    const input = minimalReportInput({ kind: 'all' })
+    input.messages = [
+      {
+        ...messages[1],
+        content: [
+          {
+            type: 'tool_use',
+            id: 'attempt-a',
+            name: 'workspace_command',
+            input: { command: 'cat confidential-marker.json' },
+          },
+          {
+            type: 'tool_result',
+            tool_use_id: 'attempt-a',
+            is_error: true,
+            content:
+              '命令审批 · auto · AI_TIMEOUT · USER_ALLOWED_ONCE · EXEC_FAILED · 退出码 1\nprivate-marker',
+          },
+        ],
+      },
+    ]
+    const report = buildAgentDiagnosticMarkdown(input)
+    expect(report).toContain(
+      'attempt-a 命令审批 · auto · AI_TIMEOUT · USER_ALLOWED_ONCE · EXEC_FAILED · 退出码 1',
+    )
+    expect(report).not.toContain('confidential-marker')
+    expect(report).not.toContain('private-marker')
+  })
   it('includes the classified compaction cause with credentials redacted', () => {
     const input = minimalReportInput({ kind: 'all' })
     input.conversation = createAgentConversationState('failed-compaction')

@@ -3,6 +3,8 @@ import {
   SUGGESTION_INSTRUCTION,
   publishSuggestion,
 } from './prompt-suggestion'
+import { CodexWorkspaceCommands, workspaceCommandProfile } from './codex-workspace-command'
+import { isWorkspaceCommand } from '../tools/workspace-command'
 import { codexCommand, codexPatch, expandsCodexGrant } from '../tools/codex-approval'
 import { codexUsageLimit } from '../../../shared/agent-handoff'
 import { needsQuotaReview } from './quota-handoff'
@@ -151,6 +153,7 @@ export class LocalCodexBackend implements IAgentBackend {
   private cwd = ''
   private nativeToolsAllowed = true
   private preventEscalation = false
+  private commandDenials = new Map<string, string>()
   private items = new Map<string, Record<string, unknown>>()
   private currentText = ''
   /** Final answer only: the last agent message item, matching Claude Code's `result`. */
@@ -240,6 +243,7 @@ export class LocalCodexBackend implements IAgentBackend {
     const resumedChat = operation === 'message' && this.sessionId && options.interactiveLocalMessage
     this.suggestionLine = target || resumedChat ? new PromptSuggestionLine() : undefined
     this.items.clear()
+    this.commandDenials.clear()
     this.externalTools.clear()
     const workspacePath = backendWorkspacePath(options, this.getWorkspacePath)
     const global = options.resourceContext?.workspace.ref.kind === 'global'
@@ -298,10 +302,13 @@ export class LocalCodexBackend implements IAgentBackend {
       unattendedReads
     const unrestrictedNative = fullLocal && this.nativeToolsAllowed && !machine
     const fullMachine = this.nativeToolsAllowed && (!!machine || unrestrictedNative)
+    let commands: CodexWorkspaceCommands | undefined
+    let removeListener: (() => void) | undefined
     const threadTools = new CodexThreadTools()
     const server = new CodexAppServer(
       (event) => {
         if (this.server !== server || this.cancelled) return
+        commands?.observe(event)
         const failure = threadTools.observe(event)
         if (failure) {
           this.finish?.(failure)
@@ -351,7 +358,29 @@ export class LocalCodexBackend implements IAgentBackend {
           custom.some((p) => withinSource(this.cwd, p)))
       )
         throw Error('请从个性化设置打开空间定制 Agent')
-      if (fullMachine && source) await server.start(this.cwd, commandProfile, true)
+      if (
+        restricted &&
+        this.context.nativeMcp &&
+        !global &&
+        workspacePath &&
+        process.platform === 'darwin'
+      ) {
+        const root = await resolveProjectedSymlinkTarget(this.cwd)
+        const profile = workspaceCommandProfile(root, [source!, ...custom])
+        let revoked = false
+        commands = new CodexWorkspaceCommands(
+          server,
+          root,
+          profile.id,
+          () => this.server === server && !!this.finish && !this.cancelled && !revoked,
+        )
+        this.context.workspaceCommands = commands
+        removeListener = this.toolHost.onPermissionModeChanged(() => {
+          revoked = true
+          commands?.stop()
+        })
+        await server.start(this.cwd, profile)
+      } else if (fullMachine && source) await server.start(this.cwd, commandProfile, true)
       else await server.start(this.cwd, commandProfile)
       if (authority && (macRunner || commandProfile)) {
         this.context.ownerCommandStatus = macRunner?.status
@@ -520,8 +549,14 @@ export class LocalCodexBackend implements IAgentBackend {
         enabled_tools: tools.map((tool) => tool.name),
         tool_timeout_sec: 3600,
       }
-      config['features.shell_tool'] = this.nativeToolsAllowed
-      config['features.unified_exec'] = this.nativeToolsAllowed
+      // Issue the command once, through command/exec with a host-selected immutable profile.
+      // A native accept can also mean "retry unsandboxed", including on resumed threads.
+      const hasCommands =
+        commands &&
+        this.allowedStudioTools.has('workspace_command') &&
+        this.allowedStudioTools.has('workspace_process')
+      config['features.shell_tool'] = this.nativeToolsAllowed && !commands
+      config['features.unified_exec'] = this.nativeToolsAllowed && !commands
       config['web_search'] = 'disabled'
       config['sandbox_workspace_write.network_access'] = unrestrictedNative
       config['sandbox_workspace_write.writable_roots'] = []
@@ -570,14 +605,18 @@ export class LocalCodexBackend implements IAgentBackend {
         developerInstructions: [
           global ? '当前会话未绑定项目。' : '你在 CCLink Studio 内运行。当前工作空间：' + this.cwd,
           '所有浏览器、编辑器、Android、数据源和任务操作使用 cclink_studio MCP 工具，遵守工具授权，不创建其他自动化或定时任务。',
-          this.context.ownerCommandStatus?.unavailableReason ??
-            (this.context.runOwnerCommand
-              ? this.ownerFullAccess
-                ? '命令统一使用 owner_command，以完全访问在你的登录 shell 中运行，可联网，单条最长 10 分钟。文件写入使用 editor_write，建目录使用 editor_mkdir。'
-                : '命令统一使用 owner_command，由 Studio 授权后在本轮命令沙箱运行。文件写入使用 editor_write，建目录使用 editor_mkdir。'
-              : this.nativeToolsAllowed
-                ? '当前允许使用 Codex 原生命令与补丁工具处理文件；它们的授权同样由 Studio 宿主处理，被拒绝后停止。'
-                : '当前作用域或权限模式不允许原生命令或补丁写入，只使用本次开放的 Studio MCP 工具；需要原生命令的任务请说明限制，不能绕过。'),
+          commands && !hasCommands
+            ? '工作区命令工具已禁用，请使用已授权的 Studio 文件工具。'
+            : commands
+              ? '本轮所有 shell、Git、构建与测试命令均用 cclink_studio 的 workspace_command（command 是完整命令，workdir 默认当前工作空间）。返回 processId 只代表命令仍在运行，必须用 workspace_process 读取到退出后再报告执行结果。该工具由 Studio 统一审批，禁止联网和越界写入。请根据工具返回的具体原因解释，不能把超时、系统限制或审核未通过说成用户拒绝；不得自动重试被拒绝的命令。'
+              : (this.context.ownerCommandStatus?.unavailableReason ??
+                (this.context.runOwnerCommand
+                  ? this.ownerFullAccess
+                    ? '命令统一使用 owner_command，以完全访问在你的登录 shell 中运行，可联网，单条最长 10 分钟。文件写入使用 editor_write，建目录使用 editor_mkdir。'
+                    : '命令统一使用 owner_command，由 Studio 授权后在本轮命令沙箱运行。文件写入使用 editor_write，建目录使用 editor_mkdir。'
+                  : this.nativeToolsAllowed
+                    ? '当前允许使用 Codex 原生命令与补丁工具处理文件；它们的授权同样由 Studio 宿主处理，被拒绝后停止。'
+                    : '当前作用域或权限模式不允许原生命令或补丁写入，只使用本次开放的 Studio MCP 工具；需要原生命令的任务请说明限制，不能绕过。')),
           this.nativeToolsAllowed
             ? EDITOR_WRITE_GUIDANCE
             : '目录整理使用 editor_mkdir、editor_move；先列出文件并说明方案，再一次提交搬移清单。',
@@ -799,6 +838,8 @@ export class LocalCodexBackend implements IAgentBackend {
         /* statistics never affect the run */
       }
       this.usage = undefined
+      removeListener?.()
+      commands?.stop()
       await server.stop()
       if (this.server === server) this.server = null
       const token = this.sessionToken
@@ -996,16 +1037,28 @@ export class LocalCodexBackend implements IAgentBackend {
         const name = external
           ? `mcp__${text(item.server)}__${text(item.tool)}`
           : (item.tool ?? item.type)
+        const denial = this.commandDenials.get(text(item.id))
+        const workspaceTool = !external && isWorkspaceCommand(text(name))
+        const result = record(item.result)
+        const workspaceOutput =
+          workspaceTool && Array.isArray(result.content) ? text(record(result.content[0]).text) : ''
+        const failed =
+          denial || item.status === 'declined' || (workspaceTool && result.isError === true)
         this.emit({
           type: 'tool',
           action: message.method === 'item/started' ? 'start' : 'update',
           toolCallId: item.id,
           name,
           title: external ? name : (item.command ?? name),
-          status: item.status === 'declined' ? 'failed' : item.status,
+          status: failed ? 'failed' : item.status,
           ...(!external && {
             input: item.arguments ?? { command: item.command, changes: item.changes },
-            output: item.result ?? item.aggregatedOutput ?? item.error,
+            output:
+              denial ??
+              (workspaceOutput ||
+                (item.status === 'declined'
+                  ? '命令审批 · RUNTIME_DECLINED 运行时未批准，未提供具体理由'
+                  : (item.result ?? item.aggregatedOutput ?? item.error))),
           }),
         })
         break
@@ -1062,6 +1115,32 @@ export class LocalCodexBackend implements IAgentBackend {
         ? { action: 'accept', content: {} }
         : { action: 'decline' }
     }
+    if (
+      method === 'item/commandExecution/requestApproval' &&
+      this.active &&
+      !this.cancelled &&
+      params.threadId === this.sessionId &&
+      (!params.turnId || params.turnId === this.turnId)
+    ) {
+      const reason = expandsCodexGrant(params)
+        ? 'GRANT_EXPANSION 申请新增路径、网络或额外权限，超出本轮范围'
+        : !text(params.command)
+          ? 'COMMAND_MISSING 缺少可核验的命令'
+          : this.context.ownerDeskFiles
+            ? 'DESK_RESTRICTED 请使用本轮获准的交办工具'
+            : !this.nativeToolsAllowed
+              ? 'SCOPE_RESTRICTED 当前权限模式或任务范围未授权原生命令，请改用已开放的 Studio 工具'
+              : this.preventEscalation
+                ? params.approvalId
+                  ? 'RETRY_RESTRICTED 无法批准脱离沙箱的重试或额外回调'
+                  : 'NATIVE_RESTRICTED 原生审批无法保证沙箱范围，请用工作区命令或文件工具重新申请'
+                : ''
+      if (reason) {
+        this.commandDenials.set(text(params.itemId), '命令审批 · Studio · ' + reason)
+        await this.explainDenial({ behavior: 'deny', reason })
+        return { decision: 'decline' }
+      }
+    }
     if (method === 'item/permissions/requestApproval') return { permissions: {}, scope: 'turn' }
     if (
       !this.active ||
@@ -1074,12 +1153,7 @@ export class LocalCodexBackend implements IAgentBackend {
       return { decision: 'decline' }
     }
     const item = this.items.get(text(params.itemId)) ?? {}
-    if (method === 'item/commandExecution/requestApproval') {
-      // A native command approval can escalate the filesystem grant. The desk keeps its
-      // sandboxed commands and brokered project file tools; it cannot approve escalation.
-      if (!text(params.command) || this.context.ownerDeskFiles || this.preventEscalation)
-        return { decision: 'decline' }
-    } else if (method === 'item/fileChange/requestApproval') {
+    if (method === 'item/fileChange/requestApproval') {
       const changes = Array.isArray(item.changes) ? item.changes.map(record) : []
       if (!(await this.patchAllowed(changes))) return { decision: 'decline' }
       const result = await this.toolHost.authorizeClassifiedTool({
@@ -1093,13 +1167,16 @@ export class LocalCodexBackend implements IAgentBackend {
             ? 'accept'
             : 'decline',
       }
-    } else return { decision: 'decline' }
+    }
+    if (method !== 'item/commandExecution/requestApproval') return { decision: 'decline' }
     const result = await this.toolHost.authorizeSdkTool({
       ...codexCommand(params),
       context: this.context,
       reason: text(params.reason),
       authorizationId: text(params.approvalId) || text(params.itemId),
     })
+    if (result.behavior === 'deny')
+      this.commandDenials.set(text(params.itemId), '命令审批 · ' + (result.reason ?? '审批未通过'))
     await this.explainDenial(result)
     return { decision: !this.cancelled && result.behavior === 'allow' ? 'accept' : 'decline' }
   }
