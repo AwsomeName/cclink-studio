@@ -2,7 +2,7 @@
 
 对应[改造计划](../features/browser-on-demand-automation-plan.md)。**以下是切换默认路径前的验收要求。** [单页连接验证](browser-on-demand-stage-0-1.md)、[第 2 阶段生命周期验证](browser-on-demand-stage-2.md)、[第 3 阶段任务与工具验证](browser-on-demand-stage-3.md)、[第 4 阶段页面与会话验证](browser-on-demand-stage-4.md)和[第 5 阶段事务与故障验证](browser-on-demand-stage-5.md)使用隔离环境。[第 6 阶段工作台与切换评估](browser-on-demand-stage-6.md)列出各项已测范围与待验内容。每项分别记录旧版、新版、证据及差异，不把未测记为通过。
 
-**A12 的断线重复请求用例已通过，完整工作台中的发布流程仍待人工验收。** 常规回归已包含 `--reset-probe` 的严格断言。服务器在发出响应头前断线，未启用保护的原生对照收到两条 POST，按需发布收到一条。另测同分区并发传输、页面主动重试和超时。详见[第 5 阶段记录](browser-on-demand-stage-5.md)。
+**A12 的断线防重与重启后工作台核验、A13 的 macOS 独立测试包升级回退已通过。** 用 `pnpm smoke:browser-on-demand-installed` 复查 v0.3.21 → 候选 → 原旧包，检查原分区、独立草稿、下载和未知事务。两份测试包均含隔离入口，正式签名制品和人工发布流程仍待验收。 常规回归已包含 `--reset-probe` 的严格断言。服务器在发出响应头前断线，未启用保护的原生对照收到两条 POST，按需发布收到一条。另测同分区并发传输、页面主动重试和超时。详见[第 5 阶段记录](browser-on-demand-stage-5.md)。
 
 ## 一、对照环境
 

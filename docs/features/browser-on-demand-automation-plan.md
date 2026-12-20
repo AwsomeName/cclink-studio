@@ -1,6 +1,6 @@
 # Studio 浏览器按需接管改造计划
 
-**第 6 阶段已验证隔离工作台、临时 ASAR、故障降级和同源码回退。默认启动仍用原端口，人工验收和独立安装制品回退尚未通过。** 见[基线与单页连接](../testing/browser-on-demand-stage-0-1.md)、[生命周期验证](../testing/browser-on-demand-stage-2.md)、[任务与工具验证](../testing/browser-on-demand-stage-3.md)、[页面与会话验证](../testing/browser-on-demand-stage-4.md)、[事务与故障验证](../testing/browser-on-demand-stage-5.md)和[工作台与切换评估](../testing/browser-on-demand-stage-6.md)。44 个工具中 34 个通过普通任务实际执行，另 10 个通过内部执行器验证操作，普通任务仍按权限拒绝。目标是用户手动浏览时不开放 Chromium 远程调试端口，交给 Agent 后仍在原页完成工作。保留现有入口、任务控制、账号规则和 Playwright 动作。完整 Studio 的兼容性验收通过后再考虑切换默认值。
+**第 6 阶段已验证隔离工作台、临时 ASAR、故障降级、同源码回退和两份独立 macOS 测试 DMG 间的升级与回退。默认启动仍用原端口，正式制品与无测试入口的人工验收待做。** 见[基线与单页连接](../testing/browser-on-demand-stage-0-1.md)、[生命周期验证](../testing/browser-on-demand-stage-2.md)、[任务与工具验证](../testing/browser-on-demand-stage-3.md)、[页面与会话验证](../testing/browser-on-demand-stage-4.md)、[事务与故障验证](../testing/browser-on-demand-stage-5.md)和[工作台与切换评估](../testing/browser-on-demand-stage-6.md)。44 个工具中 34 个通过普通任务实际执行，另 10 个通过内部执行器验证操作，普通任务仍按权限拒绝。目标是用户手动浏览时不开放 Chromium 远程调试端口，交给 Agent 后仍在原页完成工作。保留现有入口、任务控制、账号规则和 Playwright 动作。完整 Studio 的兼容性验收通过后再考虑切换默认值。
 
 [验收用例与切换清单](../testing/browser-on-demand-automation.md) · [架构约束](../architecture.md#架构宪法) · [统一浏览器入口](../decisions/0065-unified-browser-entry.md)
 

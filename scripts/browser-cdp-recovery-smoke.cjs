@@ -1,6 +1,8 @@
 #!/usr/bin/env node
+/* eslint-disable @typescript-eslint/no-require-imports -- Standalone CommonJS Electron fixture. */
 
-const { spawn } = require('node:child_process')
+const { spawn, execFileSync } = require('node:child_process')
+const { once } = require('node:events')
 const { randomUUID } = require('node:crypto')
 const fs = require('node:fs')
 const http = require('node:http')
@@ -11,6 +13,7 @@ const { chromium } = require('playwright-core')
 const rootDir = path.resolve(__dirname, '..')
 const electronPath = require('electron')
 const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'cclink-cdp-recovery-smoke-'))
+const offline = process.argv.includes('--offline')
 const smokeToken = randomUUID()
 let tabId = null
 let child = null
@@ -27,19 +30,74 @@ void main()
   })
   .finally(async () => {
     await externalBrowser?.close().catch(() => undefined)
-    if (child && child.exitCode === null) child.kill('SIGTERM')
+    if (child?.pid && child.exitCode === null && !child.signalCode) {
+      const stopped = once(child, 'close')
+      child.kill('SIGTERM')
+      const timer = setTimeout(() => child.kill('SIGKILL'), 5000)
+      try {
+        await stopped
+      } finally {
+        clearTimeout(timer)
+      }
+    }
     if (fixtureServer) await new Promise((resolve) => fixtureServer.close(resolve))
-    fs.rmSync(userDataPath, { recursive: true, force: true })
+    fs.rmSync(userDataPath, { recursive: true, force: true, maxRetries: 4 })
+    if (offline) console.log('Removed', userDataPath)
   })
 
 async function main() {
+  if (offline) console.log('Temporary root', userDataPath)
   const fixture = await startFixtureServer()
   fixtureServer = fixture.server
   const logs = studioLogs
-  child = spawn(electronPath, [path.join(rootDir, 'out/main/index.js')], {
+  const args = [path.join(rootDir, 'out/main/index.js')]
+  if (offline) {
+    const build = path.join(userDataPath, 'build')
+    execFileSync(
+      path.join(rootDir, 'node_modules/.bin/electron-vite'),
+      ['build', '--outDir', build, '--logLevel', 'error'],
+      { cwd: rootDir, stdio: 'inherit' },
+    )
+    fs.symlinkSync(
+      path.join(rootDir, 'node_modules'),
+      path.join(userDataPath, 'node_modules'),
+      'dir',
+    )
+    const launcher = path.join(userDataPath, 'offline.cjs')
+    fs.writeFileSync(
+      launcher,
+      `require(${JSON.stringify(require.resolve('./browser-on-demand-workbench.cjs'))})(__dirname,${JSON.stringify(new URL(fixture.url).origin)})
+      require('./build/main/index.js')`,
+    )
+    args.splice(
+      0,
+      1,
+      '--user-data-dir=' + userDataPath,
+      '--disable-background-networking',
+      '--disable-sync',
+      '--disable-component-update',
+      '--no-proxy-server',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+      launcher,
+    )
+  }
+  child = spawn(electronPath, args, {
     cwd: rootDir,
     env: {
-      ...process.env,
+      ...(offline
+        ? {
+            PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+            HOME: userDataPath,
+            TMPDIR: userDataPath,
+            CFFIXED_USER_HOME: userDataPath,
+            CODEX_HOME: path.join(userDataPath, 'codex'),
+            CLAUDE_CONFIG_DIR: path.join(userDataPath, 'claude'),
+            LANG: 'en_US.UTF-8',
+            SHELL: '/bin/sh',
+            GIT_CONFIG_GLOBAL: '/dev/null',
+            GIT_CONFIG_NOSYSTEM: '1',
+          }
+        : process.env),
       ELECTRON_RUN_AS_NODE: '',
       CCLINK_STUDIO_TEST_USER_DATA_PATH: userDataPath,
       CCLINK_STUDIO_BROWSER_CDP_RECOVERY_SMOKE: '1',
@@ -47,6 +105,7 @@ async function main() {
     },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   })
+  if (offline) console.log('Started offline port control', child.pid)
   child.stdout.on('data', (chunk) => {
     logs.stdout += chunk.toString()
   })
@@ -73,12 +132,20 @@ async function main() {
   const back = renderer.getByRole('button', { name: '返回工作台', exact: true })
   await back.click({ timeout: 10_000 }).catch(() => undefined)
   // Without a project the conversation fills the workbench, so pages are created from the sidebar.
-  await renderer.getByRole('button', { name: '新建页面', exact: true }).click()
-  await renderer
-    .locator('.activity-popup')
-    .getByRole('button', { name: '网页', exact: true })
-    .click()
+  await renderer.getByRole('button', { name: '浏览器', exact: true }).click()
+  // The empty browser panel creates the first tab itself.
+  await renderer.locator('.browser-new-tab').waitFor({ state: 'visible' })
   const activeTab = renderer.locator('.tab.active[data-workbench-tab-id]')
+  if (offline && process.argv.includes('--with-blank')) {
+    const first = await activeTab.getAttribute('data-workbench-tab-id')
+    assert(first, 'first tab missing')
+    await renderer.getByRole('button', { name: '新建网页', exact: true }).click()
+    await renderer.waitForFunction((id) => {
+      const active = document.querySelector('.tab.active[data-workbench-tab-id]')
+      return active && active.getAttribute('data-workbench-tab-id') !== id
+    }, first)
+    assert(await renderer.locator(`[data-workbench-tab-id="${first}"]`).count(), 'blank tab lost')
+  }
   await activeTab.waitFor({ state: 'visible', timeout: 10_000 })
   tabId = await activeTab.getAttribute('data-workbench-tab-id')
   assert(tabId, 'new Browser tab id is missing')
@@ -358,6 +425,7 @@ async function waitForOwnedAuxiliaryPage(browser, id, ownerWindowId) {
 
 async function waitForDiagnostics(renderer, id, predicate) {
   let lastDiagnostics = null
+  let lastConnection = ''
   try {
     return await waitFor(
       async () => {
@@ -366,6 +434,18 @@ async function waitForDiagnostics(renderer, id, predicate) {
           id,
         )
         lastDiagnostics = diagnostics
+        if (offline) {
+          const c = diagnostics.automationConnection
+          const state = JSON.stringify([
+            c?.connectionGeneration,
+            c?.boundGeneration,
+            c?.isConnected,
+          ])
+          if (state !== lastConnection) {
+            console.log('Connection', state)
+            lastConnection = state
+          }
+        }
         return predicate(diagnostics) ? diagnostics : null
       },
       20_000,

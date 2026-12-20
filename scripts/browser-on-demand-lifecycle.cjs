@@ -56,7 +56,11 @@ module.exports = async function lifecycleTest(fixture, host, checkNoPort, metric
       })
     s.webRequest.onBeforeRequest((d, cb) => {
       const local =
-        d.url.startsWith(ORIGIN + '/') || (pages && d.url.startsWith(process.env.TLS_ORIGIN + '/'))
+        d.url.startsWith(ORIGIN + '/') ||
+        (pages && d.url.startsWith(process.env.TLS_ORIGIN + '/')) ||
+        (['lifecycle', 'lifecycle-restart'].includes(MODE) &&
+          (d.url.startsWith('devtools://devtools/bundled/') ||
+            (d.resourceType === 'stylesheet' && d.url.startsWith('devtools://theme/'))))
       if (!local) foreign++
       cb({ cancel: !local })
     })
@@ -196,6 +200,30 @@ module.exports = async function lifecycleTest(fixture, host, checkNoPort, metric
   controller.abort()
   manager.destroyView(never.tabId)
   console.log('PASS never-presented background click without focus transfer')
+
+  // DevTools has its own inspector session. Neither opening it nor revoking
+  // Studio's task grant may close the user's inspector or reload its page.
+  const inspectorGrant = new AbortController()
+  const inspected = await manager.acquirePlaywrightView({
+    ...a.grant,
+    signal: inspectorGrant.signal,
+  })
+  const stamp = await inspected.evaluate('window.stamp')
+  a.wc.openDevTools({ mode: 'detach', activate: false })
+  try {
+    await until(() => a.wc.isDevToolsOpened(), 'native DevTools did not open')
+    assert.equal(await inspected.evaluate('window.stamp'), stamp)
+    inspectorGrant.abort()
+    await until(() => inspected.isClosed(), 'inspected target was not released')
+    assert(a.wc.isDevToolsOpened())
+    assert(!a.wc.debugger.isAttached())
+    assert.equal(await a.wc.executeJavaScript('window.stamp'), stamp)
+    checkNoPort()
+  } finally {
+    a.wc.closeDevTools()
+    await until(() => !a.wc.isDevToolsOpened(), 'native DevTools was not closed')
+  }
+  console.log('PASS native DevTools survives task release on same document')
 
   // A foreign owner must survive a rejected acquisition. Another page remains usable.
   a.wc.debugger.attach('1.3')

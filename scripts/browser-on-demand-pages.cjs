@@ -7,6 +7,90 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { ORIGIN, PROFILE, TLS_ORIGIN } = process.env
 const project = '11111111-1111-4111-8111-111111111111'
 
+async function pointerChecks(host, page, act, until) {
+  await page.evaluate(() => {
+    document.body.style.height = '3000px'
+    window.hits = []
+    for (const [i, y] of [110, 1500, 2920].entries()) {
+      for (const kind of ['plain', 'closed']) {
+        const el = document.createElement('div')
+        el.style.cssText =
+          'position:absolute;top:' + y + 'px;left:' + (kind === 'plain' ? 80 : 220) + 'px'
+        const button = document.createElement('button')
+        button.style.cssText = 'width:96px;height:40px'
+        button.textContent = kind
+        button.onclick = () => window.hits.push([i, kind, scrollY])
+        const owner = kind === 'plain' ? el : el.attachShadow({ mode: 'closed' })
+        owner.append(button)
+        document.body.append(el)
+      }
+    }
+  })
+  host.minimize()
+  await until(() => host.isMinimized(), 'window did not minimize')
+  try {
+    const hits = []
+    for (const [i, top] of [110, 1500, 2920].entries()) {
+      const scroll = await page.evaluate((y) => {
+        window.scrollTo(0, y - innerHeight / 2)
+        return scrollY
+      }, top)
+      if (i) assert(scroll > 0)
+      for (const [kind, x] of [
+        ['plain', 120],
+        ['closed', 260],
+      ]) {
+        await act('mouseClick', { x, y: top - scroll + 20 })
+        hits.push([i, kind, scroll])
+        assert.deepEqual(await page.evaluate('window.hits'), hits)
+        assert(host.isMinimized())
+      }
+    }
+  } finally {
+    host.restore()
+    await until(() => !host.isMinimized(), 'restore failed')
+  }
+  console.log('PASS minimized native and closed shadow targets at top, middle, bottom')
+}
+
+async function popupChecks(manager, source, until) {
+  const open = async (wc, blank) => {
+    const ids = () => manager.listViewsForWorkspace(PROFILE).map((v) => v.tabId)
+    const before = new Set(ids())
+    await wc.executeJavaScript(
+      blank
+        ? '(()=>{const w=window.open("about:blank");w.document.write("<title>Written</title>");w.document.close()})()'
+        : 'void window.open("/other","_blank")',
+    )
+    const latest = () => ids().find((id) => !before.has(id))
+    await until(latest, 'child was not created')
+    const id = latest()
+    const child = require('electron').webContents.fromId(
+      manager.getViewRuntimeIdentity(id).webContentsId,
+    )
+    await until(
+      () => child.getTitle() === (blank ? 'Written' : 'Other page'),
+      'popup content not preserved',
+    )
+    assert.equal(child.session, source.session)
+    assert(!child.debugger.isAttached())
+    manager.acceptPopup(id)
+    return { id, child }
+  }
+  const blank = await open(source, true)
+  const nested = await open(blank.child, false)
+  assert(await nested.child.executeJavaScript('!!window.opener'))
+  await manager.closeAgentView(blank.id)
+  assert(!nested.child.isDestroyed())
+  assert.equal(await nested.child.executeJavaScript('document.title'), 'Other page')
+  const sibling = await open(source, false)
+  await sibling.child.executeJavaScript('setTimeout(()=>window.close(),0);true')
+  await until(() => !manager.getViewRuntimeIdentity(sibling.id), 'self-closed popup was retained')
+  assert(!source.isDestroyed() && !nested.child.isDestroyed())
+  await manager.closeAgentView(nested.id)
+  console.log('PASS blank document, nested popup, opener-first and sibling self-close')
+}
+
 async function fitChecks(manager, wc, host) {
   const bounds = (width) => manager.updateBounds({ x: 0, y: 0, width, height: 400 })
   const fit = async (width, previous = -1) => {
@@ -297,6 +381,7 @@ module.exports = async ({
   await act('mouseClick', { x: box.x + 5, y: box.y + 5 })
   assert(await one.evaluate('window.hit'))
   console.log('PASS full and visible screenshots, coordinate hit')
+  await pointerChecks(host, one, act, until)
   assert.equal(await one.evaluate('window.stamp'), stamp)
   const aux = new (require('electron').BrowserWindow)({
     show: false,
@@ -350,6 +435,7 @@ module.exports = async ({
   assert.equal((await popup).tabId, childId)
   await manager.closeAgentView(childId)
   console.log('PASS native POST popup, opener, referrer and original session')
+  await popupChecks(manager, a.wc, until)
   const nativeDownload = bridge.waitForDownload(one, 6000)
   await one.evaluate(() => {
     const link = document.createElement('a')
@@ -413,6 +499,26 @@ module.exports = async ({
   assert(!b.wc.debugger.isAttached())
   manager.setRendererProjectionActive('A')
   console.log('PASS HTTP Basic pauses, manual fixture response and re-observation')
+  await manager.navigate('B', ORIGIN + '/other')
+  const device = { ...b, controller: new AbortController() }
+  const switching = start(device, 1)
+  const devicePage = await acquire(device)
+  const desktop = await devicePage.evaluate('navigator.userAgent')
+  for (const mode of ['mobile', 'desktop']) {
+    const loaded = require('node:events').once(b.wc, 'did-finish-load', {
+      signal: AbortSignal.timeout(5000),
+    })
+    manager.setDeviceMode('B', mode)
+    await loaded
+    assert.equal(await acquire(device), devicePage)
+    const ua = await devicePage.evaluate('navigator.userAgent')
+    if (mode === 'mobile') assert.match(ua, /iPhone/)
+    else assert.equal(ua, desktop)
+    assert.equal(await fetchText(devicePage, '/echo'), 'B')
+    assert.equal(await one.evaluate('window.stamp'), stamp)
+  }
+  tasks.finishTask(switching.id)
+  console.log('PASS device round trip keeps task, partition and other document')
   a.controller.abort()
   await until(() => one.isClosed(), 'A not closed')
   tasks.finishTask(taskA.id)
@@ -520,5 +626,34 @@ module.exports = async ({
   assert.equal(await captured.evaluate('visualViewport.scale'), 1)
   tasks.finishTask(next.id)
   console.log('PASS concurrent capture, visual scale reset and attachment')
+  const alternate = await resources.beginDraft(project, null, true)
+  assert(alternate.success)
+  const extra = await resources.saveDraft(
+    project,
+    {
+      workspaceRef: { kind: 'local', path: PROFILE },
+      tabId: 'isolated',
+      draftId: alternate.data.draftId,
+      displayName: 'Offline alternate',
+    },
+    { url: ORIGIN + '/work', title: 'Other', profileId: alternate.data.browserProfileId },
+  )
+  assert(extra.success, extra.error?.message)
+  const other = '22222222-2222-4222-8222-222222222222'
+  const lookup = (workspaceId, selectedAccountId) =>
+    resources.resolveSiteLogin(workspaceId, { origin: ORIGIN, selectedAccountId })
+  assert.equal((await lookup(other)).data.kind, 'choose')
+  assert.equal((await lookup(other)).data.kind, 'choose')
+  const selected = extra.data.account.id
+  assert.equal(
+    (await lookup(other, selected)).data.browserProfileId,
+    alternate.data.browserProfileId,
+  )
+  assert.equal((await lookup(project)).data.accountId, tabs[0].accountId)
+  assert((await resources.archiveAccount(selected)).success)
+  assert.equal((await lookup(other, selected)).success, false)
+  assert.equal((await lookup(project)).data.accountId, tabs[0].accountId)
+  assert.equal(await a.wc.executeJavaScript('window.stamp'), stamp)
+  console.log('PASS project defaults, unconfirmed choice, isolated account and stale archive')
   await fitChecks(manager, a.wc, host)
 }

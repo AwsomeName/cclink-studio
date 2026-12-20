@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* eslint-disable @typescript-eslint/no-require-imports -- Standalone CommonJS Electron fixture. */
 
 if (process.versions.electron) {
   void runElectronFixture().catch((error) => {
@@ -22,7 +23,7 @@ async function runController() {
   const os = require('node:os')
   const path = require('node:path')
   const { _electron } = require('playwright-core')
-  const ts = require('typescript')
+  const { build } = require('node:module').createRequire(require.resolve('vite'))('esbuild')
 
   const rootDir = path.resolve(__dirname, '..')
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cclink-cookie-security-smoke-'))
@@ -30,19 +31,15 @@ async function runController() {
   let electronApp = null
   let server = null
   try {
-    const actionSource = fs.readFileSync(
-      path.join(rootDir, 'src/main/playwright/playwright-actions.ts'),
-      'utf8',
-    )
-    const transpiled = ts.transpileModule(actionSource, {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2022,
-        esModuleInterop: true,
-      },
-      fileName: 'playwright-actions.ts',
+    // The executor imports sibling TypeScript modules. Bundle their actual implementations.
+    await build({
+      entryPoints: [path.join(rootDir, 'src/main/playwright/playwright-actions.ts')],
+      outfile: bundledActionPath,
+      bundle: true,
+      platform: 'node',
+      format: 'cjs',
+      external: ['electron'],
     })
-    fs.writeFileSync(bundledActionPath, transpiled.outputText, 'utf8')
     server = http.createServer((_request, response) => {
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
       response.end('<!doctype html><title>Cookie security smoke</title><main>ready</main>')
@@ -56,7 +53,14 @@ async function runController() {
     const origin = `http://127.0.0.1:${address.port}`
 
     electronApp = await _electron.launch({
-      args: [__filename, `--fixture-url=${origin}/`],
+      args: [
+        '--user-data-dir=' + path.join(tempDir, 'profile'),
+        '--disable-background-networking',
+        '--no-proxy-server',
+        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+        __filename,
+        `--fixture-url=${origin}/`,
+      ],
       timeout: 20_000,
     })
     const context = electronApp.context()

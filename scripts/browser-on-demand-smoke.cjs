@@ -78,6 +78,9 @@ function inventory() {
       'scripts/browser-on-demand-pages.cjs',
       'scripts/browser-on-demand-publishing.cjs',
       'scripts/browser-on-demand-workbench.cjs',
+      'scripts/browser-on-demand-install.cjs',
+      'scripts/browser-cdp-recovery-smoke.cjs',
+      'scripts/browser-cookie-security-smoke.cjs',
       'scripts/vite/browser-on-demand.config.ts',
       'src/renderer/src/features/diagnostics/browser-automation-diagnostic.ts',
       ...workflows,
@@ -115,7 +118,7 @@ function inventory() {
     )
   }
 }
-async function main() {
+async function main(onTransaction) {
   inventory()
   if (process.argv.includes('--inventory')) return
   const electron = require('electron')
@@ -185,7 +188,9 @@ async function main() {
       })
     const packagedPagesOnly = process.argv.includes('--pages-asar')
     const publishingOnly =
-      process.argv.includes('--publishing-only') || process.argv.includes('--reset-probe')
+      !!onTransaction ||
+      process.argv.includes('--publishing-only') ||
+      process.argv.includes('--reset-probe')
     const pagesOnly = process.argv.includes('--pages-only')
     const tasksOnly = process.argv.includes('--tasks-only')
     const lifecycleOnly = process.argv.includes('--lifecycle-only')
@@ -611,6 +616,7 @@ async function main() {
         })
         const publishingProfile = fs.mkdtempSync(path.join(root, 'profile-'))
         await test('lifecycle-publishing', electron, false, publishingProfile)
+        onTransaction?.(publishingProfile)
         await test('rollback', electron, false, publishingProfile)
       }
       if (publishingOnly) return
@@ -984,7 +990,8 @@ if (process.versions.electron) {
       app.exit(1)
     },
   )
-} else
+} else if (require.main !== module) module.exports = main
+else
   main().catch((err) => {
     console.error(err)
     process.exitCode = 1

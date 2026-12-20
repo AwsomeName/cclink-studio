@@ -8,6 +8,85 @@ const { spawn, execFileSync } = require('node:child_process')
 const { setTimeout: delay } = require('node:timers/promises')
 const { randomUUID } = require('node:crypto')
 
+async function terminalCheck(adapter, wait, dir) {
+  const sessionId = randomUUID()
+  const cwd = path.join(dir, 'workspace')
+  let text = ''
+  const off = adapter.onEvent((e) => {
+    if (e.sessionId === sessionId && e.kind === 'output') text += e.data
+  })
+  try {
+    await adapter.start({
+      sessionId,
+      requireCwd: true,
+      runtime: {
+        location: 'local',
+        transport: 'local',
+        backend: 'local-shell',
+        workspaceRef: { kind: 'local', path: cwd },
+        cwd,
+        shell: '/bin/sh',
+      },
+    })
+    await adapter.write({
+      sessionId,
+      actor: 'user',
+      data: 'printf \'offline-%s-%s\\n\' terminal "$PWD"\r',
+    })
+    await wait(() => text.includes('offline-terminal-' + cwd), 'no local PTY output')
+  } finally {
+    await adapter.terminate(sessionId)
+    off()
+  }
+  console.log('STAGE6 terminal local command in isolated workspace')
+}
+
+async function controlCheck({ host, wc, tasks, task, call, wait, idle }) {
+  const ui = (code) => host.webContents.executeJavaScript(code)
+  const click = (selector) =>
+    wait(
+      () =>
+        ui(`(()=>{
+    const button=document.querySelector(${JSON.stringify(selector)})
+    if(!button || button.disabled || !button.getClientRects().length)return false
+    button.click()
+    return true
+  })()`),
+      'button unavailable ' + selector,
+    )
+  await click('.browser-task-controls [aria-label="暂停任务"]')
+  await wait(
+    () => tasks.getTask(task.id)?.status === 'paused' && !wc.debugger.isAttached(),
+    'pause not effective',
+  )
+  await wc.executeJavaScript(
+    "field.value='changed-during-pause';console.warn('private-fixture-warning')",
+  )
+  // Keep the system clipboard untouched. Exercise the real command up to its write boundary.
+  await ui(`Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+    writeText:async text=>{window.fixtureReport=text}
+  }});true`)
+  await click('.framework-diagnostics-status')
+  await wait(() => ui('!!window.fixtureReport'), 'no framework report')
+  assert(
+    await ui(`window.fixtureReport.includes('自动化按需连接，当前接管 0 页') &&
+    !window.fixtureReport.includes('changed-during-pause') && !window.fixtureReport.includes('private-fixture-warning')`),
+  )
+  idle()
+  assert(!wc.debugger.isAttached())
+  await click('.browser-task-controls [aria-label="继续任务"]')
+  await wait(() => tasks.getTask(task.id)?.status === 'running', 'resume not effective')
+  assert.equal((await call('input_value', { selector: '#field' })).value, 'changed-during-pause')
+  await click('.browser-task-controls .task-stop')
+  await click('.browser-action-footer .danger')
+  await wait(
+    () => tasks.getTask(task.id)?.status === 'cancelled' && !wc.debugger.isAttached(),
+    'cancel not effective',
+  )
+  assert.equal(await wc.executeJavaScript("field.value='after-stop';field.value"), 'after-stop')
+  console.log('STAGE6 pause, diagnostic copy, resumed read, confirmed stop and manual edit')
+}
+
 async function exercise(runtime) {
   const { app, webContents } = require('electron')
   const { PROFILE, ORIGIN, MODE } = process.env
@@ -18,17 +97,21 @@ async function exercise(runtime) {
     toolHost: tools,
     mainWindow: host,
   } = runtime
-  const legacy = MODE === 'rollback'
+  const seed = MODE === 'seed'
+  const legacy = seed || MODE === 'rollback'
+  const installed = process.env.INSTALLED === '1'
   const broken = MODE === 'missing' || MODE === 'incompatible'
   assert.equal(app.getPath('userData'), PROFILE)
-  assert.equal(app.isPackaged, MODE === 'packaged' || broken)
+  assert.equal(app.isPackaged, MODE === 'packaged' || broken || installed)
   if (app.isPackaged)
     assert(require.resolve('playwright-core/package.json').startsWith(app.getAppPath() + '/'))
   assert.equal(app.commandLine.hasSwitch('remote-debugging-port'), legacy)
   const portFile = path.join(PROFILE, 'DevToolsActivePort')
   const idle = () => {
     if (legacy) return
-    assert(!fs.existsSync(portFile))
+    if (installed) {
+      assert(fs.readFileSync(portFile).equals(fs.readFileSync(path.join(PROFILE, 'prior.port'))))
+    } else assert(!fs.existsSync(portFile))
     assert(!app.commandLine.hasSwitch('remote-debugging-pipe'))
     assert(!host.webContents.debugger.isAttached())
     assert.equal(bridge?.getConnectionDiagnostics().pageCount ?? 0, 0)
@@ -51,15 +134,66 @@ async function exercise(runtime) {
   )
   await delay(900)
   const workspaceKey = manager.getHostWorkspaceKey()
+  if (MODE === 'review') {
+    const ui = (code) => host.webContents.executeJavaScript(code)
+    await wait(
+      () =>
+        ui(`(()=>{
+      const button=document.querySelector('[data-workbench-tab-id="fixture-review"]')
+      if (!button) return false
+      button.click()
+      return true
+    })()`),
+      'restored review tab missing',
+    )
+    await wait(
+      () => ui("!!document.querySelector('.article-publishing-checkpoints')"),
+      'plan did not load',
+    )
+    const summary = await ui(`(()=>{
+      const steps=[...document.querySelectorAll('.article-publishing-detail')]
+      return {
+        action:document.querySelector('.article-publishing-footer .primary')?.innerText,
+        complete:steps.filter(s=>s.classList.contains('completed')).length,
+        unknown:steps.filter(s=>s.classList.contains('unknown')).length,
+        evidence:steps.every(s=>s.querySelector('summary strong')?.textContent && s.querySelector('summary small')?.textContent && s.querySelectorAll('dd').length>=3),
+        total:steps.length
+      }
+    })()`)
+    console.log('STAGE6 plan after lost receipt', JSON.stringify(summary))
+    assert.equal(summary.action, '核验发布结果')
+    assert(summary.complete > 0 && summary.unknown > 0 && summary.evidence)
+    idle()
+    console.log('STAGE6 PASS review')
+    app.quit()
+    return
+  }
+  if (!installed) await terminalCheck(runtime.terminalExecutionAdapter, wait, PROFILE)
   const saved = path.join(PROFILE, 'fixture.json')
   const file = path.join(PROFILE, 'workspace', 'offline.txt')
-  const previous = legacy ? JSON.parse(fs.readFileSync(saved, 'utf8')) : null
+  let blank
+  if (MODE === 'dev' && process.env.WITH_BLANK === '1') {
+    await host.webContents.executeJavaScript(
+      `document.querySelector('.activity-bar-icon[aria-label="浏览器"]').click(); true`,
+    )
+    await wait(async () => {
+      const id = await host.webContents.executeJavaScript(
+        `document.querySelector('.browser-new-tab') && document.querySelector('.tab.active[data-workbench-tab-id]')?.dataset.workbenchTabId`,
+      )
+      const identity = id && manager.getViewRuntimeIdentity(id)
+      if (!identity) return false
+      blank = webContents.fromId(identity.webContentsId)
+      return !!blank
+    }, 'new tab not ready')
+    assert.equal(blank.getURL(), '')
+  }
+  const previous = legacy && !seed ? JSON.parse(fs.readFileSync(saved, 'utf8')) : null
   const tabId = previous?.tabId ?? (await manager.openWorkspaceTab(workspaceKey, ORIGIN + '/form'))
-  const show = async () => {
+  const show = async (id = tabId) => {
     await wait(
       () =>
         host.webContents.executeJavaScript(`(()=>{
-      const tab=document.querySelector('[data-workbench-tab-id="${tabId}"]')
+      const tab=document.querySelector('[data-workbench-tab-id="${id}"]')
       const button=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='查看网页')
       const target=tab||button
       target?.click()
@@ -67,9 +201,10 @@ async function exercise(runtime) {
     })()`),
       'no workbench control to show web page',
     )
-    await wait(() => manager.isViewVisible(tabId), 'workbench tab not shown')
+    await wait(() => manager.isViewVisible(id), 'workbench tab not shown')
   }
-  if (legacy) {
+  if (seed) await show()
+  if (previous) {
     await wait(
       () =>
         manager.getViewRuntimeIdentity(tabId) ||
@@ -94,6 +229,74 @@ async function exercise(runtime) {
   assert(stamp)
   idle()
   console.log('STAGE6 manual ready', MODE)
+  if (installed) {
+    const store = runtime.webAffairService
+    const meta = JSON.parse(fs.readFileSync(path.join(PROFILE, 'recovery.json'), 'utf8'))
+    const state = store
+      .getProjectSnapshot(meta.workspaceId)
+      .data.affairs.find((x) => x.id === meta.args[0])?.articlePublishing
+    assert.equal(state?.publication.status, 'result-unknown')
+    assert.equal(state.sideEffects.at(-1).key, meta.key)
+    assert.equal(state.sideEffects.at(-1).status, 'result-unknown')
+    assert.equal(
+      (
+        await store.reserveArticlePublishingSideEffect(
+          ...meta.args,
+          'publish',
+          'retry',
+          meta.taskId,
+          meta.workspaceId,
+        )
+      ).success,
+      false,
+    )
+    assert.equal(fs.readFileSync(path.join(PROFILE, 'workspace/reset.md'), 'utf8'), '# Article')
+    assert.equal(
+      runtime.webResourceService.resolveAccountIdByProfile(meta.profileId),
+      meta.resources.accounts[0].id,
+    )
+    if (seed) {
+      await wc.executeJavaScript("localStorage.setItem('prior','original')")
+      await wc.session.cookies.set({
+        url: ORIGIN,
+        name: 'fixture',
+        value: 'offline',
+        httpOnly: true,
+        expirationDate: Date.now() / 1000 + 3600,
+      })
+      await wc.session.cookies.flushStore()
+      wc.session.flushStorageData()
+      fs.writeFileSync(
+        path.join(PROFILE, 'prior.json'),
+        JSON.stringify({ tabId, profileId: manager.getViewProfileId(tabId) }),
+      )
+    } else {
+      const prior = JSON.parse(fs.readFileSync(path.join(PROFILE, 'prior.json'), 'utf8'))
+      if (!manager.getViewRuntimeIdentity(prior.tabId)) await show(prior.tabId)
+      assert.equal(manager.getViewProfileId(prior.tabId), prior.profileId)
+      const original = webContents.fromId(manager.getViewRuntimeIdentity(prior.tabId).webContentsId)
+      await wait(
+        () => original.getURL() === ORIGIN + '/form' && !original.isLoading(),
+        'prior page not restored',
+      )
+      assert(original.session.storagePath.startsWith(PROFILE + '/'))
+      assert.equal(await original.executeJavaScript("localStorage.getItem('prior')"), 'original')
+      assert.equal(
+        await original.executeJavaScript("fetch('/identity').then(r=>r.text())"),
+        'known',
+      )
+      // openWorkspaceTab explicitly allocates an isolated task draft, even for the same URL.
+      assert.notEqual(manager.getViewProfileId(tabId), prior.profileId)
+      assert.notEqual(wc.session, original.session)
+      assert.equal(await wc.executeJavaScript("localStorage.getItem('prior')"), null)
+      assert.equal(await wc.executeJavaScript("fetch('/identity').then(r=>r.text())"), 'unknown')
+      if (previous && !manager.isViewVisible(tabId)) await show()
+    }
+    console.log(
+      'STAGE6 verified session, prior tab, profile, original draft and unknown transaction',
+      MODE,
+    )
+  }
   if (broken) {
     assert(!bridge && runtime.capabilities.get('browser').state === 'failed')
     assert(!tools.getAllTools().some((t) => t.name === 'browser_click'))
@@ -101,12 +304,14 @@ async function exercise(runtime) {
     assert.equal(runtime.capabilities.get('editor').state, 'ready')
   } else if (legacy) {
     assert(bridge.isConnected() && !bridge.onDemand && fs.existsSync(portFile))
-    const record = runtime.browserDownloadStore
-      .listDownloads()
-      .find((item) => item.id === previous.downloadId)
-    assert.equal(record?.savedPath, file)
-    assert.equal(fs.readFileSync(file, 'utf8'), 'offline-file')
-    assert.equal(await wc.executeJavaScript('localStorage.getItem("offline")'), 'saved')
+    if (!seed) {
+      const record = runtime.browserDownloadStore
+        .listDownloads()
+        .find((item) => item.id === previous.downloadId)
+      assert.equal(record?.savedPath, file)
+      assert.equal(fs.readFileSync(file, 'utf8'), 'offline-file')
+      assert.equal(await wc.executeJavaScript('localStorage.getItem("offline")'), 'saved')
+    }
   } else {
     assert(bridge.availableOnDemand)
     const conversationId = await host.webContents.executeJavaScript(
@@ -176,6 +381,11 @@ async function exercise(runtime) {
           binding.generation,
       )
       assert.equal(await wc.executeJavaScript('window.stamp'), stamp)
+      if (blank) {
+        assert.equal(blank.getURL(), '')
+        assert(!blank.debugger.isAttached())
+        console.log('STAGE6 restored task without navigating or attaching blank tab')
+      }
       assert.equal(await wc.executeJavaScript("document.querySelector('input').value"), 'manual')
       await wc.executeJavaScript("localStorage.setItem('offline','saved')")
       wc.session.flushStorageData()
@@ -193,9 +403,10 @@ async function exercise(runtime) {
           downloadId: record.id,
         }),
       )
+      if (!installed) await controlCheck({ host, wc, tasks, task, call, wait, idle })
     } finally {
       tools.releaseToolSession(token)
-      tasks.finishTask(task.id)
+      if (tasks.getTask(task.id)?.status === 'running') tasks.finishTask(task.id)
     }
     await wait(() => !wc.debugger.isAttached(), 'debugger not released')
     idle()
@@ -208,6 +419,25 @@ function boot() {
   const { app } = require('electron')
   const { PROFILE, ORIGIN } = process.env
   assert.match(PROFILE, /^\/private\/tmp\/studio-wb-\w+\/profile-\w+$/)
+  installOfflineGuard(PROFILE, ORIGIN)
+  globalThis.offlineWorkbench = (runtime) =>
+    exercise(runtime).catch((error) => {
+      console.error('STAGE6 ERROR', error.stack)
+      app.exit(1)
+    })
+  process.on('unhandledRejection', (e) =>
+    console.error('STAGE6 rejection', e?.stack?.slice(0, 370)),
+  )
+  process.on('uncaughtException', (e) => {
+    console.error('STAGE6 crash', e.stack)
+    app.exit(1)
+  })
+  require(process.env.INSTALLED === '1' ? './main/index.js' : './out/main/index.js')
+}
+
+function installOfflineGuard(PROFILE, ORIGIN) {
+  const { app } = require('electron')
+  assert.equal(fs.realpathSync(require('node:os').homedir()), fs.realpathSync(PROFILE))
   assert.match(ORIGIN, /^http:\/\/127\.0\.0\.1:\d+$/)
   for (const name of [
     'home',
@@ -221,7 +451,6 @@ function boot() {
   ])
     app.setPath(name, PROFILE)
   app.setAppLogsPath(PROFILE)
-  assert.equal(require('node:os').homedir(), PROFILE)
   // Test process only. Keep Chromium's renderer sandbox, and deny Node connections
   // outside loopback and launch of any local CLI, including logged-in Agent CLIs.
   const net = require('node:net')
@@ -258,27 +487,23 @@ function boot() {
       cb({ cancel: /^(https?|wss?):/i.test(url) && !url.startsWith(ORIGIN + '/') })
     }),
   )
-  globalThis.offlineWorkbench = (runtime) =>
-    exercise(runtime).catch((error) => {
-      console.error('STAGE6 ERROR', error.stack)
-      app.exit(1)
-    })
-  process.on('unhandledRejection', (e) =>
-    console.error('STAGE6 rejection', e?.stack?.slice(0, 370)),
-  )
-  process.on('uncaughtException', (e) => {
-    console.error('STAGE6 crash', e.stack)
-    app.exit(1)
-  })
-  require('./out/main/index.js')
 }
 
 async function run() {
   const root = fs.mkdtempSync('/private/tmp/studio-wb-')
   console.log('Temporary root', root)
   const electron = require('electron')
+  const installed = process.argv.includes('--installed')
   const writes = []
   const server = require('node:http').createServer(async (req, res) => {
+    if (req.url === '/identity')
+      return res.end(
+        req.headers.cookie?.split('; ').includes('fixture=offline') ? 'known' : 'unknown',
+      )
+    if (req.method !== 'GET' && req.url !== '/record') {
+      writes.push('unexpected')
+      return res.destroy()
+    }
     if (req.url === '/download') {
       res.setHeader('Content-Disposition', 'attachment; filename="offline.txt"')
       return res.end('offline-file')
@@ -296,7 +521,8 @@ async function run() {
   try {
     const appDir = path.join(root, 'app')
     fs.mkdirSync(appDir)
-    fs.symlinkSync(path.resolve('node_modules'), path.join(root, 'node_modules'), 'dir')
+    if (!installed)
+      fs.symlinkSync(path.resolve('node_modules'), path.join(root, 'node_modules'), 'dir')
     fs.copyFileSync(__filename, path.join(appDir, 'index.cjs'))
     fs.writeFileSync(
       path.join(appDir, 'package.json'),
@@ -329,7 +555,7 @@ async function run() {
       )
       console.log('STAGE6 build', legacy ? 'legacy' : 'candidate')
     }
-    build()
+    if (!installed) build()
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const origin = 'http://127.0.0.1:' + server.address().port
@@ -375,6 +601,8 @@ async function run() {
           LANG: 'en_US.UTF-8',
           PROFILE: dir,
           MODE: mode,
+          WITH_BLANK: process.argv.includes('--with-blank') ? '1' : '0',
+          INSTALLED: installed ? '1' : '0',
           ORIGIN: origin,
           CCLINK_STUDIO_TEST_USER_DATA_PATH: dir,
           CCLINK_STUDIO_PACKAGED_SMOKE: '1',
@@ -383,6 +611,25 @@ async function run() {
       console.log('Started', mode, child.pid)
       const before = writes.length
       let log = ''
+      const priorPort =
+        installed && mode === 'packaged'
+          ? Number(fs.readFileSync(path.join(dir, 'prior.port'), 'utf8').split('\n')[0])
+          : null
+      const listening = new Set()
+      let samples = 0
+      const monitor =
+        priorPort &&
+        setInterval(() => {
+          const result = require('node:child_process').spawnSync(
+            '/usr/sbin/lsof',
+            ['-nP', '-a', '-p', String(child.pid), '-iTCP', '-sTCP:LISTEN', '-Fn'],
+            { encoding: 'utf8' },
+          )
+          if (result.status !== 0) return
+          samples++
+          for (const match of result.stdout.matchAll(/^n.*:(\d+)$/gm))
+            listening.add(Number(match[1]))
+        }, 160)
       for (const stream of [child.stdout, child.stderr])
         stream.on('data', (b) => {
           log = (log + b).slice(-64000)
@@ -403,11 +650,18 @@ async function run() {
           )
           throw new Error('Workbench ' + mode + ' failed ' + code)
         }
+        if (priorPort) {
+          assert(samples > 0 && listening.size > 0)
+          assert(!listening.has(priorPort))
+          assert(!log.includes('DevTools listening'))
+          console.log('STAGE6 no prior listener or new CDP announcement', samples)
+        }
         assert.deepEqual(
           writes.slice(before),
           ['dev', 'packaged'].includes(mode) ? ['offline'] : [],
         )
       } finally {
+        clearInterval(monitor)
         clearTimeout(timeout)
         if (child.pid && child.exitCode === null && !child.signalCode) {
           child.kill('SIGKILL')
@@ -415,8 +669,73 @@ async function run() {
         }
       }
     }
+    const seedData = async (dir, projectId) =>
+      require('./browser-on-demand-smoke.cjs')((source) => {
+        const originalId = JSON.parse(
+          fs.readFileSync(path.join(source, 'recovery.json'), 'utf8'),
+        ).workspaceId
+        const workspace = path.join(dir, 'workspace')
+        const copy = (name, target) => {
+          const file = path.join(dir, target)
+          fs.mkdirSync(path.dirname(file), { recursive: true })
+          fs.writeFileSync(
+            file,
+            fs
+              .readFileSync(path.join(source, name), 'utf8')
+              .replaceAll(source, workspace)
+              .replaceAll(originalId, projectId ?? originalId),
+          )
+        }
+        copy('reset.md', 'workspace/reset.md')
+        copy('reset.md.json', 'web-affairs/web-affairs.json')
+        copy('recovery.json', 'recovery.json')
+        const meta = JSON.parse(fs.readFileSync(path.join(dir, 'recovery.json'), 'utf8'))
+        fs.mkdirSync(path.join(dir, 'web-resources'), { recursive: true })
+        fs.writeFileSync(
+          path.join(dir, 'web-resources/web-resources.json'),
+          JSON.stringify(meta.resources),
+        )
+      })
+    if (installed) {
+      const install = require('./browser-on-demand-install.cjs')
+      const prior = install(root, true)
+      await seedData(fixture)
+      await test('seed', fixture, prior.exe)
+      const port = path.join(fixture, 'DevToolsActivePort')
+      const old = path.join(fixture, 'prior.port')
+      fs.copyFileSync(port, old)
+      const modified = fs.statSync(port).mtimeMs
+      const candidate = install(root, false)
+      await test('packaged', fixture, candidate.exe)
+      assert.equal(fs.statSync(port).mtimeMs, modified)
+      assert(fs.readFileSync(port).equals(fs.readFileSync(old)))
+      prior.verify()
+      await test('rollback', fixture, prior.exe)
+      prior.verify()
+      candidate.verify()
+      return
+    }
     await test('dev', fixture)
     if (process.argv.includes('--dev-only')) return
+    // Restore the synthetic transaction through the workbench's normal project and Tab readers.
+    const stateRoot = path.join(fixture, 'workspace/.cclink-studio/state')
+    const states = fs.readdirSync(stateRoot).filter((f) => f.endsWith('.json'))
+    assert.equal(states.length, 1)
+    const statePath = path.join(stateRoot, states[0])
+    const state = JSON.parse(fs.readFileSync(statePath, 'utf8'))
+    await seedData(fixture, state.projectId)
+    const { args } = JSON.parse(fs.readFileSync(path.join(fixture, 'recovery.json'), 'utf8'))
+    state.snapshot.sections.tabs.tabs.push({
+      id: 'fixture-review',
+      title: 'Offline review',
+      icon: '📰',
+      type: 'article-publishing',
+      workspaceRef: { kind: 'local', path: path.join(fixture, 'workspace') },
+      articlePublishing: { affairId: args[0] },
+    })
+    fs.writeFileSync(statePath, JSON.stringify(state))
+    await test('review', fixture)
+    if (process.argv.includes('--review-only')) return
     const dest = path.join(root, 'Offline.app')
     fs.cpSync(path.resolve(path.dirname(electron), '../..'), dest, {
       recursive: true,
@@ -478,7 +797,8 @@ async function run() {
   }
 }
 
-if (process.versions.electron) boot()
+if (process.versions.electron && process.env.PROFILE && process.env.MODE) boot()
+else if (require.main !== module || process.versions.electron) module.exports = installOfflineGuard
 else
   run().catch((e) => {
     console.error(e)

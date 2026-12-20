@@ -10,6 +10,10 @@
 
 常规 Studio 仍使用端口。下文记录这条路径的历史故障及修复，旧对照入口为 `pnpm smoke:browser-cdp-recovery`。它需要连接测试窗口的端口。
 
+**离线工作台对照**　`pnpm smoke:browser-cdp-recovery-offline` 在临时 HOME 构建和启动原端口路径。空白工作区点击“浏览器”就会创建首个标签。在本机测试页输入草稿、滚动、改变子框架地址，先在主窗口断开，再移到独立窗口断开，最后返回主窗口。实测绑定代次 1 → 2 → 3，原 WebContents、目标标识、分区、会话 Cookie、表单、滚动和文档时间均保持。
+
+**额外空白页是独立的失败用例。** 当前源码的默认端口构建中，用 `node scripts/browser-cdp-recovery-smoke.cjs --offline --with-blank` 保留尚未导航的首个网页，再在第二页执行相同操作。原端口路径在首次重连时已连上 WebSocket，部分页面初始化命令没有返回，触发原生 5 秒超时。按需任务在开发和临时 ASAR 中均能重新观察原页，未加载的相邻页保持空地址且没有调试连接。用 `node scripts/browser-on-demand-workbench.cjs --dev-only --with-blank` 验证按需工作台的同类场景。旧路径双页失败仍单独记录，不计入单页通过结果。
+
 [按需连接](browser-on-demand-stage-6.md)在独立构建中验证。运行 `node scripts/browser-on-demand-smoke.cjs --tasks-only`，在填写过程中断开指定页面。写入结果未知时拒绝下一次写入，先读原页，核对授权更新、绑定代次递增和输入未被重放。暂停和结束后不自动重连。用 `pnpm smoke:browser-on-demand-workbench` 复测工作台前后台切换、断开后读取和交还。用 `node scripts/browser-on-demand-smoke.cjs --publishing-only` 检查回执丢失和切回旧路径时的事务状态。三个入口都只使用本机测试数据。
 
 ## 事故结论

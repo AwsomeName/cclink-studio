@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const { ipcMain } = require('electron')
+const { ipcMain, webContents } = require('electron')
 
 module.exports = async function testTasks({ fixture, runtime, host, a, b, tabs, until }) {
   const { PROFILE, ORIGIN } = process.env
@@ -170,6 +170,17 @@ module.exports = async function testTasks({ fixture, runtime, host, a, b, tabs, 
     await act('save_download', { downloadId, path: saved })
     assert.equal(fs.readFileSync(saved, 'utf8'), 'offline-download')
     console.log('PASS file selection, download ownership and save')
+    // A new-tab screen can own a WebContents without a first navigation.
+    // A different task must reconnect without initializing that idle target.
+    const blank = { tabId: 'unloaded', profileId: 'test-A' }
+    manager.reconcileViews({ workspaceKey: PROFILE, views: [...tabs, blank], activeTabId: 'A' })
+    await manager.createView(blank.tabId, 'about:blank', {
+      workspaceKey: PROFILE,
+      profileId: blank.profileId,
+    })
+    const idle = webContents.fromId(manager.getViewRuntimeIdentity(blank.tabId).webContentsId)
+    assert.equal(idle.getURL(), '')
+    assert(!idle.debugger.isAttached())
     await a.wc.executeJavaScript(
       'document.body.insertAdjacentHTML("beforeend", "<input id=hiddenEdit hidden>")',
     )
@@ -188,6 +199,10 @@ module.exports = async function testTasks({ fixture, runtime, host, a, b, tabs, 
     assert.equal(trace.state, 'attached')
     assert.equal(trace.debuggerListeners, 2)
     assert(trace.readyMs >= 0)
+    assert.equal(idle.getURL(), '')
+    assert(!idle.debugger.isAttached())
+    manager.reconcileViews({ workspaceKey: PROFILE, views: tabs, activeTabId: 'A' })
+    console.log('PASS task reconnect with a never-navigated sibling')
     console.log('PASS interrupted write, observation and no replay')
     const waiting = refuse('wait_for_selector', { selector: '#never', timeout: 12000 })
     await until(() => working(taskA, 'waitForSelector'), 'not waiting')

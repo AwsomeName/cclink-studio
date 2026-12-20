@@ -3,7 +3,9 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>一稿两投 · CCLink Studio</title>
+    <title>写稿与投稿 · CCLink Studio</title>
+    <link rel="stylesheet" href="writer.css" />
+    <link rel="stylesheet" href="submission.css" />
     <style>
       * {
         box-sizing: border-box;
@@ -221,7 +223,10 @@
       }
     </style>
   </head>
-  <body>
+  <body class="writing">
+    <div id="writer"></div>
+    <dialog id="writerModal"></dialog>
+    <div hidden role="status" id="wtoast"></div>
     <header>
       <b>CCLink Studio　 /　 公司推广</b>
       <div class="line">
@@ -581,7 +586,14 @@
         }
         render(msg)
       })
-      render()
+    </script>
+    <script src="submission.js"></script>
+    <script src="writer.js"></script>
+    <script>
+      if (location.hash === '#legacy') {
+        document.body.classList.remove('writing')
+        render()
+      } else Writer.boot()
     </script>
   </body>
 </html>
