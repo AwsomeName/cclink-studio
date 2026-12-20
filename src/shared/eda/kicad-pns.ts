@@ -9,7 +9,6 @@
  */
 import {
   ClearanceIndex,
-  arcPoints,
   expandViaLayers,
   type Violation,
   type NewCopper,
@@ -280,9 +279,21 @@ export class PnsRouter {
     for (const move of moved) {
       const track = this.tracks.get(move.uuid)!
       if (move.mid) {
-        const line = { ...track, points: arcPoints(move.start, move.mid, move.end) }
-        if (this.first(line, this.world(branch, guards, track.uuid))) return null
-        guards.push(line)
+        // The destination index already includes the moved arcs. Check the
+        // exact sweep, excluding only this arc. Later moves see it there too.
+        const check = this.world(branch, guards, track.uuid)
+        if (
+          check({
+            type: 'track',
+            net: track.net,
+            layers: [track.layer],
+            a: move.start,
+            b: move.end,
+            mid: move.mid,
+            radius: track.width / 2,
+          }).length
+        )
+          return null
         continue
       }
       const line = { ...track, points: this.pathOf(track, branch) }

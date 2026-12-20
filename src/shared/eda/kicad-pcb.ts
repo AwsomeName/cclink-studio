@@ -60,6 +60,7 @@ export interface PcbPad {
   layers: string[]
   net: string
   roundrectRatio: number
+  chamfer?: { ratio: number; corners: string[] }
   /** Local clearance override (pad, or else its footprint); undefined when none. */
   clearance?: number
   uuid: string
@@ -216,6 +217,7 @@ export function parseGraphic(node: SList): PcbGraphic | null {
 }
 
 function parsePad(node: SList): PcbPad {
+  const chamfer = list(node, 'chamfer')
   const at = list(node, 'at')
   const size = list(node, 'size')
   const drill = list(node, 'drill')
@@ -234,6 +236,9 @@ function parsePad(node: SList): PcbPad {
     layers: stringList(list(node, 'layers')),
     net: netName(list(node, 'net')),
     roundrectRatio: num(list(node, 'roundrect_rratio'), 1, 0.25),
+    ...(chamfer
+      ? { chamfer: { ratio: num(list(node, 'chamfer_ratio'), 1), corners: stringList(chamfer) } }
+      : {}),
     ...(list(node, 'clearance') ? { clearance: num(list(node, 'clearance'), 1) } : {}),
     uuid: str(list(node, 'uuid'), 1) || str(list(node, 'tstamp'), 1),
     node,

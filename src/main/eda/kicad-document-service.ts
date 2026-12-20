@@ -193,6 +193,8 @@ interface OpenDocument {
   views: number
   /** `${size}:${mtime}` of the file as last read or written; null when unknown. */
   diskStamp: string | null
+  /** While the file service is committing, another read must not replace its baseline. */
+  writing?: boolean
   /**
    * Boards only, made on first use: keeps the parsed tree so an edit re-reads only what
    * changed. A large board's tree is big (about 2 GB for an 85 MB file), so it is not built
@@ -994,7 +996,7 @@ export class KicadDocumentService {
 
   async save(path: string, force: boolean, access: FileAccessContext): Promise<KicadSaveResult> {
     const document = this.require(path)
-    const text = document.text
+    const { text, revision, savedHash } = document
     // KiCad must be able to read the result before anything is written.
     const check =
       document.kind === 'board'
@@ -1007,21 +1009,35 @@ export class KicadDocumentService {
         snapshot: this.toSnapshot(document),
       }
     }
-    const result = await this.files.withAccess(access, () =>
-      this.files.saveTextDocument({
-        filePath: document.path,
-        content: text,
-        expectedHash: document.savedHash,
-        force,
-      }),
+    // The validated text and its expected disk hash must describe one revision,
+    // even for an explicit overwrite. A reload may have won during validation.
+    if (
+      this.documents.get(document.path) !== document ||
+      document.revision !== revision ||
+      document.writing
     )
+      throw new KicadDocumentError('文档已变化或正在保存，请确认当前版本后重试')
+    document.writing = true
+    let result: FsSaveTextDocumentResult
+    try {
+      result = await this.files.withAccess(access, () =>
+        this.files.saveTextDocument({
+          filePath: document.path,
+          content: text,
+          expectedHash: savedHash,
+          force,
+        }),
+      )
+    } finally {
+      document.writing = false
+    }
     if (result.status === 'conflict') {
       document.externalChange = true
       return { status: 'conflict', snapshot: this.toSnapshot(document) }
     }
     document.savedText = text
     document.savedHash = result.snapshot.hash
-    document.diskStamp = await this.stamp(document.path, access)
+    document.diskStamp = `${result.snapshot.size}:${result.snapshot.modifiedAt}`
     document.externalChange = false
     document.lastSave = {
       at: this.now(),
@@ -1036,9 +1052,15 @@ export class KicadDocumentService {
   async reload(path: string, access: FileAccessContext): Promise<KicadDocumentSnapshot> {
     const document = this.require(path)
     const revision = document.revision
-    const disk = await this.read(document.path, access)
+    // A newer write between stat and read must trigger another poll.
     const stamp = await this.stamp(document.path, access)
-    if (document.revision !== revision) throw new KicadDocumentError('文档已变化，请重新加载')
+    const disk = await this.read(document.path, access)
+    if (
+      this.documents.get(document.path) !== document ||
+      document.revision !== revision ||
+      document.writing
+    )
+      throw new KicadDocumentError('文档已变化或正在保存，请重新加载')
     // As with disk polling, retain the good text, review and undo history
     // if a file was only partially written or cannot be parsed.
     parseDocument(document.kind, disk.content)
@@ -1135,6 +1157,7 @@ export class KicadDocumentService {
     const kind = documentKind(key)
     const existing = this.documents.get(key)
     if (existing) return existing
+    const stamp = await this.stamp(key, access)
     const disk = await this.read(key, access)
     // Fail early on files Studio cannot read, so the view can fall back to KiCad's own picture.
     parseDocument(kind, disk.content)
@@ -1153,7 +1176,7 @@ export class KicadDocumentService {
       externalChange: false,
       lastSave: null,
       views: 0,
-      diskStamp: await this.stamp(key, access),
+      diskStamp: stamp,
     }
     // Another tab or Agent may have opened and edited the same file during the reads.
     const opened = this.documents.get(key)
@@ -1171,6 +1194,7 @@ export class KicadDocumentService {
     access: FileAccessContext,
   ): Promise<KicadDocumentSnapshot> {
     // Unchanged size and time: the file is what we last read or wrote; skip reading it.
+    const revision = document.revision
     const stamp = await this.stamp(document.path, access)
     if (stamp !== null && stamp === document.diskStamp) return this.toSnapshot(document)
     let disk: FsTextDocumentSnapshot
@@ -1179,6 +1203,7 @@ export class KicadDocumentService {
     } catch {
       return this.toSnapshot(document)
     }
+    if (document.writing || revision !== document.revision) return this.toSnapshot(document)
     document.diskStamp = stamp
     if (disk.hash === document.savedHash) return this.toSnapshot(document)
     if (document.text !== document.savedText) {

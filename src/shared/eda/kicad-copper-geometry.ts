@@ -6,7 +6,7 @@ import type { Point } from './kicad-schematic'
 export type ClearanceShape =
   | { kind: 'capsule'; a: Point; b: Point; radius: number }
   | { kind: 'circle'; center: Point; radius: number }
-  | { kind: 'polygon'; points: Point[]; radius?: number }
+  | { kind: 'polygon'; points: Point[]; radius?: number; corners?: CopperArc[] }
   | CopperArc
   | { kind: 'polyline'; points: Point[] }
 
@@ -58,8 +58,10 @@ export function distanceTo(shape: ClearanceShape, a: Point, b: Point): number {
     case 'circle':
       return Math.max(0, segmentDistance(shape.center, a, b) - shape.radius)
     case 'polygon': {
-      if (insidePolygon(a, shape.points) || insidePolygon(b, shape.points)) return 0
+      if (insideOutline(a, shape) || insideOutline(b, shape)) return 0
       let best = Infinity
+      if (shape.corners)
+        for (const corner of shape.corners) best = Math.min(best, arcSegmentDistance(corner, a, b))
       const points = shape.points
       for (let i = 0, j = points.length - 1; i < points.length; j = i, i += 1)
         best = Math.min(best, segmentSegmentDistance(a, b, points[j], points[i]))
@@ -76,7 +78,7 @@ export function distanceTo(shape: ClearanceShape, a: Point, b: Point): number {
 
 // The points are support points for the spatial bounds and the eight PNS
 // planes only. Connectivity and clearance use the circular centreline.
-interface CopperArc {
+export interface CopperArc {
   kind: 'arc'
   start: Point
   mid: Point
@@ -94,6 +96,14 @@ function onSweep(arc: CopperArc, p: Point) {
   const angle = Math.atan2(p.y - arc.center.y, p.x - arc.center.x)
   return turn((angle - arc.from) * Math.sign(arc.sweep)) <= Math.abs(arc.sweep) + 1e-12
 }
+function insideOutline(p: Point, shape: Extract<ClearanceShape, { kind: 'polygon' }>) {
+  return (
+    insidePolygon(p, shape.points) ||
+    shape.corners?.some(
+      (arc) => onSweep(arc, p) && Math.hypot(p.x - arc.center.x, p.y - arc.center.y) <= arc.r,
+    )
+  )
+}
 export function copperArc(start: Point, mid: Point, end: Point, radius: number): CopperArc | null {
   const circle = circleThrough(start, mid, end)
   if (!circle) return null
@@ -102,6 +112,18 @@ export function copperArc(start: Point, mid: Point, end: Point, radius: number):
   const from = angle(start),
     to = turn(angle(end) - from)
   const sweep = turn(angle(mid) - from) <= to ? to : to - tau
+  return arcSection(center, r, radius, from, sweep, start, mid, end)
+}
+function arcSection(
+  center: Point,
+  r: number,
+  radius: number,
+  from: number,
+  sweep: number,
+  start: Point,
+  mid: Point,
+  end: Point,
+) {
   const arc: CopperArc = {
     kind: 'arc',
     start,
@@ -120,6 +142,33 @@ export function copperArc(start: Point, mid: Point, end: Point, radius: number):
     if (onSweep(arc, p)) arc.points.push(p)
   }
   return arc
+}
+
+function along(arc: CopperArc, angle: number) {
+  return { x: arc.center.x + arc.r * Math.cos(angle), y: arc.center.y + arc.r * Math.sin(angle) }
+}
+
+// Local convex obstacles let a path start or finish on the concave side
+// of an arc. Every subarc retains its exact circle and support extrema.
+export function walkSections(arc: CopperArc) {
+  const count = Math.min(
+    8192,
+    Math.ceil(Math.abs(arc.sweep) / Math.min(Math.PI / 32, Math.sqrt(0.08 / arc.r))),
+  )
+  const step = arc.sweep / count
+  return Array.from({ length: count }, (_, i) => {
+    const from = arc.from + i * step
+    return arcSection(
+      arc.center,
+      arc.r,
+      arc.radius,
+      from,
+      step,
+      i ? along(arc, from) : arc.start,
+      along(arc, from + step / 2),
+      i === count - 1 ? arc.end : along(arc, from + step),
+    )
+  })
 }
 
 // The minimum occurs at an endpoint, a crossing, or a common normal.
@@ -153,7 +202,7 @@ function arcSegmentDistance(arc: CopperArc, a: Point, b: Point) {
   for (const p of arcContacts(arc, a, b)) best = Math.min(best, toArc(arc, p))
   return best
 }
-function arcsDistance(a: CopperArc, b: CopperArc) {
+function arcsDistance(a: CopperArc, b: CopperArc, candidates?: Point[]) {
   let best = Math.min(toArc(a, b.start), toArc(a, b.end), toArc(b, a.start), toArc(b, a.end))
   const dx = b.center.x - a.center.x,
     dy = b.center.y - a.center.y,
@@ -163,25 +212,70 @@ function arcsDistance(a: CopperArc, b: CopperArc) {
     uy = dy / d
   for (const sign of [-1, 1]) {
     const p = { x: a.center.x + sign * a.r * ux, y: a.center.y + sign * a.r * uy }
-    if (onSweep(a, p)) best = Math.min(best, toArc(b, p))
+    if (onSweep(a, p)) {
+      candidates?.push(p)
+      best = Math.min(best, toArc(b, p))
+    }
   }
   if (d <= a.r + b.r && d >= Math.abs(a.r - b.r)) {
     const t = (a.r * a.r - b.r * b.r + d * d) / (2 * d)
     const h = Math.sqrt(Math.max(0, a.r * a.r - t * t))
     for (const s of [-h, h]) {
       const p = { x: a.center.x + t * ux - s * uy, y: a.center.y + t * uy + s * ux }
-      if (onSweep(a, p) && onSweep(b, p)) return 0
+      if (onSweep(a, p) && onSweep(b, p)) {
+        candidates?.push(p)
+        return 0
+      }
     }
   }
   return best
+}
+
+/** Locate a violation on the actual sweep using the same extrema as the distance test. */
+export function closestOnArc(arc: CopperArc, shape: ClearanceShape): Point {
+  const points = [arc.start, arc.end]
+  const project = (p: Point) => {
+    if (onSweep(arc, p)) points.push(along(arc, Math.atan2(p.y - arc.center.y, p.x - arc.center.x)))
+  }
+  const curve = (other: CopperArc) => {
+    project(other.start)
+    project(other.end)
+    arcsDistance(arc, other, points)
+  }
+  const line = (a: Point, b: Point) => {
+    project(a)
+    project(b)
+    for (const p of arcContacts(arc, a, b)) project(p)
+  }
+  if (shape.kind === 'circle') project(shape.center)
+  else if (shape.kind === 'capsule') line(shape.a, shape.b)
+  else if (shape.kind === 'arc') curve(shape)
+  else {
+    const pts = shape.points
+    for (let i = shape.kind === 'polygon' ? 0 : 1; i < pts.length; i++)
+      line(pts[(i + pts.length - 1) % pts.length], pts[i])
+    if (shape.kind === 'polygon') shape.corners?.forEach(curve)
+  }
+  let best = Infinity,
+    result = arc.start
+  for (const point of points) {
+    const distance = distanceTo(shape, point, point)
+    if (distance < best) {
+      best = distance
+      result = point
+    }
+  }
+  return result
 }
 export function distanceFromArc(arc: CopperArc, shape: ClearanceShape): number {
   if (shape.kind === 'arc') return Math.max(0, arcsDistance(arc, shape) - shape.radius)
   if (shape.kind === 'circle') return Math.max(0, toArc(arc, shape.center) - shape.radius)
   if (shape.kind === 'capsule')
     return Math.max(0, arcSegmentDistance(arc, shape.a, shape.b) - shape.radius)
-  if (shape.kind === 'polygon' && insidePolygon(arc.start, shape.points)) return 0
+  if (shape.kind === 'polygon' && insideOutline(arc.start, shape)) return 0
   let best = Infinity
+  if (shape.kind === 'polygon' && shape.corners)
+    for (const corner of shape.corners) best = Math.min(best, arcsDistance(arc, corner))
   const pts = shape.points
   for (let i = shape.kind === 'polygon' ? 0 : 1; i < pts.length; i++)
     best = Math.min(best, arcSegmentDistance(arc, pts[i], pts[(i + pts.length - 1) % pts.length]))
@@ -211,6 +305,16 @@ export function padShape(
   pad: PcbPad,
 ): Extract<ClearanceShape, { kind: 'circle' | 'polygon' }> {
   if (pad.shape === 'circle') return { kind: 'circle', center, radius: pad.size.x / 2 }
+  // A mixed pad has straight cuts and circular corners. Keep the true
+  // quarter sweeps alongside the rendering polygon for edge contacts.
+  if (pad.shape === 'roundrect' && pad.chamfer?.ratio && pad.chamfer.corners.length) {
+    const corners: CopperArc[] = []
+    const points = padOutline(center, pad, (a, m, b) => {
+      const arc = copperArc(a, m, b, 0)
+      if (arc) corners.push(arc)
+    })
+    return { kind: 'polygon', points, corners }
+  }
   // An oval is a degenerate rounded rectangle. Its inner rectangle
   // collapses to a segment or point. Expand the core by the true radius
   // instead of using the inscribed polygon drawn by the renderer.
@@ -244,10 +348,44 @@ export function crossingPoint(a: Point, b: Point, c: Point, d: Point): Point | u
 // Handles either direction, vertical lines and zero-length spans.
 export function visitCopperCells(
   box: { minX: number; minY: number; maxX: number; maxY: number },
-  span: Extract<ClearanceShape, { kind: 'capsule' }> | undefined,
+  span: Extract<ClearanceShape, { kind: 'capsule' | 'arc' }> | undefined,
   cell: number,
   visit: (x: number, y: number) => void,
 ) {
+  if (span?.kind === 'arc') {
+    // A capsule around each chord, enlarged by its full sagitta,
+    // conservatively covers the curve. Deduplicate shared cells at joins.
+    const n = Math.max(
+      1,
+      Math.min(
+        8192,
+        Math.ceil(Math.abs(span.sweep) / Math.min(Math.PI / 2, Math.sqrt(cell / span.r))),
+      ),
+    )
+    const step = span.sweep / n
+    const radius = span.radius + 2 * span.r * Math.sin(step / 4) ** 2 + contactEpsilon
+    const seen = new Set<number>()
+    const columns = Math.ceil((box.maxX - box.minX) / cell) + 2
+    let a = span.start
+    for (let i = 1; i <= n; i++) {
+      const b = i === n ? span.end : along(span, span.from + i * step)
+      const bounds = {
+        minX: Math.max(box.minX, Math.min(a.x, b.x) - radius),
+        minY: Math.max(box.minY, Math.min(a.y, b.y) - radius),
+        maxX: Math.min(box.maxX, Math.max(a.x, b.x) + radius),
+        maxY: Math.min(box.maxY, Math.max(a.y, b.y) + radius),
+      }
+      visitCopperCells(bounds, { kind: 'capsule', a, b, radius }, cell, (x, y) => {
+        const id = y * columns + x
+        if (!seen.has(id)) {
+          seen.add(id)
+          visit(x, y)
+        }
+      })
+      a = b
+    }
+    return
+  }
   const x0 = Math.floor(box.minX / cell),
     x1 = Math.floor(box.maxX / cell)
   const y0 = Math.floor(box.minY / cell),

@@ -458,3 +458,39 @@ it('leaves unassigned vias and track ends alone whether locked or unlocked', () 
     expect(applyBackward(edited.text, edited.change)).toBe(source)
   }
 })
+
+const chamfer = fixture('chamfer.kicad_pcb')
+const uncut = (s: string) => s.replace('(chamfer top_right)', '(chamfer top_left)')
+it('protects the clipped corner while retaining analytic contact on the other corners', () => {
+  const op = { ...dragFirst(chamfer, 0, -2), uuids: [parseKicadBoard(chamfer).footprints[1].uuid] }
+  expect(() => applyBoardEditsWithChange(chamfer, [op])).toThrow('DQ0')
+  const detached = applyBoardEditsWithChange(chamfer, [{ ...op, detach: true }])
+  expect(computeBoardConnectivity(parseKicadBoard(detached.text)).ratsnest).toHaveLength(1)
+  checkEdit(uncut(chamfer), [op])
+  const flip = { op: 'flip_footprint' as const, uuid: parseKicadBoard(chamfer).footprints[0].uuid }
+  const flipped = applyBoardEditsWithChange(chamfer, [flip])
+  expect(flipped.text).toContain('(chamfer bottom_right)')
+  expect(applyBackward(flipped.text, flipped.change)).toBe(chamfer)
+})
+it('allows a locked end beyond a clipped corner but refuses contact at a round one', () => {
+  const source = fixture('chamfer-lock.kicad_pcb')
+  const op = dragFirst(source, -2, 0)
+  const result = applyBoardEditsWithChange(source, [op])
+  expect(result.text).toBe(source.replace('(at 10 15)', '(at 8 15)'))
+  expect(applyBackward(result.text, result.change)).toBe(source)
+  expect(() => applyBoardEditsWithChange(uncut(source), [op])).toThrow('锁定')
+})
+const dragArc = fixture('arc-drag.kicad_pcb')
+it.each(['walk', 'shove'] as const)('checks true arc clearance in %s mode', (mode) => {
+  for (const [source, blocked] of [
+    [dragArc, true],
+    [dragArc.replace('smd circle', 'smd rect'), true],
+    [dragArc.replace('9.5008', '9.5'), false],
+  ] as const) {
+    const b = parseKicadBoard(source)
+    const op = { ...dragFirst(source, 0, -3), uuids: b.footprints.slice(0, 2).map((f) => f.uuid) }
+    const plan = planFootprintMove(b, op.uuids, 0, -3)
+    const dest = parseKicadBoard(applyBoardEditsWithChange(source, [op]).text)
+    expect(new PnsRouter(dest, rules).followPads(plan.tracks, [], mode) === null).toBe(blocked)
+  }
+})

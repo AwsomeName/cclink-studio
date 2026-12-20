@@ -109,6 +109,7 @@ export function interiorJoints(
   pads: PlacedPad[],
   moving?: ReadonlySet<Point>,
   translating?: ReadonlySet<PcbTrack>,
+  link?: (other: PcbTrack) => void,
 ): Point[] {
   const { start, end, width, layer, net } = track
   const dx = end.x - start.x,
@@ -148,13 +149,18 @@ export function interiorJoints(
     add(other.end, other.width / 2)
     // A crossing has no endpoint identity of its own. It travels only
     // when both complete spans translate without a stationary anchor.
-    if (translating?.has(track) && translating.has(other)) continue
+    const travel = translating?.has(track) && translating.has(other)
+    if (travel && !link) continue
+    function crossing(p: Point) {
+      if (travel) link?.(other)
+      else add(p, 0)
+    }
     const arc = other.mid && copperArc(other.start, other.mid, other.end, other.width / 2)
     if (arc) {
-      for (const p of arcContacts(arc, start, end)) if (touches(arc, p, p, width / 2)) add(p, 0)
+      for (const p of arcContacts(arc, start, end)) if (touches(arc, p, p, width / 2)) crossing(p)
     } else {
       const cross = crossingPoint(start, end, other.start, other.end)
-      if (cross) add(cross, 0)
+      if (cross) crossing(cross)
     }
   }
   const copper = copperLayers(board)
@@ -301,6 +307,10 @@ function padEdge(placed: PlacedPad): Point[] {
   const hx = placed.pad.size.x / 2 + 0.02
   const hy = placed.pad.size.y / 2 + 0.02
   if (placed.pad.shape === 'circle') return ringPoints(placed.center, hx)
+  if (placed.pad.chamfer) {
+    const shape = shapeOf(placed)
+    if (shape.kind === 'polygon') return shape.points
+  }
   const inset = placed.pad.shape === 'oval' || placed.pad.shape === 'roundrect' ? 0.7 : 1
   const local = [
     { x: hx, y: 0 },
@@ -415,6 +425,7 @@ function overlap(a: ClearanceShape, b: ClearanceShape): boolean {
   if (a.kind === 'capsule') return touches(b, a.a, a.b, a.radius)
   if (a.kind === 'circle') return touches(b, a.center, a.center, a.radius)
   if (b.kind === 'capsule' || b.kind === 'circle') return overlap(b, a)
+  if (a.kind === 'polygon' && a.corners?.some((arc) => overlap(arc, b))) return true
   if (touches(a, b.points[0], b.points[0], b.kind === 'polygon' ? (b.radius ?? 0) : 0)) return true
   return a.points.some((p, i) =>
     touches(b, p, a.points[(i + 1) % a.points.length], a.kind === 'polygon' ? (a.radius ?? 0) : 0),
@@ -580,7 +591,9 @@ function connectedItems(
       maxY: maxY + contactEpsilon,
     }
     const span =
-      shape.kind === 'capsule' ? { ...shape, radius: shape.radius + contactEpsilon } : undefined
+      shape.kind === 'capsule' || shape.kind === 'arc'
+        ? { ...shape, radius: shape.radius + contactEpsilon }
+        : undefined
     for (const layer of conductor.layers) {
       const id = layerId(layer)
       visitCopperCells(bounds, span, CELL, (x, y) => {

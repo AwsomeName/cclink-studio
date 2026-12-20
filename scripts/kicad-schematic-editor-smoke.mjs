@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync, spawn } from 'node:child_process'
 import { closeSync, existsSync, openSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 import { createSmokeRuntime } from './smoke-runtime.mjs'
@@ -55,6 +55,7 @@ await mkdir(join(rootDir, '.cache'), { recursive: true })
 const workspace = await mkdtemp(join(rootDir, '.cache', 'kicad-editor-smoke-'))
 const project = join(workspace, 'pic_programmer')
 await cp(join(demos, 'pic_programmer'), project, { recursive: true })
+await rm(join(project, 'pic_programmer.kicad_prl'), { force: true })
 const schematicPath = join(project, 'pic_programmer.kicad_sch')
 const original = await readFile(schematicPath, 'utf8')
 const untouched = ['pic_sockets.kicad_sch', 'pic_programmer.kicad_pcb', 'pic_programmer.kicad_pro']
@@ -358,10 +359,20 @@ try {
   assert.equal(after.length, before.length, 'same line count')
   const changedLines = after.filter((line, index) => line !== before[index]).length
   assert(changedLines > 0 && changedLines <= 12, `changed lines ${changedLines}`)
-  const netlistDir = await mkdtemp(join(tmpdir(), 'cclink-kicad-net-'))
+  // KiCad creates a .kicad_prl beside the input even for a netlist export.
+  // Run the independent check outside the project under observation.
+  const netlistDir = join(workspace, 'netlist-check')
+  await cp(project, netlistDir, { recursive: true })
   execFileSync(
     kicadCli,
-    ['sch', 'export', 'netlist', '-o', join(netlistDir, 'out.net'), schematicPath],
+    [
+      'sch',
+      'export',
+      'netlist',
+      '-o',
+      join(netlistDir, 'out.net'),
+      join(netlistDir, 'pic_programmer.kicad_sch'),
+    ],
     { stdio: 'pipe' },
   )
   const netlist = await readFile(join(netlistDir, 'out.net'), 'utf8')
@@ -476,11 +487,7 @@ try {
 
   // No stray files from KiCad runs, other design files untouched.
   const files = await readdir(project)
-  assert(!files.some((name) => name.endsWith('.kicad_prl') && !original), 'no prl')
-  assert(
-    !files.includes('pic_programmer.kicad_prl') ||
-      existsSync(join(demos, 'pic_programmer', 'pic_programmer.kicad_prl')),
-  )
+  assert(!files.some((name) => name.endsWith('.kicad_prl')), 'no prl')
   for (const name of untouched)
     assert.equal(sha(await readFile(join(project, name))), untouchedHashes[name], name)
   pass('other-design-files-unchanged')

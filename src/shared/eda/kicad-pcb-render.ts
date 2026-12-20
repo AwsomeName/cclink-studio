@@ -77,7 +77,15 @@ export interface BoardDrawnItem {
 }
 
 /** Points of a pad outline in board coordinates (rect, roundrect, oval, circle as polygon). */
-export function padOutline(center: Point, pad: PcbPad): Point[] {
+export function padOutline(
+  center: Point,
+  pad: PcbPad,
+  roundedCorner?: (a: Point, m: Point, b: Point) => void,
+): Point[] {
+  const placed = (point: Point) => {
+    const rotated = rotatePoint(point, pad.angle)
+    return { x: center.x + rotated.x, y: center.y + rotated.y }
+  }
   const hx = pad.size.x / 2
   const hy = pad.size.y / 2
   let local: Point[]
@@ -92,17 +100,30 @@ export function padOutline(center: Point, pad: PcbPad): Point[] {
     const cx = hx - radius
     const cy = hy - radius
     local = []
-    const corners: Array<[number, number, number]> = [
-      [cx, cy, 0],
-      [-cx, cy, 90],
-      [-cx, -cy, 180],
-      [cx, -cy, 270],
+    const corners: Array<[number, number, number, string]> = [
+      [cx, cy, 0, 'bottom_right'],
+      [-cx, cy, 90, 'bottom_left'],
+      [-cx, -cy, 180, 'top_left'],
+      [cx, -cy, 270, 'top_right'],
     ]
-    for (const [x, y, start] of corners) {
+    const cut = Math.min(hx, hy) * 2 * Math.min(0.5, Math.max(0, pad.chamfer?.ratio ?? 0))
+    for (const [x, y, start, name] of corners) {
+      if (cut && pad.chamfer?.corners.includes(name)) {
+        const sx = name.endsWith('right') ? 1 : -1,
+          sy = name.startsWith('bottom') ? 1 : -1
+        const side = { x: sx * hx, y: sy * (hy - cut) },
+          cap = { x: sx * (hx - cut), y: sy * hy }
+        if (sx === sy) local.push(side, cap)
+        else local.push(cap, side)
+        continue
+      }
+      const first = local.length
       for (let step = 0; step <= 6; step += 1) {
         const angle = ((start + step * 15) * Math.PI) / 180
         local.push({ x: x + Math.cos(angle) * radius, y: y + Math.sin(angle) * radius })
       }
+      if (radius && roundedCorner)
+        roundedCorner(placed(local[first]), placed(local[first + 3]), placed(local[first + 6]))
     }
   } else {
     local = [
@@ -112,10 +133,7 @@ export function padOutline(center: Point, pad: PcbPad): Point[] {
       { x: -hx, y: hy },
     ]
   }
-  return local.map((point) => {
-    const rotated = rotatePoint(point, pad.angle)
-    return { x: center.x + rotated.x, y: center.y + rotated.y }
-  })
+  return local.map(placed)
 }
 
 /** Text stays readable, as KiCad's default "keep upright". */

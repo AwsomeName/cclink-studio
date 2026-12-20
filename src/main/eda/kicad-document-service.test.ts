@@ -402,3 +402,61 @@ it('rejects an invalid reload before touching history or cached board offsets', 
   expect(service.undo(path)).toMatchObject({ text: source, canUndo: false })
   expect(service.redo(path).text).toBe(edited.text)
 })
+
+it.each([false, true])(
+  'invalidates an in-flight save when reload wins (force=%s)',
+  async (force) => {
+    const { service, kicad, setDisk, writes, disk } = setup()
+    await service.open(PATH, access)
+    const local = service.edit(PATH, setValue('4.7k'), 'user').snapshot
+    const external = SMALL_SCHEMATIC.replace('"10k"', '"22k"')
+    setDisk(external)
+    await service.checkDisk(PATH, access)
+    let finish!: () => void
+    kicad.checkSchematic.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ status: 'ok', version: '10.0.8' })
+        }),
+    )
+    const saving = service.save(PATH, force, access)
+    const loaded = await service.reload(PATH, access)
+    finish()
+    await expect(saving).rejects.toThrow('文档已变化')
+    expect(writes).toHaveLength(0)
+    expect(disk()).toBe(external)
+    expect(service.snapshot(PATH)).toEqual(loaded)
+    expect(service.undo(PATH).text).toBe(local.text)
+    expect(service.redo(PATH).text).toBe(external)
+  },
+)
+
+it('does not pair reloaded bytes with the timestamp of a later external edit', async () => {
+  let disk = SMALL_SCHEMATIC,
+    stamp = 1
+  let next: string | undefined
+  const files: KicadDocumentFileAccess = {
+    withAccess: (_, fn) => fn(),
+    statFile: async () => ({ size: disk.length, modifiedAt: stamp }),
+    readTextDocument: async () => {
+      const snap = snapshotOf(disk)
+      if (next) {
+        disk = next
+        stamp++
+        next = undefined
+      }
+      return snap
+    },
+    saveTextDocument: async () => {
+      throw Error('unexpected save')
+    },
+  }
+  const service = new KicadDocumentService(files, setup().kicad, () => {}, Date.now)
+  await service.open(PATH, access)
+  disk = SMALL_SCHEMATIC.replace('"10k"', '"21k"')
+  stamp++
+  next = SMALL_SCHEMATIC.replace('"10k"', '"22k"')
+  const loaded = await service.reload(PATH, access)
+  expect(loaded.text).toContain('"21k"')
+  expect((await service.poll(PATH, loaded.revision, access))?.text).toContain('"22k"')
+})

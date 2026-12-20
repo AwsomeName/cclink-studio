@@ -67,6 +67,8 @@ const corner = (edgePad.slice(0, edgePad.lastIndexOf('(footprint')) + ')')
   .replace('(segment (start 25.25 28)', '(segment (locked yes) (start 25.34 28.34)')
   .replaceAll('45 28)', '45 28.34)')
 const cross = await readCase('cross')
+for (const name of ['chamfer', 'chamfer-lock', 'arc-drag', 'arc-short', 'arc-walk'])
+  await writeFile(join(project, name + '.kicad_pcb'), await readCase(name))
 const blocked = [
   ['locked-oval', 10, 23, 8, 23, /锁定连接/],
   ['contact-arc', 12, 25, 12, 28, /断开网络 DQ0/],
@@ -423,6 +425,104 @@ try {
     assert.equal(await memory(path), await readCase(name.split('-').at(-1)))
     pass(name + ' refuses a disconnected move without editing')
   }
+  const verifyDrop = async (name, opens, types) => {
+    const copy = join(runDir, name + '.kicad_pcb'),
+      report = join(runDir, name + '.json')
+    const snapshot = await memory(join(project, name + '.kicad_pcb'))
+    await writeFile(copy, snapshot)
+    execFileSync(kicadCli, [
+      'pcb',
+      'drc',
+      '--format',
+      'json',
+      '--severity-error',
+      '-o',
+      report,
+      copy,
+    ])
+    const result = JSON.parse(await readFile(report, 'utf8'))
+    assert.equal(result.unconnected_items.length, opens)
+    assert.deepEqual(
+      result.violations.map((v) => v.type),
+      types,
+    )
+    return snapshot
+  }
+  await openBoard('chamfer.kicad_pcb')
+  await dragPad(10, 15, 10, 17)
+  await waitFor(
+    async () => /断开网络 DQ0/.test(await page.locator('body').innerText()),
+    'clipped corner disconnect refused',
+    5000,
+  )
+  assert.equal(await verifyDrop('chamfer', 0, []), await readCase('chamfer'))
+  await openBoard('chamfer-lock.kicad_pcb')
+  await dragPad(10, 15, 8, 15)
+  const lockFile = join(project, 'chamfer-lock.kicad_pcb')
+  await waitFor(async () => (await memory(lockFile)).includes('(at 8 15)'), 'unrelated locked end')
+  assert.equal(
+    await verifyDrop('chamfer-lock', 1, []),
+    (await readCase('chamfer-lock')).replace('(at 10 15)', '(at 8 15)'),
+  )
+  await board.focus()
+  await page.keyboard.press('Meta+z')
+  await waitFor(
+    async () => (await memory(lockFile)) === (await readCase('chamfer-lock')),
+    'chamfer undo',
+  )
+  pass('clipped corner protects real contacts without catching locked tracks across the cut')
+
+  const selectEnds = async (x, y, x2) => {
+    await board.focus()
+    await clickAt({ x, y })
+    await page.keyboard.down('Shift')
+    await clickAt({ x: x2, y })
+    await page.keyboard.up('Shift')
+  }
+  await openBoard('arc-drag.kicad_pcb')
+  await selectEnds(12.2, 30.8, 47.8)
+  await dragPad(12.2, 30.8, 12.2, 27.8)
+  await waitFor(
+    async () => (await page.locator('body').innerText()).includes('封装拖动无法保持走线间距'),
+    'arc clearance refusal',
+    5000,
+  )
+  assert.equal(await verifyDrop('arc-drag', 0, []), await readCase('arc-drag'))
+  pass('shove refuses 0.1992 mm clearance on a 0.2 mm arc rule')
+  await openBoard('arc-short.kicad_pcb')
+  await board.getByLabel('布线模式').selectOption('highlight')
+  await selectEnds(12, 25, 48)
+  await dragPad(12, 25, 12, 28)
+  const marker = board.getByTestId('drop-conflict').first()
+  await marker.waitFor({ timeout: 5000 })
+  assert(Math.abs(Number(await marker.getAttribute('cx')) - 30) < 1e-5)
+  assert(Math.abs(Number(await marker.getAttribute('cy')) - 10) < 1e-5)
+  await verifyDrop('arc-short', 0, ['shorting_items'])
+  await board.focus()
+  await page.keyboard.press('Meta+z')
+  await waitFor(
+    async () =>
+      !(await marker.count()) &&
+      (await memory(join(project, 'arc-short.kicad_pcb'))) === (await readCase('arc-short')),
+    'arc undo',
+  )
+  pass('KiCad short marked at the apex of the moved arc and cleared on undo')
+  await openBoard('arc-walk.kicad_pcb')
+  for (const mode of ['walk', 'shove']) {
+    await board.getByLabel('布线模式').selectOption(mode)
+    await board.getByLabel('线宽', { exact: true }).selectOption('0.2')
+    await board.focus()
+    await page.keyboard.press('x')
+    await clickAt({ x: 22, y: 24.4 })
+    await waitFor(async () => (await hint.innerText()).includes('布线 GND'), 'arc walk start')
+    await clickAt({ x: 28, y: 24.4 })
+    await checkEdit(
+      join(project, 'arc-walk.kicad_pcb'),
+      await readCase('arc-walk'),
+      'arc-' + mode,
+      /\(segment\s/,
+    )
+  }
   const crossPath = join(project, 'cross.kicad_pcb')
   await openBoard('cross.kicad_pcb')
   await checkBoard(crossPath, 'cross-before')
@@ -498,6 +598,34 @@ try {
   await board.focus()
   await dragPad(30, 15, 31, 15)
   await checkEdit(crossPath, cross, 'reload-rollback', /\(at 31 15\) \(property "Reference" "R2"/)
+  // Race a real KiCad validation with a reload of a later external revision.
+  await dragPad(30, 15, 31, 15)
+  await waitFor(async () => (await memory(crossPath)) !== cross, 'pending local move')
+  const local = await memory(crossPath)
+  const external = cross.replace('"R4"', '"R400"')
+  await writeFile(crossPath, external)
+  const race = await page.evaluate(async (path) => {
+    const api = window.cclinkStudio.eda
+    const disk = await api.checkDocumentDisk(path)
+    if (!disk.externalChange) throw Error('missing external conflict')
+    const saving = api.saveDocument(path, false).then(
+      (result) => result.status,
+      (error) => String(error),
+    )
+    const loaded = await api.reloadDocument(path)
+    return { saving: await saving, text: loaded.text, rev: loaded.revision }
+  }, crossPath)
+  assert.match(race.saving, /文档已变化/)
+  assert.equal(race.text, external)
+  assert.equal(await readFile(crossPath, 'utf8'), external)
+  await waitFor(async () => (await revision()) === race.rev, 'reload wins over pending save')
+  await board.focus()
+  await page.keyboard.press('Meta+z')
+  await waitFor(async () => (await memory(crossPath)) === local, 'undo reload')
+  await page.keyboard.press('Meta+Shift+z')
+  await waitFor(async () => (await memory(crossPath)) === external, 'redo reload')
+  assert.equal(await readFile(crossPath, 'utf8'), external)
+  pass('reload wins over in-flight KiCad save and keeps undo and redo without overwriting disk')
   await openBoard('locked.kicad_pcb')
   await clickAt({ x: 18, y: 23 })
   await page.keyboard.press('t')

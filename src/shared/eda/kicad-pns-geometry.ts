@@ -53,7 +53,9 @@ export function clearanceHull(shape: ClearanceShape, clearance: number): Point[]
       ? [shape.center]
       : shape.kind === 'capsule'
         ? [shape.a, shape.b]
-        : shape.points
+        : shape.kind === 'polygon' && shape.corners
+          ? [...shape.points, ...shape.corners.flatMap((arc) => arc.points)]
+          : shape.points
   if (!points.length) return []
   const radius = clearance + ('radius' in shape ? (shape.radius ?? 0) : 0) + 0.000003
   const support = dirs.map(([x, y]) => {

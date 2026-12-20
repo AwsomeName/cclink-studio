@@ -348,7 +348,8 @@ export function prepareFootprintMove(board: KicadBoard, uuids: string[]) {
     if (startMoves || endMoves) attached.push(track)
   }
   const translating = new Set(attached.filter((t) => carried.has(t.start) && carried.has(t.end)))
-  const prepare = (track: PcbTrack) => ({
+  const neighbours = new Map<PcbTrack, Set<PcbTrack>>()
+  const prepare = (track: PcbTrack, link?: (other: PcbTrack) => void) => ({
     track,
     joints: interiorJoints(
       { layers: board.layers, tracks: tracks.get(track.net)!, vias: viaNets.get(track.net) ?? [] },
@@ -356,23 +357,25 @@ export function prepareFootprintMove(board: KicadBoard, uuids: string[]) {
       padNets.get(track.net) ?? [],
       carried,
       translating,
+      link,
     ),
   })
-  // Pin crossings connected to a stationary joint, even indirectly.
-  // Only reevaluate spans on nets which just lost a rigid translation.
-  const prepared = attached.map(prepare)
-  while (true) {
-    const affected = new Set<string>()
-    for (const { track, joints } of prepared) {
-      if (joints.length && translating.delete(track)) affected.add(track.net)
-    }
-    if (!affected.size) break
-    for (const entry of prepared) {
-      const t = entry.track
-      if (affected.has(t.net) && carried.has(t.start) && carried.has(t.end))
-        entry.joints = prepare(t).joints
-    }
-  }
+  // Propagate fixed contacts over the crossing graph once. Each affected
+  // span needs at most one more scan regardless of the chain length.
+  const prepared = attached.map((track) =>
+    prepare(track, (other) => {
+      let adjacent = neighbours.get(other)
+      if (!adjacent) neighbours.set(other, (adjacent = new Set()))
+      adjacent.add(track)
+    }),
+  )
+  const pinned = new Set<PcbTrack>()
+  for (const { track, joints } of prepared)
+    if (joints.length && translating.delete(track)) pinned.add(track)
+  for (const track of pinned)
+    for (const next of neighbours.get(track) ?? []) if (translating.delete(next)) pinned.add(next)
+  for (const entry of prepared)
+    if (pinned.has(entry.track) && neighbours.size) entry.joints = prepare(entry.track).joints
   return (dx: number, dy: number): FootprintMovePlan => {
     const shift = (point: Point): Point => ({
       x: Math.round((point.x + dx) * 1e6) / 1e6,
@@ -474,6 +477,16 @@ function flipFootprint(text: string, footprint: PcbFootprint): TextEdit[] {
       if (child.kind !== 'list') continue
       if (child === at) continue
       switch (child.head) {
+        case 'chamfer':
+          for (const corner of child.items.slice(1)) {
+            if (corner.kind !== 'atom') continue
+            const value = corner.value.replace(/^(top|bottom)_/, (_, side) =>
+              side === 'top' ? 'bottom_' : 'top_',
+            )
+            if (value !== corner.value)
+              edits.push({ start: corner.start, end: corner.end, text: value })
+          }
+          continue
         case 'at': {
           const y = atom(child, 2)
           if (y) edits.push({ start: y.start, end: y.end, text: negate(y.value) })

@@ -9,7 +9,12 @@ import { BoardAutorouteDialog } from './BoardAutorouteDialog'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ErcViolation, BoardUpdateSummary, BoardRulesSource } from '@shared/ipc/eda'
 import { parseBoardRules, type BoardRules } from '@shared/eda/kicad-rules'
-import { ClearanceIndex, describeViolation, type Violation } from '@shared/eda/kicad-clearance'
+import {
+  checkCopperBatch,
+  type NewCopper,
+  describeViolation,
+  type Violation,
+} from '@shared/eda/kicad-clearance'
 import { prepareFootprintMove } from '@shared/eda/kicad-pcb-edit'
 import {
   boardBounds,
@@ -384,11 +389,10 @@ export function KicadBoardEditor({
       // A split keeps only its first UUID. Include every new span of this
       // exact revision and the moved vias on all their copper layers.
       const changed = (uuid: string) => drop.followed.has(uuid) || !drop.before.has(uuid)
-      const index = new ClearanceIndex(model.board, rules)
-      const found = model.board.tracks
-        .filter((track) => changed(track.uuid))
-        .flatMap((track) =>
-          index.check({
+      const items: NewCopper[] = []
+      for (const track of model.board.tracks)
+        if (changed(track.uuid))
+          items.push({
             type: 'track',
             net: track.net,
             layers: [track.layer],
@@ -396,22 +400,20 @@ export function KicadBoardEditor({
             b: track.end,
             mid: track.mid,
             radius: track.width / 2,
-          }),
-        )
+          })
       const layers = copperLayers(model.board)
       for (const via of model.board.vias)
         if (changed(via.uuid))
-          found.push(
-            ...index.check({
-              type: 'via',
-              net: via.net,
-              layers: expandViaLayers(via.layers, layers),
-              a: via.at,
-              b: via.at,
-              radius: via.size / 2,
-              drill: via.drill / 2,
-            }),
-          )
+          items.push({
+            type: 'via',
+            net: via.net,
+            layers: expandViaLayers(via.layers, layers),
+            a: via.at,
+            b: via.at,
+            radius: via.size / 2,
+            drill: via.drill / 2,
+          })
+      const found = checkCopperBatch(model.board, rules, items)
       setDrop(null)
       setDropConflicts(found)
       conflictRevision.current = snapshot.revision

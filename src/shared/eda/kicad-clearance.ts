@@ -10,6 +10,8 @@ import { copperLayers, expandLayers, expandViaLayers } from './kicad-pcb-connect
 import { footprintToBoard } from './kicad-pcb-geometry'
 import {
   arcPoints,
+  walkSections,
+  closestOnArc,
   visitCopperCells,
   copperArc,
   distanceFromArc,
@@ -58,15 +60,17 @@ interface Obstacle {
 /** Closest point of segment a–b to the shape (for markers). */
 function closestOn(shape: ClearanceShape, a: Point, b: Point): Point {
   const target =
-    shape.kind === 'circle'
-      ? shape.center
-      : shape.kind === 'capsule'
-        ? { x: (shape.a.x + shape.b.x) / 2, y: (shape.a.y + shape.b.y) / 2 }
-        : shape.points.reduce(
-            (best, point) =>
-              segmentDistance(point, a, b) < segmentDistance(best, a, b) ? point : best,
-            shape.points[0],
-          )
+    shape.kind === 'arc'
+      ? closestOnArc(shape, { kind: 'capsule', a, b, radius: 0 })
+      : shape.kind === 'circle'
+        ? shape.center
+        : shape.kind === 'capsule'
+          ? { x: (shape.a.x + shape.b.x) / 2, y: (shape.a.y + shape.b.y) / 2 }
+          : shape.points.reduce(
+              (best, point) =>
+                segmentDistance(point, a, b) < segmentDistance(best, a, b) ? point : best,
+              shape.points[0],
+            )
   const dx = b.x - a.x
   const dy = b.y - a.y
   const length = dx * dx + dy * dy
@@ -108,6 +112,63 @@ export interface NewCopper {
   radius: number
   /** Via drill radius (hole clearances). */
   drill?: number
+}
+
+function ruleReach(rules: BoardRules) {
+  return Math.max(
+    rules.board.clearance,
+    rules.board.copperEdgeClearance,
+    rules.board.holeClearance,
+    rules.board.holeToHole,
+    ...rules.classes.map((item) => item.clearance),
+    ...rules.custom.flatMap((rule) => rule.constraints.map((constraint) => constraint.min ?? 0)),
+  )
+}
+
+/** Bound a drop's short-lived index by every proposed item, including
+ * arc extrema, local clearances and drill radii. Keep edges and rule areas. */
+export function checkCopperBatch(
+  board: KicadBoard,
+  rules: BoardRules,
+  items: NewCopper[],
+): Violation[] {
+  if (!items.length) return []
+  const reach = ruleReach(rules) + 0.05
+  let left = Infinity,
+    right = -Infinity,
+    top = Infinity,
+    bottom = -Infinity
+  for (const item of items) {
+    const arc = item.mid && copperArc(item.a, item.mid, item.b, item.radius)
+    const box = boxOf(arc?.points ?? [item.a, item.b], item.radius + reach)
+    left = Math.min(left, box.minX)
+    right = Math.max(right, box.maxX)
+    top = Math.min(top, box.minY)
+    bottom = Math.max(bottom, box.maxY)
+  }
+  const near = (a: Point, r: number, b = a) =>
+    Math.min(a.x, b.x) - r <= right &&
+    Math.max(a.x, b.x) + r >= left &&
+    Math.min(a.y, b.y) - r <= bottom &&
+    Math.max(a.y, b.y) + r >= top
+  const index = new ClearanceIndex(
+    {
+      ...board,
+      tracks: board.tracks.filter((t) => t.mid || near(t.start, t.width / 2, t.end)),
+      vias: board.vias.filter((v) => near(v.at, Math.max(v.size, v.drill) / 2)),
+      footprints: board.footprints.flatMap((f) => {
+        const pads = f.pads.filter((p) =>
+          near(
+            footprintToBoard(f, p.at),
+            Math.max(Math.hypot(p.size.x, p.size.y), p.drill) / 2 + Math.max(0, p.clearance ?? 0),
+          ),
+        )
+        return pads.length ? [{ ...f, pads }] : []
+      }),
+    },
+    rules,
+  )
+  return items.flatMap((item) => index.check(item))
 }
 
 export class ClearanceIndex {
@@ -236,14 +297,9 @@ export class ClearanceIndex {
         keepout: { tracks: zone.keepout.tracks, vias: zone.keepout.vias },
       })
     }
-    this.maxClearance = Math.max(
-      rules.board.clearance,
-      rules.board.copperEdgeClearance,
-      rules.board.holeClearance,
-      rules.board.holeToHole,
-      ...rules.classes.map((item) => item.clearance),
-      ...rules.custom.flatMap((rule) => rule.constraints.map((constraint) => constraint.min ?? 0)),
-      this.obstacles.reduce((max, o) => Math.max(max, o.local ?? 0), 0),
+    this.maxClearance = this.obstacles.reduce(
+      (max, o) => Math.max(max, o.local ?? 0),
+      ruleReach(rules),
     )
   }
 
@@ -252,7 +308,9 @@ export class ClearanceIndex {
     this.obstacles.push(obstacle)
     visitCopperCells(
       obstacle.box,
-      obstacle.shape.kind === 'capsule' ? obstacle.shape : undefined,
+      obstacle.shape.kind === 'capsule' || obstacle.shape.kind === 'arc'
+        ? obstacle.shape
+        : undefined,
       CELL,
       (cx, cy) => {
         const key = `${cx},${cy}`
@@ -270,7 +328,7 @@ export class ClearanceIndex {
     const found: Obstacle[] = []
     visitCopperCells(
       boxOf(arc ? arc.points : [a, b], reach),
-      arc ? undefined : { kind: 'capsule', a, b, radius: reach },
+      arc ? { ...arc, radius: reach } : { kind: 'capsule', a, b, radius: reach },
       CELL,
       (cx, cy) => {
         for (const index of this.grid.get(`${cx},${cy}`) ?? []) {
@@ -294,7 +352,14 @@ export class ClearanceIndex {
           (arc ? distanceFromArc(arc, o.shape) : distanceTo(o.shape, copper.a, copper.b)) <=
             copper.radius + violation.required + 1e-6,
       )
-      .map((o) => o.shape)
+      .flatMap<ClearanceShape>((o) =>
+        o.shape.kind === 'arc' && !arc
+          ? walkSections(o.shape).filter(
+              (part) =>
+                distanceTo(part, copper.a, copper.b) <= copper.radius + violation.required + 1e-6,
+            )
+          : [o.shape],
+      )
   }
 
   /** Every rule the new copper breaks, worst first per other item. */
@@ -312,6 +377,8 @@ export class ClearanceIndex {
         obstacle.layers === '*' ||
         copper.layers.some((layer) => (obstacle.layers as Set<string>).has(layer))
       if (!sharesLayer) continue
+      const marker = () =>
+        arc ? closestOnArc(arc, obstacle.shape) : closestOn(obstacle.shape, copper.a, copper.b)
       const edgeDistance = arc
         ? distanceFromArc(arc, obstacle.shape)
         : distanceTo(obstacle.shape, copper.a, copper.b)
@@ -323,7 +390,7 @@ export class ClearanceIndex {
             other: obstacle.label,
             required: 0,
             actual: 0,
-            at: closestOn(obstacle.shape, copper.a, copper.b),
+            at: marker(),
             source: '禁布区',
             uuid: obstacle.uuid,
           })
@@ -343,7 +410,7 @@ export class ClearanceIndex {
             other: obstacle.label,
             required: rule.value,
             actual: Math.max(0, actual),
-            at: closestOn(obstacle.shape, copper.a, copper.b),
+            at: marker(),
             source: rule.source,
             uuid: obstacle.uuid,
           })
@@ -364,7 +431,7 @@ export class ClearanceIndex {
             other: obstacle.label,
             required: rule.value,
             actual: Math.max(0, actual),
-            at: closestOn(obstacle.shape, copper.a, copper.b),
+            at: marker(),
             source: rule.source,
             uuid: obstacle.uuid,
           })
@@ -390,7 +457,7 @@ export class ClearanceIndex {
           other: obstacle.label,
           required,
           actual: 0,
-          at: closestOn(obstacle.shape, copper.a, copper.b),
+          at: marker(),
           source,
           uuid: obstacle.uuid,
         })
@@ -400,7 +467,7 @@ export class ClearanceIndex {
           other: obstacle.label,
           required,
           actual,
-          at: closestOn(obstacle.shape, copper.a, copper.b),
+          at: marker(),
           source,
           uuid: obstacle.uuid,
         })
