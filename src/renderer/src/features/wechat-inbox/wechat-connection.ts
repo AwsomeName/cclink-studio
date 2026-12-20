@@ -3,6 +3,19 @@ import { createStore } from 'zustand/vanilla'
 import type { InboxComponent, InboxRequest, InboxResult } from '@shared/wechat-inbox'
 
 export type WechatStatus = '未连接' | '读取中' | '已连接' | '读取异常' | '数据不全'
+
+// 下载前必须向用户明示的风险。rich 弹窗（个人微信设置）和组件管理表的 confirm 共用同一份文字。
+export const WECHAT_RISK_POINTS = [
+  '这是第三方开源工具（wx-cli-again），不是微信官方、也不是 Studio 自带；adhoc 签名，Studio 只校验哈希、不为其安全性背书。',
+  '微信官方对第三方自动化持封号风险立场。只读场景风险较低但非零、未被证实无风险，建议先用非主力账号或在可承受风险的前提下使用。',
+  '启用时你需要在终端里输一次电脑管理员密码运行一次初始化（不需要关 SIP，也不改动微信）。',
+  '仅支持微信 4.x，微信升级后可能失效。',
+] as const
+
+export const WECHAT_RISK_CONFIRM =
+  '下载并启用「个人微信只读」工具？\n\n' +
+  WECHAT_RISK_POINTS.map((p, i) => `${i + 1}. ${p}`).join('\n\n') +
+  '\n\n只在你信任该工具、且用于读取自己的数据时继续。'
 export async function invoke(request: InboxRequest): Promise<InboxResult> {
   try {
     return await window.cclinkStudio.wechat.inbox(request)

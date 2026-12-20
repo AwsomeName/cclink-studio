@@ -66,6 +66,19 @@ describe('WeChat component and consent', () => {
     })
     expect(acquireRuntimeResource).not.toHaveBeenCalled()
   })
+  it('locates the reader path for first-run guidance without launching it', async () => {
+    const { reader, release, acquireRuntimeResource } = setup()
+    const result = await reader.request(sender(), { action: 'locate' })
+    expect(result).toEqual({ kind: 'located', path: process.execPath })
+    expect(acquireRuntimeResource).toHaveBeenCalledWith('wechat-readonly')
+    expect(release).toHaveBeenCalledTimes(1)
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+    expect(dialog.showOpenDialog).not.toHaveBeenCalled()
+  })
+  it('reports unavailable when locating with no component', async () => {
+    const result = await new InboxReader().request(sender(), { action: 'locate' })
+    expect(result).toMatchObject({ kind: 'error' })
+  })
   it('releases the verified component on cancelled confirmation, reload or disconnect', async () => {
     const { reader, release } = setup()
     const window = sender()

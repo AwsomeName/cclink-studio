@@ -230,6 +230,47 @@ const MIHOMO_PROXY_CORE: RuntimeResourceCatalogEntry | null =
       }
     : null
 
+/**
+ * 个人微信只读查询工具 wx-cli-again（第三方开源，Apache-2.0）。
+ * 按需从官方 GitHub Release 下载并固定哈希校验；不随安装包分发、不重签、不公证。
+ * 首次使用需用户本人在终端 `sudo <wechat-readonly> init` 完成初始化（提权取数据库密钥），
+ * 见 docs/design/wechat-inbox/download-and-first-run.md。仅 macOS。
+ * 文件安装名必须为 `wechat-readonly`：InboxReader 以 files['wechat-readonly'] 取可执行文件。
+ */
+const WECHAT_READONLY: RuntimeResourceCatalogEntry | null = (() => {
+  if (process.platform !== 'darwin') return null
+  const asset =
+    process.arch === 'arm64'
+      ? {
+          url: 'https://github.com/jackwener/wx-cli-again/releases/download/v0.6.4/wx-macos-arm64',
+          sha256: 'd070d9ab98957c4553d077d107f8b4b7ab4ca22d555737787791adc213134598',
+          size: 9_122_352,
+        }
+      : process.arch === 'x64'
+        ? {
+            url: 'https://github.com/jackwener/wx-cli-again/releases/download/v0.6.4/wx-macos-x86_64',
+            sha256: '47a4e8aaaf40f0ddaa70810c2ff35aaca82a24e781874773cbeed905c8fd621c',
+            size: 10_294_584,
+          }
+        : null
+  if (!asset) return null
+  return {
+    componentId: 'wechat-readonly',
+    displayName: '个人微信只读组件',
+    version: '0.6.4',
+    activation: 'domain-managed',
+    source: { kind: 'direct', url: asset.url, sha256: asset.sha256, size: asset.size },
+    files: [
+      {
+        installedPath: 'wechat-readonly',
+        sha256: asset.sha256,
+        size: asset.size,
+        executable: true,
+      },
+    ],
+  }
+})()
+
 const ENTRIES: readonly RuntimeResourceCatalogEntry[] = [
   OCCT_RUNTIME,
   SCRCPY_SERVER,
@@ -237,6 +278,7 @@ const ENTRIES: readonly RuntimeResourceCatalogEntry[] = [
   KOKORO_MODEL,
   XASR_MODEL,
   ...(MIHOMO_PROXY_CORE ? [MIHOMO_PROXY_CORE] : []),
+  ...(WECHAT_READONLY ? [WECHAT_READONLY] : []),
 ]
 
 export function listRuntimeResourceCatalogEntries(): RuntimeResourceCatalogEntry[] {

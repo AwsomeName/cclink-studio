@@ -56,6 +56,104 @@
 .wx-settings-actions .settings-secondary-btn:first-child:not(:only-child):hover {
   background: var(--accent-hover);
 }
+/* 首次初始化引导 */
+.wx-init-guide {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle, var(--border-color));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+}
+.wx-init-guide strong {
+  font-size: 13px;
+}
+.wx-init-guide ul {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  color: var(--text-secondary);
+}
+.wx-init-guide li {
+  margin: 4px 0;
+}
+.wx-init-cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+}
+.wx-init-cmd code {
+  flex: 1;
+  overflow-x: auto;
+  white-space: nowrap;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-input, #1b1b1b);
+  border: 1px solid var(--border-color);
+  font-family: var(--font-mono, monospace);
+  font-size: 12.5px;
+}
+.wx-init-cmd .settings-secondary-btn {
+  flex: none;
+}
+
+/* 下载前风险确认弹窗 */
+.wx-risk-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+  padding: 24px;
+}
+.wx-risk-modal {
+  width: 460px;
+  max-width: 100%;
+  max-height: 86vh;
+  overflow-y: auto;
+  padding: 20px 22px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-sidebar);
+  line-height: 1.65;
+}
+.wx-risk-modal strong {
+  font-size: 14px;
+}
+.wx-risk-modal p {
+  color: var(--text-secondary);
+  margin: 10px 0 0;
+}
+.wx-risk-lead {
+  margin-top: 12px !important;
+}
+.wx-risk-modal ol {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  color: var(--text-secondary);
+}
+.wx-risk-modal li {
+  margin: 7px 0;
+}
+.wx-risk-note {
+  color: var(--status-warning, var(--text-primary)) !important;
+}
+.wx-risk-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+}
+.wx-risk-actions .wx-risk-confirm {
+  background: var(--accent);
+  color: #fff;
+  border-color: transparent;
+}
+.wx-risk-actions .wx-risk-confirm:hover {
+  background: var(--accent-hover);
+}
+
 .wx-settings dl {
   margin: 0;
 }

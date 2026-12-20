@@ -11,6 +11,7 @@ import type {
 import { APP_VERSION } from '../../app-metadata'
 import { useSettingsStore } from '../../stores/settings-store'
 import { ExternalToolsSection } from '../external-tools/ExternalToolsSection'
+import { WECHAT_RISK_CONFIRM } from '../../features/wechat-inbox/wechat-connection'
 
 type CapabilityKind = 'Runtime' | '能力插件' | '内容包'
 type InstallationState = 'installed' | 'not-installed' | 'checking' | 'unavailable'
@@ -359,6 +360,14 @@ export function ComponentManagementSettings(): React.ReactElement {
         !window.confirm(
           `卸载 Studio 管理的 ${current?.displayName ?? componentId}？随 App 提供的回退资源不会删除。`,
         )
+      ) {
+        return
+      }
+      // 个人微信只读工具会提取微信数据库密钥，下载前必须明示风险（个人微信设置是带富文本的主入口）。
+      if (
+        componentId === 'wechat-readonly' &&
+        (operation === 'install' || operation === 'repair') &&
+        !window.confirm(WECHAT_RISK_CONFIRM)
       ) {
         return
       }

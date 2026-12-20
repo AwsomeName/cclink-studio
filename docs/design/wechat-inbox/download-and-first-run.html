@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>个人微信 · 一键下载 + 引导首连（原型）</title>
+<style>
+  :root {
+    --bg: #1e1e1e; --panel: #252526; --panel-2: #2d2d30; --border: #3c3c3c;
+    --text: #cccccc; --muted: #9d9d9d; --accent: #0e639c; --accent-hover: #1177bb;
+    --warn-bg: #3a2e1a; --warn-border: #6b5120; --warn-text: #e4c990;
+    --code-bg: #1b1b1b; --ok: #3fb950;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 13px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; padding: 28px; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 12px; margin: 0 0 24px; }
+  .layout { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    width: 440px; max-width: 100%; overflow: hidden; }
+  .card-head { padding: 14px 18px; border-bottom: 1px solid var(--border);
+    font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  .card-body { padding: 18px; }
+  .card-body p { margin: 0 0 12px; }
+  .muted { color: var(--muted); }
+  ol { margin: 10px 0 0; padding-left: 20px; }
+  ol li { margin: 0 0 9px; }
+  .warn { background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-text);
+    border-radius: 6px; padding: 10px 12px; margin: 14px 0; font-size: 12.5px; }
+  code, .cmd { font-family: "SF Mono", Menlo, Consolas, monospace; }
+  .cmd { display: flex; align-items: center; gap: 8px; background: var(--code-bg);
+    border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin: 10px 0;
+    font-size: 12.5px; color: #e6e6e6; overflow-x: auto; }
+  .cmd .copy { margin-left: auto; flex: none; }
+  .actions { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 18px;
+    border-top: 1px solid var(--border); background: var(--panel-2); }
+  button { font: inherit; border-radius: 6px; padding: 7px 16px; cursor: pointer; border: 1px solid var(--border); }
+  .btn-ghost { background: transparent; color: var(--text); }
+  .btn-ghost:hover { background: #ffffff10; }
+  .btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-sm { padding: 4px 10px; font-size: 12px; }
+  .row { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 14px 16px; width: 440px; max-width: 100%; margin-bottom: 14px; }
+  .row .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  .row .dot.ok { background: var(--ok); }
+  .row .name { font-weight: 600; }
+  .row .desc { color: var(--muted); font-size: 12px; }
+  .row .spacer { flex: 1; }
+  .col { display: flex; flex-direction: column; }
+  .note { color: var(--muted); font-size: 11.5px; margin-top: 6px; }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; }
+</style>
+</head>
+<body>
+  <h1>个人微信 · 一键下载 + 引导首连（原型）</h1>
+  <p class="sub">设置 → 资源管理 → 个人微信。本页仅为交互与文案预览，不下载、不访问微信、不生成聊天数据。</p>
+
+  <div class="layout">
+
+    <!-- 左列：设置页里的组件行（两种状态示意） -->
+    <div class="col">
+      <div class="row">
+        <span class="dot"></span>
+        <div>
+          <div class="name">个人微信只读组件 <span class="tag">未下载</span></div>
+          <div class="desc">从官方开源项目按需下载 · 约 9 MB</div>
+        </div>
+        <span class="spacer"></span>
+        <button class="btn-primary btn-sm">下载并启用</button>
+      </div>
+
+      <div class="row">
+        <span class="dot"></span>
+        <div>
+          <div class="name">个人微信只读组件 <span class="tag">已下载 · 待初始化</span></div>
+          <div class="desc">请在终端完成一次 sudo wx init</div>
+        </div>
+        <span class="spacer"></span>
+        <button class="btn-ghost btn-sm">重新检查</button>
+      </div>
+
+      <div class="row">
+        <span class="dot ok"></span>
+        <div>
+          <div class="name">个人微信只读组件 <span class="tag" style="color:var(--ok);border-color:var(--ok)">已就绪</span></div>
+          <div class="desc">wx 0.6.4 · 已校验 · 密钥可用</div>
+        </div>
+        <span class="spacer"></span>
+        <button class="btn-primary btn-sm">连接微信</button>
+      </div>
+      <div class="note">点「下载并启用」弹出右侧风险卡片；下载成功后显示首次初始化面板。</div>
+    </div>
+
+    <!-- 中列：风险确认卡片 -->
+    <div class="card">
+      <div class="card-head">⚠️ 下载并启用「个人微信只读」工具</div>
+      <div class="card-body">
+        <p>Studio 将从开源项目 <code>wx-cli-again</code>（官方 GitHub Release）下载只读查询工具 <code>wx</code>（约 9 MB），下载后校验文件指纹防止被篡改。它会读取你<b>本机</b>微信进程、提取数据库密钥，解密并<b>只读你自己</b>的聊天记录、好友和群。</p>
+        <p class="muted">使用前请了解：</p>
+        <ol>
+          <li>这是<b>第三方开源工具</b>，既非微信官方、也不是 Studio 自带；adhoc 签名，Studio 只校验哈希、<b>不为其安全性背书</b>。</li>
+          <li>微信官方对第三方自动化持<b>封号风险</b>立场。只读场景风险较低但<b>非零、未被证实无风险</b>。建议先用非主力账号，或在可承受风险的前提下使用。</li>
+          <li>启用时你需要在<b>终端里输一次电脑管理员密码</b>运行 <code>sudo wx init</code>（<b>不需要关 SIP，也不改动微信</b>）。</li>
+          <li>仅支持微信 4.x，微信升级后可能失效。</li>
+        </ol>
+        <div class="warn">只在你<b>信任该工具、且用于读取自己的数据</b>时继续。</div>
+      </div>
+      <div class="actions">
+        <button class="btn-ghost">取消</button>
+        <button class="btn-primary">我已了解，下载并启用</button>
+      </div>
+    </div>
+
+    <!-- 右列：首次初始化引导面板 -->
+    <div class="card">
+      <div class="card-head">完成首次初始化（只需一次）</div>
+      <div class="card-body">
+        <p>在「终端」里运行下面这一行，会要求输入你的电脑管理员密码，用来让 <code>wx</code> 读取并缓存你本机微信的数据库密钥：</p>
+        <div class="cmd"><span>sudo "&lt;Studio 管理路径&gt;/wx" init</span><button class="btn-ghost btn-sm copy">复制</button></div>
+        <ol>
+          <li>必须在图形终端（终端.app / iTerm）运行，<b>不要通过 SSH</b>。</li>
+          <li>若提示缺少分片密钥：<code>sudo "…/wx" key extract --hook-seconds 90</code>，等待时在微信里打开对应聊天。</li>
+          <li>若失败：到「系统设置 → 隐私与安全性 → 开发者工具」勾选你的终端后重试。</li>
+          <li>初始化只需一次；之后 Studio 查询不再需要管理员密码。</li>
+        </ol>
+        <p class="muted">完成后点「重新检查」，就绪会显示「已就绪」，再点「连接微信」。</p>
+      </div>
+      <div class="actions">
+        <button class="btn-ghost">查看帮助</button>
+        <button class="btn-primary">重新检查</button>
+      </div>
+    </div>
+
+  </div>
+</body>
+</html>

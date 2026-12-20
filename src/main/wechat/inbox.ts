@@ -129,6 +129,21 @@ export class InboxReader {
     return { kind: 'component', state: (await existingReader()) ? 'external' : 'unavailable' }
   }
 
+  // Resolves the reader's path for the first-run guidance only. Reads the path and releases at
+  // once; never launches the binary. Used by settings to show `sudo "<path>" init`.
+  private async locate(): Promise<InboxResult> {
+    const resource = this.managed()
+    if (resource?.health === 'healthy') {
+      const lease = await this.components?.acquireRuntimeResource(componentId)
+      const path = lease?.files['wechat-readonly']
+      lease?.release()
+      if (path) return { kind: 'located', path }
+    }
+    const external = await existingReader()
+    if (external) return { kind: 'located', path: external }
+    return unavailable
+  }
+
   dispose(): void {
     this.disposed = true
     for (const lease of this.leases.values()) lease.release()
@@ -211,6 +226,7 @@ export class InboxReader {
   async request(sender: WebContents, q: InboxRequest): Promise<InboxResult> {
     if (this.disposed || !sender?.id) return expired
     if (q.action === 'inspect') return this.inspect()
+    if (q.action === 'locate') return this.locate()
     if (q.action === 'connect') return this.connect(sender)
     const lease = this.leases.get(q.handle)
     if (!lease || lease.sender !== sender) return expired

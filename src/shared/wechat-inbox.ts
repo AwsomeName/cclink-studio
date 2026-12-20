@@ -9,6 +9,7 @@ const identity = z
   .regex(/^[^-\s\x00-\x1f][^\s\x00-\x1f]*$/)
 export const inboxRequest = z.discriminatedUnion('action', [
   z.object({ action: z.literal('inspect') }).strict(),
+  z.object({ action: z.literal('locate') }).strict(),
   z.object({ action: z.literal('connect') }).strict(),
   z.object({ action: z.literal('disconnect'), handle }).strict(),
   z.object({ action: z.literal('contacts'), handle }).strict(),
@@ -54,6 +55,7 @@ export type InboxQuery = Extract<
 export type InboxComponent = 'unavailable' | 'external' | 'managed' | 'install' | 'repair'
 export type InboxResult =
   | { kind: 'component'; state: InboxComponent }
+  | { kind: 'located'; path: string }
   | { kind: 'error'; message: string; disconnected?: boolean }
   | { kind: 'cancelled' | 'closed' }
   | { kind: 'connected'; handle: string }
