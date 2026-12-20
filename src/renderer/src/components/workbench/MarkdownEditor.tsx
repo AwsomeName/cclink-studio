@@ -226,16 +226,32 @@ export function MarkdownEditor({
   // A clicked image copies as the picture itself (pastes into chat apps, Feishu, Finder previews).
   // Network images keep the native copy: the renderer does not fetch other origins.
   const copySelectedImage = useCallback(
-    (state: EditorState): boolean => {
-      const source = selectedMarkdownImageSource(state, filePathRef.current ?? undefined)
-      if (!source || !canCopyMarkdownImageBytes(source)) return false
-      void copyImageBlobToClipboard(loadMarkdownImageBlob(source)).catch((error: unknown) => {
-        showToast(
-          error instanceof Error ? `复制图片失败：${error.message}` : '复制图片失败',
-          'error',
-        )
-      })
-      return true
+    (view: EditorView, cut = false): Promise<void> | null => {
+      const file = fileKeyRef.current
+      const { doc, selection } = view.state
+      const source = selectedMarkdownImageSource(view.state, filePathRef.current ?? undefined)
+      if (!source || !canCopyMarkdownImageBytes(source)) return null
+      // Start writing within the user gesture. A cut is committed only after the write succeeds.
+      return copyImageBlobToClipboard(loadMarkdownImageBlob(source)).then(
+        () => {
+          if (
+            cut &&
+            !view.isDestroyed &&
+            view.editable &&
+            file === fileKeyRef.current &&
+            view.state.doc === doc &&
+            selection.eq(view.state.selection)
+          ) {
+            view.dispatch(view.state.tr.deleteSelection().scrollIntoView())
+          }
+        },
+        (error: unknown) => {
+          showToast(
+            error instanceof Error ? `复制图片失败：${error.message}` : '复制图片失败',
+            'error',
+          )
+        },
+      )
     },
     [showToast],
   )
@@ -371,14 +387,13 @@ export function MarkdownEditor({
         },
         handleDOMEvents: {
           copy: (view, event) => {
-            if (!copySelectedImageRef.current(view.state)) return false
+            if (!copySelectedImageRef.current(view)) return false
             event.preventDefault()
             return true
           },
           cut: (view, event) => {
-            if (!view.editable || !copySelectedImageRef.current(view.state)) return false
+            if (!view.editable || !copySelectedImageRef.current(view, true)) return false
             event.preventDefault()
-            view.dispatch(view.state.tr.deleteSelection().scrollIntoView())
             return true
           },
           click: (view, event) => {
@@ -612,7 +627,8 @@ export function MarkdownEditor({
           return from === to ? '' : markdownSelectionText(editor.state.selection.content())
         },
         copy: async () => {
-          if (copySelectedImage(editor.state)) return
+          const imageCopy = copySelectedImage(editor.view)
+          if (imageCopy) return imageCopy
           if (editor.state.selection instanceof CellSelection) {
             copyMarkdownTableCells(editor, 'copy')
             return
@@ -622,10 +638,8 @@ export function MarkdownEditor({
             await copyTextToClipboard(markdownMenuClipboardText(editor.state.selection.content()))
         },
         cut: async () => {
-          if (copySelectedImage(editor.state)) {
-            editor.chain().focus().deleteSelection().run()
-            return
-          }
+          const imageCut = copySelectedImage(editor.view, true)
+          if (imageCut) return imageCut
           if (editor.state.selection instanceof CellSelection) {
             copyMarkdownTableCells(editor, 'cut')
             return

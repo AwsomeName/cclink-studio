@@ -951,6 +951,45 @@ describe('FileService', () => {
     expect(inspection.orphanAssets).toEqual(['orphan.png'])
   })
 
+  it('keeps sized and plain images linked across Save As, rename and resource inspection', async () => {
+    const service = createFileService()
+    const sourcePath = join(tempDir, 'note.md')
+    const targetPath = join(tempDir, 'archive', 'copy.md')
+    const renamed = join(tempDir, 'archive', 'renamed.md')
+    await writeFile(sourcePath, '# Notes\n')
+    for (const name of ['a.png', 'b.png']) {
+      const file = join(tempDir, name)
+      await writeFile(file, Buffer.from(name))
+      await service.importDocumentAsset(sourcePath, file)
+    }
+    const content =
+      '<img src="note.assets/a.png" alt="甲" title="说明" width="208">![乙](note.assets/b.png)'
+    await service.saveMarkdownDocumentAs({ sourcePath, targetPath, content })
+    for (const [file, name] of [
+      [targetPath, 'copy'],
+      [renamed, 'renamed'],
+    ]) {
+      if (file === renamed)
+        await service.relocateMarkdownDocument({ sourcePath: targetPath, targetPath: renamed })
+      expect(await readFile(file, 'utf8')).toContain(
+        content.replaceAll('note.assets', name + '.assets'),
+      )
+      expect(await service.inspectMarkdownDocument(file)).toMatchObject({
+        missingAssets: [],
+        orphanAssets: [],
+        referencedAssets: ['a.png', 'b.png'],
+      })
+      expect(await readFile(join(tempDir, 'archive', name + '.assets', 'a.png'), 'utf8')).toBe(
+        'a.png',
+      )
+    }
+    expect(await readFile(join(tempDir, 'note.assets', 'a.png'), 'utf8')).toBe('a.png')
+    await writeFile(renamed, '<img src="renamed.assets/gone.png" width="160">')
+    expect((await service.inspectMarkdownDocument(renamed)).missingAssets).toEqual([
+      'renamed.assets/gone.png',
+    ])
+  })
+
   it('saves a Markdown resource group under a new visible name', async () => {
     const service = createFileService()
     const sourcePath = join(tempDir, 'notes.md')

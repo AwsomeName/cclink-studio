@@ -57,6 +57,22 @@ describe('Markdown resource destinations', () => {
     ])
   })
 
+  it('rewrites only the strict image src, preserving offsets, entities and code samples', () => {
+    const tag = '<img title="![x](old/x)" width="208" alt="甲" src="old/a&amp;b.png?v=1&amp;k=2" />'
+    const other = '<img src="old/raw.png" width="200" onload="x">'
+    const body = [tag + '![乙](old/b.png)', other, '\x60' + tag + '\x60', '~~~', tag, '~~~'].join(
+      '\n',
+    )
+    const source = withCclinkMarkdownMetadata(body, 'old.md')
+    expect(collectMarkdownDestinations(source).map((item) => item.value)).toEqual([
+      'old/a&b.png?v=1&k=2',
+      'old/b.png',
+    ])
+    expect(rewriteMarkdownDestinations(source, (value) => value.replace('old/', 'new/'))).toBe(
+      source.replace('old/a&amp;', 'new/a&amp;').replace('old/b.png', 'new/b.png'),
+    )
+  })
+
   it('rewrites only parsed Markdown destinations', () => {
     const source = '![diagram](Plan.assets/a.png)\n\n`Plan.assets/a.png`\n'
     expect(

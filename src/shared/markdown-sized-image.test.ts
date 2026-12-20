@@ -7,7 +7,7 @@ import {
 } from './markdown-sized-image'
 
 describe('strict sized image tag', () => {
-  it('accepts only src, alt and width in any order', () => {
+  it('accepts src, alt and width in any order', () => {
     expect(parseMarkdownSizedImage('<img src="a.assets/x.png" alt="图" width="160">')).toEqual({
       src: 'a.assets/x.png',
       alt: '图',
@@ -29,6 +29,8 @@ describe('strict sized image tag', () => {
       '<img src="x.png" width="12">',
       "<img src='x.png' width='160'>",
       '<img src="x.png" width="160" width="200">',
+      '<img src="x.png" width="160" title="A" title="B">',
+      '<img src="x.png" width="160" title="图" onerror="alert(1)">',
       '<div>x</div>',
     ]) {
       expect(parseMarkdownSizedImage(tag), tag).toBeNull()
@@ -36,7 +38,7 @@ describe('strict sized image tag', () => {
   })
 
   it('round-trips text that needs escaping', () => {
-    const image = { src: 'a b&c.png', alt: '说"明"<1>', width: 320 }
+    const image = { src: 'a b&c.png', alt: '说"明"<1>', title: '甲 "图" & <乙>', width: 320 }
     expect(parseMarkdownSizedImage(formatMarkdownSizedImage(image))).toEqual(image)
   })
 

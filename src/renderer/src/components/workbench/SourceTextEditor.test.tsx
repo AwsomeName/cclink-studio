@@ -528,7 +528,92 @@ it.each(['conflict banner', 'clean external change'])(
   },
 )
 
+it.each(['menu', 'keyboard'])(
+  'only cuts an unchanged image after %s clipboard success',
+  async (via) => {
+    const path = '/notes/cut.md'
+    disk = '前文\n\n![甲](data:image/png;base64,iVBORw==)\n\n后文'
+    vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
+    vi.stubGlobal('ClipboardItem', class {})
+    const write = vi.fn<() => Promise<void>>()
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write } })
+    await mount(path)
+    const ed = richEditor()
+    const original = ed.state.doc
+    const cut = async (pending: Promise<void>) => {
+      write.mockReturnValueOnce(pending)
+      let result: void | Promise<void>
+      await act(async () => {
+        ed.commands.setNodeSelection(original.firstChild!.nodeSize)
+        if (via === 'keyboard') {
+          const event = new Event('cut', { bubbles: true, cancelable: true })
+          ed.view.dom.dispatchEvent(event)
+          expect(event.defaultPrevented).toBe(true)
+        } else {
+          result = getEditorContextSurface(tabId)!.cut()
+        }
+      })
+      expect(write).toHaveBeenCalled()
+      expect(ed.state.doc).toBe(original)
+      return async () => {
+        await result
+      }
+    }
+    for (const outcome of ['reject', 'move', 'success']) {
+      let resolve!: () => void
+      let reject!: (error: Error) => void
+      const done = await cut(
+        new Promise<void>((ok, fail) => {
+          resolve = ok
+          reject = fail
+        }),
+      )
+      await act(async () => {
+        if (outcome === 'move') ed.commands.setTextSelection({ from: 1, to: 3 })
+        if (outcome === 'reject') reject(new Error('剪贴板拒绝写入'))
+        else resolve()
+        await done()
+      })
+      if (outcome !== 'success') expect(ed.state.doc).toBe(original)
+    }
+    expect(ed.state.doc.textContent).toBe('前文后文')
+    expect(write).toHaveBeenCalledTimes(3)
+    expect(ed.getMarkdown()).not.toContain('data:image')
+  },
+)
+
+it('saves typed table pipes, reopens escaped pipes and preserves adjacent cells', async () => {
+  const path = '/notes/pipes.md'
+  disk = '| 列一 | 列二 |\n| --- | --- |\n| 左右 | 尾部 |'
+  await mount(path)
+  const ed = richEditor()
+  let at = -1
+  ed.state.doc.descendants((node, pos) => {
+    if (node.text === '左右') at = pos + 1
+  })
+  expect(at).toBeGreaterThan(0)
+  await act(async () => {
+    ed.view.dispatch(ed.state.tr.insertText('|', at))
+    await getEditorContextSurface(tabId)!.save?.()
+  })
+  expect(disk).toContain('左\\|右')
+  await mount('/notes/reopened.md')
+  const reopened = richEditor()
+  expect(reopened.state.doc.firstChild?.lastChild?.firstChild?.textContent).toBe('左|右')
+  expect(reopened.state.doc.firstChild?.lastChild?.lastChild?.textContent).toBe('尾部')
+  expect(useEditorStore.getState().files['/notes/reopened.md'].diagnostics).toEqual([])
+  await act(async () => {
+    reopened.view.dispatch(reopened.state.tr.insertText('|后', at + 2))
+    await getEditorContextSurface(tabId)!.save?.()
+  })
+  expect(disk).toContain('左\\|右\\|后')
+})
+
 it.each([
+  [
+    '之前 <img src="a.png" alt="甲" width="208"><img src="b.png" alt="乙" width="164"> 之后',
+    'inlineImage',
+  ],
   ['之前 ![插图](assets/图.png "题注") 之后', 'inlineImage'],
   ['之前 ![插图](<assets/图 1).png>) 之后', 'inlineImage'],
   ['之前\n\n![插图](assets/图.png)\n\n之后', 'image'],

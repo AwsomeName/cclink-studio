@@ -5,7 +5,7 @@ import { resolveMarkdownImageSource } from '../markdown/markdown-image-source'
 import { importAgentImageFiles } from './image-attachments'
 import { startImageImport } from './image-import-jobs'
 
-const IMAGE_REFERENCE = /!\[(?:[^\]\\]|\\.)*\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+"[^"]*")?\s*\)/g
+const IMAGE_REFERENCE = /!\[(?:[^\]\\]|\\.)*\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+"(?:[^"\\]|\\.)*")?\s*\)/g
 const NETWORK = /^(?:https?:)?\/\//i
 
 /** Image destinations in document order, for both `![]()` and the strict `<img … width>`. */
