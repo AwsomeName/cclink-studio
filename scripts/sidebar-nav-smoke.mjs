@@ -2,13 +2,13 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
+import { sidebarEntry, sidebarGridRows } from './sidebar-entry-lib.mjs'
 import { makeHome, firstUse } from './diary-acceptance-lib.mjs'
 
 const temp = resolve('.cache')
 await mkdir(temp, { recursive: true })
 const root = await mkdtemp(join(temp, 'sidebar-nav-'))
-const s = await makeHome(root, 'studio')
+const s = await makeHome(root, 'studio', { browserAutomationMode: 'legacy-cdp' })
 const shots = join(root, 'screenshots')
 await mkdir(shots)
 console.log('截图目录', shots)
@@ -87,6 +87,8 @@ try {
   await entry('工作模式').waitFor()
   assert.deepEqual(await bar.locator('.activity-grid button').allInnerTexts(), [
     '首页',
+    '应用',
+    '后台',
     '进度',
     '交办',
     'Bot',
@@ -94,7 +96,7 @@ try {
     '浏览器',
   ])
   const bounds = await bar.boundingBox()
-  assert(bounds.height >= 75 && bounds.height <= 95)
+  assert(bounds.height >= 118 && bounds.height <= 138)
   const dock = page.locator('.dock-heading')
   if ((await dock.getAttribute('aria-expanded')) === 'false') await dock.click()
   await entry('项目首页').click()
@@ -152,21 +154,26 @@ try {
   })
   assert(visibleFiles >= 8, `完整文件行数 ${visibleFiles}`)
   await shot('02-文件和会话')
-  await resizeSidebar(160)
+  const grid = bar.locator('.activity-grid[aria-label="项目功能"]')
+  for (const width of [500, 360, 359, 316, 315, 272, 271, 250, 228, 227, 184, 183, 160]) {
+    await resizeSidebar(width)
+    const columns = Math.min(8, Math.floor((width - 8) / 44))
+    const rows = await sidebarGridRows(grid.locator('button'))
+    const expected = Array.from({ length: Math.ceil(8 / columns) }, (_, i) =>
+      Math.min(columns, 8 - i * columns),
+    )
+    assert.deepEqual(rows, expected, width + 'px')
+    assert.equal(await entry('文件').getAttribute('aria-pressed'), 'true')
+    await checkPanelControls()
+  }
   for (const element of [
     bar,
     bar.locator('.activity-mode'),
+    bar.locator('.activity-mode-label'),
     page.locator('#project-sessions header'),
   ]) {
     assert(await element.evaluate((el) => el.scrollWidth <= el.clientWidth), '160px 侧栏横向溢出')
   }
-  assert.equal(
-    await bar
-      .locator('.activity-grid')
-      .evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length),
-    3,
-  )
-  await checkPanelControls()
   await resizeSidebar(bounds.width)
   await entry('文件').click()
   assert.equal(await close.count(), 0)

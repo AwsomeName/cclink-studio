@@ -10,6 +10,9 @@
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
 }
+.activity-grid.project-grid {
+  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+}
 .activity-grid.application-grid {
   grid-template-columns: repeat(7, minmax(0, 1fr));
 }
@@ -172,7 +175,8 @@
     padding-inline-start: 4px;
     gap: 0;
   }
-  .activity-mode.activity-bar-icon {
+  .activity-mode.activity-bar-icon,
+  .project-grid + .activity-tools-row .activity-more {
     padding-inline: 4px;
     gap: 3px;
   }

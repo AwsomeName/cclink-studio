@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>左栏顶部导航 · CCLink Studio</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0;background:#111417;color:#edf1f5;font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color-scheme:dark}
+main {max-width:1152px;padding:clamp(20px,5vh,64px) 24px;margin:auto}
+header,.controls,.presets,.caption,.tools,.treeHead,.row {display:flex;align-items:center}
+header,.caption {justify-content:space-between}
+h1 {font-size:23px;letter-spacing:.4px;margin:0;font-weight:600}
+header span,footer {color:#9da8b1;font-size:13px}
+.controls {margin:24px 0 26px;gap:18px;flex-wrap:wrap}
+output {color:#8bd0ff;font:600 18px ui-monospace,monospace;min-width:72px}
+input {margin:0;flex:1;min-width:140px;accent-color:#5db6fb;cursor:ew-resize}
+.presets {gap:5px;flex-wrap:wrap}
+button {border:none;font:inherit;background:transparent;color:inherit;cursor:pointer}
+button:focus-visible {outline:1px solid #68c0ff;outline-offset:-2px}
+.presets button {font-size:13px;padding:5px 11px;color:#b5bdc7;border:1px solid #343b42;border-radius:6px}
+.presets button:hover {background:#242d34}
+.presets [aria-pressed=true] {background:#193346;color:#a4dbff;border-color:#35688b}
+.comparison {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
+.caption {font-size:14px;margin-bottom:10px}
+.caption span {color:#9ca7b3;font-size:13px;font-variant-numeric:tabular-nums}
+.proposed .caption span {color:#86d0ff}
+.window {height:336px;border:1px solid #383d42;border-radius:8px;overflow:auto;background:repeating-linear-gradient(135deg,#191d21,#191d21 5px,#1c2024 5px,#1c2024 6px)}
+.sidebar {width:var(--w);position:relative;height:100%;background:#252526;container-type:inline-size;color:#cecece;font:13px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;user-select:none}
+.handle {position:absolute;top:0;bottom:0;left:100%;width:12px;touch-action:none;cursor:ew-resize;background:#101215}
+.handle:after {content:'';position:absolute;top:calc(50% - 19px);left:4px;width:4px;height:38px;border-radius:4px;background:#566471}
+.handle:hover:after,.handle.drag:after {background:#64bdf9}
+.nav {padding:4px}
+.grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.proposed .grid {grid-template-columns:repeat(auto-fit,minmax(44px,1fr))}
+.grid button {position:relative;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:1px;height:43px;font-size:11px;line-height:13px;white-space:nowrap;padding:2px;color:#aaa;border-radius:4px}
+.grid button:hover {background:#303032;color:#fff}
+.grid button[aria-pressed=true] {color:#fff;background:#26343e}
+.grid button[aria-pressed=true]:before {content:'';position:absolute;top:7px;left:0;width:3px;height:18px;border-radius:0 2px 2px 0;background:#0080ca}
+svg {width:18px;height:18px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.tools {height:33px;border-top:1px solid #3c3c3c;gap:6px;color:#aaa;padding:0 8px;white-space:nowrap}
+.tools .down {margin:0 10px 0 auto;width:13px}
+.tools svg:first-child {width:16px}
+@container (max-width:218px) {
+  .tools {padding:0 3px;gap:3px;font-size:12px}
+  .tools .down {margin-right:0}
+}
+.sidebar {display:flex;flex-direction:column}
+.panel {overflow:hidden;flex:1}
+.treeHead {height:38px;border-bottom:1px solid #333;padding:0 9px 0 5px;gap:12px;color:#aaa;font-size:12px}
+.treeHead strong {margin-right:auto;white-space:nowrap}
+.treeHead svg {width:14px;stroke-width:1.5}
+.row {height:24px;white-space:nowrap;gap:6px;padding:0 7px;overflow:hidden}
+.row svg {width:15px}
+.row svg:first-child {width:11px;margin-right:-2px}
+.row.file {padding-left:22px}
+footer {margin-top:20px;line-height:1.9}
+footer b {color:#d0dae3;font-weight:500}
+@media(max-width:1110px) {
+  .comparison {grid-template-columns:1fr}
+  main {max-width:640px}
+  .window {height:244px}
+}
+@media(max-width:520px) {main {padding:18px 12px}header span {display:none}}
+</style>
+<main>
+  <header><h1>左栏顶部导航</h1><span>CCLink Studio　/　普通项目</span></header>
+  <div class="controls">
+    <output for="width"></output>
+    <input type="range" min="160" max="500" value="250" id="width" aria-label="左栏宽度">
+    <div class="presets"></div>
+  </div>
+  <div class="comparison"></div>
+  <footer>
+    拖动滑块或侧栏右边缘，两边会同步变化。点击任一入口可以对比选中位置。<br>
+    <b>每个入口至少 44 px 宽</b>，两侧各留 4 px。每行能放几个就放几个，剩下的从下一行左侧排起。
+  </footer>
+</main>
+<script>
+const icons = {"0":"<svg viewBox=\"0 0 24 24\"><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"3\" y=\"4\" /><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"14\" y=\"4\" /><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"3\" y=\"14\" /><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"14\" y=\"14\" /></svg>","1":"<svg viewBox=\"0 0 24 24\"><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"3\" y=\"4\" /><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"14\" y=\"4\" /><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"3\" y=\"14\" /><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"14\" y=\"14\" /></svg>","2":"<svg viewBox=\"0 0 16 16\"><path d=\"M8 1.75 13.75 5v6L8 14.25 2.25 11V5z\" stroke=\"currentColor\" stroke-width=\"1.15\" stroke-linejoin=\"round\" /><path d=\"M2.5 5.1 8 8.25l5.5-3.15M8 8.25v5.8\" stroke=\"currentColor\" stroke-width=\"1.15\" /></svg>","3":"<svg viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"6\" stroke=\"currentColor\" stroke-width=\"1.1\" /><path d=\"M8 4.5V8l2.5 1.5\" stroke=\"currentColor\" stroke-width=\"1.1\" stroke-linecap=\"round\" stroke-linejoin=\"round\" /></svg>","4":"<svg viewBox=\"0 0 24 24\"><circle cx=\"5\" cy=\"6\" r=\"2\" /><circle cx=\"5\" cy=\"18\" r=\"2\" /><circle cx=\"13\" cy=\"12\" r=\"2\" /><path d=\"M7 6h2a4 4 0 0 1 4 4M7 18h2a4 4 0 0 0 4-4M15 12h2.5\" /><path d=\"m17.5 12 1.8 1.8 3.2-4\" /></svg>","5":"<svg viewBox=\"0 0 24 24\"><path d=\"M3 4.5c2.4-.8 4.8-.8 7 0v6c0 2.4-1.4 4.3-3.5 5.4C4.4 14.8 3 12.9 3 10.5v-6Z\" /><path d=\"M5 8h.01M8 8h.01M5.1 11.4c.9.6 1.8.6 2.7 0\" /><path d=\"M11.5 6.5c3-.8 5.8-.8 8.5 0v7c0 3-1.7 5.2-4.25 6.4-2.55-1.2-4.25-3.4-4.25-6.4v-7Z\" /><path d=\"M14 11h.01M17.5 11h.01M13.9 15c1.2-.9 2.5-.9 3.7 0\" /></svg>","6":"<svg viewBox=\"0 0 24 24\"><path d=\"M3 6.5a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11Z\" /><path d=\"M8 10v6M8 12.5h4M12 12.5v3M12 15.5h3\" /><path d=\"M8 10h.01M8 16h.01M15 15.5h.01\" stroke-width=\"2.4\" /></svg>","7":"<svg viewBox=\"0 0 24 24\"><rect height=\"16\" rx=\"2\" width=\"19\" x=\"2.5\" y=\"4\" /><path d=\"M2.5 8.5h19M6 6.25h.01M9 6.25h.01\" /><circle cx=\"12\" cy=\"14\" r=\"3.4\" /><path d=\"M8.6 14h6.8M12 10.6c1 1 1.5 2.1 1.5 3.4s-.5 2.4-1.5 3.4M12 10.6c-1 1-1.5 2.1-1.5 3.4s.5 2.4 1.5 3.4\" /></svg>","list":"<svg viewBox=\"0 0 16 16\"><path d=\"M6 4h8M6 8h8M6 12h8M2 4h.3M2 8h.3M2 12h.3\" stroke=\"currentColor\" stroke-width=\"1.4\" stroke-linecap=\"round\" /></svg>","tool":"<svg viewBox=\"0 0 16 16\"><path d=\"M13.5 4.5l-2 2-2-2 2-2a3.5 3.5 0 0 0-4 4.5L3 9.5a1.5 1.5 0 0 0 2 2L9.5 7a3.5 3.5 0 0 0 4-2.5z\" stroke=\"currentColor\" stroke-width=\"1.0\" stroke-linejoin=\"round\" /></svg>"}
+const paths = {
+  down:'M6 9l6 6 6-6', right:'M9 5l7 7-7 7',
+  refresh:'M19 4v6h-6M19 10a7 7 0 1 0 0 5',
+  add:'M14 21H4V3h10l5 5v5M13 3v6h6M18 15v7m-3.5-3.5h7',
+  newFolder:'M13 19H3V5h7l2 3h9v6M18 15v7m-3.5-3.5h7',
+  close:'M6 6l12 12M6 18L18 6',
+  folder:'M3 19V5h7l2 3h9v11Z',
+  file:'M5 3h9l5 5v13H5zM14 3v6h5'
+}
+const svg = name => icons[name] || '<svg class="'+name+'" viewBox="0 0 24 24"><path d="'+paths[name]+'"/></svg>'
+const entries = ['首页','应用','后台','进度','交办','Bot','文件','浏览器']
+const slider = document.querySelector('input')
+const mockFiles = ['__pycache__','app','archive','assets','config','docs','scripts','tests','README.md','main.py']
+const fileList = mockFiles.map((f,i)=>i<8
+  ? '<div class="row">'+svg('right')+svg('folder')+f+'</div>'
+  : '<div class="row file">'+svg('file')+f+'</div>').join('')
+for (const [kind, title] of [['current','现状'],['proposed','动态排列']]) {
+  document.querySelector('.comparison').insertAdjacentHTML('beforeend',`
+    <section class="${kind}" aria-label="${title}">
+      <div class="caption"><b>${title}</b><span></span></div>
+      <div class="window">
+        <div class="sidebar">
+          <div class="nav">
+            <div class="grid">${entries.map((e,i)=>'<button data-entry="'+e+'">'+svg(i)+e+'</button>').join('')}</div>
+            <div class="tools">${svg('list')}工作模式${svg('down')}${svg('tool')}更多</div>
+          </div>
+          <div class="panel">
+            <div class="treeHead"><strong>文件</strong>${['refresh','add','newFolder','close'].map(svg).join('')}</div>
+            ${fileList}
+          </div>
+          <div class="handle"></div>
+        </div>
+      </div>
+    </section>`)
+}
+function selectEntry(name) {
+  for (const button of document.querySelectorAll('.grid button')) {
+    button.setAttribute('aria-pressed',button.dataset.entry===name)
+  }
+  for (const panel of document.querySelectorAll('.panel')) panel.style.visibility = name==='文件'?'visible':'hidden'
+}
+for (const button of document.querySelectorAll('.grid button')) button.onclick=()=>selectEntry(button.dataset.entry)
+selectEntry('文件')
+function resize(w) {
+  slider.value=w
+  document.documentElement.style.setProperty('--w',slider.value+'px')
+  document.querySelector('output').value=slider.value+' px'
+  for (const button of document.querySelectorAll('.presets button')) button.setAttribute('aria-pressed',button.value===slider.value)
+  for (const section of document.querySelectorAll('.comparison section')) {
+    const rows=new Map()
+    for (const button of section.querySelectorAll('.grid button')) {
+      const y=button.offsetTop
+      rows.set(y,(rows.get(y) ?? 0)+1)
+    }
+    const counts=[...rows.values()]
+    section.querySelector('.caption span').textContent=counts[0]+' 列 · '+(counts.length===1?'单行':counts.join(' + '))
+  }
+}
+for (const [w,title] of [[160,'3 列'],[200,'4 列'],[250,'5 列'],[290,'6 列'],[335,'7 列'],[395,'8 列']]) {
+  const button=document.createElement('button')
+  button.textContent=title
+  button.value=w
+  button.onclick=()=>resize(w)
+  document.querySelector('.presets').append(button)
+}
+for (const handle of document.querySelectorAll('.handle')) {
+  handle.onpointerdown=e=>{
+    handle.setPointerCapture(e.pointerId)
+    handle.classList.add('drag')
+    const start=e.clientX, initial=Number(slider.value)
+    handle.onpointermove=e=>resize(initial+e.clientX-start)
+  }
+  handle.onlostpointercapture=()=>{handle.onpointermove=null;handle.classList.remove('drag')}
+}
+slider.oninput=()=>resize(slider.value)
+resize(slider.value)
+</script>
+</html>

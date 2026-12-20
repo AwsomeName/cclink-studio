@@ -1,3 +1,14 @@
+export async function sidebarGridRows(buttons) {
+  return buttons.evaluateAll((nodes) => {
+    const counts = new Map()
+    for (const button of nodes) {
+      if (button.scrollWidth > button.clientWidth) throw Error(button.innerText + ' 超出按钮')
+      counts.set(button.offsetTop, (counts.get(button.offsetTop) ?? 0) + 1)
+    }
+    return [...counts.values()]
+  })
+}
+
 // Popup contents are portalled outside the navigation grid.
 export async function sidebarEntry(page, name) {
   const bar = page.locator('.activity-bar')

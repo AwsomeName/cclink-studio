@@ -314,6 +314,11 @@ export function ActivityBar(): React.ReactElement {
     !activeTab.settingsSection
   const companyPath = useFixedSpacesStore((s) => s.spaces?.company?.workspacePath)
   const hosting = activeRef.kind === 'local' && !isPersonal && activeRef.path !== companyPath
+  const gridClass = !hosting
+    ? 'activity-grid'
+    : custom || workspaceType === 'diary'
+      ? 'activity-grid hosting-grid'
+      : 'activity-grid project-grid'
   const entries = hosting && (
     <>
       <button
@@ -511,11 +516,7 @@ export function ActivityBar(): React.ReactElement {
   return (
     <div className="activity-bar">
       <div className="activity-bar-main">
-        <div
-          className={hosting ? 'activity-grid hosting-grid' : 'activity-grid'}
-          role="group"
-          aria-label="项目功能"
-        >
+        <div className={gridClass} role="group" aria-label="项目功能">
           {site ? (
             <>
               <button

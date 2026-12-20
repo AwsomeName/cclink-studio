@@ -1,4 +1,4 @@
-import { openAffairHistory } from './sidebar-entry-lib.mjs'
+import { openAffairHistory, sidebarGridRows } from './sidebar-entry-lib.mjs'
 // Real renderer, local HTTP origin and a private Studio profile.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -12,7 +12,7 @@ const root = await mkdtemp(resolve('.cache/nav-entries-'))
 const shots = resolve('docs/design/navigation-review-2026-12-14/acceptance')
 await mkdir(shots, { recursive: true })
 console.log('截图目录', shots)
-const s = await makeHome(root, 'studio')
+const s = await makeHome(root, 'studio', { browserAutomationMode: 'legacy-cdp' })
 const project = join(s.home, '页面验收')
 for (const dir of ['alpha', 'beta']) {
   await mkdir(join(project, dir), { recursive: true })
@@ -76,10 +76,17 @@ const resizeSidebar = async (width) => {
 const checkGrid = async () => {
   await resizeSidebar(250)
   const buttons = page.locator('.activity-grid[aria-label="项目功能"] button')
-  assert.deepEqual(await buttons.allInnerTexts(), ['首页', '进度', '交办', 'Bot', '文件', '浏览器'])
-  assert(
-    await buttons.evaluateAll((nodes) => nodes.every((n) => n.offsetTop === nodes[0].offsetTop)),
-  )
+  assert.deepEqual(await buttons.allInnerTexts(), [
+    '首页',
+    '应用',
+    '后台',
+    '进度',
+    '交办',
+    'Bot',
+    '文件',
+    '浏览器',
+  ])
+  assert.deepEqual(await sidebarGridRows(buttons), [5, 3])
   assert(
     await button('浏览器').evaluate((n) => {
       const label = n.querySelector('span'),
