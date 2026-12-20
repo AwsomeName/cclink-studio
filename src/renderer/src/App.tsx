@@ -64,6 +64,7 @@ import { CclinkAccountEntry } from './features/cclink-remote/CclinkAccountEntry'
 import { BotTopbarActions, showBotList } from './features/owner/bot-topbar-actions'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
 import { HubAgent } from './features/project-hub/HubAgent'
+import { PlanSidebarProvider, usePlanSidebarTarget } from './features/space-host/plan-sidebar'
 import { HubProvider, useHub } from './features/project-hub/hub-context'
 import { HubTools, HubSidebarContent } from './features/project-hub/ProjectHub'
 import {
@@ -171,6 +172,7 @@ function WorkspaceSidebar({
 
 /** 主布局。 */
 function MainLayout(): React.ReactElement {
+  const planTarget = usePlanSidebarTarget()
   useReminderNavigation()
   const appPage = useAppPageStore((s) => s.page)
   const inHub = appPage === 'project-hub'
@@ -650,6 +652,14 @@ function MainLayout(): React.ReactElement {
           {sidebarContentVisible && (
             <ResizeHandle
               area="sidebar"
+              onReset={
+                planTarget
+                  ? () => {
+                      if (planTarget.node.childElementCount)
+                        void executeCommand('sidebar.resetWidth', { source: 'toolbar' })
+                    }
+                  : undefined
+              }
               side="left"
               onResize={previewPanelResize}
               onResizeStart={() => beginPanelResize('sidebar')}
@@ -759,7 +769,11 @@ function MainApp(): React.ReactElement {
     return <LoadingScreen />
   }
 
-  return <MainLayout />
+  return (
+    <PlanSidebarProvider>
+      <MainLayout />
+    </PlanSidebarProvider>
+  )
 }
 
 function App(): React.ReactElement {

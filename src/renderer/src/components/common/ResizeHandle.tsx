@@ -25,6 +25,7 @@ interface ResizeHandleProps {
   onResize: (delta: number) => void
   /** 拖拽开始回调。 */
   onResizeStart?: () => void
+  onReset?: () => void
   /** 拖拽结束回调 */
   onResizeEnd?: (result: PanelResizeEnd) => void
   /** 被调整的面板位置：左侧面板向右拖变宽，右侧面板向左拖变宽 */
@@ -41,6 +42,7 @@ interface ResizeHandleProps {
 export function ResizeHandle({
   onResize,
   onResizeStart,
+  onReset,
   onResizeEnd,
   side = 'right',
   area,
@@ -138,6 +140,7 @@ export function ResizeHandle({
       tabIndex={0}
       data-layout-area={area}
       onPointerDown={handlePointerDown}
+      onDoubleClick={onReset}
       onContextMenu={(event) => {
         event.preventDefault()
         showContextMenu({

@@ -1,0 +1,1879 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CCLink Studio — 我的空间 · 计划</title>
+    <style>
+      :root {
+        --sidebar-w: 250px;
+        --bg-app: #18191c;
+        --bg-sidebar: #1c1d21;
+        --bg-editor: #1e1e1e;
+        --bg-toolbar: #222327;
+        --bg-hover: #282a30;
+        --bg-active: rgba(55, 148, 255, 0.16);
+        --bg-pill: #262930;
+        --border: #2c2e34;
+        --border-strong: #3a3d45;
+        --text: #dce0e6;
+        --text-dim: #9aa0ab;
+        --text-muted: #6c727f;
+        --blue: #3794ff;
+        --blue-soft: rgba(55, 148, 255, 0.22);
+        --green: #3fb950;
+        --green-track: rgba(63, 185, 80, 0.16);
+        --amber: #d29922;
+        --red: #f85149;
+        --font:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+          'Microsoft YaHei', sans-serif;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html,
+      body {
+        height: 100%;
+        overflow: hidden;
+        background: var(--bg-app);
+        color: var(--text);
+        font: 12px/1.45 var(--font);
+        -webkit-font-smoothing: antialiased;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: 0;
+        cursor: pointer;
+      }
+      svg {
+        display: block;
+        flex-shrink: 0;
+      }
+
+      /* Workbench */
+      .workbench {
+        display: flex;
+        width: 100%;
+        height: 100vh;
+        overflow: hidden;
+      }
+
+      /* Left Sidebar */
+      .sidebar {
+        width: var(--sidebar-w);
+        min-width: 160px;
+        max-width: 500px;
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        background: var(--bg-sidebar);
+        border-right: 1px solid var(--border);
+        user-select: none;
+        position: relative;
+      }
+
+      /* Sidebar Header */
+      .sb-top {
+        height: 34px;
+        padding: 0 10px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+      .sb-title {
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        color: var(--text-dim);
+      }
+      .icon-btn {
+        width: 24px;
+        height: 24px;
+        border-radius: 4px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-dim);
+        transition:
+          background 0.12s,
+          color 0.12s;
+      }
+      .icon-btn:hover {
+        background: var(--bg-hover);
+        color: var(--text);
+      }
+      .icon-btn.spinning svg {
+        animation: spin 0.7s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      /* 6x2 Personal Space Grid */
+      .nav-grid {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 2px;
+        padding: 6px 5px;
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+      .nav-item {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        padding: 5px 1px;
+        border-radius: 5px;
+        color: var(--text-dim);
+        transition:
+          background 0.12s,
+          color 0.12s;
+      }
+      .nav-item:hover {
+        background: var(--bg-hover);
+        color: var(--text);
+      }
+      .nav-item.active {
+        background: var(--bg-active);
+        color: var(--blue);
+      }
+      .nav-item span {
+        font-size: 10px;
+        line-height: 1.1;
+        white-space: nowrap;
+      }
+
+      /* Plan Split Container */
+      .plan-stack {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      /* Period Pane (Pinned Top) */
+      .pane-period {
+        display: flex;
+        flex-direction: column;
+        min-height: 110px;
+        flex: 1 1 56%;
+        overflow: hidden;
+      }
+      .period-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4px;
+        padding: 7px 8px 6px;
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+      .seg {
+        display: inline-flex;
+        background: #141518;
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        padding: 1px;
+      }
+      .seg button {
+        padding: 2px 7px;
+        font-size: 11px;
+        border-radius: 4px;
+        color: var(--text-dim);
+        transition: 0.12s;
+        white-space: nowrap;
+      }
+      .seg button:hover {
+        color: var(--text);
+      }
+      .seg button.active {
+        background: #2d313a;
+        color: #fff;
+        font-weight: 500;
+      }
+      .now-btn {
+        padding: 2px 6px;
+        font-size: 11px;
+        border-radius: 4px;
+        color: var(--blue);
+        background: rgba(55, 148, 255, 0.1);
+        border: 1px solid rgba(55, 148, 255, 0.25);
+        white-space: nowrap;
+        transition: 0.12s;
+      }
+      .now-btn:hover {
+        background: rgba(55, 148, 255, 0.2);
+      }
+
+      .scroll-list {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 4px 5px;
+      }
+      .scroll-list::-webkit-scrollbar,
+      .editor-body::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      .scroll-list::-webkit-scrollbar-thumb,
+      .editor-body::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.12);
+        border-radius: 3px;
+      }
+      .scroll-list::-webkit-scrollbar-thumb:hover,
+      .editor-body::-webkit-scrollbar-thumb:hover {
+        background: rgba(255, 255, 255, 0.22);
+      }
+
+      /* Period Item */
+      .year-sep {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 6px 2px;
+        font-size: 10px;
+        color: var(--text-muted);
+        font-family: var(--mono);
+      }
+      .year-sep::after {
+        content: '';
+        flex: 1;
+        height: 1px;
+        background: var(--border);
+      }
+
+      .p-item {
+        position: relative;
+        width: 100%;
+        text-align: left;
+        padding: 6px 7px 7px;
+        margin-bottom: 1px;
+        border-radius: 5px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        transition: background 0.1s;
+      }
+      .p-item:hover {
+        background: var(--bg-hover);
+      }
+      .p-item.active {
+        background: var(--bg-active);
+      }
+      .p-item.active::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 5px;
+        bottom: 5px;
+        width: 2px;
+        background: var(--blue);
+        border-radius: 1px;
+      }
+      .p-row {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+      }
+      .p-code {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text);
+        font-variant-numeric: tabular-nums;
+        flex-shrink: 0;
+      }
+      .p-item.active .p-code {
+        color: #fff;
+      }
+      .p-tag {
+        font-size: 10px;
+        line-height: 1;
+        padding: 2px 4px;
+        border-radius: 3px;
+        flex-shrink: 0;
+        background: rgba(55, 148, 255, 0.18);
+        color: #7ec0ff;
+        font-weight: 500;
+      }
+      .p-range {
+        font-size: 11px;
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        flex: 1;
+        min-width: 0;
+      }
+      .p-prog {
+        font-size: 10.5px;
+        color: var(--green);
+        font-variant-numeric: tabular-nums;
+        flex-shrink: 0;
+        font-weight: 500;
+      }
+      .p-prog.zero {
+        color: var(--text-muted);
+        font-weight: 400;
+      }
+      .p-bar {
+        height: 2px;
+        background: var(--green-track);
+        border-radius: 1px;
+        overflow: hidden;
+      }
+      .p-bar > i {
+        display: block;
+        height: 100%;
+        background: var(--green);
+        border-radius: 1px;
+        transition: width 0.2s;
+      }
+
+      .more-btn {
+        width: 100%;
+        padding: 6px;
+        margin-top: 2px;
+        border-radius: 4px;
+        font-size: 11px;
+        color: var(--text-dim);
+        text-align: center;
+        transition: 0.12s;
+      }
+      .more-btn:hover {
+        background: var(--bg-hover);
+        color: var(--text);
+      }
+
+      /* Horizontal Resizer between Period & Other */
+      .h-sash {
+        height: 5px;
+        flex-shrink: 0;
+        cursor: row-resize;
+        position: relative;
+        background: transparent;
+        border-top: 1px solid var(--border);
+      }
+      .h-sash:hover,
+      .h-sash.dragging {
+        border-top-color: var(--blue);
+      }
+
+      /* Other Docs Pane (Always Visible by Default) */
+      .pane-other {
+        display: flex;
+        flex-direction: column;
+        min-height: 30px;
+        flex: 1 1 44%;
+        overflow: hidden;
+      }
+      .pane-other.collapsed {
+        flex: 0 0 30px !important;
+      }
+      .sec-hd {
+        height: 30px;
+        padding: 0 8px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-shrink: 0;
+        cursor: pointer;
+        color: var(--text-dim);
+        transition:
+          background 0.12s,
+          color 0.12s;
+      }
+      .sec-hd:hover {
+        background: var(--bg-hover);
+        color: var(--text);
+      }
+      .sec-l {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 11px;
+        font-weight: 600;
+        min-width: 0;
+      }
+      .sec-chev {
+        transition: transform 0.15s;
+        color: var(--text-muted);
+      }
+      .collapsed .sec-chev {
+        transform: rotate(-90deg);
+      }
+      .sec-cnt {
+        font-size: 10px;
+        padding: 0 5px;
+        border-radius: 8px;
+        background: var(--bg-pill);
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .sec-meta {
+        font-size: 10px;
+        color: var(--text-muted);
+        white-space: nowrap;
+      }
+
+      .doc-item {
+        position: relative;
+        width: 100%;
+        text-align: left;
+        padding: 6px 7px;
+        margin-bottom: 1px;
+        border-radius: 5px;
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        transition: background 0.1s;
+      }
+      .doc-item:hover {
+        background: var(--bg-hover);
+      }
+      .doc-item.active {
+        background: var(--bg-active);
+      }
+      .doc-item.active::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 5px;
+        bottom: 5px;
+        width: 2px;
+        background: var(--blue);
+        border-radius: 1px;
+      }
+      .doc-ico {
+        margin-top: 2px;
+        color: var(--text-muted);
+      }
+      .doc-item.active .doc-ico {
+        color: var(--blue);
+      }
+      .doc-body {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .doc-name {
+        font-size: 12px;
+        line-height: 1.35;
+        color: var(--text);
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        word-break: break-all;
+      }
+      .doc-item.active .doc-name {
+        color: #fff;
+        font-weight: 500;
+      }
+      .doc-time {
+        font-size: 10px;
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Collapsible Calendar Footer */
+      .pane-cal {
+        flex-shrink: 0;
+        border-top: 1px solid var(--border);
+        background: #1a1b1f;
+      }
+      .cal-wrap {
+        padding: 4px 8px 8px;
+      }
+      .pane-cal.collapsed .cal-wrap {
+        display: none;
+      }
+      .cal-nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 4px;
+        font-size: 11px;
+        color: var(--text-dim);
+      }
+      .cal-grid {
+        display: grid;
+        grid-template-columns: repeat(7, 1fr);
+        gap: 1px;
+        text-align: center;
+      }
+      .cal-wk {
+        font-size: 10px;
+        color: var(--text-muted);
+        padding: 2px 0;
+      }
+      .cal-day {
+        height: 22px;
+        font-size: 11px;
+        border-radius: 4px;
+        color: var(--text-dim);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-variant-numeric: tabular-nums;
+      }
+      .cal-day:hover {
+        background: var(--bg-hover);
+        color: #fff;
+      }
+      .cal-day.dim {
+        color: #4d525e;
+      }
+      .cal-day.in-week {
+        background: rgba(55, 148, 255, 0.14);
+        color: var(--text);
+        border-radius: 0;
+      }
+      .cal-day.in-week-start {
+        border-radius: 4px 0 0 4px;
+      }
+      .cal-day.in-week-end {
+        border-radius: 0 4px 4px 0;
+      }
+      .cal-day.today {
+        background: var(--blue);
+        color: #fff;
+        font-weight: 600;
+        border-radius: 4px;
+      }
+
+      /* Vertical Sidebar Resizer */
+      .v-sash {
+        width: 4px;
+        margin-left: -2px;
+        cursor: col-resize;
+        z-index: 10;
+        flex-shrink: 0;
+        transition: background 0.12s;
+      }
+      .v-sash:hover,
+      .v-sash.dragging {
+        background: var(--blue);
+      }
+      .width-tip {
+        position: fixed;
+        top: 8px;
+        left: calc(var(--sidebar-w) + 8px);
+        z-index: 30;
+        padding: 2px 7px;
+        border-radius: 4px;
+        font: 11px var(--mono);
+        background: #111317;
+        border: 1px solid var(--border-strong);
+        color: var(--blue);
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.12s;
+      }
+      .width-tip.show {
+        opacity: 1;
+      }
+
+      /* Right Main Editor Pane (Pure Toolbar + Content) */
+      .editor-pane {
+        flex: 1;
+        min-width: 320px;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg-editor);
+        overflow: hidden;
+      }
+      .editor-bar {
+        height: 34px;
+        padding: 0 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        background: var(--bg-toolbar);
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+      .breadcrumb {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        font-size: 12px;
+        color: var(--text-dim);
+      }
+      .bc-seg {
+        white-space: nowrap;
+      }
+      .bc-sep {
+        color: var(--text-muted);
+      }
+      .bc-file {
+        color: var(--text);
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .bar-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      .bar-stat {
+        font-size: 11px;
+        color: var(--green);
+        font-variant-numeric: tabular-nums;
+        padding: 2px 7px;
+        border-radius: 4px;
+        background: rgba(63, 185, 80, 0.1);
+      }
+      .bar-stat.muted {
+        color: var(--text-dim);
+        background: var(--bg-pill);
+      }
+
+      /* Editor Markdown Document */
+      .editor-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 26px 32px 64px;
+      }
+      .md-doc {
+        max-width: 820px;
+        margin: 0 auto;
+        color: #d6dae0;
+        font-size: 14px;
+        line-height: 1.7;
+      }
+      .md-doc h1 {
+        font-size: 21px;
+        font-weight: 600;
+        color: #f0f2f5;
+        line-height: 1.35;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 14px;
+      }
+      .md-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        font-size: 12px;
+        color: var(--text-muted);
+        margin-bottom: 18px;
+        font-variant-numeric: tabular-nums;
+      }
+      .md-doc h2 {
+        font-size: 15px;
+        font-weight: 600;
+        color: #e8ecf2;
+        margin: 22px 0 10px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .md-doc h2::before {
+        content: '';
+        width: 3px;
+        height: 13px;
+        background: var(--blue);
+        border-radius: 2px;
+      }
+      .md-doc p {
+        margin: 8px 0 12px;
+        color: #c7ccd4;
+      }
+      .md-quote {
+        margin: 12px 0 16px;
+        padding: 8px 12px;
+        border-left: 3px solid var(--border-strong);
+        background: rgba(255, 255, 255, 0.025);
+        color: var(--text-dim);
+        font-size: 13px;
+        border-radius: 0 4px 4px 0;
+      }
+
+      /* Markdown Table */
+      .tbl-wrap {
+        width: 100%;
+        overflow-x: auto;
+        margin: 10px 0 18px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+      }
+      .md-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      .md-table th {
+        text-align: left;
+        font-weight: 600;
+        font-size: 12px;
+        color: var(--text-dim);
+        background: #23252a;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--border);
+        white-space: nowrap;
+      }
+      .md-table td {
+        padding: 8px 10px;
+        border-bottom: 1px solid #26282e;
+        vertical-align: top;
+      }
+      .md-table tr:hover td {
+        background: rgba(255, 255, 255, 0.02);
+      }
+
+      .prio {
+        display: inline-block;
+        padding: 1px 6px;
+        border-radius: 3px;
+        font-size: 11px;
+        font-weight: 600;
+        font-family: var(--mono);
+        white-space: nowrap;
+      }
+      .p0 {
+        background: rgba(248, 81, 73, 0.16);
+        color: #ff7b72;
+      }
+      .p1 {
+        background: rgba(210, 153, 34, 0.16);
+        color: #e3b341;
+      }
+      .p2 {
+        background: rgba(55, 148, 255, 0.16);
+        color: #79c0ff;
+      }
+
+      .task-cell {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+      }
+      .task-cb {
+        appearance: none;
+        width: 14px;
+        height: 14px;
+        margin-top: 4px;
+        flex-shrink: 0;
+        border: 1px solid #525866;
+        border-radius: 3px;
+        background: #18191c;
+        cursor: pointer;
+        position: relative;
+        transition: 0.12s;
+      }
+      .task-cb:hover {
+        border-color: var(--blue);
+      }
+      .task-cb:checked {
+        background: var(--green);
+        border-color: var(--green);
+      }
+      .task-cb:checked::after {
+        content: '';
+        position: absolute;
+        left: 4px;
+        top: 1px;
+        width: 4px;
+        height: 8px;
+        border: solid #111;
+        border-width: 0 1.8px 1.8px 0;
+        transform: rotate(45deg);
+      }
+      .task-done {
+        text-decoration: line-through;
+        color: var(--text-muted);
+      }
+
+      .md-list {
+        list-style: none;
+        margin: 8px 0 14px;
+      }
+      .md-list li {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 4px 0;
+        font-size: 13.5px;
+      }
+
+      /* Narrow sidebar adaptations */
+      .sidebar.compact .nav-item span {
+        font-size: 9.5px;
+      }
+      .sidebar.compact .seg button {
+        padding: 2px 5px;
+      }
+
+      .sidebar.compact .sec-meta {
+        display: none;
+      }
+
+      @media (max-width: 720px) {
+        .editor-body {
+          padding: 18px 16px 48px;
+        }
+      }
+
+      .sidebar {
+        container-type: inline-size;
+      }
+      .p-row,
+      .p-bar {
+        width: 100%;
+      }
+      .p-range,
+      .doc-time,
+      .sec-meta,
+      .year-sep,
+      .sec-cnt {
+        color: #a7afbc;
+      }
+      .p-prog,
+      .p-prog.zero {
+        color: #81dcb0;
+      }
+      .p-range {
+        font-size: 12px;
+      }
+      .seg {
+        flex: 1;
+      }
+      .seg button {
+        flex: 1;
+        font-size: 12px;
+      }
+      .sec-l,
+      .now-btn {
+        font-size: 12px;
+      }
+      .doc-name {
+        font-size: 13px;
+      }
+      .doc-time {
+        font-size: 11px;
+      }
+      .md-doc h1 {
+        font-size: clamp(21px, 2.7vw, 29px);
+      }
+      .md-doc h2 {
+        font-size: 19px;
+      }
+      .md-table {
+        font-size: 14px;
+      }
+      .md-table th {
+        font-size: 13px;
+      }
+      .md-doc {
+        font-size: 15px;
+      }
+      .md-table th,
+      .md-table td {
+        border: 1px solid #3b3d42;
+        padding: 12px;
+      }
+      .md-table th:nth-child(2) {
+        width: 26%;
+      }
+      .md-table th:first-child {
+        width: 1%;
+      }
+      .tbl-wrap {
+        border: 0;
+        border-radius: 0;
+      }
+      .pane-other.collapsed .scroll-list {
+        display: none;
+      }
+      .plan-stack[hidden] {
+        display: none;
+      }
+      .nav-item:not(.active) {
+        cursor: default;
+      }
+      .nav-item[title='计划'] {
+        cursor: pointer;
+      }
+      @container (max-width:222px) {
+        .p-row {
+          display: grid;
+          grid-template-columns: auto auto 1fr;
+          gap: 1px 5px;
+        }
+        .p-range {
+          grid-row: 2;
+          grid-column: 1/-1;
+        }
+        .p-prog {
+          grid-row: 1;
+          grid-column: 3;
+          justify-self: end;
+        }
+        .period-bar {
+          padding-inline: 4px;
+        }
+        .seg button,
+        .sidebar.compact .seg button {
+          padding: 3px 2px;
+          font-size: 11px;
+        }
+        .now-btn {
+          font-size: 11px;
+          padding: 3px;
+        }
+        .nav-grid {
+          gap: 0;
+          padding-inline: 1px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="workbench">
+      <!-- Leftmost Sidebar -->
+      <aside class="sidebar" id="sidebar">
+        <div class="sb-top">
+          <span class="sb-title">我的空间</span
+          ><span style="color: var(--text-dim); font-size: 11px">计划</span>
+        </div>
+
+        <!-- 6x2 Personal Space Navigation -->
+        <nav class="nav-grid" id="navGrid" aria-label="我的空间导航"></nav>
+
+        <!-- Plan Vertical Stack: Period (Top) + Other Docs (Always Visible) -->
+        <div class="plan-stack" id="planStack">
+          <section class="pane-period" id="panePeriod">
+            <div class="period-bar">
+              <div class="seg" id="periodSeg" role="tablist">
+                <button role="tab" data-unit="week" class="active">周度</button>
+                <button role="tab" data-unit="month">月度</button>
+                <button role="tab" data-unit="year">年度</button>
+              </div>
+              <button class="now-btn" id="jumpNowBtn" title="定位并打开当前周期">本周</button>
+            </div>
+            <div class="scroll-list" id="periodList"></div>
+          </section>
+
+          <div class="h-sash" id="hSash" title="拖动调整「周期」与「其他」高度"></div>
+
+          <section class="pane-other" id="paneOther">
+            <div class="sec-hd" id="otherHd">
+              <div class="sec-l">
+                <svg
+                  class="sec-chev"
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+                <span>其他</span>
+                <span class="sec-cnt" id="otherCnt">5</span>
+              </div>
+              <span class="sec-meta">最近修改</span>
+            </div>
+            <div class="scroll-list" id="otherList"></div>
+          </section>
+        </div>
+
+        <!-- Bottom Collapsible Calendar (Collapsed by Default) -->
+        <section class="pane-cal collapsed" id="paneCal">
+          <div class="sec-hd" id="calHd">
+            <div class="sec-l">
+              <svg
+                class="sec-chev"
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+              >
+                <rect x="3" y="4" width="18" height="18" rx="2" />
+                <path d="M16 2v4M8 2v4M3 10h18" />
+              </svg>
+              <span>日历</span>
+            </div>
+            <span class="sec-meta" id="calTitleMeta">2026年12月</span>
+          </div>
+          <div class="cal-wrap">
+            <div class="cal-nav">
+              <button class="icon-btn" id="calPrev" title="上月">
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                >
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
+              </button>
+              <span id="calMonthLabel">2026年12月</span>
+              <button class="icon-btn" id="calNext" title="下月">
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                >
+                  <path d="m9 18 6-6-6-6" />
+                </svg>
+              </button>
+            </div>
+            <div class="cal-grid" id="calGrid"></div>
+          </div>
+        </section>
+      </aside>
+
+      <div class="v-sash" id="vSash" title="拖动调整侧栏宽度（双击恢复 250px）"></div>
+      <div class="width-tip" id="widthTip">250px</div>
+
+      <!-- Main Editor Area: File Path Toolbar + Document Only -->
+      <main class="editor-pane">
+        <header class="editor-bar">
+          <div class="breadcrumb" id="breadcrumb"></div>
+          <div class="bar-actions">
+            <span class="bar-stat" id="barStat">0/54</span>
+          </div>
+        </header>
+        <article class="editor-body" id="editorBody"></article>
+      </main>
+    </div>
+
+    <script>
+      ;(() => {
+        // 1. 6x2 Personal Space Nav Items
+        const NAV_ITEMS = [
+          [
+            '今天',
+            'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 15l2 2 4-4',
+          ],
+          ['主页', 'M3 10.5 12 3l9 7.5M5 9.5V20h14V9.5'],
+          [
+            '日记',
+            'M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z',
+          ],
+          ['计划', 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'],
+          ['事务', 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01'],
+          ['文件', 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z'],
+          ['日报', 'M4 4h16v16H4zM8 8h8M8 12h8M8 16h5'],
+          ['定时', 'M12 6v6l4 2M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z'],
+          ['财务', 'M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'],
+          [
+            '健康',
+            'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z',
+          ],
+          [
+            '饮食',
+            'M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3v7',
+          ],
+          [
+            '心理',
+            'M12 2a8 8 0 0 0-5 14.2V19a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-2.8A8 8 0 0 0 12 2zM9 22h6',
+          ],
+        ]
+
+        // 2. Period Data (W01 cross-year .. W53 .. W52 current .. W46, plus earlier)
+        const WEEKS = [
+          {
+            id: 'w-2027-01',
+            year: 2027,
+            code: 'W01',
+            range: '01/04—01/10',
+            done: 0,
+            total: 18,
+            start: [2027, 1, 4],
+            end: [2027, 1, 10],
+          },
+          {
+            id: 'w-2026-53',
+            year: 2026,
+            code: 'W53',
+            range: '12/28—01/03',
+            done: 2,
+            total: 24,
+            start: [2026, 12, 28],
+            end: [2027, 1, 3],
+          },
+          {
+            id: 'w-2026-52',
+            year: 2026,
+            code: 'W52',
+            range: '12/21—12/27',
+            done: 0,
+            total: 54,
+            current: true,
+            start: [2026, 12, 21],
+            end: [2026, 12, 27],
+          },
+          {
+            id: 'w-2026-51',
+            year: 2026,
+            code: 'W51',
+            range: '12/14—12/20',
+            done: 38,
+            total: 42,
+            start: [2026, 12, 14],
+            end: [2026, 12, 20],
+          },
+          {
+            id: 'w-2026-50',
+            year: 2026,
+            code: 'W50',
+            range: '12/07—12/13',
+            done: 29,
+            total: 31,
+            start: [2026, 12, 7],
+            end: [2026, 12, 13],
+          },
+          {
+            id: 'w-2026-49',
+            year: 2026,
+            code: 'W49',
+            range: '11/30—12/06',
+            done: 24,
+            total: 26,
+            start: [2026, 11, 30],
+            end: [2026, 12, 6],
+          },
+          {
+            id: 'w-2026-48',
+            year: 2026,
+            code: 'W48',
+            range: '11/23—11/29',
+            done: 21,
+            total: 21,
+            start: [2026, 11, 23],
+            end: [2026, 11, 29],
+          },
+          {
+            id: 'w-2026-47',
+            year: 2026,
+            code: 'W47',
+            range: '11/16—11/22',
+            done: 19,
+            total: 24,
+            start: [2026, 11, 16],
+            end: [2026, 11, 22],
+          },
+          {
+            id: 'w-2026-46',
+            year: 2026,
+            code: 'W46',
+            range: '11/09—11/15',
+            done: 16,
+            total: 18,
+            start: [2026, 11, 9],
+            end: [2026, 11, 15],
+          },
+        ]
+        const EARLIER_WEEKS = [
+          {
+            id: 'w-2026-45',
+            year: 2026,
+            code: 'W45',
+            range: '11/02—11/08',
+            done: 20,
+            total: 22,
+            start: [2026, 11, 2],
+            end: [2026, 11, 8],
+          },
+          {
+            id: 'w-2026-44',
+            year: 2026,
+            code: 'W44',
+            range: '10/26—11/01',
+            done: 17,
+            total: 20,
+            start: [2026, 10, 26],
+            end: [2026, 11, 1],
+          },
+          {
+            id: 'w-2026-43',
+            year: 2026,
+            code: 'W43',
+            range: '10/19—10/25',
+            done: 15,
+            total: 15,
+            start: [2026, 10, 19],
+            end: [2026, 10, 25],
+          },
+        ]
+
+        const MONTHS = [
+          { id: 'm-2027-01', year: 2027, code: '01月', range: '2027/01', done: 0, total: 12 },
+          {
+            id: 'm-2026-12',
+            year: 2026,
+            code: '12月',
+            range: '2026/12',
+            done: 14,
+            total: 26,
+            current: true,
+          },
+          { id: 'm-2026-11', year: 2026, code: '11月', range: '2026/11', done: 23, total: 25 },
+          { id: 'm-2026-10', year: 2026, code: '10月', range: '2026/10', done: 19, total: 20 },
+          { id: 'm-2026-09', year: 2026, code: '09月', range: '2026/09', done: 18, total: 22 },
+          { id: 'm-2026-08', year: 2026, code: '08月', range: '2026/08', done: 21, total: 21 },
+        ]
+        const EARLIER_MONTHS = [
+          { id: 'm-2026-07', year: 2026, code: '07月', range: '2026/07', done: 16, total: 18 },
+          { id: 'm-2026-06', year: 2026, code: '06月', range: '2026/06', done: 14, total: 16 },
+        ]
+
+        const YEARS = [
+          { id: 'y-2027', year: 2027, code: '2027年', range: '年度目标', done: 0, total: 8 },
+          {
+            id: 'y-2026',
+            year: 2026,
+            code: '2026年',
+            range: '年度目标',
+            done: 11,
+            total: 14,
+            current: true,
+          },
+          { id: 'y-2025', year: 2025, code: '2025年', range: '年度归档', done: 12, total: 12 },
+        ]
+        const EARLIER_YEARS = [
+          { id: 'y-2024', year: 2024, code: '2024年', range: '年度归档', done: 10, total: 10 },
+        ]
+
+        // 3. Other Top-Level Standalone Markdown Docs (Sorted by Recently Modified)
+        const plans = [
+          [
+            '2026-12-20 至 27 日｜产品联调工作计划',
+            '12/21',
+            '眼镜、桌面端与蓝牙戒指工作计划',
+            '12 月 20 日至 27 日 · 第 52 周执行建议（含周日准备）',
+            [
+              ['眼镜样机', '完成镜腿修改，验证佩戴舒适度，准备第二副样机。'],
+              ['桌面端', '用一份真实稿件走通草稿保存，记录操作耗时。'],
+              ['蓝牙戒指', '验证滚动、点击与轨迹输入，整理连接异常。'],
+              ['联合测试', '在两台设备间切换，记录连接恢复所需的时间。'],
+            ],
+          ],
+          [
+            '蓝牙戒指交互验证计划',
+            '12/19',
+            '蓝牙戒指交互验证计划',
+            '先验证单手操作，再测试跨设备切换。',
+            [
+              ['基础操作', '记录单击、长按和滑动的响应。'],
+              ['手势', '对照三种手势的误触次数。'],
+              ['续航', '记录全天使用后的剩余电量。'],
+            ],
+          ],
+          [
+            '眼镜第二版样机试戴安排',
+            '12/18',
+            '眼镜第二版样机试戴安排',
+            '比较两种镜腿结构的佩戴体验。',
+            [
+              ['试戴准备', '为各组镜架编号，准备尺寸记录表。'],
+              ['室内试戴', '连续佩戴半小时，记录鼻梁和耳后的压力。'],
+            ],
+          ],
+          [
+            '桌面端发布前检查清单',
+            '12/16',
+            '桌面端发布前检查清单',
+            '分别检查全新安装和从旧版升级的体验。',
+            [
+              ['安装', '验证首次启动和本地文件打开。'],
+              ['升级', '核对上次编辑的文稿和标签位置。'],
+            ],
+          ],
+          [
+            '年末资料整理计划',
+            '12/12',
+            '年末资料整理计划',
+            '归档已完成的工作，保留明年仍需跟进的事项。',
+            [
+              ['文档', '按项目归集设计稿和会议记录。'],
+              ['照片', '整理试制阶段照片，补充拍摄日期。'],
+            ],
+          ],
+          [
+            '工作室设备采购计划',
+            '12/08',
+            '工作室设备采购计划',
+            '优先补齐近期试制需要的工具。',
+            [
+              ['盘点', '整理已有工具与耗材。'],
+              ['采购', '核对三家供应商的报价和交付时间。'],
+            ],
+          ],
+          [
+            '冬季出行安排',
+            '12/01',
+            '冬季出行安排',
+            '留出两天安排短途徒步。',
+            [
+              ['路线', '对比两条步道的距离和交通。'],
+              ['行李', '准备保暖衣物和随身物品。'],
+            ],
+          ],
+          [
+            '阅读与写作计划',
+            '11/25',
+            '阅读与写作计划',
+            '每周读完两个章节，写一篇读书笔记。',
+            [
+              ['阅读', '标注值得回顾的段落。'],
+              ['写作', '结合最近的工作整理一个案例。'],
+            ],
+          ],
+        ]
+
+        const OTHER_DOCS = plans.map(([name, mtime, title, summary, items], i) => ({
+          id: 'doc-' + (i + 1),
+          filename: name + '.md',
+          path: ['计划', name + '.md'],
+          mtime,
+          title,
+          summary,
+          rows: items.map(([item, target], index) => ({
+            p: 'P' + Math.floor(index / 2),
+            item,
+            target,
+            done: false,
+          })),
+          notes:
+            i === 0
+              ? [
+                  '周一核对测试设备和版本，周三集中试用并记录问题。',
+                  '周四复查连接问题，周五整理下一版样机的修改清单。',
+                  '保留试戴时长、操作录像和连接记录，方便对照下一轮测试。',
+                ]
+              : ['记录本次尝试的结果和下一次要改进的地方。'],
+        }))
+        const PERIOD_CONTENT = {}
+        // App State
+        const state = {
+          unit: 'week', // 'week' | 'month' | 'year'
+          activeId: 'w-2026-52', // Global unique selection ID
+          loadedEarlier: { week: false, month: false, year: false },
+          calYear: 2026,
+          calMonth: 12, // 1..12
+          otherOpen: true,
+          calOpen: false,
+        }
+
+        // Helpers
+        const $ = (s) => document.querySelector(s)
+        const allPeriods = () => [
+          ...WEEKS,
+          ...EARLIER_WEEKS,
+          ...MONTHS,
+          ...EARLIER_MONTHS,
+          ...YEARS,
+          ...EARLIER_YEARS,
+        ]
+        const findItem = (id) =>
+          allPeriods().find((x) => x.id === id) || OTHER_DOCS.find((x) => x.id === id)
+
+        function getPeriodList(unit) {
+          const base = unit === 'week' ? WEEKS : unit === 'month' ? MONTHS : YEARS
+          const more =
+            unit === 'week' ? EARLIER_WEEKS : unit === 'month' ? EARLIER_MONTHS : EARLIER_YEARS
+          return state.loadedEarlier[unit] ? [...base, ...more] : base
+        }
+
+        function getDocPath(item) {
+          if (item.path) return item.path
+          if (item.id.startsWith('w-'))
+            return ['计划', '周', String(item.year), `${item.year}-${item.code}.md`]
+          if (item.id.startsWith('m-'))
+            return [
+              '计划',
+              '月',
+              String(item.year),
+              `${item.year}-${item.code.replace('月', '')}.md`,
+            ]
+          return ['计划', '年', `${item.year}.md`]
+        }
+
+        function getPeriodDoc(item) {
+          if (PERIOD_CONTENT[item.id]) return PERIOD_CONTENT[item.id]
+          const kind = item.id.startsWith('w-')
+            ? '周计划'
+            : item.id.startsWith('m-')
+              ? '月度计划'
+              : '年度规划'
+
+          return (PERIOD_CONTENT[item.id] ??= {
+            title: item.year + ' 年 ' + (item.code.includes('年') ? '' : item.code + ' ') + kind,
+            summary: item.range + ' · 本期安排',
+            rows: [
+              ['眼镜样机', '完成试戴并记录改进建议。'],
+              ['应用测试', '记录连接和切换设备时遇到的问题。'],
+              ['工作室', '整理器材清单和采购预算。'],
+              ['阅读与写作', '完成读书笔记初稿。'],
+            ].map(([itemName, target], i) => ({
+              item: itemName,
+              target,
+              p: 'P' + Math.floor(i / 2),
+              done: i < Math.floor((4 * item.done) / item.total),
+            })),
+            notes: [
+              '先确认可用设备和参与试用的人选。',
+              '回顾本期完成情况，标记需要继续跟进的事项。',
+            ],
+          })
+        }
+
+        // Render 6x2 Nav
+        function renderNav() {
+          $('#navGrid').innerHTML = NAV_ITEMS.map(
+            ([label, d]) => `
+      <button class="nav-item${label === '计划' ? ' active' : ''}" title="${label}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>
+        <span>${label}</span>
+      </button>
+    `,
+          ).join('')
+        }
+
+        // Render Period List
+        function renderPeriods() {
+          const items = getPeriodList(state.unit)
+          const nowTag = state.unit === 'week' ? '本周' : state.unit === 'month' ? '本月' : '今年'
+          $('#jumpNowBtn').textContent = nowTag
+
+          let html = ''
+          let lastYear = null
+          items.forEach((it, idx) => {
+            if (state.unit !== 'year' && lastYear !== null && it.year !== lastYear) {
+              html += `<div class="year-sep">${it.year}</div>`
+            } else if (state.unit !== 'year' && idx === 0 && it.year !== 2026) {
+              html += `<div class="year-sep">${it.year} 跨年</div>`
+            }
+            lastYear = it.year
+            const pct = it.total ? Math.min(100, Math.round((it.done / it.total) * 100)) : 0
+            const active = it.id === state.activeId ? ' active' : ''
+            html += `
+        <button class="p-item${active}" data-id="${it.id}" aria-pressed="${!!active}">
+          <div class="p-row">
+            <span class="p-code">${it.code}</span>
+            ${it.current ? `<span class="p-tag">${nowTag}</span>` : ''}
+            <span class="p-range">${it.range}</span>
+            <span class="p-prog${it.done === 0 ? ' zero' : ''}">${it.done}/${it.total}</span>
+          </div>
+          <div class="p-bar"><i style="width:${pct}%"></i></div>
+        </button>`
+          })
+
+          const loaded = state.loadedEarlier[state.unit]
+          html += `<button class="more-btn" id="moreBtn">${loaded ? '收起更早记录' : '查看更早…'}</button>`
+          $('#periodList').innerHTML = html
+        }
+
+        // Render Other Docs List
+        function renderOthers() {
+          $('#otherCnt').textContent = OTHER_DOCS.length
+          $('#otherList').innerHTML = OTHER_DOCS.map((doc) => {
+            const display = doc.filename.replace(/\.md$/i, '')
+            const active = doc.id === state.activeId ? ' active' : ''
+            return `
+        <button class="doc-item${active}" data-id="${doc.id}" aria-pressed="${!!active}" title="计划/${doc.filename}（${doc.mtime}）">
+          <svg class="doc-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>
+          </svg>
+          <span class="doc-body">
+            <span class="doc-name">${display}</span>
+            <span class="doc-time">${doc.mtime}</span>
+          </span>
+        </button>`
+          }).join('')
+        }
+
+        // Render Calendar
+        function dateKey(y, m, d) {
+          return y * 10000 + m * 100 + d
+        }
+        function renderCalendar() {
+          const y = state.calYear,
+            m = state.calMonth
+          const label = `${y}年${String(m).padStart(2, '0')}月`
+          $('#calMonthLabel').textContent = label
+          $('#calTitleMeta').textContent = label
+
+          const active = findItem(state.activeId)
+          let wkStart = null,
+            wkEnd = null
+          if (active && active.start) {
+            wkStart = dateKey(...active.start)
+            wkEnd = dateKey(...active.end)
+          }
+
+          const first = new Date(y, m - 1, 1)
+          const offset = (first.getDay() + 6) % 7 // Monday = 0
+          const daysInMonth = new Date(y, m, 0).getDate()
+          const prevDays = new Date(y, m - 1, 0).getDate()
+
+          let html = ['一', '二', '三', '四', '五', '六', '日']
+            .map((w) => `<div class="cal-wk">${w}</div>`)
+            .join('')
+          for (let i = 0; i < 42; i++) {
+            let cy = y,
+              cm = m,
+              cd = i - offset + 1,
+              dim = false
+            if (cd <= 0) {
+              dim = true
+              cm = m === 1 ? 12 : m - 1
+              cy = m === 1 ? y - 1 : y
+              cd = prevDays + cd
+            } else if (cd > daysInMonth) {
+              dim = true
+              cm = m === 12 ? 1 : m + 1
+              cy = m === 12 ? y + 1 : y
+              cd = cd - daysInMonth
+            }
+            const k = dateKey(cy, cm, cd)
+            const isToday = k === 20261221
+            const inWk = wkStart && k >= wkStart && k <= wkEnd
+            const cls = [
+              'cal-day',
+              dim ? 'dim' : '',
+              inWk ? 'in-week' : '',
+              k === wkStart ? 'in-week-start' : '',
+              k === wkEnd ? 'in-week-end' : '',
+              isToday ? 'today' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')
+            html += `<button class="${cls}" data-y="${cy}" data-m="${cm}" data-d="${cd}">${cd}</button>`
+          }
+          $('#calGrid').innerHTML = html
+        }
+
+        // Render Right Editor
+        function renderEditor() {
+          const item = findItem(state.activeId)
+          if (!item) return
+          const segs = getDocPath(item)
+          $('#breadcrumb').innerHTML = segs
+            .map((s, i) =>
+              i === segs.length - 1
+                ? `<span class="bc-file" title="${segs.join('/')}">${s}</span>`
+                : `<span class="bc-seg">${s}</span><span class="bc-sep">/</span>`,
+            )
+            .join('')
+
+          const isOther = !!item.filename
+          const doc = isOther ? item : getPeriodDoc(item)
+          const statEl = $('#barStat')
+          if (isOther) {
+            const d = doc.rows.filter((r) => r.done).length
+            statEl.textContent = `已完成 ${d}/${doc.rows.length}`
+            statEl.className = 'bar-stat muted'
+          } else {
+            statEl.textContent = `进度 ${item.done}/${item.total}`
+            statEl.className = `bar-stat${item.done === 0 ? ' muted' : ''}`
+          }
+
+          const title = doc.title
+          $('#editorBody').innerHTML = `
+      <div class="md-doc">
+        <h1>${title}</h1>
+
+        <div class="intro">${doc.summary}</div>
+
+        <h2>近期工作优先级</h2>
+        <div class="tbl-wrap">
+          <table class="md-table">
+            <thead>
+              <tr><th style="width:64px">优先级</th><th>事项</th><th>目标</th></tr>
+            </thead>
+            <tbody>
+              ${doc.rows
+                .map(
+                  (r, idx) => `
+                <tr>
+                  <td><span class="prio ${r.p.toLowerCase()}">${r.p}</span></td>
+                  <td>
+                    <label class="task-cell">
+                      <input type="checkbox" class="task-cb" data-idx="${idx}" ${r.done ? 'checked' : ''} />
+                      <span class="${r.done ? 'task-done' : ''}">${r.item}</span>
+                    </label>
+                  </td>
+                  <td>${r.target}</td>
+                </tr>
+              `,
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+
+        <h2>执行安排</h2>
+        <ul class="md-list">
+          ${doc.notes.map((n) => `<li><span style="color:var(--blue)">•</span><span>${n}</span></li>`).join('')}
+        </ul>
+
+        <h2>下一步</h2>
+        <ul class="md-list">
+        ${doc.rows.map((row) => `<li><span style="color:var(--blue)">•</span>核对「${row.item}」的完成情况，补充相关记录。</li>`).join('')}
+        </ul>
+        <h2>回顾</h2>
+        <p>整理本次记录，对照预期目标检查结果。哪些事项已经完成？哪些还需要跟进？</p>
+        <p>在下次安排前，先确认未完成事项的负责人和可用时间，再决定是否调整优先级。</p>
+      </div>
+    `
+          $('#editorBody').scrollTop = 0
+          document
+            .querySelectorAll('[data-unit]')
+            .forEach((b) => b.setAttribute('aria-selected', b.classList.contains('active')))
+        }
+
+        function renderAll() {
+          renderPeriods()
+          renderOthers()
+          renderCalendar()
+          renderEditor()
+        }
+
+        // Events: Period Tabs & Jump Current
+        $('#periodSeg').addEventListener('click', (e) => {
+          const btn = e.target.closest('button[data-unit]')
+          if (!btn) return
+          state.unit = btn.dataset.unit
+          $('#periodSeg')
+            .querySelectorAll('button')
+            .forEach((b) => b.classList.toggle('active', b === btn))
+          $('#jumpNowBtn').click()
+        })
+
+        $('#jumpNowBtn').addEventListener('click', () => {
+          const cur = getPeriodList(state.unit).find((x) => x.current)
+          if (!cur) return
+          state.activeId = cur.id
+          renderAll()
+          const el = $(`#periodList [data-id="${cur.id}"]`)
+          if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+        })
+
+        // Events: Select Period or Load Earlier
+        $('#periodList').addEventListener('click', (e) => {
+          if (e.target.closest('#moreBtn')) {
+            state.loadedEarlier[state.unit] = !state.loadedEarlier[state.unit]
+            if (
+              !state.loadedEarlier[state.unit] &&
+              !findItem(state.activeId).filename &&
+              !getPeriodList(state.unit).some((i) => i.id === state.activeId)
+            )
+              $('#jumpNowBtn').click()
+            renderPeriods()
+            $('#moreBtn').scrollIntoView({ block: 'nearest' })
+
+            return
+          }
+          const btn = e.target.closest('.p-item')
+          if (!btn) return
+          state.activeId = btn.dataset.id
+          renderAll()
+        })
+
+        // Events: Select Other Doc
+        $('#otherList').addEventListener('click', (e) => {
+          const btn = e.target.closest('.doc-item')
+          if (!btn) return
+          state.activeId = btn.dataset.id
+          renderAll()
+        })
+
+        // Events: Collapse Other / Calendar
+        $('#otherHd').addEventListener('click', () => {
+          state.otherOpen = !state.otherOpen
+          $('#paneOther').classList.toggle('collapsed', !state.otherOpen)
+        })
+
+        $('#calHd').addEventListener('click', () => {
+          state.calOpen = !state.calOpen
+          $('#paneCal').classList.toggle('collapsed', !state.calOpen)
+        })
+
+        $('#calPrev').addEventListener('click', () => {
+          if (--state.calMonth < 1) {
+            state.calMonth = 12
+            state.calYear--
+          }
+          renderCalendar()
+        })
+        $('#calNext').addEventListener('click', () => {
+          if (++state.calMonth > 12) {
+            state.calMonth = 1
+            state.calYear++
+          }
+          renderCalendar()
+        })
+
+        $('#calGrid').onclick = (e) => {
+          const day = e.target.closest('.cal-day')
+          if (!day) return
+          $('#planStack').hidden = true
+          const date = [
+            day.dataset.y,
+            day.dataset.m.padStart(2, '0'),
+            day.dataset.d.padStart(2, '0'),
+          ].join('-')
+          $('#breadcrumb').textContent = '日记 / ' + date
+          $('#barStat').hidden = true
+          $('#editorBody').innerHTML =
+            '<div class="md-doc"><h1>' + date + ' · 日记</h1><p>今天的记录</p></div>'
+          document
+            .querySelectorAll('.nav-item')
+            .forEach((b) => b.classList.toggle('active', b.textContent.trim() === '日记'))
+        }
+        $('#navGrid').onclick = (e) => {
+          if (e.target.closest('button')?.textContent.trim() !== '计划') return
+          $('#planStack').hidden = false
+          $('#barStat').hidden = false
+          if (state.calOpen) $('#calHd').click()
+          renderNav()
+          renderAll()
+          $('[data-id].active')?.scrollIntoView({ block: 'nearest' })
+        }
+        // Interactive Checkboxes Update Progress Live
+        $('#editorBody').addEventListener('change', (e) => {
+          const cb = e.target.closest('.task-cb')
+          if (!cb) return
+          const item = findItem(state.activeId)
+          const doc = item.filename ? item : getPeriodDoc(item)
+          const row = doc.rows[+cb.dataset.idx]
+          const wasDone = row.done
+          row.done = cb.checked
+          if (!item.filename) {
+            item.done = Math.max(0, Math.min(item.total, item.done + (row.done ? 1 : -1)))
+          }
+          if (wasDone !== row.done) {
+            renderPeriods()
+            const span = cb.nextElementSibling
+            span.classList.toggle('task-done', row.done)
+            const statEl = $('#barStat')
+            if (item.filename) {
+              const d = doc.rows.filter((r) => r.done).length
+              statEl.textContent = `已完成 ${d}/${doc.rows.length}`
+            } else {
+              statEl.textContent = `进度 ${item.done}/${item.total}`
+              statEl.className = `bar-stat${item.done === 0 ? ' muted' : ''}`
+            }
+          }
+        })
+
+        const sidebar = $('#sidebar'),
+          vSash = $('#vSash'),
+          widthTip = $('#widthTip')
+        function applySidebarWidth(w) {
+          const clamped = Math.max(160, Math.min(500, innerWidth - 270, Math.round(w)))
+          document.documentElement.style.setProperty('--sidebar-w', clamped + 'px')
+          sidebar.classList.toggle('compact', clamped < 215)
+          widthTip.textContent = clamped + 'px'
+        }
+        vSash.addEventListener('mousedown', (e) => {
+          e.preventDefault()
+          vSash.classList.add('dragging')
+          widthTip.classList.add('show')
+          const move = (ev) => applySidebarWidth(ev.clientX)
+          const up = () => {
+            vSash.classList.remove('dragging')
+            widthTip.classList.remove('show')
+            window.removeEventListener('mousemove', move)
+            window.removeEventListener('mouseup', up)
+          }
+          window.addEventListener('mousemove', move)
+          window.addEventListener('mouseup', up)
+        })
+        vSash.addEventListener('dblclick', () => applySidebarWidth(250))
+
+        // Horizontal Sash between Period and Other
+        const hSash = $('#hSash'),
+          planStack = $('#planStack'),
+          panePeriod = $('#panePeriod'),
+          paneOther = $('#paneOther')
+        hSash.addEventListener('mousedown', (e) => {
+          if (!state.otherOpen) return
+          e.preventDefault()
+          hSash.classList.add('dragging')
+          const rect = planStack.getBoundingClientRect()
+          const move = (ev) => {
+            const y = ev.clientY - rect.top
+            const pct = Math.max(28, Math.min(76, (y / rect.height) * 100))
+            panePeriod.style.flex = `1 1 ${pct}%`
+            paneOther.style.flex = `1 1 ${100 - pct}%`
+          }
+          const up = () => {
+            hSash.classList.remove('dragging')
+            window.removeEventListener('mousemove', move)
+            window.removeEventListener('mouseup', up)
+          }
+          window.addEventListener('mousemove', move)
+          window.addEventListener('mouseup', up)
+        })
+
+        if (location.hash === '#other') state.activeId = 'doc-1'
+        renderNav()
+        renderAll()
+        $('[data-id].active')?.scrollIntoView({ block: 'nearest' })
+        for (const id of ['otherHd', 'calHd']) {
+          const b = $('#' + id)
+          b.tabIndex = 0
+          b.role = 'button'
+          b.setAttribute('aria-expanded', id === 'otherHd')
+          b.addEventListener('click', () =>
+            b.setAttribute('aria-expanded', !b.parentNode.classList.contains('collapsed')),
+          )
+          b.onkeydown = (e) => {
+            if (['Enter', ' '].includes(e.key)) {
+              e.preventDefault()
+              b.click()
+            }
+          }
+        }
+      })()
+    </script>
+  </body>
+</html>

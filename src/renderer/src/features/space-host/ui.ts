@@ -2,6 +2,7 @@
 export { ConversationMarkdown } from '../../components/common/ConversationMarkdown'
 export { useToastStore } from '../../components/common/Toast'
 export { MarkdownEditor } from '../../components/workbench/MarkdownEditor'
+export { DiaryPlanSidebar } from './plan-sidebar'
 export { FoldedTabCreateActions } from './space-actions'
 export { useAgentStore } from '../../stores/agent-store'
 export { useCommandStore } from '../../stores/command-store'

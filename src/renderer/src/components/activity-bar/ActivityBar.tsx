@@ -13,6 +13,7 @@ import {
   defaultSpace,
   useDiaryNavigation,
 } from '../../features/workspace-open/personal-diary-navigation'
+import { PlanSidebarSlot } from '../../features/space-host/plan-sidebar'
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 import { openCompanyWorkspace } from '../../features/company-workspace/company-workspace-commands'
 import { FloatingSurface } from '../common/FloatingSurface'
@@ -602,6 +603,8 @@ function ProjectActivities(): React.ReactElement {
     </ActivityMore>
   )
   const nav = isProjectNavPanel(activePanel)
+  const showPlans =
+    workspaceType === 'diary' && diaryPage === '计划' && homeSelected && sidebarVisible
   return (
     <>
       <div className="activity-bar-main">
@@ -825,8 +828,13 @@ function ProjectActivities(): React.ReactElement {
           </div>
         )}
       </div>
+      {showPlans && activeRef.kind === 'local' && <PlanSidebarSlot workspace={activeRef.path} />}
       {workspaceType === 'diary' && (!isPersonal || layout.calendar) && sidebarVisible && nav && (
-        <details open className="activity-calendar">
+        <details
+          key={showPlans ? 'plans' : 'calendar'}
+          open={!showPlans}
+          className="activity-calendar"
+        >
           <summary>
             <IconChevronRight size={12} className="calendar-collapsed" />
             <IconChevronDown size={12} className="calendar-expanded" />

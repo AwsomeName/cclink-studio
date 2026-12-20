@@ -216,3 +216,19 @@
   border-radius: 50%;
   background: var(--status-warning, #d99432);
 }
+
+.activity-bar:has(> .activity-plan-slot:not(:empty)) {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+}
+.activity-plan-slot:not(:empty) {
+  flex: 1 0 200px;
+  min-height: 200px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.activity-bar:has(> .activity-plan-slot) > :is(.activity-bar-main, .activity-calendar) {
+  flex: none;
+}

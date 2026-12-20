@@ -45,8 +45,14 @@ const nativeAction = async () => {
 }
 export const useWorkspaceStore = create(() => ({ activeWorkspaceRef: ref }))
 export const useFixedSpacesStore = create(() => ({ spaces: { personal: project } }))
+// An isolated page keeps its own navigation inside the guest. No DOM crosses the boundary.
+export function DiaryPlanSidebar({ children }) {
+  return <div className="guest-plan-sidebar">{children}</div>
+}
+
 export const useDiaryNavigation = create((set) => ({
   page: '',
+  planByRoot: {},
   openPlanByWorkspace: {},
   setPage: (page) =>
     act({ op: 'navigate', page, date: useDiaryCalendar.getState().selected || undefined }),

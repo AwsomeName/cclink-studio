@@ -656,7 +656,7 @@ try {
 
     // Switch to `计划` page and verify only 周度 / 月度 / 年度 remain.
     await bar.getByRole('button', { name: '计划', exact: true }).click()
-    const plansView = page.locator('.diary-plan-layout')
+    const plansView = page.locator('.workspace-sidebar-shell .plan-navigation')
     await plansView.locator('.diary-plan-modes').waitFor()
     assert.deepEqual(
       (await plansView.locator('.diary-plan-modes button').allInnerTexts()).map((t) => t.trim()),

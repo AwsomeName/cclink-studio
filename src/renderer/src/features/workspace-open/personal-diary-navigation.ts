@@ -1,5 +1,6 @@
 import { spaceSchema, type SpaceLayout } from '@shared/personal-space'
 import { space } from '../../../../../resources/personal-app/template/App'
+import type { PlanTaskKind } from './diary-builtin-tasks'
 import { create } from 'zustand'
 
 export const defaultSpace = spaceSchema.parse(space)
@@ -37,11 +38,13 @@ export const useDiaryNavigation = create<{
   personal?: { path: string; layout: SpaceLayout; calendar?: Record<string, boolean> }
   page: DiaryPage
   setPage: (page: DiaryPage) => void
+  planByRoot: Record<string, { mode: PlanTaskKind; offset: number; selected: string }>
   openPlanByWorkspace: Record<string, string | null>
   setOpenPlan: (workspacePath: string, planPath: string | null) => void
 }>((set) => ({
   page: '今天',
   setPage: (page) => set({ page }),
+  planByRoot: {},
   openPlanByWorkspace: {},
   setOpenPlan: (workspacePath, planPath) =>
     set((state) => ({
