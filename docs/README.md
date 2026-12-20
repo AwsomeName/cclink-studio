@@ -1,6 +1,6 @@
 # CCLink Studio 文档索引
 
-> 当前事实源。最后更新：2026-12-18。
+> 当前事实源。最后更新：2026-12-20。
 
 ## 先读这些
 
@@ -8,7 +8,8 @@
 - `AGENTS.md`：给 Codex/Agent 的项目边界和协作规则。
 - `docs/architecture.md`：当前架构事实源。
 - [核心功能与核心设计备忘](project-memo.md) · [2026-12-16 核心产品与架构评估](reviews/core-product-architecture-2026-12-16.md)。按工作接续、证据核验与交付审查目录、代码和验收缺口。
-- `docs/stabilization.md`：已关闭的 S0-S4 稳定化阶段、工作包和退出证据。
+- [产品稳定化计划 · v0.3.27 起](product-stability-v0.3.27.md) · [问题清单与验收记录](ops/product-stability-v0.3.27.md)。按真实使用反馈核对数据保护、Agent、网页、远程选择、后台工作与升级恢复。
+- [历史 S0–S4 稳定化](stabilization.md)保留已关闭的工作包和退出证据。
 - `docs/reviews/landed-function-independent-review-correction-2026-08-31.md`：当前已落地功能独立审查
   修订后的施工事实源；新增外部 MCP 自动放行、Browser Cookie 明文返回两项 P0 和本机 MCP token
   未强制这一项需立即止血的 P1，并更正定时任务误判、外部 MCP fail-closed 与正式整改顺序。
