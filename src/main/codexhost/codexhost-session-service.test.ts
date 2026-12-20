@@ -125,6 +125,52 @@ describe('CodexHostSessionService', () => {
     rmSync(directory, { recursive: true, force: true })
   })
 
+  it('only sends a home draft into a fresh scoped read-only thread and rejects unrelated approvals even under full access', async () => {
+    const input = { ref, purpose: 'create-home' as const, harness: 'codex', text: '# 测试首页' }
+    fullAccess = true
+    await expect(service.createSession(input)).rejects.toThrow('开启对话')
+    service.setChatEnabled(MACHINE, true)
+    const isolated = {
+      thread: { id: 'th1', cwd: ref.path },
+      configuration: { effectivePermissionModeId: ':read-only' },
+    }
+    client.snapshot.mockResolvedValueOnce({ ...isolated, thread: { id: 'th1', cwd: '/foreign' } })
+    await expect(service.createSession(input)).rejects.toThrow('未发送草稿')
+    expect(JSON.stringify(client.chat.mock.calls)).not.toContain(input.text)
+    client.snapshot.mockResolvedValueOnce(isolated)
+    await service.createSession(input)
+    expect(client.chat).toHaveBeenLastCalledWith(
+      'turn/start',
+      expect.objectContaining({
+        permissions: ':read-only',
+        approvalPolicy: 'on-request',
+      }),
+    )
+    client.snapshot.mockResolvedValue(structuredApproval())
+    await service.readSession('th1')
+    await expect(
+      service.respond({ sessionId: 'th1', requestId: 'r1', actionId: 'accept' }),
+    ).rejects.toThrow('审批命令')
+    expect(client.respond).not.toHaveBeenCalled()
+    await service.respond({ sessionId: 'th1', requestId: 'r1', actionId: 'cancel' })
+    expect(client.respond).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not send material when cancelled during read-only thread setup', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const controller = new AbortController()
+    client.chat.mockResolvedValueOnce({ thread: { id: 'th1', cwd: '/scratch' } })
+    client.snapshot.mockImplementationOnce(async () => {
+      controller.abort()
+      return { configuration: { effectivePermissionModeId: ':read-only' } }
+    })
+    await expect(
+      service.startReview({ machineId: MACHINE, text: 'private material' }, controller.signal),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(client.chat).toHaveBeenCalledTimes(1)
+    expect(store.get('th1')).toBeFalsy()
+  })
+
   it('sends only reviewed text after confirming read-only isolation, even under full access', async () => {
     const input = { machineId: MACHINE, text: 'private material' }
     await expect(service.startReview(input)).rejects.toThrow('开启对话')

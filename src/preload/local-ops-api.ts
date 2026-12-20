@@ -68,6 +68,7 @@ export const cadApi: CadApiContract = {
 }
 
 export const workspaceStateApi: WorkspaceStateApiContract = {
+  draftRemoteHome: (ref, id) => invokeIpcContract(workspaceStateIpc.draftRemoteHome, ref, id),
   homeFile: (path, request) => invokeIpcContract(workspaceStateIpc.homeFile, path, request),
   memory: (path, request) => invokeIpcContract(workspaceStateIpc.memory, path, request),
   generateBrief: (path, id) => invokeIpcContract(workspaceStateIpc.generateBrief, path, id),

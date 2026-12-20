@@ -36,6 +36,11 @@ export function registerWorkspaceStateIpc(
   requestBriefText?: (prompt: string, signal: AbortSignal) => Promise<string>,
   businessEvidence?: (root: string) => Promise<MemorySources>,
   backgroundWork?: (input: BackgroundWorkRequest) => Promise<BackgroundWorkResult>,
+  draftRemoteHome?: (
+    ref: import('../../shared/workspace-ref').RemoteWorkspaceRef,
+    signal: AbortSignal,
+    generate: (prompt: string) => Promise<string>,
+  ) => Promise<string>,
 ): void {
   registerTrustedIpcContract(
     workspaceStateIpcContracts.backgroundWork,
@@ -152,6 +157,19 @@ export function registerWorkspaceStateIpc(
         assertWorkspaceAccess(event.sender.id, root)
         return generateBrief(root, generate, signal)
       })
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.draftRemoteHome,
+    trustedRendererGuard,
+    (event, ref, id) => {
+      if (!draftRemoteHome) throw Error('远程首页起草暂不可用')
+      return runDraft(
+        event.sender,
+        id,
+        (signal, generate) => draftRemoteHome(ref, signal, generate),
+        90000,
+      )
     },
   )
   registerTrustedIpcContract(

@@ -84,6 +84,7 @@ export interface CodexHostWorkspaceApiContract {
     input: CodexHostReviewInput,
   ): Promise<CodexHostWorkspaceResult<{ sessionId: string; turnId?: string }>>
   createSession(input: {
+    purpose?: 'create-home'
     ref: RemoteWorkspaceRef
     harness: CodexHostSessionHarness
     text: string
@@ -168,6 +169,7 @@ export const codexHostWorkspaceIpc = {
   createSession: defineIpcCall<
     [
       {
+        purpose?: 'create-home'
         ref: RemoteWorkspaceRef
         harness: CodexHostSessionHarness
         text: string

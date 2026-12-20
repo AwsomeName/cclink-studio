@@ -1,5 +1,6 @@
 import { backgroundWorkRequest } from '../background-work'
 import { hubAction, hubImageInput } from '../project-hub'
+import { anyRemoteWorkspaceRefSchema } from './remote-workspace-ref-schema'
 import { homeFileRequest } from '../studio-home'
 import { memoryRequest } from '../workspace-memory'
 import { saveBriefSchema } from '../workspace-brief'
@@ -328,6 +329,9 @@ const diaryImportPreviewSchema = z
   .strict()
 
 export const workspaceStateIpcContracts = {
+  draftRemoteHome: bindIpcParser(workspaceStateIpc.draftRemoteHome, (args) =>
+    z.tuple([anyRemoteWorkspaceRefSchema, z.string().uuid()]).parse(args),
+  ),
   homeFile: bindIpcParser(workspaceStateIpc.homeFile, (args) =>
     ipcArgs(absolutePathSchema.parse(args[0]), homeFileRequest.parse(args[1])),
   ),

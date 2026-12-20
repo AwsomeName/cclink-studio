@@ -392,3 +392,47 @@
     flex-basis: max(138px, 50%);
   }
 }
+.workspace-brief .remote-home-create {
+  padding: 17px 19px;
+  margin-bottom: 24px;
+  overflow-wrap: anywhere;
+}
+.remote-home-create strong {
+  font-size: 15px;
+  font-weight: 550;
+}
+.remote-home-create p {
+  color: var(--text-secondary);
+  line-height: 1.8;
+}
+.remote-home-create [role='alert'] {
+  color: var(--text-primary);
+}
+.workspace-brief .remote-home-create > div:not(.chs-dialog-backdrop) > button {
+  padding: 5px 11px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  text-decoration: none;
+}
+.workspace-brief
+  .remote-home-create
+  > div:not(.chs-dialog-backdrop)
+  > button:first-child:not(:disabled) {
+  background: #0868a6;
+  color: white;
+  border-color: #137abb;
+}
+.workspace-brief
+  .remote-home-create
+  > div:not(.chs-dialog-backdrop)
+  > button:first-child:hover:not(:disabled) {
+  background: #1179bc;
+}
+.workspace-brief .remote-home-create .chs-dialog-backdrop {
+  position: fixed;
+  margin: 0;
+}
+.workspace-brief:has(.remote-home-create) header {
+  justify-content: flex-start;
+  align-items: center;
+}

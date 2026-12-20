@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>项目首页 · 缺少 STUDIO_HOME.md</title>
+  <link
+    rel="stylesheet"
+    href="../../../src/renderer/src/features/workspace-open/workspace-brief.css"
+  />
+  <link rel="stylesheet" href="../../../src/renderer/src/features/workspace-open/studio-home.css" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --text-primary: #d7d7d7;
+      --text-secondary: #aaa;
+      --accent: #64bdf8;
+      --bg-secondary: #262626;
+      --bg-workbench: #1e1e1e;
+      --bg-hover: #343434;
+      --border-color: #404040;
+      --text-active: white;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: var(--bg-workbench);
+      color: var(--text-primary);
+      font:
+        14px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    button,
+    select {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+    }
+    button:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible {
+      outline: 1px solid var(--accent);
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 9px 16px;
+      font-size: 12px;
+      background: #171819;
+      border-bottom: 1px solid #333;
+      color: #bcbfc4;
+    }
+    .controls strong {
+      margin-right: auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 500;
+    }
+    .controls button,
+    select {
+      background: #27292c;
+      border: 1px solid #404347;
+      border-radius: 5px;
+      padding: 4px 9px;
+    }
+    .controls button:hover,
+    select:hover {
+      background: #323538;
+    }
+    .tabs {
+      background: #2c2c2c;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #aaa;
+      height: 38px;
+      padding-right: 16px;
+    }
+    svg {
+      display: block;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .tab {
+      display: grid;
+      place-items: center;
+      background: #1e1e1e;
+      border-top: 1px solid #0097ee;
+      color: #26abff;
+      width: 48px;
+      height: 100%;
+    }
+    .tabs span {
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .workspace-brief {
+      max-width: 764px;
+      max-height: none;
+      padding-top: clamp(30px, 7vh, 72px);
+    }
+    .workspace-brief header {
+      align-items: center;
+      justify-content: flex-start;
+      margin-bottom: 24px;
+    }
+    .workspace-brief h1 {
+      line-height: 1.3;
+    }
+    .workspace-brief .studio-home-create {
+      padding: 18px 20px;
+      margin: 0 0 24px;
+      overflow-wrap: anywhere;
+    }
+    .studio-home-create strong {
+      font-size: 15px;
+      font-weight: 550;
+    }
+    .studio-home-create p {
+      color: #bbb;
+      line-height: 1.8;
+    }
+    .studio-home-create textarea {
+      margin-top: 12px;
+      min-height: 220px;
+    }
+    .studio-home-create > div {
+      margin-top: 16px;
+    }
+    .workspace-brief .studio-home-create button {
+      padding: 5px 11px;
+      border: 1px solid #484848;
+      border-radius: 4px;
+      text-decoration: none;
+    }
+    .workspace-brief .studio-home-create button.primary {
+      background: #0868a6;
+      color: white;
+      border-color: #137abb;
+    }
+    .workspace-brief .studio-home-create button.primary:hover {
+      background: #1179bc;
+    }
+    .studio-home-create button:disabled {
+      opacity: 0.52;
+    }
+    .studio-home-create button:disabled:hover {
+      color: inherit;
+    }
+    .workspace-brief .studio-home-create .warn {
+      color: #dfb780;
+    }
+    .success {
+      color: #83d4af;
+      margin: 0 0 14px;
+      font-size: 13px;
+    }
+    .workspace-brief nav {
+      margin-top: 22px;
+    }
+    .workspace-brief nav button {
+      white-space: nowrap;
+    }
+    pre {
+      font:
+        13px/1.7 ui-monospace,
+        monospace;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    article {
+      overflow-wrap: anywhere;
+    }
+    article h2 {
+      font-size: 15px;
+      border-top: 1px solid #3b3b3b;
+      padding-top: 16px;
+    }
+    article h3 {
+      font-size: 14px;
+      color: #9cccf0;
+    }
+    #notice {
+      font-size: 13px;
+      color: #bdc7d0;
+    }
+    @media (max-width: 520px) {
+      .controls strong {
+        width: 100%;
+      }
+      .workspace-brief .studio-home-create {
+        padding: 14px;
+      }
+      .workspace-brief header img {
+        width: 40px;
+        height: 40px;
+      }
+      .workspace-brief nav {
+        gap: 8px;
+      }
+    }
+  </style>
+  <div class="controls">
+    <strong
+      ><svg width="16" height="16" viewBox="0 0 24 24">
+        <path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5" /></svg
+      >首页原型 · 离线演示</strong
+    >
+    <select id="mode" aria-label="项目类型">
+      <option>CodexHost</option>
+      <option>CCLink</option>
+      <option>本地</option>
+    </select>
+    <select id="scene" aria-label="演示场景">
+      <option>缺少首页</option>
+      <option>已有说明</option>
+      <option>读取失败</option>
+      <option>会话未启用</option>
+      <option>同时创建</option>
+      <option>回读中断</option>
+    </select>
+    <button id="reset">重置</button>
+  </div>
+  <div class="tabs">
+    <div class="tab">
+      <svg width="17" height="17" viewBox="0 0 24 24"><path d="M2 11 12 3l10 8M5 9v11h14V9" /></svg>
+    </div>
+    <span
+      ><svg width="15" height="15" viewBox="0 0 24 24">
+        <rect x="2" y="4" width="20" height="14" rx="2" />
+        <path d="M12 18v3m-5 0h10" />
+      </svg>
+      tide-cloud</span
+    >
+  </div>
+  <main class="workspace-brief">
+    <header>
+      <img src="../../../resources/icon.png" alt="" width="50" height="50" />
+      <div>
+        <h1>tide-cloud</h1>
+        <small id="location"></small>
+      </div>
+    </header>
+    <div id="content"></div>
+    <div id="brief"></div>
+    <nav aria-label="快速开工"></nav>
+    <p id="notice" role="status"></p>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const mode = $('mode'),
+      scene = $('scene'),
+      content = $('content')
+    const template =
+      '# tide-cloud\n\n在这里写项目简介。\n\n## 开发计划\n\n### 待排期 · 第一阶段 · 当前\n\n- 填写要完成的工作\n\n**验收** 写下如何核对结果。\n\n## 项目待办\n\n## 常用资料\n\n## 项目约定\n\n## 快捷入口\n'
+    const example =
+      '# tide-cloud\n\n汇集沿海观测站的潮位记录，为港口调度提供每日潮汐预报。\n\n## 开发计划\n\n### 待排期 · 观测数据核验 · 当前\n\n- 校对各站时区和采样间隔\n\n**验收** 按站点导出同一天的记录，逐条比对原始数据。\n\n## 项目待办\n\n- 补齐缺测时段的标记'
+    const other = '# tide-cloud\n\n另一位成员刚刚创建了首页。\n\n## 项目待办\n\n- 整理站点清单'
+    const states = new Map()
+    let state
+    const local = () => mode.value === '本地'
+    const agent = () => mode.value === 'CodexHost'
+    const blocked = () => state.scenario === '会话未启用' && !local()
+    function start(reset = false) {
+      if (reset || !states.has(mode.value)) {
+        const scenario = reset ? scene.value : '缺少首页'
+        states.set(mode.value, {
+          scenario,
+          step: scenario === '读取失败' ? 'error' : 'empty',
+          draft: '',
+          generation: 0,
+          file: null,
+        })
+      }
+      state = states.get(mode.value)
+      scene.value = state.scenario
+      render()
+    }
+    function go(step) {
+      state.step = step
+      render()
+    }
+    function button(parent, label, action, primary = false, disabled = false) {
+      const b = document.createElement('button')
+      b.textContent = label
+      b.className = primary ? 'primary' : ''
+      b.disabled = disabled
+      b.onclick = action
+      parent.append(b)
+      return b
+    }
+    function add(parent, tag, text, cls = '') {
+      const node = document.createElement(tag)
+      node.className = cls
+      node.textContent = text
+      parent.append(node)
+      return node
+    }
+    function render() {
+      const { step, scenario } = state
+      document.querySelector('h1').textContent =
+        step === 'done' ? state.file.match(/^# (.+)$/m)?.[1] || 'tide-cloud' : 'tide-cloud'
+      $('notice').textContent = ''
+      $('location').textContent = local()
+        ? '~/Projects/tide-cloud'
+        : mode.value + ' · Mac mini · ~/Projects/tide-cloud'
+      content.replaceChildren()
+      const nav = document.querySelector('nav')
+      nav.replaceChildren()
+      const actions = [
+        '浏览文件',
+        '新建会话',
+        ...(agent() ? [] : [local() ? '终端' : '远程终端']),
+        ...(local() ? ['项目进度'] : []),
+      ]
+      for (const label of actions)
+        button(nav, label, () => {
+          $('notice').textContent =
+            label === '浏览文件'
+              ? '示例文件树　 README.md　 src/　 docs/　' +
+                (state.file !== null ? 'STUDIO_HOME.md' : '')
+              : '演示中保留「' + label + '」入口，未连接实际服务。'
+        })
+      $('brief').textContent =
+        scenario === '已有说明' && step !== 'done'
+          ? '原项目说明 · 海岸观测站的数据服务，按本地时区生成日报。'
+          : ''
+      if (step === 'done') {
+        if (state.file === state.draft)
+          add(content, 'p', '✓ 已重新读取 STUDIO_HOME.md，内容与确认稿一致。', 'success')
+        else add(content, 'p', '当前显示已有首页，未覆盖文件。')
+        const doc = add(content, 'article', '')
+        for (const line of state.file.split('\n')) {
+          if (!line.trim() || line.startsWith('# ')) continue
+          add(
+            doc,
+            line.startsWith('## ') ? 'h2' : line.startsWith('### ') ? 'h3' : 'p',
+            line
+              .replace(/^#{2,3} /, '')
+              .replace(/^[-] /, '• ')
+              .replaceAll('**', ''),
+          )
+        }
+        button(content, '查看原文', () => go('source'))
+        if (state.file !== state.draft) button(content, '　返回草稿', () => go('conflict'))
+        return
+      }
+      const box = add(content, 'section', '', 'studio-home-create')
+      const title = (t) => add(box, 'strong', t)
+      const note = (t, warn = false) => add(box, 'p', t, warn ? 'warn' : '')
+      const row = () => add(box, 'div', '')
+      if (step === 'source') {
+        title('STUDIO_HOME.md')
+        add(box, 'pre', state.file)
+        button(row(), '返回首页', () => go('done'))
+      } else if (step === 'error') {
+        title('暂时无法读取 STUDIO_HOME.md')
+        note('连接已中断，尚未确认首页文件是否存在。', true)
+        button(row(), '重新读取', () => go('empty'), true)
+      } else if (step === 'empty') {
+        title('用项目文件管理首页')
+        note(
+          '根目录还没有 STUDIO_HOME.md。' +
+            (blocked()
+              ? '远程会话尚未启用，可以先用模板起草。'
+              : (local() ? '本机模型' : '远程 Agent') +
+                '会参考项目目录和文档起草，可能消耗额度。确认后才创建文件。'),
+        )
+        const r = row()
+        button(r, 'AI 生成首页', () => go('generating'), true, blocked())
+        button(r, '用模板创建', () => {
+          state.draft = template
+          go('edit')
+        })
+      } else if (step === 'generating') {
+        title('正在生成首页…')
+        note('正在参考目录和 README.md，尚未创建文件。')
+        button(row(), '取消生成', () => go('empty'))
+        const current = state
+        const token = ++state.generation
+        setTimeout(() => {
+          if (current.generation !== token || current.step !== 'generating') return
+          current.draft = example
+          current.step = 'edit'
+          if (current === state) render()
+        }, 900)
+      } else if (step === 'edit' || step === 'conflict') {
+        title('预览并编辑首页草稿')
+        const conflict = step === 'conflict'
+        if (conflict) note('已发现另一份 STUDIO_HOME.md。已保留草稿，不覆盖现有首页。', true)
+        else if (blocked() && agent())
+          note('需启用远程会话才能创建。可复制草稿，在远端保存后重新读取。', true)
+        else
+          note(
+            agent()
+              ? '确认后将草稿发给此项目的远程 Agent，请它在根目录新建 STUDIO_HOME.md，可能消耗额度。'
+              : '确认后将在项目根目录新建 STUDIO_HOME.md。已有文件不会被覆盖。',
+          )
+        const field = add(box, 'textarea', '')
+        field.setAttribute('aria-label', '首页草稿')
+        field.value = state.draft
+        field.rows = 12
+        field.spellcheck = false
+        const message = note(state.reason || '', true)
+        const r = row()
+        if (conflict) button(r, '查看已有首页', () => go('done'), true)
+        else if (blocked() && agent())
+          button(r, '重新读取', () => {
+            message.textContent = '远端尚未发现 STUDIO_HOME.md，草稿已保留。'
+          })
+        else
+          button(
+            r,
+            '确认创建首页',
+            () => {
+              if (
+                !/^# .+$/m.test(state.draft) ||
+                new TextEncoder().encode(state.draft).length > 131072
+              ) {
+                message.textContent = '请填写「# 项目名称」，全文不得超过 128 KB。'
+                return
+              }
+              if (scenario === '同时创建') {
+                state.file = other
+                go('conflict')
+                return
+              }
+              if (agent()) go('approval')
+              else create()
+            },
+            true,
+          )
+        field.oninput = () => {
+          state.draft = field.value
+          message.textContent = ''
+          state.reason = ''
+        }
+        button(r, '复制草稿', async () => {
+          try {
+            await navigator.clipboard.writeText(field.value)
+            message.textContent = '草稿已复制。'
+          } catch {
+            field.select()
+            message.textContent = '已选中全文，请按 ⌘C 或 Ctrl+C 复制。'
+          }
+        })
+        button(r, '放弃草稿', () => {
+          state.reason = ''
+          state.draft = ''
+          go(conflict ? 'done' : 'empty')
+        })
+      } else if (step === 'approval') {
+        title('远程会话 · 请求创建文件')
+        note('Mac mini · ~/Projects/tide-cloud/STUDIO_HOME.md')
+        note('仅新建此文件，若已存在则停止。')
+        const r = row()
+        button(r, '允许这一次', create, true)
+        button(r, '拒绝', () => {
+          state.reason = '已拒绝创建，草稿已保留。'
+          go('edit')
+        })
+      } else if (step === 'unknown') {
+        title('连接中断，创建结果待核对')
+        note('草稿已保留。恢复连接后只重新读取文件，不会重复提交。', true)
+        button(row(), '重新读取', verify, true)
+      }
+    }
+    function create() {
+      if (state.file === null) state.file = state.draft
+      if (state.scenario === '回读中断') go('unknown')
+      else verify()
+    }
+    function verify() {
+      go(state.file === state.draft ? 'done' : 'conflict')
+    }
+    mode.onchange = () => start()
+    scene.onchange = () => start(true)
+    $('reset').onclick = () => {
+      states.clear()
+      scene.selectedIndex = 0
+      start()
+    }
+    start()
+  </script>
+</html>

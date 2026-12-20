@@ -143,6 +143,7 @@ export function registerCodexHostSessionIpc(
         z
           .object({
             ref: codexHostWorkspaceRefSchema,
+            purpose: z.literal('create-home').optional(),
             harness: z.string().regex(HARNESS_ID_PATTERN),
             text: textSchema,
             images: imagesSchema,

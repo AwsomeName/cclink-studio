@@ -1,0 +1,220 @@
+// @vitest-environment jsdom
+import * as React from 'react'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, expect, it, vi } from 'vitest'
+import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
+import { useCclinkStore } from '../../stores/cclink-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { StudioHome } from './StudioHome'
+import { draftKey, putDraft, readRemoteHome, useRemoteHomes } from './remote-home'
+vi.mock('../../components/sidebar/FileTree', () => ({ openFileTreeNode: vi.fn() }))
+vi.mock('./diary-files', () => ({ revealInFileTree: vi.fn() }))
+const host = remoteWorkspaceRef({ endpointId: 'mac', workspaceId: '/w', path: '/w' }, 'codexhost')
+const cc = remoteWorkspaceRef({ endpointId: 'device', workspaceId: 'w1', path: '/w' })
+const missing = {
+  success: false,
+  remoteError: { code: 'REMOTE_FILE_NOT_FOUND', message: '文件不存在' },
+}
+const original = useWorkspaceStore.getState()
+let root: ReturnType<typeof createRoot>
+afterEach(async () => {
+  if (root) await act(async () => root.unmount())
+  useWorkspaceStore.setState(original)
+  useRemoteHomes.setState({ drafts: {} })
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+async function mount(ref = host) {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  let file: string | undefined
+  const remote = {
+    readFile: vi.fn(async ({ path }: { path: string }) =>
+      file === undefined || path !== '/w/STUDIO_HOME.md'
+        ? missing
+        : { success: true, file: { path, content: file, complete: true } },
+    ),
+    getStatus: vi.fn(async () => ({
+      state: 'online',
+      capabilities: { file: { read: true, create: ref === cc }, agent: { session: true } },
+    })),
+    createFile: vi.fn(async ({ content }: { content: string }) => {
+      file = content
+      return { success: true }
+    }),
+    preview: vi.fn(async () => ({
+      success: true,
+      value: { kind: 'text', text: file, complete: true },
+    })),
+  }
+  const workspaceState = {
+    draftRemoteHome: vi.fn(async () => '# 潮位\n\n预报\n'),
+    homeFile: vi.fn(),
+  }
+  const api = {
+    listSessions: vi.fn(async () => ({ success: true, value: { chatEnabled: true } })),
+    createSession: vi.fn(),
+    readSession: vi.fn(async () => ({ success: false })),
+  }
+  vi.stubGlobal('cclinkStudio', { remote, workspaceState, codexHostWorkspace: api })
+  const el = document.createElement('div')
+  root = createRoot(el)
+  async function show(workspace = ref) {
+    useWorkspaceStore.setState({ activeWorkspaceRef: workspace })
+    await act(async () =>
+      root.render(
+        <StudioHome
+          key={workspaceRefKey(workspace)}
+          workspace={workspace}
+          name="测试"
+          electronics={false}
+        />,
+      ),
+    )
+  }
+  const button = (name: string) =>
+    [...el.querySelectorAll('button')].find((b) => b.textContent === name)
+  const click = (name: string) => act(async () => button(name)!.click())
+  await show()
+  return {
+    el,
+    show,
+    click,
+    button,
+    remote,
+    api,
+    workspaceState,
+    write: (text: string) => {
+      file = text
+    },
+  }
+}
+it('offers both actions, keeps separate remote drafts and never uses local file IPC', async () => {
+  const { el, show, button, click, workspaceState, api, remote } = await mount()
+  expect(button('编辑')).toBeUndefined()
+  await click('AI 生成首页')
+  expect(workspaceState.draftRemoteHome).toHaveBeenCalledWith(host, expect.any(String))
+  expect(el.querySelector('textarea')?.value).toContain('预报')
+  await show(cc)
+  expect(el.querySelector('textarea')).toBeNull()
+  await click('用模板创建')
+  await show(host)
+  expect(el.querySelector('textarea')?.value).toContain('预报')
+  expect(workspaceState.homeFile).not.toHaveBeenCalled()
+  expect(api.createSession).not.toHaveBeenCalled()
+  expect(remote.createFile).not.toHaveBeenCalled()
+})
+it('binds direct creation to the CCLink workspace, then verifies the returned file', async () => {
+  const { el, click, remote } = await mount(cc)
+  vi.spyOn(useCclinkStore.getState(), 'createSession').mockResolvedValue({
+    id: 's',
+    serverId: 'device',
+    workspaceId: 'w1',
+  } as never)
+  await click('用模板创建')
+  const text = el.querySelector('textarea')!.value
+  await click('确认创建首页')
+  expect(remote.createFile).toHaveBeenCalledWith(
+    expect.objectContaining({
+      ref: cc,
+      sessionId: 's',
+      path: '/w/STUDIO_HOME.md',
+      content: text,
+      operationId: expect.any(String),
+    }),
+  )
+  expect(el.textContent).toContain('内容与确认稿一致')
+  expect(el.querySelector('textarea')).toBeNull()
+})
+it('does not send a creation request if the file has appeared since drafting', async () => {
+  const { button, click, write, api, el } = await mount()
+  await click('用模板创建')
+  write('# 另一端')
+  await click('确认创建首页')
+  expect(button('查看已有首页')).toBeDefined()
+  expect(el.querySelector('textarea')?.value).toContain('第一阶段')
+  expect(api.createSession).not.toHaveBeenCalled()
+})
+it('does not repeat a mutation after an unknown result', async () => {
+  const { click, remote, button, write, el } = await mount(cc)
+  vi.spyOn(useCclinkStore.getState(), 'createSession').mockResolvedValue({
+    id: 's',
+    serverId: 'device',
+    workspaceId: 'w1',
+  } as never)
+  remote.createFile.mockRejectedValueOnce(Error('timeout'))
+  await click('用模板创建')
+  await click('确认创建首页')
+  expect(button('确认创建首页')).toBeUndefined()
+  await click('重新读取')
+  write(el.querySelector('textarea')!.value)
+  await click('重新读取')
+  expect(remote.createFile).toHaveBeenCalledTimes(1)
+  expect(el.textContent).toContain('内容与确认稿一致')
+})
+it('verifies the byte-based preview when the Host line reader omits the trailing newline', async () => {
+  const { remote, write, show, el } = await mount(cc)
+  write('# 远程')
+  putDraft(draftKey(host), { text: '# 远程\n', pending: 'verify', sessionId: 'th' })
+  remote.preview.mockResolvedValue({
+    success: true,
+    value: { kind: 'text', text: '# 远程\n', complete: true },
+  })
+  await show(host)
+  expect(el.textContent).toContain('内容与确认稿一致')
+  expect(remote.preview).toHaveBeenCalledWith({ ref: host, path: '/w/STUDIO_HOME.md' })
+})
+it('expires the verification message when the next read goes offline', async () => {
+  vi.useFakeTimers()
+  const { remote, write, show, el } = await mount(cc)
+  write('# 已核对')
+  putDraft(draftKey(host), { text: '# 已核对', pending: 'verify' })
+  await show(host)
+  expect(el.textContent).toContain('内容与确认稿一致')
+  remote.readFile.mockRejectedValueOnce(Error('offline'))
+  await act(async () => vi.advanceTimersByTimeAsync(30000))
+  expect(el.textContent).toContain('当前显示上次读取的内容')
+  expect(el.textContent).not.toContain('内容与确认稿一致')
+})
+it('never treats a missing workspace or an incomplete read as a missing file', async () => {
+  const { remote } = await mount()
+  remote.readFile.mockResolvedValueOnce({
+    success: false,
+    remoteError: { code: 'REMOTE_WORKSPACE_NOT_FOUND', message: '项目不存在' },
+  })
+  await expect(readRemoteHome(host)).rejects.toThrow()
+  remote.readFile.mockResolvedValueOnce({
+    success: true,
+    file: { path: '/w/STUDIO_HOME.md', content: '', complete: false },
+  })
+  await expect(readRemoteHome(host)).rejects.toThrow()
+})
+it('keeps the template available when chat consent is cancelled', async () => {
+  const { api, click, button, workspaceState } = await mount()
+  api.listSessions.mockResolvedValue({ success: true, value: { chatEnabled: false } })
+  await click('AI 生成首页')
+  expect(button('确认开启并发送')?.disabled).toBe(true)
+  await click('取消')
+  expect(workspaceState.draftRemoteHome).not.toHaveBeenCalled()
+  await click('用模板创建')
+  expect(button('确认创建首页')).toBeDefined()
+  expect(api.createSession).not.toHaveBeenCalled()
+})
+it('retains the draft if a remote thread stops without creating the file', async () => {
+  const { api, show, el, button } = await mount(cc)
+  api.readSession.mockResolvedValue({
+    success: true,
+    value: {
+      session: { id: 'th', machineId: 'mac', workspacePath: '/w' },
+      interactions: [],
+      turns: [{ state: 'interrupted' }],
+    },
+  } as never)
+  putDraft(draftKey(host), { text: '# 未提交', pending: 'verify', sessionId: 'th' })
+  await show(host)
+  expect(el.querySelector('textarea')?.value).toBe('# 未提交')
+  expect(button('确认创建首页')?.disabled).toBe(false)
+  expect(el.textContent).toContain('尚未创建首页')
+})

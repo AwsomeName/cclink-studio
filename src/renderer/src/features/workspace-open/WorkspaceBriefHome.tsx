@@ -357,7 +357,7 @@ export function WorkspaceBriefHome({
   return (
     <main className={'workspace-brief' + (memory ? ' memory-home' : '')}>
       <header>
-        {memory && <img src={logo} alt="" width="54" height="54" />}
+        {(memory || !local) && <img src={logo} alt="" width="54" height="54" />}
         <div>
           <h1>
             {name} {electronics && <small>电子开发</small>}
@@ -381,7 +381,7 @@ export function WorkspaceBriefHome({
             </small>
           )}
         </div>
-        {!memory && !draft && (filled || !local) && (
+        {!memory && !draft && filled && (
           <button
             disabled={!local}
             title={

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { makeHome } from './diary-acceptance-lib.mjs'
 process.env.DIARY_BUILD ??= 'out'
 const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-home-check-')))
-const session = await makeHome(root, 'isolated')
+const session = await makeHome(root, 'isolated', { browserAutomationMode: 'legacy-cdp' })
 const project = join(session.home, 'CCLink Studio')
 const file = join(project, 'STUDIO_HOME.md')
 try {
@@ -50,7 +50,8 @@ try {
   await page.locator('[data-home-tab]').first().click()
   await home.getByRole('button', { name: '编辑原文' }).click()
   await page.getByRole('tab', { name: 'STUDIO_HOME.md' }).first().waitFor()
-  const editor = page.locator('.source-text-editor textarea, .cm-content').first()
+  await page.getByRole('button', { name: '切到源码', exact: true }).click()
+  const editor = page.locator('.cm-content:visible').first()
   await editor.waitFor({ timeout: 8000 })
   await editor.click()
   await page.keyboard.press('ControlOrMeta+a')

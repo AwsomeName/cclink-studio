@@ -58,6 +58,7 @@ import { registerUpdaterIpc } from '../ipc/updater-ipc'
 import { WorkspaceStateService } from '../workspace/workspace-state-service'
 import { affairHomes } from '../owner/affair-homes'
 import { workspaceStateIpcEvents } from '../../shared/ipc/workspace-state'
+import { draftRemoteHome } from '../workspace/remote-home-draft'
 import { registerWorkspaceStateIpc } from '../workspace/workspace-state-ipc'
 import { registerCodexRecoveryIpc } from '../codex-recovery/codex-recovery-ipc'
 import { registerOfficialIpc } from '../ipc/official-ipc'
@@ -537,6 +538,16 @@ export async function bootstrapMainProcessServices(
         },
       )
     },
+    (ref, signal, generate) =>
+      draftRemoteHome(
+        ref,
+        signal,
+        ref.transport === 'codexhost'
+          ? runtime.codexHostRemoteProvider
+          : runtime.cclinkRemoteService,
+        runtime.codexHostSessionService,
+        generate,
+      ),
   )
   registerCodexRecoveryIpc(runtime.workspaceStateService!, runtime.trustedRendererGuard, {
     canAccess: (rendererId, path) =>
