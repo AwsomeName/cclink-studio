@@ -113,7 +113,13 @@ export function SourceTextEditor({
     void window.cclinkStudio.fs
       .watchDir(directory, (event) => {
         if (event.filePath !== filePath) return
-        void useEditorStore.getState().checkExternalChange(filePath)
+        void useEditorStore
+          .getState()
+          .checkExternalChange(filePath)
+          .catch((error: unknown) => {
+            if (!disposed)
+              showToast(error instanceof Error ? error.message : '无法检查外部修改', 'error')
+          })
       })
       .then((unsubscribe) => {
         if (disposed) unsubscribe()
@@ -399,7 +405,11 @@ export function SourceTextEditor({
       {fileState.externalContent !== undefined && (
         <div className="markdown-conflict-banner">
           <div>
-            <strong>磁盘文件已在外部修改</strong>
+            <strong>
+              {fileState.externalContent === '' && fileState.externalHash === undefined
+                ? '文件已被外部移走或删除'
+                : '磁盘文件已在外部修改'}
+            </strong>
             <span>当前源码尚未覆盖磁盘版本。</span>
           </div>
           <details>

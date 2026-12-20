@@ -11,7 +11,10 @@ const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-md-body-')))
 console.log('Temporary workspace', root)
 let session
 try {
-  session = await makeHome(root, 'test', { launchTimeout: 60000 })
+  session = await makeHome(root, 'test', {
+    launchTimeout: 60000,
+    browserAutomationMode: 'legacy-cdp',
+  })
   const page = await session.launch({ HOME: session.home, CFFIXED_USER_HOME: session.home })
   const workspaceKey = await firstUse(session, { disableAutomation: true })
   assert.ok(workspaceKey.startsWith(session.home + '/'))

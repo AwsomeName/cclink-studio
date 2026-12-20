@@ -53,7 +53,7 @@ describe('renderer response IPC boundaries', () => {
 
   it('registers an exact renderer-bound capability after native file selection', async () => {
     const sender = { id: 42 }
-    const sink = { registerPickerSelection: vi.fn() }
+    const sink = { registerPickerSelection: vi.fn(), captureMarkdownSaveTarget: vi.fn() }
     mocks.dialog.showOpenDialog.mockResolvedValue({
       canceled: false,
       filePaths: ['/outside/canary.apk'],
@@ -67,6 +67,22 @@ describe('renderer response IPC boundaries', () => {
       ['/outside/canary.apk'],
       'file-read',
     )
+  })
+
+  it('binds the selected Markdown target version to the picker result', async () => {
+    const sender = { id: 42 }
+    const sink = {
+      registerPickerSelection: vi.fn(),
+      captureMarkdownSaveTarget: vi.fn().mockResolvedValue(null),
+    }
+    mocks.dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: '/p/new.md' })
+    registerDialogIpc(createWindow() as never, createGuard(sender) as never, () => sink)
+    const result = await mocks.handlers.get('dialog:showSaveDialog')?.(
+      { sender },
+      { title: '另存为' },
+    )
+    expect(sink.captureMarkdownSaveTarget).toHaveBeenCalledWith(42, '/p/new.md')
+    expect(result).toEqual({ canceled: false, filePath: '/p/new.md', markdownTargetHash: null })
   })
 
   it('rejects oversized editor responses before resolving an Agent operation', () => {

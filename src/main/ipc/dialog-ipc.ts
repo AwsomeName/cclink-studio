@@ -16,6 +16,7 @@ export type {
 } from '../../shared/ipc/dialog'
 
 interface DialogFileCapabilitySink {
+  captureMarkdownSaveTarget(rendererId: number, path: string): Promise<string | null | undefined>
   registerPickerSelection(
     rendererId: number,
     paths: string[],
@@ -74,16 +75,16 @@ export function registerDialogIpc(
         defaultPath: options?.defaultPath,
         filters: options?.filters,
       })
+      let markdownTargetHash: string | null | undefined
       if (!result.canceled && result.filePath) {
-        getFileCapabilitySink()?.registerPickerSelection(
-          event.sender.id,
-          [result.filePath],
-          'file-write',
-        )
+        const sink = getFileCapabilitySink()
+        sink?.registerPickerSelection(event.sender.id, [result.filePath], 'file-write')
+        markdownTargetHash = await sink?.captureMarkdownSaveTarget(event.sender.id, result.filePath)
       }
       return {
         canceled: result.canceled,
         filePath: result.filePath ?? '',
+        ...(markdownTargetHash !== undefined ? { markdownTargetHash } : {}),
       }
     },
   )

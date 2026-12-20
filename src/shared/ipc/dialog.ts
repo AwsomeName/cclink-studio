@@ -36,6 +36,7 @@ export interface OpenDialogResult {
 }
 
 export interface SaveDialogResult {
+  markdownTargetHash?: string | null
   canceled: boolean
   filePath: string
 }

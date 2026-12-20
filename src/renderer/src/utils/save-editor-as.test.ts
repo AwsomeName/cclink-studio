@@ -99,6 +99,27 @@ describe('saveEditorAs', () => {
     expect(disk['/p/a.md']).toBe('external')
   })
 
+  it.each(['/p/a.md', '/p/copy.md'])(
+    'passes the picker version through to %s',
+    async (filePath) => {
+      const expectedHash = 'a'.repeat(64)
+      showSaveDialog.mockResolvedValue({
+        canceled: false,
+        filePath,
+        markdownTargetHash: expectedHash,
+      })
+      expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(true)
+      if (filePath === '/p/a.md')
+        expect(saveTextDocument).toHaveBeenCalledWith(
+          expect.objectContaining({ expectedHash, force: false }),
+        )
+      else
+        expect(saveMarkdownDocumentAs).toHaveBeenCalledWith(
+          expect.objectContaining({ expectedHash, targetPath: filePath }),
+        )
+    },
+  )
+
   it('changes nothing when cancelled', async () => {
     showSaveDialog.mockResolvedValue({ canceled: true, filePath: '' })
     expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(false)

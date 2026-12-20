@@ -7,6 +7,7 @@ import { projectCommittedRelocation } from '../features/file-relocation/file-rel
 import { getWorkspaceStateOwnerKey } from '../utils/workspace-state'
 import {
   normalizeEditorWorkspaceSnapshot,
+  assertMarkdownMoveDrafts,
   beginEditorFileRelocation,
   endEditorFileRelocation,
   useEditorStore,
@@ -65,6 +66,7 @@ export function listenForRelocations(editor: EditorApiContract) {
     const lock = { ids: [] as number[], timer: setTimeout(() => release(request.id), 60_000) }
     locks.set(request.id, lock)
     try {
+      for (const source of request.sourcePaths) assertMarkdownMoveDrafts(source, files)
       await Promise.all(
         [...prefixes].map(async (prefix) => {
           const token = await beginEditorFileRelocation(prefix)

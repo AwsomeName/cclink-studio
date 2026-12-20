@@ -155,7 +155,9 @@ export function splitMarkdownDestinationSuffix(destination: string): {
 
 export function decodeMarkdownPath(value: string): string {
   try {
-    return decodeURI(value)
+    // Decode literal filename delimiters only after separating query and fragment.
+    // Keep encoded slashes intact and decode a literal percent exactly once.
+    return decodeURI(value.replace(/%23/gi, '#').replace(/%3f/gi, '?'))
   } catch {
     return value
   }

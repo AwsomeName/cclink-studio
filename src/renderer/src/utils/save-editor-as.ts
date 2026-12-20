@@ -37,16 +37,22 @@ async function writeCopy(
   filePath: string | undefined,
   targetPath: string,
   content: string,
+  expectedHash?: string | null,
 ): Promise<{ snapshot: FsTextDocumentSnapshot; copiedAssets: number; assetsSkipped?: boolean }> {
   const fs = window.cclinkStudio.fs
   if (!filePath || isMarkdownDocumentPath(filePath)) {
-    if (!filePath) return fs.saveMarkdownDocumentAs({ targetPath, content })
+    if (!filePath) return fs.saveMarkdownDocumentAs({ targetPath, content, expectedHash })
     try {
-      return await fs.saveMarkdownDocumentAs({ sourcePath: filePath, targetPath, content })
+      return await fs.saveMarkdownDocumentAs({
+        sourcePath: filePath,
+        targetPath,
+        content,
+        expectedHash,
+      })
     } catch (error) {
       // 项目外原文件的授权已过期：正文还在编辑器里，仍然让用户存下来，只是读不到它旁边的图片
       if (isInProject(filePath) || !String(error).includes('OUTSIDE_WORKSPACE')) throw error
-      const saved = await fs.saveMarkdownDocumentAs({ targetPath, content })
+      const saved = await fs.saveMarkdownDocumentAs({ targetPath, content, expectedHash })
       return { ...saved, assetsSkipped: /\.assets\//.test(content) }
     }
   }
@@ -129,7 +135,11 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
       throw new Error('原文档已切换，请重新另存为')
 
     if (targetPath === filePath) {
-      const status = await useEditorStore.getState().saveFile(filePath, { force: true })
+      const status = await useEditorStore.getState().saveFile(filePath, {
+        force: !isMarkdownDocumentPath(filePath) && result.markdownTargetHash === undefined,
+        confirmedHash: result.markdownTargetHash,
+      })
+      if (status === 'conflict') throw new Error('磁盘文件已变化，请重新确认')
       if (status !== 'saved') throw new Error('文件在保存期间已移动，请在新位置重新保存')
       toast('已保存', 'success')
       return true
@@ -139,7 +149,7 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
       throw new Error(`“${baseName(targetPath)}”正打开着且有未保存的修改，请先保存它或换个文件名`)
 
     const content = source?.currentContent ?? ''
-    const saved = await writeCopy(filePath, targetPath, content)
+    const saved = await writeCopy(filePath, targetPath, content, result.markdownTargetHash)
     const name = baseName(targetPath)
     const assets = saved.copiedAssets > 0 ? `，并复制了 ${saved.copiedAssets} 个资源` : ''
 

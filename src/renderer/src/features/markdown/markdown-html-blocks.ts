@@ -100,14 +100,36 @@ export function protectMarkdownLiterals(source: string, reference?: string) {
     }
     return lines.join('\n')
   }
+  const maskedSource = mask(source)
+  const maskedReference = reference === undefined ? undefined : mask(reference)
   return {
     language,
     blocks,
-    source: mask(source),
-    reference: reference === undefined ? undefined : mask(reference),
+    source: maskedSource,
+    reference: maskedReference,
     restore(markdown: string): string {
       if (!blocks.length) return markdown
       const fence = new RegExp('^```' + language + '\\n(\\d+)\\n```$', 'gm')
+      // Preserve tight directive boundaries only when the same markers remain in
+      // the same order. Their body is still ordinary editable Markdown.
+      if (maskedReference && blocks.some((block) => /^\s*:::/.test(block))) {
+        const original = maskedReference.replace(/\r\n?/g, '\n').split(fence)
+        const parts = markdown.split(fence)
+        if (
+          original.length === parts.length &&
+          original.every((part, i) => i % 2 === 0 || part === parts[i])
+        ) {
+          for (let i = 1; i < parts.length; i += 2) {
+            const marker = blocks[Number(parts[i])]
+            if (/^\s*:::\s*$/.test(marker) && !original[i - 1].endsWith('\n\n'))
+              parts[i - 1] = parts[i - 1].replace(/\n\n$/, '\n')
+            if (/^\s*:::+\s*[a-z]/i.test(marker) && !original[i + 1].startsWith('\n\n'))
+              parts[i + 1] = parts[i + 1].replace(/^\n\n/, '\n')
+            parts[i] = marker
+          }
+          return parts.join('')
+        }
+      }
       return markdown.replace(fence, (match, index: string) => blocks[Number(index)] ?? match)
     },
   }

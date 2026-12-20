@@ -16,7 +16,7 @@ export async function makeRoot(prefix) {
 export async function makeHome(
   root,
   scenario,
-  { appHome, launchTimeout = 30000, executablePath = electronPath } = {},
+  { appHome, launchTimeout = 30000, executablePath = electronPath, browserAutomationMode } = {},
 ) {
   const home = join(root, scenario)
   const profile = join(home, 'profile')
@@ -24,6 +24,8 @@ export async function makeHome(
   await writeFile(
     join(profile, 'settings.json'),
     JSON.stringify({
+      // Playwright Electron needs a DevTools endpoint in this disposable profile.
+      browserAutomationMode,
       componentSetupPageSeenVersion: 2,
       claudeRuntimeSource: 'system',
       permissionMode: 'auto',
