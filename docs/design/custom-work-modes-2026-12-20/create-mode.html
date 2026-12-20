@@ -1,0 +1,1918 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>从通用基础版创建工作模式 · CCLink Studio</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        --accent: #6946c5;
+        --wash: #f2eefe;
+        --line: #d9cff4;
+        --t: #1b2b41;
+        --muted: #5a6c82;
+        --edge: #dfe5ef;
+        background: #f5f7fb;
+        color: var(--t);
+        font:
+          14px/1.6 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        overflow-wrap: anywhere;
+      }
+      body.work {
+        --accent: #1d5dc4;
+        --wash: #ebf3ff;
+        --line: #c9dbfa;
+      }
+      header,
+      .row,
+      .bar,
+      .bottom,
+      .pair,
+      button {
+        display: flex;
+        gap: 9px;
+        align-items: center;
+      }
+      header,
+      .row,
+      .bar,
+      .bottom {
+        flex-wrap: wrap;
+      }
+      header {
+        height: 54px;
+        padding: 0 19px;
+        background: white;
+        border-bottom: 1px solid var(--edge);
+        gap: 13px;
+      }
+      .sp {
+        flex: 1;
+      }
+      .icon {
+        height: 17px;
+        width: 17px;
+        flex: none;
+        vertical-align: middle;
+      }
+      .logo {
+        display: grid;
+        place-items: center;
+        width: 27px;
+        height: 27px;
+        background: linear-gradient(150deg, #6e5fe7, #393b99);
+        color: white;
+        border-radius: 8px;
+      }
+      .logo .icon {
+        width: 20px;
+        height: 20px;
+      }
+      header b {
+        font-size: 15px;
+        letter-spacing: -0.3px;
+      }
+      small,
+      .muted,
+      label {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      button,
+      input,
+      textarea,
+      select {
+        border: 1px solid #cfd9e7;
+        background: white;
+        font: inherit;
+        color: inherit;
+        border-radius: 8px;
+        padding: 8px 11px;
+      }
+      button {
+        cursor: pointer;
+        justify-content: center;
+        font-size: 13px;
+        font-weight: 500;
+        line-height: 1.55;
+        gap: 6px;
+        transition: background 0.12s;
+      }
+      :focus-visible {
+        outline: 3px solid #8d78df88;
+        outline-offset: 2px;
+      }
+      button:hover:enabled,
+      button.sel {
+        color: var(--accent);
+        background: var(--wash);
+        border-color: var(--line);
+      }
+      button.primary {
+        background: var(--accent);
+        color: white;
+        border-color: var(--accent);
+        font-weight: 600;
+      }
+      button.primary:hover:enabled {
+        background: color-mix(in srgb, var(--accent) 88%, black);
+        color: white;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.48;
+      }
+      button.plain {
+        background: transparent;
+        border-color: transparent;
+        padding: 5px 7px;
+        color: var(--muted);
+      }
+      button.link {
+        color: var(--accent);
+        border-color: transparent;
+        background: transparent;
+        padding: 5px;
+      }
+      button.tiny {
+        font-size: 12px;
+        padding: 4px 8px;
+      }
+      button.full {
+        width: 100%;
+      }
+      main {
+        display: grid;
+        grid-template-columns: 212px minmax(0, 1fr) clamp(325px, 25vw, 400px);
+        height: calc(100dvh - 54px);
+      }
+      nav,
+      aside,
+      article {
+        overflow: auto;
+      }
+      nav {
+        border-right: 1px solid var(--edge);
+        background: #fafbfd;
+        padding: 18px 12px;
+      }
+      nav button {
+        width: 100%;
+        justify-content: flex-start;
+        border-color: transparent;
+        gap: 9px;
+        text-align: left;
+        background: none;
+        margin: 3px 0;
+        padding: 9px 11px;
+      }
+      nav button span {
+        flex: 1;
+      }
+      nav .sel {
+        font-weight: 600;
+      }
+      nav small {
+        display: block;
+        font-size: 12px;
+        line-height: 1.65;
+        font-weight: 400;
+      }
+      nav h3 {
+        font-size: 14px;
+        margin: 0 8px 14px;
+      }
+      nav .group {
+        padding: 12px 9px 4px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      hr {
+        border: 0;
+        border-top: 1px solid var(--edge);
+        margin: 15px 0;
+      }
+      article {
+        padding: 22px clamp(16px, 2.1vw, 36px) 40px;
+      }
+      .content {
+        max-width: 1000px;
+        margin: auto;
+      }
+      aside {
+        border-left: 1px solid var(--edge);
+        background: white;
+        display: flex;
+        flex-direction: column;
+        padding: 16px;
+        gap: 14px;
+      }
+      .tabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        background: #f1f4f8;
+        padding: 4px;
+        border-radius: 10px;
+      }
+      .tabs button {
+        border-color: transparent;
+        color: var(--muted);
+        background: none;
+        font-size: 14px;
+      }
+      .tabs .sel {
+        background: white;
+        border-color: var(--edge);
+        color: var(--accent);
+        font-weight: 600;
+        box-shadow: 0 2px 4px #3347660c;
+      }
+      .face {
+        background: var(--wash);
+        color: var(--accent);
+        border-radius: 10px;
+        width: 34px;
+        height: 34px;
+        display: grid;
+        place-items: center;
+        flex: none;
+      }
+      .log {
+        flex: 1;
+        min-height: 132px;
+        overflow: auto;
+        padding: 2px;
+      }
+      .reply,
+      .user {
+        margin: 8px 0 15px;
+        white-space: pre-wrap;
+      }
+      .user {
+        background: #f0f3f8;
+        padding: 10px 13px;
+        margin-left: 22px;
+        border-radius: 12px 12px 3px 12px;
+      }
+      .reply {
+        margin-right: 9px;
+      }
+      .suggest {
+        color: var(--accent);
+        border-color: var(--line);
+        text-align: left;
+        justify-content: flex-start;
+        margin: 6px 0;
+        padding: 6px 10px;
+        max-width: 100%;
+      }
+      .composer {
+        background: white;
+        border: 1px solid var(--line);
+        box-shadow: 0 1px 5px #57508812;
+        border-radius: 12px;
+        padding: 9px;
+        margin: 10px 0 0;
+      }
+      .composer textarea {
+        border: 0;
+        min-height: 70px;
+        outline: 0;
+        padding: 4px;
+        margin: 0;
+      }
+      .composer:focus-within {
+        border-color: var(--accent);
+      }
+      textarea,
+      input:not([type='checkbox']),
+      select {
+        display: block;
+        width: 100%;
+        margin: 5px 0 12px;
+        resize: vertical;
+      }
+      textarea {
+        line-height: 1.6;
+      }
+      input[type='checkbox'] {
+        accent-color: var(--accent);
+        width: 16px;
+        height: 16px;
+        flex: none;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 22px;
+        letter-spacing: -0.55px;
+        font-weight: 650;
+      }
+      h2 {
+        font-size: 17px;
+        letter-spacing: -0.2px;
+      }
+      h3 {
+        font-size: 15px;
+      }
+      p {
+        margin: 7px 0 12px;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        border-radius: 6px;
+        color: var(--accent);
+        background: var(--wash);
+        font-size: 12px;
+        padding: 3px 8px;
+        font-weight: 550;
+      }
+      .ok {
+        color: #0e7259;
+        background: #e2f6ed;
+      }
+      .soft {
+        color: #586c80;
+        background: #edf1f6;
+      }
+      .card,
+      .hero {
+        background: white;
+        border-radius: 14px;
+        border: 1px solid var(--edge);
+        padding: 20px;
+        margin-top: 16px;
+        box-shadow: 0 2px 5px #1c385903;
+      }
+      .hero {
+        background: linear-gradient(110deg, #fff 16%, #f1efff);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: clamp(20px, 2.2vw, 40px);
+        gap: 10px;
+        border-color: #dddaf1;
+      }
+      .hero h1 {
+        font-size: clamp(23px, 2.1vw, 32px);
+        line-height: 1.35;
+        margin-top: 13px;
+      }
+      .hero p {
+        color: #53627a;
+        max-width: 365px;
+        margin: 10px 0 0;
+      }
+      .hero > svg {
+        width: 32%;
+        max-width: 200px;
+        flex: none;
+      }
+      .blocks {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+        margin: 15px 0 24px;
+      }
+      .blocks > div {
+        background: white;
+        border: 1px solid var(--edge);
+        padding: 15px;
+        border-radius: 11px;
+      }
+      .blocks b {
+        display: block;
+        margin: 10px 0 4px;
+      }
+      .choices {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+      }
+      .example {
+        margin: 12px 0 0;
+        border-radius: 12px;
+        border-color: var(--edge);
+        flex-direction: column;
+        align-items: stretch;
+        text-align: left;
+        padding: 14px;
+        gap: 8px;
+        font-size: 14px;
+      }
+      .example svg.demo {
+        background: #f5f8fd;
+        width: 100%;
+        height: 97px;
+        border-radius: 7px;
+      }
+      .example .linktext {
+        color: var(--accent);
+        font-size: 13px;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .hint {
+        border-radius: 9px;
+        padding: 10px 13px;
+        background: var(--wash);
+        color: var(--accent);
+        margin: 12px 0;
+      }
+      .row + .muted {
+        margin-top: 3px;
+      }
+      .bar {
+        margin: 12px 0;
+      }
+      .item {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        border-top: 1px solid #e8ecf2;
+        padding: 13px 0;
+      }
+      .item:last-child {
+        padding-bottom: 0;
+      }
+      .item .num {
+        font:
+          600 12px/1.2 ui-monospace,
+          monospace;
+        color: #8595ac;
+      }
+      .item .desc {
+        flex: 1;
+      }
+      .item strong {
+        display: block;
+        font-size: 14px;
+      }
+      .item .stat {
+        width: 18%;
+        font-weight: 600;
+      }
+      .item .stat small {
+        font-weight: 400;
+        display: block;
+        font-size: 12px;
+      }
+      .item.chosen {
+        color: var(--accent);
+      }
+      .chart {
+        width: 100%;
+        display: block;
+        max-height: 265px;
+      }
+      .chart text {
+        font-family: inherit;
+        font-size: 13px;
+      }
+      .point {
+        cursor: pointer;
+      }
+      .point:hover circle,
+      .point:focus circle {
+        stroke: #23334a;
+        stroke-width: 3;
+      }
+      .fields {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .bottom {
+        justify-content: flex-end;
+        margin-top: 13px;
+      }
+      summary {
+        cursor: pointer;
+        color: var(--muted);
+        font-size: 13px;
+        margin: 12px 0;
+      }
+      details button {
+        margin: 6px 0;
+      }
+      pre {
+        white-space: pre-wrap;
+        font: inherit;
+        overflow-wrap: anywhere;
+      }
+      dialog {
+        border: 1px solid var(--edge);
+        border-radius: 16px;
+        padding: 24px;
+        width: min(555px, 95vw);
+        max-height: 92dvh;
+        color: var(--t);
+        box-shadow: 0 20px 90px #14264725;
+      }
+      dialog::backdrop {
+        background: #15233d54;
+      }
+      dialog label {
+        display: block;
+      }
+      dialog .opts label {
+        display: flex;
+        padding: 10px 12px;
+        border: 1px solid var(--edge);
+        gap: 8px;
+        align-items: center;
+        border-radius: 8px;
+        margin: 6px 0;
+        color: var(--t);
+        cursor: pointer;
+      }
+      dialog label:has(input:checked) {
+        background: var(--wash);
+        border-color: var(--line);
+      }
+      .error {
+        color: #a63232;
+      }
+      #toast {
+        position: fixed;
+        bottom: 18px;
+        left: 50%;
+        transform: translateX(-50%);
+        max-width: 90vw;
+        background: #203249;
+        color: white;
+        padding: 9px 16px;
+        border-radius: 9px;
+        z-index: 5;
+        pointer-events: none;
+      }
+      #toast:empty {
+        display: none;
+      }
+      @media (max-width: 1150px) {
+        main {
+          grid-template-columns: 175px minmax(0, 1fr) 302px;
+        }
+        .hero > svg {
+          width: 26%;
+        }
+        .card {
+          padding: 15px;
+        }
+        .blocks > div {
+          padding: 11px;
+        }
+        .item {
+          gap: 7px;
+        }
+        aside {
+          padding: 12px;
+        }
+        .item .num {
+          display: none;
+        }
+      }
+      @media (max-width: 970px) {
+        main {
+          grid-template-columns: minmax(0, 1fr) 304px;
+          grid-template-rows: auto minmax(0, 1fr);
+        }
+        nav {
+          grid-column: 1/-1;
+          padding: 7px 10px;
+          border-bottom: 1px solid var(--edge);
+          display: flex;
+          gap: 4px;
+          overflow: auto;
+          align-items: center;
+        }
+        nav button {
+          width: auto;
+          flex: none;
+          margin: 0;
+          padding: 6px 9px;
+        }
+        nav hr,
+        nav h3,
+        nav .group,
+        nav .explain,
+        nav .stock,
+        nav small {
+          display: none;
+        }
+        nav button span {
+          flex: auto;
+        }
+        .blocks {
+          grid-template-columns: 1fr;
+          gap: 6px;
+        }
+        .blocks > div {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .blocks b {
+          margin: 0;
+          white-space: nowrap;
+        }
+        .hero > svg {
+          display: none;
+        }
+      }
+      @media (max-width: 730px) {
+        header {
+          height: auto;
+          min-height: 49px;
+          padding: 9px 12px;
+          gap: 6px;
+        }
+        header .path {
+          display: none;
+        }
+        main {
+          display: flex;
+          height: auto;
+          flex-direction: column;
+        }
+        nav {
+          order: -2;
+        }
+        aside {
+          order: -1;
+          gap: 9px;
+          border-bottom: 1px solid var(--edge);
+        }
+        .log {
+          max-height: 170px;
+          min-height: 0;
+          flex: auto;
+        }
+        .composer textarea {
+          min-height: 48px;
+        }
+        .suggest {
+          display: inline-flex;
+          margin: 3px;
+        }
+        article {
+          padding: 14px 12px 40px;
+        }
+        .hero {
+          padding: 18px;
+        }
+        .item {
+          flex-wrap: wrap;
+        }
+        .item .stat {
+          width: auto;
+        }
+        .item .desc {
+          min-width: 80px;
+        }
+        .choices {
+          grid-template-columns: 1fr;
+        }
+        .fields {
+          gap: 6px;
+        }
+        .hero > svg {
+          display: block;
+          width: 27%;
+        }
+        .chart text {
+          font-size: 16px;
+        }
+        .card {
+          padding: 12px;
+        }
+        .item button {
+          padding: 6px;
+        }
+        .item .muted {
+          font-size: 12px;
+        }
+      }
+      .reviewBox {
+        background: #fff5dc;
+        color: #764e16;
+        padding: 11px 13px;
+        border-radius: 9px;
+        margin: 10px 0;
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        justify-content: space-between;
+      }
+      .advice {
+        background: #edf6ff;
+        border: 1px solid #cfe3fa;
+        border-radius: 9px;
+        padding: 12px;
+        color: #174b89;
+      }
+      .advice button {
+        margin-top: 8px;
+      }
+      .advice p {
+        margin: 5px 0;
+        font-size: 13px;
+      }
+      .start {
+        padding: 38px 26px;
+      }
+      .start p {
+        margin: 10px 0 22px;
+      }
+      .start .face {
+        margin-bottom: 16px;
+      }
+      #err:not(:empty) {
+        margin: 8px 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <dialog id="dlg"></dialog>
+    <div id="toast" role="status"></div>
+    <script>
+      const $ = (s) => document.querySelector(s),
+        dlg = $('#dlg'),
+        key = 'cclink.create.mode.v2'
+      const paths = {
+        layers: 'M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5',
+        add: 'M5 12h14M12 5v14',
+        spark: 'M10 3Q11 11 19 12Q11 13 10 21Q9 13 1 12Q9 11 10 3ZM19 2V8M16 5H22',
+        file: 'M5 2H14L19 7V22H5ZM14 2V7H19M8 12H16M8 16H14',
+        grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+        arrow: 'M4 12h16m-6-6 6 6-6 6',
+        chat: 'M4 4H20V17H10L4 21Z M8 9H16M8 13H13',
+        check: 'M4 12l5 5L20 6',
+        send: 'M12 20V4M5 11l7-7 7 7',
+        undo: 'M3 10H15 Q21 10 21 15 T15 20H9 M9 4L3 10L9 16',
+        clock: 'M12 6V12L16 14M3 12A9 9 0 1 0 21 12A9 9 0 1 0 3 12',
+        x: 'M5 5L19 19M19 5L5 19',
+        folder: 'M2 5H10L12 7H22V20H2Z',
+        book: 'M4 4H20V20H4ZM9 4V20M12 9H17M12 13H17',
+        down: 'M12 3V16M6 10L12 16L18 10M4 16V21H20V16',
+        edit: 'M5 15L16 4L20 8L9 19L4 20ZM14 6L18 10',
+      }
+      const icon = (n) =>
+        n
+          ? '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.8" aria-hidden="true"><path d="' +
+            paths[n] +
+            '"/></svg>'
+          : ''
+      const face = (n) => '<div class="face">' + icon(n) + '</div>'
+      const esc = (x) =>
+        String(x ?? '')
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+      const b = (a, name, cls = '', i = '', off = false) =>
+        `<button type="button" data-a="${a}" class="${cls}" ${off ? 'disabled' : ''}>${icon(i)}${name}</button>`
+      const badge = (s, c = '') => '<span class="badge ' + c + '">' + s + '</span>'
+      const buy = '创建「供应商比选」，比较报价和交期，用散点图标出入围厂家，最后生成比选报告。',
+        review = '创建「试戴反馈复盘」，逐条核对访谈原话，按部位分组，导出改进清单。'
+      const quote = (c) => c.kind === 'buy'
+      const newChat = () => ({ draft: '', log: [] })
+      const empty = () => ({ vs: [], at: -1, jobs: [], ji: -1, chat: newChat(), demo: null })
+      const init = () => ({ modes: [empty()], mi: 0, custom: true })
+      let s
+      try {
+        s = JSON.parse(sessionStorage.getItem(key))
+      } catch {}
+      s = s || init()
+      const mode = () => s.modes[s.mi],
+        cfg = (m = mode()) => m.vs[m.at],
+        current = () => mode().jobs[mode().ji],
+        chat = () => (s.custom ? mode().chat : current().chat)
+      let timer
+      function say(t) {
+        clearTimeout(timer)
+        $('#toast').textContent = t
+        timer = setTimeout(() => ($('#toast').textContent = ''), 2600)
+      }
+      function save() {
+        try {
+          sessionStorage.setItem(key, JSON.stringify(s))
+        } catch {
+          say('当前标签存储已满，本次改动只保留到刷新前。')
+        }
+      }
+      function modal(html) {
+        dlg.innerHTML = html
+        if (!dlg.open) dlg.showModal()
+        dlg.scrollTop = 0
+      }
+      const head = (t) =>
+        '<div class="row"><h2>' +
+        esc(t) +
+        '</h2><span class="sp"></span>' +
+        b('close', '关闭', 'plain', 'x') +
+        '</div>'
+      function unique(name) {
+        let n = name,
+          k = 2
+        while (s.modes.some((m) => m !== mode() && m.vs.some((v) => v.name === n)))
+          n = name + ' ' + k++
+        return n
+      }
+      const draftRows = (c) =>
+        quote(c)
+          ? [
+              ['云杉精密', 76, 11],
+              ['松石工坊', 92, 6],
+              ['岸谷工业', 114, 8],
+            ]
+          : c.kind === 'fit'
+            ? [
+                ['戴半小时后，鼻梁两侧有压痕。', '鼻托'],
+                ['走快时眼镜容易下滑。', '鼻托'],
+                ['右耳后有点紧。', '镜腿'],
+              ]
+            : [
+                ['第一条示例记录', '待整理'],
+                ['第二条示例记录', '待整理'],
+              ]
+      function work(c, rows, title = '', goal = '', price = c.price, days = c.days) {
+        return {
+          c: structuredClone(c),
+          rows,
+          title,
+          goal,
+          price,
+          days,
+          chosen: [],
+          auto: {},
+          recheck: {},
+          noMatch: '',
+          notes: {},
+          values: {},
+          chat: newChat(),
+          report: '',
+          source: '',
+        }
+      }
+      function log(q, r) {
+        chat().log.push([q, r])
+        if (chat().draft.trim() === q) chat().draft = ''
+      }
+      function useVersion(index) {
+        const m = mode(),
+          prev = cfg()
+        m.at = index
+        const c = cfg()
+        if (!c) {
+          m.demo = null
+          return
+        }
+        if (!m.demo || prev?.kind !== c.kind) m.demo = work(c, draftRows(c))
+        else {
+          const changed = m.demo.c.priority !== c.priority
+          m.demo.c = structuredClone(c)
+          updateLimits(m.demo, c.price, c.days, changed)
+        }
+      }
+      function apply(c, desc) {
+        const m = mode()
+        c.name = unique(c.name)
+        c.rev = m.vs.length + 1
+        c.parent = m.at
+        c.desc = desc
+        m.vs.push(c)
+        useVersion(m.vs.length - 1)
+      }
+
+      function numberOf(text, type) {
+        const raw = String(text).normalize('NFKC').trim()
+        if (type === 'days') return /^\d{1,3}$/.test(raw) && Number(raw) > 0 ? Number(raw) : null
+        if (!/^(?:\d{1,6}|[1-9]\d{0,2},\d{3})(?:\.\d{1,2})?$/.test(raw)) return null
+        const n = Number(raw.replace(',', ''))
+        return n > 0 && n <= 999999 ? n : null
+      }
+      const limitHelp = '请完整填写单价 0.01 至 999999 元或交期 1 至 999 天，支持 1,000 元。'
+      function splitClauses(q) {
+        return q
+          .trim()
+          .replace(/[。！!]+$/, '')
+          .split(/[。；;\n]|(?<!\d)[,，]|[,，](?!\d)/)
+          .map((a) => a.trim())
+          .filter(Boolean)
+      }
+      function limits(clauses) {
+        const found = {},
+          rest = []
+        for (const clause of clauses) {
+          const t = clause
+            .normalize('NFKC')
+            .replace(/(\d)\s+(?=\d)/g, '$1_')
+            .replace(/\s/g, '')
+            .replace(/^(?:请)?(?:把|将)?(?:本轮|本次|这次|默认)?/, '')
+          const m = t.match(
+            /^(预算|单价|价格|交期|交货期)?(?:上限)?(?:改为|改成|调整为|设为|设置为|最多|不得超过|不能超过|不超过|不高于|控制在|限制在|≤|为|:)?[¥￥]?([\d.,]+)(元|天)?(?:以内|内)?$/,
+          )
+          if (!m || (!m[1] && !m[3] && !t.startsWith('¥'))) {
+            if (
+              /(?:预算|单价|价格|交期|元|天|¥)/.test(t) &&
+              /[\d一二三四五六七八九十百千万]/.test(t)
+            )
+              return { error: limitHelp }
+            rest.push(clause)
+            continue
+          }
+          const name = m[1]
+            ? /交/.test(m[1])
+              ? 'days'
+              : 'price'
+            : m[3] === '天'
+              ? 'days'
+              : 'price'
+          const n = numberOf(m[2], name)
+          if (
+            n === null ||
+            (name === 'days' && t.includes('¥')) ||
+            (m[3] && m[3] !== (name === 'days' ? '天' : '元'))
+          )
+            return { error: limitHelp }
+          if (name in found && n !== found[name])
+            return { error: '同一项有两个不同上限，请只保留一个。' }
+          found[name] = n
+        }
+        return { found, rest }
+      }
+      const consult = (q) =>
+        /[?？]|如果|假如|假设|试想|例如|比如|为什么|怎么|如何|是否|要不要|能否|能不能|可不可以|会不会|会怎样|可否|什么影响|有什么|吗|呢|多[少久]|请问|解释|不改|暂不|先不|别改|不要|别动|不想|不需要|仅讨论|假使|讨论|建议我/.test(
+          q
+            .replace(/[「『“《"][^」』”》"]+[」』”》"]/g, '字段名')
+            .replace(/(新增字段|增加字段|添加字段|确认|核实|核对|记录)是否/g, '$1'),
+        )
+      const cleanLabel = (t) =>
+        t
+          .trim()
+          .replace(/^[「『“《"]|[」』”》"]$/g, '')
+          .trim()
+      function setField(c, t) {
+        const add = t.match(
+          /^(?:新增|增加|添加|加上|加)(?:一个|一项)?(必填|选填)?(?:字段|栏目|一列)\s*(.+?)(?:[，, ]*(必填|选填))?$/,
+        )
+        if (add) {
+          const label = cleanLabel(add[2])
+          if (/改为|设为|改成/.test(label))
+            return { error: '请用「新增字段 负责人，必填」的格式。' }
+          if (
+            !label ||
+            label.length > 22 ||
+            [c.field, ...c.fields.map((f) => f.label)].includes(label)
+          )
+            return { error: '字段为空、过长或已存在，换个名称再试。' }
+          const required = (add[1] || add[3]) === '必填'
+          c.fields.push({ label, required })
+          return { text: '新增「' + label + '」 · ' + (required ? '必填' : '选填') }
+        }
+        const change = t.match(
+          /^(?:交付前)?(?:把|将)?(?:字段)?\s*(.*?)\s*(?:改成|改为|设为|设置为|为)?\s*(必填|选填|必须填写)$/,
+        )
+        if (!change) return null
+        if (!cleanLabel(change[1]) && c.fields.length)
+          return { error: '当前有多个字段，请说出要修改的字段名。' }
+        const label = cleanLabel(change[1]) || c.field
+        const f = label === c.field ? c : c.fields.find((x) => x.label === label)
+        if (!f) return { error: '未找到字段「' + label + '」，未修改任何字段。' }
+        f.required = change[2] !== '选填'
+        return { text: label + (f.required ? '必填' : '选填') }
+      }
+      function customize(q) {
+        const old = cfg()
+        if (/自动下单|自动付费|自动发布|发邮件|自动发送|删除文件|绕过授权/.test(q))
+          return log(q, '未执行。离线模式不能下单、外发或取得额外权限。')
+        if (/^(撤回|撤销|回退)$/.test(q)) {
+          if (old) useVersion(old.parent)
+          return log(q, old ? '已退回上一版，已创建的工作保留。' : '已在通用基础版。')
+        }
+        if (/本次|这一轮|本轮|只改这次/.test(q))
+          return log(q, '没有修改默认规则。请在工作对话中调整本次要求。')
+        const clauses = splitClauses(q)
+        const creation = clauses[0]?.match(
+          /^(?:请|帮我|请帮我|我想|我要)?(?:新建|创建|做|建立)(?:一个)?\s*(.+)$/,
+        )
+        if (
+          !old &&
+          !creation &&
+          !/^[\u4e00-\u9fa5a-zA-Z0-9 ]{2,16}(复盘|比选|评审|清单|整理|分析|管理|审核)$/.test(q)
+        )
+          return log(q, '还没有创建。试试「创建周会复盘，按类别分组，导出行动清单」。')
+        if (old && creation) return log(q, '没有改动当前模式。请点左侧「新建工作模式」另起一个。')
+        const kind = /报价|供应商|采购|交期|厂家/.test(q)
+          ? 'buy'
+          : /试戴|镜架|鼻托/.test(q)
+            ? 'fit'
+            : 'general'
+        const name = old
+          ? old.name
+          : cleanLabel((creation?.[1] || clauses[0]).replace(/(?:的)?工作模式$/, ''))
+        if (!name || name.length > 32) return log(q, '请给模式起一个 1 至 32 字的名字。')
+        const c = old
+          ? structuredClone(old)
+          : {
+              name: unique(name),
+              kind,
+              output: kind === 'buy' ? '比选报告' : kind === 'fit' ? '改进清单' : '评审清单',
+              price: 100,
+              days: 12,
+              priority: 'price',
+              chart: false,
+              group: false,
+              required: false,
+              fields: [],
+              field: kind === 'buy' ? '入围理由' : '处理建议',
+              brief: q,
+            }
+        const diff = old ? [] : ['已创建「' + c.name + '」']
+        if (!old) clauses.shift()
+        const parsed = quote(c) ? limits(clauses) : { found: {}, rest: clauses }
+        if (parsed.error) return log(q, '没有改动。' + parsed.error)
+        const { found, rest } = parsed
+        if (found.price) {
+          c.price = found.price
+          diff.push('预算上限 ¥' + c.price)
+        }
+        if (found.days) {
+          c.days = found.days
+          diff.push('交期上限 ' + c.days + ' 天')
+        }
+        const unsupported = []
+        for (let i = 0; i < rest.length; i++) {
+          let t = rest[i].replace(/^(?:请|最后|帮我)/, '')
+          if (
+            /^(?:新增|增加|添加|加上|加)/.test(t) &&
+            /^(?:改为|设为|设置为|改成)?(必填|选填)$/.test(rest[i + 1])
+          )
+            t += '，' + rest[++i].slice(-2)
+          const cmd = t.match(
+            /^(改名为|改名叫|名称改为|命名为|输出改为|产出|导出|生成|交付物改为|备注改为|字段改为|理由改为)\s*(.+)$/,
+          )
+          if (cmd) {
+            const value = cleanLabel(cmd[2])
+            if (!value || value.length > 32) return log(q, '名称须为 1 至 32 字，未修改。')
+            if (/名/.test(cmd[1])) {
+              c.name = unique(value)
+              diff.push('改名为「' + c.name + '」')
+            } else if (/备注|字段|理由/.test(cmd[1])) {
+              if (c.fields.some((f) => f.label === value)) return log(q, '名称已占用，未修改。')
+              c.field = value
+              diff.push('填写「' + value + '」')
+            } else {
+              c.output = value
+              diff.push('输出「' + value + '」')
+            }
+            continue
+          }
+          const change = setField(c, t)
+          if (change?.error) return log(q, change.error)
+          if (change) {
+            diff.push(change.text)
+            continue
+          }
+          if (
+            quote(c) &&
+            /^(?:交期优先|优先交期|优先交货|最快优先|低价优先|价格优先|优先低价)$/.test(t)
+          ) {
+            c.priority = /交|快/.test(t) ? 'days' : 'price'
+            diff.push(c.priority === 'days' ? '交期优先' : '低价优先')
+            continue
+          }
+          if (
+            quote(c) &&
+            /^(?:(?:显示|加一张|绘制|用|隐藏|关闭|去掉)?(?:报价交期)?(?:散点图|图表)(?:标出入围厂家)?|只看表格)$/.test(
+              t,
+            )
+          ) {
+            c.chart = !/去掉|隐藏|只看表格|关闭/.test(t)
+            diff.push(c.chart ? '显示报价与交期图' : '切换为列表')
+            continue
+          }
+          if (!quote(c) && /^(?:按类别分组|按部位分组|分组|取消分组|逐条显示|平铺)$/.test(t)) {
+            c.group = !/取消|平铺|逐条显示/.test(t)
+            diff.push(c.group ? '按类别分组' : '逐条显示')
+            continue
+          }
+          if (!/^(比较报价和交期|逐条核对访谈原话)$/.test(t)) unsupported.push(t)
+        }
+        if (unsupported.length && old)
+          return log(
+            q,
+            '未识别「' + unsupported.join('、') + '」，本次没有改动。可分开下达明确要求。',
+          )
+        if (!diff.length) return log(q, '没有改动。请使用下方快捷要求。')
+        if (old && JSON.stringify(old) === JSON.stringify(c))
+          return log(q, '已是这项设置，没有创建新版本。')
+        apply(c, [...new Set(diff)].join(' · '))
+        log(
+          q,
+          c.desc +
+            '。\n' +
+            (old
+              ? 'V' + c.rev + ' 已生效，已建工作不变。'
+              : '已加入左侧工作模式。可以继续改，也可以直接新建工作。') +
+            (unsupported.length
+              ? '\n这些要求只作记录，未执行「' + unsupported.join('、') + '」。'
+              : ''),
+        )
+      }
+
+      function mini(buy) {
+        return `<svg class="demo" viewBox="0 0 270 100" aria-hidden="true">${
+          buy
+            ? `<path d="M23 13V83H252M23 35H252M23 59H252M80 13V83M138 13V83M196 13V83" fill="none" stroke="#d8e2ef"/><path d="M23 33H172V83H23Z" fill="#dbf3ed"/><path d="M23 33H172V83" fill="none" stroke="#2f9f83" stroke-dasharray="4 3"/>${[
+                [55, 48],
+                [104, 67],
+                [143, 40],
+                [190, 23],
+                [225, 61],
+              ]
+                .map(
+                  ([x, y], i) =>
+                    '<circle cx="' +
+                    x +
+                    '" cy="' +
+                    y +
+                    '" r="7" fill="' +
+                    (i < 3 ? '#138c76' : '#8293ad') +
+                    '" stroke="white" stroke-width="2"/>',
+                )
+                .join('')}`
+            : `<g fill="#fff" stroke="#d9e0ef">${[12, 40, 68].map((y, i) => `<rect x="27" y="${y}" width="214" height="22" rx="5"/><rect x="34" y="${y + 5}" width="37" height="12" rx="4" stroke="none" fill="${i === 2 ? '#d0e7ff' : '#e4dcff'}"/><path d="M82 ${y + 11} h${i === 1 ? 87 : 111}" stroke-width="4" stroke-linecap="round"/><circle cx="227" cy="${y + 11}" r="5" fill="${i === 2 ? 'white' : '#886dde'}"/></g>`.replace('</g>', '')).join('')}</g>`
+        }</svg>`
+      }
+      function welcome() {
+        return `
+<div class="row"><h2>${mode().vs.length ? '通用基础版' : '新建工作模式'}</h2>${mode().vs.length ? b('history', '恢复版本', 'plain', 'clock') : ''}<span class="sp"></span>${badge('通用基础版', 'soft')}</div>
+<div class="hero"><div>${badge('自定义工作模式')}<h1>你想怎样完成一件工作？</h1><p>告诉右侧 AI，你会给它什么资料、想怎么处理，最后要拿到什么。发出第一条要求后，新模式就能使用。</p></div>
+<svg viewBox="0 0 200 176" aria-hidden="true"><defs><linearGradient id="v" x2=".9" y2="1"><stop stop-color="#ab9afa"/><stop offset="1" stop-color="#6743c5"/></linearGradient></defs>
+<path d="M17 115l84-43 83 43-83 44z" fill="#dcd5fa" stroke="#c6b9f6"/>
+<path d="M17 91l84-43 83 43-83 44z" fill="#fbfaff" stroke="#ac99ee"/>
+<path d="M17 67l84-43 83 43-83 44z" fill="url(#v)"/>
+<path d="M65 67l35-18 35 18-35 18Z" fill="none" stroke="#eeeaff" stroke-width="2.5"/>
+<path d="M151 1Q151 27 174 28Q151 29 151 55Q150 29 127 28Q150 27 151 1" fill="#8974ef"/></svg></div>
+<div class="blocks">${[
+          ['folder', '选择资料', '每次选文件或粘贴内容'],
+          ['grid', '工作区', 'AI 整理，你核对和修改'],
+          ['file', '交付成果', '确认后导出 Markdown'],
+        ]
+          .map(([i, t, p]) => '<div>' + face(i) + '<b>' + t + '</b><small>' + p + '</small></div>')
+          .join('')}</div>
+<h2>用一句示例开始</h2><div class="choices">${[true, false].map((v) => b(v ? 'buy' : 'fit', mini(v) + '<h3>' + (v ? '供应商比选' : '试戴反馈复盘') + '</h3><small>' + (v ? '把报价和交期画在一张图上，选出入围厂家。' : '将原话按镜架部位分组，整理成改进清单。') + '</small><span class="linktext">发送要求并创建 ' + icon('arrow') + '</span>', 'example')).join('')}</div>
+`
+      }
+      function nav() {
+        const m = mode(),
+          c = cfg()
+        return `<nav><h3>工作模式</h3>${b('add', '新建工作模式', !c && !m.vs.length ? 'sel' : '', 'add')}
+${s.modes.map((a, i) => (a.vs.length ? b('mode:' + i, '<span>' + esc(cfg(a)?.name || a.vs.at(-1).name + ' · 基础版') + '</span><small>' + a.jobs.length + '</small>', a === m ? 'sel' : '', 'layers') : '')).join('')}
+${
+  m.vs.length
+    ? `<hr><div class="group">当前模式</div>${b('custom', '定制模式', s.custom ? 'sel' : '', 'spark')}${c ? b('new', '新建工作', '', 'add') : b('history', '恢复版本', '', 'clock')}<div class="group">最近工作</div>
+${
+  m.jobs
+    .map((j, i) =>
+      b(
+        'job:' + i,
+        '<span>' +
+          esc(j.title) +
+          '<small>V' +
+          j.c.rev +
+          ' · ' +
+          (j.report ? '已确认' : '进行中') +
+          '</small></span>',
+        m.ji === i && !s.custom ? 'sel' : '',
+        'file',
+      ),
+    )
+    .reverse()
+    .join('') || '<small class="explain">新建后会在这里显示。</small>'
+}`
+    : '<hr><div class="group">内置模式</div><div class="stock muted" style="padding:6px 10px;line-height:2.6">写稿<br>文章发布<br>视频创作<br>结构设计<br>硬件生产</div>'
+}</nav>`
+      }
+      function actions(c) {
+        if (!s.custom)
+          return quote(current().c)
+            ? ['推荐一家符合要求的供应商', '列出所有符合条件的厂家']
+            : ['选中全部记录', '为选中项整理建议']
+        if (!c) return ['创建供应商比选', '创建试戴反馈复盘']
+        return [
+          quote(c)
+            ? c.chart
+              ? '只看表格，隐藏散点图'
+              : '加一张报价交期散点图'
+            : c.group
+              ? '取消分组，逐条显示'
+              : '按类别分组',
+          ...(quote(c)
+            ? [c.priority === 'price' ? '交期优先，最多 10 天' : '低价优先，预算 90 元']
+            : []),
+          c.required ? c.field + '改成选填' : '交付前' + c.field + '必填',
+          ...(!quote(c) && !c.fields.length ? ['新增字段「负责人」，必填'] : []),
+        ]
+      }
+      function startPage() {
+        if (!mode().vs.length) return welcome()
+        const c = cfg()
+        return (
+          '<div class="card start">' +
+          face('folder') +
+          '<h1>' +
+          esc(c?.name || mode().vs.at(-1).name) +
+          '</h1><p class="muted">' +
+          (c
+            ? 'V' + c.rev + ' 已启用。请选择本轮资料，开始第一件工作。'
+            : '已切回通用基础版。可恢复历史版本或继续定制。') +
+          '</p><div class="row">' +
+          (c
+            ? b('new', '新建工作', 'primary', 'add')
+            : b('history', '恢复版本', 'primary', 'clock')) +
+          b('custom', '定制模式', '', 'spark') +
+          '</div></div>'
+        )
+      }
+      function panel() {
+        if (!s.custom && !current())
+          return (
+            '<aside><div class="tabs">' +
+            b('work', '工作对话', 'sel', 'chat') +
+            b('custom', '定制模式', '', 'spark') +
+            '</div><p class="muted">开始工作后，当前工作的对话会显示在这里。</p></aside>'
+          )
+        const m = mode(),
+          c = cfg(),
+          j = current(),
+          a = chat(),
+          d = s.custom
+        return `<aside><div class="tabs">${b('work', '工作对话', !d ? 'sel' : '', 'chat')}${b('custom', '定制模式', d ? 'sel' : '', 'spark')}</div>
+<div class="pair">${face(d ? 'spark' : 'chat')}<div><h3>${d ? '定制 AI' : '工作 AI'}</h3><small>${d ? (c ? '仅定制 · ' + esc(c.name) : '从通用基础版开始') : '仅处理 · ' + esc(j.title)}</small></div></div>
+<div class="log" role="log"><div class="reply">${d ? '想把哪件经常做的事变成工作模式？你可以直接描述，也可以先用一条示例。' : '已收到 ' + j.rows.length + ' 条资料。' + (quote(j.c) ? '按本次预算和交期筛选，由你确认入围结果。' : '选出要保留的记录，随时可以修改建议。') + (j.goal ? '\n本次备注（未自动核验） · ' + esc(j.goal) : '')}</div>
+${a.log.map(([q, r]) => '<div class="user">' + esc(q) + '</div><div class="reply">' + esc(r) + '</div>').join('')}</div>
+${!d && !j.report && j.advice != null ? `<div class="advice"><b>推荐 · ${esc(j.rows[j.advice][0])}</b><p>${esc(why(j, j.advice))}</p>${j.chosen.includes(j.advice) ? badge('已入围', 'ok') : b('accept', '加入入围名单', 'primary full', 'add')}</div>` : ''}
+${
+  !d && j.report
+    ? '<div class="hint">这件工作已确认。新建工作会使用当前模式的最新版本。</div>'
+    : `<div><small>${d ? (c ? '继续调整 · 点击直接生效' : '点击发送示例') : '点击发送要求'}</small>
+${actions(c)
+  .map((t, n) => b('suggest:' + n, esc(t), 'suggest'))
+  .join('')}
+<div class="composer"><textarea id="message" rows="3" maxlength="600" aria-label="对话输入" placeholder="${d ? (c ? '例如，新增字段「负责人」，必填' : '例如，创建「周会复盘」，按类别分组，导出行动清单。') : '只调整本次工作…'}">${esc(a.draft)}</textarea>
+<div class="row"><small>${d ? '定制 · 自动保存' : '工作 · 仅本次'}</small><span class="sp"></span>${b('send', '发送', 'primary', 'send')}</div></div>
+<details><summary>离线演示支持哪些要求？</summary><small>${d ? '支持报价比选、试戴复盘和通用逐条评审。可试「改名为…」「输出改为…」「备注改为…」「新增字段 负责人」「必须填写」「撤销」。其余需求保留在对话中。' : '比选可说「本次预算 120 元，交期 15 天」。也可说「选中第 2 条」或「清空选择」。'}</small></details></div>`
+}
+</aside>`
+      }
+      function render(keep = false) {
+        const y = $('article')?.scrollTop || 0
+        document.body.className = s.custom ? '' : 'work'
+        $('#app').innerHTML =
+          `<header><div class="logo">${icon('layers')}</div><b>CCLink Studio</b><small class="path">／　眼镜研发　／　工作模式</small><span class="sp"></span>${badge('离线原型 · 模拟 AI', 'soft')}${b('reset', '重置演示', 'plain')}</header><main>${nav()}<article><div class="content">${!s.custom && !current() ? startPage() : s.custom && !cfg() ? welcome() : board(s.custom ? mode().demo : current())}</div></article>${panel()}</main>`
+        if (keep) $('article').scrollTop = y
+        const logView = $('.log')
+        if (logView) logView.scrollTop = logView.scrollHeight
+        save()
+      }
+
+      const valid = (j, i) => !quote(j.c) || (j.rows[i][1] <= j.price && j.rows[i][2] <= j.days)
+      const eligible = (j) => j.rows.map((_, i) => i).filter((i) => valid(j, i))
+      const emptyResult = (j) => quote(j.c) && !eligible(j).length
+      const ready = (j) =>
+        emptyResult(j)
+          ? !!j.noMatch?.trim()
+          : j.chosen.length > 0 &&
+            j.chosen.every(
+              (i) =>
+                valid(j, i) &&
+                !j.recheck[i] &&
+                (!j.c.required || j.notes[i]?.trim()) &&
+                j.c.fields.every((f) => !f.required || j.values[i + '-' + f.label]?.trim()),
+            )
+      function rank(j) {
+        const p = j.c.priority === 'days' ? 2 : 1
+        return eligible(j).sort(
+          (a, b) => j.rows[a][p] - j.rows[b][p] || j.rows[a][3 - p] - j.rows[b][3 - p],
+        )
+      }
+      function why(j, i) {
+        const p = j.c.priority === 'days' ? 2 : 1,
+          ids = rank(j)
+        if (!valid(j, i)) return '不符合本轮要求。'
+        if (j.rows[i][p] !== j.rows[ids[0]][p]) return '满足本轮两个上限。'
+        return (
+          '符合预算和交期，' +
+          (ids.filter((n) => j.rows[n][p] === j.rows[i][p]).length > 1 ? '并列' : '') +
+          (p === 2 ? '交期最短' : '单价最低') +
+          '。'
+        )
+      }
+      function updateLimits(j, price, days, forced = false) {
+        if (!forced && j.price === price && j.days === days) return false
+        Object.assign(j, { price, days, advice: null, noMatch: '' })
+        j.chosen = j.chosen.filter((i) => valid(j, i))
+        for (let i = 0; i < j.rows.length; i++) {
+          if (j.auto[i]) j.notes[i] = valid(j, i) ? why(j, i) : ''
+          if (
+            (!j.auto[i] && j.notes[i]?.trim()) ||
+            j.c.fields.some((f) => j.values[i + '-' + f.label]?.trim())
+          )
+            j.recheck[i] = true
+        }
+        return true
+      }
+      function addChoice(j, i, reason = false) {
+        if (!valid(j, i)) return
+        if (!j.chosen.includes(i)) j.chosen.push(i)
+        if (reason && !j.notes[i]?.trim()) {
+          j.auto[i] = true
+          j.notes[i] = why(j, i)
+        }
+      }
+      function graph(j) {
+        const xMax = Math.ceil((Math.max(j.days, ...j.rows.map((r) => r[2])) * 1.1) / 4) * 4,
+          yMax = Math.ceil((Math.max(j.price, ...j.rows.map((r) => r[1])) * 1.1) / 20) * 20
+        const x = (n) => 52 + (n / xMax) * 505,
+          y = (n) => 202 - (n / yMax) * 171,
+          limit = x(j.days),
+          top = y(j.price)
+        return `<svg viewBox="0 0 600 236" class="chart" aria-label="报价和交期。绿色区域满足两个上限">
+<rect x="52" y="${top}" width="${limit - 52}" height="${202 - top}" fill="#e8f8f3"/>
+${[0, 0.25, 0.5, 0.75, 1].map((i) => `<path d="M52 ${y(i * yMax)}H557M${x(i * xMax)} 31V202" stroke="#dde6ef" fill="none"/><text x="44" y="${y(i * yMax) + 4}" text-anchor="end" fill="#708198">${+(i * yMax).toFixed(1)}</text><text x="${x(i * xMax)}" y="221" text-anchor="middle" fill="#708198">${+(i * xMax).toFixed(1)}</text>`).join('')}
+<text x="8" y="16" fill="#5b6d82">单价 / 元</text><text x="495" y="16" fill="#5b6d82">交期 / 天 →</text>
+<path d="M52 ${top}H557M${limit} 31V202" stroke="#1e9a7c" stroke-dasharray="4 4" fill="none"/>
+${j.rows.map(([name, p, d], i) => `<g class="point" tabindex="0" role="button" aria-label="${esc(name)}" data-a="pick:${i}" transform="translate(${x(d)} ${y(p)})"><title>${esc(name)} · ¥${p} · ${d}天</title><circle r="13" stroke="white" stroke-width="2" fill="${j.chosen.includes(i) ? 'var(--accent)' : valid(j, i) ? '#158a70' : '#8294ac'}"/><text y="4" fill="white" text-anchor="middle">${i + 1}</text></g>`).join('')}</svg>`
+      }
+      function board(j) {
+        const c = j.c,
+          d = s.custom,
+          v = quote(c),
+          show = v && c.chart
+        let list = j.rows.map((_, i) => i)
+        if (c.group && !v) list.sort((a, b) => j.rows[a][1].localeCompare(j.rows[b][1]))
+        const line = (i) => {
+          const [name, p, days] = j.rows[i],
+            pick = j.chosen.includes(i)
+          return `<div class="item ${pick ? 'chosen' : ''}"><span class="num">${String(i + 1).padStart(2, '0')}</span><div class="desc"><strong>${esc(name)}</strong><span class="muted">${v ? (valid(j, i) ? '符合要求' : (p > j.price ? '超预算 ' : '') + (days > j.days ? '超交期' : '')) : esc(p)}</span></div>
+${v ? `<div class="stat">¥${p}<small>单价</small></div><div class="stat">${days} 天<small>交期</small></div>` : ''}
+${b('pick:' + i, pick ? '已选' : v ? '入围' : '保留', pick ? 'sel' : '', pick ? 'check' : '', !valid(j, i))}</div>
+${pick && j.recheck[i] ? '<div class="reviewBox">条件有变，请核对下方手填内容。' + b('recheck:' + i, '已重新核对', 'tiny', 'check') + '</div>' : ''}
+${pick ? `<label>${esc(c.field)} · ${c.required ? '必填' : '选填'}<input maxlength="300" data-note="${i}" placeholder="输入${esc(c.field)}" value="${esc(j.notes[i])}"></label>${c.fields.map((f) => `<label>${esc(f.label)} · ${f.required ? '必填' : '选填'}<input maxlength="150" data-extra="${esc(i + '-' + f.label)}" value="${esc(j.values[i + '-' + f.label])}"></label>`).join('')}` : ''}`
+        }
+        return `<div class="row"><h1>${esc(d ? c.name : j.title)}</h1>${badge('V' + c.rev + (d ? ' · 已启用' : ''), 'ok')}<span class="sp"></span>
+${d ? b('history', '版本', 'plain', 'clock') + b('new', '新建工作', 'primary', 'add') : b('custom', '定制模式', 'plain', 'spark')}</div>
+<div class="muted">${d ? '已加入本项目 · 调整后立即生效' : esc(c.name) + '　／　' + esc(j.source)}</div>
+${d ? `<div class="hint row">${icon('check')}<span style="flex:1">${esc(c.desc)}</span>${b('undo', '撤销', 'link', 'undo')}</div>` : j.c.rev !== cfg()?.rev ? '<div class="hint">本工作继续使用 V' + c.rev + ' 的规则，后续定制不影响这件工作。</div>' : ''}
+${
+  j.report
+    ? '<div class="card"><div class="row">' +
+      badge('已确认', 'ok') +
+      '<span class="sp"></span>' +
+      b('download', '下载 Markdown', 'primary', 'down') +
+      '</div><pre>' +
+      esc(j.report) +
+      '</pre></div>'
+    : `
+<div class="card"><div class="row"><h2>${v ? '报价与交期' : c.kind === 'fit' ? '试戴访谈' : '资料评审'}</h2>${d ? badge('示例数据', 'soft') : badge(j.rows.length + ' 条资料', 'soft')}<span class="sp"></span>${d ? b('clear', '重置示例', 'plain tiny') : ''}</div>
+${d ? '<p class="muted">可直接操作。新建工作时重新选择资料，示例和勾选不会带入。</p>' : j.goal ? '<p>备注（未自动核验） · ' + esc(j.goal) + '</p>' : ''}
+${v ? `<div class="bar">${badge('≤ ¥' + j.price, 'soft')}${badge('≤ ' + j.days + ' 天', 'soft')}${badge(c.priority === 'days' ? '交期优先' : '低价优先', 'soft')}<span class="sp"></span><small>${j.rows.filter((r, i) => valid(j, i)).length} 家符合</small></div>${show ? graph(j) : ''}` : ''}
+${list.map((i, n) => (!v && c.group && (n === 0 || j.rows[list[n - 1]][1] !== j.rows[i][1]) ? '<div class="bar">' + badge(esc(j.rows[i][1])) + '</div>' : '') + line(i)).join('')}
+</div>
+${emptyResult(j) ? `<div class="card"><h2>本轮无合格项</h2><p class="muted">所有报价至少有一项超出上限。可保留原要求，记录原因后交付零入围报告。</p><label>无合格项原因 · 必填<textarea id="noMatch" maxlength="300" rows="2" placeholder="例如，三家报价均超出本轮预算">${esc(j.noMatch)}</textarea></label></div>` : ''}
+<div class="card"><div class="row">${face('file')}<div class="sp"><b>${esc(c.output)}</b><div class="muted">${emptyResult(j) ? '零入围 · 请填写原因' : `已选 ${j.chosen.length} 项 · ${esc(c.field)}${c.required ? '必填' : '选填'}${c.fields.map((f) => ' · ' + esc(f.label) + (f.required ? '必填' : '选填')).join('')}`}</div></div>
+${b('finish', d ? '查看示例成果' : '确认成果', 'primary', '', !ready(j))}</div></div>
+${d ? '<p class="muted">修改规则可直接告诉定制 AI。' + (c.kind === 'general' ? '原始要求 · ' + esc(c.brief) : '') + '</p>' : ''}`
+}
+`
+      }
+      function pick(j, i) {
+        if (!valid(j, i)) {
+          say('该报价超出本次要求，不能入围。')
+          return
+        }
+        if (j.chosen.includes(i)) j.chosen = j.chosen.filter((n) => n !== i)
+        else addChoice(j, i, j.advice === i)
+      }
+      function assist(q) {
+        const j = current(),
+          v = quote(j.c)
+        if (j.report) return
+        const t = q
+          .trim()
+          .replace(/[。！!]+$/, '')
+          .replace(/^请/, '')
+        if (/以后|默认|每次|所有工作/.test(t))
+          return log(q, '没有改动。请切到定制模式修改以后的默认规则。')
+        if (v) {
+          const parsed = limits(splitClauses(t))
+          if (parsed.error) return log(q, '没有改动。' + parsed.error)
+          if (Object.keys(parsed.found).length) {
+            if (parsed.rest.length) return log(q, '未改动。请把上限和其他要求分开发送。')
+            const before = j.chosen.length
+            if (!updateLimits(j, parsed.found.price ?? j.price, parsed.found.days ?? j.days))
+              return log(q, '本次上限没有变化。')
+            return log(
+              q,
+              '仅本次生效 · ¥' +
+                j.price +
+                ' / ' +
+                j.days +
+                ' 天。已重新筛选，移出 ' +
+                (before - j.chosen.length) +
+                ' 家。AI 理由已重算，原有手填内容请重新核对。',
+            )
+          }
+          const ids = rank(j)
+          if (
+            /^(?:列出|查看|显示|筛选)(?:所有|全部)?(?:符合(?:条件|要求)的)?(?:厂家|供应商|候选)$/.test(
+              t,
+            )
+          ) {
+            return log(
+              q,
+              ids.length
+                ? '符合条件的有 ' +
+                    ids
+                      .map(
+                        (i) => j.rows[i][0] + '（¥' + j.rows[i][1] + '，' + j.rows[i][2] + ' 天）',
+                      )
+                      .join('、') +
+                    '。未改变入围名单。'
+                : '本轮无合格项。可以填写原因后交付。',
+            )
+          }
+          if (/^(?:帮我)?推荐(?:一家|一个)?(?:符合(?:要求|条件)的)?(?:供应商|厂家)?$/.test(t)) {
+            if (!ids.length) return log(q, '本轮无合格项。请在左侧填写原因后交付。')
+            j.advice = ids[0]
+            const r = j.rows[j.advice]
+            return log(
+              q,
+              '推荐 ' +
+                r[0] +
+                '，¥' +
+                r[1] +
+                '，' +
+                r[2] +
+                ' 天。' +
+                why(j, j.advice) +
+                '请自行决定是否加入。',
+            )
+          }
+          if (
+            /^(?:加入|选中|选择)(?:所有|全部)(?:符合(?:要求|条件)的)?(?:供应商|厂家|记录)?$/.test(t)
+          ) {
+            ids.forEach((i) => addChoice(j, i, true))
+            return log(q, '已选择 ' + ids.length + ' 家符合要求的厂家。')
+          }
+        }
+        if (t === '清空选择') {
+          j.chosen = []
+          return log(q, '已清空选择，填写的内容仍保留。')
+        }
+        const match = t.match(/^选中第\s*(\d+)\s*条$/)
+        if (match) {
+          const i = Number(match[1]) - 1
+          if (!eligible(j).includes(i)) return log(q, '没有这条记录，或它不符合条件。')
+          addChoice(j, i, v && j.advice === i)
+          return log(q, '已选中第 ' + (i + 1) + ' 条。')
+        }
+        if (!v && /^(选中全部记录|为选中项整理建议)$/.test(t)) {
+          if (t === '选中全部记录') j.chosen = eligible(j)
+          else
+            for (const i of j.chosen)
+              if (!j.notes[i]?.trim())
+                j.notes[i] = '跟进「' + j.rows[i][1] + '」，复核第 ' + (i + 1) + ' 条记录。'
+          return log(
+            q,
+            j.chosen.length
+              ? '已整理 ' + j.chosen.length + ' 项，请逐条核对。'
+              : '请先保留至少一条记录。',
+          )
+        }
+        log(q, '未改动。请用快捷要求，或说「选中第 1 条」。调整默认规则请切到定制模式。')
+      }
+      function result(j) {
+        return [
+          '# ' + j.c.output,
+          '',
+          '工作 · ' + (j.title || '示例数据'),
+          '模式 · ' + j.c.name + ' V' + j.c.rev,
+          '资料 · ' + (j.source || '示例'),
+          j.goal ? '备注（未自动核验） · ' + j.goal : '',
+          quote(j.c)
+            ? '上限 ¥' +
+              j.price +
+              ' / ' +
+              j.days +
+              ' 天 · ' +
+              (j.c.priority === 'days' ? '交期优先' : '低价优先')
+            : '',
+          '',
+          ...(emptyResult(j)
+            ? [
+                '## 本轮无合格项',
+                '原因 · ' + j.noMatch.trim(),
+                ...j.rows.map(
+                  ([name, p, d]) =>
+                    '- ' +
+                    name +
+                    ' · ¥' +
+                    p +
+                    ' / ' +
+                    d +
+                    ' 天 · ' +
+                    [p > j.price ? '超预算' : '', d > j.days ? '超交期' : '']
+                      .filter(Boolean)
+                      .join('、'),
+                ),
+              ]
+            : []),
+          ...j.chosen.map(
+            (i) =>
+              '## ' +
+              j.rows[i][0] +
+              '\n原始记录 ' +
+              (i + 1) +
+              ' · ' +
+              (quote(j.c) ? '¥' + j.rows[i][1] + ' / ' + j.rows[i][2] + ' 天' : j.rows[i][1]) +
+              (j.notes[i]?.trim()
+                ? '\n' + j.c.field + ' · ' + (j.auto[i] ? why(j, i) : j.notes[i])
+                : '') +
+              j.c.fields
+                .map((f) =>
+                  j.values[i + '-' + f.label]?.trim()
+                    ? '\n' + f.label + ' · ' + j.values[i + '-' + f.label]
+                    : '',
+                )
+                .join('') +
+              '\n',
+          ),
+        ].join('\n')
+      }
+
+      function materials(c) {
+        return quote(c)
+          ? [
+              ['北辰零件.csv', '北辰零件,83,9'],
+              ['川屿精工.csv', '川屿精工,89,7'],
+              ['青岩制造.csv', '青岩制造,105,5'],
+            ]
+          : c.kind === 'fit'
+            ? [
+                ['访谈 A.txt', '左耳后有压迫感,镜腿'],
+                ['访谈 B.txt', '低头时镜框往下滑,鼻托'],
+                ['访谈 C.txt', '右耳后磨红了,镜腿'],
+              ]
+            : [
+                ['会议记录 A.txt', '整理本周问题,待跟进'],
+                ['会议记录 B.txt', '周五前与团队核对,待跟进'],
+                ['备忘 C.txt', '保存参考资料,归档'],
+              ]
+      }
+      function createForm() {
+        const c = cfg(),
+          v = quote(c)
+        modal(
+          head('新建工作') +
+            `<p>${badge(esc(c.name) + ' · V' + c.rev)}　<small>本次独立使用以下资料</small></p>
+<form id="newJob"><label>工作名称<input id="title" maxlength="64" required value="${esc((v ? '镜架打样比选' : c.name) + ' · 第 ' + (mode().jobs.length + 1) + ' 轮')}"></label>
+<b>选择资料</b> <small>模拟项目文件，或直接粘贴</small><div class="opts">
+${materials(c)
+  .map(
+    ([file, row], i) =>
+      `<label><input type="checkbox" value="${i}"><span>${file}　<small>${esc(row.replaceAll(',', ' / '))}</small></span></label>`,
+  )
+  .join('')}</div>
+<label>粘贴内容 · ${v ? '每行填厂家、单价、天数，用逗号隔开' : '每行一条，可用逗号附上类别'}<textarea id="extra" maxlength="4500" rows="2" placeholder="${v ? '海风工厂,88,6' : '整理反馈,待跟进'}"></textarea></label>
+${v ? `<div class="fields"><label>单价上限（元）<input inputmode="decimal" id="price" required value="${c.price}"></label><label>交期上限（天）<input inputmode="numeric" required id="days" value="${c.days}"></label></div>` : ''}
+<label>本次要求（选填）<input id="goal" maxlength="240" placeholder="${v ? '例如，交期不得超过 7 天' : '例如，重点标记需要再次确认的内容'}"></label>
+<small>${v ? '单价和交期按上限筛选。其他文字仅作备注，不参与自动核验。' : '文字要求仅作备注，交付前请自行核对。'}</small><div class="error" role="alert" id="err"></div><footer class="bottom">${b('all', '全选示例', 'plain')}<span class="sp"></span><button class="primary" type="submit">创建并开始工作</button></footer></form>`,
+        )
+        $('#newJob').oninput = () => {
+          $('#err').textContent = ''
+        }
+        $('#newJob').onsubmit = (ev) => {
+          ev.preventDefault()
+          const picked = [...dlg.querySelectorAll('input[type=checkbox]:checked')].map(
+            (x) => materials(c)[+x.value],
+          )
+          const extra = $('#extra')
+            .value.split(/\r?\n/)
+            .map((t) => t.trim())
+            .filter(Boolean)
+          const lines = [...picked.map((p) => p[1]), ...extra]
+          const title = $('#title').value.trim(),
+            error = (x) => ($('#err').textContent = x)
+          if (!title) return error('请填写工作名称。')
+          if (!lines.length || lines.length > 30) return error('请选取或粘贴 1 至 30 条资料。')
+          let goal = $('#goal').value.trim(),
+            price,
+            days
+          if (v) {
+            price = numberOf($('#price').value, 'price')
+            days = numberOf($('#days').value, 'days')
+            if (!price || !days) return error(limitHelp)
+            if (consult(goal)) return error('要求中有疑问或否定，请明确填写要执行的上限。')
+            const parsed = limits(splitClauses(goal))
+            if (parsed.error) return error(parsed.error)
+            if (
+              parsed.rest.some((t) =>
+                /不得|不超|禁止|必须|至少|最多|上限|不能|只选|以内|不高于|低于|以上|以下|优先/.test(
+                  t,
+                ),
+              )
+            )
+              return error('有未识别的限制。请在上方填写数值上限，删除或改写其他限制后再创建。')
+            const f = parsed.found
+            if ((f.price && f.price !== price) || (f.days && f.days !== days)) {
+              error('文字要求与上限不一致。请修改要求，或同步到表单再创建。')
+              $('#err').insertAdjacentHTML(
+                'beforeend',
+                b(
+                  'syncGoal',
+                  '采用文字要求 · ¥' + (f.price ?? price) + ' / ' + (f.days ?? days) + ' 天',
+                  'tiny',
+                ),
+              )
+              $('[data-a=syncGoal]').onclick = () => {
+                $('#price').value = f.price ?? price
+                $('#days').value = f.days ?? days
+                error('已同步，请核对上限后创建。')
+              }
+              return
+            }
+            goal = parsed.rest.join('，')
+          }
+          const rows = []
+          for (const [i, l] of lines.entries()) {
+            const parts = l.split(v && l.includes('\t') ? /\t/ : /[,，\t]/).map((x) => x.trim())
+            if (
+              v &&
+              parts.length === 4 &&
+              /^\d{1,3}$/.test(parts[1]) &&
+              /^\d{3}(?:\.\d{1,2})?$/.test(parts[2])
+            )
+              parts.splice(1, 2, parts[1] + ',' + parts[2])
+            let [a, p, d, ...more] = parts
+            if (v) {
+              const amount = numberOf(p, 'price'),
+                duration = numberOf(d, 'days')
+              if (!a || more.length || !amount || !duration)
+                return error(
+                  '第 ' +
+                    (i + 1) +
+                    ' 条格式有误，请填写厂家、正数单价和整数天数。千分位金额请用制表符分列。',
+                )
+              rows.push([a, amount, duration])
+            } else rows.push([a && p && !d ? a : l, a && p && !d ? p : '未分类'])
+          }
+          const j = work(c, rows, title, goal, price, days)
+          j.source = [
+            ...picked.map((p) => p[0]),
+            ...(extra.length ? ['粘贴 ' + extra.length + ' 条'] : []),
+          ].join('、')
+          const m = mode()
+          m.jobs.push(j)
+          m.ji = m.jobs.length - 1
+          s.custom = false
+          dlg.close()
+          render()
+          say('已新建独立工作 · V' + c.rev)
+        }
+      }
+      function history() {
+        const m = mode()
+        modal(
+          head('模式版本') +
+            '<p class="muted">恢复只影响之后新建的工作。通用基础版会保留历史和已有工作。</p>' +
+            m.vs
+              .map(
+                (c, i) =>
+                  '<div class="item"><div class="sp"><b>V' +
+                  c.rev +
+                  ' · ' +
+                  esc(c.name) +
+                  '</b><div class="muted">' +
+                  esc(c.desc) +
+                  '</div></div>' +
+                  (m.at === i ? badge('正在使用', 'ok') : b('restore:' + i, '恢复')) +
+                  '</div>',
+              )
+              .reverse()
+              .join('') +
+            '<hr>' +
+            b('restore:-1', '切回通用基础版', 'full'),
+        )
+      }
+      function send(q) {
+        q = q.trim()
+        if (!q) {
+          $('#message')?.focus()
+          return
+        }
+        if (consult(q))
+          log(
+            q,
+            '仅讨论，未更改任何设置或选择。' +
+              (s.custom
+                ? cfg()
+                  ? '当前使用 V' + cfg().rev + '。'
+                  : '从「创建」开始即可新建模式。'
+                : quote(current().c)
+                  ? '当前上限 ¥' + current().price + ' / ' + current().days + ' 天。'
+                  : ''),
+          )
+        else if (s.custom) customize(q)
+        else assist(q)
+        render()
+      }
+      document.addEventListener('input', (ev) => {
+        const t = ev.target
+        if (t.id === 'noMatch') {
+          const j = s.custom ? mode().demo : current()
+          j.noMatch = t.value
+          $('[data-a=finish]').disabled = !ready(j)
+          save()
+        }
+        if (t.id === 'message') {
+          chat().draft = t.value
+          save()
+        }
+        if (t.dataset.extra !== undefined) {
+          const j = s.custom ? mode().demo : current()
+          j.values[t.dataset.extra] = t.value
+          $('[data-a=finish]').disabled = !ready(j)
+          save()
+        }
+        if (t.dataset.note !== undefined) {
+          const j = s.custom ? mode().demo : current()
+          j.auto[t.dataset.note] = false
+          j.notes[+t.dataset.note] = t.value
+          $('[data-a=finish]').disabled = !ready(j)
+          save()
+        }
+      })
+      document.addEventListener('keydown', (ev) => {
+        if (ev.isComposing) return
+        if (ev.target.id === 'message' && ev.key === 'Enter' && !ev.shiftKey) {
+          ev.preventDefault()
+          send(ev.target.value)
+        }
+        if (ev.target.matches('.point') && ['Enter', ' '].includes(ev.key)) {
+          ev.preventDefault()
+          ev.target.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        }
+      })
+      document.addEventListener('click', (ev) => {
+        const el = ev.target.closest('[data-a]')
+        if (!el) return
+        const [k, index] = el.dataset.a.split(':'),
+          i = +index,
+          m = mode(),
+          j = s.custom ? m.demo : current(),
+          c = cfg()
+        if (k === 'close') return dlg.close()
+        if (k === 'reset')
+          return modal(
+            head('重置演示？') +
+              '<p>将清除当前标签页中创建的模式、对话和工作。</p><div class="bottom">' +
+              b('close', '取消') +
+              b('confirmReset', '重置', 'primary') +
+              '</div>',
+          )
+        if (k === 'confirmReset') {
+          s = init()
+          dlg.close()
+        }
+        if (k === 'add') {
+          let n = s.modes.findIndex((x) => !x.vs.length)
+          if (n < 0) {
+            s.modes.push(empty())
+            n = s.modes.length - 1
+          }
+          s.mi = n
+          s.custom = true
+        }
+        if (k === 'custom') s.custom = true
+        if (k === 'work') {
+          if (current()) s.custom = false
+          else if (c) return createForm()
+          else return say('先在定制模式描述需求，再新建第一件工作。')
+        }
+        if (k === 'mode') {
+          s.mi = i
+          s.custom = !mode().vs.length
+        }
+        if (k === 'job') {
+          m.ji = i
+          s.custom = false
+        }
+        if (k === 'buy' || k === 'fit') return send(k === 'buy' ? buy : review)
+        if (k === 'suggest') return send(s.custom && !c ? [buy, review][i] : actions(c)[i])
+        if (k === 'send') return send($('#message').value)
+        if (k === 'new') {
+          if (dlg.open) dlg.close()
+          return createForm()
+        }
+        if (k === 'syncGoal') return
+        if (k === 'all') {
+          const boxes = [...dlg.querySelectorAll('input[type=checkbox]')],
+            on = boxes.some((x) => !x.checked)
+          boxes.forEach((x) => (x.checked = on))
+          el.textContent = on ? '取消全选' : '全选示例'
+          return
+        }
+        if (k === 'history') return history()
+        if (k === 'undo' || k === 'restore') {
+          const n = k === 'undo' ? c.parent : i
+          useVersion(n)
+          dlg.close()
+          m.chat.log.push([
+            k === 'undo' ? '撤销上次定制' : '恢复版本',
+            n < 0
+              ? '已回到通用基础版，原有工作和版本已保留。'
+              : '已切到 V' + cfg().rev + '。旧工作不变。',
+          ])
+        }
+        if (k === 'recheck') {
+          delete j.recheck[i]
+          render(true)
+          return
+        }
+        if (k === 'accept' && !s.custom && j.advice != null && !j.report) {
+          addChoice(j, j.advice, true)
+          log('加入入围名单', '已加入 ' + j.rows[j.advice][0] + '。可在工作区核对理由。')
+          render(true)
+          return
+        }
+        if (k === 'pick') {
+          pick(j, i)
+          render(true)
+          return
+        }
+        if (k === 'clear') m.demo = work(c, draftRows(c))
+        if (k === 'finish' && ready(j)) {
+          return modal(
+            head(s.custom ? '示例成果' : '核对本次成果') +
+              '<pre>' +
+              esc(result(j)) +
+              '</pre><div class="bottom">' +
+              b('close', '返回修改') +
+              (s.custom
+                ? b('new', '新建工作', 'primary', 'add')
+                : b('lock', '确认并保存到本次工作', 'primary', 'check')) +
+              '</div>',
+          )
+        }
+        if (k === 'lock' && !s.custom && ready(j)) {
+          j.report = result(j)
+          dlg.close()
+        }
+        if (k === 'download' && j.report) {
+          const a = document.createElement('a')
+          a.href = URL.createObjectURL(
+            new Blob([j.report], { type: 'text/markdown;charset=utf-8' }),
+          )
+          a.download = j.title + '.md'
+          a.click()
+          setTimeout(() => URL.revokeObjectURL(a.href), 3000)
+          return
+        }
+        render()
+      })
+      for (const m of s.modes) {
+        for (const j of [...m.jobs, m.demo].filter(Boolean)) {
+          if (!j.auto) {
+            j.auto = {}
+            j.recheck = {}
+            j.noMatch = ''
+            if (!j.report && quote(j.c)) updateLimits(j, j.price, j.days, true)
+          }
+        }
+      }
+      render()
+    </script>
+  </body>
+</html>
