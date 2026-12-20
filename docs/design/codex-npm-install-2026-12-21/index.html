@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+  />
+  <title>Studio · npm 安装确认原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #e2e6ec;
+      background: #141619;
+      font:
+        14px/1.65 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      color-scheme: dark;
+    }
+    main {
+      max-width: 780px;
+      margin: clamp(12px, 5vh, 64px) auto;
+      padding: 0 16px;
+    }
+    header,
+    footer,
+    .row,
+    .actions,
+    .preview {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header,
+    footer,
+    .preview {
+      justify-content: space-between;
+    }
+    .preview {
+      color: #adb7c3;
+      font-size: 13px;
+      margin-bottom: 14px;
+    }
+    button,
+    select {
+      background: #292e34;
+      border: 1px solid #424950;
+      color: #d9dfe6;
+      font: inherit;
+      padding: 6px 13px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover {
+      filter: brightness(1.16);
+    }
+    :focus-visible {
+      outline: 2px solid #8ec9ff;
+      outline-offset: 3px;
+    }
+    section {
+      border: 1px solid #363c42;
+      border-radius: 12px;
+      overflow: hidden;
+      background: #1a1d20;
+    }
+    header,
+    footer {
+      padding: 12px 20px;
+      background: #202428;
+      font-size: 13px;
+    }
+    header {
+      border-bottom: 1px solid #33383e;
+    }
+    footer {
+      border-top: 1px solid #33383e;
+    }
+    small,
+    footer,
+    dt,
+    .sub {
+      color: #a8b2bf;
+      font-size: 13px;
+    }
+    article {
+      padding: 22px;
+    }
+    .user {
+      background: #2c3339;
+      padding: 9px 14px;
+      border-radius: 12px 12px 3px 12px;
+      width: fit-content;
+      max-width: 92%;
+      margin: 0 0 22px auto;
+    }
+    svg {
+      width: 18px;
+      height: 18px;
+      stroke: #92cdfb;
+      fill: none;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    p {
+      margin: 8px 0 14px;
+    }
+    .card {
+      border: 1px solid #444b54;
+      border-radius: 9px;
+      background: #202429;
+      padding: 17px 19px;
+    }
+    h1 {
+      font-size: 16px;
+      margin: 0 0 13px;
+      line-height: 1.5;
+    }
+    #state {
+      color: #f6cd84;
+    }
+    #state.good {
+      color: #89dfb6;
+    }
+    #state.bad {
+      color: #ffa294;
+    }
+    dl {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 7px 20px;
+      margin: 0;
+    }
+    dd {
+      margin: 0;
+      overflow-wrap: anywhere;
+      min-width: 0;
+    }
+    code {
+      font:
+        13px/1.6 ui-monospace,
+        monospace;
+      color: #c5dff9;
+      overflow-wrap: anywhere;
+    }
+    details {
+      font-size: 13px;
+      color: #b2cce8;
+      margin: 10px 0;
+    }
+    summary {
+      cursor: pointer;
+      width: fit-content;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      color: #cbd3dc;
+      padding: 10px 12px;
+      background: #181b1f;
+      border-radius: 6px;
+      font-size: 12px;
+    }
+    #notice {
+      margin: 14px 0 0;
+      padding-top: 13px;
+      border-top: 1px solid #383e46;
+    }
+    .actions {
+      margin-top: 16px;
+      justify-content: flex-end;
+    }
+    .primary {
+      background: #9ad2ff;
+      color: #112032;
+      border-color: #9ad2ff;
+      font-weight: 600;
+    }
+    .muted {
+      color: #b0bbc8;
+    }
+    #panel p {
+      margin: 6px 0;
+    }
+    #panel p:last-child {
+      margin-bottom: 0;
+    }
+    #panel:focus {
+      outline: none;
+    }
+    #panel .done {
+      color: #8dddb6;
+    }
+    #panel .fail {
+      color: #ffac9e;
+    }
+    @media (max-width: 520px) {
+      main {
+        padding: 0 9px;
+      }
+      article,
+      .card,
+      header,
+      footer {
+        padding: 13px;
+      }
+      dl {
+        gap: 7px 10px;
+      }
+      select {
+        max-width: 100%;
+      }
+      .preview {
+        gap: 6px;
+      }
+      .actions {
+        gap: 6px;
+      }
+      button,
+      select {
+        padding: 6px 9px;
+      }
+      .user {
+        max-width: 100%;
+      }
+    }
+  </style>
+  <main>
+    <div class="preview">
+      <strong>交互原型 · 仅模拟，不联网、不写文件</strong>
+      <div class="row">
+        <select aria-label="模拟场景" id="scenario">
+          <option value="ok">安装和测试成功</option>
+          <option value="changed">确认前锁文件变化</option>
+          <option value="download">下载校验失败</option>
+          <option value="install">离线安装失败</option>
+          <option value="jest">安装成功，测试失败</option>
+          <option value="private">含私有源依赖</option></select
+        ><button id="reset">重置</button>
+      </div>
+    </div>
+    <section>
+      <header>
+        <strong>agent　/　运行项目测试</strong><small>本机 Codex · 自动（AI 自评）</small>
+      </header>
+      <article>
+        <div class="user">按锁文件安装依赖，跳过安装脚本，然后跑 Jest。</div>
+        <div class="row">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="4" y="7" width="16" height="13" rx="3" />
+            <path d="M12 3v4M9 12v2m6-2v2M1 12v3m22-3v3M10 17h4" /></svg
+          ><strong>助手</strong>
+        </div>
+        <p id="intro"></p>
+        <div class="card">
+          <h1 id="state"></h1>
+          <dl>
+            <dt>工作目录</dt>
+            <dd><code>~/Desktop/agent</code></dd>
+            <dt>下载范围</dt>
+            <dd id="source"></dd>
+            <dt>安装方式</dt>
+            <dd><code>npm ci --offline --ignore-scripts --no-audit --no-fund</code></dd>
+          </dl>
+          <details id="packages">
+            <summary>查看将发给包源的包名和版本</summary>
+            <pre>
+is-number@7.0.0
+is-odd@3.0.1
+is-odd → is-number@6.0.0</pre
+            >
+            测试工具已在示例环境中提供。包源会收到上述包的下载请求。
+          </details>
+          <div id="notice">
+            <div id="panel" tabindex="-1" aria-live="polite" aria-atomic="true"></div>
+          </div>
+        </div>
+      </article>
+      <footer><span>普通 Shell 命令仍禁止联网</span><span>全局权限保持不变</span></footer>
+    </section>
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id)
+    const scenario = el('scenario'),
+      panel = el('panel')
+    const actions =
+      '<div class="actions"><button data-action="stop">停止本轮</button><button data-action="deny">拒绝</button><button class="primary" data-action="allow">允许本次安装</button></div>'
+    const downloaded = '<p class="done">✓ 下载完成，3 个包的完整性校验通过。下载授权已结束。</p>'
+    const installed = '<p class="done">✓ 离线安装完成，退出码 0。未执行安装脚本。</p>'
+    function show(title, content, tone = '') {
+      el('state').textContent = title
+      el('state').className = tone
+      panel.innerHTML = content
+    }
+    function reset() {
+      const blocked = scenario.value === 'private'
+      el('packages').open = false
+      el('packages').hidden = blocked
+      el('source').innerHTML = blocked
+        ? '存在私有包源'
+        : '<code>registry.npmjs.org</code> · 仅锁文件中的 3 个包'
+      el('intro').textContent = blocked
+        ? '检查锁文件时发现私有包源，本次安装需要单独处理。'
+        : '本地缓存缺少 3 个包。你确认后，Studio 会先下载并校验，再断网安装。'
+      if (blocked)
+        show(
+          '暂不支持此包源',
+          '<p>未联网，未读取登录凭证，未改动依赖。请在可信的本地终端中核对私有源并安装，完成后回到对话继续测试。</p>',
+          'bad',
+        )
+      else
+        show(
+          '是否允许下载并重建依赖？',
+          '<p>安装会清空并重建 <code>node_modules</code>。若安装中断，依赖可能不完整。</p><p class="sub">仅本次有效。后续 Jest 测试按原权限单独执行。</p>' +
+            actions,
+        )
+    }
+    panel.addEventListener('click', (e) => {
+      const action = e.target.dataset.action
+      if (!action || !panel.contains(e.target)) return
+      const s = scenario.value
+      if (action === 'deny' || action === 'stop')
+        show(
+          action === 'deny' ? '你已拒绝本次安装' : '本轮已停止',
+          '<p>未下载，原依赖保留。Jest 未运行。</p>',
+        )
+      else if (action === 'allow') {
+        if (s === 'changed')
+          show(
+            '申请已失效',
+            '<p>等待期间 package-lock.json 已变化。未联网，原依赖保留。需重新核对清单并申请。</p>',
+            'bad',
+          )
+        else if (s === 'download')
+          show(
+            '下载校验失败',
+            '<p>is-odd 的摘要与锁文件不符，已丢弃本次缓存并结束下载授权。原依赖保留，Jest 未运行。</p>',
+            'bad',
+          )
+        else if (s === 'install')
+          show(
+            '离线安装失败',
+            downloaded +
+              '<p class="fail">npm 退出码 1 · 磁盘空间不足</p><p>原依赖可能已被部分清理。请释放空间后重新申请安装。Jest 未运行。</p>',
+            'bad',
+          )
+        else if (s === 'jest')
+          show(
+            '已安装依赖，测试失败',
+            downloaded +
+              installed +
+              '<p class="fail">Jest 退出码 1 · 1 项断言失败</p><p>可以直接检查失败用例，无需重新申请下载。</p>',
+            'bad',
+          )
+        else
+          show(
+            '依赖已安装，测试通过',
+            downloaded +
+              installed +
+              '<p class="done">✓ Jest 在原沙箱中运行，退出码 0，12 项测试通过。</p>',
+            'good',
+          )
+      }
+      panel.focus()
+    })
+    scenario.onchange = reset
+    el('reset').onclick = reset
+    reset()
+  </script>
+</html>
