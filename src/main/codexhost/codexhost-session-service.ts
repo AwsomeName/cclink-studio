@@ -884,6 +884,8 @@ export class CodexHostSessionService {
       if (heldElsewhere(text(thread['nativeSendError']))) throw busyElsewhere()
       await this.requireOwnCwd(session, thread)
       const external = session.harness !== 'codex' || thread['modelProvider'] === 'codexhost'
+      if (external && input.sameTurnOnly)
+        throw new CodexHostSessionError('STALE', '远端 AI 可能停止本轮，未发送队列消息')
       if (external && thread['codexhostSupportsStrictSteer'] !== true)
         throw new CodexHostSessionError('FAILED', '远端版本无法锁定目标任务，请升级 CodexHost')
       assertTarget()

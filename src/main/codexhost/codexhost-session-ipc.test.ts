@@ -74,7 +74,10 @@ it('limits steering to the selected CodexHost workspace, exact turn, epoch and p
   expect(() => interrupt([{ sessionId: 's' }])).toThrow()
   expect(() => interrupt([{ ...stop, epoch: '' }])).toThrow()
   expect(parse([input])).toEqual([input])
+  const queued = { ...input, sameTurnOnly: true }
+  expect(parse([queued])).toEqual([queued])
   for (const patch of [
+    { sameTurnOnly: false },
     { ref: { ...ref, transport: 'cclink' } },
     { turnId: '' },
     { epoch: undefined },

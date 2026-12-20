@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startTestHost, checkTestHost } from './agent-follow-up-host.mjs'
@@ -7,7 +7,9 @@ import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 // Isolated Electron using the selected local runtime. No Runtime stubs.
 // Default: stop and replace. --supplement: Cmd/Ctrl+Enter steers the same Run.
-const supplement = process.argv.includes('--supplement')
+// --queued: click the middle queue row, then send one paused row while idle.
+const queued = process.argv.includes('--queued')
+const supplement = queued || process.argv.includes('--supplement')
 const runtimeKind = process.argv.includes('--codex')
   ? 'codex'
   : process.argv.includes('--local-claude')
@@ -20,7 +22,8 @@ process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), '.studio-
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(43500 + Math.floor(Math.random() * 1000))
 const studio = createDevelopmentSmoke(import.meta.url, { requires: 'agent' })
 const { runDir } = studio
-const workspace = join(studio.home, 'workspace')
+// Studio resolves local workspace keys with realpath (macOS /var aliases /private/var).
+const workspace = join(await realpath(studio.home), 'workspace')
 console.log(JSON.stringify({ runDir, runtimeKind }))
 const userData = join(runDir, 'user-data')
 if (studio.offline) throw Error('Follow-up requires a live runtime')
@@ -74,6 +77,9 @@ try {
   async function checkLocal() {
     await page.evaluate(
       async ({ workspace, id, center, runtimeKind, editor }) => {
+        const { useAppPageStore } = await import('/src/stores/app-page-store.ts')
+        useAppPageStore.getState().showWorkbench()
+        await window.cclinkStudio.workspaceState.listLocalWorkspaces(null)
         const { openWorkspaceRef } =
           await import('/src/features/workspace-open/workspace-open-controller.ts')
         await openWorkspaceRef({ kind: 'local', path: workspace })
@@ -127,8 +133,19 @@ try {
     )
     await composer.fill('请只回复 QUEUE_B，不调用工具。')
     await composer.press('Enter')
+    const correction =
+      '补充当前任务：最终只回复 STEER_OK，不要回复 ORIGINAL_DONE，不要再调用新工具。'
+    if (queued) {
+      await composer.fill(correction)
+      await composer.press('Enter')
+    }
     await composer.fill('请只回复 QUEUE_C，不调用工具。')
     await composer.press('Enter')
+    const secondRow = () =>
+      composer
+        .locator('xpath=ancestor::*[@data-agent-command-conversation][1]/..')
+        .locator('.agent-message-queue li')
+        .nth(1)
     const readyDeadline = Date.now() + 60000
     let ready = false
     while (Date.now() < readyDeadline) {
@@ -160,12 +177,12 @@ try {
     assert(ready, 'Runtime supplement capability/tool boundary not reached')
     if (supplement) {
       await page.getByRole('button', { name: '暂停队列', exact: true }).click()
-      await composer.fill(
-        '补充当前任务：最终只回复 STEER_OK，不要回复 ORIGINAL_DONE，不要再调用新工具。',
-      )
-      await page.getByRole('button', { name: '更多发送方式' }).click()
-      await page.screenshot({ path: join(runDir, 'supplement-menu.png') })
-      await page.getByRole('button', { name: '更多发送方式' }).click()
+      await composer.fill(queued ? '操作期间继续输入的草稿' : correction)
+      if (!queued) {
+        await page.getByRole('button', { name: '更多发送方式' }).click()
+        await page.screenshot({ path: join(runDir, 'supplement-menu.png') })
+        await page.getByRole('button', { name: '更多发送方式' }).click()
+      }
       if (workbench) {
         const opened = await page.evaluate(
           async (id) =>
@@ -180,26 +197,33 @@ try {
         )
         await composer.waitFor({ timeout: 8000 })
         assert(
-          (await page.locator('.agent-message-queue:visible').last().locator('li').count()) === 2,
+          (await page.locator('.agent-message-queue:visible').last().locator('li').count()) ===
+            (queued ? 3 : 2),
           'Workbench queue is missing',
         )
       }
-      await composer.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter')
+      if (queued) {
+        const row = secondRow()
+        assert((await row.innerText()).includes('STEER_OK'), 'Wrong queue target')
+        await row.getByRole('button', { name: '立即发送' }).click({ timeout: 5000 })
+      } else await composer.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter')
     } else {
       await composer.fill('请只回复 REPLACEMENT_OK，不调用工具。')
       await page.getByRole('button', { name: '更多发送方式' }).click()
       await page.screenshot({ path: join(runDir, 'follow-up-menu.png') })
       await page.getByRole('button', { name: '停止并执行这条', exact: false }).click()
     }
-    await page.waitForFunction(
-      async (id) => {
-        const { useAgentStore } = await import('/src/stores/agent-store.ts')
-        return !useAgentStore.getState().conversations[id].input
-      },
-      id,
-      { timeout: 5000 },
-    )
-    await composer.fill('操作期间继续输入的草稿')
+    if (!queued) {
+      await page.waitForFunction(
+        async (id) => {
+          const { useAgentStore } = await import('/src/stores/agent-store.ts')
+          return !useAgentStore.getState().conversations[id].input
+        },
+        id,
+        { timeout: 5000 },
+      )
+      await composer.fill('操作期间继续输入的草稿')
+    }
     const replacementDeadline = Date.now() + 120000
     let complete = false
     while (Date.now() < replacementDeadline) {
@@ -285,6 +309,33 @@ try {
         'Replacement sent more than once',
       )
     }
+    if (queued) {
+      console.log('PASS original Run received middle row, draft and paused queue intact')
+      const row = secondRow()
+      assert((await row.innerText()).includes('QUEUE_C'), 'Wrong idle queue target')
+      await row.getByRole('button', { name: '立即发送' }).click({ timeout: 5000 })
+      await page.waitForFunction(
+        async (id) => {
+          const { useAgentStore } = await import('/src/stores/agent-store.ts')
+          const c = useAgentStore.getState().conversations[id]
+          return (
+            !c.loading &&
+            c.runStatus === 'completed' &&
+            c.queuedMessages.length === 1 &&
+            c.queuedMessages[0].content.includes('QUEUE_B') &&
+            c.messageQueuePauseReason &&
+            c.input === '操作期间继续输入的草稿' &&
+            c.messages.some((m) => m.role === 'assistant' && m.rawText?.trim() === 'QUEUE_C') &&
+            new Set(
+              window.followUpRunEvents.filter((e) => e.conversationId === id).map((e) => e.runId),
+            ).size === 2
+          )
+        },
+        id,
+        { timeout: 60000 },
+      )
+      console.log('PASS idle selection started one new Run and left the first row paused')
+    }
     await page.screenshot({
       path: join(runDir, supplement ? 'supplement-complete.png' : 'replacement-complete.png'),
     })
@@ -301,6 +352,11 @@ try {
       const { useAgentStore } = await import('/src/stores/agent-store.ts')
       const c = useAgentStore.getState().conversations[id]
       return {
+        active: useAgentStore.getState().activeConversationId,
+        composers: Array.from(
+          document.querySelectorAll('[data-agent-command-conversation]'),
+          (el) => el.dataset.agentCommandConversation,
+        ),
         host: document.querySelector('.chs-panel')?.innerText?.slice(-350),
         status: c?.runStatus,
         runtime: c?.runtimeBinding,

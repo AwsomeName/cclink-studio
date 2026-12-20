@@ -19,6 +19,8 @@ import type { RemoteWorkspaceRef } from '../workspace-ref'
 import type { TransientImageAttachment } from '../image-attachment'
 
 export interface CodexHostSteerInput extends Pick<AgentSupplementInput, 'messageId' | 'content'> {
+  /** Queue sends must never fall back to stopping and replacing the active turn. */
+  sameTurnOnly?: true
   ref: RemoteWorkspaceRef
   sessionId: string
   epoch: string

@@ -231,6 +231,7 @@ export function registerCodexHostSessionIpc(
           .object({
             ...turnTarget,
             ...supplementFields,
+            sameTurnOnly: z.literal(true).optional(),
           })
           .strict(),
       ),

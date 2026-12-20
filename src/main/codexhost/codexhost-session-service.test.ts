@@ -407,6 +407,18 @@ describe('CodexHostSessionService', () => {
     })
     expect(client.respond).not.toHaveBeenCalled()
   })
+  it('rejects queued corrections when a fresh snapshot shows a provider that can replace the turn', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'A' })
+    await service.readSession('th1')
+    client.chat.mockClear()
+    client.snapshot.mockResolvedValueOnce({
+      ...approvalSnapshot(),
+      thread: { modelProvider: 'codexhost', codexhostSupportsStrictSteer: true },
+    })
+    await expect(service.steer({ ...steer, sameTurnOnly: true })).rejects.toThrow('未发送队列消息')
+    expect(client.chat).not.toHaveBeenCalled()
+  })
   it('requires strict targeting on external hosts and distinguishes a confirmed replacement', async () => {
     service.setChatEnabled(MACHINE, true)
     await service.createSession({ ref, harness: 'antigravity', text: 'A' })

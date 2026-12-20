@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>待发送消息 · 立即发送</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: dark;
+        --muted: #a4a6a9;
+        --accent: #9ad6ff;
+        --border: #404143;
+      }
+      body {
+        margin: 0;
+        background: #131518;
+        color: #e6e8eb;
+        font:
+          13px/1.55 system-ui,
+          sans-serif;
+      }
+      main {
+        width: min(874px, 96%);
+        margin: 9vh auto;
+      }
+      header,
+      footer,
+      .line,
+      .buttons,
+      li,
+      .tools {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      header,
+      footer,
+      .line,
+      .tools {
+        justify-content: space-between;
+        flex-wrap: wrap;
+      }
+      header {
+        margin: 0 3px 16px;
+      }
+      h1 {
+        font-size: 17px;
+        font-weight: 550;
+        margin: 0;
+      }
+      select {
+        background: #24272a;
+        color: inherit;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 6px;
+      }
+      button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--muted);
+        padding: 4px 6px;
+        white-space: nowrap;
+      }
+      button:enabled:hover {
+        background: #ffffff10;
+        color: #fff;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+      }
+      article {
+        background: #1b1e21;
+        border: 1px solid #3c3f42;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      #history {
+        min-height: 143px;
+        max-height: 34vh;
+        overflow: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 20px;
+      }
+      .message {
+        align-self: flex-end;
+        max-width: 88%;
+        background: #303337;
+        border-radius: 12px;
+        padding: 9px 14px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      small,
+      footer,
+      .line,
+      .num,
+      .tools {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      small {
+        display: block;
+      }
+      #status {
+        margin-top: auto;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        color: #b7c2cd;
+        font-size: 12px;
+      }
+      #status::before {
+        content: '';
+        background: var(--accent);
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+      }
+      #panel {
+        border-top: 1px solid #3b3c3e;
+        padding: 5px 12px 12px;
+      }
+      #queue {
+        background: #2d2d2d;
+        border: 1px solid #404040;
+        border-radius: 8px;
+        padding: 8px 10px;
+        margin-bottom: 16px;
+      }
+      ol {
+        list-style: none;
+        padding: 0;
+        margin: 4px 0 0;
+        max-height: 198px;
+        overflow: auto;
+      }
+      li {
+        padding: 7px 0;
+      }
+      .num {
+        min-width: 15px;
+      }
+      .copy {
+        min-width: 0;
+        flex: 1;
+      }
+      .copy span {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      button.send {
+        color: var(--accent);
+        font-weight: 500;
+      }
+      button.send:enabled:hover {
+        background: #83caff1a;
+        color: #c8e9ff;
+      }
+      svg {
+        width: 14px;
+        height: 14px;
+      }
+      #reason {
+        color: #efc28d;
+        font-size: 12px;
+      }
+      #composer {
+        border: 1px solid #58636e;
+        border-radius: 9px;
+        background: #1d2125;
+        overflow: hidden;
+      }
+      #composer:focus-within {
+        border-color: var(--accent);
+      }
+      .tools {
+        padding: 8px 12px;
+        color: #94a5b5;
+      }
+      .tools b {
+        color: var(--accent);
+      }
+      meter {
+        width: 32px;
+        height: 8px;
+        vertical-align: middle;
+      }
+      textarea {
+        width: 100%;
+        background: none;
+        color: inherit;
+        display: block;
+        resize: vertical;
+        padding: 6px 13px;
+        border: 0;
+        font: inherit;
+        outline: 0;
+        min-height: 62px;
+      }
+      #enqueue {
+        background: #e0e3e6;
+        color: #1b1e21;
+        padding: 5px 11px;
+      }
+      footer {
+        padding: 12px 3px;
+      }
+      footer button {
+        color: var(--accent);
+      }
+      @media (max-width: 510px) {
+        main {
+          margin: 20px auto;
+        }
+        li {
+          flex-wrap: wrap;
+          align-items: baseline;
+        }
+        .buttons {
+          margin-left: auto;
+          justify-content: end;
+          width: 100%;
+        }
+        .copy span {
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
+        .tools {
+          font-size: 11px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>待发送消息</h1>
+        <div class="buttons">
+          <select id="scene" aria-label="切换示例">
+            <option value="one">当前任务执行中</option>
+            <option value="many">多条消息与草稿</option>
+            <option value="idle">空闲 · 队列已暂停</option>
+            <option value="error">模拟接收失败</option>
+            <option value="stop">需要停止当前任务</option>
+          </select>
+          <button id="reset">重置</button>
+        </div>
+      </header>
+      <article>
+        <div id="history" aria-live="polite"></div>
+        <div id="panel">
+          <section id="queue" aria-label="待发送消息">
+            <div class="line"><span id="count"></span><button id="pause"></button></div>
+            <div role="status" id="reason"></div>
+            <ol></ol>
+          </section>
+          <div id="composer">
+            <div class="tools">
+              <span><b>＠</b> 挂载文件、Tab 或任务资源</span
+              ><span><meter value=".13"></meter> 13% · 34k/258k</span>
+            </div>
+            <textarea
+              aria-label="消息草稿"
+              placeholder="Enter 加入队列 · Shift+Enter 换行"
+            ></textarea>
+            <div class="tools"><span>本机 Codex</span><button id="enqueue">加入队列</button></div>
+          </div>
+        </div>
+      </article>
+      <footer><span id="tip"></span><button id="add">＋ 添加示例消息</button></footer>
+      <small>交互原型 · 仅模拟接收结果，不连接 Agent。切换示例会清空本页修改。</small>
+    </main>
+    <script>
+      const $ = (selector) => document.querySelector(selector)
+      const scene = $('#scene'),
+        draft = $('textarea'),
+        historyBox = $('#history')
+      const examples = [
+        '哦哦，那直接说怎么清理吧',
+        '先列出可以安全删除的缓存。',
+        '最后给我一份检查清单。',
+      ]
+      let items, paused, pending, timer, running, reason, fail
+      function element(tag, text, cls = '') {
+        const el = document.createElement(tag)
+        el.className = cls
+        el.textContent = text
+        return el
+      }
+      function message(text, receipt) {
+        const bubble = element('div', text, 'message')
+        if (receipt) bubble.prepend(element('small', receipt))
+        historyBox.append(bubble)
+      }
+      function status(text) {
+        $('#status')?.remove()
+        const line = element('div', text)
+        line.id = 'status'
+        historyBox.append(line)
+        historyBox.scrollTop = historyBox.scrollHeight
+      }
+      function reset() {
+        clearTimeout(timer)
+        pending = null
+        running = scene.value !== 'idle'
+        paused = !running
+        reason = ''
+        fail = scene.value === 'error'
+        const many = !running || scene.value === 'many'
+        items = examples.slice(0, many ? 3 : 1).map((text) => ({ text }))
+        draft.value = many ? '这段草稿先留着。' : ''
+        historyBox.replaceChildren()
+        message('帮我看看有哪些文件占用了磁盘空间。')
+        status(running ? '正在检查磁盘占用…' : '本轮已结束')
+        $('.tools:last-child span').textContent =
+          scene.value === 'stop' ? '本机 Claude' : '本机 Codex'
+        render()
+      }
+      function action(label, title, disabled, handler) {
+        const button = element('button', label)
+        button.title = title
+        button.disabled = disabled
+        button.onclick = handler
+        return button
+      }
+      function send(item) {
+        if (pending || !items.includes(item)) return
+        const supplement = running
+        pending = item
+        reason = ''
+        render()
+        // This offline prototype simulates a receipt. Studio must wait for the execution provider.
+        timer = setTimeout(() => {
+          pending = null
+          if (fail) {
+            fail = false
+            paused = true
+            reason = '当前任务未接收这条消息。原文已保留，可以重试。'
+          } else {
+            items = items.filter((entry) => entry !== item)
+            if (!items.length) paused = false
+            message(item.text, supplement ? '补充当前任务 · 已接收' : '新一轮 · 已接收')
+            status(supplement ? '当前任务继续执行中…' : '正在执行新任务…')
+            running = true
+          }
+          render()
+        }, 1050)
+      }
+      function render() {
+        const unsupported = scene.value === 'stop'
+        const hint = unsupported
+          ? '当前会话需要先停止任务才能发送，无法直接补充。'
+          : running
+            ? '只将所选消息补充给当前任务，其他消息继续保持原顺序。'
+            : '用所选消息开始新一轮，其他消息保持暂停。'
+        $('#tip').textContent = hint
+        $('#queue').hidden = !items.length
+        $('#count').textContent = '待发送 · ' + items.length + ' 条' + (paused ? ' · 已暂停' : '')
+        $('#pause').textContent = paused ? '继续队列' : '暂停队列'
+        $('#pause').disabled = !!pending && paused
+        $('#reason').textContent = reason || (unsupported ? hint : '')
+        $('ol').replaceChildren()
+        items.forEach((item, index) => {
+          const row = element('li', '')
+          const copy = element('div', '', 'copy')
+          const text = element('span', item.text)
+          text.title = item.text
+          copy.append(text)
+          const group = element('div', '', 'buttons')
+          const busy = pending === item
+          const now = action(busy ? '等待接收…' : '立即发送', hint, !!pending || unsupported, () =>
+            send(item),
+          )
+          now.className = 'send'
+          if (!busy)
+            now.insertAdjacentHTML(
+              'afterbegin',
+              '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M14 2 9 14 6.8 9.2 2 7 14 2ZM6.8 9.2 14 2"/></svg>',
+            )
+          function remove(edit) {
+            items = items.filter((entry) => entry !== item)
+            if (!items.length) {
+              paused = false
+              reason = ''
+            }
+            if (edit) {
+              paused = true
+              draft.value = item.text
+              draft.focus()
+            }
+            render()
+          }
+          group.append(
+            now,
+            action(
+              '编辑',
+              draft.value ? '请先处理输入框中的草稿' : '移回输入框编辑',
+              busy || !!draft.value,
+              () => remove(true),
+            ),
+            action('删除', '只删除这一条', busy, () => remove(false)),
+          )
+          row.append(element('span', index + 1, 'num'), copy, group)
+          $('ol').append(row)
+        })
+        $('#enqueue').disabled = !draft.value.trim() || items.length >= 20
+        $('#add').disabled = items.length >= 20
+        $('#enqueue').textContent = !running && !items.length && !paused ? '发送' : '加入队列'
+      }
+      $('#pause').onclick = () => {
+        paused = !paused
+        if (!paused) reason = ''
+        if (!paused && !running) send(items[0])
+        else render()
+      }
+      $('#add').onclick = () => {
+        items.push({ text: examples[items.length % examples.length] })
+        render()
+      }
+      $('#enqueue').onclick = () => {
+        const immediate = !running && !items.length && !paused
+        items.push({ text: draft.value })
+        draft.value = ''
+        if (immediate) send(items[0])
+        else render()
+      }
+      draft.oninput = render
+      draft.onkeydown = (event) => {
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+          event.preventDefault()
+          $('#enqueue').click()
+        }
+      }
+      scene.onchange = $('#reset').onclick = reset
+      reset()
+    </script>
+  </body>
+</html>

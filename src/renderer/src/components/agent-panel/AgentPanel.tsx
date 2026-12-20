@@ -1314,7 +1314,9 @@ export function LocalAgentPanelController({
             ),
             restart: activeConversation.supplementViaRestart ? 'required' : undefined,
           },
-          queue: localMessageQueueModel(activeConversation),
+          queue: localMessageQueueModel(activeConversation, runController, (error) =>
+            showToast(error, 'error'),
+          ),
           textareaRef: inputRef,
           value: input,
           onChange: handleInputChange,

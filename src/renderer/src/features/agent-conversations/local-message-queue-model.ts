@@ -1,12 +1,30 @@
 import { useAgentStore } from '../../stores/agent-store'
 import type { AgentConversationState } from './conversation-state'
+import type { ConversationRunController } from './conversation-run-controller'
+import { queuedSendReason } from './follow-up-actions'
 import type { QueueFacts } from './queued-message-list'
 
-export function localMessageQueueModel(conversation: AgentConversationState): QueueFacts {
+export function localMessageQueueModel(
+  conversation: AgentConversationState,
+  controller: ConversationRunController,
+  onError: (error: string) => void,
+): QueueFacts {
   return {
     items: conversation.queuedMessages ?? [],
     pauseReason: conversation.messageQueuePauseReason,
     dispatchId: conversation.queuedMessageDispatchId,
+    sendNow: {
+      reason: (id) =>
+        queuedSendReason(
+          conversation,
+          conversation.queuedMessages?.find((item) => item.id === id),
+        ),
+      async send(id) {
+        const result = await controller.sendQueuedNow(id, conversation.activeRunId ?? null)
+        if (result.status === 'failed') onError(result.error)
+        if (result.status === 'ignored') onError('任务状态已变化，消息未发送，请核对队列')
+      },
+    },
     onEdit: (id) => useAgentStore.getState().editQueuedMessage(id, conversation.id),
     onRemove: (id) => useAgentStore.getState().removeQueuedMessage(id, conversation.id),
     onResume: () => useAgentStore.getState().setMessageQueuePauseReason(null, conversation.id),

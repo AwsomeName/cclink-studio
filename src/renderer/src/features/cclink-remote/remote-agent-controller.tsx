@@ -561,6 +561,15 @@ export function RemoteAgentController({
             items: queue?.items ?? [],
             pauseReason: pendingRemotePause(queue),
             dispatchId: queue?.dispatchId || (replying ? questionControl?.queuedMessageId : null),
+            sendNow: {
+              reason: () => (running ? '远程任务执行中，暂不支持直接补充' : null),
+              send: (id) => {
+                if (!running && canRespond())
+                  void useCclinkStore
+                    .getState()
+                    .dispatchRemoteMessage(remoteWorkspaceKey, undefined, id)
+              },
+            },
             reply: pendingQuestion
               ? {
                   canReply: (id) => {

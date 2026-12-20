@@ -1,5 +1,20 @@
 # 会话消息队列验收记录
 
+## 2026-12-21 · 立即发送
+
+在隔离 Studio 和真实本机 Codex 中验证侧栏和工作台会话。原任务运行中，按 Enter 依次排入 B、修改本轮回复要求的消息、C。暂停队列，输入一段草稿，点击第二条的「立即发送」。原轮收到补充并按要求回复 `STEER_OK`，只有一个运行 ID，B、C 仍按顺序暂停，草稿保留。工作台会话空闲后点击 C 的「立即发送」，只新增一轮并得到 `QUEUE_C`，B 仍暂停，草稿保留。
+
+```bash
+node scripts/agent-follow-up-smoke.mjs --codex --queued
+node scripts/agent-follow-up-smoke.mjs --codex --queued --workbench
+```
+
+单元测试覆盖回执乱序、重复点击、目标轮次变化、图片隔离、失败暂停、按原顺序继续和远程队列选中发送。将一条消息移回输入框编辑，再立即发送最后一条，编辑稿重新入队后仍需手动继续。若 CodexHost 最新快照显示远端可能停止并重开任务，主进程拒绝这次补充。
+
+Claude 验收遇到认证失败，CodexHost 未走到按钮验收，CCLink 未连接。以上通道均未完成真机验收。
+
+## 既有队列验收
+
 日期：2026-10-19（Asia/Shanghai）。范围与用户操作见[产品规格](../features/agent-message-queue.md)。
 
 ## 用户功能进度

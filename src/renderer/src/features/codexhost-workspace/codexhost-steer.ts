@@ -11,6 +11,7 @@ type Target = Extract<ContextTarget, { kind: 'codexhost-thread' }>
 export function codexHostSteerReason(
   target: Target,
   action: FollowUpAction = 'supplement',
+  queuedId?: string,
 ): string | null {
   const { workspaceKey, sessionId: id, turnId, epoch } = target
   const state = useCodexHostSessionStore.getState()
@@ -29,7 +30,13 @@ export function codexHostSteerReason(
   if (state.pendingActions[id]?.kind === 'stop') return '正在等待停止确认'
   if (state.pendingActions[id] || state.outboxes[id]?.dispatchId) return '正在发送上一条消息'
   const last = state.steering[id]
-  const draft = state.drafts[id] ?? EMPTY_DRAFT
+  const item = state.outboxes[id]?.items.find((entry) => entry.id === queuedId)
+  if (queuedId && (!item || action !== 'supplement' || state.outboxes[id]?.epoch !== epoch))
+    return '排队消息或会话已变化'
+  if (queuedId && view.session.harness !== 'codex') return '远端 AI 可能停止本轮，不能直接补充'
+  const draft = item
+    ? { text: item.content, images: item.pendingImages }
+    : (state.drafts[id] ?? EMPTY_DRAFT)
   return (
     imageImportBlockReason('codexhost:' + workspaceKey + ':' + id) ??
     followUpBlock({
@@ -49,8 +56,9 @@ export function codexHostSteerReason(
 export async function steerCodexHost(
   target: Target,
   action: FollowUpAction = 'supplement',
+  queuedId?: string,
 ): Promise<void> {
-  const reason = codexHostSteerReason(target, action)
+  const reason = codexHostSteerReason(target, action, queuedId)
   if (reason) throw new Error(reason)
   const ref = useWorkspaceStore.getState().activeWorkspaceRef
   const { sessionId: id, turnId, epoch } = target
@@ -65,15 +73,18 @@ export async function steerCodexHost(
   if (action === 'replace') return stopCodexHost({ sessionId: id, ref, turnId, epoch }, true)
   const store = useCodexHostSessionStore
   const current = store.getState()
-  const content = current.drafts[id].text.trim()
+  const item = current.outboxes[id]?.items.find((entry) => entry.id === queuedId)
+  const content = (item ? item.content : current.drafts[id].text).trim()
   const messageId = crypto.randomUUID()
   const pending = { turnId, epoch, content, messageId, status: 'pending' as const }
   store.setState({ steering: { ...current.steering, [id]: pending } })
-  current.updateDraft(id, () => EMPTY_DRAFT)
+  if (item) current.updateOutbox(id, (box) => ({ ...box, dispatchId: item.id }))
+  else current.updateDraft(id, () => EMPTY_DRAFT)
   const cancel = current.trackLocalSend(id, content)
   let result: CodexHostSteerResult
   try {
     const reply = await window.cclinkStudio.codexHostWorkspace.steer({
+      ...(item ? { sameTurnOnly: true } : {}),
       ref,
       sessionId: id,
       turnId,
@@ -89,7 +100,19 @@ export async function steerCodexHost(
   if (result.status !== 'received') cancel()
   if (state.steering[id] !== pending) return
   // A later draft belongs to the user. The notice keeps the original text if it cannot be restored.
-  if (result.status === 'rejected' && !state.drafts[id])
+  if (item && state.outboxes[id]?.dispatchId === item.id) {
+    state.updateOutbox(id, (box) => ({
+      ...box,
+      dispatchId: undefined,
+      items:
+        result.status === 'received'
+          ? box.items.filter((entry) => entry.id !== item.id)
+          : box.items,
+      pauseReason:
+        result.status === 'received' ? box.pauseReason : result.error || '补充未确认，请核对后继续',
+    }))
+  }
+  if (!item && result.status === 'rejected' && !state.drafts[id])
     state.updateDraft(id, () => current.drafts[id])
   if (state.outboxes[id] && (result.replacementTurnId || result.status === 'unknown'))
     state.updateOutbox(id, (box) => ({

@@ -66,6 +66,8 @@ export interface QueuedAgentMessage extends QueueMessage, PendingMessageResource
   contextKey: string
   /** Image bodies are transient; restored entries require reattachment. */
   missingImages?: boolean
+  /** Correlates a late supplement receipt with this exact waiting row. */
+  supplementMessageId?: string
 }
 
 export function conversationQueueContextKey(conversation: AgentConversationState): string {

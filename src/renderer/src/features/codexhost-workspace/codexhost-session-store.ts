@@ -106,7 +106,7 @@ interface CodexHostSessionState {
   outboxes: Record<string, Outbox>
   changeQueuedMessage(id: string, messageId: string, action: 'edit' | 'remove'): boolean
   updateOutbox(id: string, change: (box: Outbox) => Outbox): void
-  advance(id: string, resumeIfCurrent?: () => boolean): Promise<void>
+  advance(id: string, resumeIfCurrent?: () => boolean, selectedId?: string): Promise<void>
   workspaces: Record<string, WorkspaceEntry>
   syncNotices: Record<string, SyncNotice>
   views: Record<string, CodexHostSessionView>
@@ -460,12 +460,20 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       outboxes: withOutbox(state.outboxes, id, change(state.outboxes[id] ?? { items: [] })),
     }))
   },
-  async advance(id, resumeIfCurrent) {
+  async advance(id, resumeIfCurrent, selectedId) {
     const resume = Boolean(resumeIfCurrent)
     if (resumeIfCurrent && !resumeIfCurrent()) return
     const state = get()
     const box = state.outboxes[id]
     if (!box || (resume && state.pendingActions[id]?.kind === 'stop')) return
+    if (
+      selectedId &&
+      (!resume ||
+        box.replacement ||
+        state.pendingActions[id] ||
+        box.items.some((item) => item.afterCancellation))
+    )
+      return
     if (box.dispatchId || state.steering[id]?.status === 'pending') return
     const view = state.views[id]
     const pause = (pauseReason: string) => state.updateOutbox(id, (b) => ({ ...b, pauseReason }))
@@ -512,7 +520,14 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       if (items[0]?.afterCancellation?.phase !== 'ready')
         return pause('原任务停止未确认，消息已保留')
     }
-    const item = dispatchableHead(items, { paused: box.pauseReason, resume, sending: !!running })
+    if (
+      selectedId &&
+      (running || box.epoch !== view.epoch || (box.previousTurn && box.previousTurn === turnId))
+    )
+      return
+    const item = selectedId
+      ? items.find((entry) => entry.id === selectedId)
+      : dispatchableHead(items, { paused: box.pauseReason, resume, sending: !!running })
     if (!item && !running) return
     // A successful send may be followed by a snapshot of the preceding turn.
     if (!resume && box.previousTurn && box.previousTurn === turnId) return
@@ -539,7 +554,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       items: pauseReplacements(items, false),
       replacement: undefined,
       dispatchId: item.id,
-      pauseReason: replacement ? STOP_PAUSE : undefined,
+      pauseReason: selectedId ? b.pauseReason : replacement ? STOP_PAUSE : undefined,
     }))
     const cancel = state.trackLocalSend(id, item.content)
     try {
@@ -554,7 +569,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
             return (
               resumeIfCurrent() &&
               current?.dispatchId === item.id &&
-              !current.pauseReason &&
+              (selectedId ? current.pauseReason === box.pauseReason : !current.pauseReason) &&
               latest.views[id]?.epoch === view.epoch &&
               latest.links[view.session.machineId] === 'online'
             )
@@ -574,7 +589,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     if (get().outboxes[id]?.dispatchId !== item.id) return
     state.updateOutbox(id, (b) => ({
       ...b,
-      items: b.items.slice(1),
+      items: b.items.filter((entry) => entry.id !== item.id),
       dispatchId: undefined,
       turnId: undefined,
       previousTurn: turnId,

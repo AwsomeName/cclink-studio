@@ -38,7 +38,7 @@ import { workspaceRefKey } from '@shared/workspace-ref'
 import { conversationWorkspaceKey } from './conversation-workspace-state'
 import { browserTarget, openBrowserTabIds, pruneBrowserSnapshot } from './tab-mounts'
 import { isWorkspaceStateRestoring } from '../../utils/workspace-state'
-import { followUpUnavailableReason } from './follow-up-actions'
+import { followUpUnavailableReason, queuedSendReason } from './follow-up-actions'
 
 export type ConversationCommandIgnoreReason =
   | 'empty'
@@ -71,7 +71,7 @@ interface ConversationRunAgentApi {
 
 interface ConversationRunStore {
   updateHandoff: ReturnType<typeof useAgentStore.getState>['updateHandoff']
-  beginSupplement: (content: string, conversationId: string, runId: string) => string | null
+  beginSupplement: ReturnType<typeof useAgentStore.getState>['beginSupplement']
   finishSupplement: (
     messageId: string,
     result: import('@shared/agent-protocol').AgentSupplementResult,
@@ -144,6 +144,7 @@ export interface ConversationRunController {
     text: string,
     images?: AgentImageAttachment[],
   ) => Promise<ConversationCommandResult>
+  sendQueuedNow: (id: string, expectedRunId: string | null) => Promise<ConversationCommandResult>
   sendQueued: (item: QueuedAgentMessage) => Promise<ConversationCommandResult>
   abort: () => Promise<ConversationCommandResult>
   stopAndSend: (content: string) => Promise<ConversationCommandResult>
@@ -166,13 +167,17 @@ export function createConversationRunController({
   getStore = useAgentStore.getState,
   agentApi = getDefaultAgentApi(),
 }: ConversationRunControllerOptions): ConversationRunController {
+  type SendOptions = {
+    queued?: QueuedAgentMessage
+    selected?: boolean
+    textOnly?: boolean
+    reading?: { materials: string; label: string }
+    resume?: AgentImageAttachment[]
+  }
   const send = async (
     content: string,
-    queued?: QueuedAgentMessage,
-    forceQueue = false,
-    textOnly = false,
-    reading?: { materials: string; label: string },
-    resume?: AgentImageAttachment[],
+    { queued, selected, textOnly, reading, resume }: SendOptions,
+    forceQueue: boolean,
   ): Promise<ConversationCommandResult> => {
     const store = getStore()
     const current = store.conversations[conversationId]
@@ -211,7 +216,7 @@ export function createConversationRunController({
         return { status: 'failed', error: '远端接力只接受普通图文，请手动核对。' }
       return sendRemote(conversation, text)
     }
-    if (queued && conversation.queuedMessages?.[0]?.id !== queued.id)
+    if (queued && !selected && conversation.queuedMessages?.[0]?.id !== queued.id)
       return { status: 'ignored', reason: 'missing' }
     if (
       !resume &&
@@ -245,7 +250,7 @@ export function createConversationRunController({
     if (
       queued &&
       (queued.browserTargetLost ||
-        current?.queuedMessages?.[0]?.browserTargetLost ||
+        current?.queuedMessages?.find((item) => item.id === queued.id)?.browserTargetLost ||
         prepared.browserTargetLost)
     )
       return { status: 'failed', error: '排队消息的目标网页已关闭，请移回输入框核对后重新发送' }
@@ -332,9 +337,9 @@ export function createConversationRunController({
       ...conversation.mountedResources.filter(isTransientMount).map((resource) => resource.id),
     ]
     if (!queued) store.clearTransientResources(conversationId, consumedIds)
-    // The message now lives in the transcript. Runtimes may hold sendMessage open for the
-    // whole turn, so leave the queue now instead of showing it as "sending" until the run ends.
-    if (queued) {
+    // Auto-dispatch transfers the row to the transcript at launch. A manual selection
+    // stays locked in its original position until the provider confirms acceptance.
+    if (queued && !selected) {
       store.setQueuedMessageDispatchId(null, conversationId)
       store.removeQueuedMessage(queued.id, conversationId)
     }
@@ -475,13 +480,16 @@ export function createConversationRunController({
   }
   const guardedSend = async (
     content: string,
-    item?: QueuedAgentMessage,
-    textOnly = false,
-    reading?: { materials: string; label: string },
-    resume?: AgentImageAttachment[],
+    options: SendOptions,
   ): Promise<ConversationCommandResult> => {
+    const { queued: item, selected } = options
     // Enqueue remains available while an IPC acceptance is pending.
-    if (item && pendingSends.has(conversationId)) return { status: 'ignored', reason: 'busy' }
+    if (
+      item &&
+      (pendingSends.has(conversationId) ||
+        getStore().conversations[conversationId]?.queuedMessageDispatchId)
+    )
+      return { status: 'ignored', reason: 'busy' }
     const ownsGuard = !pendingSends.has(conversationId)
     let settle: (() => void) | undefined
     if (ownsGuard) {
@@ -495,54 +503,103 @@ export function createConversationRunController({
     }
     if (item) getStore().setQueuedMessageDispatchId(item.id, conversationId)
     try {
-      return await send(content, item, !ownsGuard, textOnly, reading, resume)
+      const result = await send(content, options, !ownsGuard)
+      if (
+        selected &&
+        item &&
+        getStore().conversations[conversationId]?.queuedMessageDispatchId === item.id
+      ) {
+        const store = getStore()
+        if (result.status === 'accepted') {
+          store.setQueuedMessageDispatchId(null, conversationId)
+          store.removeQueuedMessage(item.id, conversationId)
+        } else {
+          store.setMessageQueuePauseReason(
+            result.status === 'failed' ? result.error : '消息未发送，请核对后继续',
+            conversationId,
+          )
+        }
+      }
+      return result
     } finally {
       if (ownsGuard) {
         pendingSends.delete(conversationId)
         pendingAcceptance.delete(conversationId)
         settle?.()
       }
-      if (ownsGuard) getStore().setQueuedMessageDispatchId(null, conversationId)
+      // An in-turn supplement may own the row while the original send settles.
+      const dispatchId = getStore().conversations[conversationId]?.queuedMessageDispatchId
+      if (ownsGuard && (!dispatchId || dispatchId === item?.id))
+        getStore().setQueuedMessageDispatchId(null, conversationId)
+    }
+  }
+  const supplement = async (
+    content: string,
+    queued?: QueuedAgentMessage,
+  ): Promise<ConversationCommandResult> => {
+    const current = getStore().conversations[conversationId]
+    if (!current?.activeRunId || !current.loading)
+      return { status: 'ignored', reason: 'no-active-run' }
+    const latest = getStore().conversations[conversationId]
+    const reason = followUpUnavailableReason(latest, 'supplement', queued)
+    if (reason || latest.activeRunId !== current.activeRunId)
+      return { status: 'failed', error: reason ?? '原任务已结束或切换' }
+    const text = content.trim()
+    if (!latest.supplementSupported || !text || !agentApi.supplement)
+      return { status: 'failed', error: '补充消息为空或当前 Runtime 不支持' }
+    const runId = current.activeRunId
+    const messageId = getStore().beginSupplement(text, conversationId, runId, queued?.id)
+    if (!messageId) return { status: 'ignored', reason: 'busy' }
+    const received = () =>
+      getStore().conversations[conversationId]?.messages.some(
+        (message) => message.id === messageId && message.supplement?.status === 'received',
+      )
+    try {
+      const result = await agentApi.supplement(conversationId, {
+        runId,
+        messageId,
+        content: text,
+      })
+      getStore().finishSupplement(messageId, result, conversationId)
+      return result.status === 'received' || received()
+        ? { status: 'accepted', runId }
+        : {
+            status: 'failed',
+            error: result.error ?? '补充接收未确认；消息内容保留在历史中',
+            runId,
+          }
+    } catch (cause) {
+      if (received()) return { status: 'accepted', runId }
+      const error = `补充接收未确认：${errorMessage(cause)}`
+      getStore().finishSupplement(messageId, { status: 'unknown', error }, conversationId)
+      return { status: 'failed', error, runId }
     }
   }
   return {
     send: (content, mode) =>
-      guardedSend(content, undefined, !!mode, typeof mode === 'object' ? mode : undefined),
-    resumeHandoff: (text, images = []) => guardedSend(text, undefined, false, undefined, images),
-    sendQueued: (item) => guardedSend(item.content, item),
-    supplement: async (content) => {
+      guardedSend(content, {
+        textOnly: !!mode,
+        reading: typeof mode === 'object' ? mode : undefined,
+      }),
+    resumeHandoff: (text, images = []) => guardedSend(text, { resume: images }),
+    sendQueued: (item) => guardedSend(item.content, { queued: item }),
+    supplement: (content) => supplement(content),
+    sendQueuedNow: async (id, expectedRunId) => {
       const current = getStore().conversations[conversationId]
-      if (!current?.activeRunId || !current.loading)
-        return { status: 'ignored', reason: 'no-active-run' }
-      const latest = getStore().conversations[conversationId]
-      const reason = followUpUnavailableReason(latest, 'supplement')
-      if (reason || latest.activeRunId !== current.activeRunId)
-        return { status: 'failed', error: reason ?? '原任务已结束或切换' }
-      const text = content.trim()
-      if (!latest.supplementSupported || !text || !agentApi.supplement)
-        return { status: 'failed', error: '补充消息为空或当前 Runtime 不支持' }
-      const runId = current.activeRunId
-      const messageId = getStore().beginSupplement(text, conversationId, runId)
-      if (!messageId) return { status: 'ignored', reason: 'busy' }
-      try {
-        const result = await agentApi.supplement(conversationId, {
-          runId,
-          messageId,
-          content: text,
-        })
-        getStore().finishSupplement(messageId, result, conversationId)
-        return result.status === 'received'
-          ? { status: 'accepted', runId }
-          : {
-              status: 'failed',
-              error: result.error ?? '补充接收未确认；消息内容保留在历史中',
-              runId,
-            }
-      } catch (cause) {
-        const error = `补充接收未确认：${errorMessage(cause)}`
-        getStore().finishSupplement(messageId, { status: 'unknown', error }, conversationId)
-        return { status: 'failed', error, runId }
-      }
+      const item = current?.queuedMessages?.find((entry) => entry.id === id)
+      if (!current || !item) return { status: 'ignored', reason: 'missing' }
+      if (
+        (current.activeRunId ?? null) !== expectedRunId ||
+        isWorkspaceStateRestoring() ||
+        (current.runtime.workspaceRef &&
+          conversationWorkspaceKey(current) !== workspaceRefKey(currentTabWorkspace()))
+      )
+        return { status: 'failed', error: '工作空间或任务已切换，消息未发送' }
+      const reason = queuedSendReason(current, item)
+      if (reason) return { status: 'failed', error: reason }
+      return expectedRunId
+        ? supplement(item.content, item)
+        : guardedSend(item.content, { queued: item, selected: true })
     },
     stopAndSend: async (content) => {
       const store = getStore()

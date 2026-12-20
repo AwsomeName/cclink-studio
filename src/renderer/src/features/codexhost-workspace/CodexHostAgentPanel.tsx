@@ -4,7 +4,7 @@ import {
   ProjectConversation,
   type ProjectSession,
 } from '../../components/agent-panel/project-conversation'
-import { codexHostSteerReason } from './codexhost-steer'
+import { codexHostSteerReason, steerCodexHost } from './codexhost-steer'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   CODEXHOST_HARNESS_LABEL,
@@ -634,6 +634,29 @@ function CodexHostController({
         queue && sessionId
           ? {
               ...queue,
+              sendNow: {
+                reason: (id) => {
+                  if (!target || !view || queue.epoch !== view.epoch) return '请先核对远端会话状态'
+                  if (queue.items.some((item) => item.afterCancellation))
+                    return '请先处理停止后执行的消息'
+                  if (active) return codexHostSteerReason(target, 'supplement', id)
+                  if (
+                    steering?.status === 'pending' ||
+                    (queue.previousTurn && queue.previousTurn === lastTurn?.id)
+                  )
+                    return '等待远端任务确认'
+                  return null
+                },
+                send: (id) => {
+                  if (!target || !isCurrent()) return
+                  const store = useCodexHostSessionStore.getState()
+                  if (active)
+                    void steerCodexHost(target, 'supplement', id).catch((error) =>
+                      setError(String(error)),
+                    )
+                  else void store.advance(sessionId, isCurrent, id)
+                },
+              },
               onEdit: (id) => changeQueuedMessage(sessionId, id, 'edit'),
               onRemove: (id) => changeQueuedMessage(sessionId, id, 'remove'),
               onPause: (pauseReason) => updateQueue(sessionId, (b) => ({ ...b, pauseReason })),

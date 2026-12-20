@@ -110,6 +110,36 @@ afterEach(() => {
 })
 
 describe('remote conversation message queue', () => {
+  it('keeps the edited draft paused after sending the last remaining row now', async () => {
+    enqueue('A')
+    enqueue('B')
+    const [first, last] = queue().items
+    expect(store().editRemoteQueuedMessage(key, first.id)).toBe(true)
+    await store().dispatchRemoteMessage(key, undefined, last.id)
+    event('completed')
+    expect(queue()).toMatchObject({ items: [], pauseReason: EDIT_PAUSE })
+    expect(store().remoteAgentDrafts[key]).toBe('A')
+    submit('edited A')
+    await settle()
+    expect(queue().items.map((entry) => entry.content)).toEqual(['edited A'])
+    expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
+  })
+  it('sends only the selected row while idle and never interrupts an active session', async () => {
+    enqueue('A')
+    enqueue('B')
+    store().pauseRemoteMessageQueue(key, 'paused')
+    store().setRemoteAgentDraft(key, 'draft')
+    const selected = queue().items[1].id
+    event('started')
+    await store().dispatchRemoteMessage(key, undefined, selected)
+    expect(api.sendAgentMessage).not.toHaveBeenCalled()
+    event('completed')
+    await store().dispatchRemoteMessage(key, undefined, selected)
+    expect(api.sendAgentMessage).toHaveBeenCalledWith(expect.objectContaining({ content: 'B' }))
+    expect(queue().items.map((item) => item.content)).toEqual(['A'])
+    expect(queue().pauseReason).toBe('paused')
+    expect(store().remoteAgentDrafts[key]).toBe('draft')
+  })
   it('sends an idle first message directly without ever creating a queued item or relying on the queue subscription', async () => {
     dispose?.()
     dispose = undefined

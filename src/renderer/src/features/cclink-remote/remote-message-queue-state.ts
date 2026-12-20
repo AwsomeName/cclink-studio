@@ -60,7 +60,7 @@ export interface RemoteMessageQueueSlice {
   editRemoteQueuedMessage(key: string, id: string): boolean
   removeRemoteQueuedMessage(key: string, id: string): void
   pauseRemoteMessageQueue(key: string, reason: string | null): void
-  dispatchRemoteMessage(key: string, signal?: AbortSignal): Promise<void>
+  dispatchRemoteMessage(key: string, signal?: AbortSignal, selectedId?: string): Promise<void>
 }
 
 export function projectRemoteQueueEvent(
@@ -223,10 +223,12 @@ export const createRemoteMessageQueueSlice: StateCreator<
         remoteMessageQueues: { ...state.remoteMessageQueues, [key]: { ...queue, pauseReason } },
       }
     }),
-  dispatchRemoteMessage: async (initialKey, signal) => {
+  dispatchRemoteMessage: async (initialKey, signal, selectedId) => {
     let key = initialKey
     const queue = get().remoteMessageQueues[key]
-    const item = queue?.directSubmission ?? queue?.items[0]
+    const item = selectedId
+      ? queue?.items.find((entry) => entry.id === selectedId)
+      : (queue?.directSubmission ?? queue?.items[0])
     const direct = Boolean(queue?.directSubmission)
     const target = captureActiveWorkspaceTarget()
     if (
@@ -234,7 +236,9 @@ export const createRemoteMessageQueueSlice: StateCreator<
       !item ||
       queue.dispatchId ||
       queue.awaitingCompletion ||
-      queue.pauseReason ||
+      (selectedId
+        ? queue.directSubmission || queue.needsReconcile || get().remoteControls[key]?.submitting
+        : queue.pauseReason) ||
       get().remoteQuestionControls[key]?.submitting ||
       !get().session.loggedIn ||
       get().realtime.state !== 'online' ||
@@ -363,7 +367,11 @@ export const createRemoteMessageQueueSlice: StateCreator<
         throw new Error('工作空间已切换，请返回原会话后继续队列')
       if (signal?.aborted) throw new Error('队列调度已停止，请确认后继续队列')
       if (
-        get().remoteMessageQueues[key].pauseReason ||
+        (get().remoteMessageQueues[key].pauseReason &&
+          (!selectedId || get().remoteMessageQueues[key].pauseReason !== queue.pauseReason)) ||
+        (selectedId &&
+          (get().remoteControls[key]?.submitting ||
+            get().remoteMessageQueues[key].awaitingCompletion)) ||
         get().remoteQuestionControls[key]?.submitting ||
         get().realtime.state !== 'online'
       )
@@ -393,9 +401,16 @@ export const createRemoteMessageQueueSlice: StateCreator<
         fail(get().error || '发送结果未确认，请核对消息历史后重试')
         return
       }
-      update({
-        items: get().remoteMessageQueues[key].items.filter((entry) => entry.id !== item.id),
-      })
+      if (!direct) {
+        const state = get()
+        const change = changeWaiting(
+          { ...state.remoteMessageQueues[key], dispatchId: null },
+          item.id,
+          'remove',
+          { text: state.remoteAgentDrafts[key] ?? '', images: state.remoteAgentImages[key] },
+        )
+        if (change) update({ items: change.items, pauseReason: change.pauseReason ?? null })
+      }
     } catch (error) {
       fail(error instanceof Error ? error.message : String(error))
     } finally {

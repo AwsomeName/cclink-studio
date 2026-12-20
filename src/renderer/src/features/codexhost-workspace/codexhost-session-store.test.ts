@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { steerCodexHost } from './codexhost-steer'
 import type { CodexHostSessionView } from '@shared/codexhost-session'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
@@ -81,6 +82,36 @@ describe('CodexHost session store', () => {
     }
     return { sendMessage, interrupt, target, readSession, stopped, current }
   }
+  it('steers with only the selected row and leaves draft and pause intact', async () => {
+    const { target, sendMessage } = activeSession()
+    const store = useCodexHostSessionStore.getState
+    const steer = vi.fn().mockResolvedValue({ success: true, value: { status: 'received' } })
+    Object.assign(window.cclinkStudio.codexHostWorkspace, { steer })
+    store().updateOutbox('th1', (box) => ({ ...box, pauseReason: 'paused' }))
+    const row = store().outboxes.th1.items[1]
+    await steerCodexHost(
+      { ...target, kind: 'codexhost-thread', workspaceKey: workspaceRefKey(ref)! },
+      'supplement',
+      row.id,
+    )
+    expect(steer).toHaveBeenCalledWith(
+      expect.objectContaining({ content: 'C', turnId: 't', sameTurnOnly: true }),
+    )
+    expect(sendMessage).not.toHaveBeenCalled()
+    expect(store().outboxes.th1).toMatchObject({ pauseReason: 'paused', items: [{ content: 'B' }] })
+    expect(store().drafts.th1.text).toBe('D')
+  })
+  it('sends a non-head row from a paused idle queue without resuming the other rows', async () => {
+    const { sendMessage, stopped, readSession } = activeSession()
+    const store = useCodexHostSessionStore.getState
+    readSession.mockResolvedValue({ success: true, value: stopped })
+    useCodexHostSessionStore.setState({ views: { th1: stopped } })
+    store().updateOutbox('th1', (box) => ({ ...box, pauseReason: 'paused' }))
+    await store().advance('th1', () => true, store().outboxes.th1.items[1].id)
+    expect(sendMessage).toHaveBeenCalledWith({ sessionId: 'th1', text: 'C' })
+    expect(store().outboxes.th1).toMatchObject({ pauseReason: 'paused', items: [{ content: 'B' }] })
+    expect(store().drafts.th1.text).toBe('D')
+  })
   it('allows stopping an unopened session from its live row without replacing its draft', async () => {
     const { target, interrupt } = activeSession()
     useCodexHostSessionStore.setState({ views: {} })

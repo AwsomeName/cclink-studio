@@ -5,6 +5,7 @@ import { useTabStore } from '../../stores/tab-store'
 import { setWorkspaceStatePath } from '../../utils/workspace-state'
 import { createConversationRunController } from './conversation-run-controller'
 import { installConversationMessageQueue } from './conversation-message-queue'
+import { EDIT_PAUSE } from './conversation-queue'
 import {
   buildAgentConversationWorkspaceSnapshot,
   normalizeConversationSnapshot,
@@ -56,6 +57,159 @@ beforeEach(() => {
 afterEach(() => {
   dispose?.()
   dispose = undefined
+})
+
+describe('send a selected queue row now', () => {
+  async function running() {
+    const test = harness()
+    const store = useAgentStore.getState()
+    await test.controller.send('A')
+    const runId = conversation().activeRunId!
+    store.applyRuntimeRunStatus({
+      conversationId: id,
+      runId,
+      status: 'running',
+      workspaceKey: null,
+      startedAt: 1,
+      updatedAt: 1,
+      completedAt: null,
+    })
+    store.setSupplementSupported(true, id)
+    for (const text of ['B', 'C', 'D']) await test.controller.send(text)
+    store.setInput('draft', id)
+    return { ...test, store, runId, selected: conversation().queuedMessages![1].id }
+  }
+  const texts = () => conversation().queuedMessages?.map((item) => item.content)
+  it('keeps the edited draft paused after supplementing with the last remaining row', async () => {
+    const { api, controller, store, runId, selected } = await running()
+    store.setInput('', id)
+    const [first, , last] = conversation().queuedMessages!
+    store.removeQueuedMessage(last.id, id)
+    expect(store.editQueuedMessage(first.id, id)).toBe(true)
+    await controller.sendQueuedNow(selected, runId)
+    expect(texts()).toEqual([])
+    expect(conversation().input).toBe('B')
+    expect(conversation().messageQueuePauseReason).toBe(EDIT_PAUSE)
+    store.finishStreamingMessage(id, runId)
+    await controller.send('edited B')
+    await settle()
+    expect(texts()).toEqual(['edited B'])
+    expect(api.sendMessage).toHaveBeenCalledTimes(1)
+  })
+  it('locks just the selected row across the original terminal event and waits for its receipt', async () => {
+    const { api, controller, store, runId, selected } = await running()
+    let accept!: () => void
+    api.supplement.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          accept = () => resolve({ status: 'received' })
+        }),
+    )
+    const sent = controller.sendQueuedNow(selected, runId)
+    expect(api.supplement).toHaveBeenCalledWith(
+      id,
+      expect.objectContaining({ runId, content: 'C' }),
+    )
+    await controller.sendQueuedNow(selected, runId)
+    expect(api.supplement).toHaveBeenCalledTimes(1)
+    store.removeQueuedMessage(selected, id)
+    expect(texts()).toEqual(['B', 'C', 'D'])
+    expect(conversation().input).toBe('draft')
+    store.finishStreamingMessage(id, runId)
+    await settle()
+    expect(api.sendMessage).toHaveBeenCalledTimes(1)
+    store.setMessageQueuePauseReason('paused', id)
+    accept()
+    await sent
+    expect(texts()).toEqual(['B', 'D'])
+    expect(conversation().messageQueuePauseReason).toBe('paused')
+    expect(conversation().input).toBe('draft')
+    expect(conversation().queuedMessageDispatchId).toBeNull()
+  })
+  it('never strips queued attachments or borrows images from a later draft', async () => {
+    const { api, controller, store, runId, selected } = await running()
+    const image = {
+      id: 'img',
+      name: 'a.png',
+      mediaType: 'image/png' as const,
+      data: 'AQID',
+      size: 3,
+    }
+    store.addPendingImages([image], id)
+    await controller.send('image')
+    const imageId = conversation().queuedMessages!.at(-1)!.id
+    await expect(controller.sendQueuedNow(imageId, runId)).resolves.toMatchObject({
+      status: 'failed',
+    })
+    expect(api.supplement).not.toHaveBeenCalled()
+    store.addPendingImages([{ ...image, id: 'new' }], id)
+    await controller.sendQueuedNow(selected, runId)
+    expect(api.supplement).toHaveBeenCalledTimes(1)
+    expect(conversation().pendingImages?.[0].id).toBe('new')
+    expect(conversation().queuedMessages!.at(-1)!.pendingImages).toEqual([image])
+  })
+  it('keeps a confirmed stream receipt if the later IPC result is ambiguous', async () => {
+    const { api, controller, store, runId, selected } = await running()
+    api.supplement.mockImplementationOnce(async () => {
+      store.finishSupplement(conversation().messages.at(-1)!.id, { status: 'received' }, id)
+      throw new Error('lost reply')
+    })
+    await expect(controller.sendQueuedNow(selected, runId)).resolves.toMatchObject({
+      status: 'accepted',
+    })
+    expect(texts()).toEqual(['B', 'D'])
+    expect(conversation().messageQueuePauseReason).toBeFalsy()
+    store.finishStreamingMessage(id, runId)
+    await settle()
+    expect(api.sendMessage).toHaveBeenLastCalledWith(id, expect.objectContaining({ message: 'B' }))
+    store.finishStreamingMessage(id, conversation().activeRunId!)
+    await settle()
+    expect(api.sendMessage).toHaveBeenLastCalledWith(id, expect.objectContaining({ message: 'D' }))
+    expect(api.sendMessage).toHaveBeenCalledTimes(3)
+  })
+  it('keeps an unconfirmed row paused and reconciles a late receipt exactly once', async () => {
+    const { api, controller, store, runId, selected } = await running()
+    api.supplement.mockResolvedValueOnce({ status: 'unknown', error: '未确认' })
+    await controller.sendQueuedNow(selected, runId)
+    expect(texts()).toEqual(['B', 'C', 'D'])
+    expect(conversation().messageQueuePauseReason).toContain('未确认')
+    const messageId = conversation().messages.at(-1)!.id
+    store.finishSupplement(messageId, { status: 'received' }, id)
+    store.finishSupplement(messageId, { status: 'received' }, id)
+    expect(texts()).toEqual(['B', 'D'])
+    expect(conversation().input).toBe('draft')
+  })
+  it('does not stop a task or redirect a stale click into a new turn', async () => {
+    const { api, controller, store, runId, selected } = await running()
+    store.setSupplementSupported(false, id, true)
+    await controller.sendQueuedNow(selected, runId)
+    expect(api.abort).not.toHaveBeenCalled()
+    expect(api.supplement).not.toHaveBeenCalled()
+    store.setMessageQueuePauseReason('paused', id)
+    store.finishStreamingMessage(id, runId)
+    await controller.sendQueuedNow(selected, runId)
+    expect(api.sendMessage).toHaveBeenCalledTimes(1)
+    await controller.sendQueuedNow(selected, null)
+    expect(api.sendMessage).toHaveBeenLastCalledWith(id, expect.objectContaining({ message: 'C' }))
+    expect(texts()).toEqual(['B', 'D'])
+    expect(conversation().messageQueuePauseReason).toBe('paused')
+    expect(conversation().input).toBe('draft')
+  })
+  it('retains the selected row on rejection and clears the pause after sending the last row', async () => {
+    const { api, controller, store, runId, selected } = await running()
+    store.setMessageQueuePauseReason('paused', id)
+    store.finishStreamingMessage(id, runId)
+    api.sendMessage.mockResolvedValueOnce({ success: false, error: 'rejected' })
+    await controller.sendQueuedNow(selected, null)
+    expect(texts()).toEqual(['B', 'C', 'D'])
+    expect(conversation().messageQueuePauseReason).toBe('rejected')
+    for (const item of conversation().queuedMessages!)
+      if (item.id !== selected) store.removeQueuedMessage(item.id, id)
+    await controller.sendQueuedNow(selected, null)
+    expect(texts()).toEqual([])
+    expect(conversation().messageQueuePauseReason).toBeNull()
+    expect(conversation().input).toBe('draft')
+  })
 })
 
 describe('browser targets during pending sends', () => {

@@ -550,6 +550,7 @@ export function buildAgentConversationWorkspaceSnapshot(
       queuedMessages: conversation.queuedMessages?.map((item) => ({
         ...item,
         afterCancellation: undefined,
+        supplementMessageId: undefined,
         pendingImages: [],
         missingImages: item.missingImages || item.pendingImages.length > 0,
         mountedResources: item.mountedResources.map(stripImagePreview),

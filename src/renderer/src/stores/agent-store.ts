@@ -211,7 +211,12 @@ interface AgentState {
     conversationId?: string,
     viaRestart?: boolean,
   ) => void
-  beginSupplement: (content: string, conversationId: string, runId: string) => string | null
+  beginSupplement: (
+    content: string,
+    conversationId: string,
+    runId: string,
+    queuedId?: string,
+  ) => string | null
   finishSupplement: (
     messageId: string,
     result: import('@shared/agent-protocol').AgentSupplementResult,
@@ -1773,11 +1778,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     ),
 
-  beginSupplement: (content, conversationId, runId) => {
+  beginSupplement: (content, conversationId, runId, queuedId) => {
     const current = get().conversations[conversationId]
     if (
       !current ||
       current.activeRunId !== runId ||
+      (queuedId &&
+        (current.queuedMessageDispatchId ||
+          !current.queuedMessages?.some((item) => item.id === queuedId))) ||
       current.runStatus === 'cancelling' ||
       current.messages.some(
         (message) => message.supplement?.runId === runId && message.supplement.status === 'pending',
@@ -1788,7 +1796,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...conversation,
-        input: '',
+        ...(queuedId
+          ? {
+              queuedMessageDispatchId: queuedId,
+              queuedMessages: conversation.queuedMessages?.map((item) =>
+                item.id === queuedId ? { ...item, supplementMessageId: id } : item,
+              ),
+            }
+          : { input: '' }),
         messages: [
           ...conversation.messages,
           {
@@ -1807,16 +1822,38 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   finishSupplement: (messageId, result, conversationId) =>
     set((state) =>
-      updateConversation(state, conversationId, (conversation) => ({
-        ...conversation,
-        messages: conversation.messages.map((message) =>
+      updateConversation(state, conversationId, (conversation) => {
+        const messages = conversation.messages.map((message) =>
           message.id === messageId &&
           message.supplement &&
           !(message.supplement.status === 'received' && result.status !== 'received')
             ? { ...message, supplement: { ...message.supplement, ...result, error: result.error } }
             : message,
-        ),
-      })),
+        )
+        // The stream event may precede the IPC result, or arrive after an unknown result.
+        const row = conversation.queuedMessages?.find(
+          (item) => item.supplementMessageId === messageId,
+        )
+        if (!row) return { ...conversation, messages }
+        const owns = conversation.queuedMessageDispatchId === row.id
+        const next = {
+          ...conversation,
+          messages,
+          queuedMessageDispatchId: owns ? null : conversation.queuedMessageDispatchId,
+        }
+        if (result.status !== 'received') {
+          if (owns) next.messageQueuePauseReason = result.error || '接收未确认，请核对历史后继续'
+          return next
+        }
+        const change = changeLocalWaiting(next, row.id, 'remove')
+        return change
+          ? {
+              ...next,
+              queuedMessages: change.items,
+              messageQueuePauseReason: change.pauseReason ?? null,
+            }
+          : next
+      }),
     ),
 
   setQueuedMessageDispatchId: (id, conversationId) =>

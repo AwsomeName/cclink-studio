@@ -3,7 +3,11 @@ import { MAX_SUPPLEMENT_LENGTH } from '@shared/agent-protocol'
 import type { ContextTarget } from '../context-actions/context-target'
 import { useCommandStore } from '../../stores/command-store'
 import { isTransientMount, resolveAgentMessageText } from './payload'
-import { conversationQueueContextKey, type AgentConversationState } from './conversation-state'
+import {
+  conversationQueueContextKey,
+  type AgentConversationState,
+  type QueuedAgentMessage,
+} from './conversation-state'
 import { imageImportBlockReason } from './image-import-jobs'
 
 export const AGENT_FOLLOW_UP = {
@@ -69,6 +73,7 @@ export function followUpBlock(input: {
 export function followUpUnavailableReason(
   conversation: AgentConversationState | undefined,
   action: FollowUpAction,
+  queued?: QueuedAgentMessage,
 ): string | null {
   if (!conversation || conversation.archivedAt) return '会话已不存在或已归档'
   const imageBlock = imageImportBlockReason(`local:${conversation.id}`)
@@ -79,12 +84,13 @@ export function followUpUnavailableReason(
   if (!conversation.activeRunId || !conversation.loading) return '原任务已结束'
   if (conversation.runStatus === 'starting') return '正在启动任务，请稍候'
   if (conversation.contextCompaction.status === 'compacting') return '上下文压缩期间暂不可用'
+  const mounts = queued?.mountedResources ?? conversation.mountedResources
   return followUpBlock({
     action,
     items: conversation.queuedMessages,
     viaRestart: conversation.supplementViaRestart,
     stopping: conversation.runStatus === 'cancelling',
-    images: !!conversation.pendingImages?.length,
+    images: !!(queued ? queued.pendingImages : conversation.pendingImages)?.length,
     content:
       action === 'replace'
         ? resolveAgentMessageText(
@@ -92,8 +98,8 @@ export function followUpUnavailableReason(
             conversation.mountedResources,
             conversation.pendingImages,
           )
-        : conversation.input,
-    hasAttachments: conversation.mountedResources.some(isTransientMount),
+        : (queued?.content ?? conversation.input),
+    hasAttachments: mounts.some(isTransientMount),
     unavailable:
       !conversation.supplementSupported && !conversation.supplementViaRestart
         ? '当前任务尚未就绪，暂不能改变方向'
@@ -103,7 +109,7 @@ export function followUpUnavailableReason(
           : undefined,
     contextChanged: () =>
       conversation.activeRunSupplementContextKey !==
-      JSON.stringify([conversationQueueContextKey(conversation), conversation.mountedResources]),
+      JSON.stringify([conversationQueueContextKey(conversation), mounts]),
     awaitingReceipt: conversation.messages.some(
       (message) =>
         message.supplement &&
@@ -111,4 +117,22 @@ export function followUpUnavailableReason(
         (message.supplement.status === 'pending' || message.supplement.status === 'unknown'),
     ),
   })
+}
+
+export function queuedSendReason(
+  c: AgentConversationState,
+  item?: QueuedAgentMessage,
+): string | null {
+  if (!item || c.archivedAt || c.runtime.location !== 'local') return '消息或会话不可用'
+  if (c.queuedMessageDispatchId) return '正在等待发送确认'
+  if (c.handoff?.pending || c.handoff?.switching || c.remoteReview || c.handoff?.remote?.active)
+    return '请先处理运行环境切换或远端接力'
+  if (c.contextCompaction.status === 'compacting') return '上下文压缩期间暂不可用'
+  if (c.queuedMessages?.some((entry) => entry.afterCancellation)) return '请先处理停止后执行的消息'
+  if (item.missingImages) return '图片附件需重新添加'
+  if (item.browserTargetLost) return '目标网页已关闭，请编辑后重新发送'
+  if (item.contextKey !== conversationQueueContextKey(c)) return '执行配置已变化，请编辑后重新发送'
+  if (!c.loading && !c.activeRunId) return null
+  if (c.supplementViaRestart) return '当前会话需要先停止任务，不能直接补充'
+  return followUpUnavailableReason(c, 'supplement', item)
 }
