@@ -77,7 +77,7 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
     )
   })
 
-  it('renders 今天 → 主页 → 日记 in ActivityBar for both My Space and non-personal diary workspaces', async () => {
+  it('keeps 今天 → 主页 → 日记 together and prefixes only local project diaries with 应用 → 后台', async () => {
     // 1. Fixed My Space
     useFixedSpacesStore.setState({
       spaces: {
@@ -134,7 +134,7 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
       })
     })
 
-    expect(getFeatureLabels().slice(0, 3)).toEqual(['今天', '主页', '日记'])
+    expect(getFeatureLabels().slice(0, 5)).toEqual(['应用', '后台', '今天', '主页', '日记'])
     expect(getFeatureLabels()).not.toContain('个性化')
   })
 })
