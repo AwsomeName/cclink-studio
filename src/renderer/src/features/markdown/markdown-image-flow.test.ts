@@ -1,10 +1,15 @@
 import { Editor } from '@tiptap/core'
+import { history } from '@tiptap/pm/history'
 import { NodeSelection } from '@tiptap/pm/state'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { markdownDocumentExtensions } from './markdown-document-view'
 import { parseMarkdownEditorDocument } from './markdown-editor-document'
 import { inspectMarkdownEditorBeforeSave } from './markdown-save-guard'
-import { insertMarkdownImage, splitAfterSelectedImage } from './markdown-image-flow'
+import {
+  insertMarkdownImage,
+  moveMarkdownImage,
+  splitAfterSelectedImage,
+} from './markdown-image-flow'
 
 let editor: Editor
 const plain = '![甲](a.png)'
@@ -22,13 +27,19 @@ function reopen() {
   return save.markdown
 }
 
-function selectImage(index: number) {
-  const { doc, tr } = editor.state
+function imagePosition(index: number) {
+  const { doc } = editor.state
   let pos = -1
   doc.descendants((node, offset) => {
     if (['image', 'inlineImage'].includes(node.type.name) && index-- === 0) pos = offset
   })
-  editor.view.dispatch(tr.setSelection(NodeSelection.create(doc, pos)))
+  expect(pos).toBeGreaterThanOrEqual(0)
+  return pos
+}
+
+function selectImage(index: number) {
+  const { doc, tr } = editor.state
+  editor.view.dispatch(tr.setSelection(NodeSelection.create(doc, imagePosition(index))))
 }
 
 beforeEach(() => {
@@ -96,5 +107,91 @@ describe('Markdown image flow', () => {
     expect(editor.state.selection.$from.parent.type.name).toBe('paragraph')
     insertMarkdownImage(editor, '/dir/x.png', 'x.png')
     expect(reopen().trim()).toBe(plain + '\n\n![x.png](x.png)')
+  })
+})
+
+describe('moving existing images into a row', () => {
+  const last = '![丙](c.png "图注")'
+  function move(from: number, to: number, after: boolean) {
+    const tr = moveMarkdownImage(editor.state, imagePosition(from), imagePosition(to), after)
+    expect(tr).not.toBeNull()
+    editor.view.dispatch(tr!)
+    editor.state.doc.check()
+  }
+
+  it.each([true, false])(
+    'joins existing figures on either side, retaining width, caption and relative source (after=%s)',
+    (after) => {
+      load([sized, last].join('\n\n'))
+      move(1, 0, after)
+      expect(reopen().trim()).toBe(after ? sized + last : last + sized)
+      expect(editor.state.doc.firstChild!.childCount).toBe(2)
+    },
+  )
+
+  it('maps positions when moving forward across text and undoes in one step', () => {
+    const source = [plain, '保留正文', sized].join('\n\n')
+    load(source)
+    // A headless editor does not mount the StarterKit view plugins.
+    editor.registerPlugin(history())
+    move(0, 1, true)
+    expect(editor.getMarkdown().trim()).toBe('保留正文\n\n' + sized + plain)
+    expect(editor.commands.undo()).toBe(true)
+    expect(editor.getMarkdown().trim()).toBe(source)
+    expect(editor.commands.redo()).toBe(true)
+    expect(reopen().trim()).toBe('保留正文\n\n' + sized + plain)
+  })
+
+  it('allows reordering in a row and dropping into an existing row', () => {
+    load(plain + ' ' + sized + '\n\n' + last)
+    move(0, 1, true)
+    expect(reopen().trim()).toBe(sized + ' ' + plain + '\n\n' + last)
+    move(2, 1, false)
+    expect(reopen().trim()).toBe(sized + ' ' + last + plain)
+  })
+
+  it('moves only the indicated picture even with duplicate sources', () => {
+    const duplicate = '![另一个标题](a.png)'
+    load(plain + ' ' + duplicate + '\n\n' + sized)
+    move(1, 2, true)
+    expect(reopen().trim()).toBe(plain + '\n\n' + sized + duplicate)
+  })
+
+  it('keeps surrounding text and table images intact', () => {
+    load('开始' + plain + '结束\n\n' + sized + '\n\n| 记录 |\n| --- |\n| ' + last + ' |')
+    expect(moveMarkdownImage(editor.state, imagePosition(0), imagePosition(2), true)).toBeNull()
+    expect(moveMarkdownImage(editor.state, imagePosition(2), imagePosition(0), true)).toBeNull()
+    move(0, 1, false)
+    expect(reopen()).toContain('开始结束\n\n' + plain + sized)
+  })
+
+  it('does not consume a separator when dropping the middle picture back in place', () => {
+    load([plain, sized, last].join(' '))
+    expect(moveMarkdownImage(editor.state, imagePosition(1), imagePosition(0), true)).toBeNull()
+    expect(moveMarkdownImage(editor.state, imagePosition(1), imagePosition(2), false)).toBeNull()
+  })
+
+  it('shows the surviving figure and its caption immediately, as on reopen', () => {
+    load(plain + ' ' + sized + '\n\n' + last)
+    move(0, 2, true)
+    const remaining = editor.state.doc.firstChild
+    expect(remaining?.type.name).toBe('image')
+    expect(remaining?.attrs).toMatchObject({ alt: '乙', width: 160 })
+    reopen()
+    expect(editor.state.doc.firstChild?.eq(remaining!)).toBe(true)
+  })
+
+  it('does not dirty a no-op drop or a missing target', () => {
+    load(plain + ' ' + sized)
+    for (const [from, to, after] of [
+      [0, 0, true],
+      [0, 1, false],
+      [1, 0, true],
+    ] as const) {
+      expect(
+        moveMarkdownImage(editor.state, imagePosition(from), imagePosition(to), after),
+      ).toBeNull()
+    }
+    expect(moveMarkdownImage(editor.state, imagePosition(0), 999, false)).toBeNull()
   })
 })

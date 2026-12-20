@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Markdown 图片并排 · 交互原型</title>
+  <title>Markdown 拖动图片并排 · 交互原型</title>
   <style>
     * {
       box-sizing: border-box;
@@ -143,9 +143,58 @@
       outline: 1.5px solid #149ff1;
       outline-offset: 1px;
     }
-    .selected + figure {
-      position: relative;
+    .media img {
+      cursor: grab;
+      touch-action: none;
     }
+    .moving {
+      opacity: 0.32;
+    }
+    #ghost,
+    #marker {
+      position: fixed;
+      pointer-events: none;
+      z-index: 9;
+    }
+    #ghost[hidden] {
+      display: none;
+    }
+    #ghost {
+      width: 88px;
+      max-height: 84px;
+      object-fit: contain;
+      opacity: 0.82;
+      border: 1px solid #66c4ff;
+      box-shadow: 0 4px 18px #000a;
+    }
+    #marker {
+      background: #49b7ff;
+      border-radius: 3px;
+      width: 3px;
+    }
+    #marker::before {
+      content: attr(data-label);
+      position: absolute;
+      bottom: calc(100% + 4px);
+      left: -10px;
+      background: #0c6699;
+      color: #fff;
+      padding: 2px 8px;
+      white-space: nowrap;
+      border-radius: 4px;
+      font-size: 12px;
+    }
+    body.moving-image,
+    body.moving-image * {
+      cursor: grabbing;
+      user-select: none;
+    }
+    #hint {
+      color: #afdbfa;
+      font-size: 14px;
+      margin-top: 12px;
+    }
+
     figcaption {
       display: flex;
       gap: 6px;
@@ -273,20 +322,23 @@
     <header>
       <div>
         <small>Markdown 编辑器　/　交互原型</small>
-        <h1>图片并排</h1>
+        <h1>拖动图片并排</h1>
       </div>
       <nav aria-label="演示控制">
-        <button id="single">从单图开始</button>
-        <button id="pair" aria-pressed="true">双图示例</button>
+        <button id="stack">上下两张</button>
+        <button id="single">单图</button>
+        <button id="pair" aria-pressed="true">左右两张</button>
         <button id="narrow" aria-pressed="false">窄窗口</button>
       </nav>
     </header>
+    <div id="hint">按住下图的图面，拖到上图右半边或右侧空白处。看到蓝色竖线后松手。</div>
     <article>
       <div class="bar">
         <span class="tab"><b>M↓</b>工作日志.md</span> <button id="append">＋ 插入示例图</button
         ><button id="choose">选择图片</button>
         <input type="file" accept="image/*" multiple hidden />
-        <button id="split">换行 ↵</button><button id="join">合并到上行</button>
+        <button id="undo" disabled>撤销拖动</button><button id="split">换行 ↵</button
+        ><button id="join">合并到上行</button>
       </div>
       <section>
         <p>上午把今天的任务整理了一遍。</p>
@@ -296,7 +348,7 @@
       </section>
     </article>
     <footer>
-      <div>点图后粘贴或拖入图片，按 Enter 换行。拖右下角调宽，双击看原图。</div>
+      <div>拖图面移动，拖右下角调宽。按 Esc 取消拖动，按 Enter 换行。</div>
       <div id="message" role="status"></div>
     </footer>
     <details open>
@@ -305,6 +357,8 @@
       同一行表示并排，空行表示分段。窗口过窄时自动折行，不改保存的宽度。原型只在内存中演示，路径为示例，不写入文件。
     </details>
   </main>
+  <div id="marker" hidden></div>
+  <img alt="" id="ghost" hidden />
   <dialog aria-label="查看原图"><img alt="原图" /></dialog>
   <template id="chat"
     ><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 240" width="560" height="480">
@@ -391,12 +445,17 @@
       drag,
       assets = [],
       serial = 0
+    let moving = null,
+      previous = null
     function reset(count) {
+      forgetMove()
       assets.forEach((url) => URL.revokeObjectURL(url))
       assets = []
       groups = [[sample('chat'), sample('plan')].slice(0, count)]
-      active = 0
-      selected = groups[0].at(-1)
+      if (count === 0) groups = [[sample('chat')], [sample('plan')]]
+      active = groups.length - 1
+      selected = groups[active].at(-1)
+      get('#stack').ariaPressed = String(count === 0)
       get('#single').ariaPressed = String(count === 1)
       get('#pair').ariaPressed = String(count === 2)
       render()
@@ -405,7 +464,10 @@
       const group = groups[active]
       get('#split').disabled = !group.length || !selected
       get('#join').disabled = !active
-      get('#message').textContent = !selected ? '下一张将另起一行' : '下一张将插在所选图片右侧'
+      get('#message').textContent =
+        groups.length === 1 && group.length > 1
+          ? '已在同一段，空间不足时自动折行'
+          : '拖到目标图左半边可插到左侧'
       get('pre').textContent = groups
         .map((line) =>
           line
@@ -436,6 +498,118 @@
       rows.focus({ preventScroll: true })
       reflect()
     }
+    function forgetMove() {
+      previous = null
+      get('#undo').disabled = true
+    }
+    function markCustomLayout() {
+      for (const id of ['#single', '#pair', '#stack']) get(id).ariaPressed = 'false'
+    }
+    function undoMove() {
+      if (!previous || moving || drag) return
+      const { lines, index, item } = previous
+      groups = lines
+      active = index
+      selected = item
+      forgetMove()
+      render()
+    }
+    function destination(x, y) {
+      let closest = null,
+        distance = Infinity
+      for (const fig of rows.querySelectorAll('figure')) {
+        const rect = fig.querySelector('img').getBoundingClientRect()
+        if (
+          y < rect.top - 5 ||
+          y > rect.bottom + 5 ||
+          x < rect.left - 16 ||
+          x > fig.parentElement.getBoundingClientRect().right
+        )
+          continue
+        const gap = Math.max(rect.left - x, x - rect.right, 0)
+        if (gap < distance) {
+          distance = gap
+          closest = { fig, rect, after: x >= rect.left + rect.width / 2 }
+        }
+      }
+      if (!closest || closest.fig.item === moving.item) return null
+      return closest
+    }
+    function endMove(commit) {
+      const { item, target, started } = moving
+      moving = null
+      get('#ghost').hidden = get('#marker').hidden = true
+      document.body.classList.remove('moving-image')
+      rows.querySelector('.moving')?.classList.remove('moving')
+      if (!started || !commit || !target) return
+      const to = groups.find((line) => line.includes(target.fig.item))
+      const from = groups.find((line) => line.includes(item))
+      if (!from || !to) return
+      const old = from.indexOf(item)
+      const position = to.indexOf(target.fig.item) + Number(target.after)
+      if (from === to && (old === position || old + 1 === position)) return
+      previous = { lines: groups.map((line) => line.slice()), index: groups.indexOf(from), item }
+      get('#undo').disabled = false
+      from.splice(old, 1)
+      to.splice(to.indexOf(target.fig.item) + Number(target.after), 0, item)
+      if (!from.length) groups.splice(groups.indexOf(from), 1)
+      active = groups.indexOf(to)
+      selected = item
+      markCustomLayout()
+      render()
+    }
+    function attachMove(img, fig, item) {
+      img.onpointerdown = (e) => {
+        if (e.button !== 0 || moving || drag) return
+        moving = { item, id: e.pointerId, x: e.clientX, y: e.clientY }
+        img.setPointerCapture(e.pointerId)
+      }
+      img.onpointermove = (e) => {
+        if (moving?.id !== e.pointerId) return
+        const x = e.clientX,
+          y = e.clientY
+        const ghost = get('#ghost'),
+          marker = get('#marker')
+        if (!moving.started) {
+          if (Math.hypot(x - moving.x, y - moving.y) < 5) return
+          moving.started = true
+          fig.classList.add('moving')
+          document.body.classList.add('moving-image')
+          ghost.src = img.src
+          ghost.hidden = false
+        }
+        ghost.style.left = Math.min(innerWidth - 95, x + 18) + 'px'
+        ghost.style.top = Math.min(innerHeight - 90, y + 14) + 'px'
+        const hit = (moving.target = destination(x, y))
+        marker.hidden = !hit
+        if (!hit) return
+        const { rect, after } = hit
+        marker.style.left = (after ? rect.right + 6 : rect.left - 9) + 'px'
+        marker.style.top = rect.top + 'px'
+        marker.style.height = rect.height + 'px'
+        marker.dataset.label = after ? '放在右侧' : '放在左侧'
+      }
+      img.onpointerup = (e) => {
+        if (moving?.id !== e.pointerId) return
+        moving.target = destination(e.clientX, e.clientY)
+        endMove(true)
+      }
+      img.onlostpointercapture = img.onpointercancel = (e) => {
+        if (moving?.id === e.pointerId) endMove(false)
+      }
+    }
+    document.addEventListener('keydown', (e) => {
+      if (moving && e.key === 'Escape') {
+        endMove(false)
+        return
+      }
+      if (previous && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !viewer.open) {
+        e.preventDefault()
+        undoMove()
+      }
+    })
+    get('#undo').onclick = undoMove
+    get('#stack').onclick = () => reset(0)
     function render() {
       rows.replaceChildren()
       groups.forEach((line, index) => {
@@ -464,6 +638,7 @@
             handle = fig.querySelector('button')
           fig.querySelector('span').textContent = img.alt = item.name
           img.src = item.src
+          attachMove(img, fig, item)
           fig.onpointerdown = () => pick(index, item)
           img.ondblclick = () => {
             get('dialog img').src = item.src
@@ -508,7 +683,8 @@
       const line = groups[active]
       line.splice(line.indexOf(selected) + 1, 0, ...items)
       selected = items.at(-1)
-      get('#single').ariaPressed = get('#pair').ariaPressed = 'false'
+      markCustomLayout()
+      forgetMove()
       render()
     }
     function addFiles(files) {
@@ -524,6 +700,8 @@
     }
     function split() {
       if (!selected) return
+      markCustomLayout()
+      forgetMove()
       const line = groups[active],
         rest = line.splice(line.indexOf(selected) + 1)
       if (rest.length || groups[active + 1]?.length !== 0) groups.splice(active + 1, 0, rest)
@@ -532,13 +710,15 @@
     }
     function join() {
       if (!active) return
+      markCustomLayout()
+      forgetMove()
       const line = groups.splice(active, 1)[0]
       groups[--active].push(...line)
       selected = line[0] || groups[active].at(-1)
       render()
     }
     rows.onkeydown = (e) => {
-      if (e.target !== rows) return
+      if (e.target !== rows || moving) return
       const i = groups[active].indexOf(selected)
       if (e.key === 'Enter') {
         e.preventDefault()
@@ -575,6 +755,6 @@
       rows.focus({ preventScroll: true })
     }
     viewer.onclick = () => viewer.close()
-    reset(2)
+    reset(0)
   </script>
 </html>

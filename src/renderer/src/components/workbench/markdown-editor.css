@@ -1150,6 +1150,47 @@ img.ProseMirror-separator {
   width: 100%;
 }
 
+.tiptap-editor .tiptap[contenteditable='true'] .markdown-image-sizer > img:not(td *, th *, a *) {
+  cursor: grab;
+}
+
+.tiptap-editor .tiptap .markdown-image-sizer > img.markdown-image-moving {
+  cursor: grabbing;
+  opacity: 0.35;
+}
+
+.markdown-image-ghost,
+.markdown-image-insertion {
+  position: fixed;
+  pointer-events: none;
+  z-index: 999;
+  border-radius: 3px;
+}
+
+.markdown-image-ghost {
+  opacity: 0.82;
+  outline: 1px solid var(--text-accent);
+  box-shadow: 0 4px 16px #0006;
+}
+
+.markdown-image-insertion {
+  width: 3px;
+  background: var(--text-accent);
+}
+
+.markdown-image-insertion::before {
+  content: attr(data-label);
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: -10px;
+  background: #0c6699;
+  color: white;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .tiptap-editor .tiptap .markdown-image-resize-handle {
   position: absolute;
   right: -6px;

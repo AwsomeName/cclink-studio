@@ -4,7 +4,7 @@
 // Real Electron, isolated home/profile/workspace, simulated documents; no model or account.
 //
 //   pnpm exec electron-vite build --outDir .cache/diary-build
-//   node scripts/markdown-image-acceptance.mjs [evidenceDir] [--flow-only]
+//   node scripts/markdown-image-acceptance.mjs [evidenceDir] [--flow-only | --drag-only]
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -16,10 +16,11 @@ import { _electron } from 'playwright-core'
 import electronPath from 'electron'
 
 const flowOnly = process.argv.includes('--flow-only')
+const dragOnly = process.argv.includes('--drag-only')
 const repository = resolve(import.meta.dirname, '..')
 const build = resolve(repository, process.env.DIARY_BUILD ?? '.cache/diary-build')
 const evidence = resolve(
-  process.argv.slice(2).find((arg) => arg !== '--flow-only') ??
+  process.argv.slice(2).find((arg) => !arg.startsWith('--')) ??
     '/tmp/cclink-markdown-image-evidence',
 )
 const root = await realpath(await mkdtemp(join(homedir(), '.cclink-markdown-image-')))
@@ -114,9 +115,16 @@ const SOURCE = [
   `![网络配图](${networkUrl})`,
   '',
 ].join('\n')
+const upper = '<img src="doc.assets/a.png" alt="旧图 A" width="208">'
+const lower = '<img src="doc.assets/b.png" alt="旧图 B" width="164">'
+const third = '<img src="doc.assets/a.png" alt="旧图 C" width="124">'
 await writeFile(
   join(workspace, 'doc.md'),
-  flowOnly ? '<img src="doc.assets/a.png" alt="参考图" width="128">\n\n排期记录\n' : SOURCE,
+  dragOnly
+    ? ['拖动图片', upper, lower, '下方正文', third].join('\n\n')
+    : flowOnly
+      ? '<img src="doc.assets/a.png" alt="参考图" width="128">\n\n排期记录\n'
+      : SOURCE,
 )
 const hashA = await sha(join(workspace, 'doc.assets', 'a.png'))
 const hashB = await sha(join(workspace, 'doc.assets', 'b.png'))
@@ -199,6 +207,139 @@ async function launch() {
 async function relaunch() {
   await app.close()
   await launch()
+}
+
+async function checkImageDrag() {
+  const img = (name) => editor().locator('img[alt="旧图 ' + name + '"]')
+  const marker = () => page.locator('.markdown-image-insertion')
+  const read = async () => {
+    await img('B').waitFor()
+    return editor()
+      .locator('.markdown-image-sizer img')
+      .evaluateAll(async (images) => {
+        await Promise.all(images.map((image) => image.decode()))
+        return images.map((image) => {
+          const { x, y, width } = image.getBoundingClientRect()
+          return { alt: image.alt, x, y, width }
+        })
+      })
+  }
+  const drag = async (side, cancel = false, target = 'A') => {
+    const a = await img(target).boundingBox()
+    const b = await img('B').boundingBox()
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2)
+    await page.mouse.down()
+    const x = side === 'blank' ? a.x + a.width + 50 : a.x + a.width * (side === 'left' ? 0.2 : 0.8)
+    await page.mouse.move(x, a.y + a.height / 2, { steps: 12 })
+    await marker().waitFor({ timeout: 3000 })
+    const line = await marker().boundingBox()
+    const correct = side === 'left' ? line.x < a.x : line.x >= a.x + a.width
+    if (cancel) await page.keyboard.press('Escape')
+    else if (side === 'blank') await shot('drag-insertion')
+    await page.mouse.up()
+    await marker().waitFor({ state: 'detached' })
+    return correct && !(await page.locator('.markdown-image-ghost').count())
+  }
+  const initial = await read()
+  const cancelled = await drag('right', true)
+  record(
+    'drag-cancel',
+    cancelled &&
+      JSON.stringify(await read()) === JSON.stringify(initial) &&
+      (await page.locator('.tab.active .tab-dirty-dot').count()) === 0,
+    'Esc 取消，旧图仍在原位且文档未改动',
+  )
+  const leftMarker = await drag('left')
+  const left = await read()
+  record(
+    'drag-left',
+    leftMarker && left[0].alt === '旧图 B' && left[0].y === left[1].y && left[0].x < left[1].x,
+    '拖到上图左半边，蓝线和最终左右顺序一致',
+    { left },
+  )
+  await page.keyboard.press('Meta+z')
+  await editor().locator('figure img').nth(1).waitFor()
+  const undo = await read()
+  record(
+    'drag-undo',
+    JSON.stringify(undo) === JSON.stringify(initial),
+    '一次撤销恢复两个独立段落',
+    { undo },
+  )
+  const rightMarker = await drag('blank')
+  const right = await read()
+  await page.keyboard.press('Meta+s')
+  await page.locator('.tab.active .tab-dirty-dot').waitFor({ state: 'detached' })
+  const saved = await disk()
+  record(
+    'drag-right-save',
+    rightMarker &&
+      right[0].alt === '旧图 A' &&
+      right[0].y === right[1].y &&
+      saved.includes(upper + lower) &&
+      saved.includes('下方正文') &&
+      saved.split('doc.assets/a.png').length === 3 &&
+      saved.split('doc.assets/b.png').length === 2,
+    '拖到右侧留白，保存时两条原引用只出现一次且写在同一行',
+    { right },
+  )
+  await relaunch()
+  const reopened = await read()
+  await shot('drag-reopened')
+  record(
+    'drag-reopen',
+    JSON.stringify(reopened) === JSON.stringify(right) &&
+      reopened[0].width === 208 &&
+      reopened[1].width === 164 &&
+      reopened[0].x < reopened[1].x &&
+      reopened[0].y === reopened[1].y &&
+      (await editor().locator('p .markdown-image-caption:visible').count()) === 2 &&
+      (await sha(join(workspace, 'doc.assets', 'a.png'))) === hashA &&
+      (await sha(join(workspace, 'doc.assets', 'b.png'))) === hashB,
+    '重启后保持并排、图注和原宽度，原文件未改动',
+    { reopened },
+  )
+  await drag('left')
+  const swapped = await read()
+  await page.keyboard.press('Meta+s')
+  await page.locator('.tab.active .tab-dirty-dot').waitFor({ state: 'detached' })
+  const reordered = await disk()
+  await relaunch()
+  const final = await read()
+  record(
+    'drag-reorder',
+    swapped[0].alt === '旧图 B' &&
+      reordered.includes(lower + upper) &&
+      JSON.stringify(final) === JSON.stringify(swapped) &&
+      final[0].y === final[1].y &&
+      pageErrors.length === 0,
+    '同排换序再保存、重启仍是左 B 右 A',
+    { final, pageErrors },
+  )
+  await img('A').dblclick()
+  await page.getByRole('dialog', { name: '查看原图' }).waitFor()
+  await page.keyboard.press('Escape')
+  record(
+    'drag-viewer',
+    !(await page.getByRole('dialog', { name: '查看原图' }).isVisible()),
+    '双击预览和 Esc 关闭仍然可用',
+  )
+  await drag('right', false, 'C')
+  const survivor = editor().locator('figure:has(img[alt="旧图 A"]) figcaption')
+  await survivor.waitFor()
+  const moved = await read()
+  record(
+    'drag-survivor',
+    (await survivor.innerText()) === '旧图 A' &&
+      moved[0].width === 208 &&
+      moved[1].alt === '旧图 C' &&
+      moved[2].alt === '旧图 B' &&
+      moved[1].y === moved[2].y &&
+      pageErrors.length === 0,
+    '跨行拖走一张图，原行剩图立即显示图注并保留宽度',
+    { moved },
+  )
+  await page.keyboard.press('Meta+z')
 }
 
 async function checkImageFlow() {
@@ -671,7 +812,8 @@ async function checkImages() {
 
 try {
   await launch()
-  if (flowOnly) await checkImageFlow()
+  if (dragOnly) await checkImageDrag()
+  else if (flowOnly) await checkImageFlow()
   else await checkImages()
 } catch (error) {
   await shot('error')

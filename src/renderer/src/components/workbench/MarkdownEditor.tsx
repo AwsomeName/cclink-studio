@@ -53,6 +53,7 @@ import {
   MARKDOWN_REVEAL_RANGE_EVENT,
   type MarkdownRevealRange,
 } from '../../features/markdown/markdown-navigation'
+import { MarkdownImageDrag } from '../../features/markdown/markdown-image-drag'
 import { insertMarkdownImage } from '../../features/markdown/markdown-image-flow'
 import { resolveMarkdownImageSource } from '../../features/markdown/MarkdownImage'
 import { MarkdownTableControls } from '../../features/markdown/MarkdownTableControls'
@@ -322,6 +323,7 @@ export function MarkdownEditor({
       ...markdownDocumentExtensions(editorTabSize, imageOptions),
       Placeholder.configure({ placeholder: '开始输入，或让 AI 帮你写...' }),
       MarkdownClipboard,
+      MarkdownImageDrag,
       MarkdownInput,
       MarkdownKeyboardShortcuts.configure({ openLinkEditor, tabSize: editorTabSize }),
       MarkdownMigratedShortcutBoundary,
