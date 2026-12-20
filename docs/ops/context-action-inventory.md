@@ -22,7 +22,7 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 | ------------- | ------------- | ------------------ | ---------------------------------------------------------------------------------------- |
 | Project Strip | `project` / `remote-workspace` | `ProjectStrip.tsx` | 本地和远程均可固定工作空间，本地另有路径、Finder、诊断等操作 |
 | Studio 顶栏设置 | `activity` | `App.tsx` | 设置入口复用统一菜单和键盘触发，执行既有设置命令 |
-| Activity Bar  | `activity`    | `ActivityBar.tsx`  | 打开区域、Sidebar 布局                                                                   |
+| Activity Bar  | `activity`    | `activity-entry.tsx` | 打开区域、显示或隐藏工作模式入口、Sidebar 布局 |
 | Sidebar 容器  | `sidebar`     | `Sidebar.tsx`      | 创建、刷新、宽度、隐藏                                                                   |
 | 文件树        | `file`        | `FileTree.tsx`     | 文件领域命令；复制/粘贴、重命名、删除等副作用由 FS owner 执行，作用域由 workspace 再校验 |
 | Workbench Tab | `tab`         | `TabBar.tsx`       | 发送到会话（当前、其他、新建）、从会话移除、重命名、固定/解除固定、复制页面、本地文件绝对/相对路径、批量关闭（保留固定标签）和关闭                                  |
