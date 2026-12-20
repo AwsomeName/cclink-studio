@@ -67,7 +67,17 @@ const corner = (edgePad.slice(0, edgePad.lastIndexOf('(footprint')) + ')')
   .replace('(segment (start 25.25 28)', '(segment (locked yes) (start 25.34 28.34)')
   .replaceAll('45 28)', '45 28.34)')
 const cross = await readCase('cross')
-for (const name of ['chamfer', 'chamfer-lock', 'arc-drag', 'arc-short', 'arc-walk'])
+for (const name of [
+  'chamfer',
+  'chamfer-lock',
+  'arc-drag',
+  'arc-short',
+  'arc-walk',
+  'arc-across',
+  'default-cut',
+  'wide-cut',
+  'cut-zone',
+])
   await writeFile(join(project, name + '.kicad_pcb'), await readCase(name))
 const blocked = [
   ['locked-oval', 10, 23, 8, 23, /锁定连接/],
@@ -310,8 +320,11 @@ try {
     page.evaluate(async (f) => (await window.cclinkStudio.eda.checkDocumentDisk(f)).text, path)
   await checkBoard(teePath, 'tee-before')
   const openBoard = async (name) => {
-    await page.locator('.file-tree-item.file').filter({ hasText: name }).click()
-    await waitFor(async () => (await board.innerText()).includes(name), name + ' open')
+    await page.getByRole('treeitem', { name, exact: true }).click()
+    await waitFor(
+      async () => (await board.locator('.sch-title').textContent()) === name,
+      name + ' open',
+    )
     await board.getByTestId('board-rules').waitFor()
     await board.getByLabel('布线模式').selectOption('shove')
     await board.focus()
@@ -472,6 +485,40 @@ try {
   )
   pass('clipped corner protects real contacts without catching locked tracks across the cut')
 
+  await openBoard('default-cut.kicad_pcb')
+  const initialCut = await revision()
+  await dragPad(10, 15, 8, 15)
+  await waitFor(
+    async () => /锁定连接/.test(await page.locator('body').innerText()),
+    'implicit chamfer lock',
+  )
+  assert.equal(await revision(), initialCut)
+  assert.equal(await verifyDrop('default-cut', 0, []), await readCase('default-cut'))
+  pass('implicit 20% chamfer retains contact with the locked track')
+  await openBoard('wide-cut.kicad_pcb')
+  const wide = await readCase('wide-cut')
+  const widePath = join(project, 'wide-cut.kicad_pcb')
+  await dragPad(10, 15, 8, 15)
+  await waitFor(async () => (await memory(widePath)) !== wide, 'wide cut moved')
+  assert.equal(await verifyDrop('wide-cut', 1, []), wide.replace('(at 10 15)', '(at 8 15)'))
+  await board.focus()
+  await page.keyboard.press('Meta+z')
+  await waitFor(async () => (await memory(widePath)) === wide, 'wide cut undo')
+  pass('60% chamfer does not pick up a disconnected locked track')
+  await openBoard('cut-zone.kicad_pcb')
+  const flightCount = async (n) =>
+    (await board.locator('.sch-status').innerText()).includes('· ' + n + ' 条飞线')
+  await waitFor(() => flightCount(0), 'narrow zone contact')
+  await verifyDrop('cut-zone', 0, [])
+  await dragPad(10, 15, 8, 15)
+  await waitFor(() => flightCount(1), 'separated zone')
+  await verifyDrop('cut-zone', 1, [])
+  await board.focus()
+  await page.keyboard.press('Meta+z')
+  await waitFor(() => flightCount(0), 'zone contact restored')
+  assert.equal(await memory(join(project, 'cut-zone.kicad_pcb')), await readCase('cut-zone'))
+  pass('narrow zone at the straight pad side connects, separates and reconnects on undo')
+
   const selectEnds = async (x, y, x2) => {
     await board.focus()
     await clickAt({ x, y })
@@ -507,21 +554,26 @@ try {
     'arc undo',
   )
   pass('KiCad short marked at the apex of the moved arc and cleared on undo')
-  await openBoard('arc-walk.kicad_pcb')
-  for (const mode of ['walk', 'shove']) {
-    await board.getByLabel('布线模式').selectOption(mode)
-    await board.getByLabel('线宽', { exact: true }).selectOption('0.2')
-    await board.focus()
-    await page.keyboard.press('x')
-    await clickAt({ x: 22, y: 24.4 })
-    await waitFor(async () => (await hint.innerText()).includes('布线 GND'), 'arc walk start')
-    await clickAt({ x: 28, y: 24.4 })
-    await checkEdit(
-      join(project, 'arc-walk.kicad_pcb'),
-      await readCase('arc-walk'),
-      'arc-' + mode,
-      /\(segment\s/,
-    )
+  for (const [name, x, y] of [
+    ['arc-walk', 28, 24.4],
+    ['arc-across', 38, 22],
+  ]) {
+    await openBoard(name + '.kicad_pcb')
+    for (const mode of ['walk', 'shove']) {
+      await board.getByLabel('布线模式').selectOption(mode)
+      await board.getByLabel('线宽', { exact: true }).selectOption('0.2')
+      await board.focus()
+      await page.keyboard.press('x')
+      await clickAt({ x: 22, y })
+      await waitFor(async () => (await hint.innerText()).includes('布线 GND'), 'arc walk start')
+      await clickAt({ x, y })
+      await checkEdit(
+        join(project, name + '.kicad_pcb'),
+        await readCase(name),
+        name + '-' + mode,
+        /\(segment\s/,
+      )
+    }
   }
   const crossPath = join(project, 'cross.kicad_pcb')
   await openBoard('cross.kicad_pcb')

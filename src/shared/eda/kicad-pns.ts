@@ -25,6 +25,7 @@ import {
   interiorJoints,
   splitCopperNet,
 } from './kicad-pcb-connectivity'
+import { distanceTo, walkSections } from './kicad-copper-geometry'
 import { segmentDistance } from './kicad-pcb-shapes'
 import type { Point } from './kicad-schematic'
 
@@ -478,7 +479,7 @@ export class PnsRouter {
       }
     }
     const options: Point[][] = []
-    for (const shape of hit.shapes) {
+    const walk = (shape: ClearanceShape) => {
       const hull = clearanceHull(shape, line.width / 2 + hit.problem.required)
       for (const cw of [true, false]) {
         const points = walkHull(line.points, hull, cw)
@@ -488,6 +489,21 @@ export class PnsRouter {
           points.map(key).join('/') !== line.points.map(key).join('/')
         )
           options.push(points)
+      }
+    }
+    // A single enclosing hull can clear both sides of an arc at once.
+    // When an endpoint lies in its concavity, walk the contacted sections
+    // instead. Never subdivide arcs merely to score a speculative path.
+    for (const shape of hit.shapes) {
+      const before = options.length
+      walk(shape)
+      if (shape.kind === 'arc' && options.length === before) {
+        for (const part of walkSections(shape))
+          if (
+            distanceTo(part, hit.copper.a, hit.copper.b) <=
+            hit.copper.radius + hit.problem.required + 1e-6
+          )
+            walk(part)
       }
     }
     // Walk past a T's free end first. Crossing the trunk can consume the

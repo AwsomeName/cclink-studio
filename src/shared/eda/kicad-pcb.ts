@@ -237,7 +237,13 @@ function parsePad(node: SList): PcbPad {
     net: netName(list(node, 'net')),
     roundrectRatio: num(list(node, 'roundrect_rratio'), 1, 0.25),
     ...(chamfer
-      ? { chamfer: { ratio: num(list(node, 'chamfer_ratio'), 1), corners: stringList(chamfer) } }
+      ? // KiCad's default for a selected chamfer is 20% of the shorter side.
+        {
+          chamfer: {
+            ratio: num(list(node, 'chamfer_ratio'), 1, 0.2),
+            corners: stringList(chamfer),
+          },
+        }
       : {}),
     ...(list(node, 'clearance') ? { clearance: num(list(node, 'clearance'), 1) } : {}),
     uuid: str(list(node, 'uuid'), 1) || str(list(node, 'tstamp'), 1),

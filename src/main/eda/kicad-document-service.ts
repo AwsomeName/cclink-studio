@@ -1031,8 +1031,15 @@ export class KicadDocumentService {
     } finally {
       document.writing = false
     }
-    if (result.status === 'conflict') {
-      document.externalChange = true
+    // FileService reads back the destination after rename. Another writer
+    // can replace it in between. Never adopt their hash for our text, even
+    // on a forced save. Keep the last verified baseline and local history.
+    if (result.status === 'conflict' || result.snapshot.content !== text) {
+      document.diskStamp = null
+      if (!document.externalChange) {
+        document.externalChange = true
+        this.bump(document, null)
+      }
       return { status: 'conflict', snapshot: this.toSnapshot(document) }
     }
     document.savedText = text

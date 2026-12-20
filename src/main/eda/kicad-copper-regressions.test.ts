@@ -19,7 +19,7 @@ const fixture = (name: string) =>
     'utf8',
   )
 const cli = process.env.KICAD_CLI
-function verify(text: string, opens = 0, violations: string[] = []) {
+function verify(text: string, opens = 0, violations: string[] = [], refill = false) {
   expect(computeBoardConnectivity(parseKicadBoard(text)).ratsnest).toHaveLength(opens)
   if (!cli || !existsSync(cli)) return
   const dir = mkdtempSync(join(tmpdir(), 'kicad-copper-'))
@@ -27,10 +27,28 @@ function verify(text: string, opens = 0, violations: string[] = []) {
     const file = join(dir, 'probe.kicad_pcb'),
       out = join(dir, 'report.json')
     writeFileSync(file, text)
-    execFileSync(cli, ['pcb', 'drc', '--format', 'json', '--severity-error', '-o', out, file], {
-      stdio: 'pipe',
-    })
+    execFileSync(
+      cli,
+      [
+        'pcb',
+        'drc',
+        ...(refill ? ['--refill-zones', '--save-board'] : []),
+        '--format',
+        'json',
+        '--severity-error',
+        '-o',
+        out,
+        file,
+      ],
+      {
+        stdio: 'pipe',
+      },
+    )
     const report = JSON.parse(readFileSync(out, 'utf8'))
+    if (refill)
+      expect(
+        computeBoardConnectivity(parseKicadBoard(readFileSync(file, 'utf8'))).ratsnest,
+      ).toHaveLength(opens)
     expect(report.unconnected_items).toHaveLength(opens)
     expect(report.violations.map((v: { type: string }) => v.type)).toEqual(violations)
   } finally {
@@ -103,35 +121,40 @@ it.each(['arc-short', 'arc-drag', 'line-drag', 'rect-drag'])(
 )
 
 it.each(['walk', 'shove'] as const)(
-  'can %s past a locked arc into its concavity',
+  'can %s around both sides of a locked arc and into its concavity',
   (mode) => {
-    const source = fixture('arc-walk'),
-      board = parseKicadBoard(source)
-    const line = {
-      net: 'GND',
-      layer: 'F.Cu',
-      width: 0.2,
-      points: [
-        { x: 22, y: 24.4 },
-        { x: 28, y: 24.4 },
-      ],
+    for (const [name, x, y] of [
+      ['arc-walk', 28, 24.4],
+      ['arc-across', 38, 22],
+    ] as const) {
+      const source = fixture(name),
+        board = parseKicadBoard(source)
+      const line = {
+        net: 'GND',
+        layer: 'F.Cu',
+        width: 0.2,
+        points: [
+          { x: 22, y },
+          { x, y },
+        ],
+      }
+      const routed = new PnsRouter(board, rules).route(line, mode)
+      expect(routed.problems).toEqual([])
+      expect(routed.changes).toEqual({ tracks: [], vias: [] })
+      expect(routed.points.at(-1)).toEqual(line.points[1])
+      const result = applyBoardEditsWithChange(source, [
+        {
+          op: 'add_route',
+          net: line.net,
+          width: line.width,
+          runs: [{ layer: line.layer, points: routed.points }],
+          vias: [],
+        },
+      ])
+      verify(result.text)
+      expect(applyBackward(result.text, result.change)).toBe(source)
+      expect(applyForward(source, result.change)).toBe(result.text)
     }
-    const routed = new PnsRouter(board, rules).route(line, mode)
-    expect(routed.problems).toEqual([])
-    expect(routed.changes).toEqual({ tracks: [], vias: [] })
-    expect(routed.points.at(-1)).toEqual(line.points[1])
-    const result = applyBoardEditsWithChange(source, [
-      {
-        op: 'add_route',
-        net: line.net,
-        width: line.width,
-        runs: [{ layer: line.layer, points: routed.points }],
-        vias: [],
-      },
-    ])
-    verify(result.text)
-    expect(applyBackward(result.text, result.change)).toBe(source)
-    expect(applyForward(source, result.change)).toBe(result.text)
   },
   60000,
 )
@@ -206,4 +229,114 @@ it('indexes only the vicinity of 240 concentric arcs, including both ends and th
   const entries = [...index['grid'].values()].reduce((sum, bucket) => sum + bucket.length, 0)
   expect(entries).toBeLessThan(300000)
   verify(source)
+}, 60000)
+
+it('uses the KiCad default chamfer to protect a locked contact', () => {
+  const s = fixture('default-cut')
+  const move = {
+    op: 'move_footprint' as const,
+    uuids: [parseKicadBoard(s).footprints[0].uuid],
+    dx: -2,
+    dy: 0,
+  }
+  verify(s)
+  expect(() => applyBoardEditsWithChange(s, [move])).toThrow('锁定')
+  verify(applyBoardEditsWithChange(s, [{ ...move, detach: true }]).text, 1)
+  const explicit = s.replace('(chamfer top_right)', '(chamfer_ratio 0.2) (chamfer top_right)')
+  expect(parseKicadBoard(s).footprints[0].pads[0].chamfer).toEqual(
+    parseKicadBoard(explicit).footprints[0].pads[0].chamfer,
+  )
+}, 60000)
+
+it('checks actual zone edges between pad vertices and preserves a true gap after refill', () => {
+  const source = fixture('cut-zone')
+  verify(source, 0, [], true)
+  verify(source.replaceAll('11.8', '12.1'), 1, [], true)
+  // Only the cut-away area lies inside the zone.
+  verify(
+    source
+      .replaceAll('11.8', '11.7')
+      .replaceAll('14.8', '13.1')
+      .replaceAll('15.2', '13.5')
+      .replace('30 15', '30 13.3'),
+    1,
+    [],
+    true,
+  )
+}, 60000)
+
+it('keeps the full 0.6 cut and default 0.2 cut clear of nearby locked ends', () => {
+  for (const s of [
+    fixture('wide-cut'),
+    fixture('default-cut')
+      .replace('rratio 0.5', 'rratio 0.25')
+      .replace('11.58', '11.72')
+      .replaceAll('13.42', '13.28'),
+  ]) {
+    verify(s, 1)
+    const edit = applyBoardEditsWithChange(s, [
+      { op: 'move_footprint', uuids: [parseKicadBoard(s).footprints[0].uuid], dx: -2, dy: 0 },
+    ])
+    expect(edit.text).toBe(s.replace('(at 10 15)', '(at 8 15)'))
+    expect(applyBackward(edit.text, edit.change)).toBe(s)
+    verify(edit.text, 1)
+  }
+}, 60000)
+
+it('locates a keepout collision on a swept arc without rescanning 2048 edges per candidate', () => {
+  const pts = Array.from({ length: 2048 }, (_, i) => {
+    const angle = (i * Math.PI) / 1024
+    return `(xy ${(30 + Math.cos(angle)).toFixed(6)} ${(19.05 + Math.sin(angle)).toFixed(6)})`
+  }).join(' ')
+  const zone = `(zone (net "") (layer "F.Cu") (uuid "${randomUUID()}") (hatch edge 0.5)
+    (keepout (tracks not_allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed)) (polygon (pts ${pts})))`
+  const source = sample.replace('28 24.4', '38 24.4').trimEnd().slice(0, -1) + zone + ')'
+  const b = parseKicadBoard(source),
+    t = b.tracks[0],
+    index = new ClearanceIndex(b, rules)
+  const begin = performance.now()
+  const hit = index.check({
+    type: 'track',
+    net: t.net,
+    layers: [t.layer],
+    a: t.start,
+    mid: t.mid,
+    b: t.end,
+    radius: t.width / 2,
+  })
+  expect(performance.now() - begin).toBeLessThan(250)
+  expect(hit).toHaveLength(1)
+  expect(hit[0].kind).toBe('keepout')
+  const { x, y } = hit[0].at
+  expect(Math.hypot(x - 30, y - 25)).toBeCloseTo(5, 5)
+  expect(Math.hypot(x - 30, y - 19.05)).toBeLessThanOrEqual(1.000001)
+  verify(source, 1, ['items_not_allowed'])
+}, 60000)
+
+it('translates a dense 2000-way crossing without constructing pairwise adjacency', () => {
+  const endpoints = (pad('A1', 12, 16) + pad('A2', 48, 16))
+    .replaceAll('smd rect', 'smd circle')
+    .replaceAll('size 0.4 0.4', 'size 12 12')
+  const source =
+    head +
+    endpoints +
+    Array.from({ length: 2000 }, (_, i) => {
+      const y = 11 + i / 200
+      return `(segment (start 12 ${y.toFixed(3)}) (end 48 ${(32 - y).toFixed(3)}) (width 0.2) (layer "F.Cu") (net "DQ0") (uuid "${randomUUID()}"))`
+    }).join('\n') +
+    ')'
+  const b = parseKicadBoard(source),
+    ids = b.footprints.map((f) => f.uuid)
+  const begin = performance.now()
+  const plan = planFootprintMove(b, ids, 1, 0)
+  expect(performance.now() - begin).toBeLessThan(500)
+  expect(plan.tracks).toHaveLength(2000)
+  expect(plan.tracks.every((t) => !t.joints.length && t.start.x === 13 && t.end.x === 49)).toBe(
+    true,
+  )
+  const edited = applyBoardEditsWithChange(source, [
+    { op: 'move_footprint', uuids: ids, dx: 1, dy: 0 },
+  ])
+  expect(applyBackward(edited.text, edited.change)).toBe(source)
+  verify(edited.text)
 }, 60000)

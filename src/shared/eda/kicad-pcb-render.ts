@@ -106,7 +106,7 @@ export function padOutline(
       [-cx, -cy, 180, 'top_left'],
       [cx, -cy, 270, 'top_right'],
     ]
-    const cut = Math.min(hx, hy) * 2 * Math.min(0.5, Math.max(0, pad.chamfer?.ratio ?? 0))
+    const cut = Math.min(hx, hy) * 2 * Math.max(0, pad.chamfer?.ratio ?? 0)
     for (const [x, y, start, name] of corners) {
       if (cut && pad.chamfer?.corners.includes(name)) {
         const sx = name.endsWith('right') ? 1 : -1,

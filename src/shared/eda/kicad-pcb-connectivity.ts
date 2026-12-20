@@ -109,7 +109,7 @@ export function interiorJoints(
   pads: PlacedPad[],
   moving?: ReadonlySet<Point>,
   translating?: ReadonlySet<PcbTrack>,
-  link?: (other: PcbTrack) => void,
+  pin?: (other: PcbTrack) => void,
 ): Point[] {
   const { start, end, width, layer, net } = track
   const dx = end.x - start.x,
@@ -145,15 +145,15 @@ export function interiorJoints(
   for (const other of board.tracks) {
     if (other.uuid === track.uuid || other.net !== net || other.layer !== layer) continue
     if (!other.mid && !near(other.start, other.width / 2, other.end)) continue
-    add(other.start, other.width / 2)
-    add(other.end, other.width / 2)
     // A crossing has no endpoint identity of its own. It travels only
     // when both complete spans translate without a stationary anchor.
     const travel = translating?.has(track) && translating.has(other)
-    if (travel && !link) continue
+    if (travel && !pin) continue
+    add(other.start, other.width / 2)
+    add(other.end, other.width / 2)
     function crossing(p: Point) {
-      if (travel) link?.(other)
-      else add(p, 0)
+      if (travel) pin?.(other)
+      add(p, 0)
     }
     const arc = other.mid && copperArc(other.start, other.mid, other.end, other.width / 2)
     if (arc) {
@@ -203,7 +203,7 @@ export function interiorJoints(
  * Point-in-polygon for large zone fills: edges are bucketed into horizontal bands, so a test
  * only looks at the edges its horizontal ray can cross.
  */
-function polygonIndex(polygon: Point[]): (point: Point) => boolean {
+function polygonIndex(polygon: Point[]) {
   const band = 0.5
   let minY = Infinity
   for (const point of polygon) minY = Math.min(minY, point.y)
@@ -219,7 +219,7 @@ function polygonIndex(polygon: Point[]): (point: Point) => boolean {
       else bands.set(index, [[a, b]])
     }
   }
-  return (point) => {
+  const inside = (point: Point) => {
     const edges = bands.get(Math.floor((point.y - minY) / band))
     if (!edges) return false
     let inside = false
@@ -233,6 +233,28 @@ function polygonIndex(polygon: Point[]): (point: Point) => boolean {
     }
     return inside
   }
+  // A narrow spoke can cross a straight pad side between all its vertices.
+  // Test the actual fill boundary, reusing the point index for nearby edges.
+  const hitsPad = (pad: Conductor) => {
+    if (inside(pad.anchors[0])) return true
+    const { minX, maxX, minY: top, maxY: bottom } = pad.box
+    for (
+      let i = Math.floor((top - minY - contactEpsilon) / band);
+      i <= Math.floor((bottom - minY + contactEpsilon) / band);
+      i++
+    ) {
+      for (const [a, b] of bands.get(i) ?? []) {
+        if (
+          Math.min(a.x, b.x) > maxX + contactEpsilon ||
+          Math.max(a.x, b.x) < minX - contactEpsilon
+        )
+          continue
+        if (touches(pad.shape!, a, b, 0)) return true
+      }
+    }
+    return false
+  }
+  return { inside, hitsPad }
 }
 
 interface Conductor {
@@ -255,6 +277,7 @@ interface Conductor {
   edge?: Point[]
   placed?: PlacedPad
   contains?: (point: Point) => boolean
+  hitsPad?: (pad: Conductor) => boolean
   box: { minX: number; minY: number; maxX: number; maxY: number }
 }
 
@@ -307,10 +330,7 @@ function padEdge(placed: PlacedPad): Point[] {
   const hx = placed.pad.size.x / 2 + 0.02
   const hy = placed.pad.size.y / 2 + 0.02
   if (placed.pad.shape === 'circle') return ringPoints(placed.center, hx)
-  if (placed.pad.chamfer) {
-    const shape = shapeOf(placed)
-    if (shape.kind === 'polygon') return shape.points
-  }
+  if (placed.pad.chamfer) return [] // Exact fill contact in zoneHits.
   const inset = placed.pad.shape === 'oval' || placed.pad.shape === 'roundrect' ? 0.7 : 1
   const local = [
     { x: hx, y: 0 },
@@ -404,7 +424,7 @@ function zoneConductors(zone: PcbZone): Conductor[] {
   const conductors: Conductor[] = []
   zone.filled.forEach((island, index) => {
     if (island.points.length < 3) return
-    const inside = polygonIndex(island.points)
+    const { inside, hitsPad } = polygonIndex(island.points)
     conductors.push({
       key: `zone:${zone.uuid}:${index}`,
       net: zone.net,
@@ -412,7 +432,8 @@ function zoneConductors(zone: PcbZone): Conductor[] {
       layers: [island.layer],
       anchors: [],
       shape: null,
-      contains: (point) => inside(point),
+      contains: inside,
+      hitsPad,
       box: boxOf(island.points, 0),
     })
   })
@@ -556,14 +577,39 @@ function connectedItems(
     let hits = cache.zoneHits.get(conductor)
     if (hits) return hits
     const found = new Set<Conductor>()
-    for (const point of [...conductor.anchors, ...(conductor.edge ?? [])]) {
+    if (conductor.placed?.pad.chamfer) {
+      const { minX, minY, maxX, maxY } = conductor.box
+      const checked = new Set<number>()
       for (const layer of conductor.layers) {
-        for (const otherIndex of bucketAt(layer, point) ?? []) {
-          const other = conductors[otherIndex]
-          if (other.zone && other.net === conductor.net && other.contains?.(point)) found.add(other)
+        const id = layerIds.get(layer)
+        if (id === undefined) continue
+        for (
+          let x = Math.floor((minX - contactEpsilon) / CELL);
+          x <= Math.floor((maxX + contactEpsilon) / CELL);
+          x++
+        )
+          for (
+            let y = Math.floor((minY - contactEpsilon) / CELL);
+            y <= Math.floor((maxY + contactEpsilon) / CELL);
+            y++
+          )
+            for (const index of grid.get(cellKey(id, x, y)) ?? []) {
+              if (checked.has(index)) continue
+              checked.add(index)
+              const zone = conductors[index]
+              if (zone.net === conductor.net && zone.hitsPad?.(conductor)) found.add(zone)
+            }
+      }
+    } else
+      for (const point of [...conductor.anchors, ...(conductor.edge ?? [])]) {
+        for (const layer of conductor.layers) {
+          for (const otherIndex of bucketAt(layer, point) ?? []) {
+            const other = conductors[otherIndex]
+            if (other.zone && other.net === conductor.net && other.contains?.(point))
+              found.add(other)
+          }
         }
       }
-    }
     hits = [...found]
     cache.zoneHits.set(conductor, hits)
     return hits

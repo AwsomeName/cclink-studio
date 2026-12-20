@@ -10,7 +10,6 @@ import { copperLayers, expandLayers, expandViaLayers } from './kicad-pcb-connect
 import { footprintToBoard } from './kicad-pcb-geometry'
 import {
   arcPoints,
-  walkSections,
   closestOnArc,
   visitCopperCells,
   copperArc,
@@ -352,14 +351,7 @@ export class ClearanceIndex {
           (arc ? distanceFromArc(arc, o.shape) : distanceTo(o.shape, copper.a, copper.b)) <=
             copper.radius + violation.required + 1e-6,
       )
-      .flatMap<ClearanceShape>((o) =>
-        o.shape.kind === 'arc' && !arc
-          ? walkSections(o.shape).filter(
-              (part) =>
-                distanceTo(part, copper.a, copper.b) <= copper.radius + violation.required + 1e-6,
-            )
-          : [o.shape],
-      )
+      .map((o) => o.shape)
   }
 
   /** Every rule the new copper breaks, worst first per other item. */

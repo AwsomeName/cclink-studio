@@ -348,34 +348,43 @@ export function prepareFootprintMove(board: KicadBoard, uuids: string[]) {
     if (startMoves || endMoves) attached.push(track)
   }
   const translating = new Set(attached.filter((t) => carried.has(t.start) && carried.has(t.end)))
-  const neighbours = new Map<PcbTrack, Set<PcbTrack>>()
-  const prepare = (track: PcbTrack, link?: (other: PcbTrack) => void) => ({
-    track,
-    joints: interiorJoints(
+  // A net carried in its entirety cannot have stationary joints. In
+  // particular do not build a quadratic graph for a dense moving fanout.
+  const rigid = new Set<string>()
+  for (const [net, group] of tracks) {
+    if (
+      group.every((t) => translating.has(t)) &&
+      (padNets.get(net) ?? []).every((p) => carried.has(p.center)) &&
+      (viaNets.get(net) ?? []).every((v) => carried.has(v.at))
+    )
+      rigid.add(net)
+  }
+  const jointsOf = (track: PcbTrack, pin?: (other: PcbTrack) => void) =>
+    interiorJoints(
       { layers: board.layers, tracks: tracks.get(track.net)!, vias: viaNets.get(track.net) ?? [] },
       track,
       padNets.get(track.net) ?? [],
       carried,
       translating,
-      link,
-    ),
-  })
-  // Propagate fixed contacts over the crossing graph once. Each affected
-  // span needs at most one more scan regardless of the chain length.
-  const prepared = attached.map((track) =>
-    prepare(track, (other) => {
-      let adjacent = neighbours.get(other)
-      if (!adjacent) neighbours.set(other, (adjacent = new Set()))
-      adjacent.add(track)
-    }),
-  )
+      pin,
+    )
+  // Only visit crossings reachable from a fixed joint. Each pinned span
+  // discovers its neighbours and retains the crossing positions in one scan.
   const pinned = new Set<PcbTrack>()
-  for (const { track, joints } of prepared)
-    if (joints.length && translating.delete(track)) pinned.add(track)
+  const prepared = new Map<PcbTrack, Point[]>()
+  for (const track of attached) {
+    const joints = rigid.has(track.net) ? [] : jointsOf(track)
+    prepared.set(track, joints)
+    if (joints.length && translating.has(track)) pinned.add(track)
+  }
   for (const track of pinned)
-    for (const next of neighbours.get(track) ?? []) if (translating.delete(next)) pinned.add(next)
-  for (const entry of prepared)
-    if (pinned.has(entry.track) && neighbours.size) entry.joints = prepare(entry.track).joints
+    prepared.set(
+      track,
+      jointsOf(track, (other) => {
+        if (!other.mid) pinned.add(other)
+      }),
+    )
+  const paths = Array.from(prepared, ([track, joints]) => ({ track, joints }))
   return (dx: number, dy: number): FootprintMovePlan => {
     const shift = (point: Point): Point => ({
       x: Math.round((point.x + dx) * 1e6) / 1e6,
@@ -383,7 +392,7 @@ export function prepareFootprintMove(board: KicadBoard, uuids: string[]) {
     })
     return {
       vias: viaIds,
-      tracks: prepared.map(({ track, joints }) => {
+      tracks: paths.map(({ track, joints }) => {
         const startMoves = carried.has(track.start),
           endMoves = carried.has(track.end)
         const mid = track.mid

@@ -233,37 +233,45 @@ function arcsDistance(a: CopperArc, b: CopperArc, candidates?: Point[]) {
 
 /** Locate a violation on the actual sweep using the same extrema as the distance test. */
 export function closestOnArc(arc: CopperArc, shape: ClearanceShape): Point {
-  const points = [arc.start, arc.end]
-  const project = (p: Point) => {
-    if (onSweep(arc, p)) points.push(along(arc, Math.atan2(p.y - arc.center.y, p.x - arc.center.x)))
+  let result = arc.start
+  const core =
+    shape.kind === 'polyline' || shape.kind === 'circle' ? shape : { ...shape, radius: 0 }
+  let best = distanceTo(core, arc.start, arc.start)
+  if (best === 0) return result
+  const consider = (point: Point, distance: number) => {
+    if (distance < best) {
+      best = distance
+      result = point
+    }
   }
+  consider(arc.end, distanceTo(core, arc.end, arc.end))
+  const projected = (p: Point) =>
+    onSweep(arc, p) ? along(arc, Math.atan2(p.y - arc.center.y, p.x - arc.center.x)) : undefined
   const curve = (other: CopperArc) => {
-    project(other.start)
-    project(other.end)
+    const points: Point[] = []
     arcsDistance(arc, other, points)
+    for (const q of [projected(other.start), projected(other.end), ...points])
+      if (q) consider(q, toArc(other, q))
   }
+  // Each candidate only needs its generating edge: the minimum over
+  // edges is the minimum over the polygon. Rescanning the whole outline
+  // for every projection made a large rule area quadratic.
   const line = (a: Point, b: Point) => {
-    project(a)
-    project(b)
-    for (const p of arcContacts(arc, a, b)) project(p)
+    for (const p of [a, b, ...arcContacts(arc, a, b)]) {
+      const q = projected(p)
+      if (q) consider(q, segmentDistance(q, a, b))
+    }
   }
-  if (shape.kind === 'circle') project(shape.center)
-  else if (shape.kind === 'capsule') line(shape.a, shape.b)
+  if (shape.kind === 'circle') {
+    const q = projected(shape.center)
+    if (q) consider(q, distanceTo(shape, q, q))
+  } else if (shape.kind === 'capsule') line(shape.a, shape.b)
   else if (shape.kind === 'arc') curve(shape)
   else {
     const pts = shape.points
     for (let i = shape.kind === 'polygon' ? 0 : 1; i < pts.length; i++)
       line(pts[(i + pts.length - 1) % pts.length], pts[i])
     if (shape.kind === 'polygon') shape.corners?.forEach(curve)
-  }
-  let best = Infinity,
-    result = arc.start
-  for (const point of points) {
-    const distance = distanceTo(shape, point, point)
-    if (distance < best) {
-      best = distance
-      result = point
-    }
   }
   return result
 }
