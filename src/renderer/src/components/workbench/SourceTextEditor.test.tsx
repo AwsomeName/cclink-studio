@@ -529,6 +529,104 @@ it.each(['conflict banner', 'clean external change'])(
   },
 )
 
+it('keeps typing at the caret when a find query still matches an earlier paragraph', async () => {
+  disk = '原始关键字\n\n尾部'
+  vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
+  await mount('/notes/find.md')
+  const ed = richEditor()
+  const surface = getEditorContextSurface(tabId)!
+  await act(async () => surface.openFind())
+  const input = host.querySelector<HTMLInputElement>('.page-bar-find input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '关键字')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(ed.state.doc.textBetween(ed.state.selection.from, ed.state.selection.to)).toBe('关键字')
+  await act(async () => {
+    ed.view.focus()
+    ed.commands.setTextSelection(ed.state.doc.content.size - 1)
+  })
+  for (const letter of ['x', 'y'])
+    await act(async () => {
+      ed.view.dispatch(ed.state.tr.insertText(letter))
+    })
+  await act(async () => {
+    await surface.save!()
+  })
+  expect(disk).toBe('原始关键字\n\n尾部xy')
+  expect(host.querySelectorAll('.markdown-search-match')).toHaveLength(1)
+})
+
+it.each([5, 3])('keeps the caret when a mounted range on line %i is stale', async (line) => {
+  const path = '/notes/range.md'
+  disk = '开头\n\n结尾'
+  vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
+  await mount(path)
+  const ed = richEditor()
+  const { openFileRangeResource } = await import('../../features/markdown/markdown-navigation')
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementationOnce((fn) => {
+    fn(0)
+    return 1
+  })
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    openFileRangeResource({
+      id: 'range',
+      kind: 'file-range',
+      label: '段落',
+      ref: {
+        type: 'file-range',
+        path,
+        format: 'markdown',
+        startLine: line,
+        endLine: line,
+        selectedText: '过期片段',
+        sourceSnapshot: '过期片段',
+      },
+    })
+  })
+  await act(async () => {
+    ed.view.dispatch(ed.state.tr.insertText('补充'))
+  })
+  await act(async () => {
+    await getEditorContextSurface(tabId)!.save!()
+  })
+  expect(disk).toBe('补充开头\n\n结尾')
+})
+
+it('starts a fresh editor when a different tab takes over the same path on Save As', async () => {
+  const path = '/notes/target.md'
+  disk = '目标旧版'
+  await mount(path)
+  const before = richEditor()
+  disk = '另存的副本'
+  await act(async () => {
+    useEditorStore.getState().closeFile(path)
+    useEditorStore.getState().initVirtualFile('virtual:copy', disk)
+    useEditorStore.getState().relocateMarkdownFile('virtual:copy', path, {
+      path,
+      hash: 'copy',
+      size: 10,
+      modifiedAt: 2,
+      content: disk,
+    })
+    useTabStore.setState({
+      tabs: [{ id: 'copy', type: 'editor', filePath: path, title: 'target.md', icon: '' }],
+      activeTabId: 'copy',
+    })
+  })
+  const after = richEditor()
+  expect(after).not.toBe(before)
+  expect(after.state.doc.textContent).toBe(disk)
+  await act(async () => {
+    after.commands.insertContentAt(1, '新')
+  })
+  await act(async () => {
+    await getEditorContextSurface('copy')!.save!()
+  })
+  expect(disk).toBe('新另存的副本')
+})
+
 async function delayedImagePaste() {
   const path = '/notes/import.md'
   disk = '开头\n\n重要说明'

@@ -50,13 +50,17 @@ export function useMarkdownFind(editor: Editor | null, fileKey: string, content?
     })
   }, [])
 
+  // Recomputing highlights after an edit must never move the user's live selection.
+  const lastQuery = useRef('')
   useEffect(() => {
-    if (!findOpen || !findQuery || findMatches.length === 0) {
-      setActiveFindIndex(0)
+    const query = findOpen ? findQuery : ''
+    if (lastQuery.current === query) {
+      setActiveFindIndex((index) => Math.min(index, Math.max(0, findMatches.length - 1)))
       return
     }
+    lastQuery.current = query
     setActiveFindIndex(0)
-    revealFindMatch(findMatches[0])
+    if (query && findMatches.length) revealFindMatch(findMatches[0])
   }, [findMatches, findOpen, findQuery, revealFindMatch])
 
   useEffect(() => {

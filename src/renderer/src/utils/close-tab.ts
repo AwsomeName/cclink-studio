@@ -1,10 +1,15 @@
 import type { Tab } from '../types'
+import { useToastStore } from '../components/common/Toast'
 import { useEditorStore } from '../stores/editor-store'
 import { useTabStore } from '../stores/tab-store'
 import { resolveConversationTab } from './conversation-tab'
 import { resolveDraftSavePath } from './draft-save-location'
 import { recordTerminalLifecycleEvent } from './terminal-lifecycle'
-import { pendingEditorChanges, runEditorSaveGuard } from '../features/editor-save-guard'
+import {
+  hasPendingEditorChanges,
+  pendingEditorChanges,
+  runEditorSaveGuard,
+} from '../features/editor-save-guard'
 import { clearRemoteFileDraft, getRemoteFileDraft } from './remote-file-draft-registry'
 import { confirmAgentRoleDraftExit } from '../features/agent-roles/agent-role-draft-policy'
 import { clearAgentRoleDraftController } from '../features/agent-roles/agent-role-draft-registry'
@@ -41,7 +46,8 @@ async function showSaveError(error: unknown): Promise<void> {
 
 async function saveVirtualDraftAsFile(tab: Tab, fileKey: string): Promise<boolean> {
   const editorStore = useEditorStore.getState()
-  const current = editorStore.files[fileKey]?.currentContent ?? ''
+  const draft = editorStore.files[fileKey]
+  if (!draft) return false
   const result = await window.cclinkStudio.dialog.showSaveDialog({
     title: '保存草稿',
     defaultPath: resolveDraftSavePath(getDefaultDraftName(tab)),
@@ -51,7 +57,23 @@ async function saveVirtualDraftAsFile(tab: Tab, fileKey: string): Promise<boolea
 
   try {
     await runEditorSaveGuard(fileKey)
-    await window.cclinkStudio.fs.writeFile(result.filePath, current)
+    const current = useEditorStore.getState().files[fileKey]
+    if (!current || current.sessionId !== draft.sessionId) return false
+    const target = useEditorStore.getState().files[result.filePath]
+    if (target?.dirty || target?.saving || hasPendingEditorChanges(result.filePath))
+      throw new Error('目标文件有未保存的修改，请先保存它或换个文件名')
+    await window.cclinkStudio.fs.writeFile(result.filePath, current.currentContent)
+    const latest = useEditorStore.getState().files[fileKey]
+    if (
+      !latest ||
+      latest.sessionId !== draft.sessionId ||
+      !useTabStore.getState().tabs.some((item) => item.id === tab.id && !item.filePath)
+    )
+      return false
+    if (latest.currentContent !== current.currentContent || hasPendingEditorChanges(fileKey)) {
+      useToastStore.getState().show('已保存较早版本，草稿仍有新修改，请再次保存', 'info')
+      return false
+    }
     editorStore.closeFile(fileKey)
     return true
   } catch (error) {

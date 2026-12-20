@@ -1,7 +1,12 @@
 import { suggestWorkFor } from '../../work-task/work-modes'
 import type { AgentMountedResource } from '../../../types'
 import { useAgentStore } from '../../../stores/agent-store'
-import { useEditorStore } from '../../../stores/editor-store'
+import { hasPendingEditorChanges } from '../../editor-save-guard'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+} from '../../../stores/workspace-store'
+import { useEditorStore, type EditorFileState } from '../../../stores/editor-store'
 import { useFsStore } from '../../../stores/fs-store'
 import { useTabStore } from '../../../stores/tab-store'
 import type { Command } from '../../../stores/command-store'
@@ -138,19 +143,97 @@ async function copyText(text: string, successMessage: string): Promise<void> {
   }
 }
 
-export function removeTrashedTargets(trashedPaths: string[]): void {
+function withinTrash(paths: string[], path: string): boolean {
+  return paths.some((root) => path === root || path.startsWith(root + '/'))
+}
+
+function affectedEditors(paths: string[]) {
+  return Object.entries(useEditorStore.getState().files).filter(([path]) =>
+    withinTrash(paths, path),
+  )
+}
+
+function busy(path: string, file: EditorFileState): boolean {
+  return !!file.saving || hasPendingEditorChanges(path)
+}
+
+type DiscardedDrafts = Map<string, EditorFileState>
+
+function canRemove(path: string, file: EditorFileState, discarded: DiscardedDrafts) {
+  if (busy(path, file)) return false
+  if (!file.dirty) return true
+  const approved = discarded.get(path)
+  return (
+    !!approved &&
+    approved.sessionId === file.sessionId &&
+    approved.currentContent === file.currentContent
+  )
+}
+
+// The trash contains the last disk version only. Resolve every affected draft first, including
+// inactive children of a directory and files in an explicitly included resource folder.
+async function confirmTrashedDrafts(paths: string[]): Promise<DiscardedDrafts | null> {
+  const workspace = captureActiveWorkspaceTarget()
+  const editors = affectedEditors(paths)
+  if (editors.some(([path, file]) => busy(path, file))) {
+    useToastStore.getState().show('文件正在保存或导入图片，请稍后再删除', 'info')
+    return null
+  }
+  const dirty = editors.filter(([, file]) => file.dirty)
+  const discarded: DiscardedDrafts = new Map()
+  if (!dirty.length) return discarded
+  const { response } = await window.cclinkStudio.dialog.showMessageBox({
+    type: 'warning',
+    title: '未保存的修改',
+    message: '有 ' + dirty.length + ' 个文件尚未保存，如何处理？',
+    detail:
+      '废纸篓只能恢复已保存的内容。放弃修改会丢失以下文件的未保存内容。\n' +
+      dirty
+        .map(([path]) => path)
+        .join('\n')
+        .slice(0, 60000),
+    buttons: ['取消', '保存后移到废纸篓', '放弃修改并移到废纸篓'],
+    defaultId: 0,
+    cancelId: 0,
+  })
+  if (response !== 1 && response !== 2) return null
+  for (const [path, file] of dirty) {
+    const editor = useEditorStore.getState()
+    const current = editor.files[path]
+    if (
+      !isWorkspaceTargetCurrent(workspace) ||
+      !current ||
+      current.sessionId !== file.sessionId ||
+      busy(path, current)
+    ) {
+      throw new Error('文件状态已变化，请重新确认删除')
+    }
+    if (response === 2) discarded.set(path, file)
+    else if (current.dirty && (await editor.saveFile(path)) !== 'saved')
+      throw new Error('未能保存 ' + path + '，已取消删除')
+  }
+  return discarded
+}
+
+export function removeTrashedTargets(
+  trashedPaths: string[],
+  discarded: DiscardedDrafts = new Map(),
+): void {
+  // A user may have typed while the trash IPC was in flight. Leave those buffers open for Save As.
+  const keep = new Set(
+    affectedEditors(trashedPaths)
+      .filter(([path, file]) => !canRemove(path, file, discarded))
+      .map(([path]) => path),
+  )
   const isTrashed = (path: string | undefined): boolean =>
-    Boolean(
-      path &&
-      trashedPaths.some(
-        (trashedPath) => path === trashedPath || path.startsWith(`${trashedPath}/`),
-      ),
-    )
+    !!path && !keep.has(path) && withinTrash(trashedPaths, path)
   const tabStore = useTabStore.getState()
   for (const tab of [...tabStore.tabs]) if (isTrashed(tab.filePath)) tabStore.closeTab(tab.id)
   const editorStore = useEditorStore.getState()
   for (const path of Object.keys(editorStore.files))
     if (isTrashed(path)) editorStore.closeFile(path)
+  if (keep.size)
+    useToastStore.getState().show('移到废纸篓期间出现了新修改，已保留草稿，请另存为', 'info')
   const agentStore = useAgentStore.getState()
   for (const [conversationId, conversation] of Object.entries(agentStore.conversations)) {
     for (const resource of conversation.mountedResources) {
@@ -575,6 +658,7 @@ export function createFileContextCommands(): Command[] {
       action: async (context) => {
         const target = requireFileTarget(context)
         if (!target.workspaceKey) throw new Error('当前文件没有本地工作区归属')
+        const workspace = captureActiveWorkspaceTarget()
         const markdown = isMarkdown(target)
         const inspection = markdown
           ? await window.cclinkStudio.fs.inspectMarkdownDocument(target.path)
@@ -593,6 +677,16 @@ export function createFileContextCommands(): Command[] {
         })
         if (confirmation.response === 0) return
         const includeAssets = hasAssets && confirmation.response === 2
+        const paths = [target.path]
+        if (includeAssets && inspection) {
+          if (inspection.assetDirectoryPresent) paths.push(inspection.assetDir)
+          if (inspection.legacyAssetDir) paths.push(inspection.legacyAssetDir)
+        }
+        if (!isWorkspaceTargetCurrent(workspace)) return
+        const discarded = await confirmTrashedDrafts(paths)
+        if (!discarded || !isWorkspaceTargetCurrent(workspace)) return
+        if (affectedEditors(paths).some(([path, file]) => !canRemove(path, file, discarded)))
+          throw new Error('出现了新的修改，请重新确认删除')
         const result = markdown
           ? await window.cclinkStudio.fs.trashMarkdownDocument({
               workspacePath: target.workspaceKey,
@@ -610,7 +704,8 @@ export function createFileContextCommands(): Command[] {
               ],
               failedPaths: [],
             }
-        removeTrashedTargets(result.trashedPaths)
+        if (!isWorkspaceTargetCurrent(workspace)) return
+        removeTrashedTargets(result.trashedPaths, discarded)
         await useFsStore.getState().refreshDir(parentPath(target.path))
         if (result.failedPaths.length > 0) {
           useToastStore

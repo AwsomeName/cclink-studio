@@ -1,5 +1,6 @@
 import type { AgentMountedResource } from '../../types'
 import { useTabStore } from '../../stores/tab-store'
+import { normalizeMarkdownSource, scanMarkdownBlocks } from './markdown-codec'
 
 export interface MarkdownRevealRange {
   filePath?: string
@@ -8,6 +9,7 @@ export interface MarkdownRevealRange {
   endLine: number
   startColumn?: number
   endColumn?: number
+  sourceSnapshot?: string
 }
 
 export const MARKDOWN_REVEAL_RANGE_EVENT = 'cclink:markdown-reveal-range'
@@ -49,6 +51,7 @@ export function openFileRangeResource(resource: AgentMountedResource): void {
           endLine,
           startColumn: resource.ref.startColumn,
           endColumn: resource.ref.endColumn,
+          sourceSnapshot: resource.ref.sourceSnapshot,
         },
       }),
     )
@@ -65,4 +68,45 @@ export function focusConversationComposer(conversationId: string): void {
 
 export function composerFocusMatches(event: Event, conversationId?: string): boolean {
   return !(event instanceof CustomEvent) || event.detail === conversationId
+}
+
+/** Only navigate to a range that still names the original source. Never clamp stale lines. */
+export function resolveMarkdownRevealRange(
+  markdown: string,
+  detail: MarkdownRevealRange,
+  offset = 0,
+) {
+  const start = detail.startLine - offset
+  const end = detail.endLine - offset
+  const source = normalizeMarkdownSource(markdown)
+  const lines = source.split('\n')
+  if (start < 1 || end < start || end > lines.length) return null
+  let partial = false
+  if (detail.sourceSnapshot !== undefined) {
+    const snapshot = normalizeMarkdownSource(detail.sourceSnapshot)
+    const excerpt = lines.slice(start - 1, end)
+    // Rich selections record complete blocks. Source mode stores only selected columns.
+    if (excerpt.join('\n') !== snapshot) {
+      if (
+        !detail.startColumn ||
+        !detail.endColumn ||
+        detail.startColumn > excerpt[0].length + 1 ||
+        detail.endColumn > excerpt[excerpt.length - 1].length + 1
+      )
+        return null
+      partial = true
+      excerpt[excerpt.length - 1] = excerpt[excerpt.length - 1].slice(0, detail.endColumn - 1)
+      excerpt[0] = excerpt[0].slice(detail.startColumn - 1)
+      if (!snapshot || excerpt.join('\n') !== snapshot) return null
+    }
+  }
+  const blocks = scanMarkdownBlocks(source)
+  const first = blocks.findIndex((block) => block.startLine <= start && block.endLine >= start)
+  const last = blocks.findIndex((block) => block.startLine <= end && block.endLine >= end)
+  if (first < 0 || last < first) return null
+  return {
+    first,
+    last,
+    partial: partial || start !== blocks[first].startLine || end !== blocks[last].endLine,
+  }
 }

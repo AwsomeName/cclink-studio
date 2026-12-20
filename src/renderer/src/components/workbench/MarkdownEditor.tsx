@@ -45,12 +45,12 @@ import {
   analyzeEditableMarkdown,
   hashMarkdownSnapshot,
   mapTopLevelSelectionToSource,
-  scanMarkdownBlocks,
   type MarkdownDiagnostic,
   type MarkdownSourceRange,
 } from '../../features/markdown/markdown-codec'
 import {
   MARKDOWN_REVEAL_RANGE_EVENT,
+  resolveMarkdownRevealRange,
   type MarkdownRevealRange,
 } from '../../features/markdown/markdown-navigation'
 import { MarkdownImageDrag } from '../../features/markdown/markdown-image-drag'
@@ -170,7 +170,13 @@ interface ImageDraft {
   title: string
 }
 
-export function MarkdownEditor({
+// Save As can replace the active tab while keeping its path. A new tab needs a new
+// Tiptap instance and hydration state, even when the parent is keyed by path.
+export function MarkdownEditor(props: MarkdownEditorProps): React.ReactElement {
+  return <MarkdownEditorSession key={props.tabId} {...props} />
+}
+
+function MarkdownEditorSession({
   filePath,
   tabId,
   compact,
@@ -995,30 +1001,45 @@ export function MarkdownEditor({
       const matchesFile = Boolean(filePath && detail.filePath === filePath)
       const matchesVirtualTab = Boolean(!filePath && detail.tabId === tabId)
       if (!editor || (!matchesFile && !matchesVirtualTab)) return
-      const markdown = useEditorStore.getState().files[fileKey]?.currentContent ?? ''
-      const sourceLineOffset = useEditorStore.getState().files[fileKey]?.sourceLineOffset ?? 0
-      const requestedStartLine = Math.max(1, detail.startLine - sourceLineOffset)
-      const requestedEndLine = Math.max(requestedStartLine, detail.endLine - sourceLineOffset)
-      const blocks = scanMarkdownBlocks(markdown)
-      const startIndex = Math.max(
-        0,
-        blocks.findIndex((block) => block.endLine >= requestedStartLine),
-      )
-      const endMatch = blocks.findIndex((block) => block.endLine >= requestedEndLine)
-      const endIndex = endMatch >= 0 ? endMatch : Math.max(0, blocks.length - 1)
-      let from = 1
-      let to = editor.state.doc.content.size
-      editor.state.doc.forEach((node, offset, index) => {
-        if (index === startIndex) from = offset + 1
-        if (index === endIndex) to = Math.min(editor.state.doc.content.size, offset + node.nodeSize)
+      const file = useEditorStore.getState().files[fileKey]
+      if (!file || file.loading || editor.isDestroyed) return
+      const range = resolveMarkdownRevealRange(file.currentContent, detail, file.sourceLineOffset)
+      const doc = editor.state.doc
+      if (!range || range.last >= doc.childCount) {
+        showToast('引用的内容已变化，无法定位原选区', 'info')
+        return
+      }
+      let from = 0
+      let to = 0
+      doc.forEach((node, offset, index) => {
+        if (index === range.first) from = offset + 1
+        if (index === range.last) to = offset + node.nodeSize - 1
       })
+      // When the source selected only part of a block, never select its unrelated text.
+      if (range.partial) {
+        const block = doc.child(range.first)
+        const pos = from + (detail.startColumn ?? 1) - 1
+        const snapshot = detail.sourceSnapshot
+        if (
+          range.first !== range.last ||
+          !block.isTextblock ||
+          !snapshot ||
+          pos + snapshot.length > to ||
+          doc.textBetween(pos, pos + snapshot.length) !== snapshot
+        ) {
+          showToast('无法精确定位原选区，请在源码中核对引用', 'info')
+          return
+        }
+        from = pos
+        to = pos + snapshot.length
+      }
       editor.commands.setTextSelection({ from, to })
       editor.commands.scrollIntoView()
       editor.commands.focus()
     }
     window.addEventListener(MARKDOWN_REVEAL_RANGE_EVENT, reveal)
     return () => window.removeEventListener(MARKDOWN_REVEAL_RANGE_EVENT, reveal)
-  }, [editor, fileKey, filePath, tabId])
+  }, [editor, fileKey, filePath, tabId, showToast])
 
   useEffect(() => {
     if (!editor) return

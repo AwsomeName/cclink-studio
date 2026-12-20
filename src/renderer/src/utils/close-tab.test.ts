@@ -697,3 +697,26 @@ describe('closeTabWithDraftPolicy website-account drafts', () => {
     expect(useTabStore.getState().tabs).toHaveLength(0)
   })
 })
+
+it('keeps a virtual draft if more text was typed during save and close', async () => {
+  const key = 'virtual:d'
+  useEditorStore.getState().initVirtualFile(key, '初稿')
+  useTabStore.setState({
+    tabs: [{ id: 'd', title: '未命名.md', icon: '', type: 'editor' }],
+    activeTabId: 'd',
+  })
+  Object.assign(window.cclinkStudio.dialog, {
+    showSaveDialog: async () => ({ canceled: false, filePath: '/p/d.md' }),
+  })
+  const writeFile = vi.fn(async () => {
+    useEditorStore.getState().updateContent(key, '初稿+补充')
+  })
+  Object.assign(window.cclinkStudio, { fs: { writeFile } })
+  expect(await closeTabWithDraftPolicy('d')).toBe(false)
+  expect(writeFile).toHaveBeenCalledWith('/p/d.md', '初稿')
+  expect(useEditorStore.getState().files[key]).toMatchObject({
+    currentContent: '初稿+补充',
+    dirty: true,
+  })
+  expect(useTabStore.getState().activeTabId).toBe('d')
+})
