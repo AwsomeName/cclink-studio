@@ -1,3 +1,4 @@
+import { withHomeReceipts } from './project-hub'
 import { open, rename, rm, lstat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
@@ -65,7 +66,7 @@ export async function readHubCache(root: string, repo: string): Promise<HubOverv
         (head.repo !== repo || head.branch !== 'main' || head.commits[0]?.sha !== data.revision)
       )
         return
-      return data
+      return withHomeReceipts(data)
     } finally {
       await file.close()
     }

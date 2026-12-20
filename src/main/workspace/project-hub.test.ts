@@ -249,3 +249,25 @@ it('only previews listed raster images from the selected source, refusing links 
   expect(await service.hubImage({ path, readAt })).toBeNull()
   await service.flush()
 })
+
+it('binds the evidence list to exact project bytes and identity', async () => {
+  const { createHash } = await import('node:crypto')
+  const dir = join(root, 'projects', 'app')
+  await mkdir(dir)
+  const body = '# Home\n'
+  const receipt = {
+    project: 'app',
+    repo: 'demo/app',
+    reportedAt: new Date().toISOString(),
+    revision: null,
+    sha256: createHash('sha256').update(body).digest('hex'),
+    evidence: ['docs/guide.md'],
+  }
+  await writeFile(join(dir, 'STUDIO_HOME.md'), body)
+  await writeFile(join(dir, 'STUDIO_HOME.receipt.json'), JSON.stringify(receipt))
+  expect((await readHubOverview(root)).homeReceipts?.app).toEqual(receipt)
+  await writeFile(join(dir, 'STUDIO_HOME.md'), body + 'changed')
+  const invalid = await readHubOverview(root)
+  expect(invalid.homeReceipts?.app).toBeUndefined()
+  expect(invalid.issues.join(' ')).toContain('回执')
+})

@@ -1,3 +1,4 @@
+import { phaseNames, readProjectHome, type ProjectHome } from '@shared/project-home-v2'
 import { latestTests, projectFacts } from './project-facts'
 import { z } from 'zod'
 import { hubRepo, type HubOverview } from '@shared/project-hub'
@@ -14,15 +15,7 @@ const item = z.object({
   next: text.nullable(),
   evidence: refs,
 })
-const phases = {
-  unknown: '待确认',
-  research: '调研',
-  design: '设计',
-  development: '开发',
-  testing: '测试',
-  launch: '上线阶段',
-  maintenance: '维护',
-}
+const phases = phaseNames
 const commit = z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/), date: day, subject: text })
 const delivery = z.object({ version: text, date: day, scope: text, evidence: refs.min(1) })
 const rollout = delivery.extend({ status: z.enum(['published', 'withdrawn', 'unpublished']) })
@@ -286,6 +279,7 @@ function entries<T extends Profile | Product>(
   const rows = new Map<string, T>()
   for (const path of d.files) {
     const [dir, key, file, ...rest] = path.split('/')
+    if (root === 'projects' && d.files.includes('projects/' + key + '/STUDIO_HOME.md')) continue
     if (dir !== root || file !== 'status.json' || rest.length) continue
     try {
       const s = schema.parse(JSON.parse(d.documents[path]))
@@ -326,6 +320,30 @@ function readLogs(data: HubOverview, files: string[]) {
     }))
     .sort((a, b) => b.day.localeCompare(a.day))
 }
+function profileFromHome(home: ProjectHome): Profile {
+  const { meta } = home
+  return {
+    schema: 1,
+    id: meta.project,
+    name: home.title,
+    kind: meta.kind ?? 'other',
+    updated: meta.updated,
+    reviewed: meta.reviewed,
+    phase: home.phase,
+    summary: home.info.get('当前重点') || home.summary,
+    developmentVersion: meta.dev ?? null,
+    audience: home.info.get('目标用户') ?? null,
+    work: home.work,
+    tests: home.tests,
+    releases: home.releases,
+    questions: [],
+    commit: null,
+    previousCommits: [],
+    links: [],
+    dependencies: [],
+    decisions: [],
+  }
+}
 export function buildResearch(data: HubOverview) {
   const issues: string[] = []
   const products = entries(data, 'products', product, issues)
@@ -345,11 +363,38 @@ export function buildResearch(data: HubOverview) {
   }
   const cards = projectCards(data)
   const projects = cards.map((card) => {
-    const status = profiles.get(card.id)
+    const path = 'projects/' + card.id + '/STUDIO_HOME.md'
+    const source = data.files.includes(path) ? path : undefined
+    const receipt = data.homeReceipts?.[card.id]
+    let home: ProjectHome | undefined
+    let homeError: string | undefined
+    if (source) {
+      const text = data.documents[source]
+      const result = text
+        ? readProjectHome(text, new Set(receipt?.evidence))
+        : { error: '原文未载入' }
+      if (!result.home) homeError = result.error
+      else if (
+        result.home.meta.project !== card.id ||
+        (result.home.meta.repo && result.home.meta.repo !== card.repo)
+      )
+        homeError = '项目编号或仓库与登记不符'
+      else if (!receipt && data.files.includes(path.replace('.md', '.receipt.json')))
+        homeError = '汇报回执与原文不一致'
+      else home = result.home
+      if (homeError) issues.push(path + ' · ' + homeError)
+      for (const warning of home?.warnings ?? []) issues.push(path + ' · ' + warning)
+    }
+    const status = home ? profileFromHome(home) : profiles.get(card.id)
     const p = {
       ...card,
       name: status?.name ?? card.name,
-      profileError: !status && data.files.includes('projects/' + card.id + '/status.json'),
+      home,
+      homeError,
+      source,
+      receipt,
+      profileError:
+        !status && (!!source || data.files.includes('projects/' + card.id + '/status.json')),
     }
     const content = projectContent(p, data)
     if (status)
@@ -357,9 +402,14 @@ export function buildResearch(data: HubOverview) {
         ...new Set([...content.files, ...status.links.filter((f) => data.files.includes(f))]),
       ]
     const own = content.changes.filter((c) => c.owner === p.id)
-    const facts = projectFacts(data, p, content, status)
+    const facts = projectFacts(data, p, content, status, source)
+    if (home) {
+      facts.description = home.summary
+      if (home.events.length)
+        facts.recent = home.events.map((e) => ({ title: e.title, source: path }))
+    }
     const next = facts.tasks.find((w) => w.status !== 'verified')?.next ?? undefined
-    const nextSource = next ? 'projects/' + p.id + '/status.json' : undefined
+    const nextSource = next ? (source ?? 'projects/' + p.id + '/status.json') : undefined
     return {
       ...p,
       content,

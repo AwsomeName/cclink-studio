@@ -809,3 +809,38 @@ it('resolves only registered relative Markdown links inside this snapshot', asyn
     expect(linkedDocument(from, href, listed)).toBeUndefined()
   }
 })
+
+it('uses a reported home for the entire project, retaining legacy neighbors and product ownership', () => {
+  const d = fixture()
+  const path = 'projects/mobile/STUDIO_HOME.md'
+  d.files.push(path)
+  d.documents[path] = [
+    '---',
+    'schema: studio-home/v2',
+    'project: mobile',
+    'updated: 2026-12-21',
+    'dev: 4.0.0',
+    '---',
+    '# Mobile',
+    '离线笔记',
+    '## 研发进度',
+    '| ID | 工作项 | 类别 | 优先级 | 状态 | 下一步 | 依据 |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+    '| W1 | 试用新版 | 问题 | P1 | 待验收 | 复验 | — |',
+  ].join('\n')
+  const r = buildResearch(d),
+    m = r.projects.find((p) => p.id === 'mobile')!
+  expect(m.version).toBe('4.0.0')
+  expect(m.home?.title).toBe('Mobile')
+  expect(m.done).toHaveLength(0)
+  expect(m.risk[0].source).toBe(path)
+  expect(m.todo[0].id).toBe('W1')
+  expect(m.awaitingAcceptance).toBe(1)
+  expect(r.groups[0].members).toContain(m)
+  expect(r.projects.find((p) => p.id === 'library')?.source).toBeUndefined()
+  d.documents[path] = d.documents[path].replace('project: mobile', 'project: library')
+  const invalid = buildResearch(d).projects.find((p) => p.id === 'mobile')!
+  expect(invalid.homeError).toBeTruthy()
+  expect(invalid.status).toBeUndefined()
+  expect(invalid.done).toEqual([])
+})

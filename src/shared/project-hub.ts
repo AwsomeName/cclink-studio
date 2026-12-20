@@ -119,6 +119,7 @@ export interface HubOverview {
   documents: Record<string, string>
   posts: HubPost[]
   hubHistory?: HubHistory
+  homeReceipts?: Record<string, import('./project-home-v2').HomeReceipt>
   readerVersion?: number
   offline?: boolean
   cliLogin?: string

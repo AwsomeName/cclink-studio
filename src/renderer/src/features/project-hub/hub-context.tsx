@@ -1,3 +1,4 @@
+import { homeTabs } from '@shared/project-home-v2'
 import {
   createContext,
   useContext,
@@ -29,16 +30,7 @@ function readHidden(key: string): Record<string, boolean> {
   return {}
 }
 
-export const projectTabs = [
-  '项目概览',
-  '研发进度',
-  '功能清单',
-  '研发动态',
-  '技术架构',
-  '质量与风险',
-  '未来规划',
-  '知识与决策',
-] as const
+export const projectTabs = homeTabs
 export type ProjectTab = (typeof projectTabs)[number]
 export type ProjectFocus = ProjectTab | 'done' | 'todo' | 'risk' | 'daily' | 'releases'
 

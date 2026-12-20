@@ -81,7 +81,7 @@ export function researchReading(
     add({
       项目: p.id,
       名称: p.name,
-      来源: p.status ? 'projects/' + p.id + '/status.json' : 'projects/registry.json',
+      来源: p.source ?? (p.status ? 'projects/' + p.id + '/status.json' : 'projects/registry.json'),
       职责: short(p.scope, 180),
       摘要: short(p.summary ?? '待确认', 240),
       阶段: p.status?.reviewed ? p.stage : '待核实',
@@ -147,7 +147,9 @@ export function researchReading(
   for (const p of [...groups, ...members]) {
     const s = p.status
     if (!s) continue
-    const source = ('work' in s ? 'projects/' : 'products/') + s.id + '/status.json'
+    const source =
+      ('source' in p ? p.source : undefined) ??
+      ('work' in s ? 'projects/' : 'products/') + s.id + '/status.json'
     for (const item of [
       ...('work' in s
         ? [...s.work, ...s.dependencies, ...s.decisions]
@@ -159,7 +161,7 @@ export function researchReading(
   }
   if (project || group) {
     for (const member of members) {
-      const readme = 'projects/' + member.id + '/README.md'
+      const readme = member.source ?? 'projects/' + member.id + '/README.md'
       if (readme !== selected && !pins.has(readme)) excerpt(readme, 1200)
       const latest = member.content.files
         .filter((f) => f.startsWith('reports/' + member.id + '/') && f.endsWith('.md'))

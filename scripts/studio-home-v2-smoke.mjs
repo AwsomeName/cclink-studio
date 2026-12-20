@@ -1,0 +1,153 @@
+// Real Electron, disposable project and an isolated Hub. Pass an existing Hub
+// directory to read a checked-out report instead of generating the Hub fixture.
+import assert from 'node:assert/strict'
+import { mkdtemp, mkdir, realpath, readFile, writeFile, rm, copyFile } from 'node:fs/promises'
+import { join, dirname } from 'node:path'
+import { tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
+import { makeHome } from './diary-acceptance-lib.mjs'
+process.env.DIARY_BUILD ??= 'out'
+const root = await realpath(await mkdtemp(join(tmpdir(), 'home-v2-')))
+let s
+try {
+  s = await makeHome(root, 'session', { browserAutomationMode: 'legacy-cdp' })
+  const project = join(s.home, 'Studio'),
+    file = join(project, 'STUDIO_HOME.md')
+  const raw = await readFile(process.env.HOME_V2_SAMPLE ?? 'STUDIO_HOME.md', 'utf8')
+  const paths = [
+    ...new Set(
+      [...raw.matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1]).filter((t) => !t.includes(':')),
+    ),
+  ]
+  await mkdir(project)
+  for (const path of paths) {
+    assert(!path.startsWith('/') && !path.split('/').includes('..'))
+    await mkdir(dirname(join(project, path)), { recursive: true })
+    await copyFile(path, join(project, path))
+  }
+  await writeFile(file, raw)
+  const hub = process.argv[2] ?? join(root, 'hub')
+  const dest = join(hub, 'projects/cclink-studio')
+  if (!process.argv[2]) {
+    await mkdir(dest, { recursive: true })
+    await writeFile(
+      join(hub, 'projects/registry.json'),
+      JSON.stringify({
+        projects: [
+          {
+            id: 'cclink-studio',
+            repo: 'AwsomeName/cclink-studio',
+            scope: 'Studio',
+            state: 'active',
+          },
+          { id: 'legacy', repo: null, scope: '旧版项目', state: 'unlinked' },
+        ],
+      }),
+    )
+    await writeFile(join(dest, 'STUDIO_HOME.md'), raw)
+    await writeFile(
+      join(dest, 'STUDIO_HOME.receipt.json'),
+      JSON.stringify({
+        project: 'cclink-studio',
+        repo: 'AwsomeName/cclink-studio',
+        revision: null,
+        reportedAt: new Date().toISOString(),
+        sha256: createHash('sha256').update(raw).digest('hex'),
+        evidence: paths,
+      }),
+    )
+  }
+  assert.equal(await readFile(join(dest, 'STUDIO_HOME.md'), 'utf8'), raw)
+  const settings = join(s.profile, 'settings.json')
+  await writeFile(
+    settings,
+    JSON.stringify({
+      ...JSON.parse(await readFile(settings, 'utf8')),
+      lastWorkspacePath: project,
+      recentWorkspacePaths: [project],
+    }),
+  )
+  const p = await s.launch({ HOME: s.home, GH_CONFIG_DIR: join(s.home, 'no-gh') })
+  await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1630, 1010))
+  const ui = p.locator('.ph2:visible').first()
+  const click = async (name) => ui.getByRole('button', { name, exact: true }).first().click()
+  const nav = ui.locator('.ph-nav button')
+  const collect = async () => {
+    await nav.first().waitFor()
+    assert.equal(await nav.count(), 8)
+    const content = []
+    for (const btn of await nav.all()) {
+      await btn.click()
+      const text = await ui.evaluate((node) =>
+        [...node.querySelectorAll(':scope > .ph-layout,:scope > .ph-stack,:scope > .ph-grid')]
+          .map((e) => e.innerText)
+          .join(''),
+      )
+      assert(text.length > 20)
+      content.push(text.replace('调整日期', '').replace(/\s/g, ''))
+    }
+    await nav.first().click()
+    return content
+  }
+  const local = await collect()
+  if (process.env.HOME_SHOT) await ui.screenshot({ path: process.env.HOME_SHOT, scale: 'css' })
+  await ui.locator('[data-count=risk]').click()
+  await ui.locator('input[type=search]').fill('S11')
+  await ui.locator('.ph-pick').click()
+  await ui.locator('dialog').getByText('未通过', { exact: true }).waitFor()
+  await ui.locator('dialog summary').click()
+  await ui.locator('dialog pre').filter({ hasText: '| S11 |' }).waitFor()
+  await p.keyboard.press('Escape')
+  await nav.first().click()
+  await ui.locator('.ph-time button').filter({ hasText: '工作接续' }).click()
+  await click('调整日期')
+  await ui.locator('input[type=date]').fill('2027-02-17')
+  await click('保存改期')
+  await ui.locator('.ph-time button').nth(2).filter({ hasText: '工作接续' }).waitFor()
+  assert.equal(
+    await readFile(file, 'utf8'),
+    raw.replace('2027-01-15 · 工作接续', '2027-02-17 · 工作接续'),
+  )
+  await writeFile(file, raw)
+  await ui.locator('.ph-time button').nth(1).filter({ hasText: '工作接续' }).waitFor()
+  console.log('Local: 8 tabs, risk search, S11 evidence, date save and external reload passed')
+  await p.locator('.project-strip-spaces button').nth(2).click()
+  const board = p.locator('.project-hub')
+  await s.pickDirectory(hub)
+  await board.getByText('选择汇总目录').click()
+  await board.getByLabel('搜索项目', { exact: true }).fill('cclink-studio')
+  const card = board
+    .locator('.hub-card')
+    .filter({ has: p.locator('.hub-card-title').filter({ hasText: 'CCLink Studio' }) })
+    .first()
+  await card.waitFor()
+  const counts = await card.locator('[data-count] b').allTextContents()
+  await card.getByRole('button', { name: '查看详情', exact: true }).click()
+  const reported = await collect()
+  assert.deepEqual(reported, local)
+  assert.deepEqual(await ui.locator('[data-count] b').allTextContents(), counts)
+  assert.equal(await ui.getByText('编辑原文').count(), 0)
+  await click('查看原文')
+  await board.locator('.hub-preview').filter({ hasText: 'STUDIO_HOME.md' }).waitFor()
+  console.log(
+    'Hub: original bytes, overview counts, all eight sections and read-only source passed',
+    counts,
+  )
+} catch (e) {
+  if (!process.argv[2])
+    console.error(
+      (
+        await s?.page
+          ?.locator('body')
+          .innerText()
+          .catch(() => '')
+      )?.slice(0, 1300),
+    )
+  throw e
+} finally {
+  try {
+    await s?.close()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}

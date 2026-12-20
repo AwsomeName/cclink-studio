@@ -1,3 +1,4 @@
+import { hasV2Header, readProjectHome } from '../../shared/project-home-v2'
 import { basename, join } from 'node:path'
 import { lstat, realpath } from 'node:fs/promises'
 import { z } from 'zod'
@@ -124,6 +125,33 @@ export async function workspaceHomeFile(
       })
     if (text.includes('\0')) throw Error('请使用 UTF-8 文本')
     check()
+    if (hasV2Header(text)) {
+      const doc = readProjectHome(text).home
+      if (doc) {
+        const evidence: string[] = []
+        const paths = [...doc.paths]
+        for (let i = 0; i < paths.length; i += 12) {
+          check()
+          await Promise.all(
+            paths.slice(i, i + 12).map(async (relative) => {
+              const path = join(root, relative)
+              try {
+                if (
+                  (await realpath(path)) === path &&
+                  (await files.stat(path)).type === 'file' &&
+                  (await lstat(path)).size > 0
+                )
+                  evidence.push(relative)
+              } catch {
+                /* Missing or inaccessible evidence must not count as verified. */
+              }
+            }),
+          )
+        }
+        check()
+        return { status: 'read', text, evidence }
+      }
+    }
     return { status: 'read', text }
   }
   if (info) throw Error('首页文件已存在，未覆盖')

@@ -1,3 +1,5 @@
+import { createHomeDraft } from './home-v2-draft'
+import { hasV2Header, readProjectHome } from '@shared/project-home-v2'
 import { useEffect, useRef, useState } from 'react'
 import { ChatConsentDialog } from '../codexhost-workspace/ChatConsentDialog'
 import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
@@ -75,9 +77,11 @@ export function NewHome({
     setError('')
     if (action === 'save') {
       if (!draft || existing || failed) return
-      const parsed = parseStudioHome(draft)
-      if (parsed.warnings.length) {
-        setError(parsed.warnings.join('；'))
+      const error = hasV2Header(draft)
+        ? readProjectHome(draft).error
+        : parseStudioHome(draft).warnings.join('；')
+      if (error) {
+        setError(error)
         return
       }
       if (draft.includes('\0') || new TextEncoder().encode(draft).length > studioHomeLimit) {
@@ -122,14 +126,15 @@ export function NewHome({
     try {
       if (remote) {
         const text = await window.cclinkStudio.workspaceState.draftRemoteHome(remote, id)
-        if (request.current === id && current()) setDraft(text)
+        if (request.current === id && current()) setDraft(createHomeDraft(name, text))
         return
       }
       const result = await window.cclinkStudio.workspaceState.homeFile(root, {
         action: 'draft',
         id,
       })
-      if (result.status === 'draft' && request.current === id) setDraft(result.text)
+      if (result.status === 'draft' && request.current === id)
+        setDraft(createHomeDraft(name, result.text))
     } catch (e) {
       if (request.current === id)
         setError('生成失败：' + homeErrorReason(e) + '。也可以用模板创建。')
@@ -291,11 +296,7 @@ export function NewHome({
               disabled={!!busy || !!consent}
               onClick={() => {
                 setError('')
-                setDraft(
-                  '# ' +
-                    name +
-                    '\n\n在这里写项目简介。\n\n## 开发计划\n\n### 待排期 · 第一阶段 · 当前\n\n- 填写要完成的工作\n\n**验收** 写下如何核对结果。\n\n## 项目待办\n\n## 常用资料\n\n## 项目约定\n\n## 快捷入口\n',
-                )
+                setDraft(createHomeDraft(name))
               }}
             >
               用模板创建

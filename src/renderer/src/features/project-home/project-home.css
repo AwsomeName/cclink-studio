@@ -1,0 +1,382 @@
+.studio-home.ph-host {
+  max-width: 1350px;
+  padding: 22px 3%;
+}
+.ph2 {
+  --ph-line: color-mix(in srgb, var(--text-secondary) 24%, transparent);
+  --ph-surface: color-mix(in srgb, var(--bg-workbench) 94%, var(--text-primary));
+  --ph-blue: color-mix(in srgb, var(--accent) 64%, var(--text-primary));
+  container-type: inline-size;
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.65;
+  user-select: text;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  & :is(h1, h2, h3, p, dl, dd) {
+    padding: 0;
+    margin: 0;
+    display: block;
+  }
+  & h1 {
+    font-weight: 650;
+    letter-spacing: -0.5px;
+    font-size: 25px;
+    line-height: 1.35;
+  }
+  & h2 {
+    font-size: 16px;
+    font-weight: 600;
+  }
+  & h3 {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 17px 0 7px;
+  }
+  & strong {
+    font-weight: 550;
+  }
+  & button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    border-radius: 5px;
+    min-width: 0;
+  }
+  & button:hover {
+    background: var(--bg-hover);
+    color: var(--text-active);
+  }
+  & button:focus-visible {
+    outline: 1px solid var(--accent);
+  }
+  & small,
+  & dt,
+  & code {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  & small {
+    display: block;
+  }
+  & .ph-label {
+    font-size: 12px;
+    background: color-mix(in srgb, currentColor 11%, transparent);
+    border-radius: 5px;
+    padding: 2px 7px;
+    white-space: nowrap;
+  }
+  & :is(.ph-line, .ph-row, .ph-head) {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  & .ph-grow {
+    flex: 1;
+    min-width: 0;
+  }
+  & .ph-head {
+    justify-content: space-between;
+  }
+  & .ph-hero {
+    gap: 14px;
+    margin-bottom: 15px;
+  }
+  & .ph-hero img {
+    width: 52px;
+    height: 52px;
+  }
+  & .ph-hero .ph-grow {
+    min-width: min(280px, 75%);
+  }
+  & .ph-hero small {
+    font-size: 13px;
+    margin-top: 4px;
+  }
+  & :is(.ph-btn, input) {
+    font-size: 13px;
+    color: inherit;
+    border: 1px solid var(--ph-line);
+    padding: 5px 11px;
+    border-radius: 6px;
+    background: var(--ph-surface);
+    white-space: nowrap;
+    min-width: 0;
+  }
+  & .ph-btn[aria-pressed='true'] {
+    border-color: var(--accent);
+    color: var(--ph-blue);
+  }
+  & .ph-link {
+    font-size: 13px;
+    color: var(--ph-blue);
+  }
+  & .ph-nav {
+    display: flex;
+    gap: clamp(18px, 3.6cqi, 48px);
+    border-bottom: 1px solid var(--ph-line);
+    overflow-x: auto;
+    scrollbar-width: thin;
+    margin: 0 0 20px;
+  }
+  & .ph-nav button {
+    border-radius: 0;
+    flex: none;
+    padding: 9px 0;
+    border-bottom: 2px solid transparent;
+    color: var(--text-secondary);
+    font-weight: 550;
+  }
+  & .ph-nav button[aria-pressed='true'] {
+    color: var(--text-primary);
+    border-color: var(--accent);
+  }
+  & .ph-stack,
+  & .ph-layout,
+  & .ph-grid {
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  & .ph-layout {
+    grid-template-columns: minmax(0, 2.3fr) minmax(265px, 1fr);
+  }
+  & .ph-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  & .ph-metrics,
+  & .ph-card {
+    border: 1px solid var(--ph-line);
+    background: var(--ph-surface);
+    border-radius: 10px;
+    min-width: 0;
+  }
+  & .ph-card {
+    padding: 16px 20px;
+  }
+  & .ph-card > .ph-head:first-child {
+    margin-bottom: 12px;
+  }
+  & .ph-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 10px 0;
+  }
+  & .ph-metrics button {
+    padding: 5px 20px;
+    gap: 13px;
+    line-height: 1.3;
+  }
+  & .ph-metrics button + button {
+    border-left: 1px solid var(--ph-line);
+    border-radius: 0;
+  }
+  & .ph-metrics b {
+    font-size: 25px;
+  }
+  & .ph-symbol {
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    width: 38px;
+    height: 38px;
+    border-radius: 9px;
+    font-size: 21px;
+  }
+  & .green {
+    color: color-mix(in srgb, #14bb8a 74%, var(--text-primary));
+  }
+  & .red {
+    color: color-mix(in srgb, #ff5858 68%, var(--text-primary));
+  }
+  & .blue {
+    color: var(--ph-blue);
+  }
+  & .amber {
+    color: color-mix(in srgb, #e39d26 70%, var(--text-primary));
+  }
+  & .ph-row {
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 10px 0;
+    width: 100%;
+    font-size: 13px;
+  }
+  & .ph-row + .ph-row {
+    border-top: 1px solid var(--ph-line);
+    border-radius: 0;
+  }
+  & .ph-pick {
+    font-size: 14px;
+  }
+  & .ph-pick .ph-grow {
+    min-width: 40%;
+  }
+  & .ph-pick small {
+    margin-top: 2px;
+  }
+  & .ph-box {
+    background: var(--bg-workbench);
+    border-radius: 7px;
+    padding: 13px 16px;
+  }
+  & .ph-box p {
+    font-size: 13px;
+  }
+  & .ph-jobs {
+    margin: 10px 0 6px;
+    font-size: 13px;
+  }
+  & .ph-jobs span:before {
+    content: '•';
+    color: var(--ph-blue);
+    margin-right: 7px;
+  }
+  & .ph-time {
+    display: flex;
+    overflow: auto;
+    padding: 6px 0 15px;
+    scrollbar-width: thin;
+  }
+  & .ph-time button {
+    isolation: isolate;
+    position: relative;
+    flex-direction: column;
+    gap: 9px;
+    flex: 1 0 105px;
+  }
+  & .ph-time button:after {
+    position: absolute;
+    content: '';
+    z-index: -1;
+    background: var(--ph-line);
+    height: 2px;
+    top: calc(50% - 3px);
+    left: 0;
+    right: 0;
+  }
+  & .ph-time button:first-child:after {
+    left: 50%;
+  }
+  & .ph-time button:last-child:after {
+    right: 50%;
+  }
+  & .ph-time i {
+    border: 2px solid var(--text-secondary);
+    height: 11px;
+    width: 11px;
+    border-radius: 50%;
+    background: var(--ph-surface);
+  }
+  & .ph-time button[aria-current] i {
+    border-color: var(--ph-blue);
+  }
+  & .ph-time button[aria-pressed='true'] i {
+    background: var(--ph-blue);
+    border-color: var(--ph-blue);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--ph-blue) 22%, transparent);
+  }
+  & .ph-time button[aria-pressed='true'],
+  & .ph-time button[aria-pressed='true'] small {
+    color: var(--ph-blue);
+  }
+  & .ph-foot {
+    margin-top: 10px;
+  }
+  & .ph-bottom {
+    justify-content: center;
+    font-size: 12px;
+    margin: 18px 0;
+  }
+  & dl > div {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 4px;
+    margin: 8px 0;
+    font-size: 13px;
+  }
+  & .ph-filters {
+    margin-bottom: 10px;
+  }
+  & .ph-filters input {
+    margin-left: auto;
+    max-width: 100%;
+  }
+  & .ph-drawer {
+    box-sizing: border-box;
+    background: var(--ph-surface);
+    color: inherit;
+    max-height: 100%;
+    height: 100%;
+    margin: 0 0 0 auto;
+    width: min(515px, 100%);
+    max-width: 100%;
+    padding: 22px 25px;
+    overflow: auto;
+    border: none;
+    border-left: 1px solid var(--ph-line);
+    box-shadow: -10px 0 34px #0002;
+  }
+  & .ph-drawer::backdrop {
+    background: #080b1099;
+  }
+  & .ph-drawer > .ph-head {
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--ph-line);
+    margin-bottom: 18px;
+  }
+  & .ph-drawer :is(p, h2, .ph-btn) {
+    margin: 10px 0;
+  }
+  & .ph-drawer > h2 {
+    font-size: 20px;
+  }
+}
+@container (max-width:850px) {
+  .ph2 .ph-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ph2 aside.ph-stack {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width:620px) {
+  .ph2 :is(aside.ph-stack, .ph-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ph2 .ph-card {
+    padding: 13px;
+  }
+  .ph2 .ph-metrics button {
+    padding: 4px 10px;
+    gap: 4px;
+  }
+  .ph2 .ph-metrics .ph-symbol,
+  .ph2 .ph-metrics svg {
+    display: none;
+  }
+  .ph2 .ph-metrics b {
+    font-size: 20px;
+  }
+  .ph2 .ph-filters input {
+    margin-left: 0;
+  }
+  .ph2 .ph-hero img {
+    width: 36px;
+    height: 36px;
+  }
+  .ph2 .ph-hero h1 {
+    font-size: 20px;
+  }
+}

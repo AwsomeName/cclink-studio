@@ -10,7 +10,10 @@ import { openRemoteFile, refreshRemoteTree } from '../cclink-remote/remote-file-
 import { revealInFileTree } from './diary-files'
 import { WorkspaceBriefHome } from './WorkspaceBriefHome'
 import { parseStudioHome } from './studio-home-document'
-import { HomeContents } from './HomeContents'
+import { hasV2Header, readProjectHome, type ProjectHome as HomeData } from '@shared/project-home-v2'
+import { useEditorStore } from '../../stores/editor-store'
+import { ProjectHome } from '../project-home/ProjectHome'
+import { HomeContents, HomeActions } from './HomeContents'
 import { NewHome } from './NewHome'
 import { useHomeRefresh } from './home-refresh'
 import './studio-home.css'
@@ -25,9 +28,10 @@ async function readHome(workspace: Ref) {
     })
     if (result.status === 'missing') return null
     if (result.status !== 'read') throw Error()
-    return result.text
+    return result
   }
-  return readRemoteHome(workspace)
+  const text = await readRemoteHome(workspace)
+  return text === null ? null : { text, evidence: undefined }
 }
 
 async function openTarget(workspace: Ref, target: string) {
@@ -72,6 +76,7 @@ export function StudioHome(props: Props) {
   const remoteDraft = useRemoteHomes((s) => s.drafts[key])
   const pending = remoteDraft?.pending
   const [source, setSource] = useState<string | null>()
+  const [evidence, setEvidence] = useState<string[]>()
   const [failed, setFailed] = useState(false)
   const [message, setMessage] = useState('')
   const [legacy, setLegacy] = useState(false)
@@ -89,12 +94,14 @@ export function StudioHome(props: Props) {
         workspace.kind === 'remote' &&
         (await creationEnded(workspace, receipt.sessionId))
       if (sequence.current !== seq) return
-      const text =
+      const result =
         verifying && workspace.kind === 'remote'
-          ? await readRemoteHome(workspace, true)
+          ? { text: await readRemoteHome(workspace, true), evidence: undefined }
           : await readHome(workspace)
       if (sequence.current !== seq) return
+      const text = result?.text ?? null
       setSource(text)
+      setEvidence(result?.evidence)
       setFailed(false)
       if (text === null) {
         setLegacy(false)
@@ -156,9 +163,13 @@ export function StudioHome(props: Props) {
       clearTimeout(timer)
     }
   }, [workspace, reload, revision, pending, remoteDraft?.sessionId])
+  const v2 = useMemo(
+    () => (source && hasV2Header(source) ? readProjectHome(source, new Set(evidence)) : undefined),
+    [source, evidence],
+  )
   const doc = useMemo(
-    () => (typeof source === 'string' ? parseStudioHome(source) : undefined),
-    [source],
+    () => (typeof source === 'string' && !v2 ? parseStudioHome(source) : undefined),
+    [source, v2],
   )
   function open(target: string) {
     setMessage('')
@@ -175,6 +186,69 @@ export function StudioHome(props: Props) {
   ) : null
   if (source === undefined && !failed && workspace.kind === 'local')
     return <main className="studio-home" aria-busy="true" />
+  async function saveDate(stage: HomeData['plans'][number], date: string) {
+    if (workspace.kind !== 'local' || !source || failed) throw Error('请先重新读取首页')
+    const path = workspace.path + '/' + studioHomeFile
+    const generation = useWorkspaceStore.getState().generation
+    const snapshot = await window.cclinkStudio.fs.readTextDocument(path)
+    const file = useEditorStore.getState().files[path]
+    const current = useWorkspaceStore.getState()
+    if (
+      current.generation !== generation ||
+      workspaceRefKey(current.activeWorkspaceRef) !== workspaceRefKey(workspace)
+    )
+      throw Error('项目已切换')
+    if (file?.dirty || file?.saving || file?.loading || file?.externalContent !== undefined)
+      throw Error('请先在编辑器保存或解决冲突')
+    if (snapshot.content !== source) throw Error('首页已变化，请刷新后重试')
+    const lines = source.split('\n')
+    const line = stage.line - 1
+    if (lines[line]?.replace(/\r$/, '').replace(/^\uFEFF/, '') !== stage.heading)
+      throw Error('计划已变化，请重新选择')
+    lines[line] = lines[line].replace(stage.date, date)
+    const content = lines.join('\n')
+    if (!readProjectHome(content).home) throw Error('日期或首页格式无效')
+    const saved = await window.cclinkStudio.fs.saveTextDocument({
+      filePath: path,
+      expectedHash: snapshot.hash,
+      content,
+    })
+    if (saved.status === 'conflict') throw Error('首页已变化，未覆盖。请刷新后重试')
+    const receipt = await readHome(workspace)
+    if (receipt?.text !== content) throw Error('保存后内容发生变化，请重新核对')
+    if (file) await useEditorStore.getState().checkExternalChange(path)
+    await reload()
+  }
+  if (v2 && !legacy && !drafting && !remoteDraft) {
+    return (
+      <main className="studio-home ph-host">
+        {retry}
+        {props.settingsError && <p role="alert">{props.settingsError}</p>}
+        {v2.home ? (
+          <ProjectHome
+            key={v2.home.meta.project}
+            doc={v2.home}
+            raw={source ?? ''}
+            open={open}
+            origin={workspace.path}
+            source={() => open(studioHomeFile)}
+            saveDate={workspace.kind === 'local' ? saveDate : undefined}
+          />
+        ) : (
+          <div role="alert">
+            首页读取失败 · {v2.error} <button onClick={() => open(studioHomeFile)}>查看原文</button>
+            <button onClick={() => void reload()}>重新读取</button>
+          </div>
+        )}
+        {message && <p role="status">{message}</p>}
+        <HomeActions
+          workspace={workspace}
+          electronics={props.electronics}
+          onLegacy={() => setLegacy(true)}
+        />
+      </main>
+    )
+  }
   if (doc && !legacy && !drafting && !remoteDraft)
     return (
       <main className="studio-home">
@@ -211,7 +285,7 @@ export function StudioHome(props: Props) {
               failed={failed}
               onView={() => open(studioHomeFile)}
             />
-          ) : doc && !drafting ? (
+          ) : (doc || v2) && !drafting ? (
             <button className="studio-home-back" onClick={() => setLegacy(false)}>
               返回 {studioHomeFile} 首页
             </button>

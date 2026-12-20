@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { receiptSchema, type HomeReceipt } from '../../shared/project-home-v2'
 import { lstat, open, opendir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { constants } from 'node:fs'
@@ -54,6 +56,7 @@ export interface HubFile {
   size: number
   sha?: string
 }
+const homeFile = /^projects\/[^/]+\/STUDIO_HOME\.(md|receipt\.json)$/
 const statusFile = /^(?:products|projects)\/[^/]+\/status\.json$/
 const profileReadme = /^(?:products|projects)\/[^/]+\/README\.md$/
 
@@ -74,12 +77,12 @@ export async function loadHubText(
       !f.path.startsWith('publishing/发布记录附件/') &&
       (!f.path.startsWith('changes/') || validChange.test(f.path)),
   )
-  const primary = (p: string) => p === REGISTRY || statusFile.test(p)
+  const primary = (p: string) => p === REGISTRY || homeFile.test(p) || statusFile.test(p)
   const refs = new Set<string>()
   const rank = (p: string) =>
     p === REGISTRY
       ? 0
-      : statusFile.test(p)
+      : homeFile.test(p) || statusFile.test(p)
         ? 1
         : profileReadme.test(p) || p === 'publishing/README.md'
           ? 2
@@ -165,6 +168,31 @@ export function readPosts(text: string): HubPost[] {
     }
   })
 }
+// Recheck receipts even when restoring a cached snapshot. Never accept an
+// evidence inventory for different bytes, another project or a different repo.
+export function withHomeReceipts(data: HubOverview): HubOverview {
+  const receipts: Record<string, HomeReceipt> = {}
+  for (const p of data.projects) {
+    const base = 'projects/' + p.id + '/STUDIO_HOME'
+    if (!data.files.includes(base + '.receipt.json')) continue
+    const body = data.documents[base + '.md']
+    try {
+      const receipt = receiptSchema.parse(JSON.parse(data.documents[base + '.receipt.json']))
+      if (
+        !body ||
+        receipt.project !== p.id ||
+        receipt.repo !== p.repo ||
+        createHash('sha256').update(body).digest('hex') !== receipt.sha256
+      )
+        throw Error()
+      receipts[p.id] = receipt
+    } catch {
+      const issue = base + '.md 汇报回执未通过原文或归属核对'
+      if (!data.issues.includes(issue)) data.issues.push(issue)
+    }
+  }
+  return Object.keys(receipts).length ? { ...data, homeReceipts: receipts } : data
+}
 export function parseHub(
   directory: string,
   files: HubFile[],
@@ -209,7 +237,7 @@ export function parseHub(
     }
   }
   changes.sort((a, b) => b.id.localeCompare(a.id))
-  return {
+  return withHomeReceipts({
     readerVersion: 4,
     directory,
     repository,
@@ -222,7 +250,7 @@ export function parseHub(
     files: files.map((f) => f.path).filter(knownFile),
     documents,
     posts,
-  }
+  })
 }
 
 async function safeBuffer(path: string, limit: number) {

@@ -22,7 +22,7 @@ export const homeFileRequest = z.discriminatedUnion('action', [
 export type HomeFileRequest = z.infer<typeof homeFileRequest>
 export type HomeFileResult =
   | { status: 'missing' }
-  | { status: 'read' | 'draft'; text: string }
+  | { status: 'read' | 'draft'; text: string; evidence?: string[] }
   | { status: 'file' | 'directory' }
 
 export function validHomePath(value: string) {

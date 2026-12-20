@@ -94,11 +94,6 @@ export function HomeContents({ doc, name, workspace, electronics, open, onLegacy
       </section>
     )
   }
-  const execute = (id: string) =>
-    void useCommandStore
-      .getState()
-      .executeCommand(id, { source: 'toolbar' })
-      .then((result) => setNotice(result.ok ? '' : result.message || '操作失败'))
   return (
     <>
       <header className="sh-bar">
@@ -205,6 +200,26 @@ export function HomeContents({ doc, name, workspace, electronics, open, onLegacy
         </aside>
       </div>
       {group('快捷入口')}
+      <HomeActions workspace={workspace} electronics={electronics} onLegacy={onLegacy} />
+      {notice && <p role="status">{notice}</p>}
+    </>
+  )
+}
+
+export function HomeActions({
+  workspace,
+  electronics,
+  onLegacy,
+}: Pick<Props, 'workspace' | 'electronics' | 'onLegacy'>) {
+  const local = workspace.kind === 'local'
+  const [notice, setNotice] = useState('')
+  const execute = (id: string) =>
+    void useCommandStore
+      .getState()
+      .executeCommand(id, { source: 'toolbar' })
+      .then((result) => setNotice(result.ok ? '' : result.message || '操作失败'))
+  return (
+    <>
       <footer>
         <button onClick={() => useUIStore.getState().showPanel('files')}>浏览文件</button>
         {local && electronics && (

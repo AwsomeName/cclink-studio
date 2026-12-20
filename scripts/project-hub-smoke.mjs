@@ -4,8 +4,9 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, readFile, writeFile, readdir, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { makeHome } from './diary-acceptance-lib.mjs'
+import { makeHome as isolatedHome } from './diary-acceptance-lib.mjs'
 process.env.DIARY_BUILD ??= 'out'
+const makeHome = (dir, name) => isolatedHome(dir, name, { browserAutomationMode: 'legacy-cdp' })
 const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-project-hub-')))
 console.log('Profile and fixture:', root)
 let session

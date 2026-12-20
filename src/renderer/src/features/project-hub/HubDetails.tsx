@@ -1,3 +1,4 @@
+import { ProjectHome } from '../project-home/ProjectHome'
 import { useMemo, useState, useLayoutEffect, useRef, useEffect } from 'react'
 import { useAgentStore, useWorkspaceStore, useUIStore } from '../../stores'
 import { selectedProjectConversation } from '../agent-conversations/project-conversations'
@@ -662,6 +663,85 @@ export function HubDetails({
     ask(false)
   }
   const totals = <Totals p={p} active={focus} select={(key) => select(tabFor(key), key)} />
+  if (p.source) {
+    const path = p.source
+    const controls = (
+      <>
+        <button onClick={() => browse(p.id)}>
+          <IconFolder />
+          浏览文件
+        </button>
+        <RepoLink p={p} />
+        {p.archived ? (
+          <small>Hub 已归档</small>
+        ) : confirm ? (
+          <>
+            <small>仅影响本机</small>
+            <button onClick={move}>{personalHidden ? '确认恢复' : '确认隐藏'}</button>
+            <button onClick={() => ask(false)}>取消</button>
+          </>
+        ) : (
+          <button onClick={() => ask(true)}>{personalHidden ? '恢复显示' : '本机隐藏'}</button>
+        )}
+      </>
+    )
+    if (!p.home)
+      return (
+        <>
+          <p role="alert">首页读取失败 · {p.homeError}</p>
+          {controls}
+          <button onClick={() => go('file:' + path)}>查看原文</button>
+        </>
+      )
+    return (
+      <>
+        <ProjectHome
+          key={JSON.stringify([p.id, focus, data.readAt])}
+          doc={p.home}
+          raw={data.documents[path]}
+          initial={focus}
+          actions={controls}
+          origin={
+            'Hub · ' +
+            (p.receipt?.reportedAt ? new Date(p.receipt.reportedAt).toLocaleString() : '未附回执') +
+            (data.offline ? ' · 离线快照' : '')
+          }
+          source={() => go('file:' + path)}
+          open={(target) => {
+            if (/^https:\/\//i.test(target)) {
+              void visit(target, p.name)
+              return
+            }
+            const rev = p.receipt?.revision
+            if (rev && p.repo && p.receipt?.evidence.includes(target)) {
+              void visit(
+                'https://github.com/' +
+                  p.repo +
+                  '/blob/' +
+                  rev +
+                  '/' +
+                  target.split('/').map(encodeURIComponent).join('/'),
+                target,
+              )
+            } else
+              useToastStore
+                .getState()
+                .show('未绑定可用的源码版本，请在源项目打开 ' + target, 'info')
+          }}
+        />
+        <details className="hub-more" open={focus === 'daily' || undefined}>
+          <summary>Hub · 研发日报、跨仓变更与关联资料</summary>
+          <Activity p={p} initial="日报" />
+          {changes.map((c) => (
+            <ChangeRow key={c.id} change={c} />
+          ))}
+          <Docs paths={files} />
+          <Marketing />
+          <Posts p={p} data={data} />
+        </details>
+      </>
+    )
+  }
   const sources = [
     ...new Set(
       [

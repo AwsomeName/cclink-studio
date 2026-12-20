@@ -1,3 +1,4 @@
+import { isRisk } from '@shared/project-home-v2'
 import type { HubOverview } from '@shared/project-hub'
 import { type BoardCard, type projectContent } from './board-model'
 import type { Profile } from './research-model'
@@ -50,10 +51,11 @@ export function projectFacts(
   p: BoardCard,
   content: ReturnType<typeof projectContent>,
   status?: Profile,
+  source?: string,
 ) {
   const path = 'projects/' + p.id + '/'
-  const profilePath = path + 'status.json'
-  const readme = data.documents[path + 'README.md'] ?? ''
+  const profilePath = source ?? path + 'status.json'
+  const readme = source ? '' : (data.documents[path + 'README.md'] ?? '')
   const daily = content.files
     .filter((f) => f.startsWith('reports/' + p.id + '/') && f.endsWith('.md'))
     .map((path) => ({
@@ -86,11 +88,7 @@ export function projectFacts(
     if (w.status === 'verified') done.push(row)
     else todo.push(row)
     const last = tests.get(w.id)
-    if (
-      w.status === 'blocked' ||
-      (w.status !== 'verified' && ['issue', 'debt'].includes(w.kind)) ||
-      last?.result === 'fail'
-    )
+    if (isRisk(w, last))
       risk.push(
         last?.result === 'fail'
           ? {
