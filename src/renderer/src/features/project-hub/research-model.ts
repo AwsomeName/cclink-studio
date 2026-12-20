@@ -279,8 +279,8 @@ function entries<T extends Profile | Product>(
   const rows = new Map<string, T>()
   for (const path of d.files) {
     const [dir, key, file, ...rest] = path.split('/')
-    if (root === 'projects' && d.files.includes('projects/' + key + '/STUDIO_HOME.md')) continue
     if (dir !== root || file !== 'status.json' || rest.length) continue
+    if (root === 'projects' && d.files.includes('projects/' + key + '/STUDIO_HOME.md')) continue
     try {
       const s = schema.parse(JSON.parse(d.documents[path]))
       handleUnloadedEvidence(d, s, issues)

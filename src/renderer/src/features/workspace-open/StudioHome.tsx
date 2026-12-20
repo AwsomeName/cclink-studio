@@ -181,7 +181,8 @@ export function StudioHome(props: Props) {
     <div className="studio-home-alert" role="alert">
       无法读取 {studioHomeFile}，请检查{workspace.kind === 'remote' ? '远程连接、' : ''}
       权限和文件格式（UTF-8，最大 128 KB）。
-      {doc && '当前显示上次读取的内容。'} <button onClick={() => void reload()}>重新读取</button>
+      {source != null && '当前显示上次读取的内容。'}{' '}
+      <button onClick={() => void reload()}>重新读取</button>
     </div>
   ) : null
   if (source === undefined && !failed && workspace.kind === 'local')
@@ -281,7 +282,7 @@ export function StudioHome(props: Props) {
               remote={workspace}
               name={props.name}
               reload={reload}
-              existing={!!doc}
+              existing={source != null}
               failed={failed}
               onView={() => open(studioHomeFile)}
             />

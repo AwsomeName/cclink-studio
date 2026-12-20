@@ -689,7 +689,7 @@ export function ProjectHome({
       )}
       {drawer === 'report' && (
         <Drawer title="汇报到 Hub" close={() => show('')}>
-          <ReportHome doc={d} raw={raw} />
+          <ReportHome key={raw} doc={d} raw={raw} />
         </Drawer>
       )}
     </div>

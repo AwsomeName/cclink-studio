@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
-import { hasV2Header, parseProjectHome, projectLink } from './project-home-v2'
+import { checkPreviousHome, hasV2Header, parseProjectHome, projectLink } from './project-home-v2'
 
 const raw = readFileSync('docs/design/studio-home-v2-2026-12-21/STUDIO_HOME.md', 'utf8')
 describe('project homepage v2', () => {
@@ -18,6 +18,16 @@ describe('project homepage v2', () => {
     expect(d.releases.at(-1)?.version).toBe('0.3.27')
     expect(d.pins).toContain('S11')
     expect(d.warnings).toEqual([])
+  })
+  it('rejects stale reports, switched repositories and tables that would silently disappear', () => {
+    const next = parseProjectHome(raw)
+    const repo = next.meta.repo!
+    expect(() => checkPreviousHome(raw, next, repo)).not.toThrow()
+    expect(() => checkPreviousHome(raw, next, 'team/other')).toThrow('登记')
+    const newer = raw.replace('updated: ' + next.meta.updated, 'updated: 2027-03-10')
+    expect(() => checkPreviousHome(newer, next, repo)).toThrow('较新')
+    expect(() => parseProjectHome(raw.replace('### 测试', ''))).toThrow('三级标题')
+    expect(() => parseProjectHome(raw.replace('| ID | 工作项 |', '| ID 工作项 |'))).toThrow('表头')
   })
   it('drops a stale pass when later evidence changes or is missing', () => {
     const d = parseProjectHome(raw.replace('| HOME | 通过', '| HOME | 未通过'))

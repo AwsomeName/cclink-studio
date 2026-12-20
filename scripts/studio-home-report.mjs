@@ -23,7 +23,7 @@ const repo = (path) =>
     .replace(/\.git$/, '')
 const base = dirname(fileURLToPath(import.meta.url))
 const {
-  module: { parseProjectHome, receiptSchema },
+  module: { parseProjectHome, receiptSchema, checkPreviousHome },
 } = await runnerImport(resolve(base, '../src/shared/project-home-v2.ts'), { configFile: false })
 async function regular(file, max = 131072) {
   const stat = await lstat(file)
@@ -39,7 +39,17 @@ async function regular(file, max = 131072) {
 const raw = await regular(join(root, 'STUDIO_HOME.md'))
 const doc = parseProjectHome(raw),
   id = doc.meta.project
-const registry = JSON.parse(await regular(join(board, 'projects', 'registry.json')))
+const {
+  module: { hubRegistry },
+} = await runnerImport(resolve(base, '../src/shared/project-hub.ts'), { configFile: false })
+const registry = hubRegistry.parse(
+  JSON.parse(await regular(join(board, 'projects', 'registry.json'))),
+)
+assert.equal(
+  new Set(registry.projects.map((p) => p.id)).size,
+  registry.projects.length,
+  '项目 ID 重复',
+)
 const entry = registry.projects.find((p) => p.id === id)
 assert(
   entry &&
@@ -88,17 +98,12 @@ const readExisting = async (path) =>
   })
 const old = await readExisting(file),
   oldReceipt = await readExisting(receiptPath)
-if (old) {
-  const previous = parseProjectHome(old)
-  assert.equal(previous.meta.project, id, '原有首页归属不匹配')
-  assert(previous.meta.updated <= doc.meta.updated, '不能用更早的资料覆盖现有汇报')
+if (old) checkPreviousHome(old, doc, entry.repo)
+const previous = oldReceipt && receiptSchema.parse(JSON.parse(oldReceipt))
+if (previous) {
+  assert(old && previous.project === id && previous.repo === entry.repo, '旧回执与项目归属不符')
+  assert.equal(previous.sha256, sha256(old), '旧回执和原文不匹配')
 }
-if (oldReceipt)
-  assert.equal(
-    receiptSchema.parse(JSON.parse(oldReceipt)).sha256,
-    sha256(old),
-    '旧回执和原文不匹配',
-  )
 const sha = sha256(raw)
 const revision = git(root, 'rev-parse', 'HEAD')
 const published = git(root, 'branch', '-r', '--contains', revision)
@@ -107,7 +112,7 @@ const published = git(root, 'branch', '-r', '--contains', revision)
 const matches =
   published &&
   ['STUDIO_HOME.md', ...evidence].every((path) => {
-    const object = git(root, 'ls-tree', revision, '--', path).split(/\s+/)[2]
+    const object = git(root, '--literal-pathspecs', 'ls-tree', revision, '--', path).split(/\s+/)[2]
     return !!object && object === git(root, 'hash-object', '--no-filters', '--', path)
   })
 const receipt = receiptSchema.parse({
@@ -150,7 +155,6 @@ if (flag === '--write') {
       })
     }
   }
-  const previous = oldReceipt && JSON.parse(oldReceipt)
   if (
     old !== raw ||
     !previous ||
@@ -163,6 +167,7 @@ if (flag === '--write') {
     await write(receiptPath, JSON.stringify(receipt, null, 2) + '\n')
   }
   assert.equal(await regular(file), raw)
-  assert.equal(JSON.parse(await regular(receiptPath)).sha256, sha)
+  const saved = receiptSchema.parse(JSON.parse(await regular(receiptPath)))
+  assert.deepEqual(saved, { ...receipt, reportedAt: saved.reportedAt }, '回读回执与原文或项目不符')
   console.log('已回读本机 Hub 副本，尚未提交或推送。')
 }

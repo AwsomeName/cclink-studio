@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { ProjectHome } from '@shared/project-home-v2'
+import { checkPreviousHome, type ProjectHome } from '@shared/project-home-v2'
 
 function comparison(a: string, b: string) {
   const before = a.split('\n'),
@@ -26,13 +26,14 @@ export function ReportHome({ doc, raw }: { doc: ProjectHome; raw: string }) {
     async function inspect() {
       const data = await window.cclinkStudio.workspaceState.hubOverview('refresh')
       const entry = data?.projects.find((p) => p.id === project)
-      if (!data || !entry || entry.archived || (repo && repo !== entry.repo))
+      if (!data || !entry?.repo || entry.archived || (repo && repo !== entry.repo))
         throw Error('请核对已连接来源中的项目登记和仓库。')
       const prev = data.documents[path]
       if (data.files.includes(path) && !prev) throw Error('快照未载入原文，请先在项目管理同步。')
       const receipt = data.homeReceipts?.[project]
       if (data.files.includes(path.replace('.md', '.receipt.json')) && !receipt)
         throw Error('快照回执不一致，请先检查汇报版本。')
+      if (prev) checkPreviousHome(prev, doc, entry.repo)
       const label =
         (data.repository ?? '本机目录') +
         ' · ' +
@@ -42,7 +43,7 @@ export function ReportHome({ doc, raw }: { doc: ProjectHome; raw: string }) {
         set({
           summary: label + ' · ' + (prev === raw ? '原文一致' : prev ? '与本地有差异' : '首次汇报'),
           diff: comparison(prev ?? '', raw),
-          allow: prev !== raw,
+          allow: prev !== raw || !receipt,
         })
     }
     void inspect().catch((e: unknown) => {
@@ -51,7 +52,7 @@ export function ReportHome({ doc, raw }: { doc: ProjectHome; raw: string }) {
     return () => {
       active = false
     }
-  }, [project, repo, raw, path])
+  }, [project, repo, raw, path, doc])
   return (
     <>
       <h3>汇报目标</h3>

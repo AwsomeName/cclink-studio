@@ -137,6 +137,18 @@ it('does not send a creation request if the file has appeared since drafting', a
   expect(el.querySelector('textarea')?.value).toContain('第一阶段')
   expect(api.createSession).not.toHaveBeenCalled()
 })
+it('retains the draft when another session creates a v2 home during editing', async () => {
+  vi.useFakeTimers()
+  const { click, button, write, el, api } = await mount()
+  await click('用模板创建')
+  const draft = el.querySelector('textarea')!.value
+  write(draft.replace('第一阶段', '其他阶段'))
+  await act(async () => vi.advanceTimersByTimeAsync(30000))
+  expect(button('查看已有首页')).toBeDefined()
+  expect(button('确认创建首页')).toBeUndefined()
+  expect(el.querySelector('textarea')!.value).toBe(draft)
+  expect(api.createSession).not.toHaveBeenCalled()
+})
 it('does not repeat a mutation after an unknown result', async () => {
   const { click, remote, button, write, el } = await mount(cc)
   vi.spyOn(useCclinkStore.getState(), 'createSession').mockResolvedValue({

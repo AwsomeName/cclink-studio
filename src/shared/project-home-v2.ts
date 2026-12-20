@@ -168,6 +168,8 @@ export function parseProjectHome(raw: string, available?: ReadonlySet<string>) {
       } else if (!sections[section]?.includes(key)) invalid('未知小节 ' + key, line)
       if (blocks.has(key)) invalid('小节重复', line)
     } else {
+      if (key === section && ['研发动态', '质量与风险', '未来规划', '知识与决策'].includes(section))
+        invalid(section + ' 下的记录需要三级标题', line)
       const rows = blocks.get(key) ?? []
       rows.push({ line, text })
       blocks.set(key, rows)
@@ -185,8 +187,10 @@ export function parseProjectHome(raw: string, available?: ReadonlySet<string>) {
     if (!rows.length) return []
     const cols = labels.split(' ')
     if (
-      fields(rows[0].text).join(' ') !== labels ||
       !rows[1] ||
+      rows.slice(0, 2).some(({ text }) => !text.startsWith('|') || !text.endsWith('|')) ||
+      fields(rows[0].text).length !== cols.length ||
+      fields(rows[0].text).some((v, i) => v !== cols[i]) ||
       fields(rows[1].text).length !== cols.length ||
       !fields(rows[1].text).every((s) => /^:?-{3,}:?$/.test(s))
     )
@@ -344,6 +348,13 @@ export function parseProjectHome(raw: string, available?: ReadonlySet<string>) {
 }
 export type ProjectHome = ReturnType<typeof parseProjectHome>
 export type HomeWork = ProjectHome['work'][number]
+// Both the preview and the project-side writer must reject stale or misrouted reports.
+export function checkPreviousHome(raw: string, next: ProjectHome, repo: string) {
+  const { meta } = parseProjectHome(raw)
+  if (meta.project !== next.meta.project || (meta.repo && meta.repo !== repo))
+    throw Error('已有汇报与项目登记不符，请先核对。')
+  if (meta.updated > next.meta.updated) throw Error('Hub 资料较新，请先同步并核对本地原文。')
+}
 export function readProjectHome(raw: string, available?: ReadonlySet<string>) {
   try {
     return { home: parseProjectHome(raw, available) }
