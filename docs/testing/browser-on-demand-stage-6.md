@@ -2,7 +2,7 @@
 
 **用户功能进度**　隔离的 Studio 工作台能在后台操作原页，切到前台后保留手工输入，断开后重新读取并交还。macOS 两份独立测试安装包之间升级再退回后，原标签能读回模拟登录，另开的独立任务不会继承该登录。普通 Studio 仍按原方式启动 Playwright。未访问 Google、OpenAI、生产服务或用户账号，未验证第三方登录。
 
-**工程准备度**　原端口双页重连超时仍待修复，下文列出复现方式。macOS arm64 上通过 14 组 Electron 回归、6 组工作台验证、独立 DMG 升级与回退、139 个文件的 1,728 项定向测试和 14 项打包边界及语音资源检查。131 个候选脚本通过语法检查，未逐一运行。主进程与渲染进程 TypeScript 检查通过。未跑全仓 `pnpm verify` 或远程 CI。根据[切换条件](../features/browser-on-demand-automation-plan.md)，保留旧默认和发现代码，剩余范围见文末。
+**工程准备度**　原端口空白页重连已修复，专项复验覆盖 139 个文件的 1,730 项定向测试。此前在 macOS arm64 上通过 14 组 Electron 回归、6 组工作台验证、独立 DMG 升级与回退、139 个文件的 1,728 项定向测试和 14 项打包边界及语音资源检查。131 个候选脚本通过语法检查，未逐一运行。主进程与渲染进程 TypeScript 检查通过。未跑全仓 `pnpm verify` 或远程 CI。根据[切换条件](../features/browser-on-demand-automation-plan.md)，保留旧默认和发现代码，剩余范围见文末。
 
 ## 开发与复验
 
@@ -12,7 +12,7 @@
 2. `pnpm smoke:browser-on-demand` 运行[回环站点和 Electron 测试](../../scripts/browser-on-demand-smoke.cjs)。覆盖原端口对照、任务、页面、发布、重启和临时 ASAR。确认两组请求计数均为原生对照 2、受保护断线 1、同分区并发 1。模拟分区持续忙碌时发出 0 条。
 3. `pnpm smoke:browser-on-demand-workbench` 运行[工作台测试](../../scripts/browser-on-demand-workbench.cjs)。预期 dev、review、packaged、missing、incompatible、rollback 依次通过。只向一次性构建插入测试入口，工作台用临时 HOME、工作区、独立配置和本地表单，禁用本机 CLI 和外部连接。由测试代码创建任务和 MCP 会话，真实工具主机派发。未运行真实模型。
 4. `pnpm smoke:browser-on-demand-compare` 交替启动两种连接各 30 次。动态测试入口打印临时目录和进程号，正常结束应看到 Removed。此次最终运行的临时数据均已回收。
-5. `pnpm smoke:browser-cdp-recovery-offline` 检查原端口单页在主辅窗口间两次断线，实测代次 1 → 2 → 3。[原端口额外空白页对照](browser-playwright-cdp-recovery.md)在第一次重连超时。按需模式的开发和 ASAR 任务在相邻页从未加载时仍能中断写入、拒绝补写并重新观察。另用 `node scripts/browser-on-demand-workbench.cjs --dev-only --with-blank` 从工作台创建空白页，再对另一页派发任务并中断连接。重连后文档和输入保持不变，空白页未被导航或接管。
+5. `pnpm smoke:browser-cdp-recovery-offline` 默认保留一个空白标签，在主辅窗口间两次断线，实测连接代次 1 → 2 → 3。[原端口额外空白页对照](browser-playwright-cdp-recovery.md)覆盖零至两个空白标签和恢复后首次访问同站地址。按需模式的开发和 ASAR 任务在相邻页从未加载时仍能中断写入、拒绝补写并重新观察。另用 `node scripts/browser-on-demand-workbench.cjs --dev-only --with-blank` 从工作台创建空白页，再对另一页派发任务并中断连接。重连后文档和输入保持不变，空白页未被导航或接管。
 6. 认证窗口只用 `CCLINK_AUTH_SMOKE_PROFILE_ONLY=1 pnpm smoke:auth-window`，另跑 `pnpm smoke:browser-http-auth`、`pnpm smoke:browser-http-auth-remember` 和 `pnpm smoke:browser-cookie-security`。在临时 HOME、合成凭证和本机站点中验证，Cookie 清理后从 5 条变为 4 条。
 
 [隔离构建配置](../../scripts/vite/browser-on-demand.config.ts)只在构建主进程时选定按需路径，不增加用户开关、环境变量、IPC 或运行中回退。工作台组通过 electron-vite 构建完整主进程、preload 和 renderer。临时 macOS 应用将这三者和 Playwright Core 放入 app.asar，并核对解析位置。其余依赖仍链接本地仓库。此包使用测试入口，不是可独立分发的安装包。

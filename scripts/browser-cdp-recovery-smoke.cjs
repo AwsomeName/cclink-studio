@@ -136,9 +136,16 @@ async function main() {
   // The empty browser panel creates the first tab itself.
   await renderer.locator('.browser-new-tab').waitFor({ state: 'visible' })
   const activeTab = renderer.locator('.tab.active[data-workbench-tab-id]')
-  if (offline && process.argv.includes('--with-blank')) {
+  const blanks = []
+  const blankCount = offline ? process.argv.filter((arg) => arg === '--with-blank').length : 0
+  for (let i = 0; i < blankCount; i++) {
     const first = await activeTab.getAttribute('data-workbench-tab-id')
     assert(first, 'first tab missing')
+    blanks.push(
+      await waitForDiagnostics(renderer, first, (d) =>
+        Boolean(d.webContentsId && d.visibleUrl === 'about:blank'),
+      ),
+    )
     await renderer.getByRole('button', { name: '新建网页', exact: true }).click()
     await renderer.waitForFunction((id) => {
       const active = document.querySelector('.tab.active[data-workbench-tab-id]')
@@ -172,13 +179,24 @@ async function main() {
     'fixture page state',
   )
 
-  const baselineDiagnostics = await waitForDiagnostics(renderer, tabId, (value) => {
-    return Boolean(
-      value.automationConnection?.isConnected &&
-      value.automationConnection.boundGeneration ===
-        value.automationConnection.connectionGeneration,
-    )
-  })
+  const baselineDiagnostics = await waitForDiagnostics(renderer, tabId, (value) => isBound(value))
+  const checkBlanks = async (generation) => {
+    for (const blank of blanks) {
+      const current = await waitForDiagnostics(
+        renderer,
+        blank.requestedTabId,
+        (d) => isBound(d) && d.automationConnection.connectionGeneration === generation,
+      )
+      assert(current.webContentsId === blank.webContentsId, 'blank view replaced')
+      assert(current.profileId === blank.profileId, 'blank profile changed')
+      assert(current.playwrightUrl === 'about:blank', 'blank tab left its local document')
+      assert(
+        current.recentUrls.every((url) => url === 'about:blank'),
+        'unexpected blank history',
+      )
+      console.log('Blank preserved', generation, current.webContentsId)
+    }
+  }
   const baselinePageState = await readPageState(target)
   const baselineTargetId = await resolveTargetId(externalBrowser, fixture.url)
 
@@ -204,15 +222,10 @@ async function main() {
     'external observer after disconnect',
   )
 
-  const recoveredDiagnostics = await waitForDiagnostics(renderer, tabId, (value) => {
-    const connection = value.automationConnection
-    return Boolean(
-      connection?.isConnected &&
-      connection.connectionGeneration >
-        baselineDiagnostics.automationConnection.connectionGeneration &&
-      connection.boundGeneration === connection.connectionGeneration,
-    )
-  })
+  const recoveredDiagnostics = await waitForDiagnostics(renderer, tabId, (value) =>
+    isBound(value, baselineDiagnostics),
+  )
+  await checkBlanks(recoveredDiagnostics.automationConnection.connectionGeneration)
   await assertIdentityPreserved({
     renderer,
     target,
@@ -259,16 +272,14 @@ async function main() {
     child,
     detachedDiagnostics.automationConnection.connectionGeneration,
   )
-  const detachedRecovered = await waitForDiagnostics(renderer, tabId, (value) => {
-    const connection = value.automationConnection
-    return Boolean(
+  const detachedRecovered = await waitForDiagnostics(
+    renderer,
+    tabId,
+    (value) =>
       value.ownerWindowId === detachedDiagnostics.ownerWindowId &&
-      connection?.isConnected &&
-      connection.connectionGeneration >
-        detachedDiagnostics.automationConnection.connectionGeneration &&
-      connection.boundGeneration === connection.connectionGeneration,
-    )
-  })
+      isBound(value, detachedDiagnostics),
+  )
+  await checkBlanks(detachedRecovered.automationConnection.connectionGeneration)
   await assertIdentityPreserved({
     renderer,
     target,
@@ -302,7 +313,7 @@ async function main() {
   const returnedDiagnostics = await waitForDiagnostics(
     renderer,
     tabId,
-    (value) => value.ownerWindowId === 'main',
+    (value) => value.ownerWindowId === 'main' && isBound(value),
   )
   await assertIdentityPreserved({
     renderer,
@@ -314,6 +325,38 @@ async function main() {
     beforeTargetId: baselineTargetId,
   })
 
+  if (blanks.length) {
+    const id = blanks[0].requestedTabId
+    await renderer.locator(`.tab[data-workbench-tab-id="${id}"]`).click()
+    await renderer.locator('.browser-new-tab').waitFor({ state: 'visible' })
+    const next = new URL('/after-recovery', fixture.url).href
+    await address.fill(next)
+    await address.press('Enter')
+    // A first visit to an already open site can replace an empty draft with
+    // a new tab in that site's shared profile. Follow the visible tab only.
+    const openedId = await waitFor(
+      async () => {
+        const active = await activeTab.getAttribute('data-workbench-tab-id')
+        if (!active || active === tabId) return null
+        const state = await renderer.evaluate(
+          (key) => window.cclinkStudio.browser.getRuntimeDiagnostics(key),
+          active,
+        )
+        return isBound(state) && state.playwrightUrl === next ? active : null
+      },
+      20000,
+      'first navigation after reconnect',
+    )
+    if (openedId !== id) {
+      const opened = await waitForDiagnostics(renderer, openedId, (d) => isBound(d))
+      assert(opened.profileId === baselineDiagnostics.profileId, 'wrong site profile')
+      await renderer.locator(`.tab[data-workbench-tab-id="${id}"]`).waitFor({ state: 'detached' })
+    }
+    assert(fixture.hits.after === 1, 'first navigation after recovery did not run exactly once')
+    assertSamePageState(baselinePageState, await readPageState(target), 'other tab navigated')
+    console.log('Blank first navigation requests', fixture.hits.after)
+  }
+  assert(fixture.hits.editor === 1, 'editor navigation replayed')
   process.stdout.write(
     `${JSON.stringify(
       {
@@ -346,7 +389,10 @@ async function main() {
 }
 
 async function startFixtureServer() {
+  const hits = { editor: 0, after: 0 }
   const server = http.createServer((_request, response) => {
+    if (_request.url === '/editor') hits.editor++
+    if (_request.url === '/after-recovery') hits.after++
     response.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Set-Cookie': 'fixture_login=authenticated; SameSite=Lax',
@@ -368,7 +414,7 @@ async function startFixtureServer() {
   })
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('fixture address unavailable')
-  return { server, url: `http://127.0.0.1:${address.port}/editor` }
+  return { server, hits, url: `http://127.0.0.1:${address.port}/editor` }
 }
 
 async function waitForCdpPort(directory, logs) {
@@ -423,6 +469,20 @@ async function waitForOwnedAuxiliaryPage(browser, id, ownerWindowId) {
   )
 }
 
+// Binding generations count individual pages, while a connection can bind many pages.
+function isBound(diagnostics, previous) {
+  const c = diagnostics.automationConnection
+  return Boolean(
+    c?.isConnected &&
+    c.boundConnectionGeneration === c.connectionGeneration &&
+    c.boundWebContentsId === diagnostics.webContentsId &&
+    c.boundGeneration > 0 &&
+    (!previous ||
+      (c.connectionGeneration === previous.automationConnection.connectionGeneration + 1 &&
+        c.boundGeneration > previous.automationConnection.boundGeneration)),
+  )
+}
+
 async function waitForDiagnostics(renderer, id, predicate) {
   let lastDiagnostics = null
   let lastConnection = ''
@@ -438,6 +498,7 @@ async function waitForDiagnostics(renderer, id, predicate) {
           const c = diagnostics.automationConnection
           const state = JSON.stringify([
             c?.connectionGeneration,
+            c?.boundConnectionGeneration,
             c?.boundGeneration,
             c?.isConnected,
           ])

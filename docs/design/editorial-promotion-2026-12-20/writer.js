@@ -574,9 +574,10 @@ ${row(B('note', '粘贴文字资料', 'plain', 'plus'), B('clear', '清空选择
     draw()
     receipt()
   }
-  function desk() {
+  function desk(demo = false) {
     state.desk = true
     Submission.open(job().post, {
+      demo,
       root,
       dialog,
       ic,
@@ -594,7 +595,8 @@ ${row(B('note', '粘贴文字资料', 'plain', 'plus'), B('clear', '清空选择
     })
   }
   function boot(submit = false) {
-    if ((submit && !restored) || location.hash === '#submit') {
+    const promote = submit === 'promote' || location.hash === '#promote'
+    if (((submit || promote) && !restored) || location.hash === '#submit') {
       if (!job().post) {
         const existing = state.jobs.findIndex((j) => j.post)
         if (existing >= 0) state.at = existing
@@ -606,6 +608,7 @@ ${row(B('note', '粘贴文字资料', 'plain', 'plus'), B('clear', '清空选择
           job().step = 3
           hand()
           dialog.close()
+          return desk(promote)
         }
       }
       return desk()

@@ -115,6 +115,7 @@ export interface RouteHandler {
 }
 
 export interface PlaywrightBridgeConnectionObserver {
+  beforeConnect?(): void
   ready(): void
   failed(error: unknown): void
 }
@@ -407,6 +408,10 @@ export class PlaywrightBridge {
     if (oldBrowser?.isConnected()) await this.closeClientTransport(oldBrowser)
 
     try {
+      if (this.stopping || generation !== this.connectionGeneration) {
+        throw new Error('Playwright 连接已被更新的 generation 作废')
+      }
+      this.connectionObserver?.beforeConnect?.()
       const browser = await chromium.connectOverCDP(`http://127.0.0.1:${this.cdpPort}`, {
         // Preserve Electron's per-item save path on initial attach and reconnect.
         noDefaults: true,

@@ -56,6 +56,7 @@ const electronMocks = vi.hoisted(() => {
         webContents.userAgent = value
       }),
       getURL: vi.fn(() => webContents.currentUrl),
+      isLoading: vi.fn(() => false),
       getTitle: vi.fn(() => webContents.currentTitle),
       isDestroyed: vi.fn(() => false),
       getZoomFactor: vi.fn(() => webContents.currentZoom),
@@ -369,6 +370,33 @@ describe('BrowserManager popup adoption', () => {
     await manager.navigate('blank', url)
     manager.setRendererProjectionActive('blank')
     expect(electronMocks.createdViews[0].webContents.loadURL.mock.calls).toEqual([[url]])
+    manager.destroy()
+  })
+
+  it('prepares only untouched blank views once before port discovery of page targets', async () => {
+    const manager = new BrowserManager(electronMocks.mainWindow as never)
+    const url = 'https://example.test/editor'
+    for (const id of ['first', 'second', 'loaded', 'loading', 'closed']) {
+      await manager.createView(id, 'about:blank')
+    }
+    await manager.createView('deferred', url)
+    const [first, second, loaded, loading, closed, deferred] = electronMocks.createdViews.map(
+      (view) => view.webContents,
+    )
+    loaded.currentUrl = 'about:blank'
+    loading.isLoading.mockReturnValue(true)
+    closed.isDestroyed.mockReturnValue(true)
+    manager.prepareBlankViewsForCdp()
+    manager.prepareBlankViewsForCdp()
+    for (const wc of [first, second]) {
+      expect(wc.loadURL.mock.calls).toEqual([['about:blank']])
+      expect(wc.focus).not.toHaveBeenCalled()
+    }
+    for (const wc of [loaded, loading, closed, deferred]) expect(wc.loadURL).not.toHaveBeenCalled()
+    await manager.navigate('first', url)
+    manager.setRendererProjectionActive('first')
+    manager.prepareBlankViewsForCdp()
+    expect(first.loadURL.mock.calls).toEqual([['about:blank'], [url]])
     manager.destroy()
   })
 
@@ -1007,6 +1035,9 @@ describe('BrowserManager popup adoption', () => {
       .windowOpenHandler?.(popupDetails({ url: 'about:blank' }))
       .createWindow({ webContents: blank })
     expect(claim).toHaveBeenCalledTimes(2)
+    manager.prepareBlankViewsForCdp()
+    expect(blank.loadURL).not.toHaveBeenCalled()
+    expect(child.loadURL).not.toHaveBeenCalled()
   })
 
   it('reads only adopted child URLs from the same live account source', async () => {

@@ -2051,6 +2051,23 @@ export class BrowserManager {
     this.sendToOwner(entry, browserIpcEvents.pageMetaChanged, { tabId, ...meta })
   }
 
+  /** 端口连接会等待所有 target 初始化。新标签由工作台绘制，隐藏的空 View
+   * 可能还没有可响应 CDP 的文档。只启动本地空文档，不等待或重放任何站点导航。 */
+  prepareBlankViewsForCdp(): void {
+    if (onDemandAutomation || this.playwrightBridge?.onDemand) return
+    for (const [tabId, entry] of this.views) {
+      if (
+        entry.boundsReceived ||
+        entry.popup ||
+        entry.localSite ||
+        entry.pendingUrl !== 'about:blank'
+      )
+        continue
+      const wc = entry.view.webContents
+      if (!wc.isDestroyed() && !wc.getURL() && !wc.isLoading()) this.ensureLoaded(tabId)
+    }
+  }
+
   /**
    * 首次激活 + bounds 就绪时加载 pendingUrl
    * 保证视图只在真正需要展示时才发起网络请求（惰性加载）

@@ -18,6 +18,7 @@ export async function startBrowserAutomation(runtime: CclinkStudioRuntimeState):
     const bridge = new PlaywrightBridge(
       runtime.browserDownloadStore,
       {
+        beforeConnect: () => runtime.browserManager?.prepareBlankViewsForCdp(),
         ready: () => runtime.capabilities.ready('browser'),
         failed: (error) => runtime.capabilities.failed('browser', error),
       },

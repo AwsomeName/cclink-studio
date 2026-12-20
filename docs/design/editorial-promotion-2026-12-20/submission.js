@@ -204,6 +204,46 @@ const Submission = (() => {
       list = post.channels,
       current = () => list[u.index],
       exists = (id) => list.find((x) => x.id === id)
+    // 仅独立宣发样例使用预置回执，正常写稿交接不能跳过投稿核验。
+    if (ctx.demo && !list.length) {
+      for (const id of [0, 2, 4]) {
+        const item = {
+          id,
+          rev: latest(),
+          edition: 1,
+          copy: adapt(v, id),
+          state: id === 4 ? '审核中' : '已发布',
+          tries: 1,
+          events: [],
+          intent: 'submit',
+          receipt: 'R-' + accounts[id].uid + '-1',
+          draftId: 'D-' + accounts[id].uid + '-1',
+        }
+        if (id !== 4) {
+          item.link = 'https://example.invalid/' + accounts[id].uid + '/' + item.receipt
+          item.share = '《' + item.copy.title + '》\n' + item.link
+        }
+        log(item, '预置示例 · ' + item.state, true)
+        list.push(item)
+      }
+      u.promo = 0
+      u.step = 3
+    }
+    function promote(index) {
+      if (list[index]?.state !== '已发布' || !list[index].link) return
+      events.abort()
+      u.promo = index
+      Promotion.open(post, {
+        ...ctx,
+        sourceName: name,
+        sourceArticle: preview,
+        exit: (i) => {
+          delete u.promo
+          Object.assign(u, { index: i, step: 3 })
+          open(post, { ...ctx, demo: false })
+        },
+      })
+    }
     const photo = (id) => assets[id],
       img = (id, cls = '') =>
         `<img class="${cls}" alt="${E(photo(id).name)}" src="${src(photo(id))}">`
@@ -541,7 +581,7 @@ const Submission = (() => {
     const verify = (x) => ['待核验', '公开页不符'].includes(x.state)
     function result(x) {
       if (x.state === '已发布')
-        return `<div class="okay">已核验公开 · @${acct(x).uid} · ${brief(x)}<br>${E(x.link)}</div><div class="wbuttons">${S('public', '打开模拟公开页', 'outline')}${S('share', '准备宣发文案', 'primary')}</div>`
+        return `<div class="okay">已核验公开 · @${acct(x).uid} · ${brief(x)}<br>${E(x.link)}</div><div class="wbuttons">${S('public', '打开模拟公开页', 'outline')}${S('share', '快速复制文案', 'outline')}${S('promote', x.promotion ? '回到宣发台 →' : '交给宣发 →', 'primary')}</div>`
       if (pending(x))
         return (
           note(
@@ -1048,6 +1088,8 @@ const Submission = (() => {
           return go(3)
         case 'public':
           return showPublic(x)
+        case 'promote':
+          return promote(u.index)
         case 'share':
           if (x.link)
             return pop(
@@ -1067,6 +1109,7 @@ const Submission = (() => {
           }
       }
     })
+    if (u.promo != null && list[u.promo]?.link) return promote(u.promo)
     draw()
   }
   return { open }

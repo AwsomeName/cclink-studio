@@ -1,0 +1,303 @@
+.promotion .paper {
+  gap: 15px;
+}
+.promotion .sreceived h3 {
+  line-height: 1.55;
+}
+.promotion .quote {
+  white-space: pre-wrap;
+}
+.plink {
+  font-size: 13px;
+  color: #265c92;
+  background: #f1f6fc;
+  border-radius: 6px;
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+.pdeck {
+  display: flex;
+  align-items: start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.pframe {
+  width: calc((100% - 28px) / 3);
+  display: grid;
+  gap: 3px;
+}
+.pframe canvas {
+  width: 100%;
+  border-radius: 8px;
+  display: block;
+}
+.pk1 .pframe {
+  width: calc(50% - 7px);
+}
+.pk2 .pframe {
+  width: 46%;
+}
+.sgroup .pframe canvas {
+  cursor: pointer;
+}
+.sgroup .pframe.now canvas {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+.sgroup .pdeck {
+  padding: 4px;
+}
+.pzoom {
+  max-width: 100%;
+  max-height: 66vh;
+  align-self: center;
+  object-fit: contain;
+}
+.psocial {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 20px;
+  display: grid;
+  gap: 13px;
+  background: white;
+}
+.psocial p {
+  white-space: pre-wrap;
+  font-size: 15px;
+  line-height: 1.8;
+}
+.pnet2 {
+  background: #f2f8f6;
+}
+.pnet2 p {
+  background: white;
+  border-radius: 8px;
+  padding: 14px;
+}
+.pnet1 .pframe:only-child {
+  width: 80%;
+}
+.ptotals {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: #f2f6fc;
+  border-radius: 10px;
+  padding: 16px 10px;
+}
+.ptotals > div {
+  padding: 0 12px;
+}
+.ptotals > div + div {
+  border-left: 1px solid #dbe5f2;
+}
+.ptotals strong {
+  font-size: 24px;
+  font-weight: 600;
+  display: block;
+  color: #1c4079;
+  font-variant-numeric: tabular-nums;
+}
+.ptable {
+  display: grid;
+  gap: 2px;
+}
+#writer .ptable .ptr {
+  display: grid;
+  grid-template-columns: minmax(175px, 2fr) repeat(4, minmax(0, 1fr));
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  align-items: center;
+  padding: 10px 12px;
+  gap: 6px;
+}
+.ptr > *:first-child {
+  text-align: left;
+}
+.ptr b {
+  font-size: 13px;
+}
+.ptr > .sidentity > span:nth-child(2) {
+  flex: 1;
+}
+.ptr:first-child {
+  border-bottom: 1px solid var(--border);
+}
+.pchart {
+  display: flex;
+  background: #fafbfd;
+  align-items: end;
+  padding: 12px;
+  gap: 6px;
+  border-radius: 8px;
+}
+.pchart > div {
+  flex: 1;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+}
+.pchart i {
+  background: #6592dc;
+  border-radius: 4px 4px 0 0;
+  width: min(44px, 85%);
+}
+.pchart > div:last-child i {
+  background: var(--blue);
+}
+.promotion .sblock .sidentity {
+  flex-wrap: wrap;
+}
+#pError {
+  color: #9e540e !important;
+}
+@media (max-width: 1150px) {
+  .ptotals {
+    padding: 10px 2px;
+  }
+  .ptotals > div {
+    padding: 0 6px;
+  }
+  .ptotals strong {
+    font-size: 20px;
+  }
+  .pdeck {
+    gap: 7px;
+  }
+  #writer .ptable .ptr {
+    grid-template-columns: minmax(144px, 2.4fr) repeat(4, minmax(0, 1fr));
+    padding: 9px 3px;
+  }
+  .ptr .sidentity {
+    gap: 5px;
+  }
+  .ptr .sidentity .slogo {
+    display: none;
+  }
+}
+@media (max-width: 620px) {
+  .psocial {
+    padding: 12px;
+  }
+  .pframe {
+    width: calc((100% - 14px) / 3);
+  }
+  .pk1 .pframe:only-child,
+  .pk2 .pframe {
+    width: 72%;
+  }
+  .pk1 .pframe {
+    width: calc(50% - 4px);
+  }
+  .pchart {
+    gap: 2px;
+    padding: 4px;
+  }
+  .pchart small,
+  .ptotals small {
+    font-size: 10px !important;
+  }
+  #writer .ptable .ptr {
+    grid-template-columns: minmax(104px, 2.4fr) repeat(4, 1fr);
+    gap: 3px;
+  }
+  .ptr small,
+  .ptr b {
+    font-size: 11px !important;
+  }
+  .ptotals strong {
+    font-size: 18px;
+  }
+  .ptotals > div {
+    padding: 0 4px;
+  }
+  #writer .promotion .wsteps button {
+    font-size: 11px;
+  }
+}
+
+.pcompose {
+  display: grid;
+  gap: 13px;
+}
+.pcompose > .sgroup:last-child {
+  grid-row: 3;
+}
+.pcompose > .wbuttons {
+  grid-row: 2;
+}
+.pcompose .pdeck {
+  justify-content: center;
+}
+.pcompose .pframe {
+  max-width: 180px;
+}
+.pcompose .pk1 .pframe {
+  max-width: 340px;
+}
+.pcompose .pk2 .pframe {
+  max-width: 215px;
+}
+.pcompose > .sgroup:last-child {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #f9fafd;
+}
+.pcompose > .wbuttons {
+  margin-top: -4px;
+}
+#writer .pcompose .sgroup label {
+  gap: 2px;
+}
+@media (min-width: 1150px) {
+  .pcompose > .wbuttons {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: end;
+    align-self: center;
+  }
+  .pcompose > .wbuttons .spacer {
+    display: none;
+  }
+  .pcompose > .wr {
+    grid-column: 1;
+    grid-row: 1;
+    padding-right: 210px;
+  }
+  .pcompose > .sgroup:last-child {
+    grid-row: 2;
+  }
+}
+@media (max-width: 560px) {
+  .pcompose > .sgroup:last-child {
+    padding: 7px;
+  }
+  .pcompose .pframe button.plain {
+    font-size: 11px !important;
+  }
+}
+
+.ptrend {
+  display: grid;
+  gap: 7px;
+}
+.ptrend .pchart {
+  gap: 3px;
+  padding: 5px 0;
+}
+#writer .ptrend .pchart small {
+  font-size: 10px;
+  text-align: center;
+  line-height: 1.35;
+}
+.ptrend .pchart > div {
+  width: 0;
+}
+.ptrend .pchart i {
+  width: 68%;
+}
+@media (max-width: 1080px) {
+  #writer .ptrend .pchart small {
+    font-size: 9px;
+  }
+}

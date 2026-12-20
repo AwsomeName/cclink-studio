@@ -278,11 +278,14 @@ describe('PlaywrightBridge diagnostics', () => {
     const connect = vi
       .spyOn(chromium, 'connectOverCDP')
       .mockResolvedValue(browser as unknown as Browser)
-    const bridge = new PlaywrightBridge()
+    const beforeConnect = vi.fn()
+    const bridge = new PlaywrightBridge(null, { beforeConnect, ready: vi.fn(), failed: vi.fn() })
 
     await Promise.all([bridge.connect(9333), bridge.ensureConnected('parallel_tool')])
 
     expect(connect).toHaveBeenCalledTimes(1)
+    expect(beforeConnect).toHaveBeenCalledTimes(1)
+    expect(beforeConnect).toHaveBeenCalledBefore(connect)
     expect(connect).toHaveBeenCalledWith('http://127.0.0.1:9333', {
       noDefaults: true,
       headers: { Connection: 'keep-alive' },
@@ -290,6 +293,18 @@ describe('PlaywrightBridge diagnostics', () => {
     })
     expect(bridge.getConnectionGeneration()).toBe(1)
     await bridge.disconnect()
+  })
+
+  it('does not initialize blank views when a pending connection is stopped', async () => {
+    const beforeConnect = vi.fn()
+    const connect = vi.spyOn(chromium, 'connectOverCDP').mockResolvedValue(fakeBrowser([]))
+    const bridge = new PlaywrightBridge(null, { beforeConnect, ready: vi.fn(), failed: vi.fn() })
+    const connecting = bridge.connect(9333)
+    const stopped = bridge.disconnect()
+    await expect(connecting).rejects.toThrow('作废')
+    await stopped
+    expect(beforeConnect).not.toHaveBeenCalled()
+    expect(connect).not.toHaveBeenCalled()
   })
 
   it('reconnects from the disconnected event and clears stale route state', async () => {

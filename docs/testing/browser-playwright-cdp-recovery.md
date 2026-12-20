@@ -10,9 +10,23 @@
 
 常规 Studio 仍使用端口。下文记录这条路径的历史故障及修复，旧对照入口为 `pnpm smoke:browser-cdp-recovery`。它需要连接测试窗口的端口。
 
-**离线工作台对照**　`pnpm smoke:browser-cdp-recovery-offline` 在临时 HOME 构建和启动原端口路径。空白工作区点击“浏览器”就会创建首个标签。在本机测试页输入草稿、滚动、改变子框架地址，先在主窗口断开，再移到独立窗口断开，最后返回主窗口。实测绑定代次 1 → 2 → 3，原 WebContents、目标标识、分区、会话 Cookie、表单、滚动和文档时间均保持。
+**空白标签导致的重连超时已在隔离工作台验证修复。** 新标签首页由工作台绘制，背后的 WebContentsView 可能尚未开始首次导航。端口模式的 Playwright 会等待所有目标初始化。原先只要有这样一个空目标，即使 WebSocket 已连接，其他页面也可能在 5 秒内无法恢复。
 
-**额外空白页是独立的失败用例。** 当前源码的默认端口构建中，用 `node scripts/browser-cdp-recovery-smoke.cjs --offline --with-blank` 保留尚未导航的首个网页，再在第二页执行相同操作。原端口路径在首次重连时已连上 WebSocket，部分页面初始化命令没有返回，触发原生 5 秒超时。按需任务在开发和临时 ASAR 中均能重新观察原页，未加载的相邻页保持空地址且没有调试连接。用 `node scripts/browser-on-demand-workbench.cjs --dev-only --with-blank` 验证按需工作台的同类场景。旧路径双页失败仍单独记录，不计入单页通过结果。
+端口模式每次建立连接前，由 BrowserManager 通过现有首次加载逻辑为尚无 URL、未开始加载、预定地址为 `about:blank` 的普通标签启动本地空文档。已加载的文档、正在导航的页面、站点弹窗、项目应用及延迟加载的真实地址均不处理。保留 5 秒原生连接超时与并发合并，不增加重试。按需模式不执行此准备步骤。
+
+**离线复验**　在 macOS arm64 的临时 HOME 中使用回环测试页。下面三个入口分别保留零个、一个和两个空白标签。
+
+```bash
+node scripts/browser-cdp-recovery-smoke.cjs --offline
+pnpm smoke:browser-cdp-recovery-offline
+node scripts/browser-cdp-recovery-smoke.cjs --offline --with-blank --with-blank
+```
+
+1. 工作台新建网页，保留额外空白标签。在测试页输入草稿、滚动、改变子框架地址，先在主窗口断开，再移到独立窗口断开，最后返回主窗口。
+2. 检查原 WebContents、目标标识、分区、会话 Cookie、表单、滚动和文档时间。连接代次为 1 → 2 → 3。每页的 `boundConnectionGeneration` 应等于当前连接代次，`boundGeneration` 是跨页面分配的绑定序号，每次重绑应增加。两张空白页同时保留时，实测编辑页绑定序号为 1 → 4 → 7。
+3. 两次恢复后分别确认空白标签、原分区和本地空文档仍在。主动从空白标签访问同站页面时，核对实际打开的页面。如工作台按共享登录规则替换空草稿，还须核对原站点分区。回环服务对原编辑页和首次打开的新地址各收到一次请求。
+
+按需任务在开发和临时 ASAR 中均能重新观察原页，未加载的相邻页保持空地址且没有调试连接。用 `node scripts/browser-on-demand-workbench.cjs --dev-only --with-blank` 验证按需工作台的同类场景。
 
 [按需连接](browser-on-demand-stage-6.md)在独立构建中验证。运行 `node scripts/browser-on-demand-smoke.cjs --tasks-only`，在填写过程中断开指定页面。写入结果未知时拒绝下一次写入，先读原页，核对授权更新、绑定代次递增和输入未被重放。暂停和结束后不自动重连。用 `pnpm smoke:browser-on-demand-workbench` 复测工作台前后台切换、断开后读取和交还。用 `node scripts/browser-on-demand-smoke.cjs --publishing-only` 检查回执丢失和切回旧路径时的事务状态。三个入口都只使用本机测试数据。
 
