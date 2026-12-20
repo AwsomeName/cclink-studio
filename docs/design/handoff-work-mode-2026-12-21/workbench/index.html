@@ -1,0 +1,1196 @@
+<!doctype html>
+<!-- 首选推荐：B（左栏顶部）作为默认方案。
+理由：
+1) 当前顶部网格含8项（5列自动换行占2行），方案A移除「交办」后剩7项仍占2行，未节省纵向空间；
+2) 「交办」与「文件」「Bot」「进度」同属高频主面板，留在左栏顶部可一键切入且不与「工作模式」（控制布局/上下文模式）语义混淆；
+3) 待决小点直接常驻顶层入口，核对效率更高。底部蓝色状态栏可随时一键切换 A/B 对比，数据与状态完全同步。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>轻量眼镜 - 工作台交办原型 (A/B 对比)</title>
+<style>
+:root{
+  --top:#303030;--left:#252526;--mid:#1e1e1e;--right:#191d21;
+  --elev:#2a2d2e;--hover:#2f3235;--card:#21262b;--card2:#252a30;
+  --bd:#333538;--bd2:#2a2d30;--tx:#d4d4d4;--tx2:#9399a1;--tx3:#6d737b;
+  --blue:#007acc;--blue2:#1a8ad4;--dot:#e5a93c;--ok:#47b881;--warn:#d99432;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;width:100%;overflow:hidden;background:var(--mid);color:var(--tx);
+  font:12px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC","SF Pro Text","Helvetica Neue",sans-serif;
+  -webkit-font-smoothing:antialiased;user-select:none}
+button,input,textarea,select{font:inherit;color:inherit;background:none;border:none;outline:none}
+button{cursor:pointer}
+.app{display:flex;flex-direction:column;height:100vh;width:100vw;min-width:1080px}
+
+/* Top bar */
+.topbar{height:46px;flex:0 0 46px;background:var(--top);border-bottom:1px solid #1c1c1c;
+  display:flex;align-items:center;justify-content:space-between;padding:0 10px;gap:12px}
+.tb-l,.tb-r{display:flex;align-items:center;gap:6px}
+.ic-btn{height:28px;min-width:28px;padding:0 6px;border-radius:3px;color:var(--tx2);
+  display:inline-flex;align-items:center;justify-content:center;gap:4px}
+.ic-btn:hover{background:#3c3c3c;color:#fff}
+.proj{display:inline-flex;align-items:center;gap:6px;padding:0 8px;height:28px;
+  border-radius:3px;background:#383838;border:1px solid #454545;color:#ececec;font-size:13px;font-weight:500}
+.proj .plus{width:18px;height:18px;border-radius:2px;display:inline-flex;align-items:center;justify-content:center;color:var(--tx2)}
+.proj .plus:hover{background:#4b4b4b;color:#fff}
+.tb-btn{height:26px;padding:0 8px;border-radius:3px;color:#cccccc;border:1px solid transparent;
+  display:inline-flex;align-items:center;gap:4px;font-size:12px}
+.tb-btn:hover{background:#3d3d3d;color:#fff}
+.tb-btn.outline{border-color:#484848;background:#363636}
+.sep{width:1px;height:16px;background:#444;margin:0 2px}
+
+/* Main 3 columns */
+.main{flex:1;min-height:0;display:flex;overflow:hidden}
+.left{width:250px;flex:0 0 250px;background:var(--left);border-right:1px solid var(--bd);
+  display:flex;flex-direction:column;min-height:0}
+.center{flex:1;min-width:0;background:var(--mid);border-right:1px solid var(--bd2);
+  display:flex;flex-direction:column;min-height:0}
+.right{width:350px;flex:0 0 350px;background:var(--right);display:flex;flex-direction:column;min-height:0}
+
+/* Left nav grid */
+.nav-grid{display:grid;grid-template-columns:repeat(5,minmax(44px,1fr));gap:2px;padding:6px 6px 5px;border-bottom:1px solid var(--bd2)}
+.nav-item{position:relative;min-width:44px;height:43px;border-radius:3px;color:var(--tx2);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;line-height:1}
+.nav-item:hover{background:var(--hover);color:#eee}
+.nav-item.active{background:#34383d;color:#fff}
+.nav-item.active::after{content:"";position:absolute;left:8px;right:8px;bottom:0;height:2px;background:var(--blue)}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--dot);display:inline-block;flex:0 0 auto}
+.nav-item .dot{position:absolute;top:5px;right:7px;box-shadow:0 0 0 2px var(--left)}
+
+/* Work mode row */
+.mode-row{position:relative;display:flex;align-items:center;justify-content:space-between;
+  padding:5px 8px;border-bottom:1px solid var(--bd);gap:6px}
+.mode-btn{height:24px;padding:0 7px;border-radius:3px;border:1px solid var(--bd);background:#2b2d2f;
+  color:var(--tx);display:inline-flex;align-items:center;gap:5px;font-size:12px}
+.mode-btn:hover{border-color:#4b4f54;background:#323538}
+.mode-btn.active{border-color:var(--blue);background:#1f3447;color:#fff}
+.more-btn{height:24px;padding:0 6px;border-radius:3px;color:var(--tx2);font-size:12px}
+.more-btn:hover{background:var(--hover);color:#fff}
+.menu{position:absolute;top:31px;left:8px;width:188px;background:#25282c;border:1px solid #42464b;
+  border-radius:4px;box-shadow:0 6px 18px rgba(0,0,0,.45);padding:4px;z-index:30}
+.menu-item{width:100%;height:28px;padding:0 8px;border-radius:3px;display:flex;align-items:center;
+  justify-content:space-between;color:var(--tx);font-size:12px;text-align:left}
+.menu-item:hover{background:#32373d}
+.menu-item.active{background:#1f384d;color:#fff}
+.menu-meta{display:inline-flex;align-items:center;gap:5px;color:var(--tx2);font-size:11px}
+.menu-sep{height:1px;background:var(--bd);margin:4px 2px}
+
+/* Left panel body */
+.left-body{flex:1;min-height:0;overflow-y:auto;padding:8px}
+.sec-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:4px}
+.sec-title{font-size:11px;color:var(--tx2);font-weight:600;letter-spacing:.2px}
+.mini-btn{height:22px;padding:0 7px;border-radius:3px;background:#2f3337;border:1px solid #3e4247;
+  color:var(--tx);font-size:11px;display:inline-flex;align-items:center;gap:3px}
+.mini-btn:hover{background:#3a3f45;color:#fff}
+.mini-btn.pri{background:var(--blue);border-color:var(--blue);color:#fff}
+.mini-btn.pri:hover{background:var(--blue2)}
+.filter-row{display:flex;gap:4px;margin-bottom:7px}
+.filter-sel{flex:1;height:24px;padding:0 6px;border-radius:3px;background:#1e1f21;border:1px solid var(--bd);
+  color:var(--tx);font-size:11px}
+
+/* Delegation list */
+.task-item{padding:8px;border-radius:3px;border:1px solid transparent;background:#2a2b2d;
+  margin-bottom:5px;cursor:pointer}
+.task-item:hover{background:#303235;border-color:#3c3f44}
+.task-item.active{background:#233240;border-color:#2c5d85}
+.ti-top{display:flex;align-items:flex-start;justify-content:space-between;gap:6px;margin-bottom:4px}
+.ti-name{font-size:12px;font-weight:500;color:#e6e6e6;line-height:1.35}
+.ti-meta{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--tx2)}
+.tag{display:inline-flex;align-items:center;gap:4px;padding:1px 5px;border-radius:2px;font-size:11px;line-height:1.3}
+.tag.pending{background:rgba(229,169,60,.16);color:#f0be5b}
+.tag.recheck{background:rgba(92,168,235,.15);color:#7cc0f8}
+.tag.done{background:rgba(71,184,129,.16);color:#6bd19e}
+.tag.running{background:rgba(160,168,176,.16);color:#bcc4cc}
+
+/* New task form */
+.new-box{padding:8px;border-radius:3px;background:#1f2124;border:1px solid #3c4045;margin-bottom:8px;display:flex;flex-direction:column;gap:6px}
+.inp{width:100%;padding:5px 7px;border-radius:3px;background:#181a1c;border:1px solid var(--bd);color:#ececec;font-size:12px}
+.inp:focus{border-color:var(--blue)}
+
+/* File tree & Bot list */
+.tree-dir{font-size:11px;color:var(--tx2);padding:4px 4px 2px;font-weight:600}
+.tree-file{width:100%;padding:5px 8px 5px 14px;border-radius:3px;display:flex;align-items:center;
+  gap:6px;color:var(--tx);font-size:12px;text-align:left}
+.tree-file:hover{background:var(--hover)}
+.tree-file.active{background:#243545;color:#fff}
+.bot-card{padding:8px;border-radius:3px;background:#2a2c2f;border:1px solid var(--bd2);margin-bottom:6px}
+.bot-card.assigned{border-color:#2c5d85;background:#202d38}
+.bot-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:3px}
+.bot-name{font-size:12px;font-weight:600;color:#ececec}
+.bot-desc{font-size:11px;color:var(--tx2);margin-bottom:6px;line-height:1.4}
+.bot-acts{display:flex;gap:5px}
+
+/* Left footer */
+.left-foot{flex:0 0 auto;border-top:1px solid var(--bd);padding:4px 6px;display:flex;flex-direction:column;gap:2px}
+.foot-item{height:28px;padding:0 8px;border-radius:3px;display:flex;align-items:center;gap:7px;color:var(--tx2);font-size:12px}
+.foot-item:hover{background:var(--hover);color:#eee}
+
+/* Center tabs & workspace */
+.tabs{height:35px;flex:0 0 35px;background:#252526;border-bottom:1px solid var(--bd);
+  display:flex;align-items:stretch;overflow-x:auto}
+.tab{display:inline-flex;align-items:center;gap:6px;padding:0 10px;border-right:1px solid var(--bd2);
+  border-top:2px solid transparent;color:var(--tx2);font-size:12px;white-space:nowrap;max-width:215px;cursor:pointer;background:#252526}
+.tab:hover{background:#2b2b2c;color:#e0e0e0}
+.tab.active{background:var(--mid);color:#fff;border-top-color:var(--blue)}
+.tab-t{overflow:hidden;text-overflow:ellipsis}
+.tab-x{width:16px;height:16px;border-radius:2px;display:inline-flex;align-items:center;justify-content:center;color:var(--tx3);font-size:13px}
+.tab-x:hover{background:#3a3d41;color:#fff}
+
+.work{flex:1;min-height:0;overflow-y:auto;padding:14px 18px 20px;user-select:text}
+.doc-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding-bottom:10px;border-bottom:1px solid var(--bd2);margin-bottom:12px}
+.doc-title{font-size:14px;font-weight:600;color:#f0f0f0;margin-bottom:4px}
+.doc-sub{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:11px;color:var(--tx2)}
+.owner-pill{display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:2px;
+  background:#272c31;border:1px solid #394047;color:#d6dce2;cursor:pointer}
+.owner-pill:hover{border-color:var(--blue);color:#fff}
+
+.blk{margin-bottom:12px;padding:10px 12px;border-radius:3px;background:#232426;border:1px solid var(--bd2)}
+.blk.blocker{background:#27241e;border-color:#4e4026}
+.blk-h{font-size:11px;font-weight:600;color:var(--tx2);margin-bottom:5px;display:flex;align-items:center;justify-content:space-between}
+.blk.blocker .blk-h{color:#ebb754}
+.blk p{font-size:12.5px;color:#dcdcdc;line-height:1.55}
+
+/* Comparison table */
+.tbl{width:100%;border-collapse:collapse;font-size:12px;margin-top:4px}
+.tbl th,.tbl td{border:1px solid #323539;padding:5px 7px;text-align:left;vertical-align:top}
+.tbl th{background:#292b2e;color:#aeb4bc;font-weight:500;font-size:11px}
+.tbl td{color:#dcdcdc}
+
+/* Evidence grid + preview */
+.ev-list{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.ev-chip{padding:5px 8px;border-radius:3px;background:#292c30;border:1px solid #3a3e44;
+  color:#d0d5db;font-size:12px;display:inline-flex;align-items:center;gap:5px;cursor:pointer}
+.ev-chip:hover{border-color:#5b636d;color:#fff}
+.ev-chip.active{background:#1c3144;border-color:var(--blue);color:#fff}
+.ev-chip .new-b{font-size:10px;padding:0 4px;border-radius:2px;background:#2d5b3e;color:#9ef0bd}
+.ev-view{padding:10px 11px;border-radius:3px;background:#191b1d;border:1px solid #30343a}
+.ev-meta{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--tx2);margin-bottom:6px;padding-bottom:5px;border-bottom:1px solid #282c31}
+.ev-pre{font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;color:#cdd4dc;white-space:pre-wrap;word-break:break-word}
+
+/* File viewer */
+.code-view{font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;background:#1a1b1d;
+  border:1px solid var(--bd2);border-radius:3px;padding:12px;color:#d0d6dc;white-space:pre-wrap}
+.file-note{margin-top:10px}
+.file-note textarea{width:100%;height:74px;padding:8px;border-radius:3px;background:#181a1c;
+  border:1px solid var(--bd);color:#ddd;resize:none;font-size:12px}
+
+/* Right panel */
+.r-hd{height:35px;flex:0 0 35px;padding:0 12px;border-bottom:1px solid var(--bd2);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;background:#1d2227}
+.r-bot{display:flex;align-items:center;gap:6px;min-width:0}
+.r-bot-n{font-size:13px;font-weight:600;color:#eef2f6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r-st{font-size:11px;color:var(--tx2);white-space:nowrap}
+.r-ctx{padding:5px 12px;background:#1e242a;border-bottom:1px solid var(--bd2);font-size:11px;color:var(--tx2);
+  display:flex;align-items:center;justify-content:space-between;gap:6px}
+.r-ctx button{color:#7cc0f8;font-size:11px}
+.r-ctx button:hover{text-decoration:underline}
+
+/* Decision card in right panel only */
+.dec-wrap{padding:10px 10px 6px;flex:0 0 auto}
+.dec-card{padding:10px;border-radius:3px;background:var(--card);border:1px solid #4a412d}
+.dec-card.recheck{border-color:#2e4b66;background:#1c252e}
+.dec-card.done{border-color:#2a4c3b;background:#1a2621}
+.dec-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;gap:6px}
+.dec-ttl{font-size:12px;font-weight:600;color:#f3cf7a;display:flex;align-items:center;gap:5px}
+.dec-card.recheck .dec-ttl{color:#82c3f8}
+.dec-card.done .dec-ttl{color:#73d6a4}
+.dec-body{font-size:12px;color:#cfd5dc;line-height:1.5;margin-bottom:8px}
+.dec-ev{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#7cc0f8;margin-bottom:8px;cursor:pointer}
+.dec-ev:hover{text-decoration:underline}
+.dec-acts{display:flex;gap:6px;flex-wrap:wrap}
+.btn-ok{height:26px;padding:0 10px;border-radius:3px;background:var(--blue);color:#fff;font-size:12px;font-weight:500}
+.btn-ok:hover{background:var(--blue2)}
+.btn-sec{height:26px;padding:0 10px;border-radius:3px;background:#2b3138;border:1px solid #3f4750;color:#dde2e7;font-size:12px}
+.btn-sec:hover{background:#343c44;color:#fff}
+.recheck-box{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+
+/* Chat */
+.chat{flex:1;min-height:0;overflow-y:auto;padding:8px 10px;display:flex;flex-direction:column;gap:8px;user-select:text}
+.msg{padding:7px 9px;border-radius:3px;background:#20252a;border:1px solid #2a3037;font-size:12px;line-height:1.5}
+.msg.user{background:#1d2e3d;border-color:#2a455d;align-self:flex-end;width:92%}
+.msg.sys{background:transparent;border:none;color:var(--tx2);font-size:11px;padding:2px 4px;text-align:center}
+.msg-h{display:flex;justify-content:space-between;font-size:11px;color:var(--tx2);margin-bottom:3px}
+.msg-link{display:inline-block;margin-top:4px;font-size:11px;color:#7cc0f8;cursor:pointer}
+.msg-link:hover{text-decoration:underline}
+
+/* Right bottom input */
+.composer{flex:0 0 auto;border-top:1px solid var(--bd2);padding:8px 10px;background:#181c20}
+.comp-box{border:1px solid #31373e;border-radius:3px;background:#1e2328;padding:6px 8px}
+.comp-box:focus-within{border-color:var(--blue)}
+.comp-box textarea{width:100%;height:50px;resize:none;font-size:12px;line-height:1.45;color:#e6eaee}
+.comp-ft{display:flex;align-items:center;justify-content:space-between;margin-top:4px}
+.draft-tip{font-size:11px;color:var(--tx3)}
+
+/* Bottom blue status bar */
+.statusbar{height:22px;flex:0 0 22px;background:var(--blue);color:#fff;font-size:11px;
+  display:flex;align-items:center;justify-content:space-between;padding:0 8px}
+.sb-l,.sb-r{display:flex;align-items:center;gap:10px}
+.ab-switch{display:inline-flex;align-items:center;background:rgba(0,0,0,.22);border-radius:2px;padding:1px;gap:1px}
+.ab-btn{height:16px;padding:0 7px;border-radius:2px;font-size:11px;color:rgba(255,255,255,.82);display:inline-flex;align-items:center}
+.ab-btn:hover{color:#fff;background:rgba(255,255,255,.12)}
+.ab-btn.active{background:#fff;color:#005a9e;font-weight:600}
+.empty{color:var(--tx2);font-size:12px;padding:16px 8px;line-height:1.6}
+svg{display:block;flex:0 0 auto}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-thumb{background:#3a3d42;border-radius:3px}
+::-webkit-scrollbar-track{background:transparent}
+/* Studio 深色主题与项目导航尺寸 */
+:root{--top:linear-gradient(#1f232a,#191c22);--right:#191c20;--tx2:#a4abb4;--tx3:#929ba6}
+.topbar{height:50px;flex-basis:50px;color:#adb7c6;border-bottom:1px solid #292d33}
+.tb-r .tb-btn{font-weight:550;color:#adb7c6}
+.tb-l .proj{border-color:#414958;background:#283344}
+.nav-grid{grid-template-columns:repeat(auto-fit,minmax(44px,1fr));padding:4px 4px 0;gap:0;border-bottom:1px solid #3c3c3c;margin:0 0 0}
+.nav-item{color:#999;gap:1px;line-height:13px;border-radius:4px}
+.nav-item.active,.mode-btn.active{background:#26343e;color:white}
+.nav-item.active::after{left:0;top:7px;width:3px;height:18px;border-radius:0 2px 2px 0}
+.mode-row{padding:1px 4px;gap:0}
+.mode-btn,.more-btn{height:32px;border:none;background:transparent;border-radius:4px;padding:0 8px;display:flex;align-items:center;gap:6px;color:#aaa;font-size:13px}
+.mode-btn{flex:1;position:relative}
+.mode-btn:hover,.more-btn:hover{color:white;background:#2a2d2e}
+.mode-btn.active::after{content:'';position:absolute;left:0;top:7px;width:3px;height:18px;background:#007acc;border-radius:0 2px 2px 0}
+.tabs{height:36px;flex-basis:36px}
+.tab{font-size:13px;background:#2d2d2d;max-width:242px}.tab-t{min-width:0}.tab-x{flex:none}.ev-view{overflow-x:auto}.ev-meta{flex-wrap:wrap}.ev-meta strong{overflow-wrap:anywhere}.ti-name,.doc-title,.msg,.dec-body,.r-ctx{overflow-wrap:anywhere}.ab-btn{height:18px}.ab-switch{height:20px}.msg{user-select:text}.work .blk p{font-size:13px}.sec-title,.ti-name{font-size:13px}
+.doc-title{font-size:16px}
+button:focus-visible,[tabindex="0"]:focus-visible{outline:1px solid #68baff;outline-offset:-1px}
+.tb-r .outline{background:#101317a0;border:1px solid #ffffff0b;height:30px;gap:7px;border-radius:9px}
+.tb-r .cap{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 6px;border-left:1px solid #ffffff12;border-right:1px solid #ffffff12}
+#btnTopChat .cap{background:#21324b;color:#fff;border-radius:6px}
+#btnTopChat .cap svg{color:#76bbff}
+.tb-r .tb-btn:last-child{background:#0868c4;color:white;border-radius:6px}
+.r-hd{height:46px;flex-basis:46px;background:#12151b}
+.r-bot::before{content:'';height:14px;width:3px;background:#5ea8ff;border-radius:3px;margin-right:4px}
+
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="tb-l">
+      <button class="ic-btn" title="切换左侧栏" id="btnToggleLeft"></button>
+      <button class="ic-btn" title="工作台首页" data-jump="home"></button>
+      <button class="ic-btn" title="组织空间"></button>
+      <button class="ic-btn" title="功能视图"></button>
+      <div class="proj">
+        <span>轻量眼镜</span>
+        <span class="plus" title="新建或打开项目（示意）">＋</span>
+      </div>
+    </div>
+    <div class="tb-r">
+      <button class="tb-btn outline" id="btnTopBot"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><rect x="2.5" y="3" width="11" height="10" rx="1.4" stroke="currentColor" stroke-width="1.2"></rect><path d="M6 3v10" stroke="currentColor" stroke-width="1.2"></path></svg> <span class="cap">Bot</span> ＋</button>
+      <button class="tb-btn outline" id="btnTopChat"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><path d="M6 4h8M6 8h8M6 12h8M2 4h.3M2 8h.3M2 12h.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path></svg><span class="cap"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><path d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM5.5 6h5M5.5 8.5h3" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"></path></svg>对话</span> ＋</button>
+      <div class="sep"></div>
+      <button class="tb-btn">微信</button>
+      <button class="tb-btn"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2"></circle><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path></svg>设置</button>
+      <button class="tb-btn">CCLink 登录 / 注册</button>
+    </div>
+  </header>
+
+  <!-- 3-Column Body -->
+  <div class="main">
+    <aside class="left" id="leftCol">
+      <div class="nav-grid" id="navGrid"></div>
+      <div class="mode-row" id="modeRow"></div>
+      <div class="left-body" id="leftBody"></div>
+      <div class="left-foot">
+        <button class="foot-item" id="btnProjChat"></button>
+        <button class="foot-item" id="btnProjSet"></button>
+      </div>
+    </aside>
+
+    <section class="center">
+      <div class="tabs" id="tabBar"></div>
+      <div class="work" id="centerWork"></div>
+    </section>
+
+    <aside class="right">
+      <div class="r-hd" id="rightHd"></div>
+      <div id="rightCtx"></div>
+      <div class="dec-wrap" id="decWrap"></div>
+      <div class="chat" id="chatList"></div>
+      <div class="composer">
+        <div class="comp-box">
+          <textarea id="chatInput" placeholder="向当前 Bot 补充说明或核对细节（切换标签自动保留草稿）…"></textarea>
+          <div class="comp-ft">
+            <span class="draft-tip" id="draftTip">草稿仅在本页保留</span>
+            <button class="mini-btn pri" id="btnSend">发送</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Bottom Blue Status Bar -->
+  <footer class="statusbar">
+    <div class="sb-l">
+      <span>交办原型 · 模拟数据</span>
+      <div class="ab-switch" id="abSwitch">
+        <button class="ab-btn" data-v="A">A 工作模式</button>
+        <button class="ab-btn" data-v="B">B 左栏顶部</button>
+      </div>
+      <span id="sbHint"></span>
+    </div>
+    <div class="sb-r">
+      <span id="sbPending"></span>
+      <span>轻量眼镜 · P1 样机阶段</span>
+    </div>
+  </footer>
+</div>
+
+<script>
+const studioNav={"home": "<svg aria-hidden=\"true\" fill=\"none\" focusable=\"false\" height=\"18\" style=\"flex-shrink:0\" viewBox=\"0 0 24 24\" width=\"18\" xmlns=\"http://www.w3.org/2000/svg\"><g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.65\"><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"3\" y=\"4\"></rect><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"14\" y=\"4\"></rect><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"3\" y=\"14\"></rect><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"14\" y=\"14\"></rect></g></svg>", "app": "<svg aria-hidden=\"true\" fill=\"none\" focusable=\"false\" height=\"18\" style=\"flex-shrink:0\" viewBox=\"0 0 24 24\" width=\"18\" xmlns=\"http://www.w3.org/2000/svg\"><g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.65\"><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"3\" y=\"4\"></rect><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"14\" y=\"4\"></rect><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"3\" y=\"14\"></rect><rect height=\"6\" rx=\"1.4\" width=\"7\" x=\"14\" y=\"14\"></rect></g></svg>", "backend": "<svg width=\"18\" height=\"18\" viewBox=\"0 0 16 16\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" style=\"flex-shrink:0\"><path d=\"M8 1.75 13.75 5v6L8 14.25 2.25 11V5z\" stroke=\"currentColor\" stroke-width=\"1.15\" stroke-linejoin=\"round\"></path><path d=\"M2.5 5.1 8 8.25l5.5-3.15M8 8.25v5.8\" stroke=\"currentColor\" stroke-width=\"1.15\"></path></svg>", "progress": "<svg width=\"18\" height=\"18\" viewBox=\"0 0 16 16\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\" style=\"flex-shrink:0\"><circle cx=\"8\" cy=\"8\" r=\"6\" stroke=\"currentColor\" stroke-width=\"1.1\"></circle><path d=\"M8 4.5V8l2.5 1.5\" stroke=\"currentColor\" stroke-width=\"1.1\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path></svg>", "handoff": "<svg aria-hidden=\"true\" fill=\"none\" focusable=\"false\" height=\"18\" style=\"flex-shrink:0\" viewBox=\"0 0 24 24\" width=\"18\" xmlns=\"http://www.w3.org/2000/svg\"><g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.65\"><circle cx=\"5\" cy=\"6\" r=\"2\"></circle><circle cx=\"5\" cy=\"18\" r=\"2\"></circle><circle cx=\"13\" cy=\"12\" r=\"2\"></circle><path d=\"M7 6h2a4 4 0 0 1 4 4M7 18h2a4 4 0 0 0 4-4M15 12h2.5\"></path><path d=\"m17.5 12 1.8 1.8 3.2-4\"></path></g></svg>", "bot": "<svg aria-hidden=\"true\" fill=\"none\" focusable=\"false\" height=\"18\" style=\"flex-shrink:0\" viewBox=\"0 0 24 24\" width=\"18\" xmlns=\"http://www.w3.org/2000/svg\"><g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.65\"><path d=\"M3 4.5c2.4-.8 4.8-.8 7 0v6c0 2.4-1.4 4.3-3.5 5.4C4.4 14.8 3 12.9 3 10.5v-6Z\"></path><path d=\"M5 8h.01M8 8h.01M5.1 11.4c.9.6 1.8.6 2.7 0\"></path><path d=\"M11.5 6.5c3-.8 5.8-.8 8.5 0v7c0 3-1.7 5.2-4.25 6.4-2.55-1.2-4.25-3.4-4.25-6.4v-7Z\"></path><path d=\"M14 11h.01M17.5 11h.01M13.9 15c1.2-.9 2.5-.9 3.7 0\"></path></g></svg>", "files": "<svg aria-hidden=\"true\" fill=\"none\" focusable=\"false\" height=\"18\" style=\"flex-shrink:0\" viewBox=\"0 0 24 24\" width=\"18\" xmlns=\"http://www.w3.org/2000/svg\"><g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.65\"><path d=\"M3 6.5a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11Z\"></path><path d=\"M8 10v6M8 12.5h4M12 12.5v3M12 15.5h3\"></path><path d=\"M8 10h.01M8 16h.01M15 15.5h.01\" stroke-width=\"2.4\"></path></g></svg>", "browser": "<svg aria-hidden=\"true\" fill=\"none\" focusable=\"false\" height=\"18\" style=\"flex-shrink:0\" viewBox=\"0 0 24 24\" width=\"18\" xmlns=\"http://www.w3.org/2000/svg\"><g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.65\"><rect height=\"16\" rx=\"2\" width=\"19\" x=\"2.5\" y=\"4\"></rect><path d=\"M2.5 8.5h19M6 6.25h.01M9 6.25h.01\"></path><circle cx=\"12\" cy=\"14\" r=\"3.4\"></circle><path d=\"M8.6 14h6.8M12 10.6c1 1 1.5 2.1 1.5 3.4s-.5 2.4-1.5 3.4M12 10.6c-1 1-1.5 2.1-1.5 3.4s.5 2.4 1.5 3.4\"></path></g></svg>"};
+const ICONS = {
+  panel:'<rect x="2.5" y="3" width="11" height="10" rx="1"/><line x1="6" y1="3" x2="6" y2="13"/>',
+  home:'<path d="M2.5 7.5L8 3l5.5 4.5"/><path d="M4 6.5V13h8V6.5"/>',
+  bldg:'<rect x="3" y="2.5" width="10" height="11" rx="1"/><path d="M6 5.5h1M9 5.5h1M6 8h1M9 8h1M6 10.5h4"/>',
+  grid:'<rect x="2.5" y="2.5" width="3" height="3"/><rect x="6.5" y="2.5" width="3" height="3"/><rect x="10.5" y="2.5" width="3" height="3"/><rect x="2.5" y="6.5" width="3" height="3"/><rect x="6.5" y="6.5" width="3" height="3"/><rect x="10.5" y="6.5" width="3" height="3"/><rect x="2.5" y="10.5" width="3" height="3"/><rect x="6.5" y="10.5" width="3" height="3"/><rect x="10.5" y="10.5" width="3" height="3"/>',
+  app:'<rect x="2.5" y="2.5" width="4.5" height="4.5" rx=".8"/><rect x="9" y="2.5" width="4.5" height="4.5" rx=".8"/><rect x="2.5" y="9" width="4.5" height="4.5" rx=".8"/><rect x="9" y="9" width="4.5" height="4.5" rx=".8"/>',
+  backend:'<rect x="2.5" y="3" width="11" height="4" rx=".8"/><rect x="2.5" y="9" width="11" height="4" rx=".8"/><circle cx="4.8" cy="5" r=".5"/><circle cx="4.8" cy="11" r=".5"/>',
+  progress:'<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.2 1.3"/>',
+  handoff:'<path d="M3.5 3h9a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M5.5 6.5l1.3 1.3 2.7-2.6"/><line x1="5.5" y1="10.3" x2="10.5" y2="10.3"/>',
+  bot:'<rect x="3" y="4.5" width="10" height="8" rx="1.5"/><line x1="8" y1="2.2" x2="8" y2="4.5"/><circle cx="6.2" cy="8.2" r=".8"/><circle cx="9.8" cy="8.2" r=".8"/><path d="M6.2 10.6h3.6"/>',
+  files:'<path d="M2.5 4.2A1.2 1.2 0 0 1 3.7 3h3l1.4 1.5h4.2a1.2 1.2 0 0 1 1.2 1.2v6.1a1.2 1.2 0 0 1-1.2 1.2H3.7a1.2 1.2 0 0 1-1.2-1.2z"/>',
+  browser:'<circle cx="8" cy="8" r="5.5"/><ellipse cx="8" cy="8" rx="2.5" ry="5.5"/><line x1="2.7" y1="8" x2="13.3" y2="8"/>',
+  chat:'<path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H6.5L3.5 13.5v-2H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z"/>',
+  gear:'<circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.5M8 12.3v1.5M2.2 8h1.5M12.3 8h1.5M3.9 3.9l1.1 1.1M11 11l1.1 1.1M12.1 3.9L11 5M5 11l-1.1 1.1"/>',
+  file:'<path d="M4 2.5h5.2L12 5.3v8.2H4z"/><path d="M9 2.5v3h3"/>',
+  chev:'<path d="M4.5 6.2L8 9.8l3.5-3.6"/>'
+};
+const svg=(k,s=15)=>`<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]||''}</svg>`;
+const esc=s=>String(s).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+
+const BOTS=[
+  {id:'b-opt',name:'光学调研 Bot',role:'光波导 / 亮度效率 / 暗室光学复测',state:'待你确认'},
+  {id:'b-thm',name:'结构散热 Bot',role:'热仿真 / 镜腿功耗 / 皮肤接触温升',state:'待补交数据'},
+  {id:'b-scm',name:'供应链评估 Bot',role:'BOM 成本 / 阶梯报价 / 良率核验',state:'空闲可指派'}
+];
+
+const FILES={
+  'f-opt':{
+    id:'f-opt',dir:'docs',name:'光波导选型对比.md',draft:'',
+    content:`# 轻量眼镜 P1 光波导选型约束\n\n- 整机目标重量：<= 34.0 g（含双镜片 + 镜框 + 电池）\n- 单眼入眼亮度：>= 1200 nits（室外晴天可读）\n- 镜片 BOM 上限：<= ¥260 / 套（50k 量产口径）\n- 环测底线：双 85 环测 240h 光学畸变 < 0.8%\n\n## 当前待决\n1. 碳化硅（SiC）单镜片轻 2.4g 且彩虹纹轻微，但 50k 报价 ¥315 超预算 ¥55。\n2. 高折树脂耐温仅 68°C，夏季车内暴晒存在翘曲风险。\n3. 需确认是否转投 0.45mm 减薄高折玻璃并补测抗弯强度。`
+  },
+  'f-thm':{
+    id:'f-thm',dir:'docs',name:'热设计功耗预算.md',draft:'',
+    content:`# 镜腿与鼻托热设计规范（v0.9）\n\n- 连续 1080p 拍摄 30 分钟，主控 SoC 峰值功耗 <= 1.35 W\n- 皮肤接触面温升上限：\n  * 右镜腿内侧（紧贴耳上）：<= 40.5°C\n  * 鼻托金属支架接触面：<= 38.5°C\n- 环境基准：25°C 无风暗箱\n\n## 实测问题\n- 样机 #03 在第 18 分钟触发 ISP 降频，右镜腿内侧升至 41.8°C。\n- 已要求结构散热 Bot 补测 0.08mm 石墨烯导热片贴合后的 30 分钟稳态曲线。`
+  },
+  'f-bom':{
+    id:'f-bom',dir:'specs',name:'整机重量BOM.json',draft:'',
+    content:`{\n  "project": "轻量眼镜 P1",\n  "targetWeight_g": 34.0,\n  "breakdown": {\n    "waveguide_pair_g": 8.6,\n    "frame_titanium_g": 9.8,\n    "mainboard_battery_g": 11.9,\n    "hinge_nosepad_g": 3.5\n  },\n  "status": "余量仅 0.2g，镜片与导热片增重均需严格控制"\n}`
+  }
+};
+
+const TASKS=[
+  {
+    id:'t-opt',
+    title:'衍射光波导基材选型调研',
+    botId:'b-opt',
+    status:'pending', // pending | recheck | done | running
+    updated:'10 分钟前',
+    goal:'在整机重量 ≤34g、单眼入眼亮度 ≥1200 nits、50k 量产单套 ≤¥260 的约束下，比较三种光波导基材，列出候选方案和未达标项。',
+    blocker:'碳化硅（SiC）光学表现最优且单片减重 2.4g，但 50k 报价 ¥315 超预算 ¥55；高折树脂压印耐温仅 68°C 环测翘曲。三种方案均有缺口。减薄至 0.45 mm 的高折玻璃还缺抗弯数据和报价。',
+    progress:'已完成 3 家供应商暗室光效、彩虹纹对比与 50k 阶梯报价核验，3 份原始证据已归档。',
+    rows:[
+      ['碳化硅 (SiC)','3.2 g','1480 nits / 极轻彩虹纹','¥315','超预算 ¥55'],
+      ['高折玻璃 0.6mm','5.6 g','1260 nits / 可控','¥218','双片超重 1.8g'],
+      ['高折树脂压印','3.4 g','1190 nits / 轻微雾感','¥185','85°C 环测翘曲']
+    ],
+    evidence:[
+      {id:'e1',name:'暗室光效与彩虹纹实测_v2.csv',meta:'光学暗室 · 昨 21:40 · 样品 #A1/#B2/#C1',
+       body:'样本        | 中心亮度(nits) | 彩虹纹等级(1轻-5重) | 视场均匀度\n------------|----------------|---------------------|-----------\nSiC 0.5mm   | 1480           | 1.4 (优秀)          | 86%\n玻璃 0.6mm  | 1260           | 2.3 (可接受)        | 81%\n树脂 0.5mm  | 1190           | 2.8 (边缘偏黄)      | 76%\n\n注：同一 45° FOV 绿光准直源复测，三组口径已统一。'},
+      {id:'e2',name:'供应商P1阶梯报价单_Q4.pdf',meta:'供应链核价 · 今 09:15 · 含镀膜',
+       body:'供应商     | 基材    | 10k单套 | 50k单套 | 100k单套 | 交期\n-----------|---------|---------|---------|----------|------\n晶微光学   | SiC     | ¥410    | ¥315    | ¥275     | 6周\n海川光电   | 1.9玻璃 | ¥265    | ¥218    | ¥192     | 3周\n瑞光纳米   | 树脂    | ¥220    | ¥185    | ¥160     | 3周\n\n卡点提示：SiC 仅在 100k 以上接近预算线，P1 首批 50k 超支 ¥275 万。'},
+      {id:'e3',name:'双85环测形变记录.log',meta:'可靠性实验室 · 今 10:02 · 72h 快筛',
+       body:'[00h] 三组基片平面度 PV <= 1.2um\n[24h] 树脂组边缘出现 4.6um 翘曲，投射字迹轻微重影\n[72h] 树脂组翘曲达 9.1um（判定不通过）；SiC 1.3um / 玻璃 1.4um 均通过\n结论：夏季车内场景下，现有树脂配方不可直接进 P1。'}
+    ],
+    selectedEvidenceId:'e1',
+    decision:{
+      title:'核对光波导调研结果',
+      summary:'可验收这份调研并保留成本缺口，或要求补查 0.45 mm 高折玻璃的抗弯强度和报价。验收仅确认调研结果。',
+      refEvidenceId:'e2'
+    },
+    recheckNote:'',
+    supplemented:false,
+    supplementPayload:{
+      ev:{id:'e4',name:'0.45mm高折玻璃三点抗弯复测.log',meta:'结构+光学联合补测 · 刚刚 · 新补交',isNew:true,
+        body:'样本：海川 1.9 折射率玻璃减薄至 0.45mm（化学强化）\n单片重量：4.1 g（双片 8.2g，满足整机 <=34g 预算，余量 0.6g）\n三点抗弯强度：185 MPa（标准线 >=160 MPa，通过）\n50k 单套报价：¥228（预算内节余 ¥32/套）\n暗室亮度：1290 nits，彩虹纹等级 2.1'},
+      row:['1.9玻璃 0.45mm(补)','4.1 g','1290 nits / 2.1级','¥228','已通过抗弯与重量线'],
+      blocker:'已补交 0.45mm 强化高折玻璃复测：单片 4.1g、抗弯 185MPa 达标且 50k 报价 ¥228 低于预算。待核对补充证据。',
+      progress:'已完成减薄玻璃抗弯、重量与报价补查，尚未验证量产良率。',
+      decision:{
+        title:'核对 0.45 mm 玻璃补测结果',
+        summary:'补测显示 0.45mm 化学强化高折玻璃同时满足重量（8.2g）、亮度（1290 nits）、抗弯（185MPa）与 ¥228 预算，可点击验收调研。',
+        refEvidenceId:'e4'
+      },
+      msg:'已补交 0.45mm 强化高折玻璃三点抗弯与重量复测：双片 8.2g、抗弯 185MPa 过线、50k 报价 ¥228，建议直接验收调研。'
+    },
+    messages:[
+      {role:'bot',time:'09:20',text:'已完成三家供应商同光源暗室复测和 Q4 阶梯核价，关键卡点在碳化硅超预算 ¥55 与树脂耐温不达标。',evId:'e1'},
+      {role:'user',time:'09:42',text:'报价口径确认含防眩镀膜了吗？树脂 72h 环测数据也挂进来。'},
+      {role:'bot',time:'10:05',text:'报价均含双面镀膜；双 85 环测日志已挂为第 3 份证据，请你在右侧待决卡确认方向。',evId:'e3'}
+    ],
+    draft:''
+  },
+  {
+    id:'t-thm',
+    title:'镜腿与鼻托连续拍摄温升调研',
+    botId:'b-thm',
+    status:'recheck',
+    updated:'28 分钟前',
+    goal:'验证连续 1080p 拍摄 30 分钟下，右镜腿内侧 ≤40.5°C、鼻托支架 ≤38.5°C 且不触发 ISP 降频，导热结构增重 ≤0.6g。',
+    blocker:'样机 #03 在第 18 分钟右镜腿升至 41.8°C 触发降频。已退回结构散热 Bot 补查「0.08mm 石墨烯导热片 + 降压 40mV」的 30 分钟实测红外曲线，当前等待补交证据。',
+    progress:'基线摸底与热像仪定位已完成，正在等待补测石墨烯贴合方案数据。',
+    rows:[
+      ['基线样机 #03','+0.0 g','右镜腿 41.8°C / 18min降频','超温 1.3°C','不通过'],
+      ['铜箔方案(初测)','+1.4 g','右镜腿 39.9°C / 无降频','超重 0.8g','重量超标']
+    ],
+    evidence:[
+      {id:'e1',name:'热像仪30min基线曲线_03号机.log',meta:'热测试箱 25°C · 昨 18:10',
+       body:'时间   | SoC功耗 | 右镜腿内侧 | 鼻托支架 | 状态\n-------|---------|------------|----------|--------\n05 min | 1.32 W  | 36.2°C     | 34.1°C   | 正常\n15 min | 1.34 W  | 40.9°C     | 36.4°C   | 逼近红线\n18 min | 1.35 W  | 41.8°C     | 37.0°C   | ISP 降频至 720p\n30 min | 0.98 W  | 40.3°C     | 36.8°C   | 持续降频'},
+      {id:'e2',name:'镜腿腔体拆解热阻估算.txt',meta:'结构热仿真 · 今 08:50',
+       body:'热点集中在右镜腿前段 SoC 屏蔽罩上方，局部空腔空气层厚 0.35mm 导致导热受阻。\n铜箔可降 1.9°C 但增重 1.4g，超出整机 0.6g 剩余配额。\n建议验证 0.08mm 人工石墨烯片将热量引向钛合金镜腿后段。'}
+    ],
+    selectedEvidenceId:'e1',
+    decision:null,
+    recheckNote:'请补测 0.08mm 石墨烯导热片 + SoC 降压 40mV 的 30 分钟连续拍摄实测，并核对增重是否 ≤0.6g。',
+    supplemented:false,
+    supplementPayload:{
+      ev:{id:'e3',name:'石墨烯片+降压30min红外复测.log',meta:'热测试箱 25°C · 刚刚 · 新补交',isNew:true,
+        body:'改动：0.08mm 石墨烯导热片(+0.38g) + ISP/SoC 降压 40mV\n05 min | 1.21 W | 右镜腿 35.1°C | 鼻托 33.8°C | 正常\n18 min | 1.23 W | 右镜腿 38.9°C | 鼻托 35.9°C | 正常无降频\n30 min | 1.22 W | 右镜腿 39.6°C | 鼻托 36.4°C | 全程 1080p 稳定\n\n结论：低于 40.5°C 红线 0.9°C，增重仅 0.38g（满足 <=0.6g）。'},
+      row:['石墨烯+降压(补)','+0.38 g','右镜腿 39.6°C / 无降频','全项达标','建议验收'],
+      blocker:'结构散热 Bot 已补交 30 分钟复测：右镜腿稳态 39.6°C（低于 40.5°C 红线）、全程无降频且仅增重 0.38g。待你核对曲线后验收。',
+      progress:'已完成石墨烯导热片 + 降压 40mV 30 分钟红外复测，热与重量指标均达标。',
+      decision:{
+        title:'验收石墨烯散热与降压方案',
+        summary:'补交红外日志显示 30 分钟右镜腿最高 39.6°C、鼻托 36.4°C、增重 0.38g 且无降频。请核对证据后决定是否验收。',
+        refEvidenceId:'e3'
+      },
+      msg:'补测已完成并上传红外日志：0.08mm 石墨烯片增重 0.38g，30 分钟右镜腿稳态 39.6°C 无降频，请你核对验收。'
+    },
+    messages:[
+      {role:'bot',time:'09:05',text:'03 号机 18 分钟触顶 41.8°C 触发降频，铜箔方案虽能压温但增重 1.4g 超出整机配额。',evId:'e1'},
+      {role:'user',time:'09:30',text:'先别上铜箔，补测 0.08mm 石墨烯片配合 SoC 降压 40mV 的 30 分钟连续拍摄曲线，把增重压在 0.6g 内。'},
+      {role:'sys',text:'已退回补查 · 等待结构散热 Bot 补交实测证据'}
+    ],
+    draft:''
+  }
+];
+
+const NAV_BASE=[
+  {id:'home',label:'首页',ic:'home'},
+  {id:'app',label:'应用',ic:'app'},
+  {id:'backend',label:'后台',ic:'backend'},
+  {id:'progress',label:'进度',ic:'progress'},
+  {id:'handoff',label:'交办',ic:'handoff'},
+  {id:'bot',label:'Bot',ic:'bot'},
+  {id:'files',label:'文件',ic:'files'},
+  {id:'browser',label:'浏览器',ic:'browser'}
+];
+
+const state={
+  variant:'B', // 默认推荐 B（左栏顶部）；可随时在底栏切换 A（工作模式）
+  leftNav:'handoff',
+  workMode:'工作模式',
+  menuOpen:false,
+  botFilter:'all',
+  creating:false,
+  showRecheckInput:false,
+  leftCollapsed:false,
+  tabs:[
+    {type:'file',id:'f-opt'},
+    {type:'task',id:'t-opt'},
+    {type:'task',id:'t-thm'}
+  ],
+  activeTab:{type:'task',id:'t-opt'},
+  activeTaskId:'t-opt'
+};
+
+const $=id=>document.getElementById(id);
+const getTask=id=>TASKS.find(t=>t.id===id)||TASKS[0];
+const getBot=id=>BOTS.find(b=>b.id===id)||BOTS[0];
+const pendingCount=()=>TASKS.filter(t=>t.status==='pending').length;
+const statusText=s=>({pending:'待验收',recheck:'待补查',done:'已验收',running:'调研中'}[s]||s);
+
+function openTab(type,id){
+  if(!state.tabs.some(x=>x.type===type&&x.id===id)) state.tabs.push({type,id});
+  state.activeTab={type,id};
+  if(type==='file') state.leftNav='files';
+  if(type==='task'){
+    state.activeTaskId=id;
+    state.leftNav='handoff';
+    if(state.botFilter!=='all'&&getTask(id).botId!==state.botFilter)state.botFilter='all';
+    state.showRecheckInput=!!getTask(id).editingNote;
+  }
+  render();
+}
+
+function closeTab(type,id,e){
+  e.stopPropagation();
+  const idx=state.tabs.findIndex(x=>x.type===type&&x.id===id);
+  if(idx<0||state.tabs.length===1) return;
+  state.tabs.splice(idx,1);
+  if(state.activeTab.type===type&&state.activeTab.id===id){
+    const next=state.tabs[Math.max(0,idx-1)];
+    state.activeTab={...next};
+    openTab(next.type,next.id);return;
+  }
+  render();
+}
+
+function renderTopIcons(){
+  const ls=document.querySelectorAll('.tb-l .ic-btn');
+  $('btnTopBot').querySelector('.cap').insertAdjacentHTML('afterbegin',svg('bot',15));
+  ls[0].innerHTML=svg('panel',15);
+  ls[1].innerHTML=svg('home',15);
+  ls[2].innerHTML=svg('bldg',15);
+  ls[3].innerHTML=svg('grid',15);
+  $('btnProjChat').innerHTML=svg('chat',14)+'<span>项目会话</span>';
+  $('btnProjSet').innerHTML=svg('gear',14)+'<span>项目设置</span>';
+}
+
+function renderLeft(){
+  $('leftCol').style.display=state.leftCollapsed?'none':'flex';
+  const pend=pendingCount();
+  const items=state.variant==='A'?NAV_BASE.filter(x=>x.id!=='handoff'):NAV_BASE;
+
+  $('navGrid').innerHTML=items.map(it=>{
+    const act=state.leftNav===it.id;
+    const showDot=state.variant==='B'&&it.id==='handoff'&&pend>0;
+    return `<button class="nav-item ${act?'active':''}" data-nav="${it.id}">
+      ${studioNav[it.id]}<span>${it.label}</span>${showDot?'<i class="dot" title="有待决交办"></i>':''}
+    </button>`;
+  }).join('');
+
+  // Mode row
+  const inA=state.variant==='A';
+  const modeActive=inA&&state.leftNav==='handoff';
+  if(state.leftNav!=='other-mode') state.workMode='工作模式';
+  const modeLabel=modeActive?'交办':state.workMode;
+  const modeDot=inA&&pend>0&&!state.menuOpen;
+  let menuHtml='';
+  if(state.menuOpen){
+    if(inA){
+      menuHtml=`<div class="menu" id="modeMenu">
+        <button class="menu-item ${modeActive?'active':''}" data-mode="交办">
+          <span>交办</span>
+          <span class="menu-meta">${pend>0?`<i class="dot"></i>${pend} 待决`:'无待决'}</span>
+        </button>
+        <div class="menu-sep"></div>
+        ${['写作','文章发布','视频创作','结构设计','新建工作模式…'].map(m=>`
+          <button class="menu-item ${!modeActive&&state.workMode===m?'active':''}" data-mode="${m}">
+            <span>${m}</span><span class="menu-meta">${!modeActive&&state.workMode===m?'当前':''}</span>
+          </button>`).join('')}
+      </div>`;
+    }else{
+      menuHtml=`<div class="menu" id="modeMenu">
+        ${['写作','文章发布','视频创作','结构设计','新建工作模式…'].map(m=>`
+          <button class="menu-item ${state.workMode===m?'active':''}" data-mode="${m}">
+            <span>${m}</span><span class="menu-meta">${state.workMode===m?'当前':''}</span>
+          </button>`).join('')}
+      </div>`;
+    }
+  }
+  $('modeRow').innerHTML=`
+    <button class="mode-btn ${modeActive?'active':''}" id="btnMode" aria-label="工作模式" aria-expanded="${state.menuOpen}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><path d="M6 4h8M6 8h8M6 12h8M2 4h.3M2 8h.3M2 12h.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path></svg>
+      ${modeDot?'<i class="dot" title="交办有待决事项"></i>':''}
+      <span>${esc(modeLabel)}</span><span style="margin-left:auto">${svg('chev',12)}</span>
+    </button>
+    <button class="more-btn" id="btnMore" disabled><svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><path d="M13.5 4.5l-2 2-2-2 2-2a3.5 3.5 0 0 0-4 4.5L3 9.5a1.5 1.5 0 0 0 2 2L9.5 7a3.5 3.5 0 0 0 4-2.5z" stroke="currentColor" stroke-width="1.0" stroke-linejoin="round"></path></svg>更多</button>
+    ${menuHtml}
+  `;
+
+  // Panel body
+  const lb=$('leftBody');
+  if(state.leftNav==='handoff'){
+    const list=TASKS.filter(t=>state.botFilter==='all'||t.botId===state.botFilter);
+    lb.innerHTML=`
+      <div class="sec-hd">
+        <span class="sec-title">交办列表 (${list.length})</span>
+        <button class="mini-btn" id="btnToggleNew">${state.creating?'取消':'+ 新建'}</button>
+      </div>
+      <div class="filter-row">
+        <select class="filter-sel" id="selBotFilter" title="按负责 Bot 筛选">
+          <option value="all">全部负责 Bot</option>
+          ${BOTS.map(b=>`<option value="${b.id}" ${state.botFilter===b.id?'selected':''}>${esc(b.name)}</option>`).join('')}
+        </select>
+      </div>
+      ${state.creating?`<div class="new-box">
+        <input class="inp" id="newTitle" placeholder="交办标题，如：镜腿转轴疲劳寿命调研">
+        <select class="filter-sel" id="newBot">
+          ${BOTS.map(b=>`<option value="${b.id}">${esc(b.name)}</option>`).join('')}
+        </select>
+        <input class="inp" id="newGoal" placeholder="验收目标（一句话）">
+        <div style="display:flex;justify-content:flex-end;gap:5px">
+          <button class="mini-btn pri" id="btnCreateTask">创建并交办</button>
+        </div>
+      </div>`:''}
+      ${list.map(t=>{
+        const bot=getBot(t.botId);
+        const act=state.activeTab.type==='task'&&state.activeTab.id===t.id;
+        return `<div class="task-item ${act?'active':''}" data-task="${t.id}">
+          <div class="ti-top">
+            <span class="ti-name">${esc(t.title)}</span>
+
+          </div>
+          <div class="ti-meta">
+            <span>${esc(bot.name)}</span>
+            <span class="tag ${t.status}">${statusText(t.status)}</span>
+          </div>
+        </div>`;
+      }).join('')||'<div class="empty">该 Bot 暂无交办，可点击上方「+ 新建」。</div>'}
+    `;
+    if(state.creating)for(const k of ['newTitle','newGoal','newBot'])if(state[k])$(k).value=state[k];
+  }else if(state.leftNav==='files'){
+    const dirs=[...new Set(Object.values(FILES).map(f=>f.dir))];
+    lb.innerHTML=`
+      <div class="sec-hd"><span class="sec-title">项目文件 · 轻量眼镜</span></div>
+      ${dirs.map(d=>`<div class="tree-dir">${d}/</div>`+
+        Object.values(FILES).filter(f=>f.dir===d).map(f=>{
+          const act=state.activeTab.type==='file'&&state.activeTab.id===f.id;
+          return `<button class="tree-file ${act?'active':''}" data-file="${f.id}">
+            ${svg('file',13)}<span>${esc(f.name)}</span>
+          </button>`;
+        }).join('')
+      ).join('')}
+      <div class="empty" style="margin-top:10px;border-top:1px solid var(--bd2)">
+        提示：在文件视图下，可测试${state.variant==='A'?'点击上方「工作模式 ⌄」切入交办':'点击顶部网格第5项「交办」切入'}。
+      </div>
+    `;
+  }else if(state.leftNav==='bot'){
+    const cur=getTask(state.activeTaskId);
+    lb.innerHTML=`
+      <div class="sec-hd"><span class="sec-title">Bot 负责人选择</span></div>
+      <div style="font-size:11px;color:var(--tx2);margin-bottom:8px;line-height:1.45">
+        当前交办：<strong style="color:#e5e5e5">${esc(cur.title)}</strong>
+      </div>
+      ${BOTS.map(b=>{
+        const isOwn=cur.botId===b.id;
+        const cnt=TASKS.filter(t=>t.botId===b.id).length;
+        return `<div class="bot-card ${isOwn?'assigned':''}">
+          <div class="bot-hd">
+            <span class="bot-name">${esc(b.name)}</span>
+            <span style="font-size:11px;color:var(--tx2)">${cnt} 项交办</span>
+          </div>
+          <div class="bot-desc">${esc(b.role)}</div>
+          <div class="bot-acts">
+            <button class="mini-btn ${isOwn?'pri':''}" data-assign="${b.id}">${isOwn?'当前负责人':'设为负责人'}</button>
+            <button class="mini-btn" data-filterbot="${b.id}">查看其交办</button>
+          </div>
+        </div>`;
+      }).join('')}
+    `;
+  }else{
+    const curItem=NAV_BASE.find(x=>x.id===state.leftNav);
+    lb.innerHTML=`
+      <div class="sec-hd"><span class="sec-title">${curItem?curItem.label:state.workMode}</span></div>
+      <div class="empty">当前为「${curItem?curItem.label:state.workMode}」静态参照面板。可从「文件」「Bot」或${state.variant==='A'?'「工作模式 ⌄ → 交办」':'顶部「交办」'}继续测试核心交办流程。</div>
+    `;
+  }
+}
+
+function evidenceBody(body){
+  const lines=body.split('\n');
+  if(!lines[0].includes('|'))return `<pre class="ev-pre">${esc(body)}</pre>`;
+  const rows=lines.filter(line=>line.includes('|')&&!/^[\s|+-]+$/.test(line));
+  const note=lines.filter(line=>!line.includes('|')&&!/^[\s|+-]+$/.test(line)).join('\n');
+  return '<table class="tbl">'+rows.map((line,i)=>{
+    const tag=i?'td':'th';
+    return '<tr>'+line.split('|').map(cell=>'<'+tag+'>'+esc(cell.trim())+'</'+tag+'>').join('')+'</tr>';
+  }).join('')+'</table><p style="margin-top:8px;color:var(--tx2)">'+esc(note)+'</p>';
+}
+
+function renderCenter(){
+  $('tabBar').innerHTML=state.tabs.map(tb=>{
+    const act=state.activeTab.type===tb.type&&state.activeTab.id===tb.id;
+    let label='',dot=false,ic='file';
+    if(tb.type==='file'){
+      label=FILES[tb.id].name;
+    }else{
+      const t=getTask(tb.id);
+      label=t.title;
+      dot=t.status==='pending';
+      ic='handoff';
+    }
+    return `<div class="tab ${act?'active':''}" data-tab-t="${tb.type}" data-tab-id="${tb.id}">
+      ${svg(ic,13)}
+      <span class="tab-t">${esc(label)}</span>
+
+      <button class="tab-x" data-close-t="${tb.type}" data-close-id="${tb.id}" title="关闭">×</button>
+    </div>`;
+  }).join('');
+
+  const cw=$('centerWork');
+  if(state.activeTab.type==='file'){
+    const f=FILES[state.activeTab.id];
+    cw.innerHTML=`
+      <div class="doc-hd">
+        <div>
+          <div class="doc-title">${esc(f.dir+'/'+f.name)}</div>
+          <div class="doc-sub"><span>项目文档 · 轻量眼镜</span><span>切换回交办标签将保留批注草稿</span></div>
+        </div>
+        <button class="mini-btn" id="btnBackTask">回到当前交办</button>
+      </div>
+      <div class="code-view">${esc(f.content)}</div>
+      <div class="file-note">
+        <div class="blk-h"><span>阅读批注草稿（按文件标签独立保留）</span></div>
+        <textarea id="fileDraft" placeholder="记录阅读批注…">${esc(f.draft)}</textarea>
+      </div>
+    `;
+    $('fileDraft').oninput=e=>{f.draft=e.target.value;};
+    $('btnBackTask').onclick=()=>openTab('task',state.activeTaskId);
+    return;
+  }
+
+  const t=getTask(state.activeTab.id);
+  const bot=getBot(t.botId);
+  const ev=t.evidence.find(x=>x.id===t.selectedEvidenceId)||t.evidence[0];
+  cw.innerHTML=`
+    <div class="doc-hd">
+      <div>
+        <div class="doc-title">${esc(t.title)}</div>
+        <div class="doc-sub">
+          <span class="tag ${t.status}">${statusText(t.status)}</span>
+          <button class="owner-pill" id="btnPickOwner" title="点击切换到 Bot 面板更换负责人">${svg('bot',12)} 负责人：${esc(bot.name)}</button>
+          <span>更新于 ${esc(t.updated)}</span>
+        </div>
+      </div>
+      <div style="font-size:11px;color:var(--tx2)"></div>
+    </div>
+
+    <div class="blk">
+      <div class="blk-h"><span>调研目标与验收条件</span></div>
+      <p>${esc(t.goal)}</p>
+    </div>
+
+    <div class="blk ${t.status==='done'?'':'blocker'}">
+      <div class="blk-h">
+        <span>${t.status==='done'?'最终结论与状态':'进展与卡点'}</span>
+        <span>${statusText(t.status)}</span>
+      </div>
+      <p style="margin-bottom:5px">${esc(t.blocker)}</p>
+      <p style="color:var(--tx2);font-size:12px">最新进度：${esc(t.progress)}</p>
+    </div>
+
+    <div class="blk">
+      <div class="blk-h"><span>阶段成果对比</span><span>${t.rows.length} 组方案</span></div>
+      <table class="tbl">
+        <thead><tr><th>方案 / 样本</th><th>重量变化</th><th>核心实测</th><th>成本 / 指标</th><th>评估结论</th></tr></thead>
+        <tbody>${t.rows.map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody>
+      </table>
+    </div>
+
+    <div class="blk">
+      <div class="blk-h"><span>核验证据</span><span>${t.evidence.length} 份</span></div>
+      <div class="ev-list">
+        ${t.evidence.map(item=>`
+          <button class="ev-chip ${ev&&ev.id===item.id?'active':''}" data-ev="${item.id}">
+            ${svg('file',12)}<span>${esc(item.name)}</span>${item.isNew?'<span class="new-b">补交</span>':''}
+          </button>`).join('')}
+      </div>
+      ${ev?`<div class="ev-view">
+        <div class="ev-meta"><strong>${esc(ev.name)}</strong><span>${esc(ev.meta)}</span></div>
+        ${evidenceBody(ev.body)}
+      </div>`:'<div class="empty">暂无已提交证据，可在右侧模拟 Bot 补交。</div>'}
+    </div>
+  `;
+}
+
+function renderRight(){
+  const t=getTask(state.activeTaskId);
+  const bot=getBot(t.botId);
+  const botStatus=t.status==='pending'?'待你核对':(t.status==='recheck'?'补查中':(t.status==='done'?'已验收归档':'调研执行中'));
+
+  $('rightHd').innerHTML=`
+    <div class="r-bot">
+      ${svg('bot',15)}
+      <span class="r-bot-n">${esc(bot.name)}</span>
+      <span class="tag ${t.status}">${botStatus}</span>
+    </div>
+    <button class="mini-btn" id="btnRightSwitchBot">换负责人</button>
+  `;
+
+  $('rightCtx').innerHTML=state.activeTab.type==='file'
+    ?`<div class="r-ctx"><span>当前交办 · ${esc(t.title)}</span><button id="btnJumpCurTask">打开交办文档</button></div>`
+    :'';
+
+  // Pending decision card ONLY here
+  let decHtml='';
+  if(t.status==='pending'&&t.decision){
+    const refEv=t.evidence.find(e=>e.id===t.decision.refEvidenceId);
+    decHtml=`<div class="dec-card">
+      <div class="dec-top">
+        <span class="dec-ttl"><i class="dot"></i>待决卡 · ${esc(t.decision.title)}</span>
+      </div>
+      <div class="dec-body">${esc(t.decision.summary)}</div>
+      ${refEv?`<button class="dec-ev" data-jumpev="${refEv.id}">查看关联证据：${esc(refEv.name)} ↗</button>`:''}
+      <div class="dec-acts">
+        <button class="btn-ok" id="btnApprove">核对无误 · 验收</button>
+        <button class="btn-sec" id="btnAskRecheck">要求补查</button>
+      </div>
+      ${state.showRecheckInput?`<div class="recheck-box">
+        <input class="inp" id="recheckInp" placeholder="补充要求，如：补测 0.45mm 玻璃三点抗弯强度" value="${esc(t.noteDraft??(t.id==='t-opt'&&!t.supplemented?'请补查 0.45mm 强化高折玻璃的抗弯强度与 50k 报价':''))}">
+        <div style="display:flex;justify-content:flex-end;gap:5px">
+          <button class="mini-btn" id="btnCancelRecheck">取消</button>
+          <button class="mini-btn pri" id="btnConfirmRecheck">确认退回补查</button>
+        </div>
+      </div>`:''}
+    </div>`;
+  }else if(t.status==='recheck'||t.status==='running'){
+    decHtml=`<div class="dec-card recheck">
+      <div class="dec-top"><span class="dec-ttl">${t.status==='recheck'?'已要求补查 · 等待回传':'调研执行中'}</span></div>
+      <div class="dec-body">${esc(t.recheckNote||'Bot 正在按要求补充实验数据与报价核验。')}</div>
+      <div class="dec-acts">
+        <button class="btn-ok" id="btnSimSubmit">模拟 Bot 补交证据</button>
+      </div>
+    </div>`;
+  }else{
+    decHtml=`<div class="dec-card done">
+      <div class="dec-top"><span class="dec-ttl">调研已验收</span></div>
+      <div class="dec-body">本项交办已完成核对并归档，不再计入待决提醒。</div>
+      <div class="dec-acts">
+        <button class="btn-sec" id="btnReopen">发起新一轮补查</button>
+      </div>
+    </div>`;
+  }
+  $('decWrap').innerHTML=state.activeTab.type==='file'?'':decHtml;
+
+  // Chat list
+  const cl=$('chatList');
+  cl.innerHTML=t.messages.map(m=>{
+    if(m.role==='sys') return `<div class="msg sys">${esc(m.text)}</div>`;
+    const who=m.role==='user'?'我':(m.author??=bot.name);
+    const evObj=m.evId?t.evidence.find(x=>x.id===m.evId):null;
+    return `<div class="msg ${m.role}">
+      <div class="msg-h"><span>${esc(who)}</span><span>${esc(m.time||'')}</span></div>
+      <div>${esc(m.text)}</div>
+      ${evObj?`<button class="msg-link" data-jumpev="${evObj.id}">定位证据：${esc(evObj.name)} ↗</button>`:''}
+    </div>`;
+  }).join('');
+  cl.scrollTop=cl.scrollHeight;
+
+  // Restore per-task draft without clobbering active typing unnecessarily
+  const inp=$('chatInput');
+  if(inp.value!==t.draft) inp.value=t.draft;
+  $('draftTip').textContent=t.draft?`已暂存草稿 (${t.draft.length}字)`:`草稿仅在本页保留 · ${t.title.slice(0,8)}`;
+}
+
+function renderStatusBar(){
+  document.querySelectorAll('#abSwitch .ab-btn').forEach(b=>{
+    b.classList.toggle('active',b.dataset.v===state.variant);
+  });
+  $('sbHint').textContent=state.variant==='A'
+    ?'从「工作模式」菜单进入交办'
+    :'从左栏第一排进入交办';
+  const p=pendingCount();
+  $('sbPending').textContent='刷新重置';
+}
+
+function render(){
+  renderLeft();
+  renderCenter();
+  renderRight();
+  renderStatusBar();
+}
+
+function nowHM(){
+  const d=new Date();
+  return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+}
+
+function triggerSupplement(t){
+  const p=t.supplementPayload;
+  if(p&&!t.supplemented){
+    t.supplemented=true;
+    t.evidence.push(p.ev);
+    t.selectedEvidenceId=p.ev.id;
+    t.rows.push(p.row);
+    t.blocker=p.blocker;
+    t.progress=p.progress;
+    t.decision=p.decision;
+    t.status='pending';
+    t.updated='刚刚';
+    t.messages.push({role:'bot',time:nowHM(),text:p.msg,evId:p.ev.id});
+  }else{
+    const eid='e-sim-'+Date.now();
+    const ev={id:eid,name:'补充复测记录_'+nowHM().replace(':','')+'.log',meta:'模拟补交 · 刚刚',isNew:true,
+      body:`针对要求「${t.recheckNote||'补充复核'}」已完成二次实测：\n- 关键指标已收敛至验收线内\n- BOM 与重量余量复核通过\n建议核对后验收调研。`};
+    t.evidence.push(ev);
+    t.selectedEvidenceId=eid;
+    t.blocker='已补交最新复测证据，关键指标均已过线，待你核对后验收。';
+    t.progress='补查完成并上传最新复测记录。';
+    t.decision={title:'核对补交证据并验收',summary:'Bot 已按补查要求回传复测日志，请核对证据后决定验收或继续补查。',refEvidenceId:eid};
+    t.status='pending';
+    t.updated='刚刚';
+    t.messages.push({role:'bot',time:nowHM(),text:'已按要求补交复测日志，请核对后在上方待决卡确认。',evId:eid});
+  }
+  state.showRecheckInput=false;
+  render();
+}
+
+function sendChat(){
+  const t=getTask(state.activeTaskId);
+  const txt=t.draft.trim();
+  if(!txt) return;
+  t.messages.push({role:'user',time:nowHM(),text:txt});
+  t.draft='';
+  $('chatInput').value='';
+  const bot=getBot(t.botId);
+  t.messages.push({role:'bot',time:nowHM(),text:`收到（${bot.name}已记录）：已将「${txt.slice(0,22)}${txt.length>22?'…':''}」纳入当前交办核对上下文。`});
+  renderRight();
+}
+
+// Event delegation
+document.addEventListener('click',e=>{
+  const ab=e.target.closest('.ab-btn');
+  if(ab){
+    state.variant=ab.dataset.v;
+    state.menuOpen=false;
+    renderLeft();renderStatusBar();
+    return;
+  }
+
+  const nav=e.target.closest('[data-nav]');
+  if(nav){
+    state.leftNav=nav.dataset.nav;
+    if(state.leftNav==='files' && state.activeTab.type!=='file'){
+      state.menuOpen=false;openTab('file',state.tabs.find(x=>x.type==='file')?.id||'f-opt');return;
+    }
+    if(state.leftNav==='handoff'){state.menuOpen=false;openTab('task',state.activeTaskId);return;}
+    state.menuOpen=false;
+    render();
+    return;
+  }
+
+  if(e.target.closest('#btnMode')){
+    state.menuOpen=!state.menuOpen;
+    renderLeft();
+    return;
+  }
+
+  const modeIt=e.target.closest('[data-mode]');
+  if(modeIt){
+    const m=modeIt.dataset.mode;
+    state.menuOpen=false;
+    if(state.variant==='A'&&m==='交办'){
+      openTab('task',state.activeTaskId);return;
+    }else{
+      state.workMode=m;
+      state.leftNav='other-mode';
+    }
+    render();
+    return;
+  }
+
+  if(state.menuOpen&&!e.target.closest('#modeRow')){
+    state.menuOpen=false;
+    renderLeft();
+  }
+
+  const taskRow=e.target.closest('[data-task]');
+  if(taskRow){
+    openTab('task',taskRow.dataset.task);
+    return;
+  }
+
+  const fileRow=e.target.closest('[data-file]');
+  if(fileRow){
+    openTab('file',fileRow.dataset.file);
+    return;
+  }
+
+  const closeB=e.target.closest('[data-close-t]');
+  if(closeB){
+    closeTab(closeB.dataset.closeT,closeB.dataset.closeId,e);
+    return;
+  }
+
+  const tabEl=e.target.closest('[data-tab-t]');
+  if(tabEl){
+    openTab(tabEl.dataset.tabT,tabEl.dataset.tabId);
+    return;
+  }
+
+  const evBtn=e.target.closest('[data-ev]');
+  if(evBtn){
+    const t=getTask(state.activeTaskId);
+    t.selectedEvidenceId=evBtn.dataset.ev;
+    renderCenter();
+    return;
+  }
+
+  const jumpEv=e.target.closest('[data-jumpev]');
+  if(jumpEv){
+    const t=getTask(state.activeTaskId);
+    t.selectedEvidenceId=jumpEv.dataset.jumpev;
+    openTab('task',t.id);
+    document.querySelector('.ev-view')?.scrollIntoView({block:'nearest'});
+    return;
+  }
+
+  const assignBtn=e.target.closest('[data-assign]');
+  if(assignBtn){
+    const t=getTask(state.activeTaskId);
+    const nb=getBot(assignBtn.dataset.assign);
+    if(t.botId!==nb.id){
+      t.botId=nb.id;
+      t.updated='刚刚';
+      t.messages.push({role:'sys',text:`负责人已切换为 ${nb.name}`});
+    }
+    render();
+    return;
+  }
+
+  const filterBotBtn=e.target.closest('[data-filterbot]');
+  if(filterBotBtn){
+    state.botFilter=filterBotBtn.dataset.filterbot;
+    const first=TASKS.find(x=>x.botId===state.botFilter);if(first){openTab('task',first.id);return;}
+    state.leftNav='handoff';
+    render();
+    return;
+  }
+
+  if(e.target.closest('#btnToggleNew')){
+    state.creating=!state.creating;
+    renderLeft();
+    return;
+  }
+
+  if(e.target.closest('#btnCreateTask')){
+    const title=$('newTitle').value.trim();
+    if(!title) return;
+    const botId=$('newBot').value;
+    const goal=$('newGoal').value.trim()||'完成专项调研并提交可核验证据。';
+    const id='t-'+Date.now();
+    TASKS.unshift({
+      id,title,botId,status:'running',updated:'刚刚',goal,
+      blocker:'新交办已派发给负责 Bot，可点击右侧「模拟 Bot 补交证据」查看回传与待决验收流程。',
+      progress:'已完成需求派发，等待首批实测证据上传。',
+      rows:[['待实测样本','-','等待回传','-','调研中']],
+      evidence:[],selectedEvidenceId:null,decision:null,
+      recheckNote:'等待负责 Bot 上传首批调研与实测证据。',
+      supplemented:false,supplementPayload:null,
+      messages:[{role:'sys',text:`已创建交办并指派给 ${getBot(botId).name}`}],
+      draft:''
+    });
+    state.creating=false;state.newTitle=state.newGoal=state.newBot='';
+    state.botFilter='all';
+    openTab('task',id);
+    return;
+  }
+
+  if(e.target.closest('#btnApprove')){
+    const t=getTask(state.activeTaskId);
+    t.status='done';t.editingNote=false;
+    t.updated='刚刚';
+    t.blocker='调研结果已验收，保留本次证据和结论。';
+    t.messages.push({role:'user',time:nowHM(),text:'证据核对无误，调研验收通过。'});
+    t.messages.push({role:'sys',text:'交办已验收 · 待决标记已清除'});
+    state.showRecheckInput=false;
+    render();
+    return;
+  }
+
+  if(e.target.closest('#btnAskRecheck')){
+    getTask(state.activeTaskId).editingNote=state.showRecheckInput=!state.showRecheckInput;
+    renderRight();
+    return;
+  }
+
+  if(e.target.closest('#btnCancelRecheck')){
+    getTask(state.activeTaskId).editingNote=false;
+    state.showRecheckInput=false;
+    renderRight();
+    return;
+  }
+
+  if(e.target.closest('#btnConfirmRecheck')){
+    const t=getTask(state.activeTaskId);
+    const note=($('recheckInp')?.value||'').trim()||'请补充关键实验数据后重新提交核验。';
+    t.status='recheck';
+    t.recheckNote=note;t.noteDraft='';t.editingNote=false;
+    t.updated='刚刚';
+    t.blocker='已退回补查：'+note+'（可在右侧点击「模拟 Bot 补交证据」继续验证）';
+    t.messages.push({role:'user',time:nowHM(),text:'要求补查 · '+note});
+    t.messages.push({role:'sys',text:`已退回 ${getBot(t.botId).name} 补查`});
+    state.showRecheckInput=false;
+    render();
+    return;
+  }
+
+  if(e.target.closest('#btnSimSubmit')){
+    triggerSupplement(getTask(state.activeTaskId));
+    return;
+  }
+
+  if(e.target.closest('#btnReopen')){
+    const t=getTask(state.activeTaskId);
+    t.status='recheck';
+    t.recheckNote='发起二次复核：请补充量产良率与成本敏感性复测。';
+    t.blocker='已重新发起核查，等待负责 Bot 补交新证据。';
+    t.messages.push({role:'sys',text:'已重新发起补查'});
+    render();
+    return;
+  }
+
+  if(e.target.closest('#btnPickOwner')||e.target.closest('#btnRightSwitchBot')||e.target.closest('#btnTopBot')){
+    state.leftNav='bot';
+    state.leftCollapsed=false;
+    render();
+    return;
+  }
+
+  if(e.target.closest('#btnJumpCurTask')){
+    openTab('task',state.activeTaskId);
+    return;
+  }
+
+
+  if(e.target.closest('#btnToggleLeft')){
+    state.leftCollapsed=!state.leftCollapsed;
+    renderLeft();
+    return;
+  }
+
+  if(e.target.closest('#btnTopChat')){
+    $('chatInput').focus();
+    return;
+  }
+
+  if(e.target.closest('#btnSend')){
+    sendChat();
+  }
+});
+
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.menuOpen){state.menuOpen=false;renderLeft();$('btnMode').focus()}});
+document.addEventListener('input',e=>{
+  if(e.target.id==='recheckInp')getTask(state.activeTaskId).noteDraft=e.target.value;
+  if(['newTitle','newGoal','newBot'].includes(e.target.id))state[e.target.id]=e.target.value;
+});
+document.addEventListener('change',e=>{
+  if(e.target.id==='selBotFilter'){
+    state.botFilter=e.target.value;
+    const first=TASKS.find(x=>x.botId===state.botFilter);if(first){openTab('task',first.id);return;}
+    renderLeft();
+  }
+});
+
+$('chatInput').addEventListener('input',e=>{
+  const t=getTask(state.activeTaskId);
+  t.draft=e.target.value;
+  $('draftTip').textContent=t.draft?`已暂存草稿 (${t.draft.length}字)`:`草稿仅在本页保留 · ${t.title.slice(0,8)}`;
+});
+
+$('chatInput').addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){
+    e.preventDefault();
+    sendChat();
+  }
+});
+
+renderTopIcons();
+render();
+</script>
+</body>
+</html>

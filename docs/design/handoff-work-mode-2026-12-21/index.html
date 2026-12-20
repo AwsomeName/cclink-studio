@@ -1,0 +1,2829 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>青杉研究工作台 · 工作模式与「交办」融合原型</title>
+<style>
+  :root {
+    --bg-outer: #e9edf3;
+    --bg-app: #ffffff;
+    --bg-subtle: #f7f8fa;
+    --bg-muted: #f1f3f7;
+    --bg-hover: #f3f6fb;
+    --bg-active: #eef4ff;
+    --border: #e5e8ef;
+    --border-strong: #d4dae5;
+    --text-primary: #171c26;
+    --text-secondary: #4e5969;
+    --text-muted: #86909c;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-soft: #eff6ff;
+    --amber-text: #b45309;
+    --amber-bg: #fef3c7;
+    --amber-dot: #f59e0b;
+    --rose-text: #be123c;
+    --rose-bg: #ffe4e6;
+    --rose-dot: #f43f5e;
+    --green-text: #047857;
+    --green-bg: #d1fae5;
+    --green-dot: #10b981;
+    --indigo-text: #4338ca;
+    --indigo-bg: #e0e7ff;
+    --indigo-dot: #6366f1;
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 10px;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --shadow-window: 0 18px 48px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(15, 23, 42, 0.07);
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: var(--bg-outer);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .app-shell {
+    width: 1280px;
+    height: 800px;
+    background: var(--bg-app);
+    border-radius: 12px;
+    box-shadow: var(--shadow-window);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+  }
+
+  @media (max-width: 1290px), (max-height: 810px) {
+    body {
+      background: var(--bg-app);
+    }
+    .app-shell {
+      width: 100vw;
+      height: 100vh;
+      border-radius: 0;
+      box-shadow: none;
+    }
+  }
+
+  /* Custom thin scrollbar */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #d5dbe6;
+    border-radius: 99px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #b8c1d1;
+  }
+
+  /* Top Bar */
+  .topbar {
+    height: 50px;
+    min-height: 50px;
+    padding: 0 16px;
+    background: #fbfcfe;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    user-select: none;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 280px;
+  }
+
+  .brand-mark {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: -0.5px;
+    box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+  }
+
+  .brand-text {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.2;
+  }
+
+  .brand-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .brand-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  /* Work Mode Switcher */
+  .mode-switcher-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .mode-label {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+
+  .mode-switcher {
+    display: inline-flex;
+    align-items: center;
+    background: var(--bg-muted);
+    padding: 3px;
+    border-radius: 8px;
+    border: 1px solid #e3e7ef;
+    gap: 2px;
+  }
+
+  .mode-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 5px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.15s ease;
+    position: relative;
+  }
+
+  .mode-btn:hover {
+    color: var(--text-primary);
+  }
+
+  .mode-btn.active {
+    background: #ffffff;
+    color: var(--text-primary);
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.04);
+  }
+
+  .mode-badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 0 6px;
+    height: 18px;
+    line-height: 18px;
+    border-radius: 99px;
+    background: var(--amber-bg);
+    color: var(--amber-text);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mode-badge.zero {
+    background: var(--green-bg);
+    color: var(--green-text);
+  }
+
+  .mode-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    min-width: 280px;
+  }
+
+  .context-pill {
+    font-size: 11px;
+    color: var(--text-muted);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    padding: 4px 8px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .context-pill .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green-dot);
+  }
+
+  /* Buttons */
+  .btn {
+    border: 1px solid var(--border-strong);
+    background: #fff;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    transition: all 0.14s ease;
+    white-space: nowrap;
+  }
+
+  .btn:hover {
+    background: var(--bg-subtle);
+    border-color: #c2cad8;
+  }
+
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+
+  .btn-primary:hover {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+
+  .btn-success {
+    background: #059669;
+    border-color: #059669;
+    color: #fff;
+  }
+
+  .btn-success:hover {
+    background: #047857;
+    border-color: #047857;
+  }
+
+  .btn-danger-outline {
+    background: #fff;
+    border-color: #fda4af;
+    color: var(--rose-text);
+  }
+
+  .btn-danger-outline:hover {
+    background: #fff1f2;
+    border-color: #fb7185;
+  }
+
+  .btn-ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    padding: 4px 8px;
+  }
+
+  .btn-ghost:hover {
+    background: var(--bg-muted);
+    color: var(--text-primary);
+  }
+
+  .btn-sm {
+    padding: 4px 9px;
+    font-size: 11.5px;
+  }
+
+  /* Main Views */
+  .workspace {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+
+  .view-panel {
+    width: 100%;
+    height: 100%;
+    display: none;
+  }
+
+  .view-panel.active {
+    display: flex;
+  }
+
+  /* ==================== DELEGATION MODE (3 COLUMNS) ==================== */
+  .col-list {
+    width: 280px;
+    min-width: 280px;
+    background: var(--bg-subtle);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .list-header {
+    padding: 12px 12px 10px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: #fafbfd;
+  }
+
+  .search-box {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .search-box svg {
+    position: absolute;
+    left: 9px;
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+
+  .search-input {
+    width: 100%;
+    height: 30px;
+    padding: 0 26px 0 28px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    background: #fff;
+    font-family: inherit;
+    font-size: 12px;
+    color: var(--text-primary);
+    outline: none;
+    transition: border-color 0.15s;
+  }
+
+  .search-input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+  }
+
+  .search-clear {
+    position: absolute;
+    right: 6px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    padding: 2px 4px;
+    display: none;
+  }
+
+  .search-clear.visible {
+    display: inline-block;
+  }
+
+  .filter-bar {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .filter-chip {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 11.5px;
+    padding: 3px 7px;
+    border-radius: 5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: all 0.12s;
+  }
+
+  .filter-chip:hover {
+    background: #e9edf5;
+    color: var(--text-primary);
+  }
+
+  .filter-chip.active {
+    background: #fff;
+    color: var(--accent);
+    border-color: #cbd8f6;
+    font-weight: 600;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .filter-count {
+    font-size: 10.5px;
+    opacity: 0.8;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .task-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .task-card {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 10px 11px;
+    cursor: pointer;
+    transition: all 0.14s ease;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    position: relative;
+  }
+
+  .task-card:hover {
+    border-color: #c7d2e4;
+    background: #fcfdff;
+  }
+
+  .task-card.active {
+    border-color: var(--accent);
+    background: var(--bg-active);
+    box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.15);
+  }
+
+  .task-card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .task-card-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.38;
+  }
+
+  .task-card-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+
+  .assignee-mini {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .avatar-sm {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    font-size: 10px;
+    font-weight: 600;
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .task-card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-muted);
+    padding-top: 5px;
+    border-top: 1px dashed #ebeef4;
+  }
+
+  .draft-tag {
+    color: var(--rose-text);
+    background: var(--rose-bg);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 5px;
+    border-radius: 4px;
+    display: none;
+  }
+
+  .draft-tag.visible {
+    display: inline-block;
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 99px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .status-pill::before {
+    content: "";
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+  }
+
+  .status-pending {
+    background: var(--amber-bg);
+    color: var(--amber-text);
+  }
+  .status-pending::before { background: var(--amber-dot); }
+
+  .status-revision {
+    background: var(--rose-bg);
+    color: var(--rose-text);
+  }
+  .status-revision::before { background: var(--rose-dot); }
+
+  .status-approved {
+    background: var(--green-bg);
+    color: var(--green-text);
+  }
+  .status-approved::before { background: var(--green-dot); }
+
+  .status-inprogress {
+    background: var(--indigo-bg);
+    color: var(--indigo-text);
+  }
+  .status-inprogress::before { background: var(--indigo-dot); }
+
+  /* Center Column: Deliverable & Evidence */
+  .col-detail {
+    flex: 1;
+    min-width: 0;
+    background: #fff;
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .detail-header {
+    padding: 14px 18px 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: #fff;
+  }
+
+  .detail-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .detail-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-primary);
+    letter-spacing: -0.1px;
+  }
+
+  .detail-meta-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    flex-wrap: wrap;
+  }
+
+  .brief-box {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+
+  .brief-box.collapsed {
+    display: none;
+  }
+
+  .detail-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px 18px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .section-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+
+  .kpi-card {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 10px 12px;
+  }
+
+  .kpi-label {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-bottom: 3px;
+  }
+
+  .kpi-value {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .kpi-delta {
+    font-size: 11px;
+    color: var(--text-secondary);
+    margin-top: 2px;
+  }
+
+  .findings-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .finding-item {
+    background: #fcfdff;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 12.5px;
+    color: var(--text-primary);
+    line-height: 1.5;
+  }
+
+  .finding-item.warning {
+    border-left-color: var(--amber-dot);
+    background: #fffdf7;
+  }
+
+  /* Evidence Viewer */
+  .evidence-section {
+    flex-shrink: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    background: #fff;
+  }
+
+  .evidence-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 7px 10px;
+    background: var(--bg-subtle);
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+  }
+
+  .evidence-tab {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 12px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: all 0.13s;
+  }
+
+  .evidence-tab:hover {
+    background: #eaeef5;
+    color: var(--text-primary);
+  }
+
+  .evidence-tab.active {
+    background: #fff;
+    color: var(--accent);
+    border-color: #cddaf6;
+    font-weight: 600;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .ev-check {
+    color: var(--green-dot);
+    font-weight: 700;
+    font-size: 11px;
+  }
+
+  .evidence-body {
+    padding: 12px 14px;
+  }
+
+  .evidence-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #f0f2f6;
+  }
+
+  .evidence-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .evidence-type-tag {
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    background: var(--bg-muted);
+    padding: 1px 6px;
+    border-radius: 4px;
+    margin-right: 6px;
+    font-weight: 500;
+  }
+
+  .evidence-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .data-table th {
+    text-align: left;
+    padding: 7px 8px;
+    background: var(--bg-subtle);
+    color: var(--text-secondary);
+    font-weight: 600;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .data-table td {
+    padding: 7px 8px;
+    border-bottom: 1px solid #f0f2f6;
+    color: var(--text-primary);
+  }
+
+  .data-table tr:last-child td {
+    border-bottom: none;
+  }
+
+  .quote-card {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 9px 11px;
+    margin-bottom: 8px;
+  }
+
+  .quote-card:last-child {
+    margin-bottom: 0;
+  }
+
+  .quote-meta {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-bottom: 4px;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .quote-text {
+    font-size: 12.5px;
+    color: var(--text-primary);
+    line-height: 1.5;
+  }
+
+  .bar-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+    font-size: 12px;
+  }
+
+  .bar-label {
+    width: 130px;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+
+  .bar-track {
+    flex: 1;
+    height: 8px;
+    background: var(--bg-muted);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+
+  .bar-fill {
+    height: 100%;
+    background: var(--accent);
+    border-radius: 99px;
+  }
+
+  .bar-val {
+    width: 42px;
+    text-align: right;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ev-note {
+    margin-top: 8px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    background: #f8fafc;
+    padding: 7px 9px;
+    border-radius: 5px;
+    border: 1px solid #edf0f5;
+  }
+
+  /* Right Column: Communication & Decision */
+  .col-comm {
+    width: 376px;
+    min-width: 376px;
+    background: #fafbfd;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .comm-header {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+    background: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .comm-person {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  .avatar-md {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    font-size: 12px;
+    font-weight: 600;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .person-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.25;
+  }
+
+  .person-role {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .comm-stream {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .msg-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-width: 92%;
+  }
+
+  .msg-row.me {
+    align-self: flex-end;
+    align-items: flex-end;
+  }
+
+  .msg-row.them {
+    align-self: flex-start;
+    align-items: flex-start;
+  }
+
+  .msg-meta {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    padding: 0 2px;
+  }
+
+  .msg-bubble {
+    padding: 8px 11px;
+    border-radius: 9px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    word-break: break-word;
+  }
+
+  .msg-row.them .msg-bubble {
+    background: #fff;
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+    border-top-left-radius: 3px;
+  }
+
+  .msg-row.me .msg-bubble {
+    background: var(--accent);
+    color: #fff;
+    border-top-right-radius: 3px;
+  }
+
+  .sys-event {
+    align-self: stretch;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 10px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .sys-event.approved {
+    background: #f0fdf7;
+    border-color: #a7f3d0;
+    color: var(--green-text);
+  }
+
+  .sys-event.revision {
+    background: #fff5f6;
+    border-color: #fecdd3;
+    color: var(--rose-text);
+  }
+
+  .sys-event-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-weight: 600;
+  }
+
+  /* Decision + Composer Dock */
+  .comm-dock {
+    border-top: 1px solid var(--border);
+    background: #fff;
+    padding: 10px 12px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .decision-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+  }
+
+  .decision-bar.approved {
+    background: #f0fdf7;
+    border-color: #bbf7d0;
+  }
+
+  .decision-bar.revision {
+    background: #fff5f6;
+    border-color: #fecdd3;
+  }
+
+  .decision-text {
+    flex: 1;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    line-height: 1.35;
+  }
+
+  .revision-drawer {
+    background: #fff8f8;
+    border: 1px solid #fecdd3;
+    border-radius: 7px;
+    padding: 9px 10px;
+    display: none;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .revision-drawer.open {
+    display: flex;
+  }
+
+  .reason-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .reason-chip {
+    border: 1px solid #fda4af;
+    background: #fff;
+    color: var(--rose-text);
+    font-family: inherit;
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 99px;
+    cursor: pointer;
+  }
+
+  .reason-chip.selected {
+    background: var(--rose-text);
+    color: #fff;
+    border-color: var(--rose-text);
+  }
+
+  .revision-input {
+    width: 100%;
+    height: 52px;
+    padding: 6px 8px;
+    border: 1px solid #f5b8c2;
+    border-radius: 5px;
+    font-family: inherit;
+    font-size: 12px;
+    resize: none;
+    outline: none;
+  }
+
+  .quick-prompts {
+    display: flex;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+
+  .quick-chip {
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+
+  .quick-chip:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .composer-box {
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    background: #fff;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .composer-box:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+  }
+
+  .composer-textarea {
+    width: 100%;
+    height: 56px;
+    border: none;
+    outline: none;
+    padding: 8px 10px 4px;
+    font-family: inherit;
+    font-size: 12.5px;
+    color: var(--text-primary);
+    resize: none;
+    line-height: 1.45;
+  }
+
+  .composer-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px 6px;
+    background: #fff;
+  }
+
+  .composer-hint {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  /* ==================== WRITING MODE (2 COLUMNS) ==================== */
+  .writing-main {
+    flex: 1;
+    min-width: 0;
+    background: #fff;
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .writing-banner {
+    padding: 8px 18px;
+    background: #fffbeb;
+    border-bottom: 1px solid #fde68a;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: #92400e;
+  }
+
+  .writing-banner.all-clear {
+    background: #f0fdf7;
+    border-bottom-color: #bbf7d0;
+    color: var(--green-text);
+  }
+
+  .writing-toolbar {
+    padding: 10px 24px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: #fcfdff;
+  }
+
+  .doc-status {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .writing-canvas {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px 36px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .doc-title-input {
+    border: none;
+    outline: none;
+    font-family: inherit;
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--text-primary);
+    width: 100%;
+    padding: 4px 0;
+    border-bottom: 1px solid transparent;
+  }
+
+  .doc-title-input:focus {
+    border-bottom-color: var(--border);
+  }
+
+  .doc-body-textarea {
+    flex: 1;
+    min-height: 460px;
+    border: none;
+    outline: none;
+    font-family: inherit;
+    font-size: 13.5px;
+    line-height: 1.8;
+    color: var(--text-primary);
+    resize: none;
+    width: 100%;
+  }
+
+  .writing-side {
+    width: 360px;
+    min-width: 360px;
+    background: var(--bg-subtle);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .side-header {
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border);
+    background: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .side-title {
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .side-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .linked-card {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+
+  .linked-card.highlight {
+    border-color: #10b981;
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.16);
+  }
+
+  .linked-summary {
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.48;
+  }
+
+  .linked-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 6px;
+    border-top: 1px dashed #ebeef4;
+  }
+
+  .side-footer {
+    padding: 12px;
+    border-top: 1px solid var(--border);
+    background: #fff;
+  }
+
+  /* Empty state */
+  .empty-state {
+    padding: 32px 16px;
+    text-align: center;
+    color: var(--text-muted);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+  }
+
+  /* Modal */
+  .modal-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.35);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 40;
+  }
+
+  .modal-backdrop.open {
+    display: flex;
+  }
+
+  .modal {
+    width: 440px;
+    background: #fff;
+    border-radius: 10px;
+    box-shadow: 0 20px 50px rgba(15, 23, 42, 0.2);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  .modal-header {
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .modal-body {
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+
+  .field-label {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 4px;
+  }
+
+  .field-input, .field-select, .field-textarea {
+    width: 100%;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 7px 9px;
+    font-family: inherit;
+    font-size: 12.5px;
+    color: var(--text-primary);
+    outline: none;
+  }
+
+  .field-input:focus, .field-select:focus, .field-textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+  }
+
+  .field-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  .modal-footer {
+    padding: 11px 16px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-subtle);
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  /* Toast */
+  .toast {
+    position: absolute;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%) translateY(16px);
+    background: #1e293b;
+    color: #fff;
+    font-size: 12px;
+    padding: 8px 14px;
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25);
+    opacity: 0;
+    pointer-events: none;
+    transition: all 0.2s ease;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- Top Bar with Work Mode Switcher -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">青</div>
+      <div class="brand-text">
+        <div class="brand-title">青杉研究工作台 · 模拟交办</div>
+        <div class="brand-sub">2026 Q4 华东办公饮品消费调研</div>
+      </div>
+    </div>
+
+    <div class="mode-switcher-wrap">
+      <span class="mode-label">工作模式</span>
+      <div class="mode-switcher" role="tablist" aria-label="工作模式切换">
+        <button class="mode-btn" id="modeBtnWriting" role="tab" aria-selected="false">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          深度写作
+          <span class="mode-dot" id="writingDot" style="display:none;" title="正文已修改，仅本页有效"></span>
+        </button>
+        <button class="mode-btn active" id="modeBtnDelegation" role="tab" aria-selected="true">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>
+          交办
+          <span class="mode-badge" id="topPendingBadge">2 待确认</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="context-pill" id="contextStatusPill">
+        <span class="dot"></span>
+        <span id="contextStatusText">切换模式自动保留上下文</span>
+      </div>
+      <button class="btn btn-primary" id="openNewModalBtn">+ 发起交办</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- ==================== VIEW 1: 交办模式 ==================== -->
+    <section class="view-panel active" id="viewDelegation">
+      <!-- Left: Delegation Queue -->
+      <aside class="col-list">
+        <div class="list-header">
+          <div class="search-box">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" class="search-input" id="searchInput" placeholder="搜索交办事项或负责人…">
+            <button class="search-clear" id="searchClearBtn" title="清空搜索">×</button>
+          </div>
+          <div class="filter-bar" id="filterBar"></div>
+        </div>
+        <div class="task-list" id="taskList"></div>
+      </aside>
+
+      <!-- Center: Deliverable & Evidence -->
+      <section class="col-detail" id="detailPane"></section>
+
+      <!-- Right: Assignee Communication & Decision -->
+      <aside class="col-comm" id="commPane"></aside>
+    </section>
+
+    <!-- ==================== VIEW 2: 深度写作模式 ==================== -->
+    <section class="view-panel" id="viewWriting">
+      <section class="writing-main">
+        <div class="writing-banner" id="writingBanner">
+          <span id="writingBannerText">当前有 2 项调研交办待确认，验收后可直接将结论引用进总报告。</span>
+          <button class="btn btn-sm" id="bannerGoDelegationBtn">切换至「交办」处理 →</button>
+        </div>
+        <div class="writing-toolbar">
+          <div class="doc-status">
+            <span id="docWordCount">0 字</span>
+            <span>·</span>
+            <span id="docSavedStatus">仅在本页暂存，刷新后重置</span>
+          </div>
+          <button class="btn btn-sm" id="writingCreateDelegationBtn">将待核查疑问发起交办</button>
+        </div>
+        <div class="writing-canvas">
+          <input type="text" class="doc-title-input" id="docTitleInput" aria-label="文档标题">
+          <textarea class="doc-body-textarea" id="docBodyTextarea" aria-label="报告正文"></textarea>
+        </div>
+      </section>
+
+      <aside class="writing-side">
+        <div class="side-header">
+          <span class="side-title">关联交办与可引用结论</span>
+          <span style="font-size:11px;color:var(--text-muted);" id="linkedCountText">3 项</span>
+        </div>
+        <div class="side-list" id="linkedDelegationsList"></div>
+        <div class="side-footer">
+          <button class="btn btn-primary" style="width:100%;" id="sideNewDelegationBtn">+ 发起新交办（不离开文档）</button>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <!-- Modal: Create New Delegation -->
+  <div class="modal-backdrop" id="newModalBackdrop">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-header">
+        <span id="modalTitle">发起新交办</span>
+        <button class="btn btn-ghost btn-sm" id="closeModalBtn">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div>
+          <label class="field-label" for="newTaskTitle">交办事项名称</label>
+          <input type="text" class="field-input" id="newTaskTitle" placeholder="例如：核查杭州科技园下午茶冷饮占比">
+        </div>
+        <div class="field-row">
+          <div>
+            <label class="field-label" for="newTaskAssignee">负责人</label>
+            <select class="field-select" id="newTaskAssignee">
+              <option value="林致远|定量调研分析师|#2563eb">林致远（定量调研分析师）</option>
+              <option value="周明慧|行业竞品研究员|#0891b2">周明慧（行业竞品研究员）</option>
+              <option value="陈思远|用研专员|#7c3aed">陈思远（用研专员）</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="newTaskDue">期望交付时间</label>
+            <select class="field-select" id="newTaskDue">
+              <option value="今天 19:00">今天 19:00</option>
+              <option value="明天 11:00">明天 11:00</option>
+              <option value="本周五 16:00">本周五 16:00</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="newTaskBrief">交办要求与验收标准</label>
+          <textarea class="field-textarea" id="newTaskBrief" rows="3" placeholder="说明需要核实的数据口径、样本范围及交付证据形式…"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" id="cancelModalBtn">取消</button>
+        <button class="btn btn-primary" id="submitNewTaskBtn">确认派发</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>
+(function () {
+  // ==================== MOCK RESEARCH DATA ====================
+  const initialTasks = [
+    {
+      id: 't1',
+      title: '华东核心商圈现制茶饮复购率核验',
+      status: 'pending', // pending | revision | approved | inprogress
+      version: 'v1',
+      assignee: { name: '林致远', role: '定量调研分析师', color: '#2563eb' },
+      due: '今天 18:00',
+      updatedAt: '14:20 提交成果',
+      brief: '核验上海、杭州、南京 3 城 18 个写字楼商圈的工作日周复购率，拆解 14:00–16:00 午后时段占比，并剔除外卖大额满减异常刷单样本，附灵敏度检验。',
+      briefExpanded: false,
+      kpis: [
+        { label: '有效回收样本', value: '1,482 份', delta: '覆盖 3 城 18 商圈' },
+        { label: '工作日周复购率', value: '38.4%', delta: '较去年同期 +4.2pp' },
+        { label: '剔除异常刷单', value: '108 条', delta: '占原始样本 6.8%' }
+      ],
+      findings: [
+        { text: '上海陆家嘴与杭州钱江新城午后复购最高（41.2% / 39.6%），14:00–16:00 贡献全天 46% 复购订单。', warn: false },
+        { text: '剔除外卖极低实付凑单后，自然复购率仅下修 0.7pp（39.1% → 38.4%），不影响“低糖轻乳茶驱动自然复购”主结论。', warn: false },
+        { text: '访谈交叉印证：工作日复购核心决定因子是“出餐时长 ≤ 10 分钟”，价格敏感度低于预期。', warn: false }
+      ],
+      citationText: '【复购核验结论 · 林致远】华东 3 城 18 个核心写字楼商圈有效样本 1,482 份，剔除 6.8% 异常补贴单后，工作日周复购率达 38.4%（+4.2pp），14:00–16:00 午后时段贡献 46% 复购，核心留存壁垒为 10 分钟内稳定出餐。',
+      evidences: [
+        {
+          id: 'e1-1',
+          type: '数据表',
+          title: '三城写字楼复购分层明细.xlsx',
+          verified: true,
+          kind: 'table',
+          headers: ['城市 / 商圈类型', '有效样本', '工作日周复购', '14–16点占比', '均单实付'],
+          rows: [
+            ['上海 · 陆家嘴/静安', '564', '41.2%', '48.5%', '¥19.4'],
+            ['杭州 · 钱江/未来科技城', '498', '39.6%', '46.1%', '¥17.8'],
+            ['南京 · 新街口/河西', '420', '33.1%', '42.3%', '¥16.5'],
+            ['三城加权汇总', '1,482', '38.4%', '46.0%', '¥18.1']
+          ],
+          note: '口径：连续 2 周内同一工作日时段下单 ≥ 2 次计为复购；已剔除实付 < ¥6 且同日 > 3 单的异常记录。'
+        },
+        {
+          id: 'e1-2',
+          type: '原声摘录',
+          title: '高频用户深度访谈纪要（#12–#19）',
+          verified: false,
+          kind: 'quotes',
+          quotes: [
+            { who: '受访者 #14 · 上海金融从业者（周购4次）', tag: '出餐效率', text: '“下午三点开完会就想快速提神，满减少两块无所谓，但如果小程序显示排队超过 12 分钟，我会直接切去楼下另一家。”' },
+            { who: '受访者 #17 · 杭州互联网产品经理（周购3次）', tag: '低负担偏好', text: '“以前喝冰美式晚上睡不着，现在午后基本固定点三分糖轻乳茶，只要稳定不踩雷就不会换品牌。”' },
+            { who: '受访者 #19 · 南京律所顾问（周购3次）', tag: '拼单习惯', text: '“我们团队下午经常一起凑单，配送准时比赠品重要得多。”' }
+          ],
+          note: '共抽取 8 位周频 ≥ 3 次受访者做 25 分钟半结构访谈，上述 3 条为核心共性因子摘录。'
+        },
+        {
+          id: 'e1-3',
+          type: '清洗日志',
+          title: '异常外卖补贴订单剔除与灵敏度检验',
+          verified: false,
+          kind: 'bars',
+          bars: [
+            { label: '清洗前周复购率', pct: 39.1, display: '39.1%' },
+            { label: '剔除极低实付单后', pct: 38.4, display: '38.4%' },
+            { label: '仅保留到店自提单', pct: 37.8, display: '37.8%' }
+          ],
+          note: '灵敏度检验结论：剔除 108 条异常补贴刷单后，复购率变动仅 -0.7pp，且到店自提复购率高达 37.8%，证实复购由真实办公需求驱动。'
+        }
+      ],
+      messages: [
+        { role: 'me', time: '10:15', text: '致远，这版麻烦把外卖凑单刷券的样本单列清洗一下，不然下午茶自然复购会虚高。' },
+        { role: 'them', time: '14:18', text: '收到，已按“券后实付 < 6 元且单日同账号 > 3 单”的规则剔除 108 条，并补做了灵敏度检验，详情见证据 3。' },
+        { role: 'them', time: '14:20', text: '成果已提交，请确认口径是否可以直接合入总报告第三章。' }
+      ],
+      events: []
+    },
+    {
+      id: 't2',
+      title: '竞品低因/无咖啡因新品菜单与定价盘点',
+      status: 'pending',
+      version: 'v1',
+      assignee: { name: '周明慧', role: '行业竞品研究员', color: '#0891b2' },
+      due: '明天 12:00',
+      updatedAt: '15:05 提交初版',
+      brief: '盘点 5 个头部茶饮/咖啡品牌近 90 天上线的低因及花草轻饮 SKU、主力定价带与近 30 天社媒负面评价聚类，需覆盖沪杭宁三城门店菜单差异。',
+      briefExpanded: false,
+      kpis: [
+        { label: '覆盖竞品品牌', value: '5 家', delta: '近 90 天上新全览' },
+        { label: '低因/轻饮 SKU', value: '19 款', delta: '花草茶占比 58%' },
+        { label: '主力定价区间', value: '¥16–22', delta: '中位数 ¥18.0' }
+      ],
+      findings: [
+        { text: '低因赛道已从“去咖啡因美式”转向“乌龙/花草基底+轻奶”，16–20 元区间竞争最密集。', warn: false },
+        { text: '320 条社媒负评中，“口感太淡像白水（34%）”与“默认偏甜且不可调糖（27%）”是前两大槽点。', warn: false },
+        { text: '待注意：当前菜单定价仅采集了上海 24 家门店，杭州与南京是否存在区域降价尚未复核（见证据 3）。', warn: true }
+      ],
+      citationText: '【竞品低因盘点 · 周明慧】5 家头部品牌近 90 天共推 19 款低因/花草轻饮，主力定价 ¥16–22；社媒 320 条负评集中于“风味寡淡（34%）”与“糖度不可调（27%）”，为我方新品提供明确避坑方向。',
+      evidences: [
+        {
+          id: 'e2-1',
+          type: '比价矩阵',
+          title: '5 品牌低因新品 SKU 与定价对比',
+          verified: false,
+          kind: 'table',
+          headers: ['品牌', '代表低因新品', '定价', '核心卖点', '高频槽点'],
+          rows: [
+            ['青麓茶室', '晚安洋甘菊轻乳', '¥18', '0 咖啡因/助眠', '茶底偏淡'],
+            ['山野集', '山楂陈皮冷泡', '¥16', '解腻/清爽', '不可去糖'],
+            ['白露研究所', '低因燕麦拿铁', '¥22', '瑞士水洗脱因', '溢价偏高'],
+            ['晨光咖啡', '大麦烤奶无咖版', '¥17', '谷物香/暖胃', '下午易售罄'],
+            ['森屿', '桂花雪梨轻茶', '¥19', '季节限定', '冰块过多']
+          ],
+          note: '数据采集时间：2026-12-18 至 12-20，基于官方点单小程序公开标价。'
+        },
+        {
+          id: 'e2-2',
+          type: '社媒抓样',
+          title: '小红书 / 点评近 30 天负评聚类（N=320）',
+          verified: false,
+          kind: 'bars',
+          bars: [
+            { label: '口感寡淡像白水', pct: 34, display: '34%' },
+            { label: '偏甜/糖度不可调', pct: 27, display: '27%' },
+            { label: '15点后频繁售罄', pct: 19, display: '19%' },
+            { label: '溢价高缺乏记忆点', pct: 13, display: '13%' }
+          ],
+          note: '人工复核抽样准确率 93%。典型差评：“冲着无咖啡因买的，结果喝起来像稀释糖水，不如直接买瓶装乌龙茶”。'
+        },
+        {
+          id: 'e2-3',
+          type: '抽样说明',
+          title: '门店菜单采集范围与已知缺口',
+          verified: false,
+          kind: 'quotes',
+          quotes: [
+            { who: '当前已完成范围', tag: '上海 24 店', text: '已抓取上述 5 个品牌在上海静安、徐汇、浦东共 24 家写字楼门店菜单及实付券后价。' },
+            { who: '已知样本缺口', tag: '待补杭宁', text: '杭州与南京部分品牌存在“非一线定价带（低 1–2 元）”，目前初版尚未补齐两地抽样；如需补全，退回后 2 小时内可更新 v2。' }
+          ],
+          note: '提示：如果总报告需要分城定价建议，建议通过右侧「退回补充」要求补齐杭宁样本。'
+        }
+      ],
+      messages: [
+        { role: 'me', time: '09:40', text: '明慧，重点看一下他们 18 元以下低因产品的差评集中在哪里。' },
+        { role: 'them', time: '15:05', text: '已完成 5 家品牌盘点和 320 条社媒负评聚类。不过目前只拉了上海门店价格，如果需要补杭州/南京区域差价，我可以今晚补齐。' }
+      ],
+      events: []
+    },
+    {
+      id: 't3',
+      title: '办公室茶水间自购饮品偏好问卷设计',
+      status: 'approved',
+      version: 'v2',
+      assignee: { name: '陈思远', role: '用研专员', color: '#7c3aed' },
+      due: '昨天 17:00',
+      updatedAt: '昨天 16:40 已验收',
+      brief: '完成针对 500 人以上企业职场人的 12 题精简问卷定稿，确保填写时长 ≤ 3 分钟，并完成 15 人预测试验证跳题逻辑。',
+      briefExpanded: false,
+      kpis: [
+        { label: '最终题量', value: '12 题', delta: '含 3 处条件跳题' },
+        { label: '预测试均值时长', value: '2分18秒', delta: '达标（≤3分钟）' },
+        { label: '预测试完成率', value: '93.3%', delta: '14/15 人顺畅完成' }
+      ],
+      findings: [
+        { text: '已将第 6 题“咖啡因耐受度”由 7 级量表改为 3 档生活化场景选项，理解偏差率由 27% 降至 0%。', warn: false },
+        { text: '问卷已通过验收并锁定正式投放版本，可直接作为总报告附录一方法论说明。', warn: false }
+      ],
+      citationText: '【调研方法论 · 陈思远】本次职场问卷共设 12 题（3 处跳题），经 15 人预测试优化“咖啡因耐受度”问法后，平均作答 2 分 18 秒、完成率 93.3%，信效度满足正式投放标准。',
+      evidences: [
+        {
+          id: 'e3-1',
+          type: '逻辑树',
+          title: '正式版问卷结构与跳题设计（v2）',
+          verified: true,
+          kind: 'table',
+          headers: ['模块', '题号', '核心采集维度', '预测试改动'],
+          rows: [
+            ['甄别与画像', 'Q1–Q3', '城市、办公密度、饮品频次', '无'],
+            ['午后痛点', 'Q4–Q7', '提神/失眠矛盾、糖度、等待容忍', 'Q6 改生活化场景'],
+            ['渠道与定价', 'Q8–Q12', '自提/外卖偏好、价格心理锚点', '合并重复选项']
+          ],
+          note: 'v2 版本已冻结并同步至问卷投放系统。'
+        },
+        {
+          id: 'e3-2',
+          type: '预测试',
+          title: '15 人预测试反馈摘要',
+          verified: true,
+          kind: 'quotes',
+          quotes: [
+            { who: '预测试反馈汇总（N=15）', tag: '已闭环', text: '14 位受访者在 2.5 分钟内完成；唯一中途停顿点（Q6 术语过专业）已在 v2 修订并通过复测。' }
+          ],
+          note: '验收人已于昨天 16:40 确认通过。'
+        }
+      ],
+      messages: [
+        { role: 'them', time: '昨天 15:50', text: 'Q6 已经按你的建议改成“下午喝完晚上是否影响入睡”三档选项，复测 5 人都秒懂了。' },
+        { role: 'me', time: '昨天 16:38', text: '很清晰，这版可以直接投放了。' }
+      ],
+      events: [
+        { type: 'approved', time: '昨天 16:40', title: '已确认验收通过（v2）', desc: '成果已解锁至「深度写作」可引用列表。' }
+      ]
+    }
+  ];
+
+  // ==================== APP STATE ====================
+  const state = {
+    mode: 'delegation', // 'delegation' | 'writing'
+    tasks: initialTasks,
+    activeTaskId: 't1',
+    filterStatus: 'all', // all | pending | revision | approved
+    searchQuery: '',
+    activeEvidenceIndex: { t1: 0, t2: 0, t3: 0 },
+    drafts: { t1: '', t2: '', t3: '' }, // preserved across task & mode switches!
+    highlightLinkedTaskId: null,
+    docTitle: '2026 华东区新中式茶饮与办公场景消费趋势总报告',
+    docBody:
+`一、研究背景与核心问题
+2026 年下半年以来，华东核心写字楼商圈的午后饮品消费呈现明显分化：传统高因现磨咖啡增速放缓，而“低糖、轻负担、低咖啡因”现制茶饮成为工作日 14:00–16:00 的增量主力。本报告结合三城商圈复购数据、竞品菜单盘点及职场问卷，提出下一季度产品与点位策略。
+
+二、方法论说明
+（待补充：可从右侧直接插入已验收的问卷设计结论）
+
+三、核心发现与证据支撑
+1. 写字楼午后复购结构：（等待「华东核心商圈现制茶饮复购率核验」验收后插入）
+2. 竞品低因产品机会与避坑：（等待「竞品低因/无咖啡因新品菜单与定价盘点」验收后插入）`,
+    docDirty: false,
+    insertedCitations: {}
+  };
+
+  const REASON_OPTIONS = ['补充区域样本', '核对计算口径', '补齐原始依据', '细化结论表述'];
+
+  // ==================== HELPERS ====================
+  function esc(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function nowTime() {
+    const d = new Date();
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  function statusLabel(s) {
+    return {
+      pending: '待确认',
+      revision: '需补充',
+      approved: '已通过',
+      inprogress: '进行中'
+    }[s] || s;
+  }
+
+  function getActiveTask() {
+    return state.tasks.find(t => t.id === state.activeTaskId) || state.tasks[0];
+  }
+
+  function countPending() {
+    return state.tasks.filter(t => t.status === 'pending').length;
+  }
+
+  // ==================== MODE SWITCHING (WITH STATE PERSISTENCE) ====================
+  function switchMode(targetMode, options = {}) {
+    if (options.taskId) {
+      state.activeTaskId = options.taskId;
+      clearListFilters();
+    }
+    if (options.highlightTaskId) {
+      state.highlightLinkedTaskId = options.highlightTaskId;
+    } else {
+      state.highlightLinkedTaskId = null;
+    }
+
+    const prevMode = state.mode;
+    state.mode = targetMode;
+
+    document.getElementById('modeBtnWriting').classList.toggle('active', targetMode === 'writing');
+    document.getElementById('modeBtnWriting').setAttribute('aria-selected', targetMode === 'writing');
+    document.getElementById('modeBtnDelegation').classList.toggle('active', targetMode === 'delegation');
+    document.getElementById('modeBtnDelegation').setAttribute('aria-selected', targetMode === 'delegation');
+
+    document.getElementById('viewWriting').classList.toggle('active', targetMode === 'writing');
+    document.getElementById('viewDelegation').classList.toggle('active', targetMode === 'delegation');
+
+    if (targetMode === 'delegation') {
+      renderDelegationAll();
+      if (prevMode === 'writing') {
+        const task = getActiveTask();
+        const hasDraft = Boolean((state.drafts[task.id] || '').trim());
+        const evIdx = (state.activeEvidenceIndex[task.id] || 0) + 1;
+        const msg = hasDraft
+          ? `已切回「交办」：恢复《${task.title}》证据 ${evIdx} 与未发草稿`
+          : `已切回「交办」：恢复《${task.title}》上次审阅位置`;
+        document.getElementById('contextStatusText').textContent = '已恢复上次交办上下文';
+        showToast(msg);
+      }
+    } else {
+      renderWritingView();
+      if (prevMode === 'delegation') {
+        document.getElementById('contextStatusText').textContent = '交办草稿与审阅位置已暂存';
+        if (!options.silent) {
+          showToast('已切至「深度写作」，交办审阅进度与草稿已保留');
+        }
+      }
+    }
+  }
+
+  // ==================== TOP BAR BADGES ====================
+  function renderTopBadges() {
+    const pending = countPending();
+    const badge = document.getElementById('topPendingBadge');
+    if (pending > 0) {
+      badge.textContent = `${pending} 待确认`;
+      badge.classList.remove('zero');
+    } else {
+      badge.textContent = '已清零';
+      badge.classList.add('zero');
+    }
+    document.getElementById('writingDot').style.display = state.docDirty ? 'inline-block' : 'none';
+  }
+
+  // ==================== DELEGATION: LEFT COLUMN ====================
+  function renderFilterBar() {
+    const counts = {
+      all: state.tasks.length,
+      pending: state.tasks.filter(t => t.status === 'pending').length,
+      revision: state.tasks.filter(t => t.status === 'revision').length,
+      approved: state.tasks.filter(t => t.status === 'approved').length
+    };
+    const items = [
+      { key: 'all', label: '全部' },
+      { key: 'pending', label: '待确认' },
+      { key: 'revision', label: '需补充' },
+      { key: 'approved', label: '已通过' }
+    ];
+    const bar = document.getElementById('filterBar');
+    bar.innerHTML = items.map(it => `
+      <button class="filter-chip ${state.filterStatus === it.key ? 'active' : ''}" data-filter="${it.key}">
+        ${it.label}<span class="filter-count">${counts[it.key]}</span>
+      </button>
+    `).join('');
+
+    bar.querySelectorAll('.filter-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.filterStatus = btn.dataset.filter;
+        renderFilterBar();
+        renderTaskList();
+      });
+    });
+  }
+
+  function clearListFilters() {
+    state.filterStatus = 'all';
+    state.searchQuery = '';
+    document.getElementById('searchInput').value = '';
+    document.getElementById('searchClearBtn').classList.remove('visible');
+  }
+
+  function renderTaskList() {
+    const q = state.searchQuery.trim().toLowerCase();
+    const listEl = document.getElementById('taskList');
+
+    const filtered = state.tasks.filter(t => {
+      if (state.filterStatus !== 'all' && t.status !== state.filterStatus) return false;
+      if (q) {
+        const hay = `${t.title} ${t.assignee.name} ${t.brief}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      listEl.innerHTML = `
+        <div class="empty-state">
+          <div>当前筛选下暂无交办事项</div>
+          <button class="btn btn-sm" id="resetFilterBtn">查看全部交办</button>
+        </div>
+      `;
+      document.getElementById('resetFilterBtn').addEventListener('click', () => {
+        state.filterStatus = 'all';
+        state.searchQuery = '';
+        document.getElementById('searchInput').value = '';
+        document.getElementById('searchClearBtn').classList.remove('visible');
+        renderFilterBar();
+        renderTaskList();
+      });
+      return;
+    }
+
+    listEl.innerHTML = filtered.map(t => {
+      const verifiedCount = t.evidences.filter(e => e.verified).length;
+      const totalEv = t.evidences.length;
+      const hasDraft = Boolean((state.drafts[t.id] || '').trim());
+      return `
+        <div class="task-card ${t.id === state.activeTaskId ? 'active' : ''}" data-task-id="${t.id}">
+          <div class="task-card-top">
+            <div class="task-card-title">${esc(t.title)}</div>
+            <span class="status-pill status-${t.status}">${statusLabel(t.status)}</span>
+          </div>
+          <div class="task-card-meta">
+            <span class="assignee-mini">
+              <span class="avatar-sm" style="background:${t.assignee.color}">${esc(t.assignee.name[0])}</span>
+              ${esc(t.assignee.name)}
+            </span>
+            <span>${esc(t.updatedAt)}</span>
+          </div>
+          <div class="task-card-footer">
+            <span>${totalEv > 0 ? `证据核验 ${verifiedCount}/${totalEv}` : '等待对方提交成果'} · ${esc(t.version)}</span>
+            <span class="draft-tag ${hasDraft ? 'visible' : ''}" id="draftTag-${t.id}">草稿</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('.task-card').forEach(card => {
+      card.addEventListener('click', () => {
+        const id = card.dataset.taskId;
+        if (id === state.activeTaskId) return;
+        state.activeTaskId = id;
+        renderTaskList();
+        renderDetailPane();
+        renderCommPane();
+      });
+    });
+  }
+
+  // ==================== DELEGATION: CENTER COLUMN ====================
+  function renderEvidenceContent(ev) {
+    if (ev.kind === 'table') {
+      return `
+        <table class="data-table">
+          <thead>
+            <tr>${ev.headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr>
+          </thead>
+          <tbody>
+            ${ev.rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}
+          </tbody>
+        </table>
+        <div class="ev-note">${esc(ev.note)}</div>
+      `;
+    }
+    if (ev.kind === 'quotes') {
+      return `
+        ${ev.quotes.map(q => `
+          <div class="quote-card">
+            <div class="quote-meta">
+              <span>${esc(q.who)}</span>
+              <span style="color:var(--accent);font-weight:600;">#${esc(q.tag)}</span>
+            </div>
+            <div class="quote-text">${esc(q.text)}</div>
+          </div>
+        `).join('')}
+        <div class="ev-note">${esc(ev.note)}</div>
+      `;
+    }
+    if (ev.kind === 'bars') {
+      return `
+        <div style="padding:4px 0;">
+          ${ev.bars.map(b => `
+            <div class="bar-row">
+              <div class="bar-label">${esc(b.label)}</div>
+              <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, b.pct * 2.2)}%"></div></div>
+              <div class="bar-val">${esc(b.display)}</div>
+            </div>
+          `).join('')}
+        </div>
+        <div class="ev-note">${esc(ev.note)}</div>
+      `;
+    }
+    return '';
+  }
+
+  function renderDetailPane() {
+    const task = getActiveTask();
+    const pane = document.getElementById('detailPane');
+    const evIndex = Math.min(state.activeEvidenceIndex[task.id] || 0, Math.max(0, task.evidences.length - 1));
+    const currentEv = task.evidences[evIndex];
+
+    const hasDeliverable = task.evidences.length > 0;
+
+    pane.innerHTML = `
+      <div class="detail-header">
+        <div class="detail-title-row">
+          <div class="detail-title">${esc(task.title)}</div>
+          <span class="status-pill status-${task.status}">${statusLabel(task.status)} · ${esc(task.version)}</span>
+        </div>
+        <div class="detail-meta-row">
+          <span>负责人：<strong>${esc(task.assignee.name)}</strong>（${esc(task.assignee.role)}）</span>
+          <span>截止：${esc(task.due)}</span>
+          <button class="btn btn-ghost btn-sm" id="toggleBriefBtn" style="margin-left:auto;">
+            ${task.briefExpanded ? '收起交办要求 ▲' : '查看交办要求 ▼'}
+          </button>
+        </div>
+        <div class="brief-box ${task.briefExpanded ? '' : 'collapsed'}" id="briefBox">
+          <strong>原始交办要求：</strong>${esc(task.brief)}
+        </div>
+      </div>
+
+      <div class="detail-scroll">
+        ${!hasDeliverable ? `
+          <div class="empty-state" style="background:var(--bg-subtle);border:1px dashed var(--border-strong);border-radius:10px;padding:40px 24px;">
+            <div style="font-size:13.5px;font-weight:600;color:var(--text-primary);">任务已派发给 ${esc(task.assignee.name)}，等待对方提交首版成果</div>
+            <div>对方提交后，成果指标、关键结论与可核查证据将在此展示。</div>
+            <button class="btn btn-primary" id="simFirstSubmitBtn">模拟负责人提交初版成果</button>
+          </div>
+        ` : `
+          <div>
+            <div class="section-title">
+              <span>成果核心指标</span>
+              <span style="font-weight:400;color:var(--text-muted);">${esc(task.updatedAt)}</span>
+            </div>
+            <div class="kpi-grid">
+              ${task.kpis.map(k => `
+                <div class="kpi-card">
+                  <div class="kpi-label">${esc(k.label)}</div>
+                  <div class="kpi-value">${esc(k.value)}</div>
+                  <div class="kpi-delta">${esc(k.delta)}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <div>
+            <div class="section-title">
+              <span>交付结论摘要</span>
+              <span style="font-weight:400;color:var(--text-muted);">对照下方证据逐项核验</span>
+            </div>
+            <ul class="findings-list">
+              ${task.findings.map(f => `
+                <li class="finding-item ${f.warn ? 'warning' : ''}">${esc(f.text)}</li>
+              `).join('')}
+            </ul>
+          </div>
+
+          <div>
+            <div class="section-title">
+              <span>支撑证据核验（${task.evidences.filter(e => e.verified).length}/${task.evidences.length} 已核验）</span>
+              <span style="font-weight:400;color:var(--text-muted);">点击证据可一键引用提问</span>
+            </div>
+            <div class="evidence-section">
+              <div class="evidence-tabs">
+                ${task.evidences.map((ev, i) => `
+                  <button class="evidence-tab ${i === evIndex ? 'active' : ''}" data-ev-idx="${i}">
+                    <span>${i + 1}. ${esc(ev.type)}</span>
+                    ${ev.verified ? '<span class="ev-check" title="已核验">✓</span>' : ''}
+                  </button>
+                `).join('')}
+              </div>
+              <div class="evidence-body">
+                <div class="evidence-head">
+                  <div>
+                    <span class="evidence-type-tag">${esc(currentEv.type)}</span>
+                    <span class="evidence-name">${esc(currentEv.title)}</span>
+                  </div>
+                  <div class="evidence-actions">
+                    <button class="btn btn-sm ${currentEv.verified ? 'btn-success' : ''}" id="toggleVerifyEvBtn">
+                      ${currentEv.verified ? '✓ 已核验' : '标记已核验'}
+                    </button>
+                    <button class="btn btn-sm" id="quoteEvBtn">引用此证据提问</button>
+                  </div>
+                </div>
+                ${renderEvidenceContent(currentEv)}
+              </div>
+            </div>
+          </div>
+        `}
+      </div>
+    `;
+
+    // Bind events
+    document.getElementById('toggleBriefBtn').addEventListener('click', () => {
+      task.briefExpanded = !task.briefExpanded;
+      renderDetailPane();
+    });
+
+    if (!hasDeliverable) {
+      document.getElementById('simFirstSubmitBtn').addEventListener('click', () => {
+        simulateInitialDeliverable(task);
+      });
+      return;
+    }
+
+    pane.querySelectorAll('.evidence-tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        state.activeEvidenceIndex[task.id] = Number(tab.dataset.evIdx);
+        renderDetailPane();
+      });
+    });
+
+    document.getElementById('toggleVerifyEvBtn').addEventListener('click', () => {
+      currentEv.verified = !currentEv.verified;
+      renderDetailPane();
+      renderTaskList();
+      showToast(currentEv.verified ? `已标记「${currentEv.title}」为已核验` : '已取消该证据的核验标记');
+    });
+
+    document.getElementById('quoteEvBtn').addEventListener('click', () => {
+      const prefix = `[引用证据 · ${task.version}：${currentEv.title}] 请确认：`;
+      const prev = state.drafts[task.id] || '';
+      state.drafts[task.id] = prev ? `${prev}\n${prefix}` : prefix;
+      const textarea = document.getElementById('commComposer');
+      if (textarea) {
+        textarea.value = state.drafts[task.id];
+        textarea.focus();
+        textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      }
+      updateDraftTag(task.id);
+      showToast('已将证据引用填入右侧沟通框');
+    });
+  }
+
+  // ==================== DELEGATION: RIGHT COLUMN ====================
+  function renderCommPane() {
+    const task = getActiveTask();
+    task.selectedReasons ??= [];
+    task.revisionNote ??= '';
+    const pane = document.getElementById('commPane');
+    const draftVal = state.drafts[task.id] || '';
+
+    // Merge messages and events visually in sequence
+    const timelineHtml = [
+      ...task.messages.map(m => `
+        <div class="msg-row ${m.role}">
+          <div class="msg-meta">${m.role === 'me' ? '我' : esc(task.assignee.name)} · ${esc(m.time)}</div>
+          <div class="msg-bubble">${esc(m.text)}</div>
+        </div>
+      `),
+      ...task.events.map(ev => `
+        <div class="sys-event ${ev.type}">
+          <div class="sys-event-head">
+            <span>${esc(ev.title)}</span>
+            <span style="font-weight:400;opacity:0.8;">${esc(ev.time)}</span>
+          </div>
+          <div>${esc(ev.desc)}</div>
+        </div>
+      `)
+    ].join('');
+
+    let decisionBarHtml = '';
+    if (task.status === 'pending') {
+      decisionBarHtml = `
+        <div class="decision-bar">
+          <div class="decision-text">成果待你确认：核验无误可直接通过，或退回补充。</div>
+          <button class="btn btn-danger-outline btn-sm" id="openRevisionBtn">退回补充</button>
+          <button class="btn btn-success btn-sm" id="approveTaskBtn">确认通过</button>
+        </div>
+      `;
+    } else if (task.status === 'revision') {
+      decisionBarHtml = `
+        <div class="decision-bar revision">
+          <div class="decision-text">已退回负责人补充，等待提交修订版。</div>
+          <button class="btn btn-sm" id="simResubmitBtn">模拟对方补交 v${Number(task.version.slice(1)) + 1}</button>
+        </div>
+      `;
+    } else if (task.status === 'approved') {
+      decisionBarHtml = `
+        <div class="decision-bar approved">
+          <div class="decision-text">已验收通过，结论可在「深度写作」中一键引用。</div>
+          <button class="btn btn-primary btn-sm" id="goWritingCiteBtn">去写作引用</button>
+          <button class="btn btn-ghost btn-sm" id="revokeApproveBtn">撤回</button>
+        </div>
+      `;
+    } else {
+      decisionBarHtml = `
+        <div class="decision-bar">
+          <div class="decision-text">负责人处理中，可先补充细节要求。</div>
+          <button class="btn btn-sm" id="simSubmitRightBtn">模拟对方交卷</button>
+        </div>
+      `;
+    }
+
+    pane.innerHTML = `
+      <div class="comm-header">
+        <div class="comm-person">
+          <div class="avatar-md" style="background:${task.assignee.color}">${esc(task.assignee.name[0])}</div>
+          <div>
+            <div class="person-name">${esc(task.assignee.name)}</div>
+            <div class="person-role">${esc(task.assignee.role)} · 沟通与确认</div>
+          </div>
+        </div>
+        <span style="font-size:11px;color:var(--green-text);background:var(--green-bg);padding:2px 7px;border-radius:99px;">在线</span>
+      </div>
+
+      <div class="comm-stream" id="commStream">
+        ${timelineHtml}
+      </div>
+
+      <div class="comm-dock">
+        ${decisionBarHtml}
+
+        <div class="revision-drawer ${task.revisionDrawerOpen ? 'open' : ''}" id="revisionDrawer">
+          <div style="font-size:11.5px;font-weight:600;color:var(--rose-text);display:flex;justify-content:space-between;">
+            <span>选择退回补充原因（将同步留痕）</span>
+            <button class="btn btn-ghost btn-sm" id="cancelRevisionBtn" style="padding:0 4px;">取消</button>
+          </div>
+          <div class="reason-chips" id="reasonChips">
+            ${REASON_OPTIONS.map(r => `
+              <button class="reason-chip ${task.selectedReasons.includes(r) ? 'selected' : ''}" data-reason="${esc(r)}">${esc(r)}</button>
+            `).join('')}
+          </div>
+          <textarea class="revision-input" id="revisionNoteInput" placeholder="补充具体修改要求，例如：请补齐杭州与南京两地门店抽样价…">${esc(task.revisionNote)}</textarea>
+          <div style="display:flex;justify-content:flex-end;gap:6px;">
+            <button class="btn btn-danger-outline btn-sm" id="confirmRevisionBtn">确认退回补充</button>
+          </div>
+        </div>
+
+        <div class="quick-prompts">
+          <button class="quick-chip" data-q="这组数据的样本口径能再确认一下吗？">询问口径</button>
+          <button class="quick-chip" data-q="辛苦补一下杭州和南京的对比样本，谢谢！">请补样本</button>
+          <button class="quick-chip" data-q="逻辑很扎实，我核完证据马上确认通过。">同步进度</button>
+        </div>
+
+        <div class="composer-box">
+          <textarea class="composer-textarea" id="commComposer" placeholder="给 ${esc(task.assignee.name)} 发消息（切换任务或模式时草稿会自动保留）…">${esc(draftVal)}</textarea>
+          <div class="composer-footer">
+            <span class="composer-hint">Enter 发送 · Shift+Enter 换行</span>
+            <button class="btn btn-primary btn-sm" id="sendMsgBtn">发送</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // Scroll stream to bottom
+    const stream = document.getElementById('commStream');
+    stream.scrollTop = stream.scrollHeight;
+
+    // Decision buttons
+    const approveBtn = document.getElementById('approveTaskBtn');
+    if (approveBtn) {
+      approveBtn.addEventListener('click', () => approveTask(task));
+    }
+    const openRevBtn = document.getElementById('openRevisionBtn');
+    if (openRevBtn) {
+      openRevBtn.addEventListener('click', () => {
+        task.revisionDrawerOpen = !task.revisionDrawerOpen;
+        renderCommPane();
+        if (task.revisionDrawerOpen) {
+          document.getElementById('revisionNoteInput').focus();
+        }
+      });
+    }
+    const cancelRevBtn = document.getElementById('cancelRevisionBtn');
+    if (cancelRevBtn) {
+      cancelRevBtn.addEventListener('click', () => {
+        task.revisionDrawerOpen = false;
+        renderCommPane();
+      });
+    }
+    pane.querySelectorAll('.reason-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        const reason = chip.dataset.reason;
+        if (task.selectedReasons.includes(reason)) {
+          task.selectedReasons = task.selectedReasons.filter(r => r !== reason);
+        } else {
+          task.selectedReasons.push(reason);
+        }
+        chip.classList.toggle('selected');
+      });
+    });
+    const revInput = document.getElementById('revisionNoteInput');
+    if (revInput) {
+      revInput.addEventListener('input', (e) => {
+        task.revisionNote = e.target.value;
+      });
+    }
+    const confirmRevBtn = document.getElementById('confirmRevisionBtn');
+    if (confirmRevBtn) {
+      confirmRevBtn.addEventListener('click', () => submitRevision(task));
+    }
+
+    const simResub = document.getElementById('simResubmitBtn');
+    if (simResub) {
+      simResub.addEventListener('click', () => simulateResubmitV2(task));
+    }
+
+    const simRight = document.getElementById('simSubmitRightBtn');
+    if (simRight) {
+      simRight.addEventListener('click', () => simulateInitialDeliverable(task));
+    }
+
+    const goCite = document.getElementById('goWritingCiteBtn');
+    if (goCite) {
+      goCite.addEventListener('click', () => {
+        switchMode('writing', { highlightTaskId: task.id, silent: true });
+        showToast('已切至「深度写作」，可在右侧直接插入该条已验收结论');
+      });
+    }
+
+    const revokeBtn = document.getElementById('revokeApproveBtn');
+    if (revokeBtn) {
+      revokeBtn.addEventListener('click', () => {
+        task.status = 'pending';
+        task.updatedAt = `${nowTime()} 重开复核`;
+        task.events.push({
+          type: 'revision',
+          time: nowTime(),
+          title: '已撤回验收确认',
+          desc: '状态恢复为「待确认」，可继续核查证据或退回修改。'
+        });
+        renderDelegationAll();
+        showToast('已撤回验收，任务恢复为「待确认」');
+      });
+    }
+
+    // Quick prompt chips
+    pane.querySelectorAll('.quick-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        const composer = document.getElementById('commComposer');
+        const nextVal = composer.value ? `${composer.value} ${chip.dataset.q}` : chip.dataset.q;
+        composer.value = nextVal;
+        state.drafts[task.id] = nextVal;
+        updateDraftTag(task.id);
+        composer.focus();
+      });
+    });
+
+    // Composer input (no full re-render on typing to keep IME smooth)
+    const composer = document.getElementById('commComposer');
+    composer.addEventListener('input', (e) => {
+      state.drafts[task.id] = e.target.value;
+      updateDraftTag(task.id);
+    });
+    composer.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        sendMessage(task);
+      }
+    });
+    document.getElementById('sendMsgBtn').addEventListener('click', () => sendMessage(task));
+  }
+
+  function updateDraftTag(taskId) {
+    const tag = document.getElementById(`draftTag-${taskId}`);
+    if (tag) {
+      tag.classList.toggle('visible', Boolean((state.drafts[taskId] || '').trim()));
+    }
+  }
+
+  // ==================== ACTIONS & STATE TRANSITIONS ====================
+  function approveTask(task) {
+    task.selectedReasons = [];
+    task.revisionNote = '';
+    task.status = 'approved';
+    task.updatedAt = `${nowTime()} 已验收`;
+    task.revisionDrawerOpen = false;
+    task.events.push({
+      type: 'approved',
+      time: nowTime(),
+      title: `已确认验收通过（${task.version}）`,
+      desc: '成果已标记为「可引用」，前往「深度写作」即可一键插入总报告。'
+    });
+    renderDelegationAll();
+    showToast(`已验收通过《${task.title}》，待确认数已更新`);
+  }
+
+  function submitRevision(task) {
+    const reasons = task.selectedReasons.join('、');
+    const note = task.revisionNote.trim();
+    if (!reasons && !note) {
+      showToast('请至少选择一个退回原因或填写补充说明');
+      return;
+    }
+    const summary = [reasons ? `标签：${reasons}` : '', note].filter(Boolean).join('；');
+    task.status = 'revision';
+    task.updatedAt = `${nowTime()} 已退回补充`;
+    task.revisionDrawerOpen = false;
+    task.selectedReasons = [];
+    task.revisionNote = '';
+    task.events.push({
+      type: 'revision',
+      time: nowTime(),
+      title: '已退回负责人补充',
+      desc: summary
+    });
+    renderDelegationAll();
+    showToast(`已退回给 ${task.assignee.name} 补充，可点击右侧按钮模拟对方提交新版`);
+  }
+
+  function simulateResubmitV2(task) {
+    task.version = 'v' + (Number(task.version.slice(1)) + 1);
+    task.status = 'pending';
+    task.updatedAt = `${nowTime()} 补交 ${task.version}`;
+    if (task.id === 't2') {
+      task.citationText = '【竞品低因盘点 · 周明慧 · ' + task.version + '】沪杭宁 46 店复核显示，上海低因均价 18.4 元，杭州 17.2 元，南京 16.6 元。';
+      task.findings[2] = {
+        text: '已补齐杭州（12 店）与南京（10 店）抽样：杭宁低因定价普遍较上海低 ¥1–2，主力带 ¥15–20。',
+        warn: false
+      };
+      task.evidences[2] = {
+        id: 'e2-3-v2',
+        type: '抽样说明',
+        title: '沪杭宁三城 46 店价格复核补充（' + task.version + '）',
+        verified: false,
+        kind: 'table',
+        headers: ['城市', '抽样门店数', '低因均价', '与上海价差'],
+        rows: [
+          ['上海', '24 家', '¥18.4', '基准'],
+          ['杭州', '12 家', '¥17.2', '-¥1.2'],
+          ['南京', '10 家', '¥16.6', '-¥1.8']
+        ],
+        note: '已按退回要求补全杭宁两地价格带对比，可直接用于区域定价策略章节。'
+      };
+      state.activeEvidenceIndex[task.id] = 2;
+    } else {
+      task.evidences.push({
+        id: `${task.id}-rev-${Date.now()}`,
+        type: '补充材料',
+        title: `按退回要求补充的核验明细（${task.version}）`,
+        verified: false,
+        kind: 'quotes',
+        quotes: [
+          { who: `${task.assignee.name} 补充说明`, tag: task.version, text: '已按退回意见补全区域样本并复核计算口径，结论稳健性无偏差。' }
+        ],
+        note: '修订版本已重新进入「待确认」队列。'
+      });
+      state.activeEvidenceIndex[task.id] = task.evidences.length - 1;
+    }
+    task.messages.push({
+      role: 'them',
+      time: nowTime(),
+      text: `已按你的退回意见补齐材料并提交 ${task.version}，请查看更新后的证据并确认。`
+    });
+    renderDelegationAll();
+    showToast(`${task.assignee.name} 已提交 ${task.version}，状态重新回到「待确认」`);
+  }
+
+  function simulateInitialDeliverable(task) {
+    task.status = 'pending';
+    task.updatedAt = `${nowTime()} 提交初版`;
+    task.kpis = [
+      { label: '有效样本', value: '312 份', delta: '完成目标 104%' },
+      { label: '核心偏好占比', value: '54.2%', delta: '午后轻负担为主' },
+      { label: '异常剔除', value: '11 条', delta: '占比 3.4%' }
+    ];
+    task.findings = [
+      { text: `已完成「${task.title}」核心数据核查，午后低糖/低因选项接受度超出预期。`, warn: false },
+      { text: '建议总报告结合三城复购数据共同论证午后产品线分层。', warn: false }
+    ];
+    task.citationText = `【新增调研结论 · ${task.assignee.name}】围绕「${task.title}」回收有效样本 312 份，午后低负担饮品偏好占比达 54.2%，与主调研趋势高度一致。`;
+    task.evidences = [
+      {
+        id: `${task.id}-ev1`,
+        type: '核查表',
+        title: `${task.title} · 抽样结果明细`,
+        verified: false,
+        kind: 'table',
+        headers: ['细分场景', '样本数', '偏好占比', '备注'],
+        rows: [
+          ['午后提神轻饮', '169', '54.2%', '低因/轻乳茶首选'],
+          ['常规现磨咖啡', '98', '31.4%', '集中在上午时段'],
+          ['其他果茶/气泡水', '45', '14.4%', '偏季节性波动']
+        ],
+        note: '由负责人按交办标准整理提交，支持标记核验或引用提问。'
+      }
+    ];
+    state.activeEvidenceIndex[task.id] = 0;
+    task.messages.push({
+      role: 'them',
+      time: nowTime(),
+      text: '初版成果和明细表已提交，麻烦审阅一下是否符合预期。'
+    });
+    renderDelegationAll();
+    showToast(`${task.assignee.name} 已提交初版成果，待你确认`);
+  }
+
+  function sendMessage(task) {
+    const text = (state.drafts[task.id] || '').trim();
+    if (!text) return;
+    task.messages.push({ role: 'me', time: nowTime(), text });
+    state.drafts[task.id] = '';
+    renderCommPane();
+    updateDraftTag(task.id);
+
+    // Context-aware simulated reply
+    const taskId = task.id;
+    setTimeout(() => {
+      const target = state.tasks.find(t => t.id === taskId);
+      if (!target) return;
+      let reply = '收到，我马上核对一下原始记录，稍后给你明确答复。';
+      if (text.includes('口径') || text.includes('证据')) {
+        reply = '好的，这部分的计算口径与清洗规则我都附在对应证据页底部说明里了，如果需要原表我可以再细拆一列。';
+      } else if (text.includes('样本') || text.includes('杭州') || text.includes('南京')) {
+        reply = '明白！如果需要正式补进成果版本，你可以直接点上方「退回补充」，我补齐后提交 v2 方便留痕。';
+      } else if (text.includes('确认') || text.includes('通过')) {
+        reply = '好的太感谢，验收通过后随时可以在报告里直接引用。';
+      }
+      target.messages.push({ role: 'them', time: nowTime(), text: reply });
+      if (state.mode === 'delegation' && state.activeTaskId === taskId) {
+        renderCommPane();
+      } else {
+        showToast(`${target.assignee.name} 回复了《${target.title}》`);
+      }
+    }, 650);
+  }
+
+  function renderDelegationAll() {
+    renderTopBadges();
+    renderFilterBar();
+    renderTaskList();
+    renderDetailPane();
+    renderCommPane();
+  }
+
+  // ==================== WRITING MODE ====================
+  function updateDocWordCount() {
+    const len = state.docBody.replace(/\s+/g, '').length;
+    document.getElementById('docWordCount').textContent = `${len} 字`;
+  }
+
+  function renderWritingView() {
+    renderTopBadges();
+    const pending = countPending();
+    const banner = document.getElementById('writingBanner');
+    const bannerText = document.getElementById('writingBannerText');
+    const bannerBtn = document.getElementById('bannerGoDelegationBtn');
+    if (pending > 0) {
+      banner.classList.remove('all-clear');
+      bannerText.textContent = `你有 ${pending} 项关联调研交办「待确认」，验收通过后可直接将结论引用至下方总报告。`;
+      bannerBtn.textContent = '切换至「交办」处理 →';
+    } else {
+      banner.classList.add('all-clear');
+      bannerText.textContent = '当前没有待确认的成果，可在右侧查看各项进展。';
+      bannerBtn.textContent = '返回「交办」查看记录';
+    }
+
+    const titleEl = document.getElementById('docTitleInput');
+    const bodyEl = document.getElementById('docBodyTextarea');
+    if (titleEl.value !== state.docTitle) titleEl.value = state.docTitle;
+    if (bodyEl.value !== state.docBody) bodyEl.value = state.docBody;
+    updateDocWordCount();
+
+    document.getElementById('linkedCountText').textContent = `${state.tasks.length} 项`;
+    const listEl = document.getElementById('linkedDelegationsList');
+    listEl.innerHTML = state.tasks.map(t => {
+      const isApproved = t.status === 'approved';
+      const isInserted = Boolean(state.insertedCitations[t.id]);
+      const isHighlight = state.highlightLinkedTaskId === t.id;
+      return `
+        <div class="linked-card ${isHighlight ? 'highlight' : ''}">
+          <div class="task-card-top">
+            <div class="task-card-title">${esc(t.title)}</div>
+            <span class="status-pill status-${t.status}">${statusLabel(t.status)}</span>
+          </div>
+          <div class="linked-summary">
+            ${isApproved ? esc(t.citationText) : `负责人：${esc(t.assignee.name)} · ${esc(t.updatedAt)}。验收通过后解锁一键引用。`}
+          </div>
+          <div class="linked-actions">
+            <button class="btn btn-ghost btn-sm" data-jump-task="${t.id}">去交办审阅 →</button>
+            ${isApproved
+              ? `<button class="btn btn-sm ${isInserted ? '' : 'btn-primary'}" data-cite-task="${t.id}">${isInserted ? '再次插入文末' : '插入结论到文末'}</button>`
+              : `<span style="font-size:11px;color:var(--text-muted);">未验收不可引用</span>`
+            }
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('[data-jump-task]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        switchMode('delegation', { taskId: btn.dataset.jumpTask });
+      });
+    });
+
+    listEl.querySelectorAll('[data-cite-task]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const task = state.tasks.find(t => t.id === btn.dataset.citeTask);
+        if (!task) return;
+        state.docBody = state.docBody + '\n\n' + task.citationText;
+        state.docDirty = true;
+        state.insertedCitations[task.id] = true;
+        const bodyEl = document.getElementById('docBodyTextarea');
+        bodyEl.value = state.docBody;
+        bodyEl.scrollTop = bodyEl.scrollHeight;
+        document.getElementById('docSavedStatus').textContent = `${nowTime()} 已插入，刷新后重置`;
+        renderWritingView();
+        showToast(`已将《${task.title}》验收结论插入正文`);
+      });
+    });
+  }
+
+  // ==================== NEW DELEGATION MODAL ====================
+  function openNewModal(prefillTitle = '') {
+    document.getElementById('newTaskTitle').value = prefillTitle;
+    document.getElementById('newTaskBrief').value = '';
+    document.getElementById('newModalBackdrop').classList.add('open');
+    document.getElementById('newTaskTitle').focus();
+  }
+
+  function closeNewModal() {
+    document.getElementById('newModalBackdrop').classList.remove('open');
+  }
+
+  function handleCreateTask() {
+    const title = document.getElementById('newTaskTitle').value.trim();
+    const [name, role, color] = document.getElementById('newTaskAssignee').value.split('|');
+    const due = document.getElementById('newTaskDue').value;
+    const brief = document.getElementById('newTaskBrief').value.trim() || '请按调研标准核查核心数据并附支撑证据。';
+
+    if (!title) {
+      showToast('请填写交办事项名称');
+      document.getElementById('newTaskTitle').focus();
+      return;
+    }
+
+    const id = 't-' + Date.now();
+    const newTask = {
+      id,
+      title,
+      status: 'inprogress',
+      version: 'v1',
+      assignee: { name, role, color },
+      due,
+      updatedAt: `${nowTime()} 刚刚派发`,
+      brief,
+      briefExpanded: true,
+      kpis: [],
+      findings: [],
+      citationText: '',
+      evidences: [],
+      messages: [
+        { role: 'me', time: nowTime(), text: `已发起交办：${brief}` }
+      ],
+      events: []
+    };
+
+    state.tasks.unshift(newTask);
+    state.activeEvidenceIndex[id] = 0;
+    state.drafts[id] = '';
+    closeNewModal();
+
+    if (state.mode === 'delegation') {
+      state.activeTaskId = id;
+      clearListFilters();
+      renderDelegationAll();
+      showToast(`已派发给 ${name}，可点击模拟对方交卷`);
+    } else {
+      renderWritingView();
+      showToast(`已发起交办给 ${name}，文档编辑未中断（可在右侧直达）`);
+    }
+  }
+
+  // ==================== GLOBAL EVENT BINDINGS ====================
+  document.getElementById('modeBtnWriting').addEventListener('click', () => {
+    if (state.mode !== 'writing') switchMode('writing');
+  });
+
+  document.getElementById('modeBtnDelegation').addEventListener('click', () => {
+    if (state.mode !== 'delegation') switchMode('delegation');
+  });
+
+  document.getElementById('bannerGoDelegationBtn').addEventListener('click', () => {
+    const firstPending = state.tasks.find(t => t.status === 'pending');
+    switchMode('delegation', firstPending ? { taskId: firstPending.id } : {});
+  });
+
+  document.getElementById('searchInput').addEventListener('input', (e) => {
+    state.searchQuery = e.target.value;
+    document.getElementById('searchClearBtn').classList.toggle('visible', Boolean(state.searchQuery));
+    renderTaskList();
+  });
+
+  document.getElementById('searchClearBtn').addEventListener('click', () => {
+    state.searchQuery = '';
+    document.getElementById('searchInput').value = '';
+    document.getElementById('searchClearBtn').classList.remove('visible');
+    renderTaskList();
+  });
+
+  // Writing inputs (preserve without full re-render)
+  document.getElementById('docTitleInput').addEventListener('input', (e) => {
+    state.docTitle = e.target.value;
+    state.docDirty = true;
+    document.getElementById('docSavedStatus').textContent = `${nowTime()} 已暂存，刷新后重置`;
+    renderTopBadges();
+  });
+
+  document.getElementById('docBodyTextarea').addEventListener('input', (e) => {
+    state.docBody = e.target.value;
+    state.docDirty = true;
+    document.getElementById('docSavedStatus').textContent = `${nowTime()} 已暂存，刷新后重置`;
+    updateDocWordCount();
+    renderTopBadges();
+  });
+
+  // Modal triggers
+  document.getElementById('openNewModalBtn').addEventListener('click', () => openNewModal());
+  document.getElementById('sideNewDelegationBtn').addEventListener('click', () => openNewModal());
+  document.getElementById('writingCreateDelegationBtn').addEventListener('click', () => {
+    openNewModal('核查杭州科技园下午茶低因饮品接受度');
+  });
+  document.getElementById('closeModalBtn').addEventListener('click', closeNewModal);
+  document.getElementById('cancelModalBtn').addEventListener('click', closeNewModal);
+  document.getElementById('submitNewTaskBtn').addEventListener('click', handleCreateTask);
+  document.getElementById('newModalBackdrop').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeNewModal();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeNewModal();
+  });
+
+  // ==================== INIT ====================
+  renderDelegationAll();
+})();
+</script>
+</body>
+</html>

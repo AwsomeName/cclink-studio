@@ -1,3 +1,4 @@
+import { isTransientMount } from './payload'
 import { hubRepo } from '@shared/project-hub'
 import { reviewSchema, remoteGrantSchema } from '@shared/agent-handoff'
 import { handoffOrderSchema } from '@shared/agent-handoff'
@@ -164,6 +165,7 @@ export function normalizeConversationSnapshot(
       grant.workspaceKey === (ref ? workspaceRefKey(ref) : null)
     conversations[id] = {
       ...conversation,
+      deskBaseDraft: undefined,
       hubSource: restoredHubSource(conversation),
       handoff: allowed ? { remote: grant, auto: conversation.handoff?.auto === true } : undefined,
       remoteReview: reviewSchema.safeParse(conversation.remoteReview).data,
@@ -535,15 +537,24 @@ export function buildAgentConversationWorkspaceSnapshot(
     if (includeIds && !includeIds.has(id)) continue
     const conversation = state.conversations[id]
     if (!conversation) continue
+    // Window-local affair drafts never overwrite the Bot's saved general composer.
+    const general = conversation.deskBaseDraft
+    const resources = general
+      ? [
+          ...conversation.mountedResources.filter((r) => !isTransientMount(r)),
+          ...general.mountedResources,
+        ]
+      : conversation.mountedResources
     conversations[id] = {
       ...conversation,
+      deskBaseDraft: undefined,
       handoff: conversation.handoff?.remote
         ? { remote: conversation.handoff.remote, auto: conversation.handoff.auto === true }
         : undefined,
       loading: false,
       backendState: conversation.loading ? 'connected' : conversation.backendState,
       streamingMessageId: null,
-      input: localComposerText(id, conversation),
+      input: general?.input ?? localComposerText(id, conversation),
       pendingImages: [],
       activeImageDraft: undefined,
       queuedMessageDispatchId: null,
@@ -555,7 +566,7 @@ export function buildAgentConversationWorkspaceSnapshot(
         missingImages: item.missingImages || item.pendingImages.length > 0,
         mountedResources: item.mountedResources.map(stripImagePreview),
       })),
-      mountedResources: conversation.mountedResources.map(stripImagePreview),
+      mountedResources: resources.map(stripImagePreview),
       messages: conversation.messages.map((message) => {
         const { rawText, ...persistedMessage } = message
         const derivedRawText = deriveAgentMessageRawText(message.content)

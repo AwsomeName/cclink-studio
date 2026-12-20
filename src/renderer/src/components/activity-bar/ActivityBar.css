@@ -207,3 +207,12 @@
   width: auto;
   flex: none;
 }
+.activity-handoff-dot {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-warning, #d99432);
+}

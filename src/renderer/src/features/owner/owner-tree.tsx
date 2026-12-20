@@ -62,7 +62,6 @@ function AffairRow({
           >
             {expanded ? '▾' : '▸'}
           </button>
-          {presentation.notifyOutsideDesk && <span className="own-tree-dot quiet" aria-hidden />}
           <span className="own-tree-kind" aria-hidden>
             ◈
           </span>
@@ -74,6 +73,7 @@ function AffairRow({
           title={presentation.label}
           style={{ paddingLeft: 30 + depth * 12 }}
         >
+          {a.ownerId && <>{presentation.ownerName} · </>}
           {presentation.label}
         </small>
       </div>
@@ -142,10 +142,30 @@ export function OwnerTreeSection() {
   const chatVisible = useUIStore(
     (s) => s.agentContentMode === 'chat' && s.agentPanelMode === 'right',
   )
-  const context = resolveContextBot(chatVisible ? conversation : null, current, projectBots)
+  const context = current?.affairId
+    ? undefined
+    : resolveContextBot(chatVisible ? conversation : null, current, projectBots)
   const scopeKey = generation + '/' + (context?.id ?? '')
+  const selected = projectItems.find((a) => a.id === current?.affairId)
+  const selectedOwner = selected && (presentations[selected.id].ownerId ?? 'unassigned')
   const filter = scope.key === scopeKey ? scope.filter : ''
-  const select = (value: string) => setScope({ key: scopeKey, filter: value })
+  useEffect(() => {
+    if (selectedOwner && !context)
+      setScope((s) =>
+        s.key === scopeKey && s.filter && s.filter !== selectedOwner
+          ? { key: scopeKey, filter: '' }
+          : s,
+      )
+  }, [current?.affairId, selectedOwner, context, scopeKey])
+  const select = (value: string) => {
+    setScope({ key: scopeKey, filter: value })
+    if (!context && value && value !== selectedOwner) {
+      const first = projectItems.find(
+        (a) => (presentations[a.id].ownerId ?? 'unassigned') === value,
+      )
+      if (first) openOwnerAffair(first.id)
+    }
+  }
   const mine = projectItems.filter((a) => context && presentations[a.id].ownerId === context.id)
   const items = context
     ? filter === 'other'
@@ -154,7 +174,12 @@ export function OwnerTreeSection() {
     : projectItems.filter(
         (a) => !filter || (presentations[a.id].ownerId ?? 'unassigned') === filter,
       )
-  const create = () => newAffairFor(context?.status === 'active' && !filter ? context.id : null)
+  const create = () =>
+    newAffairFor(
+      context?.status === 'active' && !filter
+        ? context.id
+        : (projectBots.find((p) => p.id === filter && p.status === 'active')?.id ?? null),
+    )
   const currentAffair = current?.affairId ?? null
   const usable = activeOwners(profiles)
   const renderClaim = (a: Affair) => (
@@ -166,6 +191,11 @@ export function OwnerTreeSection() {
     const key = presentations[a.id].lifecycle
     grouped.set(key, [...(grouped.get(key) ?? []), a])
   }
+  const lifecycle = selected && presentations[selected.id].lifecycle
+  useEffect(() => {
+    if (lifecycle)
+      setOpenGroups((groups) => (groups[lifecycle] ? groups : { ...groups, [lifecycle]: true }))
+  }, [current?.affairId, lifecycle])
   const visible = GROUPS.flatMap((g) =>
     (openGroups[g.key] ?? g.key !== 'done') ? (grouped.get(g.key) ?? []) : [],
   )

@@ -1,3 +1,4 @@
+import { useProjectBlockers } from '../../features/owner/owner-signals'
 import { ReviewEntries, useReviewPanels } from '../../features/work-task/custom/mode-library'
 import {
   useRegisteredSite,
@@ -273,6 +274,13 @@ export function ActivityBar({
   )
 }
 
+function HandoffIndicator() {
+  const { total } = useProjectBlockers()
+  return total ? (
+    <span className="activity-handoff-dot" aria-hidden="true" title="本项目有交办待处理" />
+  ) : null
+}
+
 function ProjectActivities(): React.ReactElement {
   const workspaceType = useWorkspaceStore(
     (state) => state.settingsSnapshot?.settings.type ?? 'general',
@@ -300,6 +308,11 @@ function ProjectActivities(): React.ReactElement {
         { id: '定时整理', short: '定时' },
       ]
   const activeTab = useTabStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId))
+  const lastAffair = useRef<{ path: string; tab: string } | null>(null)
+  useEffect(() => {
+    if (activeRef.kind === 'local' && activeTab?.ownerAffair?.affairId)
+      lastAffair.current = { path: activeRef.path, tab: activeTab.id }
+  }, [activeRef, activeTab])
   const activePanel = useUIStore((s) => s.activePanel)
   const sidebarVisible = useUIStore((s) => s.sidebarVisible)
   const agentPanelMode = useUIStore((s) => s.agentPanelMode)
@@ -383,6 +396,15 @@ function ProjectActivities(): React.ReactElement {
       setAgentPanelMode('right', 'user')
       useUIStore.getState().showPanel(id)
     } else setActivePanel(id)
+    if (id === 'handoffs' && activeRef.kind === 'local' && !activeTab?.ownerAffair) {
+      const last = lastAffair.current
+      const tabs = useTabStore.getState()
+      if (
+        last?.path === activeRef.path &&
+        tabs.tabs.some((t) => t.id === last.tab && t.ownerAffair?.affairId)
+      )
+        tabs.activateTab(last.tab)
+    }
     if (id === 'files') void useFsStore.getState().refreshWorkspace()
   }
 
@@ -495,6 +517,7 @@ function ProjectActivities(): React.ReactElement {
       }}
     >
       {badge}
+      {id === 'handoffs' && <HandoffIndicator />}
       {id === 'scheduled-tasks' && scheduledRunCount > 0 && (
         <span
           className="activity-bar-badge"

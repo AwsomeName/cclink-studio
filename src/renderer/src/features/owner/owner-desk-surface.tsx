@@ -152,7 +152,7 @@ function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
                   </div>
                 </details>
               </header>
-              <DeskAsks key={p.id} p={p} orphan={orphan} />
+              <DeskAsks key={p.id + '/' + (viewed ?? '')} p={p} orphan={orphan} />
             </div>
           ) : (
             <header data-agent-landmark="header">{error || 'Bot 档案暂不可用'}</header>
@@ -189,14 +189,21 @@ function DeskAsks({ p, orphan }: { p: OwnerProfile; orphan?: Affair }) {
   const current = useTabStore(
     (s) => s.tabs.find((t) => t.id === s.activeTabId)?.ownerAffair?.affairId,
   )
-  const affairs = useOwners((s) => s.items).filter((a) => a.ownerId === p.id)
+  const all = useOwners((s) => s.items)
+  const affairs = all.filter((a) => a.ownerId === p.id)
   const habits = pendingMemory(useOwnerMemory((s) => s.entries[p.id]))
   const others = useOwnerProfiles((s) => s.items).filter(
     (bot) => bot.id !== p.id && sameHome(bot.workspaceHome, p.workspaceHome),
   )
-  const all = useOwners((s) => s.items)
-  const red = affairs.filter((a) => views[a.id].blockedOnYou).sort((a, b) => askOrder(a, b, views))
-  const selection = useAffairSelection(red, p.id)
+  const pending = affairs
+    .filter((a) => views[a.id].blockedOnYou)
+    .sort((a, b) => askOrder(a, b, views))
+  const focused = affairs.find((a) => a.id === current)
+  const [expanded, setExpanded] = useState(false)
+  // A different Bot may still be visible during a switch, or after an explicit chat change.
+  const red = current && !expanded ? pending.filter((a) => a.id === current) : pending
+  const more = current && pending.some((a) => a.id !== current)
+  const selection = useAffairSelection(red, p.id + '/' + (expanded ? 'all' : (current ?? '')))
   return (
     <>
       {!!others.length && (
@@ -213,6 +220,24 @@ function DeskAsks({ p, orphan }: { p: OwnerProfile; orphan?: Affair }) {
             )
           })}
         </nav>
+      )}
+      {(focused || more) && (
+        <div className="own-current-affair" data-current-affair={focused?.id}>
+          {focused && (
+            <button title={focused.title} onClick={openAffair(focused)}>
+              交办 · {affairTitle(focused)}
+            </button>
+          )}
+          {more && (
+            <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+              {focused
+                ? expanded
+                  ? '只看当前'
+                  : '全部待决 · ' + pending.length
+                : (expanded ? '收起' : '查看') + p.name + '的待决 · ' + pending.length}
+            </button>
+          )}
+        </div>
       )}
       <PendingRegion count={red.length + habits.length + Number(!!orphan)}>
         {orphan && <LegacyExcerptRequest a={orphan} view={views[orphan.id]} />}

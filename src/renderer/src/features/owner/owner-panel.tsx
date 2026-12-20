@@ -1,3 +1,4 @@
+import { useAffairWorkbench } from './use-affair-workbench'
 import { OwnerInstanceSettings } from './owner-instance-settings'
 import { useOwnerShared } from './owner-view-store'
 import { ResearchView } from './research-view'
@@ -242,6 +243,7 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
  * dispatches that were in flight. Renders nothing.
  */
 export function OwnerBackground() {
+  useAffairWorkbench()
   const items = useOwners((s) => s.items)
   const tabs = useTabStore((s) => s.tabs)
   const deletedNames = useOwnerProfiles((s) => s.deletedNames)

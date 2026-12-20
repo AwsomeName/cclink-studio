@@ -98,6 +98,12 @@ export interface AgentConversationState {
   lastRunConfigurationReceipt: AgentRunConfigurationReceipt | null
   messages: AgentMessage[]
   input: string
+  /** Window-only stash while the Bot composer is showing an affair draft. */
+  deskBaseDraft?: {
+    input: string
+    mountedResources: AgentMountedResource[]
+    pendingImages?: AgentImageAttachment[]
+  }
   /** The retired affair composer has been read, so an empty input can clear its saved draft. */
   affairDraftLoaded?: true
   loading: boolean

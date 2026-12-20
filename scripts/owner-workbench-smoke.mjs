@@ -10,7 +10,7 @@ import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
 import { findCentralConversation, saveStoredConversation } from './stored-conversations.mjs'
 
 const root = await makeRoot('.cclink-owner-workbench-smoke-')
-const s = await makeHome(root, 'owner')
+const s = await makeHome(root, 'owner', { browserAutomationMode: 'legacy-cdp' })
 const observed = []
 const step = (name, detail = {}) => {
   observed.push({ name, ...detail })
@@ -82,21 +82,29 @@ try {
   assert(!(await desk.locator('.agent-message.user').count()), '挂载引用自动发送了消息')
   const deskInput = desk.locator('textarea.agent-input')
   await deskInput.fill('留在主聊天的草稿')
-  // Selecting an affair keeps the same desk and its draft.
+  // One Bot chat, with an independent unsent draft for each affair (ADR 0079).
+  const drafted = await page
+    .locator('.owner-host-tab [data-owner-id]')
+    .getAttribute('data-owner-id')
 
   const ids = await rows.evaluateAll((els) => els.map((el) => el.getAttribute('data-owner-row')))
   for (const id of ids.slice(0, 2)) {
     await page.locator(`[data-owner-row="${id}"] .own-tree-row`).click()
     await page.locator(`.owner-host-tab [data-owner-id="${id}"]`).waitFor()
     await desk.waitFor()
-    assert((await deskInput.inputValue()) === '留在主聊天的草稿', '打开交办改变了主聊天草稿')
+    await desk.locator(`[data-current-affair="${id}"]`).waitFor()
+    assert(
+      (await deskInput.inputValue()) === (id === drafted ? '留在主聊天的草稿' : ''),
+      '切换后显示了其他交办的草稿',
+    )
+    if (id !== drafted) await deskInput.fill('本件交办独立草稿')
   }
   const ownerTabs = await page
     .locator('.tab-item, [role="tab"]')
     .filter({ hasText: /芯片|机器人/ })
     .count()
   await shot('3-switch-affair')
-  step('3 侧栏切换交办只换中间 Tab，右侧保留负责 Bot 主聊天', { ownerTabs })
+  step('3 侧栏切换交办，右侧主聊天随交办恢复草稿', { ownerTabs })
 
   const agent = page.locator('.owner-host-tab')
   assert(!(await agent.getByLabel('和 Bot 沟通').count()), '交办页仍有旧补充框')
@@ -117,7 +125,11 @@ try {
   await edit.fill('写明资料的日期')
   await edit.press('Enter')
   await desk.getByText('必需 · 写明资料的日期').waitFor()
-  assert((await deskInput.inputValue()) === '留在主聊天的草稿', '编辑改变了聊天草稿')
+  assert(
+    (await deskInput.inputValue()) ===
+      (ids[1] === drafted ? '留在主聊天的草稿' : '本件交办独立草稿'),
+    '编辑改变了聊天草稿',
+  )
   await deskInput.fill('')
   step('5 中栏直接改验收项，待决卡同步，主聊天保留草稿')
 

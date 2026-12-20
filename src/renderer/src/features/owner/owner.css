@@ -3455,3 +3455,42 @@ aside[data-owner-officer] .own-answer > .own-directive {
 .own-pending-card {
   background: var(--bg-secondary);
 }
+.own-current-affair {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border-color);
+}
+.owner-dialog .own-current-affair button {
+  white-space: nowrap;
+  font-size: 12px;
+}
+.own-current-affair button:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.own-scope-tabs > span {
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.own-scope-tabs > select,
+.own-affair-page .own-owner-bar select {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border-radius: 3px;
+  font-size: 12px;
+}
+.own-scope-tabs > select {
+  flex: 1;
+  min-width: 58px;
+}

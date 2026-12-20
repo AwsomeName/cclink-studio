@@ -66,7 +66,8 @@ describe('ActivityBar', () => {
       .spyOn(ownerSignals, 'useProjectBlockers')
       .mockReturnValue({ total: 2, blocked: [] })
     await act(async () => root.render(<ActivityBar />))
-    expect(blockers).not.toHaveBeenCalled()
+    expect(blockers).toHaveBeenCalled()
+    expect(button('交办').querySelector('.activity-handoff-dot')).not.toBeNull()
     expect(
       [...container.querySelectorAll('.activity-grid button')].map((el) =>
         el.getAttribute('aria-label'),

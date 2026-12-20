@@ -6,11 +6,16 @@ import type { WorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useAgentStore } from '../../stores/agent-store'
+import { affairReference, selectDeskDraft } from './use-desk-draft'
 import { useOwners } from './owner-store'
 import { useOwnerProfiles } from './owner-profiles-store'
 import { ownerDeskConversation, parseOwnerConversation } from '@shared/owner/profile'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
-import { useWorkspaceStore } from '../../stores/workspace-store'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+  useWorkspaceStore,
+} from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
 import type { Affair } from './affair'
 import { focusConversationComposer } from '../markdown/markdown-navigation'
@@ -37,15 +42,18 @@ export function openOwnerHome(view: OwnerHomeView): void {
   })
 }
 
-/** Open the affair in the workbench without selecting a conversation. */
+/** The active affair tab coordinates the three panes, including tab-bar navigation. */
 export function openOwnerAffair(affairId: string): void {
   const a = useOwners.getState().items.find((item) => item.id === affairId)
+  const { tabs, activeTabId } = useTabStore.getState()
+  const reselect = tabs.find((tab) => tab.id === activeTabId)?.ownerAffair?.affairId === affairId
   useTabStore.getState().openTab({
     type: 'owner',
     title: a ? affairTitle(a) : '交办',
     icon: '◈',
     ownerAffair: { affairId },
   })
+  if (reselect && a?.ownerId) void followAffairDesk(affairId, a.ownerId)
 }
 
 export function fillAffairTabTitles(items: Pick<Affair, 'id' | 'title' | 'goal'>[]): void {
@@ -132,16 +140,44 @@ export async function restoreStartupAffairSelection(savedId: unknown, workspace:
 
 /** Attach by id only. A failed or superseded desk open must never attach to another chat. */
 export async function discussAffair(affairId: string, prefix = ''): Promise<void> {
-  const ownerId = useOwners.getState().items.find((a) => a.id === affairId)?.ownerId
+  const affair = () => useOwners.getState().items.find((a) => a.id === affairId)
+  const ownerId = affair()?.ownerId
   if (!ownerId) return
-  const id = await openOwnerDesk(ownerId)
-  const agent = useAgentStore.getState()
-  if (
-    !id ||
-    agent.activeConversationId !== id ||
-    useOwners.getState().items.find((a) => a.id === affairId)?.ownerId !== ownerId
-  )
+  const viewed = () => {
+    const { tabs, activeTabId } = useTabStore.getState()
+    return tabs.find((t) => t.id === activeTabId)?.ownerAffair?.affairId
+  }
+  const from = viewed()
+  const target = captureActiveWorkspaceTarget()
+  const previous = useAgentStore.getState().activeConversationId
+  const current = () =>
+    isWorkspaceTargetCurrent(target) && viewed() === from && affair()?.ownerId === ownerId
+  const id = await (from
+    ? selectDesk(
+        ownerId,
+        () => current() && useAgentStore.getState().activeConversationId === previous,
+      )
+    : openOwnerDesk(ownerId))
+  if (!id || useAgentStore.getState().activeConversationId !== id || affair()?.ownerId !== ownerId)
     return
+  if (from) {
+    if (!current() || target.ref.kind !== 'local') return
+    // "全部待决" can address another affair in the same chat. Change the draft
+    // before attaching the reference or appending a follow-up to the composer.
+    const a = affair()
+    if (
+      !a ||
+      a.closedAt ||
+      a.directory?.error ||
+      !homeMatches(homeOf(a), target.ref, useFixedSpacesStore.getState().spaces)
+    )
+      return
+    if (from !== affairId) openOwnerAffair(affairId)
+    await selectDeskDraft(id, target.ref.path, a.directory ? affairId : undefined)
+    if (!isWorkspaceTargetCurrent(target) || viewed() !== affairId) return
+  }
+  const agent = useAgentStore.getState()
+  if (agent.activeConversationId !== id || affair()?.ownerId !== ownerId) return
   if (prefix)
     agent.setInput([agent.conversations[id]?.input, prefix].filter(Boolean).join('\n'), id)
   mountAffairReferences([affairId], id)
@@ -151,15 +187,7 @@ export function mountAffairReferences(affairIds: string[], conversationId: strin
   const agent = useAgentStore.getState()
   if (agent.activeConversationId !== conversationId) return
   for (const affairId of affairIds) {
-    agent.addMountedResource(
-      {
-        id: 'owner-affair:' + affairId,
-        kind: 'owner-affair',
-        label: '交办引用',
-        ref: { type: 'owner-affair', affairId },
-      },
-      conversationId,
-    )
+    agent.addMountedResource(affairReference(affairId), conversationId)
   }
   revealCurrentChat()
   requestAnimationFrame(() => focusConversationComposer(conversationId))
@@ -193,17 +221,62 @@ export function newAffairFor(ownerId: string | null): void {
 }
 
 let deskRequest = 0
+// Two tabs can request the same cold desk before its first runtime lookup returns.
+const bindings = new Map<string, Promise<void>>()
+
+function bindDesk(id: string, path: string, title: string) {
+  const key = JSON.stringify([id, path])
+  const pending = bindings.get(key)
+  if (pending) return pending
+  const binding = useAgentStore
+    .getState()
+    .bindOwnerDesk(id, path, title)
+    .finally(() => bindings.delete(key))
+  bindings.set(key, binding)
+  return binding
+}
 
 /** The main process resolves the Bot's project, including fixed spaces and moved folders. */
-export async function openOwnerDesk(ownerId: string): Promise<string | undefined> {
+export function openOwnerDesk(ownerId: string): Promise<string | undefined> {
+  return selectDesk(ownerId)
+}
+
+/** A passive tab selection may only reveal the desk in this exact project. */
+export async function followAffairDesk(affairId: string, ownerId: string) {
+  const target = captureActiveWorkspaceTarget()
+  if (target.ref.kind !== 'local') return
+  const previous = useAgentStore.getState().activeConversationId
+  const { agentPanelMode, agentContentMode } = useUIStore.getState()
+  const current = () => {
+    const { tabs, activeTabId } = useTabStore.getState()
+    const a = useOwners.getState().items.find((item) => item.id === affairId)
+    return (
+      isWorkspaceTargetCurrent(target) &&
+      tabs.find((tab) => tab.id === activeTabId)?.ownerAffair?.affairId === affairId &&
+      a?.ownerId === ownerId &&
+      !a.closedAt &&
+      !a.directory?.error &&
+      homeMatches(homeOf(a), target.ref, useFixedSpacesStore.getState().spaces) &&
+      useOwnerProfiles.getState().items.some((p) => p.id === ownerId && p.status === 'active') &&
+      useAgentStore.getState().activeConversationId === previous &&
+      useUIStore.getState().agentPanelMode === agentPanelMode &&
+      useUIStore.getState().agentContentMode === agentContentMode
+    )
+  }
+  if (current()) return selectDesk(ownerId, current)
+}
+
+async function selectDesk(ownerId: string, current?: () => boolean): Promise<string | undefined> {
   const request = ++deskRequest
+  const stale = () => request !== deskRequest || (current && !current())
   try {
     const path = await window.cclinkStudio.ownerProfiles.deskPath(ownerId)
-    if (request !== deskRequest) return
+    if (stale()) return
     const isActive = () => {
       const ref = useWorkspaceStore.getState().activeWorkspaceRef
       return ref.kind === 'local' && ref.path === path
     }
+    if (current && !isActive()) throw Error('交办与 Bot 所在项目不一致，请核对负责人。')
     if (!isActive()) {
       try {
         await openWorkspaceRef({ kind: 'local', path })
@@ -213,17 +286,18 @@ export async function openOwnerDesk(ownerId: string): Promise<string | undefined
         )
       }
     }
-    if (request !== deskRequest) return
+    if (stale()) return
     if (!isActive()) throw Error('请切换到 Bot 所在项目：' + path)
     const p = useOwnerProfiles.getState().items.find((x) => x.id === ownerId)
     const id = ownerDeskConversation(ownerId)
-    await useAgentStore.getState().bindOwnerDesk(id, path, (p?.name ?? 'Bot') + ' · 主聊天')
-    if (request !== deskRequest || !isActive()) return
+    await bindDesk(id, path, (p?.name ?? 'Bot') + ' · 主聊天')
+    if (stale() || !isActive()) return
     useAgentStore.getState().switchConversation(id)
+    if (current && useUIStore.getState().agentPanelMode === 'center')
+      useUIStore.getState().setAgentPanelMode('right', 'user')
     revealCurrentChat()
     return id
   } catch (e) {
-    if (request === deskRequest)
-      useToastStore.getState().show(e instanceof Error ? e.message : String(e), 'error')
+    if (!stale()) useToastStore.getState().show(e instanceof Error ? e.message : String(e), 'error')
   }
 }

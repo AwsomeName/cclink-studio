@@ -1,3 +1,4 @@
+import { createDeskDrafts } from './use-desk-draft'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
 import { buildAgentSendPayload } from '../agent-conversations/payload'
@@ -10,6 +11,7 @@ import {
   affairTitle,
   discussAffair,
   finishNewAffair,
+  followAffairDesk,
   openOwnerAffair,
   openOwnerDesk,
   openOwnerHome,
@@ -202,6 +204,159 @@ describe('opening a Bot shows it in the Agent panel', () => {
     expect(tab?.workbenchLayout).toBe('standard')
     expect(useUIStore.getState().agentPanelMode).toBe('right')
     expect(useUIStore.getState().agentContentMode).toBe('chat')
+  })
+
+  it('shares an in-flight cold desk binding between rapid requests for the same Bot', async () => {
+    const ownerId = crypto.randomUUID()
+    const desk = ownerDeskConversation(ownerId)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const lookup = vi.spyOn(window.cclinkStudio.ownerProfiles, 'deskRuntime')
+    lookup.mockImplementationOnce(async () => {
+      await gate
+      return 'local/codex' as const
+    })
+    try {
+      const first = openOwnerDesk(ownerId)
+      await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce())
+      const second = openOwnerDesk(ownerId)
+      await Promise.resolve()
+      release()
+      expect(await Promise.all([first, second])).toEqual([undefined, desk])
+      expect(lookup).toHaveBeenCalledOnce()
+      expect(useAgentStore.getState().conversationOrder.filter((id) => id === desk)).toEqual([desk])
+    } finally {
+      release()
+      lookup.mockRestore()
+    }
+  })
+
+  it('keeps the original Bot draft in its workspace snapshot while switching affair drafts', async () => {
+    const ownerId = crypto.randomUUID()
+    const desk = ownerDeskConversation(ownerId)
+    await openOwnerDesk(ownerId)
+    const set = (text: string) => useAgentStore.getState().setInput(text, desk)
+    const current = () => useAgentStore.getState().conversations[desk]
+    set('普通草稿')
+    const select = createDeskDrafts()
+    await select(desk, '/biology', 'a')
+    expect(current().input).toBe('')
+    set('甲')
+    await select(desk, '/biology', 'b')
+    expect(current().input).toBe('')
+    set('乙')
+    const saved = buildAgentConversationWorkspaceSnapshot(useAgentStore.getState(), '/biology')
+      .conversations[desk]
+    expect(saved.input).toBe('普通草稿')
+    expect(saved.mountedResources).toEqual([])
+    expect(saved.deskBaseDraft).toBeUndefined()
+    await select(desk, '/biology', 'a')
+    expect(current().input).toBe('甲')
+    expect(current().mountedResources.map((r) => r.ref.affairId)).toEqual(['a'])
+    await select(desk, '/biology')
+    expect(current().input).toBe('普通草稿')
+    expect(current().mountedResources).toEqual([])
+    await select(desk, '/biology', 'b')
+    expect(current().input).toBe('乙')
+    expect(current().mountedResources.map((r) => r.ref.affairId)).toEqual(['b'])
+    useAgentStore.getState().removeMountedResource('owner-affair:b', desk)
+    await select(desk, '/biology', 'a')
+    await select(desk, '/biology', 'b')
+    expect(current().input).toBe('乙')
+    expect(current().mountedResources).toEqual([])
+  })
+  it('targets the selected pending card without appending its follow-up to another affair', async () => {
+    const before = useOwnerProfiles.getState()
+    const ownerId = crypto.randomUUID()
+    const home = { kind: 'local' as const, path: '/biology', projectId: null, label: 'biology' }
+    useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: home.path } })
+    useOwnerProfiles.setState({
+      items: [{ id: ownerId, status: 'active', workspaceHome: home } as OwnerProfile],
+    })
+    const [a, b] = [crypto.randomUUID(), crypto.randomUUID()]
+    useOwners.setState({
+      items: [a, b].map(
+        (id) =>
+          ({
+            id,
+            ownerId,
+            workspaceHome: home,
+            goal: id,
+            title: id,
+            directory: { revision: 1 },
+          }) as import('./affair').Affair,
+      ),
+    })
+    const desk = ownerDeskConversation(ownerId)
+    const chat = () => useAgentStore.getState().conversations[desk]
+    try {
+      await openOwnerDesk(ownerId)
+      openOwnerAffair(a)
+      useUIStore.getState().setAgentPanelMode('center', 'user')
+      await discussAffair(a)
+      expect(useUIStore.getState().agentPanelMode).toBe('right')
+      useAgentStore.getState().setInput('甲的草稿', desk)
+      await discussAffair(b, '补查乙')
+      expect(chat().input).toBe('补查乙')
+      expect(chat().mountedResources.map((r) => r.ref.affairId)).toEqual([b])
+      const { tabs, activeTabId } = useTabStore.getState()
+      expect(tabs.find((t) => t.id === activeTabId)?.ownerAffair?.affairId).toBe(b)
+      await discussAffair(a)
+      expect(chat().input).toBe('甲的草稿')
+      expect(chat().mountedResources.map((r) => r.ref.affairId)).toEqual([a])
+      const late = discussAffair(b, '过期追问')
+      openOwnerHome('new')
+      await late
+      expect(chat().input).toBe('甲的草稿')
+    } finally {
+      useOwnerProfiles.setState(before, true)
+    }
+  })
+
+  it('drops late Bot resolution after selecting another tab and never follows a Bot to another project', async () => {
+    const before = useOwnerProfiles.getState()
+    const ownerId = crypto.randomUUID()
+    const id = crypto.randomUUID()
+    const home = { kind: 'local' as const, path: '/biology', projectId: null, label: 'biology' }
+    useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: home.path } })
+    useOwnerProfiles.setState({
+      items: [{ id: ownerId, status: 'active', workspaceHome: home } as OwnerProfile],
+    })
+    useOwners.setState({
+      items: [
+        {
+          id,
+          ownerId,
+          workspaceHome: home,
+          title: '选型',
+          goal: '选型',
+        } as import('./affair').Affair,
+      ],
+    })
+    const desk = ownerDeskConversation(ownerId)
+    const path = vi.spyOn(window.cclinkStudio.ownerProfiles, 'deskPath')
+    const opened = vi.mocked(openWorkspaceRef).mock.calls.length
+    try {
+      openOwnerAffair(id)
+      const pending = followAffairDesk(id, ownerId)
+      openOwnerHome('new')
+      await pending
+      expect(path).toHaveBeenCalledTimes(1)
+      expect(useAgentStore.getState().conversations[desk]).toBeUndefined()
+      openOwnerAffair(id)
+      path.mockResolvedValueOnce('/another')
+      await followAffairDesk(id, ownerId)
+      expect(openWorkspaceRef).toHaveBeenCalledTimes(opened)
+      expect(useAgentStore.getState().conversations[desk]).toBeUndefined()
+      useWorkspaceStore.setState({ activeWorkspaceRef: remote })
+      await followAffairDesk(id, ownerId)
+      expect(path).toHaveBeenCalledTimes(2)
+    } finally {
+      path.mockRestore()
+      useOwnerProfiles.setState(before, true)
+    }
   })
 
   it('mounts the affair id on its desk without sending, copying its summary or replacing the draft', async () => {
