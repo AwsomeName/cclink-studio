@@ -1,3 +1,4 @@
+import { conversationJsonParts } from '@shared/conversation-json'
 import type { AgentConversationWorkspaceSnapshot } from './conversation-workspace-state'
 
 export const MAX_CONVERSATION_SAVE_BATCH_BYTES = 8 * 1024 * 1024
@@ -85,6 +86,15 @@ interface MeasuredMessage {
   nodes: number
 }
 
+function measureMessage(message: PersistedMessage, budget: number): number {
+  let bytes = 0
+  for (const part of conversationJsonParts(message)) {
+    bytes += utf8ByteLength(part)
+    if (bytes > budget) break
+  }
+  return bytes
+}
+
 function serializeOnce(value: unknown): string {
   const serialized = JSON.stringify(value)
   if (serialized === undefined) throw new Error('工作空间状态必须是可序列化 JSON')
@@ -159,7 +169,7 @@ export function buildConversationSaveBatches(
 
     const measuredMessages: MeasuredMessage[] = conversation.messages.map((message) => ({
       message,
-      bytes: utf8ByteLength(serializeOnce(message)),
+      bytes: measureMessage(message, maxBytes),
       nodes: countJsonNodes(message),
     }))
 
@@ -253,7 +263,7 @@ export function buildConversationSaveBatches(
         chunkBytes = splitBaseBytes + item.bytes
         chunkNodes = splitBaseNodes + item.nodes
         if (chunkBytes > maxBytes || chunkNodes > maxNodes) {
-          // 单条消息本身已超批上限：单独成批，交由主进程决定能否接收。
+          // 超预算的单条消息独占一批，由传输层分块。
           flushChunk()
         }
         continue

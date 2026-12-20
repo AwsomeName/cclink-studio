@@ -1,3 +1,4 @@
+import { bodyChars, ConversationText, decodePart } from './conversation-json-file'
 import { AppChoice } from '../personal-app/personal-project'
 import { studioHomeFile } from '../../shared/studio-home'
 import { imageInventory, readHubImage } from './project-hub-image'
@@ -74,10 +75,7 @@ import type {
 } from '../../shared/ipc/workspace-state'
 import { CompanyWorkspaceService } from '../company-workspace/company-workspace-service'
 import type { WorkspaceStateSetSectionOptions } from '../../shared/ipc/workspace-state'
-import {
-  summarizeWorkspaceConversationSnapshot,
-  safeSerializedLength,
-} from '../../shared/workspace-conversation-diagnostics'
+import { summarizeWorkspaceConversationSnapshot } from '../../shared/workspace-conversation-diagnostics'
 import {
   AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION,
   deriveAgentMessageRawText,
@@ -385,15 +383,15 @@ function sanitizeIncomingConversation(raw: Record<string, unknown>): {
   return { conversation: rest, messageOrder }
 }
 
-function mergeSingleConversation(
+async function mergeSingleConversation(
   conversationId: string,
   currentRaw: Record<string, unknown>,
   incomingRaw: Record<string, unknown>,
   normalizeRedundantRawText: boolean,
-): { conversation: Record<string, unknown>; protected: boolean } {
+): Promise<{ conversation: Record<string, unknown>; protected: boolean }> {
   const { conversation: nextConversation, messageOrder } = sanitizeIncomingConversation(incomingRaw)
   const currentConversation = currentRaw as ConversationShape
-  const mergedMessages = mergeConversationMessages(
+  const mergedMessages = await mergeConversationMessages(
     currentConversation.messages,
     nextConversation.messages,
     normalizeRedundantRawText,
@@ -417,12 +415,12 @@ function mergeSingleConversation(
   }
 }
 
-function mergeConversationMessages(
+async function mergeConversationMessages(
   currentValue: unknown,
   nextValue: unknown,
   normalizeRedundantRawText: boolean,
   messageOrder?: string[],
-): { messages: unknown; protected: boolean; changed: boolean } {
+): Promise<{ messages: unknown; protected: boolean; changed: boolean }> {
   if (!Array.isArray(currentValue) || !Array.isArray(nextValue)) {
     return Array.isArray(currentValue) && !Array.isArray(nextValue)
       ? { messages: currentValue, protected: true, changed: true }
@@ -439,21 +437,21 @@ function mergeConversationMessages(
   }
 
   const seen = new Set<string>()
-  const messages = nextValue.map((message) => {
+  const messages: unknown[] = []
+  for (const message of nextValue) {
     const id = messageId(message)
-    if (!id) return message
-    seen.add(id)
-    const currentMessage = currentById.get(id)
-    if (!currentMessage) return message
+    if (id) seen.add(id)
+    const currentMessage = id && currentById.get(id)
     if (
-      messagePayloadSize(currentMessage, normalizeRedundantRawText) <=
-      messagePayloadSize(message, normalizeRedundantRawText)
-    )
-      return message
-    protectedHistory = true
-    keptFromCurrent = true
-    return currentMessage
-  })
+      currentMessage &&
+      (await messagePayloadSize(currentMessage, normalizeRedundantRawText)) >
+        (await messagePayloadSize(message, normalizeRedundantRawText))
+    ) {
+      protectedHistory = true
+      keptFromCurrent = true
+      messages.push(currentMessage)
+    } else messages.push(message)
+  }
 
   for (const message of currentValue) {
     const id = messageId(message)
@@ -541,18 +539,44 @@ function messageId(value: unknown): string | null {
   return typeof id === 'string' && id ? id : null
 }
 
-function messagePayloadSize(value: unknown, normalizeRedundantRawText: boolean): number {
+// A v1 reply may repeat the visible text in rawText. Compare decoded UTF-16
+// units so escaped and multi-block strings match without rebuilding a large reply.
+async function hasDerivedRawText({ rawText, content }: MessageShape): Promise<boolean> {
+  if (!Array.isArray(content)) return false
+  if (typeof rawText === 'string') {
+    const derived = deriveAgentMessageRawText(content)
+    if (derived !== null) return rawText === derived
+  } else if (!(rawText instanceof ConversationText)) return false
+
+  async function add(hash: ReturnType<typeof createHash>, value: unknown) {
+    if (typeof value === 'string') hash.update(value, 'utf16le')
+    else if (value instanceof ConversationText) {
+      for await (const part of value.parts()) hash.update(decodePart(part), 'utf16le')
+    } else return false
+    return true
+  }
+  const derived = createHash('sha256')
+  for (const block of content) {
+    if (!isPlainObject(block)) return false
+    if (block.type === 'text' && !(await add(derived, block.text))) return false
+    if (block.type === 'thinking' && !(await add(derived, block.thinking))) return false
+  }
+  const raw = createHash('sha256')
+  return (await add(raw, rawText)) && raw.digest().equals(derived.digest())
+}
+
+async function messagePayloadSize(
+  value: unknown,
+  normalizeRedundantRawText: boolean,
+): Promise<number> {
   if (!value || typeof value !== 'object') return 0
   const message = value as MessageShape
-  const derivedRawText = normalizeRedundantRawText
-    ? deriveAgentMessageRawText(message.content)
-    : null
-  return JSON.stringify({
+  return bodyChars({
     rawText:
-      normalizeRedundantRawText && derivedRawText === message.rawText ? undefined : message.rawText,
+      normalizeRedundantRawText && (await hasDerivedRawText(message)) ? undefined : message.rawText,
     content: message.content,
     resources: message.resources,
-  }).length
+  })
 }
 
 function finiteNumberOrNull(value: unknown): number | null {
@@ -2043,8 +2067,16 @@ export class WorkspaceStateService {
     workspaceKey?: string | null,
     ownerKey?: string | null,
     known?: [string, string][],
+    deferText = false,
   ): Promise<WorkspaceStateSnapshot> {
-    const snapshot = await this.readAssembledSnapshot(workspaceKey, ownerKey, true, false, known)
+    const snapshot = await this.readAssembledSnapshot(
+      workspaceKey,
+      ownerKey,
+      true,
+      false,
+      known,
+      deferText,
+    )
     return this.reconcileSnapshot(snapshot)
   }
 
@@ -2059,6 +2091,7 @@ export class WorkspaceStateService {
     diagnoseSelection: boolean,
     indexOnly = false,
     known?: [string, string][],
+    deferText = false,
   ): Promise<WorkspaceStateSnapshot> {
     if (!workspaceKey || !isAbsolute(workspaceKey)) {
       this.assertCentralStateAvailable()
@@ -2086,7 +2119,7 @@ export class WorkspaceStateService {
             indexSnapshot.sections.agentConversations,
             this.getCentralConversationsDirPath(workspaceId),
             null,
-            undefined,
+            { deferText },
             diagnoseSelection ? { workspaceKey, ownerKey, source: 'central' } : undefined,
           )
           const snapshot = withAssembledConversations(indexSnapshot, assembled)
@@ -2133,7 +2166,11 @@ export class WorkspaceStateService {
                     reused: [],
                   }
                 : undefined
-            const readOptions = { allowNullProjectId: local.storage !== 'project', reuse }
+            const readOptions = {
+              allowNullProjectId: local.storage !== 'project',
+              reuse,
+              deferText,
+            }
             const traceSource: WorkspaceRecoveryTraceEntry['source'] =
               local.source === 'empty'
                 ? local.storage === 'project'
@@ -2623,13 +2660,13 @@ export class WorkspaceStateService {
           numberOrZero((existing.conversation as ConversationShape).updatedAt) >
           numberOrZero((rawConv as ConversationShape).updatedAt)
         const merged = existingNewer
-          ? mergeSingleConversation(
+          ? await mergeSingleConversation(
               convId,
               rawConv,
               existing.conversation,
               normalizeRedundantRawText,
             )
-          : mergeSingleConversation(
+          : await mergeSingleConversation(
               convId,
               existing.conversation,
               rawConv,
@@ -2686,8 +2723,8 @@ export class WorkspaceStateService {
           numberOrZero((sourceConv as ConversationShape).updatedAt)
         nextConv = (
           existingNewer
-            ? mergeSingleConversation(convId, sourceConv, existing.conversation, true)
-            : mergeSingleConversation(convId, existing.conversation, sourceConv, true)
+            ? await mergeSingleConversation(convId, sourceConv, existing.conversation, true)
+            : await mergeSingleConversation(convId, existing.conversation, sourceConv, true)
         ).conversation
         nextConv = this.reconcileSingleConversation(convId, nextConv, existing.conversation)
         if (isDeepStrictEqual(existing.conversation, nextConv)) {
@@ -2778,8 +2815,18 @@ export class WorkspaceStateService {
             numberOrZero((existingConv as ConversationShape).updatedAt) >
             numberOrZero((rawConv as ConversationShape).updatedAt)
           const merged = existingNewer
-            ? mergeSingleConversation(convId, rawConv, existingConv, normalizeRedundantRawText)
-            : mergeSingleConversation(convId, existingConv, rawConv, normalizeRedundantRawText)
+            ? await mergeSingleConversation(
+                convId,
+                rawConv,
+                existingConv,
+                normalizeRedundantRawText,
+              )
+            : await mergeSingleConversation(
+                convId,
+                existingConv,
+                rawConv,
+                normalizeRedundantRawText,
+              )
           mergedConversations[convId] = this.reconcileSingleConversation(
             convId,
             merged.conversation,
@@ -3172,7 +3219,10 @@ export class WorkspaceStateService {
 
     for (const [convId, rawNext] of Object.entries(incomingConversations)) {
       if (convId === deleteTargetId || !isPlainObject(rawNext)) continue
-      const existing = await readConversationBody(convDir, convId, projectId, readOptions)
+      const existing = await readConversationBody(convDir, convId, projectId, {
+        ...readOptions,
+        deferText: true,
+      })
       if (
         existing.status === 'ok' &&
         existing.source === 'backup' &&
@@ -3220,7 +3270,7 @@ export class WorkspaceStateService {
 
       let candidateConv: Record<string, unknown>
       if (currentConv && convId !== clearTargetId) {
-        const merged = mergeSingleConversation(
+        const merged = await mergeSingleConversation(
           convId,
           currentConv,
           rawNext,
@@ -4053,8 +4103,8 @@ export class WorkspaceStateService {
       Math.floor(summary.textCharacterCount / 4_096) !==
       Math.floor(previousSummary.textCharacterCount / 4_096)
     if (!regressed && !structuralChange && !crossedTextCheckpoint) return
-    summary.serializedCharacterCount = safeSerializedLength(nextView)
-    previousSummary.serializedCharacterCount = safeSerializedLength(previousView)
+    summary.serializedCharacterCount = bodyChars(nextView)
+    previousSummary.serializedCharacterCount = bodyChars(previousView)
     this.recordRecoveryTrace({
       event: regressed ? 'conversation-write-regression' : 'conversation-write',
       outcome: regressed

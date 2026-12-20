@@ -113,8 +113,37 @@ export const workspaceStateApi: WorkspaceStateApiContract = {
     invokeIpcContract(workspaceStateIpc.resolveLocalWorkspace, workspacePath),
   setActiveLocalWorkspace: (workspacePath, intent) =>
     invokeIpcContract(workspaceStateIpc.setActiveLocalWorkspace, workspacePath, intent),
-  get: (workspacePath, ownerKey, known) =>
-    invokeIpcContract(workspaceStateIpc.get, workspacePath, ownerKey, known),
+  get: async (workspacePath, ownerKey, known) => {
+    const snapshot = await invokeIpcContract(workspaceStateIpc.get, workspacePath, ownerKey, known)
+    const read = snapshot.conversationRead
+    if (!read) return snapshot
+    delete snapshot.conversationRead
+    const slots = new Map<string, string>()
+    for (let sequence = 0; ; sequence++) {
+      const part = await invokeIpcContract(
+        workspaceStateIpc.readConversationChunk,
+        read.token,
+        sequence,
+      )
+      const key = read.token + ':' + part.index
+      slots.set(key, (slots.get(key) ?? '') + part.text)
+      if (part.last) break
+    }
+    if (slots.size !== read.count) throw Error('会话读取不完整')
+    const stack: unknown[] = [snapshot.sections.agentConversations]
+    while (stack.length) {
+      const obj = stack.pop()
+      if (!obj || typeof obj !== 'object') continue
+      for (const [key, value] of Object.entries(obj)) {
+        if (typeof value === 'string' && slots.has(value)) {
+          ;(obj as Record<string, unknown>)[key] = slots.get(value)
+          slots.delete(value)
+        } else if (value && typeof value === 'object') stack.push(value)
+      }
+    }
+    if (slots.size) throw Error('会话字段不匹配')
+    return snapshot
+  },
   setSection: (workspacePath, section, value, ownerKey, options) =>
     invokeIpcContract(
       workspaceStateIpc.setSection,
@@ -122,6 +151,14 @@ export const workspaceStateApi: WorkspaceStateApiContract = {
       section,
       value,
       ownerKey,
+      options,
+    ),
+  saveConversationChunk: (workspacePath, ownerKey, chunk, options) =>
+    invokeIpcContract(
+      workspaceStateIpc.saveConversationChunk,
+      workspacePath,
+      ownerKey,
+      chunk,
       options,
     ),
   clear: (workspacePath, ownerKey) =>

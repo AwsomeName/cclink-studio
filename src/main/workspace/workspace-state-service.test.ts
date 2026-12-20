@@ -1119,6 +1119,42 @@ describe('WorkspaceStateService', () => {
     expect(restored.conversations.conversation.messages[0]).not.toHaveProperty('rawText')
   })
 
+  it('keeps new text when a large legacy reply loses only its redundant rawText', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const text = '文🙂'.repeat(700_000)
+    const save = (legacy: boolean, suffix: string, rawText?: string) =>
+      service.setSection(workspaceA, 'agentConversations', {
+        schemaVersion: legacy ? 1 : 2,
+        conversationOrder: ['c'],
+        conversations: {
+          c: {
+            id: 'c',
+            messages: [
+              {
+                id: 'reply',
+                role: 'assistant',
+                content: [
+                  { type: 'thinking', thinking: 'think' },
+                  { type: 'text', text: text + suffix },
+                ],
+                ...(rawText === undefined ? {} : { rawText }),
+              },
+            ],
+          },
+        },
+      })
+    await save(true, '', 'think' + text)
+    await save(false, 'end')
+    await save(false, '')
+    const section = (await service.getSnapshot(workspaceA)).sections.agentConversations as {
+      conversations: { c: { messages: { content: { text: string }[] }[] } }
+    }
+    const reply = section.conversations.c.messages[0]!
+    expect(reply.content[1]!.text.endsWith('end')).toBe(true)
+    expect(reply).not.toHaveProperty('rawText')
+  })
+
   it('allows only the explicitly targeted conversation history to be cleared or deleted', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()

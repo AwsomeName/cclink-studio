@@ -42,6 +42,15 @@ export interface WorkspaceStateSnapshot {
   conversationFiles?: { versions: [string, string][]; reused: string[] }
 }
 
+export interface ConversationReadPart {
+  index: number
+  text: string
+  last: boolean
+}
+export type WorkspaceReadResult = WorkspaceStateSnapshot & {
+  conversationRead?: { token: string; count: number }
+}
+
 export interface WorkspaceStateSetSectionResult {
   success: boolean
   snapshot?: WorkspaceStateSnapshot
@@ -49,6 +58,19 @@ export interface WorkspaceStateSetSectionResult {
   error?: string
   errorCode?: WorkspaceStatePersistenceFailureCode
 }
+
+export const CONVERSATION_IPC_BYTES = 32 * 1024 * 1024
+export const CONVERSATION_CHUNK_BYTES = 4 * 1024 * 1024
+
+/** Only for a batch containing a single indivisible message. */
+export interface ConversationChunk {
+  transferId: string
+  offset: number
+  totalBytes: number
+  data: Uint8Array
+}
+
+export type ConversationChunkReply = { receivedBytes: number } | WorkspaceStateSetSectionResult
 
 export type WorkspaceStatePersistenceFailureCode =
   | 'agent_conversations_too_large'
@@ -335,6 +357,12 @@ export interface WorkspaceStateApiContract {
     ownerKey?: string | null,
     options?: WorkspaceStateSetSectionOptions,
   ) => Promise<WorkspaceStateSetSectionResult>
+  saveConversationChunk: (
+    workspaceKey: string | null,
+    ownerKey: string | null,
+    chunk: ConversationChunk,
+    options?: WorkspaceStateSetSectionOptions,
+  ) => Promise<ConversationChunkReply>
   clear: (
     workspaceKey?: string | null,
     ownerKey?: string | null,
@@ -418,8 +446,11 @@ export const workspaceStateIpc = {
       ownerKey: string | null | undefined,
       known: [string, string][] | undefined,
     ],
-    WorkspaceStateSnapshot
+    WorkspaceReadResult
   >('workspaceState:get'),
+  readConversationChunk: defineIpcCall<[string, number], ConversationReadPart>(
+    'workspaceState:readConversationChunk',
+  ),
   setSection: defineIpcCall<
     [
       workspaceKey: string | null | undefined,
@@ -430,6 +461,10 @@ export const workspaceStateIpc = {
     ],
     WorkspaceStateSetSectionResult
   >('workspaceState:setSection'),
+  saveConversationChunk: defineIpcCall<
+    [string | null, string | null, ConversationChunk, WorkspaceStateSetSectionOptions | undefined],
+    ConversationChunkReply
+  >('workspaceState:saveConversationChunk'),
   clear: defineIpcCall<
     [workspaceKey: string | null | undefined, ownerKey: string | null | undefined],
     { success: boolean; error?: string }

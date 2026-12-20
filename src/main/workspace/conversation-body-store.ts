@@ -1,11 +1,18 @@
+import {
+  projectBody,
+  writeProjectedBody,
+  readConversationJson,
+  ConversationText,
+  bodyChars,
+} from './conversation-json-file'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import {
   appendFile,
+  open,
   truncate,
   copyFile,
   mkdir,
-  readFile,
   readdir,
   stat,
   rename,
@@ -65,6 +72,7 @@ export interface ReadAllConversationsResult {
 }
 
 export interface ReadConversationOptions {
+  deferText?: boolean
   allowNullProjectId?: boolean
   reuse?: {
     known: Map<string, string>
@@ -120,13 +128,26 @@ export async function writeConversationBody(
   }
 
   await mkdir(dirPath, { recursive: true })
-  const serialized = JSON.stringify(payload)
+  const projection = projectBody(payload)
+  const stream =
+    projection.fields.some((field) => field instanceof ConversationText) ||
+    projection.fields.reduce(
+      (size, field) => size + (typeof field === 'string' ? field.length : 0),
+      0,
+    ) >
+      1024 * 1024
+  const serialized = stream
+    ? ''
+    : projection.fields.length
+      ? JSON.stringify(payload)
+      : projection.skeleton
   try {
     // On copy-on-write volumes keep unchanged history blocks in the private
     // clone. Compare bytes of the actual clone, never offsets from a stale read.
     // Darwin libuv rejects FICLONE_FORCE. Request best-effort cloning there;
     // a normal copy still provides an isolated staging file on other volumes.
     const cloned =
+      !stream &&
       serialized.length >= 512 * 1024 &&
       (await copyFile(
         primaryPath,
@@ -142,8 +163,11 @@ export async function writeConversationBody(
       cloned ? tempPath : primaryPath,
       conversationId,
       cloned,
+      true,
     )
-    if (cloned && current.status === 'ok' && current.bytes) {
+    if (stream) {
+      await writeProjectedBody(tempPath, projection)
+    } else if (cloned && current.status === 'ok' && current.bytes) {
       const next = Buffer.from(serialized)
       const block = 64 * 1024
       let offset = 0
@@ -301,7 +325,12 @@ async function readConversationFilePair(
   expectedConversationId?: string,
   options?: ReadConversationOptions,
 ): Promise<ReadConversationBodyResult> {
-  const primary = await readRawConversationFile(primaryPath, expectedConversationId)
+  const primary = await readRawConversationFile(
+    primaryPath,
+    expectedConversationId,
+    false,
+    options?.deferText,
+  )
   if (primary.status === 'ok') {
     if (!matchesProjectId(primary.value.projectId, expectedProjectId, options)) {
       return { status: 'ignored' }
@@ -316,7 +345,12 @@ async function readConversationFilePair(
     }
   }
 
-  const backup = await readRawConversationFile(`${primaryPath}.bak`, expectedConversationId)
+  const backup = await readRawConversationFile(
+    `${primaryPath}.bak`,
+    expectedConversationId,
+    false,
+    options?.deferText,
+  )
   if (backup.status === 'ok') {
     if (!matchesProjectId(backup.value.projectId, expectedProjectId, options)) {
       return { status: 'ignored' }
@@ -362,18 +396,31 @@ export function assembledCharacterCount(section: {
     extra += length - 4 // null in the envelope
     return [id, null]
   })
-  return JSON.stringify({ ...section, conversations: Object.fromEntries(entries) }).length + extra
+  return bodyChars({ ...section, conversations: Object.fromEntries(entries) }) + extra
 }
 
 async function readRawConversationFile(
   filePath: string,
   expectedConversationId?: string,
   keepBytes = false,
+  deferText = false,
 ): Promise<RawFileReadResult> {
   try {
-    const buffer = await readFile(filePath)
-    const raw = buffer.toString('utf-8')
-    const parsed = JSON.parse(raw) as unknown
+    const handle = await open(filePath, 'r')
+    let buffer: Buffer | undefined
+    let raw: string | undefined
+    let parsed: unknown
+    try {
+      if ((await handle.stat()).size > 8 * 1024 * 1024) {
+        parsed = await readConversationJson(handle, filePath, deferText)
+      } else {
+        buffer = await handle.readFile()
+        raw = buffer.toString('utf-8')
+        parsed = JSON.parse(raw)
+      }
+    } finally {
+      await handle.close()
+    }
     if (!isPlainObject(parsed)) {
       return { status: 'invalid', error: new Error('会话文件格式无效') }
     }
@@ -395,7 +442,7 @@ async function readRawConversationFile(
         conversationId: candidate.conversationId,
         projectId: candidate.projectId,
       }).slice(0, -1) + ',"conversation":'
-    if (raw.startsWith(prefix) && raw.endsWith('}}'))
+    if (raw && raw.startsWith(prefix) && raw.endsWith('}}'))
       bodyLengths.set(candidate.conversation, raw.length - prefix.length - 1)
     return {
       status: 'ok',

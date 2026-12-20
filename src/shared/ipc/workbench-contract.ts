@@ -31,6 +31,8 @@ import { projectOpsIpc } from './project-ops'
 import { inboxRequest, type InboxResult } from '../wechat-inbox'
 import { wechatIpc, type WechatConvertResult } from './wechat'
 import {
+  CONVERSATION_CHUNK_BYTES,
+  CONVERSATION_IPC_BYTES,
   workspaceStateIpc,
   type ActiveLocalWorkspaceResult,
   type WorkspaceStatePersistenceFailureCode,
@@ -145,7 +147,7 @@ export const workspaceStateSectionSchema = z.enum([
 ])
 export const workspaceStateValueSchema = boundedJsonValueSchema(5 * 1024 * 1024, '工作空间状态')
 export const workspaceStateConversationValueSchema = boundedJsonValueSchema(
-  32 * 1024 * 1024,
+  CONVERSATION_IPC_BYTES,
   'Agent 会话状态',
 ).superRefine((value, context) => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return
@@ -171,6 +173,41 @@ export const workspaceStateConversationValueSchema = boundedJsonValueSchema(
     }
   }
 })
+
+const conversationChunkSchema = z
+  .object({
+    transferId: z.string().uuid(),
+    offset: z.number().int().min(0).safe().multipleOf(CONVERSATION_CHUNK_BYTES),
+    totalBytes: z.number().int().gt(CONVERSATION_IPC_BYTES).safe(),
+    data: z.instanceof(Uint8Array),
+  })
+  .strict()
+  .refine(
+    ({ offset, totalBytes, data }) =>
+      data.byteLength > 0 &&
+      data.byteLength === Math.min(CONVERSATION_CHUNK_BYTES, totalBytes - offset) &&
+      data.buffer.byteLength === data.byteLength,
+  )
+
+// The transport has already checked individual string fragments. Apply all
+// normal limits to the remaining structure before binding file-backed strings.
+export function parseAssembledConversation(value: unknown): unknown {
+  const snapshot = workspaceStateConversationValueSchema.parse(value) as {
+    conversations?: Record<string, { id?: unknown; messages?: unknown[] }>
+  } | null
+  if (!snapshot?.conversations || typeof snapshot.conversations !== 'object')
+    throw Error('会话分块结构无效')
+  const entries = Object.entries(snapshot?.conversations ?? {})
+  if (!snapshot || entries.length !== 1) throw Error('会话分块必须属于单个会话')
+  const [id, conversation] = entries[0]!
+  const messages = conversation?.messages
+  if (!id || conversation?.id !== id || !Array.isArray(messages) || messages.length !== 1)
+    throw Error('会话分块必须包含单条消息')
+  const message = messages[0] as { id?: unknown; content?: unknown } | null
+  if (typeof message?.id !== 'string' || !message.id || !Array.isArray(message.content))
+    throw Error('会话分块消息无效')
+  return snapshot
+}
 
 /** The one-time 同步 choice of an ordinary project on this computer: only 暂不同步 is recorded. */
 const projectSyncChoiceValueSchema = z
@@ -409,6 +446,9 @@ export const workspaceStateIpcContracts = {
       ),
     rejectAsync,
   ),
+  readConversationChunk: bindIpcParser(workspaceStateIpc.readConversationChunk, (args) =>
+    ipcArgs(z.string().uuid().parse(args[0]), z.number().int().nonnegative().safe().parse(args[1])),
+  ),
   setSection: bindIpcParser(
     workspaceStateIpc.setSection,
     (args) => {
@@ -441,6 +481,21 @@ export const workspaceStateIpcContracts = {
         error instanceof WorkspaceStateWriteContractError
           ? error.errorCode
           : 'workspace_flush_failed',
+    }),
+  ),
+  saveConversationChunk: bindIpcParser(
+    workspaceStateIpc.saveConversationChunk,
+    (args) =>
+      ipcArgs(
+        workspaceStateWorkspaceKeySchema.parse(args[0]) ?? null,
+        workspaceStateOwnerKeySchema.parse(args[1]) ?? null,
+        conversationChunkSchema.parse(args[2]),
+        workspaceStateSetSectionOptionsSchema.parse(args[3]),
+      ),
+    async (): Promise<WorkspaceStateSetSectionResult> => ({
+      success: false,
+      errorCode: 'workspace_flush_failed',
+      error: '会话分块参数无效',
     }),
   ),
   clear: bindIpcParser(

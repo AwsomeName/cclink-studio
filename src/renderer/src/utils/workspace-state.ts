@@ -1,7 +1,11 @@
-import type {
-  WorkspaceStatePersistenceFailureCode,
-  WorkspaceStateSection,
-  WorkspaceStateSetSectionOptions,
+import { conversationJsonParts } from '@shared/conversation-json'
+import {
+  CONVERSATION_CHUNK_BYTES,
+  CONVERSATION_IPC_BYTES,
+  type WorkspaceStatePersistenceFailureCode,
+  type WorkspaceStateSection,
+  type WorkspaceStateSetSectionOptions,
+  type WorkspaceStateSetSectionResult,
 } from '@shared/ipc/workspace-state'
 import type { WorkspaceRef } from '../../../shared/workspace-ref'
 import { workspaceRefKey } from '../../../shared/workspace-ref'
@@ -10,6 +14,7 @@ import { RENDERER_WORK_SECTION_SERIALIZE_PREFIX } from '@shared/runtime-lag'
 import { recordRendererWork } from '../features/diagnostics/renderer-work-stats'
 import {
   buildConversationSaveBatches,
+  type AgentConversationSaveBatch,
   type ConversationSaveBatchLimits,
 } from '../features/agent-conversations/conversation-save-batches'
 import type { AgentConversationWorkspaceSnapshot } from '../features/agent-conversations/conversation-workspace-state'
@@ -258,6 +263,75 @@ export function persistWorkspaceSectionNow(
   }
 }
 
+function* encodeConversation(batch: AgentConversationSaveBatch): Generator<Uint8Array> {
+  const encoder = new TextEncoder()
+  let block = new Uint8Array(CONVERSATION_CHUNK_BYTES)
+  let used = 0
+  for (const piece of conversationJsonParts(batch)) {
+    const input = encoder.encode(piece)
+    for (let i = 0; i < input.length; ) {
+      const count = Math.min(input.length - i, block.length - used)
+      block.set(input.subarray(i, i + count), used)
+      i += count
+      used += count
+      if (used === block.length) {
+        yield block
+        block = new Uint8Array(CONVERSATION_CHUNK_BYTES)
+        used = 0
+      }
+    }
+  }
+  if (used) yield block.slice(0, used)
+}
+
+async function saveConversationBatch(
+  request: SectionWriteRequest,
+  batch: AgentConversationSaveBatch,
+  options?: WorkspaceStateSetSectionOptions,
+): Promise<WorkspaceStateSetSectionResult> {
+  const { workspaceKey, ownerKey, section } = request
+  const api = window.cclinkStudio.workspaceState
+  const start = performance.now()
+  const conversations = Object.values(batch.conversations)
+  // Only a single indivisible message can exceed the ordinary batch budget.
+  let totalBytes = 0
+  if (conversations.length === 1 && conversations[0]?.messages.length === 1) {
+    const encoder = new TextEncoder()
+    for (const piece of conversationJsonParts(batch)) totalBytes += encoder.encode(piece).length
+  }
+  if (totalBytes <= CONVERSATION_IPC_BYTES) {
+    const normalized = normalizeWorkspaceStateValue(batch, section)
+    return options
+      ? api.setSection(workspaceKey, section, normalized, ownerKey, options)
+      : api.setSection(workspaceKey, section, normalized, ownerKey)
+  }
+  recordRendererWork(
+    `${RENDERER_WORK_SECTION_SERIALIZE_PREFIX}${section}`,
+    performance.now() - start,
+    totalBytes / 1024,
+  )
+  const transferId = crypto.randomUUID()
+  let offset = 0
+  for (const data of encodeConversation(batch)) {
+    const end = offset + data.length
+    const last = end === totalBytes
+    const reply = await api.saveConversationChunk(
+      workspaceKey,
+      ownerKey,
+      { transferId, offset, totalBytes, data },
+      last ? options : undefined,
+    )
+    if ('receivedBytes' in reply) {
+      if (!last && reply.receivedBytes === end) {
+        offset = end
+        continue
+      }
+    } else if (!reply.success || last) return reply
+    throw Error('会话分块确认不完整')
+  }
+  throw Error('会话分块未完成')
+}
+
 async function executeAgentConversationBatches(
   request: SectionWriteRequest,
   allowDelta = true,
@@ -325,21 +399,7 @@ async function executeAgentConversationBatches(
         : undefined
 
     try {
-      const normalizedBatch = normalizeWorkspaceStateValue(batch, request.section)
-      const result = batchOptions
-        ? await window.cclinkStudio.workspaceState.setSection(
-            request.workspaceKey,
-            request.section,
-            normalizedBatch,
-            request.ownerKey,
-            batchOptions,
-          )
-        : await window.cclinkStudio.workspaceState.setSection(
-            request.workspaceKey,
-            request.section,
-            normalizedBatch,
-            request.ownerKey,
-          )
+      const result = await saveConversationBatch(request, batch, batchOptions)
       if (
         !result.success &&
         allowDelta &&

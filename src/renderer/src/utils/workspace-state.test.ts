@@ -20,7 +20,11 @@ import {
 import { AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION } from '@shared/agent-conversation-persistence'
 import { createAgentConversationState } from '../features/agent-conversations/conversation-state'
 import { buildAgentConversationWorkspaceSnapshot } from '../features/agent-conversations/conversation-workspace-state'
-import { utf8ByteLength } from '../features/agent-conversations/conversation-save-batches'
+import {
+  markConversationDelta,
+  utf8ByteLength,
+} from '../features/agent-conversations/conversation-save-batches'
+import { CONVERSATION_CHUNK_BYTES, type ConversationChunk } from '@shared/ipc/workspace-state'
 
 afterEach(() => {
   setConversationSaveBatchLimitsForTests(undefined)
@@ -431,6 +435,59 @@ describe('workspace-state utils', () => {
         includeIds ? { includeConversationIds: new Set(includeIds) } : undefined,
       )
     }
+
+    it('单条工具结果超过 32 MiB 时分块传输，未确认末块不能算作保存成功', async () => {
+      const snapshot = snapshotForIds(['c1'])
+      const conversation = snapshot.conversations.c1!
+      const old = conversation.messages.slice()
+      const result = '图🙂'.repeat(5_000_000)
+      conversation.messages.push({
+        id: 'large',
+        role: 'assistant',
+        timestamp: 4000,
+        content: [{ type: 'tool_result', tool_use_id: 'call', content: result }],
+      })
+      markConversationDelta(conversation, conversation.messages, () => old)
+      const setSection = vi.fn()
+      let retry = false
+      let firstTransfer = ''
+      const parts: Uint8Array[] = []
+      async function saveConversationChunk(
+        workspace: string,
+        owner: string,
+        chunk: ConversationChunk,
+      ) {
+        expect([workspace, owner]).toEqual(['/workspace/a', 'owner'])
+        expect(chunk.data.length).toBeLessThanOrEqual(CONVERSATION_CHUNK_BYTES)
+        const receivedBytes = chunk.offset + chunk.data.length
+        if (!retry) {
+          firstTransfer = chunk.transferId
+          return { receivedBytes }
+        }
+        expect(chunk.transferId).not.toBe(firstTransfer)
+        expect(chunk.offset).toBe(parts.length * CONVERSATION_CHUNK_BYTES)
+        parts.push(chunk.data)
+        if (receivedBytes < chunk.totalBytes) return { receivedBytes }
+        return { success: true }
+      }
+      vi.stubGlobal('window', {
+        cclinkStudio: { workspaceState: { setSection, saveConversationChunk } },
+      })
+      const write = () =>
+        persistWorkspaceSectionNow('agentConversations', snapshot, '/workspace/a', 'owner')
+      await expect(write()).rejects.toMatchObject({ failedConversationIds: ['c1'] })
+      retry = true
+      await write()
+      expect(setSection).not.toHaveBeenCalled()
+      const decoder = new TextDecoder('utf-8', { fatal: true })
+      const json =
+        parts.map((part) => decoder.decode(part, { stream: true })).join('') + decoder.decode()
+      const restored = JSON.parse(json).conversations.c1
+      expect(restored.messageDelta).toBe(true)
+      expect(restored.messageOrder).toEqual(['msg-c1', 'large'])
+      expect(restored.messages.length).toBe(1)
+      expect(restored.messages[0].content[0].content === result).toBe(true)
+    }, 20_000)
 
     it('多批写入中间某批失败时继续写后续批，并抛出带 failedConversationIds 的错误', async () => {
       const snapshot = snapshotForIds(['c1', 'c2', 'c3'])
