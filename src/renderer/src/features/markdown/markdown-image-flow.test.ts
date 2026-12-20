@@ -7,6 +7,7 @@ import { parseMarkdownEditorDocument } from './markdown-editor-document'
 import { inspectMarkdownEditorBeforeSave } from './markdown-save-guard'
 import {
   insertMarkdownImage,
+  trackMarkdownImageInsertion,
   moveMarkdownImage,
   splitAfterSelectedImage,
 } from './markdown-image-flow'
@@ -57,6 +58,53 @@ afterEach(() => {
 })
 
 describe('Markdown image flow', () => {
+  it('tracks queued paste events together across earlier edits without moving the live caret', () => {
+    load('前段\n\n末段')
+    editor.commands.setTextSelection(5)
+    const first = trackMarkdownImageInsertion(editor)
+    const second = trackMarkdownImageInsertion(editor)
+    try {
+      editor.view.dispatch(editor.state.tr.insertText('新', 1))
+      editor.commands.setTextSelection(2)
+      expect(first.insert('/a.png', 'a.png')).toBe(true)
+      expect(first.insert('/b.png', 'b.png')).toBe(true)
+      expect(second.insert('/c.png', 'c.png')).toBe(true)
+      expect(editor.state.selection.from).toBe(2)
+      expect(reopen().trim()).toBe('新前段\n\n![a.png](a.png)![b.png](b.png)![c.png](c.png)末段')
+    } finally {
+      first.dispose()
+      second.dispose()
+    }
+  })
+
+  it('does not overwrite replacement text when the original selection was edited', () => {
+    load('保留文字')
+    editor.commands.setTextSelection({ from: 1, to: 5 })
+    const anchor = trackMarkdownImageInsertion(editor)
+    try {
+      editor.view.dispatch(editor.state.tr.insertText('已改动'))
+      expect(anchor.insert('/a.png', 'a.png')).toBe(false)
+      expect(editor.state.doc.textContent).toBe('已改动')
+    } finally {
+      anchor.dispose()
+    }
+  })
+
+  it('appends a delayed batch to its selected figure even after moving the caret', () => {
+    load(sized + '\n\n说明')
+    selectImage(0)
+    const anchor = trackMarkdownImageInsertion(editor)
+    try {
+      editor.commands.setTextSelection(3)
+      expect(anchor.insert('/a.png', 'a.png')).toBe(true)
+      expect(anchor.insert('/c.png', 'c.png')).toBe(true)
+      expect(editor.state.selection.$from.parent.textContent).toBe('说明')
+      expect(reopen().trim()).toBe(sized + '![a.png](a.png)![c.png](c.png)\n\n说明')
+    } finally {
+      anchor.dispose()
+    }
+  })
+
   it('keeps the title through resize, drag, reopen and clearing the width', () => {
     load('![甲](a.png "春 & 秋")\n\n' + sized)
     editor.view.dispatch(editor.state.tr.setNodeAttribute(imagePosition(0), 'width', 208))

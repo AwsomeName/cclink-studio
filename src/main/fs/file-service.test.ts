@@ -951,6 +951,33 @@ describe('FileService', () => {
     expect(inspection.orphanAssets).toEqual(['orphan.png'])
   })
 
+  it('rebases loose images and links on Save As even without a managed asset directory', async () => {
+    const service = createFileService()
+    const sourcePath = join(tempDir, 'note.md')
+    const targetPath = join(tempDir, 'sub', 'new.md')
+    await mkdir(join(tempDir, 'images'))
+    await writeFile(join(tempDir, 'images', 'a.png'), 'picture')
+    await writeFile(join(tempDir, 'link.md'), 'link')
+    const content = [
+      '![甲](./images/a.png) <img src="images/a.png" alt="乙" width="180">',
+      '[正文](./link.md?tab=1#part)',
+      '[定义]: ./link.md',
+      '![网络](https://example.org/a.png) [锚点](#here)',
+      '\x60![示例](./images/a.png)\x60',
+    ].join('\n\n')
+    await writeFile(sourcePath, content)
+    const copy = await service.saveMarkdownDocumentAs({ sourcePath, targetPath, content })
+    expect(copy.copiedAssets).toBe(0)
+    expect(await readFile(targetPath, 'utf8')).toBe(
+      content
+        .replace('./images/', '../images/')
+        .replace('src="images/', 'src="../images/')
+        .replaceAll('./link.md', '../link.md'),
+    )
+    expect((await service.inspectMarkdownDocument(targetPath)).missingAssets).toEqual([])
+    expect(await readFile(sourcePath, 'utf8')).toBe(content)
+  })
+
   it('keeps sized and plain images linked across Save As, rename and resource inspection', async () => {
     const service = createFileService()
     const sourcePath = join(tempDir, 'note.md')

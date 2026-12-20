@@ -75,6 +75,30 @@ describe('saveEditorAs', () => {
     expect(useEditorStore.getState().files['/p/a.md']).toBeUndefined()
   })
 
+  it('does not carry an unresolved original conflict into a new copy', async () => {
+    useEditorStore.setState({
+      files: {
+        '/p/a.md': {
+          ...file('local', true),
+          externalContent: 'external',
+          externalHash: 'external-hash',
+          error: '文件已被外部修改',
+        },
+      },
+    })
+    disk['/p/a.md'] = 'external'
+    pick('/p/copy.md')
+    expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(true)
+    expect(useEditorStore.getState().files['/p/copy.md']).toMatchObject({
+      currentContent: 'local',
+      externalContent: undefined,
+      externalHash: undefined,
+      dirty: false,
+      error: undefined,
+    })
+    expect(disk['/p/a.md']).toBe('external')
+  })
+
   it('changes nothing when cancelled', async () => {
     showSaveDialog.mockResolvedValue({ canceled: true, filePath: '' })
     expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(false)

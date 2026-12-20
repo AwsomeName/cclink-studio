@@ -3,6 +3,7 @@ import { Extension, type Editor } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import { Fragment, Slice } from '@tiptap/pm/model'
 import { Plugin } from '@tiptap/pm/state'
+import { normalizePastedMarkdownTables } from './markdown-table-paste'
 import { analyzeEditableMarkdown, hasMarkdownClipboardBlock } from './markdown-codec'
 import {
   parseMarkdownEditorDocument,
@@ -81,6 +82,7 @@ export const MarkdownClipboard = Extension.create({
     const readText = async () => navigator.clipboard.readText()
     let held: { inserted: boolean } | undefined
     let request: typeof held
+    const invalidTable = new Slice(Fragment.empty, 0, 0)
     let menuText: string | undefined
     let expiry: ReturnType<typeof setTimeout>
     return [
@@ -92,6 +94,21 @@ export const MarkdownClipboard = Extension.create({
           },
         }),
         props: {
+          transformPasted(slice) {
+            return normalizePastedMarkdownTables(slice) ?? invalidTable
+          },
+          handleDrop(_view, _event, slice) {
+            if (slice !== invalidTable) return false
+            useToastStore.getState().show('合并表格过大或单元格重叠，请先取消合并', 'error')
+            return true
+          },
+          handlePaste(_view, _event, slice) {
+            if (slice !== invalidTable) return false
+            useToastStore
+              .getState()
+              .show('合并表格过大或单元格重叠，请分段粘贴或先取消合并', 'error')
+            return true
+          },
           handleDOMEvents: {
             keydown: (view, event) => {
               if (

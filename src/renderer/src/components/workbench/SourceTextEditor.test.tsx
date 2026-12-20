@@ -3,6 +3,7 @@ import React, { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { syntaxTree } from '@codemirror/language'
 import { undoDepth, redoDepth } from '@tiptap/pm/history'
+import { closeTabWithDraftPolicy } from '../../utils/close-tab'
 import { createWorkbenchCommands } from '../../bootstrap/commands/workbench-commands'
 import { startMarkdownAutosave } from '../../features/markdown/markdown-autosave'
 import type { Editor } from '@tiptap/core'
@@ -527,6 +528,133 @@ it.each(['conflict banner', 'clean external change'])(
     expect(ed.state.doc.textContent).toBe(disk)
   },
 )
+
+async function delayedImagePaste() {
+  const path = '/notes/import.md'
+  disk = '开头\n\n重要说明'
+  vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
+  let finish!: () => void
+  let fail!: (reason: Error) => void
+  const pending = new Promise<{ path: string; relativePath: string }>((resolve, reject) => {
+    finish = () =>
+      resolve({ path: '/notes/import.assets/a.png', relativePath: 'import.assets/a.png' })
+    fail = reject
+  })
+  window.cclinkStudio.fs.saveDocumentAsset = vi.fn().mockReturnValue(pending)
+  await mount(path)
+  const ed = richEditor()
+  await act(async () => {
+    ed.commands.setTextSelection(1)
+    const file = new File(['x'], 'a.png', { type: 'image/png' })
+    Object.defineProperty(file, 'arrayBuffer', { value: async () => new ArrayBuffer(1) })
+    const event = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'clipboardData', {
+      value: { files: [file], types: ['Files'], getData: () => '', items: [] },
+    })
+    ed.view.dom.dispatchEvent(event)
+  })
+  expect(window.cclinkStudio.fs.saveDocumentAsset).toHaveBeenCalled()
+  return { ed, path, finish, fail }
+}
+
+it('keeps later selected text and inserts at the original paste position before saving', async () => {
+  const { ed, finish } = await delayedImagePaste()
+  let saving: Promise<boolean | void> | boolean | void
+  await act(async () => {
+    ed.commands.insertContentAt(1, '继续输入')
+    const end = ed.state.doc.content.size - 1
+    ed.commands.setTextSelection({ from: end - 4, to: end })
+    saving = getEditorContextSurface(tabId)!.save!()
+  })
+  expect(save).not.toHaveBeenCalled()
+  await act(async () => {
+    finish()
+    await saving
+  })
+  expect(disk).toBe('![a.png](import.assets/a.png)继续输入开头\n\n重要说明')
+  expect(
+    ed.state.selection.content().content.textBetween(0, ed.state.selection.content().content.size),
+  ).toBe('重要说明')
+})
+
+it('finishes pending image imports before switching to source', async () => {
+  const { ed, path, finish } = await delayedImagePaste()
+  await act(async () => host.querySelector<HTMLButtonElement>('.markdown-mode-toggle')!.click())
+  expect(ed.isDestroyed).toBe(false)
+  await act(async () => {
+    finish()
+    await import('../../features/markdown/markdown-source-pane')
+  })
+  expect(useTabStore.getState().tabs[0].editorPresentation).toBe('source')
+  expect(useEditorStore.getState().files[path].currentContent).toContain('import.assets/a.png')
+})
+
+it('waits for a pending image before treating a clean tab as safe to close', async () => {
+  const { finish } = await delayedImagePaste()
+  const dialog = vi.fn().mockResolvedValue({ response: 0 })
+  Object.assign(window.cclinkStudio, { dialog: { showMessageBox: dialog } })
+  let closing!: Promise<boolean>
+  await act(async () => {
+    closing = closeTabWithDraftPolicy(tabId)
+  })
+  expect(useTabStore.getState().tabs).toHaveLength(1)
+  await act(async () => {
+    finish()
+    expect(await closing).toBe(true)
+  })
+  expect(dialog).toHaveBeenCalledOnce()
+  expect(disk).toContain('import.assets/a.png')
+})
+
+it('does not report a successful save on a failed import or lock later saves', async () => {
+  const { ed, path, fail } = await delayedImagePaste()
+  await act(async () => {
+    const saving = useEditorStore.getState().saveFile(path)
+    fail(new Error('图片写入失败'))
+    await expect(saving).rejects.toThrow('图片写入失败')
+  })
+  expect(save).not.toHaveBeenCalled()
+  await act(async () => {
+    ed.commands.insertContentAt(1, '新')
+    await getEditorContextSurface(tabId)!.save!()
+  })
+  expect(disk).toBe('新开头\n\n重要说明')
+})
+
+it('rejects an excessive pasted span without replacing the selected text', async () => {
+  disk = '需要保留'
+  await mount('/notes/huge.md')
+  const ed = richEditor()
+  await act(async () => {
+    ed.commands.selectAll()
+    ed.view.pasteHTML(
+      '<table><tr><td colspan="99999999">异常</td></tr></table>',
+      new Event('paste') as ClipboardEvent,
+    )
+  })
+  expect(ed.state.doc.textContent).toBe(disk)
+})
+
+it('expands pasted rowspan and colspan before save and keeps cell line breaks on reopen', async () => {
+  disk = '开头\n\n结尾'
+  await mount('/notes/table.md')
+  const ed = richEditor()
+  const html =
+    '<table><tr><th>A</th><th>B</th><th>C</th></tr><tr><td rowspan="2">甲</td><td colspan="2">乙<br>丙</td></tr><tr><td>丁</td><td>戊</td></tr></table>'
+  await act(async () => {
+    ed.commands.setTextSelection(3)
+    ed.view.pasteHTML(html, new Event('paste') as ClipboardEvent)
+    await getEditorContextSurface(tabId)!.save?.()
+  })
+  const cells = () => Array.from(host.querySelectorAll('.tiptap td'), (td) => td.textContent)
+  expect(cells()).toEqual(['甲', '乙丙', '', '', '丁', '戊'])
+  expect(disk).toContain('乙<br>丙')
+  await act(async () => {
+    await mount('/notes/table-reopened.md')
+  })
+  expect(cells()).toEqual(['甲', '乙丙', '', '', '丁', '戊'])
+  expect(richEditor().state.doc.lastChild?.textContent).toBe('结尾')
+})
 
 it.each(['menu', 'keyboard'])(
   'only cuts an unchanged image after %s clipboard success',
