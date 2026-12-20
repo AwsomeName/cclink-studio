@@ -1,0 +1,2096 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Studio Topbar Redesign — agy</title>
+<style>
+  :root {
+    --page-bg: #0b0d12;
+    --page-grid: rgba(255, 255, 255, 0.028);
+
+    /* Workbench surface tokens */
+    --bar-row1-top: #1f232a;
+    --bar-row1-bot: #191c22;
+    --bar-row2: #12151b;
+    --well-bg: rgba(7, 9, 13, 0.52);
+    --well-border: rgba(255, 255, 255, 0.075);
+
+    /* Text & icons */
+    --text-primary: #edf2f8;
+    --text-secondary: #adb7c6;
+    --text-muted: #768295;
+    --text-faint: #535e70;
+
+    /* Accents (disciplined) */
+    --accent: #5ea8ff;
+    --accent-bright: #8ac2ff;
+    --accent-bg: rgba(94, 168, 255, 0.14);
+    --accent-border: rgba(112, 178, 255, 0.34);
+
+    --emerald: #38c976;
+    --emerald-soft: rgba(56, 201, 118, 0.14);
+    --amber: #eab354;
+    --amber-soft: rgba(234, 179, 84, 0.14);
+
+    /* Hairlines */
+    --hairline: rgba(255, 255, 255, 0.07);
+    --hairline-strong: rgba(255, 255, 255, 0.12);
+
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    min-height: 100%;
+    background-color: var(--page-bg);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  body {
+    background-image:
+      radial-gradient(ellipse 70% 45% at 50% 0%, rgba(74, 126, 210, 0.10), transparent 70%),
+      linear-gradient(to right, var(--page-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--page-grid) 1px, transparent 1px);
+    background-size: 100% 100%, 28px 28px, 28px 28px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 40px 24px 56px;
+  }
+
+  /* Presentation shell */
+  .canvas {
+    width: 100%;
+    max-width: 820px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+  }
+
+  .meta-header {
+    width: 100%;
+    max-width: 668px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .brand-tag {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  .brand-mark {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: linear-gradient(145deg, #252b36, #171b22);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    display: grid;
+    place-items: center;
+    color: var(--accent-bright);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  .brand-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    letter-spacing: 0.01em;
+  }
+
+  .brand-sub {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+  }
+
+  .toolbar-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .width-switch {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid var(--hairline);
+    gap: 2px;
+  }
+
+  .width-btn, .reset-btn {
+    height: 24px;
+    padding: 0 8px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    cursor: pointer;
+    transition: background 140ms ease, color 140ms ease;
+  }
+
+  .width-btn:hover, .reset-btn:hover {
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .width-btn.active {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text-primary);
+  }
+
+  .reset-btn {
+    font-family: var(--font-sans);
+    border: 1px solid var(--hairline);
+    background: rgba(255, 255, 255, 0.025);
+    padding: 0 9px;
+  }
+
+  /* Stage mount holding the exact #preview */
+  .stage-wrap {
+    position: relative;
+    padding: 20px;
+    border-radius: 16px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.032) 0%, rgba(255, 255, 255, 0.012) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.075);
+    box-shadow:
+      0 24px 64px rgba(0, 0, 0, 0.58),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .preview-frame {
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.09),
+      0 14px 36px rgba(0, 0, 0, 0.55);
+    transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* =========================================================
+     CORE REDESIGN COMPONENT: #preview (default 628px x 96px)
+     ========================================================= */
+  #preview {
+    width: 628px;
+    height: 96px;
+    display: flex;
+    flex-direction: column;
+    background: var(--bar-row2);
+    user-select: none;
+    position: relative;
+    transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Row 1: Primary Workbench Instrument Bar (50px) */
+  .topbar-row1 {
+    height: 50px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: linear-gradient(180deg, var(--bar-row1-top) 0%, var(--bar-row1-bot) 100%);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.065);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+    flex-shrink: 0;
+  }
+
+  /* Left cluster: Symmetrical Workspace Capsules (Bot + Chat) */
+  .workspace-cluster {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .capsule {
+    height: 30px;
+    padding: 2px;
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    border-radius: 9px;
+    background: var(--well-bg);
+    border: 1px solid var(--well-border);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.38);
+  }
+
+  .cap-sep {
+    width: 1px;
+    height: 13px;
+    background: rgba(255, 255, 255, 0.075);
+    margin: 0 1px;
+    flex-shrink: 0;
+    transition: opacity 140ms ease;
+  }
+
+  .cap-btn {
+    height: 24px;
+    border: 1px solid transparent;
+    border-radius: 6.5px;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    cursor: pointer;
+    position: relative;
+    transition:
+      background 140ms ease,
+      color 140ms ease,
+      border-color 140ms ease,
+      box-shadow 140ms ease,
+      transform 90ms ease;
+    white-space: nowrap;
+  }
+
+  .cap-btn:active {
+    transform: translateY(0.5px);
+  }
+
+  .cap-btn.icon-only {
+    width: 26px;
+    padding: 0;
+  }
+
+  .cap-btn.add-btn {
+    width: 24px;
+    padding: 0;
+    color: #7c889b;
+  }
+
+  .cap-btn.panel-tab {
+    padding: 0 8px 0 7px;
+    color: var(--text-secondary);
+  }
+
+  .cap-btn:hover {
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.065);
+  }
+
+  .cap-btn.is-active {
+    color: #f2f7ff;
+    background: linear-gradient(180deg, rgba(84, 152, 245, 0.24) 0%, rgba(56, 114, 204, 0.16) 100%);
+    border-color: rgba(114, 178, 255, 0.34);
+    box-shadow:
+      inset 0 1px 0 rgba(196, 224, 255, 0.16),
+      0 1px 2px rgba(0, 0, 0, 0.32);
+  }
+
+  .cap-btn.is-active .btn-icon {
+    color: #76bbff;
+  }
+
+  .cap-btn.icon-only.is-active {
+    color: #84c3ff;
+    background: rgba(94, 168, 255, 0.16);
+    border-color: rgba(114, 178, 255, 0.28);
+    box-shadow: inset 0 1px 0 rgba(196, 224, 255, 0.12);
+  }
+
+  /* Subtle active indicator bar for sidebar/list toggles */
+  .cap-btn .btn-icon {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    transition: color 140ms ease;
+  }
+
+  .cap-btn.add-btn .btn-icon {
+    width: 13px;
+    height: 13px;
+  }
+
+  /* Right cluster: Global Utilities & CCLink Account */
+  .utility-cluster {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .util-btn {
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: 7.5px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    position: relative;
+    white-space: nowrap;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+
+  .util-btn:hover, .util-btn.is-open {
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.08);
+  }
+
+  .util-btn .wx-icon {
+    width: 15px;
+    height: 15px;
+    color: #35c174;
+    transition: color 140ms ease, filter 140ms ease;
+  }
+
+  .util-btn:hover .wx-icon {
+    color: #44d685;
+  }
+
+  .util-btn.wx-offline .wx-icon {
+    color: #6c788a;
+  }
+
+  .util-btn .gear-icon {
+    width: 14px;
+    height: 14px;
+    color: #8894a6;
+    transition: color 140ms ease;
+  }
+
+  .util-btn:hover .gear-icon,
+  .util-btn.is-open .gear-icon {
+    color: var(--text-primary);
+  }
+
+  .row1-divider {
+    width: 1px;
+    height: 15px;
+    background: rgba(255, 255, 255, 0.095);
+    margin: 0 6px;
+    flex-shrink: 0;
+  }
+
+  /* Account Pill (CCLink · 1024) */
+  .account-btn {
+    height: 30px;
+    padding: 0 8px 0 5px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.028) 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    display: inline-flex;
+    align-items: center;
+    gap: 6.5px;
+    cursor: pointer;
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    white-space: nowrap;
+    transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+  }
+
+  .account-btn:hover, .account-btn.is-open {
+    border-color: rgba(255, 255, 255, 0.16);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.04) 100%);
+  }
+
+  .cc-badge {
+    width: 20px;
+    height: 20px;
+    border-radius: 5.5px;
+    background: linear-gradient(145deg, #274e84 0%, #183257 100%);
+    border: 1px solid rgba(124, 184, 255, 0.34);
+    box-shadow: inset 0 1px 0 rgba(190, 222, 255, 0.18);
+    display: grid;
+    place-items: center;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    color: #bddcff;
+    flex-shrink: 0;
+  }
+
+  .account-label {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    font-size: 12px;
+    line-height: 1;
+  }
+
+  .account-name {
+    font-weight: 560;
+    color: #e4eaf3;
+    letter-spacing: 0.005em;
+  }
+
+  .account-dot {
+    color: #556173;
+    font-weight: 600;
+  }
+
+  .account-id {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 500;
+    color: #96a3b6;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .account-chevron {
+    width: 11px;
+    height: 11px;
+    color: #6d7a8d;
+    margin-left: -1px;
+    transition: transform 160ms ease, color 140ms ease;
+  }
+
+  .account-btn.is-open .account-chevron {
+    transform: rotate(180deg);
+    color: var(--text-primary);
+  }
+
+  /* Row 2: Active Session Context & Diagnostics (46px) */
+  .topbar-row2 {
+    height: 46px;
+    padding: 0 12px 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--bar-row2);
+    box-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.35);
+    flex-shrink: 0;
+  }
+
+  .session-identity {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .session-accent-pip {
+    width: 2.5px;
+    height: 14px;
+    border-radius: 99px;
+    background: var(--accent);
+    box-shadow: 0 0 8px rgba(94, 168, 255, 0.42);
+    flex-shrink: 0;
+    transition: background 200ms ease, box-shadow 200ms ease;
+  }
+
+  .session-accent-pip.is-ready {
+    background: var(--emerald);
+    box-shadow: 0 0 8px rgba(56, 201, 118, 0.35);
+  }
+
+  .session-accent-pip.is-paused {
+    background: var(--amber);
+    box-shadow: 0 0 8px rgba(234, 179, 84, 0.32);
+  }
+
+  .session-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .session-title {
+    font-size: 13.5px;
+    font-weight: 560;
+    color: var(--text-primary);
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: default;
+    padding: 2px 0;
+  }
+
+  .session-title-input {
+    display: none;
+    height: 26px;
+    width: 220px;
+    max-width: 100%;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(108, 174, 255, 0.55);
+    background: rgba(10, 13, 18, 0.9);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 500;
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(94, 168, 255, 0.16);
+  }
+
+  .session-title-wrap.editing .session-title {
+    display: none;
+  }
+
+  .session-title-wrap.editing .session-title-input {
+    display: block;
+  }
+
+  .edit-title-btn {
+    width: 24px;
+    height: 24px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: #667386;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+
+  .edit-title-btn:hover {
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.065);
+    border-color: rgba(255, 255, 255, 0.08);
+  }
+
+  .edit-title-btn.is-saving {
+    color: var(--emerald);
+    background: var(--emerald-soft);
+    border-color: rgba(56, 201, 118, 0.28);
+  }
+
+  .edit-title-btn svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  /* Row 2 Right: Thinking Telemetry + Diagnostic Copy */
+  .session-telemetry {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-shrink: 0;
+  }
+
+  .status-pill {
+    height: 25px;
+    padding: 0 9px 0 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(94, 168, 255, 0.24);
+    background: rgba(94, 168, 255, 0.085);
+    color: #93c6ff;
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6.5px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
+  }
+
+  .status-pill:hover {
+    background: rgba(94, 168, 255, 0.14);
+    border-color: rgba(114, 182, 255, 0.36);
+  }
+
+  .status-pill.state-ready {
+    border-color: rgba(56, 201, 118, 0.25);
+    background: rgba(56, 201, 118, 0.085);
+    color: #7ee3a8;
+  }
+
+  .status-pill.state-ready:hover {
+    background: rgba(56, 201, 118, 0.14);
+  }
+
+  .status-pill.state-paused {
+    border-color: rgba(234, 179, 84, 0.26);
+    background: rgba(234, 179, 84, 0.085);
+    color: #f3ca7e;
+  }
+
+  .status-pill.state-paused:hover {
+    background: rgba(234, 179, 84, 0.14);
+  }
+
+  .pulse-beacon {
+    width: 7px;
+    height: 7px;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .pulse-core {
+    width: 5.5px;
+    height: 5.5px;
+    border-radius: 50%;
+    background: #62aeff;
+    box-shadow: 0 0 6px rgba(98, 174, 255, 0.75);
+  }
+
+  .pulse-ring {
+    position: absolute;
+    inset: -2px;
+    border-radius: 50%;
+    border: 1.2px solid rgba(98, 174, 255, 0.75);
+    animation: beaconPulse 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+
+  .status-pill.state-ready .pulse-core {
+    background: var(--emerald);
+    box-shadow: 0 0 5px rgba(56, 201, 118, 0.6);
+  }
+  .status-pill.state-ready .pulse-ring {
+    display: none;
+  }
+
+  .status-pill.state-paused .pulse-core {
+    background: var(--amber);
+    box-shadow: 0 0 5px rgba(234, 179, 84, 0.55);
+  }
+  .status-pill.state-paused .pulse-ring {
+    display: none;
+  }
+
+  @keyframes beaconPulse {
+    0% { transform: scale(0.7); opacity: 0.9; }
+    70% { transform: scale(1.85); opacity: 0; }
+    100% { transform: scale(1.85); opacity: 0; }
+  }
+
+  .thinking-dots {
+    display: inline-flex;
+    width: 11px;
+    margin-left: -4px;
+  }
+
+  .thinking-dots i {
+    font-style: normal;
+    opacity: 0.25;
+    animation: dotWave 1.4s infinite;
+  }
+  .thinking-dots i:nth-child(2) { animation-delay: 0.2s; }
+  .thinking-dots i:nth-child(3) { animation-delay: 0.4s; }
+
+  @keyframes dotWave {
+    0%, 20% { opacity: 0.25; }
+    50% { opacity: 1; }
+    100% { opacity: 0.25; }
+  }
+
+  /* Copy Diagnostic Log Button */
+  .diag-btn {
+    height: 26px;
+    min-width: 26px;
+    padding: 0 6px;
+    border-radius: 6.5px;
+    border: 1px solid rgba(255, 255, 255, 0.075);
+    background: rgba(255, 255, 255, 0.03);
+    color: #8794a7;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    cursor: pointer;
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 500;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease, width 160ms ease;
+  }
+
+  .diag-btn:hover {
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.075);
+    border-color: rgba(255, 255, 255, 0.13);
+  }
+
+  .diag-btn.copied {
+    color: #5de094;
+    background: rgba(56, 201, 118, 0.12);
+    border-color: rgba(56, 201, 118, 0.32);
+    padding: 0 8px;
+  }
+
+  .diag-btn svg {
+    width: 13.5px;
+    height: 13.5px;
+    flex-shrink: 0;
+  }
+
+  .diag-label {
+    display: none;
+  }
+
+  .diag-btn.copied .diag-label {
+    display: inline;
+  }
+
+  /* Compact width responsiveness (< 580px) */
+  #preview.is-compact .util-label {
+    display: none;
+  }
+  #preview.is-compact .util-btn {
+    padding: 0 7px;
+  }
+
+  /* =========================================================
+     CUSTOM FLOATING TOOLTIP (Zero-lag, never clips)
+     ========================================================= */
+  #tooltip {
+    position: fixed;
+    z-index: 9999;
+    pointer-events: none;
+    padding: 5px 8px;
+    border-radius: 7px;
+    background: rgba(16, 19, 25, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+    color: #eef3fa;
+    font-size: 11.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    opacity: 0;
+    transform: translateY(3px);
+    transition: opacity 110ms ease, transform 110ms ease;
+  }
+
+  #tooltip.visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  #tooltip .tip-kbd {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #9ba8bc;
+  }
+
+  /* =========================================================
+     ANCHORED INTERACTIVE POPOVERS (Simulated in-memory UI)
+     ========================================================= */
+  .popover {
+    position: fixed;
+    z-index: 900;
+    width: 248px;
+    border-radius: 11px;
+    background: #171b22;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow:
+      0 20px 48px rgba(0, 0, 0, 0.65),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    padding: 6px;
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+    pointer-events: none;
+    transition: opacity 130ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .popover.open {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    pointer-events: auto;
+  }
+
+  .pop-head {
+    padding: 6px 8px 7px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.065);
+    margin-bottom: 4px;
+  }
+
+  .pop-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .pop-badge {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 99px;
+    background: rgba(94, 168, 255, 0.14);
+    color: var(--accent-bright);
+  }
+
+  .pop-badge.green {
+    background: var(--emerald-soft);
+    color: #6de09d;
+  }
+
+  .pop-item {
+    width: 100%;
+    border: none;
+    background: transparent;
+    border-radius: 7px;
+    padding: 7px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    cursor: pointer;
+    text-align: left;
+    transition: background 120ms ease, color 120ms ease;
+  }
+
+  .pop-item:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-primary);
+  }
+
+  .pop-item.active {
+    background: rgba(94, 168, 255, 0.13);
+    color: #eef5ff;
+  }
+
+  .pop-item-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .pop-item-name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .pop-item-meta {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  .pop-sep {
+    height: 1px;
+    background: rgba(255, 255, 255, 0.065);
+    margin: 4px 2px;
+  }
+
+  .switch-pill {
+    width: 28px;
+    height: 16px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.12);
+    position: relative;
+    flex-shrink: 0;
+    transition: background 150ms ease;
+  }
+
+  .switch-pill::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #d8e1ee;
+    transition: transform 150ms ease;
+  }
+
+  .switch-pill.on {
+    background: var(--accent);
+  }
+
+  .switch-pill.on::after {
+    transform: translateX(12px);
+    background: #fff;
+  }
+
+  .switch-pill.on.green {
+    background: var(--emerald);
+  }
+
+  /* =========================================================
+     SIMULATED WORKBENCH DECK (Below #preview, purely context)
+     ========================================================= */
+  .sim-deck {
+    width: 100%;
+    max-width: 668px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  .sim-card {
+    border-radius: 12px;
+    background: rgba(20, 24, 31, 0.72);
+    border: 1px solid var(--hairline);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .sim-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  /* Mini visual schematic of workbench panels */
+  .workbench-map {
+    height: 76px;
+    border-radius: 8px;
+    background: #0d1015;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    padding: 5px;
+    display: flex;
+    gap: 5px;
+  }
+
+  .wb-pane {
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: rgba(255, 255, 255, 0.02);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: 10.5px;
+    color: var(--text-faint);
+    transition: all 180ms ease;
+    overflow: hidden;
+  }
+
+  .wb-pane.left-bar {
+    width: 66px;
+    flex-shrink: 0;
+  }
+
+  .wb-pane.main-pane {
+    flex: 1;
+  }
+
+  .wb-pane.is-on {
+    background: rgba(94, 168, 255, 0.08);
+    border-color: rgba(94, 168, 255, 0.28);
+    color: #cfe3ff;
+  }
+
+  .wb-pane-sub {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--text-muted);
+  }
+
+  .wb-pane.is-on .wb-pane-sub {
+    color: var(--accent-bright);
+  }
+
+  /* Live Event / Diagnostic Log Feed */
+  .event-log {
+    height: 76px;
+    border-radius: 8px;
+    background: #0d1015;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    padding: 7px 9px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .log-line {
+    display: flex;
+    gap: 7px;
+    line-height: 1.35;
+  }
+
+  .log-time {
+    color: var(--text-faint);
+    flex-shrink: 0;
+  }
+
+  .log-msg {
+    color: #b7c4d6;
+    word-break: break-all;
+  }
+
+  .log-msg b {
+    color: var(--accent-bright);
+    font-weight: 500;
+  }
+
+  /* Concise Design Notes */
+  .notes-grid {
+    width: 100%;
+    max-width: 668px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+
+  .note-item {
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid rgba(255, 255, 255, 0.055);
+    padding: 10px 12px;
+  }
+
+  .note-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #d6e0ec;
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .note-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .note-desc {
+    font-size: 11px;
+    color: var(--text-muted);
+    line-height: 1.5;
+  }
+
+  /* Toast */
+  #toast {
+    position: fixed;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%) translateY(10px);
+    padding: 7px 13px;
+    border-radius: 999px;
+    background: rgba(20, 24, 32, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+    color: var(--text-primary);
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 9500;
+    transition: opacity 150ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  #toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  .toast-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .toast-dot.green {
+    background: var(--emerald);
+  }
+
+  @media (max-width: 700px) {
+    .sim-deck, .notes-grid {
+      grid-template-columns: 1fr;
+    }
+    .meta-header {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+  }
+</style>
+</head>
+<body>
+  <main class="canvas">
+    <!-- Subtle designer presentation header (outside #preview) -->
+    <header class="meta-header">
+      <div class="brand-tag">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+            <rect x="2" y="2.5" width="12" height="4.5" rx="1.5" stroke="currentColor" stroke-width="1.4"/>
+            <rect x="2" y="9" width="12" height="4.5" rx="1.5" stroke="currentColor" stroke-width="1.4" opacity="0.5"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">Studio Topbar Redesign</div>
+          <div class="brand-sub">agy · 628×96 Instrument Rail</div>
+        </div>
+      </div>
+      <div class="toolbar-controls">
+        <div class="width-switch" role="group" aria-label="宽度预设">
+          <button type="button" class="width-btn" data-width="560">560</button>
+          <button type="button" class="width-btn active" data-width="628">628</button>
+          <button type="button" class="width-btn" data-width="740">740</button>
+        </div>
+        <button type="button" class="reset-btn" id="btnReset">重置状态</button>
+      </div>
+    </header>
+
+    <!-- Stage Mount -->
+    <section class="stage-wrap" aria-label="顶栏交互设计稿">
+      <div class="preview-frame">
+        <!-- =========================================================
+             ACTUAL 628×96 TWO-ROW COMPONENT (#preview)
+             ========================================================= -->
+        <div id="preview">
+          <!-- ROW 1: Workspace Capsules (Left) + Global Utilities & Account (Right) -->
+          <div class="topbar-row1">
+            <div class="workspace-cluster">
+              <!-- Bot Module Capsule: Left Sidebar List | Bot Panel | New Bot -->
+              <div class="capsule" role="group" aria-label="Bot 工作区控制">
+                <button
+                  type="button"
+                  class="cap-btn icon-only"
+                  id="btnBotList"
+                  aria-label="项目 Bot 列表开关（左侧栏）"
+                  aria-pressed="false"
+                  data-tip="项目 Bot 列表（左侧栏）"
+                  data-kbd="⌘B"
+                >
+                  <svg class="btn-icon" viewBox="0 0 16 16" fill="none">
+                    <rect x="2" y="2.5" width="12" height="11" rx="2.2" stroke="currentColor" stroke-width="1.35"/>
+                    <path d="M6.2 2.8V13.2" stroke="currentColor" stroke-width="1.35"/>
+                    <path d="M3.8 5.6H4.6M3.8 8H4.6M3.8 10.4H4.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                  </svg>
+                </button>
+                <span class="cap-sep" aria-hidden="true"></span>
+                <button
+                  type="button"
+                  class="cap-btn panel-tab"
+                  id="btnBotPanel"
+                  aria-label="Bot 面板开关"
+                  aria-pressed="false"
+                  data-tip="Bot 面板开关"
+                  data-kbd="⌘1"
+                >
+                  <svg class="btn-icon" viewBox="0 0 16 16" fill="none">
+                    <path d="M8 2.2V4.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+                    <rect x="2.5" y="4.5" width="11" height="8.5" rx="2.6" stroke="currentColor" stroke-width="1.35"/>
+                    <circle cx="6.1" cy="8.7" r="0.95" fill="currentColor"/>
+                    <circle cx="9.9" cy="8.7" r="0.95" fill="currentColor"/>
+                  </svg>
+                  <span>Bot</span>
+                </button>
+                <span class="cap-sep" aria-hidden="true"></span>
+                <button
+                  type="button"
+                  class="cap-btn add-btn"
+                  id="btnNewBot"
+                  aria-label="新建 Bot"
+                  data-tip="新建 Bot"
+                >
+                  <svg class="btn-icon" viewBox="0 0 16 16" fill="none">
+                    <path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                  </svg>
+                </button>
+              </div>
+
+              <!-- Session / Chat Module Capsule: Session List | Chat Panel | New Session -->
+              <div class="capsule" role="group" aria-label="对话工作区控制">
+                <button
+                  type="button"
+                  class="cap-btn icon-only"
+                  id="btnSessionList"
+                  aria-label="项目会话列表"
+                  aria-expanded="false"
+                  data-tip="项目会话列表"
+                  data-kbd="⌘L"
+                >
+                  <svg class="btn-icon" viewBox="0 0 16 16" fill="none">
+                    <path d="M3 4.4H13M3 8H10.2M3 11.6H12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+                  </svg>
+                </button>
+                <span class="cap-sep" aria-hidden="true"></span>
+                <button
+                  type="button"
+                  class="cap-btn panel-tab is-active"
+                  id="btnChatPanel"
+                  aria-label="当前对话面板开关"
+                  aria-pressed="true"
+                  data-tip="当前对话面板开关"
+                  data-kbd="⌘2"
+                >
+                  <svg class="btn-icon" viewBox="0 0 16 16" fill="none">
+                    <path d="M3.2 3.3H12.8C13.46 3.3 14 3.84 14 4.5V10.3C14 10.96 13.46 11.5 12.8 11.5H6.5L3.4 13.7C3.07 13.93 2.6 13.7 2.6 13.29V11.5H3.2C2.54 11.5 2 10.96 2 10.3V4.5C2 3.84 2.54 3.3 3.2 3.3Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+                    <path d="M5.2 6.6H10.8M5.2 8.9H8.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+                  </svg>
+                  <span>对话</span>
+                </button>
+                <span class="cap-sep" aria-hidden="true"></span>
+                <button
+                  type="button"
+                  class="cap-btn add-btn"
+                  id="btnNewSession"
+                  aria-label="新建会话"
+                  data-tip="新建会话"
+                  data-kbd="⌘N"
+                >
+                  <svg class="btn-icon" viewBox="0 0 16 16" fill="none">
+                    <path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Right Cluster: Personal WeChat + Studio Settings | CCLink Account -->
+            <div class="utility-cluster">
+              <button
+                type="button"
+                class="util-btn"
+                id="btnWechat"
+                aria-label="个人微信"
+                aria-expanded="false"
+                data-tip="个人微信"
+              >
+                <svg class="wx-icon" viewBox="0 0 16 16" fill="none">
+                  <path d="M6.4 3C3.75 3 1.7 4.78 1.7 7C1.7 8.24 2.36 9.35 3.4 10.08L2.95 11.6L4.62 10.76C5.18 10.92 5.78 11 6.4 11C6.63 11 6.86 10.99 7.08 10.96C6.9 10.52 6.8 10.04 6.8 9.54C6.8 7.58 8.58 6.02 10.82 6.02C10.9 6.02 10.98 6.02 11.06 6.03C10.62 4.29 8.7 3 6.4 3Z" fill="currentColor"/>
+                  <circle cx="4.8" cy="6.45" r="0.65" fill="#191c22"/>
+                  <circle cx="7.7" cy="6.45" r="0.65" fill="#191c22"/>
+                  <path d="M10.85 6.85C8.82 6.85 7.25 8.15 7.25 9.78C7.25 11.4 8.82 12.7 10.85 12.7C11.33 12.7 11.79 12.63 12.21 12.5L13.5 13.15L13.15 11.98C13.94 11.44 14.45 10.66 14.45 9.78C14.45 8.15 12.88 6.85 10.85 6.85Z" fill="currentColor" opacity="0.92"/>
+                  <circle cx="9.65" cy="9.45" r="0.55" fill="#191c22"/>
+                  <circle cx="12.05" cy="9.45" r="0.55" fill="#191c22"/>
+                </svg>
+                <span class="util-label">微信</span>
+              </button>
+
+              <button
+                type="button"
+                class="util-btn"
+                id="btnSettings"
+                aria-label="Studio 设置"
+                aria-expanded="false"
+                data-tip="Studio 设置"
+                data-kbd="⌘,"
+              >
+                <svg class="gear-icon" viewBox="0 0 16 16" fill="none">
+                  <path d="M2.5 4.3H6.2M9.8 4.3H13.5M2.5 8H9.2M12.6 8H13.5M2.5 11.7H4.8M8.2 11.7H13.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+                  <circle cx="8" cy="4.3" r="1.5" stroke="currentColor" stroke-width="1.3"/>
+                  <circle cx="10.9" cy="8" r="1.5" stroke="currentColor" stroke-width="1.3"/>
+                  <circle cx="6.5" cy="11.7" r="1.5" stroke="currentColor" stroke-width="1.3"/>
+                </svg>
+                <span class="util-label">设置</span>
+              </button>
+
+              <span class="row1-divider" aria-hidden="true"></span>
+
+              <button
+                type="button"
+                class="account-btn"
+                id="btnAccount"
+                aria-label="CCLink 账号菜单"
+                aria-expanded="false"
+                data-tip="CCLink 账号菜单"
+              >
+                <span class="cc-badge" aria-hidden="true">CC</span>
+                <span class="account-label">
+                  <span class="account-name">CCLink</span>
+                  <span class="account-dot">·</span>
+                  <span class="account-id" id="accountIdText">1024</span>
+                </span>
+                <svg class="account-chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M3 4.6L6 7.6L9 4.6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- ROW 2: Active Session Title & Edit (Left) + Thinking Status & Copy Diagnostics (Right) -->
+          <div class="topbar-row2">
+            <div class="session-identity">
+              <span class="session-accent-pip" id="sessionPip" aria-hidden="true"></span>
+              <div class="session-title-wrap" id="titleWrap">
+                <span class="session-title" id="sessionTitle" title="双击编辑标题">竞品专项调研</span>
+                <input
+                  type="text"
+                  class="session-title-input"
+                  id="sessionTitleInput"
+                  value="竞品专项调研"
+                  maxlength="36"
+                  aria-label="编辑会话标题"
+                />
+                <button
+                  type="button"
+                  class="edit-title-btn"
+                  id="btnEditTitle"
+                  aria-label="编辑标题"
+                  data-tip="编辑标题"
+                >
+                  <svg id="editIcon" viewBox="0 0 16 16" fill="none">
+                    <path d="M10.95 2.75L13.25 5.05L5.6 12.7L2.6 13.4L3.3 10.4L10.95 2.75Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+                    <path d="M9.55 4.15L11.85 6.45" stroke="currentColor" stroke-width="1.3"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="session-telemetry">
+              <button
+                type="button"
+                class="status-pill"
+                id="btnStatus"
+                aria-label="思考中状态"
+                data-tip="思考中（点击切换模拟状态）"
+              >
+                <span class="pulse-beacon" aria-hidden="true">
+                  <span class="pulse-ring"></span>
+                  <span class="pulse-core"></span>
+                </span>
+                <span id="statusLabel">思考中</span>
+                <span class="thinking-dots" id="thinkingDots" aria-hidden="true"><i>.</i><i>.</i><i>.</i></span>
+              </button>
+
+              <button
+                type="button"
+                class="diag-btn"
+                id="btnCopyDiag"
+                aria-label="复制诊断日志"
+                data-tip="复制诊断日志"
+              >
+                <svg id="diagIcon" viewBox="0 0 16 16" fill="none">
+                  <rect x="3.2" y="3.2" width="9.6" height="10.8" rx="1.8" stroke="currentColor" stroke-width="1.35"/>
+                  <path d="M5.8 3.2V2.4C5.8 2.07 6.07 1.8 6.4 1.8H9.6C9.93 1.8 10.2 2.07 10.2 2.4V3.2" stroke="currentColor" stroke-width="1.3"/>
+                  <path d="M5.6 7.4H7.1L7.8 6L8.8 9.2L9.5 7.4H10.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M5.6 11.2H10.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" opacity="0.65"/>
+                </svg>
+                <span class="diag-label">已复制</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Simulated Workbench Feedback (Outside #preview) -->
+    <section class="sim-deck" aria-label="交互状态模拟面板">
+      <div class="sim-card">
+        <div class="sim-card-head">
+          <span>模拟工作台布局状态</span>
+          <span id="layoutSummary" style="font-family:var(--font-mono);color:#8aa4c8;">对话面板</span>
+        </div>
+        <div class="workbench-map">
+          <div class="wb-pane left-bar" id="mapBotList">
+            <span>Bot 列表</span>
+            <span class="wb-pane-sub" id="mapBotCount">3 Bots</span>
+          </div>
+          <div class="wb-pane main-pane" id="mapBotPanel">
+            <span>Bot 面板</span>
+            <span class="wb-pane-sub" id="mapBotState">已收起</span>
+          </div>
+          <div class="wb-pane main-pane is-on" id="mapChatPanel">
+            <span>当前对话</span>
+            <span class="wb-pane-sub" id="mapChatTitle">竞品专项调研</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sim-card">
+        <div class="sim-card-head">
+          <span>内存事件与诊断记录</span>
+          <span style="font-family:var(--font-mono);color:var(--text-faint);">IN-MEMORY</span>
+        </div>
+        <div class="event-log" id="eventLog" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- Compact Design Rationale -->
+    <section class="notes-grid" aria-label="设计优化说明">
+      <div class="note-item">
+        <div class="note-title"><span class="note-dot"></span>胶囊分组 · 消除重复图标</div>
+        <p class="note-desc">将 Bot 与对话各收束为对称双胶囊（列表｜面板｜＋），用容器归属替代重复的机器人与气泡加号图标。</p>
+      </div>
+      <div class="note-item">
+        <div class="note-title"><span class="note-dot"></span>左右分流 · 建立清晰层次</div>
+        <p class="note-desc">工作区核心操作居左、全局工具与 CCLink 账号居右并留白分隔；第一行工作台与第二行当前会话明暗分层。</p>
+      </div>
+      <div class="note-item">
+        <div class="note-title"><span class="note-dot"></span>统一语法 · 克制语义用色</div>
+        <p class="note-desc">所有顶栏控件统一 30px 节律，移除突兀设置大圆角与刺眼纯白头像，仅保留冷蓝激活态与微绿微信徽标。</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- Floating Tooltip -->
+  <div id="tooltip" role="tooltip">
+    <span id="tooltipText"></span>
+    <span class="tip-kbd" id="tooltipKbd"></span>
+  </div>
+
+  <!-- Floating Toast -->
+  <div id="toast" role="status" aria-live="polite">
+    <span class="toast-dot" id="toastDot"></span>
+    <span id="toastText"></span>
+  </div>
+
+  <!-- Anchored Popovers (Sibling to #preview so #preview stays exact 628x96) -->
+  <div class="popover" id="popSessions" role="dialog" aria-label="项目会话列表">
+    <div class="pop-head">
+      <span class="pop-title">项目会话列表</span>
+      <span class="pop-badge" id="sessionCountBadge">3</span>
+    </div>
+    <div id="sessionListContainer"></div>
+    <div class="pop-sep"></div>
+    <button type="button" class="pop-item" id="popNewSessionBtn">
+      <span class="pop-item-left" style="color:var(--accent-bright);">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 3.5V12.5M3.5 8H12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <span>新建项目会话</span>
+      </span>
+      <span class="pop-item-meta">⌘N</span>
+    </button>
+  </div>
+
+  <div class="popover" id="popWechat" role="dialog" aria-label="个人微信连接">
+    <div class="pop-head">
+      <span class="pop-title">个人微信桥接</span>
+      <span class="pop-badge green" id="wxStatusBadge">在线</span>
+    </div>
+    <button type="button" class="pop-item" id="wxToggleBtn">
+      <span class="pop-item-left"><span>消息双向同步</span></span>
+      <span class="switch-pill on green" id="wxSwitch"></span>
+    </button>
+    <button type="button" class="pop-item" id="wxPingBtn">
+      <span class="pop-item-left"><span>推送当前会话摘要</span></span>
+      <span class="pop-item-meta">模拟</span>
+    </button>
+  </div>
+
+  <div class="popover" id="popSettings" role="dialog" aria-label="Studio 设置">
+    <div class="pop-head">
+      <span class="pop-title">Studio 设置</span>
+      <span class="pop-badge">v2.4</span>
+    </div>
+    <button type="button" class="pop-item" data-setting="autoCollapse">
+      <span class="pop-item-left"><span>窄屏自动收起侧栏</span></span>
+      <span class="switch-pill on" id="setAutoCollapse"></span>
+    </button>
+    <button type="button" class="pop-item" data-setting="verboseDiag">
+      <span class="pop-item-left"><span>诊断日志包含耗时轨迹</span></span>
+      <span class="switch-pill on" id="setVerboseDiag"></span>
+    </button>
+    <div class="pop-sep"></div>
+    <button type="button" class="pop-item" id="setResetLayout">
+      <span class="pop-item-left"><span>恢复默认面板布局</span></span>
+      <span class="pop-item-meta">重置</span>
+    </button>
+  </div>
+
+  <div class="popover" id="popAccount" role="dialog" aria-label="CCLink 账号菜单">
+    <div class="pop-head">
+      <span class="pop-title">CCLink 账号</span>
+      <span class="pop-badge">Pro</span>
+    </div>
+    <button type="button" class="pop-item active" data-acc="1024">
+      <span class="pop-item-left"><span class="pop-item-name">CCLink · 1024</span></span>
+      <span class="pop-item-meta">当前</span>
+    </button>
+    <button type="button" class="pop-item" data-acc="2048">
+      <span class="pop-item-left"><span class="pop-item-name">CCLink · 2048</span></span>
+      <span class="pop-item-meta">研发组</span>
+    </button>
+    <div class="pop-sep"></div>
+    <button type="button" class="pop-item" id="accManageBtn">
+      <span class="pop-item-left"><span>令牌与配额管理</span></span>
+      <span class="pop-item-meta">92%</span>
+    </button>
+  </div>
+
+<script>
+(() => {
+  // Pure in-memory state (no system/network calls)
+  const createDefaultState = () => ({
+    botListOpen: false,
+    botPanelOpen: false,
+    chatPanelOpen: true,
+    wechatOnline: true,
+    settings: {
+      autoCollapse: true,
+      verboseDiag: true
+    },
+    accountId: '1024',
+    bots: ['调研助手 Bot', '需求拆解 Bot', 'SQL 审查 Bot'],
+    sessions: [
+      { id: 's1', title: '竞品专项调研', status: 'thinking', time: '刚刚' },
+      { id: 's2', title: 'Q4 核心留存复盘', status: 'ready', time: '14:20' },
+      { id: 's3', title: '工作台交互走查', status: 'ready', time: '昨天' }
+    ],
+    activeSessionId: 's1',
+    openPopover: null,
+    editingTitle: false,
+    lastCopiedLog: null
+  });
+
+  let state = createDefaultState();
+  let toastTimer = null;
+  let copyTimer = null;
+
+  // DOM refs
+  const preview = document.getElementById('preview');
+  const btnBotList = document.getElementById('btnBotList');
+  const btnBotPanel = document.getElementById('btnBotPanel');
+  const btnNewBot = document.getElementById('btnNewBot');
+  const btnSessionList = document.getElementById('btnSessionList');
+  const btnChatPanel = document.getElementById('btnChatPanel');
+  const btnNewSession = document.getElementById('btnNewSession');
+  const btnWechat = document.getElementById('btnWechat');
+  const btnSettings = document.getElementById('btnSettings');
+  const btnAccount = document.getElementById('btnAccount');
+  const accountIdText = document.getElementById('accountIdText');
+
+  const titleWrap = document.getElementById('titleWrap');
+  const sessionPip = document.getElementById('sessionPip');
+  const sessionTitle = document.getElementById('sessionTitle');
+  const sessionTitleInput = document.getElementById('sessionTitleInput');
+  const btnEditTitle = document.getElementById('btnEditTitle');
+  const editIcon = document.getElementById('editIcon');
+  const btnStatus = document.getElementById('btnStatus');
+  const statusLabel = document.getElementById('statusLabel');
+  const thinkingDots = document.getElementById('thinkingDots');
+  const btnCopyDiag = document.getElementById('btnCopyDiag');
+  const diagIcon = document.getElementById('diagIcon');
+
+  const mapBotList = document.getElementById('mapBotList');
+  const mapBotCount = document.getElementById('mapBotCount');
+  const mapBotPanel = document.getElementById('mapBotPanel');
+  const mapBotState = document.getElementById('mapBotState');
+  const mapChatPanel = document.getElementById('mapChatPanel');
+  const mapChatTitle = document.getElementById('mapChatTitle');
+  const layoutSummary = document.getElementById('layoutSummary');
+  const eventLog = document.getElementById('eventLog');
+
+  const popovers = {
+    sessions: { el: document.getElementById('popSessions'), anchor: btnSessionList, align: 'left' },
+    wechat: { el: document.getElementById('popWechat'), anchor: btnWechat, align: 'right' },
+    settings: { el: document.getElementById('popSettings'), anchor: btnSettings, align: 'right' },
+    account: { el: document.getElementById('popAccount'), anchor: btnAccount, align: 'right' }
+  };
+
+  const tooltip = document.getElementById('tooltip');
+  const tooltipText = document.getElementById('tooltipText');
+  const tooltipKbd = document.getElementById('tooltipKbd');
+  const toast = document.getElementById('toast');
+  const toastText = document.getElementById('toastText');
+  const toastDot = document.getElementById('toastDot');
+
+  function activeSession() {
+    return state.sessions.find(s => s.id === state.activeSessionId) || state.sessions[0];
+  }
+
+  function nowTime() {
+    const d = new Date();
+    return [d.getHours(), d.getMinutes(), d.getSeconds()]
+      .map(v => String(v).padStart(2, '0'))
+      .join(':');
+  }
+
+  function appendLog(htmlMsg) {
+    const line = document.createElement('div');
+    line.className = 'log-line';
+    line.innerHTML = `<span class="log-time">${nowTime()}</span><span class="log-msg">${htmlMsg}</span>`;
+    eventLog.prepend(line);
+    while (eventLog.children.length > 18) {
+      eventLog.removeChild(eventLog.lastChild);
+    }
+  }
+
+  function showToast(msg, variant = 'blue') {
+    toastText.textContent = msg;
+    toastDot.className = 'toast-dot' + (variant === 'green' ? ' green' : '');
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 2100);
+  }
+
+  function render() {
+    const sess = activeSession();
+
+    // Row 1 states
+    btnBotList.classList.toggle('is-active', state.botListOpen);
+    btnBotList.setAttribute('aria-pressed', String(state.botListOpen));
+
+    btnBotPanel.classList.toggle('is-active', state.botPanelOpen);
+    btnBotPanel.setAttribute('aria-pressed', String(state.botPanelOpen));
+
+    btnChatPanel.classList.toggle('is-active', state.chatPanelOpen);
+    btnChatPanel.setAttribute('aria-pressed', String(state.chatPanelOpen));
+
+    btnSessionList.classList.toggle('is-active', state.openPopover === 'sessions');
+    btnSessionList.setAttribute('aria-expanded', String(state.openPopover === 'sessions'));
+
+    btnWechat.classList.toggle('is-open', state.openPopover === 'wechat');
+    btnWechat.classList.toggle('wx-offline', !state.wechatOnline);
+    btnWechat.setAttribute('aria-expanded', String(state.openPopover === 'wechat'));
+    btnWechat.dataset.tip = state.wechatOnline ? '个人微信（已连接）' : '个人微信（已暂停）';
+
+    btnSettings.classList.toggle('is-open', state.openPopover === 'settings');
+    btnSettings.setAttribute('aria-expanded', String(state.openPopover === 'settings'));
+
+    btnAccount.classList.toggle('is-open', state.openPopover === 'account');
+    btnAccount.setAttribute('aria-expanded', String(state.openPopover === 'account'));
+    accountIdText.textContent = state.accountId;
+
+    // Row 2 title & status
+    sessionTitle.textContent = sess.title;
+    if (!state.editingTitle) {
+      sessionTitleInput.value = sess.title;
+    }
+
+    btnStatus.classList.remove('state-ready', 'state-paused');
+    sessionPip.classList.remove('is-ready', 'is-paused');
+    if (sess.status === 'thinking') {
+      statusLabel.textContent = '思考中';
+      thinkingDots.style.display = 'inline-flex';
+      btnStatus.dataset.tip = '思考中（点击切换状态）';
+    } else if (sess.status === 'ready') {
+      statusLabel.textContent = '已就绪';
+      thinkingDots.style.display = 'none';
+      btnStatus.classList.add('state-ready');
+      sessionPip.classList.add('is-ready');
+      btnStatus.dataset.tip = '当前空闲（点击切换状态）';
+    } else {
+      statusLabel.textContent = '待确认';
+      thinkingDots.style.display = 'none';
+      btnStatus.classList.add('state-paused');
+      sessionPip.classList.add('is-paused');
+      btnStatus.dataset.tip = '等待确认（点击切换状态）';
+    }
+
+    // Popover dynamic contents
+    renderSessionsPopover();
+    document.getElementById('wxStatusBadge').textContent = state.wechatOnline ? '在线' : '暂停';
+    document.getElementById('wxStatusBadge').className = 'pop-badge' + (state.wechatOnline ? ' green' : '');
+    document.getElementById('wxSwitch').className = 'switch-pill' + (state.wechatOnline ? ' on green' : '');
+    document.getElementById('setAutoCollapse').className = 'switch-pill' + (state.settings.autoCollapse ? ' on' : '');
+    document.getElementById('setVerboseDiag').className = 'switch-pill' + (state.settings.verboseDiag ? ' on' : '');
+
+    document.querySelectorAll('#popAccount [data-acc]').forEach(el => {
+      const isCur = el.dataset.acc === state.accountId;
+      el.classList.toggle('active', isCur);
+      el.querySelector('.pop-item-meta').textContent = isCur ? '当前' : '切换';
+    });
+
+    // Mini workbench schematic
+    mapBotList.classList.toggle('is-on', state.botListOpen);
+    mapBotCount.textContent = `${state.bots.length} Bots`;
+    mapBotPanel.classList.toggle('is-on', state.botPanelOpen);
+    mapBotState.textContent = state.botPanelOpen ? '运行中' : '已收起';
+    mapChatPanel.classList.toggle('is-on', state.chatPanelOpen);
+    mapChatTitle.textContent = sess.title.length > 7 ? sess.title.slice(0, 7) + '…' : sess.title;
+
+    const activeNames = [];
+    if (state.botListOpen) activeNames.push('左侧Bot栏');
+    if (state.botPanelOpen) activeNames.push('Bot面板');
+    if (state.chatPanelOpen) activeNames.push('对话面板');
+    layoutSummary.textContent = activeNames.length ? activeNames.join(' + ') : '全部已收起';
+  }
+
+  function renderSessionsPopover() {
+    const container = document.getElementById('sessionListContainer');
+    document.getElementById('sessionCountBadge').textContent = String(state.sessions.length);
+    container.innerHTML = '';
+    state.sessions.forEach(s => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pop-item' + (s.id === state.activeSessionId ? ' active' : '');
+      const dotColor = s.status === 'thinking' ? '#5ea8ff' : (s.status === 'ready' ? '#38c976' : '#eab354');
+      btn.innerHTML = `
+        <span class="pop-item-left">
+          <span style="width:6px;height:6px;border-radius:50%;background:${dotColor};flex-shrink:0;"></span>
+          <span class="pop-item-name"></span>
+        </span>
+        <span class="pop-item-meta">${s.time}</span>
+      `;
+      btn.querySelector('.pop-item-name').textContent = s.title;
+      btn.addEventListener('click', () => {
+        state.activeSessionId = s.id;
+        state.chatPanelOpen = true;
+        closePopovers();
+        render();
+        appendLog(`切换会话 → <b>${escapeHtml(s.title)}</b>`);
+      });
+      container.appendChild(btn);
+    });
+  }
+
+  function escapeHtml(str) {
+    return str.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  }
+
+  // Popover positioning & control
+  function closePopovers() {
+    state.openPopover = null;
+    Object.values(popovers).forEach(p => p.el.classList.remove('open'));
+    render();
+  }
+
+  function togglePopover(key) {
+    if (state.openPopover === key) {
+      closePopovers();
+      return;
+    }
+    Object.values(popovers).forEach(p => p.el.classList.remove('open'));
+    state.openPopover = key;
+    const { el, anchor, align } = popovers[key];
+    const rect = anchor.getBoundingClientRect();
+    const popW = el.offsetWidth || 248;
+    let left = align === 'right' ? rect.right - popW : rect.left;
+    left = Math.max(10, Math.min(left, window.innerWidth - popW - 10));
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(rect.bottom + 7)}px`;
+    el.classList.add('open');
+    hideTooltip();
+    render();
+  }
+
+  // Title inline editing
+  function startEditTitle() {
+    if (state.editingTitle) {
+      commitEditTitle();
+      return;
+    }
+    state.editingTitle = true;
+    titleWrap.classList.add('editing');
+    btnEditTitle.classList.add('is-saving');
+    btnEditTitle.dataset.tip = '保存标题 (Enter)';
+    editIcon.innerHTML = `<path d="M3.2 8.4L6.4 11.6L12.8 4.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`;
+    sessionTitleInput.value = activeSession().title;
+    sessionTitleInput.focus();
+    sessionTitleInput.select();
+  }
+
+  function commitEditTitle() {
+    const val = sessionTitleInput.value.trim();
+    const sess = activeSession();
+    if (val && val !== sess.title) {
+      sess.title = val;
+      appendLog(`会话重命名 → <b>${escapeHtml(val)}</b>`);
+      showToast(`标题已更新为「${val}」`);
+    }
+    stopEditTitle();
+  }
+
+  function stopEditTitle() {
+    state.editingTitle = false;
+    titleWrap.classList.remove('editing');
+    btnEditTitle.classList.remove('is-saving');
+    btnEditTitle.dataset.tip = '编辑标题';
+    editIcon.innerHTML = `
+      <path d="M10.95 2.75L13.25 5.05L5.6 12.7L2.6 13.4L3.3 10.4L10.95 2.75Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+      <path d="M9.55 4.15L11.85 6.45" stroke="currentColor" stroke-width="1.3"/>
+    `;
+    render();
+  }
+
+  // Row 1 Interactions
+  btnBotList.addEventListener('click', () => {
+    state.botListOpen = !state.botListOpen;
+    render();
+    appendLog(`左侧项目 Bot 列表 → <b>${state.botListOpen ? '已展开' : '已收起'}</b>`);
+  });
+
+  btnBotPanel.addEventListener('click', () => {
+    state.botPanelOpen = !state.botPanelOpen;
+    render();
+    appendLog(`Bot 面板 → <b>${state.botPanelOpen ? '已开启' : '已关闭'}</b>`);
+  });
+
+  btnNewBot.addEventListener('click', () => {
+    const name = `协作 Bot #${state.bots.length + 1}`;
+    state.bots.unshift(name);
+    state.botListOpen = true;
+    state.botPanelOpen = true;
+    render();
+    appendLog(`新建 Bot → <b>${name}</b>（共 ${state.bots.length} 个）`);
+    showToast(`已创建 ${name}`);
+  });
+
+  btnSessionList.addEventListener('click', (e) => {
+    e.stopPropagation();
+    togglePopover('sessions');
+  });
+
+  btnChatPanel.addEventListener('click', () => {
+    state.chatPanelOpen = !state.chatPanelOpen;
+    render();
+    appendLog(`当前对话面板 → <b>${state.chatPanelOpen ? '已开启' : '已关闭'}</b>`);
+  });
+
+  function createNewSession() {
+    const idx = state.sessions.length + 1;
+    const id = 's' + Date.now();
+    const newSess = { id, title: `新研究会话 #${idx}`, status: 'thinking', time: '刚刚' };
+    state.sessions.unshift(newSess);
+    state.activeSessionId = id;
+    state.chatPanelOpen = true;
+    closePopovers();
+    render();
+    appendLog(`新建会话 → <b>${newSess.title}</b>`);
+    showToast(`已创建「${newSess.title}」`);
+  }
+
+  btnNewSession.addEventListener('click', createNewSession);
+  document.getElementById('popNewSessionBtn').addEventListener('click', createNewSession);
+
+  btnWechat.addEventListener('click', (e) => {
+    e.stopPropagation();
+    togglePopover('wechat');
+  });
+
+  btnSettings.addEventListener('click', (e) => {
+    e.stopPropagation();
+    togglePopover('settings');
+  });
+
+  btnAccount.addEventListener('click', (e) => {
+    e.stopPropagation();
+    togglePopover('account');
+  });
+
+  // Popover actions
+  document.getElementById('wxToggleBtn').addEventListener('click', () => {
+    state.wechatOnline = !state.wechatOnline;
+    render();
+    appendLog(`个人微信桥接 → <b>${state.wechatOnline ? '在线同步' : '已暂停'}</b>`);
+  });
+
+  document.getElementById('wxPingBtn').addEventListener('click', () => {
+    closePopovers();
+    appendLog(`微信推送摘要 → <b>${escapeHtml(activeSession().title)}</b>`);
+    showToast('已模拟推送摘要至个人微信', 'green');
+  });
+
+  document.querySelectorAll('#popSettings [data-setting]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const k = btn.dataset.setting;
+      state.settings[k] = !state.settings[k];
+      render();
+      appendLog(`Studio 设置 ${k} → <b>${state.settings[k] ? '开' : '关'}</b>`);
+    });
+  });
+
+  document.getElementById('setResetLayout').addEventListener('click', () => {
+    state.botListOpen = false;
+    state.botPanelOpen = false;
+    state.chatPanelOpen = true;
+    closePopovers();
+    render();
+    appendLog('已恢复默认工作台面板布局');
+    showToast('面板布局已恢复默认');
+  });
+
+  document.querySelectorAll('#popAccount [data-acc]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.accountId = btn.dataset.acc;
+      closePopovers();
+      render();
+      appendLog(`切换账号 → <b>CCLink · ${state.accountId}</b>`);
+      showToast(`已切换至 CCLink · ${state.accountId}`);
+    });
+  });
+
+  document.getElementById('accManageBtn').addEventListener('click', () => {
+    closePopovers();
+    appendLog(`查看账号配额 → <b>CCLink · ${state.accountId} (92% 可用)</b>`);
+    showToast(`CCLink · ${state.accountId} 本月配额剩余 92%`);
+  });
+
+  // Row 2 Interactions
+  btnEditTitle.addEventListener('click', startEditTitle);
+  sessionTitle.addEventListener('dblclick', startEditTitle);
+
+  sessionTitleInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitEditTitle();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      stopEditTitle();
+    }
+  });
+
+  sessionTitleInput.addEventListener('blur', () => {
+    if (state.editingTitle) commitEditTitle();
+  });
+
+  btnStatus.addEventListener('click', () => {
+    const sess = activeSession();
+    const order = ['thinking', 'ready', 'paused'];
+    sess.status = order[(order.indexOf(sess.status) + 1) % order.length];
+    render();
+    const labels = { thinking: '思考中...', ready: '已就绪', paused: '待确认' };
+    appendLog(`会话状态切换 → <b>${labels[sess.status]}</b>`);
+  });
+
+  btnCopyDiag.addEventListener('click', () => {
+    const sess = activeSession();
+    const payload = {
+      session: sess.title,
+      status: sess.status,
+      account: `CCLink-${state.accountId}`,
+      panels: { botList: state.botListOpen, bot: state.botPanelOpen, chat: state.chatPanelOpen },
+      verbose: state.settings.verboseDiag,
+      traceId: 'diag_' + Math.floor(100000 + Math.random() * 900000)
+    };
+    state.lastCopiedLog = JSON.stringify(payload);
+    btnCopyDiag.classList.add('copied');
+    diagIcon.innerHTML = `<path d="M3.2 8.4L6.5 11.7L13 4.6" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>`;
+    appendLog(`已复制诊断日志（内存模拟）→ <b>${payload.traceId}</b>`);
+    showToast(`诊断日志 ${payload.traceId} 已复制到模拟剪贴板`, 'green');
+
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      btnCopyDiag.classList.remove('copied');
+      diagIcon.innerHTML = `
+        <rect x="3.2" y="3.2" width="9.6" height="10.8" rx="1.8" stroke="currentColor" stroke-width="1.35"/>
+        <path d="M5.8 3.2V2.4C5.8 2.07 6.07 1.8 6.4 1.8H9.6C9.93 1.8 10.2 2.07 10.2 2.4V3.2" stroke="currentColor" stroke-width="1.3"/>
+        <path d="M5.6 7.4H7.1L7.8 6L8.8 9.2L9.5 7.4H10.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M5.6 11.2H10.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" opacity="0.65"/>
+      `;
+    }, 1800);
+  });
+
+  // Width switcher & Reset
+  document.querySelectorAll('.width-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const w = Number(btn.dataset.width);
+      document.querySelectorAll('.width-btn').forEach(b => b.classList.toggle('active', b === btn));
+      preview.style.width = `${w}px`;
+      preview.classList.toggle('is-compact', w < 580);
+      closePopovers();
+      appendLog(`画布宽度切换 → <b>${w}px × 96px</b>`);
+    });
+  });
+
+  document.getElementById('btnReset').addEventListener('click', () => {
+    state = createDefaultState();
+    preview.style.width = '628px';
+    preview.classList.remove('is-compact');
+    document.querySelectorAll('.width-btn').forEach(b => b.classList.toggle('active', b.dataset.width === '628'));
+    closePopovers();
+    stopEditTitle();
+    render();
+    appendLog('已重置为初始默认态（628×96）');
+    showToast('已重置默认状态');
+  });
+
+  // Close popovers on outside click / Escape
+  document.addEventListener('click', (e) => {
+    if (!state.openPopover) return;
+    const { el, anchor } = popovers[state.openPopover];
+    if (!el.contains(e.target) && !anchor.contains(e.target)) {
+      closePopovers();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.openPopover) {
+      closePopovers();
+    }
+  });
+
+  // Custom Tooltip System
+  let tipTarget = null;
+  function showTooltip(el) {
+    const text = el.dataset.tip;
+    if (!text) return;
+    tipTarget = el;
+    tooltipText.textContent = text;
+    if (el.dataset.kbd) {
+      tooltipKbd.textContent = el.dataset.kbd;
+      tooltipKbd.style.display = 'inline-block';
+    } else {
+      tooltipKbd.style.display = 'none';
+    }
+    tooltip.classList.add('visible');
+    positionTooltip(el);
+  }
+
+  function positionTooltip(el) {
+    const rect = el.getBoundingClientRect();
+    const tw = tooltip.offsetWidth;
+    const th = tooltip.offsetHeight;
+    let left = rect.left + rect.width / 2 - tw / 2;
+    left = Math.max(8, Math.min(left, window.innerWidth - tw - 8));
+    let top = rect.top - th - 8;
+    if (top < 8) top = rect.bottom + 8;
+    tooltip.style.left = `${Math.round(left)}px`;
+    tooltip.style.top = `${Math.round(top)}px`;
+  }
+
+  function hideTooltip() {
+    tipTarget = null;
+    tooltip.classList.remove('visible');
+  }
+
+  document.querySelectorAll('#preview [data-tip]').forEach(el => {
+    el.addEventListener('mouseenter', () => showTooltip(el));
+    el.addEventListener('mouseleave', hideTooltip);
+    el.addEventListener('focus', () => showTooltip(el));
+    el.addEventListener('blur', hideTooltip);
+  });
+
+  // Initial render
+  render();
+  appendLog('就绪 · 所有 13 项顶栏控件支持一键点击与悬浮提示');
+})();
+</script>
+</body>
+</html>

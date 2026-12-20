@@ -71,7 +71,15 @@ export function CclinkAccountEntry(): React.ReactElement {
         onClick={() => setOpen(true)}
       >
         {avatar ?? <IconUser size={15} />}
-        <span className="cclink-account-label">{label}</span>
+        <span className="cclink-account-label">
+          {session.loggedIn && suffix ? (
+            <>
+              CCLink <span className="cclink-account-suffix">· {suffix}</span>
+            </>
+          ) : (
+            label
+          )}
+        </span>
         {session.loggedIn && <IconChevronDown size={12} />}
       </button>
       {open && <AccountDialog avatar={avatar} close={() => setOpen(false)} />}

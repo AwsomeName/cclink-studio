@@ -18,7 +18,7 @@ const shot = (name) => s.page.screenshot({ path: join(root, name + '.png') })
 
 try {
   let page = await s.launch()
-  await firstUse(s)
+  await firstUse(s, { disableAutomation: true })
   const workspace = page.locator('.agent-workspace').first()
   const list = page.locator('.own-bot-list')
   const nav = page.locator('[data-project-nav-button]')
@@ -34,16 +34,43 @@ try {
     !(await page.locator('[data-agent-channel-button]').count()),
     '顶栏仍有会话 | Bot 频道切换',
   )
-  // ADR 0048 §4 2026-12-12 修订：顶栏右侧 Bot 列表只是左栏「工作 → Bot」的开关。
+  // ADR 0048 §4：顶栏右侧 Bot 列表只是左栏「工作 → Bot」的开关。
   const topBots = page.getByRole('group', { name: 'Bot 操作' })
   const topList = topBots.locator('[data-bot-list-button]')
   const topNew = topBots.getByRole('button', { name: '新建 Bot', exact: true })
-  assert(
-    (await page.locator('.app-topbar-right > *').evaluateAll((els) => els.map((e) => e.className)))
-      .join('|')
-      .match(/app-topbar-settings.*\|app-topbar-bot-actions\|app-topbar-agent-actions/),
-    '顶栏右侧顺序应为 设置 | Bot | 会话',
+  const toolbar = page.locator('.app-topbar-right')
+  for (const selector of [
+    '.app-topbar-bot-actions + .app-topbar-agent-actions',
+    '[data-bot-list-button] + [aria-label="Bot 面板"] + .app-topbar-bot-new',
+    '.app-topbar-conversation-list + .app-topbar-conversation-current + .app-topbar-new',
+    '.app-topbar-agent-actions ~ .app-topbar-settings + .cclink-account-trigger',
+  ]) {
+    assert(await toolbar.locator(selector).isVisible(), '顶栏分组或按钮顺序错误 ' + selector)
+  }
+  const originalSize = await s.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].getContentSize(),
   )
+  for (const width of [740, 900, 1100, originalSize[0]]) {
+    await s.app.evaluate(
+      ({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h),
+      [width, originalSize[1]],
+    )
+    await page.waitForFunction((w) => innerWidth === w, width)
+    assert(
+      await toolbar.evaluate((bar) => {
+        const buttons = Array.from(bar.querySelectorAll('button'))
+        let last = bar.getBoundingClientRect().left
+        return buttons.every((button) => {
+          const { left, right, width, height } = button.getBoundingClientRect()
+          const fits = left >= last && right <= innerWidth && width >= 24 && height >= 24
+          last = right
+          return fits
+        })
+      }),
+      '顶栏按钮遮挡或超出窗口 ' + width,
+    )
+  }
+  step('Bot 和对话按列表、面板、新建排列，紧凑窗口下保持独立点击区域')
   await topList.click()
   await list.waitFor()
   assert((await topList.getAttribute('aria-pressed')) === 'true', '顶栏 Bot 列表未按下')
@@ -63,7 +90,10 @@ try {
     (await header.count()) === 1 && !(await desk.locator('.conversation-edit-title').count()),
     '主聊天仍有标准标题栏或编辑入口',
   )
-  await header.getByText('空闲', { exact: true }).waitFor()
+  await header
+    .locator('[data-bot-state="idle"]')
+    .filter({ hasText: /^空闲$/ })
+    .waitFor()
   await header.getByText(/所在项目：我的空间/).waitFor()
   await header.getByLabel('Bot 主聊天菜单').click()
   await header.locator('.own-desk-menu span[title]').waitFor()
@@ -87,6 +117,25 @@ try {
   await page.locator('.app-topbar-new').click()
   await workspace.locator('.conversation-edit-title').waitFor()
   step('项目会话列表排除 Bot 主聊天，顶栏新建仍打开普通会话')
+
+  const chatButton = toolbar.locator('.app-topbar-conversation-current')
+  const listButton = toolbar.locator('.app-topbar-conversation-list')
+  for (const entry of [toolbar.locator('.app-topbar-settings'), toolbar.locator('.wx-entry')]) {
+    for (const target of [chatButton, listButton]) {
+      if ((await target.getAttribute('aria-pressed')) !== 'true') await target.click()
+      const content =
+        target === chatButton ? workspace.locator('.conversation-edit-title') : sessions
+      await content.waitFor()
+      await entry.click()
+      await content.waitFor({ state: 'hidden' })
+      assert((await target.getAttribute('aria-pressed')) === 'false', '后台面板仍显示选中')
+      await target.click()
+      await content.waitFor()
+      assert((await target.getAttribute('aria-pressed')) === 'true', '返回时误收起原面板')
+    }
+    await chatButton.click()
+  }
+  step('从设置和微信直接返回对话或列表，保持目标面板展开')
 
   const oldId = await page.evaluate(async () => {
     const api = window.cclinkStudio

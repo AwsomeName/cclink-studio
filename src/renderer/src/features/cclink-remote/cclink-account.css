@@ -5,29 +5,52 @@
   white-space: nowrap;
 }
 .cclink-account-trigger {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin: 0 10px 0 3px;
-  padding: 0 11px;
-  height: 28px;
-  border-radius: 6px;
+  margin-left: 15px;
+  padding: 0 8px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--topbar-edge);
   font-size: 12px;
   font-weight: 550;
-  background: #1767d4;
-  color: white;
+  background: linear-gradient(var(--topbar-hover), var(--topbar-edge));
+  color: color-mix(in srgb, var(--text-active) 60%, var(--titlebar-label));
 }
-.cclink-account-trigger:hover {
-  background: #1258ba;
+.cclink-account-trigger::before {
+  content: '';
+  position: absolute;
+  left: -10px;
+  height: 15px;
+  width: 1px;
+  background: var(--topbar-hover);
+}
+.cclink-account-trigger:is(:hover, [aria-expanded='true']) {
+  background-color: var(--topbar-hover);
 }
 .cclink-account-trigger[data-signed='true'] {
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  padding-inline: 6px;
+  padding-left: 5px;
 }
-.cclink-account-trigger[data-signed='true']:hover {
-  background: var(--bg-active);
+.cclink-account-trigger > svg:last-child {
+  color: var(--titlebar-icon);
+}
+.cclink-account-trigger[aria-expanded='true'] > svg:last-child {
+  transform: rotate(180deg);
+}
+.cclink-account-suffix {
+  font:
+    500 11.5px ui-monospace,
+    Menlo,
+    monospace;
+  color: var(--titlebar-label);
+}
+.cclink-account-trigger .cclink-account-avatar {
+  border-radius: 6px;
+  background: linear-gradient(145deg, #274e84, #183257);
+  color: #bddcff;
+  box-shadow: inset 0 0 0 1px #7cb8ff29;
 }
 .cclink-account-avatar {
   display: inline-grid;
@@ -180,6 +203,6 @@
   .cclink-account-trigger {
     padding: 0 7px;
     gap: 4px;
-    margin-left: 0;
+    margin-left: 12px;
   }
 }

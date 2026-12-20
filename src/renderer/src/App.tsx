@@ -19,7 +19,6 @@ import {
   IconClose,
   IconConversation,
   IconList,
-  IconNewConversation,
   IconPlus,
   IconSettings,
   IconStudioSettings,
@@ -166,7 +165,8 @@ function MainLayout(): React.ReactElement {
   const activeTabId = useTabStore((s) => s.activeTabId)
   const agentInCenter = !inHub && agentPanelMode === 'center'
   const agentInRight = agentPanelMode === 'right' || (inHub && agentPanelMode === 'center')
-  const agentPanelVisible = agentPanelMode !== 'hidden'
+  const workbenchCovered = appPage === 'settings' || inWechat
+  const agentPanelVisible = !workbenchCovered && agentPanelMode !== 'hidden'
   const listVisible = agentPanelVisible && agentContentMode === 'list'
   const chatVisible = agentPanelVisible && agentContentMode === 'chat'
   // 中间入口背后有打开的 Tab（如「专注 Agent 对话」）时，开关键照样能收起、回到工作台。
@@ -351,6 +351,19 @@ function MainLayout(): React.ReactElement {
           )
             return
           useAppPageStore.getState().showWorkbench()
+          // 返回工作台会直接露出原面板。此时再次 toggle 会把用户刚点的面板收起。
+          if (
+            workbenchCovered &&
+            agentPanelMode !== 'hidden' &&
+            button.matches(
+              agentContentMode === 'list'
+                ? '.app-topbar-conversation-list'
+                : '.app-topbar-conversation-current',
+            )
+          ) {
+            e.stopPropagation()
+            return
+          }
           // 从 Studio 设置回来时只显示对应的左栏视图，不收起（ADR 0042 §3）。必须在捕获阶段处理：
           // 冒泡阶段的 onClick 已经看到切回后的工作台，会把这次点击当成「收起」。
           if (button.closest('[data-project-nav-button]')) {
@@ -409,6 +422,67 @@ function MainLayout(): React.ReactElement {
           }
         />
         <div className="app-topbar-right">
+          <BotTopbarActions reveal={revealChatLayout} />
+          <div className="app-topbar-agent-actions" role="group" aria-label="会话操作">
+            <button
+              type="button"
+              className="app-topbar-icon app-topbar-conversation-list"
+              aria-pressed={listVisible}
+              title={
+                listVisible ? (agentCollapsible ? '收起项目会话列表' : '返回会话') : '项目会话列表'
+              }
+              onClick={() => {
+                revealChatLayout()
+                useUIStore
+                  .getState()
+                  .toggleAgentSessions(inHub || useTabStore.getState().tabs.length > 0)
+                syncCollapsedTabLayout()
+              }}
+            >
+              <IconList size={14} />
+              {!agentPanelVisible && otherConversationsWaiting && (
+                <span className="app-topbar-list-dot" aria-label="有会话在等确认或在运行" />
+              )}
+            </button>
+            <button
+              type="button"
+              className="app-topbar-icon app-topbar-panel app-topbar-conversation-current"
+              aria-pressed={chatVisible}
+              title={chatVisible && agentCollapsible ? '收起对话面板' : '当前对话'}
+              aria-label={chatVisible && agentCollapsible ? '收起对话面板' : '当前对话'}
+              onClick={() => {
+                revealChatLayout()
+                useUIStore
+                  .getState()
+                  .toggleAgentChat(inHub || useTabStore.getState().tabs.length > 0)
+                syncCollapsedTabLayout()
+              }}
+            >
+              <IconConversation size={14} />
+              <span className="app-topbar-panel-label">对话</span>
+            </button>
+            <button
+              type="button"
+              className="app-topbar-icon app-topbar-new"
+              title="新建项目会话"
+              aria-label="新建项目会话"
+              onClick={async () => {
+                revealChatLayout()
+                const result = await executeCommand('agent.newConversation', {
+                  source: 'toolbar',
+                  target: {
+                    kind: 'layout',
+                    workspaceKey: workspaceRefKey(activeWorkspaceRef),
+                    area: 'agent',
+                  },
+                })
+                if (!result.ok)
+                  useToastStore.getState().show(result.message ?? '新建项目会话失败', 'error')
+              }}
+            >
+              <IconPlus size={14} />
+            </button>
+          </div>
           {activeWorkspaceRef.kind === 'local' && (
             <WechatEntry entryRef={wechatEntry} status={wechatStatus} />
           )}
@@ -445,69 +519,9 @@ function MainLayout(): React.ReactElement {
               else void executeCommand('settings.open', { source: 'toolbar' })
             }}
           >
-            <IconStudioSettings size={16} />
+            <IconStudioSettings size={14} />
             <span className="app-topbar-settings-label">设置</span>
           </button>
-          <BotTopbarActions reveal={revealChatLayout} />
-          <div className="app-topbar-agent-actions" role="group" aria-label="会话操作">
-            <button
-              type="button"
-              className="app-topbar-icon app-topbar-conversation-list"
-              aria-pressed={listVisible}
-              title={
-                listVisible ? (agentCollapsible ? '收起项目会话列表' : '返回会话') : '项目会话列表'
-              }
-              onClick={() => {
-                revealChatLayout()
-                useUIStore
-                  .getState()
-                  .toggleAgentSessions(inHub || useTabStore.getState().tabs.length > 0)
-                syncCollapsedTabLayout()
-              }}
-            >
-              <IconList size={16} />
-              {!agentPanelVisible && otherConversationsWaiting && (
-                <span className="app-topbar-list-dot" aria-label="有会话在等确认或在运行" />
-              )}
-            </button>
-            <button
-              type="button"
-              className="app-topbar-icon app-topbar-new"
-              title="新建项目会话"
-              aria-label="新建项目会话"
-              onClick={async () => {
-                revealChatLayout()
-                const result = await executeCommand('agent.newConversation', {
-                  source: 'toolbar',
-                  target: {
-                    kind: 'layout',
-                    workspaceKey: workspaceRefKey(activeWorkspaceRef),
-                    area: 'agent',
-                  },
-                })
-                if (!result.ok)
-                  useToastStore.getState().show(result.message ?? '新建项目会话失败', 'error')
-              }}
-            >
-              <IconNewConversation size={16} />
-            </button>
-            <button
-              type="button"
-              className="app-topbar-icon app-topbar-conversation-current"
-              aria-pressed={chatVisible}
-              title={chatVisible && agentCollapsible ? '收起对话面板' : '当前对话'}
-              aria-label={chatVisible && agentCollapsible ? '收起对话面板' : '当前对话'}
-              onClick={() => {
-                revealChatLayout()
-                useUIStore
-                  .getState()
-                  .toggleAgentChat(inHub || useTabStore.getState().tabs.length > 0)
-                syncCollapsedTabLayout()
-              }}
-            >
-              <IconConversation size={16} />
-            </button>
-          </div>
           <CclinkAccountEntry />
         </div>
       </div>
@@ -542,7 +556,7 @@ function MainLayout(): React.ReactElement {
       <HubProvider active={inHub}>
         <div
           className={inHub ? 'main-area hub-active' : 'main-area'}
-          style={appPage === 'settings' || inWechat ? { display: 'none' } : undefined}
+          style={workbenchCovered ? { display: 'none' } : undefined}
         >
           <div
             id="workspace-sidebar"

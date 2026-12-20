@@ -3,7 +3,12 @@
 /* ====== 深色主题（默认）====== */
 :root {
   /* ====== VSCode 配色 ====== */
-  --bg-titlebar: #323233;
+  --bg-titlebar: #191c22;
+  --titlebar-top: #1f232a;
+  --titlebar-well: #07090d85;
+  --titlebar-label: #adb7c6;
+  --titlebar-icon: #8996a9;
+  --titlebar-accent: #76bbff;
   --bg-activitybar: #333333;
   --bg-sidebar: #252526;
   --bg-workbench: #1e1e1e;
@@ -33,7 +38,7 @@
   --statusbar-height: 22px;
   --toolbar-height: 40px;
   --tabbar-height: 36px;
-  --titlebar-height: 44px;
+  --titlebar-height: 50px;
   --titlebar-left-safe-area: 86px;
   --titlebar-right-safe-area: 104px;
 
@@ -239,7 +244,12 @@
 }
 /* ====== 浅色主题 ====== */
 [data-theme='light'] {
-  --bg-titlebar: #dddddd;
+  --bg-titlebar: #e9edf3;
+  --titlebar-top: #f3f5f9;
+  --titlebar-well: #20365a0d;
+  --titlebar-label: #34445c;
+  --titlebar-icon: #516179;
+  --titlebar-accent: #145ca5;
   --bg-activitybar: #f3f3f3;
   --bg-sidebar: #f3f3f3;
   --bg-workbench: #ffffff;
@@ -404,8 +414,8 @@ input:focus {
   justify-content: space-between;
   gap: 6px;
   padding: 0;
-  background: var(--bg-titlebar);
-  border-bottom: 1px solid var(--border-subtle);
+  background: linear-gradient(var(--titlebar-top), var(--bg-titlebar));
+  border-bottom: 1px solid color-mix(in srgb, var(--text-active) 5%, transparent);
   -webkit-app-region: drag;
 }
 
@@ -422,18 +432,32 @@ input:focus {
 }
 
 .app-topbar-right {
+  --topbar-edge: color-mix(in srgb, var(--text-active) 4%, transparent);
+  --topbar-hover: color-mix(in srgb, var(--text-active) 6%, transparent);
   flex-shrink: 0;
   align-self: stretch;
   justify-content: flex-end;
   margin-left: auto;
+  padding-right: 12px;
+  gap: 2px;
 }
 
+.app-topbar-bot-actions,
 .app-topbar-agent-actions {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding-left: 6px;
-  border-left: 1px solid var(--border-subtle);
+  height: 30px;
+  gap: 5px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--titlebar-well);
+  border: 1px solid var(--topbar-edge);
+  -webkit-app-region: no-drag;
+}
+
+.app-topbar-agent-actions {
+  margin-left: 6px;
+  margin-right: clamp(10px, 6vw - 22px, 64px);
 }
 
 .conversation-quick-switcher {
@@ -723,18 +747,7 @@ input:focus {
   color: var(--text-primary);
 }
 
-.app-topbar-conversation-list[aria-pressed='true'],
-.app-topbar-conversation-current[aria-pressed='true'] {
-  background: var(--accent);
-  color: white;
-}
-
-.app-topbar-conversation-list[aria-pressed='true']:hover,
-.app-topbar-conversation-current[aria-pressed='true']:hover {
-  background: var(--accent-hover);
-}
-
-.app-topbar-icon:disabled {
+.app-topbar .app-topbar-icon:disabled {
   cursor: default;
   opacity: 0.35;
 }
@@ -743,117 +756,100 @@ input:focus {
   background: transparent;
 }
 
+.app-topbar-right button:focus-visible {
+  outline: 2px solid var(--titlebar-accent);
+  outline-offset: 1px;
+}
+
+.app-topbar-right .app-topbar-icon,
 .app-topbar-settings {
-  height: 30px;
-  flex-shrink: 0;
+  gap: 5px;
+  color: var(--titlebar-icon);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+.app-topbar-right .app-topbar-icon {
+  width: 26px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+.app-topbar-right .app-topbar-panel {
+  position: relative;
+  width: auto;
+  padding: 0 8px 0 7px;
+  color: var(--titlebar-label);
+}
+
+.app-topbar-panel::before,
+.app-topbar-panel::after {
+  content: '';
+  position: absolute;
+  width: 1px;
+  height: 13px;
+  background: var(--topbar-hover);
+  pointer-events: none;
+}
+
+.app-topbar-panel::before {
+  left: -4px;
+}
+
+.app-topbar-panel::after {
+  right: -4px;
+}
+
+.app-topbar-settings,
+.app-topbar-right .wx-entry {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  margin-right: 4px;
-  padding: 0 11px 0 9px;
-  border: 1px solid color-mix(in srgb, var(--text-primary) 16%, var(--border-color));
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-input) 75%, var(--bg-titlebar));
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
-  line-height: 1;
+  width: auto;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--titlebar-label);
   white-space: nowrap;
-  cursor: pointer;
   -webkit-app-region: no-drag;
-  transition:
-    background var(--transition-fast),
-    border-color var(--transition-fast),
-    color var(--transition-fast),
-    box-shadow var(--transition-fast),
-    transform var(--transition-fast);
 }
 
-.app-topbar-settings > svg {
-  color: color-mix(in srgb, var(--text-accent) 78%, var(--text-active));
-  transition: color var(--transition-fast);
+.app-topbar-settings:not(:hover, .active) > svg {
+  color: var(--titlebar-icon);
 }
 
-.app-topbar-settings-label {
-  line-height: 1;
-}
-
-.app-topbar-settings:hover:not(:disabled):not(.active) {
-  border-color: color-mix(in srgb, var(--text-accent) 55%, var(--border-color));
-  background: color-mix(in srgb, var(--text-accent) 12%, var(--bg-hover));
+.app-topbar-right :is(.app-topbar-icon, .app-topbar-settings):is(:hover, .active):not(:disabled) {
+  background: var(--topbar-hover);
+  border-color: var(--topbar-edge);
   color: var(--text-active);
 }
 
-.app-topbar-settings:active:not(:disabled):not(.active) {
-  border-color: var(--text-accent);
-  background: color-mix(in srgb, var(--text-accent) 20%, var(--bg-active));
+.app-topbar-right .app-topbar-icon[aria-pressed='true']:not(:disabled) {
+  background: linear-gradient(#5498f538, #3872cc26);
+  border-color: #72b2ff29;
   color: var(--text-active);
-  transform: scale(0.97);
 }
 
-.app-topbar-settings.active {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #ffffff;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent);
-}
-
-.app-topbar-settings.active > svg {
-  color: currentColor;
-}
-
-.app-topbar-settings.active:hover:not(:disabled) {
-  border-color: var(--accent-hover);
-  background: var(--accent-hover);
-  color: #ffffff;
-}
-
-.app-topbar-settings.active:active:not(:disabled) {
-  border-color: var(--accent-hover);
-  background: var(--accent-hover);
-  color: #ffffff;
-  transform: scale(0.97);
-}
-
-.app-topbar-settings:focus-visible {
-  outline: 2px solid var(--text-accent);
-  outline-offset: 2px;
-}
-
-.app-topbar-bot-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding-left: 6px;
-  margin-right: 6px;
-  border-left: 1px solid var(--border-subtle);
-}
-
-.app-topbar-settings + .app-topbar-agent-actions,
-.app-topbar-settings + .app-topbar-bot-actions {
-  padding-left: 10px;
-  border-left-color: color-mix(in srgb, var(--text-primary) 18%, var(--border-color));
+.app-topbar-right .app-topbar-icon[aria-pressed='true'] > svg {
+  color: var(--titlebar-accent);
 }
 
 .app-topbar-bot-list {
   position: relative;
 }
 
-.app-topbar-bot-list[aria-pressed='true'] {
-  background: var(--accent);
-  color: white;
-}
-
-.app-topbar-bot-list[aria-pressed='true']:hover {
-  background: var(--accent-hover);
-}
-
 .app-topbar-bot-count {
   position: absolute;
-  top: 1px;
-  right: 0;
+  top: -5px;
+  right: -5px;
   min-width: 14px;
   height: 14px;
   padding: 0 3px;
@@ -914,8 +910,8 @@ input:focus {
 
 .app-topbar-list-dot {
   position: absolute;
-  top: 5px;
-  right: 5px;
+  top: 1px;
+  right: 1px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -1126,7 +1122,7 @@ input:focus {
   width: fit-content;
   max-width: 100%;
   min-width: 0;
-  /* Fixed spaces and history must never cover the adjacent Settings button. */
+  /* Fixed spaces and history must never cover the adjacent topbar actions. */
   overflow-x: auto;
   scrollbar-width: none;
   height: 100%;
@@ -1247,32 +1243,53 @@ input:focus {
   border-radius: 0 6px 6px 0;
 }
 
-@media (max-width: 800px) {
+@media (max-width: 1100px) {
+  .app-topbar-agent-actions {
+    margin-right: 8px;
+  }
+
+  .app-topbar-settings,
+  .app-topbar-right .wx-entry {
+    width: 30px;
+    padding: 0;
+  }
+
+  .app-topbar-settings-label,
+  .app-topbar-right .wx-entry > span {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
   .app-topbar .workbench-brand {
     max-width: 22px;
   }
 
-  .app-topbar-settings {
-    width: 30px;
-    padding: 0;
-    margin-right: 0;
+  .app-topbar-right {
+    padding-right: 6px;
   }
 
-  .app-topbar-settings-label,
   .app-topbar .cclink-account-label {
     display: none;
   }
+}
 
-  .app-topbar-right,
-  .app-topbar-bot-actions,
-  .app-topbar-agent-actions {
-    gap: 0;
+@media (max-width: 740px) {
+  .app-topbar-panel-label,
+  .app-topbar-panel::before,
+  .app-topbar-panel::after {
+    display: none;
   }
 
-  .app-topbar-right .app-topbar-bot-actions,
-  .app-topbar-right .app-topbar-agent-actions {
-    padding-left: 3px;
-    margin-inline: 3px;
+  .app-topbar-right .app-topbar-panel {
+    width: 26px;
+    padding: 0;
+  }
+
+  .app-topbar-bot-actions,
+  .app-topbar-agent-actions {
+    gap: 1px;
+    margin-inline: 0;
   }
 }
 

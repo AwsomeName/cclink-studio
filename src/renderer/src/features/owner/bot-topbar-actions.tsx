@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { IconBots, IconNewBot } from '../../components/common/Icons'
+import { IconBots, IconPanelLeft, IconPlus } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
@@ -67,32 +67,11 @@ export function BotTopbarActions({ reveal }: { reveal: () => void }): React.Reac
         aria-label={listLabel}
         onClick={() => showBotList(true)}
       >
-        <IconBots size={16} />
+        <IconPanelLeft size={15} />
       </button>
       <button
         type="button"
-        className="app-topbar-icon app-topbar-bot-new"
-        title="在当前项目新建 Bot"
-        aria-label="新建 Bot"
-        disabled={creating}
-        onClick={async () => {
-          reveal()
-          setCreating(true)
-          try {
-            await createBotInActiveProject()
-          } catch (e) {
-            useToastStore.getState().show(e instanceof Error ? e.message : String(e), 'error')
-            // 原因同时留在 Bot 列表里，方便处理。
-            showBotList(false)
-          } finally {
-            setCreating(false)
-          }
-        }}
-      >
-        <IconNewBot size={16} />
-      </button>
-      <button
-        className="app-topbar-icon app-topbar-bot-list"
+        className="app-topbar-icon app-topbar-panel"
         aria-label="Bot 面板"
         aria-pressed={!!visible}
         title="Bot 面板"
@@ -115,7 +94,31 @@ export function BotTopbarActions({ reveal }: { reveal: () => void }): React.Reac
           } else showBotList(false)
         }}
       >
-        Bot{badgeCount > 0 && <span className="app-topbar-bot-count">{badgeCount}</span>}
+        <IconBots size={15} />
+        <span className="app-topbar-panel-label">Bot</span>
+        {badgeCount > 0 && <span className="app-topbar-bot-count">{badgeCount}</span>}
+      </button>
+      <button
+        type="button"
+        className="app-topbar-icon app-topbar-bot-new"
+        title="在当前项目新建 Bot"
+        aria-label="新建 Bot"
+        disabled={creating}
+        onClick={async () => {
+          reveal()
+          setCreating(true)
+          try {
+            await createBotInActiveProject()
+          } catch (e) {
+            useToastStore.getState().show(e instanceof Error ? e.message : String(e), 'error')
+            // 原因同时留在 Bot 列表里，方便处理。
+            showBotList(false)
+          } finally {
+            setCreating(false)
+          }
+        }}
+      >
+        <IconPlus size={14} />
       </button>
     </div>
   )
