@@ -472,7 +472,7 @@ try {
     'Collapsed nav',
   )
   await page.getByRole('button', { name: '展开项目导览', exact: true }).click()
-  for (const name of ['视频创作', '硬件生产', '浏览器'])
+  for (const name of ['视频创作', '结构设计', '浏览器'])
     assert(await (await sidebarEntry(page, name)).isVisible())
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()

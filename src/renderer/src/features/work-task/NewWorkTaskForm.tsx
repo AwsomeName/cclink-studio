@@ -164,20 +164,22 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
         <fieldset className="work-task-field">
           <legend>做法</legend>
           <div className="work-task-modes">
-            {workTaskModes.map((value) => (
-              <label key={value} className={READY_MODES.has(value) ? '' : 'disabled'}>
-                <input
-                  type="radio"
-                  name="mode"
-                  value={value}
-                  checked={mode === value}
-                  disabled={!READY_MODES.has(value)}
-                  onChange={() => setMode(value)}
-                />
-                {WORK_TASK_MODE_LABEL[value]}
-                {!READY_MODES.has(value) && <small>即将推出</small>}
-              </label>
-            ))}
+            {workTaskModes
+              .filter((value) => value !== 'custom')
+              .map((value) => (
+                <label key={value} className={READY_MODES.has(value) ? '' : 'disabled'}>
+                  <input
+                    type="radio"
+                    name="mode"
+                    value={value}
+                    checked={mode === value}
+                    disabled={!READY_MODES.has(value)}
+                    onChange={() => setMode(value)}
+                  />
+                  {WORK_TASK_MODE_LABEL[value]}
+                  {!READY_MODES.has(value) && <small>即将推出</small>}
+                </label>
+              ))}
           </div>
         </fieldset>
       )}

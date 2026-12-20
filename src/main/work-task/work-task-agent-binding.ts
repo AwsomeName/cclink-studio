@@ -296,6 +296,7 @@ export class WorkTaskAgentBinding {
     conversationId: string,
   ): Promise<void> {
     const id = snapshot.document?.properties.id
+    if (snapshot.document?.properties.custom) throw Error('自定义工作仅使用专用工作对话')
     if (!id) throw new Error('任务文件格式有误，不能绑定会话')
     const data = await this.load()
     for (const [taskId, entry] of Object.entries(data.tasks))

@@ -1,3 +1,4 @@
+import { reviewSource, reviewProgress, reviewPrompt } from '../work-task/custom-review'
 import { designAction } from '../cad/speaker-fit'
 import { z } from 'zod'
 import { bindIpcParser, ipcArgs, type IpcInvokeDefinition } from './contract'
@@ -45,6 +46,27 @@ const requirements = z
 const onFinish = z.enum(['confirm-then-commit', 'auto-commit'])
 
 export const workTaskIpcContracts = {
+  review: bind(workTaskIpc.review, (args) =>
+    one(
+      args,
+      z.discriminatedUnion('kind', [
+        z.strictObject({
+          kind: z.literal('create'),
+          root: absolutePathSchema,
+          title: z.string().trim().min(1).max(120),
+          input: reviewSource,
+        }),
+        z.strictObject({
+          kind: z.literal('save'),
+          root: absolutePathSchema,
+          path: taskPath,
+          expectedHash: hash,
+          progress: reviewProgress,
+        }),
+      ]),
+    ),
+  ),
+  reviewChat: bind(workTaskIpc.reviewChat, (args) => one(args, reviewPrompt)),
   list: bind(workTaskIpc.list, (args) => {
     if (args.length !== 0) throw new Error('不接受参数')
     return [] as []
@@ -96,7 +118,11 @@ export const workTaskIpcContracts = {
   complete: bind(workTaskIpc.complete, (args) =>
     one(
       args,
-      z.strictObject({ path: taskPath, note: z.string().trim().min(1).max(300).optional() }),
+      z.strictObject({
+        path: taskPath,
+        reviewHash: hash.optional(),
+        note: z.string().trim().min(1).max(300).optional(),
+      }),
     ),
   ),
   getSession: bind(workTaskIpc.getSession, (args) => one(args, z.strictObject({ path: taskPath }))),

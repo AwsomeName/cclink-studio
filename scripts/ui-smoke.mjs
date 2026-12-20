@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { openAffairHistory, sidebarEntry } from './sidebar-entry-lib.mjs'
+import { openAffairHistory, openPanelCommand, sidebarEntry } from './sidebar-entry-lib.mjs'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
@@ -361,6 +361,11 @@ async function ensureActivityPanel(page, panelId, title) {
     return
   }
   await returnToWorkbench(page)
+  if (panelId === 'production') {
+    await openPanelCommand(page, '打开硬件生产')
+    await page.locator('.activity-panel[data-panel="production"]').waitFor()
+    return
+  }
   const state = await page.evaluate(async () => {
     const { useUIStore } = await import('/src/stores/ui-store.ts')
     const { activePanel, sidebarVisible } = useUIStore.getState()
@@ -599,7 +604,7 @@ async function main() {
       'navigation grid order',
     )
     for (const [trigger, expected] of [
-      ['.activity-mode', ['写作', '文章发布', '视频创作', '产品设计', '硬件生产', '周期值守']],
+      ['.activity-mode', ['写作', '文章发布', '视频创作', '结构设计', '新建工作模式']],
       ['.activity-more', ['终端记录', '网站与账号', '定时调度', '数据源']],
     ]) {
       await bar.locator(trigger).click()
@@ -730,8 +735,8 @@ async function main() {
       })
       await showProjectNavigation(page)
       assert(
-        await (await sidebarEntry(page, '硬件生产')).isVisible(),
-        'hardware tool is unreachable after returning to project navigation',
+        await (await sidebarEntry(page, '结构设计')).isVisible(),
+        'structure design is unreachable after returning to project navigation',
       )
       await page.screenshot({ path: join(evidenceDir, 'short-window.png') })
       const video = await sidebarEntry(page, '视频创作')
@@ -743,12 +748,12 @@ async function main() {
         'video keyboard context menu has the wrong activity label',
       )
       await page.keyboard.press('Escape')
-      const hardware = await sidebarEntry(page, '硬件生产')
-      await hardware.click({ button: 'right' })
+      const structure = await sidebarEntry(page, '结构设计')
+      await structure.click({ button: 'right' })
       await page.locator('.unified-context-menu').waitFor({ state: 'visible' })
       assert(
-        (await page.locator('.unified-context-menu').innerText()).includes('打开硬件生产'),
-        'hardware pointer context menu has the wrong activity label',
+        (await page.locator('.unified-context-menu').innerText()).includes('打开结构设计'),
+        'structure design pointer context menu has the wrong activity label',
       )
       await page.keyboard.press('Escape')
       const settings = page.getByRole('button', { name: 'Studio 设置', exact: true })

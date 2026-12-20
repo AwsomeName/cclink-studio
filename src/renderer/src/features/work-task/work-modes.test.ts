@@ -4,7 +4,7 @@ import {
   WORK_MODE_ENTRIES,
   belongsToMode,
   countWorkByMode,
-  orderedWorkModes,
+  DEFAULT_WORK_MODES,
   suggestWorkFor,
   workModeForMode,
   workModeForPanel,
@@ -29,7 +29,7 @@ describe('工作模式 entries', () => {
       '写作',
       '文章发布',
       '视频创作',
-      '产品设计',
+      '结构设计',
       '硬件生产',
     ])
     expect(new Set(WORK_MODE_ENTRIES.map((entry) => entry.mode)).size).toBe(5)
@@ -41,11 +41,14 @@ describe('工作模式 entries', () => {
     expect(workModeForPanel('scheduled-tasks')).toBeNull()
   })
 
-  it('puts 硬件生产 first only in electronics projects', () => {
-    expect(orderedWorkModes('general')[0].label).toBe('写作')
-    const electronics = orderedWorkModes('electronics')
-    expect(electronics[0].label).toBe('硬件生产')
-    expect(electronics).toHaveLength(5)
+  it('keeps board checks available outside the default menu for every project type', () => {
+    expect(DEFAULT_WORK_MODES.map(({ label }) => label)).toEqual([
+      '写作',
+      '文章发布',
+      '视频创作',
+      '结构设计',
+    ])
+    expect(workModeForPanel('production')?.mode).toBe('board-check')
   })
 
   it('counts unfinished and waiting work per 做法; unreadable files count under 写作', () => {

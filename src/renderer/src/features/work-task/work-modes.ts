@@ -1,4 +1,4 @@
-import type { WorkTaskMode } from '@shared/work-task/work-task-file'
+import { workTaskModes, type WorkTaskMode } from '@shared/work-task/work-task-file'
 import type { WorkTaskListItemDto } from '@shared/ipc/work-task'
 import type { ActivityPanel } from '../../types'
 
@@ -43,8 +43,8 @@ export const WORK_MODE_ENTRIES: readonly WorkModeEntry[] = [
   {
     panel: 'product-shape',
     mode: 'part-edit',
-    label: '产品设计',
-    hint: '产品设计：打开 STEP、测量、试装喇叭和修改零件',
+    label: '结构设计',
+    hint: '结构设计：打开 STEP、测量、试装喇叭和修改零件',
     library: '设计工具',
   },
   {
@@ -56,15 +56,8 @@ export const WORK_MODE_ENTRIES: readonly WorkModeEntry[] = [
   },
 ]
 
-/** Electronics projects put 硬件生产 first; everything else keeps the fixed order. */
-export function orderedWorkModes(workspaceType: string): WorkModeEntry[] {
-  const entries = [...WORK_MODE_ENTRIES]
-  if (workspaceType !== 'electronics') return entries
-  return [
-    ...entries.filter((entry) => entry.mode === 'board-check'),
-    ...entries.filter((entry) => entry.mode !== 'board-check'),
-  ]
-}
+// Keep board-check registered for existing tasks and the command palette, outside the mode menu.
+export const DEFAULT_WORK_MODES = WORK_MODE_ENTRIES.filter((entry) => entry.mode !== 'board-check')
 
 export function workModeForPanel(panel: ActivityPanel): WorkModeEntry | null {
   return WORK_MODE_ENTRIES.find((entry) => entry.panel === panel) ?? null
@@ -84,7 +77,7 @@ export function countWorkByMode(
   items: readonly WorkTaskListItemDto[],
 ): Record<WorkTaskMode, WorkModeCount> {
   const counts = Object.fromEntries(
-    WORK_MODE_ENTRIES.map((entry) => [entry.mode, { open: 0, waiting: 0 }]),
+    workTaskModes.map((mode) => [mode, { open: 0, waiting: 0 }]),
   ) as Record<WorkTaskMode, WorkModeCount>
   for (const item of items) {
     if (item.status === 'done' || item.status === 'dropped') continue
@@ -118,7 +111,7 @@ export type SuggestedWork =
 
 /**
  * Which 做法 a file-tree 「对它发起工作」 suggests (the form still lets you change it):
- * a part folder (model.step) → 产品造型; a video project folder → 视频创作; a folder holding board
+ * a part folder (model.step) → 结构设计; a video project folder → 视频创作; a folder holding board
  * files (or sub-folders named like Gerber/PCB/Hardware/生产), or a board file itself → 硬件生产 (read it, write only a report next to it); a
  * Markdown/text file → 写作 on that file; anything else → 写作 reading it.
  */

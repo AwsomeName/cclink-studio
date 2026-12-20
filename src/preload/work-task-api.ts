@@ -8,6 +8,8 @@ import { ipcRenderer } from 'electron'
 import { invokeIpcContract } from './ipc-contract-client'
 
 export const workTaskApi: WorkTaskApiContract = {
+  review: (input) => invokeIpcContract(workTaskIpc.review, input),
+  reviewChat: (input) => invokeIpcContract(workTaskIpc.reviewChat, input),
   list: () => invokeIpcContract(workTaskIpc.list),
   read: (input) => invokeIpcContract(workTaskIpc.read, input),
   create: (input) => invokeIpcContract(workTaskIpc.create, input),

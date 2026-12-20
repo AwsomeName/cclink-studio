@@ -232,7 +232,7 @@ export function ProductSetup({
       }}
     >
       <header>
-        <strong>产品设计</strong>
+        <strong>结构设计</strong>
         {['项目文件', '整机装配', '配置工作'].map((name, i) => (
           <span key={name} className={step === i ? 'current' : ''}>
             {i + 1}　{name}
@@ -608,7 +608,7 @@ export function ProductAssembly({ root }: { root: string }) {
         从项目文件选择 STEP
       </button>
       <button
-        onClick={() => openNewWorkTaskForm([], 'part-edit', { lockMode: true, label: '产品设计' })}
+        onClick={() => openNewWorkTaskForm([], 'part-edit', { lockMode: true, label: '结构设计' })}
       >
         使用已有零件目录（高级）
       </button>

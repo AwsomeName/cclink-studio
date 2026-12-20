@@ -27,6 +27,60 @@ describe('WorkTaskService', () => {
       }),
     )
 
+  it('persists a frozen custom mode, checks selection and protects completed reports', async () => {
+    const input = {
+      source: '粘贴',
+      request: '',
+      rows: [{ name: '样机', category: '问题', price: 1, days: 1 }],
+      mode: {
+        id: crypto.randomUUID(),
+        version: 1,
+        rules: {
+          name: '复盘',
+          kind: 'review' as const,
+          priority: 'price' as const,
+          price: 100,
+          days: 12,
+          group: true,
+          instructions: '',
+          output: '结论',
+          fields: [{ name: '建议', required: true }],
+        },
+      },
+    }
+    await access(async () => {
+      const action = { kind: 'create' as const, root, title: '周会', input }
+      await expect(tasks.review(root, { ...action, root: '/other' })).rejects.toThrow('项目已切换')
+      const { path, hash, document } = await tasks.review(root, action)
+      const progress = document!.properties.custom!.progress
+      progress.items[0].picked = true
+      const draft = await tasks.review(root, {
+        kind: 'save',
+        root,
+        path,
+        expectedHash: hash,
+        progress,
+      })
+      await expect(tasks.confirmReview(path, root, hash)).rejects.toThrow(WorkTaskConflictError)
+      await expect(tasks.confirmReview(path, root, draft.hash)).rejects.toThrow('建议')
+      progress.items[0].notes[0] = '复测'
+      const ready = await tasks.review(root, {
+        kind: 'save',
+        root,
+        path,
+        expectedHash: draft.hash,
+        progress,
+      })
+      const done = await tasks.confirmReview(path, root, ready.hash)
+      expect(done.document?.properties.status).toBe('done')
+      expect(done.document?.body).toContain('建议：复测')
+      expect((await tasks.list(root))[0].customMode).toMatchObject({ version: 1, picked: 1 })
+      await expect(
+        tasks.review(root, { kind: 'save', root, path, expectedHash: done.hash, progress }),
+      ).rejects.toThrow('不可编辑')
+    })
+  })
+
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'studio-work-task-'))
     profile.path = root

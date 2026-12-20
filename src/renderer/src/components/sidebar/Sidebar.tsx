@@ -1,3 +1,8 @@
+import {
+  attachLeft,
+  ReviewEntries,
+  useReviewPanels,
+} from '../../features/work-task/custom/mode-library'
 import { ProductAssembly } from '../../features/work-task/ProductAssembly'
 import { StepPicker } from '../../features/work-task/StepEntry'
 import {
@@ -114,7 +119,9 @@ function getSidebarTitle(
     case 'writing':
       return '写作'
     case 'product-shape':
-      return '产品设计'
+      return '结构设计'
+    case 'custom-work':
+      return '自定义工作'
     case 'longterm':
       return '周期值守'
     case 'owner':
@@ -129,6 +136,7 @@ function getSidebarTitle(
 }
 
 export function Sidebar(): React.ReactElement {
+  const reviewOwner = useReviewPanels((s) => s.owner)
   const activePanel = useUIStore((s) => s.activePanel)
   const sidebarWidth = useUIStore((s) => s.sidebarWidth)
   const workspacePath = useFsStore((s) => s.workspacePath)
@@ -233,6 +241,18 @@ export function Sidebar(): React.ReactElement {
             </div>
           </section>
         )}
+      </div>
+    )
+  if (activePanel === 'custom-work' && activeWorkspaceRef.kind === 'local')
+    return (
+      <div className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
+        <div ref={attachLeft} style={{ height: '100%', overflow: 'auto' }}>
+          {!reviewOwner && (
+            <div className="activity-popup-list">
+              <ReviewEntries root={activeWorkspaceRef.path} />
+            </div>
+          )}
+        </div>
       </div>
     )
   if (activePanel === 'longterm')

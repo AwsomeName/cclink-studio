@@ -648,8 +648,7 @@ try {
       '写作',
       '文章发布',
       '视频创作',
-      '产品设计',
-      '硬件生产',
+      '结构设计',
       '浏览器',
       '终端记录',
       '定时调度',
@@ -1077,7 +1076,7 @@ try {
               (await file.getAttribute('aria-pressed')) === 'true',
               'Hover/focus changed selection',
             )
-            const mode = await sidebarEntry(page, '硬件生产')
+            const mode = await sidebarEntry(page, '结构设计')
             await mode.focus()
             const rect = await mode.boundingBox()
             assert(

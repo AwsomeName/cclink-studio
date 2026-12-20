@@ -1,3 +1,4 @@
+import { ReviewEntries, useReviewPanels } from '../../features/work-task/custom/mode-library'
 import {
   useRegisteredSite,
   visitProjectPage,
@@ -64,7 +65,7 @@ import { DiaryCalendar } from '../../features/workspace-open/DiaryCalendar'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import {
   countWorkByMode,
-  orderedWorkModes,
+  DEFAULT_WORK_MODES,
   type WorkModeCount,
   type WorkModeEntry,
 } from '../../features/work-task/work-modes'
@@ -98,6 +99,7 @@ const TOOL_ENTRIES: ActivityBarItem[] = [
 ]
 /** 工作模式 icons: each 做法 keeps the icon its former tool entry had. */
 const WORK_MODE_ICONS: Record<WorkTaskMode, React.ComponentType<{ size?: number }>> = {
+  custom: IconList,
   writing: IconPencil,
   publishing: ActivityArticlePublishingIcon,
   'ai-video': ActivityVideoCreationIcon,
@@ -315,16 +317,18 @@ export function ActivityBar(): React.ReactElement {
     (item) => workspaceType !== 'diary' || item.id !== 'scheduled-tasks',
   )
   const hiddenWorkModes = useUIStore((s) => s.hiddenWorkModes)
-  const allModes = orderedWorkModes(workspaceType)
+  const allModes = DEFAULT_WORK_MODES
   const visibleModes = allModes.filter((entry) => !hiddenWorkModes.includes(entry.panel))
   const moreModes = allModes.filter((entry) => hiddenWorkModes.includes(entry.panel))
-  const moreCount = moreModes.reduce(
-    (sum, entry) => {
-      const count = workCounts?.[entry.mode]
-      return { open: sum.open + (count?.open ?? 0), waiting: sum.waiting + (count?.waiting ?? 0) }
-    },
-    { open: 0, waiting: 0 },
-  )
+  const sumCounts = (entries: readonly WorkModeEntry[]) =>
+    entries.reduce(
+      (sum, entry) => {
+        const count = workCounts?.[entry.mode]
+        return { open: sum.open + (count?.open ?? 0), waiting: sum.waiting + (count?.waiting ?? 0) }
+      },
+      { open: 0, waiting: 0 },
+    )
+  const moreCount = sumCounts(moreModes)
   const countBadge = (count: WorkModeCount | undefined, label: string): React.ReactNode =>
     count &&
     count.open > 0 && (
@@ -444,16 +448,11 @@ export function ActivityBar(): React.ReactElement {
       badge: countBadge(workCounts?.[mode], label),
     })
   const mode = allModes.find((entry) => entry.panel === activePanel)
-  const duty = activePanel === 'longterm'
-  const ModeIcon = mode ? WORK_MODE_ICONS[mode.mode] : duty ? IconClock : IconList
-  const modeLabel = mode?.label ?? (duty ? '周期值守' : '工作模式')
-  const totals = Object.values(workCounts ?? {}).reduce<WorkModeCount>(
-    (sum, c: WorkModeCount) => ({
-      open: sum.open + c.open,
-      waiting: sum.waiting + c.waiting,
-    }),
-    { open: 0, waiting: 0 },
-  )
+  const ModeIcon = mode ? WORK_MODE_ICONS[mode.mode] : IconList
+  const reviewName = useReviewPanels((s) => s.name)
+  const modeLabel =
+    mode?.label ?? (activePanel === 'custom-work' ? (reviewName ?? '自定义工作') : '工作模式')
+  const totals = sumCounts(allModes)
   const moreMenu = (
     <EntryMenu
       label="更多"
@@ -633,7 +632,7 @@ export function ActivityBar(): React.ReactElement {
             {activeRef.kind === 'local' && (
               <EntryMenu
                 label={modeLabel}
-                active={!!mode || duty}
+                active={!!mode || activePanel === 'custom-work'}
                 className="activity-mode"
                 trigger={
                   <>
@@ -651,19 +650,7 @@ export function ActivityBar(): React.ReactElement {
                 }
               >
                 {visibleModes.map(renderWorkMode)}
-                <button
-                  type="button"
-                  className={`activity-bar-icon ${activePanel === 'longterm' ? 'active' : ''}`}
-                  onClick={() => handleClick('longterm')}
-                  aria-label="周期值守"
-                  aria-pressed={activePanel === 'longterm'}
-                  title="周期值守：项目里定义的持续职责，按计划反复运行；是否在本机运行由你决定"
-                >
-                  <IconClock size={18} />
-                  <span className="activity-bar-label" aria-hidden="true">
-                    周期值守
-                  </span>
-                </button>
+                <ReviewEntries root={activeRef.path} />
                 {moreModes.length > 0 && (
                   <details className="activity-more-modes">
                     <summary aria-label="更多工作模式" title="右键做法可以放回">

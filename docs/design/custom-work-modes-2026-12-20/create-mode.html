@@ -1203,6 +1203,7 @@ ${
           j.c.rev +
           ' · ' +
           (j.report ? '已确认' : '进行中') +
+          (quote(j.c) ? ' · 入围 ' + j.chosen.length + ' 家' : '') +
           '</small></span>',
         m.ji === i && !s.custom ? 'sel' : '',
         'file',
@@ -1211,7 +1212,7 @@ ${
     .reverse()
     .join('') || '<small class="explain">新建后会在这里显示。</small>'
 }`
-    : '<hr><div class="group">内置模式</div><div class="stock muted" style="padding:6px 10px;line-height:2.6">写稿<br>文章发布<br>视频创作<br>结构设计<br>硬件生产</div>'
+    : '<hr><div class="group">内置模式</div><div class="stock muted" style="padding:6px 10px;line-height:2.6">写作<br>文章发布<br>视频创作<br>结构设计</div>'
 }</nav>`
       }
       function actions(c) {
@@ -1276,7 +1277,7 @@ ${!d && !j.report && j.advice != null ? `<div class="advice"><b>推荐 · ${esc(
 ${
   !d && j.report
     ? '<div class="hint">这件工作已确认。新建工作会使用当前模式的最新版本。</div>'
-    : `<div><small>${d ? (c ? '继续调整 · 点击直接生效' : '点击发送示例') : '点击发送要求'}</small>
+    : `<div><small>${d ? (c ? '直接生效 · 仅影响新工作' : '点击发送示例') : '点击发送要求'}</small>
 ${actions(c)
   .map((t, n) => b('suggest:' + n, esc(t), 'suggest'))
   .join('')}
@@ -1383,7 +1384,7 @@ ${pick ? `<label>${esc(c.field)} · ${c.required ? '必填' : '选填'}<input ma
         }
         return `<div class="row"><h1>${esc(d ? c.name : j.title)}</h1>${badge('V' + c.rev + (d ? ' · 已启用' : ''), 'ok')}<span class="sp"></span>
 ${d ? b('history', '版本', 'plain', 'clock') + b('new', '新建工作', 'primary', 'add') : b('custom', '定制模式', 'plain', 'spark')}</div>
-<div class="muted">${d ? '已加入本项目 · 调整后立即生效' : esc(c.name) + '　／　' + esc(j.source)}</div>
+<div class="muted">${d ? '已加入本项目 · 调整只影响新工作' : esc(c.name) + '　／　' + esc(j.source)}</div>
 ${d ? `<div class="hint row">${icon('check')}<span style="flex:1">${esc(c.desc)}</span>${b('undo', '撤销', 'link', 'undo')}</div>` : j.c.rev !== cfg()?.rev ? '<div class="hint">本工作继续使用 V' + c.rev + ' 的规则，后续定制不影响这件工作。</div>' : ''}
 ${
   j.report

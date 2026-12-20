@@ -1,3 +1,4 @@
+import { reviewChat } from './review-chat'
 import { savedSteps } from '../../shared/cad/speaker-fit'
 import { designStep } from './step-design'
 import { workTaskIpcContracts } from '../../shared/ipc/work-task-contract'
@@ -51,6 +52,7 @@ export async function assertPartVerified(
 }
 
 export function registerWorkTaskIpc(options: {
+  generateReview?: (prompt: string, signal: AbortSignal) => Promise<string>
   service: WorkTaskService
   fileService: FileService
   git: () => GitWorkspaceService | null
@@ -92,6 +94,32 @@ export function registerWorkTaskIpc(options: {
       }),
     )
 
+  const pendingReviews = new Set<AbortController>()
+  registerTrustedIpcContract(workTaskIpcContracts.review, guard, (event, input) =>
+    inWorkspace(event, (root) => service.review(root, input)),
+  )
+  registerTrustedIpcContract(workTaskIpcContracts.reviewChat, guard, (event, input) =>
+    inWorkspace(
+      event,
+      async (root) => {
+        if (input.root !== root) throw Error('工作空间已切换')
+        const generate = options.generateReview
+        if (!generate) throw Error('AI 未就绪')
+        if (pendingReviews.size >= 3) throw Error('请等待当前对话完成')
+        const controller = new AbortController()
+        const stop = () => controller.abort()
+        pendingReviews.add(controller)
+        event.sender.once('destroyed', stop)
+        try {
+          return await reviewChat(input, (prompt) => generate(prompt, controller.signal))
+        } finally {
+          event.sender.removeListener('destroyed', stop)
+          pendingReviews.delete(controller)
+        }
+      },
+      false,
+    ),
+  )
   registerTrustedIpcContract(workTaskIpcContracts.designStep, guard, (event, input) =>
     inWorkspace(
       event,
@@ -249,7 +277,9 @@ export function registerWorkTaskIpc(options: {
       const properties = current.document?.properties
       if (!properties) throw new Error(current.error?.message ?? '任务文件格式有误')
       // While the Agent still runs, confirming would commit a half-finished change.
-      if (properties.status !== 'waiting')
+      if (properties.custom ? !input.reviewHash : !!input.reviewHash)
+        throw Error('请在对应工作中重新核对成果')
+      if (!properties.custom && properties.status !== 'waiting')
         throw new Error('只有「等你确认」的短工作才能完成；Agent 还在修改时请等它结束')
       // 零件修改: only a shape that passed the kernel's check may be committed.
       if (properties.mode === 'part-edit') await assertPartVerified(root, properties.resources)
@@ -275,12 +305,15 @@ export function registerWorkTaskIpc(options: {
         }
       }
       // Record completion first so the commit carries the finished task file.
-      const done = await service.transition(
-        input.path,
-        root,
-        'done',
-        input.note ? `你确认完成 · ${input.note}` : '你确认完成',
-      )
+      const done =
+        properties.custom && input.reviewHash
+          ? await service.confirmReview(input.path, root, input.reviewHash)
+          : await service.transition(
+              input.path,
+              root,
+              'done',
+              input.note ? `你确认完成 · ${input.note}` : '你确认完成',
+            )
       const commitMessage =
         `${properties.title}\n\n短工作（${WORK_TASK_MODE_LABEL[properties.mode]}）完成。\n\n` +
         `Studio-Work: ${properties.id}`
@@ -312,6 +345,7 @@ export function registerWorkTaskIpc(options: {
   return () => {
     if (stopping) return stopping
     stopped = true
+    for (const controller of pendingReviews) controller.abort()
     offBinding()
     offLongterm()
     stopping = Promise.all([longterm.stop(), options.publishing.stop()]).then(() => {})

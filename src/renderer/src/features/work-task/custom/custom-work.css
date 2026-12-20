@@ -1,0 +1,253 @@
+.rv {
+  font: 13px/1.6 var(--font-family, system-ui);
+  color: var(--text-primary);
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.rv * {
+  box-sizing: border-box;
+}
+.rv-main {
+  height: 100%;
+  width: 100%;
+  overflow: auto;
+  flex: 1;
+  background: var(--bg-primary);
+}
+.rv-body {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 22px clamp(12px, 3vw, 36px) 30px;
+}
+.rv h1,
+.rv h2,
+.rv h3,
+.rv p {
+  margin: 0;
+}
+.rv h1 {
+  font-size: 21px;
+  letter-spacing: -0.4px;
+}
+.rv h2 {
+  font-size: 15px;
+}
+.rv h3 {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin: 16px 0 6px;
+}
+.rv small,
+.rv p {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+.rv small {
+  display: block;
+}
+.rv button,
+.rv input,
+.rv textarea {
+  border: 1px solid var(--border-color);
+  color: inherit;
+  background: var(--bg-primary);
+  font: inherit;
+  padding: 6px 10px;
+  border-radius: 5px;
+}
+.rv button {
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1.5;
+  max-width: 100%;
+  white-space: normal;
+}
+.rv button:hover:not(:disabled),
+.rv button[aria-pressed='true'],
+.rv .picked {
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+  border-color: var(--accent-color);
+}
+.rv button.primary,
+.rv button.primary:hover:not(:disabled) {
+  background: var(--accent-color);
+  border-color: transparent;
+  color: white;
+  font-weight: 550;
+}
+.rv button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+.rv input,
+.rv textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  margin-top: 5px;
+  padding: 8px 10px;
+}
+.rv label {
+  display: block;
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+  margin: 10px 0;
+}
+.rv-row,
+.rv-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rv-row {
+  justify-content: space-between;
+  margin: 8px 0;
+}
+.rv-row label {
+  min-width: 112px;
+}
+.rv-card,
+.rv-summary {
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  padding: 16px;
+  margin: 14px 0;
+  background: var(--bg-secondary, var(--bg-sidebar));
+}
+.rv-summary {
+  border: 0;
+  border-left: 3px solid var(--accent-color);
+  padding: 10px 14px;
+}
+.rv-summary p,
+.rv-card p {
+  margin: 5px 0;
+}
+.rv-card pre {
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.rv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  gap: 10px;
+  margin: 16px 0;
+}
+.rv-grid button {
+  text-align: left;
+  padding: 14px;
+  min-height: 99px;
+}
+.rv [role='alert'] {
+  color: var(--status-error, #cf635a);
+  padding: 6px 0;
+}
+.rv-left,
+.rv-chat {
+  padding: 12px;
+  overflow: auto;
+  height: 100%;
+  background: var(--bg-sidebar);
+}
+.rv-left h2 {
+  padding-right: 26px;
+  margin-bottom: 12px;
+}
+.rv-left button {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  text-align: left;
+  margin: 5px 0;
+  background: transparent;
+  border-color: transparent;
+}
+.rv-left small {
+  margin-top: 2px;
+}
+.rv-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rv-chat > * {
+  flex-shrink: 0;
+}
+.rv-chat .rv-switch button {
+  flex: 1;
+}
+.rv-chat [role='log'] {
+  overflow: auto;
+  min-height: 100px;
+  flex: 1 1 auto;
+  user-select: text;
+}
+.rv-chat [role='log'] p {
+  padding: 10px 12px;
+  margin-bottom: 9px;
+  border-radius: 7px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.rv-chat [role='log'] .rv-question {
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+  margin-left: 18px;
+}
+.rv-chat .rv-card {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+}
+.rv-compose > div:first-child button {
+  margin: 2px;
+  padding: 4px 8px;
+}
+.rv-compose small {
+  margin-top: 7px;
+}
+.rv-record {
+  border-top: 1px solid var(--border-color);
+  padding: 7px 10px;
+}
+.rv-record b {
+  flex: 1;
+  min-width: 90px;
+}
+.rv-plot {
+  width: 100%;
+  max-height: 245px;
+  color: var(--accent-color);
+  background: var(--bg-primary);
+  border-radius: 6px;
+}
+.rv-plot text {
+  fill: var(--text-secondary);
+  font-size: 12px;
+}
+.rv-plot g {
+  cursor: pointer;
+}
+.rv-plot [aria-disabled='true'] {
+  opacity: 0.48;
+  cursor: default;
+}
+.rv-foot {
+  position: sticky;
+  bottom: 0;
+  padding: 10px 0;
+  background: var(--bg-primary);
+  border-top: 1px solid var(--border-color);
+}
+.activity-popup .activity-bar-label {
+  max-width: 215px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
