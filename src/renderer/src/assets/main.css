@@ -1176,6 +1176,10 @@ input:focus {
   justify-content: center;
 }
 
+.project-strip-item svg {
+  display: block;
+}
+
 /* 固定空间：仅激活项显示名称 */
 .project-strip-spaces {
   flex-shrink: 0;
