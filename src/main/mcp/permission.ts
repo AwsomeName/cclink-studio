@@ -11,7 +11,7 @@
  * 2. 需要确认 → requestConfirmation() → IPC 发送到渲染进程，并发出系统通知/提示音
  * 3. 渲染进程展示确认卡片，用户点击允许/拒绝
  * 4. IPC 回传 resolveConfirmation() → Promise resolve
- * 5. 超时 60 秒自动拒绝
+ * 5. 普通确认 60 秒超时，本机交互命令随原调用等待或撤销。
  */
 
 import { randomUUID } from 'node:crypto'
@@ -43,11 +43,11 @@ interface PermissionConfirmationInput {
 /** 等待中的确认 */
 type Decision = 'approved' | 'denied' | 'timeout' | 'cancelled' | 'mode-changed' | 'window-closed'
 interface PendingConfirmation {
-  expiresAt: number
+  expiresAt?: number
   /** Promise resolve 回调 */
   resolve: (decision: Decision) => void
   /** 超时定时器 */
-  timeout: ReturnType<typeof setTimeout>
+  timeout?: ReturnType<typeof setTimeout>
   /** 关联的确认请求 */
   request: ToolConfirmationRequest
 }
@@ -163,12 +163,26 @@ export class PermissionManager {
    * Owner can skip the step and keep going instead of treating it as a user denial.
    */
   requestDecision(req: PermissionConfirmationInput): Promise<'approved' | 'denied' | 'timeout'> {
-    return this.requestCommandDecision(req).then((value) =>
+    return this.enqueueConfirmation(req).then((value) =>
       value === 'approved' || value === 'timeout' ? value : 'denied',
     )
   }
 
-  requestCommandDecision(req: PermissionConfirmationInput): Promise<Decision> {
+  // Only the broker's interactive command path waits for the user's decision.
+  requestCommandDecision(
+    req: PermissionConfirmationInput,
+    signal?: AbortSignal,
+  ): Promise<Decision> {
+    return this.enqueueConfirmation({ ...req, allowAlways: false }, { signal })
+  }
+
+  private enqueueConfirmation(
+    req: PermissionConfirmationInput,
+    command?: { signal?: AbortSignal },
+  ): Promise<Decision> {
+    if (command?.signal?.aborted) return Promise.resolve('cancelled')
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return Promise.resolve('window-closed')
+    const window = this.mainWindow
     return new Promise((settle) => {
       const id = randomUUID()
       const request: ToolConfirmationRequest = {
@@ -191,51 +205,63 @@ export class PermissionManager {
         ...(req.guard ? { guard: req.guard.slice(0, 128) } : {}),
       }
 
-      // 超时自动拒绝
-      const expiresAt = Date.now() + CONFIRMATION_TIMEOUT
-      const timeout = setTimeout(() => this.expireConfirmation(id), CONFIRMATION_TIMEOUT)
-
-      this.pending.set(id, { resolve: settle, timeout, request, expiresAt })
-
-      // 发送确认请求到渲染进程
-      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-        this.mainWindow.webContents.send(agentIpcEvents.requestConfirmation, request)
-        console.log(`[PermissionManager] 请求确认: ${req.toolName} (${req.riskLevel})`)
-        this.notifyConfirmationRequested(req)
-      } else {
-        // 窗口已关闭，直接拒绝
-        clearTimeout(timeout)
-        this.pending.delete(id)
-        settle('window-closed')
+      const cancel = () => this.withdrawConfirmation(id, 'cancelled')
+      const pending: PendingConfirmation = {
+        request,
+        resolve: (decision) => {
+          command?.signal?.removeEventListener('abort', cancel)
+          settle(decision)
+        },
       }
+      if (command) {
+        command.signal?.addEventListener('abort', cancel, { once: true })
+      } else {
+        pending.expiresAt = Date.now() + CONFIRMATION_TIMEOUT
+        pending.timeout = setTimeout(
+          () => this.withdrawConfirmation(id, 'timeout'),
+          CONFIRMATION_TIMEOUT,
+        )
+      }
+      this.pending.set(id, pending)
+      try {
+        window.webContents.send(agentIpcEvents.requestConfirmation, request)
+      } catch {
+        clearTimeout(pending.timeout)
+        this.pending.delete(id)
+        pending.resolve('window-closed')
+        return
+      }
+      this.notifyConfirmationRequested(req, !!command)
     })
   }
 
-  private expireConfirmation(id: string) {
+  private withdrawConfirmation(id: string, outcome: 'timeout' | 'cancelled') {
     const pending = this.pending.get(id)
     if (!pending) return
     clearTimeout(pending.timeout)
     this.pending.delete(id)
-    pending.resolve('timeout')
+    pending.resolve(outcome)
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       const event: AgentConfirmationsInvalidatedEvent = {
         ids: [id],
-        reason: '60 秒无回应，已按拒绝处理',
+        reason: outcome === 'timeout' ? '60 秒无回应，已按拒绝处理' : '本次请求已结束，审批已撤销',
       }
       this.mainWindow.webContents.send(agentIpcEvents.confirmationsInvalidated, event)
     }
   }
 
   /**
-   * 确认卡在后台窗口容易被忽略，而超时是静默自动拒绝；发系统级提醒兜底。
+   * 确认卡在后台窗口容易被忽略，发系统级提醒兜底。
    * 通知点击后聚焦主窗口；系统不支持通知时退回提示音。
    */
-  private notifyConfirmationRequested(req: PermissionConfirmationInput): void {
-    if (this.notifications) return this.notifications.approval(req.conversationId)
+  private notifyConfirmationRequested(req: PermissionConfirmationInput, command: boolean): void {
+    if (this.notifications) return this.notifications.approval(req.conversationId, command)
     if (Notification.isSupported()) {
       const notification = new Notification({
         title: 'CCLink Studio 工具审批',
-        body: `${req.toolName}（${req.riskLevel}）等待确认，超时将自动拒绝`,
+        body: command
+          ? '有一项操作等待你放行或拒绝'
+          : `${req.toolName}（${req.riskLevel}）等待确认，超时将自动拒绝`,
       })
       notification.on('click', () => {
         if (this.mainWindow && !this.mainWindow.isDestroyed()) {
@@ -255,9 +281,7 @@ export class PermissionManager {
       if (pending.request.conversationId !== conversationId || pending.request.runId !== runId) {
         continue
       }
-      clearTimeout(pending.timeout)
-      this.pending.delete(id)
-      pending.resolve('cancelled')
+      this.withdrawConfirmation(id, 'cancelled')
     }
   }
 
@@ -276,7 +300,8 @@ export class PermissionManager {
     }
 
     // After sleep the renderer's IPC may arrive before the overdue timer runs.
-    if (Date.now() >= pending.expiresAt) return this.expireConfirmation(id)
+    if (pending.expiresAt !== undefined && Date.now() >= pending.expiresAt)
+      return this.withdrawConfirmation(id, 'timeout')
 
     clearTimeout(pending.timeout)
     this.pending.delete(id)

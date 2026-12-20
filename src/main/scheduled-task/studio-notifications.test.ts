@@ -125,3 +125,17 @@ it('distinguishes native receipt and async rejection from a show request', async
   await expect(second).resolves.toBe('系统已接收通知')
   service.dispose()
 })
+
+it('reserves the timeout warning for timed approvals', () => {
+  const service = new StudioNotifications(() => ({ ...DEFAULT_SETTINGS, notifyPreview: true }))
+  service.bind(
+    { isDestroyed: () => false, isFocused: () => false } as unknown as BrowserWindow,
+    vi.fn(),
+  )
+  service.approval('chat', true)
+  service.approval('chat')
+  expect(shown.mock.calls[0][0].body).toContain('放行或拒绝')
+  expect(shown.mock.calls[0][0].body).not.toContain('60 秒')
+  expect(shown.mock.calls[1][0].body).toContain('60 秒')
+  service.dispose()
+})

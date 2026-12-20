@@ -1,7 +1,7 @@
 import type { AgentMessage } from '../../types'
 import type { AgentPanelNoticeModel } from './agent-panel-view'
 
-// A retry is always an editable new request. Never replay an RPC or insert command output.
+// Only live confirmation cards can approve. Historical results never replay a command.
 export function commandNotice(
   messages: AgentMessage[],
   draft: (text: string) => void,
@@ -48,26 +48,21 @@ export function commandNotice(
                 : status === 'EXEC_FAILED'
                   ? '命令已获准，执行失败'
                   : '命令未完成',
-          detail: detail.split('ms · ').at(-1),
-          actions:
-            timeout || blocked
-              ? [
-                  {
-                    id: 'request-again',
-                    label: timeout ? '重新申请' : git ? '改查本地分支…' : '改用受限操作…',
-                    onInvoke: () =>
-                      draft(
-                        timeout
-                          ? control
-                            ? '请先核对刚才的进程状态，仍需操作时重新申请，不要重复启动原命令。'
-                            : '请在当前工作空间重新申请刚才超时的命令，按当前权限重新审核。'
-                          : git
-                            ? '请只查询本地已保存的分支信息，不访问网络。注明数据可能已过期。'
-                            : '请在现有工作空间权限内换一种做法，不申请脱离沙箱。',
-                      ),
-                  },
-                ]
-              : undefined,
+          detail: timeout ? undefined : detail.split('ms · ').at(-1),
+          actions: blocked
+            ? [
+                {
+                  id: 'restricted-alternative',
+                  label: git ? '改查本地分支…' : '改用受限操作…',
+                  onInvoke: () =>
+                    draft(
+                      git
+                        ? '请只查询本地已保存的分支信息，不访问网络。注明数据可能已过期。'
+                        : '请在现有工作空间权限内换一种做法，不申请脱离沙箱。',
+                    ),
+                },
+              ]
+            : undefined,
         },
       ]
     }

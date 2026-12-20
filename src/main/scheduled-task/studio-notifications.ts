@@ -85,11 +85,11 @@ export class StudioNotifications {
       { kind: 'conversation', id },
     )
   }
-  approval(id?: string) {
+  approval(id?: string, command = false) {
     this.send(
       'notifyApproval',
       'CCLink Studio 工具审批',
-      '等待确认，60 秒无回应将自动拒绝',
+      command ? '有一项操作等待你放行或拒绝' : '等待确认，60 秒无回应将自动拒绝',
       id ? { kind: 'conversation', id } : { kind: 'settings' },
     )
   }

@@ -283,7 +283,19 @@ export class McpToolHost {
           this.writeHttpError(res, 400, -32600, 'Invalid request batch')
           return
         }
-        const results = await Promise.all(requests.map((r) => this.handleJsonRpc(r, context)))
+        // A pending command is approvable only while both the turn and its MCP caller are live.
+        let commandSignal: AbortSignal | undefined
+        if (context.workspaceCommands && context.sessionEndSignal) {
+          const disconnected = new AbortController()
+          res.once('close', () => {
+            if (!res.writableFinished) disconnected.abort()
+          })
+          if (res.destroyed) disconnected.abort()
+          commandSignal = AbortSignal.any([context.sessionEndSignal, disconnected.signal])
+        }
+        const results = await Promise.all(
+          requests.map((r) => this.handleJsonRpc(r, context, commandSignal)),
+        )
 
         const resultList = results.filter((r) => r !== null)
         if (resultList.length === 0) {
@@ -383,6 +395,7 @@ export class McpToolHost {
   private async handleJsonRpc(
     req: JsonRpcRequest,
     context: McpRequestContext,
+    commandSignal?: AbortSignal,
   ): Promise<object | null> {
     if (!req || typeof req !== 'object' || Array.isArray(req)) {
       return jsonRpcError(null, -32600, 'Invalid request')
@@ -429,7 +442,7 @@ export class McpToolHost {
           const args = callParams.arguments ?? {}
           const result = await this.trackToolCall(
             context,
-            this.handleToolCall(toolName, args, context),
+            this.handleToolCall(toolName, args, context, commandSignal),
           )
           return jsonRpcResult(id, result)
         }
@@ -457,6 +470,7 @@ export class McpToolHost {
     toolName: string,
     args: Record<string, unknown>,
     context: McpRequestContext,
+    commandSignal?: AbortSignal,
   ): Promise<{
     content: Array<
       { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: 'image/png' }
@@ -540,7 +554,7 @@ export class McpToolHost {
         params: args,
         annotations,
         executionPolicy,
-        context,
+        context: command && commandSignal ? { ...context, abortSignal: commandSignal } : context,
       })
       if (authorization.behavior === 'deny') {
         return {
@@ -554,7 +568,8 @@ export class McpToolHost {
           isError: true,
         }
       }
-      if (this.cancelledToolSessions.has(context)) return cancelledToolResult()
+      if (this.cancelledToolSessions.has(context) || (command && commandSignal?.aborted))
+        return cancelledToolResult()
 
       if (fullLocal && !this.hasFullLocalAccess(context)) throw Error('完全访问已关闭，请重新操作')
       if (command) granted = authorization.reason ?? 'RULE_ALLOW 规则自动放行'

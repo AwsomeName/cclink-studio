@@ -1117,7 +1117,12 @@ export function LocalAgentPanelController({
 
   const permissionModels: AgentPanelPermissionModel[] = pendingConfirmations.map((request) => ({
     id: request.id,
-    title: request.toolName.startsWith('workspace_') ? '需要你确认这条命令' : 'Agent 请求执行操作',
+    title:
+      request.toolName === 'workspace_command'
+        ? '等待你审批 · 命令尚未执行'
+        : request.toolName === 'workspace_process'
+          ? '等待你审批 · 本次进程操作尚未执行'
+          : 'Agent 请求执行操作',
     rows: [
       { label: '操作', value: request.toolName },
       ...request.summary,
@@ -1127,7 +1132,10 @@ export function LocalAgentPanelController({
     actions: [
       {
         id: 'approve',
-        label: request.toolName.startsWith('workspace_') ? '仅允许这一次' : '允许',
+        label:
+          request.toolName === 'workspace_command' || request.toolName === 'workspace_process'
+            ? '放行'
+            : '允许',
         tone: 'approve' as const,
         onInvoke: () => void handleConfirmApprove(request.id, false),
       },

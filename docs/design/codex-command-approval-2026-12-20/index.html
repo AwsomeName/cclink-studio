@@ -301,7 +301,7 @@
   </main>
   <script>
     const $ = (id) => document.getElementById(id)
-    const tabs = ['只读命令', '需要确认', '审核超时', '沙箱外重试', '执行出错']
+    const tabs = ['只读命令', '等待审批', 'AI 审核超时', '沙箱外重试', '执行出错', '已等 60 秒']
     const original = 'pwd; cat sszz.json; git status --short --branch | head -60; ls -a | head -80'
     const commands = [
       original,
@@ -309,6 +309,7 @@
       'node scripts/check.js --report ./report.txt',
       'git fetch origin',
       'cat missing.json',
+      'find . -iname "*电路板*" -o -iname "*学习资料*"',
     ]
     const questions = [
       '查看项目配置、分支和文件列表。',
@@ -316,10 +317,11 @@
       '检查项目，把报告放在工作区。',
       '更新远端分支信息。',
       '查看 missing.json 的内容。',
+      '找一下项目里的电路板学习资料。',
     ]
     let index = 0,
       status = '',
-      attempt = 0
+      waited = false
     const action = (key, title, primary = false) =>
       '<button data-act="' +
       key +
@@ -330,13 +332,14 @@
       '</button>'
     function select(i) {
       index = i
-      attempt = 1
-      status = ['ok', 'wait', 'wait', 'blocked', 'failed'][i]
+      waited = i === 5
+      status = ['ok', 'wait', 'wait', 'blocked', 'failed', 'wait'][i]
       draw()
     }
     function draw() {
       const i = index,
-        review = i === 1 || i === 2,
+        search = i === 5,
+        review = i === 1 || i === 2 || search,
         waiting = status === 'wait',
         cmd = commands[i]
       document.querySelector('nav').innerHTML =
@@ -353,15 +356,15 @@
         '本机 Codex 请求在当前工作空间执行，原始调用与本轮匹配。',
         'INITIAL_IN_SANDBOX',
       )
-      const why =
-        i === 1
+      const why = search
+        ? 'AI 未批准，未能确认查询范围。这条命令只查找当前工作空间内匹配的文件和目录名。'
+        : i === 1
           ? 'AI 未批准。脚本可能覆盖已有报告，尚未确认能否覆盖。'
           : 'AI 审核超过 45 秒，未返回决定。'
       if (review) {
-        add('独立审核', why, i === 1 ? 'AI_NOT_APPROVED' : 'AI_TIMEOUT')
-        if (attempt > 1)
-          add('上次确认已过期', '未执行。你已申请重新审核，此次使用新请求。', 'USER_TIMEOUT')
+        add('独立审核', why, i === 2 ? 'AI_TIMEOUT' : 'AI_NOT_APPROVED')
         add('等待本人确认', '仅限当前命令，沙箱权限保持不变。', 'PENDING_USER')
+        if (waited) add('已等待 60 秒', '原请求仍在等待，命令尚未执行。', 'PENDING_USER')
       } else add('自动放行', '符合当前权限规则，保持沙箱限制。', 'RULE_ALLOW')
       let title = '',
         detail = '',
@@ -369,21 +372,19 @@
         tone = 'flag',
         extra = ''
       if (waiting) {
-        title = '需要你确认这条命令'
-        detail = why + ' 允许后，这条脚本可在工作空间内写入文件，仍禁止联网和修改受保护目录。'
-        buttons =
-          action('allow', '仅允许这一次', true) +
-          action('deny', '拒绝') +
-          action('expire', '模拟超时')
-      } else if (status === 'expired') {
-        title = '确认已超时，命令未执行'
-        detail = '上一张卡已失效。重新申请会按当前权限再次审核。'
-        buttons = action('again', '重新申请', true)
-        add('确认超时', '60 秒内未收到答复，旧请求已失效。', 'USER_TIMEOUT')
+        title = '等待你审批 · 命令尚未执行'
+        detail = why + (search ? '' : ' 脚本可在工作空间内写入文件，仍禁止联网和修改受保护目录。')
+        extra = '<small>工作目录　air-app/　 ·　仅放行本次命令</small>'
+        buttons = action('allow', '放行', true) + action('deny', '拒绝')
+      } else if (status === 'cancelled') {
+        tone = 'stop'
+        title = '本轮已停止'
+        detail = '审批已撤销，命令未执行。'
+        add('运行已停止', detail, 'RUN_CANCELLED')
       } else if (status === 'denied') {
         tone = 'stop'
         title = '你拒绝了这条命令'
-        detail = '命令未执行。你可以说明希望保留的文件，再让 Agent 调整做法。'
+        detail = '命令未执行。'
         add('本人拒绝', '用户点击了拒绝，未启动进程。', 'USER_DECLINED')
       } else if (status === 'blocked' || status === 'draft') {
         tone = 'stop'
@@ -416,17 +417,21 @@
         add('执行出错', '文件不存在，退出码 1。', 'EXEC_FAILED')
       } else {
         tone = 'ok'
-        title = review ? '你已允许一次 · 执行完成' : '自动放行 · 执行完成'
-        detail = review
-          ? '报告已写入 report.txt。本次允许不会用于其他命令。'
-          : '已读取项目配置、Git 状态和目录列表。'
+        title = review ? '已放行一次 · 执行完成' : '自动放行 · 执行完成'
+        detail = search
+          ? '找到了 2 项，结果已返回当前会话。'
+          : review
+            ? '报告已写入 report.txt。本次允许不会用于其他命令。'
+            : '已读取项目配置、Git 状态和目录列表。'
         if (review) add('本人允许', '仅批准当前命令，未放宽沙箱。', 'USER_ALLOWED_ONCE')
         add('执行完成', '命令退出码 0。', 'EXEC_COMPLETED')
         extra =
           '<details><summary>查看模拟输出</summary><pre>' +
-          (review
-            ? 'Report saved to report.txt'
-            : '~/Desktop/air-app\n{}\n## main...origin/main\n.\n..\n.git\nsszz.json') +
+          (search
+            ? './硬件/电路板学习资料\n./文档/电路板设计.md'
+            : review
+              ? 'Report saved to report.txt'
+              : '~/Desktop/air-app\n{}\n## main...origin/main\n.\n..\n.git\nsszz.json') +
           '</pre></details>'
       }
       $('chat').innerHTML =
@@ -459,29 +464,35 @@
           .join('') +
         '<details><summary>查看日志摘要</summary><pre>run=demo-' +
         i +
-        '\nitem=cmd-' +
-        attempt +
+        '\nitem=cmd-1' +
         '\nmode=auto\npolicy=untrusted\nprofile=workspaceWrite\nnetwork=false\n' +
         events.map((e, j) => '[' + (j + 1) + '] ' + e.code + ' ' + e.detail).join('\n') +
-        '</pre></details>'
+        '</pre></details>' +
+        (waiting
+          ? '<footer>' +
+            (waited ? '' : action('wait', '模拟经过 60 秒')) +
+            action('stop', '模拟停止本轮') +
+            '</footer>'
+          : '')
     }
     document.addEventListener('click', (e) => {
       const b = e.target.closest('button')
       if (!b) return
       if (b.dataset.tab != null) return select(+b.dataset.tab)
       if (b.dataset.act === 'reset') return select(index)
-      if (b.dataset.act === 'again') attempt++
+      if (!b.isConnected) return
+      if (b.dataset.act === 'wait') waited = true
       status = {
         allow: 'ok',
         deny: 'denied',
-        again: 'wait',
-        expire: 'expired',
+        wait: 'wait',
+        stop: 'cancelled',
         draft: 'draft',
         local: 'local',
         back: 'blocked',
       }[b.dataset.act]
       draw()
     })
-    select(0)
+    select(5)
   </script>
 </html>

@@ -46,6 +46,7 @@ export interface ToolPermissionController {
   ): boolean
   requestCommandDecision?(
     request: ToolConfirmationInput,
+    signal?: AbortSignal,
   ): Promise<'approved' | 'denied' | 'timeout' | 'cancelled' | 'mode-changed' | 'window-closed'>
   requestConfirmation(request: ToolConfirmationInput): Promise<boolean>
   /** 当前权限模式；真实控制器（PermissionManager）始终提供。缺失时按旧模式语义处理。 */
@@ -237,17 +238,20 @@ export class AgentToolAuthorizationBroker {
     if (review) summary.push({ label: '审核', value: review })
     if (signal?.aborted || mode !== this.currentMode())
       return deny('REQUEST_EXPIRED 运行已停止或权限已变更')
-    const decision = await this.permissionController.requestCommandDecision?.({
-      ...input,
-      summary,
-      allowAlways: false,
-    })
+    const decision = await this.permissionController.requestCommandDecision?.(
+      {
+        ...input,
+        summary,
+        allowAlways: false,
+      },
+      signal,
+    )
     const prefix = review ? review + ' · ' : ''
     const control = input.toolName === 'workspace_process'
     if (signal?.aborted || decision === 'cancelled')
       return deny(prefix + 'RUN_CANCELLED 运行已取消')
     if (mode !== this.currentMode() || decision === 'mode-changed')
-      return deny(prefix + 'MODE_CHANGED 权限模式已切换，请重新申请')
+      return deny(prefix + 'MODE_CHANGED 权限模式已切换，本次操作未执行')
     if (decision === 'approved') return allow(prefix + 'USER_ALLOWED_ONCE 本人允许一次')
     if (decision === 'denied')
       return deny(
@@ -260,10 +264,10 @@ export class AgentToolAuthorizationBroker {
       return deny(
         prefix +
           (control
-            ? 'USER_TIMEOUT 60 秒未收到答复，本次进程操作未执行，请先核对原进程状态'
-            : 'USER_TIMEOUT 60 秒未收到答复，命令未执行。请用户重新申请'),
+            ? 'USER_TIMEOUT 审批已失效，本次进程操作未执行'
+            : 'USER_TIMEOUT 审批已失效，命令未执行'),
       )
-    return deny(prefix + 'WINDOW_CLOSED 确认窗口不可用，请回到工作台重新申请')
+    return deny(prefix + 'WINDOW_CLOSED 确认窗口不可用，本次操作未执行')
   }
 
   /** 当前权限模式；控制器未提供时按旧三模式语义处理。 */

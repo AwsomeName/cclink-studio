@@ -23,13 +23,10 @@ function result(reason: string): AgentMessage {
     ],
   }
 }
-it.each([
-  ['USER_TIMEOUT', '重新申请'],
-  ['NETWORK_RESTRICTED', '改查本地分支…'],
-])('offers an editable request for %s', (reason, label) => {
+it('offers a local alternative for a blocked network operation', () => {
   const draft = vi.fn()
-  const [notice] = commandNotice([result(reason)], draft)
-  expect(notice.actions?.[0].label).toBe(label)
+  const [notice] = commandNotice([result('NETWORK_RESTRICTED')], draft)
+  expect(notice.actions?.[0].label).toBe('改查本地分支…')
   expect(draft).not.toHaveBeenCalled()
   notice.actions?.[0].onInvoke()
   expect(draft.mock.calls[0][0]).not.toContain('UNTRUSTED_TEXT')
@@ -51,18 +48,23 @@ it('uses the final outcome even when the reviewer mentions a previous denial', (
   if (block.type === 'tool_result') block.is_error = false
   expect(commandNotice([success], vi.fn())).toEqual([])
 })
-it('reports a failed continuation and never suggests restarting the original process on timeout', () => {
-  const draft = vi.fn()
-  for (const status of ['EXEC_FAILED', 'USER_TIMEOUT']) {
-    const message = result(status)
+it.each(['workspace_command', 'workspace_process'])(
+  'never asks the approver to resubmit an expired %s',
+  (name) => {
+    const message = result(
+      'AI_NOT_APPROVED 范围未确认 · USER_TIMEOUT 60 秒未收到答复，命令未执行。请用户重新申请',
+    )
     const use = message.content[0]
-    if (use.type === 'tool_use') use.name = 'workspace_process'
-    const [notice] = commandNotice([message], draft)
-    if (status === 'EXEC_FAILED') expect(notice.title).toContain('执行失败')
-    else {
-      expect(notice.title).toContain('进程操作未执行')
-      notice.actions?.[0].onInvoke()
-      expect(draft).toHaveBeenCalledWith(expect.stringContaining('不要重复启动'))
-    }
-  }
+    if (use.type === 'tool_use') use.name = name
+    const [notice] = commandNotice([message], vi.fn())
+    expect(notice.title).toContain(name === 'workspace_process' ? '进程操作未执行' : '命令未执行')
+    expect(notice.actions).toBeUndefined()
+    expect(JSON.stringify(notice)).not.toContain('重新申请')
+  },
+)
+it('reports a failed continuation', () => {
+  const message = result('EXEC_FAILED')
+  const use = message.content[0]
+  if (use.type === 'tool_use') use.name = 'workspace_process'
+  expect(commandNotice([message], vi.fn())[0].title).toContain('执行失败')
 })

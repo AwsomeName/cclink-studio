@@ -1,4 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { AiReviews } from '../agent-core/tools/ai-review'
+import { McpToolHost } from '../agent-core/tools/tool-host'
+import { workspaceCommandModule } from '../agent-core/tools/workspace-command'
 import { PermissionManager } from './permission'
 import type { ToolAnnotations } from './types'
 
@@ -272,7 +278,47 @@ describe('PermissionManager confirmation IPC boundary', () => {
 })
 
 describe('PermissionManager.requestDecision', () => {
-  it('expires a late click before the timer runs and never carries it into the next request', async () => {
+  it.each(['workspace_command', 'workspace_process'])(
+    'keeps the same %s approval after sleep without granting future calls',
+    async (toolName) => {
+      vi.useFakeTimers()
+      try {
+        const send = vi.fn()
+        const manager = new PermissionManager({
+          isDestroyed: () => false,
+          webContents: { send },
+        } as unknown as Electron.BrowserWindow)
+        manager.setMode('categorized')
+        const input = {
+          conversationId: 'chat',
+          runId: 'run',
+          toolName,
+          params: { command: 'pwd' },
+          riskLevel: 'write' as const,
+        }
+        const pending = manager.requestCommandDecision(input)
+        const { id, allowAlways } = send.mock.calls[0][1]
+        expect(allowAlways).toBe(false)
+        await vi.advanceTimersByTimeAsync(61_000)
+        vi.setSystemTime(Date.now() + 300_000)
+        expect(send).toHaveBeenCalledOnce()
+        manager.resolveConfirmation(id, true, true)
+        await expect(pending).resolves.toBe('approved')
+        expect(manager.needsConfirmation(toolName, undefined)).toBe(true)
+        const retry = manager.requestCommandDecision(input)
+        const next = send.mock.calls[1][1].id
+        expect(next).not.toBe(id)
+        manager.resolveConfirmation(id, true)
+        manager.resolveConfirmation(next, false)
+        await expect(retry).resolves.toBe('denied')
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it('still expires ordinary confirmations after sleep before a delayed timer runs', async () => {
     vi.useFakeTimers()
     try {
       const send = vi.fn()
@@ -280,30 +326,47 @@ describe('PermissionManager.requestDecision', () => {
         isDestroyed: () => false,
         webContents: { send },
       } as unknown as Electron.BrowserWindow)
-      manager.setMode('categorized')
-      const input = {
-        toolName: 'workspace_command',
+      const pending = manager.requestDecision({
+        toolName: 'Bash',
         params: { command: 'pwd' },
-        riskLevel: 'write' as const,
-        allowAlways: false,
-      }
-      const old = manager.requestCommandDecision(input)
-      const id = send.mock.calls[0][1].id
+        riskLevel: 'write',
+      })
       vi.setSystemTime(Date.now() + 61_000)
-      manager.resolveConfirmation(id, true, true)
-      await expect(old).resolves.toBe('timeout')
-      expect(send.mock.calls[1][1].ids).toEqual([id])
-      expect(manager.needsConfirmation(input.toolName, undefined)).toBe(true)
-      const retry = manager.requestCommandDecision(input)
-      const next = send.mock.calls[2][1].id
-      expect(next).not.toBe(id)
-      manager.resolveConfirmation(id, true)
-      manager.resolveConfirmation(next, false)
-      await expect(retry).resolves.toBe('denied')
-      expect(vi.getTimerCount()).toBe(0)
+      manager.resolveConfirmation(send.mock.calls[0][1].id, true)
+      await expect(pending).resolves.toBe('timeout')
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('withdraws only the disconnected call and revokes the remaining approval on a mode change', async () => {
+    const send = vi.fn()
+    const manager = new PermissionManager({
+      isDestroyed: () => false,
+      webContents: { send },
+    } as unknown as Electron.BrowserWindow)
+    const input = {
+      conversationId: 'chat',
+      runId: 'run',
+      toolName: 'workspace_command',
+      params: { command: 'pwd' },
+      riskLevel: 'write' as const,
+    }
+    const controller = new AbortController()
+    const first = manager.requestCommandDecision(input, controller.signal)
+    const second = manager.requestCommandDecision(input)
+    const [firstId, secondId] = send.mock.calls.map((call) => call[1].id)
+    controller.abort()
+    await expect(first).resolves.toBe('cancelled')
+    expect(send.mock.calls[2][1].ids).toEqual([firstId])
+    manager.setMode('strict')
+    expect(send.mock.calls[3][1].ids).toEqual([secondId])
+    manager.resolveConfirmation(secondId, true)
+    await expect(second).resolves.toBe('mode-changed')
+    await expect(manager.requestCommandDecision(input, controller.signal)).resolves.toBe(
+      'cancelled',
+    )
+    expect(send).toHaveBeenCalledTimes(4)
   })
 
   it('reports a timeout separately and removes the card', async () => {
@@ -339,7 +402,6 @@ describe('PermissionManager.requestDecision', () => {
 })
 
 it('cancels reviews only on actual mode changes or the exact cancelled run', async () => {
-  const { AiReviews } = await import('../agent-core/tools/ai-review')
   const reviews = new AiReviews(
     'unused',
     async () => '',
@@ -354,3 +416,80 @@ it('cancels reviews only on actual mode changes or the exact cancelled run', asy
   manager.cancelForRun('chat', 'run')
   expect(cancel).toHaveBeenCalledWith('chat', 'run')
 })
+
+it.each(['release', 'cancel', 'disconnect', 'approve', 'approve-after-ai-denial'] as const)(
+  'binds a pending command to its original MCP request on %s',
+  async (outcome) => {
+    const send = vi.fn()
+    const auto = outcome === 'approve-after-ai-denial'
+    const approve = auto || outcome === 'approve'
+    const directory = auto ? mkdtempSync(join(tmpdir(), 'studio-approval-')) : undefined
+    const model = vi.fn(async () => JSON.stringify({ decision: 'deny', reason: '覆盖范围未确认' }))
+    const manager = new PermissionManager(
+      { isDestroyed: () => false, webContents: { send } } as unknown as Electron.BrowserWindow,
+      directory ? new AiReviews(join(directory, 'reviews.json'), model, () => {}) : undefined,
+    )
+    manager.setMode(auto ? 'auto' : 'categorized')
+    const host = new McpToolHost(manager)
+    host.registerModule(workspaceCommandModule)
+    const run = vi.fn(async () => ({ stdout: 'ok', stderr: '', exitCode: 0, truncated: false }))
+    const token = host.createToolSession({
+      conversationId: 'chat',
+      agentRunId: 'turn',
+      workspaceCommands: { run },
+    })
+    const caller = new AbortController()
+    try {
+      const port = await host.start()
+      const request = fetch('http://127.0.0.1:' + port + '/mcp?session=' + token, {
+        method: 'POST',
+        signal: caller.signal,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'workspace_command', arguments: { command: 'pwd > report.txt' } },
+        }),
+      })
+        .then((response) => response.text())
+        .catch((error) => String(error))
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+      const id = send.mock.calls[0][1].id
+      if (auto) {
+        expect(JSON.stringify(send.mock.calls[0][1].summary)).toContain('AI_NOT_APPROVED')
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(Date.now() + 61_000)
+      }
+      expect(run).not.toHaveBeenCalled()
+      if (outcome === 'release') host.releaseToolSession(token)
+      if (outcome === 'cancel') await host.cancelToolSession(token)
+      if (outcome === 'disconnect') caller.abort()
+      if (!approve) {
+        await vi.waitFor(() =>
+          expect(send).toHaveBeenLastCalledWith(
+            'agent:confirmationsInvalidated',
+            expect.objectContaining({ ids: [id] }),
+          ),
+        )
+      }
+      manager.resolveConfirmation(id, true)
+      manager.resolveConfirmation(id, true)
+      const response = await request
+      if (approve) {
+        if (auto) {
+          expect(model).toHaveBeenCalledOnce()
+          expect(response).toMatch(/AI_NOT_APPROVED.*USER_ALLOWED_ONCE/)
+        }
+        expect(response).toMatch(/USER_ALLOWED_ONCE.*EXEC_COMPLETED/)
+        expect(run).toHaveBeenCalledOnce()
+        expect(run).toHaveBeenCalledWith(expect.objectContaining({ command: 'pwd > report.txt' }))
+      } else expect(run).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+      caller.abort()
+      await host.stop()
+      manager.destroy()
+      if (directory) rmSync(directory, { recursive: true, force: true })
+    }
+  },
+)
