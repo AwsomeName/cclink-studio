@@ -1,0 +1,597 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>工作对话与定制模式 · CCLink Studio</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      min-width: 0;
+    }
+    body {
+      margin: 0;
+      background: #f3f5f8;
+      color: #213345;
+      font:
+        14px/1.63 system-ui,
+        'PingFang SC',
+        sans-serif;
+      --main: #205cb5;
+      --tint: #edf4ff;
+      --edge: #b7d1f4;
+      overflow-wrap: anywhere;
+    }
+    body.design {
+      --main: #7041b0;
+      --tint: #f4effc;
+      --edge: #d6bfef;
+    }
+    header,
+    .row,
+    footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 9px;
+    }
+    header {
+      padding: 11px 20px;
+      border-bottom: 1px solid #dce2e9;
+      background: white;
+    }
+    header strong {
+      font-size: 16px;
+    }
+    small,
+    .sub {
+      font-size: 13px;
+      color: #62748a;
+    }
+    .sp {
+      flex: 1;
+    }
+    button,
+    textarea {
+      border: 1px solid #d5dee8;
+      border-radius: 7px;
+      background: white;
+      font: inherit;
+      color: inherit;
+      padding: 8px 11px;
+    }
+    button {
+      font-size: 13px;
+      cursor: pointer;
+      line-height: 1.6;
+    }
+    button:hover:enabled,
+    button.sel,
+    .choice {
+      background: var(--tint);
+      border-color: var(--edge);
+      color: var(--main);
+    }
+    button.main {
+      background: var(--main);
+      color: white;
+      border-color: var(--main);
+      font-weight: 550;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    button.link {
+      color: var(--main);
+      background: transparent;
+      border-color: transparent;
+      padding: 4px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 212px minmax(0, 1fr) 338px;
+      min-height: calc(100vh - 60px);
+    }
+    nav,
+    aside {
+      background: white;
+      padding: 18px 15px;
+      border-right: 1px solid #dce2e9;
+    }
+    aside {
+      border-left: 1px solid #dce2e9;
+      border-right: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+      min-height: 0;
+    }
+    nav button,
+    .wide {
+      display: block;
+      text-align: left;
+      width: 100%;
+      margin: 6px 0;
+    }
+    nav button {
+      border-color: transparent;
+      padding: 9px 10px;
+    }
+    nav small {
+      display: block;
+    }
+    nav .sel small {
+      color: var(--main);
+    }
+    h1 {
+      font-size: 22px;
+      letter-spacing: -0.6px;
+      margin: 0;
+    }
+    h2 {
+      font-size: 16px;
+      margin: 0;
+    }
+    p {
+      margin: 7px 0 12px;
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid #e3e8ef;
+      margin: 18px 0;
+    }
+    article {
+      padding: 22px clamp(14px, 2vw, 32px);
+    }
+    .pill {
+      display: inline-block;
+      font-size: 12px;
+      border-radius: 5px;
+      padding: 3px 7px;
+      color: var(--main);
+      background: var(--tint);
+      font-weight: 550;
+    }
+    .paper {
+      margin: 16px 0;
+      padding: clamp(18px, 2.3vw, 40px);
+      border: 1px solid #dfe5ec;
+      box-shadow: 0 4px 15px #1d335207;
+      border-radius: 10px;
+      background: white;
+    }
+    .paper h1 {
+      font-size: 25px;
+      line-height: 1.45;
+    }
+    .paper p {
+      line-height: 1.98;
+      font-size: 16px;
+      margin: 10px 0 16px;
+    }
+    .paper section {
+      margin-top: 18px;
+      padding: 13px 15px;
+      border: 1px solid #e5eaf0;
+      border-radius: 8px;
+    }
+    .paper section.active {
+      border-color: var(--edge);
+      box-shadow: inset 3px 0 var(--main);
+    }
+    .source,
+    .info,
+    .reply {
+      background: var(--tint);
+      color: var(--main);
+      padding: 11px 13px;
+      border-radius: 8px;
+    }
+    .source {
+      margin: 0 0 10px;
+      color: #354d65;
+      border-left: 3px solid var(--edge);
+    }
+    .source small {
+      font-size: 12px;
+      display: block;
+      margin-bottom: 4px;
+      color: var(--main);
+    }
+    .info {
+      margin: 12px 0;
+    }
+    .tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: #f0f3f7;
+      border-radius: 8px;
+      padding: 4px;
+    }
+    .tabs button {
+      font-size: 14px;
+      border-color: transparent;
+      background: transparent;
+      color: #637285;
+    }
+    .tabs button.sel {
+      background: white;
+      color: var(--main);
+      font-weight: 650;
+      box-shadow: 0 1px 4px #1c2b4820;
+      border-color: var(--edge);
+    }
+    .log {
+      max-height: 310px;
+      overflow: auto;
+      min-height: 105px;
+    }
+    .user {
+      margin: 8px 0 8px 12%;
+      background: #f0f3f7;
+      border-radius: 10px 10px 2px 10px;
+      padding: 9px 12px;
+    }
+    .reply {
+      margin: 6px 6% 12px 0;
+      color: #26384e;
+      border-radius: 10px 10px 10px 2px;
+    }
+    textarea {
+      resize: vertical;
+      width: 100%;
+      min-height: 86px;
+      display: block;
+      font-size: 14px;
+      margin: 8px 0;
+    }
+    textarea:focus {
+      outline: 2px solid var(--edge);
+    }
+    footer {
+      justify-content: flex-end;
+    }
+    .notice {
+      color: #914006;
+      background: #fff4df;
+      padding: 12px;
+      margin: 12px 0;
+      border-radius: 8px;
+    }
+    aside .sub {
+      margin: 5px 0;
+    }
+    label {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--main);
+      font-size: 13px;
+    }
+    input {
+      accent-color: var(--main);
+    }
+    @media (min-width: 1060px) {
+      .design .paper {
+        padding: 20px;
+        margin: 10px 0;
+      }
+      .design .paper section {
+        margin-top: 10px;
+        padding: 9px 12px;
+      }
+      .design .paper p {
+        margin: 5px 0 9px;
+      }
+      .design .source {
+        padding: 7px 10px;
+      }
+      .scope {
+        position: sticky;
+        bottom: 6px;
+        border: 1px solid var(--edge);
+        box-shadow: 0 3px 12px #5020900b;
+      }
+      .scope footer {
+        margin-top: 6px;
+      }
+      aside {
+        height: calc(100vh - 64px);
+        position: sticky;
+        top: 0;
+        overflow: auto;
+      }
+      .log {
+        flex: 1 0 138px;
+        max-height: none;
+      }
+    }
+    @media (max-width: 1059px) {
+      main {
+        grid-template-columns: minmax(0, 1fr) 316px;
+      }
+      nav {
+        grid-column: 1/-1;
+        padding: 10px;
+      }
+      nav button {
+        width: auto;
+        display: inline-block;
+        margin: 3px;
+      }
+      nav small,
+      nav h2,
+      nav hr,
+      nav .navhelp {
+        display: none;
+      }
+      nav > div {
+        display: inline;
+      }
+    }
+    @media (max-width: 730px) {
+      main {
+        display: flex;
+        flex-direction: column;
+      }
+      aside {
+        order: -1;
+        padding: 12px;
+        gap: 8px;
+      }
+      .log {
+        max-height: 160px;
+        min-height: 0;
+      }
+      nav {
+        order: -2;
+      }
+      article {
+        padding: 12px;
+      }
+      header {
+        padding: 10px;
+      }
+      textarea {
+        min-height: 55px;
+      }
+    }
+  </style>
+  <div id="app"></div>
+  <script>
+    const key = 'studio.dualChat.1',
+      visually = '在每段下方显示素材原文',
+      rule = '定稿前必须逐段核对出处',
+      shorten = '把选中的段落写短一点'
+    const pool = [
+      [
+        '第一轮试戴手记',
+        '午后，我们请六位同事戴上新镜架，在园区里走了十分钟。回到会议室，大家先聊起了鼻托。',
+        '六人试戴，园区步行 10 分钟，先聊鼻托。',
+        '六位同事试戴十分钟，回来先聊鼻托。',
+        '有人觉得鼻托偏硬，有人走快时总想扶一下镜框。我们决定把这两件事分开记录。',
+        '鼻托偏硬、走快下滑，两项单独记录。',
+        '鼻托硬和走快下滑，分开记录。',
+      ],
+      [
+        '从纸样到镜腿',
+        '我们剪了三种长度的纸样，把它们依次贴在同一副镜框上，先看哪种长度更合适。',
+        '纸样三种长度，同一镜框。',
+        '同一镜框试配了三种长度的纸样。',
+        '下一轮会保留两款样品，重点看耳后的位置有没有明显的压迫感。',
+        '留下两款，观察耳后压力。',
+        '留下两款，复测耳后压力。',
+      ],
+      [
+        '装配台上的一天',
+        '桌上的小盒子依次摆开，我们从左到右排好零件，这样每装完一步都能很快看出还缺什么。',
+        '按装配顺序分盒，便于排查漏件。',
+        '零件按装配顺序分盒，漏件一眼可见。',
+        '装完最后一颗螺丝，我们把镜腿重复开合了十次，记录每次的声音变化。',
+        '装配后开合十次，记录声音。',
+        '装完后开合十次，记录声音。',
+      ],
+      [
+        '示例 · 打样记录',
+        '为了分辨两种表面处理的区别，我们把两块样板放在同一扇窗前，仔细对比了反光。',
+        '自然光下，对比两块样板的反光。',
+        '窗前对比了两块样板的反光。',
+        '最后，我们把两块样板分别贴上标签，留到周五的评审会上再讨论。',
+        '标记两块样板，周五评审。',
+        '样板已标记，周五评审。',
+      ],
+    ]
+    function job(id, need = false) {
+      const a = pool[id]
+      return {
+        id,
+        need,
+        selected: 0,
+        paras: [a[1], a[4]],
+        ok: [false, false],
+        draft: '',
+        log: [],
+        done: false,
+      }
+    }
+    function init() {
+      return {
+        jobs: [job(0), job(1)],
+        idx: 0,
+        mode: false,
+        design: { draft: '', log: [] },
+        sample: job(3),
+        draftView: false,
+        draftRule: false,
+        view: false,
+        rule: false,
+        failed: false,
+        base: false,
+        hasVersion: false,
+      }
+    }
+    let s = JSON.parse(sessionStorage.getItem(key) || 'null') || init()
+    const save = () => sessionStorage.setItem(key, JSON.stringify(s)),
+      active = () => s.jobs[s.idx],
+      session = () => (s.mode ? s.design : active())
+    const e = (t) =>
+      String(t).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    const b = (k, title, cls = '', off = false) =>
+      `<button data-a="${k}" class="${cls}" ${off ? 'disabled' : ''}>${title}</button>`
+    const pill = (t) => '<span class="pill">' + t + '</span>'
+    const base = () => s.base || s.failed || !s.hasVersion
+    const dirty = () => s.draftView !== s.view || s.draftRule !== s.rule
+    const title = (j) =>
+      pool[j.id][0] + (s.jobs.indexOf(j) > 2 ? ' ' + (s.jobs.indexOf(j) - 1) : '')
+    function render() {
+      save()
+      const m = s.mode,
+        t = m ? s.sample : active(),
+        a = pool[t.id],
+        chat = session(),
+        view = m ? s.draftView : s.view && !base(),
+        need = m ? s.draftRule : t.need,
+        all = t.ok.every(Boolean)
+      document.body.className = m ? 'design' : ''
+      document.getElementById('app').innerHTML = `
+<header><strong>CCLink Studio</strong><small>／ 眼镜研发　／　写稿</small><span class="sp"></span>${pill('离线演示 · 模拟 AI')}${b('reset', '重置演示', 'link')}</header>
+<main><nav><h2>写稿</h2>${b('new', '＋ 新建工作', 'sel', false)}
+<small>新工作使用${base() ? '基础版' : '定制版'}${!base() && s.rule ? ' · 需核对' : ''}</small><hr><small>我的工作</small>
+${s.jobs.map((j, i) => b('job' + i, e(title(j)) + '<small>' + (j.done ? '已定稿' : j.need ? '需逐段核对' : '普通定稿') + '</small>', !m && i === s.idx ? 'sel' : '')).join('')}
+<hr><div>${b('custom', '定制写稿模式' + (dirty() ? ' · 草案' : ''), m ? 'sel' : '')}</div>
+<div class="navhelp"><small>工作对话按稿件保存。这个项目的所有稿件共用一个定制对话。</small></div>
+</nav>
+<article>
+<div class="row"><h2>${m ? '定制预览' : '文章编辑'}</h2>${pill(m ? '仅示例资料' : base() ? '基础版' : '定制版')}<span class="sp"></span>
+${m ? b('work', '返回当前稿件') : s.hasVersion ? b('toggle', base() ? '恢复定制版' : '切回基础版') : ''}</div>
+${s.failed ? '<div class="notice">定制界面加载失败，已回到基础版。已保存的工作和定制记录都在。' + b('recover', '重试加载', 'link') + '</div>' : ''}
+${m ? `<div class="info"><b>只调整「眼镜研发」中的写稿模式</b><br>试改不会动到《${title(active())}》。可随时切回工作对话。</div>` : ''}
+<div class="paper"><div class="row"><small>${m ? '定制样稿' : '写稿　/　稿件 ' + (s.idx + 1)}</small><span class="sp"></span>${pill(m ? '试跑' : t.done ? '已定稿' : '编辑中')}</div><h1>${title(t)}</h1>
+${t.paras
+  .map(
+    (
+      p,
+      i,
+    ) => `<section class="${t.selected === i ? 'active' : ''}"><div class="row"><small>段落 0${i + 1}</small><span class="sp"></span>${b('sel' + i, t.selected === i ? '已选中' : '选中', 'link', t.selected === i)}</div>
+<p>${e(p)}</p>
+${view || need ? `<div class="source"><small>素材原文　·　${m ? '示例记录' : '访谈笔记 ' + (s.idx + 1)} / 第 ${i + 1} 条</small>${a[2 + i * 3]}</div>` : ''}
+${need ? `<label><input type="checkbox" data-check="${i}" ${t.ok[i] ? 'checked' : ''} ${t.done ? 'disabled' : ''}>已核对本段出处</label>` : ''}</section>`,
+  )
+  .join('')}
+</div>
+<footer><small>${need ? '已核对 ' + t.ok.filter(Boolean).length + '/2 段' : '本稿无需逐段确认出处'}</small><span class="sp"></span>${b('finish', m ? (t.done ? '试跑通过' : '试跑定稿') : t.done ? '已定稿' : '确认定稿', 'main', t.done || (need && !all))}</footer>
+${m ? `<div class="info scope"><b>生效范围</b><br>${s.draftView ? '原文卡片显示在本项目所有稿件。' : '沿用基础排版。'}${s.draftRule ? '逐段核对只要求之后新建的稿件。' : '不为新稿增加核对要求。'}旧稿保留自己的定稿条件。<footer>${b('discard', '放弃草案', 'link', !dirty())}${b('apply', '确认启用', 'main', !dirty())}</footer></div>` : ''}
+${!m && s.hasVersion && !base() ? b('fail', '模拟定制界面加载失败', 'link') : ''}
+</article>
+<aside>
+<div class="tabs">${b('work', '工作对话', m ? '' : 'sel')}${b('custom', '定制模式' + (dirty() ? ' •' : ''), m ? 'sel' : '')}</div>
+<div><h2>${m ? '定制 · 写稿模式' : '工作 · ' + title(t)}</h2>
+<div class="sub">${m ? '只改模式草案，不读取真实稿件。' : '仅处理本稿的第 ' + (t.selected + 1) + ' 段，不改变写稿模式。'}</div></div>
+<div class="log"><div class="reply">${m ? '想让以后的写稿工作台有什么变化？可以先加素材原文，再试试改变定稿条件。' : '这篇稿件的两段内容已就绪。选一段，我可以帮你压缩文字。'}</div>${chat.log.map(([q, r]) => '<div class="user">' + e(q) + '</div><div class="reply">' + e(r) + '</div>').join('')}</div>
+<div><small>试一试</small>${m ? b('show', visually, 'wide') + b('require', rule, 'wide') : b('short', shorten, 'wide', t.done) + b('handoff', '以后都显示原文 → 起草定制请求', 'link')}
+<textarea aria-label="对话草稿" placeholder="${m ? '描述想调整的写稿模式…' : '说说这段要怎么改…'}" rows="3">${e(chat.draft)}</textarea>
+<footer><small>演示支持上方示例</small><span class="sp"></span>${b('send', m ? '发送给定制 AI' : '发送给工作 AI', 'main', !m && t.done)}</footer></div>
+</aside></main>`
+      const log = document.querySelector('.log')
+      log.scrollTop = log.scrollHeight
+    }
+    function send(q) {
+      const t = active(),
+        j = session()
+      q = q.trim()
+      if (!q) return
+      let r = '本演示只支持上方示例。当前内容没有变化。'
+      if (s.mode && (q === visually || q === rule)) {
+        if (q === visually) s.draftView = true
+        if (q === rule) s.draftRule = true
+        s.sample = job(3)
+        r =
+          q === visually
+            ? '已在示例段落下加上原文卡片。启用后，所有稿件都能看到。'
+            : '示例稿增加了两个核对框。试着只勾一个，看看定稿按钮。启用后仅新稿要求核对。'
+      }
+      if (!s.mode && !t.done && q === shorten) {
+        const n = t.selected
+        t.paras[n] = pool[t.id][3 + n * 3]
+        t.ok[n] = false
+        r =
+          '已精简本稿第 ' +
+          (n + 1) +
+          ' 段。' +
+          (t.need ? '修改后请重新核对出处。' : '另一段保持原样。')
+      }
+      if (!s.mode && (q === visually || q === rule))
+        r = '这会调整写稿模式。请切到「定制模式」试改，本稿未动。'
+      if (s.mode && q === shorten) r = '请切回「工作对话」修改当前稿件。定制草案未动。'
+      j.log.push([q, r])
+      if (j.draft.trim() === q) j.draft = ''
+    }
+    document.addEventListener('input', (ev) => {
+      if (ev.target.matches('textarea')) {
+        session().draft = ev.target.value
+        save()
+      }
+    })
+    document.addEventListener('change', (ev) => {
+      if (ev.target.dataset.check !== undefined) {
+        const t = s.mode ? s.sample : active()
+        t.ok[+ev.target.dataset.check] = ev.target.checked
+        render()
+      }
+    })
+    document.addEventListener('click', (ev) => {
+      const k = ev.target.closest('button')?.dataset.a
+      if (!k) return
+      const t = s.mode ? s.sample : active()
+      if (k === 'reset') s = init()
+      if (k === 'work') s.mode = false
+      if (k === 'custom') s.mode = true
+      if (k === 'new') {
+        s.jobs.push(job(2, !base() && s.rule))
+        s.idx = s.jobs.length - 1
+        s.mode = false
+      }
+      if (k.startsWith('job')) {
+        s.idx = +k.slice(3)
+        s.mode = false
+      }
+      if (k.startsWith('sel')) t.selected = +k.slice(3)
+      if (k === 'handoff') {
+        s.mode = true
+        if (!s.design.draft) s.design.draft = visually
+        else if (s.design.draft !== visually)
+          s.design.log.push([
+            '起草模式调整',
+            '已保留之前未发送的草稿。请点下方「在每段下方显示素材原文」试改。',
+          ])
+      }
+      if (k === 'send') send(session().draft)
+      if (k === 'short') send(shorten)
+      if (k === 'show') send(visually)
+      if (k === 'require') send(rule)
+      if (k === 'apply') {
+        s.view = s.draftView
+        s.rule = s.draftRule
+        s.hasVersion = true
+        s.failed = s.base = s.mode = false
+      }
+      if (k === 'discard') {
+        s.draftView = s.view
+        s.draftRule = s.rule
+        s.sample = job(3)
+        s.design.log.push(['放弃草案', '已恢复到上次保存的设置。'])
+      }
+      if (k === 'fail') s.failed = true
+      if (k === 'recover') {
+        s.failed = false
+        s.base = false
+      }
+      if (k === 'toggle') {
+        s.base = !base()
+        s.failed = false
+      }
+      if (k === 'finish') t.done = true
+      render()
+    })
+    render()
+  </script>
+</html>
