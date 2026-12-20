@@ -1,20 +1,31 @@
+import { offerArchiveUndo } from './session-archive'
 import type { Command } from '../../../stores/command-store'
 import { useUIStore } from '../../../stores/ui-store'
 import { workspaceRefKey } from '@shared/workspace-ref'
-import { useWorkspaceStore } from '../../../stores/workspace-store'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+  useWorkspaceStore,
+} from '../../../stores/workspace-store'
 import {
   codexHostActivityBadge,
   stopCodexHost,
   useCodexHostSessionStore,
 } from '../../codexhost-workspace/codexhost-session-store'
 import type { CommandContext } from '../context-target'
-import type { MenuContribution } from '../menu-contribution-registry'
+import { inDock, sessionMenu } from './session-menu'
 
 /** Menu of a CodexHost session row. Everything except「停止」only changes Studio's own index. */
 function current(context?: CommandContext) {
   const target = context?.target?.kind === 'codexhost-thread' ? context.target : null
   const ref = useWorkspaceStore.getState().activeWorkspaceRef
-  if (!target || ref.kind !== 'remote' || workspaceRefKey(ref) !== target.workspaceKey) return null
+  if (
+    !target ||
+    ref.kind !== 'remote' ||
+    ref.transport !== 'codexhost' ||
+    workspaceRefKey(ref) !== target.workspaceKey
+  )
+    return null
   const store = useCodexHostSessionStore.getState()
   const session = store.workspaces[target.workspaceKey]?.data?.sessions.find(
     (item) => item.id === target.sessionId,
@@ -23,7 +34,7 @@ function current(context?: CommandContext) {
   const badge = codexHostActivityBadge(
     store.activities[session.id],
     store.seenTurns[session.id],
-    store.links[session.machineId] ?? 'idle',
+    store.links[session.machineId] ?? store.workspaces[target.workspaceKey]?.data?.link ?? 'idle',
   )
   return { ref, session, busy: badge === '待确认' || badge === '运行中' ? badge : null }
 }
@@ -34,6 +45,19 @@ function required(context?: CommandContext) {
   return found
 }
 
+export async function openCodexHostSession(context?: CommandContext) {
+  const { ref, session } = required(context)
+  const workspace = captureActiveWorkspaceTarget()
+  const key = workspaceRefKey(ref)!
+  const selected = () => useCodexHostSessionStore.getState().workspaces[key]?.selectedSessionId
+  const previous = selected()
+  const store = useCodexHostSessionStore.getState()
+  if (session.archivedAt) await store.updateSession({ sessionId: session.id, archived: false })
+  if (!isWorkspaceTargetCurrent(workspace) || !current(context) || selected() !== previous) return
+  store.select(ref, session.id)
+  useUIStore.getState().showAgentChat()
+}
+
 export function createCodexHostThreadContextCommands(): Command[] {
   const category = '远程会话'
   return [
@@ -42,18 +66,11 @@ export function createCodexHostThreadContextCommands(): Command[] {
       label: '打开会话',
       contextOnly: true,
       category,
-      visible: (context) => Boolean(current(context)),
+      visible: (context) =>
+        Boolean(current(context) && !(inDock(context) && current(context)?.session.archivedAt)),
       contextLabel: (context) =>
         current(context)?.session.archivedAt ? '恢复并打开会话' : '打开会话',
-      action: async (context) => {
-        const { ref, session } = required(context)
-        const store = useCodexHostSessionStore.getState()
-        if (session.archivedAt)
-          await store.updateSession({ sessionId: session.id, archived: false })
-        if (!current(context)) return
-        store.select(ref, session.id)
-        useUIStore.getState().showAgentChat()
-      },
+      action: openCodexHostSession,
     },
     {
       id: 'codexHost.renameConversation',
@@ -72,10 +89,28 @@ export function createCodexHostThreadContextCommands(): Command[] {
     {
       id: 'codexHost.stopConversation',
       label: '停止当前任务',
+      contextLabel: (ctx) => (inDock(ctx) ? '停止运行' : '停止当前任务'),
       contextOnly: true,
       category,
       risk: 'destructive',
       visible: (context) => Boolean(current(context)?.busy),
+      enabled: (context) => {
+        const target = context.target
+        if (target?.kind !== 'codexhost-thread') return false
+        const store = useCodexHostSessionStore.getState()
+        const activity = store.activities[target.sessionId]
+        return {
+          enabled: Boolean(
+            target.turnId &&
+            target.epoch &&
+            activity?.epoch === target.epoch &&
+            activity.turnId === target.turnId &&
+            activity.state !== 'stopping' &&
+            !store.pendingActions[target.sessionId],
+          ),
+          reason: '状态已变化或操作处理中',
+        }
+      },
       action: async (context) => {
         const { session, ref } = required(context)
         const target = context?.target
@@ -92,6 +127,7 @@ export function createCodexHostThreadContextCommands(): Command[] {
     {
       id: 'codexHost.archiveConversation',
       label: '关闭会话',
+      contextLabel: (ctx) => (inDock(ctx) ? '归档会话' : '关闭会话'),
       contextOnly: true,
       category,
       visible: (context) => {
@@ -106,19 +142,39 @@ export function createCodexHostThreadContextCommands(): Command[] {
         }
       },
       action: async (context) => {
-        const { session } = required(context)
+        const { session, busy, ref } = required(context)
+        if (busy || session.archivedAt) throw new Error('会话状态已变化')
+        const workspace = captureActiveWorkspaceTarget()
+        const entry = () => useCodexHostSessionStore.getState().workspaces[workspaceRefKey(ref)!]
+        const selected = entry()?.selectedSessionId === session.id
         await useCodexHostSessionStore
           .getState()
           .updateSession({ sessionId: session.id, archived: true })
+        const stamp = current(context)?.session.archivedAt
+        if (!inDock(context) || !stamp) return
+        const fallback = entry()?.selectedSessionId
+        offerArchiveUndo(workspace, async () => {
+          if (current(context)?.session.archivedAt !== stamp) throw new Error('归档记录已变化')
+          const store = useCodexHostSessionStore.getState()
+          await store.updateSession({ sessionId: session.id, archived: false })
+          if (
+            selected &&
+            isWorkspaceTargetCurrent(workspace) &&
+            entry()?.selectedSessionId === fallback
+          )
+            store.select(ref, session.id)
+        })
       },
     },
     {
       id: 'codexHost.restoreConversation',
       label: '恢复到项目会话',
+      contextLabel: (ctx) => (inDock(ctx) ? '恢复会话' : '恢复到项目会话'),
       contextOnly: true,
       category,
       visible: (context) => Boolean(current(context)?.session.archivedAt),
       action: async (context) => {
+        if (inDock(context)) return openCodexHostSession(context)
         const { session } = required(context)
         await useCodexHostSessionStore
           .getState()
@@ -128,47 +184,7 @@ export function createCodexHostThreadContextCommands(): Command[] {
   ]
 }
 
-export const codexHostThreadMenuContributions: MenuContribution[] = [
-  {
-    id: 'codexhost-thread.open',
-    targetKinds: ['codexhost-thread'],
-    group: '10-open',
-    order: 10,
-    commandId: 'codexHost.openConversation',
-  },
-  {
-    id: 'codexhost-thread.rename',
-    targetKinds: ['codexhost-thread'],
-    group: '20-edit',
-    order: 10,
-    commandId: 'codexHost.renameConversation',
-    icon: '✎',
-    inlineInput: {
-      ariaLabel: '重命名会话',
-      initialValue: (context) => current(context)?.session.title ?? '',
-    },
-  },
-  {
-    id: 'codexhost-thread.stop',
-    targetKinds: ['codexhost-thread'],
-    group: '80-run',
-    order: 10,
-    commandId: 'codexHost.stopConversation',
-  },
-  {
-    id: 'codexhost-thread.archive',
-    targetKinds: ['codexhost-thread'],
-    group: '90-manage',
-    order: 10,
-    commandId: 'codexHost.archiveConversation',
-    icon: '⌄',
-  },
-  {
-    id: 'codexhost-thread.restore',
-    targetKinds: ['codexhost-thread'],
-    group: '90-manage',
-    order: 20,
-    commandId: 'codexHost.restoreConversation',
-    icon: '↶',
-  },
-]
+export const codexHostThreadMenuContributions = sessionMenu(
+  'codexhost-thread',
+  (context) => current(context)?.session.title ?? '',
+)

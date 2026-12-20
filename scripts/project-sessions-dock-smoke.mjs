@@ -1,0 +1,257 @@
+// Run against a built Studio. Only synthetic sessions in a disposable local workspace.
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { makeHome } from './diary-acceptance-lib.mjs'
+
+process.env.DIARY_BUILD ??= 'out'
+const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-session-dock-')))
+let session
+try {
+  session = await makeHome(root, 'studio')
+  const project = join(session.home, 'project')
+  await mkdir(project)
+  await writeFile(
+    join(session.profile, 'settings.json'),
+    JSON.stringify({
+      componentSetupPageSeenVersion: 2,
+      browserAutomationMode: 'legacy-cdp',
+      startupWorkspaceTarget: 'resume',
+      lastWorkspacePath: project,
+      claudeRuntimeSource: 'system',
+    }),
+  )
+  await writeFile(
+    join(session.profile, 'workspace-state.json'),
+    JSON.stringify({
+      version: 2,
+      workspaces: {},
+      localWorkspaces: {
+        [project]: {
+          workspaceKey: project,
+          workspacePath: project,
+          ownerKey: null,
+          updatedAt: Date.now(),
+          storage: 'fallback',
+          projectId: null,
+        },
+      },
+    }),
+  )
+  const page = await session.launch({
+    HOME: session.home,
+    CODEX_HOME: join(root, 'codex'),
+    TMPDIR: root,
+  })
+  page.setDefaultTimeout(6000)
+  const dock = page.locator('#project-sessions')
+  const heading = dock.locator('.dock-heading')
+  const wizard = page.getByRole('button', { name: '关闭首次使用' })
+  if (await wizard.isVisible()) await wizard.click()
+  await heading.waitFor()
+  if ((await heading.getAttribute('aria-expanded')) === 'false') await heading.click()
+  await dock.getByRole('button', { name: '导入会话' }).click()
+  await page.getByRole('dialog', { name: '导入会话' }).getByRole('button', { name: '关闭' }).click()
+  const rows = dock.locator('.dock-session-open')
+  const menu = page.locator('.row-context-menu')
+  const opt = (name) => menu.getByRole('menuitem', { name, exact: true })
+  const filter = (name) => dock.locator('.dock-filters button').filter({ hasText: name })
+  const named = (title) => rows.filter({ hasText: title })
+  const edit = dock.getByRole('textbox', { name: '重命名会话' })
+  const create = async (title) => {
+    await dock.getByRole('button', { name: '新建项目会话', exact: true }).click()
+    await page.waitForFunction(() => document.activeElement?.matches('.agent-workspace textarea'))
+    await dock.locator('.dock-session-open[aria-current=true]').press('F2')
+    await edit.fill(title)
+    await edit.press('Enter')
+    await named(title).waitFor()
+  }
+  const shot = async (name) => {
+    if (!process.env.SESSION_EVIDENCE) return
+    const rect = await dock.boundingBox()
+    await page.screenshot({
+      path: join(process.env.SESSION_EVIDENCE, name + '.png'),
+      clip: {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width + 20,
+        height: Math.min(rect.height, 314),
+      },
+    })
+  }
+  await create('项目结构与依赖')
+  await create('续航与电源管理')
+  await create('检查侧栏在小窗口下的布局')
+  await create('综合讨论')
+  const target = named('检查侧栏')
+  const active = named('综合讨论')
+  const more = target.locator('..').locator('.dock-more')
+  await active.click()
+  await page.mouse.move(450, 180)
+  await shot('list')
+  await target.hover()
+  await more.click()
+  await opt('归档会话').waitFor()
+  assert.equal(await active.getAttribute('aria-current'), 'true')
+  await shot('menu')
+  await opt('重命名').click()
+  await edit.fill('临时改名')
+  await edit.press('Escape')
+  await target.waitFor()
+  await target.click({ button: 'right' })
+  await opt('在中间标签页打开').click()
+  const tab = page.locator('.tab[data-workbench-tab-id]').filter({ hasText: '检查侧栏' })
+  await tab.waitFor()
+  const archive = async () => {
+    await target.click({ button: 'right' })
+    await opt('归档会话').click()
+    await target.waitFor({ state: 'detached' })
+    await tab.waitFor({ state: 'detached' })
+  }
+  await archive()
+  await named('项目结构').click()
+  await page.locator('.toast-action').filter({ hasText: '撤销' }).click()
+  await tab.waitFor()
+  await target.waitFor()
+  assert.equal(await named('项目结构').getAttribute('aria-current'), 'true')
+  await archive()
+  await dock.getByRole('button', { name: '搜索项目会话' }).click()
+  const input = dock.locator('.dock-search input')
+  await input.fill('检查侧栏')
+  await dock.getByText(/查看已归档中的/).click()
+  await target.hover()
+  await target.locator('..').locator('.dock-restore').click()
+  await input.waitFor({ state: 'detached' })
+  assert.equal(await target.getAttribute('aria-current'), 'true')
+  assert.equal(await filter('全部').getAttribute('aria-pressed'), 'true')
+  await dock.getByRole('button', { name: '搜索项目会话' }).click()
+  await input.fill('续航')
+  assert.equal(await rows.count(), 1)
+  await input.press('Escape')
+  await target.waitFor()
+  const shell = page.locator('#workspace-sidebar')
+  for (const width of [320, 257, 200, 160]) {
+    const sash = await page.getByRole('separator', { name: '侧栏宽度', exact: true }).boundingBox()
+    const x = sash.x + sash.width / 2,
+      y = sash.y + sash.height / 2
+    const delta = width - (await shell.boundingBox()).width
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + delta, y, { steps: 6 })
+    await page.mouse.up()
+    await page.waitForFunction(
+      (w) =>
+        Math.abs(document.querySelector('#workspace-sidebar').getBoundingClientRect().width - w) <
+        1,
+      width,
+    )
+    await active.hover()
+    const title = target.locator('.dock-session-title')
+    const before = (await title.boundingBox()).width
+    await target.hover()
+    assert.equal((await title.boundingBox()).width, before)
+    await more.click()
+    await menu.waitFor()
+    const box = await menu.boundingBox(),
+      bounds = await dock.boundingBox()
+    assert(
+      box.x >= bounds.x && box.x + box.width <= bounds.x + bounds.width,
+      'menu bounds ' + width,
+    )
+    assert(
+      await dock
+        .locator('header,.dock-filters,.dock-session-row')
+        .evaluateAll((els) => els.every((el) => el.scrollWidth <= el.clientWidth + 1)),
+      'overflow ' + width,
+    )
+    await shot('menu-' + width)
+    await page.keyboard.press('Escape')
+  }
+  const run = named('项目结构')
+  const wait = named('续航')
+  await wait.click({ button: 'right' })
+  await opt('归档会话').waitFor()
+  await session.app.evaluate(
+    ({ BrowserWindow }, { workspaceKey, completed, running, waiting }) => {
+      const contents = BrowserWindow.getAllWindows()[0].webContents
+      const now = Date.now()
+      for (const conversationId of [completed, running]) {
+        const record = {
+          conversationId,
+          workspaceKey,
+          runId: 'run-' + conversationId,
+          startedAt: now,
+          updatedAt: now,
+          completedAt: null,
+          status: 'running',
+        }
+        contents.send('agent:runStatus', record)
+        if (conversationId === completed)
+          contents.send('agent:runStatus', {
+            ...record,
+            status: 'succeeded',
+            updatedAt: now + 1,
+            completedAt: now + 1,
+          })
+      }
+      contents.send('agent:requestConfirmation', {
+        id: 'test-request',
+        conversationId: waiting,
+        toolName: 'edit',
+        riskLevel: 'write',
+        summary: [{ label: '操作', value: '验收用确认' }],
+      })
+    },
+    {
+      workspaceKey: project,
+      completed: await active.getAttribute('data-conversation-id'),
+      running: await run.getAttribute('data-conversation-id'),
+      waiting: await wait.getAttribute('data-conversation-id'),
+    },
+  )
+  await menu.waitFor({ state: 'detached' })
+  await dock.locator('.dock-badge.waiting').filter({ hasText: '3' }).waitFor()
+  await run.locator('..').locator('.dock-stop').waitFor()
+  await page.mouse.move(450, 180)
+  await shot('busy-160')
+  for (const busy of [run, wait]) {
+    await busy.click({ button: 'right' })
+    assert(await menu.locator('[data-context-action="thread.archive"]').isDisabled())
+    await page.keyboard.press('Escape')
+  }
+  await heading.click()
+  await dock.locator('.dock-counts .dock-badge.waiting').waitFor()
+  await dock.getByRole('button', { name: '搜索项目会话' }).click()
+  await input.waitFor()
+  await input.press('Escape')
+  await filter('待关注').click()
+  assert.equal(await rows.count(), 3)
+  await active.click()
+  await dock.locator('.dock-badge').filter({ hasText: '2' }).waitFor()
+  assert.equal(await rows.count(), 2)
+  await filter('全部').click()
+  await target.press('Shift+F10')
+  await opt('归档会话').click()
+  await filter('已归档').click()
+  await target.click({ button: 'right' })
+  await opt('恢复会话').click()
+  await dock
+    .locator('.dock-session-open[aria-current=true]')
+    .filter({ hasText: '检查侧栏' })
+    .waitFor()
+  assert.equal(await filter('全部').getAttribute('aria-pressed'), 'true')
+  console.log('PASS session dock: stale menu, busy guard, collapse, attention and completion')
+  console.log(
+    'PASS session dock: rename, selection, tabs, archive/undo, restore, search and four widths',
+  )
+} catch (error) {
+  if (session?.page && process.env.SESSION_EVIDENCE)
+    await session.page
+      .screenshot({ path: join(process.env.SESSION_EVIDENCE, 'failure.png') })
+      .catch(() => {})
+  throw error
+} finally {
+  await session?.close()
+  await rm(root, { recursive: true, force: true })
+}

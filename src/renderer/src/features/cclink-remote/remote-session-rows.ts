@@ -1,0 +1,69 @@
+import type { CclinkRemoteSession } from '@shared/cclink'
+import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { useCclinkStore, type CclinkState } from '../../stores/cclink-store'
+import { needsApproval } from './remote-control-state'
+import { findReplyableRemoteQuestion } from './remote-question-state'
+import { remoteAgentComposerKey } from './remote-message-queue-state'
+
+export function remoteThreadTargetFor(ref: RemoteWorkspaceRef, sessionId: string) {
+  return {
+    kind: 'remote-thread' as const,
+    workspaceKey: workspaceRefKey(ref)!,
+    sessionId,
+    endpointId: ref.endpointId,
+    workspaceId: ref.workspaceId,
+  }
+}
+
+export function remoteSessionBadge(
+  state: Pick<CclinkState, 'messages' | 'remoteMessageQueues'>,
+  ref: RemoteWorkspaceRef,
+  session: CclinkRemoteSession,
+) {
+  if (session.status === 'archived') return null
+  const queue = state.remoteMessageQueues[remoteAgentComposerKey(ref, session.id)]
+  if (session.status !== 'active' && !queue?.awaitingCompletion && !queue?.dispatchId) return null
+  const messages = state.messages[session.id] ?? []
+  return messages.some(needsApproval) || findReplyableRemoteQuestion(messages)
+    ? ('待确认' as const)
+    : ('运行中' as const)
+}
+
+/** Left and right lists share the same scope, search terms and remote lifecycle projection. */
+export function useRemoteSessionRows(ref: RemoteWorkspaceRef) {
+  const sessions = useCclinkStore((s) => s.sessions)
+  const selected = useCclinkStore((s) => s.selectedSessionId)
+  const loading = useCclinkStore((s) => s.loading)
+  const error = useCclinkStore((s) => s.error)
+  const messages = useCclinkStore((s) => s.messages)
+  const remoteMessageQueues = useCclinkStore((s) => s.remoteMessageQueues)
+  const controls = useCclinkStore((s) => s.remoteControls)
+  const rows = sessions
+    .filter((s) => s.serverId === ref.endpointId && s.workspaceId === ref.workspaceId)
+    .map((session) => {
+      const badge = remoteSessionBadge({ messages, remoteMessageQueues }, ref, session)
+      const archived = session.status === 'archived'
+      const text = [
+        session.name,
+        session.workspacePath,
+        session.serverId,
+        archived ? '已归档 archived' : badge ? '响应中 active' : '空闲 idle',
+        badge,
+        ref.endpointName,
+      ]
+        .join(' ')
+        .toLocaleLowerCase()
+      return {
+        session,
+        id: session.id,
+        title: session.name,
+        updatedAt: session.updatedAt,
+        active: selected === session.id,
+        badge,
+        archived,
+        stopping: !!controls[remoteAgentComposerKey(ref, session.id)]?.submitting,
+        matches: (query: string) => text.includes(query.trim().toLocaleLowerCase()),
+      }
+    })
+  return { rows, loading, error }
+}

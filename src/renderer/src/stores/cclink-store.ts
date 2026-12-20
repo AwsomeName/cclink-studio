@@ -82,6 +82,26 @@ let sessionRequestGeneration = 0
 let serverListRequest = 0
 const messageReads = new Map<string, symbol>()
 
+// A late response may arrive while a different account or project is on screen.
+function sessionMutationScope(state: CclinkState, sessionId: string, ref?: RemoteWorkspaceRef) {
+  const original = state.sessions.find(
+    (item) =>
+      item.id === sessionId &&
+      (!ref || (item.serverId === ref.endpointId && item.workspaceId === ref.workspaceId)),
+  )
+  if (!original) return null
+  const matches = (item: CclinkRemoteSession) =>
+    item.id === sessionId &&
+    item.serverId === original.serverId &&
+    item.workspaceId === original.workspaceId
+  const account = state.session
+  const sameAccount = () => {
+    const { session } = useCclinkStore.getState()
+    return session.user?.id === account.user?.id && session.loggedIn === account.loggedIn
+  }
+  return { original, matches, sameAccount }
+}
+
 // Session creation pushes a list before returning the final ID. Keep the temporary
 // composer selected until its draft, queued messages and image jobs move together.
 function projectSessionList(
@@ -90,11 +110,13 @@ function projectSessionList(
   sessions: CclinkRemoteSession[],
 ) {
   const creating = state.remoteMessageQueues[remoteAgentComposerKey(ref, null)]?.dispatchId
-  const selectedSessionId = sessions.some((item) => item.id === state.selectedSessionId)
+  const selectedSessionId = sessions.some(
+    (item) => item.id === state.selectedSessionId && item.status !== 'archived',
+  )
     ? state.selectedSessionId
     : creating
       ? null
-      : (sessions[0]?.id ?? null)
+      : (sessions.find((item) => item.status !== 'archived')?.id ?? null)
   let queues = state.remoteMessageQueues
   if (state.realtime.state === 'online') {
     for (const session of sessions) {
@@ -355,9 +377,16 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
   },
 
   setSessionArchived: async (sessionId, archived) => {
+    const scope = sessionMutationScope(get(), sessionId)
+    if (!scope) return false
+    const { original, matches, sameAccount } = scope
     if (archived) {
       for (const [key, queue] of Object.entries(get().remoteMessageQueues)) {
-        if (queue.sessionId === sessionId)
+        if (
+          queue.sessionId === sessionId &&
+          queue.ref.endpointId === original.serverId &&
+          queue.ref.workspaceId === original.workspaceId
+        )
           get().pauseRemoteMessageQueue(key, '会话已归档；恢复后请确认并继续队列')
       }
     }
@@ -366,15 +395,18 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
         sessionId,
         archived,
       })
+      if (!sameAccount() || !matches(session) || (session.status === 'archived') !== archived)
+        return false
+      if (!get().sessions.some(matches)) return true
       set((state) => ({
         error: null,
-        sessions: state.sessions.map((item) => (item.id === sessionId ? session : item)),
+        sessions: state.sessions.map((item) => (matches(item) ? session : item)),
         selectedSessionId:
           archived && state.selectedSessionId === sessionId ? null : state.selectedSessionId,
       }))
       return true
     } catch (error) {
-      set({ error: message(error) })
+      if (sameAccount() && get().sessions.some(matches)) set({ error: message(error) })
       return false
     }
   },
@@ -430,25 +462,32 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
   },
 
   deleteSession: async (ref, sessionId) => {
+    const scope = sessionMutationScope(get(), sessionId, ref)
+    if (!scope) return false
+    const { matches, sameAccount } = scope
     const key = remoteAgentComposerKey(ref, sessionId)
     get().pauseRemoteMessageQueue(key, '正在删除会话，队列已暂停')
     set({ error: null })
     try {
       const result = await window.cclinkStudio.cclink.deleteSession({ ref, sessionId })
+      if (!sameAccount()) return false
       if (!result.success) {
-        set({ error: result.error || '远程会话删除失败' })
+        if (get().sessions.some(matches)) set({ error: result.error || '远程会话删除失败' })
         return false
       }
-      messageReads.delete(sessionId)
+      const differentSession = get().sessions.some(
+        (item) => item.id === sessionId && !matches(item),
+      )
+      if (!differentSession) messageReads.delete(sessionId)
       cancelImageImport('remote:' + key)
       set((state) => {
-        const sessions = state.sessions.filter((session) => session.id !== sessionId)
+        const sessions = state.sessions.filter((session) => !matches(session))
         const messages = { ...state.messages }
         const remoteMessageQueues = { ...state.remoteMessageQueues }
         const remoteAgentDrafts = { ...state.remoteAgentDrafts }
         const remoteAgentImages = { ...state.remoteAgentImages }
         const remoteQuestionControls = { ...state.remoteQuestionControls }
-        delete messages[sessionId]
+        if (!differentSession) delete messages[sessionId]
         delete remoteMessageQueues[key]
         delete remoteAgentDrafts[key]
         delete remoteAgentImages[key]
@@ -461,14 +500,14 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
           remoteAgentImages,
           remoteQuestionControls,
           selectedSessionId:
-            state.selectedSessionId === sessionId
+            !differentSession && state.selectedSessionId === sessionId
               ? (sessions.find((session) => session.status !== 'archived')?.id ?? null)
               : state.selectedSessionId,
         }
       })
       return true
     } catch (error) {
-      set({ error: message(error) })
+      if (sameAccount() && get().sessions.some(matches)) set({ error: message(error) })
       return false
     }
   },

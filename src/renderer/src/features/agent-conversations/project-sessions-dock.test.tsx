@@ -6,7 +6,11 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import { ensureProjectConversation, selectedProjectConversation } from './project-conversations'
 import { localWorkspaceRef } from '@shared/workspace-ref'
 import { useToastStore } from '../../components/common/Toast'
-import { openProjectConversation, projectConversationGroups } from './local-session-sidebar'
+import {
+  conversationActivityBadge,
+  openProjectConversation,
+  projectConversationGroups,
+} from './local-session-sidebar'
 import { buildQuickThreadList, buildArchivedQuickThreadList } from './view-model'
 import {
   buildAgentConversationWorkspaceSnapshot,
@@ -49,7 +53,9 @@ describe('project session dock', () => {
       },
     ]
     expect(
-      sortedSessionRows(rows, pending).map(({ conversation, badge }) => [conversation.id, badge]),
+      sortedSessionRows(
+        rows.map((row) => ({ ...row, badge: conversationActivityBadge(row, pending) })),
+      ).map(({ id, badge }) => [id, badge]),
     ).toEqual([
       ['waiting', '待确认'],
       ['running', '运行中'],

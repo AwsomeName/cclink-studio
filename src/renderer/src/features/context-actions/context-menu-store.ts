@@ -12,7 +12,14 @@ export type ContextMenuCloseReason =
   | 'target-invalidated'
   | 'native-browser-menu'
 
+export interface RowMenuAnchor {
+  element: HTMLElement
+  beginRename?: () => void
+  onExecuted: (commandId: string) => void
+}
+
 export interface ShowContextMenuInput {
+  rowAnchor?: RowMenuAnchor
   target: ContextTarget
   x: number
   y: number
@@ -21,6 +28,7 @@ export interface ShowContextMenuInput {
 }
 
 interface ContextMenuState {
+  rowAnchor?: RowMenuAnchor
   open: boolean
   menuId: number
   x: number
@@ -56,9 +64,10 @@ export const useContextMenuStore = create<ContextMenuState>((set, get) => ({
   choosingContributionId: null,
   inputValue: '',
 
-  show: ({ target, x, y, focusReturn = null, browserPreviewDataUrl = null }) =>
+  show: ({ target, x, y, rowAnchor, focusReturn = null, browserPreviewDataUrl = null }) =>
     set({
       open: true,
+      rowAnchor,
       menuId: nextMenuId++,
       x,
       y,
@@ -72,9 +81,10 @@ export const useContextMenuStore = create<ContextMenuState>((set, get) => ({
     }),
 
   hide: (reason = 'outside') => {
-    const focusReturn = get().focusReturn
+    const { focusReturn, rowAnchor } = get()
     set({
       open: false,
+      rowAnchor: undefined,
       x: 0,
       y: 0,
       target: null,
@@ -83,7 +93,7 @@ export const useContextMenuStore = create<ContextMenuState>((set, get) => ({
       choosingContributionId: null,
       inputValue: '',
     })
-    if (reason !== 'execute' && focusReturn?.isConnected) {
+    if (reason !== 'execute' && (!rowAnchor || reason === 'escape') && focusReturn?.isConnected) {
       requestAnimationFrame(() => focusReturn.focus())
     }
   },

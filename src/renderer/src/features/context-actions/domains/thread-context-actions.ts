@@ -1,10 +1,12 @@
+import { captureActiveWorkspaceTarget } from '../../../stores/workspace-store'
+import { closeSessionTabs, offerArchiveUndo } from './session-archive'
+import { conversationWorkspaceKey } from '../../agent-conversations/conversation-workspace-state'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import type { Command } from '../../../stores/command-store'
-import { useAgentStore } from '../../../stores/agent-store'
-import { useTabStore } from '../../../stores/tab-store'
+import { useAgentStore, type AgentConversationState } from '../../../stores/agent-store'
 import { useToastStore } from '../../../components/common/Toast'
-import type { CommandContext } from '../context-target'
-import type { MenuContribution } from '../menu-contribution-registry'
+import type { CommandContext, ContextTarget } from '../context-target'
+import { inDock, sessionMenu } from './session-menu'
 import { useUIStore } from '../../../stores/ui-store'
 import { copyTextToClipboard } from '../../../utils/clipboard'
 import { createConversationRunController } from '../../agent-conversations/conversation-run-controller'
@@ -14,7 +16,44 @@ import { openConversationInWorkbench } from '../../agent-conversations/conversat
 
 import { conversationBusyStatus } from '../../agent-conversations/conversation-state'
 
-export const THREAD_RESTORED_EVENT = 'cclink:thread-restored'
+import { openProjectConversation } from '../../agent-conversations/local-session-sidebar'
+
+export function canStopThread(
+  target: ContextTarget | undefined,
+  current: Pick<AgentConversationState, 'activeRunId' | 'loading'> | undefined,
+) {
+  return Boolean(
+    target?.kind === 'thread' &&
+    target.activeRunId &&
+    current?.activeRunId === target.activeRunId &&
+    current.loading,
+  )
+}
+
+async function archiveThread(context?: CommandContext) {
+  const item = currentThread(context)
+  const target = context?.target
+  if (target?.kind !== 'thread' || !item || item.archivedAt) throw new Error('会话已不存在或已归档')
+  const { id, updatedAt } = item
+  const workspace = captureActiveWorkspaceTarget()
+  const selected = useAgentStore.getState().activeConversationId === id
+  await useAgentStore.getState().archiveConversation(id)
+  const archivedAt = useAgentStore.getState().conversations[id]?.archivedAt
+  if (!archivedAt) return
+  const reopen = closeSessionTabs(target)
+  if (!inDock(context)) return
+  const fallback = useAgentStore.getState().activeConversationId
+  offerArchiveUndo(
+    workspace,
+    () =>
+      useAgentStore.getState().restoreArchivedConversation(id, {
+        archivedAt,
+        updatedAt,
+        activate: selected && useAgentStore.getState().activeConversationId === fallback,
+      }),
+    reopen && (() => reopen(() => openConversationInWorkbench(id))),
+  )
+}
 
 function threadId(context?: CommandContext): string | null {
   return context?.target?.kind === 'thread' ? context.target.conversationId : null
@@ -22,7 +61,14 @@ function threadId(context?: CommandContext): string | null {
 
 function currentThread(context?: CommandContext) {
   const id = threadId(context)
-  return id ? useAgentStore.getState().conversations[id] : undefined
+  const current = id ? useAgentStore.getState().conversations[id] : undefined
+  if (
+    current &&
+    context?.target?.kind === 'thread' &&
+    context.target.workspaceKey !== conversationWorkspaceKey(current)
+  )
+    return undefined
+  return current
 }
 
 function canOpenProjectThread(context?: CommandContext): boolean {
@@ -41,6 +87,10 @@ export function createThreadContextCommands(): Command[] {
       action: (context) => {
         const id = threadId(context)
         if (!id || !canOpenProjectThread(context)) throw new Error('请选择已打开的项目临时会话')
+        if (inDock(context))
+          return openProjectConversation(currentThread(context)!, () =>
+            requestAnimationFrame(focusAgentComposer),
+          )
         useAgentStore.getState().switchConversation(id)
         useUIStore.getState().showAgentChat()
         requestAnimationFrame(focusAgentComposer)
@@ -63,6 +113,7 @@ export function createThreadContextCommands(): Command[] {
     {
       id: 'agent.openConversationInWorkbench',
       label: '在中间 Tab 打开',
+      contextLabel: (context) => (inDock(context) ? '在中间标签页打开' : '在中间 Tab 打开'),
       contextOnly: true,
       category: '会话',
       visible: (context) => canOpenProjectThread(context) && !currentThread(context)?.hubSource,
@@ -74,24 +125,21 @@ export function createThreadContextCommands(): Command[] {
     {
       id: 'agent.stopConversationRun',
       label: '停止当前任务',
+      contextLabel: (context) => (inDock(context) ? '停止运行' : '停止当前任务'),
       contextOnly: true,
       category: '会话',
       risk: 'destructive',
       visible: (context) => Boolean(currentThread(context)?.activeRunId),
       enabled: (context) => {
-        const target = context.target?.kind === 'thread' ? context.target : null
-        const current = currentThread(context)
         return {
-          enabled: Boolean(
-            target?.activeRunId && current?.activeRunId === target.activeRunId && current.loading,
-          ),
+          enabled: canStopThread(context.target, currentThread(context)),
           reason: '该会话的运行任务已经变化或结束',
         }
       },
       action: async (context) => {
         const target = context?.target?.kind === 'thread' ? context.target : null
         const current = currentThread(context)
-        if (!target?.activeRunId || current?.activeRunId !== target.activeRunId) {
+        if (!target || !canStopThread(target, current)) {
           throw new Error('会话运行任务已切换')
         }
         const result = await createConversationRunController({
@@ -106,6 +154,7 @@ export function createThreadContextCommands(): Command[] {
     {
       id: 'agent.copyConversationDiagnostics',
       label: '复制会话诊断',
+      contextLabel: (context) => (inDock(context) ? '复制诊断信息' : '复制会话诊断'),
       contextOnly: true,
       category: '会话',
       action: async (context) => {
@@ -118,6 +167,7 @@ export function createThreadContextCommands(): Command[] {
     {
       id: 'agent.archiveConversation',
       label: '关闭会话',
+      contextLabel: (context) => (inDock(context) ? '归档会话' : '关闭会话'),
       contextOnly: true,
       category: '会话',
       visible: (context) => Boolean(currentThread(context) && !currentThread(context)?.archivedAt),
@@ -128,91 +178,38 @@ export function createThreadContextCommands(): Command[] {
           conversationBusyStatus(conversation, useAgentStore.getState().pendingConfirmations)
         return {
           enabled: Boolean(conversation && !busy),
-          reason: busy ? '会话' + busy + '，请先结束本轮任务' : undefined,
+          reason: busy
+            ? inDock(context)
+              ? busy === '待确认'
+                ? '待确认'
+                : '需先停止'
+              : '会话' + busy + '，请先结束本轮任务'
+            : undefined,
         }
       },
-      action: async (context) => {
-        const id = threadId(context)
-        if (!id || !currentThread(context)) throw new Error('会话已不存在')
-        await useAgentStore.getState().archiveConversation(id)
-        const tabStore = useTabStore.getState()
-        tabStore.tabs
-          .filter((tab) => tab.type === 'conversation' && tab.conversation?.sessionId === id)
-          .forEach((tab) => tabStore.closeTab(tab.id))
-      },
+      action: archiveThread,
     },
     {
       id: 'agent.restoreConversation',
       label: '恢复到项目会话',
+      contextLabel: (context) => (inDock(context) ? '恢复会话' : '恢复到项目会话'),
       contextOnly: true,
       category: '会话',
       visible: (context) => Boolean(currentThread(context)?.archivedAt),
       action: async (context) => {
         const id = threadId(context)
         if (!id || !currentThread(context)) throw new Error('会话已不存在')
+        if (inDock(context))
+          return openProjectConversation(currentThread(context)!, () =>
+            requestAnimationFrame(focusAgentComposer),
+          )
         await useAgentStore.getState().restoreArchivedConversation(id)
-        window.dispatchEvent(new CustomEvent(THREAD_RESTORED_EVENT, { detail: { id } }))
       },
     },
   ]
 }
 
-export const threadMenuContributions: MenuContribution[] = [
-  {
-    id: 'thread.open',
-    targetKinds: ['thread'],
-    group: '10-open',
-    order: 10,
-    commandId: 'agent.openConversation',
-  },
-  {
-    id: 'thread.rename',
-    targetKinds: ['thread'],
-    group: '20-edit',
-    order: 10,
-    commandId: 'agent.renameConversation',
-    icon: '✎',
-    inlineInput: {
-      ariaLabel: '重命名会话',
-      initialValue: (context) => currentThread(context)?.title ?? '',
-    },
-  },
-  {
-    id: 'thread.open-in-workbench',
-    targetKinds: ['thread'],
-    group: '10-open',
-    order: 20,
-    commandId: 'agent.openConversationInWorkbench',
-    icon: '▣',
-  },
-  {
-    id: 'thread.stop-run',
-    targetKinds: ['thread'],
-    group: '80-run',
-    order: 10,
-    commandId: 'agent.stopConversationRun',
-  },
-  {
-    id: 'thread.copy-diagnostics',
-    targetKinds: ['thread'],
-    group: '80-run',
-    order: 20,
-    commandId: 'agent.copyConversationDiagnostics',
-  },
-  {
-    id: 'thread.archive',
-    targetKinds: ['thread'],
-    group: '90-manage',
-    order: 10,
-    commandId: 'agent.archiveConversation',
-    icon: '⌄',
-  },
-  {
-    id: 'thread.restore',
-    targetKinds: ['thread'],
-    group: '90-manage',
-    order: 20,
-    commandId: 'agent.restoreConversation',
-    icon: '↶',
-  },
-]
+export const threadMenuContributions = sessionMenu(
+  'thread',
+  (context) => currentThread(context)?.title ?? '',
+)

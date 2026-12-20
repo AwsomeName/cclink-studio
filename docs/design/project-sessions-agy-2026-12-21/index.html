@@ -1,0 +1,1295 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>项目会话 · agy 交互稿</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: dark;
+        --w: 257px;
+        --line: #34363a;
+        --blue: #45a9ef;
+        --soft: #a3a6ac;
+      }
+      body {
+        margin: 0;
+        background: #101113;
+        color: #dedfe2;
+        font:
+          13px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      button,
+      input {
+        color: inherit;
+        font: inherit;
+      }
+      button {
+        border: 0;
+        background: none;
+        padding: 0;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        white-space: nowrap;
+        border-radius: 4px;
+      }
+      button:focus-visible,
+      input:focus-visible {
+        outline: 1px solid #389ee8;
+        outline-offset: -1px;
+      }
+      button:disabled {
+        cursor: default;
+      }
+      button:not(:disabled):hover {
+        background: #ffffff0e;
+        color: white;
+      }
+      svg {
+        flex: none;
+      }
+      main {
+        max-width: 1120px;
+        margin: auto;
+        padding: clamp(24px, 8vh, 88px) 32px;
+      }
+      header,
+      .tools,
+      .widths,
+      footer,
+      .sample-label,
+      .results,
+      .result {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      header {
+        justify-content: space-between;
+        flex-wrap: wrap;
+        border-bottom: 1px solid #2d3036;
+        padding-bottom: 22px;
+      }
+      h1 {
+        margin: 0;
+        line-height: 1.3;
+        font-size: 22px;
+        letter-spacing: 0.03em;
+        font-weight: 580;
+      }
+      h1 small {
+        font-size: 12px;
+        letter-spacing: 0.04em;
+        font-weight: 450;
+        color: #9499a3;
+        margin-left: 14px;
+      }
+      .tools {
+        color: #a6abb3;
+        font-size: 12px;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .tools button {
+        height: 26px;
+        padding: 0 8px;
+      }
+      .widths {
+        border-radius: 6px;
+        background: #1d1f23;
+        padding: 2px;
+        gap: 2px;
+      }
+      .widths [aria-pressed='true'] {
+        color: white;
+        background: #363a42;
+      }
+      #gallery {
+        display: flex;
+        justify-content: space-evenly;
+        align-items: flex-start;
+        flex-wrap: wrap;
+        gap: 36px 24px;
+        padding: 44px 0 38px;
+      }
+      .sample {
+        width: var(--w);
+        max-width: 100%;
+        position: relative;
+        container-type: inline-size;
+      }
+      .sample-label {
+        justify-content: space-between;
+        color: #c0c3c9;
+        margin: 0 0 12px;
+        font-size: 13px;
+        font-weight: 500;
+        gap: 3px;
+      }
+      .sample-label span {
+        font-size: 11px;
+        color: #898e97;
+        font-weight: 400;
+      }
+      .frame {
+        position: relative;
+        height: 292px;
+        border-radius: 6px;
+        background: #181818;
+        box-shadow:
+          0 0 0 1px #343538,
+          0 8px 22px #0002;
+      }
+      .frame.folded {
+        height: 30px;
+        margin-bottom: 276px;
+      }
+      .dock {
+        color: #ccc;
+        position: relative;
+        font-size: 12px;
+      }
+      .bar,
+      .filters,
+      .row,
+      .heading,
+      .open,
+      .searchbox,
+      .notice,
+      .menu button,
+      .tail {
+        display: flex;
+        align-items: center;
+      }
+      .bar {
+        padding: 0 8px;
+        gap: 2px;
+        height: 30px;
+      }
+      .heading {
+        font-size: 12px;
+        font-weight: 600;
+        gap: 4px;
+        padding-right: 3px;
+        min-width: 0;
+        height: 23px;
+      }
+      .count {
+        font-size: 11px;
+        font-weight: 400;
+        color: #979797;
+      }
+      .push {
+        margin-left: auto;
+      }
+      .square {
+        width: 22px;
+        height: 22px;
+        color: #bdbdbd;
+        flex: none;
+      }
+      .square:hover,
+      .square.on,
+      .target .more {
+        background: #ffffff12;
+        color: #fff;
+      }
+      .filters {
+        height: 28px;
+        padding: 0 8px;
+        gap: 4px;
+        border-bottom: 1px solid #292929;
+      }
+      .filters button {
+        color: #a3a3a3;
+        height: 100%;
+        position: relative;
+        padding: 0 6px;
+        gap: 5px;
+      }
+      .filters [aria-pressed='true'] {
+        color: white;
+      }
+      .filters [aria-pressed='true']:after {
+        content: '';
+        position: absolute;
+        height: 2px;
+        background: #168ee0;
+        inset: auto 5px -1px;
+      }
+      .badge {
+        min-width: 15px;
+        padding: 0 4px;
+        height: 15px;
+        border-radius: 8px;
+        font:
+          500 10px/15px -apple-system,
+          sans-serif;
+        background: #0e4a7b;
+        color: #9bd5ff;
+      }
+      .badge.warn {
+        background: #594417;
+        color: #ffda76;
+      }
+      .searchbox {
+        margin: 5px 9px 0;
+        background: #292929;
+        border: 1px solid #464646;
+        border-radius: 3px;
+      }
+      .searchbox:focus-within {
+        border-color: #007fd4;
+      }
+      input {
+        min-width: 0;
+        width: 100%;
+        background: #292929;
+        border: 0;
+        padding: 2px 5px;
+        height: 23px;
+        border-radius: 2px;
+      }
+      .searchbox input:focus-visible {
+        outline: none;
+      }
+      .list {
+        padding: 5px 6px;
+        overflow: auto;
+        overscroll-behavior: contain;
+        max-height: 234px;
+        scrollbar-width: thin;
+        scrollbar-color: #555 transparent;
+      }
+      .searchbox + .list {
+        max-height: 204px;
+      }
+      .row {
+        height: 28px;
+        gap: 0;
+        border-radius: 4px;
+        padding: 0 4px 0 6px;
+        position: relative;
+        margin-bottom: 2px;
+        font-size: 13px;
+      }
+      .row:hover,
+      .row.target,
+      .row:focus-within {
+        background: #26282a;
+      }
+      .row.current {
+        background: #2a2d2e;
+        box-shadow: inset 2px 0 #078ada;
+        color: #fff;
+      }
+      .current:focus-within {
+        background: #04395e;
+        box-shadow: inset 0 0 0 1px #007fd4;
+      }
+      .row .open {
+        min-width: 0;
+        height: 100%;
+        flex: 1;
+        gap: 6px;
+        justify-content: flex-start;
+        text-align: left;
+      }
+      .row .open:hover {
+        background: none;
+      }
+      .title,
+      .cut {
+        min-width: 0;
+        text-overflow: ellipsis;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+      .track {
+        width: 16px;
+        display: grid;
+        place-items: center;
+        flex: none;
+        color: #707275;
+      }
+      .current .track {
+        color: #c3cbd1;
+      }
+      .row.archived {
+        color: #adadad;
+      }
+      .track.wait:before,
+      .track.done:before {
+        content: '';
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #f4b749;
+      }
+      .track.done:before {
+        background: #4ba5ff;
+      }
+      .track.run {
+        color: #4ca8ff;
+        animation: spin 1.8s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .track.run {
+          animation: none;
+        }
+      }
+      .tail {
+        position: relative;
+        width: 44px;
+        flex: none;
+        justify-content: flex-end;
+        gap: 0;
+        height: 100%;
+      }
+      .wait .time {
+        color: #eabe67;
+      }
+      .done .time {
+        color: #73b6f7;
+      }
+      .time {
+        white-space: nowrap;
+        font-size: 11px;
+        color: #929498;
+        padding-right: 2px;
+      }
+      .row:is(:hover, :focus-within, .target) .time {
+        visibility: hidden;
+      }
+      .row:not(:hover, :focus-within, .target) .reveal {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .more,
+      .restore {
+        position: absolute;
+        right: 0;
+      }
+      .restore {
+        right: 22px;
+      }
+      .stop {
+        color: #ee9384;
+        margin-right: 22px;
+      }
+      .stop:hover {
+        color: #ffaea1 !important;
+        background: #82392570 !important;
+      }
+      .row.editing .open,
+      .row.editing .tail {
+        display: none;
+      }
+      .editing input {
+        font-size: 13px;
+        margin-left: 2px;
+      }
+      .empty {
+        padding: 18px 2px;
+        color: #a0a0a0;
+        text-align: center;
+        font-size: 12px;
+      }
+      .empty button,
+      .notice button {
+        color: #72bcf5;
+        display: block;
+        margin: 5px auto 0;
+        padding: 2px;
+      }
+      .menu {
+        position: absolute;
+        z-index: 4;
+        right: 7px;
+        width: min(192px, 100% - 14px);
+        padding: 4px;
+        background: #252526;
+        box-shadow: 0 5px 16px #0008;
+        border: 1px solid #454545;
+        border-radius: 6px;
+        color: #e0e0e0;
+      }
+      .menu button {
+        height: 26px;
+        width: 100%;
+        padding: 0 8px;
+        gap: 8px;
+        justify-content: flex-start;
+      }
+      .menu button:not(:disabled):is(:hover, :focus-visible) {
+        background: #075c99;
+        outline: 0;
+        color: white;
+      }
+      .menu button:disabled {
+        color: #888;
+      }
+      .menu button span {
+        font-size: 11px;
+        color: #a0a0a0;
+        margin-left: auto;
+      }
+      .menu hr {
+        border: 0;
+        border-top: 1px solid #3c3c3c;
+        margin: 4px;
+      }
+      .menu [data-act='stop'] svg {
+        color: #f48771;
+      }
+      .notice {
+        position: absolute;
+        bottom: 6px;
+        left: 6px;
+        right: 6px;
+        background: #303136;
+        border: 1px solid #45464a;
+        box-shadow: 0 3px 14px #0006;
+        padding: 6px 8px;
+        font-size: 12px;
+        border-radius: 5px;
+        gap: 4px;
+        z-index: 3;
+        overflow-wrap: anywhere;
+      }
+      .notice button {
+        margin: 0 0 0 auto;
+      }
+      .tip {
+        font-size: 12px;
+        color: #989ca3;
+        margin: 14px 0 0;
+        line-height: 1.7;
+      }
+      .results {
+        border-block: 1px solid #2d3036;
+        min-height: 59px;
+        padding: 10px 0;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+      }
+      .result {
+        flex: 1;
+        min-width: 200px;
+        gap: 7px;
+        font-size: 12px;
+        color: #9da1a8;
+        min-height: 36px;
+        padding: 5px 8px;
+      }
+      .result .cut {
+        color: #d8dbe0;
+      }
+      #drop {
+        border-radius: 5px;
+        border: 1px dashed #41444a;
+      }
+      #drop.over {
+        background: #007acc24;
+        border-color: #007acc;
+      }
+      footer {
+        margin-top: 16px;
+        color: #858993;
+        font-size: 12px;
+        justify-content: space-between;
+        flex-wrap: wrap;
+      }
+      dialog {
+        border: 1px solid #41454a;
+        background: #212226;
+        color: #ddd;
+        border-radius: 9px;
+        padding: 20px;
+        max-width: min(380px, 90vw);
+      }
+      dialog::backdrop {
+        background: #0008;
+      }
+      dialog h2 {
+        margin: 0;
+        font-size: 16px;
+      }
+      dialog p {
+        color: #b6bac3;
+      }
+      dialog button {
+        background: #34363c;
+        padding: 5px 12px;
+        margin-right: 8px;
+      }
+      dialog button:first-of-type {
+        background: #075c99;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @container (max-width:239px) {
+        .archive-count {
+          display: none;
+        }
+        .menu {
+          width: min(184px, 100% - 12px);
+          right: 6px;
+        }
+        .filters {
+          gap: 1px;
+          padding: 0 4px;
+        }
+        .tail {
+          width: 36px;
+        }
+        .row:has(.stop, .restore) .tail {
+          width: 44px;
+        }
+      }
+      @container (max-width:195px) {
+        .bar {
+          padding: 0 4px;
+          gap: 0;
+        }
+        .heading {
+          gap: 2px;
+          font-size: 11px;
+        }
+        .heading:has(.badge) .count {
+          display: none;
+        }
+        .filters button {
+          padding: 0 3px;
+          gap: 2px;
+          font-size: 11px;
+        }
+        .filters [aria-pressed='true']:after {
+          left: 3px;
+          right: 3px;
+        }
+        .menu button {
+          padding: 0 3px;
+          gap: 4px;
+        }
+        .list {
+          padding-inline: 3px;
+        }
+        .row {
+          font-size: 12px;
+          padding-left: 3px;
+        }
+        .row .open {
+          gap: 3px;
+        }
+        .sample-label span {
+          display: none;
+        }
+        .time {
+          font-size: 10px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>项目会话<small>agy 交互稿</small></h1>
+        <div class="tools">
+          <span>侧栏宽度</span>
+          <div class="widths" aria-label="侧栏宽度"></div>
+          <button id="reset">重置</button>
+        </div>
+      </header>
+      <div id="gallery"></div>
+      <div class="results">
+        <div id="drop" class="result"></div>
+        <div class="result" id="active" aria-live="polite"></div>
+      </div>
+      <footer>
+        <span>三组样例互相独立。单击打开会话，右键或点 ⋯ 查看操作。</span
+        ><span>模拟数据 · 刷新重置</span>
+      </footer>
+    </main>
+    <dialog>
+      <h2></h2>
+      <p></p>
+      <button id="confirm"></button><button id="cancel">取消</button>
+    </dialog>
+    <script>
+      const paths = {
+        down: 'M6 9l6 6 6-6',
+        right: 'M9 6l6 6-6 6',
+        more: 'M5 12h.15M12 12h.15M19 12h.15',
+        search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
+        add: 'M5 12h14M12 5v14',
+        x: 'M6 6l12 12M6 18 18 6',
+        archive: 'M3 4h18v4H3zM5 8v12h14V8M10 12h4',
+        restore: 'M3 10a9 9 0 1 1 2 8M3 4v6h6M12 8v5l3 2',
+        edit: 'M15 5l4 4M4 16 17 3l4 4L8 20l-5 1z',
+        tab: 'M3 5h18v14H3zM3 9h18M15 9v10',
+        copy: 'M8 8h12v13H8zM4 16H3V3h12v1',
+        stop: 'M6 6h12v12H6z',
+        filter: 'M3 6h18M6 12h12M10 18h4',
+        import: 'M12 3v12M7 10l5 5 5-5M4 15v5h16v-5',
+        check: 'M4 12l5 5L20 6',
+        chat: 'M4 4h16v13H9l-5 4z',
+        wait: 'M12 3a9 9 0 1 0 .1 0M12 7v6m0 3v.1',
+        run: 'M12 3a9 9 0 1 0 9 9',
+        reset: 'M4 11a8 8 0 1 1 2 7M4 5v6h6',
+      }
+      const icon = (key, size = 15) =>
+        '<svg aria-hidden="true" width="' +
+        size +
+        '" height="' +
+        size +
+        '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' +
+        (key === 'more' ? 3.4 : 1.65) +
+        '" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+        paths[key] +
+        '"/></svg>'
+      const $ = (s) => document.querySelector(s)
+      const esc = (s) =>
+        String(s)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+      const button = (act, label, symbol, ex = '') =>
+        '<button class="square ' +
+        ex +
+        '" data-act="' +
+        act +
+        '" title="' +
+        label +
+        '" aria-label="' +
+        label +
+        '">' +
+        icon(symbol) +
+        '</button>'
+      const specs = [
+        [
+          '日常浏览',
+          '无待关注',
+          '搜索「布局」，切换到已归档看另一条结果。',
+          ['综合', '检查侧栏在小窗口下的布局', '项目结构与依赖', '续航与电源管理', '商业计划书'],
+        ],
+        [
+          '会话操作',
+          '菜单展开',
+          '归档第二条会话，再撤销或从已归档中恢复。',
+          ['综合', '检查侧栏在小窗口下的布局', '项目结构与依赖', '续航与电源管理', '商业计划书'],
+        ],
+        [
+          '任务动态',
+          '有待关注',
+          '打开蓝点会话，或查看运行中会话的归档条件。',
+          ['确认导出范围', '整理本周测试记录', '生成界面预览', '综合', '项目周报'],
+        ],
+      ]
+      const states = {
+        wait: '待确认',
+        run: '运行中',
+        done: '新完成',
+        idle: '空闲',
+        archived: '已归档',
+      }
+      const gallery = $('#gallery')
+      let currentTab = null,
+        lastOpened = null,
+        dragged = null,
+        panes = []
+      function updateResults() {
+        $('#drop').innerHTML =
+          icon('tab') +
+          '中间标签页 ' +
+          (currentTab
+            ? '<span class="cut">' +
+              esc(currentTab.title) +
+              '</span><button aria-label="关闭标签页" class="square push">' +
+              icon('x') +
+              '</button>'
+            : '<span>拖入会话打开</span>')
+        $('#active').innerHTML =
+          icon('chat') +
+          '会话区 ' +
+          (lastOpened
+            ? '<span class="cut">' +
+              esc(lastOpened.title) +
+              ' · ' +
+              states[lastOpened.state] +
+              '</span>'
+            : '<span>单击会话查看选择结果</span>')
+      }
+      $('#drop').onclick = (e) => {
+        if (e.target.closest('button')) {
+          currentTab = null
+          updateResults()
+        }
+      }
+      $('#drop').ondragover = (e) => {
+        if (dragged) {
+          e.preventDefault()
+          $('#drop').classList.add('over')
+        }
+      }
+      $('#drop').ondragleave = () => $('#drop').classList.remove('over')
+      $('#drop').ondrop = (e) => {
+        e.preventDefault()
+        if (dragged) dragged.openTab()
+        $('#drop').classList.remove('over')
+      }
+      function ask(title, body, action, callback) {
+        const d = $('dialog')
+        d.querySelector('h2').textContent = title
+        d.querySelector('p').textContent = body
+        $('#confirm').textContent = action
+        $('#confirm').onclick = () => {
+          d.close()
+          callback()
+        }
+        $('#cancel').onclick = () => d.close()
+        d.showModal()
+      }
+      function sample([name, subtitle, hint, titles], n) {
+        const root = document.createElement('section')
+        root.className = 'sample'
+        root.setAttribute('aria-label', name)
+        gallery.append(root)
+        root.innerHTML =
+          '<h2 class="sample-label">' +
+          name +
+          '<span>' +
+          subtitle +
+          '</span></h2><div class="frame"><div class="dock"></div></div><p class="tip">' +
+          hint +
+          '</p>'
+        const dock = root.querySelector('.dock'),
+          find = (s) => root.querySelector(s)
+        const all = titles.map((title, i) => ({
+          id: i,
+          title,
+          state: n === 2 ? ['wait', 'run', 'done', 'idle', 'idle'][i] : 'idle',
+          time: ['刚刚', '8 分钟', '26 分钟', '2 小时', '昨天'][i],
+          short: ['刚刚', '8m', '26m', '2h', '昨天'][i],
+        }))
+        const archived = ['探索窗口布局', '整理版本记录', '会议纪要', '安装与配置', '初版草图'].map(
+          (title, i) => ({
+            id: i + 5,
+            title,
+            state: 'archived',
+            time: '12/' + (18 - i),
+            short: '12/' + (18 - i),
+          }),
+        )
+        let active = all[n === 2 ? 3 : 0],
+          filter = 0,
+          folded = false,
+          search = false,
+          query = '',
+          menuRow = null,
+          next = 10,
+          timer
+        const rowEl = (item) => find('[data-row="' + item.id + '"]')
+        const attention = (item) => ['run', 'wait', 'done'].includes(item.state)
+        const matches = (item) => item.title.toLowerCase().includes(query.trim().toLowerCase())
+        function notice(text, undo) {
+          clearTimeout(timer)
+          find('.notice')?.remove()
+          const el = document.createElement('div')
+          el.className = 'notice'
+          el.setAttribute('role', 'status')
+          el.textContent = text
+          if (undo) {
+            const b = document.createElement('button')
+            b.textContent = '撤销'
+            b.onclick = () => {
+              el.remove()
+              undo()
+            }
+            el.append(b)
+          }
+          find('.frame').append(el)
+          timer = setTimeout(() => el.remove(), undo ? 4000 : 2500)
+        }
+        function draw() {
+          menuRow = null
+          const count = all.filter(attention).length
+          const badge = count
+            ? '<span class="badge ' +
+              (all.some((item) => item.state === 'wait') ? 'warn' : '') +
+              '">' +
+              count +
+              '</span>'
+            : ''
+          const tab = (i, text, title) =>
+            '<button data-filter="' +
+            i +
+            '" class="' +
+            (i === 2 ? 'push' : '') +
+            '" aria-pressed="' +
+            (filter === i) +
+            '" title="' +
+            title +
+            '">' +
+            text +
+            '</button>'
+          dock.innerHTML =
+            '<div class="bar"><button class="heading" data-act="fold" aria-expanded="' +
+            !folded +
+            '" title="' +
+            (folded ? '展开' : '收起') +
+            '会话列表">' +
+            icon(folded ? 'right' : 'down', 13) +
+            '项目会话 <span class="count">' +
+            all.length +
+            '</span>' +
+            (folded ? badge : '') +
+            '</button><span class="push"></span>' +
+            button('search', '搜索会话', 'search', search ? 'on' : '') +
+            button('import', '导入会话', 'import') +
+            button('new', '新建会话', 'add') +
+            '</div>' +
+            (folded
+              ? ''
+              : '<div class="filters">' +
+                tab(0, '全部', '全部未归档会话 · ' + all.length) +
+                tab(1, '待关注' + badge, '待确认、运行中与新完成') +
+                tab(
+                  2,
+                  '已归档 <span class="count archive-count">' + archived.length + '</span>',
+                  '查看已归档会话 · ' + archived.length,
+                ) +
+                '</div>' +
+                (search
+                  ? '<div class="searchbox"><input aria-label="搜索会话标题" placeholder="搜索会话标题" value="' +
+                    esc(query) +
+                    '">' +
+                    button('clear', '退出搜索', 'x') +
+                    '</div>'
+                  : '') +
+                '<div class="list"></div>')
+          find('.frame').classList.toggle('folded', folded)
+          if (folded) return
+          if (search)
+            find('input').oninput = (e) => {
+              query = e.target.value
+              renderList()
+            }
+          renderList()
+        }
+        function renderList() {
+          const rows = (filter === 2 ? archived : all).filter(
+            (item) => matches(item) && (filter !== 1 || attention(item)),
+          )
+          const html = rows
+            .map((item) => {
+              const { title, state, time, short, id } = item
+              const track = ['wait', 'done'].includes(state)
+                ? ''
+                : icon(state === 'idle' ? 'chat' : state, 14)
+              const tip = esc(title) + ' · ' + states[state] + ' · ' + time
+              return (
+                '<div data-row="' +
+                id +
+                '" class="row ' +
+                state +
+                (item === active ? ' current' : '') +
+                '"><button data-act="open" class="open" aria-current="' +
+                (active === item) +
+                '" title="' +
+                tip +
+                '" aria-label="' +
+                tip +
+                '" draggable="' +
+                (state !== 'archived') +
+                '"><span class="track ' +
+                state +
+                '">' +
+                track +
+                '</span><span class="title">' +
+                esc(title) +
+                '</span></button>' +
+                '<div class="tail">' +
+                (state === 'run'
+                  ? button('stop', '停止运行', 'stop', 'stop')
+                  : '<span class="time">' +
+                    (state === 'wait' || state === 'done'
+                      ? states[state]
+                      : root.clientWidth < 240
+                        ? short
+                        : time) +
+                    '</span>') +
+                (state === 'archived'
+                  ? button('restore', '恢复会话', 'restore', 'restore reveal')
+                  : '') +
+                button('more', '更多操作', 'more', 'more reveal') +
+                '</div></div>'
+              )
+            })
+            .join('')
+          const other = (filter === 2 ? all : archived).filter(matches).length
+          find('.list').innerHTML =
+            html ||
+            '<div class="empty">' +
+              (query.trim()
+                ? '没有匹配的会话'
+                : ['暂无项目会话', '暂无待关注会话', '暂无已归档会话'][filter]) +
+              (query.trim() && other
+                ? '<button data-filter="' +
+                  (filter === 2 ? 0 : 2) +
+                  '">查看' +
+                  (filter === 2 ? '未归档' : '已归档') +
+                  '中的 ' +
+                  other +
+                  ' 条匹配</button>'
+                : !filter && !query.trim()
+                  ? '<button data-act="new">新建会话</button><button data-act="import">导入会话</button>'
+                  : '') +
+              '</div>'
+        }
+        function closeMenu(focus = false) {
+          if (!menuRow) return
+          const row = rowEl(menuRow)
+          menuRow = null
+          find('.menu')?.remove()
+          row?.classList.remove('target')
+          if (focus) row?.querySelector('.more').focus()
+        }
+        function showMenu(item, keyboard = false) {
+          closeMenu()
+          const archivedRow = item.state === 'archived',
+            run = item.state === 'run',
+            busy = run || item.state === 'wait'
+          const opt = (act, label, symbol, note = '', disabled = false, tip = '') =>
+            '<button role="menuitem" data-act="' +
+            act +
+            '" ' +
+            (disabled ? 'disabled' : '') +
+            ' title="' +
+            (tip || label) +
+            '">' +
+            icon(symbol, 16) +
+            label +
+            (note ? '<span>' + note + '</span>' : '') +
+            '</button>'
+          const menu = document.createElement('div')
+          menu.className = 'menu'
+          menu.setAttribute('role', 'menu')
+          menu.setAttribute('aria-label', item.title)
+          menu.innerHTML =
+            (run ? opt('stop', '停止运行', 'stop') + '<hr>' : '') +
+            (archivedRow
+              ? opt('restore', '恢复会话', 'restore')
+              : opt('open', '打开会话', 'right') + opt('tab', '在中间标签页打开', 'tab')) +
+            '<hr>' +
+            opt('rename', '重命名', 'edit', 'F2') +
+            opt('copy', '复制诊断信息', 'copy') +
+            (archivedRow
+              ? ''
+              : '<hr>' +
+                opt(
+                  'archive',
+                  '归档会话',
+                  'archive',
+                  busy ? (run ? '需先停止' : '待确认') : '',
+                  busy,
+                  busy ? '请先结束本轮任务' : '归档并关闭关联标签页，可恢复',
+                ))
+          menuRow = item
+          const row = rowEl(item)
+          row.classList.add('target')
+          dock.append(menu)
+          const r = row.getBoundingClientRect(),
+            d = dock.getBoundingClientRect(),
+            h = menu.offsetHeight
+          const below = r.bottom + 2,
+            above = r.top - h - 2
+          const limit = Math.min(
+            window.innerHeight - 6,
+            find('.frame').getBoundingClientRect().bottom - 4,
+          )
+          const top =
+            below + h <= limit
+              ? below
+              : above >= 6
+                ? above
+                : Math.max(6, Math.min(below, window.innerHeight - h - 6))
+          menu.style.top = top - d.top + 'px'
+          if (keyboard) menu.querySelector('button').focus()
+        }
+        function resetView() {
+          filter = 0
+          folded = false
+          search = false
+          query = ''
+        }
+        function activate(item) {
+          active = item
+          lastOpened = item
+          if (item.state === 'done') item.state = 'idle'
+          draw()
+          updateResults()
+        }
+        function openTab(item) {
+          if (item.state === 'archived') return
+          currentTab = item
+          updateResults()
+          notice('已在中间标签页打开')
+        }
+        function restore(item) {
+          if (!archived.includes(item)) return
+          archived.splice(archived.indexOf(item), 1)
+          Object.assign(item, { state: 'idle', time: '刚刚', short: '刚刚' })
+          all.unshift(item)
+          resetView()
+          activate(item)
+          notice('已恢复会话')
+        }
+        function archive(item) {
+          if (!all.includes(item) || ['wait', 'run'].includes(item.state)) return
+          const pos = all.indexOf(item),
+            before = { ...item },
+            wasActive = item === active,
+            wasOpen = item === lastOpened,
+            wasTab = item === currentTab
+          all.splice(pos, 1)
+          archived.unshift(item)
+          Object.assign(item, { state: 'archived', time: '刚刚', short: '刚刚' })
+          if (wasTab) currentTab = null
+          if (wasActive) active = all[0]
+          if (wasOpen) lastOpened = active
+          draw()
+          updateResults()
+          notice(wasTab ? '已归档并关闭标签页' : '已归档会话', () => {
+            if (!archived.includes(item)) return
+            archived.splice(archived.indexOf(item), 1)
+            Object.assign(item, before)
+            all.splice(pos, 0, item)
+            if (wasActive) active = item
+            if (wasOpen) lastOpened = item
+            if (wasTab && !currentTab) currentTab = item
+            resetView()
+            draw()
+            updateResults()
+          })
+        }
+        function rename(item) {
+          const row = rowEl(item)
+          row.classList.add('editing')
+          const input = document.createElement('input')
+          input.setAttribute('aria-label', '重命名会话')
+          input.value = item.title
+          row.append(input)
+          input.select()
+          input.onkeydown = (e) => {
+            if (e.key === 'Escape') {
+              input.value = item.title
+              input.blur()
+            }
+            if (e.key === 'Enter' && !e.isComposing) {
+              if (!input.value.trim()) notice('名称不能为空')
+              else input.blur()
+            }
+          }
+          input.onblur = () => {
+            if (input.value.trim()) item.title = input.value.trim()
+            row.querySelector('.title').textContent = item.title
+            const open = row.querySelector('.open')
+            open.title = item.title + ' · ' + states[item.state] + ' · ' + item.time
+            open.setAttribute('aria-label', open.title)
+            row.classList.remove('editing')
+            input.remove()
+            updateResults()
+            if (!matches(item)) renderList()
+          }
+        }
+        function create(title, edit) {
+          const item = { title, id: next++, state: 'idle', time: '刚刚', short: '刚刚' }
+          all.unshift(item)
+          resetView()
+          activate(item)
+          if (edit) rename(item)
+        }
+        const getRow = (el) =>
+          [...all, ...archived].find((item) => item.id === Number(el.closest('.row')?.dataset.row))
+        dock.onclick = (e) => {
+          const b = e.target.closest('button')
+          if (!b || b.disabled) return
+          const item = b.closest('.menu') ? menuRow : getRow(b)
+          const act = b.dataset.act
+          if (act === 'more' && menuRow === item) {
+            closeMenu()
+            return
+          }
+          closeMenu()
+          if (b.hasAttribute('data-filter')) {
+            filter = Number(b.dataset.filter)
+            draw()
+            return
+          }
+          switch (act) {
+            case 'fold':
+              find('.notice')?.remove()
+              folded = !folded
+              draw()
+              break
+            case 'clear':
+            case 'search':
+              search = act === 'search' && (folded || !search)
+              folded = false
+              query = ''
+              draw()
+              find('input')?.focus()
+              break
+            case 'new':
+              create('新会话', true)
+              break
+            case 'import':
+              ask('导入会话', '使用一条示例记录演示导入，不读取本机历史。', '导入示例', () =>
+                create('示例 · 需求回顾'),
+              )
+              break
+            case 'open':
+              if (item.state === 'archived') restore(item)
+              else activate(item)
+              break
+            case 'tab':
+              openTab(item)
+              break
+            case 'restore':
+              restore(item)
+              break
+            case 'more':
+              showMenu(item, e.detail === 0)
+              break
+            case 'rename':
+              rename(item)
+              break
+            case 'stop':
+              if (item.state === 'run') {
+                item.state = 'idle'
+                draw()
+                updateResults()
+                notice('已停止模拟任务')
+              }
+              break
+            case 'archive':
+              archive(item)
+              break
+            case 'copy':
+              ask(
+                '模拟诊断信息',
+                '会话名称为「' +
+                  item.title +
+                  '」，当前状态为' +
+                  states[item.state] +
+                  '。仅预览，不写入剪贴板。',
+                '知道了',
+                () => {},
+              )
+              break
+          }
+        }
+        dock.oncontextmenu = (e) => {
+          const item = getRow(e.target)
+          if (item && e.target.tagName !== 'INPUT') {
+            e.preventDefault()
+            showMenu(item)
+          }
+        }
+        dock.onkeydown = (e) => {
+          if (e.target.tagName === 'INPUT') {
+            if (e.key === 'Escape' && e.target.closest('.searchbox'))
+              find('[data-act=clear]').click()
+            return
+          }
+          const item = getRow(e.target)
+          if (item && e.key === 'F2') {
+            e.preventDefault()
+            closeMenu()
+            rename(item)
+          }
+          if (item && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) {
+            e.preventDefault()
+            showMenu(item, true)
+          }
+          if (menuRow && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
+            e.preventDefault()
+            const buttons = [...find('.menu').querySelectorAll('button:enabled')]
+            const i = buttons.indexOf(document.activeElement)
+            buttons[
+              (i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
+            ].focus()
+          }
+        }
+        dock.ondragstart = (e) => {
+          const item = getRow(e.target)
+          if (!item || item.state === 'archived' || e.target.tagName === 'INPUT') return
+          dragged = { openTab: () => openTab(item) }
+          e.dataTransfer.setData('text/plain', item.title)
+          rowEl(item).style.opacity = '.45'
+        }
+        dock.ondragend = () => {
+          dragged = null
+          $('#drop').classList.remove('over')
+          root.querySelectorAll('.row').forEach((r) => (r.style.opacity = ''))
+        }
+        dock.addEventListener('scroll', () => closeMenu(), true)
+        draw()
+        return { root, closeMenu, draw, example: () => showMenu(all[1]), isOpen: () => !!menuRow }
+      }
+      function start() {
+        gallery.replaceChildren()
+        currentTab = null
+        lastOpened = null
+        panes = specs.map(sample)
+        updateResults()
+        if (panes[1].root.getBoundingClientRect().top < innerHeight - 220) panes[1].example()
+      }
+      document.addEventListener('pointerdown', (e) => {
+        for (const pane of panes)
+          if (!pane.root.contains(e.target) || !e.target.closest('.menu,.target .more'))
+            pane.closeMenu()
+      })
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') panes.forEach((p) => p.closeMenu(true))
+      })
+      window.addEventListener('resize', () => panes.forEach((p) => p.closeMenu()))
+      $('.widths').innerHTML = [160, 200, 257, 320]
+        .map(
+          (w) =>
+            '<button aria-pressed="' + (w === 257) + '" data-width="' + w + '">' + w + '</button>',
+        )
+        .join('')
+      $('.widths').onclick = (e) => {
+        if (!e.target.dataset.width) return
+        document.documentElement.style.setProperty('--w', e.target.dataset.width + 'px')
+        document
+          .querySelectorAll('[data-width]')
+          .forEach((b) => b.setAttribute('aria-pressed', b === e.target ? 'true' : 'false'))
+        panes.forEach((p) => p.draw())
+      }
+      $('#reset').innerHTML = icon('reset', 14) + '重置'
+      $('#reset').onclick = start
+      start()
+    </script>
+  </body>
+</html>

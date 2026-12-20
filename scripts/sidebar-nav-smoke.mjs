@@ -125,7 +125,7 @@ try {
     },
     { conversationId: id, workspaceKey: project },
   )
-  await page.locator('.dock-counts [aria-label="运行中 1"]').waitFor()
+  await page.locator('.dock-filters [aria-label="运行中 1"]').waitFor()
   const tab = () => page.locator('.tab.active').first().getAttribute('data-workbench-tab-id')
   const original = await tab()
   await entry('文件').click()

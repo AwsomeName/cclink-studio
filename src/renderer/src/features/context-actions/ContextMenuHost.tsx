@@ -25,6 +25,7 @@ export function ContextMenuHost(): React.ReactElement | null {
   const menuId = useContextMenuStore((state) => state.menuId)
   const x = useContextMenuStore((state) => state.x)
   const y = useContextMenuStore((state) => state.y)
+  const rowAnchor = useContextMenuStore((state) => state.rowAnchor)
   const target = useContextMenuStore((state) => state.target)
   const editingContributionId = useContextMenuStore((state) => state.editingContributionId)
   const choosingContributionId = useContextMenuStore((state) => state.choosingContributionId)
@@ -100,32 +101,61 @@ export function ContextMenuHost(): React.ReactElement | null {
 
   useLayoutEffect(() => {
     if (!open || !menuRef.current) return
+    const row = rowAnchor?.element.getBoundingClientRect()
+    menuRef.current.style.width = row ? Math.min(row.width, row.width < 228 ? 184 : 192) + 'px' : ''
     const rect = menuRef.current.getBoundingClientRect()
     setPosition(
       fitMenuPosition({
-        x,
-        y,
+        x: row ? row.right - rect.width : x,
+        y: row
+          ? row.bottom + rect.height + 10 <= window.innerHeight
+            ? row.bottom + 2
+            : row.top - rect.height - 2
+          : y,
+        margin: row ? 3 : undefined,
         menuWidth: rect.width,
         menuHeight: rect.height,
         viewportWidth: window.innerWidth,
         viewportHeight: window.innerHeight,
       }),
     )
-  }, [editingContributionId, items.length, menuId, open, x, y])
+  }, [editingContributionId, items.length, menuId, open, x, y, rowAnchor])
+
+  useEffect(() => {
+    if (!rowAnchor) return
+    const dismiss = (event: Event) => {
+      if (
+        event.type === 'resize' ||
+        (event.target instanceof Node && event.target.contains(rowAnchor.element))
+      )
+        hide('target-invalidated')
+    }
+    document.addEventListener('scroll', dismiss, true)
+    window.addEventListener('resize', dismiss)
+    return () => {
+      document.removeEventListener('scroll', dismiss, true)
+      window.removeEventListener('resize', dismiss)
+    }
+  }, [rowAnchor, hide])
 
   useLayoutEffect(() => {
     if (!open || editingContributionId) return
-    const firstEnabled = items.findIndex((item) => item.enabled)
+    // The first row can be Stop. Enter should open the conversation by default.
+    const firstEnabled = items.findIndex(
+      (item) => item.enabled && (!rowAnchor || item.risk !== 'destructive'),
+    )
     setSelectedIndex(firstEnabled >= 0 ? firstEnabled : 0)
     const focusFirstEnabled = (): void => {
-      menuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')?.focus()
+      menuRef.current
+        ?.querySelectorAll<HTMLElement>('[role^="menuitem"]')
+        [Math.max(0, firstEnabled)]?.focus()
     }
     focusFirstEnabled()
     const frame = requestAnimationFrame(() => {
       if (!menuRef.current?.contains(document.activeElement)) focusFirstEnabled()
     })
     return () => cancelAnimationFrame(frame)
-  }, [editingContributionId, items, menuId, open])
+  }, [editingContributionId, items, menuId, open, rowAnchor])
 
   useEffect(() => {
     if (!open) return
@@ -168,7 +198,8 @@ export function ContextMenuHost(): React.ReactElement | null {
       ...context,
       inputValue: value,
     })
-    if (!result.ok) {
+    if (result.ok) rowAnchor?.onExecuted(item.commandId)
+    else {
       useToastStore.getState().show(result.message ?? '操作无法完成', 'error')
     }
   }
@@ -177,7 +208,10 @@ export function ContextMenuHost(): React.ReactElement | null {
     if (!item.enabled) return
     if (item.back) setChoosing(null)
     else if (item.choice !== undefined) void execute(item, item.choice)
-    else if (item.contribution.inlineInput)
+    else if (item.contribution.inlineInput && rowAnchor?.beginRename) {
+      hide('execute')
+      rowAnchor.beginRename()
+    } else if (item.contribution.inlineInput)
       beginInlineEdit(item.contribution.id, item.contribution.inlineInput.initialValue(context))
     else if (item.contribution.choices?.(context)?.length) setChoosing(item.contribution.id)
     else void execute(item)
@@ -209,6 +243,14 @@ export function ContextMenuHost(): React.ReactElement | null {
             ?.querySelectorAll<HTMLElement>('[role^="menuitem"]')
             [selectedIndex]?.focus()
         })
+      }
+      return
+    }
+    if (rowAnchor?.beginRename && event.key === 'F2') {
+      const rename = items.find((item) => item.contribution.inlineInput)
+      if (rename) {
+        event.preventDefault()
+        activate(rename)
       }
       return
     }
@@ -272,7 +314,7 @@ export function ContextMenuHost(): React.ReactElement | null {
   return (
     <div
       ref={menuRef}
-      className={`context-menu unified-context-menu ${editingContributionId ? 'renaming' : ''}`}
+      className={`context-menu unified-context-menu ${rowAnchor ? 'row-context-menu' : ''} ${editingContributionId ? 'renaming' : ''}`}
       role="menu"
       aria-label="上下文菜单"
       style={{ position: 'fixed', left: position.left, top: position.top, zIndex: 10100 }}
@@ -282,6 +324,8 @@ export function ContextMenuHost(): React.ReactElement | null {
         {items.map((item, index) => {
           const separator = previousGroup !== null && previousGroup !== item.contribution.group
           previousGroup = item.contribution.group
+          const RowIcon = rowAnchor && item.contribution.rowIcon
+          const rowRename = rowAnchor?.beginRename && item.contribution.inlineInput
           const editing = editingContributionId === item.contribution.id
           return (
             <div key={item.key ?? item.contribution.id}>
@@ -310,7 +354,7 @@ export function ContextMenuHost(): React.ReactElement | null {
                   role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
                   aria-checked={item.checked}
                   aria-disabled={!item.enabled}
-                  aria-keyshortcuts={item.shortcut}
+                  aria-keyshortcuts={rowRename ? 'F2' : item.shortcut}
                   aria-label={
                     !item.enabled && item.disabledReason
                       ? `${item.label}，不可用：${item.disabledReason}`
@@ -324,8 +368,16 @@ export function ContextMenuHost(): React.ReactElement | null {
                   onMouseEnter={() => setSelectedIndex(index)}
                   onClick={() => activate(item)}
                 >
-                  {(item.icon ?? item.contribution.icon) !== undefined && (
-                    <span className="context-menu-icon">{item.icon ?? item.contribution.icon}</span>
+                  {RowIcon ? (
+                    <span className="context-menu-icon">
+                      <RowIcon size={15} />
+                    </span>
+                  ) : (
+                    (item.icon ?? item.contribution.icon) !== undefined && (
+                      <span className="context-menu-icon">
+                        {item.icon ?? item.contribution.icon}
+                      </span>
+                    )
                   )}
                   <span className="context-menu-label">
                     <span>{item.label}</span>
@@ -333,6 +385,7 @@ export function ContextMenuHost(): React.ReactElement | null {
                       <span className="context-menu-disabled-reason">{item.disabledReason}</span>
                     )}
                   </span>
+                  {rowRename && <span className="context-menu-key">F2</span>}
                 </button>
               )}
             </div>

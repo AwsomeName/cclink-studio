@@ -55,12 +55,14 @@ export type ContextTarget =
     }
   | {
       kind: 'thread'
+      surface?: 'project-dock'
       workspaceKey: string | null
       conversationId: string
       activeRunId?: string | null
     }
   | {
       kind: 'remote-thread'
+      surface?: 'project-dock'
       workspaceKey: string
       sessionId: string
       endpointId: string
@@ -68,6 +70,7 @@ export type ContextTarget =
     }
   | {
       kind: 'codexhost-thread'
+      surface?: 'project-dock'
       turnId?: string
       epoch?: string
       workspaceKey: string

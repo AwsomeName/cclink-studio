@@ -46,6 +46,19 @@ export function IconNewConversation(p: IconProps = defaults): React.ReactElement
   )
 }
 
+export function IconArchive(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M2 2.5h12v3H2zM3.5 5.5v8h9v-8M6.5 8.5h3"
+      stroke="currentColor"
+      strokeWidth="1.2"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    />,
+  )
+}
+
 export function IconConversation(p: IconProps = defaults): React.ReactElement {
   return I(
     p,

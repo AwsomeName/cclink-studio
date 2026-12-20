@@ -23,7 +23,7 @@ const session = {
 }
 const key = remoteAgentComposerKey(ref, session.id)
 const store = () => useCclinkStore.getState()
-const api = { stopAgentRun: vi.fn(), deleteSession: vi.fn() }
+const api = { setSessionArchived: vi.fn(), stopAgentRun: vi.fn(), deleteSession: vi.fn() }
 beforeEach(() => {
   useCclinkStore.setState(useCclinkStore.getInitialState(), true)
   useCclinkStore.setState({
@@ -59,6 +59,37 @@ describe('remote session control projection', () => {
     expect(store().sessions[0].status).toBe('active')
     expect(store().remoteMessageQueues[key].items).toHaveLength(1)
   })
+  it('does not reopen archived sessions on the next list event', () => {
+    useCclinkStore.setState({ activeSessionsRef: ref })
+    const archived = { ...session, status: 'archived' as const }
+    const emit = (sessions: (typeof archived | typeof session)[]) =>
+      store().handleRealtimeEvent({ type: 'sessions', serverId: ref.endpointId, sessions })
+    emit([archived, { ...session, id: 'live' }])
+    expect(store().selectedSessionId).toBe('live')
+    emit([archived])
+    expect(store().selectedSessionId).toBeNull()
+  })
+  it.each(['archive', 'delete'])(
+    'isolates a late %s response from the same ID on another device',
+    async (action) => {
+      api.setSessionArchived.mockResolvedValue({ ...session, status: 'archived' })
+      api.deleteSession.mockResolvedValue({ success: true })
+      const pending =
+        action === 'archive'
+          ? store().setSessionArchived(session.id, true)
+          : store().deleteSession(ref, session.id)
+      const other = { ...session, serverId: 'another-agent' }
+      useCclinkStore.setState({
+        sessions: [other],
+        activeSessionsRef: { ...ref, endpointId: other.serverId },
+      })
+      expect(await pending).toBe(true)
+      expect(store().sessions).toEqual([other])
+      expect(store().selectedSessionId).toBe(other.id)
+      expect(store().messages.session).toHaveLength(1)
+    },
+  )
+
   it('keeps history, selection and draft when deletion fails', async () => {
     api.deleteSession.mockResolvedValue({ success: false, error: 'offline' })
     expect(await store().deleteSession(ref, session.id)).toBe(false)

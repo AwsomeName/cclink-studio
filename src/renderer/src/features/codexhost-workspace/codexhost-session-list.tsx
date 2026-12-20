@@ -7,8 +7,9 @@ import {
 } from '@shared/codexhost-session'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { IconSearch } from '../../components/common/Icons'
+import { openCodexHostSession } from '../context-actions/domains/codexhost-thread-context-actions'
 import { useToastStore } from '../../components/common/Toast'
-import { useUIStore, type SessionActivityFilter } from '../../stores/ui-store'
+import type { SessionActivityFilter } from '../../stores/ui-store'
 import { ManagedSessionRow, sessionRowActions } from '../agent-conversations/local-session-sidebar'
 import {
   formatRelativeSessionTime,
@@ -60,24 +61,6 @@ export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
         workspaceKey: workspaceRefKey(workspaceRef)!,
         sessionId: session.id,
       }),
-      async open(reveal?: () => void) {
-        const store = useCodexHostSessionStore.getState()
-        try {
-          if (session.archivedAt)
-            await store.updateSession({ sessionId: session.id, archived: false })
-        } catch (error) {
-          useToastStore
-            .getState()
-            .show(
-              '恢复会话失败：' + (error instanceof Error ? error.message : String(error)),
-              'error',
-            )
-          return
-        }
-        store.select(workspaceRef, session.id)
-        reveal?.()
-        useUIStore.getState().showAgentChat()
-      },
     }
   })
   return {
@@ -198,7 +181,7 @@ export function CodexHostSessionsList({
           {notice}
         </div>
       )}
-      {visible.map(({ session, activity, badge, active, actions, open }) => {
+      {visible.map(({ session, activity, badge, active, actions }) => {
         const status = rowStatus(activity, badge, active, archivedOnly)
         const { updateSession, removeSession } = useCodexHostSessionStore.getState()
         return (
@@ -238,7 +221,15 @@ export function CodexHostSessionsList({
                 .join(' · ')}
               compactStatus={status.label}
               meta={harnessLabel(session)}
-              onOpen={() => void open()}
+              onOpen={async () => {
+                try {
+                  await openCodexHostSession({ source: 'toolbar', target: actions.target })
+                } catch (error) {
+                  useToastStore
+                    .getState()
+                    .show(error instanceof Error ? error.message : '打开会话失败', 'error')
+                }
+              }}
             />
           </ManagedSessionRow>
         )

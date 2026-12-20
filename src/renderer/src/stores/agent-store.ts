@@ -169,7 +169,7 @@ interface AgentState {
   switchConversation: (id: string) => void
   closeConversation: (id: string) => void
   archiveConversation: (id: string) => Promise<void>
-  restoreArchivedConversation: (id: string) => Promise<void>
+  restoreArchivedConversation: (id: string, undo?: ArchiveUndo) => Promise<void>
   deleteConversation: (id: string) => Promise<void>
   markCompletionViewed: (id: string) => void
   renameConversation: (id: string, title: string, annotation?: string) => void
@@ -1178,6 +1178,12 @@ export async function retryFailedConversationSaves(
   )
 }
 
+interface ArchiveUndo {
+  archivedAt: number
+  updatedAt: number
+  activate: boolean
+}
+
 type HistoryAction = 'archive' | 'restore' | 'delete' | 'clear'
 
 function clearedConversation(current: AgentConversationState): AgentConversationState {
@@ -1247,7 +1253,11 @@ function checkHistoryAction(
   return conversation
 }
 
-async function changeConversationHistory(id: string, action: HistoryAction): Promise<void> {
+async function changeConversationHistory(
+  id: string,
+  action: HistoryAction,
+  undo?: ArchiveUndo,
+): Promise<void> {
   const initial = useAgentStore.getState()
   const target = checkHistoryAction(initial, id, action)
   const key = conversationWorkspaceKey(target)
@@ -1255,6 +1265,7 @@ async function changeConversationHistory(id: string, action: HistoryAction): Pro
   const before = useAgentStore.getState()
   const current = checkHistoryAction(before, id, action)
   if (conversationWorkspaceKey(current) !== key) throw new Error('会话工作空间已变更')
+  if (undo && current.archivedAt !== undo.archivedAt) throw new Error('归档记录已变化')
   if ((action === 'archive' && current.archivedAt) || (action === 'restore' && !current.archivedAt))
     return
 
@@ -1282,7 +1293,7 @@ async function changeConversationHistory(id: string, action: HistoryAction): Pro
       conversations[id] =
         action === 'archive'
           ? archivedConversation(current, now)
-          : { ...current, archivedAt: null, updatedAt: now }
+          : { ...current, archivedAt: null, updatedAt: undo?.updatedAt ?? now }
 
     const mutationOptions: WorkspaceStateSetSectionOptions | undefined =
       action === 'delete'
@@ -1307,14 +1318,18 @@ async function changeConversationHistory(id: string, action: HistoryAction): Pro
         return removeConversation(state, id, archived)
       }
       const restored =
-        latest === current ? conversations[id]! : { ...latest, archivedAt: null, updatedAt: now }
+        latest === current
+          ? conversations[id]!
+          : { ...latest, archivedAt: null, updatedAt: undo?.updatedAt ?? now }
       return {
         conversations: { ...state.conversations, [id]: restored },
-        ...(restored.hubSource
-          ? { selectedHubConversationId: id }
-          : state.activeConversationId === initial.activeConversationId
-            ? { activeConversationId: id, ...mirrorActive(state, restored) }
-            : {}),
+        ...(undo && !undo.activate
+          ? {}
+          : restored.hubSource
+            ? { selectedHubConversationId: id }
+            : state.activeConversationId === initial.activeConversationId
+              ? { activeConversationId: id, ...mirrorActive(state, restored) }
+              : {}),
       }
     })
     if (action === 'delete' || action === 'clear') cancelImageImport('local:' + id)
@@ -1447,7 +1462,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   },
 
   archiveConversation: (id) => changeConversationHistory(id, 'archive'),
-  restoreArchivedConversation: (id) => changeConversationHistory(id, 'restore'),
+  restoreArchivedConversation: (id, undo) => changeConversationHistory(id, 'restore', undo),
   deleteConversation: (id) => changeConversationHistory(id, 'delete'),
 
   markCompletionViewed: (id) =>

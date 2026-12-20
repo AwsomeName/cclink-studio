@@ -26,8 +26,8 @@ import { getConversationActivity } from './activity'
 import { conversationWorkspaceKey } from './conversation-workspace-state'
 import { recordConversationNavigation } from '../diagnostics/conversation-context-diagnostics'
 import { writeConversationDragData } from './conversation-workbench'
-import { useContextMenuStore } from '../context-actions/context-menu-store'
-import type { ContextTarget } from '../context-actions/context-target'
+import type { SessionTarget } from '../context-actions/domains/session-menu'
+import { useContextMenuStore, type RowMenuAnchor } from '../context-actions/context-menu-store'
 import {
   buildKeyboardContextMenuInput,
   isContextMenuKeyboardEvent,
@@ -313,22 +313,38 @@ export function conversationRowActions(conversation: AgentConversationState): Se
 
 /** Right click, keyboard menu key and the「⋯」button all open the same context menu. */
 export function sessionRowActions(
-  target: ContextTarget,
+  target: SessionTarget,
   onDragStart?: (event: React.DragEvent<HTMLButtonElement>) => void,
+  dock?: Omit<RowMenuAnchor, 'element'>,
 ) {
   const menu = useContextMenuStore.getState().show
+  const anchor = (button: HTMLButtonElement) =>
+    dock && button.parentElement ? { element: button.parentElement, ...dock } : undefined
   const showMore = (button: HTMLButtonElement) =>
-    menu(buildKeyboardContextMenuInput(target, button))
+    menu({ ...buildKeyboardContextMenuInput(target, button), rowAnchor: anchor(button) })
   return {
+    target,
     showMore,
     rowProps: {
       onDragStart,
       onContextMenu(event: React.MouseEvent<HTMLButtonElement>) {
         event.preventDefault()
         event.stopPropagation()
-        menu({ target, x: event.clientX, y: event.clientY, focusReturn: event.currentTarget })
+        menu({
+          target,
+          x: event.clientX,
+          y: event.clientY,
+          focusReturn: event.currentTarget,
+          rowAnchor: anchor(event.currentTarget),
+        })
       },
       onKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
+        if (dock?.beginRename && event.key === 'F2' && event.target === event.currentTarget) {
+          event.preventDefault()
+          event.stopPropagation()
+          dock.beginRename()
+          return
+        }
         if (!isContextMenuKeyboardEvent(event.nativeEvent) || event.target !== event.currentTarget)
           return
         event.preventDefault()

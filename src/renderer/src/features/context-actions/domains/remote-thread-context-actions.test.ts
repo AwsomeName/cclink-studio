@@ -206,11 +206,19 @@ describe('remote thread context actions', () => {
     ])
   })
 
-  it('archives the remote owner and closes every matching Workbench Tab', async () => {
+  it('closes only tabs in the archived remote project even when session IDs collide', async () => {
     const setSessionArchived = vi.fn().mockResolvedValue(true)
     useCclinkStore.setState({ sessions: [session()], setSessionArchived })
     useTabStore.setState({
       tabs: [
+        {
+          id: 'other-project',
+          type: 'remote-conversation',
+          title: '保留',
+          icon: '☁️',
+          workspaceRef: { ...workspaceRef, workspaceId: 'other' },
+          remoteConversation: { sessionId: 'remote-1' },
+        },
         {
           id: 'remote-tab',
           type: 'remote-conversation',
@@ -229,7 +237,48 @@ describe('remote thread context actions', () => {
     await command.action(context())
 
     expect(setSessionArchived).toHaveBeenCalledWith('remote-1', true)
-    expect(useTabStore.getState().tabs).toEqual([])
+    expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual(['other-project'])
+  })
+
+  it('requires a fresh confirmation when a remote session changes during the delete dialog', async () => {
+    const deleteSession = vi.fn()
+    const showMessageBox = vi
+      .fn()
+      .mockResolvedValueOnce({ response: 0 })
+      .mockResolvedValue({ response: 1 })
+    vi.stubGlobal('window', { cclinkStudio: { dialog: { showMessageBox } } })
+    try {
+      useCclinkStore.setState({ sessions: [session()], deleteSession })
+      const command = createRemoteThreadContextCommands().find(
+        (c) => c.id === 'remoteAgent.deleteConversation',
+      )!
+      await command.action(context())
+      expect(deleteSession).not.toHaveBeenCalled()
+      expect(showMessageBox).toHaveBeenCalledWith(
+        expect.objectContaining({ defaultId: 0, cancelId: 0 }),
+      )
+      const deleting = command.action(context())
+      useCclinkStore.setState({ sessions: [session('active')] })
+      await expect(deleting).rejects.toThrow('会话状态已变化')
+      expect(deleteSession).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('does not reveal the previous chat after another selection while loading', async () => {
+    useUIStore.setState({ agentContentMode: 'list' })
+    useCclinkStore.setState({
+      sessions: [session()],
+      loadMessages: vi.fn().mockResolvedValue(undefined),
+    })
+    const command = createRemoteThreadContextCommands().find(
+      (c) => c.id === 'remoteAgent.openConversation',
+    )!
+    const opening = command.action(context())
+    useCclinkStore.getState().selectSession('other')
+    await opening
+    expect(useUIStore.getState().agentContentMode).toBe('list')
   })
 
   it('keeps close disabled while the remote task is active', () => {
@@ -242,7 +291,7 @@ describe('remote thread context actions', () => {
 
     expect(result.items.find((item) => item.label === '关闭会话')).toMatchObject({
       enabled: false,
-      disabledReason: '远程任务仍在运行，当前协议不支持可靠停止',
+      disabledReason: '请先结束本轮任务',
     })
   })
 })

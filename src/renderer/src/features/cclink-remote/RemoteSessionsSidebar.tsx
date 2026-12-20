@@ -1,11 +1,16 @@
 import { useState } from 'react'
-import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { CclinkRemoteSession } from '@shared/cclink'
-import { useCclinkStore, useCommandStore, useTabStore } from '../../stores'
+import { useCclinkStore, useCommandStore } from '../../stores'
 import { IconSearch } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
 import { writeRemoteConversationDragData } from '../agent-conversations/conversation-workbench'
-import { remoteAgentComposerKey } from './remote-message-queue-state'
+import { remoteThreadTargetFor, useRemoteSessionRows } from './remote-session-rows'
+import { deleteConfirmedRemoteThread } from '../context-actions/domains/remote-thread-context-actions'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+} from '../../stores/workspace-store'
 import './remote-sessions-sidebar.css'
 
 export function RemoteSessionsSidebar({
@@ -16,35 +21,10 @@ export function RemoteSessionsSidebar({
   /** Called after a conversation opened, so a list shown in place can return to the chat. */
   onOpened?: () => void
 }): React.ReactElement {
-  const sessions = useCclinkStore((state) => state.sessions)
-  const selectedSessionId = useCclinkStore((state) => state.selectedSessionId)
-  const loading = useCclinkStore((state) => state.loading)
-  const error = useCclinkStore((state) => state.error)
+  const { rows, error, loading } = useRemoteSessionRows(workspaceRef)
   const [query, setQuery] = useState('')
   const [showArchived, setShowArchived] = useState(false)
-  const normalizedQuery = query.trim().toLocaleLowerCase()
-  const visible = sessions.filter((session) => {
-    const searchable = [
-      session.name,
-      session.workspacePath,
-      session.serverId,
-      session.status === 'active'
-        ? '响应中 active'
-        : session.status === 'archived'
-          ? '已归档 archived'
-          : '空闲 idle',
-      workspaceRef.endpointName ?? '',
-    ]
-      .join(' ')
-      .toLocaleLowerCase()
-    return (
-      (showArchived ? session.status === 'archived' : session.status !== 'archived') &&
-      session.serverId === workspaceRef.endpointId &&
-      session.workspaceId === workspaceRef.workspaceId &&
-      searchable.includes(normalizedQuery)
-    )
-  })
-
+  const visible = rows.filter((row) => row.archived === showArchived && row.matches(query))
   return (
     <div className="sidebar-section remote-sessions-sidebar">
       <label className="session-sidebar-search">
@@ -82,12 +62,14 @@ export function RemoteSessionsSidebar({
           </div>
         )
       ) : (
-        visible.map((session) => (
+        visible.map(({ session, active, stopping, badge }) => (
           <RemoteSessionRow
             key={session.id}
             session={session}
             workspaceRef={workspaceRef}
-            active={session.id === selectedSessionId}
+            active={active}
+            stopping={stopping}
+            busy={!!badge}
             onOpened={onOpened}
           />
         ))
@@ -100,38 +82,37 @@ function RemoteSessionRow({
   session,
   workspaceRef,
   active,
+  stopping,
+  busy,
   onOpened,
 }: {
   session: CclinkRemoteSession
   workspaceRef: RemoteWorkspaceRef
   onOpened?: () => void
   active: boolean
+  stopping: boolean
+  busy: boolean
 }): React.ReactElement {
   const [pending, setPending] = useState<'open' | 'stop' | 'delete' | 'archive' | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const stopping = useCclinkStore(
-    (state) => state.remoteControls[remoteAgentComposerKey(workspaceRef, session.id)]?.submitting,
-  )
+  const target = remoteThreadTargetFor(workspaceRef, session.id)
+  const context = { source: 'toolbar' as const, target }
   const running = session.status === 'active'
   const archived = session.status === 'archived'
   const open = async (): Promise<void> => {
     if (pending) return
     setPending('open')
     try {
+      const workspace = captureActiveWorkspaceTarget()
       const result = await useCommandStore
         .getState()
-        .executeCommand('remoteAgent.openConversation', {
-          source: 'toolbar',
-          target: {
-            kind: 'remote-thread',
-            workspaceKey: workspaceRefKey(workspaceRef)!,
-            sessionId: session.id,
-            endpointId: workspaceRef.endpointId,
-            workspaceId: workspaceRef.workspaceId,
-          },
-        })
+        .executeCommand('remoteAgent.openConversation', context)
       if (!result.ok) useToastStore.getState().show(result.message || '打开会话失败', 'error')
-      else onOpened?.()
+      else if (
+        isWorkspaceTargetCurrent(workspace) &&
+        useCclinkStore.getState().selectedSessionId === session.id
+      )
+        onOpened?.()
     } finally {
       setPending(null)
     }
@@ -140,32 +121,24 @@ function RemoteSessionRow({
     if (pending) return
     setPending(action)
     try {
-      const store = useCclinkStore.getState()
-      const success =
-        action === 'stop'
-          ? await store.stopAgentRun(workspaceRef, session.id)
-          : action === 'delete'
-            ? await store.deleteSession(workspaceRef, session.id)
-            : await store.setSessionArchived(session.id, !archived)
-      if (!success) {
-        useToastStore.getState().show(useCclinkStore.getState().error || '会话操作失败', 'error')
-        return
-      }
-      if (action === 'stop') {
-        useToastStore.getState().show('远端已接受停止请求，等待任务结束', 'success')
-      } else if (action === 'delete') {
-        const tabs = useTabStore.getState()
-        for (const tab of tabs.tabs) {
-          if (
-            tab.type === 'remote-conversation' &&
-            tab.remoteConversation?.sessionId === session.id &&
-            tab.workspaceRef?.kind === 'remote' &&
-            tab.workspaceRef.endpointId === workspaceRef.endpointId
+      if (action === 'delete') await deleteConfirmedRemoteThread(context)
+      else if (action === 'archive' && archived) {
+        if (!(await useCclinkStore.getState().setSessionArchived(session.id, false)))
+          throw new Error(useCclinkStore.getState().error || '恢复失败')
+      } else {
+        const result = await useCommandStore
+          .getState()
+          .executeCommand(
+            action === 'stop' ? 'remoteAgent.stopConversation' : 'remoteAgent.archiveConversation',
+            context,
           )
-            tabs.closeTab(tab.id)
-        }
+        if (!result.ok) throw new Error(result.message || '会话操作失败')
       }
       setConfirmDelete(false)
+    } catch (error) {
+      useToastStore
+        .getState()
+        .show(error instanceof Error ? error.message : '会话操作失败', 'error')
     } finally {
       setPending(null)
     }
@@ -207,8 +180,8 @@ function RemoteSessionRow({
           )}
           <button
             type="button"
-            disabled={Boolean(pending) || running}
-            title={running ? '请先停止任务后再归档' : archived ? '恢复会话' : '归档会话'}
+            disabled={Boolean(pending) || busy}
+            title={busy ? '请先停止任务后再归档' : archived ? '恢复会话' : '归档会话'}
             onClick={() => void act('archive')}
           >
             {archived ? '恢复' : '归档'}
@@ -216,8 +189,8 @@ function RemoteSessionRow({
           <button
             type="button"
             className="danger"
-            disabled={Boolean(pending) || running}
-            title={running ? '请先停止任务后再删除' : '删除远端会话及本地历史'}
+            disabled={Boolean(pending) || busy}
+            title={busy ? '请先停止任务后再删除' : '删除远端会话及本地历史'}
             onClick={() => setConfirmDelete(true)}
           >
             删除
@@ -238,7 +211,7 @@ function RemoteSessionRow({
             <button
               type="button"
               className="danger"
-              disabled={Boolean(pending) || running}
+              disabled={Boolean(pending) || busy}
               onClick={() => void act('delete')}
             >
               {pending === 'delete' ? '正在删除…' : '确认删除'}

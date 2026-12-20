@@ -14,6 +14,7 @@ export interface MenuContribution {
   order: number
   commandId: string
   icon?: string
+  rowIcon?: React.ComponentType<{ size?: number }>
   when?: (context: CommandContext) => boolean
   inlineInput?: {
     ariaLabel: string
