@@ -12,6 +12,7 @@ import { ResearchPage, pageName } from './ResearchPages'
 import {
   IconArrowLeft,
   IconBranch,
+  IconCloudDownload,
   IconHistory,
   IconRefresh,
   IconSearch,
@@ -130,7 +131,12 @@ function Tree({
   )
 }
 function HubTools() {
-  const { mode, setMode, go, research, setShow, setPage, setFilter, setSearch } = useHub()
+  const { mode, setMode, go, research, setShow, busy, syncing, load } = useHub()
+  const syncHint = research?.data.repository
+    ? '从 GitHub 同步汇总仓库 · 只读'
+    : research
+      ? '当前为本机目录，请使用下方刷新'
+      : '请先连接 GitHub 汇总仓库'
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
   const actions = [
@@ -138,6 +144,7 @@ function HubTools() {
     { id: 'projects', name: '项目', icon: <IconProjects /> },
     { id: 'files', name: '文件', icon: <ActivityFilesIcon /> },
     { id: 'search', name: '搜索', icon: <IconSearch /> },
+    { id: 'sync', name: '同步', icon: <IconCloudDownload /> },
     { id: 'more', name: '更多', icon: <span aria-hidden>•••</span> },
   ] as const
   return (
@@ -147,30 +154,37 @@ function HubTools() {
           <button
             key={id}
             className={
-              'activity-bar-icon' + ((open ? id === 'more' : id === mode) ? ' active' : '')
+              'activity-bar-icon' +
+              (id === 'sync' ? ' hub-sync' : '') +
+              ((open ? id === 'more' : id === mode) ? ' active' : '')
             }
             ref={id === 'more' ? anchor : undefined}
             aria-label={name}
+            aria-busy={id === 'sync' ? syncing : undefined}
+            title={id === 'sync' ? syncHint : undefined}
             aria-expanded={id === 'more' ? open : undefined}
-            disabled={!research && (id === 'files' || id === 'search')}
-            aria-pressed={id !== 'home' && id !== 'more' ? mode === id : undefined}
+            disabled={
+              id === 'sync'
+                ? busy || !research?.data.repository
+                : !research && (id === 'files' || id === 'search')
+            }
+            aria-pressed={id !== 'home' && id !== 'more' && id !== 'sync' ? mode === id : undefined}
             onClick={() => {
               if (id === 'more') {
                 setOpen(!open)
                 return
               }
               setOpen(false)
-              if (id === 'home') {
+              if (id === 'sync') {
+                void load('sync')
+              } else if (id === 'home') {
                 go('home')
                 setMode('projects')
-                setPage(0)
-                setFilter('all')
-                setSearch('')
               } else setMode(id)
             }}
           >
             {icon}
-            <span className="activity-bar-label">{name}</span>
+            <span className="activity-bar-label">{id === 'sync' && syncing ? '同步中' : name}</span>
           </button>
         ))}
       </div>
@@ -226,18 +240,7 @@ function HubTools() {
   )
 }
 function HubNavigation() {
-  const {
-    research: r,
-    route,
-    go,
-    hidden,
-    mode,
-    setPage,
-    setFilter,
-    setSearch,
-    busy,
-    load,
-  } = useHub()
+  const { research: r, route, go, hidden, mode, projects, busy, refreshHint, load } = useHub()
   const [expanded, setExpanded] = useState(['产品矩阵', '研发管理'])
   function group(title: string) {
     return {
@@ -276,7 +279,7 @@ function HubNavigation() {
             </button>
             <button
               aria-label="刷新项目"
-              title="刷新汇总仓库"
+              title={'刷新项目 · ' + refreshHint}
               disabled={busy}
               onClick={() => void load('refresh')}
             >
@@ -289,9 +292,7 @@ function HubNavigation() {
           title="查找项目"
           aria-label="查找项目"
           onClick={() => {
-            setFilter('all')
-            setSearch('')
-            setPage(0)
+            projects.clear()
             go('projects')
             requestAnimationFrame(() =>
               document.querySelector<HTMLInputElement>('.hub-search input')?.focus(),
@@ -374,6 +375,8 @@ export function ProjectHub() {
   const {
     research: r,
     busy,
+    syncing,
+    refreshHint,
     error,
     setError,
     show,
@@ -445,7 +448,7 @@ export function ProjectHub() {
             </button>
             <button
               aria-label="刷新"
-              title="刷新"
+              title={'刷新当前视图 · ' + refreshHint}
               disabled={busy}
               onClick={() => void load('refresh')}
             >
@@ -468,16 +471,18 @@ export function ProjectHub() {
               className={data?.offline || count ? 'hub-warning' : ''}
               onClick={() => setShow(true)}
             >
-              {busy
-                ? '刷新中…'
-                : data?.offline
-                  ? '查看离线原因'
-                  : count
-                    ? count + ' 个读取提示'
-                    : ''}
+              {syncing
+                ? '同步中…'
+                : busy
+                  ? '刷新中…'
+                  : data?.offline
+                    ? '查看离线原因'
+                    : count
+                      ? count + ' 个读取提示'
+                      : ''}
               <span className="hub-transport">{status}</span>
               <time>
-                {data?.repository ? '同步' : '读取'} {dateTime(r.data.readAt)}
+                {data?.repository ? '上次同步' : '读取'} {dateTime(r.data.readAt)}
               </time>
             </button>
           </footer>

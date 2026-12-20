@@ -140,10 +140,10 @@ async function connect(session, first, index) {
       globalThis.fetch = async (input, init) => {
         const url = String(input)
         if (!url.startsWith('https://api.github.com/')) return original(input, init)
-        if (!globalThis.fixture) return new Response('', { status: 503 })
-        const { tree, blobs, revision } = globalThis.fixture
         const query = JSON.parse(init.body ?? '{}').query
         globalThis.requests.push(query || url)
+        if (!globalThis.fixture) return new Response('', { status: 503 })
+        const { tree, blobs, revision } = globalThis.fixture
         if (!query)
           return url ===
             'https://api.github.com/repos/' + repo + '/git/trees/' + revision + '?recursive=1'
@@ -202,12 +202,30 @@ async function inspect(session, revision, updated) {
   const cards = hub.locator('.hub-card-title strong')
   await cards.first().waitFor()
   const active = await cards.allTextContents()
+  await click('统计口径')
   const counts = await hub.locator('.hub-company-counts span').allTextContents()
+  await click('统计口径')
   assert.deepEqual(
     counts.map((v) => parseInt(v, 10)),
     [2, updated ? 4 : 3, 1, Number(updated), 1],
   )
   assert.deepEqual(active, ['desk', '同步服务', updated ? 'new' : 'old'])
+  const categories = hub.getByRole('group', { name: '项目类别' })
+  await categories.getByRole('button', { name: /产品\s*2/ }).click()
+  assert.deepEqual(await cards.allTextContents(), updated ? active : ['desk', '同步服务'])
+  await hub.getByRole('group', { name: '选择产品' }).getByText('外勤', { exact: true }).click()
+  assert.deepEqual(await cards.allTextContents(), updated ? ['同步服务', 'new'] : ['desk'])
+  await click('有待办 ' + Number(updated))
+  await categories.getByRole('button', { name: /云服务\s*1/ }).click()
+  assert.deepEqual(await cards.allTextContents(), ['同步服务'])
+  await hub.getByRole('searchbox').fill(updated ? '外勤' : '笔记')
+  assert.deepEqual(await cards.allTextContents(), ['同步服务'])
+  await hub.getByRole('searchbox').fill('不匹配的项目')
+  await hub.locator('.hub-board-empty .hub-clear').click()
+  assert.deepEqual(await cards.allTextContents(), active)
+  await click('其他项目')
+  assert.deepEqual(await cards.allTextContents(), updated ? [] : ['old'])
+  await click('全部类别')
   const archived = hub.getByRole('button', { name: /已归档/ })
   assert.equal(await archived.innerText(), '已归档 ' + Number(updated))
   if (updated) {
@@ -244,6 +262,12 @@ async function inspect(session, revision, updated) {
   await citation.waitFor()
   await click('在仓库中定位')
   await tree.locator('[aria-selected=true]').getByText(report.split('/').at(-1)).waitFor()
+  const requestsBeforeRefresh = await session.app.evaluate(() => globalThis.requests.length)
+  await sideClick('刷新文件树')
+  await hub.locator('button[aria-label="刷新"]:enabled').waitFor()
+  assert.equal(await session.app.evaluate(() => globalThis.requests.length), requestsBeforeRefresh)
+  await tree.locator('[aria-selected=true]').getByText(report.split('/').at(-1)).waitFor()
+  await citation.waitFor()
   await sideClick('搜索')
   if (!updated) {
     await sideClick('status.json')
@@ -323,6 +347,7 @@ async function inspect(session, revision, updated) {
 }
 
 const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-hub-refresh-')))
+console.log('Isolated profiles:', root)
 const clients = []
 try {
   const first = snapshot(false),
@@ -340,9 +365,43 @@ try {
           globalThis.fixture = next
         }, second)
       }
-      const refresh = client.page.locator('.project-hub button[aria-label="刷新"]')
-      await refresh.click()
-      await client.page.locator('.project-hub button[aria-label="刷新"]:enabled').waitFor()
+      const hub = client.page.locator('.project-hub')
+      const sidebar = client.page.locator('.hub-sidebar')
+      const button = (name) => sidebar.getByRole('button', { name, exact: true })
+      const ready = hub.locator('button[aria-label="刷新"]:enabled')
+      await ready.waitFor()
+      if (current === first && client === clients[0]) {
+        const narrow = await client.page.addStyleTag({
+          content:
+            '#workspace-sidebar { width:160px!important; min-width:160px!important; transition:none!important }',
+        })
+        const labels = await sidebar
+          .locator('.activity-grid button')
+          .evaluateAll((buttons) =>
+            buttons
+              .filter((b) => b.scrollWidth <= b.clientWidth && b.offsetHeight > 0)
+              .map((b) => b.querySelector('.activity-bar-label').innerText),
+          )
+        assert.deepEqual(labels, ['首页', '项目', '文件', '搜索', '同步', '更多'])
+        await narrow.evaluate((style) => style.remove())
+      }
+      const before = await client.app.evaluate(() => globalThis.requests.length)
+      const time = await hub.locator('footer time').innerText()
+      await button('刷新项目').click()
+      await ready.waitFor()
+      await button('文件').click()
+      await button('刷新文件树').click()
+      await ready.waitFor()
+      await ready.click()
+      await ready.waitFor()
+      assert.equal(await client.app.evaluate(() => globalThis.requests.length), before)
+      assert.equal(await hub.locator('footer time').innerText(), time)
+      assert.equal(await hub.locator('.hub-revision').getAttribute('title'), first.revision)
+      await button('同步').click()
+      await ready.waitFor()
+      assert.ok((await client.app.evaluate(() => globalThis.requests.length)) > before)
+      assert.equal(await button('文件').getAttribute('aria-pressed'), 'true')
+      await button('项目').click()
       results.push(await inspect(client, current.revision, current === second))
     }
     assert.deepEqual(results[0], results[1])
@@ -352,7 +411,12 @@ try {
       globalThis.fixture = null
     })
     const hub = client.page.locator('.project-hub')
+    await client.page.locator('.hub-tools button[aria-label="同步"]').click()
+    await hub.getByText(/查看离线原因/).waitFor()
+    const calls = await client.app.evaluate(() => globalThis.requests.length)
     await hub.getByRole('button', { name: '刷新', exact: true }).click()
+    await hub.locator('button[aria-label="刷新"]:enabled').waitFor()
+    assert.equal(await client.app.evaluate(() => globalThis.requests.length), calls)
     await hub.getByText(/查看离线原因/).waitFor()
     await hub.locator('footer [title="' + second.revision + '"]').waitFor()
     assert.deepEqual(await hub.locator('.hub-card-title strong').allTextContents(), [

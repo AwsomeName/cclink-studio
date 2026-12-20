@@ -1,3 +1,4 @@
+import { deliverPromptSuggestion } from '../features/agent-composer/use-prompt-suggestion'
 import { onHandoffTerminal } from '../features/agent-conversations/handoff'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import { compactOwnerDispatchText } from '@shared/owner/dispatch-record'
@@ -577,7 +578,21 @@ export function useAgentStreamEvents(): void {
       handleCadModificationStreamEvent(event)
       applyAgentStreamEventToStore(event)
     })
-    const offStream = window.cclinkStudio.agent.onStreamEvent((event) => stream.push(event))
+    const offStream = window.cclinkStudio.agent.onStreamEvent((event) => {
+      if ('type' in event && event.type === 'prompt_suggestion') {
+        const { conversationId, runId, workspaceKey, suggestion } = event
+        if (conversationId && runId && workspaceKey && suggestion)
+          deliverPromptSuggestion({
+            type: 'prompt_suggestion',
+            conversationId,
+            runId,
+            workspaceKey,
+            suggestion,
+          })
+        return
+      }
+      stream.push(event)
+    })
 
     const offComplete = window.cclinkStudio.agent.onComplete((result) => {
       stream.flush()

@@ -1,0 +1,627 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>项目管理 · 同步与刷新原型</title>
+  <style>
+    [hidden] {
+      display: none !important;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --line: #393939;
+      --blue: #48aeef;
+      --muted: #aaa;
+      --side: 258px;
+    }
+    body {
+      margin: 0;
+      background: #141517;
+      color: #ddd;
+      font:
+        14px/1.5 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    main {
+      width: min(1020px, 96%);
+      margin: clamp(16px, 7vh, 80px) auto;
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+    }
+    button {
+      border: 0;
+      background: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 5px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    button:enabled:hover,
+    select:hover {
+      background: #ffffff10;
+      color: #fff;
+    }
+    button:disabled {
+      cursor: default;
+      opacity: 0.52;
+    }
+    :focus-visible {
+      outline: 1px solid var(--blue);
+      outline-offset: -1px;
+    }
+    svg {
+      flex: none;
+      width: 16px;
+      height: 16px;
+      stroke: currentColor;
+      stroke-width: 1.65;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    small,
+    .muted {
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 400;
+    }
+    .flex,
+    header,
+    footer,
+    .row,
+    nav,
+    .demo {
+      display: flex;
+      align-items: center;
+    }
+    .grow {
+      flex: 1;
+    }
+    .demo {
+      margin: 0 0 14px;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .demo b {
+      font-size: 16px;
+    }
+    select,
+    .demo button,
+    input {
+      background: #232426;
+      border: 1px solid var(--line);
+      padding: 5px 9px;
+      border-radius: 5px;
+      font-size: 13px;
+    }
+    .window {
+      display: grid;
+      grid-template-columns: var(--side) minmax(430px, 1fr);
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      overflow: hidden;
+      background: #1e1e1e;
+      box-shadow: 0 12px 36px #0003;
+    }
+    .wrap {
+      overflow: auto;
+    }
+    aside {
+      background: #252526;
+      border-right: 1px solid var(--line);
+      min-width: 0;
+    }
+    nav {
+      padding: 4px;
+      border-bottom: 1px solid var(--line);
+      position: relative;
+    }
+    nav button {
+      flex: 1;
+      min-width: 0;
+      flex-direction: column;
+      gap: 1px;
+      font-size: 11px;
+      white-space: nowrap;
+      line-height: 14px;
+      height: 43px;
+      color: #aaa;
+      position: relative;
+      padding: 0;
+    }
+    nav svg {
+      width: 18px;
+      height: 18px;
+    }
+    nav button.active {
+      background: #26343d;
+      color: #fff;
+    }
+    nav button.active:after,
+    .tab:before {
+      content: '';
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: var(--blue);
+      height: 2px;
+    }
+    nav #sync {
+      color: #87ceff;
+    }
+    nav #sync:disabled {
+      color: var(--muted);
+    }
+    header {
+      height: 41px;
+      border-bottom: 1px solid var(--line);
+      gap: 5px;
+      padding: 0 10px;
+      background: #252526;
+    }
+    aside header {
+      padding: 0 12px;
+      height: 44px;
+      font-size: 13px;
+      font-weight: 600;
+      gap: 7px;
+    }
+    aside header > svg,
+    h2 svg {
+      color: var(--blue);
+    }
+    aside header button {
+      width: 27px;
+      height: 29px;
+    }
+    .row {
+      height: 32px;
+      padding: 0 14px;
+      justify-content: flex-start;
+      gap: 9px;
+      width: 100%;
+      border-radius: 0;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .row.sel {
+      background: #183f5b;
+      color: white;
+      font-weight: 600;
+    }
+    .row.child {
+      padding-left: 39px;
+    }
+    .row.group {
+      margin-top: 4px;
+      font-weight: 600;
+    }
+    .row small {
+      margin-left: auto;
+    }
+    section {
+      display: flex;
+      min-width: 0;
+      flex-direction: column;
+      min-height: 484px;
+    }
+    section header {
+      padding-left: 0;
+    }
+    .tab {
+      position: relative;
+      align-self: stretch;
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      background: #1e1e1e;
+      border-right: 1px solid var(--line);
+      color: white;
+    }
+    .tab:before {
+      top: 0;
+    }
+    article {
+      padding: 22px 25px;
+      flex: 1;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      color: #fafafa;
+      font-size: 21px;
+    }
+    h1 small {
+      margin-left: 10px;
+    }
+    p {
+      color: var(--muted);
+      margin: 5px 0 16px;
+      font-size: 13px;
+    }
+    h2 {
+      font-size: 14px;
+      display: flex;
+      gap: 9px;
+      align-items: center;
+      padding: 12px 15px;
+    }
+    .panel {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      overflow: hidden;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      font-size: 13px;
+      text-align: left;
+    }
+    th,
+    td {
+      padding: 9px 14px;
+      border-top: 1px solid #333;
+    }
+    th {
+      font-size: 12px;
+      background: #242424;
+      color: #aaa;
+      font-weight: 400;
+    }
+    td:nth-child(2) {
+      color: #85c4f1;
+    }
+    footer {
+      border-top: 1px solid var(--line);
+      font-size: 12px;
+      color: #b2b2b2;
+      padding: 7px 13px;
+      gap: 6px;
+    }
+    #feedback {
+      font-size: 13px;
+      margin: 0 20px 10px;
+      color: #89c9f5;
+    }
+    .warn {
+      color: #efb775 !important;
+    }
+    #scenario {
+      margin: 16px 0 0;
+      font-size: 14px;
+      color: #c2c2c2;
+    }
+    #stats {
+      margin-top: 6px;
+      display: block;
+    }
+    #menu {
+      position: absolute;
+      right: 5px;
+      top: 47px;
+      background: #303030;
+      z-index: 3;
+      box-shadow: 0 3px 14px #0008;
+      padding: 5px;
+      border: 1px solid #444;
+      border-radius: 5px;
+    }
+    #menu button {
+      font-size: 13px;
+      display: block;
+      height: 30px;
+      padding: 0 12px;
+    }
+    #tree input {
+      width: calc(100% - 20px);
+      margin: 10px;
+    }
+    .spin svg {
+      animation: turn 1s linear infinite;
+    }
+    @keyframes turn {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+    aside {
+      container-type: inline-size;
+    }
+    @container (max-width:205px) {
+      aside header {
+        padding: 0 5px;
+        gap: 1px;
+        font-size: 12px;
+      }
+      aside header button {
+        width: 23px;
+        padding: 2px;
+      }
+      #heading svg {
+        display: none;
+      }
+      .row.child {
+        padding-left: 25px;
+      }
+      nav {
+        padding-inline: 0;
+      }
+      nav button {
+        font-size: 10px;
+      }
+      #sync[aria-busy='true'] {
+        flex: 0 0 34px;
+      }
+    }
+    @media (max-width: 740px) {
+      :root {
+        --side: 180px;
+      }
+      .window {
+        min-width: 610px;
+      }
+      article {
+        padding: 16px 12px;
+      }
+      td,
+      th {
+        padding: 8px;
+      }
+    }
+  </style>
+  <main>
+    <div class="demo">
+      <b>项目管理</b><small>交互原型 · 模拟数据</small><span class="grow"></span>
+      <select id="source" aria-label="演示场景">
+        <option value="remote">GitHub · 有更新</option>
+        <option value="offline">GitHub · 离线</option>
+        <option value="missing">GitHub · 无本机快照</option>
+        <option value="local">本机目录 · 文件有改动</option>
+      </select>
+      <button id="narrow">最窄侧栏</button><button id="reset">重置</button>
+    </div>
+    <div class="wrap">
+      <div class="window">
+        <aside>
+          <nav aria-label="项目管理工具"></nav>
+          <header>
+            <span id="heading" class="flex" style="gap: 7px"></span><span class="grow"></span
+            ><button id="collapse" title="全部折叠"></button><button id="refresh"></button
+            ><button id="find" title="查找项目"></button>
+          </header>
+          <div id="tree"></div>
+        </aside>
+        <section>
+          <header>
+            <span class="tab" id="tab"></span><span class="grow"></span
+            ><button id="settings" title="数据来源"></button><button id="reload"></button>
+          </header>
+          <article></article>
+          <div id="feedback" role="status"></div>
+          <footer></footer>
+        </section>
+      </div>
+    </div>
+    <p id="scenario"></p>
+    <small id="stats"></small>
+  </main>
+  <script>
+    const $ = (s) => document.querySelector(s)
+    const paths = {
+      home: 'M3 11L12 3L21 11M5 10V21H19V10',
+      projects: 'M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z',
+      files: 'M3 5H10L12 8H21V20H3ZM8 12V16H14M11 12L13 14L15 12',
+      search: 'M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21',
+      sync: 'M6 18A5 5 0 0 1 5.6 8A7 7 0 0 1 19 9A4.5 4.5 0 0 1 18 18M12 11V21M8 17L12 21L16 17',
+      more: 'M4 12H4.5M11.8 12H12.3M19.5 12H20',
+      refresh: 'M20 11A8 8 0 1 1 17 5.8L20 8M20 3V8H15',
+      collapse: 'M5 5H19V19H5ZM8 12H16',
+      down: 'M4 8L12 16L20 8',
+      right: 'M9 5L16 12L9 19',
+      cube: 'M12 2L21 7V17L12 22L3 17V7ZM3 7L12 12L21 7M12 12V22',
+      file: 'M5 2H14L19 7V22H5ZM14 2V7H19M9 12H15M9 16H14',
+      branch:
+        'M6 3V16M9 18A3 3 0 1 1 3 18A3 3 0 1 1 9 18M18 9C18 15 9 11 7 15M21 6A3 3 0 1 1 15 6A3 3 0 1 1 21 6',
+      settings:
+        'M20 12A8 8 0 1 1 4 12A8 8 0 1 1 20 12M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12M12 1V4M12 20V23M1 12H4M20 12H23',
+    }
+    const icon = (k) =>
+      `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[k]}" stroke-width="${k === 'more' ? 3 : 1.65}"/></svg>`
+    const names = {
+      home: '首页',
+      projects: '项目',
+      files: '文件',
+      search: '搜索',
+      sync: '同步',
+      more: '更多',
+    }
+    $('nav').innerHTML =
+      Object.entries(names)
+        .map(([k, v]) => `<button id="${k}">${icon(k)}<span>${v}</span></button>`)
+        .join('') + '<div id="menu" hidden><button>数据来源</button></div>'
+    for (const [id, k] of Object.entries({
+      collapse: 'collapse',
+      refresh: 'refresh',
+      reload: 'refresh',
+      find: 'search',
+      settings: 'settings',
+    }))
+      $('#' + id).innerHTML = icon(k)
+    const products = ['AIR', '闪午流光', '星图', '工作台', '云笔记', '移动端']
+    const actions = [
+      '核对试用反馈',
+      '补充产品档案',
+      '整理测试结果',
+      '更新使用说明',
+      '验证导出功能',
+      '查看首版计划',
+    ]
+    let mode, selected, expanded, scene, local, updated, reads, requests, busy, query, syncedAt
+    function paint() {
+      const files = mode === 'files',
+        search = mode === 'search',
+        count = updated ? 6 : 5
+      const items = products.slice(0, count)
+      const title = selected < 0 ? '研发总览' : items[selected]
+      for (const k in names) $('#' + k).classList.toggle('active', mode === k)
+      $('#heading').innerHTML = icon(mode) + (files ? '文件' : search ? '搜索' : '项目管理')
+      $('#find').hidden = files || search
+      $('#collapse').hidden = search
+      $('#refresh').hidden = search
+      const hint = local ? '仅读取本机目录' : '仅读取本机快照'
+      $('#refresh').title = (files ? '刷新文件树' : '刷新项目') + ' · ' + hint
+      $('#reload').title = '刷新当前视图 · ' + hint
+      $('#sync').title = local ? '当前为本机目录，请使用下方刷新' : '从 GitHub 同步汇总仓库 · 只读'
+      $('#sync').disabled = local || !!busy
+      $('#sync').setAttribute('aria-busy', String(busy === 'sync'))
+      $('#sync span').textContent = busy === 'sync' ? '同步中' : '同步'
+      $('#refresh').disabled = $('#reload').disabled = !!busy
+      $('#tree').innerHTML =
+        (search
+          ? '<input type="search" placeholder="查找项目" aria-label="查找项目">'
+          : `<button class="row ${selected < 0 ? 'sel' : ''}" data-id="-1">${icon('home')}研发总览</button><button class="row group" id="group">${icon(expanded ? 'down' : 'right')}${files ? '产品档案' : '产品矩阵'}<small>${count}</small></button>`) +
+        (expanded || search
+          ? items
+              .map(
+                (name, i) =>
+                  `<button data-id="${i}" class="row child ${selected === i ? 'sel' : ''}">${icon(files ? 'file' : 'cube')}${name}${files ? '.md' : ''}</button>`,
+              )
+              .join('')
+          : '')
+      if (search) {
+        $('#tree input').value = query
+        $('#tree input').oninput = filter
+        filter()
+      }
+      $('#tab').textContent = title
+      $('article').innerHTML =
+        `<h1>${title}<small>${local ? '本机目录' : '示例团队 / 研发汇总'}</small></h1><p>${selected < 0 ? count + ' 个产品　14 个登记项目' : '产品档案'}</p>
+ <div class="panel"><h2>${icon('file')}${selected < 0 ? '产品与研发进展' : '研发进展'}</h2><table><thead><tr><th>产品</th><th>阶段</th><th>下一步</th></tr></thead><tbody>${items.map((name, i) => (selected < 0 || selected === i ? `<tr><td>${name}</td><td>${['试用', '开发', '验证', '开发', '验证', '规划'][i]}</td><td>${actions[i]}</td></tr>` : '')).join('')}</tbody></table></div>`
+      $('footer').innerHTML =
+        icon('branch') +
+        (local ? '本地只读' : 'main · ' + (updated ? 'b7d604e' : '42ad781')) +
+        '<span class="grow"></span>' +
+        (local
+          ? '本机目录'
+          : (scene === 'offline' ? '<span class="warn">离线快照</span>' : 'GitHub') +
+            '　上次同步 ' +
+            syncedAt)
+      $('#stats').textContent =
+        '模拟记录　联网同步 ' + requests + ' 次　·　本地刷新 ' + reads + ' 次'
+    }
+    function filter() {
+      query = $('#tree input').value
+      for (const el of document.querySelectorAll('[data-id]'))
+        el.hidden = !el.textContent.toLowerCase().includes(query.trim().toLowerCase())
+    }
+    function message(text, warn = false) {
+      $('#feedback').textContent = text
+      $('#feedback').classList.toggle('warn', warn)
+    }
+    function reset() {
+      scene = $('#source').value
+      local = scene === 'local'
+      selected = -1
+      mode = 'projects'
+      query = ''
+      expanded = true
+      updated = false
+      reads = requests = 0
+      syncedAt = '09:42'
+      busy = ''
+      message('')
+      paint()
+      $('#scenario').textContent = {
+        remote: '远端新增了「移动端」。先点下方刷新，再点顶部「同步」，对比列表和上次同步时间。',
+        offline: '模拟断网。点「同步」查看失败提示，再试试刷新文件树。',
+        missing: '当前画面仍在，本机快照已丢失。点刷新后，再点「同步」恢复快照。',
+        local: '本机新增了「移动端」档案。点下方刷新，查看新增产品。',
+      }[scene]
+    }
+    async function run(sync, button) {
+      if (busy || (sync && local)) return
+      busy = sync ? 'sync' : 'refresh'
+      $('#reset').disabled = $('#source').disabled = true
+      button.classList.toggle('spin', !sync)
+      message(sync ? '正在同步汇总仓库…' : local ? '正在读取本机目录…' : '正在读取本机快照…')
+      paint()
+      await new Promise((resolve) => setTimeout(resolve, 650))
+      if (sync) {
+        requests++
+        if (scene === 'offline') message('同步失败，网络不可用。已保留上次快照。', true)
+        else {
+          message(updated ? '已是最新' : '同步完成，新增 1 个产品「移动端」')
+          updated = true
+          syncedAt = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+        }
+      } else {
+        reads++
+        if (local) {
+          message(updated ? '本机目录已刷新' : '已读取本机目录，新增 1 个产品「移动端」')
+          updated = true
+        } else if (scene === 'missing' && !updated)
+          message('未找到本机快照，请点击上方「同步」。', true)
+        else message('已刷新本机快照，未联网')
+      }
+      busy = ''
+      button.classList.remove('spin')
+      $('#reset').disabled = $('#source').disabled = false
+      paint()
+    }
+    function show(k) {
+      mode = k
+      paint()
+      if (k === 'search') $('#tree input').focus()
+    }
+    $('#tree').onclick = (e) => {
+      const b = e.target.closest('button')
+      if (!b) return
+      if (b.id === 'group') expanded = !expanded
+      else selected = Number(b.dataset.id)
+      paint()
+    }
+    $('#home').onclick = () => {
+      selected = -1
+      show('projects')
+    }
+    for (const k of ['projects', 'files', 'search']) $('#' + k).onclick = () => show(k)
+    $('#collapse').onclick = () => {
+      expanded = false
+      paint()
+    }
+    $('#find').onclick = () => show('search')
+    $('#more').onclick = () => ($('#menu').hidden = !$('#menu').hidden)
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#more')) $('#menu').hidden = true
+    })
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') $('#menu').hidden = true
+    })
+    $('#settings').onclick = $('#menu button').onclick = () => $('#source').focus()
+    for (const k of ['sync', 'refresh', 'reload'])
+      $('#' + k).onclick = (e) => run(k === 'sync', e.currentTarget)
+    $('#narrow').onclick = () => {
+      const narrow = $('#narrow').textContent === '最窄侧栏'
+      document.documentElement.style.setProperty('--side', narrow ? '160px' : '258px')
+      $('#narrow').textContent = narrow ? '默认侧栏' : '最窄侧栏'
+    }
+    $('#source').onchange = $('#reset').onclick = reset
+    reset()
+  </script>
+</html>

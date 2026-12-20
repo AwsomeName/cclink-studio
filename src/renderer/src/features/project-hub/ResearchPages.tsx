@@ -439,7 +439,7 @@ export function ResearchPage({ r }: { r: Research }) {
             ))}
           </>
         ) : (
-          <p>当前目录快照未提供提交历史。连接汇总仓库并刷新后可查看。</p>
+          <p>当前快照未提供提交历史。连接 GitHub 汇总仓库并同步后可查看。</p>
         )}
       </>
     )

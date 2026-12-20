@@ -1,3 +1,4 @@
+import { waitForSuggestion } from './prompt-suggestion'
 import { needsQuotaReview, claudeUsageLimit } from './quota-handoff'
 import type { ClaudeRuntimeErrorCode } from '../../../shared/claude-runtime'
 import { ClaudeRuntimeUnavailableError } from './claude-runtime-unavailable-error'
@@ -166,6 +167,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   private aborted = false
   private subscriptionRejected = false
   private sawTool = false
+  private endPrediction?: ReturnType<typeof waitForSuggestion>
   private terminalEventEmitted = false
   private stderrTail = ''
   private lastContextUsage: AgentContextUsageSnapshot | null = null
@@ -617,6 +619,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     options: AgentSendOptions | undefined,
     operation: AgentQueryOperation,
   ): Promise<void> {
+    this.endPrediction?.('next-turn')
     // 如果上一轮还在运行，拒绝新消息
     if (this.currentQuery || this.startingQuery || this.abortPromise) {
       this.emit('error', {
@@ -804,6 +807,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         ? Object.keys(mcpServers).map((serverName) => `mcp__${serverName}__*`)
         : scopeToAllowedTools(this.scope)
 
+    let toolsClosed = false
     const sdkOptions: ClaudeAgentSdkOptions = {
       abortController,
       cwd: workspacePath || tmpdir(),
@@ -844,6 +848,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
                 workspacePath,
                 options?.forceVisibleBrowser === true || options?.disableBuiltinTools === true,
                 toolExecutionContext,
+                () => toolsClosed,
               ),
             ],
           },
@@ -852,6 +857,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       ...(this.claudeCodePath ? { pathToClaudeCodeExecutable: this.claudeCodePath } : {}),
       allowedTools,
       canUseTool: async (toolName, input, permissionOptions) => {
+        if (toolsClosed) return { behavior: 'deny', message: '本轮已结束' }
         const authorization = await this.toolHost.authorizeSdkTool({
           toolName,
           params: input,
@@ -969,6 +975,11 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         )
       }
       abortController.signal.throwIfAborted()
+      const target =
+        operation === 'message' && !options?.promptSuggestion?.signal.aborted
+          ? options?.promptSuggestion
+          : undefined
+      if (target) sdkOptions.promptSuggestions = true
       const sdkQuery = query({
         prompt: sdkInput.prompt,
         options: sdkOptions,
@@ -987,6 +998,10 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         sdkInput.close,
         usage,
         options?.interactiveLocalMessage,
+        target,
+        () => {
+          toolsClosed = true
+        },
       )
       this.currentQueryDone = queryDone.finally(() => managed?.close())
       void this.currentQueryDone
@@ -1018,11 +1033,13 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     workspacePath: string,
     visibleBrowserOnly: boolean,
     toolExecutionContext: ToolExecutionContext,
+    toolsClosed: () => boolean,
   ): HookCallback {
     const workspaceRoot = workspacePath ? resolve(workspacePath) : null
     const trusted = toolExecutionContext.trustedWorkspace
     const machineAccess = trusted?.kind === 'local' ? trusted.machineAccess : undefined
     return async (input, toolUseID) => {
+      if (toolsClosed()) return denyPreToolUse('本轮已结束')
       if (input.hook_event_name !== 'PreToolUse') return { continue: true }
       this.sawTool = true
       if (visibleBrowserOnly && isInvisibleWebTool(input.tool_name)) {
@@ -1106,10 +1123,21 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     closeInput: () => void,
     usage?: ModelUsageObserver,
     interactive = false,
+    target?: AgentSendOptions['promptSuggestion'],
+    closeTools?: () => void,
   ): Promise<void> {
+    let prediction: { sessionId: string; finish: ReturnType<typeof waitForSuggestion> } | undefined
     const projectEvent = this.ownLogin ? createNativeMcpEventProjection() : undefined
     try {
       for await (const event of sdkQuery) {
+        if (prediction) {
+          if (event.type === 'prompt_suggestion' && event.session_id === prediction.sessionId) {
+            prediction.finish('received', event.suggestion)
+            break
+          }
+          continue
+        }
+        if (event.type === 'prompt_suggestion') continue
         // abort() 期间 run 仍保持 cancelling 所有权，直到迭代器退出。
         // 这些检查仍要保留，防止传输层在 query 被替换或销毁后转发迟到事件。
         if (this.currentQuery !== sdkQuery) break
@@ -1183,7 +1211,30 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         }
         if (this.currentQuery !== sdkQuery) break
         this.handleEvent(projectEvent ? projectEvent(record) : record, operation)
-        if (record.type === 'result') closeInput()
+        if (record.type === 'result') {
+          if (
+            target &&
+            !this.unstartedSupplementIds.size &&
+            !target.signal.aborted &&
+            !this.aborted &&
+            record.subtype === 'success' &&
+            record.is_error === false &&
+            this.sessionId &&
+            record.session_id === this.sessionId
+          ) {
+            closeTools?.()
+            // Release the run and its tools now. Only this iterator can see the trailing hint.
+            const finish = waitForSuggestion(target, () => {
+              if (this.endPrediction === finish) this.endPrediction = undefined
+              closeInput()
+              sdkQuery.close()
+            })
+            this.endPrediction = finish
+            prediction = { sessionId: this.sessionId, finish }
+            this.detachQuery(sdkQuery)
+            void this.cleanupMcpConfig()
+          } else closeInput()
+        }
         if (this.shouldCaptureContextUsage(record)) {
           await this.captureContextUsage(sdkQuery, record.subtype === 'compact_boundary')
         }
@@ -1216,7 +1267,12 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         })
       }
     } finally {
-      this.pendingSupplement?.finish({ status: 'unknown', error: 'Runtime 已退出，补充接收未确认' })
+      prediction?.finish('stream-ended')
+      if (this.currentQuery === sdkQuery)
+        this.pendingSupplement?.finish({
+          status: 'unknown',
+          error: 'Runtime 已退出，补充接收未确认',
+        })
       try {
         usage?.finish(this.aborted ? 'interrupted' : 'failed')
       } catch {
@@ -1362,6 +1418,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   }
 
   async abort(): Promise<void> {
+    this.endPrediction?.('abort')
     if (this.abortPromise) return this.abortPromise
     const sdkQuery = this.currentQuery
     const startup = this.startingQuery
@@ -1478,6 +1535,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   }
 
   resetSession(): void {
+    this.endPrediction?.('reset')
     this.confirmedScope = undefined
     this.sessionId = null
     this.lastContextUsage = null

@@ -1199,6 +1199,7 @@ export function LocalAgentPanelController({
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
 
   const binding = activeConversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING
+  const suggestionRun = activeConversation.activeRunId ?? activeConversation.lastRunId
   const activities = [...browserActivities]
   if (pinnedId) {
     const activity = getConversationActivity(activeConversation)
@@ -1306,6 +1307,21 @@ export function LocalAgentPanelController({
         cost: lastCost,
         input: {
           reviewConversationId: activeConversationId,
+          suggestionSource:
+            settings.promptSuggestions !== false &&
+            !reading &&
+            activeWorkspaceRef.kind === 'local' &&
+            suggestionRun &&
+            (activeConversation.runStatus === 'running' ||
+              activeConversation.runStatus === 'completed')
+              ? {
+                  conversationId: activeConversationId,
+                  workspaceKey: activeWorkspaceRef.path,
+                  runId: suggestionRun,
+                  runtime: binding.kind,
+                  completed: activeConversation.runStatus === 'completed',
+                }
+              : undefined,
           reading: Boolean(reading),
           imageContext: () =>
             JSON.stringify([

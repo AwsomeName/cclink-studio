@@ -14,6 +14,7 @@ import {
   setMarkdownTableColumnAlign,
   type MarkdownTableTarget,
 } from './markdown-table-ops'
+import { splitAfterSelectedImage } from './markdown-image-flow'
 import { useSettingsStore } from '../../stores/settings-store'
 
 interface MarkdownKeyboardShortcutOptions {
@@ -437,7 +438,8 @@ export const MarkdownKeyboardShortcuts = Extension.create<MarkdownKeyboardShortc
       'Alt-Enter': () => insertMarkdownTableCellBreak(this.editor),
       Backspace: () => deleteSelectedMarkdownTableRows(this.editor),
       Delete: () => deleteSelectedMarkdownTableRows(this.editor),
-      Enter: () => moveMarkdownTableCaretVertically(this.editor, 1),
+      Enter: () =>
+        moveMarkdownTableCaretVertically(this.editor, 1) || splitAfterSelectedImage(this.editor),
       'Shift-Enter': () => moveMarkdownTableCaretVertically(this.editor, -1),
       'Alt-ArrowUp': () => moveSelectedMarkdownTableRow(this.editor, -1),
       'Alt-ArrowDown': () => moveSelectedMarkdownTableRow(this.editor, 1),

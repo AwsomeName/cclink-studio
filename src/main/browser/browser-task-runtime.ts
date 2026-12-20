@@ -483,6 +483,43 @@ export class BrowserTaskRuntime {
     })
   }
 
+  /** Pausing detaches immediately. Dismiss first so a hidden confirm() cannot block the page. */
+  async handleBackgroundDialog(
+    taskId: string,
+    signal: AbortSignal,
+    isCurrentPage: () => boolean,
+    dismiss: () => Promise<void>,
+  ): Promise<void> {
+    const current = () =>
+      !signal.aborted &&
+      this.getTaskAutomationSignal(taskId) === signal &&
+      this.tasks.get(taskId)?.status === 'running' &&
+      isCurrentPage()
+    if (!current()) return
+    let stop!: () => void
+    const deadline = new Promise<boolean>((resolve) => {
+      stop = () => resolve(false)
+    })
+    const timer = setTimeout(stop, 5000)
+    signal.addEventListener('abort', stop, { once: true })
+    let dismissed = false
+    try {
+      dismissed = await Promise.race([dismiss().then(() => true), deadline])
+    } catch {
+      // The page or user may have closed the dialog first. Never guess the answer.
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', stop)
+    }
+    if (!current()) return
+    this.pauseForTakeover(
+      taskId,
+      dismissed
+        ? '已取消后台网页对话框，请核对页面结果后再继续'
+        : '后台网页对话框状态未确认，请打开网页检查后再继续',
+    )
+  }
+
   resumeTask(taskRunId: string, userConfirmedUrl?: string): BrowserTaskRun {
     const task = this.requireTask(taskRunId)
     if (task.correlation?.accountId && !task.correlation.affairId && userConfirmedUrl) {

@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>研发总览 · 分类筛选原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --blue: #69bfff;
+      --line: #3b3b3b;
+      --sub: #aaa;
+    }
+    body {
+      background: #1e1e1e;
+      color: #e6e6e6;
+      margin: 0;
+      font:
+        13px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    main {
+      max-width: 1030px;
+      margin: auto;
+      padding: 24px clamp(14px, 3.6vw, 32px);
+    }
+    header,
+    .row,
+    button,
+    label,
+    footer,
+    h2,
+    .metrics {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    header,
+    .row,
+    footer {
+      flex-wrap: wrap;
+    }
+    header {
+      margin-bottom: 16px;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 19px;
+      letter-spacing: 0.4px;
+      color: white;
+    }
+    small,
+    .muted {
+      font-size: 12px;
+      color: var(--sub);
+    }
+    svg {
+      width: 16px;
+      height: 16px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex: none;
+    }
+    label {
+      padding: 4px 9px;
+      border: 1px solid #444;
+      background: #292929;
+      color: var(--sub);
+      border-radius: 4px;
+      margin-left: auto;
+      max-width: 100%;
+    }
+    input,
+    button {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: 0;
+      padding: 0;
+    }
+    input {
+      min-width: 0;
+      width: 204px;
+      outline: none;
+    }
+    input::placeholder {
+      color: #9a9a9a;
+    }
+    button {
+      cursor: pointer;
+      border-radius: 5px;
+      gap: 6px;
+      color: #c7c7c7;
+      padding: 4px 10px;
+      white-space: nowrap;
+    }
+    button:hover {
+      background: #343434;
+      color: white;
+    }
+    button:focus-visible,
+    label:focus-within {
+      outline: 1px solid var(--blue);
+      outline-offset: 2px;
+    }
+    #categories button {
+      background: #282828;
+      border: 1px solid #414141;
+    }
+    #categories button:hover {
+      border-color: #777;
+    }
+    #categories button[aria-pressed='true'] {
+      background: #153851;
+      color: #bce4ff;
+      border-color: #2677ac;
+    }
+    button b {
+      font-size: 12px;
+      font-weight: 500;
+      opacity: 0.85;
+    }
+    #products:not(:empty) {
+      margin-top: 9px;
+      gap: 3px;
+    }
+    #products button {
+      padding: 3px 9px;
+      font-size: 12px;
+    }
+    #products button[aria-pressed='true'],
+    footer button[aria-pressed='true'] {
+      background: #183c56;
+      color: #8aceff;
+    }
+    .bar {
+      margin: 12px 0;
+      gap: 12px;
+      font-size: 12px;
+    }
+    #statuses {
+      gap: 16px;
+    }
+    .bar button {
+      padding: 3px 0;
+      border-radius: 0;
+      border-bottom: 2px solid transparent;
+      color: var(--sub);
+    }
+    .bar button:hover {
+      background: none;
+      color: white;
+    }
+    #statuses button[aria-pressed='true'] {
+      color: #fff;
+      border-color: #0098eb;
+    }
+    .bar .link,
+    .link {
+      color: var(--blue);
+    }
+    .end {
+      margin-left: auto;
+    }
+    #info {
+      color: #bdbdbd;
+      border-left: 2px solid #3682af;
+      padding: 6px 12px;
+      margin: 0 0 14px;
+      font-size: 12px;
+      line-height: 1.9;
+      background: #252525;
+    }
+    #grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    article {
+      background: #252525;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 14px 14px 0;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    h2 {
+      font-size: 15px;
+      color: #fafafa;
+      flex-wrap: wrap;
+    }
+    h2 svg {
+      background: #2a3943;
+      color: #62bdff;
+      width: 30px;
+      height: 30px;
+      padding: 6px;
+      border-radius: 6px;
+    }
+    .service svg {
+      background: #233d39;
+      color: #5cccc0;
+    }
+    .stage {
+      color: #67c6b3;
+      font-size: 12px;
+      font-weight: 400;
+      margin-left: auto;
+    }
+    .archive {
+      color: var(--sub);
+    }
+    .meta {
+      display: flex;
+      justify-content: space-between;
+      color: var(--sub);
+      font-size: 12px;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    p {
+      color: #bbb;
+    }
+    .next {
+      display: flex;
+      gap: 8px;
+      align-items: baseline;
+      margin: 4px 0 8px;
+    }
+    .next small {
+      flex: none;
+    }
+    .metrics {
+      margin-top: auto;
+      border-top: 1px solid var(--line);
+      padding: 10px 0;
+      gap: 20px;
+      color: var(--sub);
+      font-size: 12px;
+    }
+    .metrics b {
+      font-weight: 500;
+      margin-left: 4px;
+      color: #69c7ae;
+    }
+    .metrics span:nth-child(2) b {
+      color: var(--blue);
+    }
+    .metrics span:nth-child(3) b {
+      color: #efad76;
+    }
+    .metrics span b.zero {
+      color: var(--sub);
+    }
+    footer {
+      margin-top: 12px;
+      gap: 4px;
+    }
+    footer button {
+      padding: 3px 8px;
+    }
+    .empty {
+      grid-column: 1/-1;
+      padding: 42px 0;
+      text-align: center;
+      border: 1px dashed #454545;
+      border-radius: 6px;
+      color: #bbb;
+    }
+    .empty button {
+      margin: 10px auto 0;
+    }
+    [hidden] {
+      display: none;
+    }
+    @media (max-width: 560px) {
+      #grid {
+        grid-template-columns: 1fr;
+      }
+      label {
+        width: 100%;
+      }
+      input {
+        flex: 1;
+      }
+      #categories {
+        gap: 5px;
+      }
+      #categories button {
+        padding: 4px 7px;
+      }
+      .bar {
+        gap: 6px;
+      }
+      #statuses {
+        gap: 12px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <h1>研发总览</h1>
+      <small>示例团队 / 交互原型</small>
+      <label
+        ><svg viewBox="0 0 24 24">
+          <circle cx="10" cy="10" r="7" />
+          <path d="m15 15 6 6" /></svg
+        ><input id="search" type="search" placeholder="搜索产品、项目或进展" aria-label="搜索项目"
+      /></label>
+    </header>
+    <div class="row" id="categories" role="group" aria-label="类别"></div>
+    <div class="row" id="products" role="group" aria-label="选择产品"></div>
+    <div class="row bar">
+      <div class="row" id="statuses" role="group" aria-label="项目状态"></div>
+      <div class="row end">
+        <button class="link" id="reset" hidden>清空筛选</button
+        ><button class="link" id="help" aria-expanded="false" aria-controls="info">统计口径</button>
+      </div>
+    </div>
+    <div id="info" hidden></div>
+    <section id="grid" aria-label="项目列表"></section>
+    <footer>
+      <small id="count" aria-live="polite"></small>
+      <div class="row end" id="pages"></div>
+    </footer>
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id)
+    const icons = {
+      all: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+      product: 'm12 2 9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10',
+      service: 'M7 19a5 5 0 0 1-1-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8z',
+      other: 'M2 6a1 1 0 0 1 1-1h6l2 2h10a1 1 0 0 1 1 1v11H2z M2 10h20',
+    }
+    const icon = (k) =>
+      '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + icons[k] + '"/></svg>'
+    const projects = [
+      ['协作中心', '维护产品归属、项目登记和跨团队研发资料。', '补齐产品验收记录', '', 0, 8, 1, 0],
+      ['云笺桌面端', '在桌面上编辑、整理和检索笔记。', '验收离线编辑', '云笺', 0, 12, 3, 0],
+      ['同步服务', '为笔记和日历提供多端增量同步。', '复测断网重连', '云笺 星历', 1, 9, 2, 1],
+      ['云笺移动端', '在手机上快速记录想法和扫描文稿。', '修复图片旋转问题', '云笺', 0, 6, 3, 2],
+      ['消息服务', '统一投递日程提醒和协作消息。', '检查重复推送', '', 1, 15, 2, 1],
+      ['账号服务', '提供登录、注册和账号管理。', '本轮验收已完成', '', 1, 19, 0, 0],
+      ['星历桌面端', '整理个人日程和团队会议。', '验证跨时区提醒', '星历', 0, 7, 2, 1],
+      ['拾光图库', '按时间和地点整理照片。', '优化大图加载', '拾光', 0, 8, 1, 1],
+      ['白板编辑器', '绘制流程图和设计草图。', '处理导出缺字', '方格', 0, 5, 3, 1],
+      ['图形组件库', '为图库和白板提供图形组件。', '复核字体兼容性', '拾光 方格', 0, 6, 0, 1],
+      ['听风播放器', '管理本地音乐与播放列表。', '修复耳机切换后的暂停问题', '听风', 0, 11, 2, 1],
+      ['日志工具', '导出本地诊断摘要。', '本轮验收已完成', '', 0, 4, 0, 0],
+      ['旧版推送服务', '保留历史推送记录。', '已停止维护', '', 1, 7, 0, 0, true],
+      ['星历旧版客户端', '保留第一版日历客户端。', '已停止维护', '星历', 0, 4, 0, 0, true],
+    ].map(([name, desc, next, members, service, done, todo, risk, archived = false]) => ({
+      name,
+      desc,
+      next,
+      groups: members ? members.split(' ') : [],
+      service,
+      done,
+      todo,
+      risk,
+      archived,
+    }))
+    const names = [...new Set(projects.flatMap((p) => p.groups))]
+    const active = projects.filter((p) => !p.archived)
+    const services = active.filter((p) => p.service).length
+    el('info').innerHTML =
+      names.length +
+      ' 个产品　' +
+      projects.length +
+      ' 个登记项目　' +
+      active.length +
+      ' 份未归档档案　' +
+      (projects.length - active.length) +
+      ' 个归档项目　' +
+      services +
+      ' 个公共服务<br>「产品」按登记成员筛选，共享项目只列一次。「云服务」沿用公共服务分类，也可能属于某个产品。「其他项目」没有产品归属且不属于公共服务。<br>类别数字为全局统计。下方状态数字按筛选结果统计项目，待办和风险可以重叠。已归档项目单独列出。'
+    let category = 'all',
+      product = '',
+      status = 'all',
+      page = 1
+    function choices(id, items, value, select) {
+      const group = el(id)
+      const focus = group.contains(document.activeElement)
+      group.replaceChildren(
+        ...items.map(([key, label, n]) => {
+          const button = document.createElement('button')
+          button.innerHTML =
+            (id === 'categories' ? icon(key) : '') + label + (n == null ? '' : '<b>' + n + '</b>')
+          button.setAttribute('aria-pressed', key === value)
+          button.onclick = () => {
+            page = 1
+            select(key)
+            render()
+          }
+          return button
+        }),
+      )
+      if (focus) group.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true })
+    }
+    function clear() {
+      category = status = 'all'
+      product = el('search').value = ''
+      page = 1
+      render()
+      el('categories').firstChild.focus()
+    }
+    function render() {
+      choices(
+        'categories',
+        [
+          ['all', '全部类别'],
+          ['product', '产品', names.length],
+          ['service', '云服务', services],
+          ['other', '其他项目'],
+        ],
+        category,
+        (key) => {
+          category = key
+          product = ''
+        },
+      )
+      choices(
+        'products',
+        category === 'product' ? [['', '全部产品'], ...names.map((n) => [n, n])] : [],
+        product,
+        (key) => (product = key),
+      )
+      const q = el('search').value.trim().toLowerCase()
+      const matches = projects.filter((p) => {
+        if (category === 'product' && !(product ? p.groups.includes(product) : p.groups.length))
+          return false
+        if (category === 'service' && !p.service) return false
+        if (category === 'other' && (p.service || p.groups.length)) return false
+        return [p.name, p.desc, p.next, ...p.groups].join(' ').toLowerCase().includes(q)
+      })
+      const all = matches.filter((p) => !p.archived)
+      const sets = {
+        all,
+        todo: all.filter((p) => p.todo),
+        risk: all.filter((p) => p.risk),
+        archived: matches.filter((p) => p.archived),
+      }
+      choices(
+        'statuses',
+        Object.entries({ all: '全部', todo: '有待办', risk: '有风险', archived: '已归档' }).map(
+          ([key, label]) => [key, label, sets[key].length],
+        ),
+        status,
+        (key) => (status = key),
+      )
+      el('reset').hidden = category === 'all' && status === 'all' && !q
+      const list = sets[status]
+      const pages = Math.ceil(list.length / 4)
+      el('grid').innerHTML =
+        list
+          .slice((page - 1) * 4, page * 4)
+          .map((p) => {
+            const kind = p.service ? 'service' : p.groups.length ? 'product' : 'other'
+            return `<article class="${kind}"><h2>${icon(kind)}${p.name}<span class="stage ${p.archived ? 'archive' : ''}">●　${p.archived ? '已归档' : p.todo ? '开发中' : '已验收'}</span></h2>
+ <p>${p.desc}</p><div class="meta"><span>${p.groups.join(' · ') || '未归属产品'}</span><span>${p.service ? '云服务' : p.groups.length ? '产品成员' : '其他项目'}</span></div>
+ <div class="next"><small>下一步</small>${p.next}</div><div class="metrics">${[
+   '已验证',
+   '待办',
+   '风险',
+ ]
+   .map((label, i) => {
+     const n = [p.done, p.todo, p.risk][i]
+     return `<span>${label}<b class="${n ? '' : 'zero'}">${n}</b></span>`
+   })
+   .join('')}</div></article>`
+          })
+          .join('') ||
+        '<div class="empty">没有符合当前条件的项目<button class="link">清空筛选</button></div>'
+      if (!list.length) el('grid').querySelector('button').onclick = clear
+      el('count').textContent =
+        '共 ' + list.length + ' 个项目' + (pages > 1 ? ' · 第 ' + page + ' 页' : '')
+      choices(
+        'pages',
+        pages > 1 ? Array.from({ length: pages }, (_, i) => [i + 1, String(i + 1)]) : [],
+        page,
+        (n) => (page = n),
+      )
+    }
+    el('reset').onclick = clear
+    el('help').onclick = () => {
+      el('info').hidden = !el('info').hidden
+      el('help').setAttribute('aria-expanded', !el('info').hidden)
+    }
+    el('search').oninput = () => {
+      page = 1
+      render()
+    }
+    render()
+  </script>
+</html>

@@ -315,7 +315,7 @@ export function EditorToolbar({
     }
   }, [editor, compact])
   const inTable = (editor?.isActive('table') ?? false) && (!compact || focused)
-  const imageSelected = editor?.isActive('image') ?? false
+  const imageSelected = Boolean(editor?.isActive('image') || editor?.isActive('inlineImage'))
   const inCodeBlock = editor?.isActive('codeBlock') ?? false
   const saveControl = resolveEditorSaveControl(filePath, dirty, persistenceStatus)
   const isSaveErrorOrConflict =

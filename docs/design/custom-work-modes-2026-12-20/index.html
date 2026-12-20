@@ -1,0 +1,800 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>自定义工作模式 · CCLink Studio</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      min-width: 0;
+    }
+    body {
+      margin: 0;
+      background: #f5f7fa;
+      color: #192c40;
+      font:
+        14px/1.65 system-ui,
+        'PingFang SC',
+        sans-serif;
+      overflow-wrap: anywhere;
+    }
+    header,
+    .row,
+    footer,
+    .tabs,
+    .bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      background: #fff;
+      border-bottom: 1px solid #dde4ed;
+      padding: 12px 22px;
+    }
+    header strong {
+      font-size: 16px;
+      letter-spacing: -0.25px;
+    }
+    .fill {
+      flex: 1;
+    }
+    small,
+    .sub,
+    label {
+      color: #60728a;
+      font-size: 13px;
+    }
+    button,
+    input,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+      border-radius: 7px;
+      border: 1px solid #ced9e6;
+      padding: 8px 11px;
+      background: #fff;
+    }
+    button {
+      cursor: pointer;
+      font-size: 13px;
+      padding: 7px 13px;
+    }
+    button:hover:enabled,
+    button.sel {
+      background: #e8f0ff;
+      border-color: #acc9fd;
+      color: #1654bb;
+    }
+    button.go {
+      background: #215fc6;
+      border-color: #215fc6;
+      color: #fff;
+      font-weight: 550;
+    }
+    button:disabled {
+      opacity: 0.42;
+      cursor: default;
+    }
+    button.link {
+      padding: 4px;
+      color: #225cbd;
+      background: none;
+      border-color: transparent;
+    }
+    input,
+    textarea,
+    select {
+      display: block;
+      width: 100%;
+      margin-top: 5px;
+      color: #162a48;
+      font-size: 14px;
+    }
+    input[type='checkbox'] {
+      display: inline-block;
+      width: 16px;
+      height: 16px;
+      accent-color: #2362ce;
+      vertical-align: middle;
+      margin: 0 8px 0 0;
+    }
+    textarea {
+      resize: vertical;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 23px;
+      line-height: 1.45;
+    }
+    h2 {
+      font-size: 16px;
+    }
+    h3 {
+      font-size: 14px;
+    }
+    #app {
+      display: grid;
+      grid-template-columns: 228px minmax(0, 1fr) 318px;
+      min-height: calc(100dvh - 62px);
+    }
+    nav,
+    aside {
+      padding: 20px 14px;
+    }
+    nav {
+      border-right: 1px solid #dfe5ed;
+    }
+    nav button {
+      display: block;
+      text-align: left;
+      width: 100%;
+      margin: 4px 0;
+      background: transparent;
+      border-color: transparent;
+    }
+    nav button.add {
+      border-color: #cfdbeb;
+      background: #fff;
+      color: #205bbe;
+    }
+    nav button small {
+      display: block;
+      font-size: 12px;
+    }
+    nav .muted {
+      line-height: 2.5;
+      padding-left: 12px;
+      color: #6c7b91;
+    }
+    .k {
+      font-size: 12px;
+      color: #697b90;
+      font-weight: 600;
+      margin: 18px 8px 7px;
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid #dbe3ee;
+      margin: 16px 0;
+    }
+    main {
+      background: white;
+    }
+    .bar {
+      padding: 14px 22px;
+      border-bottom: 1px solid #e0e7ef;
+      font-size: 13px;
+      color: #62748a;
+    }
+    .bar b {
+      color: #1b5cbd;
+    }
+    article {
+      max-width: 860px;
+      margin: auto;
+      padding: 26px 30px;
+    }
+    article,
+    .stack,
+    section,
+    .guide {
+      display: grid;
+      gap: 15px;
+      align-content: start;
+    }
+    aside {
+      background: #fbfcfe;
+      border-left: 1px solid #dfe5ed;
+      padding: 21px 18px;
+    }
+    aside h2 {
+      font-size: 15px;
+    }
+    section {
+      gap: 11px;
+      padding: 16px;
+      border: 1px solid #dfe6ef;
+      border-radius: 10px;
+    }
+    .pair {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .tag {
+      color: #2260a7;
+      background: #eaf2ff;
+      padding: 3px 9px;
+      border-radius: 5px;
+      font-size: 12px;
+    }
+    .hint,
+    .warn,
+    .good,
+    .quote {
+      padding: 12px 14px;
+      background: #eef5ff;
+      border-radius: 7px;
+      color: #294e7e;
+      font-size: 13px;
+    }
+    .warn {
+      background: #fff3de;
+      color: #8b5413;
+    }
+    .good,
+    .tag.good {
+      color: #007555;
+      background: #e5f6f0;
+    }
+    .quote {
+      background: #f4f6f9;
+      color: #435471;
+      white-space: pre-wrap;
+    }
+    aside p {
+      color: #52657d;
+      font-size: 13px;
+    }
+    ul {
+      padding-left: 20px;
+      margin: 0;
+    }
+    footer {
+      justify-content: flex-end;
+      border-top: 1px solid #e3e9f0;
+      padding-top: 15px;
+    }
+    .step {
+      display: flex;
+      gap: 11px;
+      align-items: flex-start;
+    }
+    .step i {
+      font-style: normal;
+      display: grid;
+      place-items: center;
+      width: 24px;
+      height: 24px;
+      flex: none;
+      color: #1c59b9;
+      background: #e4edff;
+      border-radius: 50%;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .step small {
+      display: block;
+      margin-top: 4px;
+    }
+    .tiles {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .tabs button {
+      flex: 1;
+      text-align: left;
+      min-width: 130px;
+    }
+    .tabs small {
+      display: block;
+    }
+    pre {
+      white-space: pre-wrap;
+      font: inherit;
+      margin: 0;
+      line-height: 1.85;
+    }
+    #toast {
+      position: fixed;
+      bottom: 26px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 9px 22px;
+      color: white;
+      background: #203956;
+      border-radius: 8px;
+      z-index: 3;
+    }
+    :focus-visible {
+      outline: 2px solid #508aee;
+    }
+    @media (max-width: 1110px) {
+      #app {
+        grid-template-columns: 182px minmax(0, 1fr) 260px;
+      }
+      article {
+        padding: 18px;
+      }
+      aside,
+      nav {
+        padding: 16px 12px;
+      }
+    }
+    @media (max-width: 870px) {
+      #app {
+        display: flex;
+        flex-direction: column;
+      }
+      nav {
+        display: flex;
+        gap: 6px;
+        overflow: auto;
+        align-items: center;
+        padding: 4px 10px;
+      }
+      nav button {
+        flex: none;
+        width: auto;
+        max-width: 200px;
+      }
+      nav .k,
+      nav hr,
+      nav .muted,
+      nav > small,
+      nav > b {
+        display: none;
+      }
+      aside {
+        border-top: 1px solid #dfe5ed;
+      }
+      article {
+        padding: 15px;
+      }
+      .bar {
+        padding: 12px;
+      }
+      .pair {
+        grid-template-columns: 1fr;
+      }
+      header {
+        padding: 10px 14px;
+      }
+    }
+    footer {
+      position: sticky;
+      bottom: 0;
+      background: white;
+      padding: 12px 0;
+      z-index: 1;
+    }
+    @media (min-width: 871px) and (max-height: 920px) {
+      article {
+        gap: 11px;
+        padding: 17px 25px;
+      }
+      section {
+        padding: 13px;
+        gap: 8px;
+      }
+      .bar {
+        padding: 10px 22px;
+      }
+      input,
+      textarea {
+        padding: 6px 9px;
+      }
+    }
+  </style>
+  <header>
+    <strong>CCLink Studio</strong><small>／　眼镜研发　／　工作模式</small><span class="fill"></span
+    ><small>交互提案 · 离线示例</small><button data-a="reset">重置演示</button>
+  </header>
+  <div id="app"></div>
+  <div id="toast" role="status" hidden></div>
+  <script>
+    const $ = (s) => document.querySelector(s)
+    const esc = (t) =>
+      String(t ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+    const b = (a, t, c = '', off = false) =>
+      `<button data-a="${a}" class="${c}" ${off ? 'disabled' : ''}>${t}</button>`
+    const fill = '<span class="fill"></span>'
+    const field = (k, t, v, n = 0) =>
+      `<label>${t}${n ? `<textarea data-f="${k}" rows="${n}" maxlength="1200">${esc(v)}</textarea>` : `<input data-f="${k}" maxlength="80" value="${esc(v)}">`}</label>`
+    const samples = [
+      {
+        ask: '我每周都要复盘试戴访谈。把原话和问题放在一起，逐条决定是否跟进，最后生成一份改进清单。每条结论都要有出处。',
+        name: '试戴反馈复盘',
+        source: '试戴访谈记录',
+        output: '产品改进清单',
+        role: '提取具体问题，保留原话，不把个别体验当成普遍结论。',
+        fields: '发现的问题、下一步验证',
+        rows: [
+          [
+            '试戴记录 A.md',
+            '走路二十分钟，眼镜往下滑了两次。',
+            '走动时有下滑现象',
+            '复测不同鼻托尺寸',
+          ],
+          [
+            '试戴记录 B.md',
+            '坐着办公半小时，右耳后面有点压。',
+            '右侧耳后有压感',
+            '记录压点位置和出现时间',
+          ],
+          ['试戴记录 C.md', '取下来的时候，头发会夹在铰链里。', '取下眼镜时夹发', '检查铰链缝隙'],
+        ],
+      },
+      {
+        ask: '每次采购前比较几份供应商报价，按单价和交期并排看，保留要继续询价的供应商，输出候选名单。',
+        name: '供应商报价比选',
+        source: '供应商报价单',
+        output: '询价候选名单',
+        role: '提取含税单价和交期，不补猜缺失条件，不代替我下单。',
+        fields: '含税单价、交期',
+        rows: [
+          ['甲厂报价.md', '100 套起，含税每套 68 元，交货 14 天。', '68 元 / 套', '14 天'],
+          ['乙厂报价.md', '100 套起，含税每套 72 元，交货 7 天。', '72 元 / 套', '7 天'],
+          ['丙厂报价.md', '200 套起，含税每套 60 元。', '60 元 / 套', '未提供'],
+        ],
+      },
+    ]
+    const initial = () => ({
+      modes: [],
+      jobs: [],
+      page: 'design',
+      form: structuredClone(samples[0]),
+      edit: -1,
+      active: -1,
+      job: -1,
+    })
+    const key = 'cclink.mode.proposal.v1'
+    let s = initial(),
+      timer
+    try {
+      s = JSON.parse(sessionStorage.getItem(key)) || s
+    } catch {}
+    const msg = (t) => {
+      const el = $('#toast')
+      el.hidden = false
+      el.textContent = t
+      clearTimeout(timer)
+      timer = setTimeout(() => (el.hidden = true), 3000)
+    }
+    function save() {
+      try {
+        sessionStorage.setItem(key, JSON.stringify(s))
+      } catch {
+        msg('仅保留在当前页面')
+      }
+    }
+    const cols = (d) => [
+      ...new Set(
+        d.fields
+          .split(/[、，,]/)
+          .map((t) => t.trim())
+          .filter(Boolean),
+      ),
+    ]
+    const tag = (t) => `<span class="tag">${esc(t)}</span>`
+    const step = (i, h, t) =>
+      `<div class="step"><i>${i}</i><div><b>${esc(h)}</b><small>${esc(t)}</small></div></div>`
+    const m = () => s.modes[s.active],
+      job = () => (s.page === 'trial' ? s.trial : s.jobs[s.job])
+    const newItem = (d, idx, title, ids) => ({
+      d: structuredClone(d),
+      idx,
+      title,
+      stage: 0,
+      rows: ids.map((i) => ({
+        source: d.rows[i][0],
+        quote: d.rows[i][1],
+        values: cols(d).map((k, n) =>
+          k === cols(samples[d.kind || 0])[n] ? d.rows[i][n + 2] || '' : '',
+        ),
+        pick: 0,
+      })),
+      at: 0,
+    })
+    function nav() {
+      return `<nav><b>工作模式</b><div class="muted">写作　·　文章发布<br>视频创作　·　产品设计<br>硬件生产　·　周期值守</div><hr>${b('new', '＋ 自定义工作模式', 'add')}<div class="k">本项目的模式</div>
+${s.modes.map((x, i) => b('mode:' + i, esc(x.name) + `<small>V${x.v} · ${x.on ? '已启用' : '已停用'}</small>`, s.active === i ? 'sel' : '')).join('') || '<small>启用后会出现在这里</small>'}
+<div class="k">最近的工作</div>${
+        s.jobs
+          .map((x, i) =>
+            b(
+              'job:' + i,
+              esc(x.title) +
+                `<small>${esc(x.d.name)} · V${x.d.v} · ${x.stage === 3 ? '已交付' : '未完成'}</small>`,
+              s.page === 'job' && s.job === i ? 'sel' : '',
+            ),
+          )
+          .reverse()
+          .join('') || '<small>尚未创建工作</small>'
+      }</nav>`
+    }
+    function plan(d) {
+      return `<div class="stack"><h2>每次怎么做</h2>${step(1, '选资料', d.source + ' · 只读')}${step(2, 'AI 整理', d.role)}${step(3, d.layout === 1 ? '并排比选' : '逐条核对', cols(d).join('、'))}${step(4, '本人确认后交付', d.output + '.md')}<div class="hint">模式只保存做法。每次新建时单独选文件、确认输出。 不会继承上一次的资料或授权。</div></div>`
+    }
+    function design() {
+      const d = s.form
+      return [
+        `<h1>${s.edit >= 0 ? '定制下一版' : '自定义工作模式'}</h1><p class="sub">把经常重复的一件事，做成可以反复使用的工作台。</p>
+<section><div class="row"><b>描述你平时怎么做</b>${fill}${b('preset:0', '试戴复盘', 'link')}${b('preset:1', '报价比选', 'link')}</div>
+${field('ask', '', d.ask, 3)}<div class="row"><small>离线演示识别两类示例，其余可手动配置</small>${fill}${b('suggest', '✧ AI 拟定方案', 'go')}</div></section>
+<div class="row"><h2>模式定义</h2>${fill}${tag('仅本项目')}</div>
+<div class="pair">${field('name', '模式名称', d.name)}${field('source', '每次要选的资料', d.source)}</div>
+${field('role', 'AI 在这件工作中负责什么', d.role, 2)}
+<div class="pair">${field('fields', '核对字段 · 用顿号分开', d.fields)}${field('output', '交付物名称', d.output)}</div>
+<div class="row">主视图 ${b('layout:0', '逐条审阅', !d.layout ? 'sel' : '')}${b('layout:1', '并排对比', d.layout ? 'sel' : '')}${fill}<label><input type="checkbox" id="extra" ${d.extra ? 'checked' : ''}>采纳时必填理由</label></div>
+<footer><small>试跑只用模拟资料</small>${fill}${s.edit >= 0 ? b('mode:' + s.edit, '取消修改') : ''}${b('trial', '预览并试跑 →', 'go')}</footer>`,
+        plan(d) +
+          `<hr><h2>定制助手</h2><p>这里改的是以后新建工作的规则。要处理眼前这一份资料，请打开具体工作。</p>${s.edit >= 0 ? '<div class="warn">启用新版后，在办工作仍按启动时的版本继续。</div>' : ''}`,
+      ]
+    }
+    function start() {
+      const d = m()
+      return [
+        `<div class="row"><h1>${esc(d.name)}</h1>${tag('V' + d.v)}${fill}${b('edit', '定制模式')}${b('toggle', d.on ? '停用' : '重新预览')}</div>
+${
+  d.on
+    ? `<section><h2>新建一件工作</h2>${field('title', '本次工作名称', s.title)}
+<b>选择${esc(d.source)}</b><small>模拟项目文件 · 仅作只读输入</small>${d.rows.map((r, i) => `<label class="quote"><input type="checkbox" data-source="${i}" ${s.ids.includes(i) ? 'checked' : ''}>${esc(r[0])}<br>${esc(r[1])}</label>`).join('')}
+<details ${s.custom ? 'open' : ''}><summary>或粘贴自己的资料</summary>${field('custom', '每行一条，可取消勾选全部示例。自带资料的字段请手动填写。', s.custom, 3)}</details><div class="hint">仅生成一份新的《${esc(d.output)}》。不覆盖输入，不触发对外操作。</div>
+<footer>${b('start', '确认范围，开始工作 →', 'go', (!s.ids.length && !s.custom?.trim()) || !s.title.trim())}</footer></section>`
+    : '<div class="warn">已停用，不能新建。原工作保留已确认的版本，可继续核对与下载。</div>'
+}
+<h2>本模式的工作</h2>${s.jobs.map((x, i) => (x.idx === s.active ? b('job:' + i, esc(x.title) + '　·　V' + x.d.v + '　·　' + (x.stage === 3 ? '查看交付物' : '继续核对')) : '')).join('') || '<small>尚未开始</small>'}`,
+        plan(d),
+      ]
+    }
+
+    const result = (x) =>
+      '# ' +
+      x.d.output +
+      ' · ' +
+      x.title +
+      '\n\n' +
+      x.rows
+        .filter((r) => r.pick === 1)
+        .map(
+          (r) =>
+            '## ' +
+            r.source +
+            '\n\n> ' +
+            r.quote +
+            '\n\n' +
+            cols(x.d)
+              .map((k, i) => '- ' + k + '　' + r.values[i])
+              .join('\n') +
+            (x.d.extra ? '\n- 理由　' + r.reason : ''),
+        )
+        .join('\n\n')
+    function work() {
+      const x = job(),
+        d = x.d,
+        trial = s.page === 'trial',
+        r = x.rows[x.at],
+        picked = x.rows.filter((row) => row.pick === 1).length,
+        remaining = x.rows.filter((row) => !row.pick).length
+      const top = `<div class="row"><h1>${esc(x.title)}</h1>${fill}${tag(d.name + ' · V' + d.v)}</div>${trial ? '<div class="warn">试跑只用示例。可直接启用，或先核对两条记录，预览交付物。</div>' : s.modes[x.idx].v !== d.v ? '<div class="hint">模式已有新版。这件工作继续采用 V' + d.v + '。</div>' : ''}`
+      const side = `<div class="stack"><h2>${trial ? '试跑' : '本次工作'} · ${esc(d.name)}</h2>${step(1, '资料已选', x.rows.length + ' 份只读文件')}${step(2, 'AI 整理要求', d.role)}${step(3, '你来核对', picked + ' 条采纳，' + remaining + ' 条未处理')}${step(4, x.stage === 3 ? '已确认交付' : '待交付', d.output + '.md')}</div>
+<hr>${trial ? b('reedit', '返回调整模式') + (x.stage < 2 ? b('enable', '直接启用 V' + d.v) : '') : b('mode:' + x.idx, '回到模式设置')}<p>${trial ? '这里只验证配置和交互。开工后每件工作有自己的资料、记录与会话。' : '定制模式不会改动当前记录。'}</p>`
+      if (x.stage === 0)
+        return [
+          top +
+            `<h2>${esc(d.source)} · 只读</h2>${x.rows.map((row) => `<div class="quote"><b>${esc(row.source)}</b><br>${esc(row.quote)}</div>`).join('')}<footer>${b('extract', '✧ 按要求整理成候选', 'go')}</footer>`,
+          side,
+        ]
+      if (x.stage >= 2)
+        return [
+          top +
+            `<div class="row"><h2>${x.stage === 2 ? '交付预览' : '已确认交付'}</h2>${fill}<small>只收录已采纳的 ${picked} 项</small></div><section><pre>${esc(result(x))}</pre></section><footer>${x.stage === 3 ? b('download', '下载 Markdown', 'go') : b('return', '返回核对') + b(trial ? 'enable' : 'finish', trial ? '启用 V' + d.v + ' 并新建工作' : '确认交付', 'go')}</footer>`,
+          side,
+        ]
+      const card = (
+        row,
+        i,
+      ) => `<section><div class="row"><b>${esc(row.source)}</b>${fill}${tag(['待核对', '已采纳', '已排除'][row.pick])}</div><div class="quote">${esc(row.quote)}</div>
+${cols(d)
+  .map((t, n) => field('val:' + i + ':' + n, t, row.values[n]))
+  .join('')}${d.extra ? field('reason:' + i, '采纳理由', row.reason) : ''}
+<div class="row">${b('exclude:' + i, '排除')}${fill}${b('accept:' + i, '确认采纳', 'go')}</div></section>`
+      return [
+        top +
+          `<div class="row"><h2>${d.layout ? '并排比选' : '逐条核对'}</h2>${fill}<small>示例候选 · 空白字段需手填</small></div>
+${d.layout ? `<div class="pair">${x.rows.map(card).join('')}</div>` : `<div class="tabs">${x.rows.map((y, i) => b('at:' + i, esc(y.source) + '<small>' + ['待核对', '已采纳', '已排除'][y.pick] + '</small>', i === x.at ? 'sel' : '')).join('')}</div>${card(r, x.at)}`}
+<footer><small>${remaining ? '还有 ' + remaining + ' 条未处理' : picked ? '可以预览交付物' : '至少采纳一条'}</small>${fill}${b('proof', '预览交付物 →', 'go', remaining || !picked)}</footer>`,
+        side,
+      ]
+    }
+    function draw() {
+      const [main, side] = (s.page === 'design' ? design : s.page === 'start' ? start : work)()
+      $('#app').innerHTML =
+        nav() +
+        `<main><div class="bar">工作模式　／　<b>${{ design: '模式定制', trial: '模拟试跑', start: '新建工作', job: '工作现场' }[s.page]}</b>${fill}<small>${s.page === 'design' ? '修改定义' : s.page === 'trial' ? '预览中' : '示例工作区'}</small></div><article>${main}</article></main><aside><div class="guide">${side}</div></aside>`
+      save()
+    }
+    function mode(i) {
+      s.active = i
+      s.page = 'start'
+      s.title = m().name + ' · 第 ' + (1 + s.jobs.filter((x) => x.idx === i).length) + ' 次'
+      s.ids = [0, 1]
+      s.custom = ''
+    }
+    function preset(i) {
+      s.form = { ...structuredClone(samples[i]), layout: i, kind: i }
+    }
+    document.addEventListener('input', (e) => {
+      const t = e.target
+      if (t.id === 'extra') {
+        s.form.extra = t.checked
+        save()
+        return
+      }
+      if (t.dataset.source != null) {
+        const i = +t.dataset.source
+        s.ids = t.checked ? [...s.ids, i] : s.ids.filter((k) => k !== i)
+        draw()
+        return
+      }
+      if (!t.dataset.f) return
+      let [k, a, n] = t.dataset.f.split(':')
+      if (k === 'title' || k === 'custom') {
+        s[k] = t.value
+        $('[data-a="start"]').disabled = !s.title.trim() || (!s.ids.length && !s.custom?.trim())
+      } else if (['val', 'reason'].includes(k)) {
+        const r = job().rows[+a]
+        if (k === 'val') r.values[+n] = t.value
+        else r.reason = t.value
+        if (r.pick) {
+          r.pick = 0
+          const pos = t.selectionStart
+          draw()
+          const fresh = $('[data-f="' + t.dataset.f + '"]')
+          fresh.focus()
+          fresh.setSelectionRange(pos, pos)
+        }
+      } else {
+        s.form[k] = t.value
+        $('.guide .stack').outerHTML = plan(s.form)
+      }
+      save()
+    })
+    document.addEventListener('click', (e) => {
+      const cmd = e.target.closest('[data-a]')?.dataset.a
+      if (!cmd) return
+      const [k, arg] = cmd.split(':'),
+        i = +arg,
+        d = s.form,
+        x = job()
+      switch (k) {
+        case 'reset':
+          if (confirm('清除本标签中的演示模式与工作记录？')) s = initial()
+          break
+        case 'new':
+          s.edit = s.active = -1
+          s.page = 'design'
+          preset(0)
+          break
+        case 'preset':
+          preset(i)
+          break
+        case 'suggest': {
+          const ask = d.ask
+          const match = /报价|供应商|采购/.test(ask) ? 1 : /试戴|访谈|反馈/.test(ask) ? 0 : -1
+          if (match < 0) return msg('示例只识别试戴复盘或报价比选。你可以直接修改下方字段。')
+          preset(match)
+          s.form.ask = ask
+          s.form.extra = /理由|原因/.test(ask)
+          if (/并排/.test(ask)) s.form.layout = 1
+          msg('已按示例生成，字段和视图都可以修改')
+          break
+        }
+        case 'layout':
+          d.layout = i
+          break
+        case 'reedit':
+          s.page = 'design'
+          break
+        case 'trial': {
+          if (
+            ![d.name, d.source, d.output, d.role].every((t) => t.trim()) ||
+            !cols(d).length ||
+            cols(d).length > 5
+          )
+            return msg('请填写模式信息和 1–5 个核对字段')
+          if (s.modes.some((item, n) => n !== s.edit && item.name.trim() === d.name.trim()))
+            return msg('已有同名模式，请改名或编辑已有模式')
+          const v = s.edit < 0 ? 1 : s.modes[s.edit].v + 1
+          s.trial = newItem({ ...d, v, on: true }, s.edit, '示例 · ' + d.name, [0, 1])
+          s.page = 'trial'
+          break
+        }
+        case 'extract':
+          x.stage = 1
+          break
+        case 'at':
+          x.at = i
+          break
+        case 'accept':
+        case 'exclude': {
+          const r = x.rows[i]
+          if (
+            k === 'accept' &&
+            (!r.values.every((t) => t.trim()) || (x.d.extra && !r.reason?.trim()))
+          )
+            return msg('请填齐本项字段和必填理由')
+          r.pick = k === 'accept' ? 1 : 2
+          const next = x.rows.findIndex((y) => !y.pick)
+          if (next >= 0) x.at = next
+          break
+        }
+        case 'proof':
+          x.stage = 2
+          break
+        case 'return':
+          x.stage = 1
+          break
+        case 'enable': {
+          const id = s.edit < 0 ? s.modes.length : s.edit
+          s.modes[id] = structuredClone(x.d)
+          mode(id)
+          delete s.trial
+          msg('已启用。试跑内容没有带入新工作。')
+          break
+        }
+        case 'mode':
+          mode(i)
+          break
+        case 'toggle':
+          if (m().on) {
+            m().on = false
+            break
+          }
+        case 'edit':
+          s.form = structuredClone(m())
+          s.edit = s.active
+          s.page = 'design'
+          break
+        case 'start':
+          const task = newItem(m(), s.active, s.title, s.ids)
+          for (const [i, line] of (s.custom || '')
+            .split(/\n/)
+            .filter((t) => t.trim())
+            .entries()) {
+            task.rows.push({
+              source: '粘贴的资料 ' + (i + 1),
+              quote: line.trim(),
+              values: cols(m()).map(() => ''),
+              pick: 0,
+            })
+          }
+          s.job = s.jobs.push(task) - 1
+          s.custom = ''
+          s.page = 'job'
+          break
+        case 'job':
+          s.job = i
+          s.active = s.jobs[i].idx
+          s.page = 'job'
+          break
+        case 'finish':
+          x.stage = 3
+          break
+        case 'download': {
+          const a = document.createElement('a')
+          a.href = URL.createObjectURL(new Blob([result(x)], { type: 'text/markdown' }))
+          a.download = x.d.output + '.md'
+          a.click()
+          setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+          return
+        }
+      }
+      draw()
+    })
+    draw()
+  </script>
+</html>

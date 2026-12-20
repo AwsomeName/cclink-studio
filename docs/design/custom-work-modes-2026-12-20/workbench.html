@@ -1,0 +1,571 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>试戴反馈复盘 · 自定义工作模式</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      min-width: 0;
+    }
+    body {
+      margin: 0;
+      color: #1c3048;
+      background: #f4f6fa;
+      font:
+        14px/1.6 system-ui,
+        'PingFang SC',
+        sans-serif;
+    }
+    header,
+    .row,
+    .actions,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      padding: 13px 22px;
+      background: white;
+      border-bottom: 1px solid #dce2ec;
+    }
+    header b {
+      letter-spacing: -0.3px;
+      font-size: 16px;
+    }
+    .sp {
+      flex: 1;
+    }
+    small,
+    .muted,
+    label {
+      font-size: 13px;
+      color: #5f728a;
+    }
+    button,
+    input,
+    textarea {
+      font: inherit;
+      color: inherit;
+      padding: 8px 11px;
+      border-radius: 7px;
+      border: 1px solid #ced8e4;
+      background: white;
+    }
+    button {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 500;
+    }
+    button:hover:enabled,
+    button.on {
+      background: #edf4ff;
+      color: #154fb3;
+      border-color: #8db3ef;
+    }
+    button:disabled {
+      opacity: 0.48;
+      cursor: default;
+    }
+    button.primary {
+      background: #215cc4;
+      color: white;
+      border-color: #215cc4;
+    }
+    button.primary:hover:enabled {
+      background: #174999;
+      color: white;
+    }
+    button.text {
+      background: transparent;
+      color: #245cb3;
+      border: 1px solid transparent;
+    }
+    input,
+    textarea {
+      display: block;
+      width: 100%;
+      resize: vertical;
+      margin: 6px 0 12px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 210px minmax(0, 1fr) 298px;
+      min-height: calc(100vh - 65px);
+      max-width: 1750px;
+      margin: auto;
+    }
+    nav,
+    aside {
+      padding: 22px 16px;
+      border-right: 1px solid #dce2ec;
+      background: #fff;
+    }
+    aside {
+      border-right: none;
+      border-left: 1px solid #dce2ec;
+      padding: 22px 19px;
+    }
+    nav button,
+    .wide {
+      display: block;
+      width: 100%;
+      margin: 8px 0;
+    }
+    nav button {
+      text-align: left;
+      border-color: transparent;
+      padding: 10px;
+    }
+    nav button small {
+      display: block;
+      margin-top: 4px;
+    }
+    article {
+      padding: 22px clamp(16px, 2vw, 36px);
+    }
+    h1 {
+      font-size: 22px;
+      letter-spacing: -0.6px;
+      margin: 0;
+    }
+    h2 {
+      font-size: 16px;
+      margin: 0 0 12px;
+    }
+    h3 {
+      font-size: 14px;
+      margin: 0 0 8px;
+    }
+    p {
+      margin: 6px 0 14px;
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid #e0e6ee;
+      margin: 21px 0;
+    }
+    .tag {
+      display: inline-flex;
+      border-radius: 5px;
+      background: #edf3fe;
+      color: #1a54ad;
+      padding: 3px 8px;
+      font-size: 12px;
+      font-weight: 550;
+    }
+    .tag.green {
+      background: #e3f5ee;
+      color: #117056;
+    }
+    .card {
+      margin: 16px 0;
+      background: white;
+      border: 1px solid #dbe2ec;
+      border-radius: 12px;
+      padding: 18px;
+      box-shadow: 0 3px 8px #32496804;
+    }
+    .canvas {
+      overflow: hidden;
+      background-color: #f6faff;
+      background-image: radial-gradient(#d7e2f2 0.9px, transparent 1px);
+      background-size: 17px 17px;
+      border-radius: 8px;
+      margin: 12px 0;
+    }
+    svg {
+      display: block;
+      width: 100%;
+      max-height: 295px;
+    }
+    .pin {
+      cursor: pointer;
+      outline: none;
+    }
+    .pin rect {
+      fill: white;
+      stroke: #9db4d2;
+      stroke-width: 1.4;
+    }
+    .pin:hover rect,
+    .pin:focus rect,
+    .pin.active rect {
+      fill: #225cc4;
+      stroke: #225cc4;
+    }
+    .pin text {
+      font-weight: 600;
+      fill: #245298;
+      font-size: 15px;
+    }
+    .pin:hover text,
+    .pin:focus text,
+    .pin.active text {
+      fill: white;
+    }
+    .pin path {
+      stroke: #4278c8;
+      fill: none;
+      stroke-width: 1.6;
+    }
+    .pin circle {
+      fill: #2265d1;
+      stroke: white;
+      stroke-width: 3;
+    }
+    .line {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 0;
+      border-top: 1px solid #e7ecf2;
+    }
+    .line:first-child {
+      border: 0;
+    }
+    .quote {
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .pick {
+      display: block;
+      width: 100%;
+      text-align: left;
+      margin: 7px 0;
+      padding: 11px 13px;
+    }
+    .pick .tag {
+      float: right;
+      margin-left: 10px;
+    }
+    .pick small {
+      display: block;
+      margin-bottom: 3px;
+    }
+    .note {
+      background: #f0f5ff;
+      border-radius: 8px;
+      padding: 13px;
+      margin: 12px 0;
+      color: #274673;
+    }
+    footer {
+      margin-top: 12px;
+      justify-content: flex-end;
+    }
+    pre {
+      font: inherit;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    details {
+      margin-top: 16px;
+    }
+    summary {
+      cursor: pointer;
+      color: #245cb3;
+    }
+    @media (max-width: 1080px) {
+      main {
+        grid-template-columns: 185px minmax(0, 1fr);
+      }
+      aside {
+        grid-column: 2;
+        padding: 20px;
+        margin: 0 18px 20px;
+        border-radius: 10px;
+        border: 1px solid #dbe2ec;
+      }
+      nav {
+        grid-row: 1/3;
+      }
+    }
+    @media (max-width: 720px) {
+      main {
+        display: block;
+      }
+      nav {
+        padding: 10px 14px;
+      }
+      nav button {
+        display: inline-block;
+        width: auto;
+        margin: 3px;
+      }
+      nav hr,
+      nav > small {
+        display: none;
+      }
+      nav button small {
+        display: inline;
+        margin-left: 5px;
+      }
+      article {
+        padding: 12px;
+      }
+      aside {
+        margin: 0 12px;
+      }
+      header {
+        padding: 12px;
+      }
+      .card {
+        padding: 12px;
+      }
+      .line {
+        flex-wrap: wrap;
+      }
+      .pin text {
+        font-size: 19px;
+      }
+    }
+  </style>
+  <div id="root"></div>
+  <script>
+    function diagram(j) {
+      const pin = (i, x, y, a, b) =>
+        `<g class="pin ${j.mark[j.sel] === i ? 'active' : ''}" tabindex="0" role="button" aria-label="${parts[i]}" data-a="map${i}"><rect x="${Math.min(x - 14, a - 57)}" y="${Math.min(y - 14, b - 19)}" width="${Math.max(x + 14, a + 57) - Math.min(x - 14, a - 57)}" height="${Math.max(y + 14, b + 19) - Math.min(y - 14, b - 19)}" style="fill:transparent;stroke:none"/><path d="M${x} ${y} L${a} ${b}"/><circle cx="${x}" cy="${y}" r="7"/><rect x="${a - 57}" y="${b - 19}" width="114" height="38" rx="19"/><text x="${a}" y="${b + 6}" text-anchor="middle">${parts[i]} · ${j.mark.filter((n) => n === i).length}</text></g>`
+      return `<div class="canvas"><svg viewBox="0 0 720 310" aria-label="镜架部位图">
+<defs><linearGradient id="glass" x2=".35" y2="1"><stop stop-color="#b9cee8" stop-opacity=".7"/><stop offset="1" stop-color="#eaf4ff" stop-opacity=".25"/></linearGradient>
+<linearGradient id="rim" x2="0" y2="1"><stop stop-color="#506d88"/><stop offset=".4" stop-color="#243e58"/><stop offset="1" stop-color="#14283e"/></linearGradient>
+<g id="half"><path d="M136 128 L255 66 Q280 55 314 78" stroke="#21384e" stroke-width="14" stroke-linecap="round" fill="none"/>
+<path d="M145 124 L257 67" stroke="#7390ab" stroke-width="3"/>
+<path d="M138 124 Q231 104 320 124 Q354 129 334 188 Q317 245 257 246 L220 246 Q157 245 149 205 L135 154 Z" stroke="url(#rim)" stroke-width="12" fill="url(#glass)"/>
+<path d="M120 119 Q164 109 219 110 L202 124 L141 138 L141 155 L120 151Z" fill="#304a63"/>
+<path d="M129 131h13" stroke="#b2c7d7" stroke-width="4" stroke-linecap="round"/>
+<path d="M192 210l51 -63 M215 209l30 -37" stroke="white" stroke-width="6" opacity=".75"/>
+<rect x="340" y="163" width="13" height="38" rx="6" transform="rotate(20 340 163)" fill="#a5b7c9" stroke="#7592ac" stroke-width="2"/></g></defs>
+<use href="#half"/><use href="#half" transform="translate(720 0) scale(-1 1)"/>
+<path d="M329 134 Q360 121 391 134 M337 160 Q360 133 383 160" stroke="url(#rim)" stroke-width="10" fill="none"/>
+<g fill="transparent" style="cursor:pointer"><rect x="314" y="110" width="90" height="116" data-a="map0"/><rect x="118" y="110" width="196" height="136" data-a="map3"/><rect x="404" y="110" width="196" height="136" data-a="map4"/><rect x="146" y="58" width="168" height="52" data-a="map1"/><rect x="406" y="58" width="168" height="52" data-a="map2"/></g>${pin(0, 341, 185, 360, 276)}${pin(1, 228, 81, 136, 40)}${pin(2, 492, 81, 584, 40)}${pin(3, 149, 183, 73, 241)}${pin(4, 571, 183, 647, 241)}
+</svg></div>`
+    }
+    const key = 'cc-fitting-proposal-3',
+      parts = ['鼻托', '左镜腿', '右镜腿', '左镜框', '右镜框']
+    const examples = [
+      ['走路十分钟，鼻梁两侧发红。', '低头的时候眼镜往下滑。', '戴久了，右耳上方有点疼。'],
+      ['左耳后面有一点紧。', '走快了左耳后面被磨红。', '右边镜框下沿碰到脸颊。'],
+      ['左边镜框碰到颧骨。', '取下来发现鼻梁有印子。', '下楼时容易从鼻梁滑下来。'],
+    ]
+    const req = '把原话标在镜架上，点部位就能改位置。同一部位的反馈合成一项，保留每个人的原话。'
+    function make(v, n) {
+      return { v, n, mark: [-1, -1, -1], sel: 0, note: {}, done: false }
+    }
+    const initial = () => ({
+      v: 1,
+      active: 0,
+      design: true,
+      newJob: false,
+      trial: make(2, 0),
+      jobs: [{ ...make(1, 1), mark: [1, -1, -1], sel: 1, note: { 0: '复核左镜腿弯折角' } }],
+    })
+    let s = JSON.parse(sessionStorage.getItem(key) || 'null') || initial()
+    const esc = (t) =>
+      String(t)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+    const btn = (id, name, style = '', disable = false) =>
+      `<button data-a="${id}" class="${style}" ${disable ? 'disabled' : ''}>${name}</button>`
+    const tag = (t, c = '') => `<span class="tag ${c}">${t}</span>`
+    function current() {
+      return s.design ? s.trial : s.jobs[s.active]
+    }
+    function groups(j) {
+      const g = new Map()
+      j.mark.forEach((n, i) => {
+        if (n === -1) return
+        const id = j.v === 1 ? i : n
+        if (!g.has(id)) g.set(id, { id, part: parts[n], idx: [] })
+        g.get(id).idx.push(i)
+      })
+      return [...g.values()]
+    }
+    function ready(j) {
+      return !j.mark.includes(-1) && groups(j).every((g) => j.note[g.id]?.trim())
+    }
+    function report(j) {
+      return (
+        '# 试戴改进清单 · 第 ' +
+        j.n +
+        ' 轮\n\n' +
+        groups(j)
+          .map(
+            (g) =>
+              '## ' +
+              g.part +
+              ' · ' +
+              g.idx.length +
+              ' 条\n' +
+              j.note[g.id].trim() +
+              '\n' +
+              g.idx.map((i) => '- 访谈 ' + (i + 1) + '「' + examples[j.n][i] + '」').join('\n'),
+          )
+          .join('\n\n')
+      )
+    }
+    function side(j) {
+      if (s.design)
+        return `<h2>定制模式 · 示例对话</h2><small>你提出的改动</small><div class="note">${req}</div>
+<b>定制 AI</b><p>我做了一个可点击的镜架图。前两条来自不同的人，试试把它们都标到鼻托上，然后检查清单。</p>
+${btn('fill', '模拟 AI 标注全部原话', 'wide')}${btn('try', '重置试跑', 'wide text')}<hr>
+<h3>启用 V2 后</h3><p>新工作按部位合并，交付前每个部位需填写一条改进建议。</p><p class="muted">每轮重新选择文字记录。无新增权限。已创建的 V1 工作仍逐条处理。</p>
+${btn('enable', s.v === 2 ? '已启用 V2' : '启用 V2，去新建工作', 'primary wide', s.v === 2 || !ready(j))}<small>${s.v === 2 ? '可从左侧新建第二轮。' : ready(j) ? '示例已通过，试跑数据会留在这里。' : '先完成一次示例标注和改进清单。'}</small>`
+      if (j.done)
+        return (
+          '<h2>已确认清单</h2><p>本次决定和原话已保留。</p>' +
+          btn('download', '下载 Markdown', 'primary wide')
+        )
+      return `<h2>工作 AI · 第 ${j.n} 轮</h2><div class="note">选中访谈 ${j.sel + 1}<br>「${examples[j.n][j.sel]}」</div>
+<p>我可以根据这三条原话标注部位，补上初步建议。你已填写的内容会保留。</p>${btn('fill', '模拟 AI 补齐缺项', 'primary wide')}
+<hr><h3>本轮交付条件</h3><p>${j.mark.includes(-1) ? '○' : '✓'} 每条原话都有对应部位<br>${ready(j) ? '✓' : '○'} ${j.v === 1 ? '每条反馈' : '每个部位'}都有改进建议</p><p class="muted">本轮使用 V${j.v}。工作对话只处理本轮内容。</p>
+${btn('trial', s.v === 1 ? '定制模式 · 试试镜架图' : '查看 V2 试跑', 'wide')}`
+    }
+    function render() {
+      sessionStorage.setItem(key, JSON.stringify(s))
+      const j = current(),
+        quotes = examples[j.n],
+        gg = groups(j)
+      const setup = s.newJob
+      document.querySelector('#root').innerHTML = `
+<header><b>CCLink Studio</b><span class="muted">／ 眼镜研发　／　工作模式</span><span class="sp"></span>${tag('离线原型 · 模拟 AI')}${btn('reset', '重置演示', 'text')}</header>
+<main><nav><h2>试戴反馈复盘</h2><small>当前模式　V${s.v}</small>${btn('trial', '定制模式 · 镜架图', s.design ? 'on' : '')}${btn('new', s.jobs.length === 2 ? '查看第二轮' : '＋ 新建工作', '', s.v < 2)}<hr><small>本项目的工作</small>
+${s.jobs.map((job, i) => btn('job' + i, '第 ' + job.n + ' 轮试戴<small>V' + job.v + ' · ' + (job.done ? '已确认' : job.mark.filter((n) => n !== -1).length + '/3 已标注') + '</small>', !setup && !s.design && s.active === i ? 'on' : '')).join('')}
+<hr><small>示例只保存在当前标签页。可切回第一轮，比较逐条处理与按部位合并的区别。</small></nav>
+${
+  setup
+    ? `<article><h1>新建工作</h1><div class="card"><h2>第 2 轮试戴　${tag('V2')}</h2><p>本次使用以下三份模拟访谈，工作从空白标注开始。</p>${examples[2].map((t, i) => '<div class="line">访谈 ' + (i + 1) + '　' + t + '</div>').join('')}<footer>${btn('trial', '返回试跑')}${btn('start', '使用这 3 份示例新建', 'primary')}</footer></div></article><aside><h2>本轮资料</h2>仅用于第二轮。第一轮和试跑的修改、授权都不会带入。</aside>`
+    : `
+<article><div class="row"><h1>${s.design ? '试跑 · 试戴反馈复盘' : '第 ' + j.n + ' 轮试戴'}</h1>${tag('V' + j.v)}${s.design ? tag('示例数据', 'green') : ''}<span class="sp"></span>${s.design ? btn('job0', '查看 V1 工作') : tag(j.done ? '已确认' : '进行中', 'green')}</div>
+${
+  j.done
+    ? '<div class="card"><pre>' + esc(report(j)) + '</pre></div>'
+    : `
+<section class="card"><div class="row"><b>${j.v === 1 ? '逐条标注' : '镜架标注'}</b><span class="sp"></span><small>选一条原话，再点${j.v === 1 ? '按钮' : '图中部位'}　·　${j.mark.filter((n) => n !== -1).length}/3</small></div>
+${j.v === 2 ? diagram(j) : '<div class="actions" style="margin:15px 0">' + parts.map((part, i) => btn('map' + i, part, j.mark[j.sel] === i ? 'on' : '')).join('') + '</div>'}
+${quotes.map((quote, i) => btn('sel' + i, tag(parts[j.mark[i]] || '待标注', j.mark[i] === -1 ? '' : 'green') + '<small>访谈 0' + (i + 1) + '</small>' + quote, 'pick ' + (j.sel === i ? 'on' : ''))).join('')}
+</section>
+<section class="card"><div class="row"><b>改进清单 · ${gg.length} 项</b><span class="sp"></span><small>${j.v === 1 ? '逐条记录' : '同一部位自动合并'}</small></div>
+${gg.length ? gg.map((g) => `<label><div style="margin:10px 0 4px"><b>${g.part}</b>　来自访谈 ${g.idx.map((i) => '0' + (i + 1)).join('、')}</div><input data-note="${g.id}" value="${esc(j.note[g.id] || '')}" placeholder="填写改进建议"></label>`).join('') : '<p class="muted">标注第一条原话后，会在这里生成清单项。</p>'}
+${!s.design ? '<footer>' + btn('finish', '确认本轮清单', 'primary', !ready(j)) + '</footer>' : ''}</section>`
+}</article>
+<aside>${side(j)}</aside>`
+}</main>`
+    }
+    document.addEventListener('input', (e) => {
+      const k = e.target.dataset.note
+      if (k === undefined) return
+      const j = current()
+      j.note[k] = e.target.value
+      sessionStorage.setItem(key, JSON.stringify(s))
+      const b = document.querySelector('[data-a="' + (s.design ? 'enable' : 'finish') + '"]')
+      b.disabled = !ready(j) || (s.design && s.v === 2)
+    })
+    document.addEventListener('change', (e) => {
+      if (e.target.dataset.note !== undefined) {
+        const tmp = document.createElement('aside')
+        tmp.innerHTML = side(current())
+        for (const tag of ['small', 'p']) {
+          const list = tmp.querySelectorAll(tag)
+          document.querySelectorAll('aside ' + tag).forEach((x, i) => {
+            if (list[i]) x.innerHTML = list[i].innerHTML
+          })
+        }
+      }
+    })
+    document.addEventListener('keydown', (e) => {
+      if (e.target.matches('.pin') && ['Enter', ' '].includes(e.key)) {
+        e.preventDefault()
+        e.target.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      }
+    })
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-a]')?.dataset.a
+      if (!a) return
+      const j = current(),
+        n = Number(a.slice(-1))
+      if (a === 'reset') s = initial()
+      if (a === 'trial') {
+        s.design = true
+        s.newJob = false
+      }
+      if (a === 'try') s.trial = make(2, 0)
+      if (a.startsWith('job')) {
+        s.design = false
+        s.newJob = false
+        s.active = n
+      }
+      if (a.startsWith('sel')) j.sel = n
+      if (a.startsWith('map')) {
+        const old = j.mark[j.sel]
+        if (
+          old !== n &&
+          j.v === 1 &&
+          j.note[j.sel] &&
+          !confirm('改换部位会清空这条改进建议。继续吗？')
+        )
+          return
+        j.mark[j.sel] = n
+        if (old !== n && j.v === 1 && j.note[j.sel]) {
+          j.note[j.sel] = ''
+        }
+
+        if (j.mark.includes(-1)) j.sel = j.mark.indexOf(-1)
+      }
+      if (a === 'fill') {
+        j.mark = j.mark.map((v, i) =>
+          v === -1
+            ? [
+                [0, 0, 2],
+                [1, 1, 4],
+                [3, 0, 0],
+              ][j.n][i]
+            : v,
+        )
+        for (const g of groups(j))
+          if (!j.note[g.id]?.trim())
+            j.note[g.id] =
+              '复核' +
+              g.part +
+              [
+                '接触面积与防滑效果',
+                '弯折角和夹持力',
+                '弯折角和夹持力',
+                '下沿与颧骨间距',
+                '下沿与颧骨间距',
+              ][parts.indexOf(g.part)]
+      }
+      if (a === 'enable' && s.design && ready(j)) {
+        s.v = 2
+        s.newJob = true
+        s.design = false
+      }
+      if (a === 'new' && s.v === 2) {
+        s.design = false
+        s.newJob = s.jobs.length === 1
+        if (!s.newJob) s.active = 1
+      }
+      if (a === 'start' && s.newJob) {
+        s.jobs.push(make(2, 2))
+        s.active = 1
+        s.newJob = false
+      }
+      if (a === 'finish' && !s.design && ready(j)) j.done = true
+      if (a === 'download' && j.done) {
+        const link = document.createElement('a')
+        link.href = URL.createObjectURL(new Blob([report(j)], { type: 'text/markdown' }))
+        link.download = '试戴改进清单-' + j.n + '.md'
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(link.href), 5000)
+        return
+      }
+      render()
+      if (['enable', 'new', 'start', 'trial', 'job0', 'job1', 'finish'].includes(a))
+        window.scrollTo(0, 0)
+    })
+    render()
+  </script>
+</html>

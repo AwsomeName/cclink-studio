@@ -6,7 +6,8 @@ export const hubRepo = z
   .string()
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/(?!\.{1,2}$)[\w.-]{1,100}$/)
 export const hubAction = z.union([
-  z.enum(['read', 'choose', 'refresh']),
+  // Opening may sync automatically. A manual refresh must never contact GitHub.
+  z.enum(['read', 'choose', 'refresh', 'sync']),
   z.object({ connect: hubRepo }).strict(),
 ])
 export const hubImageInput = z

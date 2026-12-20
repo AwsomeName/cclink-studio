@@ -23,6 +23,7 @@
 }
 .hub-sidebar {
   border-right: 1px solid var(--border-color);
+  container-type: inline-size;
 }
 .hub-tree-body {
   flex: 1;
@@ -633,6 +634,50 @@
   font-variant-numeric: tabular-nums;
   margin: 4px 0 8px;
 }
+.hub-categories,
+.hub-product-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.hub-product-options {
+  gap: 3px;
+  margin-top: 8px;
+}
+.hub-categories button,
+.hub-product-options button {
+  padding: 4px 10px;
+  border-radius: 5px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.hub-categories button {
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-color);
+  font-size: 13px;
+  gap: 6px;
+}
+.hub-categories span,
+.hub-product-options button {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.hub-categories button:hover {
+  border-color: var(--text-secondary);
+}
+.hub-categories button[aria-pressed='true'],
+.hub-product-options button[aria-pressed='true'] {
+  color: color-mix(in srgb, var(--hub-blue) 55%, var(--text-active));
+  background: color-mix(in srgb, var(--text-accent) 23%, var(--bg-workbench));
+  border-color: var(--text-accent);
+}
+.hub-board-empty {
+  flex-wrap: wrap;
+  justify-content: center;
+  color: var(--text-secondary);
+  padding: 24px 0;
+}
 .hub-board-filter {
   gap: 14px;
 }
@@ -648,6 +693,7 @@
   border-color: var(--text-accent);
 }
 .hub-board-filter button:last-child,
+.project-hub .hub-clear,
 .hub-card-foot button:last-child,
 .hub-point svg,
 .hub-totals [data-count='todo'] b {
@@ -1000,7 +1046,29 @@ div.hub-feature {
   border-bottom: 1px solid var(--border-color);
 }
 .hub-tools .activity-grid {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.hub-tools .hub-sync:enabled {
+  color: var(--text-accent);
+}
+@container (max-width: 205px) {
+  .hub-tools .activity-grid .activity-bar-icon {
+    padding-inline: 0;
+    font-size: 10px;
+  }
+  .hub-tools .activity-grid:has(.hub-sync[aria-busy='true']) {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) 32px minmax(0, 1fr);
+  }
+  .hub-sidebar .hub-nav header,
+  .hub-sidebar .hub-explorer header {
+    padding-inline: 5px;
+    gap: 1px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .hub-sidebar .hub-nav header > svg {
+    display: none;
+  }
 }
 .hub-tools .activity-bar-icon > svg {
   width: 18px;

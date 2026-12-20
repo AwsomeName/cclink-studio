@@ -94,18 +94,16 @@ export function parseMarkdownEditorDocument(editor: Editor, source: string): JSO
     })
   }
   const repaired = splitTableCellImages(
-    liftParagraphOnlyImages(repairEmptyMarkdownListItems(parsed)),
+    liftParagraphOnlyImages(
+      repairEmptyMarkdownListItems(parsed),
+      Boolean(editor.schema.nodes.inlineImage),
+    ),
   )
   // Editors built without the inline image node (some tests, other surfaces) keep block images.
   return editor.schema.nodes.inlineImage ? inlineParagraphImages(repaired) : repaired
 }
 
-/**
- * After image-only paragraphs became image blocks and table cells were split, an image still
- * inside a paragraph shares its line with text. A block image there is invalid content and
- * breaks every edit of that paragraph, so it becomes the inline image node, which writes the same
- * Markdown back.
- */
+/** Text and same-line image runs both require inline nodes inside a paragraph. */
 export function inlineParagraphImages(document: JSONContent): JSONContent {
   if (!document.content) return { ...document }
   const content = document.content.map((child) => inlineParagraphImages(child))
@@ -161,24 +159,33 @@ export function splitTableCellImages(document: JSONContent, inCell = false): JSO
   return { ...document, content }
 }
 
-/**
- * Images are block nodes, but an image alone in a table cell (or alone on its line) is parsed
- * into a paragraph. That paragraph is invalid content, so any later change to the image, such as
- * a width, throws. A paragraph that holds nothing but images becomes those image blocks; mixed
- * text-and-image paragraphs are left as parsed.
- */
-export function liftParagraphOnlyImages(document: JSONContent): JSONContent {
+/** Keep a single image as a figure. A row of images shares one paragraph, even without
+ * accompanying text. A soft newline in older files still separates rows. */
+export function liftParagraphOnlyImages(document: JSONContent, allowRows = false): JSONContent {
   if (!document.content) return { ...document }
   const content = document.content.flatMap((child): JSONContent[] => {
-    const lifted = liftParagraphOnlyImages(child)
+    const lifted = liftParagraphOnlyImages(child, allowRows)
     if (lifted.type !== 'paragraph' || !lifted.content?.length) return [lifted]
+    if (!lifted.content.every((item) => item.type === 'image' || isBlankText(item))) return [lifted]
     const images = lifted.content.filter((item) => item.type === 'image')
-    const onlyImages =
-      images.length > 0 &&
-      lifted.content.every(
-        (item) => item.type === 'image' || (item.type === 'text' && !item.text?.trim()),
-      )
-    return onlyImages ? images : [lifted]
+    if (!images.length) return [lifted]
+    if (!allowRows || images.length === 1 || TABLE_CELL_TYPES.has(document.type ?? ''))
+      return images
+
+    const rows: JSONContent[] = []
+    let line: JSONContent[] = []
+    function flush() {
+      const pictures = line.filter((item) => item.type === 'image')
+      if (pictures.length > 1) rows.push({ ...lifted, content: line })
+      else rows.push(...pictures)
+      line = []
+    }
+    for (const item of lifted.content) {
+      if (item.text?.includes('\n')) flush()
+      else line.push(item)
+    }
+    flush()
+    return rows
   })
   return { ...document, content }
 }

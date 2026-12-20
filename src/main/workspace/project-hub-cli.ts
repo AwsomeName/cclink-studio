@@ -125,7 +125,7 @@ function requestOnce(
           )
         )
           reason = loginHelp
-        else if (/rate limit|HTTP 429/i.test(stderr)) reason = 'GitHub 限流，请稍后刷新。'
+        else if (/rate limit|HTTP 429/i.test(stderr)) reason = 'GitHub 限流，请稍后同步。'
         else if (/HTTP 40[34]/i.test(stderr)) reason = '请检查当前 gh 账号对汇总仓库的读取权限。'
         if (
           !signal.aborted &&
@@ -171,7 +171,7 @@ export async function hubCliTransport(signal: AbortSignal) {
       if (!account.success)
         throw new HubReadError('GitHub CLI 未返回有效的登录账号，请检查登录或限流状态。')
       if (login !== account.data.data.viewer.login) {
-        throw new HubReadError('GitHub CLI 登录账号已切换，请刷新。')
+        throw new HubReadError('GitHub CLI 登录账号已切换，请重新同步。')
       }
     }
     return result

@@ -173,6 +173,60 @@ describe('Codex lifecycle and authorization', () => {
     messageId: 'f7bd09ac-b7e9-49b8-97ce-083c77f206f3',
     content: '只看登录',
   }
+  it('separates a split last-line prediction from the stream and the completed response', async () => {
+    const { backend, events } = fixture()
+    const publish = vi.fn()
+    const run = backend.sendMessage('test', {
+      interactiveLocalMessage: true,
+      promptSuggestion: { signal: new AbortController().signal, publish },
+    })
+    await started()
+    expect(
+      fake.messages.find((m) => m.method === 'thread/start')?.params.developerInstructions,
+    ).toContain('CCLINK_NEXT')
+    for (const delta of ['第一行', '\n', '第二行\n[[C', 'CLINK_NEXT:', '检查窄屏', ']]', '\n']) {
+      fake.incoming?.({ method: 'item/agentMessage/delta', params: { itemId: 'answer', delta } })
+    }
+    expect(publish).not.toHaveBeenCalled()
+    complete()
+    await run
+    expect(publish).toHaveBeenCalledExactlyOnceWith('检查窄屏')
+    expect(events).toHaveBeenCalledWith(
+      'complete',
+      expect.objectContaining({ result: '第一行\n第二行' }),
+    )
+    expect(JSON.stringify(events.mock.calls)).not.toContain('CCLINK_NEXT')
+    expect(JSON.stringify(events.mock.calls)).not.toContain('检查窄屏')
+    expect(fake.stop).toHaveBeenCalledOnce()
+  })
+  it('strips inherited hint metadata on resume even after suggestions are disabled', async () => {
+    const { backend, events } = fixture()
+    backend.setSessionId('native-thread')
+    const run = backend.sendMessage('test', { interactiveLocalMessage: true })
+    await started()
+    expect(
+      fake.messages.find((m) => m.method === 'thread/resume')?.params.developerInstructions,
+    ).not.toContain('CCLINK_NEXT')
+    fake.incoming?.({
+      method: 'item/agentMessage/delta',
+      params: { itemId: 'a', delta: '正文\n[[CCLINK_NEXT:上轮留下的格式]]' },
+    })
+    complete()
+    await run
+    expect(events).toHaveBeenCalledWith('complete', expect.objectContaining({ result: '正文' }))
+    expect(JSON.stringify(events.mock.calls)).not.toContain('CCLINK_NEXT')
+  })
+  it('does not add prediction instructions when disabled', async () => {
+    const { backend } = fixture()
+    const run = backend.sendMessage('test', { interactiveLocalMessage: true })
+    await started()
+    expect(
+      fake.messages.find((m) => m.method === 'thread/start')?.params.developerInstructions,
+    ).not.toContain('CCLINK_NEXT')
+    complete()
+    await run
+    expect(fake.messages.filter((m) => m.method === 'turn/start')).toHaveLength(1)
+  })
   it('steers the exact interactive turn once, keeping its queue and lifecycle intact', async () => {
     const { backend, events } = fixture()
     const run = backend.sendMessage('test', { runId: 'r', interactiveLocalMessage: true })

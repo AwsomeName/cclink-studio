@@ -596,6 +596,74 @@ describe('on-demand task grants', () => {
     expect(second.signal.aborted).toBe(true)
     expect(runtime.getTask(task.id)?.reobservationRequired).toBe(true)
   })
+  it.each(['dismissed', 'failed', 'timeout'])(
+    'hands off an unexpected dialog (%s)',
+    async (outcome) => {
+      vi.useFakeTimers()
+      try {
+        const { runtime, task, acquire } = setup()
+        const grant = acquire()
+        const dismiss = vi.fn(async () => {
+          if (outcome === 'failed') throw new Error('private dialog text')
+          if (outcome === 'timeout') await new Promise<void>(() => {})
+        })
+        const pending = runtime.handleBackgroundDialog(
+          task.id,
+          grant.signal,
+          grant.isCurrent,
+          dismiss,
+        )
+        expect(dismiss).toHaveBeenCalledOnce()
+        expect(grant.signal.aborted).toBe(false)
+        await vi.advanceTimersByTimeAsync(5000)
+        await pending
+        expect(grant.signal.aborted).toBe(true)
+        expect(runtime.getTask(task.id)).toMatchObject({
+          status: 'paused',
+          reobservationRequired: true,
+          takeoverReason: expect.stringContaining(
+            outcome === 'dismissed' ? '已取消' : '状态未确认',
+          ),
+        })
+        expect(JSON.stringify(runtime.getTask(task.id))).not.toContain('private dialog text')
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+  it.each(['cancel', 'resume', 'rebind', 'session'])(
+    'ignores late dialog completion after %s',
+    async (change) => {
+      const { runtime, task, acquire, controller } = setup()
+      const grant = acquire()
+      let finish!: () => void
+      const current = vi.fn(() => true)
+      const pending = runtime.handleBackgroundDialog(
+        task.id,
+        grant.signal,
+        current,
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve
+          }),
+      )
+      if (change === 'cancel') runtime.cancelTask(task.id)
+      if (change === 'resume') {
+        runtime.pauseTask(task.id)
+        runtime.resumeTask(task.id)
+        acquire()
+      }
+      if (change === 'rebind') current.mockReturnValue(false)
+      if (change === 'session') controller.abort()
+      finish()
+      await pending
+      const stale = vi.fn()
+      await runtime.handleBackgroundDialog(task.id, grant.signal, current, stale)
+      expect(stale).not.toHaveBeenCalled()
+      expect(runtime.getTask(task.id)?.status).toBe(change === 'cancel' ? 'cancelled' : 'running')
+      expect(runtime.getTask(task.id)?.takeoverReason).toBeUndefined()
+    },
+  )
   it.each(['finish', 'fail', 'cancel', 'session', 'tab'] as const)('releases on %s', (reason) => {
     const { runtime, task, controller, acquire } = setup()
     const grant = acquire()

@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Markdown 图片并排 · 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #141516;
+      color: #dadbdd;
+      font:
+        14px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      color-scheme: dark;
+    }
+    main {
+      margin: clamp(12px, 4vw, 54px) auto;
+      width: min(1160px, 94%);
+    }
+    header,
+    nav,
+    footer {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    h1 {
+      font-size: 20px;
+      margin: 0;
+      font-weight: 600;
+    }
+    small,
+    footer,
+    details {
+      color: #afb1b5;
+      font-size: 13px;
+    }
+    nav {
+      background: #222427;
+      border: 1px solid #35373a;
+      gap: 2px;
+      padding: 3px;
+      border-radius: 7px;
+    }
+    button {
+      border: 0;
+      cursor: pointer;
+      color: inherit;
+      font: inherit;
+      background: transparent;
+      border-radius: 4px;
+      padding: 4px 12px;
+      font-size: 13px;
+    }
+    button:hover {
+      background: #33363a;
+    }
+    button[aria-pressed='true'] {
+      background: #154969;
+      color: #ecf7ff;
+    }
+    :focus-visible {
+      outline: 2px solid #70c6ff;
+      outline-offset: 3px;
+    }
+    article {
+      margin: 18px 0 12px;
+      background: #1e1e1e;
+      border: 1px solid #393b3e;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: #262627;
+      border-bottom: 1px solid #343436;
+      font-size: 13px;
+      padding: 0 14px 0 0;
+      color: #bbb;
+    }
+    .tab {
+      padding: 9px 18px;
+      background: #1e1e1e;
+      border-top: 2px solid #279de2;
+      color: #ddd;
+    }
+    .tab b {
+      color: #75b9e4;
+      margin-right: 9px;
+    }
+    output {
+      margin-left: auto;
+      font:
+        12px ui-monospace,
+        monospace;
+    }
+    .bar button {
+      color: #91cffa;
+      padding-inline: 4px;
+    }
+    section {
+      padding: 18px clamp(14px, 2vw, 26px);
+      color: #bfbfbf;
+    }
+    p {
+      margin: 0 0 9px;
+    }
+    .row {
+      display: flex;
+      gap: 16px;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      margin: 16px 0;
+      min-height: 24px;
+      cursor: text;
+    }
+    figure {
+      margin: 0;
+      max-width: 100%;
+      cursor: default;
+      user-select: none;
+    }
+    .media {
+      position: relative;
+    }
+    img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 3px;
+      cursor: pointer;
+    }
+    .selected img {
+      outline: 1.5px solid #149ff1;
+      outline-offset: 1px;
+    }
+    .selected + figure {
+      position: relative;
+    }
+    figcaption {
+      display: flex;
+      gap: 6px;
+      align-items: baseline;
+      justify-content: center;
+      color: #a7a7a7;
+      font-size: 12px;
+      margin-top: 7px;
+      flex-wrap: wrap;
+    }
+    figcaption span {
+      max-width: 100%;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    figcaption small {
+      font-size: 11px;
+      color: #8d959e;
+    }
+    .handle {
+      position: absolute;
+      bottom: -10px;
+      right: -10px;
+      touch-action: none;
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      cursor: nwse-resize;
+      background: transparent;
+    }
+    .handle::after {
+      content: '';
+      display: block;
+      background: #149ff1;
+      border: 1px solid #162c3c;
+      width: 9px;
+      height: 9px;
+      border-radius: 2px;
+      margin: auto;
+    }
+    figure:not(.selected) .handle {
+      display: none;
+    }
+    .row:empty::before {
+      content: '在这里粘贴图片';
+      padding-left: 10px;
+      color: #999;
+      border-left: 2px solid #5abafa;
+    }
+    .row.over {
+      outline: 1px dashed #219fe0;
+      outline-offset: 5px;
+    }
+    footer {
+      gap: 6px;
+      margin-bottom: 16px;
+    }
+    details {
+      border-top: 1px solid #343639;
+      padding: 14px 0;
+      font-size: 13px;
+      color: #b1b4ba;
+    }
+    summary {
+      cursor: pointer;
+      color: #c6cbce;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      color: #adc7de;
+      font-size: 12px;
+      background: #1d2024;
+      padding: 12px;
+      border-radius: 5px;
+    }
+    dialog {
+      padding: 0;
+      border: 0;
+      background: #1e1e1e;
+    }
+    dialog::backdrop {
+      background: #000c;
+    }
+    dialog img {
+      cursor: zoom-out;
+      max-height: 88vh;
+      max-width: 88vw;
+      width: auto;
+      object-fit: contain;
+    }
+    .bar {
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .bar button:first-of-type {
+      margin-left: auto;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    .narrow {
+      max-width: 460px;
+      margin-inline: auto;
+    }
+    #message {
+      color: #a3cfea;
+      min-height: 22px;
+    }
+    #rows:focus {
+      outline: none;
+    }
+    @media (max-width: 620px) {
+      .tab {
+        display: none;
+      }
+      .bar {
+        padding: 6px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div>
+        <small>Markdown 编辑器　/　交互原型</small>
+        <h1>图片并排</h1>
+      </div>
+      <nav aria-label="演示控制">
+        <button id="single">从单图开始</button>
+        <button id="pair" aria-pressed="true">双图示例</button>
+        <button id="narrow" aria-pressed="false">窄窗口</button>
+      </nav>
+    </header>
+    <article>
+      <div class="bar">
+        <span class="tab"><b>M↓</b>工作日志.md</span> <button id="append">＋ 插入示例图</button
+        ><button id="choose">选择图片</button>
+        <input type="file" accept="image/*" multiple hidden />
+        <button id="split">换行 ↵</button><button id="join">合并到上行</button>
+      </div>
+      <section>
+        <p>上午把今天的任务整理了一遍。</p>
+        <p>【10:16】记录一下刚才讨论的排期。</p>
+        <div id="rows" tabindex="0" aria-label="图片编辑区"></div>
+        <p>下午继续整理项目计划。</p>
+      </section>
+    </article>
+    <footer>
+      <div>点图后粘贴或拖入图片，按 Enter 换行。拖右下角调宽，双击看原图。</div>
+      <div id="message" role="status"></div>
+    </footer>
+    <details open>
+      <summary>查看建议保存的 Markdown</summary>
+      <pre></pre>
+      同一行表示并排，空行表示分段。窗口过窄时自动折行，不改保存的宽度。原型只在内存中演示，路径为示例，不写入文件。
+    </details>
+  </main>
+  <dialog aria-label="查看原图"><img alt="原图" /></dialog>
+  <template id="chat"
+    ><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 240" width="560" height="480">
+      <defs>
+        <g id="avatar">
+          <rect width="31" height="31" rx="5" fill="#dbe4df" />
+          <circle cx="22" cy="9" r="4" fill="#f1b35d" />
+          <path d="M0 21L11 10L28 31H5Q0 31 0 26" fill="#548479" />
+          <path d="M10 31L24 16L31 22V26Q31 31 26 31" fill="#225554" />
+        </g>
+      </defs>
+      <rect width="280" height="240" fill="#202020" />
+      <g fill="#44d59b" font-family="PingFang SC, sans-serif" font-size="14">
+        <g transform="translate(0 10)">
+          <use href="#avatar" x="245" y="3" />
+          <rect x="54" width="178" height="37" rx="5" />
+          <path d="M230 13l8 6-8 6Z" />
+          <text x="67" y="24" fill="#122d23">先把本周的进度整理一下</text>
+        </g>
+        <g transform="translate(0 71)">
+          <use href="#avatar" x="245" y="3" />
+          <rect x="96" width="136" height="37" rx="5" />
+          <path d="M230 13l8 6-8 6Z" />
+          <text x="109" y="24" fill="#122d23">下午再过一遍细节</text>
+        </g>
+        <g transform="translate(0 132)">
+          <use href="#avatar" x="245" y="3" />
+          <rect x="82" width="150" height="37" rx="5" />
+          <path d="M230 13l8 6-8 6Z" />
+          <text x="95" y="24" fill="#122d23">记得带上昨天的草图</text>
+        </g>
+        <g transform="translate(0 193)">
+          <use href="#avatar" x="245" y="3" />
+          <rect x="40" width="192" height="37" rx="5" />
+          <path d="M230 13l8 6-8 6Z" />
+          <text x="53" y="24" fill="#122d23">明天上午一起确认最终排期</text>
+        </g>
+      </g>
+    </svg></template
+  >
+  <template id="plan">
+    <svg viewBox="0 0 280 240" width="560" height="480" xmlns="http://www.w3.org/2000/svg">
+      <rect width="280" height="240" fill="#282b30" />
+      <g font-family="PingFang SC,sans-serif" font-size="13" fill="#e5e7ec">
+        <text x="17" y="32" font-size="16" font-weight="600">本周安排</text>
+        <text x="252" y="32" font-size="12" fill="#9faab7" text-anchor="end">2 / 4</text>
+        <rect x="18" y="47" height="4" width="242" fill="#444a54" rx="2" />
+        <rect x="18" y="47" height="4" width="121" fill="#61cfb1" rx="2" />
+        <g fill="#a3aebc">
+          <text x="18" y="83">周一</text>
+          <text x="18" y="124">周二</text>
+          <text x="18" y="165">周三</text>
+          <text x="18" y="206">周四</text>
+        </g>
+        <text x="72" y="83">整理需求与进度</text>
+        <text x="72" y="124">核对设计草图</text>
+        <text x="72" y="165">确认最终排期</text>
+        <text x="72" y="206">同步项目计划</text>
+        <path d="M18 98H260M18 139H260M18 180H260" stroke="#3b4049" />
+        <g fill="#61cfb1">
+          <circle cx="249" cy="78" r="8" />
+          <circle cx="249" cy="119" r="8" />
+        </g>
+        <path d="M245 78l3 3 5-6M245 119l3 3 5-6" stroke="#163e33" fill="none" stroke-width="1.7" />
+        <g stroke="#8d99a9" fill="none">
+          <circle cx="249" cy="160" r="7" />
+          <circle cx="249" cy="201" r="7" />
+        </g>
+      </g>
+    </svg>
+  </template>
+  <script>
+    const get = (s) => document.querySelector(s)
+    const rows = get('#rows'),
+      viewer = get('dialog')
+    const sample = (id) => ({
+      src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(get('#' + id).innerHTML.trim()),
+      name: id === 'chat' ? '排期讨论.png' : '本周安排.png',
+      width: 280,
+    })
+    let groups,
+      active,
+      selected,
+      drag,
+      assets = [],
+      serial = 0
+    function reset(count) {
+      assets.forEach((url) => URL.revokeObjectURL(url))
+      assets = []
+      groups = [[sample('chat'), sample('plan')].slice(0, count)]
+      active = 0
+      selected = groups[0].at(-1)
+      get('#single').ariaPressed = String(count === 1)
+      get('#pair').ariaPressed = String(count === 2)
+      render()
+    }
+    function reflect() {
+      const group = groups[active]
+      get('#split').disabled = !group.length || !selected
+      get('#join').disabled = !active
+      get('#message').textContent = !selected ? '下一张将另起一行' : '下一张将插在所选图片右侧'
+      get('pre').textContent = groups
+        .map((line) =>
+          line
+            .map(
+              (item) =>
+                '<img src="assets/' +
+                item.name
+                  .replaceAll('&', '&amp;')
+                  .replaceAll('"', '&quot;')
+                  .replaceAll('<', '&lt;')
+                  .replaceAll('>', '&gt;') +
+                '" alt="" width="' +
+                item.width +
+                '">',
+            )
+            .join(' '),
+        )
+        .join('\n\n')
+      for (const fig of rows.querySelectorAll('figure')) {
+        fig.classList.toggle('selected', fig.item === selected)
+        fig.style.width = fig.item.width + 'px'
+        fig.querySelector('small').textContent = fig.item.width + ' px'
+      }
+    }
+    function pick(index, item) {
+      active = index
+      selected = item
+      rows.focus({ preventScroll: true })
+      reflect()
+    }
+    function render() {
+      rows.replaceChildren()
+      groups.forEach((line, index) => {
+        const row = document.createElement('div')
+        row.className = 'row'
+        row.onpointerdown = (e) => {
+          if (e.target === row) pick(index, line.at(-1))
+        }
+        row.ondragover = (e) => {
+          e.preventDefault()
+          row.classList.add('over')
+        }
+        row.ondragleave = () => row.classList.remove('over')
+        row.ondrop = (e) => {
+          e.preventDefault()
+          row.classList.remove('over')
+          pick(index, e.target.closest('figure')?.item || line.at(-1))
+          addFiles(e.dataTransfer.files)
+        }
+        line.forEach((item) => {
+          const fig = document.createElement('figure')
+          fig.item = item
+          fig.innerHTML =
+            '<div class="media"><img draggable="false"><button class="handle" aria-label="调整宽度"></button></div><figcaption><span></span><small></small></figcaption>'
+          const img = fig.querySelector('img'),
+            handle = fig.querySelector('button')
+          fig.querySelector('span').textContent = img.alt = item.name
+          img.src = item.src
+          fig.onpointerdown = () => pick(index, item)
+          img.ondblclick = () => {
+            get('dialog img').src = item.src
+            viewer.showModal()
+          }
+          handle.onpointerdown = (e) => {
+            if (e.button !== 0 || drag) return
+            e.preventDefault()
+            handle.setPointerCapture(e.pointerId)
+            drag = {
+              x: e.clientX,
+              width: img.getBoundingClientRect().width,
+              prev: item.width,
+              id: e.pointerId,
+            }
+          }
+          handle.onpointermove = (e) => {
+            if (drag?.id !== e.pointerId) return
+            item.width = Math.max(
+              48,
+              Math.min(4096, row.clientWidth, Math.round(drag.width + e.clientX - drag.x)),
+            )
+            reflect()
+          }
+          handle.onpointercancel = () => {
+            if (drag) {
+              item.width = drag.prev
+              reflect()
+            }
+          }
+          handle.onlostpointercapture = () => {
+            drag = null
+          }
+          row.append(fig)
+        })
+        rows.append(row)
+      })
+      pick(active, selected)
+    }
+    function insert(items) {
+      if (!items.length) return
+      const line = groups[active]
+      line.splice(line.indexOf(selected) + 1, 0, ...items)
+      selected = items.at(-1)
+      get('#single').ariaPressed = get('#pair').ariaPressed = 'false'
+      render()
+    }
+    function addFiles(files) {
+      insert(
+        [...files]
+          .filter((f) => f.type.startsWith('image/'))
+          .map((f) => {
+            const src = URL.createObjectURL(f)
+            assets.push(src)
+            return { src, width: 280, name: ++serial + '-' + f.name }
+          }),
+      )
+    }
+    function split() {
+      if (!selected) return
+      const line = groups[active],
+        rest = line.splice(line.indexOf(selected) + 1)
+      if (rest.length || groups[active + 1]?.length !== 0) groups.splice(active + 1, 0, rest)
+      selected = groups[++active][0]
+      render()
+    }
+    function join() {
+      if (!active) return
+      const line = groups.splice(active, 1)[0]
+      groups[--active].push(...line)
+      selected = line[0] || groups[active].at(-1)
+      render()
+    }
+    rows.onkeydown = (e) => {
+      if (e.target !== rows) return
+      const i = groups[active].indexOf(selected)
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        split()
+      }
+      if (e.key === 'Backspace' && active && i <= 0) {
+        e.preventDefault()
+        join()
+      }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const next = groups[active][i + (e.key === 'ArrowLeft' ? -1 : 1)]
+        if (next) pick(active, next)
+      }
+    }
+    document.onpaste = (e) => {
+      if (!viewer.open && e.clipboardData.files.length) {
+        e.preventDefault()
+        addFiles(e.clipboardData.files)
+      }
+    }
+    get('#choose').onclick = () => get('input').click()
+    get('input').onchange = (e) => {
+      addFiles(e.target.files)
+      e.target.value = ''
+    }
+    get('#append').onclick = () =>
+      insert([sample(selected?.name === '本周安排.png' ? 'chat' : 'plan')])
+    get('#split').onclick = split
+    get('#join').onclick = join
+    get('#single').onclick = () => reset(1)
+    get('#pair').onclick = () => reset(2)
+    get('#narrow').onclick = (e) => {
+      e.target.ariaPressed = String(get('article').classList.toggle('narrow'))
+      rows.focus({ preventScroll: true })
+    }
+    viewer.onclick = () => viewer.close()
+    reset(2)
+  </script>
+</html>

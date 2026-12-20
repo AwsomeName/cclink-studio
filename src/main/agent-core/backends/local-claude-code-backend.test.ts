@@ -424,6 +424,43 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
   const flushEvents = async () => {
     for (let i = 0; i < 10; i++) await Promise.resolve()
   }
+  it.each(['own-login', 'studio-api-key'] as const)(
+    'accepts one matching post-result hint with %s',
+    async (credentialMode) => {
+      const query = createDeferredQuery()
+      queryMock.mockReturnValueOnce(query)
+      const { backend, releaseToolSession } = createBackendFixture(
+        undefined,
+        undefined,
+        undefined,
+        { credentialMode },
+      )
+      const events = vi.fn()
+      backend.onEvent(events)
+      const publish = vi.fn()
+      await backend.sendMessage('test', {
+        interactiveLocalMessage: true,
+        promptSuggestion: { signal: new AbortController().signal, publish },
+      })
+      expect(getLastQueryParams().options.promptSuggestions).toBe(true)
+      query.release({ type: 'system', subtype: 'init', session_id: 's' })
+      await flushEvents()
+      query.release({ type: 'result', subtype: 'success', is_error: false, session_id: 's' })
+      await flushEvents()
+      expect(events).toHaveBeenCalledWith('complete', expect.anything())
+      expect(backend.getStatus().connected).toBe(false)
+      expect(releaseToolSession).toHaveBeenCalled()
+      query.release({ type: 'prompt_suggestion', session_id: 'other', suggestion: '忽略' })
+      await flushEvents()
+      expect(publish).not.toHaveBeenCalled()
+      query.release({ type: 'prompt_suggestion', session_id: 's', suggestion: '补充测试' })
+      await flushEvents()
+      expect(publish).toHaveBeenCalledExactlyOnceWith('补充测试')
+      expect(query.close).toHaveBeenCalledOnce()
+      await backend.destroy()
+    },
+  )
+
   async function startSupplementQuery(capabilities = ['msg_lifecycle_v1']) {
     const deferred = createDeferredQuery()
     queryMock.mockReturnValueOnce(deferred)

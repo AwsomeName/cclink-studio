@@ -100,7 +100,7 @@ async function exercise(runtime) {
   const seed = MODE === 'seed'
   const legacy = seed || MODE === 'rollback'
   const installed = process.env.INSTALLED === '1'
-  const broken = MODE === 'missing' || MODE === 'incompatible'
+  const broken = ['missing', 'incompatible', 'incompatible-dialog'].includes(MODE)
   assert.equal(app.getPath('userData'), PROFILE)
   assert.equal(app.isPackaged, MODE === 'packaged' || broken || installed)
   if (app.isPackaged)
@@ -371,7 +371,52 @@ async function exercise(runtime) {
       )
       assert.equal(webContents.getFocusedWebContents(), beforeFocus)
       assert.equal(manager.getActiveViewId(), beforeActive)
+      if (!installed) {
+        await wc.executeJavaScript(`(() => {
+          const button = document.createElement('button')
+          button.textContent = 'Details'
+          button.id = 'question'
+          button.style.cssText = 'position:fixed;left:20px;top:60px;z-index:10000'
+          button.onclick = () => { window.answer = confirm('offline') }
+          document.body.append(button)
+        })()`)
+        let blurred = false
+        const onBlur = () => {
+          blurred = true
+        }
+        host.on('blur', onBlur)
+        try {
+          await assert.rejects(call('click', { selector: '#question' }), /结果未知/)
+        } finally {
+          host.off('blur', onBlur)
+        }
+        assert.equal(await wc.executeJavaScript('window.answer'), false)
+        assert.equal(tasks.getTask(task.id).status, 'paused')
+        assert(!blurred, 'background dialog took window focus')
+        assert.equal(webContents.getFocusedWebContents()?.id, beforeFocus?.id)
+        assert.equal(manager.getActiveViewId(), beforeActive)
+        idle()
+      }
       await show()
+      if (!installed) {
+        const ui = (code) => host.webContents.executeJavaScript(code)
+        await wait(
+          () => ui('!!document.querySelector(".browser-task-controls.paused .task-info")'),
+          'no paused task control',
+        )
+        await ui('document.querySelector(".browser-task-controls.paused .task-info").click()')
+        await wait(
+          () =>
+            ui(
+              'document.querySelector(".browser-action-panel")?.innerText.includes("已取消后台网页对话框")',
+            ),
+          'no dialog handoff reason',
+        )
+        await ui('document.querySelector(".browser-action-footer button:last-child").click()')
+        await wait(() => tasks.getTask(task.id).status === 'running', 'handoff not resumed')
+        assert.equal((await call('input_value', { selector: '#field' })).value, 'offline')
+        console.log('STAGE6 background dialog, visible reason, resumed observation')
+      }
       const binding = bridge.getGrantedViewBinding(tabId, tasks.getTaskAutomationSignal(task.id))
       wc.debugger.detach()
       await wait(() => binding.page.isClosed(), 'unexpected detach not observed')
@@ -779,6 +824,11 @@ async function run() {
         'incompatible',
         'const SUPPORTED_VERSION = "1.60.0"',
         'const SUPPORTED_VERSION = "0.0.0-fixture"',
+      ],
+      [
+        'incompatible-dialog',
+        'const SUPPORTED_DIALOG_ELECTRON = "43.1.1"',
+        'const SUPPORTED_DIALOG_ELECTRON = "0.0.0-fixture"',
       ],
     ]) {
       assert.equal(normal.split(marker).length, 2)

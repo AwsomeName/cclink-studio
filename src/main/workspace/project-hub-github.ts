@@ -63,7 +63,7 @@ export function githubTransport(token: string, signal: AbortSignal): HubTranspor
       await result.body?.cancel()
       if (result.status === 401) throw new HubReadError('GitHub 认证已失效。' + needToken)
       if (result.status === 429 || result.headers.get('x-ratelimit-remaining') === '0')
-        throw new HubReadError('GitHub 限流，请稍后刷新。')
+        throw new HubReadError('GitHub 限流，请稍后同步。')
       throw new HubReadError(
         'GitHub 读取失败（HTTP ' + result.status + '），请核对仓库地址与读取权限。',
       )
@@ -90,7 +90,7 @@ async function query(api: HubTransport, fields: string) {
     await api('graphql', 'query StudioBoard{viewer{login} ' + fields + '}'),
   )
   if (result.errors?.some((e) => e.type === 'RATE_LIMITED'))
-    throw new HubReadError('GitHub 限流，请稍后刷新。')
+    throw new HubReadError('GitHub 限流，请稍后同步。')
   return result.data ?? {}
 }
 function history(repo: string, input: unknown): HubHistory {

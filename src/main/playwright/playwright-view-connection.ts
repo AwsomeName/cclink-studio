@@ -1,4 +1,5 @@
 import { keepViewRendering } from '../browser/browser-view-rendering'
+import { scopeViewDialogs } from './electron-view-dialog'
 import { pendingDebuggerAccess, registerViewDebugger } from '../browser/browser-debugger-access'
 import type { WebContents } from 'electron'
 import type { Browser, Page } from 'playwright-core'
@@ -14,6 +15,9 @@ export interface PlaywrightViewTarget {
   readonly contents: WebContents
   readonly signal: AbortSignal
   readonly isCurrent: () => boolean
+  /** Only the view owner can decide whether a native dialog is unattended. */
+  readonly isBackgroundTask?: () => boolean
+  readonly onUnhandledDialog?: (dismiss: () => Promise<void>) => void
 }
 
 // One existing page and only its Chromium iframe sessions. No browser-wide
@@ -71,6 +75,7 @@ class SingleViewTransport implements ViewTransport {
   private readonly releaseRendering: () => void
   private readonly unregister: () => void
   private readonly frameParents = new Map<string, string>()
+  dialogs?: ReturnType<typeof scopeViewDialogs>
 
   constructor(private readonly target: PlaywrightViewTarget) {
     const wc = target.contents
@@ -104,6 +109,7 @@ class SingleViewTransport implements ViewTransport {
       this.close()
       return
     }
+    if (method === 'Page.javascriptDialogClosed') this.dialogs?.closed()
     const parent = sessionId || 'view'
     const { sessionId: child, targetInfo } = params as {
       sessionId?: string
@@ -156,6 +162,8 @@ class SingleViewTransport implements ViewTransport {
     this.debugger.removeListener('message', this.forward)
     this.debugger.removeListener('detach', this.lost)
     try {
+      this.dialogs?.dispose()
+      this.dialogs = undefined
       if (detach && !contents.isDestroyed() && this.debugger.isAttached()) this.debugger.detach()
     } finally {
       try {
@@ -278,6 +286,10 @@ export class PlaywrightViewConnection {
     return this.transport?.valid() === true
   }
 
+  get backgroundDialogPending(): boolean {
+    return this.transport?.dialogs?.pending === true
+  }
+
   acquire(): Promise<Page> {
     if (this.closing || this.target.signal.aborted)
       return Promise.reject(new Error('网页连接已释放'))
@@ -331,6 +343,12 @@ export class PlaywrightViewConnection {
       transport.assertCurrent()
       const pages = browser.contexts().flatMap((context) => context.pages())
       if (pages.length !== 1 || pages[0].isClosed()) throw new Error('未取得唯一目标页')
+      const { isBackgroundTask } = this.target
+      if (isBackgroundTask)
+        transport.dialogs = scopeViewDialogs(
+          contents,
+          () => transport.valid() && isBackgroundTask(),
+        )
       return pages[0]
     } catch (e) {
       transport.close()

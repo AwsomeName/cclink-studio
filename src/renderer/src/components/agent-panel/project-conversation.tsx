@@ -35,6 +35,7 @@ import {
 type FollowUpTarget = Parameters<typeof followUpButtons>[0]
 type InputFacts = Pick<
   AgentPanelComposerModel,
+  | 'suggestionSource'
   | 'value'
   | 'onChange'
   | 'onSubmit'
@@ -343,6 +344,20 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
   const composer: AgentPanelComposerModel = {
     ...presentation,
     commandTarget: target,
+    suggestionSource: input.suggestionSource,
+    suggestionBlocked:
+      !input.available ||
+      Boolean(
+        session.permissions.length ||
+        pendingQuestion ||
+        input.reply ||
+        input.compacting ||
+        input.stopping ||
+        input.queue?.items.length ||
+        input.queue?.pauseReason ||
+        preparation.busy ||
+        input.directSending,
+      ),
     reviewConversationId: input.reviewConversationId,
     toolbar: {
       ...toolbar,

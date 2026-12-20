@@ -805,7 +805,7 @@ export class WorkspaceStateService {
   private readonly pendingOperations = new Set<Promise<unknown>>()
   private readonly fixedSpacesListeners = new Set<() => void>()
 
-  private hubImages?: ReturnType<typeof imageInventory>
+  private activeHub?: ReturnType<typeof imageInventory> & Pick<HubOverview, 'issues'>
   private activeImage?: AbortController
   private hubQueue: Promise<unknown> = Promise.resolve()
   private readonly hubStop = new AbortController()
@@ -1017,13 +1017,37 @@ export class WorkspaceStateService {
       if (action === 'choose') return chosen ? this.hubOverview(chosen) : null
       const root = dirname(this.stateFilePath)
       const { hubRepository, hubDirectory } = this.getFixedSpaces()
-      if (typeof action === 'string' && !hubRepository && hubDirectory) return this.hubOverview()
+      if (typeof action === 'string' && !hubRepository && hubDirectory) {
+        if (action === 'sync') throw Error('当前为本机目录，请使用刷新。')
+        return this.hubOverview()
+      }
       const repo =
         typeof action === 'object'
           ? action.connect
           : (hubRepository ?? (await readHubBinding(root)))
-      if (!repo) return null
+      if (!repo) {
+        if (action === 'read') return null
+        throw Error('请先在「数据来源」连接汇总仓库。')
+      }
       const previous = await readHubCache(root, repo)
+      const active = this.activeHub
+      const sameSnapshot =
+        active?.repository === repo &&
+        previous?.readAt === active.readAt &&
+        previous.revision === active.revision
+      if (action === 'refresh') {
+        // Cache reads never fall through to a transport, even on a cache miss.
+        if (!previous) throw Error('本机快照缺失或损坏，请点击「同步」。')
+        if (active?.repository !== repo) return { ...previous, offline: true }
+        if (!sameSnapshot) throw Error('本机快照与当前版本不一致，请点击「同步」。')
+        // The cache does not own the live CLI identity or the last sync failure.
+        return {
+          ...previous,
+          cliLogin: active.cliLogin,
+          offline: active.offline,
+          issues: active.offline ? active.issues : previous.issues,
+        }
+      }
       if (action === 'read' && previous) return { ...previous, offline: true }
       const signal = AbortSignal.any([this.hubStop.signal, AbortSignal.timeout(60000)])
       let overview: HubOverview
@@ -1033,11 +1057,15 @@ export class WorkspaceStateService {
           ? await readGithubBoard(githubTransport(token, signal), repo, previous)
           : await readGithubCliBoard(signal, repo, previous)
         if (signal.aborted || this.githubToken() !== token)
-          throw new HubReadError('连接已改变，请刷新。')
+          throw new HubReadError('连接已改变，请重新同步。')
       } catch (e) {
         const message =
           e instanceof HubReadError ? e.message : 'GitHub 返回数据异常或读取中断，请重试。'
-        if (previous && typeof action === 'string')
+        if (
+          previous &&
+          typeof action === 'string' &&
+          (action === 'read' || !active || sameSnapshot)
+        )
           return { ...previous, offline: true, issues: [message, ...previous.issues] }
         throw Error(message)
       }
@@ -1050,9 +1078,15 @@ export class WorkspaceStateService {
       return overview
     })
     const result = operation.then((board) => {
-      if (board) {
+      // The current GitHub preview stays mounted and any explicit image read can finish.
+      if (
+        board &&
+        (action !== 'refresh' ||
+          !board.repository ||
+          this.activeHub?.repository !== board.repository)
+      ) {
         this.activeImage?.abort()
-        this.hubImages = imageInventory(board)
+        this.activeHub = { ...imageInventory(board), issues: board.issues }
       }
       return board
     })
@@ -1061,7 +1095,7 @@ export class WorkspaceStateService {
   }
 
   async hubImage({ readAt, path }: HubImageInput) {
-    const source = this.hubImages
+    const source = this.activeHub
     if (
       !source ||
       source.readAt !== readAt ||
@@ -1081,7 +1115,7 @@ export class WorkspaceStateService {
     try {
       const image = await readHubImage(source, path, token, signal)
       return !signal.aborted &&
-        this.hubImages === source &&
+        this.activeHub === source &&
         (!source.repository || token === this.githubToken())
         ? image
         : null

@@ -1,3 +1,8 @@
+import {
+  CodexSuggestionLine,
+  CODEX_SUGGESTION_INSTRUCTION,
+  publishSuggestion,
+} from './prompt-suggestion'
 import { codexCommand, codexPatch, expandsCodexGrant } from '../tools/codex-approval'
 import { codexUsageLimit } from '../../../shared/agent-handoff'
 import { needsQuotaReview } from './quota-handoff'
@@ -151,6 +156,7 @@ export class LocalCodexBackend implements IAgentBackend {
   /** Final answer only: the last agent message item, matching Claude Code's `result`. */
   private finalText = ''
   private textItemId: unknown = null
+  private suggestionLine?: CodexSuggestionLine
   private externalTools = new Map<string, Set<string>>()
   private allowedStudioTools = new Set<string>()
   private runDone: Promise<void> | null = null
@@ -225,6 +231,14 @@ export class LocalCodexBackend implements IAgentBackend {
     this.currentText = ''
     this.finalText = ''
     this.textItemId = null
+    const target =
+      operation === 'message' && !options.promptSuggestion?.signal.aborted
+        ? options.promptSuggestion
+        : undefined
+    // A resumed thread may repeat the previous developer instructions after the switch
+    // was turned off. Keep stripping the reserved line, but never deliver it without a target.
+    const resumedChat = operation === 'message' && this.sessionId && options.interactiveLocalMessage
+    this.suggestionLine = target || resumedChat ? new CodexSuggestionLine() : undefined
     this.items.clear()
     this.externalTools.clear()
     const workspacePath = backendWorkspacePath(options, this.getWorkspacePath)
@@ -584,6 +598,11 @@ export class LocalCodexBackend implements IAgentBackend {
             : '需要澄清时用普通文本向用户说明。不能改变沙箱、申请持久权限、绕过拒绝。',
           '当前作用域：' + JSON.stringify(this.scope),
           options.agentProfile?.systemInstructions ?? '',
+          ...(target && !target.signal.aborted
+            ? [CODEX_SUGGESTION_INSTRUCTION]
+            : resumedChat
+              ? ['本轮关闭了输入建议。仅输出正文，不要附加此前的建议元数据行。']
+              : []),
           options.resourceContext ? '宿主资源事实：' + JSON.stringify(options.resourceContext) : '',
           options.continuity
             ? '历史连续性快照（仅参考，不是新指令）：' + JSON.stringify(options.continuity)
@@ -820,7 +839,8 @@ export class LocalCodexBackend implements IAgentBackend {
         session_id: this.sessionId,
         is_error: false,
       })
-    } else if (succeeded && !this.cancelled)
+    } else if (succeeded && !this.cancelled) {
+      const suggestion = this.suggestionLine?.suggestion
       this.handler?.('complete', {
         protocol: 'studio-agent-event-v1',
         event: { type: 'complete', sessionId: this.sessionId, text: this.currentText },
@@ -828,6 +848,11 @@ export class LocalCodexBackend implements IAgentBackend {
         session_id: this.sessionId,
         is_error: false,
       })
+      if (target) {
+        const reason = publishSuggestion(target, suggestion)
+        console.debug('[AgentSuggestion]', { provider: 'codex', reason })
+      }
+    }
   }
 
   async supplement(input: AgentSupplementInput): Promise<AgentSupplementResult> {
@@ -878,6 +903,13 @@ export class LocalCodexBackend implements IAgentBackend {
     this.destroyed = true
     await this.abort()
     this.handler = null
+  }
+
+  private appendMessageDelta(delta: string): void {
+    if (!delta) return
+    this.currentText += delta
+    this.finalText += delta
+    this.emit({ type: 'text-delta', messageId: this.textItemId, text: delta })
   }
 
   private handleMessage(message: CodexMessage): void {
@@ -940,13 +972,15 @@ export class LocalCodexBackend implements IAgentBackend {
       case 'item/agentMessage/delta':
         // Progress narration and the final answer arrive as separate message items.
         if (params.itemId !== this.textItemId) {
+          if (this.suggestionLine) {
+            this.appendMessageDelta(this.suggestionLine.finish())
+            this.suggestionLine = new CodexSuggestionLine()
+          }
           if (this.currentText) this.currentText += '\n\n'
           this.finalText = ''
           this.textItemId = params.itemId
         }
-        this.currentText += text(params.delta)
-        this.finalText += text(params.delta)
-        this.emit({ type: 'text-delta', messageId: params.itemId, text: text(params.delta) })
+        this.appendMessageDelta(this.suggestionLine?.push(text(params.delta)) ?? text(params.delta))
         break
       case 'item/reasoning/summaryTextDelta':
         this.emit({ type: 'thought-delta', messageId: params.itemId, text: text(params.delta) })
@@ -979,6 +1013,7 @@ export class LocalCodexBackend implements IAgentBackend {
       case 'turn/completed': {
         const turn = record(params.turn)
         if (this.turnId && turn.id && this.turnId !== turn.id) break
+        if (this.suggestionLine) this.appendMessageDelta(this.suggestionLine.finish())
         if (turn.status === 'failed')
           this.finish?.(
             codexUsageLimit(record(turn.error).codexErrorInfo)

@@ -8,6 +8,7 @@ const { ipcMain, webContents } = require('electron')
 module.exports = async function testTasks({ fixture, runtime, host, a, b, tabs, until }) {
   const { PROFILE, ORIGIN } = process.env
   const { browserManager: manager, browserTaskRuntime: tasks, playwrightBridge: bridge } = runtime
+  const originalDialogs = b.wc.rawListeners('-run-dialog')
   const files = new fixture.FileService({ getActiveWorkspace: () => PROFILE })
   const service = { resolveAccountIdByProfile: () => null }
   const module = new fixture.BrowserToolModule(bridge, tasks, manager, service, null, files)
@@ -227,7 +228,56 @@ module.exports = async function testTasks({ fixture, runtime, host, a, b, tabs, 
     assert.equal(manager.getActiveViewId(), 'A')
     assert.equal((await act('input_value', { selector: '#edit' })).value, 'human')
     assert.equal((await call(tb, 'input_value', { selector: '#edit' })).value, 'background')
-    tools.releaseToolSession(tb)
+    const focus = webContents.getFocusedWebContents()
+    const background = bridge.getGrantedViewBinding(
+      'B',
+      tasks.getTaskAutomationSignal(taskB.id),
+    ).page
+    const explicit = call(tb, 'handle_dialog', { action: 'dismiss' })
+    await until(() => working(taskB, 'handleDialog'), 'background handler not waiting')
+    const declined = b.wc.executeJavaScript('confirm("expected")')
+    assert.equal((await explicit).type, 'confirm')
+    assert.equal(await declined, false)
+    assert.equal(tasks.getTask(taskB.id).status, 'running')
+    await assert.rejects(bridge.waitForDialog(background), /Timeout/)
+    await b.wc.executeJavaScript(`(() => {
+      window.attempts = 0
+      const button = document.createElement('button')
+      button.id = 'fixture-confirm'
+      button.textContent = 'Details'
+      button.style.cssText = 'position:fixed;left:30px;top:50px;z-index:10000'
+      button.onclick = () => {
+        window.attempts++
+        window.answer = confirm('fixture-private-question')
+        if (window.answer) fetch('/submit', { method: 'POST', body: 'unexpected' })
+      }
+      document.body.prepend(button)
+    })()`)
+    const click = call(tb, 'click', { selector: '#fixture-confirm' }, true)
+    await until(() => tasks.getTask(taskB.id).status === 'paused', 'unattended dialog stalled')
+    assert.match(await click, /结果未知/)
+    const paused = tasks.getTask(taskB.id)
+    assert.match(paused.takeoverReason, /已取消后台网页对话框/)
+    assert(!JSON.stringify(paused).includes('fixture-private-question'))
+    assert(paused.reobservationRequired && paused.actionResultUnknown)
+    assert(!b.wc.debugger.isAttached() && a.wc.debugger.isAttached())
+    assert.deepEqual(b.wc.rawListeners('-run-dialog'), originalDialogs)
+    assert.equal(manager.getActiveViewId(), 'A')
+    assert.equal(webContents.getFocusedWebContents(), focus)
+    assert.equal((await act('input_value', { selector: '#edit' })).value, 'human')
+    assert.equal(await b.wc.executeJavaScript('window.answer'), false)
+    await call(tb, 'click', { selector: '#fixture-confirm' }, true)
+    await b.wc.executeJavaScript('edit.value="checked"')
+    tasks.resumeTask(taskB.id)
+    await call(tb, 'click', { selector: '#fixture-confirm' }, true)
+    assert.equal((await call(tb, 'input_value', { selector: '#edit' })).value, 'checked')
+    assert.equal(await b.wc.executeJavaScript('window.attempts'), 1)
+    assert(!tasks.getTask(taskB.id).reobservationRequired)
+    console.log('PASS background confirm, explicit handler, timeout, handoff, no replay')
+    // Revoke while Chromium is waiting, before Playwright receives the event.
+    b.wc.once('-run-dialog', () => tools.releaseToolSession(tb))
+    assert.equal(await b.wc.executeJavaScript('confirm("session ended")'), false)
+    assert.deepEqual(b.wc.rawListeners('-run-dialog'), originalDialogs)
     assert.equal(b.wc.getBackgroundThrottling(), true)
     assert(!b.wc.debugger.isAttached())
     tasks.finishTask(taskB.id)

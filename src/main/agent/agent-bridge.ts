@@ -48,6 +48,7 @@ import { buildAgentResourceContext } from './resource-context'
 import { isOwnerConversationId } from '../../shared/owner/profile'
 import { workspaceRefKey } from '../../shared/workspace-ref'
 import type {
+  AgentPromptSuggestion,
   AgentAbortResult,
   AgentCompactConversationPayload,
   AgentContextUsageSnapshot,
@@ -620,6 +621,21 @@ export class AgentBridge {
           ...sendPlan.options,
           ...(context?.interactiveLocalMessage && !context.automaticRuntime
             ? { interactiveLocalMessage: true }
+            : {}),
+          ...(context?.interactiveLocalMessage &&
+          !context.automaticRuntime &&
+          context.workspaceRef?.kind === 'local' &&
+          workspaceKey &&
+          ordinaryAgentChat(conversationId) &&
+          !workTask &&
+          !ownerSession &&
+          !context.articlePublishingPolicy &&
+          !context.imageResearchPolicy &&
+          !context.disableBuiltinTools &&
+          !browserTask &&
+          ['codex', 'claude-code', 'claude-local'].includes(effectiveRuntime.kind) &&
+          settings.promptSuggestions !== false
+            ? { promptSuggestion: this.promptSuggestionFor(conversationId, runId, workspaceKey) }
             : {}),
           agentGoal: message,
           ownerSession,
@@ -1650,6 +1666,47 @@ export class AgentBridge {
     this.conversationFileScopes.clear()
     this.cancellingRuns.clear()
     this.trustedClaudeSessions.clear()
+  }
+
+  private suggestionLifetime = new AbortController()
+
+  invalidatePromptSuggestions(): void {
+    this.suggestionLifetime.abort()
+    this.suggestionLifetime = new AbortController()
+  }
+
+  private promptSuggestionFor(
+    conversationId: string,
+    runId: string,
+    workspaceKey: string,
+  ): NonNullable<AgentSendOptions['promptSuggestion']> {
+    const { signal } = this.suggestionLifetime
+    return {
+      signal,
+      publish: (suggestion) => {
+        const run = this.runtimeStateStore.getRun(conversationId, runId)
+        if (
+          signal.aborted ||
+          run?.status !== 'succeeded' ||
+          run.workspaceKey !== workspaceKey ||
+          this.runtimeStateStore.latestRunId(conversationId) !== runId ||
+          this.conversationWorkspaceKeys.get(conversationId) !== workspaceKey ||
+          this.rendererSuppressedConversationIds.has(conversationId) ||
+          this.deps.getSettingsSnapshot?.().promptSuggestions === false ||
+          !this.mainWindow ||
+          this.mainWindow.isDestroyed()
+        )
+          return
+        // Never route a post-result hint through the active run or the transcript.
+        this.mainWindow.webContents.send(agentIpcEvents.stream, {
+          type: 'prompt_suggestion',
+          conversationId,
+          runId,
+          workspaceKey,
+          suggestion,
+        } satisfies AgentPromptSuggestion)
+      },
+    }
   }
 
   private handleRuntimeEvent(event: AgentRuntimeEvent): void {

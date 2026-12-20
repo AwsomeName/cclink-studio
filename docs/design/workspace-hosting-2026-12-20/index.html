@@ -1,0 +1,1087 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+    />
+    <title>项目托管 · Studio 交互原型</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: dark;
+        --bg: #1e1f21;
+        --pane: #252628;
+        --line: #383a3e;
+        --ink: #e9eaec;
+        --quiet: #a0a4ac;
+        --blue: #78bcff;
+        --green: #65d7a3;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: var(--bg);
+        font:
+          13px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          sans-serif;
+      }
+      button,
+      select,
+      input {
+        font: inherit;
+        color: inherit;
+        border: 1px solid #44474c;
+        background: #303236;
+        padding: 5px 12px;
+        border-radius: 6px;
+      }
+      button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        white-space: nowrap;
+        cursor: pointer;
+      }
+      button:hover {
+        filter: brightness(1.18);
+        background-color: #383c42;
+      }
+      button:focus-visible {
+        outline: 2px solid var(--blue);
+      }
+      button.plain {
+        background: none;
+        border-color: transparent;
+        color: #b8bbc1;
+      }
+      button.plain:hover,
+      button.on {
+        background: #383b40;
+        color: white;
+      }
+      button.primary {
+        background: #196cb8;
+        border-color: #3182ce;
+        color: white;
+      }
+      button.danger {
+        color: #ffb4ac;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-weight: 600;
+        font-size: 23px;
+      }
+      h2 {
+        font-size: 15px;
+        font-weight: 560;
+      }
+      p,
+      small {
+        color: var(--quiet);
+      }
+      small {
+        font-size: 12px;
+      }
+      svg {
+        width: 16px;
+        height: 16px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.65;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        flex: none;
+      }
+      .flex,
+      header,
+      .tabs,
+      .row,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .grow {
+        flex: 1;
+        min-width: 0;
+      }
+      .end {
+        margin-left: auto;
+      }
+      header {
+        height: 46px;
+        background: #303133;
+        padding: 0 14px;
+        gap: 5px;
+        border-bottom: 1px solid #191a1b;
+      }
+      header button {
+        background: none;
+        border: 0;
+        border-radius: 4px;
+        color: #b9bbc0;
+        padding: 6px 14px;
+      }
+      header button.active {
+        color: white;
+        background: #46474b;
+        box-shadow: inset 0 -2px #299cff;
+      }
+      header .brand {
+        color: #d3d6db;
+        font-weight: 550;
+        padding: 0 22px 0 4px;
+      }
+      header small {
+        color: #c1c5cb;
+      }
+      .shell {
+        display: grid;
+        grid-template-columns: 237px minmax(0, 1fr);
+        height: calc(100dvh - 69px);
+      }
+      aside {
+        background: var(--pane);
+        border-right: 1px solid var(--line);
+        padding: 9px;
+        overflow: auto;
+      }
+      .nav {
+        display: flex;
+        gap: 2px;
+        padding-bottom: 9px;
+        border-bottom: 1px solid var(--line);
+      }
+      .nav button {
+        background: none;
+        border: 0;
+        color: #a9adb4;
+        padding: 6px 0;
+        gap: 2px;
+        flex: 1;
+        flex-direction: column;
+        font-size: 12px;
+        position: relative;
+      }
+      .nav button:hover {
+        background: #34363a;
+      }
+      .nav button.active {
+        background: #233d55;
+        color: #dceeff;
+        box-shadow: inset 0 -2px #228ee9;
+      }
+      .nav svg {
+        width: 18px;
+        height: 18px;
+      }
+      .nav i {
+        position: absolute;
+        right: 4px;
+        top: 5px;
+      }
+      .label {
+        margin: 22px 8px 8px;
+        color: #aaaeb5;
+        font-size: 12px;
+        font-weight: 540;
+      }
+      .side button {
+        width: 100%;
+        text-align: left;
+        justify-content: flex-start;
+        padding: 6px 9px;
+        border: 0;
+        gap: 9px;
+        margin: 1px 0;
+      }
+      .side button span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .side .on {
+        color: white;
+        background: #373b40;
+      }
+      .side small {
+        margin-left: auto;
+      }
+      main {
+        min-width: 0;
+        overflow: auto;
+      }
+      .tabs {
+        height: 40px;
+        background: #292a2d;
+        gap: 0;
+        overflow: auto;
+      }
+      .tabs button {
+        border: 0;
+        border-radius: 0;
+        padding: 0 15px;
+        background: #252629;
+        height: 100%;
+        color: #afb2b8;
+        border-right: 1px solid #1e1e1f;
+      }
+      .tabs .active {
+        box-shadow: inset 0 2px #209aff;
+        background: var(--bg);
+        color: white;
+      }
+      .tabs .active svg {
+        color: var(--blue);
+      }
+      .content {
+        max-width: 1110px;
+        margin: auto;
+        padding: 34px 44px 48px;
+      }
+      .kicker {
+        color: #a6adb5;
+        margin: 0 0 9px;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 12px;
+      }
+      .lead {
+        margin: 6px 0 26px;
+      }
+      .head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 28px 0 11px;
+      }
+      .box {
+        border: 1px solid #383b40;
+        border-radius: 9px;
+        overflow: hidden;
+        background: #242528;
+      }
+      .row {
+        padding: 16px 18px;
+        gap: 14px;
+      }
+      .row + .row {
+        border-top: 1px solid var(--line);
+      }
+      .row strong {
+        font-weight: 550;
+        font-size: 14px;
+      }
+      .row p {
+        font-size: 12px;
+        margin-top: 3px;
+      }
+      .tile {
+        width: 36px;
+        height: 36px;
+        display: grid;
+        place-items: center;
+        background: #253b50;
+        color: #89c4ff;
+        border-radius: 8px;
+        flex-shrink: 0;
+      }
+      .tile svg {
+        width: 20px;
+        height: 20px;
+      }
+      .tile.web {
+        background: #333047;
+        color: #b9abfb;
+      }
+      .tag {
+        font-size: 11px;
+        padding: 2px 6px;
+        border-radius: 4px;
+        background: #32353b;
+        color: #bfc3cb;
+        margin-left: 7px;
+        white-space: nowrap;
+      }
+      .state {
+        font-size: 12px;
+        color: #aeb3bd;
+        min-width: 100px;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      i {
+        width: 7px;
+        height: 7px;
+        display: inline-block;
+        border-radius: 50%;
+        background: #848a93;
+      }
+      i.live {
+        background: var(--green);
+      }
+      .liveText {
+        color: var(--green);
+      }
+      .row .actions {
+        display: flex;
+        gap: 7px;
+        min-width: 126px;
+        justify-content: flex-end;
+      }
+      .note {
+        color: #9ea5af;
+        font-size: 12px;
+        display: flex;
+        gap: 7px;
+        align-items: center;
+        margin-top: 17px;
+      }
+      .note svg {
+        width: 14px;
+      }
+      .bar {
+        padding: 6px 12px;
+        border-bottom: 1px solid var(--line);
+      }
+      .bar button {
+        padding: 4px 9px;
+      }
+      .board {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 16px;
+        margin: 22px 0;
+      }
+      .board div {
+        padding: 20px;
+      }
+      .board b {
+        font-size: 30px;
+        display: block;
+        margin-top: 6px;
+        font-weight: 500;
+      }
+      footer {
+        height: 23px;
+        background: #116bb6;
+        padding: 0 12px;
+        font-size: 12px;
+      }
+      dialog {
+        background: #26282b;
+        border: 1px solid #46494e;
+        border-radius: 12px;
+        color: inherit;
+        width: min(450px, 94vw);
+        padding: 24px;
+        box-shadow: 0 18px 80px #0007;
+      }
+      dialog::backdrop {
+        background: #0007;
+      }
+      dialog h2 {
+        font-size: 18px;
+        margin-bottom: 12px;
+      }
+      dialog p {
+        color: #c3c7cf;
+        line-height: 1.8;
+        margin: 10px 0;
+      }
+      dialog .flex {
+        justify-content: flex-end;
+        margin-top: 24px;
+      }
+      label {
+        display: block;
+        margin: 14px 0;
+      }
+      input,
+      select {
+        display: block;
+        margin-top: 6px;
+        width: 100%;
+        padding: 8px 10px;
+        background: #1f2023;
+      }
+      .msg {
+        border-radius: 6px;
+        background: #1e2024;
+        padding: 13px;
+        margin: 15px 0;
+        line-height: 1.8;
+      }
+      #toast {
+        position: fixed;
+        bottom: 42px;
+        left: 50%;
+        transform: translateX(-50%);
+        border: 1px solid #525960;
+        background: #34383e;
+        padding: 10px 18px;
+        border-radius: 7px;
+        box-shadow: 0 4px 30px #0005;
+      }
+      #toast:empty {
+        display: none;
+      }
+      @media (max-width: 980px) {
+        .content {
+          padding: 24px;
+        }
+        .shell {
+          grid-template-columns: 209px minmax(0, 1fr);
+        }
+        .row {
+          padding: 13px;
+          gap: 10px;
+        }
+        .state {
+          min-width: 72px;
+        }
+        .tile {
+          display: none;
+        }
+        .row .actions {
+          min-width: 0;
+        }
+      }
+      @media (max-width: 810px) {
+        .shell {
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: auto minmax(0, 1fr);
+        }
+        aside {
+          padding: 2px 8px;
+        }
+        .nav {
+          padding: 0;
+          border: 0;
+        }
+        .nav button {
+          flex-direction: row;
+          gap: 6px;
+          padding: 9px;
+        }
+        .side,
+        .brand,
+        header small,
+        footer .hide {
+          display: none;
+        }
+        .row {
+          flex-wrap: wrap;
+        }
+        .row .grow {
+          flex-basis: 60%;
+        }
+        .row .actions {
+          margin-left: auto;
+        }
+        .content {
+          padding: 18px;
+        }
+        .board {
+          gap: 6px;
+        }
+        .board div {
+          padding: 10px;
+        }
+        .head {
+          flex-wrap: wrap;
+        }
+        header button {
+          padding: 6px 8px;
+        }
+        .bar {
+          flex-wrap: wrap;
+        }
+        h1 {
+          font-size: 20px;
+        }
+      }
+      @media (max-width: 490px) {
+        .row .grow {
+          flex-basis: 100%;
+        }
+        .content {
+          padding: 14px;
+        }
+        .nav button {
+          font-size: 12px;
+        }
+        header svg {
+          display: none;
+        }
+        .flex {
+          flex-wrap: wrap;
+        }
+        .row strong {
+          overflow-wrap: anywhere;
+        }
+        .board b {
+          font-size: 21px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="ui"></div>
+    <dialog id="modal"></dialog>
+    <div id="toast" role="status"></div>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const shapes = {
+        home: 'M3 10l9-8 9 8M5 9v12h14V9',
+        apps: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+        server: 'M3 4h18v6H3zM3 14h18v6H3zM6 7h2M6 17h2',
+        web: 'M2 4h20v16H2zM2 9h20M5 6.5h.1M8 6.5h.1',
+        folder: 'M2 5h8l2 3h10v12H2z',
+        plus: 'M5 12h14M12 5v14',
+        open: 'M6 18L18 6M7 6h11v11',
+        play: 'M6 4l13 8-13 8z',
+        info: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6M12 7h.01',
+        branch: 'M6 3v12M6 15a3 3 0 1 0 .1 0M18 3a3 3 0 1 0 .1 0M18 9q0 7-9 9',
+        refresh: 'M20 4v6h-6M20 10a8.5 8.5 0 1 0 0 6',
+        clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',
+        worker: 'M3 6h18M3 12h18M3 18h18M8 3v6M16 9v6M8 15v6',
+      }
+      const icon = (k) =>
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + shapes[k] + '"/></svg>'
+      const btn = (text, act, cl = '', ic = '') =>
+        '<button class="' +
+        cl +
+        '" data-act="' +
+        act +
+        '">' +
+        (ic ? icon(ic) : '') +
+        text +
+        '</button>'
+      const esc = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+      const projects = ['ops-demo', '研发文档']
+      let pid = 0,
+        page = 'server',
+        all = false,
+        logs = [],
+        last = null
+      let services = [
+        {
+          pid: 0,
+          name: '管理后台 API',
+          detail: '本机数据库 · 仅供当前项目使用',
+          on: true,
+          keep: true,
+        },
+        {
+          pid: 0,
+          name: '报表生成任务',
+          detail: '处理待生成的报表 · 无需打开页面',
+          on: false,
+          keep: false,
+        },
+        {
+          pid: 1,
+          name: '文档预览服务',
+          detail: '已登记的本机服务 · 由系统管理',
+          on: true,
+          external: true,
+        },
+      ]
+      let apps = [
+        { pid: 0, name: '原版管理端', type: '原版前端', dep: 0, pin: true },
+        { pid: 0, name: '版本看板', type: '自定义前端', dep: 0 },
+        { pid: 1, name: '文档站点', type: '原版前端', dep: 2, pin: true },
+      ]
+      let opened = new Set(),
+        timer
+      const count = (p) => services.filter((s) => s.on && (p === undefined || s.pid === p)).length
+      const dot = (on) => '<i class="' + (on ? 'live' : '') + '"></i>'
+      function say(t) {
+        $('toast').textContent = t
+        clearTimeout(timer)
+        timer = setTimeout(() => ($('toast').textContent = ''), 2900)
+      }
+      function modal(t, body, accept, act, danger = false) {
+        $('modal').innerHTML =
+          '<h2>' +
+          t +
+          '</h2>' +
+          body +
+          '<div class="flex">' +
+          btn(accept ? '取消' : '关闭', 'cancel') +
+          (accept ? btn(accept, act, danger ? 'danger' : 'primary') : '') +
+          '</div>'
+        $('modal').showModal()
+      }
+      const tag = (t) => '<span class="tag">' + t + '</span>'
+      const tile = (k) => '<div class="tile ' + k + '">' + icon(k) + '</div>'
+      const status = (active, t) =>
+        '<div class="state ' + (active ? 'liveText' : '') + '">' + dot(active) + t + '</div>'
+      const forProject = (list, p, fn) => list.map((x, i) => (x.pid === p ? fn(x, i) : '')).join('')
+      function service(s, i) {
+        return (
+          '<div class="row">' +
+          tile(i === 1 ? 'worker' : 'server') +
+          '<div class="grow"><strong>' +
+          s.name +
+          '</strong>' +
+          tag(s.external ? '仅连接' : s.keep ? '切换项目后保留' : '随项目停止') +
+          '<p>' +
+          s.detail +
+          '</p></div>' +
+          status(s.on, s.on ? (s.external ? '可连接' : '运行中') : '已停止') +
+          '<div class="actions">' +
+          btn('详情', 'details' + i, 'plain') +
+          (s.external
+            ? btn('打开', 'open2')
+            : s.pid !== pid && !s.on
+              ? btn('前往项目', 'project' + s.pid)
+              : btn(s.on ? '停止' : '启动', 'run' + i, s.on ? '' : 'primary')) +
+          '</div></div>'
+        )
+      }
+      function app(a, i) {
+        let s = services[a.dep]
+        return (
+          '<div class="row">' +
+          tile('web') +
+          '<div class="grow"><strong>' +
+          esc(a.name) +
+          '</strong>' +
+          (a.pin ? tag('默认') : '') +
+          '<p>' +
+          a.type +
+          ' · ' +
+          (s ? '依赖 ' + s.name : '独立运行') +
+          '</p></div>' +
+          status(
+            opened.has(i) && (!s || s.on),
+            s && !s.on ? '后台已停' : opened.has(i) ? '已打开' : '可打开',
+          ) +
+          '<div class="actions">' +
+          (a.pin ? '' : btn('设为默认', 'pin' + i, 'plain')) +
+          btn(s && !s.on ? '启动并打开' : '打开', 'open' + i, '', 'open') +
+          '</div></div>'
+        )
+      }
+      function group(p, front) {
+        return (
+          '<div class="head"><h2>' +
+          (all && !front ? projects[p] + ' · ' : '') +
+          '后台服务与任务</h2><small>' +
+          count(p) +
+          ' 运行中</small>' +
+          (!all && p === 0
+            ? '<div class="end">' + btn('添加托管', 'add', 'plain', 'plus') + '</div>'
+            : '') +
+          '</div><div class="box">' +
+          forProject(services, p, service) +
+          '</div>'
+        )
+      }
+      function render() {
+        let front = page === 'apps',
+          home = page === 'home',
+          here = projects[pid],
+          focus = typeof page === 'number',
+          tabs =
+            btn('项目首页', 'home', home ? 'active' : '', 'home') +
+            btn('后台管理', 'server', page === 'server' ? 'active' : '', 'server') +
+            (front ? btn('应用', 'apps', 'active', 'apps') : '') +
+            [...opened]
+              .map((i) =>
+                apps[i].pid === pid
+                  ? btn(esc(apps[i].name), 'open' + i, page === i ? 'active' : '', 'web')
+                  : '',
+              )
+              .join('')
+        let side =
+          '<div class="label">本机项目</div>' +
+          projects
+            .map((p, i) =>
+              btn(
+                icon('folder') + '<span>' + p + '</span><small>' + count(i) + ' 运行中</small>',
+                'project' + i,
+                'plain ' + (i === pid ? 'on' : ''),
+              ),
+            )
+            .join('') +
+          '<div class="label">当前项目的应用</div>' +
+          forProject(apps, pid, (a, i) =>
+            btn(
+              icon('web') +
+                '<span>' +
+                esc(a.name) +
+                '</span>' +
+                (a.pin ? '<small>默认</small>' : ''),
+              'open' + i,
+              'plain ' + (page === i ? 'on' : ''),
+            ),
+          ) +
+          btn('添加前端', 'new', 'plain', 'plus') +
+          '<div class="label">后台运行中</div>' +
+          services
+            .map((s, i) =>
+              s.on ? btn(dot(1) + '<span>' + s.name + '</span>', 'details' + i, 'plain') : '',
+            )
+            .join('')
+        let content = ''
+        if (home)
+          content =
+            '<div class="flex bar"><small class="grow">main · 本地项目</small>' +
+            btn('刷新项目', 'refresh', '', 'refresh') +
+            btn('Git 同步', 'sync', '', 'branch') +
+            '</div><div class="content"><div class="kicker">' +
+            here +
+            ' / 项目首页</div><h1>' +
+            (pid ? '研发文档' : '版本发布计划') +
+            '</h1><p class="lead">项目资料与计划</p><div class="box"><div class="row">' +
+            tile('web') +
+            '<div class="grow"><h2>' +
+            esc(apps.find((a) => a.pid === pid && a.pin).name) +
+            '</h2><p>默认应用</p></div>' +
+            btn('打开应用', 'default', 'primary', 'open') +
+            '</div><div class="row">' +
+            tile('server') +
+            '<div class="grow">后台管理<p>' +
+            count(pid) +
+            ' 项运行中</p></div>' +
+            btn('管理', 'server') +
+            '</div></div></div>'
+        else if (focus) {
+          let a = apps[page],
+            s = services[a.dep]
+          content =
+            '<div class="content"><div class="kicker">' +
+            here +
+            ' / ' +
+            a.type +
+            '</div><div class="flex"><h1 class="grow">' +
+            esc(a.name) +
+            '</h1>' +
+            btn('管理后台服务', 'server', '', 'server') +
+            '</div><p class="lead">' +
+            (s ? s.name : '独立运行') +
+            ' · 模拟页面</p>' +
+            (s && !s.on
+              ? '<div class="box row">服务已停止，页面暂停。' +
+                btn('重新启动', 'run' + a.dep) +
+                '</div>'
+              : a.type === '原版前端'
+                ? '<div class="box row">' +
+                  tile('web') +
+                  '<div class="grow"><h2>' +
+                  (pid ? '文档中心' : '管理后台登录') +
+                  '</h2><p>' +
+                  (pid
+                    ? '此站点由本机已有服务提供。'
+                    : '在原站点独立登录。原型不收集账号或密码。') +
+                  '</p></div></div>'
+                : '<div class="board">' +
+                  ['待测试', '已通过', '待修复']
+                    .map(
+                      (k, i) =>
+                        '<div class="box"><small>' +
+                        k +
+                        '</small><b>' +
+                        [12, 48, 3][i] +
+                        '</b></div>',
+                    )
+                    .join('') +
+                  '</div><p>仅显示示例数据。访问真实数据需要单独授权。</p>') +
+            '</div>'
+        } else {
+          let global = all && !front
+          content =
+            '<div class="content"><div class="kicker">' +
+            icon('folder') +
+            (global ? '本机全部项目' : here) +
+            ' / ' +
+            (front ? '应用' : '后台') +
+            '</div><div class="flex"><h1 class="grow">' +
+            (front ? '项目应用' : '后台管理') +
+            '</h1>' +
+            (!front
+              ? btn('当前项目', 'current', all ? 'plain' : 'on') +
+                btn('全部项目', 'all', all ? 'on' : 'plain')
+              : btn('添加前端', 'new', 'primary', 'plus')) +
+            '</div><p class="lead">' +
+            (front
+              ? '每个前端在独立标签页打开，可共用同一个后台。'
+              : global
+                ? '查看本机已托管的任务和已登记的外部服务。'
+                : '管理本机运行的服务、任务和依赖它们的前端。') +
+            '</p>' +
+            (front ? '' : global ? group(0) + group(1) : group(pid)) +
+            (global
+              ? ''
+              : '<div class="head"><h2>前端应用</h2><small>' +
+                apps.filter((a) => a.pid === pid).length +
+                ' 个</small>' +
+                (!front
+                  ? '<div class="end">' + btn('添加前端', 'new', 'plain', 'plus') + '</div>'
+                  : '') +
+                '</div><div class="box">' +
+                forProject(apps, pid, app) +
+                '</div>') +
+            '<div class="note">' +
+            icon('info') +
+            '退出 Studio 时停止托管任务，外部服务继续运行。</div></div>'
+        }
+        $('ui').innerHTML =
+          '<header><div class="flex brand">' +
+          icon('apps') +
+          ' CCLink Studio</div>' +
+          projects
+            .map((p, i) => btn(p, 'project' + i, i === pid ? 'active' : '', 'folder'))
+            .join('') +
+          '<small class="end">交互原型 · 模拟数据</small>' +
+          btn('重置', 'reset', 'plain', 'refresh') +
+          '</header><div class="shell"><aside><div class="nav">' +
+          [
+            ['home', '首页'],
+            ['apps', '应用'],
+            ['server', '后台'],
+            ['folder', '文件'],
+            ['clock', '进度'],
+          ]
+            .map(([k, t]) =>
+              btn(
+                t + (k === 'server' && count(pid) ? dot(1) : ''),
+                k,
+                k === page || (focus && k === 'apps') ? 'active' : '',
+                k,
+              ),
+            )
+            .join('') +
+          '</div><div class="side">' +
+          side +
+          '</div></aside><main><div class="tabs">' +
+          tabs +
+          '</div>' +
+          content +
+          '</main></div><footer>' +
+          icon('branch') +
+          ' main <span class="hide"> · 本机工作区</span><span class="end">Studio 托管 ' +
+          services.filter((s) => s.on && !s.external).length +
+          ' 项　外部服务 1 项</span></footer>'
+      }
+      function switchTo(p) {
+        if (p === pid) return
+        services.forEach((s, i) => {
+          if (s.pid === pid && !s.keep && s.on && !s.external) change(i, false)
+        })
+        pid = p
+        all = false
+        page = 'server'
+      }
+      function change(i, on) {
+        let s = services[i]
+        s.on = on
+        logs.push([i, on ? '已启动' : '已停止'])
+        say(s.name + (on ? ' 已启动' : ' 已停止'))
+      }
+      function openApp(i) {
+        let a = apps[i],
+          s = services[a.dep]
+        if (s && !s.on)
+          return modal(
+            '启动并打开',
+            '<p>先启动「' +
+              s.name +
+              '」，就绪后打开「' +
+              esc(a.name) +
+              '」。本次操作不会授予数据权限。</p>',
+            '启动并打开',
+            'launch' + i,
+          )
+        if (s && s.external && !opened.has(i))
+          return modal(
+            '连接本机已有服务',
+            '<p>已核对「' +
+              s.name +
+              '」的本机登记。连接后在原站点登录，Studio 不会接管该进程。</p>',
+            '连接并打开',
+            'launch' + i,
+          )
+        switchTo(a.pid)
+        page = i
+        opened.add(i)
+      }
+      document.addEventListener('click', (e) => {
+        let b = e.target.closest('button')
+        if (!b) return
+        let a = b.dataset.act,
+          i = Number(a.match(/\d+$/)?.[0]),
+          s = services[i],
+          op = a.replace(/\d+$/, '')
+        if (a === 'create') {
+          let n = $('name').value.trim()
+          if (!n || apps.some((x) => x.pid === pid && x.name === n)) {
+            say('请输入当前项目中未使用的名称')
+            $('name').focus()
+            return
+          }
+          apps.push({ pid, name: n, dep: +$('dep').value, type: '自定义前端' })
+          say('已添加独立前端 · 仅示例数据')
+        }
+        $('modal').close()
+        switch (op) {
+          case 'cancel':
+            return
+          case 'reset':
+            location.reload()
+            return
+          case 'home':
+          case 'apps':
+          case 'server':
+            page = op
+            all = false
+            break
+          case 'current':
+          case 'all':
+            all = op === 'all'
+            break
+          case 'project':
+            switchTo(i)
+            break
+          case 'details':
+            modal(
+              s.name,
+              '<p>' +
+                projects[s.pid] +
+                ' · ' +
+                (s.external ? '系统管理 · 仅连接' : 'Studio 托管') +
+                '</p><div class="msg">' +
+                s.detail +
+                '<br>依赖此服务的前端　' +
+                (apps
+                  .filter((a) => a.dep === i)
+                  .map((a) => esc(a.name))
+                  .join('、') || '无') +
+                '<br>最近事件　' +
+                (logs.filter((l) => l[0] === i).at(-1)?.[1] || (s.on ? '就绪' : '已停止')) +
+                '</div><p>' +
+                (s.external
+                  ? '退出 Studio 不会停止它。'
+                  : s.keep
+                    ? '切换项目时继续运行，退出 Studio 时停止。'
+                    : '切换项目或退出 Studio 时停止。') +
+                '</p>',
+              s.external || s.pid !== pid
+                ? ''
+                : '改为' + (s.keep ? '随项目停止' : '切换项目后保留'),
+              'keep' + i,
+            )
+            return
+          case 'keep':
+            s.keep = !s.keep
+            break
+          case 'add':
+            if (services.length > 3) {
+              say('已添加项目声明的全部可托管项')
+              return
+            }
+            modal(
+              '添加托管',
+              '<p>从当前项目已核验的服务包中选择。</p><div class="msg"><b>索引更新任务</b><br>手动启动 · 仅更新本机索引 · 切换项目后停止</div><p>添加后保持停止，不执行仓库脚本。</p>',
+              '添加到后台',
+              'register',
+            )
+            return
+          case 'register':
+            services.push({
+              pid: 0,
+              name: '索引更新任务',
+              detail: '更新本机索引',
+              on: false,
+              keep: false,
+            })
+            break
+          case 'run': {
+            let names = apps.filter((x) => x.dep === i).map((x) => esc(x.name))
+            modal(
+              projects[s.pid] + ' · ' + (s.on ? '停止' : '启动') + '「' + s.name + '」',
+              s.on
+                ? '<p>' +
+                    (names.length
+                      ? '下列 ' + names.length + ' 个前端将无法访问此服务，请先保存正在编辑的内容。'
+                      : '正在处理的任务将中断。') +
+                    '</p>' +
+                    (names.length ? '<div class="msg">' + names.join('<br>') + '</div>' : '') +
+                    '<p>保留本机数据和配置。</p>'
+                : '<p>' +
+                    projects[s.pid] +
+                    ' · ' +
+                    s.detail +
+                    '</p><p>' +
+                    (s.keep ? '切换项目后继续运行，退出 Studio 时停止。' : '切换项目时停止。') +
+                    ' 启动不授予任何页面访问权限。</p>',
+              s.on ? '确认停止' : '确认启动',
+              'confirm' + i,
+              s.on,
+            )
+            return
+          }
+          case 'confirm':
+            change(i, !s.on)
+            break
+          case 'new':
+            modal(
+              '添加自定义前端',
+              '<p>' +
+                projects[pid] +
+                ' · 新建一个独立的看板，之后可用专用 Agent 修改。</p><label>名称<input id="name" maxlength="22" value="运营看板"></label><label>依赖的后台<select id="dep">' +
+                forProject(services, pid, (s, j) =>
+                  s.external || j !== 0 ? '' : '<option value="' + j + '">' + s.name + '</option>',
+                ) +
+                '<option value="-1">无 · 独立运行</option></select></label><p>默认使用示例数据，不继承原版管理端的登录或其他前端的授权。</p>',
+              '添加前端',
+              'create',
+            )
+            return
+          case 'pin':
+            apps.forEach((x, j) => {
+              if (x.pid === pid) x.pin = i === j
+            })
+            say('项目首页的「打开应用」将进入此页面')
+            break
+          case 'default':
+            openApp(apps.findIndex((x) => x.pid === pid && x.pin))
+            break
+          case 'open':
+            openApp(i)
+            break
+          case 'launch':
+            switchTo(apps[i].pid)
+            if (services[apps[i].dep] && !services[apps[i].dep].on) change(apps[i].dep, true)
+            opened.add(i)
+            page = i
+            break
+          case 'create':
+            break
+          default:
+            say('保留现有功能，本原型只演示托管和前端管理')
+            return
+        }
+        render()
+      })
+      render()
+    </script>
+  </body>
+</html>

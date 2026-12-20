@@ -1,3 +1,7 @@
+import {
+  usePromptSuggestion,
+  type SuggestionSource,
+} from '../../features/agent-composer/use-prompt-suggestion'
 import { registerMessagePanel } from '../../features/context-actions/message-panel-target'
 import { recordRendererDiagnosticLog } from '../../features/diagnostics/renderer-diagnostic-log'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
@@ -238,6 +242,8 @@ export interface AgentPanelComposerEnhancements {
 }
 
 export interface AgentPanelComposerModel {
+  suggestionSource?: SuggestionSource
+  suggestionBlocked?: boolean
   commandTarget?: {
     host?: string
     epoch?: string
@@ -1222,6 +1228,27 @@ export function ComposerFrame({
     if (picker && picker.selectedIndex >= picker.items.length && picker.selectedIndex !== 0)
       picker.onActiveIndexChange(Math.max(0, picker.items.length - 1))
   }, [picker])
+  const { text: suggestion, dismiss } = usePromptSuggestion(
+    model.suggestionSource,
+    Boolean(
+      model.suggestionBlocked ||
+      model.value ||
+      model.disabled ||
+      voice.active ||
+      picker ||
+      model.enhancements?.images?.items.length ||
+      model.enhancements?.mountedResources?.items.length ||
+      model.enhancements?.mountedSkills?.items.length ||
+      model.uploadProgress,
+    ),
+  )
+  const acceptSuggestion = useCallback(() => {
+    const node = textareaRef.current
+    if (!suggestion || !node || node.value) return
+    dismiss()
+    model.onChange(suggestion)
+    node.focus()
+  }, [suggestion, dismiss, model])
   const submit = useCallback(() => {
     if (model.disabled || !model.canSubmit) return
     followLatest()
@@ -1272,6 +1299,20 @@ export function ComposerFrame({
           return
         }
       }
+      if (!event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (event.key === 'Enter' && event.repeat) {
+          event.preventDefault()
+          return
+        }
+        if (suggestion && ['Tab', 'Enter', 'Escape'].includes(event.key)) {
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.key === 'Escape') dismiss()
+          else if (!event.repeat) acceptSuggestion()
+          return
+        }
+        if (event.key === 'Escape') dismiss()
+      }
       const handledBeforeSubmit = model.onKeyDownBeforeSubmit?.(event) ?? false
       const decision = resolveAgentComposerKeyDecision({
         key: event.key,
@@ -1285,7 +1326,7 @@ export function ComposerFrame({
       event.preventDefault()
       if (decision === 'submit') submit()
     },
-    [model, submit, voice.active, picker, resource, skill],
+    [model, submit, voice.active, picker, resource, skill, suggestion, dismiss, acceptSuggestion],
   )
 
   const enhancements = model.enhancements
@@ -1426,23 +1467,48 @@ export function ComposerFrame({
               <progress max={100} value={model.uploadProgress.percent} />
             </div>
           ) : null}
-          <textarea
-            ref={setTextareaRef}
-            className="agent-input"
-            aria-label="对话消息"
-            value={model.value}
-            disabled={model.disabled}
-            maxLength={model.maxLength}
-            onPointerDown={focusRenderer}
-            onFocus={focusRenderer}
-            onChange={(event) => model.onChange(event.target.value)}
-            onKeyDown={handleKeyDown}
-            onPaste={model.onPaste}
-            onDragOver={model.onDragOver}
-            onDrop={model.onDrop}
-            placeholder={model.placeholder}
-            rows={2}
-          />
+          <div className="agent-composer-entry">
+            <textarea
+              ref={setTextareaRef}
+              className="agent-input"
+              aria-label="对话消息"
+              value={model.value}
+              disabled={model.disabled}
+              maxLength={model.maxLength}
+              onPointerDown={focusRenderer}
+              onFocus={focusRenderer}
+              onCompositionStart={dismiss}
+              onChange={(event) => {
+                dismiss()
+                model.onChange(event.target.value)
+              }}
+              onKeyDown={handleKeyDown}
+              onPaste={model.onPaste}
+              onDragOver={model.onDragOver}
+              onDrop={model.onDrop}
+              placeholder={suggestion ? '' : model.placeholder}
+              aria-description={
+                suggestion
+                  ? '建议：' + suggestion + '。按 Tab 或 Enter 采纳，Esc 忽略。'
+                  : undefined
+              }
+              rows={2}
+            />
+            {suggestion && (
+              <div className="agent-prompt-suggestion">
+                <span>{suggestion}</span>{' '}
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label="采纳建议"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={acceptSuggestion}
+                >
+                  <kbd>Tab</kbd> 或 <kbd>Enter</kbd> 采纳
+                </button>
+              </div>
+            )}
+          </div>
           {!model.voiceDisabled && <VoiceInputStrip owner={voice.owner} />}
           <ActionBar
             toolbarMenu={toolbarMenu}

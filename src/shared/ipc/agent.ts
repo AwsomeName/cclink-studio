@@ -365,6 +365,20 @@ export function parseAgentStreamEvent(
   value: unknown,
 ): ClaudeStreamEventData | StudioAgentStreamEventData | null {
   if (!isAgentEventObject(value)) return null
+  if (value['type'] === 'prompt_suggestion') {
+    return isBoundedIpcEventString(value.conversationId, 512) &&
+      isBoundedIpcEventString(value.runId, 512) &&
+      isBoundedIpcEventString(value.workspaceKey, 32768) &&
+      isBoundedIpcEventString(value.suggestion, 240)
+      ? {
+          type: 'prompt_suggestion',
+          conversationId: value.conversationId,
+          runId: value.runId,
+          workspaceKey: value.workspaceKey,
+          suggestion: value.suggestion,
+        }
+      : null
+  }
   if (value['protocol'] === 'studio-agent-event-v1') {
     const event = value['event']
     if (!event || typeof event !== 'object') return null

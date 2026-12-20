@@ -1061,23 +1061,44 @@ img.ProseMirror-separator {
   border-radius: var(--radius-md);
 }
 
-/* An image on a line of text flows with the text instead of taking its own block. */
+/* Let Chromium line-wrap the actual inline nodes. Viewport changes never edit the document. */
 .tiptap-editor .tiptap .markdown-image-node.inline {
   display: inline-block;
-  margin: 0 2px;
-  padding: 1px;
+  max-width: calc(100% - 8px);
+  margin: 4px;
+  padding: 0;
+  border: 0;
   vertical-align: middle;
 }
 
-.tiptap-editor .tiptap .markdown-image-node.inline .markdown-image-frame,
-.tiptap-editor .tiptap .markdown-image-node.inline .markdown-image-sizer {
-  display: inline-block;
+.tiptap-editor .tiptap .markdown-image-node.inline .markdown-image-frame {
+  display: block;
   max-width: 100%;
 }
 
-.tiptap-editor .tiptap .markdown-image-node.inline img {
-  display: inline-block;
-  margin: 0;
+.tiptap-editor .tiptap .markdown-image-node.inline .markdown-image-caption {
+  display: none;
+}
+
+.tiptap-editor .tiptap p:has(> .node-inlineImage ~ .node-inlineImage) {
+  white-space: pre-wrap;
+}
+
+.tiptap-editor .tiptap p:has(> .node-inlineImage ~ .node-inlineImage) .markdown-image-node.inline {
+  vertical-align: top;
+}
+
+/* Only auto-sized neighbours get the compact default. Explicit widths take precedence. */
+.tiptap-editor
+  .tiptap
+  p:has(> .node-inlineImage ~ .node-inlineImage)
+  .markdown-image-node.inline:not([data-sized]) {
+  max-width: min(280px, calc(100% - 8px));
+}
+
+.tiptap-editor .tiptap p:has(> .node-inlineImage ~ .node-inlineImage) .markdown-image-caption {
+  display: block;
+  contain: inline-size;
 }
 
 .tiptap-editor .tiptap .markdown-image-node.inline .markdown-image-placeholder,
@@ -1088,8 +1109,24 @@ img.ProseMirror-separator {
   flex-direction: row;
 }
 
-.tiptap-editor .tiptap .markdown-image-node.selected {
-  border-color: var(--text-accent);
+.tiptap-editor .tiptap .markdown-image-node.selected .markdown-image-sizer,
+.tiptap-editor
+  .tiptap
+  .markdown-image-node.selected
+  :is(.markdown-image-placeholder, .markdown-image-error) {
+  outline: 1px solid var(--text-accent);
+  outline-offset: 1px;
+}
+
+.tiptap-editor .tiptap figure.markdown-image-node:not(td *, th *) {
+  width: fit-content;
+  max-width: 100%;
+  padding-inline: 0;
+  border: 0;
+}
+
+.tiptap-editor .tiptap figure.markdown-image-node:not(td *, th *) figcaption {
+  contain: inline-size;
 }
 
 .tiptap-editor .tiptap .markdown-image-node img {
@@ -1109,7 +1146,7 @@ img.ProseMirror-separator {
   width: fit-content;
 }
 
-.tiptap-editor .tiptap .markdown-image-sizer[style] img {
+.tiptap-editor .tiptap .markdown-image-node[data-sized] .markdown-image-sizer img {
   width: 100%;
 }
 
@@ -1176,7 +1213,8 @@ img.ProseMirror-separator {
   cursor: pointer;
 }
 
-.tiptap-editor .tiptap .markdown-image-node figcaption {
+.tiptap-editor .tiptap .markdown-image-node .markdown-image-caption {
+  overflow-wrap: anywhere;
   margin-top: 5px;
   color: var(--text-secondary);
   font-size: 11px;

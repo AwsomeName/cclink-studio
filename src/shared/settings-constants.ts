@@ -111,6 +111,8 @@ export interface AppSettings {
   agentEngine: AgentEngine
   /** Agent 后端类型（内部使用，由 apiFormat 决定） */
   backendType: BackendType
+  /** 普通本机对话的下一句建议 */
+  promptSuggestions: boolean
   /** Agent 权限模式 */
   permissionMode: PermissionMode
   /** “我的空间”里用户亲自发起的对话可访问全机（ADR 0060）。 */
@@ -318,6 +320,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   updateTrack: 'stable',
   agentEngine: 'local-claude-code',
   backendType: 'claude-code',
+  promptSuggestions: true,
   permissionMode: 'auto',
   personalSpaceFullAccess: true,
   disabledAgentToolModules: [],

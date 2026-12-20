@@ -61,6 +61,9 @@ try {
   let hub = await open()
   await session.pickDirectory(source)
   await hub.getByText('选择汇总目录').click()
+  const sync = () => session.page.locator('.hub-tools button[aria-label="同步"]')
+  await hub.locator('.hub-toolbar button[aria-label="刷新"]:enabled').waitFor()
+  assert.ok(await sync().isDisabled())
   const click = async (name) => hub.getByRole('button', { name, exact: true }).click()
   const card = () => hub.locator('.hub-card')
   const select = async (text) =>
@@ -71,6 +74,7 @@ try {
       .click()
   await hub.locator('.hub-more summary').click()
   await hub.getByText(/尚无产品档案/).waitFor()
+  assert.equal(await hub.locator('.hub-categories button').filter({ hasText: '产品' }).count(), 0)
   for (const [key, expected] of [
     ['todo', '研发进度'],
     ['done', '研发进度'],
@@ -350,6 +354,19 @@ try {
   await hub.locator('.hub-more summary').click()
   await matrix().nth(4).waitFor()
   assert.deepEqual(await matrix().allTextContents(), clean)
+  await hub.locator('.hub-categories button').filter({ hasText: '产品' }).click()
+  const options = hub.getByRole('group', { name: '选择产品' })
+  assert.equal(await options.getByRole('button').count(), 6)
+  assert.equal(await card().count(), 2)
+  await options.getByText('外勤报表', { exact: true }).click()
+  await click('有待办 1')
+  assert.equal(await card().count(), 1)
+  await select('移动端')
+  await click('项目看板')
+  assert.equal(await options.locator('[aria-pressed=true]').innerText(), '外勤报表')
+  assert.equal(await card().count(), 1)
+  await click('全部 2')
+  await hub.locator('.hub-more:not([open]) summary').click()
   await matrix().filter({ hasText: '外勤报表' }).click()
   assert.equal(await card().count(), 2)
   await session.page.getByRole('button', { name: '引用预览' }).click()
@@ -370,10 +387,34 @@ try {
   await click('所属产品 · 外勤报表')
   await rm(archive)
   await click('刷新')
-  await click('返回研发总览')
+  await hub.locator('.hub-more:not([open]) summary').click()
   assert.equal(await matrix().count(), 4)
   await hub.locator('.hub-grid').waitFor()
+  assert.equal(await options.locator('[aria-pressed=true]').innerText(), '全部产品')
+  assert.equal(await card().count(), 1)
+  await click('全部类别')
   assert.equal(await card().count(), 2)
+  const more = Array.from({ length: 5 }, (_, i) => ({ ...extra, id: 'item-' + i }))
+  await writeFile(registry, JSON.stringify({ projects: [...projects, ...more] }))
+  await click('刷新')
+  const pages = hub.locator('.hub-pages')
+  await pages.getByText('共 7 项').waitFor()
+  await pages.getByRole('button', { name: '2', exact: true }).click()
+  await click('其他项目')
+  assert.equal(await pages.locator('[aria-pressed=true]').innerText(), '1')
+  assert.equal(await card().count(), 4)
+  await hub.getByRole('searchbox').fill('item-3')
+  assert.equal(await card().count(), 1)
+  await click('数据来源')
+  const otherSource = join(root, 'other-hub')
+  await mkdir(join(otherSource, 'projects'), { recursive: true })
+  await writeFile(join(otherSource, 'projects', 'registry.json'), JSON.stringify({ projects }))
+  await session.pickDirectory(otherSource)
+  await click('选择汇总目录')
+  await pages.getByText('共 2 项').waitFor()
+  assert.equal(await hub.locator('.hub-categories [aria-pressed=true]').innerText(), '全部类别')
+  assert.equal(await hub.getByRole('searchbox').inputValue(), '')
+  console.log('Overview categories, pagination and source reset PASS')
   console.log('Hub-only product membership, refresh and AI scope PASS')
   await session.close()
   session = await makeHome(root, 'remote')
@@ -434,10 +475,16 @@ try {
   await hub.getByLabel('GitHub 汇总仓库').fill('https://github.com/demo/hub')
   await click('连接 GitHub')
   await card().first().waitFor()
+  const snapshotFile = join(session.profile, 'project-board-cache.json')
+  await rm(snapshotFile)
   await click('刷新')
+  await hub.getByRole('alert').filter({ hasText: '请点击「同步」' }).waitFor()
+  assert.equal(await card().count(), 2)
+  assert.equal(await session.app.evaluate(() => globalThis.boardCalls.length), 3)
+  await sync().click()
   await hub.locator('.hub-toolbar button[aria-label="刷新"]:enabled').waitFor()
   const calls = await session.app.evaluate(() => globalThis.boardCalls)
-  assert.equal(calls.length, 4)
+  assert.equal(calls.length, 6)
   assert.ok(
     calls.every(
       (c) =>
@@ -459,7 +506,7 @@ try {
     ),
     false,
   )
-  console.log('Single-repository refresh PASS')
+  console.log('Single-repository sync and missing cache recovery PASS')
   const dir = process.argv[3] && resolve(process.argv[3])
   const capture = async (name) => {
     if (dir) await session.page.screenshot({ scale: 'css', path: join(dir, name + '.png') })
@@ -511,7 +558,7 @@ try {
       const snapshot = async () =>
         JSON.parse(await readFile(join(session.profile, 'project-board-cache.json'), 'utf8'))
       const a = await snapshot()
-      await click('刷新')
+      await sync().click()
       await hub
         .locator('.hub-toolbar button[aria-label="刷新"]:enabled')
         .waitFor({ timeout: 70000 })
@@ -566,7 +613,7 @@ try {
         b.projects.length - active.length,
       )
       await capture('board')
-      // 项目管理 → 刷新 → 项目详情. Verify the visible revision before any other navigation.
+      // 项目管理 → 同步 → 项目详情. Verify the visible revision before any other navigation.
       await hub.locator('footer [title="' + b.revision + '"]').waitFor()
       const selectedId =
         process.env.HUB_SMOKE_PROJECT ||
@@ -604,7 +651,9 @@ try {
       await click('项目看板')
       await hub.getByRole('searchbox').fill('')
 
+      await click('统计口径')
       const totals = await hub.locator('.hub-company-counts span').allTextContents()
+      await click('统计口径')
       assert.deepEqual(
         totals.map((v) => parseInt(v, 10)),
         [

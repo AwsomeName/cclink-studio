@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>下一句建议 · CCLink Studio 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --muted: #a1b0be;
+      --blue: #90cefa;
+      --line: #353d45;
+      --panel: #1b1e21;
+    }
+    body {
+      margin: 0;
+      background: #101215;
+      color: #e1e6eb;
+      font:
+        14px/1.65 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    button,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+    }
+    button,
+    select {
+      cursor: pointer;
+      background: none;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 6px 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    button:hover:not(:disabled),
+    select:hover {
+      background: #ffffff0c;
+      border-color: #596775;
+    }
+    button:disabled {
+      cursor: default;
+      opacity: 0.48;
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    svg {
+      width: 16px;
+      height: 16px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+    main {
+      width: min(1110px, 93vw);
+      min-height: 100dvh;
+      margin: auto;
+      display: grid;
+      grid-template-columns: 254px minmax(0, 1fr);
+      align-content: center;
+      gap: 42px;
+      padding: 32px 0;
+    }
+    aside {
+      padding-top: 8px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .eyebrow {
+      font-size: 12px;
+      letter-spacing: 0.06em;
+      color: var(--blue);
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      color: #f1f3f5;
+      font-size: 25px;
+      letter-spacing: 0.025em;
+      margin: 7px 0;
+    }
+    section {
+      margin: 24px 0;
+      padding-top: 20px;
+      border-top: 1px solid var(--line);
+    }
+    section div {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 10px 0;
+    }
+    kbd {
+      display: inline-block;
+      font:
+        12px/20px -apple-system,
+        sans-serif;
+      padding: 0 6px;
+      background: #242a30;
+      color: #d6dfe8;
+      border: 1px solid #414b56;
+      border-radius: 4px;
+    }
+    aside button {
+      color: #dae2e9;
+      width: 100%;
+      margin-top: 8px;
+    }
+    aside label {
+      display: block;
+      font-size: 12px;
+    }
+    select {
+      width: 100%;
+      margin: 6px 0 2px;
+      background: #1b1f24;
+      color: #e4e9ee;
+    }
+    #feedback {
+      color: var(--blue);
+      font-size: 13px;
+      margin-top: 16px;
+    }
+    article {
+      display: flex;
+      flex-direction: column;
+      background: var(--panel);
+      height: clamp(560px, 81dvh, 740px);
+      min-width: 0;
+      border: 1px solid #3a434b;
+      box-shadow: 0 14px 60px #0003;
+    }
+    header,
+    footer,
+    .actions,
+    .author,
+    .row,
+    .dialoghead {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    header {
+      padding: 11px 17px;
+      border-bottom: 1px solid var(--line);
+      font-size: 14px;
+    }
+    header button,
+    .dialoghead button {
+      font-size: 13px;
+      color: #c1ccd6;
+      border-color: transparent;
+      padding: 4px 7px;
+      margin-left: auto;
+    }
+    #messages {
+      padding: 22px;
+      overflow-y: auto;
+      flex: 1;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+    .user {
+      width: fit-content;
+      max-width: 86%;
+      padding: 9px 13px;
+      border-radius: 10px 10px 2px 10px;
+      margin: 0 0 16px auto;
+      background: #2c343b;
+      color: #edf2f7;
+    }
+    .author {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .author svg {
+      color: var(--blue);
+    }
+    .answer {
+      margin-bottom: 26px;
+      line-height: 1.85;
+    }
+    .composer {
+      margin: 12px;
+      border: 1px solid #475462;
+      border-radius: 9px;
+      background: #23292f;
+    }
+    .composer:focus-within {
+      border-color: #74b9ec;
+    }
+    .entry {
+      position: relative;
+    }
+    textarea {
+      display: block;
+      width: 100%;
+      resize: none;
+      border: 0;
+      background: transparent;
+      outline: none;
+      padding: 14px;
+      line-height: 23px;
+      min-height: 94px;
+      caret-color: #ecf7ff;
+    }
+    textarea::placeholder {
+      color: #93a1ae;
+    }
+    #ghost {
+      position: absolute;
+      inset: 14px 14px auto;
+      display: flex;
+      align-items: center;
+      gap: 5px 10px;
+      flex-wrap: wrap;
+      color: #a1b0be;
+      line-height: 23px;
+      pointer-events: none;
+    }
+    #accept {
+      pointer-events: auto;
+      font-size: 11px;
+      color: #b8cbda;
+      border: none;
+      padding: 0 2px;
+      gap: 4px;
+    }
+    #accept kbd {
+      font-size: 11px;
+      line-height: 18px;
+      background: #2b343e;
+      color: #c6d6e4;
+      padding: 0 5px;
+    }
+    footer {
+      justify-content: space-between;
+      color: #b7c4d0;
+      padding: 8px 11px;
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+    .actions {
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    #send {
+      background: #86c9f6;
+      color: #0b2638;
+      font-size: 13px;
+      border: none;
+      font-weight: 550;
+      padding: 5px 11px;
+    }
+    #send:hover:enabled {
+      background: #abe0ff;
+    }
+    #send:disabled {
+      background: #415263;
+      color: #bccad6;
+    }
+    dialog {
+      background: #1b1f23;
+      border: 1px solid #44515c;
+      border-radius: 10px;
+      color: #e5eaf0;
+      max-width: min(515px, 92vw);
+      padding: 0;
+      box-shadow: 0 25px 100px #0008;
+    }
+    dialog::backdrop {
+      background: #07090caa;
+    }
+    .dialoghead {
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+      color: #b4c2cf;
+    }
+    h2 {
+      font-size: 18px;
+      margin: 20px 22px 8px;
+    }
+    .row {
+      padding: 12px 22px 24px;
+      align-items: flex-start;
+      gap: 24px;
+    }
+    h3 {
+      font-size: 14px;
+      margin-bottom: 4px;
+    }
+    .row p {
+      font-size: 13px;
+      color: #aebbc8;
+    }
+    #toggle {
+      min-width: 36px;
+      border: 0;
+      background: #59626c;
+      padding: 3px;
+      height: 21px;
+      justify-content: flex-start;
+      border-radius: 20px;
+    }
+    #toggle::before {
+      content: '';
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: white;
+    }
+    #toggle[aria-checked='true'] {
+      background: #2783c7;
+      justify-content: flex-end;
+    }
+    @media (max-width: 825px) {
+      main {
+        grid-template-columns: 1fr;
+        gap: 15px;
+        padding: 18px 0;
+      }
+      aside {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px 12px;
+      }
+      aside > * {
+        grid-column: 1/-1;
+      }
+      aside section {
+        display: none;
+      }
+      aside button {
+        grid-column: auto;
+        margin: 0;
+      }
+      #feedback,
+      h1,
+      select {
+        margin: 0;
+      }
+      article {
+        height: 68dvh;
+        min-height: 480px;
+      }
+      #messages {
+        padding: 14px;
+      }
+      .composer {
+        margin: 8px;
+      }
+      h1 {
+        font-size: 20px;
+      }
+    }
+  </style>
+  <svg style="display: none" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="bot" viewBox="0 0 24 24">
+      <rect x="4" y="7" width="16" height="13" rx="3" />
+      <path d="M12 7V3H9M8 12v2m8-2v2M2 12v3m20-3v3" />
+    </symbol>
+    <symbol id="gear" viewBox="0 0 24 24">
+      <path
+        d="M10 2h4l.7 2.6 2 .9 2.4-1.3 2.7 3-1.4 2.4.7 1.8 2 .6v3l-2.6.5-1.1 2 1 2-3 2.5-2-1.6-2 .4-.8 2.2H9l-.5-2.7-2-.9-2.4 1-2.2-3 1.4-2.3-.5-2L1 12V9l2.8-.4 1-1.7-.9-2.2 3-2 2 1.5Z"
+      />
+      <circle cx="12" cy="12" r="3.5" />
+    </symbol>
+  </svg>
+  <main>
+    <aside>
+      <div class="eyebrow">CCLink Studio　/　交互原型</div>
+      <h1>下一句建议</h1>
+      <p>试着采纳灰字，改几个字再发送。这里使用示例回复，不会调用模型。</p>
+      <section>
+        <div>
+          采纳到输入框<span><kbd>Tab</kbd> 或 <kbd>Enter</kbd></span>
+        </div>
+        <div>
+          确认发送<span>再按 <kbd>Enter</kbd></span>
+        </div>
+        <div>忽略本次建议<kbd>Esc</kbd></div>
+        <div>
+          换行<span><kbd>Shift</kbd> + <kbd>Enter</kbd></span>
+        </div>
+      </section>
+      <label for="scene">模拟回复</label>
+      <select id="scene">
+        <option value="codex">本机 Codex · 项目修改</option>
+        <option value="built">内置 Claude · 文稿润色</option>
+        <option value="local">本机 Claude · 测试分析</option>
+        <option value="slow">延迟 3 秒返回建议</option>
+        <option value="none">本轮没有建议</option>
+      </select>
+      <button id="reset">重新体验本轮</button>
+      <button id="settings">
+        <svg><use href="#gear" /></svg>设置<span id="state"></span>
+      </button>
+      <p id="feedback" role="status"></p>
+    </aside>
+    <article>
+      <header>
+        <strong id="subject"></strong
+        ><button id="open" aria-label="打开设置">
+          <svg><use href="#gear" /></svg>设置
+        </button>
+      </header>
+      <div id="messages" role="log" aria-label="模拟对话"></div>
+      <div class="composer">
+        <div class="entry">
+          <textarea
+            id="input"
+            aria-label="对话消息"
+            rows="3"
+            spellcheck="false"
+            autofocus
+          ></textarea>
+          <div id="ghost" hidden>
+            <span id="prediction"></span
+            ><button id="accept" tabindex="-1" aria-label="采纳建议">
+              <kbd>Tab</kbd> 或 <kbd>Enter</kbd> 采纳
+            </button>
+          </div>
+        </div>
+        <footer>
+          <div class="actions">
+            <svg><use href="#bot" /></svg><span id="model"></span>
+          </div>
+          <div class="actions">
+            <span id="hint"></span
+            ><button id="send" disabled>
+              <svg viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7" /></svg>发送
+            </button>
+          </div>
+        </footer>
+      </div>
+    </article>
+  </main>
+  <dialog id="dialog" aria-labelledby="heading">
+    <div class="dialoghead">
+      设置　/　AI 与服务<button id="close" aria-label="关闭设置">完成</button>
+    </div>
+    <h2 id="heading">Agent 行为与工具</h2>
+    <div class="row">
+      <div>
+        <h3 id="label">下一句建议</h3>
+        <p id="description">
+          回复结束后，在空输入框里显示一句建议。按 Tab 或 Enter 采纳，再按 Enter
+          发送。仅在当前模型支持时显示，可能消耗模型额度。
+        </p>
+      </div>
+      <button
+        role="switch"
+        id="toggle"
+        aria-labelledby="label"
+        aria-describedby="description"
+        aria-checked="true"
+      ></button>
+    </div>
+  </dialog>
+  <script>
+    const el = (id) => document.getElementById(id)
+    const input = el('input'),
+      ghost = el('ghost'),
+      dialog = el('dialog'),
+      messages = el('messages')
+    const samples = {
+      codex: [
+        '本机 Codex',
+        '登录页布局调整',
+        '把登录页改成单栏，保留原来的登录方式。',
+        '已改成单栏，保留了手机号和验证码登录。',
+        '窄窗口下也能正常显示吗？',
+        '在 375 像素宽的窗口下，验证码按钮会挤到第二行。\n我还没改这一处。',
+        '修一下窄窗口下的按钮换行',
+        '按钮和输入框已放在同一行。',
+        '再检查一下横屏的布局',
+      ],
+      built: [
+        '内置 Claude',
+        '产品更新公告',
+        '帮我写一段更新公告。',
+        '这次更新支持在多个项目间快速切换，并自动恢复上次打开的标签页。',
+        '再短一点。',
+        '切换项目，自动回到上次的工作现场。',
+        '再给我三个标题',
+        '回到上次的工作现场\n项目切换更顺手\n打开项目，接着上次做',
+        '用第二个标题写一版完整公告',
+      ],
+      local: [
+        '本机 Claude',
+        '排查测试失败',
+        '帮我看一下这次失败的测试。',
+        '有两个登录相关的用例失败。',
+        '它们的原因一样吗？',
+        '两个用例都复用了过期的验证码。单独运行时可以通过。',
+        '把这两个用例的测试数据隔离开',
+        '两个用例现在分别创建自己的验证码。',
+        '再跑一遍登录相关的测试',
+      ],
+    }
+    let enabled = true,
+      timer,
+      sample,
+      composing = false,
+      accepted = false
+    const key = 'studio.prototype.nextPrompt.enabled.v1'
+    try {
+      enabled = localStorage.getItem(key) !== 'off'
+    } catch {}
+    function refresh() {
+      el('toggle').setAttribute('aria-checked', String(enabled))
+      el('state').textContent = '· 建议已' + (enabled ? '开启' : '关闭')
+      el('send').disabled = composing || !input.value.trim()
+      input.placeholder = ghost.hidden && !composing ? '输入消息，Shift+Enter 换行' : ''
+      el('hint').textContent = !ghost.hidden
+        ? 'Esc 忽略'
+        : accepted
+          ? '可编辑，再按 Enter 发送'
+          : ''
+    }
+    function clearSuggestion() {
+      clearTimeout(timer)
+      ghost.hidden = true
+      el('prediction').textContent = ''
+      input.removeAttribute('aria-description')
+      refresh()
+    }
+    function status(text) {
+      el('feedback').textContent = text
+    }
+    function suggest(text, delayed) {
+      clearSuggestion()
+      if (!enabled || !text || input.value || composing) {
+        status(!enabled ? '建议已关闭，可以正常输入和发送。' : '本轮没有建议，可以直接输入。')
+        return
+      }
+      function show() {
+        if (!enabled || input.value || composing) return
+        el('prediction').textContent = text
+        input.setAttribute('aria-description', '建议：' + text + '。按 Tab 或 Enter 采纳。')
+        ghost.hidden = false
+        status('灰字尚未填入，直接打字即可忽略。')
+        refresh()
+      }
+      if (delayed) {
+        status('建议将在 3 秒后返回，试试先输入。')
+        timer = setTimeout(show, 3000)
+      } else show()
+    }
+    function append(text, cls) {
+      const node = document.createElement('div')
+      node.className = cls
+      node.textContent = text
+      messages.append(node)
+    }
+    function pair(question, answer) {
+      append(question, 'user')
+      const label = document.createElement('div')
+      label.className = 'author'
+      label.innerHTML = '<svg><use href="#bot"/></svg>助手'
+      messages.append(label)
+      append(answer, 'answer')
+      messages.scrollTop = messages.scrollHeight
+    }
+    function reset() {
+      const scene = el('scene').value
+      sample = samples[scene] || samples.codex
+      el('subject').textContent = sample[1]
+      el('model').textContent = sample[0]
+      messages.replaceChildren()
+      pair(sample[2], sample[3])
+      pair(sample[4], sample[5])
+      input.value = ''
+      accepted = composing = false
+      suggest(scene === 'none' ? '' : sample[6], scene === 'slow')
+      input.focus({ preventScroll: true })
+    }
+    function accept() {
+      if (ghost.hidden || input.value || composing) return
+      input.value = el('prediction').textContent
+      accepted = true
+      clearSuggestion()
+      input.focus()
+      input.setSelectionRange(input.value.length, input.value.length)
+      status('已采纳，尚未发送。可以继续编辑。')
+    }
+    function send() {
+      const text = input.value
+      if (!text.trim() || composing) return
+      clearSuggestion()
+      accepted = false
+      input.value = ''
+      const matches = text === sample[6]
+      pair(text, matches ? sample[7] : '已收到这条模拟消息。原型不会执行实际操作。')
+      suggest(
+        el('scene').value === 'none' ? '' : matches ? sample[8] : '帮我整理一下接下来的步骤',
+        el('scene').value === 'slow',
+      )
+      input.focus()
+    }
+    function edit() {
+      accepted = false
+      clearSuggestion()
+      status('正在使用自己的输入，本轮建议已忽略。')
+    }
+    input.addEventListener('compositionstart', () => {
+      composing = true
+      edit()
+    })
+    input.addEventListener('compositionend', () => {
+      composing = false
+      refresh()
+    })
+    input.addEventListener('input', edit)
+    input.addEventListener('keydown', (e) => {
+      if (
+        e.isComposing ||
+        composing ||
+        e.keyCode === 229 ||
+        e.shiftKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey
+      )
+        return
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        clearSuggestion()
+        status('已忽略本轮建议。')
+      } else if (e.key === 'Enter' || (e.key === 'Tab' && !ghost.hidden)) {
+        e.preventDefault()
+        if (e.repeat) return
+        if (!ghost.hidden) accept()
+        else send()
+      }
+    })
+    el('toggle').onclick = () => {
+      enabled = !enabled
+      try {
+        localStorage.setItem(key, enabled ? 'on' : 'off')
+      } catch {}
+      clearSuggestion()
+      status(enabled ? '已开启，下次回复后生效。' : '已关闭，现有草稿保留。')
+    }
+    el('settings').onclick = el('open').onclick = () => dialog.showModal()
+    el('close').onclick = () => dialog.close()
+    dialog.onclose = () => input.focus()
+    el('scene').onchange = el('reset').onclick = reset
+    el('send').onclick = send
+    el('accept').onclick = accept
+    reset()
+  </script>
+</html>

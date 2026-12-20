@@ -308,8 +308,10 @@ export class PlaywrightBridge {
           target.contents,
           () => this.isCurrentView(tabId, page, target.signal),
           () => !this.waitingForDialog.has(page) && this.canHandleDialog(page),
+          (dismiss) => {
+            if (slot.connection.backgroundDialogPending) target.onUnhandledDialog?.(dismiss)
+          },
         )
-        this.guardPageDialogs(page)
         page.once('close', slot.dispose)
         this.lastBinding.set(target.contents, {
           owner: target.taskId ?? slot.diagnostic.grant,
@@ -535,12 +537,10 @@ export class PlaywrightBridge {
     this.dialogGuardedPages.add(page)
     page.on('dialog', (dialog: Dialog) => {
       if (
-        (this.listenedPages.has(page) || this.onDemand) &&
-        (this.waitingForDialog.has(page) || (!this.onDemand && this.dialogAutoAction)) &&
+        this.listenedPages.has(page) &&
+        (this.waitingForDialog.has(page) || this.dialogAutoAction) &&
         this.canHandleDialog(page)
       )
-        return
-      if (this.onDemand && this.canHandleDialog(page) && this.getViewActions(page).autoHandling)
         return
       console.log(
         `[PlaywrightBridge] 对话框交给原生弹窗处理: type=${dialog.type()}, page=${describePageOrigin(page.url())}`,

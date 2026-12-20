@@ -85,6 +85,8 @@ function inventory() {
       'src/renderer/src/features/diagnostics/browser-automation-diagnostic.ts',
       ...workflows,
       'src/main/playwright/playwright-view-actions.ts',
+      'src/main/playwright/electron-view-dialog.ts',
+      'src/main/browser/browser-task-runtime.ts',
       'src/main/playwright/in-process-playwright.ts',
       ...callers,
       __filename,

@@ -14,6 +14,7 @@ import { fileOwner, type SidebarMode, type FileTarget, type FileScope } from './
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useToastStore } from '../../components/common/Toast'
 import { buildResearch, changePath, type Member } from './research-model'
+import type { ProjectCategory } from './project-filters'
 
 function readHidden(key: string): Record<string, boolean> {
   try {
@@ -37,9 +38,27 @@ export const projectTabs = [
 ] as const
 export type ProjectTab = (typeof projectTabs)[number]
 export type ProjectFocus = ProjectTab | 'done' | 'todo' | 'risk' | 'daily' | 'releases'
+
+function useProjectFilters() {
+  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState<'all' | 'todo' | 'risk' | 'archived' | 'hidden'>('all')
+  const [page, setPage] = useState(0)
+  function clear() {
+    setSearch('')
+    setFilter('all')
+    setPage(0)
+  }
+  return { search, setSearch, filter, setFilter, page, setPage, clear }
+}
+
 function useHubState(active: boolean) {
   const [data, setData] = useState<HubOverview | null>(null)
-  const [busy, setBusy] = useState(true)
+  const [pending, setPending] = useState<HubAction | null>('read')
+  const busy = pending !== null
+  const syncing =
+    pending === 'sync' ||
+    (pending === 'read' && !!data?.repository) ||
+    (pending !== null && typeof pending === 'object')
   const [error, setError] = useState('')
   const [show, setShow] = useState(false)
   const [path, setPath] = useState(['home'])
@@ -50,9 +69,9 @@ function useHubState(active: boolean) {
   const [reveal, setReveal] = useState<{ path: string }>()
   const [references, setReferences] = useState<Record<string, string[]>>({})
   const [preview, setPreview] = useState(false)
-  const [search, setSearch] = useState('')
-  const [filter, setFilter] = useState<'all' | 'todo' | 'risk' | 'archived' | 'hidden'>('all')
-  const [page, setPage] = useState(0)
+  const projects = useProjectFilters()
+  const overview = useProjectFilters()
+  const [category, setCategory] = useState<ProjectCategory>({ kind: 'all' })
   const [focus, setFocus] = useState<ProjectFocus>('项目概览')
   const request = useRef(0)
   const source = data?.repository ?? data?.directory
@@ -62,6 +81,19 @@ function useHubState(active: boolean) {
     return () => useAppPageStore.setState({ hubSource: undefined })
   }, [active, source])
   const research = useMemo(() => (data ? buildResearch(data) : null), [data])
+  useLayoutEffect(() => {
+    if (!research || category.kind !== 'product') return
+    if (research.groups.some((g) => !category.id || g.id === category.id)) return
+    const available = research.groups.length > 0
+    setCategory({ kind: available ? 'product' : 'all' })
+    overview.setPage(0)
+    useToastStore
+      .getState()
+      .show(
+        available ? '所选产品已移除，已显示全部产品。' : '暂无产品档案，已显示全部类别。',
+        'info',
+      )
+  }, [research, category, overview.setPage])
   const key = 'studio.project-board.hidden.' + source
   const [revision, update] = useState(0)
   const personal = useMemo(() => readHidden(key), [key, revision])
@@ -72,6 +104,23 @@ function useHubState(active: boolean) {
     setShow(false)
   }
   const route = path.at(-1)!
+  useLayoutEffect(() => {
+    if (!research) return
+    const valid = path.filter((entry) => {
+      const id = entry.slice(entry.indexOf(':') + 1)
+      if (entry.startsWith('product:')) return research.groups.some((g) => g.id === id)
+      if (entry.startsWith('project:')) return research.projects.some((p) => p.id === id)
+      if (entry.startsWith('file:')) return research.data.files.includes(id)
+      if (entry.startsWith('change:')) return research.data.changes.some((c) => c.id === id)
+      return true
+    })
+    if (valid.length === path.length) return
+    setPath(valid.length ? valid : ['home'])
+    if (valid.at(-1) !== route) {
+      setTarget(undefined)
+      useToastStore.getState().show('当前内容已移除，已返回上级页面。', 'info')
+    }
+  }, [research, path, route])
   const origin = path.findLast((x) => !x.startsWith('file:') && !x.startsWith('change:'))
   const currentId = origin?.startsWith('project:')
     ? origin.slice(8)
@@ -129,14 +178,16 @@ function useHubState(active: boolean) {
       return
     }
     update((n) => n + 1)
-    setFilter('all')
-    setPage(0)
-    go('projects')
+    const fromOverview = path.at(-2) === 'home'
+    const list = fromOverview ? overview : projects
+    list.setFilter('all')
+    list.setPage(0)
+    go(fromOverview ? 'home' : 'projects')
     useToastStore.getState().show(p.name + (hidden(p) ? ' 已恢复' : ' 已在本机隐藏'), 'info')
   }
-  async function load(action: HubAction) {
+  async function load(action: HubAction, automatic = false) {
     const id = ++request.current
-    setBusy(true)
+    setPending(action)
     setError('')
     try {
       const next = await window.cclinkStudio.workspaceState.hubOverview(action)
@@ -160,11 +211,27 @@ function useHubState(active: boolean) {
         )
       }
       // Keep the preview visible on refresh so changes in membership are immediately auditable.
-      if (switched) setPreview(false)
+      if (switched) {
+        setPreview(false)
+        setCategory({ kind: 'all' })
+        overview.clear()
+        projects.clear()
+      }
       setData(next)
       if (action === 'read' && next.offline) {
-        await load('refresh')
+        await load('sync', true)
         return
+      }
+      if (action === 'sync') {
+        if (next.offline) setError('同步失败。' + next.issues[0])
+        else if (!automatic)
+          useToastStore
+            .getState()
+            .show(next.revision === data?.revision ? '已是最新' : '同步完成', 'success')
+      } else if (action === 'refresh') {
+        useToastStore
+          .getState()
+          .show(next.repository ? '已刷新本机快照，未联网' : '已刷新本机目录', 'info')
       }
       if (action === 'choose' || typeof action === 'object') {
         navigate(['home'])
@@ -172,14 +239,11 @@ function useHubState(active: boolean) {
         setFileScope('all')
         setReveal(undefined)
         setScope('auto')
-        setSearch('')
-        setFilter('all')
-        setPage(0)
       }
     } catch (e) {
       if (id === request.current) setError(e instanceof Error ? e.message : String(e))
     } finally {
-      if (id === request.current) setBusy(false)
+      if (id === request.current) setPending(null)
     }
   }
   useEffect(() => {
@@ -194,6 +258,8 @@ function useHubState(active: boolean) {
     source,
     research,
     busy,
+    syncing,
+    refreshHint: data?.repository ? '仅读取本机快照' : '仅读取本机目录',
     error,
     setError,
     load,
@@ -220,12 +286,10 @@ function useHubState(active: boolean) {
     setReferences,
     preview,
     setPreview,
-    search,
-    setSearch,
-    filter,
-    setFilter,
-    page,
-    setPage,
+    projects,
+    overview,
+    category,
+    setCategory,
     focus,
     setFocus,
     hidden,

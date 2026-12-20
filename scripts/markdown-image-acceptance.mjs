@@ -4,7 +4,7 @@
 // Real Electron, isolated home/profile/workspace, simulated documents; no model or account.
 //
 //   pnpm exec electron-vite build --outDir .cache/diary-build
-//   node scripts/markdown-image-acceptance.mjs [evidenceDir]
+//   node scripts/markdown-image-acceptance.mjs [evidenceDir] [--flow-only]
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -15,9 +15,13 @@ import { randomBytes } from 'node:crypto'
 import { _electron } from 'playwright-core'
 import electronPath from 'electron'
 
+const flowOnly = process.argv.includes('--flow-only')
 const repository = resolve(import.meta.dirname, '..')
 const build = resolve(repository, process.env.DIARY_BUILD ?? '.cache/diary-build')
-const evidence = resolve(process.argv[2] ?? '/tmp/cclink-markdown-image-evidence')
+const evidence = resolve(
+  process.argv.slice(2).find((arg) => arg !== '--flow-only') ??
+    '/tmp/cclink-markdown-image-evidence',
+)
 const root = await realpath(await mkdtemp(join(homedir(), '.cclink-markdown-image-')))
 const home = join(root, 'home')
 const workspace = join(home, 'workspace')
@@ -110,7 +114,10 @@ const SOURCE = [
   `![网络配图](${networkUrl})`,
   '',
 ].join('\n')
-await writeFile(join(workspace, 'doc.md'), SOURCE)
+await writeFile(
+  join(workspace, 'doc.md'),
+  flowOnly ? '<img src="doc.assets/a.png" alt="参考图" width="128">\n\n排期记录\n' : SOURCE,
+)
 const hashA = await sha(join(workspace, 'doc.assets', 'a.png'))
 const hashB = await sha(join(workspace, 'doc.assets', 'b.png'))
 
@@ -194,8 +201,152 @@ async function relaunch() {
   await launch()
 }
 
-try {
-  await launch()
+async function checkImageFlow() {
+  const pictures = () => editor().locator('p .markdown-image-node.inline img')
+  const positions = () =>
+    pictures().evaluateAll((images) =>
+      images.map((image) => {
+        const { x, y, width } = image.getBoundingClientRect()
+        return [x, y, width]
+      }),
+    )
+  const paste = async (names) => {
+    // Deliver real File objects without changing the user's system clipboard.
+    await editor().evaluate(
+      (el, { names, data }) => {
+        for (const name of names) {
+          const clipboardData = new DataTransfer()
+          clipboardData.items.add(
+            new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], name, {
+              type: 'image/png',
+            }),
+          )
+          el.dispatchEvent(
+            new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }),
+          )
+        }
+      },
+      { names, data: png(480, 180, false).toString('base64') },
+    )
+  }
+  const save = async () => {
+    await page.keyboard.press('Meta+s')
+    await page.locator('.tab.active .tab-dirty-dot').waitFor({ state: 'detached' })
+    return disk()
+  }
+  await editor().getByText('排期记录', { exact: true }).click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await paste(['left.png', 'right.png'])
+  await pictures().nth(1).waitFor()
+  await pictures().evaluateAll((images) => Promise.all(images.map((image) => image.decode())))
+  const before = await positions()
+  await shot('flow-paste')
+  record(
+    'flow-paste',
+    before.length === 2 &&
+      before[0][1] === before[1][1] &&
+      before[1][0] > before[0][0] &&
+      before[0][2] === 280,
+    '连续粘贴两张图自动并排',
+    { before },
+  )
+  await pictures().first().click()
+  const handle = editor().locator('.markdown-image-resize-handle')
+  const h = await handle.boundingBox()
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(h.x + h.width / 2 - 80, h.y + h.height / 2, { steps: 6 })
+  await page.mouse.up()
+  const after = await positions()
+  const saved = await save()
+  const line = saved.split('\n').find((l) => l.includes('left.png')) ?? ''
+  record(
+    'flow-save',
+    after[0][2] === 200 && after[1][2] === before[1][2] && /width="200">.*right.png/.test(line),
+    '独立调整左图宽度，两张图片写入同一行',
+    { line, after },
+  )
+  await relaunch()
+  await pictures().nth(1).waitFor()
+  await pictures().evaluateAll((images) => Promise.all(images.map((image) => image.decode())))
+  const reopened = await positions()
+  await shot('flow-reopened')
+  record(
+    'flow-reopen',
+    reopened[0][1] === reopened[1][1] && reopened[0][2] === 200 && reopened[1][2] === 280,
+    '重启后保留并排及独立宽度',
+    { reopened },
+  )
+  // Resize outside contenteditable so ProseMirror never interprets the test as a document edit.
+  const pane = page.locator('.tiptap-editor:has(.tiptap[contenteditable=true])').first()
+  await pane.evaluate((p) => {
+    p.style.maxWidth = '340px'
+  })
+  const wrapped = await positions()
+  await pane.evaluate((p) => {
+    p.style.removeProperty('max-width')
+  })
+  const restored = await positions()
+  record(
+    'flow-wrap',
+    wrapped.length === 2 &&
+      restored.length === 2 &&
+      wrapped[0][1] < wrapped[1][1] &&
+      restored[0][1] === restored[1][1] &&
+      (await disk()) === saved &&
+      (await page.locator('.tab.active .tab-dirty-dot').count()) === 0,
+    '窄栏折行，放宽恢复，不改文档',
+    { wrapped, restored },
+  )
+  await pictures().last().click()
+  await page.keyboard.press('Enter')
+  await paste(['below.png'])
+  await pictures().nth(2).waitFor()
+  const split = await save()
+  await relaunch()
+  await editor().locator('figure img[alt="below.png"]').waitFor()
+  record(
+    'flow-split',
+    split.includes(line + '\n\n![below.png]') &&
+      (await pictures().count()) === 2 &&
+      pageErrors.length === 0,
+    'Enter 后粘贴另起一行，重启仍为上二下一',
+    { pageErrors },
+  )
+
+  // A user can extend an old, independently sized figure after reopening the file.
+  const original = editor().locator('figure img[alt="参考图"]')
+  await original.click()
+  await paste(['new.png'])
+  const row = () => editor().locator('p:has(img[alt="参考图"]) .markdown-image-node.inline img')
+  await row().nth(1).waitFor()
+  const extended = await save()
+  await relaunch()
+  await row().nth(1).waitFor()
+  await row().evaluateAll((images) => Promise.all(images.map((image) => image.decode())))
+  const pair = await row().evaluateAll((images) =>
+    images.map((img) => {
+      const { x, y, width } = img.getBoundingClientRect()
+      return { alt: img.alt, x, y, width }
+    }),
+  )
+  record(
+    'flow-extend',
+    pair.length === 2 &&
+      pair[0].width === 128 &&
+      pair[0].y === pair[1].y &&
+      pair[0].x < pair[1].x &&
+      pair[1].alt === 'new.png' &&
+      extended.includes('alt="参考图" width="128">![new.png]') &&
+      pageErrors.length === 0,
+    '点击已保存的单图后粘贴，重启后旧图保留宽度，新图位于右侧',
+    { pair },
+  )
+  await shot('flow-extended')
+}
+
+async function checkImages() {
   const tableImage = page.locator('td .markdown-image-node').first()
   const tableImg = tableImage.locator('img')
   const before = await tableImg.boundingBox()
@@ -516,6 +667,12 @@ try {
     '直接从文件树和独立预览复制 SVG 为图片',
     { treeCopy, fileCopy },
   )
+}
+
+try {
+  await launch()
+  if (flowOnly) await checkImageFlow()
+  else await checkImages()
 } catch (error) {
   await shot('error')
   console.error('ERROR', error)

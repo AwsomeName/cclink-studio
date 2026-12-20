@@ -246,6 +246,24 @@ export function AgentCapabilitiesSettings({
       <div className="agent-capabilities-block">
         <div className="agent-capabilities-block-title">
           <div>
+            <h3>下一句建议</h3>
+            <p id="prompt-suggestions-description">
+              本地项目中，Codex 和 Claude 可在回复后给出下一句建议。按 Tab 或 Enter 采纳，再按 Enter
+              发送。仅在运行时支持时显示，可能消耗模型额度。
+            </p>
+          </div>
+          <Toggle
+            aria-label="下一句建议"
+            aria-describedby="prompt-suggestions-description"
+            checked={settings.promptSuggestions !== false}
+            onChange={(promptSuggestions) => updateSettings({ promptSuggestions })}
+          />
+        </div>
+      </div>
+
+      <div className="agent-capabilities-block">
+        <div className="agent-capabilities-block-title">
+          <div>
             <h3>运行状态</h3>
             <p>这是当前进程的真实可用性，不是配置开关。</p>
           </div>

@@ -5,6 +5,7 @@ import Image, { type ImageOptions } from '@tiptap/extension-image'
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import {
+  MAX_MARKDOWN_IMAGE_WIDTH,
   MIN_MARKDOWN_IMAGE_WIDTH,
   formatMarkdownSizedImage,
   matchMarkdownSizedImageAtStart,
@@ -94,10 +95,10 @@ export const MarkdownImage = Image.extend<MarkdownImageOptions>({
 })
 
 /**
- * An image written on the same line as text (`文字 ![图](a.png) 文字`, a badge in a README). The
+ * An image written on the same line as text or another image. The
  * block image cannot live inside that paragraph, so editing it threw; this inline twin keeps the
  * paragraph valid and writes the same Markdown back. The parser emits only block images; the
- * document repair at hydration turns images that share a paragraph with text into this node.
+ * document repair at hydration turns images that share a paragraph into this node.
  */
 export const MarkdownInlineImage = MarkdownImage.extend({
   name: 'inlineImage',
@@ -307,8 +308,9 @@ function MarkdownImageNodeView({
       ? local.src
       : ''
 
-  // Drag the corner handle: proportional, from the minimum up to the available width. Ending at
-  // the image's natural (or full available) width means "default" and writes plain `![]()` back.
+  // Inline frames shrink-wrap the picture. Measure the containing paragraph so a smaller
+  // neighbour never prevents resizing, even when the row wraps while dragging.
+  const inline = node.type.isInline
   const startResize = useCallback(
     (event: React.PointerEvent<HTMLButtonElement>) => {
       const image = imageRef.current
@@ -318,7 +320,11 @@ function MarkdownImageNodeView({
       event.stopPropagation()
       const startX = event.clientX
       const startWidth = image.getBoundingClientRect().width
-      const available = Math.floor(frame.getBoundingClientRect().width)
+      const container = frame.closest(inline ? 'p' : '.node-image') ?? frame
+      const available = Math.min(
+        MAX_MARKDOWN_IMAGE_WIDTH,
+        Math.floor(container.getBoundingClientRect().width) - (inline ? 8 : 0),
+      )
       const fullWidth = Math.min(available, image.naturalWidth || available)
       let current = Math.round(startWidth)
       const move = (moveEvent: PointerEvent): void => {
@@ -328,19 +334,24 @@ function MarkdownImageNodeView({
         )
         setDragWidth(current)
       }
-      const finish = (): void => {
+      const finish = (end: PointerEvent): void => {
         window.removeEventListener('pointermove', move)
         window.removeEventListener('pointerup', finish)
         window.removeEventListener('pointercancel', finish)
         setDragWidth(null)
-        if (Math.abs(current - startWidth) < 1) return
-        updateAttributes({ width: current >= fullWidth - 2 ? null : current })
+        if (
+          end.type === 'pointercancel' ||
+          editor.isDestroyed ||
+          Math.abs(current - startWidth) < 1
+        )
+          return
+        updateAttributes({ width: !inline && current >= fullWidth - 2 ? null : current })
       }
       window.addEventListener('pointermove', move)
       window.addEventListener('pointerup', finish)
       window.addEventListener('pointercancel', finish)
     },
-    [editor, updateAttributes],
+    [editor, inline, updateAttributes],
   )
 
   const openViewer = useCallback(() => {
@@ -352,13 +363,14 @@ function MarkdownImageNodeView({
   const shownWidth = dragWidth ?? width
 
   // An image on the same line as text sits inside the paragraph: every element stays inline.
-  const inline = node.type.isInline
+  const Caption = inline ? 'span' : 'figcaption'
   const Frame = (inline ? 'span' : 'div') as 'div'
   return (
     <NodeViewWrapper
       as={inline ? 'span' : 'figure'}
       className={`markdown-image-node${inline ? ' inline' : ''}${selected ? ' selected' : ''}`}
       data-markdown-image
+      data-sized={shownWidth ?? undefined}
     >
       <Frame ref={frameRef} className="markdown-image-frame" onDoubleClick={openViewer}>
         {imageSource ? (
@@ -422,12 +434,12 @@ function MarkdownImageNodeView({
           </Frame>
         )}
       </Frame>
-      {!inline && (alt || title) && (
-        <figcaption>
+      {(alt || title) && (
+        <Caption className="markdown-image-caption">
           {alt}
           {alt && title ? ' · ' : ''}
           {title}
-        </figcaption>
+        </Caption>
       )}
       {viewerOpen && (
         <MarkdownImageViewer

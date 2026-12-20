@@ -1062,6 +1062,19 @@ export function IconCloud(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+export function IconCloudDownload(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M4.2 11.5a3 3 0 0 1-.5-5.96A4.4 4.4 0 0 1 12.4 6a2.8 2.8 0 0 1-.4 5.55M8 7.5v7M5.5 12 8 14.5 10.5 12"
+      stroke="currentColor"
+      strokeWidth="1.15"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
 /** 同步（循环箭头） */
 export function IconSync(p: IconProps = defaults): React.ReactElement {
   return I(

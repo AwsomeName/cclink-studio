@@ -80,7 +80,17 @@ export type ClaudeEvent =
   | ClaudeUserEvent
   | ClaudeResultEvent
 
+export interface AgentPromptSuggestion {
+  type: 'prompt_suggestion'
+  conversationId: string
+  runId: string
+  workspaceKey: string
+  suggestion: string
+}
+
 export interface ClaudeStreamEventData {
+  suggestion?: string
+  workspaceKey?: string
   /** Actual main-owned binding for this exact run, including automatic task selection. */
   runtimeBinding?: import('./agent-runtime').AgentRuntimeBinding
   supplementSupported?: boolean

@@ -113,6 +113,41 @@ function createBridge(
 describe('AgentBridge run lifecycle', () => {
   beforeEach(() => queryMock.mockReset())
 
+  it('projects the suggestion separately from the completed local run and transcript', async () => {
+    const workspace = await realpath(claudeConfigDir)
+    const { bridge, send } = createBridge({ cancelForRun: vi.fn() })
+    const id = 'agent-123-abc'
+    queryMock.mockReturnValue({
+      close: vi.fn(),
+      getContextUsage: async () => null,
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'system', subtype: 'init', session_id: 's' }
+        yield { type: 'result', subtype: 'success', is_error: false, session_id: 's', result: 'ok' }
+        yield { type: 'prompt_suggestion', session_id: 's', suggestion: '检查布局' }
+      },
+    })
+    try {
+      await bridge.sendMessage('调整登录页', id, {
+        workspaceRef: { kind: 'local', path: workspace },
+        runId: 'source',
+        interactiveLocalMessage: true,
+      })
+      await vi.waitFor(() =>
+        expect(send).toHaveBeenCalledWith('agent:stream', {
+          type: 'prompt_suggestion',
+          runId: 'source',
+          workspaceKey: workspace,
+          conversationId: id,
+          suggestion: '检查布局',
+        }),
+      )
+      expect(bridge.getRunStatus(id, 'source')?.status).toBe('succeeded')
+      expect(send.mock.calls.filter(([channel]) => channel === 'agent:complete')).toHaveLength(1)
+    } finally {
+      await bridge.destroy()
+    }
+  })
+
   it('waits for pending Claude startup before releasing the old desk grant', async () => {
     let finishPreparation!: () => void
     const hold = new Promise<void>((resolve) => {

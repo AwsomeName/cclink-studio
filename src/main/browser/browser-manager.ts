@@ -3505,6 +3505,23 @@ export class BrowserManager {
       },
       contents,
       signal,
+      isBackgroundTask: () =>
+        !!grant.taskId &&
+        this.taskRuntime?.getTaskAutomationSignal(grant.taskId) === signal &&
+        !this.isViewVisible(tabId),
+      onUnhandledDialog: (dismiss) => {
+        const taskId = grant.taskId
+        const tasks = this.taskRuntime
+        if (!taskId || !tasks) return
+        const binding = bridge.getGrantedViewBinding(tabId, signal)
+        if (!binding) return
+        void tasks.handleBackgroundDialog(
+          taskId,
+          signal,
+          () => this.taskRuntime === tasks && bridge.isCurrentView(tabId, binding.page, signal),
+          dismiss,
+        )
+      },
       isCurrent: () =>
         this.playwrightBridge === bridge &&
         this.views.get(tabId) === entry &&

@@ -6,6 +6,8 @@
  */
 
 interface ToggleProps {
+  'aria-label'?: string
+  'aria-describedby'?: string
   /** 当前状态 */
   checked: boolean
   /** 状态变更回调 */
@@ -21,12 +23,16 @@ export function Toggle({
   onChange,
   disabled = false,
   className = '',
+  'aria-label': label,
+  'aria-describedby': description,
 }: ToggleProps): React.ReactElement {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={label}
+      aria-describedby={description}
       disabled={disabled}
       className={`toggle ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} ${className}`}
       onClick={() => !disabled && onChange(!checked)}

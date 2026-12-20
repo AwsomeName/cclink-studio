@@ -40,6 +40,7 @@ export class PlaywrightViewActions {
     private readonly wc: WebContents,
     private readonly current: () => boolean,
     private readonly canAutoHandle: () => boolean,
+    private readonly onUnhandledDialog?: (dismiss: () => Promise<void>) => void,
   ) {
     page.on('request', this.request)
     page.on('requestfailed', this.failed)
@@ -128,11 +129,12 @@ export class PlaywrightViewActions {
     this.check()
     this.dialog = action ? { action, text } : undefined
   }
-  get autoHandling() {
-    return !!this.dialog && this.canAutoHandle()
-  }
   private readonly handleDialog = (dialog: Dialog) => {
-    if (!this.dialog || !this.canAutoHandle()) return
+    if (this.closed || !this.current() || !this.canAutoHandle()) return
+    if (!this.dialog) {
+      this.onUnhandledDialog?.(() => dialog.dismiss())
+      return
+    }
     const result =
       this.dialog.action === 'accept' ? dialog.accept(this.dialog.text) : dialog.dismiss()
     void result.catch(() => undefined)

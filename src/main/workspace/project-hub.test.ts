@@ -117,15 +117,51 @@ it('restores a scoped offline cache on restart and keeps the original binding af
   const service = new WorkspaceStateService()
   await service.loadState()
   expect(await service.requestHub('read')).toMatchObject({ offline: true, readAt: cached.readAt })
-  const stale = await service.requestHub('refresh')
+  const stale = await service.requestHub('sync')
   expect(stale?.issues[0]).toMatch(/GitHub CLI/)
   expect(stale?.readAt).toEqual(cached.readAt)
+  expect(await service.requestHub('refresh')).toEqual(stale)
   await expect(service.requestHub({ connect: 'demo/other' })).rejects.toThrow('GitHub CLI')
   expect((await service.requestHub('read'))?.repository).toBe('demo/hub')
   await service.requestHub('choose', root)
+  await expect(service.requestHub('sync')).rejects.toThrow('本机目录')
   expect((await service.requestHub('refresh'))?.directory).toBe(root)
   service.stopHubReads()
   await expect(service.requestHub('read')).rejects.toThrow('关闭')
+  await service.flush()
+})
+
+it('refreshes only from the bound cache, without auth or a fallback network read', async () => {
+  const { writeHubCache } = await import('./project-hub-cache')
+  const repository = 'demo/hub'
+  await writeFile(join(home.path, 'project-board.json'), JSON.stringify({ repository }))
+  const token = vi.fn(() => null)
+  const service = new WorkspaceStateService(undefined, token)
+  await service.loadState()
+  const cached = {
+    ...(await readHubOverview(root)),
+    directory: '',
+    repository,
+    revision: 'a'.repeat(40),
+  }
+  const refresh = () => service.requestHub('refresh')
+  await expect(refresh()).rejects.toThrow('同步')
+  await writeFile(join(home.path, 'project-board-cache.json'), '{')
+  await expect(refresh()).rejects.toThrow('同步')
+  await writeHubCache(home.path, { ...cached, repository: 'demo/other' })
+  await expect(refresh()).rejects.toThrow('同步')
+  await writeHubCache(home.path, cached)
+  await service.requestHub('read')
+  await writeHubCache(home.path, { ...cached, documents: { 'README.md': '本机快照' } })
+  expect(await refresh()).toMatchObject({
+    readAt: cached.readAt,
+    revision: cached.revision,
+    documents: { 'README.md': '本机快照' },
+  })
+  expect(token).not.toHaveBeenCalled()
+  await writeHubCache(home.path, { ...cached, readAt: cached.readAt - 1 })
+  await expect(refresh()).rejects.toThrow('版本不一致')
+  await expect(service.requestHub('sync')).rejects.toThrow('GitHub CLI')
   await service.flush()
 })
 

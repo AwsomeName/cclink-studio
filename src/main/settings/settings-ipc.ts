@@ -309,6 +309,7 @@ export function registerSettingsIpc(
 
       // API 配置变更：热重载后端
       const agentBridge = getAgentBridge()
+      if (normalizedPartial.promptSuggestions === false) agentBridge?.invalidatePromptSuggestions()
       if (runtimeSelection && runtimeProbe?.success && runtimeManager) {
         runtimeManager.commit(runtimeSelection, runtimeProbe.runtime)
       }

@@ -26,7 +26,7 @@ import {
   previewDraftDocument,
 } from '../../features/markdown/markdown-preview'
 import Placeholder from '@tiptap/extension-placeholder'
-import { TextSelection, type EditorState } from '@tiptap/pm/state'
+import { NodeSelection, TextSelection, type EditorState } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
 import type { EditorView } from '@tiptap/pm/view'
 import { useEditorStore } from '../../stores/editor-store'
@@ -53,6 +53,7 @@ import {
   MARKDOWN_REVEAL_RANGE_EVENT,
   type MarkdownRevealRange,
 } from '../../features/markdown/markdown-navigation'
+import { insertMarkdownImage } from '../../features/markdown/markdown-image-flow'
 import { resolveMarkdownImageSource } from '../../features/markdown/MarkdownImage'
 import { MarkdownTableControls } from '../../features/markdown/MarkdownTableControls'
 import { markdownTableSelectionToTsv } from '../../features/markdown/markdown-table-ops'
@@ -342,22 +343,28 @@ export function MarkdownEditor({
         // A copied cell range pastes into Feishu or Excel as a grid; the HTML flavor is the table.
         clipboardTextSerializer: (slice, view) =>
           markdownTableSelectionToTsv(view.state) ?? markdownSelectionText(slice, '\n\n'),
-        handlePaste: (_view, event) => {
-          const image = Array.from(event.clipboardData?.files ?? []).find((file) =>
-            file.type.startsWith('image/'),
-          )
-          if (!image) return false
+        handlePaste: (view, event) => {
+          const files = imageFiles(event.clipboardData)
+          if (!files.length || !view.editable) return false
           event.preventDefault()
-          void saveClipboardImage(image)
+          queueImages(files)
           return true
         },
-        handleDrop: (_view, event) => {
-          const image = Array.from(event.dataTransfer?.files ?? []).find((file) =>
-            file.type.startsWith('image/'),
-          )
-          if (!image) return false
+        handleDrop: (view, event) => {
+          const files = imageFiles(event.dataTransfer)
+          if (!files.length || !view.editable) return false
           event.preventDefault()
-          void saveClipboardImage(image)
+          const hit = view.posAtCoords({ left: event.clientX, top: event.clientY })
+          if (hit) {
+            const { doc, tr } = view.state
+            const name = hit.inside >= 0 ? doc.nodeAt(hit.inside)?.type.name : null
+            const selection =
+              name === 'image' || name === 'inlineImage'
+                ? NodeSelection.create(doc, hit.inside)
+                : TextSelection.near(doc.resolve(hit.pos))
+            view.dispatch(tr.setSelection(selection))
+          }
+          queueImages(files)
           return true
         },
         handleDOMEvents: {
@@ -674,29 +681,45 @@ export function MarkdownEditor({
     tabId,
   ])
 
-  const saveClipboardImage = useCallback(
-    async (image: File) => {
-      const currentPath = filePathRef.current
-      if (!currentPath || !editor) {
-        showToast('请先保存 Markdown 文件，再粘贴或拖入本地图片', 'info')
-        return
+  // Serialize imports across paste/drop events as well as within a multi-file selection.
+  // Only the current, writable document may receive the result of asynchronous asset I/O.
+  const imageQueue = useRef(Promise.resolve())
+  function queueImages(files: Array<File | string>) {
+    const currentPath = filePathRef.current
+    const target = tiptapEditorRef.current
+    if (!currentPath || !target) {
+      showToast('请先保存 Markdown 文件，再插入本地图片', 'info')
+      return
+    }
+    const current = () =>
+      target === tiptapEditorRef.current &&
+      !target.isDestroyed &&
+      target.isEditable &&
+      filePathRef.current === currentPath
+    imageQueue.current = imageQueue.current.then(async () => {
+      for (const file of files) {
+        if (!current()) return
+        try {
+          const asset =
+            typeof file === 'string'
+              ? await window.cclinkStudio.fs.importDocumentAsset(currentPath, file)
+              : await window.cclinkStudio.fs.saveDocumentAsset({
+                  documentPath: currentPath,
+                  fileName: file.name || `pasted-${Date.now()}.png`,
+                  mimeType: file.type || 'image/png',
+                  content: arrayBufferToBase64(await file.arrayBuffer()),
+                  encoding: 'base64',
+                })
+          if (!current()) return
+          if (!insertMarkdownImage(target, asset.path, asset.relativePath)) {
+            throw new Error('当前位置不能插入图片')
+          }
+        } catch (error) {
+          showToast(error instanceof Error ? error.message : '图片导入失败', 'error')
+        }
       }
-      try {
-        const content = arrayBufferToBase64(await image.arrayBuffer())
-        const asset = await window.cclinkStudio.fs.saveDocumentAsset({
-          documentPath: currentPath,
-          fileName: image.name || `pasted-${Date.now()}.png`,
-          mimeType: image.type || 'image/png',
-          content,
-          encoding: 'base64',
-        })
-        insertImageNode(editor, asset.path, asset.relativePath)
-      } catch (error) {
-        showToast(error instanceof Error ? error.message : '图片导入失败', 'error')
-      }
-    },
-    [editor, showToast],
-  )
+    })
+  }
 
   const refreshResourceInspection = useCallback(async () => {
     if (!filePath) {
@@ -1019,32 +1042,31 @@ export function MarkdownEditor({
     setLinkDraft(null)
   }, [editor])
 
-  const handleInsertImage = useCallback(async () => {
+  const handleInsertImage = async () => {
     if (!editor || !filePath) {
       showToast('请先保存 Markdown 文件，再插入本地图片', 'info')
       return
     }
     const result = await window.cclinkStudio.dialog.showOpenDialog({
       title: '插入图片',
+      multiSelections: true,
       filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'] }],
     })
-    const sourcePath = result.filePaths[0]
-    if (result.canceled || !sourcePath) return
-    try {
-      const asset = await window.cclinkStudio.fs.importDocumentAsset(filePath, sourcePath)
-      insertImageNode(editor, asset.path, asset.relativePath)
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : '图片导入失败', 'error')
-    }
-  }, [editor, filePath, showToast])
+    if (result.canceled || editor !== tiptapEditorRef.current || filePath !== filePathRef.current)
+      return
+    editor.commands.focus()
+    queueImages(result.filePaths)
+  }
 
   const handleInsertTable = useCallback(() => {
     editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
   }, [editor])
 
   const handleEditImage = useCallback(() => {
-    if (!editor || !editor.isActive('image')) return
-    const attributes = editor.getAttributes('image')
+    if (!editor || !(editor.state.selection instanceof NodeSelection)) return
+    const { node } = editor.state.selection
+    if (!['image', 'inlineImage'].includes(node.type.name)) return
+    const attributes = node.attrs
     setImageDraft({
       source: String(attributes.markdownSrc ?? attributes.src ?? ''),
       alt: String(attributes.alt ?? ''),
@@ -1062,7 +1084,7 @@ export function MarkdownEditor({
     editor
       .chain()
       .focus()
-      .updateAttributes('image', {
+      .updateAttributes(editor.isActive('inlineImage') ? 'inlineImage' : 'image', {
         src: resolveMarkdownImageSource(source, filePath),
         markdownSrc: source,
         alt: imageDraft.alt.trim() || null,
@@ -1758,23 +1780,8 @@ function placeSelectionInClickedTableCell(
   view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(hit.pos))))
 }
 
-function insertImageNode(
-  editor: NonNullable<ReturnType<typeof useEditor>>,
-  path: string,
-  relativePath: string,
-): void {
-  editor
-    .chain()
-    .focus()
-    .insertContent({
-      type: 'image',
-      attrs: {
-        src: resolveMarkdownImageSource(path),
-        markdownSrc: relativePath,
-        alt: path.split('/').pop() ?? 'image',
-      },
-    })
-    .run()
+function imageFiles(data: DataTransfer | null): File[] {
+  return Array.from(data?.files ?? []).filter((file) => file.type.startsWith('image/'))
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {

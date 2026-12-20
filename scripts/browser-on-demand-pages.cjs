@@ -316,6 +316,13 @@ module.exports = async ({
   await run(two, 'setAutoDialog', { action: 'dismiss' })
   assert.equal(await one.evaluate('confirm("test")'), true)
   assert.equal(await two.evaluate('confirm("test")'), false)
+  const [override, accepted] = await Promise.all([
+    run(two, 'handleDialog', { action: 'accept' }),
+    two.evaluate('confirm("explicit handler wins")'),
+  ])
+  assert.equal(override.type, 'confirm')
+  assert.equal(accepted, true)
+  assert.equal(await two.evaluate('confirm("test")'), false)
   await act('setAutoDialog', { action: null })
   const file = path.join(PROFILE, 'bytes.bin')
   fs.writeFileSync(file, Buffer.from([0, 1, 2, 255]))

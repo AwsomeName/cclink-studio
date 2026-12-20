@@ -186,6 +186,7 @@ export function HubExplorer({ r }: { r: Research }) {
     route,
     load,
     busy,
+    refreshHint,
     fileScope,
     setFileScope,
     openFile,
@@ -289,8 +290,8 @@ export function HubExplorer({ r }: { r: Research }) {
             ◎
           </button>
           <button
-            aria-label="刷新文件"
-            title="刷新汇总仓库"
+            aria-label="刷新文件树"
+            title={'刷新文件树 · ' + refreshHint}
             disabled={busy}
             onClick={() => void load('refresh')}
           >

@@ -2,6 +2,7 @@ import { it, expect } from 'vitest'
 import { hubCatalog, type HubOverview } from '@shared/project-hub'
 import { buildResearch, safeEvidence, reviewLabel } from './research-model'
 import { researchReading } from './research-reading'
+import { projectGroups, type ProjectCategory } from './project-filters'
 
 const evidence = ['reports/mobile/check.md']
 const row = { id: 'search', title: '搜索', status: 'verified', next: null, evidence }
@@ -685,6 +686,41 @@ it('keeps membership when evidence is empty or outside preview roots', () => {
   expect(r.projects[0].done).toEqual([])
   expect(r.issues.join(' ')).toContain('依据为空')
   expect(r.issues.join(' ')).toContain('预览范围')
+})
+
+it('filters shared services by membership, status and search without exposing hidden projects', () => {
+  const d = fixture()
+  d.documents['projects/mobile/status.json'] = JSON.stringify({
+    ...app,
+    kind: 'service',
+    work: [{ ...app.work[0], status: 'blocked', next: '浏览器适配' }],
+    tests: [],
+  })
+  addProduct(d, 'other', ['mobile'])
+  d.projects.push({ id: 'old', scope: '旧版', state: 'unlinked', repo: null, archived: true })
+  d.files.push('projects/old/status.json')
+  d.documents['projects/old/status.json'] = JSON.stringify({
+    ...app,
+    id: 'old',
+    kind: 'service',
+    work: [],
+    tests: [],
+  })
+  const r = buildResearch(d)
+  const [mobile, library, old] = r.projects
+  const select = (category: ProjectCategory, query = '', hideMobile = false) =>
+    projectGroups(r, category, query, (p) => p.archived || (hideMobile && p === mobile))
+  expect(select({ kind: 'product' }).all).toEqual([mobile])
+  expect(select({ kind: 'product', id: 'notes' }, '适配').risk).toEqual([mobile])
+  expect(select({ kind: 'service' }, '笔记').todo).toEqual([mobile])
+  expect(select({ kind: 'other' }).all).toEqual([library])
+  expect(select({ kind: 'service' }, '', true)).toEqual({
+    all: [],
+    todo: [],
+    risk: [],
+    hidden: [mobile],
+    archived: [old],
+  })
 })
 
 it('counts shared services once, preserving membership across archive and restore', () => {

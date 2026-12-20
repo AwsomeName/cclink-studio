@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import { assertViewDialogSupport } from './electron-view-dialog'
 import type { Browser } from 'playwright-core'
 
 // Private API boundary for the isolated, single-view path only. Never change the
@@ -61,6 +62,7 @@ interface CoreBundle {
 
 /** Build a private dispatcher pair with a single transport. No address lookup or socket. */
 export function createViewConnector(): (transport: ViewTransport) => Promise<Browser> {
+  assertViewDialogSupport()
   const load = createRequire(__filename)
   if (load('playwright-core/package.json').version !== SUPPORTED_VERSION)
     throw new Error('按需连接未验证当前 Playwright 版本')

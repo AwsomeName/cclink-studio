@@ -91,6 +91,8 @@ export interface IAgentBackend {
 export interface AgentSendOptions {
   /** Main-issued only for an interactive message from the local workbench. */
   interactiveLocalMessage?: true
+  /** Bound by main to the source run. Predictions can arrive after its terminal event. */
+  promptSuggestion?: { signal: AbortSignal; publish(text: string): void }
   /** 用户原始消息，用于工具任务标题。 */
   agentGoal?: string
   ownerSession?: import('../../owner/owner-identity-context').OwnerSession

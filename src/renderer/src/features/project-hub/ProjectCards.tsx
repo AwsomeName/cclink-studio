@@ -18,9 +18,11 @@ import {
   IconTerminal,
   IconMobile,
   IconSearch,
+  IconProjects,
 } from '../../components/common/Icons'
 import { useHub, type ProjectFocus } from './hub-context'
 import { deliveryLabels, reviewLabel, type Member, type Research } from './research-model'
+import { projectGroups, type ProjectCategory } from './project-filters'
 import { visit } from './navigation'
 
 export function ProjectIcon({ p }: { p: Member }) {
@@ -188,38 +190,74 @@ export function CompanyCounts({ r }: { r: Research }) {
     </div>
   )
 }
-export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
-  const { filter, setFilter, search, setSearch, hidden, page, setPage } = useHub()
-  const [help, toggle] = useState(false)
-  const groups = {
-    all: r.projects.filter((p) => !hidden(p)),
-    todo: r.projects.filter((p) => !hidden(p) && p.todo.length),
-    risk: r.projects.filter((p) => !hidden(p) && p.risk.length),
-    archived: r.projects.filter((p) => p.archived),
-    hidden: r.projects.filter((p) => !p.archived && hidden(p)),
+function Categories({ r }: { r: Research }) {
+  const { category, setCategory, overview } = useHub()
+  function select(next: ProjectCategory) {
+    setCategory(next)
+    overview.setPage(0)
   }
-  const query = search.trim().toLowerCase()
+  return (
+    <>
+      <div className="hub-categories" role="group" aria-label="项目类别">
+        <button aria-pressed={category.kind === 'all'} onClick={() => select({ kind: 'all' })}>
+          <IconProjects />
+          全部类别
+        </button>
+        {r.groups.length > 0 && (
+          <button
+            aria-pressed={category.kind === 'product'}
+            onClick={() => select({ kind: 'product' })}
+          >
+            <IconCube />
+            产品 <span>{r.counts.products}</span>
+          </button>
+        )}
+        <button
+          aria-pressed={category.kind === 'service'}
+          onClick={() => select({ kind: 'service' })}
+          title="按公共服务筛选，数字为未归档服务数"
+        >
+          <IconCloud />
+          云服务 <span>{r.counts.services}</span>
+        </button>
+        <button aria-pressed={category.kind === 'other'} onClick={() => select({ kind: 'other' })}>
+          <IconFolder />
+          其他项目
+        </button>
+      </div>
+      {category.kind === 'product' && (
+        <div className="hub-product-options" role="group" aria-label="选择产品">
+          <button aria-pressed={!category.id} onClick={() => select({ kind: 'product' })}>
+            全部产品
+          </button>
+          {r.groups.map((g) => (
+            <button
+              key={g.id}
+              title={g.id}
+              aria-pressed={category.id === g.id}
+              onClick={() => select({ kind: 'product', id: g.id })}
+            >
+              {g.name}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
+  const { projects, overview, hidden, category, setCategory } = useHub()
+  const { filter, setFilter, search, setSearch, page, setPage } = home ? overview : projects
+  const [help, toggle] = useState(false)
+  const groups = projectGroups(r, home ? category : { kind: 'all' }, search, hidden)
+  const counts = !home && search.trim() ? projectGroups(r, { kind: 'all' }, '', hidden) : groups
   const visible = groups[filter]
-    .filter((p) =>
-      [
-        p.id,
-        p.repo,
-        p.name,
-        p.description,
-        p.scope,
-        p.next,
-        p.version,
-        p.audience,
-        ...r.groups.filter((g) => g.members.includes(p)).flatMap((g) => [g.id, g.name]),
-        ...p.channels.flatMap((x) => [x.scope, x.version]),
-        ...p.recent.map((i) => i.title),
-        ...p.risk.map((i) => i.title),
-      ]
-        .join(' ')
-        .toLowerCase()
-        .includes(query),
-    )
-    .sort((a, b) => Number(b.id === query) - Number(a.id === query))
+  const filtered = home && (category.kind !== 'all' || filter !== 'all' || !!search.trim())
+  function clear() {
+    setCategory({ kind: 'all' })
+    overview.clear()
+  }
   const size = 4
   const pages = Math.ceil(visible.length / size)
   const current = Math.max(0, Math.min(page, pages - 1))
@@ -243,10 +281,10 @@ export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
           />
         </label>
       </div>
-      {home && <CompanyCounts r={r} />}
+      {home && <Categories r={r} />}
       <div className="hub-filters hub-board-filter">
         {(['all', 'todo', 'risk', 'archived', 'hidden'] as const)
-          .filter((key) => key !== 'hidden' || groups.hidden.length || filter === 'hidden')
+          .filter((key) => key !== 'hidden' || counts.hidden.length || filter === 'hidden')
           .map((key) => (
             <button
               key={key}
@@ -265,23 +303,45 @@ export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
                   hidden: '本机隐藏',
                 }[key]
               }{' '}
-              {groups[key].length}
+              {counts[key].length}
             </button>
           ))}
         <span className="hub-grow" />
+        {filtered && (
+          <button className="hub-clear" onClick={clear}>
+            清空筛选
+          </button>
+        )}
         <button aria-expanded={help} onClick={() => toggle(!help)}>
           统计口径
         </button>
       </div>
       {help && (
-        <p className="hub-record">
+        <div className="hub-record">
+          {home && (
+            <>
+              <CompanyCounts r={r} />
+              <p>
+                类别数字为全局统计。产品按登记成员筛选，共享项目只列一次。云服务沿用公共服务分类，也可属于产品。其他项目指未归属产品的非服务项目。下方状态数字按筛选结果统计。
+              </p>
+            </>
+          )}
           已验证只统计有依据且最近一次测试通过的已验证工作项。已实现待验收仍计入待办。阻塞、未解决的问题或技术债、最近一次测试失败计为风险，同一工作只计一次。跨仓变更和日记单独展示。工作项为空时显示未登记。
-        </p>
+        </div>
       )}
       <ProjectList items={visible.slice(current * size, current * size + size)} />
-      {!visible.length && <p>{search ? '没有匹配的项目' : '没有符合条件的项目'}</p>}
+      {!visible.length && (
+        <div className="hub-flex hub-board-empty">
+          <span>{search ? '没有匹配的项目' : '没有符合条件的项目'}</span>
+          {filtered && (
+            <button className="hub-clear" onClick={clear}>
+              清空筛选
+            </button>
+          )}
+        </div>
+      )}
       <div className="hub-flex hub-pages">
-        <small>共 {visible.length} 项</small>
+        <small aria-live="polite">共 {visible.length} 项</small>
         <span className="hub-grow" />
         {pages > 1 && (
           <>

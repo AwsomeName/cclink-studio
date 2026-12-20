@@ -273,6 +273,12 @@ const SETTINGS_SEARCH_INDEX: Array<{
   },
   {
     sectionId: 'agent-capabilities',
+    label: '下一句建议',
+    description: '在空输入框显示 Codex 或 Claude 给出的下一句建议。',
+    keywords: ['输入', '预测', '提示', '补全', 'suggestion', 'tab'],
+  },
+  {
+    sectionId: 'agent-capabilities',
     label: 'Agent 工具与 MCP',
     description: '管理内置工具、外部 MCP、运行状态和权限策略。',
     keywords: ['agent', 'tool', 'mcp', 'permission', '工具', '能力', '权限'],
