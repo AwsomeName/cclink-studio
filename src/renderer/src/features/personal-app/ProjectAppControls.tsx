@@ -29,7 +29,7 @@ function current(root: string, generation: number) {
     s.activeWorkspaceRef.path === root
   )
 }
-function preview(root: string, generation: number) {
+export function preview(root: string, generation: number) {
   if (!current(root, generation)) return
   useCustomNavigation.setState({ review: { root, generation } })
   showWorkspaceHome({ kind: 'local', path: root })

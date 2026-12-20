@@ -551,7 +551,10 @@ export function registerWorkspaceStateIpc(
         ) {
           throw new Error('工作空间授权已失效，请重新从项目选择器打开')
         }
-        const activeWorkspace = await workspaceStateService.setActiveLocalWorkspace(workspacePath)
+        const activeWorkspace = await workspaceStateService.setActiveLocalWorkspace(
+          workspacePath,
+          intent === 'remote',
+        )
         if (settingsService && intent !== 'restore') {
           const path = activeWorkspace.workspacePath
           await settingsService.set({

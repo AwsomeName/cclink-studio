@@ -67,7 +67,7 @@ export async function initGit(root: string) {
   await git.run(root, ['init', '--initial-branch=main', '--template='])
 }
 
-async function directory(root: string, name: string, create = false) {
+export async function directory(root: string, name: string, create = false) {
   const path = join(root, name)
   if (create)
     await mkdir(path).catch((err) => {
@@ -104,7 +104,7 @@ export async function hasApp(root: string) {
   const dir = await directory(root, sourceDirectory)
   if (!dir) return false
   const names = await readdir(dir)
-  if (!names.length) return false
+  if (!names.some((name) => name !== '前端')) return false
   if (!names.includes('App.tsx'))
     throw new ProjectProblem('应用目录已有内容，缺少 App.tsx。已保留原文件，请先整理。')
   return true

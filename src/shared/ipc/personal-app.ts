@@ -1,7 +1,7 @@
 import type { SpaceLayout } from '../personal-space'
 import { defineIpcCall } from './contract'
 import type { z } from 'zod'
-import type { requestSchema, customRequestSchema } from './personal-app-contract'
+import type { requestSchema, customRequestSchema, frontendSchema } from './personal-app-contract'
 
 export type PersonalAppRequest = z.infer<typeof requestSchema>
 export type SpaceIntent =
@@ -98,11 +98,106 @@ export interface CustomStatus {
   error?: string
   edit?: { reply: string; paths: string[] }
 }
+export type FrontendRequest = z.infer<typeof frontendSchema>
+export type ProjectTaskId = Extract<FrontendRequest, { taskId: string }>['taskId']
+export interface WorkspaceTaskDefinition {
+  id: string
+  name: string
+  revision: string
+  operation?: 'tests.quality'
+  trackChanges?: boolean
+  checks: {
+    name: string
+    directory?: string
+    suffixes?: string[]
+    minFiles?: number
+    maxFiles?: number
+    maxBytes?: number
+  }[]
+}
+export interface ProjectTaskRun {
+  report?: {
+    total: number
+    passed: number
+    failed: number
+    pending: number
+    blocked: number
+    skipped: number
+    na: number
+    p0Open: number
+    passRate: number
+  }
+  definition?: WorkspaceTaskDefinition
+  results?: { files: number; bytes: number; passed: boolean }[]
+  runId: string
+  started: number
+  ended?: number
+  phase: 'running' | 'completed' | 'cancelled' | 'failed'
+  reason?:
+    | 'switch'
+    | 'close'
+    | 'exit'
+    | 'manual'
+    | 'interrupted'
+    | 'limit'
+    | 'scan'
+    | 'storage'
+    | 'checks'
+    | 'denied'
+    | 'timeout'
+    | 'no_batch'
+    | 'service'
+  files: number
+  bytes: number
+  folders: number
+  diff?: { added: number; changed: number; removed: number }
+}
+export interface ProjectTaskList {
+  generation: number
+  issue?: string
+  items: { taskId: ProjectTaskId; definition?: WorkspaceTaskDefinition; runs: ProjectTaskRun[] }[]
+}
+export interface WorkspaceFrontend {
+  id: string
+  name: string
+}
+export interface FrontendStatus {
+  tasks?: ProjectTaskList
+  managed?: {
+    version: string
+    dependents: string[]
+    revision: string
+    generation: number
+    keepAlive: boolean
+    name: string
+    publisher: string
+    bytes: number
+    cached: boolean
+    running: boolean
+    dataPath: string
+  }
+  siteError?: string
+  location?: string
+  dashboard?: boolean
+  grant?: 'preview' | 'waiting' | 'live' | 'revoked'
+  invalid?: number
+  frontends?: WorkspaceFrontend[]
+  pinned?: string
+  git?: boolean
+  legacy?: boolean
+  created?: WorkspaceFrontend
+  digest?: string
+  dirty?: boolean
+  edit?: CustomStatus['edit']
+  error?: string
+}
 export const personalAppIpc = {
+  frontend: defineIpcCall<[FrontendRequest], FrontendStatus>('personal-app:frontend'),
   workspace: defineIpcCall<[CustomRequest], CustomStatus>('personal-app:workspace'),
   control: defineIpcCall<[PersonalAppRequest], PersonalAppStatus>('personal-app:control'),
 } as const
 export interface PersonalAppApi {
+  frontend(input: FrontendRequest): Promise<FrontendStatus>
   workspace(input: CustomRequest): Promise<CustomStatus>
   control(input: PersonalAppRequest): Promise<PersonalAppStatus>
 }

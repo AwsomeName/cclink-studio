@@ -43,6 +43,9 @@ export type ActivityPanel =
 
 /** Workbench Tab 类型 */
 export type TabType =
+  | 'workspace-apps'
+  | 'workspace-services'
+  | 'workspace-frontend'
   | 'workspace-progress'
   | 'workspace-home'
   | 'browser'
@@ -250,6 +253,8 @@ export interface Tab {
   remoteConversation?: {
     sessionId: string
   }
+  /** 本项目内的独立前端标识 */
+  frontendId?: string
   /** 设置页目标分组 */
   settingsSection?: string
   /** Gerber 生产包层预览 */

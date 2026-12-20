@@ -15,6 +15,7 @@ import {
 } from '../../features/remote-desktop/desktop-keep-alive'
 import { CompanyWorkbench } from '../../features/company-workspace/CompanyWorkbench'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
+import { HostingPage, FrontendTab } from '../../features/personal-app/HostingPage'
 import { ProjectAppControls } from '../../features/personal-app/ProjectAppControls'
 import { useCustomNavigation } from '../../features/personal-app/custom-navigation'
 import { CustomHome } from '../../features/personal-app/CustomHome'
@@ -218,6 +219,32 @@ export function WorkbenchContent({
             />
           </div>
         )}
+        {activeWorkspaceRef.kind === 'local' &&
+          (groupTabs ?? tabs).map((tab) =>
+            tab.type === 'workspace-frontend' &&
+            tab.frontendId &&
+            tab.workspaceRef?.kind === 'local' &&
+            tab.workspaceRef.path === activeWorkspaceRef.path ? (
+              <FrontendTab
+                key={tab.id + ':' + workspaceGeneration}
+                root={activeWorkspaceRef.path}
+                tabId={tab.id}
+                frontendId={tab.frontendId}
+                title={tab.title}
+                visible={activeTab?.id === tab.id}
+              />
+            ) : null,
+          )}
+        {activeWorkspaceRef.kind === 'local' &&
+          (activeTab?.type === 'workspace-apps' || activeTab?.type === 'workspace-services') &&
+          activeTab.workspaceRef?.kind === 'local' &&
+          activeTab.workspaceRef.path === activeWorkspaceRef.path && (
+            <HostingPage
+              key={activeTab.id + ':' + workspaceGeneration}
+              root={activeWorkspaceRef.path}
+              services={activeTab.type === 'workspace-services'}
+            />
+          )}
         {isBrowserTab && browserPreviewDataUrl && (
           <img
             className="browser-context-preview"

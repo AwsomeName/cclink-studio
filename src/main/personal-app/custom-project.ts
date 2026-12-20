@@ -103,7 +103,7 @@ export async function buildCustom(files: Record<string, string>) {
 export async function seedCustom(root: string, name: string) {
   const dir = join(root, '应用')
   await mkdir(dir, { recursive: true })
-  if ((await realpath(dir)) !== dir || (await readdir(dir)).length)
+  if ((await realpath(dir)) !== dir || (await readdir(dir)).some((n) => n !== '前端'))
     throw new ProjectProblem('应用目录已有文件或是链接，未覆盖')
   const files = template(name)
   await buildCustom(files)

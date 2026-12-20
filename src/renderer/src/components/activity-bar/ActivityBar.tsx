@@ -4,6 +4,7 @@ import {
   visitProjectPage,
   useDetectRegisteredSite,
 } from '../../features/personal-app/RegisteredApplication'
+import { openHosting } from '../../features/personal-app/hosting-navigation'
 import { toggleBrowserPanel } from '../../features/browser/toggle-browser-panel'
 import { useCustomNavigation } from '../../features/personal-app/custom-navigation'
 import type { SpacePage } from '@shared/personal-space'
@@ -311,6 +312,44 @@ export function ActivityBar(): React.ReactElement {
     isProjectNavPanel(activePanel) &&
     activeTab?.type === 'workspace-home' &&
     !activeTab.settingsSection
+  const companyPath = useFixedSpacesStore((s) => s.spaces?.company?.workspacePath)
+  const hosting = activeRef.kind === 'local' && !isPersonal && activeRef.path !== companyPath
+  const entries = hosting && (
+    <>
+      <button
+        type="button"
+        className={
+          'activity-bar-icon ' +
+          (activeTab?.type === 'workspace-apps' ||
+          activeTab?.type === 'workspace-frontend' ||
+          (activeTab?.id === site?.tabId && !!site?.tabId)
+            ? 'active'
+            : '')
+        }
+        aria-label="应用"
+        title="项目应用"
+        onClick={() => openHosting(activeRef.path, 'apps')}
+      >
+        <ActivityProjectsIcon size={18} />
+        应用
+      </button>
+      <button
+        type="button"
+        className={
+          'activity-bar-icon ' + (activeTab?.type === 'workspace-services' ? 'active' : '')
+        }
+        aria-label="后台"
+        title="后台管理"
+        onClick={() => openHosting(activeRef.path, 'services')}
+      >
+        <IconCube size={18} />
+        后台
+        {customNav?.root === activeRef.path && customNav?.state.service?.running && (
+          <span className="hosting-running" aria-label="本项目清单服务运行中" />
+        )}
+      </button>
+    </>
+  )
   const progressSelected =
     isProjectNavPanel(activePanel) && activeTab?.type === 'workspace-progress'
   const moreTools = TOOL_ENTRIES.filter(
@@ -473,7 +512,7 @@ export function ActivityBar(): React.ReactElement {
     <div className="activity-bar">
       <div className="activity-bar-main">
         <div
-          className={site ? 'activity-grid application-grid' : 'activity-grid'}
+          className={hosting ? 'activity-grid hosting-grid' : 'activity-grid'}
           role="group"
           aria-label="项目功能"
         >
@@ -490,20 +529,7 @@ export function ActivityBar(): React.ReactElement {
                 <IconHome size={18} />
                 首页
               </button>
-              <button
-                className={
-                  'activity-bar-icon ' +
-                  ((homeSelected && site.page === 'review') ||
-                  (activeTab?.id === site.tabId && !!site.tabId)
-                    ? 'active'
-                    : '')
-                }
-                title={'打开应用 · ' + site.application.name}
-                onClick={() => visitProjectPage(site, 'review')}
-              >
-                <ActivityProjectsIcon size={18} />
-                应用
-              </button>
+              {entries}
               <button
                 className={'activity-bar-icon ' + (progressSelected ? 'active' : '')}
                 title="进度"
@@ -515,6 +541,7 @@ export function ActivityBar(): React.ReactElement {
             </>
           ) : custom ? (
             <>
+              {entries}
               {(customNav?.root === customRoot && customNav?.state.mode === 'live'
                 ? customNav.state.layout?.pages
                 : undefined
@@ -555,7 +582,10 @@ export function ActivityBar(): React.ReactElement {
               </button>
             </>
           ) : workspaceType === 'diary' ? (
-            pages.map(renderDiaryPage)
+            <>
+              {entries}
+              {pages.map(renderDiaryPage)}
+            </>
           ) : (
             <>
               <button
@@ -570,6 +600,7 @@ export function ActivityBar(): React.ReactElement {
                 <ActivityProjectsIcon size={18} />
                 首页
               </button>
+              {entries}
               {activeRef.kind === 'local' && (
                 <button
                   className={`activity-bar-icon ${progressSelected ? 'active' : ''}`}

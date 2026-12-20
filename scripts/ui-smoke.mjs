@@ -600,8 +600,19 @@ async function main() {
       .evaluateAll((buttons) => buttons.map((el) => el.getAttribute('aria-label')))
     assert(
       JSON.stringify(labels) ===
-        JSON.stringify(['项目首页', '进度', '交办', 'Bot', '文件', '浏览器', '工作模式', '更多']),
-      'navigation grid order',
+        JSON.stringify([
+          '项目首页',
+          '应用',
+          '后台',
+          '进度',
+          '交办',
+          'Bot',
+          '文件',
+          '浏览器',
+          '工作模式',
+          '更多',
+        ]),
+      'navigation grid order: ' + labels,
     )
     for (const [trigger, expected] of [
       ['.activity-mode', ['写作', '文章发布', '视频创作', '结构设计', '新建工作模式']],

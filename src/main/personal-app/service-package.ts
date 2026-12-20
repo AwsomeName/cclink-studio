@@ -120,7 +120,12 @@ async function readLock(root: string, origin: string) {
   if (!lock) throw new ProjectProblem('缺少签名锁定文件，仍可只启用页面')
   return parseServiceLock(lock, config, origin)
 }
-export async function verifyFiles(folder: string, files: Signed['files']) {
+type PackageFiles = Array<{
+  name: Signed['files'][number]['name'] | 'site.mjs' | 'site.json'
+  size: number
+  sha256: string
+}>
+export async function verifyFiles(folder: string, files: PackageFiles) {
   if ((await realpath(folder)) !== folder || (await readdir(folder)).length !== files.length)
     throw invalid()
   for (const file of files) {
@@ -143,7 +148,7 @@ export async function verifyFiles(folder: string, files: Signed['files']) {
 const unpack = promisify(gunzip)
 export async function installPackage(
   archive: Buffer,
-  signed: Signed,
+  signed: { files: PackageFiles; bytes: number; sha256: string },
   base: string,
   signal: AbortSignal,
 ) {

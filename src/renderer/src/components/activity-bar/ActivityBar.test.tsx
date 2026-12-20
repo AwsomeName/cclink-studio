@@ -71,7 +71,7 @@ describe('ActivityBar', () => {
       [...container.querySelectorAll('.activity-grid button')].map((el) =>
         el.getAttribute('aria-label'),
       ),
-    ).toEqual(['项目首页', '进度', '交办', 'Bot', '文件', '浏览器'])
+    ).toEqual(['项目首页', '应用', '后台', '进度', '交办', 'Bot', '文件', '浏览器'])
     expect(button('交办').querySelector('[role=status]')).toBeNull()
     expect(button('工作模式').textContent).toContain('1 待确认')
     click(button('工作模式'))

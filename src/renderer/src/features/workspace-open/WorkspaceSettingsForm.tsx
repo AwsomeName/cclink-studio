@@ -380,10 +380,13 @@ export function WorkspaceGitAcquire({
         选择 Git 保存位置
       </button>
       <p>
-        在所选位置创建独立新副本，不合并已有目录。下载后仅识别项目应用，不会自动运行或启用同步。
+        在所选位置创建独立新副本，不合并已有目录。GitHub HTTPS
+        地址优先使用本次令牌，留空时使用已配置的 GitHub
+        账号。下载后仅识别项目应用，不会自动运行或启用同步。
       </p>
       <details>
         <summary>本次认证（可选）</summary>
+        <p>GitHub 临时令牌仅在内存保留最多 10 分钟，供本次下载和这个项目首次安装签名运行包使用。</p>
         <label>
           HTTPS 用户名
           <input value={username} onChange={(e) => setUsername(e.target.value)} />

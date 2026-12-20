@@ -58,6 +58,32 @@ describe('local application page', () => {
     }
     expect(target.verify).not.toHaveBeenCalled()
   })
+  it('clears only the attached management tab when its process stops', async () => {
+    for (const disposed of [false, true]) {
+      const stop = new AbortController()
+      const url = sites.grant({
+        ...target,
+        stopped: stop.signal,
+        valid: () => !stop.signal.aborted,
+      })
+      const lease = sites.take(url, target.root)!
+      const loadURL = vi.fn(async () => {})
+      lease.attach({
+        loadURL,
+        isDestroyed: () => false,
+        setWindowOpenHandler: vi.fn(),
+        on: vi.fn(),
+      } as never)
+      if (disposed) lease.dispose()
+      stop.abort()
+      if (disposed) expect(loadURL).not.toHaveBeenCalled()
+      else {
+        expect(loadURL).toHaveBeenCalledExactlyOnceWith(url)
+        expect((await handlers.get('https')!(new Request(url))).status).toBe(503)
+        lease.dispose()
+      }
+    }
+  })
   it('rejects other origins, expired grants and changed workspace generations', async () => {
     vi.useFakeTimers()
     const expired = sites.grant(target)

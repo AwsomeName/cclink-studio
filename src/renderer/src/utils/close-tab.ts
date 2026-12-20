@@ -1,3 +1,4 @@
+import { protectManagedDrafts } from '../features/personal-app/protect-managed-drafts'
 import type { Tab } from '../types'
 import { useToastStore } from '../components/common/Toast'
 import { useEditorStore } from '../stores/editor-store'
@@ -416,6 +417,13 @@ async function closeOneTab(tabId: string, options: CloseOptions): Promise<boolea
     return closeMediaProjectView(tab)
   }
 
+  if (tab.type === 'browser') {
+    try {
+      await protectManagedDrafts([tab])
+    } catch {
+      return false
+    }
+  }
   if (tab.type === 'browser' && tab.webResourceDraftRef) {
     return closeWebResourceDraft(tab, options)
   }

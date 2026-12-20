@@ -84,6 +84,7 @@ interface ViewOptions {
     home: string
     align: string
     checklist?: () => Promise<unknown>
+    summary?: () => Promise<unknown>
     documents: (body: unknown) => Promise<unknown>
   }
   preview: boolean
@@ -140,10 +141,14 @@ function html(styles: string[], dark: boolean) {
 // One private partition. An unguessable, single-use origin binds every request to one view.
 // Only built resources and the fixed data API are served. No file URLs or workspace paths.
 export class PersonalViews {
-  private readonly ses = session.fromPartition('personal-app-v1', { cache: false })
+  private readonly ses: Electron.Session
   private readonly permissions: NodeJS.Immediate
   private readonly clients = new Map<string, PersonalView>()
-  constructor() {
+  constructor(isolated = false) {
+    this.ses = session.fromPartition(
+      isolated ? 'project-view-' + randomUUID() : 'personal-app-v1',
+      { cache: false },
+    )
     const denyPermissions = () => {
       this.ses.setPermissionRequestHandler((_wc, _p, done) => done(false))
       this.ses.setPermissionCheckHandler(() => false)
@@ -326,6 +331,11 @@ export class PersonalView {
             'Referrer-Policy': 'no-referrer',
           },
         })
+      }
+      if (name === 'summary' && this.mounted && this.options.custom?.summary) {
+        const data = await this.options.custom.summary()
+        if (this.closed || !this.mounted || !this.options.valid()) return deny()
+        return Response.json(data, { headers: { 'cache-control': 'no-store' } })
       }
       if (name === 'route' && this.options.custom)
         return Response.json({

@@ -102,3 +102,43 @@ describe('My Space sync authentication', () => {
     }
   })
 })
+
+describe('private runtime package authentication', () => {
+  it('only retains a one-off clone credential for the matching checkout until use, replacement or disposal', async () => {
+    const { svc } = service(null)
+    const download = vi.spyOn(svc, 'downloadSpaceAsset').mockResolvedValue(Buffer.from('package'))
+    const clone = {
+      action: 'clone',
+      url: 'https://github.com/me/demo.git',
+      destinationName: 'demo',
+      token: 'once',
+    } as const
+    const asset = { publisher: 'me/demo', repositoryId: 1, release: 'v1', name: 'site', bytes: 7 }
+    const fetch = async (path = root, publisher = asset.publisher) => {
+      await svc.downloadProjectAsset(path, { ...asset, publisher }, new AbortController().signal)
+      return download.mock.calls.at(-1)?.[2]
+    }
+    transferRepository.mockResolvedValue({
+      workspacePath: root,
+      newCopy: true,
+      remoteUrl: clone.url,
+    })
+    await svc.transfer(clone)
+    expect(await fetch(root, 'me/other')).toBeUndefined()
+    expect(await fetch(root + '/other')).toBeUndefined()
+    expect(await fetch()).toBe('once')
+    expect(await fetch()).toBeUndefined()
+    await svc.transfer(clone)
+    await svc.transfer({ ...clone, token: undefined })
+    expect(await fetch()).toBeUndefined()
+    await svc.transfer(clone)
+    svc.clearPackageAuth()
+    expect(await fetch()).toBeUndefined()
+    transferRepository.mockImplementationOnce(async () => {
+      svc.clearPackageAuth()
+      return { workspacePath: root, newCopy: true, remoteUrl: clone.url }
+    })
+    await svc.transfer(clone)
+    expect(await fetch()).toBeUndefined()
+  })
+})

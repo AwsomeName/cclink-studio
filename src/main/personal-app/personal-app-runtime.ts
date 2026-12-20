@@ -1,3 +1,4 @@
+import { FrontendRuntime } from './frontend-runtime'
 import { CustomRuntime } from './custom-runtime'
 import type { CustomHost } from './custom-project'
 import { customizeSpace, type CustomTurn } from './space-customizer'
@@ -59,6 +60,7 @@ type Mount = {
 export class PersonalAppRuntime {
   private readonly choice = new AppChoice(join(app.getPath('userData'), 'personal-app'))
   private views?: PersonalViews
+  private readonly frontends: FrontendRuntime
   private readonly custom: CustomRuntime
   private mount?: Mount
   private settings?: Mount
@@ -67,6 +69,7 @@ export class PersonalAppRuntime {
   private pending = Promise.resolve()
   private disposed = false
   private unsubscribe: () => void
+  private unsubscribeWorkspace: () => void
 
   constructor(
     private win: BrowserWindow,
@@ -82,6 +85,15 @@ export class PersonalAppRuntime {
       runtime,
       () => (this.views ??= new PersonalViews()),
     )
+    this.frontends = new FrontendRuntime(win, spaces, files, runtime, () => new PersonalViews(true))
+    this.unsubscribeWorkspace = spaces.onActiveWorkspaceChanged((previous, closed) =>
+      this.frontends.leave(previous, closed),
+    )
+    registerTrustedIpcContract(personalAppIpcContracts.frontend, guard, (event, input) => {
+      if (this.disposed || win.isDestroyed() || event.sender !== win.webContents)
+        throw Error('无权访问项目应用')
+      return this.frontends.handle(input)
+    })
     registerTrustedIpcContract(personalAppIpcContracts.workspace, guard, (event, input) => {
       if (this.disposed || win.isDestroyed() || event.sender !== win.webContents)
         throw Error('无权访问自定义空间')
@@ -246,6 +258,9 @@ export class PersonalAppRuntime {
     }
   }
   private end = () => {
+    if (this.disposed || this.win.isDestroyed())
+      this.runtime.gitWorkspaceService?.clearPackageAuth()
+    this.frontends.end()
     this.custom.end()
     if (this.settings) this.release(this.settings)
     if (this.mount) this.release(this.mount)
@@ -257,17 +272,32 @@ export class PersonalAppRuntime {
     m.watcher?.close()
     m.view?.close()
   }
+  async canQuit() {
+    try {
+      await this.frontends.checkLeave()
+      return true
+    } catch {
+      if (!this.win.isVisible()) this.win.show()
+      await dialog.showMessageBox(this.win, {
+        type: 'warning',
+        message: '请返回管理端保存或取消编辑，等待写入和定制完成后再退出。',
+      })
+      return false
+    }
+  }
   dispose() {
     this.disposed = true
     this.custom.dispose()
     this.end()
     this.unsubscribe()
+    this.unsubscribeWorkspace()
     this.win.removeListener('closed', this.end)
     if (!this.win.isDestroyed()) {
       this.win.webContents.removeListener('render-process-gone', this.end)
       this.win.webContents.removeListener('did-start-loading', this.end)
     }
     this.views?.dispose()
+    return this.frontends.drain()
   }
   private async canReplace(m: Mount, automatic = false) {
     if (m.view?.saving) throw new ProjectProblem('正在保存资料，请稍后再切换')

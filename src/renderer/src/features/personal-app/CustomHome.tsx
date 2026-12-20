@@ -32,6 +32,7 @@ export function CustomHome({
   settings: boolean
   visible: boolean
 }) {
+  const generation = useWorkspaceStore((s) => s.generation)
   const [initialAction] = useState<'open' | 'reviewProject'>(review ? 'reviewProject' : 'open')
   const [binding] = useState(() => ({ workspacePath: root, instance: crypto.randomUUID() }))
   const [state, set] = useState<CustomStatus>()
@@ -136,7 +137,7 @@ export function CustomHome({
     return () => {
       epoch.current++
       hideCustomizer(binding.instance)
-      if (useCustomNavigation.getState().current?.root === root)
+      if (useCustomNavigation.getState().current?.instance === binding.instance)
         useCustomNavigation.setState({ current: undefined })
       void window.cclinkStudio.personalApp
         .workspace({ ...binding, action: 'close' })
@@ -168,9 +169,17 @@ export function CustomHome({
   useEffect(() => {
     if (state)
       useCustomNavigation.setState({
-        current: { root, instance: binding.instance, state, go: (page) => void run('route', page) },
+        current: {
+          root,
+          instance: binding.instance,
+          generation,
+          busy,
+          serviceAction: run,
+          state,
+          go: (page) => void run('route', page),
+        },
       })
-  }, [state, root, run, binding.instance])
+  }, [state, root, run, binding.instance, generation, busy])
   if (!visible) return null
   if (!state)
     return (

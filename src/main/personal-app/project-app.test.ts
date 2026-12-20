@@ -13,6 +13,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
+import { FrontendRuntime } from './frontend-runtime'
+import { frontendSchema } from '../../shared/ipc/personal-app-contract'
 import { AppChoice } from './personal-project'
 import { manageProject, projectRemote, reviewChoice, projectOrigin } from './project-app'
 import {
@@ -200,3 +202,69 @@ it('only binds an existing verified empty private origin and never creates or up
   await expect(projectRemote(spaces, host, input)).rejects.toThrow('已有远端')
   expect(createPrivateRepository).not.toHaveBeenCalled()
 })
+
+it.skipIf(process.platform !== 'darwin')(
+  'isolates frontend files, permissions, defaults and stale views',
+  async () => {
+    const close = vi.fn()
+    const agent = vi.fn()
+    const runtime = new FrontendRuntime(
+      { isDestroyed: () => false } as never,
+      spaces,
+      {
+        withAccess: (_: unknown, run: () => unknown) => run(),
+        saveTextDocument: async ({ filePath, content }: { filePath: string; content: string }) => {
+          await writeFile(filePath, content)
+          return { status: 'saved' }
+        },
+      } as never,
+      {
+        agentBridge: { requestInternalText: agent },
+        editorModule: { querySessionState: async () => ({}) },
+      } as unknown as CustomHost,
+      () => ({ create: async () => ({ close }) }) as never,
+    )
+    const project = { workspacePath: root, instance: crypto.randomUUID() }
+    const add = { ...project, action: 'add', name: '看板', pin: true } as const
+    expect((await runtime.handle(add)).error).toContain('Git')
+    await manageProject(spaces, root, 'projectInit')
+    const a = (await runtime.handle(add)).created!
+    const b = (await runtime.handle({ ...add, name: '清单', pin: false })).created!
+    expect(a.id).not.toEqual(b.id)
+    const folder = join(root, '应用', '前端')
+    const file = (id: string) => join(folder, id, 'App.tsx')
+    await expect(assertAgentTarget(file(a.id))).rejects.toThrow('普通 Agent')
+    await expect(assertAgentTarget(file(b.id))).rejects.toThrow('普通 Agent')
+    const original = await readFile(file(b.id), 'utf8')
+    await symlink(join(folder, a.id), join(folder, crypto.randomUUID()))
+    const catalog = await runtime.handle({ ...project, action: 'list' })
+    expect(catalog).toMatchObject({ pinned: a.id, invalid: 1 })
+    expect(catalog.frontends).toHaveLength(2)
+    const target = { ...project, instance: crypto.randomUUID(), frontendId: a.id }
+    const edit = { ...target, action: 'customize', request: '修改标题' } as const
+    expect(frontendSchema.safeParse({ ...edit, frontendId: '../other' }).success).toBe(false)
+    expect((await runtime.handle({ ...target, action: 'preview' })).digest).toBeTruthy()
+    expect((await runtime.handle(edit)).error).toContain('专用 Agent')
+    await runtime.handle({ ...target, action: 'editor' })
+    expect((await runtime.handle({ ...edit, frontendId: b.id })).error).toBeTruthy()
+    expect(agent).not.toHaveBeenCalled()
+    const patch = (file: string) =>
+      JSON.stringify({ reply: '标题', edits: [{ file, before: '看板', after: '进度' }] })
+    agent
+      .mockResolvedValueOnce(patch('../' + b.id + '/App.tsx'))
+      .mockResolvedValueOnce(patch('App.tsx'))
+    expect((await runtime.handle(edit)).error).toBeTruthy()
+    expect((await runtime.handle(edit)).edit?.paths).toEqual(['App.tsx'])
+    expect(await readFile(file(a.id), 'utf8')).toContain('进度')
+    expect(await readFile(file(b.id), 'utf8')).toBe(original)
+    await manageProject(spaces, root, 'projectSeed')
+    expect(await readFile(file(b.id), 'utf8')).toBe(original)
+    Object.assign(spaces, {
+      getActiveLocalWorkspace: () => ({ workspacePath: dir, generation: 3 }),
+    })
+    expect((await runtime.handle({ ...project, action: 'list' })).frontends).toBeUndefined()
+    expect((await runtime.handle(edit)).error).toBeTruthy()
+    expect(close).toHaveBeenCalledTimes(1)
+  },
+  30000,
+)

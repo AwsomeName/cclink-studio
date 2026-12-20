@@ -53,6 +53,26 @@ describe('RendererWorkspaceStateFlushCoordinator', () => {
     expect(window.value.show).not.toHaveBeenCalled()
   })
 
+  it('keeps the window open for an unsaved managed form and checks it again on retry', async () => {
+    const window = createWindow()
+    const canQuit = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const coordinator = new RendererWorkspaceStateFlushCoordinator(
+      window.value as never,
+      {} as never,
+      { hideOnClose: true, canQuit },
+    )
+    const quit = () => {
+      coordinator.requestCloseAfterFlush()
+      ipcRegistration.listener?.({}, { requestId: window.lastRequestId(), success: true })
+    }
+    quit()
+    await vi.waitFor(() => expect(canQuit).toHaveBeenCalledOnce())
+    expect(window.close).not.toHaveBeenCalled()
+    quit()
+    await vi.waitFor(() => expect(window.close).toHaveBeenCalledOnce())
+    expect(canQuit).toHaveBeenCalledTimes(2)
+  })
+
   it('reveals a hidden window on save failure and still hides on close after cancelling quit', async () => {
     const window = createWindow()
     const coordinator = new RendererWorkspaceStateFlushCoordinator(

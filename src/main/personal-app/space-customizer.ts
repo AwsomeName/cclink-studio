@@ -3,7 +3,14 @@ import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
 import type { FileService } from '../fs/file-service'
 import type { AgentBridge } from '../agent/agent-bridge'
-import { sources, checkGit, sourceDirectory, ProjectProblem, digest } from './personal-project'
+import {
+  sources,
+  checkGit,
+  readSourceTree,
+  sourceDirectory,
+  ProjectProblem,
+  digest,
+} from './personal-project'
 
 const name = z.string().regex(/^(?:space-views\/)?[\p{L}\d_-]{1,96}\.(tsx?|css)$/u)
 const response = z.union([
@@ -55,6 +62,7 @@ export type CustomTurn = { request: string; reply: string; paths: string[] }
 export async function customizeSpace(input: {
   root: string
   request: string
+  frontendId?: string
   history: CustomTurn[]
   signal: AbortSignal
   bridge: Pick<AgentBridge, 'requestInternalText'>
@@ -74,7 +82,11 @@ export async function customizeSpace(input: {
     signal.throwIfAborted()
   }
   await verify()
-  const current = await sources(root)
+  const dir = input.frontendId
+    ? join(root, sourceDirectory, '前端', z.string().uuid().parse(input.frontendId))
+    : join(root, sourceDirectory)
+  const snapshot = () => (input.frontendId ? readSourceTree(dir) : sources(root))
+  const current = await snapshot()
   const guide = input.guide ?? (await readFile(input.instructions, 'utf8'))
   const selected = new Set([
     'App.tsx',
@@ -123,17 +135,17 @@ export async function customizeSpace(input: {
     input.planned?.(current, plan.files)
     await input.compile(plan.files)
     await verify()
-    if ((await sources(root)).digest !== current.digest)
+    if ((await snapshot()).digest !== current.digest)
       throw new ProjectProblem('源码刚刚发生变化，请重新发送需求。')
     for (const path of plan.paths) {
-      if (!(await input.clean(join(root, sourceDirectory, path))))
+      if (!(await input.clean(join(dir, path))))
         throw new ProjectProblem('请先处理源码编辑器里未保存的修改。')
     }
     const saved: string[] = []
     try {
       for (const path of plan.paths) {
         await verify()
-        const filePath = join(root, sourceDirectory, path)
+        const filePath = join(dir, path)
         const expectedHash = current.files[path] === undefined ? null : digest(current.files[path])
         const result = await input.files.saveTextDocument({
           filePath,

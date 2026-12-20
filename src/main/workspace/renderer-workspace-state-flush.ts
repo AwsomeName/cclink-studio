@@ -36,7 +36,12 @@ export class RendererWorkspaceStateFlushCoordinator {
   constructor(
     private readonly mainWindow: BrowserWindow,
     trustedRendererGuard: TrustedRendererGuard,
-    private readonly options: { isDev?: boolean; timeoutMs?: number; hideOnClose?: boolean } = {},
+    private readonly options: {
+      canQuit?: () => Promise<boolean>
+      isDev?: boolean
+      timeoutMs?: number
+      hideOnClose?: boolean
+    } = {},
   ) {
     registerTrustedIpcListener(
       workspaceStateIpcEvents.flushAcknowledged,
@@ -189,6 +194,7 @@ export class RendererWorkspaceStateFlushCoordinator {
         if (response === 0) return
         if (response === 2) break
       }
+      if (this.options.canQuit && !(await this.options.canQuit())) return
       if (!this.mainWindow.isDestroyed()) {
         this.closeAllowed = true
         try {

@@ -558,6 +558,21 @@ export class GitWorkspaceService {
     }
   }
 
+  private packageAuth?: { root: string; publisher: string; token: string; timer: NodeJS.Timeout }
+  private packageAuthGeneration = 0
+  clearPackageAuth() {
+    this.packageAuthGeneration++
+    clearTimeout(this.packageAuth?.timer)
+    this.packageAuth = undefined
+  }
+  async downloadProjectAsset(root: string, asset: ReleaseAsset, signal: AbortSignal) {
+    const auth = this.packageAuth
+    const match = auth && auth.root === root && auth.publisher === asset.publisher.toLowerCase()
+    const result = await this.downloadSpaceAsset(asset, signal, match ? auth.token : undefined)
+    if (match && this.packageAuth === auth) this.clearPackageAuth()
+    return result
+  }
+
   async downloadSpaceAsset(asset: ReleaseAsset, signal: AbortSignal, once?: string) {
     const token =
       once ??
@@ -569,6 +584,7 @@ export class GitWorkspaceService {
     destination: string,
     input: { url: string; username?: string; token?: string; sshKeyPath?: string },
   ) {
+    this.clearPackageAuth()
     const key = 'custom:' + destination
     if (this.activeOperations.has(key)) throw Error('仓库下载中')
     this.activeOperations.add(key)
@@ -597,6 +613,8 @@ export class GitWorkspaceService {
     options: { deadline?: number } = {},
   ): Promise<GitTransferSnapshot> {
     const input = gitTransferInputSchema.parse(raw)
+    if (input.action === 'clone') this.clearPackageAuth()
+    const generation = this.packageAuthGeneration
     let key = 'clone'
     if (input.action !== 'clone') {
       if (!input.workspacePath) throw Error('请先连接原资料')
@@ -659,8 +677,13 @@ export class GitWorkspaceService {
       }
       const authentication = input.token
         ? { username: input.username || 'git', token: input.token }
-        : // My Space sync uses the GitHub account saved in Studio settings for github.com HTTPS.
-          (diary && input.url && (await this.resolveAuthentication(input.url))) ||
+        : // A named project clone may use the saved account only on an exact GitHub HTTPS URL.
+          (input.url &&
+            (diary ||
+              (input.action === 'clone' &&
+                input.destinationName &&
+                /^https:\/\/github\.com\/[a-z0-9_-]+\/[a-z0-9_.-]+$/i.test(input.url))) &&
+            (await this.resolveAuthentication(input.url))) ||
           (upstream && (await this.resolveAuthentication(upstream))) ||
           undefined
       const authSource: TransferAuthSource = input.token
@@ -710,6 +733,26 @@ export class GitWorkspaceService {
         if (settings.type === 'diary' && settings.diary) {
           const { directory, timezone } = settings.diary
           result.diaryMapping = { directory, timezone }
+        }
+      }
+      if (
+        input.action === 'clone' &&
+        generation === this.packageAuthGeneration &&
+        input.destinationName &&
+        input.token &&
+        input.url &&
+        result.newCopy
+      ) {
+        const match = /^https:\/\/github\.com\/([a-z0-9_-]+\/[a-z0-9_.-]+?)(?:\.git)?$/i.exec(
+          input.url,
+        )
+        if (match) {
+          this.packageAuth = {
+            root: result.workspacePath,
+            publisher: match[1].toLowerCase(),
+            token: input.token,
+            timer: setTimeout(() => this.clearPackageAuth(), 600000).unref(),
+          }
         }
       }
       return result

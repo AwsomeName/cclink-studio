@@ -1,0 +1,177 @@
+.activity-grid.hosting-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.hosting-running {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  background: #47bf89;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.hosting-page,
+.hosting-preview {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  color: var(--text-primary);
+  overflow: auto;
+}
+.hosting-page > div {
+  max-width: 1080px;
+  margin: auto;
+  padding: 32px clamp(16px, 4vw, 48px);
+}
+.hosting-page header,
+.hosting-preview header,
+.hosting-page article {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.hosting-page h1 {
+  font-size: 22px;
+  flex: 1;
+  margin: 8px 0;
+}
+.hosting-page h2 {
+  font-size: 14px;
+  margin: 24px 0 10px;
+}
+.hosting-page small,
+.hosting-page p,
+.hosting-preview small {
+  color: var(--text-secondary);
+  font-size: 12px;
+  margin: 4px 0;
+}
+.hosting-page article,
+.hosting-page form {
+  padding: 16px 18px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-color, #8883);
+  border-radius: 7px;
+  margin-bottom: 6px;
+}
+.hosting-page article div {
+  flex: 1;
+  min-width: 140px;
+  overflow-wrap: anywhere;
+}
+.hosting-page article strong {
+  font-size: 14px;
+}
+.hosting-page article em {
+  margin-left: 10px;
+  padding: 2px 6px;
+  font-size: 11px;
+  border-radius: 4px;
+  background: #8882;
+  font-style: normal;
+}
+.hosting-page button,
+.hosting-preview button,
+.hosting-page input:not([type='checkbox']) {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  border-radius: 5px;
+  background: #8881;
+  border: 1px solid #8884;
+  color: inherit;
+  font: inherit;
+  padding: 5px 10px;
+}
+.hosting-page button,
+.hosting-preview button {
+  cursor: pointer;
+}
+.hosting-page button:hover,
+.hosting-preview button:hover {
+  background: #8883;
+}
+.hosting-page .primary {
+  background: #186bb5;
+  color: white;
+}
+.hosting-page button:disabled,
+.hosting-preview button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.hosting-page form {
+  margin-top: 20px;
+}
+.hosting-page form h2 {
+  margin-top: 0;
+}
+.hosting-page form label {
+  margin-left: 10px;
+}
+.hosting-page .hosting-keep {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  cursor: pointer;
+}
+.hosting-keep input {
+  margin: 0;
+  accent-color: #2085cc;
+}
+.hosting-page form p {
+  margin: 12px 0;
+}
+.hosting-page [role='alert'],
+.hosting-preview [role='alert'] {
+  color: var(--error-color, #d47850);
+  padding: 8px;
+}
+.hosting-page .online {
+  color: #47bf89;
+}
+.hosting-preview {
+  display: flex;
+  flex-direction: column;
+}
+.hosting-preview header {
+  padding: 8px 14px;
+  border-bottom: 1px solid #8884;
+}
+.hosting-preview header small {
+  margin-right: auto;
+}
+.hosting-task-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 24px;
+}
+.hosting-task-heading h2 {
+  margin: 0;
+}
+.hosting-tasks > p {
+  margin: 8px 0 12px;
+}
+.hosting-task-result {
+  margin: 10px 0 4px;
+  font-size: 13px;
+}
+.hosting-task-result time,
+.hosting-tasks summary {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.hosting-task-result time {
+  margin-left: 12px;
+}
+.hosting-tasks summary {
+  margin-top: 10px;
+  cursor: pointer;
+}
+.hosting-task-failed {
+  color: var(--error-color, #d47850);
+}

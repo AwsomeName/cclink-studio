@@ -2,7 +2,17 @@
 // Only the system job lookup is simulated. No real launch agents, data directories or .env files.
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID, createHash } from 'node:crypto'
-import { mkdtemp, realpath, symlink, mkdir, writeFile, cp, rm, readFile } from 'node:fs/promises'
+import {
+  readdir,
+  mkdtemp,
+  realpath,
+  symlink,
+  mkdir,
+  writeFile,
+  cp,
+  rm,
+  readFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createServer } from 'node:net'
@@ -154,10 +164,21 @@ try {
   await studio.pickDirectory(project)
   await page.locator('.wo-panel').getByRole('button', { name: '打开文件夹' }).first().click()
   await page.locator('.wo-panel').waitFor({ state: 'hidden' })
-  await click('应用')
+  const openRegistered = async () => {
+    await click('应用')
+    await page
+      .locator('.hosting-page article')
+      .filter({ hasText: '本机管理后台' })
+      .getByRole('button', { name: '打开', exact: true })
+      .click()
+  }
+  await click('后台')
+  await page.locator('.hosting-page article').filter({ hasText: '系统管理 · 仅连接' }).waitFor()
+  assert.equal(await page.locator('.hosting-page').getByText('停止', { exact: true }).count(), 0)
+  await openRegistered()
   console.log('Registered application visible')
   await click('返回首页')
-  await click('应用')
+  await openRegistered()
   await click('确认并检查')
   await page.waitForSelector('.registered-ready,.registered-application [role=alert]')
   const problem = page.locator('.registered-application [role=alert]')
@@ -214,8 +235,80 @@ try {
     ),
   )
   console.log('PASS original login, add item, batch, note and independent readback')
-  await click('项目首页')
+  await page.locator('.activity-grid [aria-label="项目首页"]').click()
   await click('应用')
+  const hosting = page.locator('.hosting-page')
+  await hosting.getByRole('button', { name: '＋ 添加前端' }).click()
+  await hosting.getByLabel('前端名称').fill('运营看板')
+  await hosting.getByLabel('设为默认应用').check()
+  await hosting.getByText('创建并预览').click()
+  await page.locator('.hosting-preview .personal-guest-slot').waitFor()
+  await waitFor(async () =>
+    studio.app
+      .context()
+      .pages()
+      .some((p) => p.url().startsWith('studio-personal://')),
+  )
+  const guest = studio.app
+    .context()
+    .pages()
+    .find((p) => p.url().startsWith('studio-personal://'))
+  await guest.getByText('运营看板', { exact: true }).waitFor()
+  const dir = join(project, '应用', '前端')
+  const [frontendId] = await readdir(dir)
+  assert.match(await readFile(join(dir, frontendId, 'App.tsx'), 'utf8'), /运营看板/)
+  await click('专用 Agent')
+  await page
+    .locator('.space-agent')
+    .getByText(/运营看板/)
+    .waitFor()
+  await page.locator('.activity-grid [aria-label="项目首页"]').click()
+  await page.getByRole('button', { name: '打开应用', exact: true }).first().click()
+  await page.locator('.hosting-preview').waitFor()
+  assert.equal(
+    studio.app
+      .context()
+      .pages()
+      .filter((p) => p.url().startsWith('studio-personal://')).length,
+    1,
+  )
+  await click('后台')
+  await hosting.getByRole('button', { name: '＋ 添加前端' }).click()
+  await hosting.getByLabel('前端名称').fill('版本看板')
+  await hosting.getByText('创建并预览').click()
+  await page.locator('.hosting-preview').getByText('版本看板', { exact: true }).waitFor()
+  const other = () =>
+    studio.app
+      .context()
+      .pages()
+      .find((p) => p !== guest && p.url().startsWith('studio-personal://'))
+  await waitFor(() => !!other())
+  await other().getByText('版本看板', { exact: true }).waitFor()
+  assert.notEqual(new URL(other().url()).host, new URL(guest.url()).host)
+  assert.equal((await readdir(dir)).length, 2)
+  await click('专用 Agent')
+  await page
+    .locator('.space-agent')
+    .getByText(/版本看板/)
+    .waitFor()
+  assert.equal(
+    await page
+      .locator('.space-agent')
+      .getByText(/运营看板/)
+      .count(),
+    0,
+  )
+  await page.locator('.activity-grid [aria-label="项目首页"]').click()
+  await page.getByRole('button', { name: '打开应用', exact: true }).first().click()
+  await page.locator('.hosting-preview').getByText('运营看板', { exact: true }).waitFor()
+  console.log('PASS separate frontend origins, scoped panels and unchanged default')
+  if (process.env.HOSTING_SHOTS) {
+    await click('应用')
+    await hosting.getByText('运营看板', { exact: true }).waitFor()
+    await page.screenshot({ path: join(process.env.HOSTING_SHOTS, 'hosting-live.png') })
+  }
+  console.log('PASS isolated React frontend, Git source, scoped agent entry and default app')
+  await openRegistered()
   assert.equal(await note.inputValue(), 'Persist from Studio')
   assert.equal(
     studio.app
@@ -233,6 +326,26 @@ try {
   await web.reload()
   await web.getByText(/后台连接已失效/).waitFor()
   console.log('PASS changed server blocked before next request')
+  const secondProject = join(root, 'home', 'projects', 'separate')
+  await mkdir(secondProject)
+  await click('新建或打开项目')
+  await studio.pickDirectory(secondProject)
+  await page.locator('.wo-panel').getByRole('button', { name: '打开文件夹' }).first().click()
+  await page.locator('.wo-panel').waitFor({ state: 'hidden' })
+  await click('后台')
+  await hosting.getByText('暂无可用的托管服务。').waitFor()
+  assert.doesNotMatch(await hosting.innerText(), /本机管理后台|运营看板|版本看板/)
+  await click('应用')
+  await hosting.getByText(/还没有前端/).waitFor()
+  assert.doesNotMatch(await hosting.innerText(), /本机管理后台|运营看板|版本看板/)
+  await waitFor(
+    () =>
+      !studio.app
+        .context()
+        .pages()
+        .some((p) => p.url().startsWith('studio-personal://')),
+  )
+  console.log('PASS second project has independent catalog and no stale views')
 } catch (e) {
   if (studio?.page)
     console.log(

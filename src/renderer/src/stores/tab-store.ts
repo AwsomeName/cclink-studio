@@ -329,6 +329,8 @@ interface OpenTabOptions {
   conversation?: ConversationTabRef
   /** CCLink 远程会话 Tab 引用 */
   remoteConversation?: Tab['remoteConversation']
+  /** 本项目内的独立前端标识 */
+  frontendId?: string
   /** 设置页目标分组 */
   settingsSection?: string
   /** Gerber 生产包层预览 */
@@ -512,6 +514,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     restore,
     conversation,
     remoteConversation,
+    frontendId,
     settingsSection,
     hardwareGerber,
     terminal,
@@ -607,9 +610,21 @@ export const useTabStore = create<TabState>((set, get) => ({
       }
 
       // forceNew 跳过允许多开的 Tab 去重
-      if (!forceNew || type === 'workspace-home') {
+      if (type === 'workspace-frontend') {
+        if (!frontendId) return state
+        const existing = scoped.find((t) => t.type === type && t.frontendId === frontendId)
+        if (existing) return { activeTabId: existing.id }
+      }
+      if (
+        !forceNew ||
+        type === 'workspace-home' ||
+        type === 'workspace-apps' ||
+        type === 'workspace-services'
+      ) {
         if (
           type === 'workspace-progress' ||
+          type === 'workspace-apps' ||
+          type === 'workspace-services' ||
           type === 'company-accounts' ||
           type === 'company-workspace' ||
           type === 'workspace-home'
@@ -809,6 +824,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         restore,
         conversation,
         remoteConversation,
+        frontendId,
         settingsSection,
         hardwareGerber,
         terminal,

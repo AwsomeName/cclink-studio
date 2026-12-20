@@ -10,6 +10,9 @@ import { isRegisteredSite } from '../../shared/registered-application'
 
 export interface LocalSiteTarget {
   root: string
+  instanceNonce?: string
+  onAttach?: (wc: WebContents) => () => void
+  stopped?: AbortSignal
   pid: number
   port: number
   valid: () => boolean
@@ -40,8 +43,9 @@ export async function verifyPeer(socket: Socket, target: LocalSiteTarget) {
   )
     throw Error('服务连接已变化')
 }
-async function forward(req: Request, url: URL, socket: Socket): Promise<Response> {
+async function forward(req: Request, url: URL, socket: Socket, nonce?: string): Promise<Response> {
   const headers: Record<string, string> = { connection: 'close' }
+  if (nonce) headers['x-studio-instance'] = nonce
   for (const name of ['accept', 'content-type', 'authorization', 'range']) {
     const value = req.headers.get(name)
     if (value) headers[name] = value
@@ -66,6 +70,7 @@ async function forward(req: Request, url: URL, socket: Socket): Promise<Response
         })
         for (const name of [
           'content-type',
+          'content-security-policy',
           'content-disposition',
           'content-range',
           'accept-ranges',
@@ -144,15 +149,30 @@ export class LocalSites {
         })
         await Promise.all([checking, verifyPeer(socket, target)])
         if (!allowed() || socket.destroyed || req.signal.aborted) throw Error('后台已断开')
-        return await forward(req, new URL(req.url), socket)
+        return await forward(req, new URL(req.url), socket, target.instanceNonce)
       } catch {
         socket.destroy()
         return disconnected()
       }
     })
+    let detach: (() => void) | undefined
     return {
       session: ses,
       attach(wc: WebContents) {
+        const disconnect = () => {
+          for (const socket of sockets) socket.destroy()
+          if (!closed && !wc.isDestroyed()) {
+            // Replace the old admin frame with the local disconnected response.
+            void wc.loadURL(origin + '/').catch(() => {})
+            void ses.clearStorageData().catch(() => {})
+          }
+        }
+        target?.stopped?.addEventListener('abort', disconnect, { once: true })
+        const unbind = target?.onAttach?.(wc)
+        detach = () => {
+          unbind?.()
+          target?.stopped?.removeEventListener('abort', disconnect)
+        }
         wc.setWindowOpenHandler(() => ({ action: 'deny' }))
         wc.on('will-navigate', (e, url) => {
           if (!url.startsWith(origin + '/')) e.preventDefault()
@@ -160,6 +180,7 @@ export class LocalSites {
       },
       dispose() {
         closed = true
+        detach?.()
         for (const socket of sockets) socket.destroy()
         ses.protocol.unhandle('https')
         void ses.clearStorageData().catch(() => undefined)

@@ -805,6 +805,9 @@ export class WorkspaceStateService {
   private readonly workspaceQueues = new Map<string, Promise<unknown>>()
   private readonly pendingOperations = new Set<Promise<unknown>>()
   private readonly fixedSpacesListeners = new Set<() => void>()
+  private readonly activeWorkspaceListeners = new Set<
+    (previous: string | null, closed: boolean) => void
+  >()
 
   private activeHub?: ReturnType<typeof imageInventory> & Pick<HubOverview, 'issues'>
   private activeImage?: AbortController
@@ -1856,13 +1859,35 @@ export class WorkspaceStateService {
     return { ...this.activeLocalWorkspace }
   }
 
+  onActiveWorkspaceChanged(listener: (previous: string | null, closed: boolean) => void) {
+    this.activeWorkspaceListeners.add(listener)
+    return () => this.activeWorkspaceListeners.delete(listener)
+  }
+
+  isLocalProjectOpen(path: string): boolean {
+    if (this.activeLocalWorkspace.workspacePath === path) return true
+    const strip = this.state.workspaces[getWorkspaceId(null, null)]?.sections.projectStrip as
+      | { openProjectPaths?: string[] }
+      | undefined
+    return Array.isArray(strip?.openProjectPaths) && strip.openProjectPaths.includes(path)
+  }
+
   async setActiveLocalWorkspace(
     workspacePath: string | null,
+    remote = false,
   ): Promise<ActiveLocalWorkspaceSnapshot> {
     const canonicalPath = workspacePath ? await this.resolveLocalWorkspacePath(workspacePath) : null
+    const previous = this.activeLocalWorkspace.workspacePath
     this.activeLocalWorkspace = {
       workspacePath: canonicalPath,
       generation: this.activeLocalWorkspace.generation + 1,
+    }
+    for (const listener of this.activeWorkspaceListeners) {
+      try {
+        listener(previous, !canonicalPath && !remote)
+      } catch {
+        console.warn('[WorkspaceState] 项目切换通知失败')
+      }
     }
     this.bindBriefWatcher()
     return this.getActiveLocalWorkspace()

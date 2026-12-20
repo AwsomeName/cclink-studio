@@ -4,7 +4,14 @@ import { useUIStore } from '../../stores/ui-store'
 import { useFsStore } from '../../stores/fs-store'
 import { ActivityPersonalizationIcon } from '../../components/activity-bar/activity-bar-icons'
 
-type Panel = { custom?: boolean; workspacePath: string; instance: string; preview: () => void }
+type Panel = {
+  frontendId?: string
+  frontendName?: string
+  custom?: boolean
+  workspacePath: string
+  instance: string
+  preview: () => void
+}
 type Message = { user?: boolean; text: string; paths?: string[] }
 type Session = { path: string; draft: string; messages: Message[]; pending?: string }
 export const useSpacePanel = create<{
@@ -15,12 +22,12 @@ export const useSpacePanel = create<{
 
 export function showCustomizer(panel: Panel) {
   const { session } = useSpacePanel.getState()
+  const path = panel.frontendId
+    ? panel.workspacePath + '/应用/前端/' + panel.frontendId
+    : panel.workspacePath
   useSpacePanel.setState({
     panel,
-    session:
-      session?.path === panel.workspacePath
-        ? session
-        : { path: panel.workspacePath, draft: '', messages: [] },
+    session: session?.path === path ? session : { path, draft: '', messages: [] },
   })
   useUIStore.getState().setAgentPanelMode('right', 'user')
 }
@@ -43,9 +50,11 @@ export function SpaceAgentPanel({ panel }: { panel: Panel }) {
     useSpacePanel.setState({ session: { ...session, ...patch } })
   const { workspacePath, instance } = panel
   const api = window.cclinkStudio.personalApp
-  const example = panel.custom
-    ? '新增学生页，首页显示学生和课题统计，先用示例数据'
-    : '把日记标题居中，正文保持不变'
+  const example = panel.frontendId
+    ? '把标题居中，添加一行项目说明'
+    : panel.custom
+      ? '新增学生页，首页显示学生和课题统计，先用示例数据'
+      : '把日记标题居中，正文保持不变'
   const send = async () => {
     const request = session.draft.trim()
     if (!request || session.pending) return
@@ -53,12 +62,20 @@ export function SpaceAgentPanel({ panel }: { panel: Panel }) {
     update({ draft: '', pending: instance, messages })
     let result: Message
     try {
-      const { edit, error } = await (panel.custom ? api.workspace : api.control)({
-        workspacePath,
-        instance,
-        action: 'customize',
-        request,
-      })
+      const { edit, error } = await (panel.frontendId
+        ? api.frontend({
+            workspacePath,
+            instance,
+            frontendId: panel.frontendId,
+            action: 'customize',
+            request,
+          })
+        : (panel.custom ? api.workspace : api.control)({
+            workspacePath,
+            instance,
+            action: 'customize',
+            request,
+          }))
       result = edit
         ? { text: edit.reply + (error ? ' · ' + error : ''), paths: edit.paths }
         : { text: error ?? '未收到定制结果。' }
@@ -82,14 +99,22 @@ export function SpaceAgentPanel({ panel }: { panel: Panel }) {
         </button>
       </header>
       <small>
-        仅可修改「{panel.custom ? workspacePath.split('/').at(-1) : '我的空间'} /
-        应用/」内的页面源码
+        {panel.frontendId ? (
+          '仅可修改「' + panel.frontendName + '」的独立前端源码'
+        ) : (
+          <>
+            仅可修改「{panel.custom ? workspacePath.split('/').at(-1) : '我的空间'} /
+            应用/」内的页面源码
+          </>
+        )}
       </small>
       <div ref={log} role="log">
         <p>
-          {panel.custom
-            ? '想怎么改这个空间？页面调整即时显示。需要访问资料时，由你决定是否允许。'
-            : '你想怎么改「我的空间」？修改后，等你预览并确认才会生效。'}
+          {panel.frontendId
+            ? '描述需要调整的布局或内容。修改后点击「预览修改」，前端不能读取项目资料或管理端账号。'
+            : panel.custom
+              ? '想怎么改这个空间？页面调整即时显示。需要访问资料时，由你决定是否允许。'
+              : '你想怎么改「我的空间」？修改后，等你预览并确认才会生效。'}
         </p>
         {!session.messages.length && (
           <button
@@ -101,7 +126,8 @@ export function SpaceAgentPanel({ panel }: { panel: Panel }) {
             {example}
           </button>
         )}
-        {panel.custom &&
+        {!panel.frontendId &&
+          panel.custom &&
           ['把首页标题居中', '在首页显示资料/组会记录.md，仅申请只读权限'].map((text) => (
             <button
               className="custom-suggestion"
@@ -120,10 +146,13 @@ export function SpaceAgentPanel({ panel }: { panel: Panel }) {
             {!!message.paths?.length && (
               <>
                 {message.paths.map((p) => (
-                  <code key={p}>✓ 应用/{p}</code>
+                  <code key={p}>
+                    ✓ {panel.frontendId ? '' : '应用/'}
+                    {p}
+                  </code>
                 ))}
                 <button onClick={panel.preview}>
-                  {panel.custom ? '查看效果 →' : '预览修改 →'}
+                  {panel.custom && !panel.frontendId ? '查看效果 →' : '预览修改 →'}
                 </button>
               </>
             )}
@@ -157,11 +186,18 @@ export function SpaceAgentPanel({ panel }: { panel: Panel }) {
             <button
               type="button"
               onClick={() =>
-                void (panel.custom ? api.workspace : api.control)({
-                  workspacePath,
-                  instance,
-                  action: 'stopEdit',
-                })
+                panel.frontendId
+                  ? void api.frontend({
+                      workspacePath,
+                      instance,
+                      frontendId: panel.frontendId,
+                      action: 'stopEdit',
+                    })
+                  : void (panel.custom ? api.workspace : api.control)({
+                      workspacePath,
+                      instance,
+                      action: 'stopEdit',
+                    })
               }
             >
               停止

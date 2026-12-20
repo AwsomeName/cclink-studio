@@ -558,7 +558,11 @@ export async function bootstrapMainProcessServices(
   runtime.rendererWorkspaceStateFlush = new RendererWorkspaceStateFlushCoordinator(
     runtime.mainWindow,
     runtime.trustedRendererGuard,
-    { isDev: runtime.isDev, hideOnClose: process.platform === 'darwin' },
+    {
+      isDev: runtime.isDev,
+      hideOnClose: process.platform === 'darwin',
+      canQuit: async () => (await runtime.personalApp?.canQuit()) ?? true,
+    },
   )
   console.log('[CCLink Studio] 工作台状态 IPC 已注册')
 
@@ -1908,7 +1912,7 @@ export async function shutdownMainProcessServices(
   runtime.cclinkAuthService = null
   runtime.cclinkRemoteService = null
   runtime.officialIntegration = null
-  runtime.personalApp?.dispose()
+  await runShutdownStep('PersonalApp', () => runtime.personalApp?.dispose())
   runtime.personalApp = null
   runtime.fileService = null
   runtime.gitWorkspaceService = null

@@ -167,7 +167,92 @@ export const customRequestSchema = z.union([
   requestSchema.options[3],
   requestSchema.options[4],
 ])
+const frontend = base.extend({ frontendId: z.string().uuid() })
+const task = base.extend({ generation: z.number().int().nonnegative() })
+const builtinTask = z.enum(['report', 'index'])
+const declaredTask = z
+  .templateLiteral(['workspace:', z.string()])
+  .refine((id) => /^workspace:[a-z][a-z0-9-]{0,39}$/.test(id))
+export const frontendSchema = z.union([
+  base.extend({ action: z.literal('checkSiteLeave') }).strict(),
+  base.extend({ action: z.literal('listTasks') }).strict(),
+  task.extend({ action: z.enum(['addTask', 'runTask']), taskId: builtinTask }).strict(),
+  task
+    .extend({
+      action: z.literal('runTask'),
+      taskId: declaredTask,
+      revision: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .strict(),
+  task
+    .extend({
+      action: z.literal('cancelTask'),
+      taskId: z.union([builtinTask, declaredTask]),
+      runId: z.string().uuid(),
+    })
+    .strict(),
+  base.extend({ action: z.literal('list') }).strict(),
+  base
+    .extend({
+      action: z.enum(['startSite', 'stopSite']),
+      generation: z.number().int().nonnegative(),
+      revision: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .strict(),
+  base
+    .extend({
+      action: z.literal('setSiteKeepAlive'),
+      keepAlive: z.boolean(),
+      generation: z.number().int().nonnegative(),
+      revision: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .strict(),
+  frontend
+    .extend({
+      action: z.enum(['requestSummary', 'allowSummary', 'revokeSummary']),
+      digest: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .strict(),
+  base
+    .extend({
+      action: z.literal('add'),
+      name: z
+        .string()
+        .trim()
+        .min(1)
+        .max(32)
+        .regex(/^[^\x00-\x1f/\\]+$/),
+      pin: z.boolean(),
+      dashboard: z.boolean().optional(),
+    })
+    .strict(),
+  base
+    .extend({
+      action: z.literal('pin'),
+      target: z.union([z.string().uuid(), z.enum(['registered', 'legacy', 'managed'])]).nullable(),
+    })
+    .strict(),
+  frontend
+    .extend({
+      action: z.literal('preview'),
+      expectedDigest: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
+    })
+    .strict(),
+  frontend.extend({ action: z.enum(['close', 'editor', 'stopEdit', 'inspect']) }).strict(),
+  frontend
+    .extend({ action: z.literal('customize'), request: z.string().trim().min(1).max(8000) })
+    .strict(),
+  frontend
+    .extend({ action: z.literal('bounds'), rect: requestSchema.options[4].shape.rect })
+    .strict(),
+])
 export const personalAppIpcContracts = {
+  frontend: bindIpcParser(personalAppIpc.frontend, (args) =>
+    ipcArgs(z.tuple([frontendSchema]).parse(args)[0]),
+  ),
   workspace: bindIpcParser(personalAppIpc.workspace, (args) =>
     ipcArgs(z.tuple([customRequestSchema]).parse(args)[0]),
   ),

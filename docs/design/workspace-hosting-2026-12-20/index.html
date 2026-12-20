@@ -538,6 +538,109 @@
           font-size: 21px;
         }
       }
+      .agent {
+        position: fixed;
+        right: 0;
+        top: 46px;
+        bottom: 23px;
+        width: min(350px, 96vw);
+        padding: 20px;
+        background: #202327;
+        border-left: 1px solid var(--line);
+        box-shadow: -14px 0 35px #0003;
+        overflow: auto;
+      }
+      .agent p {
+        margin: 10px 0 25px;
+      }
+      .board.stack {
+        grid-template-columns: 1fr;
+      }
+      .board.stack div {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 22px;
+      }
+      .board.stack b {
+        margin: 0;
+      }
+      .tabs .x {
+        padding: 0 9px;
+      }
+      .msg,
+      h1,
+      .row strong,
+      h2,
+      dialog p {
+        overflow-wrap: anywhere;
+      }
+      input[type='checkbox'] {
+        display: inline-block;
+        width: auto;
+        accent-color: #2089ec;
+      }
+      .flex,
+      .row {
+        flex-wrap: wrap;
+      }
+      .row .actions {
+        flex-wrap: wrap;
+      }
+      .row .grow {
+        min-width: 140px;
+      }
+      header {
+        overflow: auto;
+      }
+      header small {
+        white-space: nowrap;
+      }
+      .tabs button {
+        flex: none;
+      }
+      button[data-act^='open'] {
+        max-width: 280px;
+        overflow: hidden;
+      }
+      .side button {
+        max-width: 100%;
+      }
+      .nav button {
+        white-space: nowrap;
+      }
+      @media (max-width: 590px) {
+        header {
+          gap: 2px;
+        }
+        header button {
+          padding: 6px;
+          font-size: 12px;
+        }
+        header svg {
+          display: none;
+        }
+        header .brand {
+          display: none;
+        }
+        .nav button {
+          gap: 3px;
+        }
+        .row .grow {
+          flex-basis: 100%;
+        }
+        .row {
+          gap: 8px;
+        }
+      }
+      @media (min-width: 1100px) {
+        #ui:has(.agent) .shell {
+          margin-right: 350px;
+        }
+        #ui:has(.agent) .content {
+          padding: 24px;
+        }
+      }
     </style>
   </head>
   <body>
@@ -573,374 +676,382 @@
         text +
         '</button>'
       const esc = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-      const projects = ['ops-demo', '研发文档']
+      const projects = ['ops-demo', '研发文档', '仅后台']
+      const api = {
+        id: 'api',
+        name: '管理后台 API',
+        state: '未安装',
+        version: '1.0.0',
+        keep: false,
+        logs: [],
+      }
+      const job = (id, name) => ({
+        id,
+        name,
+        task: true,
+        state: '已停止',
+        version: '1.0.0',
+        logs: [],
+      })
+      const contexts = [
+        {
+          services: [api, job('report', '报表生成任务')],
+          apps: [
+            { id: 'admin', name: '原版管理端', original: true, dep: 'api' },
+            { id: 'board', name: '版本看板', dep: 'api' },
+          ],
+          pin: 'admin',
+        },
+        {
+          services: [
+            {
+              id: 'docs',
+              name: '文档预览服务',
+              state: '可连接',
+              version: '2.0.1',
+              external: true,
+              logs: [],
+            },
+          ],
+          apps: [{ id: 'site', name: '文档站点', original: true, dep: 'docs' }],
+          pin: null,
+        },
+        { services: [job('index', '索引更新任务')], apps: [], pin: null },
+      ]
       let pid = 0,
-        page = 'server',
-        all = false,
-        logs = [],
-        last = null
-      let services = [
-        {
-          pid: 0,
-          name: '管理后台 API',
-          detail: '本机数据库 · 仅供当前项目使用',
-          on: true,
-          keep: true,
-        },
-        {
-          pid: 0,
-          name: '报表生成任务',
-          detail: '处理待生成的报表 · 无需打开页面',
-          on: false,
-          keep: false,
-        },
-        {
-          pid: 1,
-          name: '文档预览服务',
-          detail: '已登记的本机服务 · 由系统管理',
-          on: true,
-          external: true,
-        },
-      ]
-      let apps = [
-        { pid: 0, name: '原版管理端', type: '原版前端', dep: 0, pin: true },
-        { pid: 0, name: '版本看板', type: '自定义前端', dep: 0 },
-        { pid: 1, name: '文档站点', type: '原版前端', dep: 2, pin: true },
-      ]
-      let opened = new Set(),
-        timer
-      const count = (p) => services.filter((s) => s.on && (p === undefined || s.pid === p)).length
-      const dot = (on) => '<i class="' + (on ? 'live' : '') + '"></i>'
-      function say(t) {
-        $('toast').textContent = t
-        clearTimeout(timer)
-        timer = setTimeout(() => ($('toast').textContent = ''), 2900)
-      }
-      function modal(t, body, accept, act, danger = false) {
-        $('modal').innerHTML =
-          '<h2>' +
-          t +
-          '</h2>' +
-          body +
-          '<div class="flex">' +
-          btn(accept ? '取消' : '关闭', 'cancel') +
-          (accept ? btn(accept, act, danger ? 'danger' : 'primary') : '') +
-          '</div>'
-        $('modal').showModal()
-      }
+        page = 'home',
+        timer,
+        agent = false,
+        logged = false,
+        total = 4,
+        next = 0,
+        saved = '',
+        draft = ''
+      const current = () => contexts[pid],
+        byApp = (id) => current().apps.find((a) => a.id === id),
+        byService = (id) => current().services.find((s) => s.id === id)
+      const live = (s) => s.state === '运行中' || s.state === '可连接'
+      const opened = new Set()
       const tag = (t) => '<span class="tag">' + t + '</span>'
       const tile = (k) => '<div class="tile ' + k + '">' + icon(k) + '</div>'
-      const status = (active, t) =>
-        '<div class="state ' + (active ? 'liveText' : '') + '">' + dot(active) + t + '</div>'
-      const forProject = (list, p, fn) => list.map((x, i) => (x.pid === p ? fn(x, i) : '')).join('')
-      function service(s, i) {
-        return (
-          '<div class="row">' +
-          tile(i === 1 ? 'worker' : 'server') +
-          '<div class="grow"><strong>' +
-          s.name +
-          '</strong>' +
-          tag(s.external ? '仅连接' : s.keep ? '切换项目后保留' : '随项目停止') +
-          '<p>' +
-          s.detail +
-          '</p></div>' +
-          status(s.on, s.on ? (s.external ? '可连接' : '运行中') : '已停止') +
-          '<div class="actions">' +
-          btn('详情', 'details' + i, 'plain') +
-          (s.external
-            ? btn('打开', 'open2')
-            : s.pid !== pid && !s.on
-              ? btn('前往项目', 'project' + s.pid)
-              : btn(s.on ? '停止' : '启动', 'run' + i, s.on ? '' : 'primary')) +
-          '</div></div>'
+      const status = (on, t) =>
+        `<div class="state ${on ? 'liveText' : ''}"><i class="${on ? 'live' : ''}"></i>${t}</div>`
+      const dot = '<i class="live"></i>'
+      const nameOf = (a) => esc(a.name)
+      const primary = (t, action) => btn(t, action, 'primary')
+      const small = (t, action) => btn(t, action, 'plain')
+      function say(t) {
+        clearTimeout(timer)
+        $('toast').textContent = t
+        timer = setTimeout(() => ($('toast').textContent = ''), 3000)
+      }
+      function modal(title, body, label = '', action = '', danger = false) {
+        say('')
+        $('modal').innerHTML =
+          `<h2>${title}</h2>${body}<div class="flex">${btn(label ? '取消' : '关闭', 'cancel')}${label ? btn(label, action, danger ? 'danger' : 'primary') : ''}</div>`
+        $('modal').showModal()
+      }
+      function record(s, state, info = state) {
+        s.state = state
+        s.logs.unshift(new Date().toLocaleTimeString() + ' · ' + info)
+        s.logs.length = Math.min(6, s.logs.length)
+      }
+      function revoke(a) {
+        a.auth = ''
+        a.reason = ''
+        a.pending = false
+      }
+      function closeApp(a) {
+        revoke(a)
+        opened.delete(a.id)
+        if (a.id === 'admin') logged = false
+        if (page === a.id) {
+          page = 'apps'
+          agent = false
+        }
+      }
+      function stop(s) {
+        record(s, s.task ? '已取消' : '已停止')
+        for (const c of contexts)
+          for (const a of c.apps) if (c.services.includes(s) && a.dep === s.id) revoke(a)
+        if (s === api) logged = false
+      }
+      function leave() {
+        for (const a of current().apps) closeApp(a)
+        for (const s of current().services) if (live(s) && !s.keep && !s.external) stop(s)
+        say('')
+      }
+      function open(a) {
+        if (!a) return
+        const s = byService(a.dep)
+        if (s?.external && !opened.has(a.id))
+          return modal(
+            '连接本机已有服务',
+            `<p>已核对「${s.name}」的本机登记。只在原站点登录，Studio 不会接管进程。</p>`,
+            '连接并打开',
+            'connect:' + a.id,
+          )
+        if (s && !live(s)) return prepare(s, a.id)
+        opened.add(a.id)
+        page = a.id
+      }
+      function prepare(s, appId = '') {
+        if (!s || s.external || live(s)) return
+        const dest = appId || s.id
+        if (s.state === '未安装' || s.state === '校验失败')
+          return modal(
+            '核对安装信息',
+            `
+ <p>${projects[pid]}　/　${s.name}</p>
+ <div class="msg">发布者　演示软件团队 · 签名清单已核验<br>版本　${s.version} · macOS arm64 · 86 MB<br>包含　运行时、原生数据库模块和原版前端<br>数据　~/Library/Application Support/Studio/demo-01/api/</div>
+ <p>Studio 联网下载并验签。首次启动新建独立空库，服务只在本机运行，不接入已有数据库、邮箱或云端。数据权限需另行批准。</p>
+ <label>演示安装结果<select id="result"><option value="ok">校验通过</option><option value="fail">包签名不匹配</option></select></label>`,
+            appId ? '安装、启动并打开' : '安装并启动',
+            'install:' + dest,
+          )
+        return modal(
+          '启动「' + s.name + '」',
+          `<p>${projects[pid]} · ${s.task ? '执行一次，切换项目将取消。' : s.keep ? '切换项目后继续运行，需切回本项目管理。' : '切换项目时停止。'} 启动不会授予数据权限。</p>`,
+          appId ? '启动并打开' : '确认启动',
+          'start:' + dest,
         )
       }
-      function app(a, i) {
-        let s = services[a.dep]
-        return (
-          '<div class="row">' +
-          tile('web') +
-          '<div class="grow"><strong>' +
-          esc(a.name) +
-          '</strong>' +
-          (a.pin ? tag('默认') : '') +
-          '<p>' +
-          a.type +
-          ' · ' +
-          (s ? '依赖 ' + s.name : '独立运行') +
-          '</p></div>' +
-          status(
-            opened.has(i) && (!s || s.on),
-            s && !s.on ? '后台已停' : opened.has(i) ? '已打开' : '可打开',
-          ) +
-          '<div class="actions">' +
-          (a.pin ? '' : btn('设为默认', 'pin' + i, 'plain')) +
-          btn(s && !s.on ? '启动并打开' : '打开', 'open' + i, '', 'open') +
-          '</div></div>'
+      function showInfo(s) {
+        const names = current()
+          .apps.filter((a) => a.dep === s.id)
+          .map(nameOf)
+        const more =
+          s === api && live(s)
+            ? btn('模拟升级失败', 'upgrade:api') + btn('重启', 'restart:api')
+            : ''
+        modal(
+          s.name,
+          `<p>${projects[pid]} · v${s.version} · ${s.state}</p>
+ <div class="msg">依赖应用　${names.join('、') || '无'}<br>${s.external ? '系统管理 · 只能连接' : s.task ? '一次性任务 · 不支持保留' : s.keep ? '切走后继续占用资源，请切回本项目管理。' : '切换项目时停止。'}</div>
+ <h2>运行日志</h2><div class="msg">${s.logs.join('<br>') || '暂无事件'}</div><div class="flex">${more}</div>`,
+          s === api ? (s.keep ? '改为随项目停止' : '切换项目后保留') : '',
+          'keep:api',
         )
       }
-      function group(p, front) {
-        return (
-          '<div class="head"><h2>' +
-          (all && !front ? projects[p] + ' · ' : '') +
-          '后台服务与任务</h2><small>' +
-          count(p) +
-          ' 运行中</small>' +
-          (!all && p === 0
-            ? '<div class="end">' + btn('添加托管', 'add', 'plain', 'plus') + '</div>'
-            : '') +
-          '</div><div class="box">' +
-          forProject(services, p, service) +
-          '</div>'
-        )
+      function service(s) {
+        let actions = small('详情', 'info:' + s.id)
+        if (s.external) actions += btn('打开', 'open:site')
+        else if (live(s))
+          actions += s.task
+            ? btn('模拟完成', 'finish:' + s.id) + btn('取消任务', 'stop:' + s.id)
+            : btn('停止', 'stop:' + s.id)
+        else
+          actions += primary(
+            s.state === '未安装' ? '安装并启动' : s.state === '校验失败' ? '重新核验' : '启动',
+            'run:' + s.id,
+          )
+        return `<div class="row">${tile(s.task ? 'worker' : 'server')}<div class="grow"><strong>${s.name}</strong>${tag(s.external ? '仅连接' : s.task ? '一次性任务' : s.keep ? '切换项目后保留' : '随项目停止')}<p>v${s.version} · ${s.external ? '系统管理' : s.task ? '手动运行' : '仅本机访问'}</p></div>${status(live(s), s.state)}<div class="actions">${actions}</div></div>`
+      }
+      function app(a) {
+        const s = byService(a.dep),
+          pin = current().pin === a.id,
+          active = opened.has(a.id)
+        return `<div class="row">${tile('web')}<div class="grow"><strong>${nameOf(a)}</strong>${pin ? tag('默认') : ''}<p>${a.original ? '原版前端' : '自定义前端'} · ${s?.name || '独立运行'}</p></div>${status(active && (!s || live(s)), s && !live(s) ? s.state : active ? '已打开' : '可打开')}<div class="actions">${small(pin ? '取消默认' : '设为默认', 'pin:' + a.id)}${btn(s && !live(s) ? (s.state === '已停止' ? '启动并打开' : '核对安装') : '打开', 'open:' + a.id, '', 'open')}</div></div>`
+      }
+      function home() {
+        const def = byApp(current().pin)
+        return `<div class="flex bar"><small class="grow">main · 本地项目</small>${btn('刷新项目', 'refresh', '', 'refresh')}${btn('Git 同步', 'sync', '', 'branch')}</div>
+ <div class="content"><div class="kicker">${projects[pid]} / 项目首页</div>
+ <h1>${['版本发布计划', '研发文档', '索引维护'][pid]}</h1><p class="lead">项目资料与计划</p>
+ <div class="box"><div class="row">${tile('web')}<div class="grow"><h2>${def ? nameOf(def) : current().apps.length ? '尚未设置默认应用' : '暂无前端'}</h2><p>${def ? '默认应用' : '应用'}</p></div>
+ ${def ? primary('打开应用', 'open:' + def.id) : current().apps.length ? btn('选择应用', 'apps') : btn('添加前端', 'new')}</div>
+ <div class="row">${tile('server')}<div class="grow">后台管理<p>${current().services.filter(live).length} 项运行中</p></div>${btn('管理', 'server')}</div></div></div>`
+      }
+      function list() {
+        const { apps, services } = current(),
+          front = page === 'apps'
+        const add = btn('添加前端', 'new', front ? 'primary' : 'plain', 'plus')
+        return `<div class="content"><div class="kicker">${icon('folder')}${projects[pid]} / ${front ? '应用' : '后台'}</div>
+ <div class="flex"><h1 class="grow">${front ? '项目应用' : '后台管理'}</h1>${front ? add : ''}</div>
+ <p class="lead">${front ? '每个前端在独立标签页打开，可共用同一个后台。' : '管理当前项目的服务、任务和依赖它们的前端。'}</p>
+ ${front ? '' : `<div class="head"><h2>后台服务与任务</h2><small>${services.filter(live).length} 运行中</small>${pid === 0 && !byService('index') ? btn('添加托管', 'add', 'plain end', 'plus') : ''}</div><div class="box">${services.map(service).join('')}</div>`}
+ <div class="head"><h2>前端应用</h2><small>${apps.length} 个</small><div class="end">${front ? '' : add}</div></div>
+ <div class="box">${apps.map(app).join('') || '<div class="row">暂无前端。可添加独立页面，后台任务可单独运行。</div>'}</div>
+ <div class="note">${icon('info')}退出 Studio 时停止托管任务，外部服务继续运行。</div></div>`
+      }
+      function admin() {
+        if (!logged)
+          return `<div class="box row">${tile('web')}<div class="grow"><h2>管理后台登录</h2><p>原站点独立会话 · 演示不收集密码</p></div>${primary('模拟登录', 'login')}</div>`
+        const requests = current().apps.filter((a) => a.pending)
+        return `<div class="box"><div class="row"><div class="grow"><h2>本机批次 · 待测试 ${total}</h2><p>已登录 · 合成数据</p></div>${btn('新增测试项', 'increment')}</div>
+ <div class="row"><div class="grow">批次备注<input id="draft" placeholder="试填备注后切换项目" value="${esc(draft).replaceAll('"', '&quot;')}"></div>${btn('保存', 'save')}</div>
+ </div><div class="head"><h2>统计读取申请</h2></div><div class="box">
+ ${requests.map((a) => `<div class="row"><div class="grow"><strong>${nameOf(a)} · v${a.rev || 1}</strong><p>${projects[pid]} · 仅限三项统计，本次视图有效</p></div>${small('拒绝', 'deny:' + a.id)}${primary('批准申请', 'approve:' + a.id)}</div>`).join('') || '<div class="row">暂无申请</div>'}</div>`
+      }
+      function custom(a) {
+        const granted = a.auth === 'active'
+        const cards = `<div class="board ${a.stack ? 'stack' : ''}">${['待测试', '已通过', '待修复'].map((t, i) => `<div class="box"><small>${t}</small><b>${(granted ? [total, 22, 2] : [12, 48, 3])[i]}</b></div>`).join('')}</div>`
+        let action = '',
+          reason = '独立页面'
+        if (a.preview) {
+          reason = '代码已变更，原授权已清除'
+          action = primary('确认此版本', 'review:' + a.id)
+        } else if (a.dep) {
+          if (granted) {
+            reason = '仅限本次视图'
+            action = btn('撤销授权', 'revoke:' + a.id)
+          } else if (a.pending) {
+            reason = '等待原版管理端批准'
+            action = btn('去管理端审批', 'open:admin') + small('撤回申请', 'deny:' + a.id)
+          } else if (a.auth === 'approved') {
+            reason = '后台已批准，等待本机确认'
+            action = primary('允许读取统计', 'allow:' + a.id) + small('放弃', 'deny:' + a.id)
+          } else {
+            reason = a.reason || '未授权'
+            action = primary('申请读取统计', 'request:' + a.id)
+          }
+        }
+        return `<div class="box row"><div class="grow"><h2 class="${granted ? 'liveText' : ''}">${granted ? '已连接本机统计 · 模拟' : '示例数据'}</h2><p>${reason}</p></div>${action}</div>${cards}
+ <div class="flex">${btn('模拟外部修改源码', 'edit:' + a.id, 'plain')}<small>v${a.rev || 1} · 外部编辑器或 Git 拉取</small></div>`
+      }
+      function view(a) {
+        const s = byService(a.dep)
+        return `<div class="content"><div class="kicker">${projects[pid]} / ${a.original ? '原版前端' : '自定义前端'}</div>
+ <div class="flex"><h1 class="grow">${nameOf(a)}</h1>${a.original ? '' : btn('专用 Agent', 'agent:' + a.id, '', 'worker')}${btn('管理后台服务', 'server', '', 'server')}</div>
+ <p class="lead">${s?.name || '独立运行'} · 模拟页面</p>
+ ${s && !live(s) ? '<div class="box row">服务已停止，权限已清除。' + btn('启动并打开', 'open:' + a.id) + '</div>' : a.id === 'admin' ? admin() : a.original ? '<div class="box row">文档中心 · 已连接系统服务</div>' : custom(a)}</div>`
       }
       function render() {
-        let front = page === 'apps',
-          home = page === 'home',
-          here = projects[pid],
-          focus = typeof page === 'number',
-          tabs =
-            btn('项目首页', 'home', home ? 'active' : '', 'home') +
-            btn('后台管理', 'server', page === 'server' ? 'active' : '', 'server') +
-            (front ? btn('应用', 'apps', 'active', 'apps') : '') +
-            [...opened]
-              .map((i) =>
-                apps[i].pid === pid
-                  ? btn(esc(apps[i].name), 'open' + i, page === i ? 'active' : '', 'web')
-                  : '',
-              )
-              .join('')
-        let side =
-          '<div class="label">本机项目</div>' +
-          projects
-            .map((p, i) =>
-              btn(
-                icon('folder') + '<span>' + p + '</span><small>' + count(i) + ' 运行中</small>',
-                'project' + i,
-                'plain ' + (i === pid ? 'on' : ''),
-              ),
+        const { apps, services } = current(),
+          running = services.filter(live),
+          focus = byApp(page),
+          n = running.filter((s) => !s.external).length
+        const nav = [
+          ['home', '首页'],
+          ['apps', '应用'],
+          ['server', '后台'],
+          ['folder', '文件'],
+          ['clock', '进度'],
+        ]
+          .map(([k, t]) =>
+            btn(
+              t + (k === 'server' && running.length ? dot : ''),
+              k,
+              k === page || (focus && k === 'apps') ? 'active' : '',
+              k,
+            ),
+          )
+          .join('')
+        const tabs =
+          btn('项目首页', 'home', page === 'home' ? 'active' : '', 'home') +
+          btn('后台管理', 'server', page === 'server' ? 'active' : '', 'server') +
+          (page === 'apps' ? btn('应用', 'apps', 'active', 'apps') : '') +
+          [...opened]
+            .map(byApp)
+            .filter(Boolean)
+            .map(
+              (a) =>
+                btn(nameOf(a), 'open:' + a.id, page === a.id ? 'active' : '', 'web') +
+                `<button aria-label="关闭 ${nameOf(a).replaceAll('"', '&quot;')}" data-act="close:${a.id}" class="x">×</button>`,
             )
-            .join('') +
-          '<div class="label">当前项目的应用</div>' +
-          forProject(apps, pid, (a, i) =>
+            .join('')
+        const appLinks = apps
+          .map((a) =>
             btn(
               icon('web') +
                 '<span>' +
-                esc(a.name) +
+                nameOf(a) +
                 '</span>' +
-                (a.pin ? '<small>默认</small>' : ''),
-              'open' + i,
-              'plain ' + (page === i ? 'on' : ''),
+                (a.id === current().pin ? '<small>默认</small>' : ''),
+              'open:' + a.id,
+              'plain ' + (page === a.id ? 'on' : ''),
             ),
-          ) +
-          btn('添加前端', 'new', 'plain', 'plus') +
-          '<div class="label">后台运行中</div>' +
-          services
-            .map((s, i) =>
-              s.on ? btn(dot(1) + '<span>' + s.name + '</span>', 'details' + i, 'plain') : '',
-            )
-            .join('')
-        let content = ''
-        if (home)
-          content =
-            '<div class="flex bar"><small class="grow">main · 本地项目</small>' +
-            btn('刷新项目', 'refresh', '', 'refresh') +
-            btn('Git 同步', 'sync', '', 'branch') +
-            '</div><div class="content"><div class="kicker">' +
-            here +
-            ' / 项目首页</div><h1>' +
-            (pid ? '研发文档' : '版本发布计划') +
-            '</h1><p class="lead">项目资料与计划</p><div class="box"><div class="row">' +
-            tile('web') +
-            '<div class="grow"><h2>' +
-            esc(apps.find((a) => a.pid === pid && a.pin).name) +
-            '</h2><p>默认应用</p></div>' +
-            btn('打开应用', 'default', 'primary', 'open') +
-            '</div><div class="row">' +
-            tile('server') +
-            '<div class="grow">后台管理<p>' +
-            count(pid) +
-            ' 项运行中</p></div>' +
-            btn('管理', 'server') +
-            '</div></div></div>'
-        else if (focus) {
-          let a = apps[page],
-            s = services[a.dep]
-          content =
-            '<div class="content"><div class="kicker">' +
-            here +
-            ' / ' +
-            a.type +
-            '</div><div class="flex"><h1 class="grow">' +
-            esc(a.name) +
-            '</h1>' +
-            btn('管理后台服务', 'server', '', 'server') +
-            '</div><p class="lead">' +
-            (s ? s.name : '独立运行') +
-            ' · 模拟页面</p>' +
-            (s && !s.on
-              ? '<div class="box row">服务已停止，页面暂停。' +
-                btn('重新启动', 'run' + a.dep) +
-                '</div>'
-              : a.type === '原版前端'
-                ? '<div class="box row">' +
-                  tile('web') +
-                  '<div class="grow"><h2>' +
-                  (pid ? '文档中心' : '管理后台登录') +
-                  '</h2><p>' +
-                  (pid
-                    ? '此站点由本机已有服务提供。'
-                    : '在原站点独立登录。原型不收集账号或密码。') +
-                  '</p></div></div>'
-                : '<div class="board">' +
-                  ['待测试', '已通过', '待修复']
-                    .map(
-                      (k, i) =>
-                        '<div class="box"><small>' +
-                        k +
-                        '</small><b>' +
-                        [12, 48, 3][i] +
-                        '</b></div>',
-                    )
-                    .join('') +
-                  '</div><p>仅显示示例数据。访问真实数据需要单独授权。</p>') +
-            '</div>'
-        } else {
-          let global = all && !front
-          content =
-            '<div class="content"><div class="kicker">' +
-            icon('folder') +
-            (global ? '本机全部项目' : here) +
-            ' / ' +
-            (front ? '应用' : '后台') +
-            '</div><div class="flex"><h1 class="grow">' +
-            (front ? '项目应用' : '后台管理') +
-            '</h1>' +
-            (!front
-              ? btn('当前项目', 'current', all ? 'plain' : 'on') +
-                btn('全部项目', 'all', all ? 'on' : 'plain')
-              : btn('添加前端', 'new', 'primary', 'plus')) +
-            '</div><p class="lead">' +
-            (front
-              ? '每个前端在独立标签页打开，可共用同一个后台。'
-              : global
-                ? '查看本机已托管的任务和已登记的外部服务。'
-                : '管理本机运行的服务、任务和依赖它们的前端。') +
-            '</p>' +
-            (front ? '' : global ? group(0) + group(1) : group(pid)) +
-            (global
-              ? ''
-              : '<div class="head"><h2>前端应用</h2><small>' +
-                apps.filter((a) => a.pid === pid).length +
-                ' 个</small>' +
-                (!front
-                  ? '<div class="end">' + btn('添加前端', 'new', 'plain', 'plus') + '</div>'
-                  : '') +
-                '</div><div class="box">' +
-                forProject(apps, pid, app) +
-                '</div>') +
-            '<div class="note">' +
-            icon('info') +
-            '退出 Studio 时停止托管任务，外部服务继续运行。</div></div>'
-        }
-        $('ui').innerHTML =
-          '<header><div class="flex brand">' +
-          icon('apps') +
-          ' CCLink Studio</div>' +
-          projects
-            .map((p, i) => btn(p, 'project' + i, i === pid ? 'active' : '', 'folder'))
-            .join('') +
-          '<small class="end">交互原型 · 模拟数据</small>' +
-          btn('重置', 'reset', 'plain', 'refresh') +
-          '</header><div class="shell"><aside><div class="nav">' +
-          [
-            ['home', '首页'],
-            ['apps', '应用'],
-            ['server', '后台'],
-            ['folder', '文件'],
-            ['clock', '进度'],
-          ]
-            .map(([k, t]) =>
-              btn(
-                t + (k === 'server' && count(pid) ? dot(1) : ''),
-                k,
-                k === page || (focus && k === 'apps') ? 'active' : '',
-                k,
-              ),
-            )
-            .join('') +
-          '</div><div class="side">' +
-          side +
-          '</div></aside><main><div class="tabs">' +
-          tabs +
-          '</div>' +
-          content +
-          '</main></div><footer>' +
-          icon('branch') +
-          ' main <span class="hide"> · 本机工作区</span><span class="end">Studio 托管 ' +
-          services.filter((s) => s.on && !s.external).length +
-          ' 项　外部服务 1 项</span></footer>'
-      }
-      function switchTo(p) {
-        if (p === pid) return
-        services.forEach((s, i) => {
-          if (s.pid === pid && !s.keep && s.on && !s.external) change(i, false)
-        })
-        pid = p
-        all = false
-        page = 'server'
-      }
-      function change(i, on) {
-        let s = services[i]
-        s.on = on
-        logs.push([i, on ? '已启动' : '已停止'])
-        say(s.name + (on ? ' 已启动' : ' 已停止'))
-      }
-      function openApp(i) {
-        let a = apps[i],
-          s = services[a.dep]
-        if (s && !s.on)
-          return modal(
-            '启动并打开',
-            '<p>先启动「' +
-              s.name +
-              '」，就绪后打开「' +
-              esc(a.name) +
-              '」。本次操作不会授予数据权限。</p>',
-            '启动并打开',
-            'launch' + i,
           )
-        if (s && s.external && !opened.has(i))
-          return modal(
-            '连接本机已有服务',
-            '<p>已核对「' +
-              s.name +
-              '」的本机登记。连接后在原站点登录，Studio 不会接管该进程。</p>',
-            '连接并打开',
-            'launch' + i,
+          .join('')
+        const runningLinks = running
+          .map((s) => small(dot + '<span>' + s.name + '</span>', 'info:' + s.id))
+          .join('')
+        $('ui').innerHTML = `<header><div class="flex brand">${icon('apps')} CCLink Studio</div>
+ ${projects.map((t, i) => btn(t, 'project:' + i, i === pid ? 'active' : '', 'folder')).join('')}
+ <small class="end">交互原型 · 模拟数据</small>${small('模拟退出', 'quit')}${small('重置', 'reset')}</header>
+ <div class="shell"><aside><div class="nav">${nav}</div><div class="side"><div class="label">当前项目的应用</div>${appLinks}${btn('添加前端', 'new', 'plain', 'plus')}
+ <div class="label">后台运行中</div>${runningLinks || '<small style="padding:0 9px">暂无运行中的服务或任务</small>'}</div></aside>
+ <main><div class="tabs">${tabs}</div>${focus ? view(focus) : page === 'home' ? home() : list()}</main></div>
+ <footer>${icon('branch')} main <span class="hide"> · ${projects[pid]}</span><span class="end">${n ? 'Studio 托管 ' + n + ' 项' : running.length ? '外部服务 ' + running.length + ' 项' : '暂无运行中的服务或任务'}</span></footer>`
+        if (agent && focus && !focus.original)
+          $('ui').insertAdjacentHTML(
+            'beforeend',
+            `<section class="agent"><div class="flex"><h2 class="grow">空间定制 Agent</h2>${small('关闭', 'dismiss')}</div><p>仅可修改「${nameOf(focus)}」的页面源码。无法授予数据权限或操作服务。</p>
+ <div class="msg">模拟指令 · 把统计卡改成${focus.stack ? '横向排列' : '纵向排列'}，其余内容保持不变。</div>
+ ${primary('模拟修改展示配置', 'layout:' + focus.id)}<p>仅修改展示配置，保留当前读取权限。</p>
+ ${btn('模拟修改 React 源码', 'edit:' + focus.id)}<p>清除当前看板的授权，回到示例预览。</p></section>`,
           )
-        switchTo(a.pid)
-        page = i
-        opened.add(i)
+        if (focus)
+          document
+            .querySelector('.tabs .active')
+            ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       }
+      function guard() {
+        if (saved === draft) return false
+        modal(
+          '批次备注尚未保存',
+          '<p>返回原版管理端保存后再继续，或明确放弃本次编辑。</p>' + btn('返回保存', 'back'),
+          '放弃编辑',
+          'discard',
+          true,
+        )
+        return true
+      }
+      function confirmStop(s, op) {
+        if (s === api && guard()) return
+        const names = current()
+          .apps.filter((a) => a.dep === s.id)
+          .map(nameOf)
+        const upgrade = op === 'upgrade'
+        modal(
+          (upgrade ? '模拟升级失败' : op === 'restart' ? '重启' : s.task ? '取消任务' : '停止') +
+            ' · ' +
+            s.name,
+          `<p>${names.length ? '下列 ' + names.length + ' 个前端将断开连接并撤销权限。' : '正在执行的任务将中断。'}</p>${names.length ? '<div class="msg">' + names.join('<br>') + '</div>' : ''}
+ <p>${upgrade ? '模拟 1.0.1 在候选数据副本上写入后未通过就绪检查。原包与原库保持配对，不开放候选写入。' : '本机数据和配置将保留。'}</p>`,
+          upgrade
+            ? '模拟恢复原版本'
+            : op === 'restart'
+              ? '确认重启'
+              : s.task
+                ? '确认取消'
+                : '确认停止',
+          'do-' + op + ':' + s.id,
+          true,
+        )
+      }
+      document.addEventListener('input', (e) => {
+        if (e.target.id === 'draft') draft = e.target.value
+      })
       document.addEventListener('click', (e) => {
-        let b = e.target.closest('button')
-        if (!b) return
-        let a = b.dataset.act,
-          i = Number(a.match(/\d+$/)?.[0]),
-          s = services[i],
-          op = a.replace(/\d+$/, '')
-        if (a === 'create') {
-          let n = $('name').value.trim()
-          if (!n || apps.some((x) => x.pid === pid && x.name === n)) {
-            say('请输入当前项目中未使用的名称')
-            $('name').focus()
+        const b = e.target.closest('[data-act]')
+        if (!b || !b.isConnected) return
+        const [op, id] = b.dataset.act.split(':'),
+          a = byApp(id),
+          s = byService(id),
+          ctx = current()
+        if (id && op !== 'project' && !a && !s) return
+        if (op === 'create') {
+          let name = $('name').value.trim(),
+            dep = $('dep').value
+          if (!name || ctx.apps.some((x) => x.name === name)) {
+            $('name').setCustomValidity('请输入当前项目中未使用的名称')
+            $('name').reportValidity()
+            $('name').oninput = () => $('name').setCustomValidity('')
             return
           }
-          apps.push({ pid, name: n, dep: +$('dep').value, type: '自定义前端' })
-          say('已添加独立前端 · 仅示例数据')
+          if (dep && byService(dep) !== api) return
+          const key = 'custom' + ++next
+          ctx.apps.push({ id: key, name, dep })
+          if ($('pin').checked) ctx.pin = key
+          page = 'apps'
+          agent = false
         }
+        const result = $('result')?.value
         $('modal').close()
+        $('modal').replaceChildren()
+        if (op !== 'cancel') say('')
+        if (!['agent', 'layout', 'cancel'].includes(op)) agent = false
         switch (op) {
           case 'cancel':
             return
@@ -948,135 +1059,191 @@
             location.reload()
             return
           case 'home':
-          case 'apps':
           case 'server':
+          case 'apps':
             page = op
-            all = false
-            break
-          case 'current':
-          case 'all':
-            all = op === 'all'
             break
           case 'project':
-            switchTo(i)
+            if (+id === pid || !contexts[+id] || guard()) return
+            leave()
+            pid = +id
+            page = 'home'
             break
-          case 'details':
-            modal(
-              s.name,
-              '<p>' +
-                projects[s.pid] +
-                ' · ' +
-                (s.external ? '系统管理 · 仅连接' : 'Studio 托管') +
-                '</p><div class="msg">' +
-                s.detail +
-                '<br>依赖此服务的前端　' +
-                (apps
-                  .filter((a) => a.dep === i)
-                  .map((a) => esc(a.name))
-                  .join('、') || '无') +
-                '<br>最近事件　' +
-                (logs.filter((l) => l[0] === i).at(-1)?.[1] || (s.on ? '就绪' : '已停止')) +
-                '</div><p>' +
-                (s.external
-                  ? '退出 Studio 不会停止它。'
-                  : s.keep
-                    ? '切换项目时继续运行，退出 Studio 时停止。'
-                    : '切换项目或退出 Studio 时停止。') +
-                '</p>',
-              s.external || s.pid !== pid
-                ? ''
-                : '改为' + (s.keep ? '随项目停止' : '切换项目后保留'),
-              'keep' + i,
+          case 'quit':
+            return modal(
+              '退出 Studio',
+              '<p>退出会停止 Studio 托管的服务和任务。外部服务继续运行。</p>',
+              '确认退出',
+              'exit',
             )
-            return
-          case 'keep':
-            s.keep = !s.keep
+          case 'exit':
+            if (guard()) return
+            leave()
+            for (const c of contexts)
+              for (const item of c.services) if (!item.external && live(item)) stop(item)
+            page = 'home'
+            render()
+            return modal(
+              '模拟退出完成',
+              '<p>已保存现场。再次打开不会自动启动托管服务。</p>',
+              '重新打开',
+              'home',
+            )
+          case 'back':
+            page = 'admin'
             break
-          case 'add':
-            if (services.length > 3) {
-              say('已添加项目声明的全部可托管项')
-              return
-            }
-            modal(
-              '添加托管',
-              '<p>从当前项目已核验的服务包中选择。</p><div class="msg"><b>索引更新任务</b><br>手动启动 · 仅更新本机索引 · 切换项目后停止</div><p>添加后保持停止，不执行仓库脚本。</p>',
-              '添加到后台',
-              'register',
-            )
-            return
-          case 'register':
-            services.push({
-              pid: 0,
-              name: '索引更新任务',
-              detail: '更新本机索引',
-              on: false,
-              keep: false,
-            })
-            break
-          case 'run': {
-            let names = apps.filter((x) => x.dep === i).map((x) => esc(x.name))
-            modal(
-              projects[s.pid] + ' · ' + (s.on ? '停止' : '启动') + '「' + s.name + '」',
-              s.on
-                ? '<p>' +
-                    (names.length
-                      ? '下列 ' + names.length + ' 个前端将无法访问此服务，请先保存正在编辑的内容。'
-                      : '正在处理的任务将中断。') +
-                    '</p>' +
-                    (names.length ? '<div class="msg">' + names.join('<br>') + '</div>' : '') +
-                    '<p>保留本机数据和配置。</p>'
-                : '<p>' +
-                    projects[s.pid] +
-                    ' · ' +
-                    s.detail +
-                    '</p><p>' +
-                    (s.keep ? '切换项目后继续运行，退出 Studio 时停止。' : '切换项目时停止。') +
-                    ' 启动不授予任何页面访问权限。</p>',
-              s.on ? '确认停止' : '确认启动',
-              'confirm' + i,
-              s.on,
-            )
-            return
-          }
-          case 'confirm':
-            change(i, !s.on)
+          case 'discard':
+            draft = saved
+            say('已放弃编辑，请重新执行操作')
             break
           case 'new':
-            modal(
+            return modal(
               '添加自定义前端',
-              '<p>' +
-                projects[pid] +
-                ' · 新建一个独立的看板，之后可用专用 Agent 修改。</p><label>名称<input id="name" maxlength="22" value="运营看板"></label><label>依赖的后台<select id="dep">' +
-                forProject(services, pid, (s, j) =>
-                  s.external || j !== 0 ? '' : '<option value="' + j + '">' + s.name + '</option>',
-                ) +
-                '<option value="-1">无 · 独立运行</option></select></label><p>默认使用示例数据，不继承原版管理端的登录或其他前端的授权。</p>',
+              `<p>${projects[pid]} · 使用项目 Git 保存页面源码。</p><label>名称<input id="name" maxlength="22" value="${pid ? '项目看板' : '运营看板'}"></label>
+ <label>依赖的后台<select id="dep">${byService('api') ? '<option value="api">管理后台 API</option>' : ''}<option value="">无 · 独立运行</option></select></label>
+ <label><input id="pin" type="checkbox"> 设为默认应用</label><p>先用示例数据，不继承其他前端的登录或授权。</p>`,
               '添加前端',
               'create',
             )
-            return
-          case 'pin':
-            apps.forEach((x, j) => {
-              if (x.pid === pid) x.pin = i === j
-            })
-            say('项目首页的「打开应用」将进入此页面')
+          case 'create':
+            say('已添加前端')
             break
-          case 'default':
-            openApp(apps.findIndex((x) => x.pid === pid && x.pin))
+          case 'pin':
+            ctx.pin = ctx.pin === id ? null : id
             break
           case 'open':
-            openApp(i)
+            open(a)
             break
-          case 'launch':
-            switchTo(apps[i].pid)
-            if (services[apps[i].dep] && !services[apps[i].dep].on) change(apps[i].dep, true)
-            opened.add(i)
-            page = i
+          case 'connect':
+            if (!byService(a.dep)?.external) return
+            opened.add(id)
+            page = id
             break
-          case 'create':
+          case 'close':
+            if (id === 'admin' && guard()) return
+            closeApp(a)
+            break
+          case 'add':
+            if (pid !== 0 || byService('index')) return
+            return modal(
+              '添加托管',
+              '<p>已核验的索引更新任务 · v1.0.0</p><div class="msg">一次性任务 · 仅更新本机索引，切换项目时取消。</div><p>添加后保持停止，不执行仓库脚本。</p>',
+              '添加到后台',
+              'register',
+            )
+          case 'register':
+            if (!pid && !byService('index')) ctx.services.push(job('index', '索引更新任务'))
+            break
+          case 'run':
+            return prepare(s)
+          case 'install':
+          case 'start': {
+            const target = s || byService(a.dep)
+            if (!target || target.external || live(target)) return
+            if (op === 'install' && result !== 'ok') {
+              record(target, '校验失败', '签名不匹配 · 未安装')
+              page = 'server'
+              render()
+              return modal(
+                '校验失败',
+                '<p>签名与已核验清单不匹配，已隔离下载内容。服务未运行，没有创建数据库。</p>',
+                '重新核验',
+                'retry:' + id,
+              )
+            }
+            if (op === 'start' && ['未安装', '校验失败'].includes(target.state)) return
+            record(target, '运行中', op === 'install' ? '验签通过 · 本机模式就绪' : '已启动')
+            if (a) open(a)
+            break
+          }
+          case 'retry':
+            return prepare(s || byService(a.dep), a?.id)
+          case 'info':
+            return showInfo(s)
+          case 'keep':
+            if (s !== api) return
+            api.keep = !api.keep
+            say(api.keep ? '切走后仍占用本机资源，请切回本项目管理' : '切换项目时停止')
+            break
+          case 'stop':
+          case 'restart':
+          case 'upgrade':
+            if (s.external || !live(s)) return
+            return confirmStop(s, op)
+          case 'do-stop':
+          case 'do-restart':
+          case 'do-upgrade':
+            if (!s || s.external || !live(s) || (s === api && guard())) return
+            stop(s)
+            if (op === 'do-restart') record(s, '运行中', '重启完成 · 已清除旧授权')
+            if (op === 'do-upgrade') {
+              record(s, '运行中', '候选失败 · 已恢复原包和原库 v1.0.0')
+              say('候选副本已隔离，原版本已恢复。请重新登录。')
+            }
+            break
+          case 'finish':
+            if (s.task && live(s)) record(s, '已完成')
+            break
+          case 'login':
+            logged = true
+            break
+          case 'increment':
+            if (logged) total++
+            break
+          case 'save':
+            saved = draft
+            say('批次备注已保存 · 模拟')
+            break
+          case 'request':
+            if (a.preview || !live(byService(a.dep))) return
+            a.pending = true
+            a.reason = ''
+            break
+          case 'approve':
+            if (!logged || !a.pending) return
+            a.pending = false
+            a.auth = 'approved'
+            say('已批准，请返回看板完成本机授权')
+            break
+          case 'deny':
+            revoke(a)
+            a.reason = '申请已取消或拒绝'
+            break
+          case 'allow':
+            if (a.auth !== 'approved') return
+            return modal(
+              '允许读取测试统计？',
+              `<p>${projects[pid]} / ${nameOf(a)} · v${a.rev || 1}</p><div class="msg">只读　待测试、已通过、待修复三项数量<br>无明细、无写入、无管理员登录权限</div><p>仅本次打开有效，最长 8 小时。切换项目、关 Tab 或执行源码变化立即清除。</p>`,
+              '确认允许',
+              'grant:' + id,
+            )
+          case 'grant':
+            if (a.auth === 'approved' && !a.preview && live(byService(a.dep))) a.auth = 'active'
+            break
+          case 'revoke':
+            revoke(a)
+            a.reason = '已撤销'
+            break
+          case 'agent':
+            agent = true
+            break
+          case 'dismiss':
+            break
+          case 'layout':
+            a.stack = !a.stack
+            agent = false
+            break
+          case 'edit':
+            revoke(a)
+            a.preview = true
+            a.rev = (a.rev || 1) + 1
+            break
+          case 'review':
+            a.preview = false
+            a.reason = '版本已确认，请重新申请'
             break
           default:
-            say('保留现有功能，本原型只演示托管和前端管理')
+            say('本原型仅演示应用与后台管理')
             return
         }
         render()

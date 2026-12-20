@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "tasks": [
+    {
+      "id": "release-review",
+      "name": "交付资料检查",
+      "trackChanges": true,
+      "checks": [
+        { "name": "交付文档", "directory": "docs", "suffixes": [".md"], "minFiles": 1 },
+        { "name": "排除临时文件", "suffixes": [".tmp"], "maxFiles": 0 }
+      ]
+    },
+    {
+      "id": "asset-budget",
+      "name": "前端图片体积检查",
+      "checks": [
+        {
+          "name": "图片总量",
+          "directory": "frontend",
+          "suffixes": [".png", ".jpg", ".webp"],
+          "minFiles": 1,
+          "maxBytes": 5242880
+        }
+      ]
+    }
+  ]
+}

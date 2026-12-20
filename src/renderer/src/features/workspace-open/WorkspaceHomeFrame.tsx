@@ -1,3 +1,4 @@
+import { HostingHomeEntry } from '../personal-app/HostingPage'
 import { useState, useSyncExternalStore, type ReactNode } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -34,6 +35,7 @@ export function WorkspaceHomeFrame({
         {visible && (
           <WorkspaceHomeToolbar
             root={ref.path}
+            service={<HostingHomeEntry key={revision} root={ref.path} />}
             dirty={drafting || briefDirty}
             reread={() => setRevision((value) => value + 1)}
           />

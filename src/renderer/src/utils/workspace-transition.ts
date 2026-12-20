@@ -1,3 +1,4 @@
+import { protectManagedDrafts } from '../features/personal-app/protect-managed-drafts'
 import { useCustomNavigation } from '../features/personal-app/custom-navigation'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
 import { confirmAgentRoleDraftExit } from '../features/agent-roles/agent-role-draft-policy'
@@ -266,6 +267,10 @@ export async function applyWorkspaceRuntimeTransition(
   transition: WorkspaceRuntimeTransition,
   options: { hydrate?: boolean; flush?: boolean; commitProjection?: () => void } = {},
 ): Promise<boolean> {
+  if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
+  const outgoing = useWorkspaceStore.getState().activeWorkspaceRef
+  if (outgoing?.kind === 'local' && transition.key !== getWorkspaceStateKey())
+    await protectManagedDrafts(useTabStore.getState().tabs, outgoing.path)
   if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
   const [, terminalSessions] = await traceSwitchStep(
     '同步浏览器与终端',
