@@ -155,7 +155,7 @@
 
 ### 远程、运行时与额度
 
-- [CodexHost 远程项目与对话](features/codexhost-integration.md)：已实现；远程文件只读，Bot 不能使用其算力位。决策见 [ADR 0045](decisions/0045-codexhost-remote-workspace.md)。
+- [CodexHost 远程项目与对话](features/codexhost-integration.md)：已实现。macOS 开发版新增[本机开启远程访问与另一台 Mac 添加主机](design/remote-devices-2026-12-21/README.md)。远程文件只读，Bot 不能使用其算力位。决策见 [ADR 0045](decisions/0045-codexhost-remote-workspace.md)。
 - [Studio 托管 Claude Runtime](features/managed-claude-runtime-development-plan.md) · [受管 Runtime 资源](features/managed-runtime-resources-development-plan.md)：固定版本安装已实现。
 - [第三方工具盘点与安装入口](features/external-tools-inventory.md)：检测、引导与部分一键安装。
 - [模型用量统计](features/model-usage.md)：已实现。

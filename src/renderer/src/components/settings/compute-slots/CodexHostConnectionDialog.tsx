@@ -462,52 +462,61 @@ export function CodexHostConnectionDialog(props: {
           {showGuide && (
             <aside className="cs-pair-guide">
               <h4>另一台电脑 · 被控端</h4>
-              <label>
-                准备方式
-                <select
-                  value={gui ? 'gui' : 'cli'}
-                  onChange={(e) => setGui(e.target.value === 'gui')}
-                >
-                  <option value="cli">终端命令行</option>
-                  <option value="gui">已有 CodexHost 界面</option>
-                </select>
-              </label>
-              {!gui && (
-                <>
-                  <p>先安装 Node.js 20+，再运行</p>
-                  <code>npm i -g @codexhost/cli</code>
-                  <details>
-                    <summary>command not found？</summary>
-                    <code>npx @codexhost/cli web pair{route === '同一 Wi-Fi' ? ' --lan' : ''}</code>
-                    <p>也可直接运行</p>
-                    <code>
-                      {'"$(npm prefix -g)/bin/codexhost" web pair'}
-                      {route === '同一 Wi-Fi' ? ' --lan' : ''}
-                    </code>
-                  </details>
-                </>
-              )}
-              <label>
-                连接方式
-                <select value={route} onChange={(e) => setRoute(e.target.value)}>
-                  {['同一 Wi-Fi', 'Tailscale', '官方加密中转'].map((r) => (
-                    <option key={r}>{r}</option>
-                  ))}
-                </select>
-              </label>
-              <h4>获取登录链接</h4>
-              {gui ? (
-                <p>打开设置 → 连接设备，启用{route}，点「复制登录链接」。</p>
-              ) : (
-                <code>codexhost web pair{route === '同一 Wi-Fi' ? ' --lan' : ''}</code>
-              )}
               <p>
-                {route === '同一 Wi-Fi'
-                  ? '首次开启会重启一次 Web 服务。请使用受信任 Wi-Fi。'
-                  : route === 'Tailscale'
-                    ? '两机登录同一 Tailscale，在向导选择 Tailscale。'
-                    : '在向导选择官方加密中转，两机可跨网连接。'}
+                打开另一台 Mac 的 Studio → 设置 → 远程设备与主机，在 CodexHost
+                里开启远程访问，点「复制登录链接」。回到这里粘贴并测试连接。
               </p>
+              <details>
+                <summary>其他方式获取链接</summary>
+                <label>
+                  准备方式
+                  <select
+                    value={gui ? 'gui' : 'cli'}
+                    onChange={(e) => setGui(e.target.value === 'gui')}
+                  >
+                    <option value="cli">终端命令行</option>
+                    <option value="gui">已有 CodexHost 界面</option>
+                  </select>
+                </label>
+                {!gui && (
+                  <>
+                    <p>请使用兼容的 Node.js 版本（例如 22.19+ 的 22.x），再运行</p>
+                    <code>npm i -g @codexhost/cli</code>
+                    <details>
+                      <summary>command not found？</summary>
+                      <code>
+                        npx @codexhost/cli web pair{route === '同一 Wi-Fi' ? ' --lan' : ''}
+                      </code>
+                      <p>也可直接运行</p>
+                      <code>
+                        {'"$(npm prefix -g)/bin/codexhost" web pair'}
+                        {route === '同一 Wi-Fi' ? ' --lan' : ''}
+                      </code>
+                    </details>
+                  </>
+                )}
+                <label>
+                  连接方式
+                  <select value={route} onChange={(e) => setRoute(e.target.value)}>
+                    {['同一 Wi-Fi', 'Tailscale', '官方加密中转'].map((r) => (
+                      <option key={r}>{r}</option>
+                    ))}
+                  </select>
+                </label>
+                <h4>获取登录链接</h4>
+                {gui ? (
+                  <p>打开设置 → 连接设备，启用{route}，点「复制登录链接」。</p>
+                ) : (
+                  <code>codexhost web pair{route === '同一 Wi-Fi' ? ' --lan' : ''}</code>
+                )}
+                <p>
+                  {route === '同一 Wi-Fi'
+                    ? '首次开启会重启一次 Web 服务。请使用受信任 Wi-Fi。'
+                    : route === 'Tailscale'
+                      ? '两机登录同一 Tailscale，在向导选择 Tailscale。'
+                      : '在向导选择官方加密中转，两机可跨网连接。'}
+                </p>
+              </details>
               <h4>传到本机</h4>
               <p>
                 复制登录链接、URL / Token 两行或 --json 整行。使用通用剪贴板、AirDrop
@@ -795,8 +804,8 @@ export function CodexHostConnectionDialog(props: {
             <p className="cs-callout">
               <strong>权限说明</strong>
               ：链接里的远程访问令牌等于那台电脑的<strong>完整控制权</strong>
-              ，和手机等设备共用、不会过期。Studio
-              默认只读，可查额度、浏览远程文件，项目对话需单独开启。到被控电脑「设置 → 连接设备 →
+              ，和手机等设备共用、不会过期。Studio 默认只读，可查额度、浏览远程文件。开启对话后，AI
+              可修改文件和执行命令。到被控电脑「设置 → 连接设备 →
               重新生成」即可让旧链接立即失效。令牌只存在本机权限为 0600
               的文件里，不显示、不写日志、不进钥匙串。
             </p>

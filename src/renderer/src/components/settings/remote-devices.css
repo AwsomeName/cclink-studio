@@ -1,0 +1,247 @@
+.rd-section.settings-section {
+  color-scheme: dark;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.rd-section .cs-header {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.rd-section .cs-header h2 {
+  margin: 0 0 3px;
+  font-size: 20px;
+}
+.rd-title,
+.rd-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.rd-section .rd-title {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin: 19px 0 9px;
+}
+.rd-section .rd-title h3 {
+  font-size: 15px;
+  color: var(--text-primary);
+  margin: 0;
+}
+.rd-title > svg,
+.rd-section .cs-link,
+.rd-agent summary {
+  color: light-dark(#0767ab, #7bbdff);
+}
+.rd-card {
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  border-radius: 7px;
+  margin-bottom: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rd-local,
+.rd-account {
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--text-primary) 3%, transparent);
+}
+.rd-local .cs-node-head {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.rd-section .rd-local p {
+  margin: 3px 0 0;
+}
+.rd-local .cs-node-title {
+  font-size: 12px;
+  gap: 8px;
+}
+.rd-grow {
+  flex: 1;
+  min-width: 150px;
+}
+.rd-access {
+  padding: 15px 17px;
+}
+.rd-mark {
+  width: 35px;
+  height: 35px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: light-dark(#1869ac, #7fc5ff);
+  background: #218edb20;
+}
+.rd-green {
+  background: #11c8961c;
+  color: light-dark(#08735b, #65d6b7);
+}
+.rd-endpoint {
+  padding-top: 12px;
+  margin-top: 10px;
+  border-top: 1px solid var(--border-color);
+}
+.rd-success {
+  color: light-dark(#08735b, #65d6b7);
+}
+.rd-section .rd-dialog {
+  color: var(--text-primary);
+  margin: auto;
+  max-height: 92vh;
+  overflow: auto;
+}
+.rd-dialog::backdrop {
+  background: #0008;
+}
+.rd-section .rd-dialog label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex-direction: row;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 12px;
+  cursor: pointer;
+}
+.rd-section .rd-dialog input {
+  margin: 3px 0 0;
+  flex: none;
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+}
+.rd-dialog label:has(input:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.rd-section .cs-connect-dialog {
+  overflow: auto;
+  max-height: 92vh;
+}
+.rd-section summary {
+  cursor: pointer;
+}
+.rd-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 335px), 1fr));
+}
+.rd-columns > div {
+  min-width: 0;
+  padding: 14px 17px;
+}
+.rd-columns > div + div {
+  border-left: 1px solid var(--border-color);
+}
+.rd-columns p,
+.rd-account span,
+.rd-agent [role='status'],
+.rd-lan summary span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.rd-columns p {
+  margin: 5px 0 10px;
+}
+.rd-agent .rd-grow {
+  min-width: 120px;
+}
+.rd-agent .settings-row {
+  padding: 10px 0;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.rd-agent .settings-input-group {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.rd-agent input {
+  min-width: 0;
+  max-width: 100%;
+}
+.rd-agent .rd-wait {
+  color: light-dark(#945e08, #edbc7a);
+}
+.rd-agent details {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.rd-lan {
+  margin-top: 15px;
+}
+.rd-lan summary {
+  padding: 12px 16px;
+  font-weight: 600;
+}
+.rd-lan svg {
+  vertical-align: middle;
+}
+.rd-lan summary span {
+  font-weight: 400;
+  margin-left: 10px;
+}
+.rd-lan .studio-pair {
+  margin: 0;
+  padding: 0 15px 10px;
+}
+@container settings-content (max-width:680px) {
+  .rd-columns > div + div {
+    border-left: none;
+    border-top: 1px solid var(--border-color);
+  }
+  .rd-section .cs-header {
+    align-items: flex-start;
+  }
+  .rd-section .rd-access .rd-row > .cs-actions {
+    width: 100%;
+  }
+}
+
+[data-theme='light'] .rd-section {
+  color-scheme: light;
+}
+.rd-section .cclink-login-card,
+.rd-section .cclink-server-panel,
+.rd-section .cclink-panel-state {
+  padding: 14px 17px;
+  border-bottom: 1px solid var(--border-color);
+}
+.rd-section .cclink-login-card {
+  max-width: 520px;
+  margin: 0 auto;
+}
+.rd-section .rd-endpoint code {
+  overflow-wrap: anywhere;
+}
+
+.rd-route {
+  min-width: 150px;
+}
+.rd-addresses {
+  display: grid;
+  gap: 8px;
+  justify-items: end;
+  min-width: min(100%, 210px);
+}
+.rd-addresses .rd-row {
+  justify-content: flex-end;
+  max-width: 100%;
+}
+.rd-addresses code {
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+.rd-endpoint [role='status'] {
+  font-size: 12px;
+}
+.rd-endpoint .cs-primary {
+  min-width: 132px;
+  justify-content: center;
+}

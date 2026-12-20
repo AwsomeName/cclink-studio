@@ -18,7 +18,11 @@ async function launch(name) {
   await mkdir(documents)
   await writeFile(
     join(profile, 'settings.json'),
-    JSON.stringify({ componentSetupPageSeenVersion: 99, startupWorkspaceTarget: 'unfiled' }),
+    JSON.stringify({
+      componentSetupPageSeenVersion: 99,
+      startupWorkspaceTarget: 'unfiled',
+      browserAutomationMode: 'legacy-cdp',
+    }),
   )
   const entry = join(profile, 'launch.cjs')
   await writeFile(
@@ -29,13 +33,14 @@ async function launch(name) {
  app.setAppPath(${JSON.stringify(root)})
  const open=dialog.showOpenDialog.bind(dialog)
  dialog.showOpenDialog=(...args)=>args.at(-1)?.buttonLabel==='选择共享目录'?Promise.resolve({canceled:false,filePaths:[${JSON.stringify(shared)}]}):open(...args)
- require(${JSON.stringify(join(root, 'out/main/index.js'))})
+ require(${JSON.stringify(resolve(root, process.env.CCLINK_HOST_SMOKE_OUT ?? 'out', 'main/index.js'))})
  `,
   )
-  const env = { ...process.env, CCLINK_STUDIO_TEST_USER_DATA_PATH: profile }
+  const env = { ...process.env, HOME: profile, CCLINK_STUDIO_TEST_USER_DATA_PATH: profile }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_RENDERER_URL
   const app = await _electron.launch({
+    timeout: 30000,
     executablePath: electronPath,
     args: [entry],
     env,
@@ -49,6 +54,7 @@ async function launch(name) {
   if (await overlay.isVisible()) await button(overlay, '关闭首次使用').first().click()
   await button(page, 'Studio 设置').click()
   await page.locator('.settings-nav-item', { hasText: '远程设备与主机' }).click()
+  await page.locator('summary', { hasText: '局域网目录共享' }).click()
   await button(page, '显示配对码').waitFor()
   return page
 }

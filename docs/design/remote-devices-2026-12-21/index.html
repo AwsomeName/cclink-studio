@@ -1,0 +1,1964 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>远程设备与主机 · Studio 整页原型</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #1e1e1e;
+        --card: #252526;
+        --line: #3b3b3e;
+        --muted: #a8abb2;
+        --txt: #e4e5e7;
+        --blue: #72b9f5;
+        --green: #63d9b1;
+        --amber: #edbc7a;
+        --red: #ff9984;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--txt);
+        background: var(--bg);
+        font:
+          13px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+      }
+      body,
+      button,
+      select,
+      input {
+        -webkit-font-smoothing: antialiased;
+      }
+      #app {
+        height: 100dvh;
+        display: grid;
+        grid-template-rows: auto 45px 44px minmax(0, 1fr) 23px;
+      }
+      svg {
+        flex: none;
+        vertical-align: middle;
+        display: inline-block;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+        border-radius: 5px;
+        border: 1px solid #49494c;
+        background: #353537;
+        min-height: 29px;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 4px 11px;
+        white-space: nowrap;
+        line-height: 1.45;
+        font-weight: 500;
+        font-size: 12.5px;
+      }
+      button:hover {
+        background: #444447;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--blue);
+        outline-offset: 2px;
+      }
+      button:disabled {
+        opacity: 0.42;
+        pointer-events: none;
+      }
+      button.primary {
+        background: #0876c6;
+        color: white;
+        border-color: #1782ce;
+      }
+      button.primary:hover {
+        background: #1289df;
+      }
+      button.subtle {
+        background: transparent;
+        border-color: var(--line);
+        color: #d6d7dc;
+      }
+      button.link,
+      button.icon {
+        background: transparent;
+        border-color: transparent;
+        padding: 3px 5px;
+        color: var(--blue);
+      }
+      button.icon {
+        color: var(--muted);
+        padding: 5px;
+      }
+      button:is(.subtle, .icon, .link):hover {
+        background: #353539;
+        color: white;
+      }
+      button.danger {
+        background: #993f35;
+        color: white;
+        border-color: #ac5147;
+      }
+      strong,
+      h1,
+      h2,
+      h3 {
+        font-weight: 600;
+        color: #ebebed;
+        margin: 0;
+      }
+      h1 {
+        font-size: 21px;
+        letter-spacing: 0.2px;
+      }
+      h2 {
+        font-size: 15px;
+      }
+      h3 {
+        font-size: 13.5px;
+      }
+      small,
+      .muted,
+      p {
+        color: var(--muted);
+        font-size: 12px;
+        margin: 0;
+      }
+      p {
+        margin-top: 3px;
+        line-height: 1.65;
+      }
+      .blue {
+        color: var(--blue);
+      }
+      .green {
+        color: var(--green);
+      }
+      .amber {
+        color: var(--amber);
+      }
+      .red {
+        color: var(--red);
+      }
+      .row,
+      .spread,
+      .tools,
+      .inline,
+      .title,
+      .tab,
+      .nav,
+      .demo,
+      .workspace,
+      .settings,
+      .status,
+      .user {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .row,
+      .spread,
+      .tools,
+      .inline {
+        flex-wrap: wrap;
+      }
+      .spread {
+        justify-content: space-between;
+      }
+      .grow {
+        flex: 1;
+        min-width: 0;
+      }
+      .tools {
+        gap: 7px;
+      }
+      .inline {
+        gap: 6px;
+      }
+      .demo {
+        gap: 14px;
+        background: #111316;
+        padding: 5px 18px;
+        min-height: 38px;
+        font-size: 12px;
+        border-bottom: 1px solid #303339;
+        flex-wrap: wrap;
+        color: #c0cad7;
+      }
+      .demo select {
+        padding: 2px 6px;
+        font-size: 12px;
+        background: #20252a;
+        min-height: 25px;
+        border-color: #363a41;
+      }
+      .demo button {
+        min-height: 24px;
+        font-size: 12px;
+        padding: 2px 9px;
+      }
+      .switch {
+        display: flex;
+        padding: 2px;
+        border: 1px solid #3b424e;
+        border-radius: 6px;
+        background: #1b2026;
+      }
+      .switch button {
+        background: none;
+        border: 0;
+        color: #b4bcca;
+        border-radius: 4px;
+        gap: 5px;
+      }
+      .switch button:hover {
+        background: #2c353f;
+      }
+      .switch button.chosen {
+        background: #254968;
+        color: #c5e4ff;
+      }
+      .demo strong {
+        font-size: 12px;
+        color: #afc7e3;
+        letter-spacing: 0.3px;
+      }
+      .demo .hint {
+        font-size: 12px;
+        color: #b2bdcd;
+      }
+      .vr {
+        height: 16px;
+        width: 1px;
+        background: var(--line);
+        flex: none;
+      }
+      .workspace,
+      .settings,
+      .status {
+        padding: 0 17px;
+        gap: 15px;
+        white-space: nowrap;
+        overflow: hidden;
+        border-bottom: 1px solid var(--line);
+      }
+      .workspace {
+        background: #1c1f24;
+        color: #b5b9c1;
+        font-size: 12px;
+      }
+      .tab {
+        height: 29px;
+        border-radius: 6px;
+        gap: 10px;
+        padding: 0 10px;
+        background: #14171b;
+      }
+      .tab.active {
+        background: #33363b;
+        color: white;
+        box-shadow: inset 0 -2px #087ac1;
+      }
+      .settings {
+        background: #202020;
+        gap: 12px;
+        font-size: 12px;
+      }
+      .settings .back {
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        padding: 2px 10px;
+        color: #bababc;
+      }
+      .shell {
+        min-height: 0;
+        display: grid;
+        grid-template-columns: 192px minmax(0, 1fr);
+      }
+      aside,
+      main {
+        overflow: auto;
+        scrollbar-width: thin;
+        scrollbar-color: #464649 transparent;
+      }
+      aside {
+        padding: 14px 9px;
+        background: #212121;
+        border-right: 1px solid #343435;
+        color: #a9aaae;
+      }
+      .search {
+        background: #343436;
+        display: flex;
+        border-radius: 5px;
+        padding: 8px 9px;
+        align-items: center;
+        gap: 9px;
+        color: #989ba0;
+        margin: 0 6px 18px;
+        font-size: 12px;
+      }
+      .nav {
+        padding: 7px 13px;
+        gap: 10px;
+        border-radius: 4px;
+        margin: 2px 0;
+        font-size: 12.5px;
+      }
+      .nav.sel {
+        color: #66b9fb;
+        background: #193048;
+      }
+      .group {
+        font-size: 11px;
+        color: #8f9298;
+        margin: 16px 12px 6px;
+      }
+      .status {
+        background: #007acc;
+        color: #fff;
+        padding: 0 12px;
+        font-size: 11.5px;
+        gap: 18px;
+        border: 0;
+      }
+      .wrap {
+        max-width: 946px;
+        padding: 23px 32px 32px;
+        margin: 0 auto;
+      }
+      .heading {
+        margin-bottom: 19px;
+      }
+      .heading p {
+        font-size: 12.5px;
+      }
+      .title {
+        gap: 9px;
+        margin-bottom: 10px;
+      }
+      .title small {
+        font-size: 12px;
+      }
+      .tag {
+        background: #303032;
+        border: 1px solid #414144;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        border-radius: 5px;
+        padding: 1px 7px;
+        font-size: 11px;
+        color: #bfc0c5;
+        white-space: nowrap;
+      }
+      .tag.rec {
+        color: #8ccaff;
+        background: #1b3449;
+        border-color: #264967;
+      }
+      .card,
+      details {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        margin-bottom: 10px;
+      }
+      .pad {
+        padding: 15px 17px;
+      }
+      .local {
+        padding: 10px 16px;
+        background: #29292b;
+        border-bottom: 1px solid var(--line);
+        border-radius: 7px 7px 0 0;
+      }
+      .local button,
+      .compact button {
+        font-size: 12px;
+        min-height: 26px;
+        padding: 3px 8px;
+      }
+      .local .tools {
+        gap: 4px;
+      }
+      mark {
+        display: inline-flex;
+        background: #203849;
+        color: #8acbff;
+        width: 35px;
+        height: 35px;
+        border-radius: 8px;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+      }
+      mark.mint {
+        background: #1e3a35;
+        color: #73d3be;
+      }
+      .identity {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        flex: 1;
+        min-width: 190px;
+      }
+      .dot {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        background: currentColor;
+        border-radius: 50%;
+        flex: none;
+      }
+      .state {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .section {
+        margin-top: 20px;
+      }
+      .duo {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+      .duo > div + div {
+        border-left: 1px solid var(--line);
+      }
+      .duo .pad,
+      .stack {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        align-items: stretch;
+      }
+      .duo .pad {
+        padding: 14px 17px;
+      }
+      .duo p {
+        margin-top: 0;
+        flex: 1;
+      }
+      .duo .tools {
+        margin-top: auto;
+      }
+      .duo .tools .link {
+        padding: 2px 3px;
+      }
+      details {
+        margin-top: 15px;
+        background: #222224;
+      }
+      summary {
+        cursor: pointer;
+        list-style: none;
+        padding: 12px 16px;
+      }
+      summary::-webkit-details-marker {
+        display: none;
+      }
+      details[open] summary {
+        border-bottom: 1px solid var(--line);
+      }
+      details[open] .chev {
+        transform: rotate(90deg);
+      }
+      .item {
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+        margin-top: 12px;
+      }
+      .info,
+      .warn,
+      .success,
+      .error {
+        border-radius: 6px;
+        padding: 11px 13px;
+        background: #203142;
+        color: #b7d9fc;
+        font-size: 12.5px;
+        line-height: 1.7;
+        overflow-wrap: anywhere;
+      }
+      .warn {
+        background: #352b20;
+        color: #f3ce95;
+      }
+      .success {
+        background: #1d3630;
+        color: #9be6cd;
+      }
+      .error {
+        background: #402925;
+        color: #ffb4a7;
+      }
+      .note {
+        font-size: 12px;
+        color: #b5b7bd;
+        padding: 10px 0 0;
+        line-height: 1.7;
+      }
+      dialog {
+        width: min(518px, 94vw);
+        margin: auto;
+        max-height: 90dvh;
+        padding: 0;
+        background: #252527;
+        border: 1px solid #505054;
+        color: var(--txt);
+        border-radius: 11px;
+        box-shadow: 0 22px 75px #0009;
+      }
+      dialog::backdrop {
+        background: #05070aa3;
+      }
+      dialog header,
+      dialog footer {
+        padding: 15px 20px;
+        border-bottom: 1px solid var(--line);
+      }
+      dialog header h2 {
+        font-size: 16px;
+      }
+      dialog footer {
+        border-top: 1px solid var(--line);
+        border-bottom: 0;
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 9px;
+      }
+      .body {
+        padding: 18px 20px;
+        gap: 14px;
+      }
+      dialog p {
+        font-size: 13px;
+        margin: 0;
+      }
+      dialog .tools {
+        gap: 8px;
+      }
+      .choice {
+        display: flex;
+        gap: 10px;
+        padding: 12px;
+        border: 1px solid #45454a;
+        border-radius: 6px;
+        align-items: flex-start;
+        cursor: pointer;
+      }
+      .choice:has(input:checked) {
+        background: #1c3245;
+        border-color: #3984c8;
+      }
+      .choice p {
+        font-size: 12px;
+        margin-top: 3px;
+      }
+      input {
+        accent-color: #1088dd;
+        background: #1b1b1c;
+        padding: 8px 10px;
+        font-size: 13px;
+        min-width: 0;
+        width: 100%;
+      }
+      input[type='radio'],
+      input[type='checkbox'] {
+        min-height: auto;
+        width: 14px;
+        height: 14px;
+        margin: 3px 0 0;
+        flex: none;
+      }
+      .check {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        font-size: 12.5px;
+        cursor: pointer;
+      }
+      .code {
+        font:
+          600 22px ui-monospace,
+          monospace;
+        letter-spacing: 1px;
+        text-align: center;
+        padding: 14px;
+        border-radius: 6px;
+        color: #93ccff;
+        background: #1b2026;
+      }
+      .toast {
+        position: fixed;
+        bottom: 38px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: #31383f;
+        color: #ebf4ff;
+        padding: 10px 16px;
+        border-radius: 7px;
+        border: 1px solid #495662;
+        box-shadow: 0 4px 24px #0006;
+        z-index: 3;
+        max-width: 92vw;
+      }
+      .toast:empty {
+        display: none;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 1150px) {
+        .wrap {
+          padding: 18px 22px;
+        }
+        .demo .hint,
+        .optional {
+          display: none;
+        }
+        .demo {
+          gap: 8px;
+        }
+      }
+      @media (max-width: 980px) {
+        .shell {
+          grid-template-columns: 162px minmax(0, 1fr);
+        }
+        .duo {
+          grid-template-columns: 1fr;
+        }
+        .duo > div + div {
+          border-left: 0;
+          border-top: 1px solid var(--line);
+        }
+        .nav {
+          padding-left: 7px;
+        }
+        .identity {
+          min-width: 220px;
+        }
+        .local .tools {
+          flex-wrap: wrap;
+        }
+        .toolbar-extra {
+          display: none;
+        }
+      }
+      @media (max-width: 780px) {
+        aside,
+        .workspace,
+        .status,
+        .settings,
+        .demo .vr {
+          display: none;
+        }
+        .shell {
+          display: block;
+          overflow: auto;
+        }
+        #app {
+          grid-template-rows: auto minmax(0, 1fr);
+        }
+        .wrap {
+          padding: 15px;
+        }
+        .demo {
+          padding: 8px;
+        }
+        .tools {
+          flex-wrap: wrap;
+        }
+        .local,
+        .pad {
+          padding: 12px;
+        }
+        .spread {
+          gap: 10px;
+        }
+        .heading .tools {
+          margin-top: 5px;
+        }
+        .title {
+          flex-wrap: wrap;
+        }
+        .tag {
+          white-space: normal;
+        }
+        .row,
+        .spread,
+        .inline {
+          overflow-wrap: anywhere;
+        }
+        .compact .tools {
+          gap: 4px;
+        }
+        .demo .grow {
+          display: none;
+        }
+        .demo strong {
+          font-size: 11px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg xmlns="http://www.w3.org/2000/svg" style="display: none">
+      <symbol id="iMonitor" viewBox="0 0 16 16">
+        <rect
+          x="1.5"
+          y="2.5"
+          width="13"
+          height="9"
+          rx="1.5"
+          stroke="currentColor"
+          stroke-width="1.2"
+        ></rect>
+        <path
+          d="M5.5 14h5M8 11.5V14"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iLink" viewBox="0 0 16 16">
+        <path
+          d="M6.5 9.5l3-3M9 11l1.5-1.5a3 3 0 0 0-4.24-4.24L5 6.5M7 5L5.5 6.5a3 3 0 0 0 4.24 4.24L11 8.5"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iTerminal" viewBox="0 0 16 16">
+        <rect
+          x="1.5"
+          y="2.5"
+          width="13"
+          height="11"
+          rx="1.5"
+          stroke="currentColor"
+          stroke-width="1.1"
+        ></rect>
+        <path
+          d="M4 6l2.5 2L4 10M8 10h4"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iMobile" viewBox="0 0 16 16">
+        <rect
+          x="4"
+          y="1.5"
+          width="8"
+          height="13"
+          rx="1.6"
+          stroke="currentColor"
+          stroke-width="1.2"
+        ></rect>
+        <path d="M7 12.5h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path>
+      </symbol>
+      <symbol id="iFolder" viewBox="0 0 16 16">
+        <path
+          d="M1.5 3.5A1 1 0 0 1 2.5 2.5h3l1.5 1.5h6.5a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-8.5z"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iGlobe" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.2"></circle>
+        <ellipse cx="8" cy="8" rx="2.5" ry="6" stroke="currentColor" stroke-width="1.0"></ellipse>
+        <path
+          d="M2.5 8h11M3 5.5h10M3 10.5h10"
+          stroke="currentColor"
+          stroke-width="0.8"
+          opacity="0.6"
+        ></path>
+      </symbol>
+      <symbol id="iRefresh" viewBox="0 0 16 16">
+        <path
+          d="M13.5 8A5.5 5.5 0 1 1 8 2.5M13.5 2.5v3h-3"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iSettings" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2"></circle>
+        <path
+          d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iStudioSettings" viewBox="0 0 16 16">
+        <path
+          d="M2 3.5H8.5M11.5 3.5H14M2 8H4.5M7.5 8H14M2 12.5H8.5M11.5 12.5H14"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linecap="round"
+        ></path>
+        <circle cx="10" cy="3.5" r="1.5" stroke="currentColor" stroke-width="1.25"></circle>
+        <circle cx="6" cy="8" r="1.5" stroke="currentColor" stroke-width="1.25"></circle>
+        <circle cx="10" cy="12.5" r="1.5" stroke="currentColor" stroke-width="1.25"></circle>
+      </symbol>
+      <symbol id="iSearch" viewBox="0 0 16 16">
+        <circle cx="6.5" cy="6.5" r="4" stroke="currentColor" stroke-width="1.2"></circle>
+        <path
+          d="M9.5 9.5L14 14"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iCloud" viewBox="0 0 16 16">
+        <path
+          d="M4.5 11.5a3 3 0 0 1-.27-5.98A4.5 4.5 0 0 1 12 6.5a2.5 2.5 0 0 1 .5 4.95V11.5H4.5z"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iKeyboard" viewBox="0 0 16 16">
+        <rect
+          x="1"
+          y="4"
+          width="14"
+          height="8"
+          rx="1.5"
+          stroke="currentColor"
+          stroke-width="1.1"
+        ></rect>
+        <path
+          d="M4 7h1M7 7h1M10 7h1M4 10h8"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iClock" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.2"></circle>
+        <path
+          d="M8 4.5v3.8l2.7 1.6"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iUser" viewBox="0 0 16 16">
+        <circle cx="8" cy="5.2" r="2.7" stroke="currentColor" stroke-width="1.1"></circle>
+        <path
+          d="M3.2 14c.5-2.8 2.3-4.2 4.8-4.2s4.3 1.4 4.8 4.2"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iDatabase" viewBox="0 0 16 16">
+        <ellipse cx="8" cy="3.5" rx="5" ry="2" stroke="currentColor" stroke-width="1.15"></ellipse>
+        <path
+          d="M3 3.5v4c0 1.1 2.2 2 5 2s5-.9 5-2v-4"
+          stroke="currentColor"
+          stroke-width="1.15"
+        ></path>
+        <path
+          d="M3 7.5v4c0 1.1 2.2 2 5 2s5-.9 5-2v-4"
+          stroke="currentColor"
+          stroke-width="1.15"
+        ></path>
+        <path d="M3 7.5c0 1.1 2.2 2 5 2s5-.9 5-2" stroke="currentColor" stroke-width="1.15"></path>
+      </symbol>
+      <symbol id="iMic" viewBox="0 0 16 16">
+        <rect
+          x="5.75"
+          y="1.75"
+          width="4.5"
+          height="8"
+          rx="2.25"
+          stroke="currentColor"
+          stroke-width="1.3"
+        ></rect>
+        <path
+          d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.25M5.75 14.25h4.5"
+          stroke="currentColor"
+          stroke-width="1.3"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iPanelLeft" viewBox="0 0 16 16">
+        <rect
+          x="2.5"
+          y="3"
+          width="11"
+          height="10"
+          rx="1.4"
+          stroke="currentColor"
+          stroke-width="1.2"
+        ></rect>
+        <path d="M6 3v10" stroke="currentColor" stroke-width="1.2"></path>
+      </symbol>
+      <symbol id="iHome" viewBox="0 0 16 16">
+        <path
+          d="M1.8 7 8 2l6.2 5M3.5 6v7.5h9V6"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iBuilding" viewBox="0 0 16 16">
+        <path
+          d="M3.5 14V2.5h9V14M2 14h12M6 5h1M9 5h1M6 7.5h1M9 7.5h1M7 14v-3h2v3"
+          stroke="currentColor"
+          stroke-width="1.3"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iProjects" viewBox="0 0 16 16">
+        <rect
+          x="2"
+          y="2.5"
+          width="5"
+          height="4.5"
+          rx="1"
+          stroke="currentColor"
+          stroke-width="1.15"
+        ></rect>
+        <rect
+          x="9"
+          y="2.5"
+          width="5"
+          height="4.5"
+          rx="1"
+          stroke="currentColor"
+          stroke-width="1.15"
+        ></rect>
+        <rect
+          x="2"
+          y="9"
+          width="5"
+          height="4.5"
+          rx="1"
+          stroke="currentColor"
+          stroke-width="1.15"
+        ></rect>
+        <rect
+          x="9"
+          y="9"
+          width="5"
+          height="4.5"
+          rx="1"
+          stroke="currentColor"
+          stroke-width="1.15"
+        ></rect>
+      </symbol>
+      <symbol id="iChevronDown" viewBox="0 0 16 16">
+        <path
+          d="M3 6l5 5 5-5"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iBots" viewBox="0 0 16 16">
+        <path
+          d="M3.5 5.5h9a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1ZM8 5.5V3M6 8.5v1M10 8.5v1M1 8.5v2M15 8.5v2"
+          stroke="currentColor"
+          stroke-width="1.3"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iConversation" viewBox="0 0 16 16">
+        <path
+          d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM5.5 6h5M5.5 8.5h3"
+          stroke="currentColor"
+          stroke-width="1.3"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iList" viewBox="0 0 16 16">
+        <path
+          d="M6 4h8M6 8h8M6 12h8M2 4h.3M2 8h.3M2 12h.3"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iPlus" viewBox="0 0 16 16">
+        <path
+          d="M8 3v10M3 8h10"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iLock" viewBox="0 0 16 16">
+        <rect
+          x="3.5"
+          y="7"
+          width="9"
+          height="6.5"
+          rx="1.3"
+          stroke="currentColor"
+          stroke-width="1.2"
+        ></rect>
+        <path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" stroke-width="1.2"></path>
+      </symbol>
+      <symbol id="iClipboard" viewBox="0 0 16 16">
+        <rect
+          x="4"
+          y="3.5"
+          width="9"
+          height="11"
+          rx="1.2"
+          stroke="currentColor"
+          stroke-width="1.1"
+        ></rect>
+        <path
+          d="M6.2 3.5v-1A1.2 1.2 0 0 1 7.4 1.3h2.2a1.2 1.2 0 0 1 1.2 1.2v1"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+        ></path>
+        <path
+          d="M6.5 7h4M6.5 9.5h4M6.5 12h2.5"
+          stroke="currentColor"
+          stroke-width="1"
+          stroke-linecap="round"
+          opacity="0.72"
+        ></path>
+        <path
+          d="M3 5.5H2.5A1.2 1.2 0 0 0 1.3 6.7v5.8"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iCheck" viewBox="0 0 16 16">
+        <path
+          d="M3.5 8.5l3 3 6-7"
+          stroke="currentColor"
+          stroke-width="1.3"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iClose" viewBox="0 0 16 16">
+        <path
+          d="M4 4l8 8M12 4l-8 8"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iChevronRight" viewBox="0 0 16 16">
+        <path
+          d="M6 3l5 5-5 5"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iArrowLeft" viewBox="0 0 16 16">
+        <path
+          d="M10 3L5 8l5 5"
+          stroke="currentColor"
+          stroke-width="1.3"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iArrowRight" viewBox="0 0 16 16">
+        <path
+          d="M6 3l5 5-5 5"
+          stroke="currentColor"
+          stroke-width="1.3"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iPaintbrush" viewBox="0 0 16 16">
+        <path
+          d="M12 2L6.5 7.5M12 2l2 2-5.5 5.5M12 2L10 4"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+        <path
+          d="M5.5 7.5C4 9 3 12 3 13c1 0 4-1 5.5-2.5"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iTool" viewBox="0 0 16 16">
+        <path
+          d="M13.5 4.5l-2 2-2-2 2-2a3.5 3.5 0 0 0-4 4.5L3 9.5a1.5 1.5 0 0 0 2 2L9.5 7a3.5 3.5 0 0 0 4-2.5z"
+          stroke="currentColor"
+          stroke-width="1.0"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iError" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.1"></circle>
+        <path
+          d="M8 5v3.5M8 10.5v.5"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iCloudCheck" viewBox="0 0 16 16">
+        <path
+          d="M4.5 11.5a3 3 0 0 1-.27-5.98A4.5 4.5 0 0 1 12 6.5a2.5 2.5 0 0 1 .5 4.95V11.5H4.5z"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linejoin="round"
+        ></path>
+        <path
+          d="M6 9l1.5 1.5L10 7.5"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iPencil" viewBox="0 0 16 16">
+        <path
+          d="m3 10 7.8-7.8 2.1 2.1L5 12l-3 .7z"
+          stroke="currentColor"
+          stroke-width="1.3"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iRobot" viewBox="0 0 16 16">
+        <rect
+          x="3"
+          y="5"
+          width="10"
+          height="8"
+          rx="1.5"
+          stroke="currentColor"
+          stroke-width="1.1"
+        ></rect>
+        <circle cx="6" cy="9" r="1" fill="currentColor"></circle>
+        <circle cx="10" cy="9" r="1" fill="currentColor"></circle>
+        <path
+          d="M8 2v3M5 3l1.5 2M11 3l-1.5 2"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iHistory" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.1"></circle>
+        <path
+          d="M8 4.5V8l2.5 1.5"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iPaperclip" viewBox="0 0 16 16">
+        <path
+          d="m6 10 5-5q2-2 3 0 .5 1-1 2.5l-6 6q-3 2-5-1-1-2 1-4l6-6"
+          stroke="currentColor"
+          stroke-width="1.3"
+          stroke-linecap="round"
+        ></path>
+      </symbol>
+      <symbol id="iSparkle" viewBox="0 0 16 16">
+        <path
+          d="M8 1l1.5 5.5L15 8l-5.5 1.5L8 15l-1.5-5.5L1 8l5.5-1.5L8 1z"
+          stroke="currentColor"
+          stroke-width="1.0"
+          stroke-linejoin="round"
+          fill="none"
+        ></path>
+      </symbol>
+      <symbol id="iFiles" viewBox="0 0 16 16">
+        <path
+          d="M4 1.5h5.5L13 5v8.5A1.5 1.5 0 0 1 11.5 15H4A1.5 1.5 0 0 1 2.5 13.5V3A1.5 1.5 0 0 1 4 1.5z"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linejoin="round"
+        ></path>
+        <path
+          d="M9.5 1.5V5H13"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linejoin="round"
+        ></path>
+        <path
+          d="M5 6.5h5.5M5 9h6M5 11.5h4.5"
+          stroke="currentColor"
+          stroke-width="1.0"
+          stroke-linecap="round"
+          opacity="0.72"
+        ></path>
+      </symbol>
+      <symbol id="iFile" viewBox="0 0 16 16">
+        <path
+          d="M4 1.5h5.5L13 5v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+      <symbol id="iTrash" viewBox="0 0 16 16">
+        <path
+          d="M2 4h12M6 4V2h4v2M3.5 4l.7 10h7.6l.7-10M6.5 7v4M9.5 7v4"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        ></path>
+      </symbol>
+    </svg>
+    <div id="app">
+      <div class="demo" id="demo"></div>
+      <div class="workspace" id="work"></div>
+      <div class="settings" id="settings"></div>
+      <div class="shell">
+        <aside id="nav"></aside>
+        <main><div class="wrap" id="panel"></div></main>
+      </div>
+      <div class="status" id="foot"></div>
+    </div>
+    <dialog id="modal" aria-labelledby="dialogTitle"></dialog>
+    <div id="notice" class="toast" role="status"></div>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const ico = (n, size = 15) =>
+        `<svg width="${size}" height="${size}" aria-hidden="true" fill="none"><use href="#i${n}"/></svg>`
+      const btn = (act, label, cls = '', icon = '', disabled = false) =>
+        `<button type="button" data-action="${act}" class="${cls}" ${disabled ? 'disabled' : ''}>${icon ? ico(icon, 14) : ''}${label}</button>`
+      const primary = (a, t, i = '', d = false) => btn(a, t, 'primary', i, d)
+      const minor = (a, t, i = '') => btn(a, t, 'subtle', i)
+      const link = (a, t, i = '') => btn(a, t, 'link', i)
+      const status = (t, c = 'muted') => `<span class="state ${c}"><i class="dot"></i>${t}</span>`
+      const row = (s, c = '') => `<div class="row ${c}">${s}</div>`
+      const tools = (s) => `<div class="tools">${s}</div>`
+      const box = (s, c = 'info') => `<div class="${c}">${s}</div>`
+      const line = (i, t, s, c = '') =>
+        `<div class="identity"><mark class="${c}">${ico(i, 19)}</mark><div><h3>${t}</h3><p>${s}</p></div></div>`
+      const spread = (a, b, c = '') => `<div class="spread ${c}">${a}${b}</div>`
+      const check = (id, t) => `<label class="check"><input type="checkbox" id="${id}">${t}</label>`
+      const choice = (v, t, s) =>
+        `<label class="choice"><input name="route" type="radio" value="${v}"><span><strong>${t}</strong><p>${s}</p></span></label>`
+      const field = (id, label, placeholder, value = '') =>
+        `<label for="${id}">${label}</label><input id="${id}" autocomplete="off" spellcheck="false" maxlength="110" placeholder="${placeholder}" value="${value}">`
+      const names = ['书房 Mac mini', '随身 MacBook Pro'],
+        ids = ['ch_9f2a••71', 'ch_3b5e••28']
+      const labels = ['Mac A', 'Mac B']
+      const routes = { relay: '官方加密中转', lan: '可信局域网' }
+      const scenes = [
+        '截图初始状态',
+        '已添加主机',
+        '网络中断',
+        '旧链接失效',
+        '未安装 CodexHost',
+        '开启后状态未知',
+        '复制失败',
+        '未登录 CCLink',
+      ]
+      const newMac = (i) => ({
+        i,
+        name: names[i],
+        route: '',
+        version: 1,
+        desktop: false,
+        local: false,
+        account: 'login',
+        agent: i ? 'off' : 'waiting',
+        record: 0,
+        paired: false,
+        shared: false,
+        openLan: false,
+      })
+      let m, me, other, side, scene, clip, lan, ticket, offline, source, toastTimer
+      const dialog = $('modal')
+      const setSide = (i) => {
+        side = i
+        me = m[i]
+        other = m[1 - i]
+      }
+      function fresh(n = 0) {
+        m = [newMac(0), newMac(1)]
+        scene = n
+        clip = null
+        lan = null
+        ticket = null
+        offline = n === 2
+        if ([1, 2, 3].includes(n)) {
+          m[0].route = 'relay'
+          m[1].record = 1
+          if (n === 3) m[0].version++
+        }
+        if ([1, 2, 3].includes(n)) m[1].savedAddress = address(m[0])
+        if (n === 4) m[0].missing = true
+        if (n === 5) m[0].unknown = true
+        if (n === 6) {
+          m[0].route = 'relay'
+          m[0].copyFail = true
+        }
+        if (n === 7) m[0].account = 'out'
+        switchTo([1, 2, 3].includes(n) ? 1 : 0)
+      }
+      function switchTo(i) {
+        dialog.close()
+        setSide(i)
+        $('notice').textContent = ''
+        render()
+        document.querySelector('main').scrollTop = 0
+        document.querySelector('.shell').scrollTop = 0
+      }
+      const address = (h) =>
+        h.route === 'lan'
+          ? `http://192.168.1.${40 + h.i}:4400`
+          : `https://mac-${h.i ? 'b' : 'a'}.example.invalid`
+      const sample = (h) => address(h) + '/demo-' + h.version
+      const guestReady = () =>
+        !!other.route &&
+        !offline &&
+        me.record === other.version &&
+        me.savedAddress === address(other)
+      const ccOnline = () =>
+        me.paired && me.account === 'online' && other.agent === 'on' && !offline
+      const code = () => (ticket?.owner === 0 ? 'CC-DEMO-A@演示' : 'CC-DEMO-B@演示')
+      const closed = () => dialog.close()
+      const ccRights = '发码账号下已获授权的设备可读写本机文件、运行 AI 任务并使用终端。'
+      const chRights =
+        '链接含长期共享令牌，权限覆盖整台电脑。Studio 内文件浏览只读，开启 AI 对话后可执行命令、修改文件。没有远程终端和桌面控制。'
+      function toast(s) {
+        clearTimeout(toastTimer)
+        $('notice').textContent = s
+        toastTimer = setTimeout(() => ($('notice').textContent = ''), 3800)
+      }
+      function done(t) {
+        closed()
+        render()
+        if (t) toast(t)
+      }
+      function modal(title, body, end = '', back = '取消') {
+        dialog.innerHTML = `<header class="spread"><h2 id="dialogTitle">${title}</h2><button class="icon" aria-label="关闭" data-action="close">${ico('Close')}</button></header><div class="body stack">${body}<div id="err" class="error" role="alert" hidden></div></div><footer>${minor('close', back)}${end}</footer>`
+        if (!dialog.open) dialog.showModal()
+        dialog.scrollTop = 0
+      }
+      function error(t) {
+        $('err').hidden = false
+        $('err').textContent = t
+      }
+      function shell() {
+        $('work').innerHTML =
+          `${ico('PanelLeft')}<div class="tab">${ico('Home')}${ico('Building')}${ico('Projects')}</div><span>cclink-studio</span>研发日记<div class="tab active">我的空间</div>${ico('Plus')}${ico('ChevronDown', 11)}<div class="grow"></div><div class="tab">${ico('Bots')} Bot　${ico('Plus')}</div><div class="tab">${ico('Conversation')} 对话　${ico('Plus')}</div><span class="green">微信</span><div class="tab" style="background:#30333a">${ico('StudioSettings')} 设置</div><span>CCLink ${ico('ChevronDown', 11)}</span>`
+        $('settings').innerHTML =
+          ico('Settings', 14) +
+          '<strong>Studio 设置</strong><small>全局设置，对所有项目生效</small><div class="grow"></div><span class="back">返回工作台</span>'
+        $('nav').innerHTML =
+          `<div class="search">${ico('Search')}搜索设置</div>` +
+          [
+            '资源管理',
+            'Globe 网站与账号',
+            'User 个人微信',
+            'Bots 角色',
+            'Database 数据源连接',
+            'Cloud 远程设备与主机',
+            '通用',
+            'Paintbrush 外观',
+            'File 编辑器',
+            'Keyboard 快捷键',
+            'Clock 通知与提醒',
+            'Mic 语音输入',
+            'AI 与服务',
+            'Lock 服务商与密钥',
+            'Robot Agent与模型',
+            'Globe 联网搜索',
+            'Link 其他服务连接',
+            'Tool Agent行为与工具',
+            'Monitor 运行时额度',
+            'Bots Bot全局默认',
+            'Database 模型用量',
+          ]
+            .map((s) => {
+              const [i, t] = s.split(' ')
+              return t && i !== 'AI'
+                ? `<div class="nav ${i === 'Cloud' ? 'sel' : ''}">${ico(i)}${t.replace('Agent', 'Agent ').replace('Bot', 'Bot ')}</div>`
+                : `<div class="group">${s}</div>`
+            })
+            .join('')
+        $('foot').innerHTML =
+          `${ico('Conversation', 13)} AI 就绪　 朗读<div class="grow"></div>演示环境　 ·　 不会连接真实设备<div class="grow"></div>框架日志　 CCLink Studio`
+      }
+      function demoBar() {
+        const hint = clip ? `${labels[clip.i]} · ${clip.label}` : '空'
+        $('demo').innerHTML =
+          `<strong>双机原型</strong><div class="switch">${labels.map((l, i) => btn('swap' + i, l + ' · ' + (i ? 'MacBook Pro' : 'Mac mini'), side === i ? 'chosen' : '', 'Monitor')).join('')}</div><i class="vr"></i><span class="hint">${ico('Clipboard', 13)} 模拟剪贴板　${hint}</span><div class="grow"></div>${btn('net', offline ? '恢复网络' : '模拟断网', offline ? 'primary' : 'subtle')}<select id="scene" aria-label="原型场景">${scenes.map((s, i) => `<option value="${i}" ${i === scene ? 'selected' : ''}>${s}</option>`).join('')}</select>${btn('reset', '重置', 'subtle', 'Refresh')}`
+      }
+      function hostCard() {
+        const top = spread(
+          row(
+            `<strong>${me.name}</strong><span class="tag">${me.missing ? '未安装' : 'CodexHost 0.35.1'}</span>`,
+          ),
+          tools(
+            `${me.missing ? '' : status(me.desktop ? 'Codex 已由 CodexHost 启动' : '本机桌面服务未运行', me.desktop ? 'green' : 'muted')}${!me.missing ? link('desktop', '本机 Codex', 'Settings') : ''}${link('detect', '重新检测', 'Refresh')}`,
+          ),
+          'local',
+        )
+        let desc = '开启后复制登录链接，在另一台 Mac 添加本机。',
+          act = primary('enable', '开启远程访问'),
+          extra = '',
+          stat = ''
+        if (me.missing) {
+          desc = '未检测到 CodexHost。安装后重新检测，仍可添加其他电脑。'
+          act = minor('install', '查看安装说明')
+        } else if (me.unknown) {
+          stat = status('状态待检查', 'amber')
+          desc = '开启请求超时，请先核实服务状态，避免重复开启。'
+          act = minor('inspect', '刷新状态', 'Refresh')
+        } else if (me.route) {
+          stat = status(offline ? '网络中断' : '已开启', offline ? 'amber' : 'green')
+          desc = routes[me.route] + ' · ' + address(me)
+          extra = `<div class="note">退出 Studio 后仍可能允许远程访问。链接持有者可通过 AI 修改文件和执行命令。${me.route === 'lan' ? '<span class="amber">局域网 HTTP 明文传输。</span>' : ''}</div>`
+          act = tools(
+            link('manage', '管理远程访问') + primary('copy', '复制登录链接', 'Clipboard', offline),
+          )
+        }
+        const local = `<div class="card">${top}<div class="pad">${spread(line('Monitor', '允许其他电脑连接本机　' + stat, desc, 'mint'), act)}${extra}</div></div>`
+        let list = spread(
+          line(
+            'Link',
+            '我连接的其他电脑',
+            me.record ? '通过 CodexHost 打开远程项目。' : '在这里粘贴另一台电脑生成的登录链接。',
+          ),
+          minor('add', '添加主机', 'Plus'),
+        )
+        if (me.record) {
+          const ok = guestReady(),
+            invalid = me.record !== other.version || address(other) !== me.savedAddress
+          const st =
+            offline || !other.route
+              ? status('离线', 'amber')
+              : invalid
+                ? status('旧链接失效', 'red')
+                : status('在线', 'green')
+          list += spread(
+            `<div><strong>${me.alias || other.name}</strong>　${st}<p>${me.savedAddress || address(other)} · 0.35.1</p></div>`,
+            tools(
+              primary('project', '打开远程项目', 'Folder', !ok) +
+                link('update', '更新连接') +
+                minor('more', '管理'),
+            ),
+            'item compact',
+          )
+          if (!ok)
+            list += `<p class="amber">${offline || !other.route ? '保留了主机记录。请检查网络和另一台电脑的远程入口。' : '请从另一台电脑重新复制登录链接，再点「更新连接」。'}</p>`
+        }
+        return local + `<div class="card pad">${list}</div>`
+      }
+      function cloudCard() {
+        const online = me.account === 'online',
+          agent = me.agent !== 'off'
+        const top = spread(
+          row(
+            `<span>CCLink 账号</span>${status(online ? (offline ? '网络中断' : '已连接') : me.account === 'out' ? '未登录' : '已登录，远程服务未连接', online && !offline ? 'green' : 'muted')}`,
+          ),
+          online
+            ? link('logout', '退出账号')
+            : minor('connect', me.account === 'out' ? '登录并连接' : '连接 CCLink 远程服务'),
+          'local',
+        )
+        const left = `<div class="pad"><h3>我连接其他电脑</h3><p>在这里生成 CCLink 配对码，交给另一台电脑输入。</p>${me.paired ? row(`<strong>${other.name}</strong>${status(ccOnline() ? '在线' : '离线', ccOnline() ? 'green' : 'amber')}`) : ''}${tools(minor('issue', ticket?.owner === side ? '查看配对码' : '添加 CCLink 主机', 'Plus') + (me.paired ? btn('ccProject', '打开远程项目', 'link', '', !ccOnline()) : ''))}</div>`
+        const right = `<div class="pad">${spread('<h3>允许远程访问本机</h3>', status(!agent ? '托管已停止' : me.agent === 'waiting' || offline ? '已开启，暂未连接' : other.paired || (ticket?.owner === other.i && ticket.used) ? '已配对' : '等待配对', agent ? (me.agent === 'waiting' || offline ? 'amber' : 'green') : 'muted'))}<p>输入另一台 Studio 或手机生成的码。退出 Studio 停止托管。</p>${tools(agent ? minor('inputCC', '输入配对码') + (me.agent === 'waiting' ? link('retry', '重试') : '') + link('agent', '管理 Agent') : minor('agentOn', '开启托管'))}</div>`
+        return `<div class="card">${top}<div class="duo">${left}${right}</div></div>`
+      }
+      function lanCard() {
+        const invited = lan?.host === side,
+          req = lan?.request
+        return `<details id="lan" ${me.openLan ? 'open' : ''}><summary>${spread(row(`${ico('ChevronRight', 13).replace('<svg', '<svg class="chev"')}${ico('Folder', 17)}<strong>局域网目录共享</strong><small>Studio 电脑配对 · 6 位数字码</small>`), invited && req ? status('等待授权', 'amber') : me.shared || me.lanAccess ? status('已共享', 'green') : '<small>仅同一可信局域网</small>')}</summary><div class="duo"><div class="pad"><h3>共享本机目录</h3><p>核对设备后授权，只共享选定的文件夹。</p>${tools(me.shared ? minor('revoke', '撤销授权') + (other.aiRequest ? primary('allowAI', '审核 AI 申请') : other.ai ? link('stopAI', '关闭 AI 访问') : '') : minor('invite', invited && req ? '审核申请' : '显示配对码'))}</div><div class="pad"><h3>连接局域网电脑</h3><p>${me.lanAccess ? other.name + ' · studio-demo · 只读' : '输入另一台 Studio 显示的 6 位配对码。'}</p>${tools(me.lanAccess ? minor('lanProject', '浏览项目') + (me.ai ? status('本次 AI 已授权', 'green') : link('askAI', me.aiRequest ? '等待授权' : '申请 AI 访问')) : minor('join', '连接电脑'))}</div></div></details>`
+      }
+      function render() {
+        demoBar()
+        $('panel').innerHTML =
+          spread(
+            '<div><h1>远程设备与主机</h1><p>连接其他电脑，或让另一台电脑打开本机项目。</p></div>',
+            tools(minor('probe', '检查全部连接', 'Refresh') + minor('quota', '查看运行时额度 ↗')),
+            'heading',
+          ) +
+          `<div class="title"><span class="blue">${ico('Monitor', 18)}</span><h2>CodexHost 远程连接</h2><span class="tag rec">免登录</span><small>浏览文件 · 远程 AI 对话</small></div>` +
+          hostCard() +
+          `<div class="title section"><span class="blue">${ico('Cloud', 19)}</span><h2>CCLink 远程服务</h2><small>读写文件 · 远程 AI 对话 · 终端</small></div>` +
+          cloudCard() +
+          lanCard()
+        $('lan').ontoggle = (e) => {
+          if (e.target.isConnected) me.openLan = e.target.open
+        }
+      }
+
+      function add() {
+        modal(
+          me.record ? '更新主机连接' : '添加 CodexHost 主机',
+          `<p>在另一台 Mac 的 Studio 里开启远程访问，复制登录链接后粘贴到这里。正式入口也支持 Tailscale 等已有链接。</p>${field('url', '登录链接 · 仅用模拟数据', '请勿输入真实链接，点击下方按钮模拟粘贴')}${spread(tools(minor('paste', '粘贴演示链接', 'Clipboard') + link('clear', '清空')), minor('test', '测试连接'))}<div id="verified" hidden></div>` +
+            box(chRights, 'warn'),
+          primary('save', me.record ? '更新连接' : '添加主机', '', true),
+        )
+      }
+      function test() {
+        const value = $('url').value.trim()
+        if (!other.route || offline) return error('对方的远程访问未开启或网络中断。请检查后重试。')
+        if (value !== sample(other))
+          return error('链接已失效、地址不匹配或格式错误。请重新复制演示链接。')
+        $('err').hidden = true
+        $('verified').innerHTML = box(
+          `<strong>✓ 验证通过　${other.name}</strong><br>主机标识　${ids[other.i]}　·　v0.35.1 兼容<br>${address(other)}${me.record ? '<br>主机已存在。将更新原有连接。' : ''}`,
+          'success',
+        )
+        $('verified').hidden = false
+        document.querySelector('[data-action=save]').disabled = false
+      }
+      function transfer(kind, label, value) {
+        clip = { i: side, kind, label, value }
+        done(`已复制${label}到演示剪贴板，请切换到 ${labels[other.i]}`)
+      }
+      function paste(kind, id) {
+        if (!clip || clip.kind !== kind || clip.i === side)
+          return error('请先在另一台 Mac 复制对应的演示内容。')
+        $(id).value = clip.value
+        $(id).dispatchEvent(new Event('input', { bubbles: true }))
+        $('err').hidden = true
+      }
+      function go(a) {
+        switch (a) {
+          case 'swap0':
+          case 'swap1':
+            return switchTo(+a.slice(-1))
+          case 'reset':
+            return fresh()
+          case 'net':
+            offline = !offline
+            return done(offline ? '已模拟断网，已添加的电脑仍保留' : '已模拟恢复网络')
+          case 'close':
+            return closed()
+          case 'detect':
+          case 'probe':
+            return toast(
+              offline
+                ? '网络中断，请恢复后重新检查'
+                : a === 'detect'
+                  ? me.missing
+                    ? '未检测到兼容的 CodexHost'
+                    : '已检测到 CodexHost 0.35.1'
+                  : me.record
+                    ? guestReady()
+                      ? '主机在线'
+                      : '主机不可用，请查看连接状态'
+                    : '暂无已添加的 CodexHost 主机',
+            )
+          case 'quota':
+            return modal(
+              '运行时额度',
+              box('演示入口 · 正式版跳转到「设置 → 运行时额度」，显示已接入服务的额度。'),
+              '',
+              '返回',
+            )
+          case 'install':
+            return modal(
+              '安装本机 CodexHost',
+              '<p>请从 CodexHost 官方渠道安装兼容的 macOS 版本，再回到此处重新检测。此演示不会下载安装。</p>',
+              primary('installed', '模拟安装完成'),
+            )
+          case 'installed':
+            me.missing = false
+            return done('已检测到 CodexHost 0.35.1')
+          case 'desktop':
+            return modal(
+              '本机 Codex',
+              `<p>${me.desktop ? '已由 CodexHost 启动桌面。' : 'Codex 已打开。CodexHost 桌面服务未运行。'}</p>` +
+                box('本机启动和一键接入均不会开启远程访问。') +
+                (me.desktop
+                  ? ''
+                  : box(
+                      '先保存内容并处理任务和审批。确认后，需从 Codex 菜单退出，Studio 才会重新打开。',
+                      'warn',
+                    )),
+              me.desktop
+                ? me.local
+                  ? status('本机已接入', 'green')
+                  : primary('local', '一键接入本机')
+                : primary('launch', '用 CodexHost 重启 Codex'),
+            )
+          case 'launch':
+            return modal(
+              '等待退出 Codex',
+              '<p>请在 Codex 菜单中正常退出。本次演示不会操作实际程序。</p>',
+              primary('launched', '模拟已退出并重开'),
+            )
+          case 'launched':
+            me.desktop = true
+            render()
+            return go('desktop')
+          case 'local':
+            me.local = true
+            return done('已接入本机 CodexHost，远程设置未变更')
+          case 'inspect':
+            me.unknown = false
+            me.route = 'relay'
+            return done('已核实中转入口已开启')
+          case 'enable':
+            return modal(
+              '开启本机远程访问',
+              `<p>${me.name} · CodexHost 0.35.1</p>` +
+                choice(
+                  'relay',
+                  '官方加密中转',
+                  '两台电脑可以使用不同网络。持有链接的人可以从外网访问。',
+                ) +
+                choice('lan', '可信局域网', '同一局域网内直连。HTTP 明文传输可能暴露令牌。') +
+                `<div id="restart" class="error" hidden>${check('agree', '同意重启 CodexHost Web 服务。已有远程连接可能中断。')}</div>` +
+                box(
+                  chRights +
+                    '<br>退出 Studio 不会自动停用访问。可在 CodexHost 的「连接设备」中关闭入口，重新生成令牌会让所有旧链接失效。',
+                  'warn',
+                ),
+              primary('generate', '开启并生成登录链接', '', true),
+            )
+          case 'generate': {
+            const mode = document.querySelector('input[name=route]:checked')?.value
+            if (!mode || (mode === 'lan' && !$('agree').checked)) return
+            if (offline) return error('网络中断。请恢复网络再开启。')
+            me.route = mode
+            return done('本机入口已开启。复制登录链接后，在另一台 Mac 添加主机。')
+          }
+          case 'copy':
+            if (me.copyFail) {
+              me.copyFail = false
+              return toast('模拟复制失败，重新点击「复制登录链接」即可重试。')
+            }
+            return transfer('ch', '登录链接', sample(me))
+          case 'manage':
+            return modal(
+              '管理远程访问',
+              `<p>${routes[me.route]}　·　${address(me)}</p>` +
+                box(
+                  '退出 Studio 后入口可能继续运行。请在本机 CodexHost → 设置 → 连接设备中管理。以下按钮仅模拟外部操作。',
+                ) +
+                box(
+                  '关闭当前入口会阻止通过该地址连接。重新生成令牌会让所有设备的旧链接失效。',
+                  'warn',
+                ),
+              minor('turnoff', '模拟关闭入口') + btn('rotate', '模拟重新生成令牌', 'danger'),
+              '返回',
+            )
+          case 'turnoff':
+            me.route = ''
+            return done('已模拟关闭该入口，令牌未轮换')
+          case 'rotate':
+            me.version++
+            return done('旧链接已失效。请将新链接交给另一台 Mac 更新连接。')
+          case 'add':
+          case 'update':
+          case 'clear':
+            return add()
+          case 'paste':
+            return paste('ch', 'url')
+          case 'test':
+            return test()
+          case 'save':
+            if ($('verified').hidden || $('url').value.trim() !== sample(other) || offline)
+              return error('请重新测试连接。')
+            me.record = other.version
+            me.savedAddress = address(other)
+            return done('已保存主机，可以打开远程项目。')
+          case 'more':
+            return modal(
+              '管理主机',
+              `<p>${other.name}　·　${ids[other.i]}</p>` +
+                field('alias', '本机显示名称', '输入别名', me.alias || other.name) +
+                box('移除仅删除此处的连接记录，不会让共享令牌失效。'),
+              btn('remove', '移除', 'danger') + primary('rename', '保存名称'),
+            )
+          case 'rename':
+            me.alias = $('alias')
+              .value.replace(/[^\p{L}\p{N} _-]/gu, '')
+              .trim()
+              .slice(0, 26)
+            return done()
+          case 'remove':
+            me.record = 0
+            me.alias = ''
+            return done('已移除本地连接记录')
+          case 'project':
+          case 'ccProject':
+          case 'lanProject':
+            source = a
+            return modal(
+              '打开远程项目',
+              `<p>${other.name}　/　${a === 'ccProject' ? 'CCLink' : a === 'lanProject' ? '局域网目录共享' : 'CodexHost'}</p>${box(`${ico('Folder')}　Projects / studio-demo`)}<p>${a === 'ccProject' ? '可读写项目文件，运行 AI 和使用终端。' : '只读浏览项目文件。AI 对话需要另行授权。'}</p>`,
+              primary('open', '打开项目'),
+            )
+          case 'open':
+            if (offline) return error('网络不可用。')
+            return modal(
+              'studio-demo / README.md',
+              box(`已打开 ${other.name} 的演示项目。`, 'success') +
+                '<h2>Studio Demo</h2><p>这是另一台电脑中的示例文件。原型没有访问真实电脑。</p>',
+              source === 'project' ? minor('chat', '体验首次对话确认') : '',
+              '返回设置',
+            )
+          case 'chat':
+            return modal(
+              '开启 ' + other.name + ' 的 CodexHost 对话',
+              box(chRights, 'warn') + check('aiok', '我了解风险，允许向这台电脑发起 AI 对话。'),
+              primary('send', '模拟确认并发送'),
+            )
+          case 'send':
+            return $('aiok').checked
+              ? done('已演示对话授权，未调用真实模型')
+              : error('请先确认权限。')
+          default:
+            return secondary(a)
+        }
+      }
+
+      function ccStart(addHost) {
+        const login = me.account === 'out'
+        modal(
+          '连接 CCLink 远程服务',
+          `<p>${login ? '本次演示将模拟手机号登录。' : '已登录 CCLink。'}连接将登记这台电脑并占用远程设备名额。</p>` +
+            box(
+              '此操作可能授予同账号已有主机的访问权限。名额已满时，其他设备的远程连接可能断开。',
+              'warn',
+            ),
+          primary(addHost ? 'connectAdd' : 'connectOnly', login ? '模拟登录并连接' : '确认连接'),
+        )
+      }
+      function issue() {
+        if (me.account !== 'online') return ccStart(true)
+        let body = `<p>让另一台 Mac 在「允许远程访问本机」下输入完整配对码并确认授权。</p>`
+        const mine = ticket?.owner === side
+        if (mine)
+          body +=
+            `<div class="code">${code()}</div><p>仅供原型演示 · 一次有效。关闭窗口不会撤销配对码。</p>` +
+            minor('ccCopy', '复制配对码')
+        else body += box('如已有授权且设备在线，可直接在主机列表中打开项目。')
+        modal(
+          '添加 CCLink 主机',
+          body,
+          mine ? primary('checkCC', '检查配对结果') : primary('createCode', '生成配对码'),
+          '关闭',
+        )
+      }
+      function secondary(a) {
+        switch (a) {
+          case 'issue':
+            return issue()
+          case 'connect':
+            return ccStart(false)
+          case 'connectOnly':
+          case 'connectAdd':
+            if (offline) return error('请恢复网络再试。')
+            me.account = 'online'
+            render()
+            return a === 'connectAdd' ? issue() : done('远程服务已连接。')
+          case 'logout':
+            me.account = 'out'
+            if (ticket?.owner === side) ticket = null
+            return done('已退出模拟账号。托管设置独立保留。')
+          case 'createCode':
+            if (offline) return error('服务离线，请检查网络。')
+            ticket = { owner: side }
+            render()
+            return issue()
+          case 'ccCopy':
+            return transfer('cc', 'CCLink 配对码', code())
+          case 'checkCC':
+            if (!ticket?.used)
+              return error('暂未发现新增主机。请在另一台 Mac 输入完整配对码并授权。')
+            me.paired = true
+            ticket = null
+            return done('请核对已配对主机名称和在线状态。')
+          case 'agentOn':
+            return modal(
+              '开启 CCLink 托管',
+              box(
+                ccRights +
+                  ' Studio 将下载和更新 CCLink Agent，并上传脱敏诊断。退出 Studio 停止托管。',
+                'warn',
+              ),
+              primary('startAgent', '确认开启'),
+            )
+          case 'startAgent':
+          case 'retry':
+            me.agent = offline ? 'waiting' : 'on'
+            return done(offline ? '服务仍离线，请稍后重试。' : '托管已就绪。')
+          case 'agent':
+            return modal(
+              '管理 CCLink Agent',
+              '<p>退出 Studio 或停止托管将中断访问，保留已配对关系。重启会中断正在执行的任务和终端。</p>',
+              minor('checkAgent', '检查更新') +
+                minor('retry', '重启 Agent') +
+                btn('stop', '停止托管', 'danger'),
+            )
+          case 'checkAgent':
+            return done('已模拟完成更新检查。')
+          case 'stop':
+            me.agent = 'off'
+            return done('已停止本机托管。')
+          case 'inputCC':
+            return modal(
+              '允许 CCLink 设备访问本机',
+              field('cc', '输入另一台 Studio 或手机生成的完整码', 'CC-XXXX@环境名') +
+                tools(minor('ccPaste', '粘贴演示配对码')) +
+                box(ccRights, 'warn'),
+              primary('auth', '确认配对并授权'),
+            )
+          case 'ccPaste':
+            return paste('cc', 'cc')
+          case 'auth':
+            if (offline) return error('请先恢复网络。')
+            if (!ticket || ticket.used || ticket.owner === side || $('cc').value !== code())
+              return error('请核对完整配对码及来源。')
+            ticket.used = true
+            me.agent = 'on'
+            return done('已授权，请回到发码端「查看配对码 → 检查配对结果」。')
+          case 'invite':
+            if (lan?.host === side && lan.request)
+              return modal(
+                '允许 ' + other.name + ' 访问吗？',
+                box('请核对两台电脑的核对词均为「松林 · 白帆」。') +
+                  check('folder', '选择示例文件夹 studio-demo，仅允许只读访问。') +
+                  check('remember', '记住这台电脑，下次直接连接'),
+                minor('refuse', '拒绝') + primary('approve', '允许连接'),
+              )
+            lan = { host: side }
+            return modal(
+              '共享本机目录',
+              '<p>在另一台 Studio 的局域网目录共享中输入以下 6 位码。你仍需核对申请并选择目录。</p><div class="code">382 619</div>',
+              primary('shortCopy', '复制并切换电脑'),
+              '取消邀请',
+            )
+          case 'shortCopy':
+            clip = { i: side, label: '6 位码', kind: 'lan', value: '382619' }
+            lan.sent = true
+            return switchTo(other.i)
+          case 'join':
+            return modal(
+              '连接局域网电脑',
+              field('short', '输入另一台 Mac 上的 6 位数字', '6 位配对码') +
+                tools(minor('shortPaste', '粘贴演示码')),
+              primary('request', '连接'),
+            )
+          case 'shortPaste':
+            return paste('lan', 'short')
+          case 'request':
+            if (!lan || lan.host === side || $('short').value !== '382619' || offline)
+              return error('找不到电脑，请检查局域网和配对码。')
+            lan.request = true
+            return modal(
+              '等待另一台 Mac 确认',
+              box('核对词　松林 · 白帆') + '<p>切换到另一台 Mac，点「审核申请」。</p>',
+              primary('backHost', '切换到另一台'),
+              '取消申请',
+            )
+          case 'backHost':
+            lan.review = true
+            return switchTo(other.i)
+          case 'approve':
+            if (!$('folder').checked) return error('请选择共享文件夹。')
+            me.shared = true
+            other.lanAccess = true
+            other.remember = $('remember').checked
+            lan = null
+            return done('已授权。另一台电脑可浏览项目。')
+          case 'refuse':
+          case 'revoke':
+            me.shared = false
+            other.lanAccess = false
+            other.aiRequest = false
+            other.ai = false
+            lan = null
+            return done('当前没有目录授权。')
+          case 'askAI':
+            me.aiRequest = true
+            return done('请切换到对方电脑审核 AI 申请。')
+          case 'allowAI':
+            return modal(
+              '允许本次 AI 访问？',
+              box(
+                '对方可通过 CodexHost 执行命令和修改文件，影响可能超出共享目录。本次授权随连接结束失效。',
+                'warn',
+              ),
+              minor('stopAI', '拒绝') + primary('grant', '允许本次 AI 访问'),
+            )
+          case 'grant':
+          case 'stopAI':
+            other.ai = a === 'grant'
+            other.aiRequest = false
+            return done()
+        }
+      }
+      document.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-action]')
+        if (b) go(b.dataset.action)
+      })
+      document.addEventListener('change', (e) => {
+        if (e.target.id === 'scene') fresh(+e.target.value)
+        if (e.target.name === 'route' || e.target.id === 'agree') {
+          const local = document.querySelector('input[name=route]:checked')?.value === 'lan'
+          $('restart').hidden = !local
+          document.querySelector('[data-action=generate]').disabled = local && !$('agree').checked
+        }
+      })
+      document.addEventListener('input', (e) => {
+        if (e.target.id === 'url') {
+          $('verified').hidden = true
+          document.querySelector('[data-action=save]').disabled = true
+        }
+      })
+      dialog.addEventListener('close', () => {
+        if (dialog.open) return
+        if (lan && (!lan.sent || (lan.request && !lan.review))) lan = null
+        dialog.innerHTML = ''
+      })
+      shell()
+      fresh()
+    </script>
+  </body>
+</html>

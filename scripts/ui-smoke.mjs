@@ -1828,10 +1828,16 @@ async function main() {
     await ensureActivityPanel(page, 'cclink', 'CCLink 远程')
     const service = await page.evaluate(() => window.cclinkStudio.auth.getServiceStatus())
     if (service.configured) {
-      await page
-        .locator('.cclink-login-card, .cclink-server-panel')
+      const remote = page.locator('.rd-section')
+      await remote
+        .locator('.rd-account, .cclink-server-panel')
         .first()
         .waitFor({ state: 'visible', timeout: 10_000 })
+      const login = remote.getByRole('button', { name: '登录并连接…', exact: true })
+      if (await login.isVisible()) {
+        await login.click()
+        await remote.locator('.cclink-login-card').waitFor({ state: 'visible' })
+      }
     } else {
       await page
         .locator('.cclink-panel-state', { hasText: '远程服务未配置' })

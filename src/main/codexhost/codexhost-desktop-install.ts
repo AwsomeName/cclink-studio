@@ -219,9 +219,8 @@ export function sameInstallation(launcher: Launcher, host?: Service, web?: Servi
   )
 }
 
-export async function inspectInstallation() {
+async function inspectServices() {
   const home = homedir()
-  const desktop = await officialDesktop(home)
   const rows = await desktopProcesses()
   const [host, web] = await Promise.all([
     readService(home, 'shared-host', rows),
@@ -229,6 +228,18 @@ export async function inspectInstallation() {
   ])
   const launchers = await candidates(home, host ?? web)
   const launcher = launchers.find((l) => sameInstallation(l, host, web))
+  return { launcher, rows, host, web, conflict: !launcher && launchers.length > 0 }
+}
+
+export async function inspectWebInstallation() {
+  const { launcher, web, conflict } = await inspectServices()
+  if (launcher) await safeFile(join(dirname(launcher.runtime), 'web-server.mjs'))
+  return { launcher, web, conflict }
+}
+
+export async function inspectInstallation() {
+  const desktop = await officialDesktop(homedir())
+  const { launcher, rows, host, conflict } = await inspectServices()
   const windows = rows.filter((r) =>
     /\/(Codex|ChatGPT)\.app\/Contents\/MacOS\/(Codex|ChatGPT)$/.test(r.file),
   )
@@ -242,7 +253,7 @@ export async function inspectInstallation() {
     desktop,
     launcher,
     host: !!host,
-    conflict: !launcher && launchers.length > 0,
+    conflict,
     running: windows.length > 0,
     managed,
   }

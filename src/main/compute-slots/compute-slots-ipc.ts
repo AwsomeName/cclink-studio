@@ -213,6 +213,18 @@ export function registerComputeSlotsIpc(
   registerTrustedIpcContract(computeSlotsIpc.removeNode, guard, (_event, input) =>
     result((service) => service.removeNode(input.nodeId)),
   )
+  registerTrustedIpcContract(computeSlotsIpc.localAccess, guard, (event, input) =>
+    result((service) =>
+      service.localAccess.run(
+        input,
+        () => guard.isTrusted(event),
+        (link) => {
+          clipboard.writeText(link)
+          return clipboard.readText() === link
+        },
+      ),
+    ),
+  )
   registerTrustedIpcContract(computeSlotsIpc.localDesktop, guard, (event, action) =>
     result((service) => service.localDesktop.run(action, () => guard.isTrusted(event))),
   )

@@ -18,7 +18,11 @@ try {
   await mkdir(join(temp, 'documents'))
   await writeFile(
     join(profile, 'settings.json'),
-    JSON.stringify({ componentSetupPageSeenVersion: 99, startupWorkspaceTarget: 'unfiled' }),
+    JSON.stringify({
+      componentSetupPageSeenVersion: 99,
+      startupWorkspaceTarget: 'unfiled',
+      browserAutomationMode: 'legacy-cdp',
+    }),
   )
   const entry = join(temp, 'launch.cjs')
   await writeFile(
@@ -31,6 +35,7 @@ try {
   `,
   )
   app = await _electron.launch({
+    timeout: 30000,
     executablePath: electronPath,
     args: [entry],
     cwd: repo,

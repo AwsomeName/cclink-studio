@@ -307,7 +307,7 @@ try {
   await page.screenshot({ path: join(root, 'diagnostics.png') })
   pass('设置显示原服务脱敏诊断、组件/模型/用量入口')
   await page.getByRole('button', { name: '远程设备与主机', exact: true }).click()
-  assert.match(await page.locator('.settings-content').innerText(), /CCLink 账号与设备/)
+  await page.getByRole('heading', { name: 'CCLink 远程服务', exact: true }).waitFor()
   assert.equal(await page.getByRole('button', { name: '作为远程项目打开', exact: true }).count(), 0)
   pass('远程设备配置不混入目录选择，本地继续可用')
   await file('board.gtl')

@@ -141,7 +141,11 @@ await mkdir(profile)
 await mkdir(join(temporary, 'documents'))
 await writeFile(
   join(profile, 'settings.json'),
-  JSON.stringify({ componentSetupPageSeenVersion: 99, startupWorkspaceTarget: 'unfiled' }),
+  JSON.stringify({
+    componentSetupPageSeenVersion: 99,
+    startupWorkspaceTarget: 'unfiled',
+    browserAutomationMode: 'legacy-cdp',
+  }),
 )
 await writeFile(
   join(temporary, 'launch.cjs'),
@@ -163,6 +167,7 @@ guard.unref()
 let app
 try {
   app = await _electron.launch({
+    timeout: 30000,
     executablePath: electronPath,
     args: [join(temporary, 'launch.cjs')],
     cwd: repository,
@@ -207,7 +212,7 @@ try {
   const manage = page.locator('.settings-nav').getByRole('button', { name: '远程设备与主机' })
   await manage.click()
   await page.getByRole('heading', { name: '远程设备与主机', exact: true }).waitFor()
-  await page.locator('.cs-hosts h3', { hasText: 'CodexHost 主机' }).waitFor()
+  await page.locator('.cs-hosts h3', { hasText: 'CodexHost 远程连接' }).waitFor()
   await page.locator('.cs-hosts', { hasText: '还没有添加其他电脑' }).waitFor()
   assert.ok(
     await page
@@ -218,7 +223,7 @@ try {
   assert.ok(
     await page.locator('.settings-nav').getByRole('button', { name: '远程设备与主机' }).isVisible(),
   )
-  assert.ok((await page.locator('.cs-hosts .cs-header').innerText()).includes(hostname()))
+  assert.ok((await page.locator('.cs-hosts .rd-local').innerText()).includes(hostname()))
   pass('运行时额度 has no host actions; settings navigation opens 远程设备与主机')
 
   const search = page.getByPlaceholder('搜索设置')
@@ -274,6 +279,7 @@ try {
 
   await page.getByRole('button', { name: '＋ 添加主机' }).click()
   const guide = dialog.locator('.cs-pair-guide')
+  await guide.getByText('其他方式获取链接').click()
   for (const label of [
     '另一台电脑 · 被控端',
     'npm i -g @codexhost/cli',
@@ -628,7 +634,7 @@ try {
   await page.getByRole('button', { name: '新建或打开项目' }).click()
   await page.locator('.wo-panel').getByRole('button', { name: '远程项目', exact: true }).click()
   await page.getByRole('button', { name: /CodexHost 远程/ }).click()
-  await page.getByText('一键接入本机 CodexHost，或粘贴登录链接添加另一台电脑').waitFor()
+  await page.getByText('还没有添加 CodexHost 电脑').waitFor()
   await page.getByRole('button', { name: '＋ 添加电脑' }).first().click()
   await page.getByRole('heading', { name: '远程设备与主机', exact: true }).waitFor()
   await page.getByRole('button', { name: '＋ 添加主机' }).waitFor()

@@ -1,3 +1,7 @@
+import { IconMonitor, IconLink } from '../../common/Icons'
+import { useAppPageStore } from '../../../stores/app-page-store'
+import { useWorkspaceOpenStore } from '../../../features/workspace-open/workspace-open-store'
+import { LocalCodexHostAccess } from './LocalCodexHostAccess'
 import { LocalCodexDesktop } from './LocalCodexDesktop'
 import { useEffect, useState } from 'react'
 import type { ComputeSlotNode } from '@shared/compute-slots'
@@ -43,6 +47,7 @@ export function CodexHostHostsPanel({
   }
   const [removing, setRemoving] = useState<ComputeSlotNode | null>(null)
   const [completed, setCompleted] = useState<string | null>(null)
+  const [desktopCheck, setDesktopCheck] = useState(0)
   const [importing, setImporting] = useState(false)
 
   useEffect(() => {
@@ -61,18 +66,10 @@ export function CodexHostHostsPanel({
     <div className="compute-slots cs-hosts">
       <div className="cs-header">
         <div>
-          <h3>CodexHost 主机</h3>
-          {local && (
-            <p>
-              当前电脑　<strong>{local.endpointSummary}</strong>
-            </p>
-          )}
-          <p className="cs-muted">
-            添加其他电脑时，粘贴那台电脑的 CodexHost 登录链接。本机启动 CodexHost 后可一键接入。
-          </p>
+          <h2>远程设备与主机</h2>
+          <span className="cs-muted cs-small">连接其他电脑，或让另一台电脑打开本机项目。</span>
         </div>
         <div className="cs-actions">
-          <button onClick={onOpenQuota}>查看运行时额度 ↗</button>
           <button
             disabled={refreshing}
             onClick={() => {
@@ -82,13 +79,37 @@ export function CodexHostHostsPanel({
           >
             {refreshing ? '正在检查…' : '检查全部连接'}
           </button>
-          <button className="cs-primary" onClick={() => setConnecting({ kind: 'add' })}>
-            ＋ 添加主机
-          </button>
+          <button onClick={onOpenQuota}>查看运行时额度 ↗</button>
         </div>
       </div>
-
-      <LocalCodexDesktop />
+      <div className="rd-title">
+        <IconMonitor size={17} />
+        <h3>CodexHost 远程连接</h3>
+        <span className="cs-badge">免登录</span>
+        <span>浏览文件 · 远程 AI 对话</span>
+      </div>
+      <div className="rd-card">
+        <LocalCodexDesktop computer={local?.endpointSummary} refresh={desktopCheck} />
+        <LocalCodexHostAccess
+          onReady={() => {
+            setDesktopCheck((i) => i + 1)
+            void store().discoverLocal()
+          }}
+        />
+      </div>
+      <div className="rd-card rd-access rd-row">
+        <span className="rd-mark">
+          <IconLink size={19} />
+        </span>
+        <div className="rd-grow">
+          <strong>我连接的其他电脑</strong>
+          <div className="cs-muted cs-small">
+            {board && otherComputers === 0 ? '还没有添加其他电脑。' : ''}
+            在这里粘贴另一台电脑生成的登录链接。
+          </div>
+        </div>
+        <button onClick={() => setConnecting({ kind: 'add' })}>＋ 添加主机</button>
+      </div>
       {completed && (
         <div role="status" className="cs-pair-success">
           {completed} <button onClick={onOpenQuota}>查看运行时额度 ↗</button>
@@ -111,13 +132,6 @@ export function CodexHostHostsPanel({
         </p>
       )}
       {!board && !error && <p className="cs-muted">正在读取…</p>}
-      {board && otherComputers === 0 && (
-        <p className="cs-muted cs-small">
-          还没有添加其他电脑。在那台电脑的 CodexHost 里点“复制登录链接”，再点这里的“＋
-          添加主机”粘贴。
-        </p>
-      )}
-
       {hosts.map((node) => (
         <HostCard
           key={node.nodeId}
@@ -260,6 +274,20 @@ function HostCard({
         </div>
         {draft === null && (
           <div className="cs-actions">
+            {node.nodeId.startsWith('codexhost:') && (
+              <button
+                className="cs-primary"
+                disabled={!node.online || busy}
+                onClick={() => {
+                  useAppPageStore.getState().showWorkbench()
+                  useWorkspaceOpenStore
+                    .getState()
+                    .show('codexhost', { initialMachineId: node.nodeId.slice('codexhost:'.length) })
+                }}
+              >
+                打开远程项目
+              </button>
+            )}
             {node.capabilities.canRename && (
               <button onClick={() => setDraft(node.name)}>重命名</button>
             )}

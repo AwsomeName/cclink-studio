@@ -10,7 +10,7 @@ import { makeHome, makeRoot } from './diary-acceptance-lib.mjs'
 const shots = process.argv[2]
 if (shots) await mkdir(shots, { recursive: true })
 const root = await makeRoot('.cclink-agent-host-')
-const session = await makeHome(root, 'a')
+const session = await makeHome(root, 'a', { browserAutomationMode: 'legacy-cdp' })
 const shot = (page, name) => (shots ? page.screenshot({ path: join(shots, `${name}.png`) }) : null)
 const agentProcesses = () =>
   execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })
@@ -23,14 +23,15 @@ async function openPanel() {
   if (await wizard.isVisible().catch(() => false)) await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
   await page.locator('.settings-nav-item', { hasText: '远程设备与主机' }).click()
-  const heading = page.getByRole('heading', { name: '允许远程访问这台电脑' })
-  await heading.scrollIntoViewIfNeeded()
+  await page
+    .getByRole('switch', { name: '允许电脑或手机远程使用这台电脑' })
+    .scrollIntoViewIfNeeded()
   return page
 }
 
 try {
   let page = await openPanel()
-  const row = page.locator('.settings-row', { hasText: '允许电脑或手机远程使用这台电脑' })
+  const row = page.locator('.rd-agent')
   await row.getByText('未开启').waitFor()
   await shot(page, '1-off')
   await row.getByRole('switch').click()
@@ -57,12 +58,13 @@ try {
   await page.getByLabel('配对码').fill('not-a-code')
   await page.getByRole('button', { name: '确认配对并授权', exact: true }).click()
   await page.getByText(/配对码格式不正确/).waitFor()
-  await page.getByText(/已是最新/).scrollIntoViewIfNeeded()
+  await row.getByText('管理 Agent', { exact: true }).click()
+  await row.getByText(/已是最新/).scrollIntoViewIfNeeded()
   await shot(page, '3-waiting-for-code')
   await session.close()
 
   page = await openPanel()
-  const again = page.locator('.settings-row', { hasText: '允许电脑或手机远程使用这台电脑' })
+  const again = page.locator('.rd-agent')
   await again.getByText(/等待配对/).waitFor({ timeout: 60_000 })
   await again.getByRole('switch').click()
   await again.getByText('未开启').waitFor()

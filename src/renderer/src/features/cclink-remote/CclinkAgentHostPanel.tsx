@@ -24,6 +24,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
   const api = window.cclinkStudio.cclinkAgentHost
   const [status, setStatus] = useState<CclinkAgentHostStatus | null>(null)
   const [busy, setBusy] = useState<Action | null>(null)
+  const [pairing, setPairing] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [setupCode, setSetupCode] = useState('')
   const [notice, setNotice] = useState<{ error: boolean; text: string; paired?: boolean } | null>(
@@ -60,12 +61,14 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
       } else {
         if (action === 'pair') {
           setSetupCode('')
+          setPairing(false)
           setNotice({
             error: false,
             paired: true,
             text: '已配对。请回到发码设备，刷新已配对设备列表。',
           })
         }
+        if (action === 'enable') setPairing(true)
         if (done) setNotice({ error: false, text: done(result.status) })
       }
     } catch (error) {
@@ -83,101 +86,131 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
   const canPair = status.enabled && !['installing', 'conflict', 'failed'].includes(status.phase)
 
   return (
-    <>
-      <h3>允许远程访问这台电脑</h3>
-      <div className="settings-group">
-        <div className="settings-row">
-          <div className="settings-label">
-            <span>允许电脑或手机远程使用这台电脑</span>
-            <span className="settings-description" role="status">
-              {PHASE_LABEL[status.phase]}
-              {status.detail ? ` · ${status.detail}` : ''}
-            </span>
-            <span className="settings-description">
-              使用另一台电脑的 Studio 或手机 CCLink App 配对。退出 Studio 后停止托管访问。
-            </span>
-          </div>
-          <Toggle
-            checked={status.enabled}
-            disabled={busy !== null && busy !== 'enable'}
-            onChange={(next) => {
-              if (next) setConfirming(true)
-              else {
-                setSetupCode('')
-                void run('disable', api.disable)
-              }
-            }}
-          />
-        </div>
-
-        {confirming && !status.enabled && (
-          <div className="settings-row" role="alertdialog" aria-label="确认开启远程访问">
-            <div className="settings-label">
-              <span>开启前请确认</span>
-              <span className="settings-description">
-                配对后的设备可以在这台电脑上运行 AI 任务、读写文件和使用终端。Studio 会从 npm 下载
-                CCLink Agent 并自动更新到最新版；Agent 会把脱敏后的警告和错误日志上传到 CCLink。
-              </span>
-            </div>
-            <div className="settings-input-group">
-              <button className="settings-secondary-btn" onClick={() => setConfirming(false)}>
-                取消
-              </button>
-              <button
-                className="settings-secondary-btn"
-                onClick={() => {
-                  setConfirming(false)
-                  void run('enable', api.enable)
-                }}
-              >
-                开启
-              </button>
-            </div>
-          </div>
-        )}
-
+    <div className="rd-agent">
+      <div className="rd-row">
+        <strong className="rd-grow">允许远程访问本机</strong>
+        <span role="status" className={status.phase === 'waiting' ? 'rd-wait' : ''}>
+          {PHASE_LABEL[status.phase]}
+        </span>
+        <Toggle
+          aria-label="允许电脑或手机远程使用这台电脑"
+          checked={status.enabled}
+          disabled={busy !== null && busy !== 'enable'}
+          onChange={(next) => {
+            if (next) setConfirming(true)
+            else {
+              setPairing(false)
+              setSetupCode('')
+              void run('disable', api.disable)
+            }
+          }}
+        />
+      </div>
+      {status.detail && <p>{status.detail}</p>}
+      <p>输入另一台 Studio 或手机生成的码。退出 Studio 停止托管。</p>
+      <div className="rd-row">
         {canPair && (
-          <form
-            className="settings-row"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void run('pair', () => api.pair(setupCode.trim()))
+          <button
+            type="button"
+            className="settings-secondary-btn"
+            aria-expanded={pairing}
+            onClick={() => {
+              setPairing(!pairing)
+              setSetupCode('')
             }}
           >
-            <div className="settings-label">
-              <span>{status.phase === 'unpaired' ? '配对电脑或手机' : '再配对一台设备'}</span>
-              <span className="settings-description">
-                在另一台 Studio 的「添加 CCLink 主机」或手机 CCLink App
-                中生成配对码，粘贴完整内容。仅使用可信来源的码，确认后发码账号的已授权设备可读写文件、运行
-                AI 任务和使用终端。
-              </span>
-            </div>
-            <div className="settings-input-group">
-              <input
-                className="settings-input settings-input-wide"
-                size={24}
-                aria-label="配对码"
-                placeholder="CC-XXXX@环境名"
-                autoComplete="off"
-                spellCheck={false}
-                value={setupCode}
-                maxLength={132}
-                disabled={busy !== null}
-                onChange={(event) => setSetupCode(event.target.value)}
-              />
-              <button
-                type="submit"
-                className="settings-secondary-btn"
-                style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
-                disabled={busy !== null || !setupCode.trim()}
-              >
-                {busy === 'pair' ? '正在配对…' : '确认配对并授权'}
-              </button>
-            </div>
-          </form>
+            {pairing ? '收起' : '输入配对码'}
+          </button>
         )}
+        {!status.enabled && !confirming && (
+          <button
+            className="settings-secondary-btn"
+            disabled={busy !== null}
+            onClick={() => setConfirming(true)}
+          >
+            开启托管
+          </button>
+        )}
+        {status.enabled && ['waiting', 'conflict', 'failed'].includes(status.phase) && (
+          <button
+            className="settings-secondary-btn"
+            disabled={busy !== null}
+            onClick={() => void run('restart', api.restart)}
+          >
+            重试
+          </button>
+        )}
+      </div>
+      {confirming && !status.enabled && (
+        <div className="settings-row" role="alertdialog" aria-label="确认开启远程访问">
+          <div className="settings-label">
+            <span>开启前请确认</span>
+            <span className="settings-description">
+              配对后的设备可以在这台电脑上运行 AI 任务、读写文件和使用终端。Studio 会从 npm 下载
+              CCLink Agent 并自动更新到最新版；Agent 会把脱敏后的警告和错误日志上传到 CCLink。
+            </span>
+          </div>
+          <div className="settings-input-group">
+            <button className="settings-secondary-btn" onClick={() => setConfirming(false)}>
+              取消
+            </button>
+            <button
+              className="settings-secondary-btn"
+              onClick={() => {
+                setConfirming(false)
+                void run('enable', api.enable)
+              }}
+            >
+              开启
+            </button>
+          </div>
+        </div>
+      )}
 
-        {status.enabled && (
+      {canPair && pairing && (
+        <form
+          className="settings-row"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void run('pair', () => api.pair(setupCode.trim()))
+          }}
+        >
+          <div className="settings-label">
+            <span>{status.phase === 'unpaired' ? '配对电脑或手机' : '再配对一台设备'}</span>
+            <span className="settings-description">
+              在另一台 Studio 的「添加 CCLink 主机」或手机 CCLink App
+              中生成配对码，粘贴完整内容。仅使用可信来源的码，确认后发码账号的已授权设备可读写文件、运行
+              AI 任务和使用终端。
+            </span>
+          </div>
+          <div className="settings-input-group">
+            <input
+              className="settings-input settings-input-wide"
+              size={24}
+              aria-label="配对码"
+              placeholder="CC-XXXX@环境名"
+              autoComplete="off"
+              spellCheck={false}
+              value={setupCode}
+              maxLength={132}
+              disabled={busy !== null}
+              onChange={(event) => setSetupCode(event.target.value)}
+            />
+            <button
+              type="submit"
+              className="settings-secondary-btn"
+              style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+              disabled={busy !== null || !setupCode.trim()}
+            >
+              {busy === 'pair' ? '正在配对…' : '确认配对并授权'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {status.enabled && (
+        <details>
+          <summary>管理 Agent</summary>
           <div className="settings-row">
             <div className="settings-label">
               <span>CCLink Agent {status.version ?? ''}</span>
@@ -219,13 +252,13 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
               </button>
             </div>
           </div>
-        )}
-      </div>
+        </details>
+      )}
       {notice && (!notice.paired || status.phase === 'online') && (
         <p className={notice.error ? 'settings-error' : 'settings-description'} role="status">
           {notice.text}
         </p>
       )}
-    </>
+    </div>
   )
 }

@@ -112,6 +112,36 @@ export const computeSlotsContracts = {
     computeSlotsIpc.removeNode,
     z.tuple([z.object({ nodeId: nodeIdSchema }).strict()]),
   ),
+  localAccess: bind(
+    computeSlotsIpc.localAccess,
+    z.tuple([
+      z.union([
+        z.object({ action: z.enum(['inspect', 'refresh']) }).strict(),
+        z
+          .object({
+            action: z.literal('enable'),
+            route: z.literal('relay'),
+            restore: z.literal('lan').optional(),
+          })
+          .strict(),
+        z
+          .object({
+            action: z.literal('enable'),
+            route: z.literal('lan'),
+            restartConfirmed: z.literal(true),
+            restore: z.literal('relay').optional(),
+          })
+          .strict(),
+        z
+          .object({
+            action: z.literal('copy'),
+            route: z.enum(['relay', 'lan']),
+            origin: z.string().max(256),
+          })
+          .strict(),
+      ]),
+    ]),
+  ),
   localDesktop: bind(computeSlotsIpc.localDesktop, z.tuple([z.enum(['inspect', 'open'])])),
   discoverLocalCodexHost: bind(computeSlotsIpc.discoverLocalCodexHost, z.tuple([])),
   importLocalCodexHost: bind(

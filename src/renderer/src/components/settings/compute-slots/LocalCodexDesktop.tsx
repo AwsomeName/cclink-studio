@@ -26,7 +26,13 @@ async function request(action: DesktopAction): Promise<LocalDesktopStatus> {
   return { state: action === 'open' ? 'unconfirmed' : 'unknown' }
 }
 
-export function LocalCodexDesktop(): React.ReactElement | null {
+export function LocalCodexDesktop({
+  computer,
+  refresh = 0,
+}: {
+  computer?: string
+  refresh?: number
+}): React.ReactElement | null {
   const [status, setStatus] = useState<LocalDesktopStatus>()
   const [phase, setPhase] = useState<'checking' | 'idle' | 'confirm' | 'waiting' | 'opening'>(
     'checking',
@@ -49,6 +55,12 @@ export function LocalCodexDesktop(): React.ReactElement | null {
       generation.current++
     }
   }, [exists])
+  const lastCheck = useRef(refresh)
+  useEffect(() => {
+    if (!exists || lastCheck.current === refresh || phase !== 'idle') return
+    lastCheck.current = refresh
+    void run('inspect')
+  }, [refresh, exists, phase])
   useEffect(() => {
     if (phase !== 'waiting') return
     const id = ++generation.current
@@ -82,14 +94,14 @@ export function LocalCodexDesktop(): React.ReactElement | null {
   const waiting = phase === 'waiting'
   const busy = phase === 'checking' || phase === 'opening'
   return (
-    <section className="cs-node" aria-label="本机 Codex">
+    <section className="rd-local" aria-label="本机 Codex">
       <div className="cs-node-head">
         <div className="cs-node-title">
-          <strong>本机 Codex</strong>
+          <strong>{computer || '本机 Codex'}</strong>
           {status?.version && <span className="cs-muted">CodexHost {status.version}</span>}
           {status?.host && (
             <span className="cs-badge">
-              {status.host === 'running' ? '服务运行中' : '服务未运行'}
+              {status.host === 'running' ? '共享服务运行中' : '共享服务未运行'}
             </span>
           )}
         </div>
@@ -106,7 +118,7 @@ export function LocalCodexDesktop(): React.ReactElement | null {
                 取消
               </button>
               {confirming && (
-                <button className="cs-primary" onClick={() => setPhase('waiting')}>
+                <button className="cs-link" onClick={() => setPhase('waiting')}>
                   退出后用 CodexHost 打开
                 </button>
               )}
@@ -117,13 +129,13 @@ export function LocalCodexDesktop(): React.ReactElement | null {
                 重新检测
               </button>
               {status?.state === 'closed' && (
-                <button className="cs-primary" disabled={busy} onClick={() => void run('open')}>
+                <button className="cs-link" disabled={busy} onClick={() => void run('open')}>
                   用 CodexHost 打开
                 </button>
               )}
               {status?.state === 'running' && (
                 <button
-                  className="cs-primary"
+                  className="cs-link"
                   disabled={busy}
                   onClick={() => {
                     setNotice('')
@@ -137,7 +149,7 @@ export function LocalCodexDesktop(): React.ReactElement | null {
           )}
         </div>
       </div>
-      <p className="cs-muted" role="status">
+      <p className="cs-muted cs-small" role="status">
         {phase === 'checking'
           ? '正在检查 Codex 和本机启动器…'
           : phase === 'opening'

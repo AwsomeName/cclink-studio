@@ -32,6 +32,7 @@ export function CclinkWorkspacePicker({
   const state = useCclinkStore()
   const [selection, setSelection] = useState<string | null>(initialServerId)
   const selectedServer = state.servers.find((s) => s.id === selection && s.status === 'online')
+  const [confirmConnection, setConfirmConnection] = useState(false)
   const [adding, setAdding] = useState(false)
   const addHost = !configuration && (
     <>
@@ -70,6 +71,21 @@ export function CclinkWorkspacePicker({
       </div>
     )
   }
+  if (configuration && !state.session.loggedIn && !confirmConnection) {
+    return (
+      <div className="rd-row rd-account">
+        <strong>CCLink 账号</strong>
+        <span className="rd-grow">未登录。仅使用 CCLink 远程服务时需要登录。</span>
+        <button
+          type="button"
+          className="settings-secondary-btn"
+          onClick={() => setConfirmConnection(true)}
+        >
+          登录并连接…
+        </button>
+      </div>
+    )
+  }
   if (!state.session.loggedIn) {
     return (
       <div className="cclink-login-card">
@@ -83,6 +99,11 @@ export function CclinkWorkspacePicker({
           </div>
         </div>
         <CclinkPhoneForm remote />
+        {configuration && (
+          <button className="settings-secondary-btn" onClick={() => setConfirmConnection(false)}>
+            取消
+          </button>
+        )}
         {addHost}
         <p>登录不会解锁或限制本地工作区、Agent、浏览器、编辑器、Terminal、数据源或 Android。</p>
       </div>
@@ -99,6 +120,23 @@ export function CclinkWorkspacePicker({
     )
   }
 
+  if (configuration && state.realtime.state !== 'online' && !confirmConnection) {
+    return (
+      <div className="rd-row rd-account">
+        <strong>CCLink 账号</strong>
+        <span className="rd-grow">
+          {state.session.accountOnly ? '已登录，远程服务未连接' : '远程连接未启动'}
+        </span>
+        <button
+          type="button"
+          className="settings-secondary-btn"
+          onClick={() => setConfirmConnection(true)}
+        >
+          连接 CCLink 远程服务
+        </button>
+      </div>
+    )
+  }
   if (state.realtime.state !== 'online') {
     return (
       <div className="cclink-panel-state">
@@ -116,8 +154,17 @@ export function CclinkWorkspacePicker({
           disabled={state.loading}
           onClick={() => void state.connectRealtime('register-device')}
         >
-          {state.loading ? '连接中…' : '连接 CCLink 远程服务'}
+          {state.loading ? '连接中…' : configuration ? '确认连接' : '连接 CCLink 远程服务'}
         </button>
+        {configuration && (
+          <button
+            className="settings-secondary-btn"
+            disabled={state.loading}
+            onClick={() => setConfirmConnection(false)}
+          >
+            取消
+          </button>
+        )}
         {addHost}
       </div>
     )

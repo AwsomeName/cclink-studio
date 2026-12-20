@@ -7,7 +7,11 @@ import { IconClose, IconMonitor } from '../common/Icons'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import './studio-pairing.css'
 
-export function StudioPairingPanel() {
+export function StudioPairingPanel({
+  onRequestChange,
+}: {
+  onRequestChange?: (pending: boolean) => void
+}) {
   const api = window.cclinkStudio.studioPairing
   const [state, setState] = useState<PairState>()
   const [mode, setMode] = useState<'invite' | 'connect'>()
@@ -72,6 +76,10 @@ export function StudioPairingPanel() {
     void act({ action: next === 'invite' ? 'invite' : 'cancel' })
   }
   useEscapeDismiss(!!mode, close)
+  const requested = !!state?.devices.some((d) => d.online && d.incoming && d.ai === 'requested')
+  useEffect(() => {
+    onRequestChange?.(requested)
+  }, [requested, onRequestChange])
   if (!api) return null
   const i = state?.invite,
     p = state?.pending
@@ -168,9 +176,8 @@ export function StudioPairingPanel() {
         : '连接另一台电脑'
   return (
     <div className="studio-pair">
-      <h3>Studio 电脑配对</h3>
       <p>
-        {state?.name} · 同一可信局域网内直接连接，无需登录。跨网络请使用下方 CodexHost 登录链接。
+        {state?.name} · 同一可信局域网内直接连接，无需登录。跨网络请使用上方 CodexHost 登录链接。
       </p>
       <div className="sp-device">
         <div className="sp-row">

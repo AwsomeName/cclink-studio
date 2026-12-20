@@ -1,3 +1,5 @@
+import { IconCloud, IconFolder } from '../common/Icons'
+import './remote-devices.css'
 import { StudioPairingPanel } from './StudioPairingPanel'
 import { useState } from 'react'
 import { CclinkAgentHostPanel } from '../../features/cclink-remote/CclinkAgentHostPanel'
@@ -11,30 +13,43 @@ export function RemoteDevicesSection({
 }: {
   onOpenQuota: () => void
 }): React.ReactElement {
+  const [aiRequested, setAiRequested] = useState(false)
   const [tab, setTab] = useState<'codexhost' | 'cclink' | null>(null)
   return (
-    <section className="settings-section">
-      <h2>远程设备与主机</h2>
-      <p className="settings-description">
-        连接其他电脑，或允许电脑和手机远程使用这台电脑。配对信息不会写入项目文件或 Git。
-      </p>
-      <StudioPairingPanel />
+    <section className="settings-section rd-section">
       <CodexHostHostsPanel
         onOpenQuota={onOpenQuota}
         addDialog={{ open: tab === 'codexhost', change: setTab }}
       />
-      <div className="cc-pair-line">
-        <h3>CCLink 账号与设备</h3>
-        <button
-          className="cclink-primary cc-add-host"
-          type="button"
-          onClick={() => setTab('cclink')}
-        >
-          ＋ 添加 CCLink 主机
-        </button>
+      <div className="rd-title">
+        <IconCloud size={18} />
+        <h3>CCLink 远程服务</h3>
+        <span>读写文件 · 远程 AI 对话 · 终端</span>
       </div>
-      <CclinkPanel configuration />
-      <CclinkAgentHostPanel />
+      <div className="rd-card">
+        <CclinkPanel configuration />
+        <div className="rd-columns">
+          <div>
+            <strong>我连接其他电脑</strong>
+            <p>在这里生成 CCLink 配对码，交给另一台电脑输入。</p>
+            <button
+              className="settings-secondary-btn"
+              type="button"
+              onClick={() => setTab('cclink')}
+            >
+              ＋ 添加 CCLink 主机
+            </button>
+          </div>
+          <CclinkAgentHostPanel />
+        </div>
+      </div>
+      <details className="rd-card rd-lan">
+        <summary>
+          <IconFolder size={16} /> 局域网目录共享 <span>Studio 电脑配对 · 6 位数字码</span>
+          {aiRequested && <strong role="status"> · 有 AI 访问请求待确认</strong>}
+        </summary>
+        <StudioPairingPanel onRequestChange={setAiRequested} />
+      </details>
       {tab === 'cclink' && (
         <CclinkPairingDialog
           onClose={() => setTab(null)}

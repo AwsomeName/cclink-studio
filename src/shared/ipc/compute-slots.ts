@@ -1,3 +1,4 @@
+import type { AccessAction, AccessStatus } from '../codexhost-access'
 import type { DesktopAction, LocalDesktopStatus } from '../codexhost-desktop'
 import { defineIpcCall } from './contract'
 import type {
@@ -62,6 +63,9 @@ export const computeSlotsIpc = {
   removeNode: defineIpcCall<[{ nodeId: string }], ComputeSlotResult<ComputeSlotBoard>>(
     'compute-slots:remove-node',
   ),
+  localAccess: defineIpcCall<[AccessAction], ComputeSlotResult<AccessStatus>>(
+    'compute-slots:local-access',
+  ),
   localDesktop: defineIpcCall<[DesktopAction], ComputeSlotResult<LocalDesktopStatus>>(
     'compute-slots:local-desktop',
   ),
@@ -105,6 +109,7 @@ export interface ComputeSlotsApiContract {
     connection: { draftId: string }
   }): Promise<ComputeSlotResult<CodexHostSaveOutcome>>
   removeNode(input: { nodeId: string }): Promise<ComputeSlotResult<ComputeSlotBoard>>
+  localAccess(input: AccessAction): Promise<ComputeSlotResult<AccessStatus>>
   localDesktop(action: DesktopAction): Promise<ComputeSlotResult<LocalDesktopStatus>>
   discoverLocalCodexHost(): Promise<ComputeSlotResult<LocalCodexHostCandidate | null>>
   importLocalCodexHost(input: { origin: string }): Promise<ComputeSlotResult<ComputeSlotBoard>>
