@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps 
 import { studioHomeFile, studioHomeLimit } from '@shared/studio-home'
 import { REMOTE_ERROR_CODE } from '@shared/remote-error'
 import { workspaceRefKey } from '@shared/workspace-ref'
-import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { openFileTreeNode } from '../../components/sidebar/FileTree'
@@ -82,12 +81,6 @@ async function openTarget(workspace: Ref, target: string) {
     { type: 'file', name, path, extension: /\.[^.]+$/.exec(name)?.[0].toLowerCase() },
     workspace.path,
   )
-  if (target === studioHomeFile) {
-    const tabs = useTabStore.getState()
-    const tab = tabs.tabs.find((t) => t.id === tabs.activeTabId)
-    if (tab?.filePath === path && tab.type === 'editor')
-      tabs.setEditorPresentation(tab.id, 'source')
-  }
 }
 
 // WorkspaceHome keys this subtree by workspace and generation. Reloads within it can also race.

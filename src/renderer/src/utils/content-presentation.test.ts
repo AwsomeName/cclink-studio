@@ -46,5 +46,5 @@ it.each([
   expect(contentPresentation(remote)?.selected).toBe(format)
   expect(
     contentPresentation({ ...remote, remoteFile: { ...remote.remoteFile, line: 3 } })?.selected,
-  ).toBe('source')
+  ).toBe(format === 'markdown' ? 'markdown' : 'source')
 })

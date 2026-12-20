@@ -1288,94 +1288,108 @@ async function main() {
     return 'inline/display math stayed editable and survived save/reopen as plain text'
   })
 
-  await runCheck('markdown failures expose a fresh copyable diagnostic after reload', async () => {
-    await ensureSidebarVisible(page)
-    await clickByTitle(page, '文件')
-    const fileItem = page.locator('.file-tree-item.file', { hasText: 'blocked.md' }).first()
-    await fileItem.waitFor({ timeout: 10_000 })
-    await fileItem.evaluate((element) => element.click())
+  await runCheck(
+    'Markdown renders metadata and reports a failed save without switching modes',
+    async () => {
+      await ensureSidebarVisible(page)
+      await clickByTitle(page, '文件')
+      const fileItem = page.locator('.file-tree-item.file', { hasText: 'blocked.md' }).first()
+      await fileItem.waitFor({ timeout: 10_000 })
+      await fileItem.evaluate((element) => element.click())
 
-    const blocked = page.locator('.markdown-parse-blocked')
-    await blocked.waitFor({ timeout: 10_000 })
-    const reload = blocked.getByRole('button', { name: '重新载入磁盘版本' })
-    const copy = blocked.getByRole('button', { name: '复制诊断日志' })
-    await copy.waitFor({ timeout: 10_000 })
+      const editor = page
+        .locator('.tiptap[contenteditable=true]')
+        .filter({ hasText: 'Diagnostic fixture' })
+      await editor.locator('h1').waitFor()
+      assert(
+        (await editor.locator('.markdown-literal-block').textContent()).includes(
+          'title: Diagnostic fixture',
+        ),
+        'missing editable metadata',
+      )
+      // Simulate the strict reparse losing the heading. No test hooks in shipped code.
+      await editor.evaluate((element) => {
+        const parser = element.editor.markdown
+        const parse = parser.parse.bind(parser)
+        parser.parse = (text) => {
+          parser.parse = parse
+          return parse(text.replace('# Blocked', ''))
+        }
+      })
+      await editor.locator('h1').click()
+      await page.keyboard.press('End')
+      await page.keyboard.insertText(' edit')
+      await page.keyboard.press('ControlOrMeta+s')
+      const alert = page
+        .locator('.markdown-editor-wrapper [role=alert]')
+        .filter({ hasText: '草稿仍可编辑' })
+      await alert.getByRole('button', { name: '复制诊断日志' }).click()
+      const diagnostic = await page.evaluate(() => navigator.clipboard.readText())
+      assert(
+        diagnostic.includes('"reportType": "cclink-markdown-render-diagnostic"') &&
+          diagnostic.includes('"stage": "roundtrip"') &&
+          diagnostic.includes('"code": "structural-roundtrip-mismatch"'),
+        'missing current save diagnostic',
+      )
+      assert(await editor.isVisible(), 'failed save must leave the body editable')
 
-    const recheckLog = page.waitForEvent('console', {
-      predicate: (message) => message.text().includes('Markdown 预检查失败'),
-      timeout: 10_000,
-    })
-    await reload.click()
-    await recheckLog
-    await copy.click()
-    const diagnostic = await page.evaluate(() => navigator.clipboard.readText())
-    assert(
-      diagnostic.includes('"reportType": "cclink-markdown-render-diagnostic"'),
-      'copied Markdown diagnostic has the wrong report type',
-    )
-    assert(
-      diagnostic.includes('"trigger": "reload"') && diagnostic.includes('"reloadGeneration": 1'),
-      'copied Markdown diagnostic was stale after reload',
-    )
-    assert(
-      diagnostic.includes('"code": "unsupported-frontmatter"'),
-      'copied Markdown diagnostic omitted the blocking reason',
-    )
-
-    await page.locator('[data-agent-action="diagnostics"]:visible').click()
-    let agentDiagnostic = ''
-    const copyDeadline = Date.now() + 10_000
-    while (Date.now() < copyDeadline) {
-      agentDiagnostic = await page.evaluate(() => navigator.clipboard.readText())
-      if (
-        agentDiagnostic.startsWith('# CCLink Studio 完整诊断日志') &&
-        agentDiagnostic.includes('## Agent 与当前会话') &&
-        agentDiagnostic.includes('# CCLink Studio 诊断日志')
-      ) {
-        break
+      await page.locator('[data-agent-action="diagnostics"]:visible').click()
+      let agentDiagnostic = ''
+      const copyDeadline = Date.now() + 10_000
+      while (Date.now() < copyDeadline) {
+        agentDiagnostic = await page.evaluate(() => navigator.clipboard.readText())
+        if (
+          agentDiagnostic.startsWith('# CCLink Studio 完整诊断日志') &&
+          agentDiagnostic.includes('## Agent 与当前会话') &&
+          agentDiagnostic.includes('# CCLink Studio 诊断日志')
+        ) {
+          break
+        }
+        await page.waitForTimeout(50)
       }
-      await page.waitForTimeout(50)
-    }
-    assert(
-      agentDiagnostic.startsWith('# CCLink Studio 完整诊断日志') &&
-        agentDiagnostic.includes('## Agent 与当前会话') &&
-        agentDiagnostic.includes('# CCLink Studio 诊断日志'),
-      'Agent diagnostic button did not copy the unified report with the Agent section',
-    )
-    assert(
-      agentDiagnostic.includes('## Markdown') &&
-        agentDiagnostic.includes('"reportType": "cclink-markdown-render-diagnostic"') &&
-        agentDiagnostic.includes('## 界面近期框架日志') &&
-        agentDiagnostic.includes('## 主进程近期框架日志'),
-      'Agent diagnostic button omitted Markdown or framework logs',
-    )
+      assert(
+        agentDiagnostic.startsWith('# CCLink Studio 完整诊断日志') &&
+          agentDiagnostic.includes('## Agent 与当前会话') &&
+          agentDiagnostic.includes('# CCLink Studio 诊断日志'),
+        'Agent diagnostic button did not copy the unified report with the Agent section',
+      )
+      assert(
+        agentDiagnostic.includes('## Markdown') &&
+          agentDiagnostic.includes('"reportType": "cclink-markdown-render-diagnostic"') &&
+          agentDiagnostic.includes('## 界面近期框架日志') &&
+          agentDiagnostic.includes('## 主进程近期框架日志'),
+        'Agent diagnostic button omitted Markdown or framework logs',
+      )
 
-    const copyFramework = page.locator('.framework-diagnostics-status')
-    await copyFramework.waitFor({ timeout: 10_000 })
-    await copyFramework.click()
-    let frameworkDiagnostic = ''
-    const frameworkCopyDeadline = Date.now() + 10_000
-    while (Date.now() < frameworkCopyDeadline) {
-      frameworkDiagnostic = await page.evaluate(() => navigator.clipboard.readText())
-      if (frameworkDiagnostic.includes('# CCLink Studio 框架诊断日志')) break
-      await page.waitForTimeout(50)
-    }
-    assert(
-      frameworkDiagnostic.includes('# CCLink Studio 框架诊断日志'),
-      'status bar diagnostic button did not copy the framework report',
-    )
-    assert(
-      frameworkDiagnostic.includes('## Markdown 编辑器') &&
-        frameworkDiagnostic.includes('"reportType": "cclink-markdown-render-diagnostic"'),
-      'framework report omitted the active Markdown diagnostic',
-    )
-    assert(
-      frameworkDiagnostic.includes('## 界面近期框架日志') &&
-        frameworkDiagnostic.includes('## 主进程近期框架日志'),
-      'framework report omitted process logs',
-    )
-    return 'reload generated a fresh report and the Agent copy included framework diagnostics'
-  })
+      const copyFramework = page.locator('.framework-diagnostics-status')
+      await copyFramework.waitFor({ timeout: 10_000 })
+      await copyFramework.click()
+      let frameworkDiagnostic = ''
+      const frameworkCopyDeadline = Date.now() + 10_000
+      while (Date.now() < frameworkCopyDeadline) {
+        frameworkDiagnostic = await page.evaluate(() => navigator.clipboard.readText())
+        if (frameworkDiagnostic.includes('# CCLink Studio 框架诊断日志')) break
+        await page.waitForTimeout(50)
+      }
+      assert(
+        frameworkDiagnostic.includes('# CCLink Studio 框架诊断日志'),
+        'status bar diagnostic button did not copy the framework report',
+      )
+      assert(
+        frameworkDiagnostic.includes('## Markdown 编辑器') &&
+          frameworkDiagnostic.includes('"reportType": "cclink-markdown-render-diagnostic"'),
+        'framework report omitted the active Markdown diagnostic',
+      )
+      assert(
+        frameworkDiagnostic.includes('## 界面近期框架日志') &&
+          frameworkDiagnostic.includes('## 主进程近期框架日志'),
+        'framework report omitted process logs',
+      )
+      await alert.getByRole('button', { name: '重试保存' }).click()
+      await alert.waitFor({ state: 'detached' })
+      return 'editable metadata and guarded save with Markdown, Agent and framework diagnostics'
+    },
+  )
 
   await runCheck('browser tab is available from the workbench', async () => {
     await createFromTabMenu(page, '网页')

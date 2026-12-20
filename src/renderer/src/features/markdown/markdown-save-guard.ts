@@ -27,6 +27,12 @@ export function inspectMarkdownEditorBeforeSave(
     referenceSource,
     previewDraftDocument(editor)?.toJSON(),
   )
+  return inspectMarkdownBuffer(editor, markdown)
+}
+
+/** Recovered documents also need a durable verdict when an edit is followed by an
+ * immediate tab switch. Autosave can run after the editor itself is unmounted. */
+export function inspectMarkdownBuffer(editor: Editor, markdown: string): MarkdownSaveInspection {
   const analyze = editor.schema.nodes.markdownLiteralBlock
     ? analyzeEditableMarkdown
     : analyzeMarkdown
@@ -40,8 +46,24 @@ export function inspectMarkdownEditorBeforeSave(
   try {
     const reparsedDocument = parseMarkdownEditorDocument(editor, markdown)
     const reparsedMarkdown = serializeMarkdownEditorDocument(editor, markdown, reparsedDocument)
+    const result = analyze(markdown, reparsedMarkdown)
+    if (!result.safeToSave) {
+      const before = result.blocks
+      const after = analyze(reparsedMarkdown).blocks
+      const block = before.find((item, index) => {
+        const other = after[index]
+        return !other || (item.raw !== other.raw && !analyze(item.raw, other.raw).safeToSave)
+      })
+      if (block)
+        for (const diagnostic of result.diagnostics) {
+          if (diagnostic.severity === 'error' && !diagnostic.startLine) {
+            diagnostic.startLine = block.startLine
+            diagnostic.endLine = block.endLine
+          }
+        }
+    }
     return {
-      ...analyze(markdown, reparsedMarkdown),
+      ...result,
       markdown,
       reparsedMarkdown,
     }

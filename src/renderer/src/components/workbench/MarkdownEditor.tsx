@@ -1,13 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useEditor } from '@tiptap/react'
 import { macKeyboard } from '@shared/keybindings'
 import {
@@ -67,7 +58,10 @@ import {
 } from '../../features/markdown/markdown-editor-shortcuts'
 import { createMarkdownDiagnosticReport } from '../../features/markdown/markdown-diagnostic-report'
 import { serializeMarkdownEditorDocument } from '../../features/markdown/markdown-editor-document'
-import { inspectMarkdownEditorBeforeSave } from '../../features/markdown/markdown-save-guard'
+import {
+  inspectMarkdownEditorBeforeSave,
+  inspectMarkdownBuffer,
+} from '../../features/markdown/markdown-save-guard'
 import { MarkdownFindBar, useMarkdownFind } from '../../features/markdown/markdown-find-bar'
 import { registerEditorSaveGuard } from '../../features/editor-save-guard'
 import {
@@ -112,11 +106,7 @@ import {
   readMarkdownTableColumnWidths,
 } from '../../features/markdown/markdown-table-widths'
 import { getWorkspaceStateKey } from '../../utils/workspace-state'
-import {
-  EditorPersistenceStatus,
-  useEditorPersistenceStatus,
-} from '../../features/markdown/EditorPersistenceStatus'
-import { openAs } from './ContentPresentationBar'
+import { useEditorPersistenceStatus } from '../../features/markdown/EditorPersistenceStatus'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 
 import { MarkdownOutline } from '../../features/markdown/markdown-outline'
@@ -129,10 +119,6 @@ import {
 import { MarkdownClipboard, pasteFromMarkdownMenu } from '../../features/markdown/markdown-paste'
 import { MarkdownInput } from '../../features/markdown/markdown-input'
 import { MarkdownRecordDates } from '../../features/markdown/markdown-record-dates'
-
-const MarkdownSourcePane = lazy(async () => ({
-  default: (await import('../../features/markdown/markdown-source-pane')).MarkdownSourcePane,
-}))
 
 interface MarkdownEditorProps {
   filePath?: string
@@ -279,9 +265,7 @@ function MarkdownEditorSession({
   const [resourceInspection, setResourceInspection] = useState<FsMarkdownDocumentInspection | null>(
     null,
   )
-  const [parseBlockedReason, setParseBlockedReason] = useState<string | null>(null)
-  const embeddedSource = Boolean(compact && filePath && parseBlockedReason)
-  const [protectedPreviewAvailable, setProtectedPreviewAvailable] = useState(false)
+  const saveProblem = diagnostics.find((item) => item.severity === 'error')
   const [markdownDiagnosticLog, setMarkdownDiagnosticLog] = useState<string | null>(null)
   const [hydratedVersion, setHydratedVersion] = useState<string | null>(null)
   const [imageDraft, setImageDraft] = useState<ImageDraft | null>(null)
@@ -293,6 +277,7 @@ function MarkdownEditorSession({
   const loadedVersionRef = useRef<{ fileKey: string; version: string } | undefined>(undefined)
   const reloadGenerationRef = useRef(0)
   const hydratingRef = useRef(false)
+  const recoveredRef = useRef(false)
   const selectionMappingWarningRef = useRef<string | null>(null)
 
   useEffect(() => {
@@ -491,8 +476,11 @@ function MarkdownEditorSession({
           reference,
           previewDraftDocument(currentEditor)?.toJSON(),
         )
+        setMarkdownDiagnosticLog(null)
         useEditorStore.getState().updateContent(fileKeyRef.current, markdown)
-        const analysis = analyzeEditableMarkdown(markdown)
+        const analysis = recoveredRef.current
+          ? inspectMarkdownBuffer(currentEditor, markdown)
+          : analyzeEditableMarkdown(markdown)
         useEditorStore.getState().setDiagnostics(fileKeyRef.current, analysis.diagnostics)
       },
       onSelectionUpdate: () => {
@@ -519,7 +507,7 @@ function MarkdownEditorSession({
   } = find
 
   useEffect(() => {
-    if (!editor || embeddedSource) return
+    if (!editor) return
     return registerEditorSaveGuard(
       fileKey,
       () => {
@@ -527,6 +515,19 @@ function MarkdownEditorSession({
         const inspection = inspectMarkdownEditorBeforeSave(editor, current?.currentContent)
         useEditorStore.getState().setDiagnostics(fileKey, inspection.diagnostics)
         if (!inspection.safeToSave) {
+          setMarkdownDiagnosticLog(
+            createMarkdownDiagnosticReport({
+              filePath: filePathRef.current,
+              stage: 'roundtrip',
+              trigger: reloadGenerationRef.current > 0 ? 'reload' : 'open',
+              source: inspection.markdown,
+              diagnostics: inspection.diagnostics,
+              versionHash: current?.versionHash,
+              modifiedAt: current?.modifiedAt,
+              dirty: current?.dirty ?? false,
+              reloadGeneration: reloadGenerationRef.current,
+            }),
+          )
           throw new Error(
             inspection.diagnostics.find((diagnostic) => diagnostic.severity === 'error')?.message ??
               '当前 Markdown 无法安全保存',
@@ -535,14 +536,7 @@ function MarkdownEditorSession({
       },
       () => imageQueue.current,
     )
-  }, [editor, fileKey, embeddedSource])
-
-  // Source tabs persist the user-edited buffer directly. A stale rich-parser diagnostic
-  // belongs to the inactive rich view, including after a disk reload.
-  useEffect(() => {
-    if (embeddedSource && fileState?.diagnostics?.length)
-      useEditorStore.getState().setDiagnostics(fileKey, [])
-  }, [embeddedSource, fileKey, fileState?.diagnostics])
+  }, [editor, fileKey])
 
   const currentWysiwygSelection = useCallback((): MarkdownSourceRange | null => {
     if (!editor) return null
@@ -599,7 +593,7 @@ function MarkdownEditorSession({
   }, [editor])
 
   useEffect(() => {
-    if (!editor || embeddedSource) return
+    if (!editor) return
     return registerEditorContextSurface(
       tabId,
       {
@@ -701,7 +695,6 @@ function MarkdownEditorSession({
     currentWysiwygSelection,
     showToast,
     editor,
-    embeddedSource,
     embedded,
     openFind,
     openLinkEditor,
@@ -803,8 +796,6 @@ function MarkdownEditorSession({
       ) === fileState.currentContent
     ) {
       loadedVersionRef.current = { fileKey, version }
-      setParseBlockedReason(null)
-      setProtectedPreviewAvailable(false)
       setMarkdownDiagnosticLog(null)
       setHydratedVersion(version)
       setMarkdownEditorEditable(editor, true)
@@ -813,42 +804,11 @@ function MarkdownEditorSession({
     discardPreviewDraft(editor)
     loadedVersionRef.current = { fileKey, version }
     setHydratedVersion(null)
-    setParseBlockedReason(null)
-    setProtectedPreviewAvailable(false)
     setMarkdownEditorEditable(editor, false)
-    const analysis = analyzeEditableMarkdown(fileState.currentContent)
-    const initialDiagnostics = analysis.diagnostics
-    useEditorStore.getState().setDiagnostics(fileKey, initialDiagnostics)
-    if (!analysis.safeToEdit) {
-      const reason =
-        initialDiagnostics.find((diagnostic) => diagnostic.severity === 'error')?.message ??
-        '当前文件包含暂不支持的 Markdown 语法'
-      setParseBlockedReason(reason)
-      setProtectedPreviewAvailable(false)
-      const report = createMarkdownDiagnosticReport({
-        filePath,
-        stage: 'preflight',
-        trigger: reloadGenerationRef.current > 0 ? 'reload' : 'open',
-        source: fileState.currentContent,
-        diagnostics: initialDiagnostics,
-        versionHash: fileState.versionHash,
-        modifiedAt: fileState.modifiedAt,
-        dirty: fileState.dirty,
-        reloadGeneration: reloadGenerationRef.current,
-      })
-      setMarkdownDiagnosticLog(report)
-      setHydratedVersion(version)
-      console.error('[MarkdownEditor] Markdown 预检查失败\n' + report)
-      return
-    }
-
-    // savedContent 是旧的磁盘基线，草稿中的结构变化本来就可能与它不同。
-    // 安全性应由下方的 currentContent -> serialized 回转检查判断。
     hydratingRef.current = true
-    let serialized = ''
+    let recovered: MarkdownDiagnostic[] = []
     try {
-      // Opening a file is the starting point for undo, including a cut immediately after load.
-      loadMarkdownDocument(editor, fileState.currentContent)
+      recovered = loadMarkdownDocument(editor, fileState.currentContent)
       // A freshly hydrated disk document owns a new undo/redo history. The
       // equal-content save acknowledgement above keeps the live plugin state.
       resetMarkdownUndoHistory(editor)
@@ -858,82 +818,44 @@ function MarkdownEditorSession({
       if (applyMarkdownTableColumnWidths(widthTransaction, rememberedWidths)) {
         editor.view.dispatch(widthTransaction.setMeta('addToHistory', false))
       }
-      serialized = serializeMarkdownEditorDocument(editor, fileState.currentContent)
-    } catch (error) {
-      const parserDiagnostics: MarkdownDiagnostic[] = [
-        {
-          code: 'parser-runtime-error',
-          severity: 'error',
-          message: `Markdown 解析器运行失败：${error instanceof Error ? error.message : String(error)}`,
-        },
-      ]
-      const reason = parserDiagnostics[0].message
-      useEditorStore.getState().setDiagnostics(fileKey, parserDiagnostics)
-      setParseBlockedReason(reason)
-      setProtectedPreviewAvailable(false)
-      const report = createMarkdownDiagnosticReport({
-        filePath,
-        stage: 'hydrate',
-        trigger: reloadGenerationRef.current > 0 ? 'reload' : 'open',
-        source: fileState.currentContent,
-        diagnostics: parserDiagnostics,
-        versionHash: fileState.versionHash,
-        modifiedAt: fileState.modifiedAt,
-        dirty: fileState.dirty,
-        reloadGeneration: reloadGenerationRef.current,
-        editorJson: editor.getJSON(),
-        error,
-      })
-      setMarkdownDiagnosticLog(report)
-      setHydratedVersion(version)
-      console.error('[MarkdownEditor] Markdown 解析器运行失败\n' + report)
-      return
     } finally {
       hydratingRef.current = false
     }
-    const roundTrip = analyzeEditableMarkdown(fileState.currentContent, serialized)
-    useEditorStore.getState().setDiagnostics(fileKey, roundTrip.diagnostics)
-    if (!roundTrip.safeToSave) {
-      const reason =
-        roundTrip.diagnostics.find((diagnostic) => diagnostic.severity === 'error')?.message ??
-        'Markdown 解析结果不安全'
-      setParseBlockedReason(reason)
-      setProtectedPreviewAvailable(true)
-      const report = createMarkdownDiagnosticReport({
-        filePath,
-        stage: 'roundtrip',
-        trigger: reloadGenerationRef.current > 0 ? 'reload' : 'open',
-        source: fileState.currentContent,
-        serialized,
-        diagnostics: roundTrip.diagnostics,
-        versionHash: fileState.versionHash,
-        modifiedAt: fileState.modifiedAt,
-        dirty: fileState.dirty,
-        reloadGeneration: reloadGenerationRef.current,
-        editorJson: editor.getJSON(),
-      })
-      setMarkdownDiagnosticLog(report)
-      setHydratedVersion(version)
-      console.error('[MarkdownEditor] Markdown 往返检查失败\n' + report)
-    } else {
-      const targetHeading = initialFocusHeadingRef.current
-      if (
-        targetHeading &&
-        consumedInitialFocusKeyRef.current !== fileKey &&
-        !userInteractedRef.current &&
-        !editor.view.hasFocus()
-      ) {
-        consumedInitialFocusKeyRef.current = fileKey
-        if (placeCaretUnderSectionHeading(editor, targetHeading)) {
-          pendingInitialFocusVersionRef.current = version
-        }
-      }
-      setParseBlockedReason(null)
-      setProtectedPreviewAvailable(false)
-      setMarkdownDiagnosticLog(null)
-      setHydratedVersion(version)
-      setMarkdownEditorEditable(editor, true)
+    recoveredRef.current = recovered.length > 0
+    if (recoveredRef.current && fileState.dirty) {
+      const inspection = inspectMarkdownBuffer(editor, fileState.currentContent)
+      if (!inspection.safeToSave) recovered = inspection.diagnostics
     }
+    useEditorStore.getState().setDiagnostics(fileKey, recovered)
+    setMarkdownDiagnosticLog(
+      recovered.length
+        ? createMarkdownDiagnosticReport({
+            filePath,
+            stage: 'hydrate',
+            trigger: reloadGenerationRef.current > 0 ? 'reload' : 'open',
+            source: fileState.currentContent,
+            diagnostics: recovered,
+            versionHash: fileState.versionHash,
+            modifiedAt: fileState.modifiedAt,
+            dirty: fileState.dirty,
+            reloadGeneration: reloadGenerationRef.current,
+          })
+        : null,
+    )
+    const targetHeading = initialFocusHeadingRef.current
+    if (
+      targetHeading &&
+      consumedInitialFocusKeyRef.current !== fileKey &&
+      !userInteractedRef.current &&
+      !editor.view.hasFocus()
+    ) {
+      consumedInitialFocusKeyRef.current = fileKey
+      if (placeCaretUnderSectionHeading(editor, targetHeading)) {
+        pendingInitialFocusVersionRef.current = version
+      }
+    }
+    setHydratedVersion(version)
+    setMarkdownEditorEditable(editor, true)
   }, [
     editor,
     fileKey,
@@ -945,23 +867,6 @@ function MarkdownEditorSession({
     filePath,
     hydratedVersion,
   ])
-
-  useEffect(() => {
-    if (!editor) return
-    setMarkdownEditorEditable(editor, !parseBlockedReason)
-  }, [editor, parseBlockedReason])
-  // Content the rich editor cannot round-trip opens in source mode instead of
-  // being refused, so the user can still edit the original Markdown (my-space design §8).
-  const switchedToSourceRef = useRef(false)
-  useEffect(() => {
-    if (!parseBlockedReason || switchedToSourceRef.current) return
-    // Scoped to diary projects; other Studio documents keep their protected preview.
-    if (useWorkspaceStore.getState().settingsSnapshot?.settings.type !== 'diary') return
-    const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
-    if (!tab) return
-    switchedToSourceRef.current = true
-    openAs(tab, 'source')
-  }, [parseBlockedReason, tabId])
 
   useEffect(() => {
     if (!filePath) return
@@ -1402,7 +1307,6 @@ function MarkdownEditorSession({
     if (
       !filePath &&
       !embedded &&
-      !parseBlockedReason &&
       consumedInitialFocusKeyRef.current !== fileKey &&
       useTabStore.getState().activeTabId === tabId
     ) {
@@ -1427,16 +1331,7 @@ function MarkdownEditorSession({
       editor.view.focus()
     }
     onInitialFocusAppliedRef.current?.()
-  }, [
-    editor,
-    hydrationPending,
-    hydratedVersion,
-    fileKey,
-    filePath,
-    tabId,
-    embedded,
-    parseBlockedReason,
-  ])
+  }, [editor, hydrationPending, hydratedVersion, fileKey, filePath, tabId, embedded])
 
   if (fileState?.loading || !fileState) {
     return (
@@ -1462,79 +1357,82 @@ function MarkdownEditorSession({
         userInteractedRef.current = true
       }}
     >
-      {embeddedSource ? (
-        <div className="editor-toolbar compact">
-          {toolbarLead}
-          <span className="toolbar-file-name muted">源码模式</span>
-          {toolbarExtra}
-          <button
-            type="button"
-            title="保存"
-            aria-label="保存"
-            onClick={() => void handleSave()}
-            disabled={fileState.saving}
-          >
-            {fileState.dirty ? '保存·' : '保存'}
+      <EditorToolbar
+        tabId={tabId}
+        compact={compact}
+        extra={
+          <>
+            {editor && !hydrationPending && (
+              <button
+                type="button"
+                title="大纲"
+                aria-label="大纲"
+                aria-expanded={outlineOpen}
+                onClick={() => setOutlineOpen(!outlineOpen)}
+              >
+                大纲
+              </button>
+            )}
+            {toolbarExtra}
+          </>
+        }
+        lead={toolbarLead}
+        editor={hydrationPending ? null : editor}
+        filePath={filePath}
+        dirty={dirty}
+        saving={fileState.saving}
+        persistenceStatus={persistenceStatus}
+        diagnosticsCount={diagnostics.length}
+        find={
+          compact
+            ? undefined
+            : {
+                open: findOpen,
+                query: findQuery,
+                matchCount: findMatches.length,
+                activeIndex: activeFindIndex,
+                inputRef: findInputRef,
+                onOpen: openFind,
+                onClose: closeFind,
+                onQueryChange: setFindQuery,
+                onMove: moveFindSelection,
+              }
+        }
+        onCopyDiagnostics={() => void handleCopyDiagnosticLog()}
+        onSave={() => void handleSave()}
+        onSaveAs={ownsTab && filePath ? () => void handleSaveAs() : undefined}
+        onInsertLink={handleInsertLink}
+        onInsertImage={() => void handleInsertImage()}
+        onInsertTable={handleInsertTable}
+        onEditImage={handleEditImage}
+      />
+      {compact && findOpen && <MarkdownFindBar find={find} />}
+      {saveProblem && (
+        <div className="markdown-conflict-banner" role="alert">
+          <span>{saveProblem.message} 草稿仍可编辑。</span>
+          {saveProblem.startLine && editor && scrollContainer && (
+            <button
+              type="button"
+              onClick={() =>
+                revealReadingLine(
+                  scrollContainer,
+                  editor.view.dom,
+                  fileState.currentContent,
+                  saveProblem.startLine!,
+                )
+              }
+            >
+              定位到第 {saveProblem.startLine} 行
+            </button>
+          )}
+          <button type="button" onClick={() => void handleCopyDiagnosticLog()}>
+            复制诊断日志
+          </button>
+          <button type="button" onClick={() => void handleSave()}>
+            重试保存
           </button>
         </div>
-      ) : (
-        <EditorToolbar
-          tabId={tabId}
-          compact={compact}
-          extra={
-            <>
-              {editor &&
-                !hydrationPending &&
-                (!parseBlockedReason || protectedPreviewAvailable) && (
-                  <button
-                    type="button"
-                    title="大纲"
-                    aria-label="大纲"
-                    aria-expanded={outlineOpen}
-                    onClick={() => setOutlineOpen(!outlineOpen)}
-                  >
-                    大纲
-                  </button>
-                )}
-              {toolbarExtra}
-            </>
-          }
-          lead={toolbarLead}
-          editor={parseBlockedReason || hydrationPending ? null : editor}
-          filePath={filePath}
-          dirty={dirty}
-          saving={fileState.saving}
-          persistenceStatus={persistenceStatus}
-          diagnosticsCount={diagnostics.length}
-          find={
-            compact
-              ? undefined
-              : {
-                  open: findOpen,
-                  query: findQuery,
-                  matchCount: findMatches.length,
-                  activeIndex: activeFindIndex,
-                  inputRef: findInputRef,
-                  onOpen: openFind,
-                  onClose: closeFind,
-                  onQueryChange: setFindQuery,
-                  onMove: moveFindSelection,
-                }
-          }
-          onCopyDiagnostics={() => void handleCopyDiagnosticLog()}
-          onSave={() => void handleSave()}
-          onSaveAs={ownsTab && filePath ? () => void handleSaveAs() : undefined}
-          onInsertLink={handleInsertLink}
-          onInsertImage={() => void handleInsertImage()}
-          onInsertTable={handleInsertTable}
-          onEditImage={handleEditImage}
-        />
       )}
-      {embeddedSource && (
-        <EditorPersistenceStatus fileKey={fileKey} onSave={() => void handleSave()} />
-      )}
-      {compact && findOpen && !embeddedSource && <MarkdownFindBar find={find} />}
-
       {fileState.externalContent !== undefined && (
         <div className="markdown-conflict-banner">
           <div>
@@ -1571,45 +1469,19 @@ function MarkdownEditorSession({
             retryLabel="重试"
             onRetry={filePath ? () => void useEditorStore.getState().openFile(filePath) : undefined}
           />
-        ) : embeddedSource && filePath ? (
-          <Suspense fallback={<div className="editor-loading">正在打开源码…</div>}>
-            <MarkdownSourcePane
-              filePath={filePath}
-              tabId={tabId}
-              embedded
-              onSave={handleSave}
-              onRecordDateClick={onRecordDateClick}
-            />
-          </Suspense>
         ) : hydrationPending ? (
           <div className="editor-loading">正在渲染 Markdown...</div>
-        ) : parseBlockedReason && !protectedPreviewAvailable ? (
-          <div className="markdown-parse-blocked">
-            <strong>文档未被改写</strong>
-            <span>{parseBlockedReason}</span>
-            {filePath && (
-              <button type="button" onClick={() => void handleReload()}>
-                重新载入磁盘版本
-              </button>
-            )}
-            {markdownDiagnosticLog && (
-              <button type="button" onClick={() => void handleCopyDiagnosticLog()}>
-                复制诊断日志
-              </button>
-            )}
-          </div>
         ) : (
           <MarkdownDocumentView
             editor={editor}
             ref={attachScrollContainer}
-            protectedView={Boolean(parseBlockedReason)}
             onScroll={handleEditorScroll}
             onWheelCapture={cancelScrollRestoration}
             onTouchStartCapture={cancelScrollRestoration}
             onPointerDownCapture={cancelScrollRestoration}
             onKeyDownCapture={cancelScrollRestoration}
           >
-            {editor && scrollContainer && !parseBlockedReason && (
+            {editor && scrollContainer && (
               <MarkdownTableControls
                 editor={editor}
                 container={scrollContainer}
