@@ -44,7 +44,7 @@ export async function openHttpUrlInNewBrowserTab(input: {
   const sourceWorkspaceRef: WorkspaceRef =
     sourceTab?.workspaceRef ?? useWorkspaceStore.getState().activeWorkspaceRef
 
-  if (input.sourceTabId && !sourceTab) return false
+  if (input.sourceTabId && (!sourceTab || sourceTab.tabScope !== tabState.tabScope)) return false
   if (
     workspaceRefKey(sourceWorkspaceRef) !==
     workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)

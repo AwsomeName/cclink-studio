@@ -77,6 +77,7 @@ export function openBrowserTabIds(tabs: readonly Tab[], workspaceKey: string | n
       .filter(
         (tab) =>
           tab.type === 'browser' &&
+          tab.tabScope === undefined &&
           (tab.workspaceRef ? workspaceRefKey(tab.workspaceRef) : null) === workspaceKey,
       )
       .map((tab) => tab.id),

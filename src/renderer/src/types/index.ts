@@ -43,6 +43,7 @@ export type ActivityPanel =
 
 /** Workbench Tab 类型 */
 export type TabType =
+  | 'project-hub'
   | 'workspace-apps'
   | 'workspace-services'
   | 'workspace-frontend'
@@ -179,6 +180,9 @@ export interface Tab {
   editorPresentation?: 'markdown' | 'source'
   id: string
   type: TabType
+  /** Transient workbench surface. The workspace still owns login and runtime bindings. */
+  tabScope?: string
+  hubPath?: string[]
   title: string
   icon: string
   /** 固定标签排在前面，批量关闭时保留；随所属工作空间恢复。 */

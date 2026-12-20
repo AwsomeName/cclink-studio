@@ -12,6 +12,7 @@ import { useToastStore } from '../components/common/Toast'
 import {
   adoptRequestedBrowserPopup,
   closeRuntimeBrowserTab,
+  mountBrowserContextToAgent,
   openRequestedBrowserTab,
 } from './use-browser-open-requests'
 
@@ -577,7 +578,61 @@ describe('openRequestedBrowserTab', () => {
   })
 })
 
+describe('browser context and project management', () => {
+  it('never forwards a research page or a delayed selection to the underlying project', () => {
+    const store = useTabStore.getState()
+    store.selectScope('hub:one')
+    store.openTab({ type: 'browser', title: 'repo', icon: 'B', workspaceRef })
+    const request = {
+      tabId: store.getActiveTab()!.id,
+      profileId: null,
+      workspaceKey: workspaceRef.path,
+      source: 'selection' as const,
+      pageUrl: 'https://example.com/',
+      text: 'research',
+    }
+    mountBrowserContextToAgent(request)
+    expect(useToastStore.getState().message).toContain('仅支持文字提问')
+    store.selectScope()
+    mountBrowserContextToAgent(request)
+    expect(useToastStore.getState().message).toContain('网页目标已切换')
+  })
+})
+
 describe('browser popup projection', () => {
+  it('keeps a delayed popup with its originating hub tab without taking over the project', async () => {
+    const store = useTabStore.getState()
+    store.openTab({ type: 'editor', title: 'note', icon: '📄' })
+    const original = store.getActiveTab()
+    store.selectScope('hub:one')
+    store.openTab({
+      type: 'browser',
+      title: 'repo',
+      icon: 'B',
+      workspaceRef,
+      browserProfile: 'web-draft',
+      webResourceDraftRef: { draftId: 'draft' },
+    })
+    const source = store.getActiveTab()!
+    const pending = adoptRequestedBrowserPopup({
+      tabId: 'hub-popup',
+      sourceTabId: source.id,
+      url: 'https://example.com/login',
+      workspaceKey: workspaceRef.path,
+      profileId: 'web-draft',
+      disposition: 'foreground-tab',
+      activate: true,
+    })
+    store.selectScope()
+    await expect(pending).resolves.toBe(true)
+    expect(store.getActiveTab()).toBe(original)
+    expect(useTabStore.getState().tabs.find((tab) => tab.id === 'hub-popup')).toMatchObject({
+      tabScope: 'hub:one',
+      browserProfile: 'web-draft',
+      webResourceDraftRef: { draftId: 'draft' },
+    })
+  })
+
   it('inherits the source account draft so saving never replaces the logged-in Profile', async () => {
     useTabStore.setState({
       tabs: [

@@ -6,7 +6,7 @@ import { persistConversationWorkspaceByKey, useAgentStore } from '../stores/agen
 import { openBrowserTabIds } from '../features/agent-conversations/tab-mounts'
 import { useBrowserStore } from '../stores/browser-store'
 import { persistEditorDrafts, useEditorStore } from '../stores/editor-store'
-import { belongsToWorkspace, useTabStore } from '../stores/tab-store'
+import { belongsToWorkspace, useTabStore, workspaceSelection } from '../stores/tab-store'
 import { RECENTLY_CLOSED_SECTION } from '../features/tab-recovery/recently-closed-model'
 import { hydrateRecentlyClosedTabs } from '../features/tab-recovery/recently-closed-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
@@ -184,9 +184,10 @@ export async function persistRuntimeSections(
     Object.entries(useBrowserStore.getState().tabs).filter(([tabId]) => browserTabIds.has(tabId)),
   )
   const browserBookmarks = useBrowserStore.getState().bookmarks
+  const selected = workspaceSelection(tabState)
   const activeTabId =
-    tabState.activeTabId && workspaceTabs.some((tab) => tab.id === tabState.activeTabId)
-      ? tabState.activeTabId
+    selected && workspaceTabs.some((tab) => tab.id === selected)
+      ? selected
       : (workspaceTabs[0]?.id ?? null)
 
   const writes = [

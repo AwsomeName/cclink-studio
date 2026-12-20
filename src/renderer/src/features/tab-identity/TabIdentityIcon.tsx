@@ -74,6 +74,7 @@ export function TabTypeIcon({ tab }: { tab: Tab }): React.ReactElement {
       return <IconPaintbrush size={16} />
     case 'company-accounts':
       return <IconDollar size={16} />
+    case 'project-hub':
     case 'company-workspace':
       return <IconProjects size={16} />
     default:

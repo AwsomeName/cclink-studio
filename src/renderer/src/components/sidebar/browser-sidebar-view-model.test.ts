@@ -16,6 +16,14 @@ const tabs: Tab[] = [
   { id: 'b-1', type: 'browser', title: 'B1', icon: 'B', workspaceRef: projectB },
   { id: 'a-file', type: 'editor', title: 'File', icon: 'F', workspaceRef: projectA },
   { id: 'a-2', type: 'browser', title: 'A2', icon: 'B', workspaceRef: projectA },
+  {
+    id: 'hub',
+    type: 'browser',
+    title: 'repo',
+    icon: 'B',
+    workspaceRef: projectA,
+    tabScope: 'hub:one',
+  },
   { id: 'legacy', type: 'browser', title: 'Legacy', icon: 'B' },
 ]
 

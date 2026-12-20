@@ -29,7 +29,7 @@ export function openResolvedWebResourceTab(
     const existing = store.tabs.find(
       (tab) =>
         tab.type === 'browser' &&
-        belongsToWorkspace(tab, workspaceRefKey(workspaceRef)) &&
+        belongsToWorkspace(tab, workspaceRefKey(workspaceRef), store.tabScope) &&
         tab.webResourceRef?.accountId === descriptor.webResourceRef.accountId &&
         tab.browserProfile === descriptor.browserProfileId &&
         tab.initialUrl === descriptor.entryUrl,
@@ -60,10 +60,12 @@ export async function resolveAndOpenWebResourceTab(
   workspaceRef: WorkspaceRef,
   options?: { matchEntry: boolean },
 ): Promise<string> {
+  const scope = useTabStore.getState().tabScope
   const result = await window.cclinkStudio.webResources.resolveLaunch({
     workspaceRef,
     accountId,
   })
+  if (scope !== useTabStore.getState().tabScope) throw new Error('来源页面已切换')
   if (!result.success) throw new Error(result.error.message)
   return openResolvedWebResourceTab(result.data, workspaceRef, undefined, options?.matchEntry)
 }

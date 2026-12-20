@@ -23,7 +23,8 @@ const REMOTE_REASON = '远程会话暂不支持挂载本地标签'
 function targetTab(context?: CommandContext): Tab | null {
   const target = context?.target
   if (target?.kind !== 'tab') return null
-  return useTabStore.getState().tabs.find((tab) => tab.id === target.tabId) ?? null
+  const { tabs, tabScope } = useTabStore.getState()
+  return tabs.find((tab) => tab.id === target.tabId && tab.tabScope === tabScope) ?? null
 }
 
 const canMount = (context?: CommandContext): boolean => {
@@ -86,6 +87,7 @@ async function sendTab(tab: Tab, conversationId: string): Promise<void> {
 function requireTab(context?: CommandContext): Tab {
   const tab = targetTab(context)
   if (!tab) throw new StaleContextTargetError('标签页已不存在')
+  if (!tabResourceCandidate(tab)) throw new StaleContextTargetError('这个标签不能发送到会话')
   return tab
 }
 

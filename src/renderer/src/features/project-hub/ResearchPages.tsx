@@ -8,32 +8,13 @@ import {
   IconClipboard,
 } from '../../components/common/Icons'
 import { dateTime, openChange } from './board-model'
-import { reviewLabel, simpleName, type Research, type Family } from './research-model'
+import { pageName, reviewLabel, simpleName, type Research, type Family } from './research-model'
 import { visit } from './navigation'
 import { Projects, ProjectList } from './ProjectCards'
 import { ChangeRow, FilePreview, HubDetails, Marketing } from './HubDetails'
 import { useHub } from './hub-context'
 import { Records } from './Records'
 
-const labels: Record<string, string> = {
-  home: '研发总览',
-  projects: '研发项目',
-  products: '产品矩阵',
-  daily: '研发日报',
-  plans: '研发计划',
-  changes: '跨项目变更',
-  contracts: '接口契约',
-  knowledge: '研发知识库',
-  repos: 'Git 仓库',
-  history: 'Git 历史',
-  marketing: '市场宣发',
-}
-export function pageName(r: Research, route: string) {
-  const id = route.slice(route.indexOf(':') + 1)
-  if (route.startsWith('product:')) return r.groups.find((g) => g.id === id)?.name ?? id
-  if (route.startsWith('project:')) return r.projects.find((p) => p.id === id)?.name ?? id
-  return labels[route] ?? simpleName(id)
-}
 function attention(r: Research, hidden: (p: Research['projects'][number]) => boolean) {
   const list: { label: string; name: string; text: string; route: string }[] = []
   for (const g of r.groups) {

@@ -1,13 +1,14 @@
 import { attachRight, useReviewPanels } from './features/work-task/custom/mode-library'
 import { useWorkspaceMemory } from './features/workspace-open/use-workspace-memory'
 import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
+import { runNewConversationCommand } from './features/agent-conversations/project-conversations'
 import { useStore } from 'zustand'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { workspaceRefKey } from '../../shared/workspace-ref'
 import { useCommandStore, useFsStore, useTabStore, useUIStore, useWorkspaceStore } from './stores'
 import { useThemeStore } from './stores/theme-store'
 import { openWorkspaceSettings } from './features/workspace-open/WorkspaceSettingsForm'
-import { isProjectNavPanel } from './stores/ui-store'
+import { currentSidebarPanel, isProjectNavPanel } from './stores/ui-store'
 import { ActivityBar } from './components/activity-bar/ActivityBar'
 import { Sidebar } from './components/sidebar/Sidebar'
 import { Workbench } from './components/workbench/Workbench'
@@ -15,7 +16,6 @@ import { SpaceAgentPanel, useSpacePanel } from './features/personal-app/SpaceAge
 import { AgentWorkspace } from './components/agent-panel/agent-workspace'
 import { StatusBar } from './components/status-bar/StatusBar'
 import { ResizeHandle, type PanelResizeEnd } from './components/common/ResizeHandle'
-import { useToastStore } from './components/common/Toast'
 import {
   IconClose,
   IconConversation,
@@ -64,8 +64,8 @@ import { CclinkAccountEntry } from './features/cclink-remote/CclinkAccountEntry'
 import { BotTopbarActions, showBotList } from './features/owner/bot-topbar-actions'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
 import { HubAgent } from './features/project-hub/HubAgent'
-import { HubProvider } from './features/project-hub/hub-context'
-import { ProjectHub, HubSidebar } from './features/project-hub/ProjectHub'
+import { HubProvider, useHub } from './features/project-hub/hub-context'
+import { HubTools, HubSidebarContent } from './features/project-hub/ProjectHub'
 import {
   createWechatConnection,
   WechatConnectionContext,
@@ -88,6 +88,87 @@ import './features/workspace-open/diary-files.css'
 import { EditorDraftFailureBanner } from './features/markdown/EditorPersistenceStatus'
 import { useReminderNavigation } from './features/reminders/reminder-navigation'
 
+function WorkspaceSidebar({
+  inHub,
+  revealChatLayout,
+  projectSettingsActive,
+  settingsDisabled,
+}: {
+  inHub: boolean
+  revealChatLayout: () => void
+  projectSettingsActive: boolean
+  settingsDisabled: boolean
+}) {
+  const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const diary = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type === 'diary')
+  const visible = useUIStore((s) => s.sidebarVisible)
+  const panel = useUIStore((s) => currentSidebarPanel(s, inHub))
+  const { source, setShow, sourcesPath, path } = useHub()
+  const hubSource = inHub ? source : undefined
+  const subPanel = !isProjectNavPanel(panel)
+  const hasPanel = inHub || subPanel
+  const settingsActive = inHub ? sourcesPath === path : projectSettingsActive
+  return (
+    <>
+      {visible && (
+        <ActivityBar
+          className={inHub ? 'hub-tools' : undefined}
+          role={inHub ? 'navigation' : undefined}
+          aria-label={inHub ? '项目管理工具' : undefined}
+        >
+          {inHub ? <HubTools /> : null}
+        </ActivityBar>
+      )}
+      {hasPanel && (
+        <section
+          className={inHub ? 'activity-panel hub-sidebar-content' : 'activity-panel'}
+          data-panel={panel}
+          aria-label={inHub ? '研发导览' : '当前子面板'}
+        >
+          {subPanel && (
+            <button
+              type="button"
+              className="activity-panel-close"
+              aria-label="关闭面板"
+              title="关闭面板"
+              onClick={() => useUIStore.getState().showProjectNav(inHub)}
+            >
+              <IconClose size={14} />
+            </button>
+          )}
+          {inHub ? <HubSidebarContent /> : <Sidebar />}
+        </section>
+      )}
+      {(!inHub || (hubSource && workspace.kind !== 'remote')) && (
+        <ProjectSessionsDock
+          key={JSON.stringify([workspaceRefKey(workspace), hubSource])}
+          workspace={workspace}
+          hubSource={hubSource}
+          hasPanel={hasPanel}
+          defaultExpanded={!diary || hasPanel}
+          revealChatLayout={revealChatLayout}
+        />
+      )}
+      {(inHub || workspace.kind === 'local') && (
+        <footer className="project-sidebar-footer">
+          <button
+            type="button"
+            className={`activity-bar-icon ${settingsActive ? 'active' : ''}`}
+            aria-current={settingsActive ? 'page' : undefined}
+            disabled={!inHub && settingsDisabled}
+            title={hubSource}
+            onClick={inHub ? () => setShow(true) : openWorkspaceSettings}
+          >
+            <IconSettings size={18} />
+            项目设置
+            {hubSource && <small className="hub-nav-count">{hubSource.split('/').at(-1)}</small>}
+          </button>
+        </footer>
+      )}
+    </>
+  )
+}
+
 /** 主布局。 */
 function MainLayout(): React.ReactElement {
   useReminderNavigation()
@@ -97,7 +178,7 @@ function MainLayout(): React.ReactElement {
   const workspaceReady = useWorkspaceBootstrap()
   useComponentSetupOnboarding(workspaceReady)
   useWorkspaceStateFlush()
-  const activePanel = useUIStore((s) => s.activePanel)
+  const activePanel = useUIStore((s) => currentSidebarPanel(s, inHub))
   const sidebarVisible = useUIStore((s) => s.sidebarVisible)
   const agentPanelMode = useUIStore((s) => s.agentPanelMode)
   const sidebarWidth = useUIStore((s) => s.sidebarWidth)
@@ -128,9 +209,9 @@ function MainLayout(): React.ReactElement {
   const showNavigation = isProjectNavPanel(activePanel)
   // 顶栏「项目导览」三态：在导览时收起，在子面板时返回导览，收着时展开。
   const projectNavLabel =
-    sidebarVisible && (inHub || (appPage === 'workbench' && showNavigation))
+    sidebarVisible && (inHub || appPage === 'workbench') && showNavigation
       ? '收起项目导览'
-      : appPage === 'workbench' && sidebarVisible
+      : (inHub || appPage === 'workbench') && sidebarVisible
         ? '返回项目导览'
         : '展开项目导览'
   useEffect(() => {
@@ -171,17 +252,15 @@ function MainLayout(): React.ReactElement {
   const listVisible = agentPanelVisible && agentContentMode === 'list'
   const chatVisible = agentPanelVisible && agentContentMode === 'chat'
   // 中间入口背后有打开的 Tab（如「专注 Agent 对话」）时，开关键照样能收起、回到工作台。
-  const agentCollapsible = !agentInCenter || tabs.length > 0
+  const agentCollapsible = !agentInCenter || tabs.some((tab) => tab.tabScope === undefined)
   const otherConversationsWaiting = useOtherConversationsWaiting()
   function revealChatLayout(): void {
-    if (inHub) return
     const { tabs, activeTabId, setTabLayout } = useTabStore.getState()
     if (activeTabId && tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout === 'focus')
       setTabLayout(activeTabId, 'standard')
   }
   /** 顶栏开关键收起右栏后，当前 Tab 记为专注布局，切回该 Tab 时不被 TabBar 重新展开。 */
   function syncCollapsedTabLayout(): void {
-    if (inHub) return
     const { activeTabId, setTabLayout } = useTabStore.getState()
     if (activeTabId && useUIStore.getState().agentPanelMode === 'hidden')
       setTabLayout(activeTabId, 'focus')
@@ -224,6 +303,7 @@ function MainLayout(): React.ReactElement {
           resizeStartRef.current &&
           (state.sidebarVisible !== previous.sidebarVisible ||
             state.activePanel !== previous.activePanel ||
+            state.hubPanel !== previous.hubPanel ||
             state.agentPanelMode !== previous.agentPanelMode ||
             state.sidebarWidth !== previous.sidebarWidth ||
             state.agentPanelWidth !== previous.agentPanelWidth ||
@@ -241,7 +321,7 @@ function MainLayout(): React.ReactElement {
   useRegisterContextActions()
   useConversationSelectionMenu()
   const shortcutHelp = useShortcutRouter()
-  const inlineShortcutHelp = !inHub && activeTab?.type === 'browser' && !agentInCenter
+  const inlineShortcutHelp = activeTab?.type === 'browser' && !agentInCenter
   useBrowserFindBridge()
   useMainProcessEvents()
   useEditorAgentRequests()
@@ -262,7 +342,12 @@ function MainLayout(): React.ReactElement {
   useAgentWebResourceLaunchRequests(workspaceReady)
   useBrowserEvents()
   useBrowserViewLifecycle(
-    inHub || inWechat || agentInCenter || floatingSurfaceOpen || panelResizing || contextMenuOpen
+    workbenchCovered ||
+      inHub !== (activeTab?.tabScope !== undefined) ||
+      agentInCenter ||
+      floatingSurfaceOpen ||
+      panelResizing ||
+      contextMenuOpen
       ? undefined
       : activeTab,
     tabs,
@@ -383,11 +468,7 @@ function MainLayout(): React.ReactElement {
             type="button"
             data-project-nav-button
             className={`app-topbar-icon ${projectNavLabel === '收起项目导览' ? 'active' : ''}`}
-            onClick={() =>
-              inHub
-                ? useUIStore.getState().toggleSidebar()
-                : useUIStore.getState().toggleProjectNav()
-            }
+            onClick={() => useUIStore.getState().toggleProjectNav(inHub)}
             title={projectNavLabel}
             aria-label={projectNavLabel}
             aria-pressed={projectNavLabel === '收起项目导览'}
@@ -435,9 +516,7 @@ function MainLayout(): React.ReactElement {
               }
               onClick={() => {
                 revealChatLayout()
-                useUIStore
-                  .getState()
-                  .toggleAgentSessions(inHub || useTabStore.getState().tabs.length > 0)
+                useUIStore.getState().toggleAgentSessions(agentCollapsible)
                 syncCollapsedTabLayout()
               }}
             >
@@ -454,9 +533,7 @@ function MainLayout(): React.ReactElement {
               aria-label={chatVisible && agentCollapsible ? '收起对话面板' : '当前对话'}
               onClick={() => {
                 revealChatLayout()
-                useUIStore
-                  .getState()
-                  .toggleAgentChat(inHub || useTabStore.getState().tabs.length > 0)
+                useUIStore.getState().toggleAgentChat(agentCollapsible)
                 syncCollapsedTabLayout()
               }}
             >
@@ -468,19 +545,7 @@ function MainLayout(): React.ReactElement {
               className="app-topbar-icon app-topbar-new"
               title="新建项目会话"
               aria-label="新建项目会话"
-              onClick={async () => {
-                revealChatLayout()
-                const result = await executeCommand('agent.newConversation', {
-                  source: 'toolbar',
-                  target: {
-                    kind: 'layout',
-                    workspaceKey: workspaceRefKey(activeWorkspaceRef),
-                    area: 'agent',
-                  },
-                })
-                if (!result.ok)
-                  useToastStore.getState().show(result.message ?? '新建项目会话失败', 'error')
-              }}
+              onClick={() => void runNewConversationCommand(activeWorkspaceRef, revealChatLayout)}
             >
               <IconPlus size={14} />
             </button>
@@ -556,13 +621,10 @@ function MainLayout(): React.ReactElement {
         )}
       </WechatConnectionContext.Provider>
       <HubProvider active={inHub}>
-        <div
-          className={inHub ? 'main-area hub-active' : 'main-area'}
-          style={workbenchCovered ? { display: 'none' } : undefined}
-        >
+        <div className="main-area" style={workbenchCovered ? { display: 'none' } : undefined}>
           <div
             id="workspace-sidebar"
-            className={`workspace-sidebar-shell ${sidebarContentVisible ? '' : 'collapsed'}`}
+            className={`workspace-sidebar-shell ${inHub ? 'hub-sidebar' : ''} ${sidebarContentVisible ? '' : 'collapsed'}`}
             inert={!sidebarContentVisible}
             style={{
               display: 'flex',
@@ -576,52 +638,12 @@ function MainLayout(): React.ReactElement {
             <ErrorBoundary
               fallback={(e, retry) => <PanelErrorFallback error={e} retry={retry} title="侧栏" />}
             >
-              {inHub ? (
-                <HubSidebar />
-              ) : (
-                <>
-                  {sidebarContentVisible && <ActivityBar />}
-                  {!showNavigation && (
-                    <section
-                      className="activity-panel"
-                      data-panel={activePanel}
-                      aria-label="当前子面板"
-                    >
-                      <button
-                        type="button"
-                        className="activity-panel-close"
-                        aria-label="关闭面板"
-                        title="关闭面板"
-                        onClick={() => useUIStore.getState().showProjectNav()}
-                      >
-                        <IconClose size={14} />
-                      </button>
-                      <Sidebar />
-                    </section>
-                  )}
-                  <ProjectSessionsDock
-                    key={workspaceRefKey(activeWorkspaceRef)}
-                    workspace={activeWorkspaceRef}
-                    hasPanel={!showNavigation}
-                    defaultExpanded={diaryWorkspaceType !== 'diary' || !showNavigation}
-                    revealChatLayout={revealChatLayout}
-                  />
-                  {activeWorkspaceRef.kind === 'local' && (
-                    <footer className="project-sidebar-footer">
-                      <button
-                        type="button"
-                        className={`activity-bar-icon ${projectSettingsActive ? 'active' : ''}`}
-                        aria-current={projectSettingsActive ? 'page' : undefined}
-                        disabled={workspaceLoading || workspacePicking || workspaceSwitching}
-                        onClick={openWorkspaceSettings}
-                      >
-                        <IconSettings size={18} />
-                        项目设置
-                      </button>
-                    </footer>
-                  )}
-                </>
-              )}
+              <WorkspaceSidebar
+                inHub={inHub}
+                revealChatLayout={revealChatLayout}
+                projectSettingsActive={projectSettingsActive}
+                settingsDisabled={workspaceLoading || workspacePicking || workspaceSwitching}
+              />
             </ErrorBoundary>
           </div>
 
@@ -635,15 +657,6 @@ function MainLayout(): React.ReactElement {
             />
           )}
 
-          {inHub && (
-            <ErrorBoundary
-              fallback={(e, retry) => (
-                <PanelErrorFallback error={e} retry={retry} title="项目管理" />
-              )}
-            >
-              <ProjectHub />
-            </ErrorBoundary>
-          )}
           {agentInCenter ? (
             <div className="agent-panel-center-shell">
               <ErrorBoundary
@@ -690,19 +703,19 @@ function MainLayout(): React.ReactElement {
                   <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
                 )}
               >
-                <HubAgent active={inHub}>
-                  {!inHub && reviewOwner && activeTab?.id === reviewOwner ? (
-                    <div ref={attachRight} style={{ height: '100%', width: '100%', minWidth: 0 }} />
-                  ) : !inHub &&
-                    spacePanel &&
-                    (spacePanel.custom || activeTab?.settingsSection === 'personalization') &&
-                    activeWorkspaceRef.kind === 'local' &&
-                    activeWorkspaceRef.path === spacePanel.workspacePath ? (
-                    <SpaceAgentPanel panel={spacePanel} />
-                  ) : (
-                    <AgentWorkspace />
-                  )}
-                </HubAgent>
+                {!inHub && reviewOwner && activeTab?.id === reviewOwner ? (
+                  <div ref={attachRight} style={{ height: '100%', width: '100%', minWidth: 0 }} />
+                ) : !inHub &&
+                  spacePanel &&
+                  (spacePanel.custom || activeTab?.settingsSection === 'personalization') &&
+                  activeWorkspaceRef.kind === 'local' &&
+                  activeWorkspaceRef.path === spacePanel.workspacePath ? (
+                  <SpaceAgentPanel panel={spacePanel} />
+                ) : (
+                  <HubAgent active={inHub}>
+                    {(header) => <AgentWorkspace chatHeader={header} />}
+                  </HubAgent>
+                )}
               </ErrorBoundary>
             )}
           </div>

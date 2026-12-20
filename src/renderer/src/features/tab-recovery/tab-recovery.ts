@@ -143,6 +143,14 @@ function activeTabId(): string | null {
   return useTabStore.getState().activeTabId
 }
 
+function currentWorkspace(workspaceRef: WorkspaceRef): boolean {
+  return (
+    useTabStore.getState().tabScope === undefined &&
+    workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) ===
+      workspaceRefKey(workspaceRef)
+  )
+}
+
 async function openBrowserEntry(
   entry: ClosedTabEntry,
   context: RestoreContext,
@@ -184,11 +192,7 @@ async function openBrowserEntry(
       )
         return null
     }
-    if (
-      workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !==
-      workspaceRefKey(workspaceRef)
-    )
-      return null
+    if (!currentWorkspace(workspaceRef)) return null
     tabStore.openTab({
       ...common,
       browserProfile: entry.browserProfile,
@@ -234,7 +238,7 @@ function openSnapshotEntry(entry: ClosedTabEntry, context: RestoreContext): stri
 
 async function openEntry(entry: ClosedTabEntry, context: RestoreContext): Promise<string | null> {
   const key = workspaceRefKey(context.workspaceRef)
-  const isCurrent = () => workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) === key
+  const isCurrent = () => currentWorkspace(context.workspaceRef)
   if (
     !isCurrent() ||
     !tabMatchesWorkspace(
@@ -280,6 +284,7 @@ export async function restoreClosedBatch(
   const batch = store.batches.find((candidate) => candidate.id === batchId)
   const workspaceRef = useWorkspaceStore.getState().activeWorkspaceRef
   if (
+    useTabStore.getState().tabScope !== undefined ||
     !batch ||
     workspaceRef.kind !== 'local' ||
     workspaceRefKey(workspaceRef) !== store.workspaceKey
@@ -320,11 +325,7 @@ async function restoreEntries(
     if (entry.tabType !== 'browser') consumed.add(entry.id)
     try {
       const tabId = await openEntry(entry, context)
-      if (
-        workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !==
-        workspaceRefKey(workspaceRef)
-      )
-        return { restored: reopened.size, missing }
+      if (!currentWorkspace(workspaceRef)) return { restored: reopened.size, missing }
       if (!tabId) {
         missing += 1
         continue
@@ -371,5 +372,9 @@ export async function reopenLastClosedTabs(): Promise<RestoreResult> {
 export function hasRecentlyClosedTabs(): boolean {
   const store = useRecentlyClosedStore.getState()
   const workspaceRef = useWorkspaceStore.getState().activeWorkspaceRef
-  return store.batches.length > 0 && workspaceRefKey(workspaceRef) === store.workspaceKey
+  return (
+    useTabStore.getState().tabScope === undefined &&
+    store.batches.length > 0 &&
+    workspaceRefKey(workspaceRef) === store.workspaceKey
+  )
 }

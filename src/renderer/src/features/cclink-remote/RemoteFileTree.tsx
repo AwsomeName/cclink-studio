@@ -15,7 +15,6 @@ import type { RemoteDiagnosticReport } from '@shared/remote-protocol'
 import { createRemoteMutationIdentity } from '@shared/remote-mutation-identity'
 import { remoteFileTabWithin } from '../../stores/tab-store'
 import { useCclinkStore, useTabStore } from '../../stores'
-import { IconRefresh } from '../../components/common/Icons'
 import { FileTreeIcons, getFileIcon } from '../../components/sidebar/file-tree-icons'
 import {
   clearRemoteFileDraftPaths,
@@ -283,22 +282,13 @@ export function RemoteFileTree({
         className="file-tree-toolbar"
         title={`${workspaceRef.endpointName || (workspaceRef.transport === 'codexhost' ? 'CodexHost' : 'CCLink')} · ${workspaceRef.path}`}
       >
-        <FileTreeHeading />
-        {readOnly && (
-          <span className="remote-tree-readonly" title="修改文件请在会话里让 AI 执行">
-            只读
-          </span>
-        )}
-        <button
-          className="file-tree-toolbar-btn"
-          type="button"
-          title="刷新文件树"
-          aria-label="刷新文件树"
-          disabled={loading}
-          onClick={() => void loadRoot()}
-        >
-          <IconRefresh size={13} />
-        </button>
+        <FileTreeHeading busy={loading} onRefresh={() => void loadRoot()}>
+          {readOnly && (
+            <span className="remote-tree-readonly" title="修改文件请在会话里让 AI 执行">
+              只读
+            </span>
+          )}
+        </FileTreeHeading>
         <button
           className="file-tree-toolbar-btn remote-tree-diagnose"
           type="button"

@@ -380,6 +380,7 @@ function ProjectSidebarContent({
   }
   const projectTabs = tabs.filter(
     (tab) =>
+      tab.tabScope === undefined &&
       (tab.type !== 'settings' ||
         tab.settingsSection === 'workspace' ||
         tab.settingsSection === 'personalization') &&

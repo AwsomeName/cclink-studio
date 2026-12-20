@@ -2,6 +2,8 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
+import { useAppPageStore } from '../../stores/app-page-store'
+import { ensureProjectConversation, selectedProjectConversation } from './project-conversations'
 import { localWorkspaceRef } from '@shared/workspace-ref'
 import { useToastStore } from '../../components/common/Toast'
 import { openProjectConversation, projectConversationGroups } from './local-session-sidebar'
@@ -24,6 +26,7 @@ const session = (id: string, updatedAt: number, changes: Partial<AgentConversati
 
 afterEach(() => {
   useAgentStore.setState(initial, true)
+  useAppPageStore.setState(useAppPageStore.getInitialState(), true)
   vi.restoreAllMocks()
 })
 
@@ -157,6 +160,57 @@ describe('project session dock', () => {
     expect(collapsed).not.toContain('dock-session-list')
   })
 
+  it('selects the same chat for both sidebars and citations without borrowing another source', () => {
+    const original = ensureProjectConversation(workspace)
+    const first = ensureProjectConversation(workspace, 'first')
+    const second = ensureProjectConversation(workspace, 'second')
+    expect(first).not.toBe(second)
+    expect(
+      selectedProjectConversation(useAgentStore.getState(), workspace, 'first'),
+    ).toBeUndefined()
+    expect(ensureProjectConversation(workspace, 'first')).toBe(first)
+    expect(ensureProjectConversation(workspace)).toBe(original)
+    expect(selectedProjectConversation(useAgentStore.getState(), workspace, 'first')?.id).toBe(
+      first,
+    )
+    expect(
+      selectedProjectConversation(useAgentStore.getState(), localWorkspaceRef('/other'), 'first'),
+    ).toBeUndefined()
+  })
+
+  it('resumes the most recently updated open research conversation when selection is lost', () => {
+    const runtime = { ...base.runtime, workspaceRef: workspace }
+    const data = { hubSource: 'source', runtime }
+    const sessions = [
+      session('recent-edit', 40, { ...data, createdAt: 1 }),
+      session('recent-start', 30, { ...data, createdAt: 2 }),
+      session('archived', 50, { ...data, archivedAt: 50 }),
+    ]
+    useAgentStore.setState({
+      selectedHubConversationId: null,
+      conversationOrder: sessions.map((c) => c.id),
+      conversations: Object.fromEntries(sessions.map((c) => [c.id, c])),
+    })
+    expect(ensureProjectConversation(workspace, 'source')).toBe('recent-edit')
+    expect(useAgentStore.getState().conversationOrder).toHaveLength(3)
+  })
+  it('does not reveal an archived session after switching hub sources', async () => {
+    const archived = session('archive', 3, { archivedAt: 2, hubSource: 'first' })
+    useAppPageStore.setState({ page: 'project-hub', hubSource: 'first' })
+    const reveal = vi.fn()
+    const restore = vi.fn(async () => {
+      useAppPageStore.setState({ hubSource: 'second' })
+      useAgentStore.setState({
+        selectedHubConversationId: archived.id,
+        conversations: { [archived.id]: { ...archived, archivedAt: null } },
+      })
+    })
+    useAgentStore.setState({ restoreArchivedConversation: restore })
+    await openProjectConversation(archived, reveal)
+    expect(restore).toHaveBeenCalledOnce()
+    expect(reveal).not.toHaveBeenCalled()
+  })
+
   it('waits for archive restore and leaves the current view intact on failure', async () => {
     const conversation = session('archive', 3, { archivedAt: 2 })
     const reveal = vi.fn()
@@ -165,7 +219,13 @@ describe('project session dock', () => {
       .fn()
       .mockRejectedValueOnce(new Error('写入失败'))
       .mockImplementationOnce(async () => {
-        useAgentStore.setState({ activeConversationId: conversation.id })
+        useAgentStore.setState((state) => ({
+          activeConversationId: conversation.id,
+          conversations: {
+            ...state.conversations,
+            [conversation.id]: { ...conversation, archivedAt: null },
+          },
+        }))
       })
     useAgentStore.setState({ restoreArchivedConversation: restore })
     await openProjectConversation(conversation, reveal)

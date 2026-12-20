@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { workspaceRefKey, type RemoteWorkspaceRef, type WorkspaceRef } from '@shared/workspace-ref'
-import { useAgentStore, useCommandStore, useUIStore } from '../../stores'
+import type { RemoteWorkspaceRef, WorkspaceRef } from '@shared/workspace-ref'
+import { useAgentStore, useUIStore } from '../../stores'
 import type { AgentConversationState } from '../../stores/agent-store'
 import { MIN_LEFT_SESSIONS_HEIGHT, UI_DEFAULTS } from '../../stores/ui-store'
 import {
@@ -9,14 +9,12 @@ import {
   IconPlus,
   IconSearch,
 } from '../../components/common/Icons'
-import { useToastStore } from '../../components/common/Toast'
 import {
   conversationActivityBadge,
   conversationRowActions,
   type SessionRowActions,
   matchesConversationSearch,
   openProjectConversation,
-  projectConversationGroups,
   SESSION_ACTIVITY_LABELS,
 } from './local-session-sidebar'
 import { formatRelativeSessionTime } from './session-sidebar-primitives'
@@ -26,6 +24,7 @@ import {
   LoadMoreSessions,
   useCodexHostSessionRows,
 } from '../codexhost-workspace/codexhost-session-list'
+import { runNewConversationCommand, useProjectSessions } from './project-conversations'
 import './project-sessions-dock.css'
 
 type Badge = ReturnType<typeof conversationActivityBadge>
@@ -130,14 +129,7 @@ export function ProjectSessionsDock({
   const [previewHeight, setPreviewHeight] = useState<number | null>(null)
   const section = useRef<HTMLElement>(null)
   const drag = useRef<{ y: number; height: number; max: number } | null>(null)
-  const newConversation = async () => {
-    revealChatLayout()
-    const result = await useCommandStore.getState().executeCommand('agent.newConversation', {
-      source: 'toolbar',
-      target: { kind: 'layout', workspaceKey: workspaceRefKey(workspace), area: 'agent' },
-    })
-    if (!result.ok) useToastStore.getState().show(result.message ?? '新建项目会话失败', 'error')
-  }
+  const newConversation = () => runNewConversationCommand(workspace, revealChatLayout)
   const heading = (count?: number) => (
     <button
       type="button"
@@ -178,9 +170,7 @@ export function ProjectSessionsDock({
             if (e.button !== 0 || !section.current || !section.current.parentElement) return
             e.preventDefault()
             const actual = section.current.offsetHeight
-            const upper = section.current.parentElement.querySelector(
-              '.activity-panel, .hub-sidebar',
-            )
+            const upper = section.current.parentElement.querySelector('.activity-panel')
             drag.current = {
               y: e.clientY,
               height: actual,
@@ -284,16 +274,7 @@ function LocalDockContent({
   revealChatLayout: () => void
 }): React.ReactElement {
   const [recovering, setRecovering] = useState(false)
-  const conversations = useAgentStore((s) => s.conversations)
-  const order = useAgentStore((s) => s.conversationOrder)
-  const activeId = useAgentStore((s) =>
-    hubSource ? s.selectedHubConversationId : s.activeConversationId,
-  )
-  const pending = useAgentStore((s) => s.pendingConfirmations)
-  const groups = useMemo(
-    () => projectConversationGroups(order, conversations, workspace, hubSource),
-    [order, conversations, workspace, hubSource],
-  )
+  const { groups, activeId, pending } = useProjectSessions(workspace, hubSource)
   const current = useMemo(() => sortedSessionRows(groups.current, pending), [groups, pending])
   const { expanded } = frame
   const closed = useMemo(

@@ -14,7 +14,7 @@ import {
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
 import type { FileTreeNode } from '../../stores/fs-store'
-import { IconFolder, IconFile, IconPlus, IconRefresh } from '../common/Icons'
+import { IconFolder, IconFile, IconPlus } from '../common/Icons'
 import { getFileIcon } from './file-tree-icons'
 import { FileTreeRow } from './file-tree-row'
 import { getTabTypeForFile } from '../../utils/model-files'
@@ -379,14 +379,7 @@ export function FileTree({ children }: { children?: React.ReactNode }): React.Re
       }}
     >
       <div className="file-tree-toolbar">
-        <FileTreeHeading />
-        <button
-          className="file-tree-toolbar-btn"
-          onClick={() => void refreshWorkspace()}
-          title="刷新文件树"
-        >
-          <IconRefresh size={13} />
-        </button>
+        <FileTreeHeading onRefresh={() => void refreshWorkspace()} />
         <button
           className="file-tree-toolbar-btn"
           onClick={() => startCreatingEntry('new-file')}

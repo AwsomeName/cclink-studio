@@ -27,7 +27,8 @@ import type { MenuContribution } from '../menu-contribution-registry'
 
 function currentTabs() {
   const key = workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
-  return useTabStore.getState().tabs.filter((tab) => belongsToWorkspace(tab, key))
+  const { tabs, tabScope } = useTabStore.getState()
+  return tabs.filter((tab) => belongsToWorkspace(tab, key, tabScope))
 }
 
 function tabIdFromContext(context?: CommandContext): string | null {

@@ -10,7 +10,9 @@ export function openResearchBoard() {
 }
 
 export async function visit(url: string, title: string) {
-  const ok = await openHttpUrlInNewBrowserTab({ url, title }).catch(() => false)
-  if (ok) useAppPageStore.getState().showWorkbench()
-  else useToastStore.getState().show('未能打开链接，请检查工作台浏览器。', 'error')
+  try {
+    await openHttpUrlInNewBrowserTab({ url, title })
+  } catch {
+    useToastStore.getState().show('未打开网页', 'error')
+  }
 }

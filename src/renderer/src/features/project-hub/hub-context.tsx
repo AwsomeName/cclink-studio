@@ -9,11 +9,14 @@ import {
   type ReactNode,
 } from 'react'
 import { offlineHubSnapshot, type HubAction, type HubOverview } from '@shared/project-hub'
+import { workspaceRefKey } from '@shared/workspace-ref'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
-import { fileOwner, type SidebarMode, type FileTarget, type FileScope } from './hub-files'
+import { fileOwner, type FileTarget, type FileScope } from './hub-files'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useToastStore } from '../../components/common/Toast'
-import { buildResearch, changePath, type Member } from './research-model'
+import { pageName, buildResearch, changePath, type Member } from './research-model'
 import type { ProjectCategory } from './project-filters'
 
 function readHidden(key: string): Record<string, boolean> {
@@ -60,10 +63,17 @@ function useHubState(active: boolean) {
     (pending === 'read' && !!data?.repository) ||
     (pending !== null && typeof pending === 'object')
   const [error, setError] = useState('')
-  const [show, setShow] = useState(false)
-  const [path, setPath] = useState(['home'])
+  const [sourcesPath, setSourcesPath] = useState<string[]>()
+  const activePath = useTabStore((s) => s.tabs.find((t) => t.id === s.activeTabId)?.hubPath)
+  const lastPage = useRef(['home'])
+  const path = activePath ?? lastPage.current
+  const scrollPositions = useRef(new WeakMap<string[], number>())
+  useLayoutEffect(() => {
+    if (activePath) lastPage.current = activePath
+  }, [activePath])
   const [scope, setScope] = useState('auto')
-  const [mode, setMode] = useState<SidebarMode>('projects')
+  const mode = useUIStore((s) => s.hubPanel)
+  const setMode = useUIStore((s) => s.setHubPanel)
   const [fileScope, setFileScope] = useState<FileScope>('all')
   const [target, setTarget] = useState<FileTarget>()
   const [reveal, setReveal] = useState<{ path: string }>()
@@ -75,6 +85,19 @@ function useHubState(active: boolean) {
   const [focus, setFocus] = useState<ProjectFocus>('项目概览')
   const request = useRef(0)
   const source = data?.repository ?? data?.directory
+  const workspace = useWorkspaceStore((s) => workspaceRefKey(s.activeWorkspaceRef))
+  // Switch the shared Workbench synchronously, before the next openTab in the same event.
+  useLayoutEffect(() => {
+    const key = 'hub:' + JSON.stringify([workspace, source])
+    const sync = () =>
+      useTabStore
+        .getState()
+        .selectScope(useAppPageStore.getState().page === 'project-hub' ? key : undefined)
+    sync()
+    return useAppPageStore.subscribe((state, previous) => {
+      if (state.page !== previous.page) sync()
+    })
+  }, [workspace, source])
   useLayoutEffect(() => {
     if (!active || !source) return
     useAppPageStore.setState({ hubSource: source })
@@ -99,13 +122,23 @@ function useHubState(active: boolean) {
   const personal = useMemo(() => readHidden(key), [key, revision])
   const hidden = (p: Member) => p.archived || personal[p.id] === true
   function navigate(next: string[]) {
-    setPath(next)
+    const route = next.at(-1)!
+    useTabStore.getState().openTab({
+      type: route === 'home' ? 'workspace-home' : 'project-hub',
+      title: research ? pageName(research, route) : '研发总览',
+      icon: '⌂',
+      hubPath: next,
+    })
     setTarget(undefined)
-    setShow(false)
+    setSourcesPath(undefined)
+  }
+  function setShow(visible: boolean) {
+    if (visible && !activePath) navigate(path)
+    setSourcesPath(visible ? useTabStore.getState().getActiveTab()?.hubPath : undefined)
   }
   const route = path.at(-1)!
   useLayoutEffect(() => {
-    if (!research) return
+    if (!research || !activePath) return
     const valid = path.filter((entry) => {
       const id = entry.slice(entry.indexOf(':') + 1)
       if (entry.startsWith('product:')) return research.groups.some((g) => g.id === id)
@@ -115,12 +148,14 @@ function useHubState(active: boolean) {
       return true
     })
     if (valid.length === path.length) return
-    setPath(valid.length ? valid : ['home'])
+    const removed = useTabStore.getState().getActiveTab()
+    if (removed?.hubPath !== path) return
+    navigate(valid.length ? valid : ['home'])
     if (valid.at(-1) !== route) {
-      setTarget(undefined)
+      useTabStore.getState().closeTab(removed.id)
       useToastStore.getState().show('当前内容已移除，已返回上级页面。', 'info')
     }
-  }, [research, path, route])
+  }, [research, path, route, activePath])
   const origin = path.findLast((x) => !x.startsWith('file:') && !x.startsWith('change:'))
   const currentId = origin?.startsWith('project:')
     ? origin.slice(8)
@@ -235,7 +270,7 @@ function useHubState(active: boolean) {
       }
       if (action === 'choose' || typeof action === 'object') {
         navigate(['home'])
-        setMode('projects')
+        setMode('workspace-home')
         setFileScope('all')
         setReveal(undefined)
         setScope('auto')
@@ -276,7 +311,8 @@ function useHubState(active: boolean) {
     back,
     path,
     route,
-    show,
+    scrollPositions,
+    sourcesPath,
     setShow,
     scope,
     setScope,
@@ -309,6 +345,12 @@ const Context = createContext<ReturnType<typeof useHubState> | null>(null)
 export function HubProvider({ active, children }: { active: boolean; children: ReactNode }) {
   const state = useHubState(active)
   return <Context.Provider value={state}>{children}</Context.Provider>
+}
+export function HubPage({ path, children }: { path: string[]; children: ReactNode }) {
+  const state = useHub()
+  return (
+    <Context.Provider value={{ ...state, path, route: path.at(-1)! }}>{children}</Context.Provider>
+  )
 }
 export function useHub() {
   const hub = useContext(Context)

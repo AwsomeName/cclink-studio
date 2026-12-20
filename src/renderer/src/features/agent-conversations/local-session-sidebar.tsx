@@ -1,3 +1,12 @@
+import {
+  useProjectSessions,
+  selectedProjectConversation,
+  type WorkspaceConversationGroups,
+} from './project-conversations'
+export {
+  projectConversationGroups,
+  type WorkspaceConversationGroups,
+} from './project-conversations'
 import { useState } from 'react'
 import type { WorkspaceRef } from '../../../../shared/workspace-ref'
 import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace-ref'
@@ -45,58 +54,14 @@ export function conversationActivityBadge(
   return null
 }
 
-export interface WorkspaceConversationGroups {
-  current: AgentConversationState[]
-  closed: AgentConversationState[]
-}
-
-export function projectConversationGroups(
-  conversationOrder: ReturnType<typeof useAgentStore.getState>['conversationOrder'],
-  conversations: ReturnType<typeof useAgentStore.getState>['conversations'],
-  workspaceRef: WorkspaceRef,
-  hubSource?: string,
-): WorkspaceConversationGroups {
-  const activeWorkspaceKey = workspaceRefKey(workspaceRef)
-  const ordered = conversationOrder
-    .flatMap((id, orderIndex) => {
-      const conversation = conversations[id]
-      return conversation && !isOwnerConversationId(id) ? [{ conversation, orderIndex }] : []
-    })
-    .sort(
-      (a, b) => b.conversation.createdAt - a.conversation.createdAt || b.orderIndex - a.orderIndex,
-    )
-    .map(({ conversation }) => conversation)
-
-  const scoped = ordered.filter(
-    (conversation) =>
-      conversationWorkspaceKey(conversation) === activeWorkspaceKey &&
-      (conversation.hubSource ?? undefined) === hubSource,
-  )
-  return {
-    current: scoped.filter((conversation) => !conversation.archivedAt),
-    closed: scoped.filter((conversation) => conversation.archivedAt),
-  }
-}
-
 /** 右栏收起时，「会话列表」按钮上的小圆点：本项目别的对话在等确认或在运行。 */
 export function useOtherConversationsWaiting(): boolean {
   const workspace = useWorkspaceStore((state) => state.activeWorkspaceRef)
-  const conversations = useAgentStore((state) => state.conversations)
-  const order = useAgentStore((state) => state.conversationOrder)
   const inHub = useAppPageStore((state) => state.page === 'project-hub')
   const source = useAppPageStore((state) => state.hubSource)
-  const activeId = useAgentStore((state) =>
-    inHub ? state.selectedHubConversationId : state.activeConversationId,
-  )
-  const pending = useAgentStore((state) => state.pendingConfirmations)
-  if (inHub && !source) return false
-  const groups = projectConversationGroups(
-    order,
-    conversations,
-    workspace,
-    inHub ? source : undefined,
-  )
-  const byStatus = conversationsByActivity(groups.current, activeId ?? '', pending)
+  const { groups, activeId, pending } = useProjectSessions(workspace, inHub ? source : undefined)
+  if (inHub && (!source || workspace.kind === 'remote')) return false
+  const byStatus = conversationsByActivity(groups.current, activeId, pending)
   return byStatus['待确认'].length + byStatus['运行中'].length > 0
 }
 
@@ -126,7 +91,13 @@ export async function openProjectConversation(
   revealConversation: () => void,
 ): Promise<void> {
   const target = captureActiveWorkspaceTarget()
+  const source = () => {
+    const { page, hubSource } = useAppPageStore.getState()
+    return page === 'project-hub' ? (hubSource ?? null) : undefined
+  }
+  const sameSource = () => source() === (conversation.hubSource ?? undefined)
   if (
+    !sameSource() ||
     isOwnerConversationId(conversation.id) ||
     workspaceRefKey(target.ref) !== conversationWorkspaceKey(conversation)
   )
@@ -157,10 +128,13 @@ export async function openProjectConversation(
   }
   trace('selection-result')
   if (
+    !sameSource() ||
     !isWorkspaceTargetCurrent(target) ||
-    (conversation.hubSource
-      ? useAgentStore.getState().selectedHubConversationId
-      : useAgentStore.getState().activeConversationId) !== conversation.id
+    selectedProjectConversation(
+      useAgentStore.getState(),
+      target.ref,
+      conversation.hubSource ?? undefined,
+    )?.id !== conversation.id
   )
     return
   revealConversation()

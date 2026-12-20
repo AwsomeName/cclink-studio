@@ -1,8 +1,10 @@
+import { useAppPageStore } from '../../stores/app-page-store'
+import { visit } from '../project-hub/navigation'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { globalWorkspaceRef, localWorkspaceRef } from '@shared/workspace-ref'
 import { useBrowserStore } from '../../stores/browser-store'
-import { useTabStore } from '../../stores/tab-store'
+import { useTabStore, workspaceSelection } from '../../stores/tab-store'
 import {
   ensureBrowserTabBinding,
   openDefaultBrowserTab,
@@ -30,7 +32,8 @@ beforeEach(() => {
       workspaceState: { setSection: vi.fn().mockResolvedValue({ success: true }) },
     },
   })
-  useTabStore.setState({ tabs: [], activeTabId: null })
+  useTabStore.setState(useTabStore.getInitialState(), true)
+  useAppPageStore.getState().showWorkbench()
   useBrowserStore.setState({ tabs: {} })
 })
 
@@ -166,6 +169,68 @@ describe('same-site login reuse', () => {
         webResourceRef: { accountId: 'saved-id' },
         webResourceDraftRef: undefined,
       })
+  })
+  it('keeps project management links in the current strip while sharing the site account', async () => {
+    resolveSiteLogin.mockResolvedValue(saved)
+    const original = await openDefaultBrowserTab(workspaceRef, { initialUrl: url })
+    const store = useTabStore.getState()
+    useAppPageStore.getState().openProjectHub()
+    store.selectScope('hub:one')
+    const home = store.getActiveTab()!
+    store.openTab({
+      type: 'project-hub',
+      title: '详情',
+      icon: '⌂',
+      hubPath: ['home', 'project:demo'],
+    })
+    const detail = store.getActiveTab()!
+    await visit(url, '仓库')
+    const web = store.getActiveTab()!
+    expect(web).toMatchObject({
+      type: 'browser',
+      tabScope: 'hub:one',
+      workspaceRef,
+      browserProfile: 'saved-profile',
+      webResourceRef: { accountId: 'saved-id' },
+    })
+    expect(useAppPageStore.getState().page).toBe('project-hub')
+    expect(workspaceSelection(useTabStore.getState())).toBe(original.tabId)
+    store.activateTab(original.tabId)
+    expect(store.getActiveTab()).toBe(web)
+    store.selectScope('hub:two')
+    expect(store.getActiveTab()?.id).not.toBe(home.id)
+    store.selectScope('hub:one')
+    expect(store.getActiveTab()).toBe(web)
+    store.closeTab(web.id)
+    expect(store.getActiveTab()).toBe(detail)
+    store.closeTab(detail.id)
+    expect(store.getActiveTab()).toBe(home)
+    store.selectScope()
+    expect(store.getActiveTab()?.id).toBe(original.tabId)
+    expect(beginDraft).not.toHaveBeenCalled()
+  })
+  it('discards late site choices after returning from project management', async () => {
+    const store = useTabStore.getState()
+    store.selectScope('hub:one')
+    const showMessageBox = vi.fn().mockImplementation(async () => {
+      store.selectScope()
+      return { response: 0 }
+    })
+    Object.assign(window.cclinkStudio, { dialog: { showMessageBox } })
+    resolveSiteLogin
+      .mockResolvedValueOnce({
+        success: true,
+        data: {
+          kind: 'choose',
+          accounts: [{ id: 'saved-id', label: '主账号', origin: 'https://aliyun.com' }],
+        },
+      })
+      .mockResolvedValueOnce(saved)
+    await visit(url, '仓库')
+    expect(showMessageBox).toHaveBeenCalledOnce()
+    expect(resolveSiteLogin).toHaveBeenCalledOnce()
+    expect(store.getActiveTab()).toBeUndefined()
+    expect(useTabStore.getState().tabs.some((t) => t.type === 'browser')).toBe(false)
   })
   it('does not automatically select a saved account for Agent requests or Add account', async () => {
     await openDefaultBrowserTab(workspaceRef, { initialUrl: url, newTabId: 'request' })

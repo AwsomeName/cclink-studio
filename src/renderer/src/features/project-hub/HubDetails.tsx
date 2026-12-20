@@ -1,7 +1,6 @@
 import { useMemo, useState, useLayoutEffect, useRef, useEffect } from 'react'
 import { useAgentStore, useWorkspaceStore, useUIStore } from '../../stores'
-import { workspaceRefKey } from '@shared/workspace-ref'
-import { conversationWorkspaceKey } from '../agent-conversations/conversation-workspace-state'
+import { selectedProjectConversation } from '../agent-conversations/project-conversations'
 import { useToastStore } from '../../components/common/Toast'
 import MarkdownIt from 'markdown-it'
 import type { HubOverview, HubChange } from '@shared/project-hub'
@@ -131,15 +130,9 @@ function HubImage({ path, readAt }: { path: string; readAt: number }) {
 export function FilePreview({ path, data }: { path: string; data: HubOverview }) {
   const { target, locate, references, setReferences, setPreview, source, openFile } = useHub()
   const active = useWorkspaceStore((s) => s.activeWorkspaceRef)
-  const conversation = useAgentStore((s) => {
-    const c = s.selectedHubConversationId && s.conversations[s.selectedHubConversationId]
-    return c &&
-      !c.archivedAt &&
-      c.hubSource === source &&
-      conversationWorkspaceKey(c) === workspaceRefKey(active)
-      ? c.id
-      : null
-  })
+  const conversation = useAgentStore((s) =>
+    source ? selectedProjectConversation(s, active, source)?.id : undefined,
+  )
   const pinned = conversation ? (references[conversation] ?? []) : []
   const body = data.documents[path]
   const [plain, toggle] = useState(Boolean(target?.query))

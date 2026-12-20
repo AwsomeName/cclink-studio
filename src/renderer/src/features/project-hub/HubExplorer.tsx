@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { FileTreeRow } from '../../components/sidebar/file-tree-row'
 import { SearchPanelView } from '../../components/sidebar/SearchPanel'
 import { FileTreeHeading } from '../../components/sidebar/file-tree-heading'
-import { IconRefresh, IconSearch } from '../../components/common/Icons'
+import { IconSearch } from '../../components/common/Icons'
 import { useHub } from './hub-context'
 import type { Research } from './research-model'
 import {
@@ -279,24 +279,21 @@ export function HubExplorer({ r }: { r: Research }) {
     <>
       <div hidden={mode !== 'files'} className="hub-explorer">
         <header>
-          <FileTreeHeading />
-          <span className="hub-grow" />
-          <button
-            aria-label="定位当前文件"
-            title="在仓库中定位当前文件"
-            disabled={!active}
-            onClick={() => locate(active)}
+          <FileTreeHeading
+            refreshHint={refreshHint}
+            busy={busy}
+            onRefresh={() => void load('refresh')}
           >
-            ◎
-          </button>
-          <button
-            aria-label="刷新文件树"
-            title={'刷新文件树 · ' + refreshHint}
-            disabled={busy}
-            onClick={() => void load('refresh')}
-          >
-            <IconRefresh />
-          </button>
+            <span className="hub-grow" />
+            <button
+              aria-label="定位当前文件"
+              title="在仓库中定位当前文件"
+              disabled={!active}
+              onClick={() => locate(active)}
+            >
+              ◎
+            </button>
+          </FileTreeHeading>
           <button aria-label="全部折叠" title="全部折叠" onClick={() => setExpanded(new Set())}>
             ⊟
           </button>

@@ -48,7 +48,12 @@ async function allocateDraft(
   }
 }
 
-async function siteLogin(workspaceRef: WorkspaceRef, origin: string, blankDraftId?: string) {
+async function siteLogin(
+  workspaceRef: WorkspaceRef,
+  origin: string,
+  current: () => boolean,
+  blankDraftId?: string,
+) {
   const input = { workspaceRef, origin, blankDraftId }
   const first = await window.cclinkStudio.webResources.resolveSiteLogin(input)
   if (!first.success) {
@@ -68,14 +73,11 @@ async function siteLogin(workspaceRef: WorkspaceRef, origin: string, blankDraftI
   }
   let binding = first.data
   if (binding.kind === 'choose') {
+    if (!current()) return null
     const selectedAccountId = await chooseSiteAccount(origin, binding.accounts, (options) =>
       window.cclinkStudio.dialog.showMessageBox(options),
     )
-    if (
-      !selectedAccountId ||
-      workspaceRefKey(currentTabWorkspace()) !== workspaceRefKey(workspaceRef)
-    )
-      return null
+    if (!selectedAccountId || !current()) return null
     const result = await window.cclinkStudio.webResources.resolveSiteLogin({
       ...input,
       selectedAccountId,
@@ -119,7 +121,10 @@ async function openBrowserTab(
   options: OpenDefaultBrowserTabOptions,
   requireSaveable: boolean,
 ): Promise<OpenBrowserTabResult> {
-  const current = () => workspaceRefKey(currentTabWorkspace()) === workspaceRefKey(workspaceRef)
+  const scope = useTabStore.getState().tabScope
+  const current = () =>
+    workspaceRefKey(currentTabWorkspace()) === workspaceRefKey(workspaceRef) &&
+    useTabStore.getState().tabScope === scope
   const stale = { tabId: '', saveable: false, error: '来源项目已切换' }
   if (!current()) return stale
   const initialUrl = options.initialUrl ?? EMPTY_BROWSER_TAB_URL
@@ -132,7 +137,12 @@ async function openBrowserTab(
   let ownedDraft: string | undefined
   if (ordinary && /^https?:\/\//i.test(initialUrl)) {
     try {
-      const resolved = await siteLogin(workspaceRef, new URL(initialUrl).origin, blankDraftId)
+      const resolved = await siteLogin(
+        workspaceRef,
+        new URL(initialUrl).origin,
+        current,
+        blankDraftId,
+      )
       if (!resolved) return { tabId: '', saveable: false }
       fields = resolved
     } catch (error) {

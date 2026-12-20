@@ -78,7 +78,8 @@ export function TabCreateMenu({
   const unseen = useRecentlyClosedStore((state) => state.unseen)
 
   const visibleBatches = storeWorkspaceKey && activeWorkspaceRef.kind === 'local' ? batches : []
-  const showUnseenDot = unseen && visibleBatches.length > 0
+  const workspaceHistory = useTabStore((state) => state.tabScope === undefined)
+  const showUnseenDot = workspaceHistory && unseen && visibleBatches.length > 0
 
   const newTabShortcut = useCommandShortcutLabel('workbench.newTab')
   const newBrowserShortcut = useCommandShortcutLabel('browser.newTab')
@@ -176,7 +177,8 @@ export function TabCreateMenu({
       label: '最近关闭…',
       icon: <IconHistory size={15} />,
       shortcut: null,
-      enabled: true,
+      enabled: workspaceHistory,
+      reason: workspaceHistory ? undefined : '仅记录项目工作台关闭的标签',
       action: () => {
         onFocusGroup?.()
         setOpen(false)
@@ -311,7 +313,7 @@ export function TabCreateMenu({
         </div>
       </FloatingSurface>
       <RecentlyClosedMenu
-        open={recentOpen}
+        open={workspaceHistory && recentOpen}
         onOpenChange={setRecentOpen}
         anchorRef={buttonRef}
         hideTrigger

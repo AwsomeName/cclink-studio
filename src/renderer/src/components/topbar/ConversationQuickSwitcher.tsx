@@ -1,3 +1,4 @@
+import { runNewConversationCommand } from '../../features/agent-conversations/project-conversations'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useAgentStore } from '../../stores/agent-store'
 import { useCommandStore } from '../../stores/command-store'
@@ -156,18 +157,8 @@ export function ConversationQuickSwitcher({
     if (!result.ok) showToast(result.message ?? '会话切换失败', 'error')
   }
 
-  const createConversation = async (): Promise<void> => {
-    setOverflowOpen(false)
-    const result = await executeCommand('agent.newConversation', {
-      source: 'toolbar',
-      target: {
-        kind: 'layout',
-        workspaceKey,
-        area: 'agent',
-      },
-    })
-    if (!result.ok) showToast(result.message ?? '新建项目会话失败', 'error')
-  }
+  const createConversation = () =>
+    runNewConversationCommand(activeWorkspaceRef, () => setOverflowOpen(false))
 
   const closeConversation = async (conversationId: string): Promise<void> => {
     const target = getConversationTarget(conversationId)

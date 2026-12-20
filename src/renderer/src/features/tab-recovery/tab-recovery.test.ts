@@ -90,6 +90,23 @@ afterEach(() => {
 })
 
 describe('批量关闭后的撤销与恢复', () => {
+  it('keeps project management pages out of project history without cancelling the shared login', async () => {
+    await closeTabWithDraftPolicy('doc')
+    const store = useTabStore.getState()
+    store.selectScope('hub:one')
+    store.openTab({
+      ...browserTab('link', 'https://member.jlc.com/repo', 'draft-jlc'),
+      forceNew: true,
+    })
+    await closeTabWithDraftPolicy(store.getActiveTab()!.id)
+    expect(cancelDraft).not.toHaveBeenCalled()
+    expect(useRecentlyClosedStore.getState().batches).toHaveLength(1)
+    expect((await reopenLastClosedTabs()).restored).toBe(0)
+    store.selectScope()
+    expect(store.getActiveTab()?.id).toBe('jlc-2')
+    expect((await reopenLastClosedTabs()).restored).toBe(1)
+  })
+
   it('restores the last closed project settings with the original workspace', async () => {
     useTabStore.getState().openTab({
       type: 'settings',

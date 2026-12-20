@@ -236,6 +236,24 @@ describe('useUIStore', () => {
       expect(useUIStore.getState().activePanel).toBe('workspace-home')
     })
 
+    it('uses the same back, collapse and reopen behavior without overwriting the project panel', () => {
+      const ui = useUIStore.getState
+      ui().showPanel('browser')
+      ui().setHubPanel('search')
+      expect(isViewingProjectNav(ui(), true)).toBe(false)
+      ui().toggleProjectNav(true)
+      expect(ui()).toMatchObject({
+        sidebarVisible: true,
+        hubPanel: 'workspace-home',
+        activePanel: 'browser',
+      })
+      ui().toggleProjectNav(true)
+      expect(ui().sidebarVisible).toBe(false)
+      ui().toggleProjectNav(true)
+      expect(isViewingProjectNav(ui(), true)).toBe(true)
+      expect(normalizeWorkspaceLayout(ui())).not.toHaveProperty('hubPanel')
+      expect(ui().activePanel).toBe('browser')
+    })
     it('顶栏「项目导览」：在导览时收起，在子面板或 Bot 列表时回导览，收着时展开到导览', () => {
       const ui = (): ReturnType<typeof useUIStore.getState> => useUIStore.getState()
       ui().showPanel('workspace-home')

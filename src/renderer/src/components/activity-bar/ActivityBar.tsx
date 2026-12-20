@@ -193,7 +193,87 @@ function EntryMenu({
   )
 }
 
-export function ActivityBar(): React.ReactElement {
+export function ActivityButton({
+  Icon,
+  label,
+  active = false,
+  children,
+  className = '',
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement> &
+  Pick<ActivityBarItem, 'Icon' | 'label'> & { active?: boolean }) {
+  return (
+    <button
+      type="button"
+      className={`activity-bar-icon ${className} ${active ? 'active' : ''}`}
+      aria-label={label}
+      title={label}
+      {...props}
+    >
+      <Icon size={18} />
+      <span className="activity-bar-label" aria-hidden="true">
+        {label}
+      </span>
+      {children}
+    </button>
+  )
+}
+
+export function ActivityMore({
+  children,
+  active = false,
+}: {
+  children: React.ReactNode
+  active?: boolean
+}) {
+  return (
+    <EntryMenu
+      label="更多"
+      className="activity-more"
+      active={active}
+      trigger={
+        <>
+          <IconTool size={18} />
+          <span className="activity-bar-label">更多</span>
+        </>
+      }
+    >
+      {children}
+    </EntryMenu>
+  )
+}
+
+export function ActivityGrid({
+  children,
+  className = 'activity-grid',
+  label = '项目功能',
+}: {
+  children: React.ReactNode
+  className?: string
+  label?: string
+}) {
+  return (
+    <div className={className} role="group" aria-label={label}>
+      {children}
+    </div>
+  )
+}
+
+export function ActivityBar({
+  children,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement> = {}): React.ReactElement {
+  return (
+    <div
+      {...props}
+      className={props.className ? 'activity-bar ' + props.className : 'activity-bar'}
+    >
+      {children ?? <ProjectActivities />}
+    </div>
+  )
+}
+
+function ProjectActivities(): React.ReactElement {
   const workspaceType = useWorkspaceStore(
     (state) => state.settingsSnapshot?.settings.type ?? 'general',
   )
@@ -389,12 +469,12 @@ export function ActivityBar(): React.ReactElement {
       </span>
     )
   const renderItem = ({ id, Icon, label, hint, badge }: ActivityBarItem) => (
-    <button
-      type="button"
+    <ActivityButton
+      Icon={Icon}
+      label={label}
       key={id}
-      className={`activity-bar-icon ${activePanel === id ? 'active' : ''}`}
+      active={activePanel === id}
       onClick={() => handleClick(id)}
-      aria-label={label}
       aria-pressed={activePanel === id}
       title={hint ?? label}
       onContextMenu={(event) => {
@@ -414,10 +494,6 @@ export function ActivityBar(): React.ReactElement {
         )
       }}
     >
-      <Icon size={18} />
-      <span className="activity-bar-label" aria-hidden="true">
-        {label}
-      </span>
       {badge}
       {id === 'scheduled-tasks' && scheduledRunCount > 0 && (
         <span
@@ -428,7 +504,7 @@ export function ActivityBar(): React.ReactElement {
           {scheduledRunCount > 99 ? '99+' : scheduledRunCount}
         </span>
       )}
-    </button>
+    </ActivityButton>
   )
   const renderDiaryPage = ({
     id: page,
@@ -498,25 +574,15 @@ export function ActivityBar(): React.ReactElement {
     mode?.label ?? (activePanel === 'custom-work' ? (reviewName ?? '自定义工作') : '工作模式')
   const totals = sumCounts(allModes)
   const moreMenu = (
-    <EntryMenu
-      label="更多"
-      className="activity-more"
-      active={moreTools.some((item) => item.id === activePanel)}
-      trigger={
-        <>
-          <IconTool size={18} />
-          更多
-        </>
-      }
-    >
+    <ActivityMore active={moreTools.some((item) => item.id === activePanel)}>
       {moreTools.map(renderItem)}
-    </EntryMenu>
+    </ActivityMore>
   )
   const nav = isProjectNavPanel(activePanel)
   return (
-    <div className="activity-bar">
+    <>
       <div className="activity-bar-main">
-        <div className={gridClass} role="group" aria-label="项目功能">
+        <ActivityGrid className={gridClass}>
           {site ? (
             <>
               <button
@@ -658,7 +724,7 @@ export function ActivityBar(): React.ReactElement {
             </>
           )}
           {activeRef.kind === 'remote' && moreMenu}
-        </div>
+        </ActivityGrid>
         {activeRef.kind !== 'remote' && (
           <div className="activity-tools-row">
             {activeRef.kind === 'local' && (
@@ -746,6 +812,6 @@ export function ActivityBar(): React.ReactElement {
           <DiaryCalendar />
         </details>
       )}
-    </div>
+    </>
   )
 }

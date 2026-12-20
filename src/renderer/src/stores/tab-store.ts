@@ -9,7 +9,7 @@ import { useWorkspaceStore } from './workspace-store'
 import { create } from 'zustand'
 import type { ConversationTabRef, Tab, TabType } from '../types'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
-import { useBrowserStore } from './browser-store'
+import { saveStoredBrowserTabs, useBrowserStore } from './browser-store'
 import { useAgentStore } from './agent-store'
 import { useEditorStore } from './editor-store'
 import { useAppPageStore } from './app-page-store'
@@ -113,8 +113,9 @@ export function currentTabWorkspace(): WorkspaceRef {
   return key && workspaceRefKey(active) !== key ? workspaceRefFromKey(key) : active
 }
 
-export function belongsToWorkspace(tab: Tab, key: string | null): boolean {
+export function belongsToWorkspace(tab: Tab, key: string | null, scope?: string): boolean {
   return (
+    tab.tabScope === scope &&
     workspaceRefKey(tab.workspaceRef ?? workspaceRefFromKey(null)) === key &&
     tabMatchesWorkspace(tab, key)
   )
@@ -234,6 +235,7 @@ function normalizeTabsSnapshot(
     .filter((tab): tab is Tab => Boolean(tab?.id && tab.type && tab.title && tab.icon))
     // 旧快照未绑定的页面在首次创建 View 前申请可保存环境；Profile-only 或引用冲突的非法旧状态仍不得恢复。
     .filter(isRestorableBrowserTab)
+    .filter((tab) => tab.tabScope === undefined && tab.type !== 'project-hub' && !tab.hubPath)
     // 早期开发版曾把个人微信保存为项目标签，升级后不再恢复空白页。
     .filter((tab) => String(tab.type) !== 'wechat-inbox')
     .filter((tab) => {
@@ -281,6 +283,14 @@ function normalizeTabsSnapshot(
   return { tabs, activeTabId }
 }
 
+export function workspaceSelection(
+  state: Pick<TabState, 'tabScope' | 'activeTabId' | 'selections'>,
+) {
+  return state.tabScope === undefined
+    ? state.activeTabId
+    : (state.selections.get(undefined) ?? null)
+}
+
 function saveStoredTabs(state: TabState): void {
   try {
     if (isWorkspaceStateRestoring()) return
@@ -294,9 +304,10 @@ function saveStoredTabs(state: TabState): void {
     const projectTabs = allTabs.filter(
       (tab) => Boolean(tab.workspaceRef) && belongsToWorkspace(tab, activeWorkspaceKey),
     )
+    const selected = workspaceSelection(state)
     const projectActiveTabId =
-      state.activeTabId && projectTabs.some((tab) => tab.id === state.activeTabId)
-        ? state.activeTabId
+      selected && projectTabs.some((tab) => tab.id === selected)
+        ? selected
         : (projectTabs[0]?.id ?? null)
 
     syncWorkbenchTabProjection({
@@ -312,6 +323,7 @@ function saveStoredTabs(state: TabState): void {
 
 /** 打开 Tab 的选项 */
 interface OpenTabOptions {
+  hubPath?: string[]
   type: TabType
   title: string
   icon: string
@@ -377,6 +389,9 @@ interface OpenTabOptions {
 }
 
 interface TabState {
+  tabScope?: string
+  selections: Map<string | undefined, string | null>
+  selectScope: (scope?: string) => void
   /** 打开的 Tab 列表 */
   tabs: Tab[]
   /** 当前激活的 Tab ID */
@@ -400,6 +415,7 @@ interface TabState {
     webResourceDraftRef?: Tab['webResourceDraftRef']
     workspaceRef: NonNullable<Tab['workspaceRef']>
     activate: boolean
+    tabScope?: string
   }) => boolean
   /** 关闭 Tab */
   closeTab: (id: string) => void
@@ -499,6 +515,23 @@ function ownerTabKey(ref: Tab['ownerAffair']): string {
 export const useTabStore = create<TabState>((set, get) => ({
   // 项目 Tab 由 WorkspaceState 恢复；localStorage 只作为短期镜像写入，不再作为启动种子。
   tabs: DEFAULT_TABS,
+  tabScope: undefined,
+  selections: new Map(),
+  selectScope: (scope) => {
+    const state = get()
+    if (state.tabScope === scope) return
+    const key = workspaceRefKey(currentTabWorkspace())
+    const selections = new Map(state.selections).set(state.tabScope, state.activeTabId)
+    const visible = state.tabs.filter((tab) => belongsToWorkspace(tab, key, scope))
+    const selected = selections.get(scope)
+    selections.delete(scope)
+    const activeTabId = visible.find((tab) => tab.id === selected)?.id ?? visible[0]?.id ?? null
+    set({ tabScope: scope, selections, activeTabId, addressFocusRequestTabId: null })
+    if (scope !== undefined && !visible.some((tab) => tab.type === 'workspace-home')) {
+      get().openTab({ type: 'workspace-home', title: '研发总览', icon: '⌂', hubPath: ['home'] })
+      if (activeTabId) get().activateTab(activeTabId)
+    }
+  },
   activeTabId: null,
   addressFocusRequestTabId: null,
 
@@ -512,6 +545,7 @@ export const useTabStore = create<TabState>((set, get) => ({
 
   openTab: ({
     type,
+    hubPath,
     title,
     icon,
     filePath,
@@ -573,7 +607,9 @@ export const useTabStore = create<TabState>((set, get) => ({
       return
     }
     // 与原先设置 Tab 的行为一致：从设置页里打开其它 Tab 时回到工作台显示它。
-    if (!restore && useAppPageStore.getState().page !== 'workbench') {
+    const staysInScope = get().tabScope !== undefined && (type === 'browser' || !!hubPath)
+    if ((type === 'project-hub' || hubPath) && !staysInScope) return
+    if (!restore && !staysInScope && useAppPageStore.getState().page !== 'workbench') {
       useAppPageStore.getState().showWorkbench()
     }
     if (
@@ -584,7 +620,16 @@ export const useTabStore = create<TabState>((set, get) => ({
     }
     set((state) => {
       // Detached windows may keep another project's descriptors alive.
-      const scoped = state.tabs.filter((tab) => belongsToWorkspace(tab, key))
+      const tabScope = state.tabScope
+      const scoped = state.tabs.filter((tab) => belongsToWorkspace(tab, key, tabScope))
+      if (type === 'project-hub' && hubPath) {
+        const existing = scoped.find((tab) => tab.hubPath?.at(-1) === hubPath.at(-1))
+        if (existing)
+          return {
+            activeTabId: existing.id,
+            tabs: state.tabs.map((tab) => (tab === existing ? { ...tab, hubPath, title } : tab)),
+          }
+      }
       // 角色配置在当前工作空间内唯一。点击不同角色只切换该视图的查看目标，
       // 即使调用方传入 forceNew 也不能创建第二个角色配置 Tab。
       if (type === 'agent-role' && agentRole) {
@@ -829,6 +874,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         title,
         icon,
         workspaceRef: resolvedWorkspaceRef,
+        ...(tabScope !== undefined ? { tabScope, hubPath } : {}),
         filePath,
         remoteFile,
         initialContent,
@@ -879,6 +925,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     webResourceDraftRef,
     workspaceRef,
     activate,
+    tabScope,
   }) => {
     if (workspaceRefKey(workspaceRef) !== workspaceRefKey(currentTabWorkspace())) return false
     let accepted = false
@@ -895,15 +942,17 @@ export const useTabStore = create<TabState>((set, get) => ({
       if (existing) {
         accepted =
           existing.type === 'browser' &&
+          existing.tabScope === tabScope &&
           workspaceRefKey(existing.workspaceRef ?? workspaceRefFromKey(null)) ===
             workspaceRefKey(workspaceRef) &&
           (existing.browserProfile ?? null) === browserProfile
-        return accepted && activate ? { activeTabId: id } : state
+        return accepted && activate && tabScope === state.tabScope ? { activeTabId: id } : state
       }
 
       accepted = true
       const tab: Tab = {
         id,
+        ...(tabScope !== undefined ? { tabScope } : {}),
         type: 'browser',
         title,
         icon: '🌐',
@@ -918,7 +967,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         tabs: isWorkspaceStateRestoring()
           ? [...state.tabs, tab]
           : insertNewOrdinaryTab(state.tabs, state.activeTabId, tab),
-        activeTabId: activate ? id : state.activeTabId,
+        activeTabId: activate && tabScope === state.tabScope ? id : state.activeTabId,
       }
     })
     return accepted
@@ -933,11 +982,11 @@ export const useTabStore = create<TabState>((set, get) => ({
       // 关闭当前 Tab 后优先激活右邻，无右邻则激活左邻。
       const key = workspaceRefKey(currentTabWorkspace())
       const nextNeighbor =
-        tabs.slice(closedIdx).find((t) => belongsToWorkspace(t, key)) ??
+        tabs.slice(closedIdx).find((t) => belongsToWorkspace(t, key, state.tabScope)) ??
         tabs
           .slice(0, closedIdx)
           .reverse()
-          .find((t) => belongsToWorkspace(t, key))
+          .find((t) => belongsToWorkspace(t, key, state.tabScope))
       const activeTabId = state.activeTabId === id ? (nextNeighbor?.id ?? null) : state.activeTabId
       const addressFocusRequestTabId =
         state.addressFocusRequestTabId === id ? null : state.addressFocusRequestTabId
@@ -960,7 +1009,10 @@ export const useTabStore = create<TabState>((set, get) => ({
   activateTab: (id) =>
     set((state) => {
       const target = state.tabs.find((tab) => tab.id === id)
-      if (!target || !belongsToWorkspace(target, workspaceRefKey(currentTabWorkspace())))
+      if (
+        !target ||
+        !belongsToWorkspace(target, workspaceRefKey(currentTabWorkspace()), state.tabScope)
+      )
         return state
       return {
         activeTabId: id,
@@ -980,8 +1032,8 @@ export const useTabStore = create<TabState>((set, get) => ({
       if (tabGroup(state.tabs[fromIdx]) !== tabGroup(state.tabs[toIdx])) return state
       const key = workspaceRefKey(currentTabWorkspace())
       if (
-        !belongsToWorkspace(state.tabs[fromIdx], key) ||
-        !belongsToWorkspace(state.tabs[toIdx], key)
+        !belongsToWorkspace(state.tabs[fromIdx], key, state.tabScope) ||
+        !belongsToWorkspace(state.tabs[toIdx], key, state.tabScope)
       )
         return state
       const next = [...state.tabs]
@@ -1101,8 +1153,9 @@ export const useTabStore = create<TabState>((set, get) => ({
           : (tabs
               .slice()
               .reverse()
-              .find((tab) => belongsToWorkspace(tab, workspaceRefKey(currentTabWorkspace())))?.id ??
-            null),
+              .find((tab) =>
+                belongsToWorkspace(tab, workspaceRefKey(currentTabWorkspace()), state.tabScope),
+              )?.id ?? null),
       }
     }),
 
@@ -1298,7 +1351,8 @@ export const useTabStore = create<TabState>((set, get) => ({
 
   duplicateTab: (id) => {
     const tab = get().tabs.find((t) => t.id === id)
-    if (!tab || !belongsToWorkspace(tab, workspaceRefKey(currentTabWorkspace()))) return
+    if (!tab || !belongsToWorkspace(tab, workspaceRefKey(currentTabWorkspace()), get().tabScope))
+      return
 
     if (tab.type === 'browser') {
       // 浏览器：克隆当前 URL（从 browser-store 读取）
@@ -1370,11 +1424,28 @@ export const useTabStore = create<TabState>((set, get) => ({
       }
       const activeTabId =
         next.activeTabId ?? tabs.find((t) => !preserveTabIds.has(t.id))?.id ?? null
-      return { tabs, activeTabId, addressFocusRequestTabId: null }
+      return {
+        tabs,
+        activeTabId,
+        tabScope: undefined,
+        selections: new Map(),
+        addressFocusRequestTabId: null,
+      }
     })
   },
 }))
 
 useTabStore.subscribe((state) => {
   saveStoredTabs(state)
+})
+
+// A browser can be registered before its Tab. Only exclude known transient pages.
+useBrowserStore.subscribe((state) => {
+  const transientIds = new Set(
+    useTabStore
+      .getState()
+      .tabs.filter((tab) => tab.tabScope !== undefined)
+      .map((tab) => tab.id),
+  )
+  saveStoredBrowserTabs(state, transientIds)
 })

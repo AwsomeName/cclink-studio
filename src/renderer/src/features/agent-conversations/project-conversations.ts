@@ -1,0 +1,121 @@
+import { useCommandStore } from '../../stores/command-store'
+import { useToastStore } from '../../components/common/Toast'
+import { useMemo } from 'react'
+import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { isOwnerConversationId } from '@shared/owner/profile'
+import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
+import { conversationWorkspaceKey } from './conversation-workspace-state'
+import { createConversationRuntimeForWorkspace } from './view-model'
+
+type AgentState = ReturnType<typeof useAgentStore.getState>
+
+function belongsToProject(
+  conversation: AgentConversationState,
+  workspace: WorkspaceRef,
+  source?: string,
+) {
+  return (
+    conversationWorkspaceKey(conversation) === workspaceRefKey(workspace) &&
+    (conversation.hubSource ?? undefined) === source
+  )
+}
+
+/** Shared selection for the dock, conversation panel, commands and citations. */
+export function selectedProjectConversation(
+  state: AgentState,
+  workspace: WorkspaceRef,
+  source?: string,
+) {
+  const id = source ? state.selectedHubConversationId : state.activeConversationId
+  const chat = id ? state.conversations[id] : undefined
+  return chat && !chat.archivedAt && belongsToProject(chat, workspace, source) ? chat : undefined
+}
+
+export interface WorkspaceConversationGroups {
+  current: AgentConversationState[]
+  closed: AgentConversationState[]
+}
+
+export function projectConversationGroups(
+  conversationOrder: ReturnType<typeof useAgentStore.getState>['conversationOrder'],
+  conversations: ReturnType<typeof useAgentStore.getState>['conversations'],
+  workspaceRef: WorkspaceRef,
+  hubSource?: string,
+): WorkspaceConversationGroups {
+  const ordered = conversationOrder
+    .flatMap((id, orderIndex) => {
+      const conversation = conversations[id]
+      return conversation && !isOwnerConversationId(id) ? [{ conversation, orderIndex }] : []
+    })
+    .sort(
+      (a, b) => b.conversation.createdAt - a.conversation.createdAt || b.orderIndex - a.orderIndex,
+    )
+    .map(({ conversation }) => conversation)
+
+  const scoped = ordered.filter((conversation) =>
+    belongsToProject(conversation, workspaceRef, hubSource),
+  )
+  return {
+    current: scoped.filter((conversation) => !conversation.archivedAt),
+    closed: scoped.filter((conversation) => conversation.archivedAt),
+  }
+}
+
+export function useProjectSessions(workspace: WorkspaceRef, source?: string) {
+  const conversations = useAgentStore((s) => s.conversations)
+  const order = useAgentStore((s) => s.conversationOrder)
+  const active = useAgentStore((s) => selectedProjectConversation(s, workspace, source))
+  const pending = useAgentStore((s) => s.pendingConfirmations)
+  const groups = useMemo(
+    () => projectConversationGroups(order, conversations, workspace, source),
+    [order, conversations, workspace, source],
+  )
+  return { groups, active, activeId: active?.id ?? '', pending }
+}
+
+export async function runNewConversationCommand(workspace: WorkspaceRef, beforeOpen: () => void) {
+  beforeOpen()
+  const result = await useCommandStore.getState().executeCommand('agent.newConversation', {
+    source: 'toolbar',
+    target: { kind: 'layout', workspaceKey: workspaceRefKey(workspace), area: 'agent' },
+  })
+  if (!result.ok) useToastStore.getState().show(result.message ?? '新建项目会话失败', 'error')
+}
+
+export function createProjectConversation(
+  workspace: WorkspaceRef,
+  hubSource?: string,
+  runtimeBinding?: AgentConversationState['runtimeBinding'],
+) {
+  return useAgentStore.getState().createConversation({
+    runtime: createConversationRuntimeForWorkspace(workspace),
+    hubSource,
+    runtimeBinding,
+    activate: true,
+  })
+}
+
+/** Only an empty group needs a new conversation. Hub snapshots resume the last edited thread. */
+export function ensureProjectConversation(
+  workspace: WorkspaceRef,
+  hubSource?: string,
+  initialTitle?: string,
+) {
+  const state = useAgentStore.getState()
+  const selected = selectedProjectConversation(state, workspace, hubSource)
+  if (selected) return selected.id
+  const { current } = projectConversationGroups(
+    state.conversationOrder,
+    state.conversations,
+    workspace,
+    hubSource,
+  )
+  const first = hubSource ? current.sort((a, b) => b.updatedAt - a.updatedAt)[0] : current[0]
+  if (first) {
+    state.switchConversation(first.id)
+    return first.id
+  }
+  const id = createProjectConversation(workspace, hubSource)
+  if (initialTitle) state.renameConversation(id, initialTitle)
+  return id
+}

@@ -5,7 +5,6 @@ import {
   SESSION_ACTIVITY_LABELS,
   conversationsByActivity,
   LocalSessionsList,
-  projectConversationGroups,
   type WorkspaceConversationGroups,
 } from '../../features/agent-conversations/local-session-sidebar'
 import { RemoteSessionsSidebar } from '../../features/cclink-remote/RemoteSessionsSidebar'
@@ -15,6 +14,7 @@ import {
 } from '../../features/codexhost-workspace/codexhost-session-list'
 import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
 import type { SessionActivityFilter } from '../../stores/ui-store'
+import { useProjectSessions } from '../../features/agent-conversations/project-conversations'
 import { ReadingContext } from '../../features/agent-conversations/reading-context'
 import { AgentPanel } from './AgentPanel'
 import { OtherSessionCounts } from '../../features/agent-conversations/other-session-updates'
@@ -31,7 +31,9 @@ const listScrollPositions = new Map<string, number>()
  */
 export function AgentWorkspace({
   variant = 'side',
+  chatHeader,
 }: {
+  chatHeader?: React.ReactNode
   variant?: 'side' | 'center'
 }): React.ReactElement {
   const workspace = useWorkspaceStore((state) => state.activeWorkspaceRef)
@@ -43,11 +45,7 @@ export function AgentWorkspace({
   const filter = useUIStore((state) => state.sessionActivityFilter)
   const archived = useUIStore((state) => state.agentArchivedOnly)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const conversations = useAgentStore((state) => state.conversations)
-  const order = useAgentStore((state) => state.conversationOrder)
-  const activeId = useAgentStore((state) => reading?.conversationId ?? state.activeConversationId)
-  const pending = useAgentStore((state) => state.pendingConfirmations)
-  const groups = projectConversationGroups(order, conversations, workspace, reading?.source)
+  const { groups, active, activeId, pending } = useProjectSessions(workspace, reading?.source)
   const codexHostArchived = useCodexHostSessionStore((state) =>
     codexHost
       ? (state.workspaces[workspaceKey]?.data?.sessions.filter((item) => item.archivedAt).length ??
@@ -58,7 +56,6 @@ export function AgentWorkspace({
   const codexHostCounts = useCodexHostActivityCounts(codexHost ? workspace : null)
   const countOf = (label: SessionActivityFilter): number =>
     codexHost ? codexHostCounts[label] : byStatus[label].length
-  const active = conversations[activeId]
   useEffect(() => {
     if (
       !listVisible &&
@@ -90,6 +87,7 @@ export function AgentWorkspace({
       className={'agent-workspace' + (variant === 'center' ? ' agent-workspace-center' : '')}
       data-agent-navigation={listVisible ? 'list' : 'chat'}
     >
+      {!listVisible && chatHeader}
       <ConversationSaveFailureBanner />
       <div className="agent-workspace-body">
         <div className="agent-workspace-chat" hidden={listVisible} inert={listVisible}>
@@ -139,10 +137,11 @@ export function AgentWorkspace({
               }}
             >
               <AgentSessionList
+                activeId={activeId}
                 key={
                   workspace.kind === 'remote'
                     ? workspaceKey
-                    : JSON.stringify([workspaceKey, filter, archived])
+                    : JSON.stringify([listKey, filter, archived])
                 }
                 activityFilter={filter}
                 archivedOnly={!filter && archived}
@@ -160,17 +159,17 @@ export function AgentWorkspace({
 }
 
 function AgentSessionList({
+  activeId,
   groups,
   activityFilter,
   archivedOnly,
 }: {
+  activeId: string
   groups: WorkspaceConversationGroups
   activityFilter: SessionActivityFilter | null
   archivedOnly: boolean
 }): React.ReactElement {
   const workspace = useWorkspaceStore((state) => state.activeWorkspaceRef)
-  const reading = useContext(ReadingContext)
-  const activeId = useAgentStore((state) => reading?.conversationId ?? state.activeConversationId)
   const tabs = useTabStore((state) => state.tabs)
   const agent = useAgentStore.getState()
   if (workspace.kind === 'remote' && workspace.transport === 'codexhost')

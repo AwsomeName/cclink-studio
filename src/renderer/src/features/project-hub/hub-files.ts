@@ -2,7 +2,6 @@ import type { FileTreeNode } from '../../utils/workspace-tree'
 import { changePath, type Member, type Research } from './research-model'
 import { sectionText } from './project-facts'
 
-export type SidebarMode = 'projects' | 'files' | 'search'
 export type FileScope = 'current' | 'all'
 export type MatchMode = 'both' | 'file' | 'text'
 export type FileTarget = { path: string; section?: string; query?: string }

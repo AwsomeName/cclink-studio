@@ -518,8 +518,8 @@ export function TabBar({
             : lockedStyle
         }
         role="tab"
-        title={tab.type === 'workspace-home' ? '项目首页' : label}
-        aria-label={tab.type === 'workspace-home' ? '项目首页' : label}
+        title={tab.type === 'workspace-home' ? tab.title : label}
+        aria-label={tab.type === 'workspace-home' ? tab.title : label}
         tabIndex={activeTabId === tab.id ? 0 : -1}
         aria-selected={activeTabId === tab.id}
         onMouseDown={(event) => {

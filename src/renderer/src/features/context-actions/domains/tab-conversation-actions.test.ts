@@ -2,8 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useTabStore } from '../../../stores/tab-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
-import { createConversationRuntimeForWorkspace } from '../../../features/agent-conversations/view-model'
-import { operatedBrowserResourceId } from '../../agent-conversations/tab-mounts'
+import {
+  buildResourceCandidates,
+  createConversationRuntimeForWorkspace,
+} from '../../../features/agent-conversations/view-model'
+import { openBrowserTabIds, operatedBrowserResourceId } from '../../agent-conversations/tab-mounts'
 import { resolveContextMenu } from '../resolve-context-menu'
 import {
   createTabConversationCommands,
@@ -54,6 +57,24 @@ beforeEach(() => {
 })
 
 describe('sending a Tab to a conversation', () => {
+  it('keeps research pages out of project menus, mentions and browser targets', async () => {
+    const id = conversation()
+    const store = useTabStore.getState()
+    const regular = openTab('browser', '项目')
+    store.selectScope('hub:one')
+    const research = openTab('browser', '资料')
+    expect(menu(research.id)).toEqual([])
+    await expect(run('workbench.sendTabToConversation', research.id)).rejects.toThrow()
+    await expect(run('workbench.sendTabToConversation', regular.id)).rejects.toThrow()
+    expect(mounted(id)).toEqual([])
+    store.selectScope()
+    const { tabs } = useTabStore.getState()
+    expect(openBrowserTabIds(tabs, workspace.path)).toEqual(new Set([regular.id]))
+    expect(buildResourceCandidates({ tabs }).map((item) => item.id)).toEqual([
+      `browser:${regular.id}`,
+    ])
+  })
+
   it('mounts on the current conversation, then offers removal by name', async () => {
     const id = conversation()
     const tab = openTab('browser', '知乎')

@@ -56,7 +56,14 @@ export const useEditorGroupsStore = create<EditorGroupsState>(() => ({
 useEditorGroupsStore.subscribe((state, prev) => {
   if (state.layouts === prev.layouts) return
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state.layouts))
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify(
+        Object.fromEntries(
+          Object.entries(state.layouts).filter(([key]) => !key.startsWith('hub:')),
+        ),
+      ),
+    )
   } catch {
     // The layout just won't survive a restart.
   }
@@ -64,13 +71,18 @@ useEditorGroupsStore.subscribe((state, prev) => {
 
 function currentKey(): string {
   // workspaceRefKey only returns null for a missing ref.
-  return workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) ?? 'global'
+  return (
+    useTabStore.getState().tabScope ??
+    workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) ??
+    'global'
+  )
 }
 
 /** Tabs shown in the main window (Tabs moved to their own window are not in any group). */
 export function mainWindowTabs(tabs: Tab[]): Tab[] {
   const placements = useWorkbenchWindowStore.getState().placements
-  return tabs.filter((tab) => !isDetachedFromMain(placements[tab.id]))
+  const { tabScope } = useTabStore.getState()
+  return tabs.filter((tab) => tab.tabScope === tabScope && !isDetachedFromMain(placements[tab.id]))
 }
 
 function setLayout(key: string, layout: GroupLayout): void {
@@ -198,7 +210,12 @@ export function setSnapshot(tabId: string, dataUrl: string): void {
 // Follow Tab changes made anywhere else (open, close, activate, project switch).
 let following = false
 useTabStore.subscribe((state, prev) => {
-  if (following || (state.tabs === prev.tabs && state.activeTabId === prev.activeTabId)) return
+  if (
+    state.tabScope !== prev.tabScope ||
+    following ||
+    (state.tabs === prev.tabs && state.activeTabId === prev.activeTabId)
+  )
+    return
   const key = currentKey()
   const layout = useEditorGroupsStore.getState().layouts[key]
   if (!layout || layout.right.length === 0) return

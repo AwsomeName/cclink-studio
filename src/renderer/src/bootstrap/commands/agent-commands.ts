@@ -13,7 +13,10 @@ import {
   captureActiveWorkspaceTarget,
   isWorkspaceTargetCurrent,
 } from '../../stores/workspace-store'
-import { createConversationRuntimeForWorkspace } from '../../features/agent-conversations/view-model'
+import {
+  createProjectConversation,
+  selectedProjectConversation,
+} from '../../features/agent-conversations/project-conversations'
 import { focusAgentComposer } from '../../features/markdown/markdown-navigation'
 import { workspaceRefKey, workspaceRefLabel } from '@shared/workspace-ref'
 import {
@@ -32,10 +35,12 @@ import { isWorkspaceStateRestoring } from '../../utils/workspace-state'
 function commandConversation() {
   const state = useAgentStore.getState()
   const { page, hubSource } = useAppPageStore.getState()
-  if (page !== 'project-hub') return state.conversations[state.activeConversationId]
-  const chat =
-    state.selectedHubConversationId && state.conversations[state.selectedHubConversationId]
-  return chat && hubSource && chat.hubSource === hubSource ? chat : undefined
+  if (page === 'project-hub' && !hubSource) return undefined
+  return selectedProjectConversation(
+    state,
+    captureActiveWorkspaceTarget().ref,
+    page === 'project-hub' ? hubSource : undefined,
+  )
 }
 
 function resetUnavailableReason(): string | undefined {
@@ -169,11 +174,10 @@ export function createAgentCommands(): Command[] {
           }
           return
         }
-        const conversationId = useAgentStore.getState().createConversation({
-          runtime: createConversationRuntimeForWorkspace(activeWorkspaceRef),
-          hubSource: page === 'project-hub' ? hubSource : undefined,
-          activate: true,
-        })
+        const conversationId = createProjectConversation(
+          activeWorkspaceRef,
+          page === 'project-hub' ? hubSource : undefined,
+        )
         useUIStore.getState().showAgentChat()
         try {
           await window.cclinkStudio.agent.resetSession(conversationId)

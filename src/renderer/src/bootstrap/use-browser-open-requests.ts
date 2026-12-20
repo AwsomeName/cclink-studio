@@ -73,6 +73,8 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
   if (!activeWorkspaceRef) return
   const tabState = useTabStore.getState()
   const activeWorkspaceKey = workspaceRefKey(activeWorkspaceRef)
+  const sourceTab = tabState.tabs.find((tab) => tab.id === request.sourceTabId)
+  if (sourceTab && sourceTab.tabScope !== tabState.tabScope && !request.newTabId) return
   const hasRequestedProfile = request.profileId !== null && request.profileId !== undefined
   if (hasRequestedProfile && !request.profileId?.trim()) {
     useToastStore.getState().show('未打开新页面：登录环境标识无效', 'error')
@@ -80,6 +82,7 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
   }
   const isReusableRequestTarget = (tab: (typeof tabState.tabs)[number]): boolean => {
     if (
+      tab.tabScope !== tabState.tabScope ||
       tab.type !== 'browser' ||
       !tab.workspaceRef ||
       workspaceRefKey(tab.workspaceRef) !== activeWorkspaceKey
@@ -149,9 +152,6 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
       })
       return
     }
-    const sourceTab = request.sourceTabId
-      ? tabState.tabs.find((tab) => tab.id === request.sourceTabId)
-      : undefined
     const sourceBindingIsValid =
       sourceTab?.type === 'browser' &&
       sourceTab.workspaceRef !== undefined &&
@@ -177,7 +177,12 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
       workspaceRef: activeWorkspaceRef,
     }
     if (request.newTabId) {
-      tabState.adoptBrowserRuntimeTab({ ...derived, id: request.newTabId, activate: false })
+      tabState.adoptBrowserRuntimeTab({
+        ...derived,
+        tabScope: sourceTab.tabScope,
+        id: request.newTabId,
+        activate: false,
+      })
     } else {
       tabState.openTab({ ...derived, type: 'browser', icon: '🌐', forceNew: true })
     }
@@ -194,6 +199,9 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
 export async function adoptRequestedBrowserPopup(
   payload: BrowserPopupCreatedPayload,
 ): Promise<boolean> {
+  const sourceScope = useTabStore
+    .getState()
+    .tabs.find((tab) => tab.id === payload.sourceTabId)?.tabScope
   try {
     // 10 秒只限制 renderer 是否开始处理，不能限制后续真实的跨项目切换。
     await window.cclinkStudio.browser.beginPopupAdoption(payload.tabId)
@@ -203,7 +211,7 @@ export async function adoptRequestedBrowserPopup(
   }
 
   if (
-    !payload.activate &&
+    (!payload.activate || sourceScope !== undefined) &&
     workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !== payload.workspaceKey
   ) {
     await window.cclinkStudio.browser.rejectPopup(payload.tabId).catch(() => undefined)
@@ -223,7 +231,7 @@ export async function adoptRequestedBrowserPopup(
     workspaceRefKey(sourceTab.workspaceRef) === payload.workspaceKey &&
     (sourceTab.browserProfile ?? null) === payload.profileId
 
-  if (!payload.activate && !inheritsWebResource) {
+  if ((!payload.activate || sourceScope !== undefined) && !inheritsWebResource) {
     await window.cclinkStudio.browser.rejectPopup(payload.tabId).catch(() => undefined)
     return false
   }
@@ -234,6 +242,7 @@ export async function adoptRequestedBrowserPopup(
     browserProfile: payload.profileId,
     ...(inheritsWebResource
       ? {
+          tabScope: sourceTab.tabScope,
           browserSaveError: sourceTab.browserSaveError,
           webResourceRef: sourceTab.webResourceRef,
           webResourceDraftRef: sourceTab.webResourceDraftRef,
@@ -280,15 +289,21 @@ export function closeRuntimeBrowserTab(payload: BrowserRuntimeTabClosedPayload):
 export function mountBrowserContextToAgent(request: BrowserContextAgentRequest): void {
   const activeWorkspaceRef = useWorkspaceStore.getState().activeWorkspaceRef
   const activeWorkspaceKey = workspaceRefKey(activeWorkspaceRef)
-  const tab = useTabStore.getState().tabs.find((item) => item.id === request.tabId)
+  const { tabs, tabScope } = useTabStore.getState()
+  const tab = tabs.find((item) => item.id === request.tabId)
   if (
     request.workspaceKey !== activeWorkspaceKey ||
     tab?.type !== 'browser' ||
+    tab.tabScope !== tabScope ||
     !tab.workspaceRef ||
     workspaceRefKey(tab.workspaceRef) !== request.workspaceKey ||
     (tab.browserProfile ?? null) !== request.profileId
   ) {
     useToastStore.getState().show('网页目标已切换，未挂到 Agent', 'error')
+    return
+  }
+  if (tabScope !== undefined) {
+    useToastStore.getState().show('研发会话仅支持文字提问，请复制需要的文字到输入框', 'info')
     return
   }
 

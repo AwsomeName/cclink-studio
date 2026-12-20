@@ -1,3 +1,7 @@
+import {
+  createProjectConversation,
+  ensureProjectConversation,
+} from '../../features/agent-conversations/project-conversations'
 import { commandNotice } from './command-notice'
 import { ProjectConversation } from './project-conversation'
 import { describeManagedRuntime } from '../../features/agent-composer/managed-runtime-options'
@@ -41,7 +45,6 @@ import {
   buildResourceCandidates,
   buildSlashCandidates,
   type AgentSlashCandidate,
-  buildQuickThreadList,
   createConversationRuntimeForWorkspace,
   type AgentResourceCandidate,
   type AgentSkillCandidate,
@@ -185,7 +188,6 @@ export function LocalAgentPanelController({
   pinnedId,
 }: AgentPanelProps & { pinnedId?: string }): React.ReactElement {
   const conversations = useAgentStore((s) => s.conversations)
-  const conversationOrder = useAgentStore((s) => s.conversationOrder)
   const activeConversationId = useAgentStore((s) => pinnedId ?? s.activeConversationId)
   const activeConversation = conversations[activeConversationId]
   const {
@@ -721,60 +723,21 @@ export function LocalAgentPanelController({
   })
   const handleCopyDiagnostics = diagnostics.onInvoke
 
-  const allQuickThreads = useMemo(
-    () =>
-      buildQuickThreadList({
-        conversations,
-        conversationOrder,
-        activeConversationId,
-        activeWorkspaceRef,
-        pendingConfirmationCount: pendingConfirmations.length,
-        expanded: true,
-      }),
-    [
-      activeConversationId,
-      activeWorkspaceRef,
-      conversationOrder,
-      conversations,
-      pendingConfirmations.length,
-    ],
-  )
   useEffect(() => {
     if (pinnedId) return
     const active = conversations[activeConversationId]
-    if (
-      active &&
-      !active.archivedAt &&
-      (allQuickThreads.some((thread) => thread.id === activeConversationId) ||
-        // A desk or affair opened from its own entry stays active outside the quick list.
-        isOwnerConversationId(activeConversationId))
-    ) {
-      return
-    }
-    const fallback = allQuickThreads.find((thread) => !conversations[thread.id]?.archivedAt)
-    if (fallback) {
-      switchConversation(fallback.id)
-    } else {
-      createConversation({
-        runtime: createConversationRuntimeForWorkspace(activeWorkspaceRef),
-      })
-    }
-    recordConversationNavigation(
-      'panel-fallback',
-      activeWorkspaceRef,
-      activeConversationId,
-      active,
-      useAgentStore.getState().activeConversationId,
-    )
-  }, [
-    pinnedId,
-    activeConversationId,
-    activeWorkspaceRef,
-    allQuickThreads,
-    conversations,
-    createConversation,
-    switchConversation,
-  ])
+    // Bot desks and affairs are selected by their own entry, outside the project list.
+    if (active && !active.archivedAt && isOwnerConversationId(activeConversationId)) return
+    const id = ensureProjectConversation(activeWorkspaceRef)
+    if (id !== activeConversationId)
+      recordConversationNavigation(
+        'panel-fallback',
+        activeWorkspaceRef,
+        activeConversationId,
+        active,
+        id,
+      )
+  }, [pinnedId, activeConversationId, activeWorkspaceRef, conversations])
 
   const riskLabel: Record<string, string> = {
     read: '只读',
@@ -1009,16 +972,7 @@ export function LocalAgentPanelController({
     (id: StudioAgentCommandId, args: string): void => {
       switch (id) {
         case 'new': {
-          if (activeConversation.hubSource) {
-            createConversation({
-              hubSource: activeConversation.hubSource,
-              runtime: activeConversation.runtime,
-              runtimeBinding: activeConversation.runtimeBinding,
-            })
-            requestAnimationFrame(() => inputRef.current?.focus())
-            return
-          }
-          if (pinnedId) {
+          if (pinnedId && !activeConversation.hubSource) {
             const nextId = createConversation({
               activate: false,
               runtime: { ...activeConversation.runtime },
@@ -1029,12 +983,11 @@ export function LocalAgentPanelController({
             if (!openConversationInWorkbench(nextId)) showToast('新会话创建失败', 'error')
             return
           }
-          createConversation({
-            runtime: createConversationRuntimeForWorkspace(activeWorkspaceRef),
-            ...(activeConversation?.runtimeBinding
-              ? { runtimeBinding: activeConversation.runtimeBinding }
-              : {}),
-          })
+          createProjectConversation(
+            activeWorkspaceRef,
+            activeConversation.hubSource ?? undefined,
+            activeConversation.runtimeBinding,
+          )
           requestAnimationFrame(() => inputRef.current?.focus())
           return
         }

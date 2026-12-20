@@ -477,3 +477,23 @@ export type Family = Research['groups'][number]
 export function simpleName(path: string) {
   return path.split('/').at(-1)?.replace(/\.md$/, '') ?? path
 }
+
+const labels: Record<string, string> = {
+  home: '研发总览',
+  projects: '研发项目',
+  products: '产品矩阵',
+  daily: '研发日报',
+  plans: '研发计划',
+  changes: '跨项目变更',
+  contracts: '接口契约',
+  knowledge: '研发知识库',
+  repos: 'Git 仓库',
+  history: 'Git 历史',
+  marketing: '市场宣发',
+}
+export function pageName(r: Research, route: string) {
+  const id = route.slice(route.indexOf(':') + 1)
+  if (route.startsWith('product:')) return r.groups.find((g) => g.id === id)?.name ?? id
+  if (route.startsWith('project:')) return r.projects.find((p) => p.id === id)?.name ?? id
+  return labels[route] ?? simpleName(id)
+}

@@ -22,6 +22,7 @@ import { CustomHome } from '../../features/personal-app/CustomHome'
 import { PersonalAppHome } from '../../features/personal-app/PersonalAppHome'
 import { useSpacePanel } from '../../features/personal-app/SpaceAgentPanel'
 import { WorkspaceHomeFrame } from '../../features/workspace-open/WorkspaceHomeFrame'
+import { ProjectHub } from '../../features/project-hub/ProjectHub'
 import { WorkspaceHome } from '../../features/workspace-open/WorkspaceHome'
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { Terminal as XtermTerminal } from '@xterm/xterm'
@@ -158,8 +159,8 @@ export function WorkbenchContent({
     (groupTabs ?? tabs).find(
       (t) => t.type === 'settings' && t.settingsSection === 'personalization',
     )
-  const homeTab = (groupTabs ?? tabs).find((t) => t.type === 'workspace-home')
-  const showHome = !activeTab || activeTab.type === 'workspace-home'
+  const homeTab = (groupTabs ?? tabs).find((t) => t.type === 'workspace-home' && !t.hubPath)
+  const showHome = !activeTab || (activeTab.type === 'workspace-home' && !activeTab.hubPath)
   const revision = useSpacePanel((s) => s.revision)
 
   useEffect(() => {
@@ -175,6 +176,7 @@ export function WorkbenchContent({
           <PanelErrorFallback error={error} retry={retry} title="Tab 内容" />
         )}
       >
+        {activeTab?.hubPath && <ProjectHub key={activeTab.id} path={activeTab.hubPath} />}
         {activeTab?.type === 'remote-desktop' && <RemoteDesktopPageBar tab={activeTab} />}
         {/* One keyed list so a parked desktop keeps its connection when its project returns. */}
         {mountedDesktopTabs(groupTabs ?? tabs, hostsParkedDesktops ? parkedDesktops : {}).map(

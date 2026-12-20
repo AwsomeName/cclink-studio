@@ -9,6 +9,7 @@ export function getBrowserTabsForWorkspace(tabs: Tab[], workspaceRef: WorkspaceR
   return tabs.filter(
     (tab) =>
       tab.type === 'browser' &&
+      tab.tabScope === undefined &&
       Boolean(tab.workspaceRef) &&
       workspaceRefKey(tab.workspaceRef!) === workspaceKey,
   )
@@ -34,6 +35,9 @@ export function findOrdinaryBrowserTabByUrl(
   url: string,
 ): Tab | undefined {
   return tabs.find(
-    (tab) => getBrowserTabMode(tab) === 'ordinary' && browserTabs[tab.id]?.url === url,
+    (tab) =>
+      tab.tabScope === undefined &&
+      getBrowserTabMode(tab) === 'ordinary' &&
+      browserTabs[tab.id]?.url === url,
   )
 }

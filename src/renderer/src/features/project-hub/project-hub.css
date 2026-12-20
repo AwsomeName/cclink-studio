@@ -1,29 +1,21 @@
-.main-area.hub-active > .workbench {
-  display: none;
-}
-.hub-sidebar,
-.project-hub,
-.hub-agent {
+.project-hub {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-width: 0;
   min-height: 0;
-  background: var(--bg-sidebar);
   color: var(--text-primary);
   font-size: 13px;
   overflow: hidden;
-}
-.project-hub {
   background: var(--bg-workbench);
   position: relative;
   container-type: inline-size;
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
-.hub-sidebar {
+.hub-sidebar-content {
   border-right: 1px solid var(--border-color);
-  container-type: inline-size;
+  font-size: 13px;
 }
 .hub-tree-body {
   flex: 1;
@@ -31,7 +23,7 @@
   padding-top: 5px;
 }
 .hub-nav button,
-.hub-sidebar header,
+.hub-sidebar-content header,
 .project-hub button,
 .hub-context button,
 .hub-flex,
@@ -63,14 +55,11 @@
   border-radius: 0;
   width: 100%;
 }
-.hub-sidebar header {
+.hub-sidebar-content header {
   padding: 0 10px 0 14px;
   height: var(--tabbar-height);
+  flex: none;
   font-weight: 600;
-}
-.hub-sidebar header button {
-  width: 26px;
-  padding: 5px;
 }
 .hub-tree > button {
   margin-top: 4px;
@@ -83,19 +72,17 @@
   background: color-mix(in srgb, var(--text-accent) 33%, var(--bg-sidebar));
   color: var(--text-active);
 }
-.hub-left-layout footer,
 .project-hub footer {
   border-top: 1px solid var(--border-color);
   padding: 5px 0;
 }
-.hub-sidebar svg,
+.hub-sidebar-content svg,
 .project-hub svg {
   width: 16px;
   height: 16px;
   flex: none;
 }
 .hub-nav button span,
-.hub-tabs span,
 .hub-feed b,
 .hub-feed span,
 .project-hub footer span {
@@ -121,26 +108,7 @@
   padding-right: 6px;
   border-bottom: 1px solid var(--border-color);
 }
-.hub-tabs {
-  display: flex;
-  align-self: stretch;
-  min-width: 0;
-  overflow: hidden;
-}
-.hub-tabs button {
-  border-radius: 0;
-  border-right: 1px solid var(--border-color);
-  border-top: 2px solid transparent;
-  background: var(--bg-tab);
-  padding: 0 13px;
-}
-.hub-tabs button[aria-pressed='true'] {
-  background: var(--bg-tab-active);
-  border-top-color: var(--text-accent);
-  color: var(--text-active);
-}
-.hub-toolbar > button,
-.hub-tabs button:last-child:not(:first-child) {
+.hub-toolbar > button {
   padding: 5px;
   flex: none;
 }
@@ -238,7 +206,7 @@
   color: var(--text-active);
 }
 .hub-columns strong svg,
-.hub-sidebar header > svg,
+.hub-sidebar-content header > svg,
 .hub-context .hub-prompt,
 .project-hub .hub-doc-link,
 .hub-commit code,
@@ -527,8 +495,7 @@
   padding: 10px;
 }
 .hub-context {
-  border: 1px solid var(--border-color);
-  border-top: none;
+  border-bottom: 1px solid var(--border-color);
   padding: 7px 10px;
   background: var(--bg-agent);
   min-width: 0;
@@ -589,9 +556,6 @@
   }
   .hub-docs > .hub-panel:first-child {
     max-height: 180px;
-  }
-  .hub-tabs button {
-    padding-inline: 5px;
   }
   .project-hub h2 {
     flex-wrap: wrap;
@@ -1025,7 +989,6 @@ div.hub-feature {
   gap: 2px;
 }
 
-.hub-left-layout,
 .hub-nav,
 .hub-explorer,
 .hub-finder {
@@ -1038,71 +1001,41 @@ div.hub-feature {
   background: var(--bg-sidebar);
   color: var(--text-primary);
 }
-.hub-sidebar [hidden] {
+.hub-sidebar-content [hidden] {
   display: none;
 }
 .hub-tools {
   flex: none;
   border-bottom: 1px solid var(--border-color);
 }
-.hub-tools .activity-grid {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-}
 .hub-tools .hub-sync:enabled {
   color: var(--text-accent);
 }
 @container (max-width: 205px) {
-  .hub-tools .activity-grid .activity-bar-icon {
-    padding-inline: 0;
-    font-size: 10px;
-  }
-  .hub-tools .activity-grid:has(.hub-sync[aria-busy='true']) {
-    grid-template-columns: repeat(4, minmax(0, 1fr)) 32px minmax(0, 1fr);
-  }
-  .hub-sidebar .hub-nav header,
-  .hub-sidebar .hub-explorer header {
+  .hub-sidebar-content .hub-nav header,
+  .hub-sidebar-content .hub-explorer header {
     padding-inline: 5px;
     gap: 1px;
     font-size: 12px;
     white-space: nowrap;
   }
-  .hub-sidebar .hub-nav header > svg {
+  .hub-sidebar-content .hub-nav header > svg {
     display: none;
   }
 }
-.hub-tools .activity-bar-icon > svg {
-  width: 18px;
-  height: 18px;
+.hub-sidebar-content:is([data-panel='files'], [data-panel='search']) header {
+  padding-inline-end: 34px;
 }
-.hub-tools .activity-bar-icon.active::before {
-  width: 100%;
-  height: 2px;
-  top: auto;
-  bottom: 0;
-}
-.hub-tools-menu button,
-.hub-left-layout footer button,
-.hub-sidebar header button {
+.hub-sidebar-content header button {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px 12px;
-  width: 100%;
   color: var(--text-primary);
-  font-size: 13px;
-}
-.hub-sidebar header button {
   width: 26px;
   justify-content: center;
   padding: 4px;
   font-size: 16px;
 }
-.hub-sidebar header {
-  flex: none;
-}
-.hub-tools-menu button:hover,
-.hub-left-layout footer button:hover,
-.hub-sidebar header button:hover,
+.hub-sidebar-content header button:hover,
 .hub-file-scope button:hover,
 .hub-finder .sidebar-item:hover {
   background: var(--bg-hover);
@@ -1122,14 +1055,6 @@ div.hub-feature {
 .hub-nav-count,
 .hub-explorer .file-tree-item small {
   margin-left: auto;
-}
-.hub-left-layout footer button {
-  white-space: nowrap;
-}
-.hub-left-layout footer svg {
-  flex: none;
-  width: 15px;
-  height: 15px;
 }
 .hub-explorer .file-tree-item {
   height: 28px;
@@ -1164,7 +1089,8 @@ div.hub-feature {
   color: var(--text-active);
   font-weight: 600;
 }
-.hub-sidebar button:disabled {
+.hub-tools button:disabled,
+.hub-sidebar-content button:disabled {
   opacity: 0.5;
   cursor: default;
 }

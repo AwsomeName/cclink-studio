@@ -128,17 +128,19 @@ export function Workbench({
 }: {
   shortcutHelp?: ShortcutHelpContext | null
 }): React.ReactElement {
+  const tabScope = useTabStore((s) => s.tabScope)
   const allTabs = useTabStore((s) => s.tabs)
   const placements = useWorkbenchWindowStore((s) => s.placements)
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const detachedTabs = allTabs.filter(
     (tab) =>
+      tab.tabScope === tabScope &&
       isDetachedFromMain(placements[tab.id]) &&
       placements[tab.id]?.workspaceKey === workspaceRefKey(activeWorkspaceRef),
   )
   const tabs = allTabs.filter(
     (tab) =>
-      belongsToWorkspace(tab, workspaceRefKey(activeWorkspaceRef)) &&
+      belongsToWorkspace(tab, workspaceRefKey(activeWorkspaceRef), tabScope) &&
       !isDetachedFromMain(placements[tab.id]),
   )
   const activeTabId = useTabStore((s) => s.activeTabId)
@@ -157,13 +159,14 @@ export function Workbench({
   const personalPath = useFixedSpacesStore((state) => state.spaces?.personal?.workspacePath)
   // My Space with only its home tab: fold the strip; its buttons move to the page toolbar.
   const foldStrip =
+    tabScope === undefined &&
     !detachedTabs.length &&
     tabs.length === 1 &&
     tabs[0].type === 'workspace-home' &&
     activeWorkspaceRef.kind === 'local' &&
     activeWorkspaceRef.path === personalPath
   const [conversationDropActive, setConversationDropActive] = useState(false)
-  const workspaceKey = workspaceRefKey(activeWorkspaceRef) ?? 'global'
+  const workspaceKey = tabScope ?? workspaceRefKey(activeWorkspaceRef) ?? 'global'
   const groupLayout = useEditorGroupsStore((s) => s.layouts[workspaceKey])
   const groups = resolveGroups(tabs, activeTabId, groupLayout)
   const groupsRef = useRef<HTMLDivElement>(null)

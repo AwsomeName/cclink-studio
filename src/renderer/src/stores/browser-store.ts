@@ -171,11 +171,12 @@ function normalizeBrowserSnapshot(value: unknown): {
   return { tabs, bookmarks }
 }
 
-function saveStoredBrowserTabs(state: BrowserState): void {
+export function saveStoredBrowserTabs(state: BrowserState, transientIds: Set<string>): void {
   try {
     if (isWorkspaceStateRestoring()) return
     const tabs: Record<string, BrowserTabState> = {}
     for (const [id, tab] of Object.entries(state.tabs)) {
+      if (transientIds.has(id)) continue
       const { navigation: _navigation, addressDraft: _addressDraft, ...persistedTab } = tab
       tabs[id] = { ...persistedTab, ready: false }
     }
@@ -371,7 +372,3 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
   removeBookmark: (id) =>
     set((state) => ({ bookmarks: state.bookmarks.filter((bookmark) => bookmark.id !== id) })),
 }))
-
-useBrowserStore.subscribe((state) => {
-  saveStoredBrowserTabs(state)
-})

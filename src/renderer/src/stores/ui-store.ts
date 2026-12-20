@@ -67,13 +67,17 @@ export interface WorkspaceLayoutSnapshot {
   agentPanelModeSource: AgentPanelModeSource
 }
 
+type HubPanel = 'workspace-home' | 'files' | 'search'
 interface UIState extends WorkspaceLayoutSnapshot {
+  /** Temporary panel in project management; never overwrite the project's panel preference. */
+  hubPanel: HubPanel
+  setHubPanel: (panel: HubPanel) => void
   /** Transient; narrow-window presentation must not overwrite the user's layout preference. */
   agentDrawerOpen: boolean
   /** 顶栏「项目导览」：正在看项目导览时收起左栏；否则展开并切到项目导览。 */
-  toggleProjectNav: () => void
+  toggleProjectNav: (inHub?: boolean) => void
   /** 展开左栏并落到项目导览；当前是子面板时回到项目首页导览。 */
-  showProjectNav: () => void
+  showProjectNav: (inHub?: boolean) => void
   setAgentDrawerOpen: (open: boolean) => void
   setWorkModeHidden: (panel: ActivityPanel, hidden: boolean) => void
   // --- Actions ---
@@ -374,18 +378,25 @@ export function createWorkspaceLayoutRestore(): {
 }
 
 /** 左栏的项目导览面板：项目首页导览，或公司空间的经营导览。 */
-export function isProjectNavPanel(panel: ActivityPanel): boolean {
+export function isProjectNavPanel(panel: ActivityPanel | HubPanel): boolean {
   return panel === 'workspace-home' || panel === 'company-workspace'
+}
+
+type PanelState = Pick<UIState, 'activePanel' | 'hubPanel'>
+export function currentSidebarPanel(state: PanelState, inHub = false) {
+  return inHub ? state.hubPanel : state.activePanel
 }
 
 /** 左栏此刻正显示项目导览（不含项目子面板）。 */
 export function isViewingProjectNav(
-  state: Pick<UIState, 'sidebarVisible' | 'activePanel'>,
+  state: PanelState & Pick<UIState, 'sidebarVisible'>,
+  inHub = false,
 ): boolean {
-  return state.sidebarVisible && isProjectNavPanel(state.activePanel)
+  return state.sidebarVisible && isProjectNavPanel(currentSidebarPanel(state, inHub))
 }
 
-function projectNavState(state: Pick<UIState, 'activePanel'>): Partial<UIState> {
+function projectNavState(state: Pick<UIState, 'activePanel'>, inHub = false): Partial<UIState> {
+  if (inHub) return { sidebarVisible: true, hubPanel: 'workspace-home' }
   return {
     sidebarVisible: true,
     activePanel: isProjectNavPanel(state.activePanel) ? state.activePanel : 'workspace-home',
@@ -410,11 +421,13 @@ export const useUIStore = create<UIState>((set) => ({
   agentDrawerOpen: false,
   sessionActivityFilter: null,
   agentArchivedOnly: false,
-  toggleProjectNav: () =>
+  hubPanel: 'workspace-home',
+  setHubPanel: (hubPanel) => set({ hubPanel }),
+  toggleProjectNav: (inHub) =>
     set((state) =>
-      isViewingProjectNav(state) ? { sidebarVisible: false } : projectNavState(state),
+      isViewingProjectNav(state, inHub) ? { sidebarVisible: false } : projectNavState(state, inHub),
     ),
-  showProjectNav: () => set((state) => projectNavState(state)),
+  showProjectNav: (inHub) => set((state) => projectNavState(state, inHub)),
 
   setActivePanel: (panel) =>
     set((state) => {
