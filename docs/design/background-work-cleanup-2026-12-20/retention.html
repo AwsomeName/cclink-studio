@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>管理已关闭项目 · 七天规则预览</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #1e1e1e;
+      color: #d4d4d4;
+      font:
+        14px/1.6 system-ui,
+        sans-serif;
+      display: grid;
+      min-height: 100vh;
+      place-items: center;
+      color-scheme: dark;
+    }
+    main {
+      display: grid;
+      grid-template-columns: minmax(320px, 550px) 252px;
+      align-items: start;
+      gap: 30px;
+      padding: 22px;
+      width: min(100%, 876px);
+    }
+    section {
+      background: #2d2d2d;
+      padding: 18px 22px;
+      border: 1px solid #414141;
+      box-shadow: 0 14px 38px #0005;
+      border-radius: 8px;
+    }
+    header,
+    footer,
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h2 {
+      font-size: 18px;
+    }
+    h3 {
+      font-size: 15px;
+    }
+    p,
+    small,
+    .row span:last-child {
+      color: #aaa;
+    }
+    p {
+      margin: 6px 0 12px;
+    }
+    input,
+    button {
+      font: inherit;
+      color: inherit;
+      border-radius: 4px;
+      padding: 5px 12px;
+      border: 1px solid transparent;
+    }
+    input {
+      width: 100%;
+      background: #1e1e1e;
+      border-color: #414141;
+      padding: 6px 8px;
+    }
+    button {
+      cursor: pointer;
+      background: #414141;
+    }
+    button:hover {
+      filter: brightness(1.22);
+    }
+    .primary,
+    button[aria-pressed='true'] {
+      background: #0069a6;
+      color: white;
+    }
+    header button,
+    .row {
+      background: transparent;
+    }
+    header button {
+      font-size: 19px;
+      padding: 0 4px;
+    }
+    .row {
+      width: 100%;
+      text-align: left;
+      padding: 12px 8px;
+      border-bottom: 1px solid #414141;
+    }
+    .row:hover {
+      background: #383838;
+    }
+    small {
+      display: block;
+      font-size: 12px;
+      margin-top: 4px;
+    }
+    #list {
+      margin-top: 10px;
+      max-height: 46vh;
+      overflow: auto;
+      min-height: 160px;
+    }
+    footer {
+      justify-content: flex-end;
+      margin-top: 14px;
+    }
+    aside {
+      padding: 14px 0;
+    }
+    aside button {
+      width: 100%;
+      margin-bottom: 8px;
+    }
+    aside div {
+      display: flex;
+      gap: 6px;
+    }
+    aside div button {
+      padding: 5px;
+    }
+    #note {
+      color: #91cfbd;
+      margin-top: 10px;
+    }
+    @media (max-width: 765px) {
+      main {
+        grid-template-columns: 1fr;
+        gap: 6px;
+        padding: 12px;
+      }
+      section {
+        padding: 15px;
+      }
+      .row {
+        padding: 10px 0;
+      }
+    }
+  </style>
+  <main>
+    <div>
+      <section id="panel">
+        <header>
+          <h2>管理已关闭项目</h2>
+          <button id="close" aria-label="关闭">×</button>
+        </header>
+        <div id="chooser">
+          <p>显示最近 7 天关闭的项目，以及仍有后台工作或状态待核实的项目。固定空间不参与清理。</p>
+          <input type="search" placeholder="搜索项目或路径" aria-label="搜索项目或路径" />
+          <div id="list"></div>
+          <footer><button id="cancel">取消</button><button id="refresh">重新检查</button></footer>
+        </div>
+        <div id="detail" hidden></div>
+      </section>
+      <button id="show" hidden>管理已关闭项目</button>
+    </div>
+    <aside>
+      <h3>原型演示 · 模拟数据</h3>
+      <p>切换「研发日记」的关闭时长，观察左侧列表。</p>
+      <div>
+        <button data-days="6">6 天</button><button data-days="7">刚满 7 天</button
+        ><button data-days="8">8 天</button>
+      </div>
+      <button id="change">新增后台工作</button>
+      <button id="reopen">模拟重开再关闭</button>
+      <button id="reset">重置演示</button>
+      <p id="note" role="status"></p>
+      <small
+        >「研究资料」已关闭 20 天，点进详情清理后即可隐藏。「旧档案」读取失败，始终保留。</small
+      >
+    </aside>
+  </main>
+  <script>
+    const $ = (s) => document.querySelector(s)
+    let projects, diary
+    const visible = (p) => !(p.days > 7 && p.state === '已清理完')
+    const path = (p) => '/Demo/Projects/' + p.name
+    function show(open) {
+      $('#panel').hidden = !open
+      $('#show').hidden = open
+    }
+    function render() {
+      $('#chooser').hidden = false
+      $('#detail').hidden = true
+      $('h2').textContent = '管理已关闭项目'
+      const query = $('input').value.toLowerCase().trim()
+      const list = $('#list')
+      list.replaceChildren()
+      const rows = projects
+        .filter((p) => visible(p) && path(p).toLowerCase().includes(query))
+        .sort((a, b) => Number(b.state === '有后台工作') - Number(a.state === '有后台工作'))
+      for (const p of rows) {
+        const item = document.createElement('button')
+        item.className = 'row'
+        item.innerHTML =
+          '<span><strong>' +
+          p.name +
+          '</strong><small>' +
+          path(p) +
+          '</small></span><span>' +
+          { 已清理完: '查看详情', 有后台工作: '1 项', 读取失败: '暂时读不到' }[p.state] +
+          ' ›</span>'
+        item.onclick = () => detail(p)
+        list.append(item)
+      }
+      if (!rows.length)
+        list.textContent = query ? '没有匹配的已关闭项目' : '暂无需要显示的已关闭项目'
+      for (const btn of document.querySelectorAll('[data-days]'))
+        btn.setAttribute('aria-pressed', String(+btn.dataset.days === diary.days))
+      $('#change').textContent = diary.state === '已清理完' ? '新增后台工作' : '模拟清理完成'
+      $('#note').textContent =
+        '研发日记 · ' +
+        (diary.days ? '已关闭 ' + diary.days + ' 天' : '刚刚关闭') +
+        ' · ' +
+        diary.state +
+        '，' +
+        (visible(diary) ? '保留在列表中。' : '已从列表和搜索中隐藏。')
+    }
+    function detail(p) {
+      $('#chooser').hidden = true
+      $('h2').textContent = p.name
+      const d = $('#detail')
+      d.hidden = false
+      d.innerHTML =
+        '<p>' +
+        path(p) +
+        ' · 已关闭 ' +
+        p.days +
+        ' 天</p>' +
+        (p.state === '有后台工作'
+          ? '<label><input type="checkbox" checked style="width:auto"> 每日简报 · 停用本机计划</label>'
+          : p.state === '读取失败'
+            ? '暂时无法读取任务，保留项目以便重新检查。'
+            : '没有待清理的后台工作。') +
+        '<footer><button id="back">返回列表</button>' +
+        (p.state === '有后台工作'
+          ? '<button id="clean" class="primary">确认清理（1）</button>'
+          : '') +
+        '</footer>'
+      $('#back').onclick = render
+      if ($('#clean')) {
+        $('input[type=checkbox]').onchange = (e) => ($('#clean').disabled = !e.target.checked)
+        $('#clean').onclick = () => {
+          p.state = '已清理完'
+          d.innerHTML =
+            '<p>已处理 1 项。任务历史已保留。</p><footer><button id="done">返回列表</button></footer>'
+          $('#done').onclick = render
+        }
+      }
+    }
+    function reset() {
+      diary = { name: '研发日记', days: 7, state: '已清理完' }
+      projects = [
+        diary,
+        { name: '研究资料', days: 20, state: '有后台工作' },
+        { name: '产品设计', days: 2, state: '已清理完' },
+        { name: '旧档案', days: 21, state: '读取失败' },
+      ]
+      $('input').value = ''
+      show(true)
+      render()
+    }
+    for (const btn of document.querySelectorAll('[data-days]'))
+      btn.onclick = () => {
+        diary.days = +btn.dataset.days
+        show(true)
+        render()
+      }
+    $('#reopen').onclick = () => {
+      diary.days = 0
+      show(true)
+      render()
+    }
+    $('#change').onclick = () => {
+      diary.state = diary.state === '已清理完' ? '有后台工作' : '已清理完'
+      show(true)
+      render()
+    }
+    $('#close').onclick = $('#cancel').onclick = () => show(false)
+    $('#show').onclick = () => {
+      show(true)
+      render()
+    }
+    $('#refresh').onclick = $('input').oninput = render
+    $('#reset').onclick = reset
+    reset()
+  </script>
+</html>

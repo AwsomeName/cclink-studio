@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   getProjectCloseSuccessor,
   normalizeOpenProjectPaths,
+  recentClosedWorkspaces,
   reorderOpenProjectPaths,
   resetOpenProjectsBootstrapForTests,
   restoreOpenProjects,
@@ -39,8 +40,73 @@ describe('open-projects-store', () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
     setWorkspaceStateOwnerKey(null)
+  })
+
+  it('keeps only the last seven days of actual closures, independently of opening history', async () => {
+    const day = 86400000
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    const store = useOpenProjectsStore.getState()
+    store.hydrate(['/workspace/a'])
+    store.removeProject('/workspace/a')
+    clock.mockReturnValue(now + 7 * day)
+    store.removeProject('/workspace/a')
+    expect(recentClosedWorkspaces()).toEqual({ '/workspace/a': now })
+    store.addProject('/workspace/a')
+    expect(recentClosedWorkspaces()).toEqual({})
+    store.removeProject('/workspace/a')
+    const second = now + 7 * day
+    expect(recentClosedWorkspaces()).toEqual({ '/workspace/a': second })
+    await flushPendingWorkspaceStateWrites()
+    const writes = vi.mocked(window.cclinkStudio.workspaceState.setSection)
+    expect(writes).toHaveBeenLastCalledWith(
+      null,
+      'projectStrip',
+      expect.objectContaining({ closedAt: { '/workspace/a': second } }),
+      null,
+    )
+    clock.mockReturnValue(second + 7 * day + 1)
+    expect(recentClosedWorkspaces()).toEqual({})
+    await flushPendingWorkspaceStateWrites()
+    expect(writes.mock.calls.at(-1)?.[2]).not.toHaveProperty('closedAt')
+    expect(useOpenProjectsStore.getState().recentWorkspaceRefs).toContainEqual({
+      kind: 'local',
+      path: '/workspace/a',
+    })
+  })
+
+  it('prunes stale, invalid and reopened paths on restore without dating legacy entries', async () => {
+    const now = Date.now()
+    vi.mocked(window.cclinkStudio.workspaceState.get).mockResolvedValue({
+      sections: {
+        projectStrip: {
+          version: 3,
+          openProjectPaths: ['/open'],
+          closedAt: {
+            '/open': now,
+            '/recent': now,
+            '/old': now - 8 * 86400000,
+            '/future': now + 86400000,
+            '/bad': 'today',
+          },
+        },
+      },
+    } as never)
+    await restoreOpenProjects(null, ['/legacy'])
+    expect(useOpenProjectsStore.getState().closedAt).toEqual({ '/recent': now })
+    await flushPendingWorkspaceStateWrites()
+    expect(window.cclinkStudio.workspaceState.setSection).toHaveBeenLastCalledWith(
+      null,
+      'projectStrip',
+      expect.objectContaining({ closedAt: { '/recent': now } }),
+      null,
+    )
+    useOpenProjectsStore.getState().forgetLocalProject('/recent')
+    expect(recentClosedWorkspaces()).toEqual({})
+    await flushPendingWorkspaceStateWrites()
   })
 
   it('normalizes empty and duplicate project paths without changing their first-open order', () => {

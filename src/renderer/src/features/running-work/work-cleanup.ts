@@ -6,16 +6,15 @@ import {
   type BackgroundWorkRequest,
 } from '@shared/background-work'
 import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
-import { useOpenProjectsStore } from '../../stores/open-projects-store'
+import { recentClosedWorkspaces, useOpenProjectsStore } from '../../stores/open-projects-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
 import { conversationNeedsAttention } from '../agent-conversations/project-activity'
-import type { ProjectWork } from './background-work'
+import { readProjectWork } from './use-project-work'
 
 export type CleanupRequest = {
   path?: string
   disableOnly: boolean
-  projects: ProjectWork[]
   resolve: (completed: boolean) => void
 }
 // One acknowledged occurrence per conversation, separate from the transient 200-entry Ignore list.
@@ -45,14 +44,10 @@ export function wasHandled(c: AgentConversationState, handled: Record<string, st
     handled[c.id] === occurrence(c)
   )
 }
-export function requestWorkCleanup(
-  path?: string,
-  disableOnly = false,
-  projects: ProjectWork[] = [],
-) {
+export function requestWorkCleanup(path?: string, disableOnly = false) {
   if (useCleanupStore.getState().request) return Promise.resolve(false)
   return new Promise<boolean>((resolve) =>
-    useCleanupStore.setState({ request: { path, disableOnly, projects, resolve } }),
+    useCleanupStore.setState({ request: { path, disableOnly, resolve } }),
   )
 }
 export function localConversations(path: string) {
@@ -79,26 +74,34 @@ export async function listCleanupRoots(request: CleanupRequest) {
   const known = await window.cclinkStudio.workspaceState.listLocalWorkspaces(
     getWorkspaceStateOwnerKey(),
   )
+  // Closing an open project uses the same preview, without the closed-list filter.
+  if (request.path) {
+    const entry = known.find((w) => w.workspacePath === request.path)
+    return entry
+      ? [{ path: entry.workspacePath, workspaceId: entry.projectId, count: 0, reason: undefined }]
+      : []
+  }
   const fixed = useFixedSpacesStore.getState().spaces
-  const open = useOpenProjectsStore.getState().openProjectPaths
-  return known
-    .flatMap(({ workspacePath: path, projectId }) => {
-      if (
-        request.path
-          ? path !== request.path
-          : open.includes(path) ||
-            path === fixed?.personal?.workspacePath ||
-            path === fixed?.company?.workspacePath
-      )
-        return []
-      const project = request.projects.find((p) => p.path === path)
+  const excluded = new Set([
+    ...useOpenProjectsStore.getState().openProjectPaths,
+    fixed?.personal?.workspacePath,
+    fixed?.company?.workspacePath,
+  ])
+  const candidates = known.filter((w) => !excluded.has(w.workspacePath))
+  const work = await Promise.all(candidates.map((w) => readProjectWork(w.workspacePath)))
+  const recent = recentClosedWorkspaces()
+  return candidates
+    .flatMap(({ workspacePath: path, projectId }, index) => {
+      const project = work[index]
       const count =
         (project?.tasks.filter(taskNeedsCleanup).length ?? 0) +
         (project?.affairs.filter(webNeedsCleanup).length ?? 0) +
         localConversations(path).length
-      return [{ path, workspaceId: projectId, count, reason: project?.reason }]
+      const reason = !project ? '目录暂不可用' : project.reason
+      if (!count && !reason && !Object.hasOwn(recent, path)) return []
+      return [{ path, workspaceId: projectId, count, reason }]
     })
-    .sort((a, b) => b.count - a.count)
+    .sort((a, b) => b.count - a.count || (recent[b.path] ?? 0) - (recent[a.path] ?? 0))
 }
 
 export type CleanupRoot = Awaited<ReturnType<typeof listCleanupRoots>>[number]

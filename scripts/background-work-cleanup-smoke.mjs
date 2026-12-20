@@ -88,6 +88,15 @@ try {
   const protectedTask = await save(page, personal, '每日简报')
   await sync(page, personal)
   await s.close()
+  // Age only the isolated strip record. Keep real time for the scheduler and Git sync.
+  const stateFile = join(s.profile, 'workspace-state.json')
+  const state = JSON.parse(await readFile(stateFile, 'utf8'))
+  const strip = Object.values(state.workspaces)
+    .map((snapshot) => snapshot.sections.projectStrip)
+    .find((item) => item?.closedAt?.[old])
+  assert.ok(strip, 'closing a project should persist its local closure time')
+  strip.closedAt[old] = Date.now() - 8 * 86400000
+  await writeFile(stateFile, JSON.stringify(state))
   const runs = oldTasks.map(({ definition: d }) => {
     const id = randomUUID()
     return {
@@ -182,6 +191,14 @@ try {
   assert.equal(await modal.locator('input:checked').count(), 3)
   await modal.getByRole('button', { name: /确认清理/ }).click()
   await modal.getByRole('button', { name: '完成', exact: true }).click()
+  // No recent closure remains. Once the two failures and paused affair are handled,
+  // the old root should disappear from both the chooser and search.
+  await panel.click()
+  await page.getByText('管理已关闭项目', { exact: true }).click()
+  await modal.getByText('暂无需要显示的已关闭项目').waitFor()
+  await modal.getByRole('searchbox').fill('old-project')
+  await modal.getByText('没有匹配的已关闭项目').waitFor()
+  await modal.getByRole('button', { name: '取消' }).click()
   assert.equal(await page.locator('[data-project-path$="/old-project"]').count(), 0)
   assert.equal(git(old, 'status', '--porcelain'), before)
   assert.equal(git(remote, 'rev-parse', 'main'), beforeCommit)
@@ -275,7 +292,15 @@ try {
   await page.getByRole('button', { name: '完成并关闭项目' }).click()
   await reopened.waitFor({ state: 'detached' })
   assert.ok((await inspect(page, old)).every((t) => !t.activation.enabled))
-  console.log('PASS closed and open cleanup, restart, history, fixed-root protection and Git sync')
+  await page.locator('.status-bar-running-work').click()
+  await page.getByText('管理已关闭项目', { exact: true }).click()
+  await page
+    .locator('.work-cleanup')
+    .getByRole('button', { name: /old-project/ })
+    .waitFor()
+  console.log(
+    'PASS seven-day list, cleanup, search, re-close, restart, history, fixed-root protection and Git sync',
+  )
 } catch (e) {
   if (s.page && !s.page.isClosed())
     console.log((await s.page.locator('body').innerText()).slice(-1650))

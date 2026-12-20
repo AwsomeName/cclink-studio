@@ -3,7 +3,12 @@ import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { it, expect, vi } from 'vitest'
-import { requestWorkCleanup, applyCleanup, localConversations } from './work-cleanup'
+import {
+  requestWorkCleanup,
+  applyCleanup,
+  localConversations,
+  listCleanupRoots,
+} from './work-cleanup'
 import { WorkCleanupDialog } from './WorkCleanupDialog'
 import type { BackgroundWorkRequest } from '@shared/background-work'
 const conversations: Record<string, unknown> = {}
@@ -11,6 +16,7 @@ vi.mock('../../stores/agent-store', () => ({
   useAgentStore: { getState: () => ({ conversations }) },
 }))
 vi.mock('../../stores/open-projects-store', () => ({
+  recentClosedWorkspaces: () => ({ '/recent': Date.now() }),
   useOpenProjectsStore: { getState: () => ({ openProjectPaths: ['/open'] }) },
 }))
 vi.mock('../workspace-open/fixed-spaces-store', () => ({
@@ -21,6 +27,78 @@ vi.mock('../workspace-open/fixed-spaces-store', () => ({
   },
 }))
 vi.mock('../../utils/workspace-state', () => ({ getWorkspaceStateOwnerKey: () => null }))
+it('rechecks old roots, keeping only recent closures, outstanding work and uncertain reads', async () => {
+  let enabled = true
+  const paths = [
+    '/home',
+    '/company',
+    '/open',
+    '/recent',
+    '/old',
+    '/planned',
+    '/failed',
+    '/paused',
+    '/unreadable',
+    '/partial',
+    '/chat',
+  ]
+  conversations.chat = {
+    id: 'chat',
+    runtime: { workspaceRef: { kind: 'local', path: '/chat' } },
+    runStatus: 'failed',
+    lastRunId: 'new',
+  }
+  const inspect = vi.fn(async (path: string) => {
+    if (path === '/unreadable') throw Error('unavailable')
+    return {
+      success: true,
+      issues: path === '/partial' ? [{}] : [],
+      tasks: [
+        {
+          activation: { enabled: path === '/planned' && enabled },
+          latestRun: { status: 'failed', handledAt: path === '/failed' ? undefined : 123 },
+        },
+      ],
+    }
+  })
+  vi.stubGlobal('cclinkStudio', {
+    scheduledTasks: { inspect },
+    workspaceState: {
+      listLocalWorkspaces: async () =>
+        paths.map((workspacePath) => ({
+          workspacePath,
+          projectId: workspacePath,
+          updatedAt: Date.now(),
+        })),
+      backgroundWork: async ({ path }: BackgroundWorkRequest) => ({
+        success: true,
+        affairs: [{ status: 'paused', archivedAt: path === '/paused' ? undefined : 'yesterday' }],
+      }),
+    },
+  })
+  try {
+    const request = { disableOnly: false, resolve: vi.fn() }
+    const listed = async () => (await listCleanupRoots(request)).map((r) => r.path).sort()
+    expect(await listed()).toEqual([
+      '/chat',
+      '/failed',
+      '/partial',
+      '/paused',
+      '/planned',
+      '/recent',
+      '/unreadable',
+    ])
+    expect(inspect).toHaveBeenCalledTimes(paths.length - 3)
+    enabled = false
+    expect(await listed()).not.toContain('/planned')
+    enabled = true
+    expect(await listed()).toContain('/planned')
+    expect(await listCleanupRoots({ ...request, path: '/open' })).toMatchObject([{ path: '/open' }])
+  } finally {
+    delete conversations.chat
+    vi.unstubAllGlobals()
+  }
+})
 it('keeps fixed spaces and open roots out, disables unresolved work and retries only failed selections', async () => {
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -34,7 +112,7 @@ it('keeps fixed spaces and open roots out, disables unresolved work and retries 
           projectId: 'one',
         })),
       backgroundWork: async (input: BackgroundWorkRequest) => {
-        if (input.action === 'inspect')
+        if (input.action === 'inspect' || input.action === 'summary')
           return {
             success: true,
             affairs: ['one', 'two', 'keep', 'unknown'].map((id) => ({

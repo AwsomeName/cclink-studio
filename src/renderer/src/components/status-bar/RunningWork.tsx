@@ -292,7 +292,7 @@ export function RunningWork({
             className="work-unread work-manage"
             onClick={() => {
               setOpen(false)
-              void requestWorkCleanup(undefined, false, projects)
+              void requestWorkCleanup()
             }}
           >
             管理已关闭项目

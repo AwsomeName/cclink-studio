@@ -9,6 +9,7 @@ const MAX_RECENT_WORKSPACES = 12
 export interface ProjectStripSnapshot {
   version: 3
   openedAt?: Record<string, number>
+  closedAt?: Record<string, number>
   pinnedWorkspaceKeys?: string[]
   openProjectPaths: string[]
   openRemoteWorkspaceRefs?: RemoteWorkspaceRef[]
@@ -21,6 +22,7 @@ type DropPlacement = 'before' | 'after'
 
 interface OpenProjectsState {
   openedAt: Record<string, number>
+  closedAt: Record<string, number>
   lastCreationParent: string
   replaceMovedWorkspace: (previous: string, current: string) => void
   pinnedWorkspaceKeys: string[]
@@ -86,14 +88,47 @@ export function getProjectCloseSuccessor(paths: string[], closingPath: string): 
   return paths[index + 1] ?? paths[index - 1] ?? null
 }
 
+const CLOSED_WORKSPACE_WINDOW = 7 * 24 * 60 * 60 * 1000
+
+// Local strip metadata only. Opening history is capped separately and cannot date a closure.
+function recentClosures(times: unknown, openPaths: string[]) {
+  const now = Date.now()
+  const open = new Set(openPaths)
+  const entries =
+    times && typeof times === 'object' && !Array.isArray(times) ? Object.entries(times) : []
+  return Object.fromEntries<number>(
+    entries.filter(
+      ([path, time]) =>
+        path &&
+        !open.has(path) &&
+        Number.isSafeInteger(time) &&
+        time > 0 &&
+        time <= now &&
+        now - time <= CLOSED_WORKSPACE_WINDOW,
+    ),
+  )
+}
+
+export function recentClosedWorkspaces() {
+  const { closedAt, openProjectPaths } = useOpenProjectsStore.getState()
+  const recent = recentClosures(closedAt, openProjectPaths)
+  if (Object.keys(recent).length !== Object.keys(closedAt).length) {
+    useOpenProjectsStore.setState({ closedAt: recent })
+    persistOpenProjects(openProjectPaths)
+  }
+  return recent
+}
+
 function persistOpenProjects(
   paths: string[],
   remoteRefs = useOpenProjectsStore.getState().openRemoteWorkspaceRefs,
   recentRefs = useOpenProjectsStore.getState().recentWorkspaceRefs,
 ): void {
-  const { pinnedWorkspaceKeys, openedAt } = useOpenProjectsStore.getState()
+  const { pinnedWorkspaceKeys, openedAt, closedAt } = useOpenProjectsStore.getState()
+  const closures = recentClosures(closedAt, paths)
   const recentTimes = recentTimestamps(recentRefs, openedAt)
   const snapshot: ProjectStripSnapshot = {
+    ...(Object.keys(closures).length ? { closedAt: closures } : {}),
     ...(Object.keys(recentTimes).length ? { openedAt: recentTimes } : {}),
     ...(pinnedWorkspaceKeys.length ? { pinnedWorkspaceKeys } : {}),
     version: 3,
@@ -197,6 +232,7 @@ function recentTimestamps(
 
 export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
   openedAt: {},
+  closedAt: {},
   lastCreationParent: '',
   replaceMovedWorkspace: (previous, current) => {
     const state = get()
@@ -212,6 +248,7 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
       openProjectPaths,
       recentWorkspaceRefs,
       pinnedWorkspaceKeys: replace(state.pinnedWorkspaceKeys),
+      closedAt: recentClosures(state.closedAt, [...openProjectPaths, previous]),
       openedAt: recentTimestamps(recentWorkspaceRefs, state.openedAt),
     })
     persistOpenProjects(openProjectPaths)
@@ -237,7 +274,12 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
   hydrated: false,
 
   hydrate: (paths) => {
-    set({ openProjectPaths: normalizeOpenProjectPaths(paths), hydrated: true })
+    const openProjectPaths = normalizeOpenProjectPaths(paths)
+    set({
+      openProjectPaths,
+      closedAt: recentClosures(get().closedAt, openProjectPaths),
+      hydrated: true,
+    })
   },
 
   addProject: (path) => {
@@ -253,6 +295,7 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
     set({
       openProjectPaths,
       recentWorkspaceRefs,
+      closedAt: recentClosures(get().closedAt, openProjectPaths),
       openedAt: recentTimestamps(
         recentWorkspaceRefs,
         get().openedAt,
@@ -324,6 +367,7 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
     if (openProjectPaths.length === get().openProjectPaths.length) return
     set({
       openProjectPaths,
+      closedAt: { ...recentClosures(get().closedAt, openProjectPaths), [path]: Date.now() },
       pinnedWorkspaceKeys: get().pinnedWorkspaceKeys.filter((item) => item !== path),
     })
     persistOpenProjects(openProjectPaths)
@@ -338,12 +382,14 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
     )
     if (
       openProjectPaths.length === get().openProjectPaths.length &&
+      !Object.hasOwn(get().closedAt, normalized) &&
       recentWorkspaceRefs.length === get().recentWorkspaceRefs.length
     )
       return
     set({
       openProjectPaths,
       recentWorkspaceRefs,
+      closedAt: recentClosures(get().closedAt, [...openProjectPaths, normalized]),
       pinnedWorkspaceKeys: get().pinnedWorkspaceKeys.filter((item) => item !== normalized),
     })
     persistOpenProjects(openProjectPaths, get().openRemoteWorkspaceRefs, recentWorkspaceRefs)
@@ -414,6 +460,7 @@ export async function restoreOpenProjects(
   // 迁移旧版按本地身份保存的项目列表；迁移后只维护应用级全局副本。
   if (
     persistedPaths.length === 0 &&
+    !(strip as Partial<ProjectStripSnapshot> | undefined)?.closedAt &&
     persistedRemoteRefs.length === 0 &&
     persistedRecentRefs.length === 0 &&
     persistedRecentRemoteRefs.length === 0
@@ -475,8 +522,13 @@ export async function restoreOpenProjects(
   const pinnedWorkspaceKeys = normalizeOpenProjectPaths(
     (strip as Partial<ProjectStripSnapshot> | undefined)?.pinnedWorkspaceKeys,
   ).filter((key) => openKeys.has(key))
+  const persistedClosures = (strip as Partial<ProjectStripSnapshot> | undefined)?.closedAt
+  const closedAt = recentClosures(persistedClosures, openProjectPaths)
+  const pruned =
+    persistedClosures && Object.keys(closedAt).length !== Object.keys(persistedClosures).length
   useOpenProjectsStore.setState({
     hydrated: true,
+    closedAt,
     openedAt: recentTimestamps(
       recentWorkspaceRefs,
       (strip as Partial<ProjectStripSnapshot> | undefined)?.openedAt,
@@ -488,14 +540,15 @@ export async function restoreOpenProjects(
   })
 
   if (
-    (migratedLegacySnapshot ||
+    pruned ||
+    ((migratedLegacySnapshot ||
       snapshotVersion !== 3 ||
       JSON.stringify(openProjectPaths) !== JSON.stringify(persistedPaths) ||
       JSON.stringify(recentWorkspaceRefs) !== JSON.stringify(persistedRecentRefs)) &&
-    (persistedPaths.length > 0 ||
-      openProjectPaths.length > 0 ||
-      persistedRemoteRefs.length > 0 ||
-      recentWorkspaceRefs.length > 0)
+      (persistedPaths.length > 0 ||
+        openProjectPaths.length > 0 ||
+        persistedRemoteRefs.length > 0 ||
+        recentWorkspaceRefs.length > 0))
   ) {
     persistOpenProjects(openProjectPaths, persistedRemoteRefs, recentWorkspaceRefs)
   }

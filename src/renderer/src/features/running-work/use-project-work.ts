@@ -9,8 +9,10 @@ export async function readProjectWork(path: string): Promise<ProjectWork | null>
   try {
     // Neither status reads nor the cleanup chooser should initialize or adopt a workspace.
     const tasks = await window.cclinkStudio.scheduledTasks.inspect(path)
-    if (tasks.success) result.tasks = tasks.tasks
-    else {
+    if (tasks.success) {
+      result.tasks = tasks.tasks
+      if (tasks.issues?.length) result.reason = '部分任务定义无法读取'
+    } else {
       switch (tasks.error?.code) {
         case 'SCHEDULED_TASK_WORKSPACE_MISSING':
           return null

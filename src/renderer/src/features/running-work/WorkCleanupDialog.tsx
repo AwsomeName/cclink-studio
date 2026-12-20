@@ -47,9 +47,9 @@ function Dialog({ request }: { request: CleanupRequest }) {
     setOutcomes([])
     heading.current?.focus()
     void (async () => {
-      const list = await listCleanupRoots(request)
+      const list = selected ? [selected] : await listCleanupRoots(request)
       if (disposed) return
-      setRoots(list)
+      if (!selected) setRoots(list)
       const target = request.path ? list[0] : selected
       if (request.path && !target) throw Error('项目已不在本机登记列表中')
       if (!target) return
@@ -123,7 +123,7 @@ function Dialog({ request }: { request: CleanupRequest }) {
             {request.path ? '已打开' : '已关闭'} · {path}
           </p>
         ) : (
-          <p>不重新打开项目。优先显示仍有后台工作的目录，固定空间不参与清理。</p>
+          <p>显示最近 7 天关闭的项目，以及仍有后台工作或状态待核实的项目。固定空间不参与清理。</p>
         )}
         {busy && <p role="status">{writing.current ? '正在处理，请稍候…' : '正在检查…'}</p>}
         {error && <p role="alert">{error}</p>}
@@ -146,7 +146,9 @@ function Dialog({ request }: { request: CleanupRequest }) {
                   <span>{r.count ? r.count + ' 项' : r.reason || '查看详情'} ›</span>
                 </button>
               ))}
-              {!visible.length && <p>没有匹配的已关闭项目</p>}
+              {!visible.length && (
+                <p>{query.trim() ? '没有匹配的已关闭项目' : '暂无需要显示的已关闭项目'}</p>
+              )}
             </div>
           </>
         )}
