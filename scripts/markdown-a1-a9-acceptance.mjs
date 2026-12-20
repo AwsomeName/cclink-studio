@@ -413,15 +413,11 @@ try {
     let edited = null
     if (hasToggle) {
       await sourceToggle.click()
-      const area = page.locator('.source-text-area')
-      await area.waitFor()
-      const value = await area.inputValue()
-      const at = value.indexOf('原文。')
-      await area.evaluate((el, pos) => {
-        el.focus()
-        el.setSelectionRange(pos, pos)
-      }, at)
-      await page.keyboard.type('改过')
+      // Markdown source uses CodeMirror. The plain text editor still uses a textarea.
+      const line = page.locator('.cm-content .cm-line').filter({ hasText: '要修改的普通文本' })
+      await line.click()
+      await page.keyboard.press('Meta+ArrowRight')
+      await page.keyboard.insertText('改过')
       await page.keyboard.press('Meta+s')
       await waitFor(async () => (await disk('a2.md')).includes('改过'), 'A2 source save')
       edited = await lineDiff(A2_SOURCE, await disk('a2.md'))
