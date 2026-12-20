@@ -70,6 +70,8 @@ async function menu() {
   await page.locator('[data-agent-action="runtime"]:visible').last().click()
 }
 async function detect(label) {
+  const details = page.getByRole('button', { name: '额度与设置' })
+  if (await details.count()) await details.click()
   await page.getByRole('button', { name: /检测本机 Codex/ }).click()
   await page.getByRole('status').filter({ hasText: label }).waitFor({ timeout: 25000 })
   assert(
@@ -78,6 +80,7 @@ async function detect(label) {
       .evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
     'Runtime diagnostics must not overflow horizontally',
   )
+  if (await page.locator('.handoff-details').count()) await page.keyboard.press('Escape')
 }
 async function frameworkReport(expected) {
   await page.keyboard.press('Escape')

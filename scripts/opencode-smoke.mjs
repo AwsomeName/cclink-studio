@@ -511,10 +511,12 @@ async function checkSharedConnections(launch) {
   ])
   console.log('DeepSeek via non-default OpenCode connection OK')
   await active.click()
+  await button('用其他连接新建会话').click()
   await page
     .locator('.handoff-review')
     .getByText(/当前 · DeepSeek/)
     .waitFor()
+  await button('返回算力位').click()
   const current = page.locator('.handoff-row button.selected')
   console.log('Selected connection row:', await current.innerText())
   if (process.env.STUDIO_OPENCODE_SCREENSHOTS)
@@ -542,10 +544,12 @@ async function checkSharedConnections(launch) {
   )
   console.log('DeepSeek via Studio Claude Code and isolated conversation OK', end.shared)
   await active.click()
+  await button('用其他连接新建会话').click()
   await page
     .locator('.handoff-review')
     .getByText(/当前 · DeepSeek/)
     .waitFor()
+  await button('返回算力位').click()
   assert.match(await current.innerText(), /DeepSeek.*deepseek-flash/)
   if (process.env.STUDIO_OPENCODE_SCREENSHOTS)
     await page.locator('.agent-runtime-menu').screenshot({
@@ -573,10 +577,12 @@ async function checkSharedConnections(launch) {
   await saved()
   await button('返回工作台').click()
   await active.click()
+  await button('用其他连接新建会话').click()
   await page
     .locator('.handoff-review')
     .getByText(/当前 · OpenAI/)
     .waitFor()
+  await button('返回算力位').click()
   assert.match(await current.innerText(), /OpenAI.*gpt-5.4/)
   await closeMenu()
   assert.equal(await input.inputValue(), 'handoff draft')

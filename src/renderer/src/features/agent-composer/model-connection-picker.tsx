@@ -15,22 +15,36 @@ export function ModelConnectionPicker({
   close: () => void
 }) {
   const [items, setItems] = useState<ModelConnection[]>()
+  const [unavailable, setUnavailable] = useState(false)
   const [target, setTarget] = useState('')
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   useEffect(() => {
     let current = true
-    void window.cclinkStudio.credentials
-      ?.connections?.({ action: 'status' })
+    const connections = window.cclinkStudio.credentials?.connections
+    if (!connections) {
+      setUnavailable(true)
+      return
+    }
+    void connections({ action: 'status' })
       .then((r) => {
-        if (current && r.success) setItems(r.state.items)
+        if (!current) return
+        if (r.success) setItems(r.state.items)
+        else setUnavailable(true)
       })
-      .catch(() => {})
+      .catch(() => {
+        if (current) setUnavailable(true)
+      })
     return () => {
       current = false
     }
   }, [])
-  if (!items) return null
+  if (!items)
+    return (
+      <div className="handoff-review" role="status">
+        {unavailable ? '读取连接失败，请检查 Agent 设置。' : '正在读取连接…'}
+      </div>
+    )
   const choices = items.flatMap((item) =>
     (['opencode', 'claude'] as const).flatMap((agent) => {
       const b = item.bindings[agent]
@@ -44,7 +58,9 @@ export function ModelConnectionPicker({
       <div className="handoff-review">
         <span>原连接已变更，请重新关联并新建会话</span>
       </div>
-    ) : null
+    ) : (
+      <div className="handoff-review">暂无已关联的连接，请先在 Agent 设置中关联模型。</div>
+    )
   const current = choices.find(
     (c) =>
       (isOpenCode(binding)

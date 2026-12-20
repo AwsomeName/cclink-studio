@@ -17,12 +17,15 @@ export function RemoteReview({
   automatic?: boolean
 }) {
   const [machines, setMachines] = useState<CodexHostMachine[]>()
+  const [loading, setLoading] = useState(false)
   const [note, setNote] = useState('')
   const [machineId, setMachineId] = useState('')
+  const [consent, setConsent] = useState(false)
   const [text, setText] = useState('')
   const selected = machines?.find((m) => m.id === machineId)
   const id = c.id
   async function load() {
+    setLoading(true)
     setNote('正在读取已配对的主机…')
     try {
       const result = await window.cclinkStudio.codexHostWorkspace.listMachines()
@@ -34,14 +37,17 @@ export function RemoteReview({
       setNote(result.value.length ? '' : '请先在设置 → 远程设备与主机中配对 CodexHost。')
     } catch {
       setNote('CodexHost 暂不可用')
+    } finally {
+      setLoading(false)
     }
   }
-  useEffect(() => {
-    if (automatic) void load()
-  }, [automatic])
-  const material = automatic ? quotaMaterial(c) : undefined
   const grant = c.handoff?.remote
-  if (automatic && grant)
+  const needsMachines = !c.remoteReview && !(automatic && grant)
+  useEffect(() => {
+    if (needsMachines) void load()
+  }, [needsMachines])
+  const material = automatic && !grant ? quotaMaterial(c) : undefined
+  if (automatic && grant && !c.remoteReview)
     return (
       <div className="handoff-review">
         <span>
@@ -128,9 +134,9 @@ export function RemoteReview({
     )
   return (
     <div className="handoff-review">
-      {!automatic && (
+      {!loading && note && !machines?.length && (
         <button disabled={disabled} onClick={() => void load()}>
-          借用远端 Codex · 文字问答与评审
+          重新读取主机
         </button>
       )}
       {note && <span>{note}</span>}
@@ -139,7 +145,10 @@ export function RemoteReview({
           <select
             aria-label="远端主机"
             value={machineId}
-            onChange={(e) => setMachineId(e.target.value)}
+            onChange={(e) => {
+              setConsent(false)
+              setMachineId(e.target.value)
+            }}
           >
             <option value="">请选择已开启对话的主机</option>
             {machines.map((m) => (
@@ -152,16 +161,28 @@ export function RemoteReview({
             <>
               {material && <textarea aria-label="远端接力预览" value={material.text} readOnly />}
               <span>
-                仅本会话有效，重开后保留。接手时引用本工作空间内的首条需求、早期和近期对话（最多
-                12000 字）及当前请求，包含历史图片（共最多 5
+                接手时引用本工作空间内的首条需求、早期和近期对话（最多 12000
+                字）及当前请求，包含历史图片（共最多 5
                 张，当前优先，其次按时间从近到远选择）。后续图文沿用同一远端会话。手动或自动切回本机
-                Codex 时，首条普通消息也会带入近期图片。每次最多 16000
-                字。使用该主机额度并保留记录，远端只读，可能读取远端资料。不会同步本机文件。
+                Codex 时，首条普通消息也会带入近期图片。每次最多 16000 字。
               </span>
+              <span>
+                授权仅本会话有效，重开后保留。使用该主机额度并保留记录，远端只读，可能读取远端资料。不会同步本机文件。
+              </span>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={consent}
+                  disabled={!selected || disabled}
+                  onChange={(e) => setConsent(e.target.checked)}
+                />
+                允许此主机接收本会话的文字和图片
+              </label>
               <button
-                disabled={!selected || disabled}
+                className="selected"
+                disabled={!selected || !consent || disabled}
                 onClick={() => {
-                  if (!selected) return
+                  if (!selected || !consent) return
                   changeHandoff(id, {
                     auto: true,
                     remote: {
@@ -206,6 +227,7 @@ export function RemoteReview({
                 使用所选主机的账号额度。远端会创建目录并保留会话，采用只读权限，可能读取远端资料。回复会保存到本会话。不会同步本机文件。
               </span>
               <button
+                className="selected"
                 disabled={!selected || !text.trim() || disabled}
                 onClick={() => {
                   if (selected) {

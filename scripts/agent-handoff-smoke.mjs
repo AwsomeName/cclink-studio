@@ -375,6 +375,16 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     input = page.locator('[data-agent-landmark="composer"] textarea:visible').last()
   }
   await openStudio()
+  const menu = () => page.locator('.handoff')
+  const action = (name) => menu().getByRole('button', { name, exact: true }).click()
+  const slotButton = (name) =>
+    menu()
+      .locator('.handoff-row button')
+      .filter({ has: page.getByText(name, { exact: true }) })
+  const allowApi = async (useNow) => {
+    await page.getByLabel(/允许使用当前 API/).check()
+    await action(useNow ? '允许并切换' : '仅允许')
+  }
   await app.evaluate(({ dialog }, ws) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [ws] })
   }, workspace)
@@ -453,9 +463,11 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
         assert(!question.includes(hostSeed))
         await input.fill(question)
         await runtime.click()
+        await action('排序')
         const up = page.getByRole('button', { name: '上移 CodexHost' })
         await up.click()
         await up.click()
+        await action('完成')
         const slot = page.locator('.handoff-row').nth(1)
         assert((await slot.innerText()).includes('CodexHost'))
         await slot.locator('button').first().click()
@@ -466,6 +478,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
         )
         assert(!approved.includes(workspace))
         if (testImages) assert(codes.flat().every((code) => !approved.includes(code)))
+        await page.getByLabel('允许此主机接收本会话的文字和图片').check()
         await page.getByRole('button', { name: /授权本会话并开启自动接力/ }).click()
         assert.equal(await input.inputValue(), question)
         await page.evaluate(() => {
@@ -611,8 +624,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   }
   async function pick(name, label) {
     await runtime.click()
-    if (label === 'GLM') await page.getByLabel(/允许使用当前 API/).check()
-    await page.locator('.handoff-row button').filter({ hasText: name }).first().click()
+    await slotButton(name).click()
+    if (label === 'GLM') await allowApi(true)
     await page.waitForFunction(
       (label) =>
         [...document.querySelectorAll('[data-agent-action="runtime"]')].some(
@@ -706,9 +719,14 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     const slot = () => page.locator('.handoff-row button').filter({ hasText: 'CodexHost' }).first()
     await slot().click()
     await page.getByLabel('远端主机', { exact: true }).selectOption(machineId)
+    await page.getByLabel('允许此主机接收本会话的文字和图片').check()
     await page.getByRole('button', { name: /授权本会话并开启自动接力/ }).click()
     await runtime.click()
+    await menu()
+      .getByRole('button', { name: /自动接手/ })
+      .click()
     await page.getByLabel(/额度耗尽后按顺序自动接手/).uncheck()
+    await action('返回算力位')
     await slot().click()
     await page.getByRole('button', { name: '切到这台主机' }).click()
     await restart(rows(0, 0))
@@ -731,7 +749,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     assert.equal(new Set([...first, ...second]).size, 4)
     const later = await transcript()
     assert(codes.slice(2).every((row) => !later.includes(row[1])))
-    await pick('Codex（默认）', 'Codex')
+    await pick('Codex', 'Codex')
     assert(!(await runtime.innerText()).includes('CodexHost'))
     await restart(rows(2, 0))
     assert(!(await runtime.innerText()).includes('CodexHost'))
@@ -756,11 +774,14 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     console.log('PASS manual round trip with no quota injection and no duplicate images', codes)
   } else if (reverse) {
     await runtime.click()
+    await action('排序')
     const move = page.getByRole('button', { name: '上移 CodexHost' })
     for (let i = 0; i < 3; i++) await move.click()
+    await action('完成')
     const slot = page.locator('.handoff-row').first().locator('button').first()
     await slot.click()
     await page.getByLabel('远端主机', { exact: true }).selectOption(machineId)
+    await page.getByLabel('允许此主机接收本会话的文字和图片').check()
     await page.getByRole('button', { name: /授权本会话并开启自动接力/ }).click()
     await runtime.click()
     await slot.click()
@@ -998,7 +1019,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
         'PASS consecutive completed turns on one Host thread, no local runs',
         turns[1].answer,
       )
-      await pick('Codex（默认）', 'Codex')
+      await pick('Codex', 'Codex')
       assert(!(await runtime.innerText()).includes('CodexHost'))
     }
     await turn(
@@ -1009,17 +1030,87 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     console.log('PASS real CodexHost round trip', pair)
   } else if (quota) {
     await runtime.click()
+    assert.equal(await menu().locator('.handoff-sort, .agent-runtime-card, input').count(), 0)
+    assert.match(await menu().locator('.handoff-row button.selected').innerText(), /Codex/)
+    const bounds = await menu().evaluate((el) => [el.offsetWidth, el.offsetHeight, el.scrollWidth])
+    assert(bounds[0] <= 324 && bounds[1] < 460 && bounds[2] <= bounds[0])
+    const capture = async (name) => {
+      if (process.env.STUDIO_HANDOFF_SCREENSHOTS) {
+        await page.locator('.agent-runtime-menu').screenshot({
+          path: join(process.env.STUDIO_HANDOFF_SCREENSHOTS, name + '.png'),
+        })
+      }
+    }
+    await capture('studio')
+    // Electron often has no Playwright viewport override. Check the actual render size.
+    const size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+    await page.setViewportSize({ width: 320, height: 480 })
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.handoff-body')
+      const box = document.querySelector('.agent-runtime-menu')?.getBoundingClientRect()
+      return (
+        innerWidth === 320 &&
+        innerHeight === 480 &&
+        box &&
+        box.left >= 0 &&
+        box.top >= 0 &&
+        box.right <= innerWidth &&
+        box.bottom <= innerHeight &&
+        el &&
+        el.scrollWidth <= el.clientWidth &&
+        el.scrollHeight <= el.clientHeight
+      )
+    })
+    console.log('PASS 320 × 480 runtime menu fits the viewport without scrolling')
+    await page.setViewportSize(size)
+    const sentBeforePreview = remote.length
+    await action('用其他连接新建会话')
+    await menu().locator('.handoff-review').waitFor()
+    await action('返回算力位')
+    await menu()
+      .getByRole('button', { name: /借用远端 Codex/ })
+      .click()
+    await page.getByLabel('远端主机', { exact: true }).selectOption(machineId)
+    await page.getByLabel('发送材料', { exact: true }).fill('只预览，不发送')
+    await page.keyboard.press('Escape')
+    assert.equal(remote.length, sentBeforePreview)
+    await action('额度与设置')
+    await capture('details')
+    await menu()
+      .getByRole('button', { name: /检测本机 Codex/ })
+      .waitFor()
+    await page.keyboard.press('Escape')
+    await menu()
+      .getByRole('button', { name: /自动接手/ })
+      .click()
+    await capture('rules')
     await page.getByLabel(/额度耗尽后按顺序自动接手/).check()
-    await page.getByLabel(/允许使用当前 API/).check()
+    await action('返回算力位')
+    await slotButton('GLM').click()
+    await capture('permission')
+    assert(await menu().getByRole('button', { name: '允许并切换' }).isDisabled())
+    await allowApi(false)
+    assert((await runtime.innerText()).includes('Codex'))
+    await action('排序')
+    await capture('sort')
+    const rows = menu().locator('.handoff-sort')
+    await rows.first().dragTo(rows.nth(1))
+    assert.match(await rows.nth(1).innerText(), /Codex/)
+    await action('上移 Codex')
     await page.getByRole('button', { name: /上移 GLM/ }).click()
     if (remoteLimit || testImages) {
       const up = page.getByRole('button', { name: '上移 CodexHost' })
       await up.click()
       await up.click()
-      await page.locator('.handoff-row').nth(1).locator('button').first().click()
+      await action('完成')
+      await slotButton('CodexHost').click()
       await page.getByLabel('远端主机', { exact: true }).selectOption(machineId)
+      await page.getByLabel('允许此主机接收本会话的文字和图片').check()
       await page.getByRole('button', { name: /授权本会话并开启自动接力/ }).click()
-    } else await page.keyboard.press('Escape')
+    } else {
+      await action('完成')
+      await page.keyboard.press('Escape')
+    }
     await input.fill('不要使用工具。请记住 PEAR7162 和 MINT549。')
     await page.locator('[data-agent-action="send"]:visible').last().click()
     await page.waitForFunction(() => window.events.runs.some((x) => x.completedAt))
@@ -1039,7 +1130,15 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
       assert(remote[0][1].url.startsWith('data:image/png;base64,'))
       assert.equal(await input.inputValue(), '')
       assert.equal(await page.locator('.agent-image-attachment:visible').count(), 0)
-      console.log('PASS simulated end-to-end image failover')
+      await input.fill('保留本机草稿')
+      await runtime.click()
+      await slotButton('CodexHost').click()
+      await action('撤销会话授权并切回本机')
+      await action('返回算力位')
+      assert.match(await menu().locator('.handoff-row button.selected').innerText(), /ChatGPT/)
+      assert.equal(await input.inputValue(), '保留本机草稿')
+      assert.equal(remote.length, 1)
+      console.log('PASS simulated end-to-end image failover and manual return with draft')
     } else {
       await page
         .waitForFunction(
@@ -1066,6 +1165,15 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
         assert.equal(await page.getByText(/CodexHost → glm-4-flash/).count(), 1)
         console.log('PASS Codex → CodexHost → Studio API on two hard limits, prompt appears once')
       } else console.log('PASS reordered Codex → Studio API on hard quota, prompt appears once')
+      await input.fill('切换后保留这条草稿')
+      await pick('Codex', 'Codex')
+      assert.equal(await input.inputValue(), '切换后保留这条草稿')
+      assert.equal(await page.locator('.agent-message.user:visible').count(), 1)
+      assert.equal(
+        await page.evaluate(() => window.events.runs.filter((r) => r.completedAt).length),
+        2,
+      )
+      console.log('PASS one-click switch back to local Codex without sending')
     }
   } else {
     await turn('不要使用工具。请记住代号 PEAR7162，只回复 OK7162。', 'OK7162', 'codex')

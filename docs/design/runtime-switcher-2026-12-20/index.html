@@ -1,0 +1,939 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CCLink Studio · 算力位</title>
+<style>
+:root{
+  --bg:#161618;--editor:#19191c;--panel:#1c1c1f;--surface:#222226;--surface-2:#28282d;
+  --hover:rgba(255,255,255,.055);--active:rgba(76,139,245,.13);--border:rgba(255,255,255,.085);
+  --hair:rgba(255,255,255,.06);--txt:#ececef;--txt-2:#9a9aa4;--txt-3:#686872;
+  --blue:#4c8bf5;--blue-hi:#7ab0ff;--blue-btn:#2f6fe4;--blue-btn-h:#3b7bf0;
+  --green:#3fb950;--amber:#d29922;--red:#e5534b;
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Helvetica Neue",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-font-smoothing:antialiased}
+html,body{height:100%;background:var(--bg);color:var(--txt);font:13px/1.45 var(--font);overflow:hidden;user-select:none}
+button,input,textarea{font:inherit;color:inherit;background:none;border:0;outline:none}
+button{cursor:pointer}
+.app{display:flex;flex-direction:column;height:100vh;width:100vw}
+.titlebar{height:34px;background:#141416;border-bottom:1px solid var(--hair);display:flex;align-items:center;padding:0 14px;gap:12px;flex-shrink:0}
+.dots{display:flex;gap:7px}.dots i{width:11px;height:11px;border-radius:50%;background:rgba(255,255,255,.11)}
+.title-txt{font-size:12px;color:var(--txt-3);margin:0 auto;letter-spacing:.01em}
+.workspace{flex:1;display:flex;min-height:0;overflow:hidden}
+.actbar{width:44px;background:#151517;border-right:1px solid var(--hair);display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:14px;color:var(--txt-3);flex-shrink:0}
+.actbar svg{width:18px;height:18px;opacity:.5}
+.editor{flex:1;background:var(--editor);display:flex;flex-direction:column;min-width:0;border-right:1px solid var(--border)}
+.tabs{height:34px;border-bottom:1px solid var(--hair);display:flex;align-items:center;padding:0 8px;gap:2px}
+.tab{height:100%;display:flex;align-items:center;padding:0 12px;font-size:12px;color:var(--txt-3);gap:6px}
+.tab.on{color:var(--txt-2);background:rgba(255,255,255,.025);border-bottom:1px solid rgba(76,139,245,.5)}
+.code{flex:1;padding:18px 22px;font:12px/1.75 var(--mono);color:rgba(236,236,239,.28);overflow:hidden;white-space:pre}
+.code .k{color:rgba(122,176,255,.35)}.code .s{color:rgba(130,200,150,.32)}.code .c{color:rgba(154,154,164,.22)}
+.agent{width:410px;max-width:100%;background:var(--panel);display:flex;flex-direction:column;min-height:0;position:relative;flex-shrink:0}
+.agent-hd{height:38px;border-bottom:1px solid var(--hair);padding:0 14px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0}
+.agent-title{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:var(--txt-2)}
+.sess-pill{font-size:11px;font-weight:500;color:var(--txt-3);background:rgba(255,255,255,.04);border:1px solid var(--hair);padding:2px 7px;border-radius:5px;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sess-count{font-size:11px;color:var(--txt-3);display:flex;align-items:center;gap:6px}
+.sess-badge{color:var(--blue-hi);background:var(--active);padding:1px 6px;border-radius:4px;font-size:11px}
+.chat{flex:1;padding:18px 16px;display:flex;flex-direction:column;gap:14px;overflow:auto;min-height:0}
+.msg-u{align-self:flex-end;background:rgba(255,255,255,.045);border:1px solid var(--hair);border-radius:10px;padding:8px 12px;font-size:12.5px;color:rgba(236,236,239,.72);max-width:86%}
+.msg-a{font-size:12.5px;color:rgba(154,154,164,.68);line-height:1.6;max-width:92%}
+.msg-a code{font:11.5px var(--mono);color:rgba(236,236,239,.65);background:rgba(255,255,255,.04);padding:1px 4px;border-radius:4px}
+.composer-wrap{padding:10px 12px 12px;flex-shrink:0}
+.composer{background:#232327;border:1px solid rgba(255,255,255,.1);border-radius:11px;padding:10px 10px 8px;display:flex;flex-direction:column;gap:8px;transition:border-color .15s}
+.composer:focus-within{border-color:rgba(76,139,245,.45)}
+.composer textarea{width:100%;resize:none;min-height:42px;max-height:96px;font-size:13px;color:var(--txt);line-height:1.45;user-select:text}
+.composer textarea::placeholder{color:var(--txt-3)}
+.toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.tb-left{display:flex;align-items:center;gap:6px;min-width:0}
+.slot-trigger{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 8px 0 7px;border-radius:6px;background:rgba(255,255,255,.045);border:1px solid var(--border);font-size:12px;font-weight:500;color:var(--txt);max-width:220px;transition:background .12s,border-color .12s}
+.slot-trigger:hover{background:rgba(255,255,255,.08)}
+.slot-trigger.open{background:var(--active);border-color:rgba(76,139,245,.38);color:var(--blue-hi)}
+.slot-trigger .lbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dot{width:6px;height:6px;border-radius:50%;flex-shrink:0;background:var(--green)}
+.dot.amber{background:var(--amber)}.dot.blue{background:var(--blue)}.dot.muted{background:var(--txt-3)}
+.ico-btn{width:26px;height:26px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;color:var(--txt-3)}
+.ico-btn:hover{background:var(--hover);color:var(--txt-2)}
+.send-btn{width:26px;height:26px;border-radius:6px;background:var(--blue-btn);color:#fff;display:inline-flex;align-items:center;justify-content:center;transition:background .12s}
+.send-btn:hover{background:var(--blue-btn-h)}
+.statusbar{height:22px;background:#141416;border-top:1px solid var(--hair);padding:0 12px;display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--txt-3);flex-shrink:0}
+.statusbar span{display:inline-flex;align-items:center;gap:10px}
+
+/* Popover */
+.popover{position:fixed;z-index:50;width:324px;max-width:calc(100vw - 16px);background:rgba(34,34,38,.97);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.11);border-radius:11px;box-shadow:0 20px 48px rgba(0,0,0,.56),0 2px 10px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.05);display:flex;flex-direction:column;overflow:hidden;opacity:0;transform:translateY(4px) scale(.985);pointer-events:none;transition:opacity .14s ease,transform .14s ease}
+.popover.open{opacity:1;transform:none;pointer-events:auto}
+.pop-scroll{overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.14) transparent}
+.pop-scroll::-webkit-scrollbar{width:5px}.pop-scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,.14);border-radius:3px}
+.pop-hd{height:38px;padding:0 10px 0 12px;border-bottom:1px solid var(--hair);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0}
+.pop-hd-l{display:flex;align-items:center;gap:7px;min-width:0}
+.pop-title{font-size:12.5px;font-weight:600;letter-spacing:-.01em;color:var(--txt);white-space:nowrap}
+.scope-tag{font-size:10.5px;color:var(--txt-3);background:rgba(255,255,255,.045);padding:1px 6px;border-radius:4px;white-space:nowrap}
+.hd-act{font-size:11.5px;color:var(--txt-2);padding:3px 7px;border-radius:5px;display:inline-flex;align-items:center;gap:4px;transition:background .12s,color .12s}
+.hd-act:hover{background:var(--hover);color:var(--txt)}
+.hd-act.on{background:var(--active);color:var(--blue-hi)}
+.back-btn{width:24px;height:24px;margin-left:-4px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;color:var(--txt-2)}
+.back-btn:hover{background:var(--hover);color:var(--txt)}
+
+.sec{padding:5px}
+.sec-lbl{padding:4px 8px 3px;font-size:11px;font-weight:500;color:var(--txt-3);display:flex;align-items:center;justify-content:space-between}
+.div{height:1px;background:var(--hair);margin:0 8px}
+.sort-banner{margin:5px 6px 2px;padding:5px 8px;border-radius:6px;background:rgba(76,139,245,.09);color:var(--blue-hi);font-size:11px;display:flex;align-items:center;justify-content:space-between}
+
+.row{width:100%;min-height:36px;padding:6px 8px;border-radius:7px;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;transition:background .1s;position:relative}
+.row:hover{background:var(--hover)}
+.row.active{background:var(--active)}
+.row.dragging{opacity:.4}
+.row.dragover{box-shadow:inset 0 2px 0 var(--blue)}
+.row-l{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+.lead{width:15px;height:15px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--txt-3)}
+.row.active .lead{color:var(--blue-hi)}
+.idx{width:15px;font:600 11px var(--mono);color:var(--txt-3);text-align:center;flex-shrink:0}
+.row-txt{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
+.row-main{display:flex;align-items:baseline;gap:6px;min-width:0}
+.name{font-size:12.5px;font-weight:500;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row.active .name{color:#fff}
+.meta{font-size:11px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row-r{display:flex;align-items:center;gap:4px;flex-shrink:0;font-size:11px;color:var(--txt-3)}
+.tag-amber{color:var(--amber);font-size:11px}
+.tag-blue{color:var(--blue-hi);font-size:11px}
+.tag-muted{color:var(--txt-3);font-size:11px}
+.mini-btn{width:22px;height:22px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;color:var(--txt-2)}
+.mini-btn:hover:not(:disabled){background:rgba(255,255,255,.09);color:var(--txt)}
+.mini-btn:disabled{opacity:.25;cursor:default}
+
+.quick-row{min-height:32px;padding:5px 8px;color:var(--txt-2)}
+.quick-row .name{font-size:12px;font-weight:400;color:var(--txt-2)}
+.quick-row:hover .name{color:var(--txt)}
+
+.foot-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:5px 6px}
+.foot-cell{padding:6px 8px;border-radius:6px;background:rgba(255,255,255,.028);display:flex;align-items:center;justify-content:space-between;gap:6px;transition:background .1s}
+.foot-cell:hover{background:var(--hover)}
+.foot-cell span:first-child{font-size:11.5px;color:var(--txt-2)}
+.foot-cell .val{font-size:11px;color:var(--txt-3);display:inline-flex;align-items:center;gap:3px}
+.foot-cell .val.on{color:var(--blue-hi)}
+.foot-links{display:flex;align-items:center;justify-content:space-between;padding:4px 8px 7px;border-top:1px solid var(--hair)}
+.foot-link{font-size:11.5px;color:var(--txt-3);padding:4px 6px;border-radius:5px;transition:color .1s,background .1s}
+.foot-link:hover{color:var(--txt);background:var(--hover)}
+
+/* Subpages */
+.sub-body{padding:10px 12px 12px;display:flex;flex-direction:column;gap:10px}
+.sub-note{font-size:11.5px;color:var(--txt-2);line-height:1.5}
+.sub-note strong{color:var(--txt);font-weight:500}
+.list-box{border:1px solid var(--hair);border-radius:8px;background:rgba(255,255,255,.02);overflow:hidden}
+.kv{padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--hair)}
+.kv:last-child{border-bottom:0}
+.kv-l{min-width:0;display:flex;flex-direction:column;gap:2px}
+.kv-t{font-size:12px;font-weight:500;color:var(--txt);display:flex;align-items:center;gap:6px}
+.kv-s{font-size:11px;color:var(--txt-3)}
+.kv-r{font-size:11.5px;color:var(--txt-2);text-align:right;flex-shrink:0}
+.mono{font-family:var(--mono);font-size:11px}
+
+.bar-wrap{width:84px;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.bar{width:100%;height:4px;border-radius:2px;background:rgba(255,255,255,.08);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:2px;background:var(--blue)}
+.bar i.warn{background:var(--amber)}
+
+.switch{width:32px;height:18px;border-radius:9px;background:rgba(255,255,255,.14);position:relative;transition:background .15s;flex-shrink:0}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#ececef;transition:transform .15s}
+.switch.on{background:var(--blue-btn)}
+.switch.on::after{transform:translateX(14px)}
+
+.check-row{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:7px;background:rgba(255,255,255,.03);border:1px solid var(--hair);cursor:pointer;font-size:12px;color:var(--txt-2)}
+.check-row input{margin-top:2px;accent-color:var(--blue-btn);cursor:pointer}
+.btn-row{display:flex;gap:8px;justify-content:flex-end;margin-top:2px}
+.btn{height:30px;padding:0 12px;border-radius:6px;font-size:12px;font-weight:500;display:inline-flex;align-items:center;justify-content:center;gap:5px;transition:background .12s,opacity .12s}
+.btn-pri{background:var(--blue-btn);color:#fff}.btn-pri:hover:not(:disabled){background:var(--blue-btn-h)}
+.btn-pri:disabled{opacity:.38;cursor:not-allowed}
+.btn-sec{background:rgba(255,255,255,.06);color:var(--txt-2)}.btn-sec:hover{background:rgba(255,255,255,.1);color:var(--txt)}
+.btn-danger{background:rgba(229,83,75,.14);color:#ff867e}.btn-danger:hover{background:rgba(229,83,75,.22)}
+
+.warn-line{padding:7px 9px;border-radius:7px;background:rgba(210,153,34,.09);border:1px solid rgba(210,153,34,.22);color:#e2b34c;font-size:11.5px;line-height:1.45}
+.radio-item{width:100%;padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--hair);text-align:left}
+.radio-item:last-child{border-bottom:0}
+.radio-item:hover:not(:disabled){background:var(--hover)}
+.radio-item:disabled{opacity:.42;cursor:not-allowed}
+.radio-item.sel{background:var(--active)}
+
+.toast{position:fixed;top:46px;right:16px;z-index:90;background:#26262b;border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.45);padding:7px 11px;border-radius:8px;font-size:12px;color:var(--txt);display:flex;align-items:center;gap:7px;opacity:0;transform:translateY(-6px);pointer-events:none;transition:opacity .16s,transform .16s;max-width:calc(100vw - 32px)}
+.toast.show{opacity:1;transform:none}
+
+@media(max-width:740px){
+  .actbar,.editor{display:none}
+  .agent{width:100%}
+}
+
+:root{--txt-2:#c0c0ca;--txt-3:#9898a5;--amber:#eeb768}
+.popover :focus-visible,.slot-trigger:focus-visible{outline:1px solid var(--blue-hi);outline-offset:-2px}
+.row[data-slot]{cursor:pointer}
+.row[draggable=true]{cursor:grab}
+.name{font-size:13px;flex-shrink:0}
+.meta,.row-r,.scope-tag,.kv-s,.foot-cell .val{font-size:11.5px}
+.row-main{gap:9px}
+.row.active .meta{color:#b5c5da}
+.row-r svg,.lead svg{width:14px;height:14px}
+.row.active .name{font-weight:600}
+.foot-cell{background:none;white-space:nowrap}
+.foot-grid{gap:0}
+.foot-cell+.foot-cell{border-left:1px solid var(--hair)}
+.popover textarea{padding:8px;width:100%;min-height:72px;border:1px solid var(--border);border-radius:6px;background:#19191c;resize:vertical;user-select:text;font-size:12px}
+button:disabled{cursor:default}
+button.row:disabled{opacity:.6}
+.btn{padding:0 9px}
+.btn-row{flex-wrap:wrap}
+@media(max-width:360px){
+ .foot-cell{padding:6px 4px;gap:2px}
+ .meta,.row-r{font-size:11px}
+ .row-main{gap:6px}
+}
+@media(max-height:540px){
+ .row{min-height:32px;padding-block:4px}
+ .quick-row{min-height:29px}
+ .sec{padding-block:3px}
+}
+.sorting .sec~*,.remote .sec:has(.sec-lbl),.remote .div:has(+.sec .sec-lbl){display:none}
+.foot-cell+.foot-cell{border-radius:0}
+.popover .foot-cell{padding-inline:10px}
+@media(max-width:360px){.popover .foot-cell{padding-inline:5px}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="titlebar">
+    <div class="dots"><i></i><i></i><i></i></div>
+    <div class="title-txt">CCLink Studio</div>
+    <div style="width:47px"></div>
+  </header>
+
+  <div class="workspace">
+    <aside class="actbar" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 5h6l2 2h8v12H4z"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.2-4.2"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 6H15.5M6 8.5v7A2.5 2.5 0 0 0 8.5 18H15.5"/></svg>
+    </aside>
+
+    <main class="editor" aria-hidden="true">
+      <div class="tabs">
+        <div class="tab on">session-slot.ts</div>
+        <div class="tab">agent-composer.tsx</div>
+      </div>
+      <div class="code"><span class="c">// CCLink Studio · 会话算力位调度</span>
+<span class="k">export interface</span> SessionComputeBinding {
+  sessionId: <span class="k">string</span>;
+  activeSlotId: <span class="s">'codex-default'</span> | <span class="s">'claude-local'</span> | <span class="s">'claude-studio'</span> | <span class="s">'codex-host'</span> | <span class="s">'opencode-local'</span>;
+  autoTakeoverDownward: <span class="k">boolean</span>; <span class="c">// 默认 false，仅向下查找</span>
+  studioApiAllowedInSession: <span class="k">boolean</span>; <span class="c">// 重开应用失效</span>
+}
+
+<span class="k">export function</span> pickNextLocalSlot(order: <span class="k">string</span>[], current: <span class="k">string</span>) {
+  <span class="k">return</span> order.slice(order.indexOf(current) + 1)
+    .find(id =&gt; isLocal(id) &amp;&amp; isAllowed(id))
+}</div>
+    </main>
+
+    <section class="agent" aria-label="Studio Agent">
+      <div class="agent-hd">
+        <div class="agent-title">
+          <span>Agent</span>
+          <span class="sess-pill" id="sessionPill">导出文件命名</span>
+        </div>
+        <div class="sess-count" id="extraSessInfo"></div>
+      </div>
+
+      <div class="chat" id="chatLog">
+        <div class="msg-u">导出的文件名保留中文，接口别改。</div>
+        <div class="msg-a">已调整文件名处理逻辑，接口保持不变。</div>
+      </div>
+
+      <div class="composer-wrap">
+        <div class="composer">
+          <textarea id="promptInput" rows="2" placeholder="继续对话…"></textarea>
+          <div class="toolbar">
+            <div class="tb-left">
+              <button type="button" class="slot-trigger open" id="slotTrigger" aria-haspopup="dialog" aria-expanded="true">
+                <span class="dot" id="triggerDot"></span>
+                <span class="lbl" id="triggerLabel">Codex</span>
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 10l4-4 4 4"/></svg>
+              </button>
+              <button type="button" class="ico-btn" id="attachBtn" title="添加上下文（演示）">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12.5 7.5 7.4 12.6a3 3 0 0 1-4.2-4.2l5.6-5.6a2 2 0 1 1 2.8 2.8L6.2 11a1 1 0 1 1-1.4-1.4l4.7-4.7"/></svg>
+              </button>
+            </div>
+            <button type="button" class="send-btn" id="sendBtn" title="发送（模拟）">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M8 13V3.5M4 7.5 8 3.5l4 4"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer class="statusbar">
+    <span><span>main</span><span>TypeScript</span></span>
+    <span><span>CCLink Studio</span><span>交互原型 · 离线演示</span></span>
+  </footer>
+</div>
+
+<div class="popover open" id="popover" role="dialog" aria-label="算力位菜单"></div>
+<div class="toast" id="toast"><span class="dot blue"></span><span id="toastText"></span></div>
+
+<script>
+const I = {
+  check:`<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3.2 8.4 6.5 11.7 13 4.8"/></svg>`,
+  chevR:`<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3.8 10.2 8 6 12.2"/></svg>`,
+  back:`<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 3.5 5.5 8 10 12.5"/></svg>`,
+  up:`<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 10l4-4 4 4"/></svg>`,
+  down:`<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6l4 4 4-4"/></svg>`,
+  cycle:`<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12.6 6.2A5 5 0 0 0 4 4.8M3.4 9.8A5 5 0 0 0 12 11.2"/><path d="M12.8 3.6v2.7h-2.7M3.2 12.4V9.7h2.7"/></svg>`,
+  plus:`<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>`,
+  remote:`<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="8" rx="1.6"/><path d="M5.5 13.2h5"/></svg>`,
+  lock:`<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5.3a2.5 2.5 0 0 1 5 0V7"/></svg>`,
+  host:`<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M2.8 8h10.4M8 2.5c1.6 1.6 1.6 9.4 0 11M8 2.5c-1.6 1.6-1.6 9.4 0 11"/></svg>`,
+  wrench:`<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10.8 2.7a3.2 3.2 0 0 0-3.8 4.2L3 10.9a1.4 1.4 0 1 0 2 2l4-4a3.2 3.2 0 0 0 4.2-3.8l-1.8 1.8-2.4-2.4z"/></svg>`,
+  sort:`<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 3.5v9M3 5.5 5 3.5l2 2M11 12.5v-9M9 10.5l2 2 2-2"/></svg>`
+};
+
+const SLOTS = {
+  'codex-default': { name:'Codex', sub:'ChatGPT 登录', local:true, source:'ChatGPT 登录', billing:'仅统计' },
+  'claude-local':  { name:'本机 Claude', sub:'我的登录', local:true, source:'本机登录态', billing:'仅统计' },
+  'claude-studio': { name:'Claude', sub:'Studio Key · deepseek-chat', local:true, source:'Studio Key (deepseek-chat)', billing:'可能按量计费' },
+  'codex-host':    { name:'CodexHost', sub:'图文接力', local:false, source:'远端主机接力', billing:'由目标主机承担' }
+};
+
+const HOSTS = [
+  { id:'mac-studio', name:'MacStudio-Office', latency:'12ms', online:true, note:'macOS · Codex 0.42' },
+  { id:'linux-02',   name:'Build-Linux-02',   latency:'29ms', online:true, note:'Ubuntu · Codex 0.42' },
+  { id:'mac-home',   name:'MacMini-Home',     latency:'离线',  online:false, note:'上次在线 昨天 23:10' }
+];
+
+const CONNECTIONS = [
+  {id:'a', name:'Claude · DeepSeek', model:'deepseek-chat'},
+  {id:'b', name:'Claude · 智谱', model:'glm-4.6'}
+];
+const state = {
+  open: true,
+  view: 'main', // main | api-auth | host-auth | new-session | remote-borrow | rules | quota | diag | billing | settings
+  sortMode: false,
+  activeId: 'codex-default',
+  order: ['codex-default', 'claude-local', 'claude-studio', 'codex-host'],
+  autoTakeover: false,
+  studioApiAllowed: false,
+  studioApiCheck: false,
+  hostSelected: 'mac-studio',
+  hostAuthorized: false,
+  hostCheck: false,
+  remotePick: 'mac-studio', reviewText:'', draft:'',
+  newSessPick: 'a', lastLocal: 'codex-default',
+  extraSessions: [],
+  quotaTime: '14:22',
+  quotaData: [
+    { name:'Codex', sub:'ChatGPT · 5h 窗口', pct:78, text:'78% 剩余' },
+    { name:'本机 Claude', sub:'我的登录 · 日常额度', pct:42, text:'42% 剩余', warn:true },
+    { name:'Claude (Studio Key)', sub:'deepseek-chat', pct:null, text:'按量计费' },
+    { name:'CodexHost', sub:'远端主机', pct:null, text:'随目标主机' }
+  ],
+  diagTime: '14:18',
+  diagBusy: false,
+  diagItems: [
+    { k:'Codex CLI', v:'v0.42.1 · 正常', ok:true },
+    { k:'ChatGPT 登录态', v:'有效', ok:true },
+    { k:'环境变量覆盖', v:'无冲突', ok:true },
+    { k:'本机连通缓存', v:'上次 142ms', ok:true }
+  ],
+  settingsFocusOpenCode: false,
+  dragIdx: null
+};
+
+const pop = document.getElementById('popover');
+const trigger = document.getElementById('slotTrigger');
+const triggerLabel = document.getElementById('triggerLabel');
+const triggerDot = document.getElementById('triggerDot');
+const extraSessInfo = document.getElementById('extraSessInfo');
+const toastEl = document.getElementById('toast');
+const toastText = document.getElementById('toastText');
+let toastTimer;
+
+function notify(msg){
+  toastText.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>toastEl.classList.remove('show'), 2200);
+}
+
+function getNextLocalId(){
+  return state.order.slice(state.order.indexOf(state.activeId)+1)
+    .find(id => SLOTS[id].local && (id !== 'claude-studio' || state.studioApiAllowed));
+}
+
+function slotDisplaySub(id){
+  if(id === 'claude-studio') return 'Studio Key · 按量计费';
+  if(id === 'codex-host'){
+    const h = HOSTS.find(x=>x.id===state.hostSelected);
+    return state.hostAuthorized && h ? h.name : '图文接力';
+  }
+  return SLOTS[id].sub;
+}
+
+function syncChrome(){
+  const s = SLOTS[state.activeId];
+  let lbl = s.name;
+  if(state.activeId === 'claude-studio') lbl = 'Claude · Studio Key';
+  if(state.activeId === 'codex-host'){
+    const h = HOSTS.find(x=>x.id===state.hostSelected);
+    lbl = h ? `CodexHost · ${h.name}` : 'CodexHost';
+  }
+  triggerLabel.textContent = lbl;
+  triggerDot.className = 'dot ' + (state.activeId === 'claude-studio' ? 'amber' : state.activeId === 'codex-host' ? 'blue' : '');
+  trigger.classList.toggle('open', state.open);
+  trigger.setAttribute('aria-expanded', String(state.open));
+
+  extraSessInfo.innerHTML = state.extraSessions.length
+    ? `<span class="sess-badge">已新建 ${state.extraSessions.length} 个</span>`
+    : '';
+}
+
+function positionPopover(){
+  if(!state.open) return;
+  const r = trigger.getBoundingClientRect();
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const w = Math.min(324, vw - 16);
+  pop.style.width = w + 'px';
+  let left = r.left;
+  if(left + w > vw - 8) left = vw - w - 8;
+  if(left < 8) left = 8;
+  const maxH = Math.min(520, r.top - 16);
+  pop.style.left = left + 'px';
+  pop.style.bottom = (vh - r.top + 8) + 'px';
+  pop.style.maxHeight = maxH + 'px';
+}
+
+function moveSlot(idx, dir){
+  const to = idx + dir;
+  if(to < 0 || to >= state.order.length) return;
+  const arr = state.order;
+  [arr[idx], arr[to]] = [arr[to], arr[idx]];
+  render();
+}
+
+function renderMain(){
+  const nextLocal = getNextLocalId();
+  const rows = state.order.map((id, i) => {
+    const s = SLOTS[id];
+    const active = state.activeId === id;
+    let right = '';
+    if(state.sortMode){
+      right = `<div class="row-r">
+        <button type="button" class="mini-btn" data-move="${i}:-1" aria-label="上移 ${SLOTS[id].name}" ${i===0?'disabled':''} title="上移">${I.up}</button>
+        <button type="button" class="mini-btn" data-move="${i}:1" aria-label="下移 ${SLOTS[id].name}" ${i===state.order.length-1?'disabled':''} title="下移">${I.down}</button>
+      </div>`;
+    } else if(id === 'claude-studio'){
+      right = state.studioApiAllowed
+        ? `<div class="row-r"><span class="tag-amber">${active?'当前':'已允许'}</span><button type="button" class="mini-btn" data-nav="api-auth" title="管理授权">${I.chevR}</button></div>`
+        : `<div class="row-r"><span class="tag-amber">需授权</span>${I.chevR}</div>`;
+    } else if(id === 'codex-host'){
+      right = state.hostAuthorized
+        ? `<div class="row-r"><span class="tag-blue">${active?'当前':'已授权'}</span><button type="button" class="mini-btn" data-nav="host-auth" title="管理主机授权">${I.chevR}</button></div>`
+        : `<div class="row-r"><span class="tag-muted">选主机</span>${I.chevR}</div>`;
+    } else if(active){
+      right = `<div class="row-r"><span class="tag-blue">当前</span></div>`;
+    }
+
+    const lead = state.sortMode
+      ? `<span class="idx">${i+1}</span>`
+      : `<span class="lead">${active ? I.check : (id==='claude-studio' && !state.studioApiAllowed ? I.lock : (id==='codex-host' && !state.hostAuthorized ? I.host : ''))}</span>`;
+
+    return `<div class="row ${active?'active':''}" role="button" tabindex="0" data-slot="${id}" ${state.sortMode?`draggable="true" data-didx="${i}"`:''}>
+      <div class="row-l">
+        ${lead}
+        <div class="row-txt">
+          <div class="row-main">
+            <span class="name">${s.name}</span>
+            <span class="meta">${slotDisplaySub(id)}</span>
+          </div>
+        </div>
+      </div>
+      ${right}
+    </div>`;
+  }).join('');
+
+  return `
+    <div class="pop-hd">
+      <div class="pop-hd-l">
+        <span class="pop-title">算力位</span>
+        <span class="scope-tag">仅当前会话</span>
+      </div>
+      <button type="button" class="hd-act ${state.sortMode?'on':''}" data-act="toggle-sort">
+        ${I.sort}<span>${state.sortMode ? '完成' : '排序'}</span>
+      </button>
+    </div>
+    <div class="pop-scroll">
+      ${state.sortMode ? `<div class="sort-banner"><span>从当前项向下接手</span><span>拖动或点箭头</span></div>` : ''}
+      <div class="sec">${rows}</div>
+      <div class="div"></div>
+      <div class="sec">
+        <button type="button" class="row" data-act="open-opencode">
+          <div class="row-l">
+            <span class="lead">${I.wrench}</span>
+            <div class="row-txt">
+              <div class="row-main">
+                <span class="name" style="color:var(--txt-2)">本机 OpenCode</span>
+                <span class="meta">${'未配置'}</span>
+              </div>
+            </div>
+          </div>
+          <div class="row-r"><span class="tag-amber">去设置</span>${I.chevR}</div>
+        </button>
+        <button type="button" class="row quick-row" data-act="next-local" ${nextLocal?'':'disabled'}>
+          <div class="row-l">
+            <span class="lead">${I.cycle}</span>
+            <span class="name">下一个本机算力位</span>
+          </div>
+          <div class="row-r">${nextLocal ? `→ ${SLOTS[nextLocal].name}` : '暂无可用项'}</div>
+        </button>
+      </div>
+      <div class="div"></div>
+      <div class="sec">
+        <div class="sec-lbl"><span>其他操作</span></div>
+        <button type="button" class="row quick-row" data-nav="new-session">
+          <div class="row-l"><span class="lead">${I.plus}</span><span class="name">用其他连接新建会话</span></div>
+          <div class="row-r">${I.chevR}</div>
+        </button>
+        <button type="button" class="row quick-row" data-nav="remote-borrow">
+          <div class="row-l">
+            <span class="lead">${I.remote}</span>
+            <div class="row-main"><span class="name">借用远端 Codex</span><span class="meta">文字问答与评审</span></div>
+          </div>
+          <div class="row-r">${''}${I.chevR}</div>
+        </button>
+      </div>
+      <div class="div"></div>
+      <div class="foot-grid">
+        <button type="button" class="foot-cell" data-nav="rules">
+          <span>自动接手</span>
+          <span class="val ${state.autoTakeover?'on':''}">${state.autoTakeover ? '已开启' : '已关闭'}${I.chevR}</span>
+        </button>
+        <button type="button" class="foot-cell" data-nav="quota">
+          <span>额度与设置</span>
+          <span class="val">${I.chevR}</span>
+        </button>
+      </div>
+
+    </div>`;
+}
+
+function subHeader(title, rightHtml=''){
+  return `<div class="pop-hd">
+    <div class="pop-hd-l">
+      <button type="button" class="back-btn" data-nav="main" title="返回">${I.back}</button>
+      <span class="pop-title">${title}</span>
+    </div>
+    ${rightHtml}
+  </div>`;
+}
+
+function hostList(type,selected){
+  return HOSTS.map(h=>`<button class="radio-item ${selected===h.id?'sel':''}" data-pick-${type}="${h.id}" ${h.online?'':'disabled'}>
+    <span class="kv-t"><span class="dot ${h.online?'':'muted'}"></span>${h.name}</span>
+    <span class="kv-r">${selected===h.id?I.check:h.online?'':'离线'}</span></button>`).join('');
+}
+
+function renderSub(){
+  if(state.view === 'api-auth'){
+    return subHeader('Claude · Studio Key') + `<div class="pop-scroll"><div class="sub-body">
+      <div class="list-box">
+        <div class="kv"><div class="kv-l"><span class="kv-t">模型与来源</span><span class="kv-s">Studio Key</span></div><div class="kv-r mono">deepseek-chat</div></div>
+        <div class="kv"><div class="kv-l"><span class="kv-t">计费方式</span><span class="kv-s">按实际调用消耗</span></div><div class="kv-r tag-amber">可能按量计费</div></div>
+        <div class="kv"><div class="kv-l"><span class="kv-t">授权有效期</span><span class="kv-s">仅此会话</span></div><div class="kv-r">重开应用失效</div></div>
+      </div>
+      <div class="warn-line">允许后，自动接手也可使用这条连接。更换 API 后需重新允许。</div>
+      ${state.studioApiAllowed ? `
+        <div class="btn-row">
+          <button type="button" class="btn btn-danger" data-act="revoke-api">撤销本次允许</button>
+          <button type="button" class="btn btn-pri" data-act="use-api">切换至此算力位</button>
+        </div>` : `
+        <label class="check-row"><input type="checkbox" id="apiCheck" ${state.studioApiCheck?'checked':''}><span>允许本会话使用 DeepSeek API，可能产生费用</span></label>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sec" data-nav="main">取消</button>
+          <button class="btn btn-sec" data-act="grant-api" ${state.studioApiCheck?'':'disabled'}>仅允许</button>
+          <button type="button" class="btn btn-pri" data-act="confirm-api" ${state.studioApiCheck?'':'disabled'}>允许并切换</button>
+        </div>`}
+    </div></div>`;
+  }
+
+  if(state.view === 'host-auth'){
+    const active = state.activeId === 'codex-host';
+    return subHeader('CodexHost · 图文接力') + `<div class="pop-scroll"><div class="sub-body">
+      ${state.hostAuthorized ? `<div class="sub-note">已授权 ${HOSTS.find(h=>h.id===state.hostSelected).name}。后续图文沿用同一个远端会话。</div>
+      <div class="btn-row">
+        <button class="btn btn-danger" data-act="revoke-host">${active?'撤销授权并切回本机':'撤销授权'}</button>
+        ${active?'':'<button class="btn btn-pri" data-act="use-host">切到这台主机</button>'}
+      </div>` : `
+      <div class="list-box">${hostList('host',state.hostSelected)}</div>
+      <div class="sub-note">接手时带入需求、历史和近期对话（最多 12,000 字）、当前请求及最多 5 张图片。手动或自动切回本机 Codex 时也会带入近期图片。</div>
+      <textarea readonly aria-label="接力内容预览">导出的文件名保留中文，接口别改。&#10;已调整文件名处理逻辑，接口保持不变。</textarea>
+      <div class="sub-note">远端会使用主机额度并保留会话，可只读访问远端资料。不会同步本机文件。授权随本会话保存，重启后仍有效。</div>
+      <label class="check-row"><input type="checkbox" id="hostCheck" ${state.hostCheck?'checked':''}>允许此主机接收本会话的文字和图片</label>
+      <div class="btn-row"><button class="btn btn-sec" data-nav="main">取消</button>
+        <button class="btn btn-pri" data-act="confirm-host" ${state.hostCheck?'':'disabled'}>授权并开启自动接手</button></div>`}
+    </div></div>`;
+  }
+
+  if(state.view === 'new-session'){
+    return subHeader('用其他连接新建会话') + `<div class="pop-scroll"><div class="sub-body">
+      <div class="list-box">${CONNECTIONS.map(c=>`<button class="radio-item ${state.newSessPick===c.id?'sel':''}" data-pick-newsess="${c.id}"><span>${c.name}</span><span class="meta">${c.model}</span></button>`).join('')}</div>
+      <div class="sub-note">只带入下面的说明，不传递原会话和附件。首次发送时确认费用。</div>
+      <textarea id="draft" aria-label="交接说明" placeholder="交接说明（可选）" maxlength="8000"></textarea>
+      <div class="btn-row"><button class="btn btn-pri" data-act="create-session">新建会话并填写草稿</button></div>
+    </div></div>`;
+  }
+
+  if(state.view === 'remote-borrow'){
+    return subHeader('借用远端 Codex · 文字评审') + `<div class="pop-scroll"><div class="sub-body">
+      <div class="list-box">${hostList('remote',state.remotePick)}</div>
+      <div class="sub-note">只发送下方文字，回复保留在当前会话。使用主机额度，远端保留会话并可能读取远端资料。不会同步本机文件。</div>
+      <textarea id="reviewText" aria-label="评审材料" placeholder="输入问题，请先移除敏感内容" maxlength="16000"></textarea>
+      <div class="btn-row"><button class="btn btn-sec" data-act="include">带入最近对话</button>
+      <button class="btn btn-pri" data-act="start-borrow" ${state.reviewText.trim()?'':'disabled'}>确认发送（模拟）</button></div>
+    </div></div>`;
+  }
+
+  if(state.view === 'rules'){
+    const curIdx = state.order.indexOf(state.activeId);
+    const chain = state.order.map((id, i) => {
+      let badge = '<span class="tag-muted">已跳过</span>';
+      if(i === curIdx) badge = '<span class="tag-blue">当前</span>';
+      else if(i > curIdx){
+        if(id === 'claude-studio' && !state.studioApiAllowed) badge = '<span class="tag-amber">需先允许 API</span>';
+        else if(id === 'codex-host' && !state.hostAuthorized) badge = '<span class="tag-amber">需先授权主机</span>';
+        else badge = '<span style="color:var(--green);font-size:11px">可接手</span>';
+      }
+      return `<div class="kv">
+        <div class="kv-l"><span class="kv-t"><span class="mono" style="color:var(--txt-3)">${i+1}.</span>${SLOTS[id].name}</span><span class="kv-s">${slotDisplaySub(id)}</span></div>
+        <div class="kv-r" style="display:flex;align-items:center;gap:4px">
+          ${badge}
+          <button type="button" class="mini-btn" data-move="${i}:-1" aria-label="上移 ${SLOTS[id].name}" ${i===0?'disabled':''}>${I.up}</button>
+          <button type="button" class="mini-btn" data-move="${i}:1" aria-label="下移 ${SLOTS[id].name}" ${i===state.order.length-1?'disabled':''}>${I.down}</button>
+        </div>
+      </div>`;
+    }).join('');
+    return subHeader('交接规则') + `<div class="pop-scroll"><div class="sub-body">
+      <div class="list-box">
+        <div class="kv">
+          <div class="kv-l"><span class="kv-t">额度耗尽自动接手</span><span class="kv-s">只向下查找，到末尾停止</span></div>
+          <button type="button" class="switch ${state.autoTakeover?'on':''}" aria-label="额度耗尽自动接手" data-act="toggle-takeover" role="switch" aria-checked="${state.autoTakeover}"></button>
+        </div>
+      </div>
+      <div class="list-box">${chain}</div>
+      <div class="sub-note">本机交接带入首条需求、历史摘录、近期对话和待办，长消息会截断。执行过工具后需手动核对。<br>仅本机 Codex 和已授权的 CodexHost 可交接历史图片，其他附件请重新添加。OpenCode 只支持手动切换。</div>
+    </div></div>`;
+  }
+
+  if(state.view === 'quota'){
+    const items = state.quotaData.map(q => `
+      <div class="kv">
+        <div class="kv-l"><span class="kv-t">${q.name}</span><span class="kv-s">${q.sub}</span></div>
+        ${q.pct !== null
+          ? `<div class="bar-wrap"><span style="font-size:11px;color:${q.warn?'var(--amber)':'var(--txt-2)'}">${q.text}</span><div class="bar"><i class="${q.warn?'warn':''}" style="width:${q.pct}%"></i></div></div>`
+          : `<div class="kv-r">${q.text}</div>`}
+      </div>`).join('');
+    return subHeader('额度与设置', `<button type="button" class="hd-act" data-act="refresh-quota">刷新</button>`) + `<div class="pop-scroll"><div class="sub-body">
+      <div class="sub-note">仅显示上次检查结果（${state.quotaTime}），打开菜单不会刷新。</div>
+      <div class="list-box">${items}</div><div class="foot-links">
+        <button type="button" class="foot-link" data-nav="diag">诊断本机 Codex</button>
+        <button type="button" class="foot-link" data-nav="billing">来源与费用</button>
+        <button type="button" class="foot-link" data-nav="settings">Agent 设置</button>
+      </div>
+    </div></div>`;
+  }
+
+  if(state.view === 'diag'){
+    const rows = state.diagItems.map(d => `
+      <div class="kv">
+        <div class="kv-l"><span class="kv-t"><span class="dot ${d.ok?'':'amber'}"></span>${d.k}</span></div>
+        <div class="kv-r mono">${state.diagBusy ? '检测中…' : d.v}</div>
+      </div>`).join('');
+    return subHeader('诊断本机 Codex', `<button type="button" class="hd-act" data-act="run-diag" ${state.diagBusy?'disabled':''}>${state.diagBusy?'检测中…':'重新诊断'}</button>`) + `<div class="pop-scroll"><div class="sub-body">
+      <div class="sub-note">上次诊断时间为 ${state.diagTime}（本地离线模拟数据）。</div>
+      <div class="list-box">${rows}</div>
+    </div></div>`;
+  }
+
+  if(state.view === 'billing'){
+    const rows = [
+      ...state.order.map(id => `<div class="kv"><div class="kv-l"><span class="kv-t">${SLOTS[id].name}</span><span class="kv-s">${SLOTS[id].source}</span></div><div class="kv-r ${id==='claude-studio'?'tag-amber':''}">${SLOTS[id].billing}</div></div>`),
+      `<div class="kv"><div class="kv-l"><span class="kv-t">本机 OpenCode</span><span class="kv-s">本机配置 · 仅手动</span></div><div class="kv-r tag-muted">未配置</div></div>`
+    ].join('');
+    return subHeader('来源与费用') + `<div class="pop-scroll"><div class="sub-body">
+      <div class="list-box">${rows}</div>
+      <div class="sub-note">Claude（Studio Key）为按量 API，需在每次启动后显式允许才可用。</div>
+    </div></div>`;
+  }
+
+  if(state.view === 'settings'){
+    return subHeader('Agent 设置') + `<div class="pop-scroll"><div class="sub-body">
+      <div class="list-box" style="${state.settingsFocusOpenCode?'border-color:rgba(210,153,34,.45)':''}">
+        <div class="kv">
+          <div class="kv-l"><span class="kv-t">本机 OpenCode</span><span class="kv-s mono">安装后关联密钥并选择模型</span></div>
+          <div class="kv-r tag-amber">未配置</div>
+        </div>
+        <div class="kv">
+          <div class="kv-l"><span class="kv-s">仅支持手动选择，不参与算力位排序与自动接手</span></div>
+          <button type="button" class="btn btn-sec" style="height:26px;padding:0 9px;font-size:11.5px" data-act="check-opencode">重新扫描</button>
+        </div>
+      </div>
+      <div class="list-box">
+        <div class="kv"><div class="kv-l"><span class="kv-t">Studio Key 授权策略</span><span class="kv-s">重启 Studio 自动清空本次允许</span></div><div class="kv-r">需重新允许</div></div>
+        <div class="kv"><div class="kv-l"><span class="kv-t">CodexHost 接力策略</span><span class="kv-s">选定主机并显式授权图文接力</span></div><div class="kv-r">随会话保存</div></div>
+      </div>
+    </div></div>`;
+  }
+  return '';
+}
+
+function render(){
+  syncChrome();
+  pop.classList.toggle('open', state.open);
+  pop.dataset.view=state.view;
+  pop.inert=!state.open;
+  pop.innerHTML = state.view === 'main' ? renderMain() : renderSub();
+  for(const field of pop.querySelectorAll('textarea[id]'))field.value=state[field.id];
+  pop.classList.toggle('sorting',state.sortMode && state.view==='main');
+  pop.classList.toggle('remote',state.activeId==='codex-host');
+  positionPopover();
+}
+
+pop.addEventListener('click', e => {
+  e.stopPropagation();
+  const moveBtn = e.target.closest('[data-move]');
+  if(moveBtn){
+    e.stopPropagation();
+    const [idx, dir] = moveBtn.dataset.move.split(':').map(Number);
+    moveSlot(idx, dir);
+    notify('已调整算力位顺序');
+    return;
+  }
+
+  const navBtn = e.target.closest('[data-nav]');
+  if(navBtn){
+    e.stopPropagation();
+    const parent=state.view==='settings'&&state.settingsFocusOpenCode;
+    state.settingsFocusOpenCode = false;
+    state.view = navBtn.dataset.nav;
+    if(state.view==='main' && ['diag','settings','billing'].includes(pop.dataset.view) && !parent)state.view='quota';
+    if(state.view === 'api-auth') state.studioApiCheck = state.studioApiAllowed;
+    if(state.view === 'host-auth') state.hostCheck = state.hostAuthorized;
+    render();
+    return;
+  }
+
+  const pickHost = e.target.closest('[data-pick-host]');
+  if(pickHost){
+    state.hostCheck=false;
+    state.hostSelected = pickHost.dataset.pickHost;
+    render();
+    return;
+  }
+
+  const pickNewSess = e.target.closest('[data-pick-newsess]');
+  if(pickNewSess){
+    state.newSessPick = pickNewSess.dataset.pickNewsess;
+    render();
+    return;
+  }
+
+  const pickRemote = e.target.closest('[data-pick-remote]');
+  if(pickRemote){
+    state.remotePick = pickRemote.dataset.pickRemote;
+    render();
+    return;
+  }
+
+  const actBtn = e.target.closest('[data-act]');
+  if(actBtn){
+    const act = actBtn.dataset.act;
+    if(act === 'toggle-sort'){ state.sortMode = !state.sortMode; render(); }
+    else if(act === 'open-opencode'){ state.settingsFocusOpenCode = true; state.view = 'settings'; render(); }
+    else if(act === 'next-local') choose(getNextLocalId());
+    else if(act === 'grant-api' || act === 'confirm-api'){
+      if(!state.studioApiCheck) return;
+      state.studioApiAllowed = true;
+      if(act === 'confirm-api') choose('claude-studio');
+      else {state.view='main';render();notify('已允许本会话使用 DeepSeek API')}
+    }
+    else if(act === 'use-api') choose('claude-studio');
+    else if(act === 'revoke-api'){
+      state.studioApiAllowed = state.studioApiCheck = false;
+      state.view='main';render();notify('已撤销本会话的 API 授权');
+    }
+    else if(act === 'confirm-host' && state.hostCheck){
+      state.hostAuthorized = state.autoTakeover = true;
+      state.view='main';render();notify('已开启自动接手，当前算力位未变');
+    }
+    else if(act === 'use-host') choose('codex-host');
+    else if(act === 'revoke-host'){
+      state.hostAuthorized = state.hostCheck = false;
+      if(state.activeId==='codex-host') state.activeId=state.lastLocal;
+      state.view='main';render();notify('已撤销主机授权');
+    }
+    else if(act === 'create-session'){
+      const c = CONNECTIONS.find(c=>c.id===state.newSessPick);
+      state.extraSessions.push({connection:c.id,draft:state.draft});
+      state.draft=''; state.open=false;render();notify(`已模拟新建 ${c.name} 会话，原会话未变`);
+    }
+    else if(act === 'include'){
+      state.reviewText = [state.reviewText,...Array.from(document.querySelectorAll('.chat>div'),m=>m.textContent)].join('\n').trim().slice(0,16000);
+      render();
+    }
+    else if(act === 'start-borrow' && state.reviewText.trim()){
+      const result=document.createElement('div');
+      result.className='msg-a';
+      result.textContent=`模拟评审 · ${HOSTS.find(h=>h.id===state.remotePick).name} · 仅预览 ${state.reviewText.trim().length} 字，未实际发送。`;
+      document.querySelector('.chat').append(result);
+      state.reviewText='';state.open=false;render();result.scrollIntoView();
+    }
+    else if(act === 'toggle-takeover'){
+      state.autoTakeover = !state.autoTakeover;
+      render();
+      notify(state.autoTakeover ? '已开启额度耗尽自动向下接手' : '已关闭自动接手');
+    }
+    else if(act === 'refresh-quota'){
+      const d = new Date();
+      state.quotaTime = `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+      render();
+      notify('已更新上次额度快照（模拟）');
+    }
+    else if(act === 'run-diag'){
+      state.diagBusy = true;
+      render();
+      setTimeout(()=>{
+        state.diagBusy = false;
+        const d = new Date();
+        state.diagTime = `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+        render();
+        notify('本机 Codex 诊断正常（模拟）');
+      }, 450);
+    }
+    else if(act === 'check-opencode'){
+      notify('未检测到本机 OpenCode 配置文件（模拟）');
+    }
+    return;
+  }
+
+  const slotRow = e.target.closest('[data-slot]');
+  if(slotRow && !state.sortMode){
+    const id = slotRow.dataset.slot;
+    if(id === 'claude-studio' && (!state.studioApiAllowed || id === state.activeId)){
+      state.studioApiCheck = false;
+      state.view = 'api-auth';
+      render();
+      return;
+    }
+    if(id === 'codex-host'){
+      state.hostCheck = false;
+      state.view = 'host-auth';
+      render();
+      return;
+    }
+    choose(id);
+  }
+});
+
+function choose(id){
+  if(!id || (id==='claude-studio'&&!state.studioApiAllowed) || (id==='codex-host'&&!state.hostAuthorized)) return;
+  if(id!=='codex-host')state.lastLocal=id;
+  state.activeId=id;state.open=false;state.view='main';render();trigger.focus();
+}
+
+pop.addEventListener('keydown',e=>{
+  if(e.target.matches('[data-slot]') && ['Enter',' '].includes(e.key)){
+    e.preventDefault();e.target.click();
+  }
+});
+pop.addEventListener('input',e=>{
+  const key=e.target.id;
+  if(key==='reviewText'||key==='draft')state[key]=e.target.value;
+  if(key==='reviewText')pop.querySelector('[data-act="start-borrow"]').disabled=!state.reviewText.trim();
+});
+
+pop.addEventListener('change', e => {
+  if(e.target.id === 'apiCheck'){ state.studioApiCheck=e.target.checked;pop.querySelectorAll('[data-act="grant-api"],[data-act="confirm-api"]').forEach(b=>b.disabled=!state.studioApiCheck); }
+  if(e.target.id === 'hostCheck'){ state.hostCheck=e.target.checked;pop.querySelector('[data-act="confirm-host"]').disabled=!state.hostCheck; }
+});
+
+pop.addEventListener('dragstart', e => {
+  const row = e.target.closest('[data-didx]');
+  if(!row) return;
+  state.dragIdx = Number(row.dataset.didx);
+  row.classList.add('dragging');
+});
+pop.addEventListener('dragover', e => {
+  const row = e.target.closest('[data-didx]');
+  if(!row || state.dragIdx === null) return;
+  e.preventDefault();
+  pop.querySelectorAll('.dragover').forEach(x=>x.classList.remove('dragover'));
+  row.classList.add('dragover');
+});
+pop.addEventListener('drop', e => {
+  const row = e.target.closest('[data-didx]');
+  if(!row || state.dragIdx === null) return;
+  e.preventDefault();
+  const to = Number(row.dataset.didx);
+  if(to !== state.dragIdx){
+    const [item] = state.order.splice(state.dragIdx, 1);
+    state.order.splice(to, 0, item);
+    notify('已调整算力位顺序');
+  }
+  state.dragIdx = null;
+  render();
+});
+pop.addEventListener('dragend', () => { state.dragIdx = null; render(); });
+
+trigger.addEventListener('click', e => {
+  e.stopPropagation();
+  state.open = !state.open;
+  if(state.open){ state.view = 'main'; state.sortMode = false; }
+  render();
+});
+
+document.getElementById('sendBtn').addEventListener('click', () => {
+  const inp = document.getElementById('promptInput');
+  const txt = inp.value.trim();
+  if(!txt){ notify('点击输入框下方的算力位试用菜单'); return; }
+  const log = document.getElementById('chatLog');
+  const m = document.createElement('div');
+  m.className = 'msg-u';
+  m.textContent = txt;
+  log.appendChild(m);
+  const a = document.createElement('div');
+  a.className = 'msg-a';
+  const target = SLOTS[state.activeId].name;
+  a.textContent = `[模拟回复 · ${target}] 已收到输入，未发送真实请求。`;
+  log.appendChild(a);
+  inp.value = '';
+  log.scrollTop = log.scrollHeight;
+});
+
+document.getElementById('attachBtn').addEventListener('click', () => notify('附件入口仅作界面锚定演示'));
+
+document.addEventListener('click', e => {
+  if(state.open && !e.composedPath().includes(pop) && !trigger.contains(e.target)){
+    state.open = false;
+    state.sortMode = false;
+    render();
+  }
+});
+
+document.addEventListener('keydown', e => {
+  if(e.key === 'Escape' && state.open){
+    if(state.view !== 'main'){ pop.querySelector('.back-btn').click(); }
+    else if(state.sortMode){ state.sortMode = false; render(); }
+    else { state.open = false; render(); trigger.focus(); }
+  }
+});
+
+window.addEventListener('resize', positionPopover);
+render();
+</script>
+</body>
+</html>

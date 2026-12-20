@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import type { AgentConversationState } from '../agent-conversations/conversation-state'
 import { isOpenCode, type AgentRuntimeBinding } from '@shared/agent-runtime'
 import { providerNames } from '@shared/model-connections'
+import { useAgentStore } from '../../stores/agent-store'
 import { HandoffMenu } from './HandoffMenu'
 import { ordinaryAgentChat } from '@shared/agent-handoff'
 import type { AppSettings, ClaudeCodeStatus } from '@shared/ipc/settings'
@@ -84,21 +85,118 @@ export function ManagedRuntimeOptions({
   management: RuntimeManagement
   close(): void
 }) {
-  const {
-    conversationId,
-    settings,
-    runtimeBinding,
-    canChangeRuntime,
-    onRuntimeChange,
-    onOpenSettings,
-  } = management
+  const { conversationId, settings, runtimeBinding, canChangeRuntime, onRuntimeChange } = management
+  // Cached quota only: opening the runtime menu never probes.
+  const quotaBoard = useRuntimeQuotaStore((s) => s.board)
+  const codexQuota = runtimeQuotaLine(quotaBoard, 'codex', Date.now())
+
+  if (
+    conversationId &&
+    ordinaryAgentChat(conversationId) &&
+    (runtimeBinding.kind !== 'acp' || isOpenCode(runtimeBinding))
+  ) {
+    return (
+      <HandoffMenu key={conversationId} id={conversationId} settings={settings} close={close}>
+        <RuntimeDetails management={management} close={close} runtimeLabel={runtimeLabel} compact />
+      </HandoffMenu>
+    )
+  }
+  return (
+    <>
+      <div className="agent-composer-menu-title">运行环境</div>
+      <div className="agent-runtime-note">
+        {canChangeRuntime
+          ? '可以选择 Agent；首次启动失败且未建立模型会话时，也可重选。'
+          : '当前会话暂不能切换 Agent。已有模型会话或正在运行时，请新建会话。'}
+      </div>
+      <button
+        className={runtimeBinding.kind === 'codex' ? 'selected' : ''}
+        disabled={!canChangeRuntime}
+        onClick={() => {
+          onRuntimeChange({ kind: 'codex' })
+          close()
+        }}
+      >
+        <IconRobot size={13} />
+        <span>
+          <strong>Codex（默认）</strong>
+          <em>使用本机 Codex 的 ChatGPT 登录</em>
+          {codexQuota && (
+            <em className={`agent-runtime-quota rq-level-${codexQuota.level}`}>
+              额度：{codexQuota.text}
+            </em>
+          )}
+        </span>
+        {runtimeBinding.kind === 'codex' && <IconCheck size={11} />}
+      </button>
+      <button
+        className={runtimeBinding.kind === 'claude-code' ? 'selected' : ''}
+        disabled={!canChangeRuntime}
+        onClick={() => {
+          onRuntimeChange({ kind: 'claude-code' })
+          close()
+        }}
+      >
+        <IconRobot size={13} />
+        <span>
+          <strong>Claude（Studio Key）</strong>
+          <em>使用 Studio 配置的 API Key，与本机登录隔离</em>
+        </span>
+        {runtimeBinding.kind === 'claude-code' && <IconCheck size={11} />}
+      </button>
+      <button
+        className={runtimeBinding.kind === 'claude-local' ? 'selected' : ''}
+        disabled={!canChangeRuntime}
+        onClick={() => {
+          onRuntimeChange({ kind: 'claude-local' })
+          close()
+        }}
+      >
+        <IconRobot size={13} />
+        <span>
+          <strong>本机 Claude（我的登录）</strong>
+          <em>使用本机 Claude Code 自己的登录（含订阅），不使用 Studio Key</em>
+        </span>
+        {runtimeBinding.kind === 'claude-local' && <IconCheck size={11} />}
+      </button>
+      <button
+        onClick={() => {
+          close()
+          useAppPageStore.getState().openSettings('connections:opencode')
+        }}
+      >
+        <IconRobot size={13} />
+        <span>
+          <strong>本机 OpenCode</strong>
+          <em>打开设置 · 仅支持普通本地项目会话</em>
+        </span>
+      </button>
+      <RuntimeDetails management={management} close={close} runtimeLabel={runtimeLabel} />
+    </>
+  )
+}
+
+function RuntimeDetails({
+  management,
+  close,
+  runtimeLabel,
+  compact = false,
+}: {
+  compact?: boolean
+  management: RuntimeManagement
+  close(): void
+  runtimeLabel: string
+}) {
+  const { runtimeBinding, onOpenSettings, conversationId } = management
+  const remote = useAgentStore((s) =>
+    conversationId ? s.conversations[conversationId]?.handoff?.remote?.active : undefined,
+  )
+  const board = useRuntimeQuotaStore((s) => s.board)
+  const quota = runtimeQuotaLine(board, 'codex', Date.now())
   const [claudeStatus, setClaudeStatus] = useState<ClaudeCodeStatus | null>(null)
   const [detectingClaude, setDetectingClaude] = useState(false)
   const [claudeError, setClaudeError] = useState<string | null>(null)
   const [codexDiagnostic, setCodexDiagnostic] = useState<CodexRuntimeDiagnostic | null>(null)
-  // Cached quota only: opening the runtime menu never probes.
-  const quotaBoard = useRuntimeQuotaStore((s) => s.board)
-  const codexQuota = runtimeQuotaLine(quotaBoard, 'codex', Date.now())
   const [codexDetecting, setCodexDetecting] = useState(false)
   const [codexDiagnosticError, setCodexDiagnosticError] = useState<string | null>(null)
   const claudeStatusLabel = getClaudeCodeStatusLabel(claudeStatus)
@@ -127,104 +225,10 @@ export function ManagedRuntimeOptions({
     void detectClaudeCode()
   }, [runtimeBinding.kind, claudeStatus, detectingClaude, claudeError])
 
-  return (
+  const info = remote ? (
+    <div className="agent-runtime-note">当前使用 CodexHost，额度由已授权的远端主机提供。</div>
+  ) : (
     <>
-      {' '}
-      {conversationId &&
-      ordinaryAgentChat(conversationId) &&
-      (runtimeBinding.kind !== 'acp' || isOpenCode(runtimeBinding)) ? (
-        <HandoffMenu
-          key={conversationId}
-          id={conversationId}
-          settings={settings}
-          close={() => close()}
-          quota={codexQuota?.text}
-        />
-      ) : (
-        <>
-          <div className="agent-composer-menu-title">运行环境</div>
-          <div className="agent-runtime-note">
-            {canChangeRuntime
-              ? '可以选择 Agent；首次启动失败且未建立模型会话时，也可重选。'
-              : '当前会话暂不能切换 Agent。已有模型会话或正在运行时，请新建会话。'}
-          </div>
-          <button
-            className={runtimeBinding.kind === 'codex' ? 'selected' : ''}
-            disabled={!canChangeRuntime}
-            onClick={() => {
-              onRuntimeChange({ kind: 'codex' })
-              close()
-            }}
-          >
-            <IconRobot size={13} />
-            <span>
-              <strong>Codex（默认）</strong>
-              <em>使用本机 Codex 的 ChatGPT 登录</em>
-              {codexQuota && (
-                <em className={`agent-runtime-quota rq-level-${codexQuota.level}`}>
-                  额度：{codexQuota.text}
-                </em>
-              )}
-            </span>
-            {runtimeBinding.kind === 'codex' && <IconCheck size={11} />}
-          </button>
-          <button
-            className={runtimeBinding.kind === 'claude-code' ? 'selected' : ''}
-            disabled={!canChangeRuntime}
-            onClick={() => {
-              onRuntimeChange({ kind: 'claude-code' })
-              close()
-            }}
-          >
-            <IconRobot size={13} />
-            <span>
-              <strong>Claude（Studio Key）</strong>
-              <em>使用 Studio 配置的 API Key，与本机登录隔离</em>
-            </span>
-            {runtimeBinding.kind === 'claude-code' && <IconCheck size={11} />}
-          </button>
-          <button
-            className={runtimeBinding.kind === 'claude-local' ? 'selected' : ''}
-            disabled={!canChangeRuntime}
-            onClick={() => {
-              onRuntimeChange({ kind: 'claude-local' })
-              close()
-            }}
-          >
-            <IconRobot size={13} />
-            <span>
-              <strong>本机 Claude（我的登录）</strong>
-              <em>使用本机 Claude Code 自己的登录（含订阅），不使用 Studio Key</em>
-            </span>
-            {runtimeBinding.kind === 'claude-local' && <IconCheck size={11} />}
-          </button>
-          <button
-            onClick={() => {
-              close()
-              useAppPageStore.getState().openSettings('connections:opencode')
-            }}
-          >
-            <IconRobot size={13} />
-            <span>
-              <strong>本机 OpenCode</strong>
-              <em>打开设置 · 仅支持普通本地项目会话</em>
-            </span>
-          </button>
-        </>
-      )}
-      <button
-        type="button"
-        className="agent-runtime-quota-link"
-        onClick={() => {
-          close()
-          useAppPageStore.getState().openSettings('compute-slots')
-        }}
-      >
-        <span>
-          <strong>全部运行时额度 ↗</strong>
-          <em>只显示上次检查的结果，打开菜单不会检查额度</em>
-        </span>
-      </button>
       <div className="agent-runtime-card">
         <IconRobot size={14} />
         <span>
@@ -307,6 +311,40 @@ export function ManagedRuntimeOptions({
           <em>费用策略</em>
         </span>
       </div>
+    </>
+  )
+  const claudeQuota = runtimeQuotaLine(board, 'claude-local', Date.now())
+  return (
+    <>
+      <button
+        type="button"
+        className="agent-runtime-quota-link"
+        onClick={() => {
+          close()
+          useAppPageStore.getState().openSettings('compute-slots')
+        }}
+      >
+        <span>
+          <strong>全部运行时额度 ↗</strong>
+          {compact && (
+            <>
+              <em className="agent-runtime-quota">
+                本机 Codex 额度：{quota?.text ?? '暂无有效记录'}
+              </em>
+              {claudeQuota && <em>本机 Claude 额度：{claudeQuota.text}</em>}
+            </>
+          )}
+          <em>仅显示上次检查结果</em>
+        </span>
+      </button>
+      {compact ? (
+        <details className="handoff-source">
+          <summary>来源与费用</summary>
+          {info}
+        </details>
+      ) : (
+        info
+      )}
       <button
         disabled={codexDetecting}
         onClick={async () => {

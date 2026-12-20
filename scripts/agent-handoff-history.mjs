@@ -174,15 +174,25 @@ export async function checkHistory(test) {
     for (const c of cases) {
       await select(c)
       await test.runtime.click()
+      await test.page.locator('.handoff-order').click()
       const up = test.page.getByRole('button', { name: '上移 CodexHost' })
       await up.click()
       await up.click()
       if (reverse) await up.click()
+      await test.page.locator('.handoff-order').click()
       await slot().click()
       await test.page.getByLabel('远端主机', { exact: true }).selectOption(machineId)
+      await test.page.getByLabel('允许此主机接收本会话的文字和图片').check()
       await test.page.getByRole('button', { name: /授权本会话并开启自动接力/ }).click()
       await test.runtime.click()
-      if (!reverse) await auto().uncheck()
+      if (!reverse) {
+        await test.page
+          .locator('.handoff footer')
+          .getByRole('button', { name: /自动接手/ })
+          .click()
+        await auto().uncheck()
+        await test.page.keyboard.press('Escape')
+      }
       await slot().click()
       await test.page.getByRole('button', { name: '切到这台主机' }).click()
       assert(await currentHost())
@@ -203,10 +213,15 @@ export async function checkHistory(test) {
         console.log('PASS Host before remote limit', c.title, c.seed, c.rows[0])
         continue
       }
-      await test.pick('Codex（默认）', 'Codex')
+      await test.pick('Codex', 'Codex')
       assert(!(await currentHost()))
       await test.runtime.click()
+      await test.page
+        .locator('.handoff footer')
+        .getByRole('button', { name: /自动接手/ })
+        .click()
       await auto().check()
+      await test.page.keyboard.press('Escape')
       await test.page.keyboard.press('Escape')
       console.log('PASS manual Host', c.title, c.seed, c.rows[0])
     }
