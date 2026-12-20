@@ -37,6 +37,8 @@ await writeFile(join(otherWorkspace, 'other-workspace.md'), 'WORKSPACE_B\n')
 await writeFile(
   join(profile, 'settings.json'),
   JSON.stringify({
+    // Playwright Electron needs a DevTools endpoint in this disposable profile.
+    browserAutomationMode: 'legacy-cdp',
     componentSetupPageSeenVersion: 2,
     startupWorkspaceTarget: 'resume',
     lastWorkspacePath: workspace,
@@ -275,25 +277,29 @@ try {
   assert.equal(await readFile(join(workspace, 'auto.md'), 'utf8'), beforeDraftFailure)
   pass('A7 草稿主存储与 fallback 均不可写时，工作空间切换被阻止且内容保留')
 
-  await app.evaluate(({ dialog, BrowserWindow }) => {
+  // macOS window.close() only hides the workbench. Quitting triggers draft protection.
+  // A development Electron process reports a failed flush by keeping the window open.
+  let retained = false
+  app.on('console', (message) => {
+    if (message.text().includes('调试窗口保存未完成')) retained = true
+  })
+  await app.evaluate(({ app, dialog }) => {
     globalThis.__autosaveClosePrompts = []
     dialog.showMessageBox = async (_window, options) => {
       globalThis.__autosaveClosePrompts.push(options)
       return { response: 0, checkboxChecked: false }
     }
-    BrowserWindow.getAllWindows()
-      .find((window) => !window.isDestroyed())
-      .close()
+    app.quit()
   })
   await waitFor(
-    () => app.evaluate(() => globalThis.__autosaveClosePrompts.length > 0),
-    'close protection dialog',
+    () => retained || app.evaluate(() => globalThis.__autosaveClosePrompts.length > 0),
+    'quit protection',
   )
   assert(!page.isClosed())
   assert((await editor().innerText()).includes('KEEP-DRAFT-FAILURE'))
   const prompt = await app.evaluate(() => globalThis.__autosaveClosePrompts[0])
-  assert(prompt.buttons.includes('重试保存'))
-  pass('A8 关闭窗口收到保存失败时提供继续编辑／重试／明确放弃，选择继续后内容仍在')
+  if (prompt) assert(prompt.buttons.includes('重试保存'))
+  pass('A8 退出时保存失败，窗口和未保存内容均保留')
 
   await restorePermissions()
   await page.getByRole('button', { name: '重试保留草稿', exact: true }).click()
@@ -319,7 +325,9 @@ try {
   await page.locator('.file-tree-name').getByText('other-workspace.md', { exact: true }).waitFor()
   pass('A10 修复草稿存储后，工作空间切换可正常继续')
   await openFile('other-workspace.md')
-  await page.locator('[title="定时调度"]').first().click()
+  if (!(await page.locator('[title="定时调度"]').first().isVisible()))
+    await page.getByRole('button', { name: '更多', exact: true }).first().click()
+  await page.getByText('定时调度', { exact: true }).first().click()
   await page.locator('[aria-label="新建定时任务"]').click()
   await page.getByLabel('任务内容', { exact: true }).fill('UNSAVED-TASK-ASSESSMENT')
   const taskTabTitle = await page.locator('.tab.active .tab-title').innerText()

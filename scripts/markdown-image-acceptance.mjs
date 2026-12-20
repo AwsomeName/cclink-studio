@@ -132,6 +132,8 @@ const hashB = await sha(join(workspace, 'doc.assets', 'b.png'))
 await writeFile(
   join(profile, 'settings.json'),
   JSON.stringify({
+    // Playwright Electron needs a DevTools endpoint in this disposable profile.
+    browserAutomationMode: 'legacy-cdp',
     componentSetupPageSeenVersion: 2,
     startupWorkspaceTarget: 'resume',
     lastWorkspacePath: workspace,

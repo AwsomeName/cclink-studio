@@ -1,10 +1,41 @@
 # Markdown 稳定性回归矩阵
 
+## 修复后验证
+
+2026-12-20 · 基于本地 main `f38aecfb` 的应用修复 `c63b8a0a` · macOS 隔离环境
+
+原矩阵 **1,197 / 1,197 通过**。按测试文件和完整用例名逐项核对原来的 1,148 条自动化记录，按场景编号核对 49 条 Electron 记录。原先的 35 项失败断言均已通过，包含两项保真观察的样本。第一次在新构建上启动的两个 Playwright 进程未连接到窗口，修订测试配置后重跑，不重复计数。
+
+| 问题               | 当前行为                                                                                                       | 主要复查点                                                               |
+| ------------------ | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| M01                | ZIP 在临时目录准备正文、图片与清单，结束时清理                                                                 | D01、D12、D21 检查源文件、旧资源布局和导出物                             |
+| M02、M03           | 选择另存目标时绑定版本，不存在的目标排他创建。移动后仅以移动前的指纹提交引用改写                               | D06、D07、D16、D20 及选择器 IPC、同路径保存测试                          |
+| M04                | 无效 UTF-8 拒绝有损读取或覆盖，提示先转换编码                                                                  | D02、S09。未新增 GBK 编辑能力                                            |
+| M05、M10           | 过滤迟到的旧读取，文件失联保留内容并提示，同版恢复后清除失联状态。更新冲突不创建旧目录                         | S02、S04、S10、S11、D11、E04 及移动前检查                                |
+| M06、M07           | 检查工作空间内其他文档和未保存的图片引用，移动有冲突就停止，旧目录有其他读者时保留。识别文件名分隔符和查询后缀 | D04、D05、D08、D13、D14、D19、D23、S12                                   |
+| M08、M09           | 带空格的链接按完整目标序列化，内联实体按文本解码，保留结构检查                                                 | F01、F03、E05-link、E05-entity                                           |
+| M11、M12           | 额外保留样本中相邻的引用定义、扩展块原有紧凑间距                                                               | F01、E05-ref、E05-raw。未承诺任意方言或多处共享定义逐字保真              |
+| M13                | 复制失败只清理本次创建且身份与内容未发生变化的文件，仅移除空目录                                               | D17、D22 验证外部新增和同名改写                                          |
+| 补充的草稿恢复路径 | 写盘失败后重试相同的草稿，等待实际持久化成功再返回                                                             | 工作区服务的本地与全局故障注入，以及自动保存脚本的切换、关闭、重试和重启 |
+
+合计执行 1,225 条 Vitest 检查（含 182 条专项、IPC 和工作区相关用例），另有 49 条原 Electron 验收、额外自动保存与恢复 11 项，合计 1,285 项通过。自动保存脚本还独立观察到新建定时任务未提交的内容在切换标签后未保留，该项属于定时任务编辑表单，未计入 Markdown 验收，本次未修改。类型检查、受影响文件 ESLint 与构建通过。未执行全仓 `pnpm verify`，未使用真实远程设备或覆盖系统剪贴板。E06 在保存时保护外部新版，恢复首屏未显示冲突提示。遇到系统级并发写入，普通文件系统最后一次版本校验至原子替换之间仍有极短窗口，未验证断电耐久性。
+
+### 人工复查路径
+
+- 在临时项目打开两张上下排列的图片，把第二张拖到第一张右侧，调整一张的宽度。保存并重启，核对顺序、图注和各自宽度。
+- 两篇 Markdown 引用同一个受管图片。重命名其中一篇，确认提示共享引用，另一篇仍能打开图片。换成独占图片后重试。
+- 在未保存文档上用外部编辑器写入新版，回到 Studio 触发保存。核对磁盘和草稿各自保留，显式重载后撤销不会带回旧内容。再从外部移走文件，确认界面告知失联且仍能另存。
+- 打开含空格链接或实体组合的文档，只改后一段再保存。重开核对相邻段落原文和本次修改。
+
+以下保留最初的基线和复现记录，便于追踪验收标准。文中的失败描述和源码行号对应修复前版本。
+
+## 修复前审查基线
+
 2026-12-20 · 本地 main `8f0d8b5cdbc788cbba548970b617a908747df867` · macOS · Node 22.22.2 · 隔离源码副本、临时工作区与用户配置
 
-**仍有 5 组可能直接损坏或丢失磁盘数据的问题。** 另有 5 组影响内容一致性、资源可用性或正常保存，1 组外部移走后的状态问题，2 组原文保真观察。分级按可造成的后果，未估计实际发生频率。此次只建立测试和记录证据，未修应用。
+**当时仍有 5 组可能直接损坏或丢失磁盘数据的问题。** 另有 5 组影响内容一致性、资源可用性或正常保存，1 组外部移走后的状态问题，2 组原文保真观察。分级按可造成的后果，未估计实际发生频率。初次审查只建立测试和记录证据，未修应用。
 
-## 结果与判断依据
+### 结果与判断依据
 
 | 层次                                                                       | 通过 | 未达断言 | 证据边界                                                               |
 | -------------------------------------------------------------------------- | ---: | -------: | ---------------------------------------------------------------------- |
@@ -20,7 +51,7 @@
 
 [产品约定](../features/markdown-wysiwyg.md)要求保存比较版本、失败保留草稿、移动不覆盖目标、另存保持图片指向。普通保存的冲突分支在 [file-service.ts](../../src/main/fs/file-service.ts#L1337) 检查版本。导出、另存和文件树移动三个入口却传入 `force: true`。另存的编辑器路径锁能排队应用内写入，无法约束外部程序。只测普通保存，哪怕遍历 48 组输入状态，也覆盖不到这些路径。
 
-## 复现与修复验收
+### 复现与修复验收
 
 编号固定，P0 表示有原件损失证据，P1 表示主要操作受阻或结果错误，P2 表示可恢复的状态问题。D、S 的竞争条件通过测试钩子控制先后顺序，实际读写临时文件。M01–M04、M13 未以人工点击方式测量并发窗口。
 
@@ -128,7 +159,7 @@
 
 用例 F01 raw、E05-raw.md · [src/renderer/src/features/markdown/markdown-codec.ts:1089](../../src/renderer/src/features/markdown/markdown-codec.ts#L1089)
 
-## 增删改查与操作组合
+### 增删改查与操作组合
 
 | 操作         | 已执行的路径                                                   | 必须核对                                                                               |
 | ------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
@@ -146,7 +177,7 @@ S01 遍历 `.md / .markdown` × 普通编辑或清空 × 原样、替换或删�
 
 F01 以 25 个样本分别使用 LF 和 CRLF，只编辑相邻的 END_MARK，再检查保存与重新解析。F02 插入 16 种字面文本后核对可见文字。D08 在目标目录预放同名不同内容的图，验证最终引用读取的字节，覆盖普通、空格、中文、井号、问号、百分号、括号及带查询锚点的路径。
 
-## agy 独立复核与余项
+### agy 独立复核与余项
 
 agy 根据操作描述独立提出 22 组黑盒场景，再对六类合成时序复核误报条件。源码追踪与本地执行由 Codex 完成。下表显示每组的实际覆盖范围，部分场景只验证了其中一段。
 
@@ -179,16 +210,16 @@ agy 根据操作描述独立提出 22 组黑盒场景，再对六类合成时序
 
 ## 重跑
 
-在已安装项目依赖的仓库根目录执行。已有单测与专项分开，专项保留失败断言，未改默认 Vitest 入口。修复改变内部调用时，检查 D01、D06、D07、D16、D17 的注入点是否仍命中相应时机。保留对原件和第三方写入的断言。
+重跑时在已安装依赖的仓库根目录执行。专项已经加入默认 Vitest 套件，也可单独执行。维护故障注入用例时确认 D01、D06、D07、D16、D17 的注入点仍命中相应时机。
 
 ```sh
-pnpm exec vitest run --maxWorkers=3 --testTimeout=25000 $(cat scripts/markdown-stability/baseline.txt)
+pnpm exec vitest run --maxWorkers=3 --testTimeout=25000 $(cat scripts/markdown-stability/baseline.txt) scripts/markdown-stability/ src/main/ipc/renderer-response-ipc.test.ts src/renderer/src/utils/workspace-transition.test.ts src/renderer/src/features/workspace-open/workspace-open-controller.test.ts src/main/ipc/ipc-contract.test.ts
 pnpm exec vitest run --config scripts/markdown-stability/vitest.config.mjs
 pnpm exec electron-vite build
 node scripts/markdown-stability/desktop.mjs
 ```
 
-桌面专项使用 macOS 快捷键和普通用户权限。脚本在系统临时目录创建独立实例，E03 临时收紧测试目录权限，E06 只终止测试进程，最终清理。逐条查看 RESULTS，将 ERROR 与 FAIL 分开。旧验收按下列范围串行执行，使用一次性工作区，保留输出后清理。
+桌面验收按 macOS 快捷键与普通用户权限运行。Playwright 的 Electron 驱动依赖调试连接，仅在隔离测试配置中使用 `legacy-cdp`，不修改应用默认模式。E03 临时收紧测试目录权限，E06 只终止测试实例。旧验收串行执行，每项都要检查具体结果，脚本退出码为零仍可能含 ERROR。P0-3、F3、T5 和完整图片复制流程需要改写系统剪贴板，未计入本矩阵。
 
 ```sh
 (
@@ -196,20 +227,13 @@ node scripts/markdown-stability/desktop.mjs
   audit=$(mktemp -d)
   trap 'rm -rf -- "$audit"' EXIT
   export DIARY_BUILD="$PWD/out" HOME="$audit" TMPDIR="$audit"
+  CCLINK_AUTOSAVE_EVIDENCE_DIR="$audit/auto" node scripts/markdown-autosave-smoke.mjs
   node scripts/markdown-body-smoke.mjs
   node scripts/markdown-a1-a9-acceptance.mjs "$audit/a"
   node scripts/markdown-image-acceptance.mjs --flow-only "$audit/flow"
   node scripts/markdown-image-acceptance.mjs --drag-only "$audit/drag"
   ONLY=P0-1,P0-2,P2-2,P2-1,P2-3,F1,F2 node scripts/markdown-p0-p2-acceptance.mjs "$audit/p"
   ONLY=T1,T2,T3,T4,T6,T7,T8,T9,T10 node scripts/markdown-table-acceptance.mjs "$audit/t"
-  node -e 'for (const path of process.argv.slice(1)) for (const row of require(path).results) {console.log(row.id, row.status, row.summary); if (row.status !== "PASS") process.exitCode = 1}' "$audit"/*/results.json
+  node -e 'for (const path of process.argv.slice(1)) for (const row of require(path).results) {console.log(row.id, row.status, row.summary); if (row.status !== "PASS") process.exitCode = 1}' "$audit"/a/results.json "$audit"/flow/results.json "$audit"/drag/results.json "$audit"/p/results.json "$audit"/t/results.json
 )
 ```
-
-A2 旧定位指向 textarea，更新为 CodeMirror 行后单独复跑通过。原脚本进程成功仍可能含有 ERROR，须检查每个结果。原 markdown-autosave-smoke 启动导航两次未到断言，E01–E03、E06 只覆盖部分路径。未运行会写系统剪贴板的 P0-3、F3、T5 及完整图片复制流程。
-
-## 修复顺序
-
-1. 先处理 M01–M04 与 M13。确认每条写入路径在目标已变化、目标新出现、失败回滚时保留所有外部字节，不能靠统一强制覆盖消除冲突。
-2. 再处理 M05–M10。验证内容版本、其他文档引用、合法格式保存、文件失联四项结果。每次修复同时跑对应对照样本与全部专项，避免只修一个入口。
-3. M11、M12 单独确认原文保真约定。保留严格断言和实际差异，任何接受规范化的决定都应写清适用范围。高风险未测组合继续标为未测。

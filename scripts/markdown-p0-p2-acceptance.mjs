@@ -114,6 +114,8 @@ await writeFile(join(workspace, 'f3.md'), '前文 ![示意图](assets/a.png) 后
 await writeFile(
   join(profile, 'settings.json'),
   JSON.stringify({
+    // Playwright Electron needs a DevTools endpoint in this disposable profile.
+    browserAutomationMode: 'legacy-cdp',
     componentSetupPageSeenVersion: 2,
     startupWorkspaceTarget: 'resume',
     lastWorkspacePath: workspace,
@@ -226,28 +228,6 @@ async function openFile(name) {
   await sleep(600)
 }
 const editor = () => page.locator('.tiptap[contenteditable="true"]')
-const tabFor = (name) =>
-  page.locator('.tab').filter({ has: page.locator('.tab-title', { hasText: name }) })
-async function closeTab(name) {
-  await tabFor(name).first().hover()
-  await tabFor(name).first().locator('.tab-close, [aria-label*="关闭"]').first().click()
-}
-async function stubMessageBox(response) {
-  await app.evaluate(({ dialog }, value) => {
-    globalThis.__prompts = []
-    dialog.showMessageBox = async (...args) => {
-      const options = args.length > 1 ? args[1] : args[0]
-      globalThis.__prompts.push({ message: options.message, buttons: options.buttons })
-      return { response: value, checkboxChecked: false }
-    }
-  }, response)
-}
-const prompts = () => app.evaluate(() => globalThis.__prompts ?? [])
-async function typeAtEnd(text) {
-  await editor().locator('p').last().click()
-  await page.keyboard.press('End')
-  await page.keyboard.type(text)
-}
 /** Changed lines as a unified diff body (- before / + after), via the system diff. */
 async function lineDiff(before, after) {
   const a = join(root, 'diff-before')
