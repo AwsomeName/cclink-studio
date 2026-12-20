@@ -105,6 +105,7 @@ try {
     const fixture = (window.questionSmoke = { submitted: [], patch: null, fail: null })
     fixture.changes = []
     fixture.inputs = 0
+    fixture.current = () => useCclinkStore.getState().messages['session-1'][0]
     for (const type of [
       'pointerdown',
       'pointerup',
@@ -133,7 +134,7 @@ try {
       )
     }
     fixture.patch = (patch) => {
-      const current = useCclinkStore.getState().messages['session-1'][0]
+      const current = fixture.current()
       useCclinkStore.getState().handleRealtimeEvent({
         type: 'conversation',
         serverId: 'agent-1',
@@ -350,6 +351,50 @@ try {
       })),
     )
     await page.screenshot({ path: join(runDir, runtime + '-accepted-as-new-turn.png') })
+    // Replay the original order. Leave focus on checkbox 2 even after filling the selects.
+    await page.evaluate(
+      (source) => window.questionSmoke.restart(source, crypto.randomUUID()),
+      runtime,
+    )
+    await card.getByRole('button', { name: '提交回答' }).waitFor()
+    await first.check()
+    await second.check()
+    await card.getByLabel('产出形式').selectOption('深度报告+图表')
+    await card.getByLabel('市场范围').selectOption('A股')
+    await checkBoth('before idle')
+    const idleCheck = await card.evaluateHandle((node) => {
+      const f = window.questionSmoke
+      const inputs = f.inputs
+      const original = JSON.stringify(f.current().questions)
+      const boxes = [...node.querySelectorAll('input[type=checkbox]')]
+      const expected = [true, true, false]
+      return () => {
+        if (inputs !== f.inputs || f.submitted.length) throw Error('unexpected input or submit')
+        if (original !== JSON.stringify(f.current().questions)) throw Error('questions changed')
+        if (document.activeElement !== boxes[1]) throw Error('second checkbox lost focus')
+        if (boxes.some((box, i) => !box.isConnected || box.checked !== expected[i]))
+          throw Error('checkbox changed while idle')
+      }
+    })
+    try {
+      await idleCheck.evaluate(async (check) => {
+        const f = window.questionSmoke
+        for (let frame = 0; frame < 36; frame++) {
+          check()
+          if (frame === 12) f.patch({ status: 'expired' })
+          if (frame > 12) f.patch(structuredClone(f.current()))
+          await new Promise((done) => requestAnimationFrame(done))
+        }
+        check()
+      })
+      await card.getByRole('button', { name: '提交答案并继续' }).waitFor()
+      await page.screenshot({ path: join(runDir, runtime + '-idle-second-focused.png') })
+      await idleCheck.evaluate((check) => check())
+    } finally {
+      await idleCheck.dispose()
+    }
+    await submit.click()
+    assert.deepEqual(await page.evaluate(() => window.questionSmoke.submitted), [submitted[0]])
     // Aim at the next answer, then expire BEFORE pointerdown. Locator.click()
     // would track the moving row and hide a click that clears the previous answer.
     const third = card.getByRole('checkbox', { name: '趋势预测' })
@@ -558,6 +603,7 @@ try {
           'pinned workbench draft stays separate from the active conversation',
           'missing selection hint',
           'history-only snapshots preserve answers without any input',
+          'unchanged questions keep both checks and second focus through idle, expiry and capture',
           'second checkbox retains selection and focus through whitespace-only updates',
           'expiry preserves selections',
           'expiry before pressing the next option never toggles the previous answer',

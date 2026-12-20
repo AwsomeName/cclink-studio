@@ -1,4 +1,5 @@
 import { registerMessagePanel } from '../../features/context-actions/message-panel-target'
+import { recordRendererDiagnosticLog } from '../../features/diagnostics/renderer-diagnostic-log'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -483,6 +484,24 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
   )
 }
 
+// Capture before opening diagnostics can re-render controlled inputs. Only sample
+// live cards in the invoking panel, never an embedded transcript or another tab.
+function captureQuestionCounts(button: HTMLButtonElement) {
+  const panel = button.closest('.agent-conversation-main')
+  panel
+    ?.querySelectorAll<HTMLElement>(
+      ':scope > .agent-messages > .agent-question-message > [data-question-card]',
+    )
+    .forEach((node) => {
+      const checkedCount = Number(node.dataset.checkedCount)
+      const domCheckedCount = node.querySelectorAll('.agent-question-options input:checked').length
+      recordRendererDiagnosticLog(checkedCount === domCheckedCount ? 'info' : 'warn', [
+        '[QuestionCard] snapshot',
+        { card: node.dataset.questionCard, checkedCount, domCheckedCount },
+      ])
+    })
+}
+
 export function PanelHeader({
   model,
   compact,
@@ -517,7 +536,10 @@ export function PanelHeader({
           type="button"
           className="agent-panel-diagnostics"
           data-agent-action="diagnostics"
-          onClick={model.diagnostics.onInvoke}
+          onClick={(event) => {
+            captureQuestionCounts(event.currentTarget)
+            model.diagnostics.onInvoke()
+          }}
           disabled={diagnosticsDisabled}
           title={diagnosticsTitle}
           aria-label={diagnosticsTitle}
@@ -977,9 +999,29 @@ function QuestionCard({
   const answered = model.answered || model.status === 'resolved'
   const ended = model.status === 'cancelled' || model.status === 'ended'
   const disabled = answered || ended || model.submitting || model.disabled
+  // Only correlate events within this mounted card. Never log request IDs, labels or answers.
+  const card = useId()
+  const activeMulti = !answered && !ended && fields.some(({ question }) => question.multiSelect)
+  const checkedCount = fields.reduce(
+    (count, field) => count + (field.question.multiSelect ? field.selected.length : 0),
+    0,
+  )
+  useLayoutEffect(() => {
+    if (!activeMulti) return
+    recordRendererDiagnosticLog('info', ['[QuestionCard] active', { card }])
+    return () => recordRendererDiagnosticLog('info', ['[QuestionCard] inactive', { card }])
+  }, [activeMulti, card])
+  useLayoutEffect(() => {
+    if (activeMulti)
+      recordRendererDiagnosticLog('info', ['[QuestionCard] selection', { card, checkedCount }])
+  }, [activeMulti, card, checkedCount])
   return (
     <div className="agent-message assistant agent-question-message">
-      <div className="agent-question-card">
+      <div
+        className="agent-question-card"
+        data-question-card={activeMulti ? card : undefined}
+        data-checked-count={activeMulti ? checkedCount : undefined}
+      >
         <strong>{model.title}</strong>
         {fields.map(({ field, question, options, selected, freeText, text }) => (
           <div key={field} className="agent-question-item">
@@ -993,7 +1035,14 @@ function QuestionCard({
                       type="checkbox"
                       disabled={disabled}
                       checked={selected.includes(option.label)}
-                      onChange={(event) => toggle(field, option.key, event.currentTarget.checked)}
+                      onChange={(event) => {
+                        const checked = event.currentTarget.checked
+                        recordRendererDiagnosticLog('info', [
+                          '[QuestionCard] change',
+                          { card, checked, trusted: event.nativeEvent.isTrusted },
+                        ])
+                        toggle(field, option.key, checked)
+                      }}
                     />
                     <span>{option.label}</span>
                     {option.description ? <small>{option.description}</small> : null}

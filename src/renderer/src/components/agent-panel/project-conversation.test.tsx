@@ -8,6 +8,10 @@ import {
   type ProjectSession,
 } from './project-conversation'
 import { useToastStore } from '../common/Toast'
+import {
+  getRendererDiagnosticLogSnapshot,
+  resetRendererDiagnosticsForTest,
+} from '../../features/diagnostics/renderer-diagnostic-log'
 import * as attachments from '../../features/agent-conversations/image-attachments'
 import {
   cancelImageImport,
@@ -418,6 +422,69 @@ describe('mounted project conversation', () => {
       expect(checked()).toEqual([true, false, true])
     },
   )
+  it('distinguishes deselection from card replacement without recording question data', async () => {
+    resetRendererDiagnosticsForTest()
+    const data = session()
+    const render = (id: string) => {
+      data.timeline = [
+        {
+          kind: 'question',
+          id,
+          question: {
+            id,
+            title: 'private-title',
+            maxAnswerLength: 4096,
+            questions: [
+              {
+                id: 'private-field',
+                question: 'private-question',
+                multiSelect: true,
+                options: [{ label: 'private-first' }, { label: 'private-second' }],
+              },
+            ],
+            onSubmit: vi.fn(),
+          },
+        },
+      ]
+      return React.act(async () => root.render(<ProjectConversation session={data} />))
+    }
+    const logs = () =>
+      getRendererDiagnosticLogSnapshot()
+        .entries.map((entry) => entry.message)
+        .filter((message) => message.startsWith('[QuestionCard]'))
+    await render('private-request')
+    const boxes = host.querySelectorAll<HTMLInputElement>('.agent-question-options input')
+    await React.act(async () => {
+      boxes[0].click()
+      boxes[1].click()
+    })
+    const before = logs()
+    expect(before.at(-1)).toContain('"checkedCount":2')
+    await render('private-request')
+    expect(logs()).toEqual(before)
+    // Simulate a DOM-only discrepancy. Copying diagnostics must sample before any
+    // state update can re-render the controlled input, without changing the draft.
+    boxes[1].checked = false
+    await React.act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-agent-action="diagnostics"]')!.click(),
+    )
+    expect(logs().at(-1)).toContain('[QuestionCard] snapshot')
+    expect(logs().at(-1)).toContain('"checkedCount":2')
+    expect(logs().at(-1)).toContain('"domCheckedCount":1')
+    expect(data.diagnostics.onInvoke).toHaveBeenCalledOnce()
+    boxes[1].checked = true
+    await React.act(async () => boxes[1].click())
+    expect(logs().at(-2)).toContain('"checked":false')
+    expect(logs().at(-1)).toContain('"checkedCount":1')
+    await render('private-next')
+    expect(
+      logs()
+        .slice(-3)
+        .map((line) => line.split(' ')[1]),
+    ).toEqual(['inactive', 'active', 'selection'])
+    expect(logs().at(-1)).toContain('"checkedCount":0')
+    expect(logs().join(' ')).not.toContain('private-')
+  })
   it('never submits a hidden option after the current question is refreshed', async () => {
     const data = session()
     const submit = vi.fn()

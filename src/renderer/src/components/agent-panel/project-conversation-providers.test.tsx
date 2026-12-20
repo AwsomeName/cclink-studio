@@ -442,22 +442,61 @@ it.each(['cclink', 'codexhost'] as const)(
       )
     const button = () => host.querySelector<HTMLButtonElement>('.agent-question-card button')!
     expect(boxes()).toHaveLength(2)
-    await act(async () => {
-      boxes()[0].click()
-      boxes()[1].click()
-    })
+    await act(async () => boxes()[0].click())
+    expect(boxes().map((box) => box.checked)).toEqual([true, false])
+    // Start a read while only the first answer is checked. Hold the IPC reply until
+    // after the second click, then repeat with a newer read finishing first.
+    const read =
+      transport === 'cclink'
+        ? () => useCclinkStore.getState().loadMessages('a')
+        : () => useCodexHostSessionStore.getState().loadSession('a')
+    const snapshot =
+      transport === 'cclink'
+        ? structuredClone(useCclinkStore.getState().messages.a)
+        : ok(structuredClone(useCodexHostSessionStore.getState().views.a))
+    const reply = vi.fn(async () => structuredClone(snapshot))
+    if (transport === 'cclink') Object.assign(window.cclinkStudio.cclink, { listMessages: reply })
+    else Object.assign(window.cclinkStudio.codexHostWorkspace, { readSession: reply })
+    const holdRead = () => {
+      let finish!: () => void
+      reply.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(structuredClone(snapshot))
+          }),
+      )
+      const pending = read()
+      return async () => {
+        finish()
+        await pending
+      }
+    }
+    const firstRead = holdRead()
+    await act(async () => boxes()[1].click())
     const selected = boxes()
     expect(selected.map((box) => box.checked)).toEqual([true, true])
     // New objects from the same request must not reset the form or move focus.
     selected[1].focus()
+    const onChange = vi.fn()
+    host.addEventListener('change', onChange)
+    const expectUnchanged = () => {
+      expect(boxes()[1]).toBe(selected[1])
+      expect(document.activeElement).toBe(selected[1])
+      expect(boxes().map((box) => box.checked)).toEqual([true, true])
+      expect(onChange).not.toHaveBeenCalled()
+      expect(respond).not.toHaveBeenCalled()
+    }
+    await act(firstRead)
+    expectUnchanged()
+    const olderRead = holdRead()
+    await act(read)
+    expectUnchanged()
+    await act(olderRead)
+    expectUnchanged()
     if (transport === 'cclink') {
       const state = useCclinkStore.getState()
       const message = state.messages.a[0]
       if (message.type !== 'userQuestion') throw new Error('expected question')
-      Object.assign(window.cclinkStudio.cclink, {
-        listMessages: async () => structuredClone([message]),
-      })
-      await act(async () => state.loadMessages('a'))
       await act(async () =>
         state.handleRealtimeEvent({
           type: 'conversation',
@@ -468,14 +507,9 @@ it.each(['cclink', 'codexhost'] as const)(
         }),
       )
       expect(button().textContent).toBe('提交答案并继续')
-    } else {
-      await act(async () => useCodexHostSessionStore.getState().loadSession('a'))
     }
-    expect(document.activeElement).toBe(selected[1])
-    expect(boxes()[1]).toBe(selected[1])
+    expectUnchanged()
     // No user input between snapshots. A history-only read has no live interactions.
-    const onChange = vi.fn()
-    host.addEventListener('change', onChange)
     if (transport === 'cclink') {
       const state = useCclinkStore.getState()
       const snapshot = structuredClone(state.messages.a)
