@@ -27,6 +27,8 @@ import {
   projectRelativePath,
 } from '../../work-task/work-task-actions'
 import { mountFileResource } from '../../agent-conversations/mount-file'
+import { isMarkdownDocumentPath } from '@shared/markdown-document'
+import { usesMarkdownResources } from '@shared/markdown-paths'
 import { isImageFileExtension } from '@shared/file-types'
 import { copyLocalImageToClipboard } from '../../../utils/image-clipboard'
 
@@ -669,10 +671,10 @@ export function createFileContextCommands(): Command[] {
           title: '移到废纸篓',
           message: `要删除 ${target.name} 吗？`,
           detail: hasAssets
-            ? '该文档有配套资源目录。你可以只删除 Markdown，或将正文和资源一起移到废纸篓。'
+            ? '默认保留配套资源目录。一起删除前会检查工作区内其他 Markdown 文档是否使用这些资源。'
             : '文件将移到系统废纸篓，可以从废纸篓恢复。',
           buttons: hasAssets ? ['取消', '仅 Markdown', 'Markdown 和资源'] : ['取消', '移到废纸篓'],
-          defaultId: hasAssets ? 2 : 1,
+          defaultId: 1,
           cancelId: 0,
         })
         if (confirmation.response === 0) return
@@ -687,6 +689,19 @@ export function createFileContextCommands(): Command[] {
         if (!discarded || !isWorkspaceTargetCurrent(workspace)) return
         if (affectedEditors(paths).some(([path, file]) => !canRemove(path, file, discarded)))
           throw new Error('出现了新的修改，请重新确认删除')
+        if (includeAssets) {
+          const resources = paths.slice(1)
+          for (const [path, file] of Object.entries(useEditorStore.getState().files)) {
+            if (
+              file.dirty &&
+              isMarkdownDocumentPath(path) &&
+              !paths.some((root) => path === root || path.startsWith(root + '/')) &&
+              usesMarkdownResources(path, file.currentContent, resources)
+            ) {
+              throw new Error('未保存的 ' + path + ' 正在使用这些资源，请选择“仅 Markdown”')
+            }
+          }
+        }
         const result = markdown
           ? await window.cclinkStudio.fs.trashMarkdownDocument({
               workspacePath: target.workspaceKey,

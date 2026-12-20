@@ -1,28 +1,40 @@
 import type { Editor } from '@tiptap/core'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   findMarkdownTextMatches,
   setMarkdownSearchHighlights,
   type MarkdownSearchMatch,
 } from './markdown-search'
 
-export function useMarkdownFind(editor: Editor | null, fileKey: string, content?: string) {
+export function useMarkdownFind(editor: Editor | null, fileKey: string) {
   const findInputRef = useRef<HTMLInputElement | null>(null)
   const [findOpen, setFindOpen] = useState(false)
   const [findQuery, setFindQuery] = useState('')
   const [activeFindIndex, setActiveFindIndex] = useState(0)
+  // Disk hydration uses emitUpdate:false and may happen after React renders the new source.
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      if (!editor || !findOpen) return () => {}
+      editor.on('transaction', notify)
+      return () => {
+        editor.off('transaction', notify)
+      }
+    },
+    [editor, findOpen],
+  )
+  const doc = useSyncExternalStore(subscribe, () => (findOpen ? editor?.state.doc : undefined))
   const findMatches = useMemo(
-    () => (editor ? findMarkdownTextMatches(editor.state.doc, findQuery) : []),
-    [editor, content, findQuery],
+    () => (doc ? findMarkdownTextMatches(doc, findQuery) : []),
+    [doc, findQuery],
   )
 
   const revealFindMatch = useCallback(
     (match: MarkdownSearchMatch): void => {
-      if (!editor) return
+      if (!editor || editor.state.doc !== doc) return
       editor.commands.setTextSelection(match)
       editor.commands.scrollIntoView()
     },
-    [editor],
+    [editor, doc],
   )
 
   const moveFindSelection = useCallback(
@@ -64,9 +76,9 @@ export function useMarkdownFind(editor: Editor | null, fileKey: string, content?
   }, [findMatches, findOpen, findQuery, revealFindMatch])
 
   useEffect(() => {
-    if (!editor) return
+    if (!editor || (findOpen && editor.state.doc !== doc)) return
     setMarkdownSearchHighlights(editor, findOpen ? findMatches : [], activeFindIndex)
-  }, [activeFindIndex, editor, findMatches, findOpen])
+  }, [activeFindIndex, editor, doc, findMatches, findOpen])
 
   useEffect(() => {
     setFindOpen(false)

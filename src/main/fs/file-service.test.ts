@@ -1171,6 +1171,10 @@ describe('FileService', () => {
     await mkdir(assetDir)
     await writeFile(documentPath, '# Notes\n', 'utf-8')
     await writeFile(join(assetDir, 'image.png'), Buffer.from([1]))
+    await writeFile(
+      join(tempDir, 'unrelated.md'),
+      '`![example](notes.assets/image.png)`\n\n![other](notes.assets-copy/image.png)',
+    )
 
     const result = await service.trashMarkdownDocument({
       workspacePath: tempDir,
@@ -2090,4 +2094,43 @@ describe('FileService.saveTextDocument concurrency and pre-rename conflict guard
       (service as unknown as { textSaveQueues: Map<string, Promise<void>> }).textSaveQueues.size,
     ).toBe(0)
   })
+})
+
+it.each(['report.markdown', 'sub/linked.md'])(
+  'protects shared images used by %s when trashing Markdown',
+  async (other) => {
+    const service = createFileService()
+    const documentPath = join(tempDir, 'report.md')
+    const assets = join(tempDir, 'report.assets')
+    await mkdir(assets)
+    await mkdir(join(tempDir, 'sub'))
+    await writeFile(documentPath, '![mine](report.assets/mine.png)')
+    await writeFile(join(assets, 'mine.png'), 'mine')
+    await writeFile(join(assets, 'other image.png'), 'other')
+    await writeFile(
+      join(tempDir, other),
+      '![other](' +
+        (other.startsWith('sub/') ? '../' : '') +
+        'report.assets/other%20image.png#preview)',
+    )
+    const input = { documentPath, workspacePath: tempDir, includeAssets: true }
+    await expect(service.trashMarkdownDocument(input)).rejects.toThrow('仅 Markdown')
+    expect(electronMock.trashItem).not.toHaveBeenCalled()
+    await service.trashMarkdownDocument({ ...input, includeAssets: false })
+    expect(electronMock.trashItem.mock.calls).toEqual([[documentPath]])
+  },
+)
+
+it('leaves both document and assets intact when the reference check exceeds its budget', async () => {
+  const service = createFileService()
+  const documentPath = join(tempDir, 'notes.md')
+  await mkdir(join(tempDir, 'notes.assets'))
+  await writeFile(documentPath, 'text')
+  const large = join(tempDir, 'large.md')
+  await writeFile(large, '')
+  await truncate(large, 8 * 1024 * 1024 + 1)
+  await expect(
+    service.trashMarkdownDocument({ workspacePath: tempDir, documentPath, includeAssets: true }),
+  ).rejects.toThrow('无法完整检查')
+  expect(electronMock.trashItem).not.toHaveBeenCalled()
 })

@@ -28,6 +28,7 @@ import {
   search,
   searchKeymap,
 } from '@codemirror/search'
+import { useToastStore } from '../../components/common/Toast'
 import { IconSearch } from '../../components/common/Icons'
 import { useEditorStore } from '../../stores/editor-store'
 import { useSettingsStore } from '../../stores/settings-store'
@@ -156,6 +157,7 @@ export function MarkdownSourceView({
   const fontFamily = useSettingsStore((state) => state.settings.editorFontFamily)
   const fontSize = useSettingsStore((state) => state.settings.editorFontSize)
   const config = useRef(new Compartment())
+  const documentConfig = useRef(new Compartment())
 
   useLayoutEffect(() => {
     if (!host.current) return
@@ -167,10 +169,12 @@ export function MarkdownSourceView({
       state: EditorState.create({
         doc: source,
         extensions: [
-          EditorState.lineSeparator.of(separator),
+          documentConfig.current.of([
+            EditorState.lineSeparator.of(separator),
+            readOnly ? [] : history(),
+          ]),
           lineNumbers(),
           markdown(),
-          ...(readOnly ? [] : [history()]),
           search({ top: true, literal: true, createPanel: sourceSearchPanel }),
           syntaxHighlighting(defaultHighlightStyle),
           config.current.of([]),
@@ -314,8 +318,18 @@ export function MarkdownSourceView({
           if (viewRef.current === view && state === view.state) replace('')
         },
         paste: async () => {
+          const { doc, selection } = view.state
           const text = await navigator.clipboard.readText()
-          if (viewRef.current === view) replace(text)
+          if (viewRef.current !== view) return
+          if (
+            view.state.doc !== doc ||
+            !view.state.selection.eq(selection) ||
+            view.state.readOnly
+          ) {
+            useToastStore.getState().show('文档或选区已改变，已取消粘贴', 'info')
+            return
+          }
+          if (text) replace(text)
         },
         selectAll: () => {
           view.dispatch({ selection: EditorSelection.range(0, view.state.doc.length) })
@@ -351,11 +365,21 @@ export function MarkdownSourceView({
   useLayoutEffect(() => {
     const view = viewRef.current
     if (!view || view.state.sliceDoc() === fileContent) return
+    // A remote transaction alone maps the old undo stack through the replacement.
+    // Detach history first, keeping the view, search panel and other extensions alive.
+    const separator = fileContent.match(/\r\n?|\n/)?.[0] ?? '\n'
+    view.dispatch({
+      effects: documentConfig.current.reconfigure(EditorState.lineSeparator.of(separator)),
+    })
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: fileContent },
+      effects: documentConfig.current.reconfigure([
+        EditorState.lineSeparator.of(separator),
+        readOnly ? [] : history(),
+      ]),
       annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
     })
-  }, [fileContent])
+  }, [fileContent, readOnly])
 
   useLayoutEffect(() => {
     const locked = readOnly || !!disabled

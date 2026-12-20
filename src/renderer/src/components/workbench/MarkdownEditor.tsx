@@ -493,7 +493,7 @@ function MarkdownEditorSession({
   )
   tiptapEditorRef.current = editor
 
-  const find = useMarkdownFind(editor, fileKey, fileState?.currentContent)
+  const find = useMarkdownFind(editor, fileKey)
   const {
     findOpen,
     findQuery,

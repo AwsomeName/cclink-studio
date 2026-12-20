@@ -1,3 +1,4 @@
+import { normalizeDirectoryPath, resolvePosixPath, relativePosixPath } from '@shared/markdown-paths'
 import {
   decodeMarkdownPath,
   isExternalMarkdownDestination,
@@ -536,76 +537,4 @@ function stripIndentColumns(line: string, targetCols: number): string | null {
     }
   }
   return cols >= targetCols ? line.slice(idx) : null
-}
-
-function parseRootAndSegments(rawPath: string): { root: string; segments: string[] } | null {
-  const normalized = rawPath.replace(/\\/g, '/')
-  let root = ''
-  let rest = normalized
-  const driveMatch = /^([a-z]:)\/(.*)$/i.exec(normalized)
-  if (driveMatch) {
-    root = `${driveMatch[1].toLowerCase()}/`
-    rest = driveMatch[2]
-  } else if (normalized.startsWith('/')) {
-    root = '/'
-    rest = normalized.slice(1)
-  } else {
-    return null
-  }
-
-  const segments: string[] = []
-  for (const part of rest.split('/')) {
-    if (!part || part === '.') continue
-    if (part === '..') {
-      segments.pop()
-    } else {
-      segments.push(part)
-    }
-  }
-  return { root, segments }
-}
-
-function normalizeDirectoryPath(filePath: string): string | null {
-  const parsed = parseRootAndSegments(filePath)
-  if (!parsed) return null
-  parsed.segments.pop()
-  return `${parsed.root}${parsed.segments.join('/')}`
-}
-
-function resolvePosixPath(baseDir: string, relativeTarget: string): string | null {
-  const parsed = parseRootAndSegments(baseDir)
-  if (!parsed) return null
-  const segments = [...parsed.segments]
-  for (const part of relativeTarget.split('/')) {
-    if (!part || part === '.') continue
-    if (part === '..') {
-      segments.pop()
-    } else {
-      segments.push(part)
-    }
-  }
-  return `${parsed.root}${segments.join('/')}`
-}
-
-function relativePosixPath(fromDir: string, toPath: string): string | null {
-  const fromParsed = parseRootAndSegments(fromDir)
-  const toParsed = parseRootAndSegments(toPath)
-  if (!fromParsed || !toParsed || fromParsed.root !== toParsed.root) return null
-
-  let common = 0
-  while (
-    common < fromParsed.segments.length &&
-    common < toParsed.segments.length &&
-    fromParsed.segments[common] === toParsed.segments[common]
-  ) {
-    common += 1
-  }
-
-  const upCount = fromParsed.segments.length - common
-  const parts: string[] = []
-  for (let i = 0; i < upCount; i += 1) parts.push('..')
-  for (let i = common; i < toParsed.segments.length; i += 1) {
-    parts.push(toParsed.segments[i])
-  }
-  return parts.join('/')
 }
