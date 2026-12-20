@@ -508,6 +508,7 @@ export class IncrementalBoardParser {
       }
       return entity
     })
+    update?.commitOffsets()
     this.text = text
     this.board = board
     return board
@@ -521,7 +522,7 @@ function updateRoot(
   oldText: string,
   oldRoot: SList,
   text: string,
-): { root: SList; removed: SNode[]; added: SNode[] } | null {
+): { root: SList; removed: SNode[]; added: SNode[]; commitOffsets: () => void } | null {
   const items = oldRoot.items
   const head = items[0]
   if (!head || head.kind !== 'atom') return null
@@ -561,10 +562,6 @@ function updateRoot(
   const middle: SNode[] = []
   const added: SNode[] = []
   const removed: SNode[] = []
-  const reuse = (node: SNode, start: number): SNode => {
-    if (start !== node.start) shiftNode(node, start - node.start)
-    return node
-  }
   const parseRange = (start: number, end: number): SNode[] => {
     // Parse a copy of just this range: atom values are slices of the text they were read
     // from, and slices of the whole new file would keep every old version of a large board
@@ -585,7 +582,7 @@ function updateRoot(
       const keptIndex = match(index) ? index : offset && match(index + offset) ? index + offset : -1
       if (keptIndex >= 0) {
         while (cursor < keptIndex) removed.push(old[cursor++])
-        middle.push(reuse(old[cursor++], range[0]))
+        middle.push(old[cursor++])
       } else {
         const [node] = parseRange(range[0], range[1])
         middle.push(node)
@@ -597,8 +594,16 @@ function updateRoot(
     return null
   }
   const kept = items.slice(high)
-  if (delta !== 0) for (const node of kept) shiftNode(node, delta)
   return {
+    // Nothing in the last good tree may move until every changed range
+    // and its board entity have parsed. New nodes already have final offsets.
+    commitOffsets() {
+      for (let i = 0; i < middle.length; i++) {
+        const shift = ranges[i][0] - middle[i].start
+        if (shift) shiftNode(middle[i], shift)
+      }
+      if (delta) for (const node of kept) shiftNode(node, delta)
+    },
     root: {
       kind: 'list',
       start: oldRoot.start,

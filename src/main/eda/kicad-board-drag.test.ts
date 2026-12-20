@@ -4,13 +4,17 @@
  * unconnected items after moving parts as before; moving them detached leaves more.
  * Runs when KICAD_CLI is set.
  */
+import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parseKicadBoard } from '../../shared/eda/kicad-pcb'
-import { computeBoardConnectivity } from '../../shared/eda/kicad-pcb-connectivity'
+import {
+  computeBoardConnectivity,
+  createBoardConnectivityCache,
+} from '../../shared/eda/kicad-pcb-connectivity'
 import { applyBoardEdits, planFootprintMove } from '../../shared/eda/kicad-pcb-edit'
 
 const cli = process.env.KICAD_CLI ?? ''
@@ -137,3 +141,63 @@ describe.skipIf(!cli || !existsSync(cli))('physical contacts and KiCad group IDs
     }
   }, 60_000)
 })
+
+function diagonalBoard(count: number) {
+  const tee = readFileSync(join(FIXTURE, '../../kicad-editing-regressions/tee.kicad_pcb'), 'utf8')
+  const head = tee.slice(0, tee.indexOf('(footprint')).replace('(end 62 32)', '(end 205 380)')
+  return (
+    head +
+    Array.from({ length: count }, (_, i) => {
+      const y = 10 + i * 0.8
+      const pad = (
+        name: string,
+        x: number,
+        y: number,
+      ) => `(footprint "Studio:TestPads" (layer "F.Cu") (uuid "${randomUUID()}") (at ${x} ${y})
+      (property "Reference" "${name}${i + 1}" (at 0 -2) (layer "F.SilkS"))
+      (pad "1" smd circle (at 0 0) (size 0.38 0.38) (layers "F.Cu") (net "D${i}") (uuid "${randomUUID()}")))`
+      return (
+        pad('J', 10, y) +
+        pad('R', 160, y + 150) +
+        `(segment (start 10 ${y}) (end 160 ${150 + y}) (width 0.25) (layer "F.Cu") (net "D${i}") (uuid "${randomUUID()}"))`
+      )
+    }).join('\n') +
+    ')'
+  )
+}
+it.each([60, 120, 240])(
+  'indexes %i long diagonal tracks without scanning the full rectangle',
+  (count) => {
+    const text = diagonalBoard(count),
+      board = parseKicadBoard(text)
+    const cache = createBoardConnectivityCache()
+    expect(computeBoardConnectivity(board, cache).ratsnest).toEqual([])
+    const times = Array.from({ length: 5 }, () => {
+      const start = performance.now()
+      const { ratsnest } = computeBoardConnectivity(board, cache)
+      const elapsed = performance.now() - start
+      expect(ratsnest).toEqual([])
+      return elapsed
+    }).sort((a, b) => a - b)
+    expect(times[2]).toBeLessThan(200)
+    if (!cli || !existsSync(cli)) return
+    const dir = mkdtempSync(join(tmpdir(), 'cclink-diagonals-'))
+    try {
+      const path = join(dir, 'dense.kicad_pcb'),
+        report = join(dir, 'drc.json')
+      writeFileSync(path, text)
+      execFileSync(
+        cli,
+        ['pcb', 'drc', '--format', 'json', '--severity-error', '-o', report, path],
+        { stdio: 'pipe' },
+      )
+      expect(JSON.parse(readFileSync(report, 'utf8'))).toMatchObject({
+        violations: [],
+        unconnected_items: [],
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  },
+  60000,
+)

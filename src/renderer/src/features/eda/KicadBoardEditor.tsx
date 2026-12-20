@@ -21,6 +21,8 @@ import {
 } from '@shared/eda/kicad-pcb'
 import {
   computeBoardConnectivity,
+  copperLayers,
+  expandViaLayers,
   createBoardConnectivityCache,
   type BoardConnectivityCache,
 } from '@shared/eda/kicad-pcb-connectivity'
@@ -368,16 +370,23 @@ export function KicadBoardEditor({
 
   // After a drag, the tracks that followed are checked against KiCad's rules; conflicts are
   // marked until the next change.
-  const [checkTracks, setCheckTracks] = useState<string[] | null>(null)
+  const [drop, setDrop] = useState<{
+    revision: number
+    followed: Set<string>
+    before: ParsedBoard['byUuid']
+  } | null>(null)
   const [dropConflicts, setDropConflicts] = useState<Violation[]>([])
   const conflictRevision = useRef(0)
   useEffect(() => {
     if (!snapshot) return
-    if (checkTracks && model && rules) {
-      const tracks = new Set(checkTracks)
+    if (drop && snapshot.revision > drop.revision) setDrop(null)
+    if (drop && snapshot.revision === drop.revision && model && rules) {
+      // A split keeps only its first UUID. Include every new span of this
+      // exact revision and the moved vias on all their copper layers.
+      const changed = (uuid: string) => drop.followed.has(uuid) || !drop.before.has(uuid)
       const index = new ClearanceIndex(model.board, rules)
       const found = model.board.tracks
-        .filter((track) => tracks.has(track.uuid))
+        .filter((track) => changed(track.uuid))
         .flatMap((track) =>
           index.check({
             type: 'track',
@@ -385,10 +394,25 @@ export function KicadBoardEditor({
             layers: [track.layer],
             a: track.start,
             b: track.end,
+            mid: track.mid,
             radius: track.width / 2,
           }),
         )
-      setCheckTracks(null)
+      const layers = copperLayers(model.board)
+      for (const via of model.board.vias)
+        if (changed(via.uuid))
+          found.push(
+            ...index.check({
+              type: 'via',
+              net: via.net,
+              layers: expandViaLayers(via.layers, layers),
+              a: via.at,
+              b: via.at,
+              radius: via.size / 2,
+              drill: via.drill / 2,
+            }),
+          )
+      setDrop(null)
       setDropConflicts(found)
       conflictRevision.current = snapshot.revision
       if (found.length)
@@ -396,7 +420,7 @@ export function KicadBoardEditor({
       return
     }
     if (dropConflicts.length && snapshot.revision !== conflictRevision.current) setDropConflicts([])
-  }, [checkTracks, dropConflicts.length, model, rules, showToast, snapshot])
+  }, [drop, dropConflicts.length, model, rules, showToast, snapshot])
 
   // A dropped move stays drawn at its new place until the document service answers, so a
   // large board shows the result at once instead of after the re-read.
@@ -412,7 +436,9 @@ export function KicadBoardEditor({
   const movingNow =
     drag?.kind === 'move' && drag.moved
       ? { uuids: drag.uuids, delta: drag.delta, detach: drag.detach }
-      : pendingMove
+      : pendingMove?.revision === snapshot?.revision
+        ? pendingMove
+        : null
   // Tracks ending on the moving pads (and vias in them) follow; which ones does not depend on
   // how far, so the set stays stable for the whole drag.
   const movingKey = movingNow && !movingNow.detach ? movingNow.uuids.join(',') : ''
@@ -768,7 +794,6 @@ export function KicadBoardEditor({
         detach: drag.detach,
         revision: snapshot.revision,
       })
-      const followed = drag.detach ? [] : attached.tracks.map((track) => track.uuid)
       if (
         !drag.detach &&
         routeSettings.mode !== 'highlight' &&
@@ -817,18 +842,25 @@ export function KicadBoardEditor({
         return
       }
       void doc
-        .edit([
-          {
-            op: 'move_footprint',
-            uuids: drag.uuids,
-            dx: drag.delta.x,
-            dy: drag.delta.y,
-            ...(drag.detach ? { detach: true } : {}),
+        .edit(
+          [
+            {
+              op: 'move_footprint',
+              uuids: drag.uuids,
+              dx: drag.delta.x,
+              dy: drag.delta.y,
+              ...(drag.detach ? { detach: true } : {}),
+            },
+          ],
+          (revision) => {
+            if (model && !drag.detach && (attached.tracks.length || attached.vias.length))
+              setDrop({
+                revision,
+                before: model.byUuid,
+                followed: new Set([...attached.tracks.map((t) => t.uuid), ...attached.vias]),
+              })
           },
-        ])
-        .then(() => {
-          if (followed.length) setCheckTracks(followed)
-        })
+        )
         .finally(() => setPendingMove(null))
     }
     setDrag(null)

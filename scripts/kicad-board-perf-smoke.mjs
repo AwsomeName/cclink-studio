@@ -201,6 +201,7 @@ async function measure({ board, open, firstEdit, edit, memoryHint }) {
     // Keep all three original samples. Also exercise U21's high fanout and
     // midspan joint under the same warm edit and regional redraw budgets.
     const editTimes = []
+    let u21
     const samples = folder === 'jetson-agx-thor-baseboard' ? [0, 1, 2, 'U21'] : [0, 1, 2]
     for (const round of samples) {
       const target = await page.evaluate(
@@ -217,6 +218,7 @@ async function measure({ board, open, firstEdit, edit, memoryHint }) {
             uuid: selected.uuid,
             reference: selected.reference,
             x: selected.at.x,
+            y: selected.at.y,
             revision: snap.revision,
           }
         },
@@ -250,6 +252,7 @@ async function measure({ board, open, firstEdit, edit, memoryHint }) {
       editTimes.push(Date.now() - editStarted)
       console.log(target.reference + ' edit ' + editTimes.at(-1) + ' ms')
       if (round === 'U21') {
+        u21 = target
         const x = await page.evaluate(
           async ({ path, root, uuid }) => {
             const { parseKicadBoard } = await import(`/@fs${root}/src/shared/eda/kicad-pcb.ts`)
@@ -310,6 +313,127 @@ async function measure({ board, open, firstEdit, edit, memoryHint }) {
     assert(editMs < edit, `${fileName}: edit took ${editMs} ms (budget ${edit})`)
     assert(frameMedian < FRAME_BUDGET, `${fileName}: zoom frame ${frameMedian} ms`)
     assert(longest < 1_000, `${fileName}: idle board blocked a frame for ${longest} ms`)
+    if (u21) {
+      // Return to the actual demo. No earlier sample edit should affect
+      // either the shove result or the KiCad comparison.
+      const undo = async () => {
+        const rev = await revision()
+        await editor.focus()
+        await page.keyboard.press('Meta+z')
+        await waitFor(async () => (await revision()) === rev + 1, 'undo one edit')
+      }
+      for (let i = 0; i < samples.length; i++) await undo()
+      const clean = () =>
+        page.evaluate(
+          async (path) => !(await window.cclinkStudio.eda.checkDocumentDisk(path)).dirty,
+          boardPath,
+        )
+      assert(await clean(), 'exact original before pointer test')
+      const drc = async () => {
+        const result = await page.evaluate(
+          (path) => window.cclinkStudio.eda.drcBoard(path),
+          boardPath,
+        )
+        assert.equal(result.status, 'ok', result.message)
+        assert.equal(result.revision, await revision())
+        return {
+          opens: result.unconnected
+            .map((v) =>
+              v.items
+                .map((item) => item.uuid)
+                .sort()
+                .join(','),
+            )
+            .sort(),
+          clearance: result.violations.filter((v) => v.type === 'clearance').length,
+          shorts: result.violations.filter((v) => v.type === 'shorting_items').length,
+        }
+      }
+      const baseline = process.env.KICAD_CLI ? await drc() : null
+      await editor.locator('button[title*="搜索"]').first().click()
+      const input = editor.getByPlaceholder('位号或值')
+      await input.fill('U21')
+      await input.press('Enter')
+      await input.press('Escape')
+      await waitFor(
+        async () => (await editor.locator('.sch-inspector').innerText()).includes('U21'),
+        'U21 selected',
+      )
+      const screen = () =>
+        editor.locator('.pcb-canvas svg.pcb-overlay').evaluate((svg, fp) => {
+          const c = svg.getScreenCTM(),
+            p = svg.createSVGPoint()
+          p.x = fp.x
+          p.y = fp.y
+          const s = p.matrixTransform(c)
+          return { x: s.x, y: s.y, k: c.a }
+        }, u21)
+      for (let i = 0; i < 26; i++) {
+        const { x, y, k } = await screen()
+        if (k >= 80) break
+        await page.mouse.move(x, y)
+        await page.mouse.wheel(0, -210)
+        await sleep(120)
+      }
+      const drag = async (mode) => {
+        await editor.getByLabel('布线模式').selectOption(mode)
+        const { x, y, k } = await screen()
+        assert(k >= 80, 'enough zoom for a 0.1 mm drag')
+        await page.mouse.move(x, y)
+        await page.mouse.down()
+        await page.mouse.move(x + 0.1 * k, y, { steps: 4 })
+        await waitFor(
+          async () => (await editor.locator('svg.pcb-overlay polyline').count()) > 0,
+          'U21 copper preview',
+        )
+        const started = Date.now()
+        await page.mouse.up()
+        return started
+      }
+      const rev = await revision()
+      await drag('shove')
+      await waitFor(
+        async () =>
+          (await page.locator('body').innerText()).includes('封装拖动无法保持走线间距或锁定连接'),
+        'shove rejection',
+      )
+      assert.equal(await revision(), rev)
+      assert(await clean(), 'shove did not alter the board')
+      const started = await drag('highlight')
+      await waitFor(
+        async () =>
+          (await revision()) === rev + 1 && (await editor.getByTestId('drop-conflict').count()) > 0,
+        'highlight applied with conflict markers',
+      )
+      const pointerMs = Date.now() - started
+      const conflicts = await editor.getByTestId('drop-conflict').count()
+      console.log(
+        'U21 real drag: shove refused, highlight ' + pointerMs + ' ms to ' + conflicts + ' markers',
+      )
+      assert(pointerMs < edit, 'U21 mouse drop to conflict markers took ' + pointerMs + ' ms')
+      const at = await page.evaluate(
+        async ({ root, path, uuid }) => {
+          const { parseKicadBoard } = await import(`/@fs${root}/src/shared/eda/kicad-pcb.ts`)
+          const snap = await window.cclinkStudio.eda.checkDocumentDisk(path)
+          return parseKicadBoard(snap.text).footprints.find((f) => f.uuid === uuid).at
+        },
+        { root: rootDir, path: boardPath, uuid: u21.uuid },
+      )
+      assert(Math.abs(at.x - u21.x - 0.1) < 1e-6 && at.y === u21.y, 'mouse moved U21 0.1 mm')
+      if (baseline) {
+        const after = await drc()
+        console.log('KiCad U21 before/after', JSON.stringify({ baseline, after }))
+        assert.deepEqual(after.opens, baseline.opens)
+        assert.equal(after.shorts, baseline.shorts)
+        assert(after.clearance > baseline.clearance, 'KiCad sees the new clearance violations')
+      }
+      await undo()
+      assert(await clean(), 'U21 pointer undo restores original bytes')
+      await waitFor(
+        async () => !(await editor.getByTestId('drop-conflict').count()),
+        'U21 markers cleared',
+      )
+    }
     assert.deepEqual(errors, [])
   } finally {
     await browser?.close()

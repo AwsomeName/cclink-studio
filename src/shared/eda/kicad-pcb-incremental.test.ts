@@ -307,3 +307,24 @@ describe.skipIf(!demos || !existsSync(demos))('IncrementalBoardParser on KiCad d
     300_000,
   )
 })
+
+it('leaves the last good offsets intact when a late range fails after reuse and insertion', () => {
+  const source = readFileSync(
+    join(process.cwd(), 'scripts/fixtures/kicad-editing-regressions/tee.kicad_pcb'),
+    'utf8',
+  )
+  const parser = new IncrementalBoardParser()
+  const original = parser.parse(source)
+  const expected = shape(original)
+  const bad = source
+    .replace('(at 10 23)', '(at 10000 23)')
+    .replace('(segment', '('.repeat(260) + 'x' + ')'.repeat(260) + ' (segment (locked yes)')
+  expect(() => parser.parse(bad)).toThrow('嵌套')
+  expect(shape(original)).toEqual(expected)
+  expect(shape(parser.parse(source))).toEqual(expected)
+  const op = { op: 'move_footprint' as const, uuids: [original.footprints[1].uuid], dx: 1, dy: 0 }
+  const updated = applyBoardEdits(source, [op], (text) => parser.parse(text))
+  expect(shape(parser.parse(updated))).toEqual(shape(parseKicadBoard(updated)))
+  expect(parser.parse(updated).footprints[1].at).toEqual({ x: 46, y: 23 })
+  expect(shape(parser.parse(source))).toEqual(expected)
+})

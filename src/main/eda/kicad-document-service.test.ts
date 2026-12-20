@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { blankSchematic } from '../../shared/eda/kicad-schematic-create'
 import { parseKicadSchematic } from '../../shared/eda/kicad-schematic'
 import { applySchematicEdits } from '../../shared/eda/kicad-schematic-edit'
@@ -378,4 +379,26 @@ it('keeps a sheet port and its parent pin together through review, undo and a cl
   service.undo(PATH)
   expect(service.snapshot(childPath).text).toBe(child)
   expect(service.snapshot(PATH).text).toBe(parent)
+})
+
+it('rejects an invalid reload before touching history or cached board offsets', async () => {
+  const { service, setDisk } = setup()
+  const path = '/workspace/board/tee.kicad_pcb'
+  const source = readFileSync('scripts/fixtures/kicad-editing-regressions/tee.kicad_pcb', 'utf8')
+  setDisk(source)
+  const initial = await service.open(path, access)
+  const fp = service.board(path).footprints[1]
+  const offset = fp.node.start
+  setDisk(
+    source
+      .replace('(at 10 23)', '(at 10000 23)')
+      .replace('(segment', '('.repeat(260) + 'x' + ')'.repeat(260) + ' (segment (locked yes)'),
+  )
+  await expect(service.reload(path, access)).rejects.toThrow('嵌套')
+  expect(service.board(path).footprints[1].node.start).toBe(offset)
+  const move = { op: 'move_footprint' as const, uuids: [fp.uuid], dx: 1, dy: 0 }
+  const edited = service.edit(path, [move], 'user', initial.revision).snapshot
+  expect(edited.text).toContain('(at 46 23)')
+  expect(service.undo(path)).toMatchObject({ text: source, canUndo: false })
+  expect(service.redo(path).text).toBe(edited.text)
 })

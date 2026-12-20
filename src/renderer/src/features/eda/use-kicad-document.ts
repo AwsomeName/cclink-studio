@@ -104,18 +104,18 @@ export function useKicadDocument(filePath: string, tabId: string, sheet?: Schema
   )
 
   const edit = useCallback(
-    async (ops: KicadRequestOp[]) => {
+    async (ops: KicadRequestOp[], onApplied?: (revision: number) => void) => {
       if (!snapshot || ops.length === 0) return
       try {
-        accept(
-          await eda.editDocument({
-            path: snapshot.path,
-            revision: snapshot.revision,
-            ops,
-            sheet,
-            patch: true,
-          }),
-        )
+        const result = await eda.editDocument({
+          path: snapshot.path,
+          revision: snapshot.revision,
+          ops,
+          sheet,
+          patch: true,
+        })
+        accept(result)
+        if (result.revision > snapshot.revision) onApplied?.(result.revision)
       } catch (error) {
         fail(error)
       }
@@ -166,9 +166,13 @@ export function useKicadDocument(filePath: string, tabId: string, sheet?: Schema
 
   const reload = useCallback(async () => {
     if (!snapshot) return
-    accept(await eda.reloadDocument(snapshot.path))
-    setBanner(null)
-  }, [accept, eda, snapshot])
+    try {
+      accept(await eda.reloadDocument(snapshot.path))
+      setBanner(null)
+    } catch (error) {
+      fail(error)
+    }
+  }, [accept, eda, snapshot, fail])
 
   const review = useCallback(
     async (action: 'accept' | 'revert') => {

@@ -279,8 +279,10 @@ export function planFootprintMove(
 function byNet<T>(items: T[], netOf: (item: T) => string) {
   const result = new Map<string, T[]>()
   for (const item of items) {
-    const net = netOf(item),
-      group = result.get(net)
+    const net = netOf(item)
+    // Unassigned copper has no common electrical identity.
+    if (!net) continue
+    const group = result.get(net)
     if (group) group.push(item)
     else result.set(net, [item])
   }
@@ -291,7 +293,7 @@ function byNet<T>(items: T[], netOf: (item: T) => string) {
  * Pointer movement only translates the endpoints carried by the selection. */
 export function prepareFootprintMove(board: KicadBoard, uuids: string[]) {
   const moving = new Set(uuids)
-  const allPads = placedPads(board)
+  const allPads = placedPads(board).filter((p) => p.pad.type !== 'np_thru_hole')
   const pads = allPads.filter((placed) => moving.has(placed.footprint.uuid))
   const movingPads = byNet(pads, (p) => p.pad.net)
   const padNets = byNet(allPads, (p) => p.pad.net)
@@ -345,15 +347,32 @@ export function prepareFootprintMove(board: KicadBoard, uuids: string[]) {
     if (endMoves) carried.add(track.end)
     if (startMoves || endMoves) attached.push(track)
   }
-  const prepared = attached.map((track) => ({
+  const translating = new Set(attached.filter((t) => carried.has(t.start) && carried.has(t.end)))
+  const prepare = (track: PcbTrack) => ({
     track,
     joints: interiorJoints(
       { layers: board.layers, tracks: tracks.get(track.net)!, vias: viaNets.get(track.net) ?? [] },
       track,
       padNets.get(track.net) ?? [],
       carried,
+      translating,
     ),
-  }))
+  })
+  // Pin crossings connected to a stationary joint, even indirectly.
+  // Only reevaluate spans on nets which just lost a rigid translation.
+  const prepared = attached.map(prepare)
+  while (true) {
+    const affected = new Set<string>()
+    for (const { track, joints } of prepared) {
+      if (joints.length && translating.delete(track)) affected.add(track.net)
+    }
+    if (!affected.size) break
+    for (const entry of prepared) {
+      const t = entry.track
+      if (affected.has(t.net) && carried.has(t.start) && carried.has(t.end))
+        entry.joints = prepare(t).joints
+    }
+  }
   return (dx: number, dy: number): FootprintMovePlan => {
     const shift = (point: Point): Point => ({
       x: Math.round((point.x + dx) * 1e6) / 1e6,

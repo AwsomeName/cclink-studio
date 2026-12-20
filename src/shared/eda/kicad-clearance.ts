@@ -8,7 +8,15 @@
 import type { KicadBoard } from './kicad-pcb'
 import { copperLayers, expandLayers, expandViaLayers } from './kicad-pcb-connectivity'
 import { footprintToBoard } from './kicad-pcb-geometry'
-import { arcPoints, distanceTo, padShape, type ClearanceShape } from './kicad-copper-geometry'
+import {
+  arcPoints,
+  visitCopperCells,
+  copperArc,
+  distanceFromArc,
+  distanceTo,
+  padShape,
+  type ClearanceShape,
+} from './kicad-copper-geometry'
 export { arcPoints, type ClearanceShape } from './kicad-copper-geometry'
 import { rectCorners, segmentDistance } from './kicad-pcb-shapes'
 import { clearanceBetween, type BoardRules, type RuleItem } from './kicad-rules'
@@ -95,6 +103,7 @@ export interface NewCopper {
   /** track: start/end; via: centre twice. */
   a: Point
   b: Point
+  mid?: Point
   /** Half the track width, or the via radius. */
   radius: number
   /** Via drill radius (hole clearances). */
@@ -125,7 +134,12 @@ export class ClearanceIndex {
             net: pad.net,
             layers,
             shape: padShape(center, pad),
-            box: boxOf([center], Math.max(pad.size.x, pad.size.y) / 2 + 0.01),
+            box: boxOf(
+              [center],
+              (pad.angle ? Math.hypot(pad.size.x, pad.size.y) : Math.max(pad.size.x, pad.size.y)) /
+                2 +
+                0.01,
+            ),
             label,
             uuid: pad.uuid,
             ...(pad.clearance !== undefined && pad.clearance > 0 ? { local: pad.clearance } : {}),
@@ -146,25 +160,17 @@ export class ClearanceIndex {
     }
     for (const track of board.tracks) {
       if (skip.has(track.uuid)) continue
-      const points = track.mid
-        ? arcPoints(track.start, track.mid, track.end)
-        : [track.start, track.end]
-      for (let index = 1; index < points.length; index += 1) {
-        this.add({
-          type: 'track',
-          net: track.net,
-          layers: new Set([track.layer]),
-          shape: {
-            kind: 'capsule',
-            a: points[index - 1],
-            b: points[index],
-            radius: track.width / 2,
-          },
-          box: boxOf([points[index - 1], points[index]], track.width / 2),
-          label: `走线${track.net ? `（${track.net}）` : ''}`,
-          uuid: track.uuid,
-        })
-      }
+      const radius = track.width / 2
+      const arc = track.mid && copperArc(track.start, track.mid, track.end, radius)
+      this.add({
+        type: 'track',
+        net: track.net,
+        layers: new Set([track.layer]),
+        shape: arc || { kind: 'capsule', a: track.start, b: track.end, radius },
+        box: boxOf(arc ? arc.points : [track.start, track.end], radius),
+        label: `走线${track.net ? `（${track.net}）` : ''}`,
+        uuid: track.uuid,
+      })
     }
     for (const via of board.vias) {
       if (skip.has(via.uuid)) continue
@@ -237,71 +243,78 @@ export class ClearanceIndex {
       rules.board.holeToHole,
       ...rules.classes.map((item) => item.clearance),
       ...rules.custom.flatMap((rule) => rule.constraints.map((constraint) => constraint.min ?? 0)),
-      ...this.obstacles.map((obstacle) => obstacle.local ?? 0),
+      this.obstacles.reduce((max, o) => Math.max(max, o.local ?? 0), 0),
     )
   }
 
   private add(obstacle: Obstacle): void {
     const index = this.obstacles.length
     this.obstacles.push(obstacle)
-    const { minX, minY, maxX, maxY } = obstacle.box
-    for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx += 1) {
-      for (let cy = Math.floor(minY / CELL); cy <= Math.floor(maxY / CELL); cy += 1) {
+    visitCopperCells(
+      obstacle.box,
+      obstacle.shape.kind === 'capsule' ? obstacle.shape : undefined,
+      CELL,
+      (cx, cy) => {
         const key = `${cx},${cy}`
         const bucket = this.grid.get(key)
         if (bucket) bucket.push(index)
         else this.grid.set(key, [index])
-      }
-    }
+      },
+    )
   }
 
-  private near(a: Point, b: Point, reach: number): Obstacle[] {
+  private near(copper: NewCopper, arc: ReturnType<typeof copperArc> | undefined): Obstacle[] {
+    const { a, b } = copper
+    const reach = copper.radius + this.maxClearance + 0.05
     const seen = new Set<number>()
     const found: Obstacle[] = []
-    const x0 = Math.floor((Math.min(a.x, b.x) - reach) / CELL)
-    const x1 = Math.floor((Math.max(a.x, b.x) + reach) / CELL)
-    const y0 = Math.floor((Math.min(a.y, b.y) - reach) / CELL)
-    const y1 = Math.floor((Math.max(a.y, b.y) + reach) / CELL)
-    for (let cx = x0; cx <= x1; cx += 1) {
-      for (let cy = y0; cy <= y1; cy += 1) {
+    visitCopperCells(
+      boxOf(arc ? arc.points : [a, b], reach),
+      arc ? undefined : { kind: 'capsule', a, b, radius: reach },
+      CELL,
+      (cx, cy) => {
         for (const index of this.grid.get(`${cx},${cy}`) ?? []) {
           if (seen.has(index)) continue
           seen.add(index)
           found.push(this.obstacles[index])
         }
-      }
-    }
+      },
+    )
     return found
   }
 
   /** Actual colliding obstacle geometry in the same spatial cells used by DRC. */
   obstacleShapes(copper: NewCopper, violation: Violation): ClearanceShape[] {
-    return this.near(copper.a, copper.b, copper.radius + this.maxClearance + 0.05)
+    const arc = copper.mid && copperArc(copper.a, copper.mid, copper.b, copper.radius)
+    return this.near(copper, arc)
       .filter(
         (o) =>
           o.uuid === violation.uuid &&
           (o.layers === '*' || copper.layers.some((l) => o.layers !== '*' && o.layers.has(l))) &&
-          distanceTo(o.shape, copper.a, copper.b) <= copper.radius + violation.required + 1e-6,
+          (arc ? distanceFromArc(arc, o.shape) : distanceTo(o.shape, copper.a, copper.b)) <=
+            copper.radius + violation.required + 1e-6,
       )
       .map((o) => o.shape)
   }
 
   /** Every rule the new copper breaks, worst first per other item. */
   check(copper: NewCopper, skip?: ReadonlySet<string>): Violation[] {
-    const reach = copper.radius + this.maxClearance + 0.05
     const violations = new Map<string, Violation>()
     const keep = (violation: Violation): void => {
       const key = `${violation.uuid}:${violation.kind}`
       const existing = violations.get(key)
       if (!existing || violation.actual < existing.actual) violations.set(key, violation)
     }
-    for (const obstacle of this.near(copper.a, copper.b, reach)) {
+    const arc = copper.mid && copperArc(copper.a, copper.mid, copper.b, copper.radius)
+    for (const obstacle of this.near(copper, arc)) {
       if (skip?.has(obstacle.uuid)) continue
       const sharesLayer =
         obstacle.layers === '*' ||
         copper.layers.some((layer) => (obstacle.layers as Set<string>).has(layer))
       if (!sharesLayer) continue
-      const edgeDistance = distanceTo(obstacle.shape, copper.a, copper.b)
+      const edgeDistance = arc
+        ? distanceFromArc(arc, obstacle.shape)
+        : distanceTo(obstacle.shape, copper.a, copper.b)
       if (obstacle.type === 'zone') {
         const refused = copper.type === 'track' ? obstacle.keepout?.tracks : obstacle.keepout?.vias
         if (refused && edgeDistance - copper.radius <= 0) {

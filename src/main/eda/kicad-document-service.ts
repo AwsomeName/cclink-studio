@@ -1035,8 +1035,14 @@ export class KicadDocumentService {
 
   async reload(path: string, access: FileAccessContext): Promise<KicadDocumentSnapshot> {
     const document = this.require(path)
+    const revision = document.revision
     const disk = await this.read(document.path, access)
-    document.diskStamp = await this.stamp(document.path, access)
+    const stamp = await this.stamp(document.path, access)
+    if (document.revision !== revision) throw new KicadDocumentError('文档已变化，请重新加载')
+    // As with disk polling, retain the good text, review and undo history
+    // if a file was only partially written or cannot be parsed.
+    parseDocument(document.kind, disk.content)
+    document.diskStamp = stamp
     this.pushHistory(document, changeBetween(document.text, disk.content))
     document.redo = []
     document.text = disk.content

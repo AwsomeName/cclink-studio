@@ -382,3 +382,79 @@ it('does not catch an unrelated locked round track end beyond a rectangular pad 
     applyBoardEditsWithChange(locked.replace('25.34 28.34', '25.30 28.30'), [op]),
   ).toThrow('锁定')
 })
+
+const oval = fixture('oval.kicad_pcb')
+const arc = fixture('arc.kicad_pcb')
+const cross = fixture('cross.kicad_pcb')
+const dragFirst = (source: string, dx: number, dy: number) => ({
+  op: 'move_footprint' as const,
+  uuids: [parseKicadBoard(source).footprints[0].uuid],
+  dx,
+  dy,
+})
+it('follows a 7 µm oval contact and refuses a locked end, including rounded rectangles', () => {
+  for (const source of [
+    oval,
+    oval
+      .replace('smd oval', 'smd roundrect')
+      .replace('(size 6 4)', '(size 6 4) (roundrect_rratio 0.5)'),
+  ]) {
+    const op = dragFirst(source, -2, 0)
+    expect(computeBoardConnectivity(parseKicadBoard(source)).ratsnest).toEqual([])
+    expect(() => applyBoardEditsWithChange(source, [op])).toThrow('锁定')
+    checkEdit(source.replace('(locked yes)', ''), [op])
+    const gap = source.replace('13.075094', '13.095094')
+    expect(computeBoardConnectivity(parseKicadBoard(gap)).ratsnest).toHaveLength(1)
+    expect(planFootprintMove(parseKicadBoard(gap), op.uuids, -2, 0).tracks).toHaveLength(0)
+  }
+})
+it('protects an arc contact between chord samples without bridging a real gap', () => {
+  expect(computeBoardConnectivity(parseKicadBoard(arc)).ratsnest).toEqual([])
+  expect(() => applyBoardEditsWithChange(arc, [dragFirst(arc, 0, 3)])).toThrow('DQ0')
+  expect(
+    computeBoardConnectivity(parseKicadBoard(arc.replace('6.831911', '6.801911'))).ratsnest,
+  ).toHaveLength(1)
+})
+it('translates a complete crossing, retaining a fixed crossing when a third pad anchors it', () => {
+  const b = parseKicadBoard(cross)
+  const op = { ...dragFirst(cross, 3, 3), uuids: b.footprints.slice(0, 4).map((f) => f.uuid) }
+  const edited = applyBoardEditsWithChange(cross, [op])
+  const after = parseKicadBoard(edited.text)
+  expect(after.tracks.map((t) => [t.start, t.end])).toEqual([
+    [
+      { x: 23, y: 18 },
+      { x: 33, y: 18 },
+    ],
+    [
+      { x: 28, y: 13 },
+      { x: 28, y: 23 },
+    ],
+  ])
+  expect(computeBoardConnectivity(after).ratsnest).toEqual([])
+  expect(applyBackward(edited.text, edited.change)).toBe(cross)
+  const fixed = parseKicadBoard(cross.replace('29 16.5', '27 15').replace('"GND"', '"DQ0"'))
+  for (const t of planFootprintMove(fixed, op.uuids, 3, 3).tracks)
+    expect(t.joints).toContainEqual({ x: 25, y: 15 })
+})
+
+it('leaves unassigned vias and track ends alone whether locked or unlocked', () => {
+  const original = fixture('unassigned.kicad_pcb')
+  const trace =
+    original.trimEnd().slice(0, -1) +
+    '(segment (locked yes) (start 10 23) (end 10 25) (width 0.2) (layer "F.Cu") (uuid "empty")))'
+  for (const source of [
+    original,
+    trace,
+    trace.replaceAll('(locked yes)', ''),
+    original.replace('(locked yes)', ''),
+  ]) {
+    const op = dragFirst(source, -1, 0)
+    expect(planFootprintMove(parseKicadBoard(source), op.uuids, -1, 0)).toEqual({
+      tracks: [],
+      vias: [],
+    })
+    const edited = applyBoardEditsWithChange(source, [op])
+    expect(edited.text).toBe(source.replace('(at 10 23)', '(at 9 23)'))
+    expect(applyBackward(edited.text, edited.change)).toBe(source)
+  }
+})

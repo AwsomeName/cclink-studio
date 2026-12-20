@@ -66,7 +66,32 @@ const rim =
 const corner = (edgePad.slice(0, edgePad.lastIndexOf('(footprint')) + ')')
   .replace('(segment (start 25.25 28)', '(segment (locked yes) (start 25.34 28.34)')
   .replaceAll('45 28)', '45 28.34)')
+const cross = await readCase('cross')
+const blocked = [
+  ['locked-oval', 10, 23, 8, 23, /锁定连接/],
+  ['contact-arc', 12, 25, 12, 28, /断开网络 DQ0/],
+]
+for (const name of ['cross', ...blocked.map((row) => row[0])])
+  await writeFile(join(project, name + '.kicad_pcb'), await readCase(name.split('-').at(-1)))
 const contacts = [
+  [
+    'unassigned',
+    await readCase('unassigned'),
+    10,
+    23,
+    9,
+    23,
+    /\(at 9 23\)[\s\S]*\(via \(locked yes\) \(at 10\.85 23\)/,
+  ],
+  [
+    'free-oval',
+    (await readCase('oval')).replace('(locked yes)', ''),
+    10,
+    23,
+    8,
+    23,
+    /\(start 11\.075094 23\.273191\)/,
+  ],
   ['via-rim', rim, 10, 23, 10, 20, /\(via \(at 10\.4 20\)/],
   ['edge-pad', edgePad, 25, 28, 25, 25, /\(at 25 25\)/],
   ['corner', corner, 25, 28, 22, 28, /\(at 22 28\)/],
@@ -383,6 +408,96 @@ try {
     }
     assert.equal(await readFile(path, 'utf8'), source)
   }
+  for (const [name, x, y, tx, ty, message] of blocked) {
+    const file = name + '.kicad_pcb',
+      path = join(project, file)
+    await openBoard(file)
+    await checkBoard(path, name + '-before')
+    const initial = await revision()
+    await dragPad(x, y, tx, ty)
+    await waitFor(
+      async () => message.test(await page.locator('body').innerText()),
+      name + ' protection',
+    )
+    assert.equal(await revision(), initial)
+    assert.equal(await memory(path), await readCase(name.split('-').at(-1)))
+    pass(name + ' refuses a disconnected move without editing')
+  }
+  const crossPath = join(project, 'cross.kicad_pcb')
+  await openBoard('cross.kicad_pcb')
+  await checkBoard(crossPath, 'cross-before')
+  await board.getByLabel('布线模式').selectOption('highlight')
+  await board.focus()
+  await clickAt({ x: 20, y: 15 })
+  await page.keyboard.down('Shift')
+  for (const [x, y] of [
+    [30, 15],
+    [25, 10],
+    [25, 20],
+  ])
+    await clickAt({ x, y })
+  await page.keyboard.up('Shift')
+  await dragPad(20, 15, 23, 18)
+  await waitFor(async () => (await memory(crossPath)) !== cross, 'group drag')
+  const translated = await memory(crossPath)
+  assert.equal((translated.match(/\(segment /g) ?? []).length, 2)
+  assert.match(translated, /\(start 23 18\) \(end 33 18\)/)
+  assert.equal(await board.getByTestId('drop-conflict').count(), 0)
+  await checkEdit(crossPath, cross, 'moving-cross', /\(start 28 13\) \(end 28 23\)/)
+  // Move only R2. This time the crossing must stay, and the new second
+  // span intentionally shorts X1. Verify Studio marks it and undo clears it.
+  await board.focus()
+  await page.keyboard.press('Escape')
+  await clickAt({ x: 8, y: 10 })
+  await dragPad(30, 15, 33, 18)
+  await board.getByTestId('drop-conflict').first().waitFor({ timeout: 5000 })
+  assert.match(await page.locator('body').innerText(), /X1.*短路/)
+  const split = await memory(crossPath)
+  assert.match(split, /\(start 25 15\) \(end 33 18\)/)
+  const conflictFile = join(runDir, 'intentional-short.kicad_pcb'),
+    conflictReport = join(runDir, 'intentional-short.json')
+  await writeFile(conflictFile, split)
+  execFileSync(kicadCli, [
+    'pcb',
+    'drc',
+    '--format',
+    'json',
+    '--severity-error',
+    '-o',
+    conflictReport,
+    conflictFile,
+  ])
+  const intentional = JSON.parse(await readFile(conflictReport, 'utf8'))
+  assert.deepEqual(intentional.unconnected_items, [])
+  assert(intentional.violations.some((v) => v.type === 'shorting_items'))
+  await board.focus()
+  await page.keyboard.press('Meta+z')
+  await waitFor(
+    async () =>
+      (await memory(crossPath)) === cross && !(await board.getByTestId('drop-conflict').count()),
+    'undo split and clear markers',
+  )
+  pass('newly split copper short matches KiCad and undo clears the marker')
+  // Force an invalid explicit reload, then edit the cached second
+  // footprint, verify the resulting board with KiCad and undo.
+  const invalid = cross
+    .replace('(at 20 15)', '(at 20000 15)')
+    .replace('(segment', '('.repeat(260) + 'x' + ')'.repeat(260) + ' (segment (locked yes)')
+  const beforeReload = await revision()
+  await writeFile(crossPath, invalid)
+  try {
+    await assert.rejects(
+      page.evaluate((path) => window.cclinkStudio.eda.reloadDocument(path), crossPath),
+      /嵌套/,
+    )
+  } finally {
+    await writeFile(crossPath, cross)
+  }
+  assert.equal(await memory(crossPath), cross)
+  assert.equal(await revision(), beforeReload)
+  await board.focus()
+  await dragPad(30, 15, 31, 15)
+  await checkEdit(crossPath, cross, 'reload-rollback', /\(at 31 15\) \(property "Reference" "R2"/)
   await openBoard('locked.kicad_pcb')
   await clickAt({ x: 18, y: 23 })
   await page.keyboard.press('t')

@@ -1,0 +1,8 @@
+(kicad_pcb (version 20260206) (generator "pcbnew") (general (thickness 1.6)) (paper "A4")
+(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (1 "F.Mask" user) (3 "B.Mask" user) (5 "F.SilkS" user) (7 "B.SilkS" user) (25 "Edge.Cuts" user))
+(setup (pad_to_mask_clearance 0))
+(gr_rect (start 4 4) (end 62 32) (stroke (width 0.05) (type default)) (fill none) (layer "Edge.Cuts") (uuid "094a57ad-0b32-5e64-b4ad-c6f20f437f47"))
+(footprint "Studio:TestPads" (layer "F.Cu") (uuid "98258a46-3593-4de5-97fa-95935b94048e") (at 10 23) (property "Reference" "R1" (at 0 -2) (layer "F.SilkS"))(pad "1" smd oval (at 0 0) (size 6 4) (layers "F.Cu") (net "DQ0") (uuid "94694f67-6ea0-486d-802e-0d112b324522")))
+(footprint "Studio:TestPads" (layer "F.Cu") (uuid "c0c01877-aaf4-472a-9114-c6ca930fefdb") (at 45 23.273191) (property "Reference" "R2" (at 0 -2) (layer "F.SilkS"))(pad "1" smd rect (at 0 0) (size 0.4 0.4) (layers "F.Cu") (net "DQ0") (uuid "47b6d11d-d061-4953-a8f3-61706cb6f0af")))
+(segment (locked yes) (start 13.075094 23.273191) (end 45 23.273191) (width 0.2) (layer "F.Cu") (net "DQ0") (uuid "97c27572-7a7c-4740-a2e9-d28261681f05"))
+)

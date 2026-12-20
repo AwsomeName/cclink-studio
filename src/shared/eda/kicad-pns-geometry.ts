@@ -55,7 +55,7 @@ export function clearanceHull(shape: ClearanceShape, clearance: number): Point[]
         ? [shape.a, shape.b]
         : shape.points
   if (!points.length) return []
-  const radius = clearance + ('radius' in shape ? shape.radius : 0) + 0.000003
+  const radius = clearance + ('radius' in shape ? (shape.radius ?? 0) : 0) + 0.000003
   const support = dirs.map(([x, y]) => {
     let max = -Infinity
     for (const p of points) max = Math.max(max, p.x * x + p.y * y)

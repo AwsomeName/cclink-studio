@@ -5,8 +5,11 @@
  * the clusters, nearest pads first). Checked against `kicad-cli pcb drc` unconnected items.
  */
 import {
-  arcPoints,
+  arcContacts,
+  copperArc,
+  distanceFromArc,
   contactEpsilon,
+  visitCopperCells,
   crossingPoint,
   padShape,
   touches,
@@ -105,6 +108,7 @@ export function interiorJoints(
   track: PcbTrack,
   pads: PlacedPad[],
   moving?: ReadonlySet<Point>,
+  translating?: ReadonlySet<PcbTrack>,
 ): Point[] {
   const { start, end, width, layer, net } = track
   const dx = end.x - start.x,
@@ -142,11 +146,14 @@ export function interiorJoints(
     if (!other.mid && !near(other.start, other.width / 2, other.end)) continue
     add(other.start, other.width / 2)
     add(other.end, other.width / 2)
-    const points = other.mid
-      ? arcPoints(other.start, other.mid, other.end)
-      : [other.start, other.end]
-    for (let i = 1; i < points.length; i++) {
-      const cross = crossingPoint(start, end, points[i - 1], points[i])
+    // A crossing has no endpoint identity of its own. It travels only
+    // when both complete spans translate without a stationary anchor.
+    if (translating?.has(track) && translating.has(other)) continue
+    const arc = other.mid && copperArc(other.start, other.mid, other.end, other.width / 2)
+    if (arc) {
+      for (const p of arcContacts(arc, start, end)) if (touches(arc, p, p, width / 2)) add(p, 0)
+    } else {
+      const cross = crossingPoint(start, end, other.start, other.end)
       if (cross) add(cross, 0)
     }
   }
@@ -159,7 +166,13 @@ export function interiorJoints(
     )
       add(via.at, via.size / 2)
   for (const pad of pads) {
-    if (pad.pad.net !== net || !pad.layers.includes(layer) || moving?.has(pad.center)) continue
+    if (
+      pad.pad.type === 'np_thru_hole' ||
+      pad.pad.net !== net ||
+      !pad.layers.includes(layer) ||
+      moving?.has(pad.center)
+    )
+      continue
     if (!near(pad.center, (pad.pad.size.x + pad.pad.size.y) / 2)) continue
     if (
       (!moving?.has(start) && insidePad(pad, start, width / 2)) ||
@@ -227,8 +240,8 @@ interface Conductor {
   layers: string[]
   /** Anchors that connect to whatever copper they touch. */
   anchors: Point[]
-  /** Straight spans or pad/via boundaries. Zones use their own island index. */
-  shapes: ClearanceShape[]
+  /** Each non-zone conductor has one analytic shape. */
+  shape: ClearanceShape | null
   /**
    * Points on the item's own edge: a zone fill reaches a pad or via through thermal spokes,
    * which touch its edge, not its centre.
@@ -314,7 +327,7 @@ function padConductors(footprint: PcbFootprint, copper: string[]) {
   }))
   const conductors: Conductor[] = []
   for (const item of placed) {
-    if (!item.pad.net) continue
+    if (!item.pad.net || item.pad.type === 'np_thru_hole') continue
     const reach = Math.hypot(item.pad.size.x, item.pad.size.y) / 2
     conductors.push({
       key: `pad:${footprint.uuid}:${item.pad.number}:${item.pad.uuid}`,
@@ -322,7 +335,7 @@ function padConductors(footprint: PcbFootprint, copper: string[]) {
       zone: false,
       layers: item.layers,
       anchors: [item.center],
-      shapes: [shapeOf(item)],
+      shape: shapeOf(item),
       edge: padEdge(item),
       placed: item,
       box: {
@@ -339,7 +352,8 @@ function padConductors(footprint: PcbFootprint, copper: string[]) {
 function trackConductors(track: PcbTrack): Conductor[] {
   if (!track.net) return []
   const half = track.width / 2
-  const points = track.mid ? arcPoints(track.start, track.mid, track.end) : [track.start, track.end]
+  const arc = track.mid && copperArc(track.start, track.mid, track.end, half)
+  const points = arc ? arc.points : [track.start, track.end]
   return [
     {
       key: `track:${track.uuid}`,
@@ -347,7 +361,7 @@ function trackConductors(track: PcbTrack): Conductor[] {
       zone: false,
       layers: [track.layer],
       anchors: [track.start, track.end],
-      shapes: points.slice(1).map((b, i) => ({ kind: 'capsule', a: points[i], b, radius: half })),
+      shape: arc || { kind: 'capsule', a: track.start, b: track.end, radius: half },
       box: boxOf(points, half),
     },
   ]
@@ -363,7 +377,7 @@ function viaConductors(via: PcbVia, copper: string[]): Conductor[] {
       zone: false,
       layers: expandViaLayers(via.layers, copper),
       anchors: [via.at],
-      shapes: [{ kind: 'circle', center: via.at, radius: half }],
+      shape: { kind: 'circle', center: via.at, radius: half },
       edge: ringPoints(via.at, half + 0.02),
       box: {
         minX: via.at.x - half,
@@ -387,7 +401,7 @@ function zoneConductors(zone: PcbZone): Conductor[] {
       zone: true,
       layers: [island.layer],
       anchors: [],
-      shapes: [],
+      shape: null,
       contains: (point) => inside(point),
       box: boxOf(island.points, 0),
     })
@@ -396,11 +410,15 @@ function zoneConductors(zone: PcbZone): Conductor[] {
 }
 
 function overlap(a: ClearanceShape, b: ClearanceShape): boolean {
+  if (a.kind === 'arc') return distanceFromArc(a, b) <= a.radius + contactEpsilon
+  if (b.kind === 'arc') return overlap(b, a)
   if (a.kind === 'capsule') return touches(b, a.a, a.b, a.radius)
   if (a.kind === 'circle') return touches(b, a.center, a.center, a.radius)
   if (b.kind === 'capsule' || b.kind === 'circle') return overlap(b, a)
-  if (touches(a, b.points[0], b.points[0], 0)) return true
-  return a.points.some((p, i) => touches(b, p, a.points[(i + 1) % a.points.length], 0))
+  if (touches(a, b.points[0], b.points[0], b.kind === 'polygon' ? (b.radius ?? 0) : 0)) return true
+  return a.points.some((p, i) =>
+    touches(b, p, a.points[(i + 1) % a.points.length], a.kind === 'polygon' ? (a.radius ?? 0) : 0),
+  )
 }
 
 function connectedItems(
@@ -455,7 +473,7 @@ function connectedItems(
       conductors.push(conductor)
   }
 
-  // Spatial index per layer so large boards stay fast. Numeric keys: layer, cell x, cell y.
+  // Zone hits use anchor points. Track and pad pairs have a separate grid per net below.
   const layerIds = new Map<string, number>()
   const layerId = (layer: string): number => {
     let id = layerIds.get(layer)
@@ -469,6 +487,7 @@ function connectedItems(
     (layer * 65536 + (cx + 32768)) * 65536 + (cy + 32768)
   const grid = new Map<number, number[]>()
   conductors.forEach((conductor, index) => {
+    if (!conductor.zone) return
     const x0 = Math.floor(conductor.box.minX / CELL)
     const x1 = Math.floor(conductor.box.maxX / CELL)
     const y0 = Math.floor(conductor.box.minY / CELL)
@@ -544,46 +563,50 @@ function connectedItems(
     if (first === undefined) firstWithKey.set(conductor.key, index)
     else union(index, first)
   })
-  // Query every occupied cell, not just endpoint cells. Deduplicate each
-  // pair even if it shares several layers or spans many grid cells.
+  // Query and insert together. Each pair is visited at most once even
+  // when it spans several layers or a long diagonal crosses many cells.
+  const byNet = new Map<string, Map<number, number[]>>()
   const seen = new Int32Array(conductors.length)
   conductors.forEach((conductor, index) => {
-    if (conductor.zone) return
+    const shape = conductor.shape
+    if (!shape) return
+    let cells = byNet.get(conductor.net)
+    if (!cells) byNet.set(conductor.net, (cells = new Map()))
     const { minX, minY, maxX, maxY } = conductor.box
+    const bounds = {
+      minX: minX - contactEpsilon,
+      minY: minY - contactEpsilon,
+      maxX: maxX + contactEpsilon,
+      maxY: maxY + contactEpsilon,
+    }
+    const span =
+      shape.kind === 'capsule' ? { ...shape, radius: shape.radius + contactEpsilon } : undefined
     for (const layer of conductor.layers) {
       const id = layerId(layer)
-      for (
-        let x = Math.floor((minX - contactEpsilon) / CELL);
-        x <= Math.floor((maxX + contactEpsilon) / CELL);
-        x++
-      )
-        for (
-          let y = Math.floor((minY - contactEpsilon) / CELL);
-          y <= Math.floor((maxY + contactEpsilon) / CELL);
-          y++
-        ) {
-          const bucket = grid.get(cellKey(id, x, y))
-          if (!bucket) continue
-          for (const j of bucket) {
-            if (j >= index) break
-            if (seen[j] === index) continue
-            seen[j] = index
-            const other = conductors[j],
-              box = other.box
-            if (
-              other.zone ||
-              other.net !== conductor.net ||
-              box.maxX < minX - contactEpsilon ||
-              box.minX > maxX + contactEpsilon ||
-              box.maxY < minY - contactEpsilon ||
-              box.minY > maxY + contactEpsilon ||
-              find(index) === find(j)
-            )
-              continue
-            if (conductor.shapes.some((a) => other.shapes.some((b) => overlap(a, b))))
-              union(index, j)
-          }
+      visitCopperCells(bounds, span, CELL, (x, y) => {
+        const key = cellKey(id, x, y)
+        const bucket = cells.get(key)
+        if (!bucket) {
+          cells.set(key, [index])
+          return
         }
+        for (const j of bucket) {
+          if (seen[j] === index) continue
+          seen[j] = index
+          const other = conductors[j],
+            box = other.box
+          if (
+            box.maxX < bounds.minX ||
+            box.minX > bounds.maxX ||
+            box.maxY < bounds.minY ||
+            box.minY > bounds.maxY ||
+            find(index) === find(j)
+          )
+            continue
+          if (overlap(shape, other.shape!)) union(index, j)
+        }
+        bucket.push(index)
+      })
     }
     for (const zone of zoneHits(conductor)) union(index, zoneIndex.get(zone)!)
   })
