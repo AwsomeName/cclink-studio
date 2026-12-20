@@ -21,3 +21,14 @@
 pnpm exec vitest run src/renderer/src/utils/workspace-state.test.ts src/main/workspace/workspace-state-ipc.test.ts src/main/workspace/workspace-state-service.test.ts src/main/workspace/conversation-stream.test.ts
 CCLINK_LARGE_CONVERSATION_STRESS=1 pnpm exec vitest run src/main/workspace/conversation-stream.test.ts
 ```
+
+## 大历史项目切换回归
+
+以下命令使用隔离的 Electron 构建和合成数据。第一条覆盖 3300 个分散的工具结果，第二条在切走后继续写入流式消息和大型工具结果。两条都检查往返切换和重启后的 23 个会话、1151 条消息、消息顺序、正文和草稿。普通项目耗时应低于 300 毫秒，大历史项目低于 500 毫秒。可加 `STUDIO_SWITCH_TIMINGS=1` 查看分步耗时，省略 `STUDIO_SWITCH_BUILD=1` 则使用 Vite 开发服务器。
+
+```sh
+STUDIO_SWITCH_BUILD=1 STUDIO_SWITCH_FRAGMENTED=1 node scripts/workspace-switch-performance-smoke.mjs
+STUDIO_SWITCH_BUILD=1 STUDIO_SWITCH_STRESS=1 node scripts/workspace-switch-performance-smoke.mjs
+```
+
+真人复核时，在两个项目间往返切换，分别观察首次打开、追加回复后立即切回和连续回切。检查当前会话、旧消息、工具结果末尾、展开目录及未保存草稿。重启再检查一次，并在框架诊断中核对相同切换编号的快照读取、等待待写状态与目录展开耗时。

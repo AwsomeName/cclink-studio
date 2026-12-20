@@ -332,13 +332,15 @@ export function resolveAgentComposerKeyDecision(input: {
 }
 
 const messageRevisionCache = new WeakMap<AgentMessage, string>()
+let nextSettledRevision = 0
 
-/** 消息对象不可变：未变化的历史消息复用缓存，每帧只重算正在流式输出的那一条。 */
+/** Only a change signal for scroll anchoring. Joining full tool output here
+ * would copy the entire history on every render, even with cached strings. */
 function cachedMessageRevision(message: AgentMessage): string {
   if (message.isStreaming) return agentPanelMessageRevision(message)
   let revision = messageRevisionCache.get(message)
   if (revision === undefined) {
-    revision = agentPanelMessageRevision(message)
+    revision = 'settled:' + ++nextSettledRevision
     messageRevisionCache.set(message, revision)
   }
   return revision

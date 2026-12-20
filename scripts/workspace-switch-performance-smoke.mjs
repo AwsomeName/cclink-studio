@@ -16,6 +16,8 @@ const profile = join(root, 'profile')
 const small = join(root, 'small')
 const big = join(root, 'large')
 const other = join(root, 'other')
+const bundled = process.env.STUDIO_SWITCH_BUILD === '1'
+const fragmented = process.env.STUDIO_SWITCH_FRAGMENTED === '1'
 let server
 let app
 let page
@@ -27,7 +29,7 @@ async function launch() {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '',
       CCLINK_STUDIO_TEST_USER_DATA_PATH: profile,
-      ELECTRON_RENDERER_URL: server.resolvedUrls.local[0].replace(/\/$/, ''),
+      ELECTRON_RENDERER_URL: !server ? '' : server.resolvedUrls.local[0].replace(/\/$/, ''),
     },
     timeout: 30000,
   })
@@ -40,12 +42,13 @@ async function launch() {
   await closeFirstUseDialog(page, 1000)
   await page.evaluate(async () => {
     const { useAgentStore, flushAgentConversationWorkspaceState } =
-      await import('/src/stores/agent-store.ts')
-    const { useEditorStore } = await import('/src/stores/editor-store.ts')
+      window.switchFixture ?? (await import('/src/stores/agent-store.ts'))
+    const { useEditorStore } = window.switchFixture ?? (await import('/src/stores/editor-store.ts'))
     const { getWorkspaceStateOwnerKey, getWorkspaceStateKey, flushPendingWorkspaceStateWrites } =
-      await import('/src/utils/workspace-state.ts')
+      window.switchFixture ?? (await import('/src/utils/workspace-state.ts'))
     const { openWorkspaceRef } =
-      await import('/src/features/workspace-open/workspace-open-controller.ts')
+      window.switchFixture ??
+      (await import('/src/features/workspace-open/workspace-open-controller.ts'))
     window.switchTest = {
       agent: useAgentStore.getState,
       editor: useEditorStore.getState,
@@ -60,7 +63,7 @@ async function launch() {
   })
 }
 async function open(path) {
-  return page.evaluate(async (target) => {
+  const elapsed = await page.evaluate(async (target) => {
     const t = window.switchTest
     const start = performance.now()
     await t.open({ kind: 'local', path: target })
@@ -68,6 +71,19 @@ async function open(path) {
     if (t.key() !== target) throw Error('Wrong active project')
     return Math.round(performance.now() - start)
   }, path)
+  if (process.env.STUDIO_SWITCH_TIMINGS === '1') {
+    const { entries } = JSON.parse(
+      await readFile(join(profile, 'workspace-switch-trace.json'), 'utf8'),
+    )
+    const id = entries.at(-1)?.switchId
+    console.log(
+      elapsed,
+      entries
+        .filter((e) => e.switchId === id && e.elapsedMs >= 15)
+        .map((e) => [e.stage, e.elapsedMs]),
+    )
+  }
+  return elapsed
 }
 try {
   const projects = [small, big, other]
@@ -83,6 +99,8 @@ try {
     join(profile, 'settings.json'),
     JSON.stringify({
       startupWorkspaceTarget: 'resume',
+      // Playwright's Electron launch needs a debugging port in this disposable profile only.
+      browserAutomationMode: 'legacy-cdp',
       lastWorkspacePath: small,
       recentWorkspacePaths: projects,
       componentSetupPageSeenVersion: 99,
@@ -108,53 +126,97 @@ try {
       ),
     }),
   )
-  process.env.NODE_ENV_ELECTRON_VITE = 'development'
-  const { config } = await resolveConfig({ logLevel: 'error' }, 'serve')
-  for (const part of ['main', 'preload']) {
-    config[part].build.outDir = join(root, 'out', part)
-    await build(config[part])
+  if (bundled) {
+    // Only the disposable build gets these store references. Shipped renderer
+    // bundles cannot import the Vite development URLs used by the fixture.
+    const { config } = await resolveConfig({ logLevel: 'error' }, 'build', 'production')
+    config.renderer.plugins.unshift({
+      name: 'isolated-switch-fixture',
+      enforce: 'pre',
+      transform(code, id) {
+        if (!id.endsWith('/src/renderer/src/main.tsx')) return
+        return (
+          code +
+          `
+import { useAgentStore, flushAgentConversationWorkspaceState } from '/src/stores/agent-store.ts'
+import { useEditorStore } from '/src/stores/editor-store.ts'
+import { getWorkspaceStateOwnerKey, getWorkspaceStateKey, flushPendingWorkspaceStateWrites } from '/src/utils/workspace-state.ts'
+import { openWorkspaceRef } from '/src/features/workspace-open/workspace-open-controller.ts'
+import { createAgentConversationState } from '/src/features/agent-conversations/conversation-state.ts'
+window.switchFixture = { useAgentStore, flushAgentConversationWorkspaceState, useEditorStore,
+  getWorkspaceStateOwnerKey, getWorkspaceStateKey, flushPendingWorkspaceStateWrites,
+  openWorkspaceRef, createAgentConversationState }
+`
+        )
+      },
+    })
+    for (const part of ['main', 'preload', 'renderer']) {
+      config[part].build ??= {}
+      config[part].build.outDir = join(root, 'out', part)
+      await build(config[part])
+    }
+  } else {
+    process.env.NODE_ENV_ELECTRON_VITE = 'development'
+    const { config } = await resolveConfig({ logLevel: 'error' }, 'serve')
+    for (const part of ['main', 'preload']) {
+      config[part].build.outDir = join(root, 'out', part)
+      await build(config[part])
+    }
+    server = await createServer({
+      ...config.renderer,
+      server: { host: 'localhost', port: 0 },
+      cacheDir: join(root, 'vite'),
+    })
+    await server.listen()
   }
-  server = await createServer({
-    ...config.renderer,
-    server: { host: 'localhost', port: 0 },
-    cacheDir: join(root, 'vite'),
-  })
-  await server.listen()
   await launch()
   await open(other)
   await open(small)
-  await page.evaluate(async (path) => {
-    const t = window.switchTest
-    const api = window.cclinkStudio.workspaceState
-    const { createAgentConversationState } =
-      await import('/src/features/agent-conversations/conversation-state.ts')
-    const ids = Array.from({ length: 23 }, (_, i) => 'switch-' + i)
-    for (const [i, id] of ids.entries()) {
-      const conv = createAgentConversationState(id, { workspaceRef: { kind: 'local', path } })
-      // Approximate the log's 1.16M text characters and 61.47M serialized characters.
-      conv.messages = Array.from({ length: 50 }, (_, j) => ({
-        id: id + '-' + j,
-        role: 'assistant',
-        timestamp: Date.now(),
-        content: [{ type: 'text', text: id + ' item ' + j + ' abc'.repeat(248) }],
-        fixtureData: 'x'.repeat(i === 0 ? 299000 : 41000),
-        isStreaming: false,
-      }))
-      const result = await api.setSection(
-        path,
-        'agentConversations',
-        {
-          schemaVersion: 2,
-          conversations: { [id]: conv },
-          conversationOrder: ids,
-          activeConversationId: ids[0],
-        },
-        t.owner(),
-      )
-      if (!result.success) throw Error(result.error)
-    }
-    await t.flush()
-  }, big)
+  await page.evaluate(
+    async ({ path, fragmented }) => {
+      const t = window.switchTest
+      const api = window.cclinkStudio.workspaceState
+      const { createAgentConversationState } =
+        window.switchFixture ??
+        (await import('/src/features/agent-conversations/conversation-state.ts'))
+      const ids = Array.from({ length: 23 }, (_, i) => 'switch-' + i)
+      for (const [i, id] of ids.entries()) {
+        const conv = createAgentConversationState(id, { workspaceRef: { kind: 'local', path } })
+        // Approximate the log's 1.16M text characters and 61.47M serialized characters.
+        conv.messages = Array.from({ length: 50 }, (_, j) => ({
+          id: id + '-' + j,
+          role: 'assistant',
+          timestamp: Date.now(),
+          content: [
+            { type: 'text', text: id + ' item ' + j + ' abc'.repeat(248) },
+            ...(fragmented && i === 0
+              ? Array.from({ length: 66 }, (_, k) => ({
+                  type: 'tool_result',
+                  tool_use_id: 'tool-' + j + '-' + k,
+                  content: j + ':' + k + '文🙂' + 'z'.repeat(4500),
+                }))
+              : []),
+          ],
+          fixtureData: 'x'.repeat(i === 0 ? (fragmented ? 0 : 299000) : 41000),
+          isStreaming: false,
+        }))
+        const result = await api.setSection(
+          path,
+          'agentConversations',
+          {
+            schemaVersion: 2,
+            conversations: { [id]: conv },
+            conversationOrder: ids,
+            activeConversationId: ids[0],
+          },
+          t.owner(),
+        )
+        if (!result.success) throw Error(result.error)
+      }
+      await t.flush()
+    },
+    { path: big, fragmented },
+  )
   const ordinary = [await open(other), await open(small)]
   const cold = await open(big)
   console.log({ ordinary, cold })
@@ -226,7 +288,7 @@ try {
   for (let n = 0; n < 3; n++) warm.push([await open(small), await open(big)])
   console.log({ outgoing, returning, warm })
   async function verify(restarted) {
-    const stats = await page.evaluate(async () => {
+    const stats = await page.evaluate(async (fragmented) => {
       const t = window.switchTest
       await t.flush()
       const state = t.agent()
@@ -254,11 +316,21 @@ try {
               (m, i) =>
                 m.id === c.id + '-' + i &&
                 m.content[0]?.text === c.id + ' item ' + i + ' abc'.repeat(248) &&
-                m.fixtureData === 'x'.repeat(c.id === 'switch-0' ? 299000 : 41000),
+                (fragmented && c.id === 'switch-0'
+                  ? m.content.length === 67 &&
+                    m.content
+                      .slice(1)
+                      .every(
+                        (block, k) =>
+                          block.type === 'tool_result' &&
+                          block.tool_use_id === 'tool-' + i + '-' + k &&
+                          block.content === i + ':' + k + '文🙂' + 'z'.repeat(4500),
+                      )
+                  : m.fixtureData === 'x'.repeat(c.id === 'switch-0' ? 299000 : 41000)),
             ),
         ),
       }
-    })
+    }, fragmented)
     assert.equal(stats.count, 23)
     assert.equal(stats.messages, 1151)
     if (stress) {

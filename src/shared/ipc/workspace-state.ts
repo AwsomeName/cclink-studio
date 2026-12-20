@@ -42,9 +42,8 @@ export interface WorkspaceStateSnapshot {
   conversationFiles?: { versions: [string, string][]; reused: string[] }
 }
 
-export interface ConversationReadPart {
-  index: number
-  text: string
+export interface ConversationReadBatch {
+  parts: { index: number; text: string }[]
   last: boolean
 }
 export type WorkspaceReadResult = WorkspaceStateSnapshot & {
@@ -448,7 +447,7 @@ export const workspaceStateIpc = {
     ],
     WorkspaceReadResult
   >('workspaceState:get'),
-  readConversationChunk: defineIpcCall<[string, number], ConversationReadPart>(
+  readConversationChunk: defineIpcCall<[string, number], ConversationReadBatch>(
     'workspaceState:readConversationChunk',
   ),
   setSection: defineIpcCall<

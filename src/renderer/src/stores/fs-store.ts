@@ -808,9 +808,18 @@ export const useFsStore = create<FsState>((set, get) => ({
         prepareWorkspaceTree(resolvedPath, transition.snapshot?.sections.fileTree, get()),
       )
       if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
+      let remember: Promise<unknown> | undefined
       if (
         !(await applyWorkspaceRuntimeTransition(transition, {
-          commitProjection: () => commitPreparedWorkspaceTree(prepared, set),
+          commitProjection: () => {
+            commitPreparedWorkspaceTree(prepared, set)
+            // The main process has committed the workspace. Start the settings
+            // write before React lays out the restored workbench.
+            const recentWorkspacePaths = get().recentWorkspacePaths
+            remember = traceSwitchStep('保存最近项目', () =>
+              window.cclinkStudio.settings.set({ recentWorkspacePaths }),
+            ).catch(() => {})
+          },
         }))
       ) {
         console.warn('[FsStore] 打开最近项目失败：工作台运行时切换未能应用', {
@@ -818,18 +827,14 @@ export const useFsStore = create<FsState>((set, get) => ({
         })
         return false
       }
-      await traceSwitchStep('展开目标项目目录', () =>
-        finishPreparedWorkspaceTree(prepared, get, set),
-      )
       restoredPath = prepared.path
       traceSwitchSyncStep('加入项目条', () =>
         useOpenProjectsStore.getState().addProject(resolvedPath),
       )
-      const recentWorkspacePaths = get().recentWorkspacePaths
-      saveRecentWorkspaceFallback(recentWorkspacePaths)
-      await traceSwitchStep('保存最近项目', () =>
-        window.cclinkStudio.settings.set({ recentWorkspacePaths }),
-      ).catch(() => {})
+      await Promise.all([
+        traceSwitchStep('展开目标项目目录', () => finishPreparedWorkspaceTree(prepared, get, set)),
+        remember,
+      ])
       outcome = 'succeeded'
       return true
     } catch (err) {
@@ -1373,21 +1378,34 @@ async function restoreExpandedDirs(
   set: (partial: Partial<FsState> | ((state: FsState) => Partial<FsState>)) => void,
   refreshLoaded = false,
 ): Promise<void> {
-  const paths = get()
-    .expandedPaths.filter((p) => p !== workspacePath && p.startsWith(workspacePath + '/'))
-    .sort((a, b) => a.split('/').length - b.split('/').length)
-
-  for (const dirPath of paths) {
-    const node = findFileTreeNode(get().tree, dirPath)
-    if (!node || node.type !== 'directory') continue
-
-    set((state) => {
-      const tree = applyExpandedFlags(state.tree, new Set([...state.expandedPaths, dirPath]))
-      return tree === state.tree ? state : { tree }
-    })
-
-    if (refreshLoaded || findFileTreeNode(get().tree, dirPath)?.children === undefined) {
-      await get().refreshDir(dirPath)
+  if (get().workspacePath !== workspacePath) return
+  const levels = new Map<number, string[]>()
+  for (const path of new Set(get().expandedPaths)) {
+    if (!path.startsWith(workspacePath + '/')) continue
+    const depth = path.split('/').length
+    const level = levels.get(depth)
+    if (level) level.push(path)
+    else levels.set(depth, [path])
+  }
+  if (!levels.size) return
+  set((state) => {
+    const tree = applyExpandedFlags(state.tree, new Set(state.expandedPaths))
+    return tree === state.tree ? state : { tree }
+  })
+  // Child nodes only exist after their parent has loaded. Siblings can read
+  // together; refreshDir merges each result into the latest tree.
+  for (const depth of [...levels.keys()].sort((a, b) => a - b)) {
+    const level = levels.get(depth)!
+    for (let i = 0; i < level.length; i += 4) {
+      if (get().workspacePath !== workspacePath) return
+      await Promise.all(
+        level.slice(i, i + 4).map((path) => {
+          const node = findFileTreeNode(get().tree, path)
+          if (node?.type === 'directory' && (refreshLoaded || node.children === undefined))
+            return get().refreshDir(path)
+          return false
+        }),
+      )
     }
   }
 }

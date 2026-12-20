@@ -2792,8 +2792,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       }
     }
     if (!next) return
+    const live = useAgentStore.getState()
     if (options?.merge && workspaceRef) {
-      next = mergeWorkspaceConversationSnapshot(useAgentStore.getState(), next, workspaceRef)
+      next = mergeWorkspaceConversationSnapshot(live, next, workspaceRef)
     }
     const active = next.conversations[next.activeConversationId]
     if (!active) return
@@ -2818,14 +2819,27 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         if (
           rawConv &&
           Object.prototype.hasOwnProperty.call(rawSnapshot.conversations, id) &&
-          parsed.conversations[id] === conversation &&
           !/^agent-default-[0-9a-f]{8}$/.test(id) &&
           !conversation.loading &&
           (rawConv.sessionId ?? null) === conversation.sessionId
         ) {
           const bucketKey = conversationSaveBucketKey(convWorkspaceKey, ownerKey)
-          getOrCreateAcknowledgedBucket(bucketKey).conversations.set(id, conversation)
           const version = versions.get(id)
+          if (parsed.conversations[id] !== conversation) {
+            // A return after saving can retain the live object on a timestamp tie.
+            // Remember that exact merge result only while BOTH inputs are unchanged.
+            // Never acknowledge a live draft, a running conversation or a merged copy.
+            if (
+              version &&
+              convWorkspaceKey === targetWorkspaceKey &&
+              live.conversations[id] === conversation &&
+              acknowledgedByBucket.get(bucketKey)?.conversations.get(id) === conversation &&
+              parsed.conversations[id]?.updatedAt === conversation.updatedAt
+            )
+              fileVersions.set(conversation, { ownerKey, version })
+            continue
+          }
+          getOrCreateAcknowledgedBucket(bucketKey).conversations.set(id, conversation)
           if (version) fileVersions.set(conversation, { ownerKey, version })
           if (convWorkspaceKey === targetWorkspaceKey) {
             hydratedIdsForTarget.push(id)

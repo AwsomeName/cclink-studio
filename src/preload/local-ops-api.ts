@@ -120,14 +120,16 @@ export const workspaceStateApi: WorkspaceStateApiContract = {
     delete snapshot.conversationRead
     const slots = new Map<string, string>()
     for (let sequence = 0; ; sequence++) {
-      const part = await invokeIpcContract(
+      const batch = await invokeIpcContract(
         workspaceStateIpc.readConversationChunk,
         read.token,
         sequence,
       )
-      const key = read.token + ':' + part.index
-      slots.set(key, (slots.get(key) ?? '') + part.text)
-      if (part.last) break
+      for (const { index, text } of batch.parts) {
+        const key = read.token + ':' + index
+        slots.set(key, (slots.get(key) ?? '') + text)
+      }
+      if (batch.last) break
     }
     if (slots.size !== read.count) throw Error('会话读取不完整')
     const stack: unknown[] = [snapshot.sections.agentConversations]

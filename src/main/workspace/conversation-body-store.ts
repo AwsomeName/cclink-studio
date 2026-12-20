@@ -99,6 +99,10 @@ export function conversationFilePath(dirPath: string, conversationId: string): s
   return join(dirPath, conversationFileName(conversationId))
 }
 
+// The merge already validated the primary envelope and all its string ranges.
+// Bind the proof to that exact read, never to an incoming IPC object or a backup.
+const validatedPrimaries = new WeakMap<object, { id: string; version: string }>()
+
 export async function readConversationBody(
   dirPath: string,
   conversationId: string,
@@ -106,7 +110,27 @@ export async function readConversationBody(
   options?: ReadConversationOptions,
 ): Promise<ReadConversationBodyResult> {
   const primaryPath = conversationFilePath(dirPath, conversationId)
-  return readConversationFilePair(primaryPath, expectedProjectId, conversationId, options)
+  // A legacy read without a project can accept a bound primary that is
+  // ineligible for backup. Keep the full write-time check in that case.
+  const version =
+    options?.deferText &&
+    !(expectedProjectId === null && options.allowNullProjectId) &&
+    (await fileVersion(primaryPath, expectedProjectId))
+  const result = await readConversationFilePair(
+    primaryPath,
+    expectedProjectId,
+    conversationId,
+    options,
+  )
+  if (
+    version &&
+    result.status === 'ok' &&
+    result.source === 'primary' &&
+    version === (await fileVersion(primaryPath, expectedProjectId))
+  ) {
+    validatedPrimaries.set(result.conversation, { id: conversationId, version })
+  }
+  return result
 }
 
 export async function writeConversationBody(
@@ -114,6 +138,7 @@ export async function writeConversationBody(
   conversationId: string,
   projectId: string | null,
   conversation: Record<string, unknown>,
+  previous?: Record<string, unknown>,
 ): Promise<void> {
   const primaryPath = conversationFilePath(dirPath, conversationId)
   const backupPath = `${primaryPath}.bak`
@@ -159,15 +184,19 @@ export async function writeConversationBody(
         () => true,
         () => false,
       ))
-    const current = await readRawConversationFile(
-      cloned ? tempPath : primaryPath,
-      conversationId,
-      cloned,
-      true,
-    )
+    // Streaming saves need no clone bytes. Recheck path, project, inode, size,
+    // mtime and ctime before reusing the merge's backup eligibility decision.
+    const proof = stream && previous ? validatedPrimaries.get(previous) : undefined
+    const verified =
+      proof?.id === conversationId && proof.version === (await fileVersion(primaryPath, projectId))
+    const current = verified
+      ? undefined
+      : await readRawConversationFile(cloned ? tempPath : primaryPath, conversationId, cloned, true)
     if (stream) {
       await writeProjectedBody(tempPath, projection)
-    } else if (cloned && current.status === 'ok' && current.bytes) {
+      if (verified && proof.version !== (await fileVersion(primaryPath, projectId)))
+        throw Error('会话文件已变化，请重新读取')
+    } else if (cloned && current?.status === 'ok' && current.bytes) {
       const next = Buffer.from(serialized)
       const block = 64 * 1024
       let offset = 0
@@ -183,14 +212,15 @@ export async function writeConversationBody(
       await writeFile(tempPath, serialized, 'utf-8')
     }
     if (
-      current.status === 'ok' &&
-      (current.value.projectId === projectId || current.value.projectId === null)
+      verified ||
+      (current?.status === 'ok' &&
+        (current.value.projectId === projectId || current.value.projectId === null))
     ) {
       await copyFile(primaryPath, backupPath)
-    } else if (current.status === 'invalid') {
+    } else if (current?.status === 'invalid') {
       // Keep damaged content for manual recovery instead of overwriting it.
       await rename(primaryPath, `${primaryPath}.corrupt-${Date.now()}`)
-    } else if (current.status === 'unavailable') {
+    } else if (current?.status === 'unavailable') {
       throw current.error
     }
     await rename(tempPath, primaryPath)
@@ -264,55 +294,61 @@ export async function readAllConversations(
   const knownFiles = new Map(
     Array.from(reuse?.known.keys() ?? [], (id) => [conversationFileName(id), id]),
   )
-  for (const fileName of Array.from(candidateFiles).sort()) {
+  const readCandidate = async (fileName: string) => {
     const path = join(dirPath, fileName)
     const version = reuse && (await fileVersion(path, expectedProjectId))
     const knownId = knownFiles.get(fileName)
-    if (reuse && knownId && version && reuse.known.get(knownId) === version) {
-      // Preserve index order and active selection. The renderer fills in these
-      // entries from the retained immutable references before hydration.
-      conversations[knownId] = { id: knownId }
-      reuse.reused.push(knownId)
-      reuse.versions.push([knownId, version])
-      continue
-    }
-    const result = await readConversationFilePair(
-      join(dirPath, fileName),
-      expectedProjectId,
-      undefined,
-      options,
-    )
-    if (result.status === 'ok') {
-      const canonicalName = conversationFileName(result.conversationId)
-      if (Object.hasOwn(conversations, result.conversationId) && fileName !== canonicalName) {
+    if (reuse && knownId && version && reuse.known.get(knownId) === version)
+      return { fileName, version, knownId }
+    const result = await readConversationFilePair(path, expectedProjectId, undefined, options)
+    const stable =
+      version &&
+      result.status === 'ok' &&
+      result.source === 'primary' &&
+      version === (await fileVersion(path, expectedProjectId))
+    return { fileName, result, version: stable ? version : undefined }
+  }
+  // Only parallelize deferred switch reads. Commit results in filename order:
+  // a canonical file must still win over a duplicate regardless of I/O timing.
+  const names = Array.from(candidateFiles).sort()
+  const width = options?.deferText && reuse ? 4 : 1
+  for (let i = 0; i < names.length; i += width) {
+    const batch = await Promise.all(names.slice(i, i + width).map(readCandidate))
+    for (const { fileName, version, knownId, result } of batch) {
+      if (!result) {
+        // Preserve index order and active selection. The renderer fills in these
+        // entries from the retained immutable references before hydration.
+        conversations[knownId] = { id: knownId }
+        reuse!.reused.push(knownId)
+        reuse!.versions.push([knownId, version])
         continue
       }
-      conversations[result.conversationId] = result.conversation
-      if (
-        reuse &&
-        version &&
-        canonicalName === fileName &&
-        result.source === 'primary' &&
-        version === (await fileVersion(path, expectedProjectId))
-      ) {
-        reuse.versions.push([result.conversationId, version])
-      }
-      if (result.source === 'backup' && result.primaryStatus !== 'ok') {
-        recoveredFromBackup.push({
+      if (result.status === 'ok') {
+        const canonicalName = conversationFileName(result.conversationId)
+        if (Object.hasOwn(conversations, result.conversationId) && fileName !== canonicalName) {
+          continue
+        }
+        conversations[result.conversationId] = result.conversation
+        if (reuse && version && canonicalName === fileName) {
+          reuse.versions.push([result.conversationId, version])
+        }
+        if (result.source === 'backup' && result.primaryStatus !== 'ok') {
+          recoveredFromBackup.push({
+            fileName,
+            conversationId: result.conversationId,
+            primaryStatus: result.primaryStatus,
+          })
+        }
+      } else if (result.status === 'ignored') {
+        ignoredCount += 1
+      } else if (result.status === 'failed') {
+        failures.push({
           fileName,
-          conversationId: result.conversationId,
           primaryStatus: result.primaryStatus,
+          backupStatus: result.backupStatus,
+          error: result.error,
         })
       }
-    } else if (result.status === 'ignored') {
-      ignoredCount += 1
-    } else if (result.status === 'failed') {
-      failures.push({
-        fileName,
-        primaryStatus: result.primaryStatus,
-        backupStatus: result.backupStatus,
-        error: result.error,
-      })
     }
   }
 

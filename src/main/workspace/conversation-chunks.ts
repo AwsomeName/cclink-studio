@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type {
   ConversationChunk,
-  ConversationReadPart,
+  ConversationReadBatch,
   WorkspaceReadResult,
   WorkspaceStateSnapshot,
 } from '../../shared/ipc/workspace-state'
-import { ConversationText, decodePart, readConversationJson } from './conversation-json-file'
+import { ConversationText, readConversationJson } from './conversation-json-file'
 
 interface Scope {
   sender: WebContents
@@ -23,7 +23,7 @@ interface Lease extends Scope {
   release: () => void
 }
 type Upload = Lease & { file: Promise<FileHandle>; total: number; offset: number }
-type Download = Lease & { parts: AsyncGenerator<ConversationReadPart>; sequence: number }
+type Download = Lease & { parts: AsyncGenerator<ConversationReadBatch>; sequence: number }
 
 async function temporaryFile() {
   const path = join(tmpdir(), 'cclink-conversation-' + randomUUID() + '.tmp')
@@ -37,14 +37,6 @@ async function temporaryFile() {
     throw error
   }
   return file
-}
-
-async function* download(fields: ConversationText[]): AsyncGenerator<ConversationReadPart> {
-  for (const [index, field] of fields.entries()) {
-    for await (const part of field.parts()) yield { index, text: decodePart(part), last: false }
-  }
-  // Reaching here also confirms the digest of the final range.
-  yield { index: fields.length - 1, text: '', last: true }
 }
 
 export class ConversationChunks {
@@ -144,7 +136,7 @@ export class ConversationChunks {
     }
     if (!fields.length) return snapshot
     if (this.downloads.size >= 8) throw Error('并行读取会话数量过多')
-    const parts = download(fields)
+    const parts = ConversationText.download(fields)
     this.lease(this.downloads, { ...scope, id, parts, sequence: 0 }, () => {
       void parts.return(undefined).catch(() => {})
     })

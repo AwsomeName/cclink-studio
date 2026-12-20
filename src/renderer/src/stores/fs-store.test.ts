@@ -127,6 +127,35 @@ describe('fs-store workspace switching', () => {
     setWorkspaceStateOwnerKey(null)
   })
 
+  it('restores sibling folders together and waits for parents before nested reads', async () => {
+    const root = '/Users/apple/project'
+    const folder = (path: string) => ({ path, name: path.split('/').at(-1), type: 'directory' })
+    const a = root + '/a'
+    const b = root + '/b'
+    const child = a + '/child'
+    const gate = deferred<unknown[]>()
+    const readDir = window.cclinkStudio.fs.readDir as ReturnType<typeof vi.fn>
+    readDir.mockImplementation(async (path: string) => {
+      if (path === root) return [folder(a), folder(b)]
+      if (path === a) return gate.promise
+      return []
+    })
+    useFsStore.setState({ workspacePath: root, expandedPaths: [child, a, b] })
+    const refresh = useFsStore.getState().refreshWorkspace()
+    try {
+      await vi.waitFor(() => expect(readDir).toHaveBeenCalledWith(b))
+      expect(readDir).not.toHaveBeenCalledWith(child)
+    } finally {
+      gate.resolve([folder(child)])
+      await refresh
+    }
+    expect(readDir).toHaveBeenCalledWith(child)
+    expect(useFsStore.getState().tree).toMatchObject([
+      { path: a, children: [{ path: child, expanded: true, children: [] }] },
+      { path: b, expanded: true, children: [] },
+    ])
+  })
+
   it('replays every title, Markdown snapshot, nested resource and browser URL in one journal entry', async () => {
     const root = '/Users/apple/project'
     useWorkspaceStore.setState({ activeWorkspaceRef: { kind: 'local', path: root } })

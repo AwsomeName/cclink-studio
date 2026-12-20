@@ -2940,10 +2940,16 @@ export class WorkspaceStateService {
       projectId: null,
       readOptions: undefined,
       source: 'central',
-      persist: async (conversationsToWrite, deleteTargetId, nextIndexSnapshot, indexChanged) => {
+      persist: async (
+        conversationsToWrite,
+        deleteTargetId,
+        nextIndexSnapshot,
+        indexChanged,
+        previous,
+      ) => {
         const hasBodyWrites = Object.keys(conversationsToWrite).length > 0
         for (const [convId, conv] of Object.entries(conversationsToWrite)) {
-          await writeConversationBody(convDir, convId, null, conv)
+          await writeConversationBody(convDir, convId, null, conv, previous?.[convId])
         }
         const deletedFromDisk = deleteTargetId
           ? await deleteConversationBody(convDir, deleteTargetId)
@@ -2991,7 +2997,13 @@ export class WorkspaceStateService {
       projectId: local.projectId,
       readOptions,
       source: useProjectDir ? 'project-primary' : 'fallback',
-      persist: async (conversationsToWrite, deleteTargetId, nextIndexSnapshot, indexChanged) => {
+      persist: async (
+        conversationsToWrite,
+        deleteTargetId,
+        nextIndexSnapshot,
+        indexChanged,
+        previous,
+      ) => {
         const hasBodyWrites = Object.keys(conversationsToWrite).length > 0
         if (useProjectDir && local.projectId) {
           try {
@@ -2999,7 +3011,13 @@ export class WorkspaceStateService {
               await this.ensureProjectStateGitExclude(workspacePath)
             }
             for (const [convId, conv] of Object.entries(conversationsToWrite)) {
-              await writeConversationBody(convDir, convId, local.projectId, conv)
+              await writeConversationBody(
+                convDir,
+                convId,
+                local.projectId,
+                conv,
+                previous?.[convId],
+              )
             }
             const deletedFromDisk = deleteTargetId
               ? await deleteConversationBody(convDir, deleteTargetId)
@@ -3077,7 +3095,13 @@ export class WorkspaceStateService {
         this.assertCentralStateAvailable()
         const fallbackDir = this.getCentralConversationsDirPath(workspaceId)
         for (const [convId, conv] of Object.entries(conversationsToWrite)) {
-          await writeConversationBody(fallbackDir, convId, local.projectId, conv)
+          await writeConversationBody(
+            fallbackDir,
+            convId,
+            local.projectId,
+            conv,
+            previous?.[convId],
+          )
         }
         const deletedFromDisk = deleteTargetId
           ? await deleteConversationBody(fallbackDir, deleteTargetId)
@@ -3114,6 +3138,7 @@ export class WorkspaceStateService {
       deleteTargetId: string | null,
       nextIndexSnapshot: WorkspaceStateSnapshot,
       indexChanged: boolean,
+      previous?: Record<string, Record<string, unknown>>,
     ) => Promise<{
       source: 'central' | 'project-primary' | 'fallback'
       deletedFromDisk: boolean
@@ -3368,6 +3393,7 @@ export class WorkspaceStateService {
       deleteTargetId,
       nextIndexSnapshot,
       indexChanged,
+      previousInvolved,
     )
     if (!persisted) {
       return snapshotWithPartialConversations(current, nextIndex, nextInvolved)

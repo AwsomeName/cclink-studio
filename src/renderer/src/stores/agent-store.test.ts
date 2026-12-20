@@ -4,6 +4,7 @@ import {
   buildAgentConversationWorkspaceSnapshot,
   conversationSaveBucketKey,
   flushAgentConversationWorkspaceState,
+  readWorkspaceForSwitch,
   resetAgentConversationSaveThrottleForTests,
   resetAgentWorkspaceActiveConversationMemoryForTests,
   retryFailedConversationSaves,
@@ -976,6 +977,42 @@ describe('useAgentStore', () => {
 
   describe('hydrateFromWorkspaceState', () => {
     const sessionCompatibilityFingerprint = 'a'.repeat(64)
+
+    it('reuses a confirmed merge on return only for that owner and immutable live object', async () => {
+      const path = '/return'
+      const workspaceRef = localWorkspaceRef(path)
+      const id = 'retained-history'
+      const stored = createAgentConversationState(id, { workspaceRef })
+      const section = {
+        conversations: { [id]: stored },
+        conversationOrder: [id],
+        activeConversationId: id,
+      }
+      const get = vi.fn().mockResolvedValue({ sections: {} })
+      vi.stubGlobal('window', {
+        cclinkStudio: {
+          workspaceState: { get, setSection: vi.fn().mockResolvedValue({ success: true }) },
+        },
+      })
+      beginWorkspaceStateRestore()
+      try {
+        const hydrate = useAgentStore.getState().hydrateFromWorkspaceState
+        hydrate(section, { workspaceRef, merge: true })
+        const live = useAgentStore.getState().conversations[id]
+        hydrate(section, { workspaceRef, merge: true, versions: [[id, 'version']] })
+        expect(useAgentStore.getState().conversations[id]).toBe(live)
+      } finally {
+        endWorkspaceStateRestore()
+      }
+      await readWorkspaceForSwitch(path, null)
+      expect(get).toHaveBeenLastCalledWith(path, null, [[id, 'version']])
+      await readWorkspaceForSwitch(path, 'different')
+      expect(get).toHaveBeenLastCalledWith(path, 'different')
+      useAgentStore.getState().setInput('new draft', id)
+      await readWorkspaceForSwitch(path, null)
+      expect(get).toHaveBeenLastCalledWith(path, null)
+      await flushPendingWorkspaceStateWrites()
+    })
 
     it('把旧版 Skill 展示快照迁移为版本化引用', () => {
       const legacy = createAgentConversationState('legacy-skill')

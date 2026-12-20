@@ -690,6 +690,7 @@ interface WebSearchResultView {
 
 /** Recognises the Studio web_search / web_fetch result shape; anything else renders as raw text. */
 export function parseWebSearchResult(content: string): WebSearchResultView | null {
+  if (!/^\s*\{/.test(content)) return null
   let value: unknown
   try {
     value = JSON.parse(content)
@@ -757,6 +758,7 @@ interface CadModificationResultView {
 }
 
 export function parseCadModificationResult(content: string): CadModificationResultView | null {
+  if (!/^\s*\{/.test(content)) return null
   let value: unknown
   try {
     value = JSON.parse(content)
