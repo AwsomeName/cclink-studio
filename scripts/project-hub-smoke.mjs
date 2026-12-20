@@ -444,6 +444,8 @@ try {
         return new Response('', { status: 401 })
       const query = JSON.parse(init.body ?? '{}').query
       globalThis.boardCalls.push(query || String(input))
+      if (globalThis.syncGate) await globalThis.syncGate
+      if (globalThis.hubOffline) return new Response('', { status: 503 })
       const sha = 'd'.repeat(40)
       const ref = (title, oid) => ({
         defaultBranchRef: {
@@ -479,12 +481,47 @@ try {
   await rm(snapshotFile)
   await click('刷新')
   await hub.getByRole('alert').filter({ hasText: '请点击「同步」' }).waitFor()
+  assert.doesNotMatch(await hub.getByRole('alert').innerText(), /invoking remote method/)
   assert.equal(await card().count(), 2)
   assert.equal(await session.app.evaluate(() => globalThis.boardCalls.length), 3)
+  // Losing the cache and the network together must not leave the previous board marked online.
+  const lastSync = await hub.locator('footer time').innerText()
+  await session.app.evaluate(() => {
+    globalThis.hubOffline = true
+    globalThis.syncGate = new Promise((resolve) => {
+      globalThis.resumeSync = resolve
+    })
+  })
+  await sync().press('Enter')
+  try {
+    await sync().filter({ hasText: '同步中' }).waitFor()
+    assert.ok(await sync().isDisabled())
+    assert.ok(await hub.getByRole('button', { name: '刷新', exact: true }).isDisabled())
+    assert.ok(await session.page.locator('.hub-nav button[aria-label="刷新项目"]').isDisabled())
+    await sync().evaluate((button) => button.click())
+  } finally {
+    await session.app.evaluate(() => {
+      globalThis.resumeSync()
+      globalThis.syncGate = null
+    })
+  }
+  await hub.getByRole('alert').filter({ hasText: '503' }).waitFor()
+  assert.doesNotMatch(await hub.getByRole('alert').innerText(), /invoking remote method/)
+  assert.equal(await hub.locator('footer time').innerText(), lastSync)
+  assert.match(await hub.locator('footer').innerText(), /查看离线原因/)
+  await click('刷新')
+  await hub.getByRole('alert').filter({ hasText: '请点击「同步」' }).waitFor()
+  assert.match(await hub.locator('footer').innerText(), /查看离线原因/)
+  assert.equal(await session.app.evaluate(() => globalThis.boardCalls.length), 4)
+  await session.app.evaluate(() => {
+    globalThis.hubOffline = false
+  })
   await sync().click()
   await hub.locator('.hub-toolbar button[aria-label="刷新"]:enabled').waitFor()
+  assert.doesNotMatch(await hub.locator('footer').innerText(), /查看离线原因/)
+  assert.equal(await hub.getByRole('alert').count(), 0)
   const calls = await session.app.evaluate(() => globalThis.boardCalls)
-  assert.equal(calls.length, 6)
+  assert.equal(calls.length, 7)
   assert.ok(
     calls.every(
       (c) =>

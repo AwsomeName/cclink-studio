@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import type { HubAction, HubOverview } from '@shared/project-hub'
+import { offlineHubSnapshot, type HubAction, type HubOverview } from '@shared/project-hub'
 import { useUIStore } from '../../stores/ui-store'
 import { fileOwner, type SidebarMode, type FileTarget, type FileScope } from './hub-files'
 import { useAppPageStore } from '../../stores/app-page-store'
@@ -241,7 +241,16 @@ function useHubState(active: boolean) {
         setScope('auto')
       }
     } catch (e) {
-      if (id === request.current) setError(e instanceof Error ? e.message : String(e))
+      if (id !== request.current) return
+      const message = (e instanceof Error ? e.message : String(e)).replace(
+        /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/,
+        '',
+      )
+      if (action === 'sync' || (action === 'read' && data?.repository)) {
+        // With no usable cache the main process cannot return a replacement snapshot.
+        setData((current) => (current?.repository ? offlineHubSnapshot(current, message) : current))
+        setError('同步失败。' + message)
+      } else setError(message)
     } finally {
       if (id === request.current) setPending(null)
     }

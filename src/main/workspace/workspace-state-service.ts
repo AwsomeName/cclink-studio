@@ -7,6 +7,7 @@ import { githubTransport, HubReadError, readGithubBoard } from './project-hub-gi
 import { readHubCache, writeHubCache } from './project-hub-cache'
 import {
   hubRepo,
+  offlineHubSnapshot,
   type HubOverview,
   type HubAction,
   type HubImageInput,
@@ -1066,7 +1067,12 @@ export class WorkspaceStateService {
           typeof action === 'string' &&
           (action === 'read' || !active || sameSnapshot)
         )
-          return { ...previous, offline: true, issues: [message, ...previous.issues] }
+          return offlineHubSnapshot(previous, message)
+        // No usable disk copy. Keep the displayed version, but stop its online image reads.
+        if (typeof action === 'string' && active?.repository === repo) {
+          this.activeImage?.abort()
+          this.activeHub = offlineHubSnapshot(active, message)
+        }
         throw Error(message)
       }
       if (typeof action === 'object' && repo !== hubRepository) {
@@ -1098,6 +1104,7 @@ export class WorkspaceStateService {
     const source = this.activeHub
     if (
       !source ||
+      source.offline ||
       source.readAt !== readAt ||
       !source.paths.has(path) ||
       this.hubStop.signal.aborted

@@ -162,6 +162,15 @@ it('refreshes only from the bound cache, without auth or a fallback network read
   await writeHubCache(home.path, { ...cached, readAt: cached.readAt - 1 })
   await expect(refresh()).rejects.toThrow('版本不一致')
   await expect(service.requestHub('sync')).rejects.toThrow('GitHub CLI')
+  await expect(service.requestHub('sync')).rejects.toThrow('GitHub CLI')
+  await writeHubCache(home.path, cached)
+  const restored = await refresh()
+  expect(restored).toMatchObject({
+    offline: true,
+    readAt: cached.readAt,
+    revision: cached.revision,
+  })
+  expect(restored?.issues.filter((issue) => issue.includes('GitHub CLI'))).toHaveLength(1)
   await service.flush()
 })
 

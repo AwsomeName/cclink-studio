@@ -123,3 +123,15 @@ export interface HubOverview {
   offline?: boolean
   cliLogin?: string
 }
+
+/** Keep the last successful version and timestamp when the bound source goes offline. */
+export function offlineHubSnapshot<T extends Pick<HubOverview, 'issues'>>(
+  current: T,
+  message: string,
+) {
+  return {
+    ...current,
+    offline: true,
+    issues: [message, ...current.issues.filter((issue) => issue !== message)],
+  }
+}
