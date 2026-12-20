@@ -108,10 +108,10 @@ try {
   })
   page.on('pageerror', (e) => console.error('renderer:', e.message.slice(0, 300)))
   const click = async (name) => page.getByRole('button', { name, exact: true }).first().click()
-  await (await sidebarEntry(page, '产品设计')).click()
+  await (await sidebarEntry(page, '结构设计')).click()
   await click('打开 STEP ▾')
   await page.locator('.step-picker').getByText('试件 A.STP', { exact: false }).click()
-  await click('产品设计 · 修改副本')
+  await click('结构设计 · 修改副本')
   await page.locator('.part-edit-viewer canvas').waitFor()
   await click('测量 · 喇叭安装')
   const panel = page.locator('.speaker-fit')
@@ -491,7 +491,7 @@ try {
     const text = await readFile(join(tasks, (await readdir(tasks))[0]), 'utf8')
     assert(text.includes('实物试装 · 退回') && text.includes('T01'))
     await page
-      .getByRole('button', { name: '产品设计 · 修改副本', exact: true })
+      .getByRole('button', { name: '结构设计 · 修改副本', exact: true })
       .filter({ visible: true })
       .click()
     await page

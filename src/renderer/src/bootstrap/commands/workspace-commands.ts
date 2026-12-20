@@ -14,6 +14,17 @@ import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-
 
 export function createWorkspaceCommands(): Command[] {
   return [
+    ...(['production', 'longterm'] as const).map((panel) => ({
+      id: 'workspace.open-' + panel,
+      label: panel === 'production' ? '打开硬件生产' : '打开周期值守',
+      category: '工作空间',
+      enabled: () => useWorkspaceStore.getState().activeWorkspaceRef.kind === 'local',
+      action: () => {
+        if (useWorkspaceStore.getState().activeWorkspaceRef.kind !== 'local') return
+        useAppPageStore.getState().showWorkbench()
+        useUIStore.getState().showPanel(panel)
+      },
+    })),
     {
       id: 'workspace.web-affair-history',
       label: '查看历史网页事务',

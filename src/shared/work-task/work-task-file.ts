@@ -1,3 +1,4 @@
+import { customReview } from './custom-review'
 import { parseDocument, stringify } from 'yaml'
 import { z } from 'zod'
 
@@ -20,6 +21,7 @@ export const workTaskModes = [
   'publishing',
   'part-edit',
   'ai-video',
+  'custom',
 ] as const
 export type WorkTaskMode = (typeof workTaskModes)[number]
 
@@ -31,6 +33,7 @@ export const WORK_TASK_STATUS_LABEL: Record<WorkTaskStatus, string> = {
   dropped: '已放弃',
 }
 export const WORK_TASK_MODE_LABEL: Record<WorkTaskMode, string> = {
+  custom: '自定义工作',
   writing: '写作',
   'board-check': '板子检查',
   publishing: '文章发布',
@@ -120,6 +123,7 @@ export const workTaskProperties = z
     status: z.enum(workTaskStatuses),
     mode: z.enum(workTaskModes),
     assembly: stepAssembly.optional(),
+    custom: customReview.optional(),
     resources: z.array(resource).max(50).default([]),
     requirements: z.array(requirement).max(50).default([]),
     on_finish: z.enum(['confirm-then-commit', 'auto-commit']).default('confirm-then-commit'),
@@ -131,6 +135,13 @@ export const workTaskProperties = z
       .nullable()
       .optional(),
   })
+  .refine(
+    (p) =>
+      p.mode === 'custom'
+        ? !!p.custom && !p.resources.length && !p.assembly && p.on_finish === 'confirm-then-commit'
+        : !p.custom,
+    { message: '自定义工作与模板不匹配', path: ['custom'] },
+  )
   .refine(
     (p) => {
       if (!p.assembly) return true
@@ -263,6 +274,7 @@ function propertiesYaml(properties: WorkTaskProperties): string {
     status: properties.status,
     mode: properties.mode,
     resources: properties.resources,
+    ...(properties.custom ? { custom: properties.custom } : {}),
     ...(properties.assembly ? { assembly: properties.assembly } : {}),
     requirements: properties.requirements,
     on_finish: properties.on_finish,

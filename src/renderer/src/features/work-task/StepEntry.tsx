@@ -35,7 +35,7 @@ export function StepEntry({ path }: { path: string }) {
         }
       }}
     >
-      {busy ? '准备副本…' : '产品设计 · 修改副本'}
+      {busy ? '准备副本…' : '结构设计 · 修改副本'}
     </button>
   )
 }
@@ -91,7 +91,7 @@ export function StepPicker({
               ? '选已处于展开位置的镜框单件'
               : onSelect
                 ? '选已处于合盖位置的同坐标单件'
-                : '选文件预览，再点「产品设计 · 修改副本」'}
+                : '选文件预览，再点「结构设计 · 修改副本」'}
           </small>
           {folder !== root && (
             <button onClick={() => setFolder(folder.slice(0, folder.lastIndexOf('/')))}>

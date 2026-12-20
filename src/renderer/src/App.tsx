@@ -1,3 +1,4 @@
+import { attachRight, useReviewPanels } from './features/work-task/custom/mode-library'
 import { useWorkspaceMemory } from './features/workspace-open/use-workspace-memory'
 import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
 import { useStore } from 'zustand'
@@ -186,6 +187,7 @@ function MainLayout(): React.ReactElement {
       setTabLayout(activeTabId, 'focus')
   }
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
+  const reviewOwner = useReviewPanels((s) => s.owner)
   const spacePanel = useSpacePanel((s) => s.panel)
   const projectSettingsActive =
     !agentInCenter && activeTab?.type === 'settings' && activeTab.settingsSection === 'workspace'
@@ -689,11 +691,13 @@ function MainLayout(): React.ReactElement {
                 )}
               >
                 <HubAgent active={inHub}>
-                  {!inHub &&
-                  spacePanel &&
-                  (spacePanel.custom || activeTab?.settingsSection === 'personalization') &&
-                  activeWorkspaceRef.kind === 'local' &&
-                  activeWorkspaceRef.path === spacePanel.workspacePath ? (
+                  {!inHub && reviewOwner && activeTab?.id === reviewOwner ? (
+                    <div ref={attachRight} style={{ height: '100%', width: '100%', minWidth: 0 }} />
+                  ) : !inHub &&
+                    spacePanel &&
+                    (spacePanel.custom || activeTab?.settingsSection === 'personalization') &&
+                    activeWorkspaceRef.kind === 'local' &&
+                    activeWorkspaceRef.path === spacePanel.workspacePath ? (
                     <SpaceAgentPanel panel={spacePanel} />
                   ) : (
                     <AgentWorkspace />

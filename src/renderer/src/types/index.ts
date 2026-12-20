@@ -37,6 +37,7 @@ export type ActivityPanel =
   | 'writing'
   | 'product-shape'
   | 'longterm'
+  | 'custom-work'
   | 'owner'
   | 'cclink'
 
@@ -188,7 +189,9 @@ export interface Tab {
     /** Opened from a 工作模式 entry: the 做法 is fixed and the form does not offer others. */
     lockMode?: boolean
     /** A new 长期任务 instead of a 短工作. */
-    kind?: 'longterm'
+    kind?: 'longterm' | 'custom'
+    recipeId?: string
+    newReview?: boolean
   }
   /** Owner 事务 Tab：一件事务一个 Tab；没有 affairId 时是 Owner 首页（新建、列表、设置）。 */
   /** Owner workbench Tab: one affair, one Owner's board (ownerId), or Owner's home views. */

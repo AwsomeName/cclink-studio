@@ -31,7 +31,13 @@ beforeEach(() => {
   )
   vi.stubGlobal('cclinkStudio', {
     workTask: {
-      list: async () => ({ success: true, data: [{ mode: 'publishing', status: 'waiting' }] }),
+      list: async () => ({
+        success: true,
+        data: [
+          { mode: 'publishing', status: 'waiting' },
+          { mode: 'board-check', status: 'waiting' },
+        ],
+      }),
       onChanged: () => () => {},
     },
     scheduledTasks: {
@@ -90,6 +96,25 @@ describe('ActivityBar', () => {
     for (const label of ['网页事务', '浏览器'])
       expect(document.querySelector(`.activity-popup [aria-label="${label}"]`)).toBeNull()
     for (const label of ['终端记录', '数据源', '网站与账号']) expect(button(label)).toBeTruthy()
+  })
+  it('keeps legacy panels and their badges out of the menu, even after restoring a project', async () => {
+    const previous = useUIStore.getState()
+    try {
+      useUIStore.setState({ activePanel: 'production', hiddenWorkModes: ['production', 'writing'] })
+      await act(async () => root.render(<ActivityBar />))
+      expect(button('工作模式').textContent).toContain('1 待确认')
+      click(button('工作模式'))
+      expect(button('周期值守')).toBeNull()
+      expect(button('硬件生产')).toBeNull()
+      expect(button('产品设计')).toBeNull()
+      expect(button('写作').closest('details')).toBeTruthy()
+      click(button('结构设计'))
+      expect(useUIStore.getState().activePanel).toBe('product-shape')
+      act(() => useUIStore.setState({ activePanel: 'longterm' }))
+      expect(button('工作模式')).toBeTruthy()
+    } finally {
+      act(() => useUIStore.setState(previous))
+    }
   })
   it.each(['files', 'workspace-home'] as const)(
     'renders progress selection with %s open',

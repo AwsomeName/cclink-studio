@@ -136,13 +136,13 @@ export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
   agentPanelModeSource: 'system' as AgentPanelModeSource,
 }
 
-/** 工作模式里可以收起的做法入口（周期值守和 Owner 常驻）。 */
+/** 工作模式里可以收起的做法入口。 */
 export const HIDEABLE_WORK_MODES = new Set<ActivityPanel>([
   'writing',
   'article-publishing',
   'video-creation',
   'product-shape',
-  'production',
+  'production', // 保留旧项目的折叠偏好。
 ])
 
 const UI_STORAGE_KEY = 'cclink-studio-ui-state'
@@ -164,6 +164,7 @@ const VISIBLE_ACTIVITY_PANELS = new Set<ActivityPanel>([
   'writing',
   'product-shape',
   'longterm',
+  'custom-work',
   'owner',
   'affairs',
   'article-publishing',

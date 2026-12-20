@@ -1,3 +1,4 @@
+import { CustomWorkbench } from './custom/CustomWorkbench'
 import { benchTag } from '@shared/cad/cable-bench'
 import { gitStep } from './git-step'
 import { lastFit, savedSteps } from '@shared/cad/speaker-fit'
@@ -64,6 +65,7 @@ function diffBody(content: string): string[] {
 }
 
 export function WorkTaskView({ tab }: { tab: Tab }): React.ReactElement {
+  if (!tab.filePath && tab.workTaskDraft?.kind === 'custom') return <CustomWorkbench tab={tab} />
   if (!tab.filePath)
     return tab.workTaskDraft?.kind === 'longterm' ? (
       <NewLongtermForm tab={tab} />
@@ -175,7 +177,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
 
   // Assembly setup opens a bound draft. Tab changes restore its session without sending a run.
   useEffect(() => {
-    if (!properties || !isActive) return
+    if (!properties || !isActive || properties.custom) return
     const assembly = properties.assembly
     const current = () => {
       const ref = useWorkspaceStore.getState().activeWorkspaceRef
@@ -415,6 +417,8 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
       </div>
     )
 
+  if (properties.custom)
+    return <CustomWorkbench key={properties.id} tab={tab} snapshot={snapshot} />
   const activeResource = resources.find((item) => item.path === resource) ?? null
   const resourcePath =
     activeResource && root ? `${root.replace(/\/+$/, '')}/${activeResource.path}` : null
@@ -486,7 +490,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
         <StatusDot status={status} />
         <h2 title={snapshot.relativePath}>{properties.title}</h2>
         <span className="work-task-chip">
-          {properties.assembly ? '产品设计' : WORK_TASK_MODE_LABEL[properties.mode]}
+          {properties.assembly ? '结构设计' : WORK_TASK_MODE_LABEL[properties.mode]}
         </span>
         <span className={`work-task-chip work-task-status-${status}`} role="status">
           {isPart ? 'AI 工作 · ' : ''}

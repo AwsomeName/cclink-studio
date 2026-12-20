@@ -6,7 +6,7 @@ export async function sidebarEntry(page, name) {
     .getByRole('button', { name, exact: true })
     .and(page.locator(':not(.activity-mode)'))
   if (await direct.isVisible()) return direct
-  const mode = ['写作', '文章发布', '视频创作', '产品设计', '硬件生产', '周期值守'].includes(name)
+  const mode = ['写作', '文章发布', '视频创作', '结构设计', '新建工作模式'].includes(name)
   const trigger = bar.locator(mode ? '.activity-mode' : '.activity-more')
   if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
   const popup = page.locator('.activity-popup')
@@ -18,9 +18,13 @@ export async function sidebarEntry(page, name) {
   return entry
 }
 
-export async function openAffairHistory(page) {
+export async function openPanelCommand(page, label) {
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+P' : 'Control+Shift+P')
-  await page.getByPlaceholder('输入命令...').fill('查看历史网页事务')
-  await page.locator('.command-palette-item').filter({ hasText: '查看历史网页事务' }).click()
+  await page.getByPlaceholder('输入命令...').fill(label)
+  await page.locator('.command-palette-item').filter({ hasText: label }).click()
+}
+
+export async function openAffairHistory(page) {
+  await openPanelCommand(page, '查看历史网页事务')
   await page.locator('.activity-panel[data-panel="affairs"]').waitFor()
 }

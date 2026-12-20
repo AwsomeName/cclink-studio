@@ -6,7 +6,7 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { makeHome } from './diary-acceptance-lib.mjs'
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
+import { openPanelCommand, sidebarEntry } from './sidebar-entry-lib.mjs'
 
 await mkdir('.cache', { recursive: true })
 const root = await mkdtemp(resolve('.cache/work-task-status-'))
@@ -163,7 +163,7 @@ try {
     return result.duty
   }
   const duty = await checkWorkNotifications('深层周期检查')
-  await (await sidebarEntry(page, '周期值守')).click()
+  await openPanelCommand(page, '打开周期值守')
   await page
     .locator('.work-task-sidebar[aria-label="周期值守"]')
     .getByText('深层周期检查')

@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { chromium } from 'playwright-core'
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
+import { openPanelCommand } from './sidebar-entry-lib.mjs'
 import { createSmokeRuntime } from './smoke-runtime.mjs'
 import { createFromTabMenu } from './tab-create-menu.mjs'
 
@@ -1510,18 +1510,15 @@ async function main() {
       { timeout: 5_000 },
     )
     const afterReset = await page.evaluate(async () => window.cclinkStudio.settings.getAll())
-    const {
-      keybindingOverrides: _beforeBindings,
-      macShortcutLayout: _beforeLayout,
-      macShortcutBackup: _beforeBackup,
-      ...beforeOtherSettings
-    } = beforeReset
-    const {
-      keybindingOverrides: _afterBindings,
-      macShortcutLayout: _afterLayout,
-      macShortcutBackup: _afterBackup,
-      ...afterOtherSettings
-    } = afterReset
+    const otherSettings = (settings) => {
+      const copy = { ...settings }
+      delete copy.keybindingOverrides
+      delete copy.macShortcutLayout
+      delete copy.macShortcutBackup
+      return copy
+    }
+    const beforeOtherSettings = otherSettings(beforeReset)
+    const afterOtherSettings = otherSettings(afterReset)
     assert(
       JSON.stringify(beforeOtherSettings) === JSON.stringify(afterOtherSettings),
       'restoring shortcut defaults changed unrelated settings',
@@ -1754,8 +1751,7 @@ async function main() {
     }
 
     await showProjectNavigation(page)
-    const hardwareEntry = await sidebarEntry(page, '硬件生产')
-    await hardwareEntry.click()
+    await openPanelCommand(page, '打开硬件生产')
     const production = page.locator('[data-context-target="production"]').first()
     await production.waitFor({ timeout: 15_000 })
     await verifyMouseAndKeyboardMenu(production, 'production.scan', 'production.copy-status')

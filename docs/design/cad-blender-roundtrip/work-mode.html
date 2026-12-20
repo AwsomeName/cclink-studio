@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CCLink Studio · 产品设计工作模式</title>
+<title>CCLink Studio · 结构设计工作模式</title>
 <style>
 html{color-scheme:light dark;background:light-dark(#e8ebef,#121416)}
 body{max-width:1250px;margin:0 auto;padding:clamp(3px,1.3vw,22px)}
@@ -11,7 +11,7 @@ button:enabled{cursor:pointer}
 </style>
 </head>
 <body>
-<div id="eyewear-work" lang="zh-CN" aria-label="Studio 产品设计工作模式">
+<div id="eyewear-work" lang="zh-CN" aria-label="Studio 结构设计工作模式">
 <style>
 #eyewear-work{color-scheme:light dark;--paper:light-dark(#fff,#1e1e1e);--side:light-dark(#f7f8fa,#252526);--panel:light-dark(#fcfcfd,#1b1e22);--top:light-dark(#f2f3f5,#303030);--line:light-dark(#dce0e6,#414144);--soft:light-dark(#e8ebf0,#37373b);--fg:light-dark(#202632,#e8e9ec);--dim:light-dark(#606b7a,#abb0bb);--hot:light-dark(#0069bd,#70baff);--wash:light-dark(#e2effe,#1b405e);--cta:light-dark(#086bc0,#1f72b8);--on:light-dark(#fff,#fff);--ok:light-dark(#057455,#68d6ab);--warn:light-dark(#a44b06,#ffbe70);--ground:light-dark(#edf1f7,#272c34);--rule:light-dark(#e0e6ef,#323840);--status:light-dark(#066eb9,#075d9c);--ui:13px;--left:198px;--right:242px;container:bench/inline-size;background:var(--paper);color:var(--fg);border:1px solid var(--line);border-radius:11px;overflow:clip;font:var(--ui)/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;text-align:left;font-variant-numeric:tabular-nums}
 #eyewear-work *{box-sizing:border-box;min-width:0}
@@ -276,19 +276,19 @@ function tree(j){
 }
 function sidebar(){
  if(d.stage){
- el.sidebar.innerHTML=B('cancel','取消配置','back','back')+'<div class="block stack"><strong>产品设计 · 配置</strong>'+steps(Object.values(stages),Object.keys(stages).indexOf(d.stage))+'</div><div class="divider"></div>'+(d.stage==='files'?projectTree():'<div class="block stack">'+tree(d.pending)+dim(size()?'沿用智能眼镜 V'+size()+' 的装配':d.source?'来源 · 总装/智能眼镜.step':'来源 · 外壳结构/')+'</div>')
+ el.sidebar.innerHTML=B('cancel','取消配置','back','back')+'<div class="block stack"><strong>结构设计 · 配置</strong>'+steps(Object.values(stages),Object.keys(stages).indexOf(d.stage))+'</div><div class="divider"></div>'+(d.stage==='files'?projectTree():'<div class="block stack">'+tree(d.pending)+dim(size()?'沿用智能眼镜 V'+size()+' 的装配':d.source?'来源 · 总装/智能眼镜.step':'来源 · 外壳结构/')+'</div>')
  return
  }
  if(!job&&d.browsing){
- el.sidebar.innerHTML=B('unbrowse','项目导航','back','back')+projectTree(true)+'<div class="block stack">'+dim('已勾选的文件用于智能眼镜 V1。')+B('activate','继续产品设计','outline')+'</div>'
+ el.sidebar.innerHTML=B('unbrowse','项目导航','back','back')+projectTree(true)+'<div class="block stack">'+dim('已勾选的文件用于智能眼镜 V1。')+B('activate','继续结构设计','outline')+'</div>'
  return
  }
  if(!job){
  const inert=(n,i)=>'<div class="navItem inert">'+ico(i)+n+'</div>'
- el.sidebar.innerHTML='<div class="stack navigation">'+B('home','项目首页','navItem','home',true)+B('browse','项目文件','navItem','folder')+inert('会话','chat')+'<div class="divider"></div>'+B('menu','工作模式<span class="grow"></span>'+ico('down'),'navItem','task',d.menu)+(d.menu?'<div class="menu stack">'+inert('写作','edit')+inert('文章发布','file')+inert('视频创作','video')+B('activate','产品设计<span class="grow"></span>'+ico('right'),'navItem hot','cube')+inert('硬件生产','chip')+inert('周期值守','clock')+'</div>':'')+'</div>'+(size()?'<div class="block wide"><b>产品设计</b>'+B('new','新工作','flat txt','plus')+'</div>'+workRows():'')
+ el.sidebar.innerHTML='<div class="stack navigation">'+B('home','项目首页','navItem','home',true)+B('browse','项目文件','navItem','folder')+inert('会话','chat')+'<div class="divider"></div>'+B('menu','工作模式<span class="grow"></span>'+ico('down'),'navItem','task',d.menu)+(d.menu?'<div class="menu stack">'+inert('写作','edit')+inert('文章发布','file')+inert('视频创作','video')+B('activate','结构设计<span class="grow"></span>'+ico('right'),'navItem hot','cube')+'</div>':'')+'</div>'+(size()?'<div class="block wide"><b>结构设计</b>'+B('new','新工作','flat txt','plus')+'</div>'+workRows():'')
  return
  }
- el.sidebar.innerHTML=B('home','项目导航','back','back')+'<div class="wide block"><strong>产品设计</strong>'+B('new','新工作','txt flat','plus')+'</div>'+workRows()+'<div class="library stack">'+wide('<b class="txt">'+taskCode(job)+' · 资源</b>','<small>'+status(job)+'</small>')+dim('智能眼镜　V'+job.ver+(job.saved?' → V'+job.saved:''))+tree(d.rev?null:job)+(d.rev?B('backWork','回到 '+taskCode(job),'outline','back'):B('detail','查看绑定与来源','outline tiny','join'))+B('product','产品版本 · 最新 V'+size(),'flat txt','clock',!!d.rev)+'</div>'
+ el.sidebar.innerHTML=B('home','项目导航','back','back')+'<div class="wide block"><strong>结构设计</strong>'+B('new','新工作','txt flat','plus')+'</div>'+workRows()+'<div class="library stack">'+wide('<b class="txt">'+taskCode(job)+' · 资源</b>','<small>'+status(job)+'</small>')+dim('智能眼镜　V'+job.ver+(job.saved?' → V'+job.saved:''))+tree(d.rev?null:job)+(d.rev?B('backWork','回到 '+taskCode(job),'outline','back'):B('detail','查看绑定与来源','outline tiny','join'))+B('product','产品版本 · 最新 V'+size(),'flat txt','clock',!!d.rev)+'</div>'
 }
 function tabs(){
  el.tabs.innerHTML=['h',...d.jobs.map((_,i)=>taskKey(i))].map((k,i)=>{
@@ -308,9 +308,9 @@ function display(header,footer,view=true){
  el.tip.textContent=!view?'示例文件预览':align()?'点定位标记':edit()?'形变放大示意':s.mode==='分解'?'分解仅改变显示':'单击选件 · 拖动旋转'
 }
 function home(){
- const action=size()?P('activate','继续 '+taskCode(d.jobs[+d.last.slice(1)]),'task'):P('activate','进入产品设计','cube')
+ const action=size()?P('activate','继续 '+taskCode(d.jobs[+d.last.slice(1)]),'task'):P('activate','进入结构设计','cube')
  display('<div class="intro stack"><small>当前项目　/　打样资料</small><h2>智能眼镜 · 第一轮试装</h2>'+dim('镜腿需要装下喇叭，同时保留铰链和内部定位。')+'</div>','<div class="stack bottom">'+wide(label('外壳结构　8 个 STEP','folder'),action)+dim('项目示意图 · 原件只读')+'</div>',false)
- chat('项目会话','<div class="bubble">把镜腿里的喇叭装好，外面也要顺一点。</div><h3>'+(size()?'继续产品设计':'开始产品设计')+'</h3>'+(size()?dim('点击上方固定标签或左侧工作名称，恢复对应的模型和会话。')+O('new','新建工作','plus'):steps(['选「工作模式 → 产品设计」','从项目文件选 STEP','核对装配，指定修改范围','开始工作，固定工作标签','让 AI 修改并保存新版'],0))+spacer+dim('每项工作都有自己的零件范围和会话。'),'模拟')
+ chat('项目会话','<div class="bubble">把镜腿里的喇叭装好，外面也要顺一点。</div><h3>'+(size()?'继续结构设计':'开始结构设计')+'</h3>'+(size()?dim('点击上方固定标签或左侧工作名称，恢复对应的模型和会话。')+O('new','新建工作','plus'):steps(['选「工作模式 → 结构设计」','从项目文件选 STEP','核对装配，指定修改范围','开始工作，固定工作标签','让 AI 修改并保存新版'],0))+spacer+dim('每项工作都有自己的零件范围和会话。'),'模拟')
 }
 function imports(){
  const count=d.source?1:d.files.length,miss=[0,2,3].filter(i=>!d.files.includes(i))
@@ -318,7 +318,7 @@ function imports(){
  const footer='<div class="bottom stack">'+wide('<b>已选 '+count+' 个文件 · '+d.files.length+' 件</b>',firstBtn('assemble','下一步 · 核对装配',!!miss.length))+(count?dim(miss.length?'示例装配还需 '+miss.map(i=>parts[i]).join('、'):d.source?'沿用总装中的位置。':'下一步将右镜腿组装到前镜框。'):dim('只读引用项目中的 STEP 和 STP 文件。'))+'</div>'
  if(count)display('<div class="caption wide">'+label(title,'folder')+'<small>项目文件预览</small></div>',footer)
  else {
- display('<div class="intro stack"><small>产品设计　/　01</small><h2>从项目文件选择 STEP</h2>'+dim('勾选左侧「外壳结构」中的零件，或选择「总装」中的整机。')+'</div>',footer,false)
+ display('<div class="intro stack"><small>结构设计　/　01</small><h2>从项目文件选择 STEP</h2>'+dim('勾选左侧「外壳结构」中的零件，或选择「总装」中的整机。')+'</div>',footer,false)
  el.stage.hidden=true
  el.cap.innerHTML+='<div class="emptyFiles stack">'+ico('folder')+'<b>还没有选择文件</b><small>在左侧点「全选」可预览 8 个散件</small></div>'
  }
@@ -368,7 +368,7 @@ function draft(j){
  }).join('')
  const selectedInfo=selected?dim('在模型或左树点选零件。示例可改右镜腿壳或左镜腿。'):ok?O('target','把'+parts[s.id]+'设为修改件','edit'):dim('正在查看'+parts[s.id]+'，可在右侧核对只读参照。')
  const begin=firstBtn('begin','开始工作',!selected&&ok)
- display('<div class="caption wide"><b>配置产品设计</b><small>'+(size()?'沿用 V'+size():'开始时建立 V1')+'</small></div>', '<div class="bottom stack">'+wide('<b class="txt">修改件 · '+parts[j.target]+'</b>',begin)+selectedInfo+'<label class="stack">工作名称<input class="input" maxlength="22" data-field="name" value="'+esc(j.name)+'"></label><label class="stack">修改要求<textarea rows="2" maxlength="140" data-field="goal">'+esc(j.goal)+'</textarea></label>'+row(size()?'':B('prev','返回装配','flat txt','back'),B('cancel','取消配置','flat subtle'))+'</div>')
+ display('<div class="caption wide"><b>配置结构设计</b><small>'+(size()?'沿用 V'+size():'开始时建立 V1')+'</small></div>', '<div class="bottom stack">'+wide('<b class="txt">修改件 · '+parts[j.target]+'</b>',begin)+selectedInfo+'<label class="stack">工作名称<input class="input" maxlength="22" data-field="name" value="'+esc(j.name)+'"></label><label class="stack">修改要求<textarea rows="2" maxlength="140" data-field="goal">'+esc(j.goal)+'</textarea></label>'+row(size()?'':B('prev','返回装配','flat txt','back'),B('cancel','取消配置','flat subtle'))+'</div>')
  chat('工作配置','<h3>确认修改范围</h3>'+label('只改 '+parts[j.target]+' 副本','edit')+'<div class="divider"></div>'+stack(wide('<b>只读参照</b>','<small>已选 '+j.refs.length+' 件</small>'),choices)+dim('未勾选的零件只在整机中显示。')+spacer+'<div class="callout">点「开始工作」后，侧栏与唯一的工作标签绑定，右侧切换到本次会话。</div>','3 / 3')
 }
 const tabsUnder=['进度','详情','记录','原文']
@@ -420,7 +420,7 @@ function render(){
  else work(job)
  el.notice.hidden=!note&&!dialog
  el.notice.innerHTML=dialog?wide('清空这次模拟的工作和版本？',row(B('keep','保留','outline'),P('clear','重新开始'))):esc(note)
- el.status.innerHTML='<span>眼镜研发　·　'+(stages[d.stage]||(job?'产品设计':'项目导航'))+'</span><span>'+(job?taskCode(job)+'　'+(d.rev?'回看 V'+d.rev:role(s.id))+' · '+parts[s.id]:size()?'智能眼镜　最新 V'+size():'本地示例')+'</span>'
+ el.status.innerHTML='<span>眼镜研发　·　'+(stages[d.stage]||(job?'结构设计':'项目导航'))+'</span><span>'+(job?taskCode(job)+'　'+(d.rev?'回看 V'+d.rev:role(s.id))+' · '+parts[s.id]:size()?'智能眼镜　最新 V'+size():'本地示例')+'</span>'
  draw()
 }
 function select(i){
@@ -509,7 +509,7 @@ function act(a){
  else if(a==='finish'&&job.phase==='saved'){job.phase='done';job.events.push('完成工作 · 会话与资源转为只读');}
 
  else if(a.startsWith('pick')){
- if(!job&&!d.stage){note='从左侧「工作模式」选择「产品设计」。'}
+ if(!job&&!d.stage){note='从左侧「工作模式」选择「结构设计」。'}
  else select(+a.slice(4))
  }
  else if(a.startsWith('eye')){

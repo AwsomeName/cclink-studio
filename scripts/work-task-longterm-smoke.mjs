@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
+import { openPanelCommand, sidebarEntry } from './sidebar-entry-lib.mjs'
 // Real Electron acceptance for W1 短工作 · 写作 (ADR 0035): isolated Studio, real main process and
 // the real local Agent. It walks the six user acceptance steps (plus three follow-ups) of
 // docs/features/work-modes-development-plan.md through the UI.
@@ -137,17 +137,6 @@ function readTask(path) {
   return { text, status: text.match(/^status: (\w+)$/m)?.[1] ?? null }
 }
 
-async function waitStatus(path, wanted, timeout) {
-  const deadline = Date.now() + timeout
-  let last = null
-  while (Date.now() < deadline) {
-    last = readTask(path).status
-    if (wanted.includes(last)) return last
-    await sleep(1500)
-  }
-  throw new Error(`任务状态没有变成 ${wanted.join('/')}，最后是 ${last}`)
-}
-
 async function nav(name) {
   const already =
     name === '周期值守'
@@ -162,6 +151,7 @@ async function nav(name) {
       .catch(() => false)
   )
     return
+  if (name === '周期值守') return openPanelCommand(page, '打开周期值守')
   const button = await sidebarEntry(page, name)
   await button.click()
 }

@@ -93,7 +93,7 @@ try {
   page.setDefaultTimeout(linked || process.argv.includes('--outer-form') ? 120000 : 45000)
   page.on('pageerror', (e) => console.error('renderer:', e.message.slice(0, 300)))
   const click = async (name) => page.getByRole('button', { name, exact: true }).first().click()
-  await (await sidebarEntry(page, '产品设计')).click()
+  await (await sidebarEntry(page, '结构设计')).click()
   const setup = page.locator('.assembly-modal')
   const start = async (title, count = 2) => {
     await setup.getByLabel('工作名称').fill(title)
@@ -281,7 +281,7 @@ try {
       await page.getByText('基线 V2', { exact: true }).waitFor()
       console.log('PASS live CAD, approval, version readback and reuse')
     }
-    await click('新建产品设计')
+    await click('新建结构设计')
     await setup.getByLabel('八件总装.step').check()
     await click('预览整机')
     await setup.getByText('整机 · 8 件').waitFor()
@@ -303,7 +303,7 @@ try {
   }
   if (linked) {
     page.setDefaultTimeout(180000)
-    await click(linkedOnly ? '从项目文件选择 STEP' : '新建产品设计')
+    await click(linkedOnly ? '从项目文件选择 STEP' : '新建结构设计')
     await setup.getByLabel('曲面镜腿.step').check()
     await click('预览整机')
     await click('下一步 · 选择修改件')
