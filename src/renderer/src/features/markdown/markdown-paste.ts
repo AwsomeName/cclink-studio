@@ -20,7 +20,7 @@ function insertClipboardText(editor: Editor, text: string, literal: boolean): bo
     const block = hasMarkdownClipboardBlock(text)
     const inlineSyntax =
       (state.schema.nodes.inlineMath && text.includes('$')) ||
-      (state.schema.nodes.image && text.includes('!['))
+      (state.schema.nodes.image && (text.includes('![') || /<img\s/i.test(text)))
     if (analysis.safeToEdit && (block || inlineSyntax)) {
       const json = parseMarkdownEditorDocument(editor, text)
       const doc = state.schema.nodeFromJSON(json)

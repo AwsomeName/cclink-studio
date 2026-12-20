@@ -14,7 +14,7 @@ describe('planMarkdownImageAttachments', () => {
   it('finds both image forms in order and resolves them beside the document', () => {
     expect(
       markdownImageDestinations(
-        '![甲](1125.assets/a.png "t") 文字 <img src="1125.assets/b.png" alt="乙" width="160">',
+        '![甲](1125.assets/a.png "t") 文字 <img src="1125.assets/b.png" alt="乙" title="&quot;原图&quot;" width="160">',
       ),
     ).toEqual(['1125.assets/a.png', '1125.assets/b.png'])
   })

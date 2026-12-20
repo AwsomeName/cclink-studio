@@ -1,4 +1,10 @@
 import { decodeMarkdownPath, splitMarkdownDestinationSuffix } from '@shared/markdown-document'
+import { formatMarkdownSizedImage, MIN_MARKDOWN_IMAGE_WIDTH } from '@shared/markdown-sized-image'
+
+export function imageWidthAttribute(value: unknown): number | null {
+  const width = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(width) && width >= MIN_MARKDOWN_IMAGE_WIDTH ? Math.round(width) : null
+}
 
 /** Absolute local path (or unchanged network/data URL) for an image reference in a document. */
 export function resolveMarkdownImageSource(source: string, documentPath?: string): string {
@@ -21,6 +27,14 @@ export function resolveMarkdownImageSource(source: string, documentPath?: string
 
 export function formatMarkdownImageReference(attrs: Record<string, unknown>): string {
   const source = String(attrs.markdownSrc ?? attrs.src ?? '')
+  const width = imageWidthAttribute(attrs.width)
+  if (width)
+    return formatMarkdownSizedImage({
+      src: source,
+      alt: String(attrs.alt ?? ''),
+      width,
+      title: attrs.title == null ? undefined : String(attrs.title),
+    })
   const destination = /[\s()<>]/.test(source)
     ? '<' + source.replace(/[<>\\]/g, '\\$&') + '>'
     : source

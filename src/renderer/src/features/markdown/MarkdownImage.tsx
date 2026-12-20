@@ -7,10 +7,13 @@ import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import {
   MAX_MARKDOWN_IMAGE_WIDTH,
   MIN_MARKDOWN_IMAGE_WIDTH,
-  formatMarkdownSizedImage,
   matchMarkdownSizedImageAtStart,
 } from '@shared/markdown-sized-image'
-import { formatMarkdownImageReference, resolveMarkdownImageSource } from './markdown-image-source'
+import {
+  imageWidthAttribute,
+  formatMarkdownImageReference,
+  resolveMarkdownImageSource,
+} from './markdown-image-source'
 import {
   MARKDOWN_IMAGE_VIEWPORT_MARGIN,
   formatImageSize,
@@ -64,13 +67,6 @@ export const MarkdownImage = Image.extend<MarkdownImageOptions>({
   },
 
   renderMarkdown(node) {
-    const source = String(node.attrs?.markdownSrc ?? node.attrs?.src ?? '')
-    const width = imageWidthAttribute(node.attrs?.width)
-    // A display width is the one thing plain image syntax cannot hold; only then use the strict
-    // `<img src alt width>` form (a title, if any, is dropped from that form by design).
-    if (width) {
-      return formatMarkdownSizedImage({ src: source, alt: String(node.attrs?.alt ?? ''), width })
-    }
     return formatMarkdownImageReference(node.attrs ?? {})
   },
 
@@ -121,21 +117,17 @@ export const MarkdownInlineImage = MarkdownImage.extend({
   },
 })
 
-export function imageWidthAttribute(value: unknown): number | null {
-  const width = typeof value === 'number' ? value : Number(value)
-  return Number.isFinite(width) && width >= MIN_MARKDOWN_IMAGE_WIDTH ? Math.round(width) : null
-}
-
 function sizedImageNode(
   token: object,
   createNode: (type: string, attrs?: Record<string, unknown>) => unknown,
 ) {
-  const fields = token as { src?: unknown; alt?: unknown; width?: unknown }
+  const fields = token as { src?: unknown; alt?: unknown; title?: unknown; width?: unknown }
   const source = String(fields.src ?? '')
   return createNode('image', {
     src: source,
     markdownSrc: source,
     alt: String(fields.alt ?? '') || null,
+    title: fields.title ?? null,
     width: imageWidthAttribute(fields.width),
   })
 }
@@ -147,7 +139,12 @@ const MarkdownSizedImageBlockSyntax = Extension.create({
   markdownTokenizer: {
     name: 'cclinkSizedImageBlock',
     level: 'block',
-    start: (src: string) => src.search(/^ {0,3}<img\s/im),
+    // Marked probes the remaining paragraph *after* its first character. Only a real
+    // newline can start another block, otherwise "字 <img ...>" splits mid-sentence.
+    start: (src: string) => {
+      const newline = src.search(/\n {0,3}<img\s/i)
+      return newline < 0 ? -1 : newline + 1
+    },
     tokenize(src: string) {
       const indent = /^ {0,3}/.exec(src)?.[0] ?? ''
       const image = matchMarkdownSizedImageAtStart(src.slice(indent.length))
@@ -160,6 +157,7 @@ const MarkdownSizedImageBlockSyntax = Extension.create({
         raw: indent + image.raw + lineEnd[0],
         src: image.src,
         alt: image.alt,
+        title: image.title,
         width: image.width,
       }
     },
@@ -183,6 +181,7 @@ const MarkdownSizedImageInlineSyntax = Extension.create({
         raw: image.raw,
         src: image.src,
         alt: image.alt,
+        title: image.title,
         width: image.width,
       }
     },

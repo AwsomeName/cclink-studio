@@ -1,3 +1,5 @@
+import { encodeMarkdownImageAttribute, maskMarkdownSizedImages } from './markdown-sized-image'
+
 export const CCLINK_MARKDOWN_DOCUMENT_FORMAT = 'cclink-markdown-document'
 export const CCLINK_MARKDOWN_DOCUMENT_VERSION = 1
 
@@ -11,6 +13,7 @@ export interface MarkdownDestination {
   start: number
   end: number
   image: boolean
+  sizedImage?: boolean
 }
 
 const METADATA_LINE =
@@ -78,9 +81,18 @@ export function withCclinkMarkdownMetadata(source: string, documentPath: string)
 }
 
 export function collectMarkdownDestinations(source: string): MarkdownDestination[] {
-  const masked = maskMarkdownCode(stripCclinkMarkdownMetadata(source))
-  const bodyOffset = source.length - stripCclinkMarkdownMetadata(source).length
+  const body = stripCclinkMarkdownMetadata(source)
+  const bodyOffset = source.length - body.length
   const destinations: MarkdownDestination[] = []
+  const masked = maskMarkdownSizedImages(maskMarkdownCode(body), (value, start, end) => {
+    destinations.push({
+      value,
+      start: bodyOffset + start,
+      end: bodyOffset + end,
+      image: true,
+      sizedImage: true,
+    })
+  })
   const inline = /(!?\[[^\]\n]*]\(\s*)(?:<([^>\n]+)>|([^\s)\n]+))/g
   const definitions = /(^|\n)( {0,3}\[[^\]\n]+]:\s*)(?:<([^>\n]+)>|([^\s\n]+))/g
 
@@ -121,7 +133,10 @@ export function rewriteMarkdownDestinations(
     .sort((left, right) => right.start - left.start)
   let result = source
   for (const replacement of replacements) {
-    result = `${result.slice(0, replacement.start)}${replacement.next}${result.slice(replacement.end)}`
+    const next = replacement.sizedImage
+      ? encodeMarkdownImageAttribute(replacement.next)
+      : replacement.next
+    result = `${result.slice(0, replacement.start)}${next}${result.slice(replacement.end)}`
   }
   return result
 }

@@ -116,7 +116,7 @@ const SOURCE = [
   '',
 ].join('\n')
 const upper = '<img src="doc.assets/a.png" alt="旧图 A" width="208">'
-const lower = '<img src="doc.assets/b.png" alt="旧图 B" width="164">'
+const lower = '<img src="doc.assets/b.png" alt="旧图 B" title="保留标题" width="164">'
 const third = '<img src="doc.assets/a.png" alt="旧图 C" width="124">'
 await writeFile(
   join(workspace, 'doc.md'),
@@ -291,12 +291,13 @@ async function checkImageDrag() {
     JSON.stringify(reopened) === JSON.stringify(right) &&
       reopened[0].width === 208 &&
       reopened[1].width === 164 &&
+      (await img('B').getAttribute('title')) === '保留标题' &&
       reopened[0].x < reopened[1].x &&
       reopened[0].y === reopened[1].y &&
       (await editor().locator('p .markdown-image-caption:visible').count()) === 2 &&
       (await sha(join(workspace, 'doc.assets', 'a.png'))) === hashA &&
       (await sha(join(workspace, 'doc.assets', 'b.png'))) === hashB,
-    '重启后保持并排、图注和原宽度，原文件未改动',
+    '重启后保持并排、图注、标题和原宽度，原文件未改动',
     { reopened },
   )
   await drag('left')

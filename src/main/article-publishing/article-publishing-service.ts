@@ -3128,7 +3128,8 @@ export class ArticlePublishingService {
 
 function collectImageReferences(markdown: string): ImageReference[] {
   const references: ImageReference[] = collectMarkdownDestinations(markdown)
-    .filter((destination) => destination.image)
+    // The HTML pass below records the whole tag and its alt, including width-adjusted images.
+    .filter((destination) => destination.image && !destination.sizedImage)
     .map((destination) => ({
       destination: destination.value,
       start: destination.start,

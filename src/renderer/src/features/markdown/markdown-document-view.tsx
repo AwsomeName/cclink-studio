@@ -15,7 +15,7 @@ import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
-import { Table } from '@tiptap/extension-table'
+import { Table, renderTableToMarkdown } from '@tiptap/extension-table'
 import { TableRow } from '@tiptap/extension-table-row'
 import { TableCell } from '@tiptap/extension-table-cell'
 import { TableHeader } from '@tiptap/extension-table-header'
@@ -28,6 +28,16 @@ import { MarkdownCellBreak } from './markdown-table-breaks'
 import { MarkdownLiteralBlock } from './markdown-literal-block'
 
 const lowlight = createLowlight(common)
+
+// Escape literal pipes while rendering each cell, before Tiptap adds column separators.
+const MarkdownTable = Table.extend({
+  renderMarkdown(node, helpers) {
+    return renderTableToMarkdown(node, {
+      ...helpers,
+      renderChildren: (...args) => helpers.renderChildren(...args).replaceAll('|', '\\|'),
+    })
+  },
+})
 
 // A document using scoped resources must never let Chromium follow a file path.
 const DocumentLink = Link.extend({
@@ -78,7 +88,7 @@ export function markdownDocumentExtensions(
     TaskItem.configure({ nested: true }),
     // Markdown has no column widths: a dragged width is remembered by Studio on this machine
     // for this document and never written to the file (design D1, revised 2026-11-26).
-    Table.configure({ resizable: !resources, cellMinWidth: 48 }),
+    MarkdownTable.configure({ resizable: !resources, cellMinWidth: 48 }),
     TableRow,
     TableCell,
     TableHeader,

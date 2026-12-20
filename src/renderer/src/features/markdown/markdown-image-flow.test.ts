@@ -57,6 +57,19 @@ afterEach(() => {
 })
 
 describe('Markdown image flow', () => {
+  it('keeps the title through resize, drag, reopen and clearing the width', () => {
+    load('![甲](a.png "春 & 秋")\n\n' + sized)
+    editor.view.dispatch(editor.state.tr.setNodeAttribute(imagePosition(0), 'width', 208))
+    const tag = '<img src="a.png" alt="甲" title="春 &amp; 秋" width="208">'
+    expect(reopen().trim()).toBe(tag + '\n\n' + sized)
+    expect(editor.state.doc.nodeAt(imagePosition(0))?.attrs.title).toBe('春 & 秋')
+    const transaction = moveMarkdownImage(editor.state, imagePosition(0), imagePosition(1), true)
+    editor.view.dispatch(transaction!)
+    expect(reopen().trim()).toBe(sized + tag)
+    editor.view.dispatch(editor.state.tr.setNodeAttribute(imagePosition(1), 'width', null))
+    expect(reopen().trim()).toBe(sized + '![甲](a.png "春 & 秋")')
+  })
+
   it.each([plain + plain, plain + ' ' + sized, sized + plain, sized + sized, sized + ' ' + sized])(
     'retains one image paragraph on reopen: %s',
     (source) => {

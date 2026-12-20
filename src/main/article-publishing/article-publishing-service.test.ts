@@ -1258,7 +1258,7 @@ describe('ArticlePublishingService', () => {
       '',
       '![图一](./assets/a.png)',
       '![重复图][same]',
-      '<img src="./assets/b.webp" alt="图二">',
+      '<img src="./assets/b.webp" alt="图二" width="160">',
       '',
       '[same]: ./assets/a.png',
     ].join('\n')
@@ -1305,6 +1305,9 @@ describe('ArticlePublishingService', () => {
     expect(
       result.data.assets.find((asset) => asset.displayPath === 'assets/a.png')?.occurrences,
     ).toHaveLength(2)
+    expect(
+      result.data.assets.find((asset) => asset.displayPath === 'assets/b.webp')?.occurrences,
+    ).toHaveLength(1)
     expect(
       result.data.assets.find((asset) => asset.displayPath === 'assets/b.webp')?.occurrences[0].alt,
     ).toBe('图二')
