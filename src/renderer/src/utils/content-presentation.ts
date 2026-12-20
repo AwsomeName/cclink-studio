@@ -24,7 +24,7 @@ export function contentPresentation(tab: Tab): {
     const document = { id: format, label: html ? '网页预览' : remote ? '正文预览' : '正文编辑' }
     const source = { id: 'source', label: html ? 'HTML 源码' : 'Markdown 源码' }
     const showSource = remote
-      ? tab.remoteFile?.line || tab.editorPresentation === 'source'
+      ? (html && tab.remoteFile?.line) || tab.editorPresentation === 'source'
       : editor && (html || tab.editorPresentation === 'source')
     return {
       label: html ? '网页' : 'Markdown',

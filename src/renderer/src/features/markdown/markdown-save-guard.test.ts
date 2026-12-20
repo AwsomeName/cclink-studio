@@ -94,12 +94,14 @@ describe('inspectMarkdownEditorBeforeSave', () => {
     )
   })
 
-  it('retains independent syntax errors, genuine code fences and inline code', () => {
+  it('isolates footnotes and retains genuine code fences and inline code', () => {
     const raw = '<!--保持-->'
     const source = ['```cclink-preserved-html', '0', '```', '', raw, '', '`<br>`'].join('\n')
     editor.commands.setContent(parseMarkdownEditorDocument(editor, source))
     expect(inspectMarkdownEditorBeforeSave(editor, source).markdown).toBe(source)
-    expect(analyzeEditableMarkdown(source + '\n\n[^1]: 脚注').safeToEdit).toBe(false)
+    const note = source + '\n\n[^1]: 脚注'
+    expect(analyzeEditableMarkdown(note).safeToEdit).toBe(true)
+    expect(analyzeEditableMarkdown(note, source).safeToSave).toBe(false)
   })
 
   it('accepts empty ordered and task placeholders after hydration', () => {
@@ -160,4 +162,74 @@ describe('inspectMarkdownEditorBeforeSave', () => {
       }),
     )
   })
+})
+
+it('keeps neighboring Markdown editable when one paragraph throws and refuses a lossy save', async () => {
+  const { editableMarkdownDocument } = await import('./markdown-editor-document')
+  const source = '# 标题\n\n失败片段\n\n- [ ] 继续'
+  const parse = editor.markdown!.parse.bind(editor.markdown)
+  vi.spyOn(editor.markdown!, 'parse').mockImplementation((text) => {
+    if (text.includes('失败片段')) throw Error('fixture')
+    return parse(text)
+  })
+  const { doc, diagnostics } = editableMarkdownDocument(editor, source)
+  expect(doc.content?.map((n) => n.type)).toEqual(['heading', 'markdownLiteralBlock', 'taskList'])
+  expect(diagnostics).toMatchObject([{ startLine: 3, endLine: 3 }])
+  editor.commands.setContent(doc, { emitUpdate: false })
+  editor.view.dispatch(editor.state.tr.insertText('新增', 1))
+  const check = inspectMarkdownEditorBeforeSave(editor, source)
+  expect(check.markdown).toBe(source.replace('标题', '新增标题'))
+  expect(check.safeToSave).toBe(false)
+})
+
+it('preserves directive markers, frontmatter, code fences and line endings on unrelated edits', () => {
+  const text = [
+    '---',
+    'title: "A"  ',
+    '---',
+    '',
+    ':::note',
+    '',
+    '# 进度',
+    '',
+    ':::',
+    '',
+    '~~~md',
+    '[^x]: fenced',
+    '~~~',
+    '',
+    '[^x]: note  ',
+  ].join('\r\n')
+  editor.commands.setContent(parseMarkdownEditorDocument(editor, text), { emitUpdate: false })
+  expect(editor.getJSON().content?.map((n) => n.type)).toEqual([
+    'markdownLiteralBlock',
+    'markdownLiteralBlock',
+    'heading',
+    'markdownLiteralBlock',
+    'codeBlock',
+    'markdownLiteralBlock',
+  ])
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name === 'heading')
+      editor.view.dispatch(editor.state.tr.insertText('更新', pos + 1))
+  })
+  const inspection = inspectMarkdownEditorBeforeSave(editor, text)
+  expect(inspection.safeToSave).toBe(true)
+  expect(inspection.markdown).toBe(text.replace('进度', '更新进度'))
+  expect(analyzeEditableMarkdown(text, text.replace('note  ', 'note')).safeToSave).toBe(false)
+})
+
+it('renders a plan between two horizontal rules as editable Markdown, not metadata', async () => {
+  const { editableMarkdownDocument } = await import('./markdown-editor-document')
+  const source = ['---', '', '# 本周计划', '', '- [ ] 测试首板', '', '---', '', '记录'].join('\n')
+  const { doc } = editableMarkdownDocument(editor, source)
+  expect(doc.content?.map((n) => n.type)).toEqual([
+    'horizontalRule',
+    'heading',
+    'taskList',
+    'horizontalRule',
+    'paragraph',
+  ])
+  editor.commands.setContent(doc, { emitUpdate: false })
+  expect(inspectMarkdownEditorBeforeSave(editor, source).markdown).toBe(source)
 })

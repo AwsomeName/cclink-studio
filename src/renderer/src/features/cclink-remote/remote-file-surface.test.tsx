@@ -194,7 +194,7 @@ async function checkTextTab(
     api: {
       documentPreview: ReturnType<typeof vi.fn>
       preview: ReturnType<typeof vi.fn>
-      navigate: (line: number) => Promise<void>
+      navigate: (line: number, mode?: Tab['editorPresentation']) => Promise<void>
     },
   ) => void,
 ) {
@@ -279,16 +279,19 @@ async function checkTextTab(
     },
   })
   const el = document.createElement('div')
+  document.body.append(el)
   const root = createRoot(el)
   try {
     await act(async () => root.render(<RemoteFileViewer tab={tab} />))
     await check(el, {
       documentPreview,
       preview,
-      navigate: async (line) => {
+      navigate: async (line, editorPresentation) => {
         await act(async () =>
           root.render(
-            <RemoteFileViewer tab={{ ...tab, remoteFile: { ...tab.remoteFile!, line } }} />,
+            <RemoteFileViewer
+              tab={{ ...tab, editorPresentation, remoteFile: { ...tab.remoteFile!, line } }}
+            />,
           ),
         )
       },
@@ -297,6 +300,7 @@ async function checkTextTab(
     expect(writeFile).not.toHaveBeenCalled()
   } finally {
     await act(async () => root.unmount())
+    el.remove()
     clearRemoteFileDraft(tab.id)
     vi.unstubAllGlobals()
   }
@@ -711,7 +715,7 @@ it('keeps a Markdown draft readable when write permission is lost', async () => 
 })
 
 it.each([true, false])(
-  'uses the same Markdown source highlighting and line positioning with write=%s',
+  'opens Markdown line hits in the body and only shows source when requested with write=%s',
   async (writable) => {
     Object.defineProperty(Range.prototype, 'getClientRects', {
       configurable: true,
@@ -724,6 +728,10 @@ it.each([true, false])(
     const path = '/repo/doc.md'
     const text = '# Heading\r\nsecond\r\nthird'
     await checkTextTab({ path, text, writable, line: 2 }, async (el, api) => {
+      expect(el.querySelector('.tiptap h1')?.textContent).toBe('Heading')
+      expect(el.querySelector('.tiptap')?.getAttribute('contenteditable')).toBe(String(writable))
+      expect(el.querySelector('.cm-content')).toBeNull()
+      await api.navigate(2, 'source')
       await act(async () => {
         await import('../markdown/markdown-source-pane')
       })
@@ -743,7 +751,7 @@ it.each([true, false])(
         expect((await restoreRemoteFileDraft('text-fixture', workspace, path))?.content).toBe(
           text.replace('second', 'changed'),
         )
-      await api.navigate(3)
+      await api.navigate(3, 'source')
       expect(
         view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to),
       ).toBe('third')
@@ -864,4 +872,23 @@ it('shows embedded image data, rejects arbitrary schemes and reuses the read-onl
       expect(el.querySelectorAll('.markdown-search-match')).toHaveLength(2)
     },
   )
+})
+
+it('edits writable remote Markdown in place without saving or resolving a local path', async () => {
+  const path = '/repo/remote.md'
+  const metadata =
+    '<!-- cclink-document: {"version":1,"resources":"remote.assets/manifest.json"} -->\n\n'
+  const text = metadata + '# Title\n\n- [ ] Item\n'
+  await checkTextTab({ text, path, writable: true }, async (el, api) => {
+    expect(el.querySelector('.tiptap')?.textContent).not.toContain('cclink-document')
+    await act(async () =>
+      el.querySelector<HTMLInputElement>('.tiptap input[type=checkbox]')!.click(),
+    )
+    expect((await restoreRemoteFileDraft('text-fixture', workspace, path))?.content).toBe(
+      text.replace('[ ]', '[x]'),
+    )
+    await api.navigate(3)
+    expect(el.querySelector<HTMLInputElement>('.tiptap input[type=checkbox]')?.checked).toBe(true)
+    expect(el.querySelector('.cm-content')).toBeNull()
+  })
 })

@@ -987,3 +987,50 @@ it('builds the same Tiptap document from local and scoped read-only Markdown', a
     await act(async () => other.unmount())
   }
 })
+
+it('keeps a diary plan editable after a source edit and preserves its metadata, table and notes', async () => {
+  const path = '/notes/plan.md'
+  const meta = '---\ntitle: "周计划"  \ntags: [A, B]\n---'
+  disk =
+    [
+      meta,
+      '# 首板计划',
+      '检查电流。[^1]',
+      '| 日期 | 任务 |\n| --- | --- |\n| 周一 | 测试 |',
+      '- [ ] 拍照',
+      '[^1]: 断电后开始。',
+    ].join('\n\n') + '\n'
+  const original = disk
+  const previous = useWorkspaceStore.getState().settingsSnapshot
+  useWorkspaceStore.setState({
+    settingsSnapshot: { settings: { type: 'diary' } } as NonNullable<typeof previous>,
+  })
+  try {
+    await mount(path)
+    const toggle = () => host.querySelector<HTMLButtonElement>('.markdown-mode-toggle')!
+    expect(toggle().textContent).toBe('切到源码')
+    expect(host.querySelector('.tiptap .markdown-footnote-reference')?.textContent).toBe('1')
+    expect(host.querySelector('.markdown-footnote span')?.textContent).toBe('断电后开始。')
+    expect(host.querySelector('table td')?.textContent).toBe('周一')
+    expect(useEditorStore.getState().files[path].dirty).toBe(false)
+    await act(async () => toggle().click())
+    await vi.waitFor(() => expect(host.querySelector('.cm-content')).not.toBeNull())
+    const view = EditorView.findFromDOM(host.querySelector('.cm-content')!)!
+    await act(async () =>
+      view.dispatch({ changes: { from: disk.indexOf('首板'), insert: '本周' } }),
+    )
+    await act(async () => toggle().click())
+    expect(host.querySelector('.tiptap[contenteditable=true] h1')?.textContent).toBe('本周首板计划')
+    expect(host.querySelector('.cm-content')).toBeNull()
+    expect(disk).toBe(original)
+    await act(async () =>
+      host.querySelector<HTMLInputElement>('.tiptap input[type=checkbox]')!.click(),
+    )
+    await act(async () => {
+      await getEditorContextSurface(tabId)!.save!()
+    })
+    expect(disk).toBe(original.replace('首板', '本周首板').replace('[ ]', '[x]'))
+  } finally {
+    useWorkspaceStore.setState({ settingsSnapshot: previous })
+  }
+})

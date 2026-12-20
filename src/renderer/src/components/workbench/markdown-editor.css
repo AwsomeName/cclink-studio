@@ -495,34 +495,6 @@ img.ProseMirror-separator {
   overflow: hidden;
 }
 
-.markdown-parse-blocked {
-  display: flex;
-  height: 100%;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 8px;
-  padding: 24px;
-  color: var(--text-secondary);
-  text-align: center;
-}
-
-.markdown-parse-blocked strong {
-  color: var(--error, #f48771);
-  font-size: 14px;
-}
-
-.markdown-parse-blocked button {
-  height: 28px;
-  margin-top: 4px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-toolbar);
-  color: var(--text-primary);
-  padding: 0 10px;
-  cursor: pointer;
-}
-
 /* ====== Tiptap 编辑器内容区 ====== */
 
 .tiptap-editor {
@@ -535,10 +507,6 @@ img.ProseMirror-separator {
   /* Table handle bands (MarkdownTableControls BAND): the handles live only in this room. */
   --markdown-table-band-top: 24px;
   --markdown-table-band-bottom: 28px;
-}
-
-.tiptap-editor.protected {
-  cursor: default;
 }
 
 .markdown-diagnostics {
@@ -1601,4 +1569,17 @@ img.ProseMirror-separator {
 .markdown-preview-node > textarea {
   width: 100%;
   min-height: 4em;
+}
+
+.tiptap .markdown-footnote {
+  margin-top: 1em;
+  border-top: 1px solid var(--border-color);
+  padding: 0.6em 0;
+  font-size: 0.9em;
+  white-space: pre-wrap;
+}
+.tiptap .markdown-footnote sup,
+.tiptap .markdown-footnote-reference {
+  margin-right: 0.4em;
+  color: var(--accent);
 }

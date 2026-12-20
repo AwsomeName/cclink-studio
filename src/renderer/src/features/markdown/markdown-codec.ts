@@ -1,7 +1,7 @@
 import { isInlineMathBody } from './markdown-math-delimiter'
 import { stripCclinkMarkdownMetadata } from '@shared/markdown-document'
 import { replaceMarkdownSizedImages } from '@shared/markdown-sized-image'
-import { protectMarkdownHtml } from './markdown-html-blocks'
+import { frontmatterEnd, protectMarkdownLiterals, hasLiteralSyntax } from './markdown-html-blocks'
 import MarkdownIt from 'markdown-it'
 import { withoutTableCellBreaks } from './markdown-table-breaks'
 import { marked } from 'marked'
@@ -91,7 +91,6 @@ export interface MarkdownSourceRange {
   sourceSnapshot: string
 }
 
-const FRONTMATTER_DELIMITER = /^---\s*$/
 const FENCE_START = /^ {0,3}(`{3,}|~{3,})\s*([^`]*)$/
 const HEADING = /^ {0,3}#{1,6}\s+/
 const HORIZONTAL_RULE = /^ {0,3}((\*\s*){3,}|(-\s*){3,}|(_\s*){3,})$/
@@ -132,12 +131,10 @@ export function scanMarkdownBlocks(source: string): MarkdownSourceBlock[] {
   const blocks: MarkdownSourceBlock[] = []
   let index = 0
 
-  if (FRONTMATTER_DELIMITER.test(lines[0] ?? '')) {
-    const end = findLine(lines, 1, (line) => FRONTMATTER_DELIMITER.test(line))
-    if (end >= 1) {
-      blocks.push(makeBlock('frontmatter', lines, 0, end))
-      index = end + 1
-    }
+  const headerEnd = frontmatterEnd(lines)
+  if (headerEnd > 0) {
+    blocks.push(makeBlock('frontmatter', lines, 0, headerEnd))
+    index = headerEnd + 1
   }
 
   while (index < lines.length) {
@@ -296,19 +293,15 @@ export function analyzeMarkdown(source: string, serialized?: string): MarkdownAn
   return { blocks, diagnostics, safeToEdit, safeToSave: safeToEdit }
 }
 
-/** The full editor can isolate HTML-bearing blocks before giving Markdown to Tiptap. */
+/** Only supported literal nodes are masked. Different bytes receive different ids on
+ * each side, so losing, changing or reordering a fragment still fails the save guard. */
 export function analyzeEditableMarkdown(source: string, serialized?: string): MarkdownAnalysis {
-  if (!source.includes('<') && !serialized?.includes('<'))
+  if (!hasLiteralSyntax(source) && !(serialized && hasLiteralSyntax(serialized)))
     return analyzeMarkdown(source, serialized)
-  const literal = protectMarkdownHtml(source, serialized)
-  const original = analyzeMarkdown(source, serialized)
-  if (!literal.blocks.length) return original
-  // Other unsupported syntax keeps its original protection and source line numbers.
-  if (original.diagnostics.some((d) => d.severity === 'error' && d.code !== 'unsupported-html')) {
-    return original
-  }
+  const literal = protectMarkdownLiterals(source, serialized)
+  if (!literal.blocks.length) return analyzeMarkdown(source, serialized)
   const checked = analyzeMarkdown(literal.source, literal.reference)
-  return { ...checked, blocks: original.blocks }
+  return { ...checked, blocks: scanMarkdownBlocks(source) }
 }
 
 function maskFencedBlocks(source: string, blocks: MarkdownSourceBlock[]): string {
@@ -882,8 +875,8 @@ export function normalizeMarkdownEditorOutput(
   referenceSource?: string,
   nativeMath = false,
 ): string {
-  if (source.includes('<') || referenceSource?.includes('<')) {
-    const literal = protectMarkdownHtml(source, referenceSource)
+  if (hasLiteralSyntax(source) || (referenceSource && hasLiteralSyntax(referenceSource))) {
+    const literal = protectMarkdownLiterals(source, referenceSource)
     if (literal.blocks.length) {
       return literal.restore(
         normalizeProtectedMarkdown(literal.source, literal.reference, nativeMath),

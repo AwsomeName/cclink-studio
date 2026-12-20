@@ -1,6 +1,9 @@
 import type { Editor, JSONContent } from '@tiptap/core'
-import { protectMarkdownHtml } from './markdown-html-blocks'
+import { protectMarkdownLiterals } from './markdown-html-blocks'
 import {
+  analyzeEditableMarkdown,
+  scanMarkdownBlocks,
+  type MarkdownDiagnostic,
   prepareMarkdownEditorInput,
   normalizeMarkdownEditorOutput,
   normalizeMarkdownSource,
@@ -64,6 +67,59 @@ export function serializeMarkdownEditorDocument(
   return normalize(placeholder ? source.replaceAll(placeholder, '\\$') : source)
 }
 
+/** Never hydrate an editable view with a lossy conversion. Check before setContent,
+ * including schema normalization; a failed parse is retried one source block at a time.
+ * The save guard deliberately uses the strict parser, never this recovery path. */
+export function editableMarkdownDocument(editor: Editor, source: string) {
+  function checked(text: string) {
+    const doc = parseMarkdownEditorDocument(editor, text)
+    const node = editor.schema.nodeFromJSON(doc)
+    node.check()
+    const serialized = serializeMarkdownEditorDocument(editor, text, node.toJSON())
+    const analysis = analyzeEditableMarkdown(text, serialized)
+    return analysis.safeToSave ? doc : null
+  }
+  try {
+    const doc = checked(source)
+    if (doc) return { doc, diagnostics: [] as MarkdownDiagnostic[] }
+  } catch {
+    // Recover from the original buffer below, never from a partially converted document.
+  }
+  const content: JSONContent[] = []
+  const diagnostics: MarkdownDiagnostic[] = []
+  for (const block of scanMarkdownBlocks(source)) {
+    let threw = false
+    try {
+      const parsed = checked(block.raw)
+      if (parsed?.content?.length) {
+        content.push(...parsed.content)
+        continue
+      }
+    } catch {
+      threw = true
+    }
+    content.push({ type: 'markdownLiteralBlock', content: [{ type: 'text', text: block.raw }] })
+    diagnostics.push({
+      code: threw ? 'parser-runtime-error' : 'structural-roundtrip-mismatch',
+      severity: 'warning',
+      startLine: block.startLine,
+      endLine: block.endLine,
+      message: '此处按原文编辑，保存时会重新核对内容。',
+    })
+  }
+  const doc: JSONContent = {
+    type: 'doc',
+    content: content.length ? content : [{ type: 'paragraph' }],
+  }
+  if (!diagnostics.length)
+    diagnostics.push({
+      code: 'structural-roundtrip-mismatch',
+      severity: 'warning',
+      message: '已按段落恢复正文，保存时会重新核对内容。',
+    })
+  return { doc, diagnostics }
+}
+
 /**
  * Tiptap 3.25 parses a valid empty ordered item (`1.`) as a listItem without a
  * text block. ProseMirror can display that node, but it has nowhere to place a
@@ -76,7 +132,7 @@ export function parseMarkdownEditorDocument(editor: Editor, source: string): JSO
     throw new Error('Markdown 解析器未初始化')
   }
 
-  const literal = editor.schema.nodes.markdownLiteralBlock ? protectMarkdownHtml(source) : null
+  const literal = editor.schema.nodes.markdownLiteralBlock ? protectMarkdownLiterals(source) : null
   const cellBreaks = maskTableCellBreaks(literal?.source ?? source)
   const parsed = restoreTableCellBreaks(
     editor.markdown.parse(
@@ -89,7 +145,15 @@ export function parseMarkdownEditorDocument(editor: Editor, source: string): JSO
     parsed.content = parsed.content.map((node) => {
       if (node.type !== 'codeBlock' || node.attrs?.language !== literal.language) return node
       const raw = literal.blocks[Number(node.content?.[0]?.text)]
-      if (raw === undefined) throw new Error('HTML 原文块未能还原')
+      if (raw === undefined) throw new Error('原文片段未能还原')
+      const note = /^(\[\^([^\]\n]+)\]:[ \t]*)([^\n]*)$/.exec(raw)
+      if (note && editor.schema.nodes.markdownFootnote) {
+        return {
+          type: 'markdownFootnote',
+          attrs: { prefix: note[1], label: note[2] },
+          content: note[3] ? [{ type: 'text', text: note[3] }] : [],
+        }
+      }
       return { type: 'markdownLiteralBlock', content: [{ type: 'text', text: raw }] }
     })
   }

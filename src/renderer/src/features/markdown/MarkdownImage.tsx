@@ -48,6 +48,7 @@ export const MarkdownImage = Image.extend<MarkdownImageOptions>({
   addAttributes() {
     return {
       ...this.parent?.(),
+      resourceOverLimit: { default: false, rendered: false },
       markdownSrc: {
         default: null,
         parseHTML: (element) => element.getAttribute('src'),
@@ -204,11 +205,12 @@ function MarkdownImageNodeView({
   updateAttributes,
 }: NodeViewProps): React.ReactElement {
   const { documentPath, onViewerContextMenu, resources } = extension.options as MarkdownImageOptions
-  const overLimit = resources && node.attrs.markdownSrc === null
+  const overLimit = resources && (node.attrs.resourceOverLimit || node.attrs.markdownSrc === null)
   const raw = String(node.attrs.markdownSrc ?? '')
   // Inline image data requires no file permission. Never treat other schemes
   // as a directly loadable image in a scoped document.
   const embedded =
+    !overLimit &&
     !!resources &&
     /^data:image\/(?:png|jpeg|gif|webp|avif|bmp|svg\+xml);base64,[a-z0-9+/]+=*$/i.test(raw)
   const source = embedded

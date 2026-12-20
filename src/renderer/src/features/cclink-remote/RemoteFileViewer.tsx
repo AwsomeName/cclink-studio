@@ -27,7 +27,10 @@ import { lazy, Suspense, useRef, useCallback, useEffect, useMemo, useState } fro
 import type { Tab } from '../../types'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import type { RemoteStatus } from '@shared/remote-protocol'
-import { ReadonlyMarkdownDocument } from '../markdown/markdown-document-view'
+import {
+  ReadonlyMarkdownDocument,
+  ScopedMarkdownDocument,
+} from '../markdown/markdown-document-view'
 import {
   createRemoteMutationIdentity,
   isRemoteFilePendingMutationReusable,
@@ -40,6 +43,14 @@ import {
   rememberRemoteFileDraft,
   restoreRemoteFileDraft,
 } from '../../utils/remote-file-draft-registry'
+
+const offlineResources = {
+  resolve: () => null,
+  image: async () => {
+    throw Error('远端资源未连接')
+  },
+  open: () => {},
+}
 
 const MarkdownSourceView = lazy(async () => ({
   default: (await import('../markdown/markdown-source-pane')).MarkdownSourceView,
@@ -135,6 +146,7 @@ function RemoteDocumentTab({
   // A tab can be unmounted and reopened with the same id while an earlier save is pending.
   const lifetime = useRef<symbol | null>(null)
   const saving = useRef<symbol | null>(null)
+  const markdownSaveCheck = useRef<(() => void) | null>(null)
   const selectedSessionId = useCclinkStore((state) => state.selectedSessionId)
   const sessions = useCclinkStore((state) => state.sessions)
   const createSession = useCclinkStore((state) => state.createSession)
@@ -302,6 +314,7 @@ function RemoteDocumentTab({
     setLoading(true)
     setError(null)
     try {
+      markdownSaveCheck.current?.()
       if (pendingMutation) {
         const current = await window.cclinkStudio.remote.readFile({ ref, path: remoteFile.path })
         if (lifetime.current !== owner) return false
@@ -412,7 +425,7 @@ function RemoteDocumentTab({
   // Inert projections may show the verified remote snapshot even if a draft
   // conflicts. HTML requires a matching saved version before running scripts.
   const canPresent = complete && !(format === 'html' && conflict)
-  const mode = canPresent ? presentation?.selected : 'source'
+  const mode = canPresent || format === 'markdown' ? presentation?.selected : 'source'
   const showPreview = !!preview && (content === null || mode === 'preview')
   const editText = writable
     ? (value: string) => {
@@ -585,12 +598,25 @@ function RemoteDocumentTab({
             )}
             {drawingPreview ? (
               <KicadDocumentPreview path={remoteFile.path} text={content} />
-            ) : mode === 'markdown' && resources ? (
-              <ReadonlyMarkdownDocument
+            ) : mode === 'markdown' && resources && writable ? (
+              <ScopedMarkdownDocument
                 renderToolbar={renderToolbar}
                 title={tab.title}
                 source={content}
                 resources={resources}
+                line={remoteFile.line}
+                onChange={editText}
+                disabled={loading}
+                saveCheck={markdownSaveCheck}
+                onSource={() => openAs(tab, 'source')}
+              />
+            ) : mode === 'markdown' ? (
+              <ReadonlyMarkdownDocument
+                line={remoteFile.line}
+                renderToolbar={renderToolbar}
+                title={tab.title}
+                source={content}
+                resources={resources ?? offlineResources}
                 onSource={() => openAs(tab, 'source')}
               />
             ) : htmlPreview ? (

@@ -263,11 +263,7 @@ async function openEntry(entry: ClosedTabEntry, context: RestoreContext): Promis
     filePath: entry.filePath,
     workspaceRef: context.workspaceRef,
   })
-  const tabId = activeTabId()
-  if (tabId && entry.tabType === 'editor' && entry.editorPresentation) {
-    useTabStore.getState().setEditorPresentation(tabId, entry.editorPresentation)
-  }
-  return tabId
+  return activeTabId()
 }
 
 export interface RestoreResult {

@@ -4,13 +4,27 @@ import { MarkdownSearchHighlights } from './markdown-search'
 import { MarkdownFindBar, useMarkdownFind } from './markdown-find-bar'
 import type { Editor, JSONContent } from '@tiptap/core'
 import { EditorContent, useEditor } from '@tiptap/react'
-import { useLayoutEffect, useMemo, useState } from 'react'
-import { stripCclinkMarkdownMetadata } from '@shared/markdown-document'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { revealReadingLine } from './markdown-reading-position'
+import { inspectMarkdownEditorBeforeSave } from './markdown-save-guard'
+import {
+  stripCclinkMarkdownMetadata,
+  cclinkMarkdownMetadataLineOffset,
+} from '@shared/markdown-document'
 import { normalizeHttpUrl, openHttpUrlInNewBrowserTab } from '../browser/browser-link-navigation'
 import { useSettingsStore } from '../../stores/settings-store'
-import { MarkdownCodeBlock, MarkdownInlineMath, MarkdownDisplayMath } from './markdown-preview'
+import {
+  MarkdownCodeBlock,
+  MarkdownInlineMath,
+  MarkdownDisplayMath,
+  previewDraftChanged,
+  previewDraftDocument,
+} from './markdown-preview'
 import { MarkdownImage, MarkdownInlineImage, type MarkdownImageOptions } from './MarkdownImage'
-import { parseMarkdownEditorDocument } from './markdown-editor-document'
+import {
+  editableMarkdownDocument,
+  serializeMarkdownEditorDocument,
+} from './markdown-editor-document'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
 import TaskList from '@tiptap/extension-task-list'
@@ -25,7 +39,11 @@ import { MarkdownParagraph } from './markdown-paragraph'
 import { MarkdownListItem } from './markdown-list-item'
 import { MarkdownCode } from './markdown-code-mark'
 import { MarkdownCellBreak } from './markdown-table-breaks'
-import { MarkdownLiteralBlock } from './markdown-literal-block'
+import {
+  MarkdownLiteralBlock,
+  MarkdownFootnote,
+  MarkdownFootnoteReference,
+} from './markdown-literal-block'
 
 const lowlight = createLowlight(common)
 
@@ -75,6 +93,8 @@ export function markdownDocumentExtensions(
     MarkdownParagraph,
     MarkdownListItem,
     MarkdownLiteralBlock,
+    MarkdownFootnote,
+    MarkdownFootnoteReference,
     MarkdownCodeBlock.configure({
       lowlight,
       defaultLanguage: null,
@@ -101,7 +121,7 @@ export function loadMarkdownDocument(
   source: string,
   resources?: MarkdownImageOptions['resources'],
 ) {
-  const doc = parseMarkdownEditorDocument(editor, source)
+  const { doc, diagnostics } = editableMarkdownDocument(editor, source)
   if (resources) {
     // Do not expose an unverified src to the default DOM serializer, including during mount/copy.
     let count = 0
@@ -110,34 +130,33 @@ export function loadMarkdownDocument(
         node.attrs = {
           ...node.attrs,
           src: null,
-          markdownSrc:
-            ++count > 24 ? null : String(node.attrs?.markdownSrc ?? node.attrs?.src ?? ''),
+          markdownSrc: String(node.attrs?.markdownSrc ?? node.attrs?.src ?? ''),
+          resourceOverLimit: ++count > 24,
         }
       }
       node.content?.forEach(scope)
     }
     scope(doc)
   }
-  editor.chain().setMeta('addToHistory', false).setContent(doc, { emitUpdate: false }).run()
+  const loaded = editor
+    .chain()
+    .setMeta('addToHistory', false)
+    .setContent(doc, { emitUpdate: false, errorOnInvalidContent: true })
+    .run()
+  if (!loaded) throw Error('正文载入未完成')
+  return diagnostics
 }
 
 export function MarkdownDocumentView({
   editor,
-  protectedView,
   children,
   ...props
-}: React.ComponentPropsWithRef<'div'> & { editor: Editor | null; protectedView?: boolean }) {
+}: React.ComponentPropsWithRef<'div'> & { editor: Editor | null }) {
   const { editorFontFamily, editorFontSize, editorWordWrap } = useSettingsStore((s) => s.settings)
   return (
     <div
       {...props}
-      className={[
-        'tiptap-editor',
-        editorWordWrap ? '' : 'no-wrap',
-        protectedView ? 'protected' : '',
-      ]
-        .filter(Boolean)
-        .join(' ')}
+      className={['tiptap-editor', editorWordWrap ? '' : 'no-wrap'].filter(Boolean).join(' ')}
       style={
         {
           '--markdown-font-family': editorFontFamily,
@@ -151,19 +170,39 @@ export function MarkdownDocumentView({
   )
 }
 
-export function ReadonlyMarkdownDocument({
-  title,
-  source,
-  resources,
-  onSource,
-  renderToolbar = (tools) => <div className="page-bar">{tools}</div>,
-}: {
+interface ScopedMarkdownProps {
   renderToolbar?: (tools: React.ReactNode) => React.ReactNode
   title: string
   source: string
   resources: NonNullable<MarkdownImageOptions['resources']>
   onSource: () => void
+  line?: number
+}
+
+export function ReadonlyMarkdownDocument(props: ScopedMarkdownProps) {
+  return <ScopedMarkdownDocument {...props} />
+}
+
+/** Remote drafts and write permission remain with RemoteFileViewer. Never route
+ * scoped links, image resolution, saves or paste through the local document store. */
+export function ScopedMarkdownDocument({
+  title,
+  source,
+  resources,
+  onSource,
+  line,
+  onChange,
+  disabled,
+  saveCheck,
+  renderToolbar = (tools) => <div className="page-bar">{tools}</div>,
+}: ScopedMarkdownProps & {
+  onChange?: (markdown: string) => void
+  disabled?: boolean
+  saveCheck?: React.MutableRefObject<(() => void) | null>
 }) {
+  const current = useRef(source)
+  const loaded = useRef<Editor | null>(null)
+  const editable = Boolean(onChange && !disabled)
   const tabSize = useSettingsStore((s) => s.settings.editorTabSize)
   const extensions = useMemo(
     () => markdownDocumentExtensions(tabSize, { resources }),
@@ -172,7 +211,40 @@ export function ReadonlyMarkdownDocument({
   const editor = useEditor(
     {
       extensions,
-      editable: false,
+      editable,
+      editorProps: {
+        handleDOMEvents: {
+          // Remote documents accept text only; browser HTML and dropped files must
+          // never introduce an unscoped image, iframe or URL in the editable surface.
+          paste(view, event) {
+            event.preventDefault()
+            const text = event.clipboardData?.getData('text/plain')
+            if (view.editable && text) view.pasteText(text, event)
+            return true
+          },
+          drop(_view, event) {
+            event.preventDefault()
+            return true
+          },
+        },
+      },
+      onTransaction({ editor, transaction }) {
+        if (
+          !editable ||
+          !onChange ||
+          loaded.current !== editor ||
+          transaction.getMeta('preventUpdate') ||
+          (!transaction.docChanged && !transaction.getMeta(previewDraftChanged))
+        )
+          return
+        const body = stripCclinkMarkdownMetadata(current.current)
+        const prefix = current.current.slice(0, current.current.length - body.length)
+        const next =
+          prefix +
+          serializeMarkdownEditorDocument(editor, body, previewDraftDocument(editor)?.toJSON())
+        current.current = next
+        onChange(next)
+      },
       injectCSS: false,
       enableInputRules: false,
       enablePasteRules: false,
@@ -180,18 +252,38 @@ export function ReadonlyMarkdownDocument({
     },
     [extensions],
   )
+  useLayoutEffect(() => {
+    if (editor) editor.setEditable(editable, false)
+  }, [editor, editable])
+  useLayoutEffect(() => {
+    if (!saveCheck || !editor || !onChange) return
+    saveCheck.current = () => {
+      if (loaded.current !== editor) throw Error('正文尚未载入，已停止保存')
+      const body = stripCclinkMarkdownMetadata(current.current)
+      const inspection = inspectMarkdownEditorBeforeSave(editor, body)
+      if (!inspection.safeToSave || inspection.markdown !== body)
+        throw Error(inspection.diagnostics[0]?.message ?? '正文与草稿不一致，已停止保存')
+    }
+    return () => {
+      saveCheck.current = null
+    }
+  }, [editor, saveCheck, onChange])
   const [error, setError] = useState(false)
   const [outlineOpen, setOutlineOpen] = useState(false)
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
   const find = useMarkdownFind(editor, title, source)
   useLayoutEffect(() => {
     if (!editor) return
+    if (loaded.current === editor && current.current === source) return
+    loaded.current = null
     // Image node views use flushSync. Mount them outside React's own commit.
     let active = true
     queueMicrotask(() => {
       if (!active || editor.isDestroyed) return
       try {
         loadMarkdownDocument(editor, stripCclinkMarkdownMetadata(source), resources)
+        current.current = source
+        loaded.current = editor
         setError(false)
       } catch {
         setError(true)
@@ -201,7 +293,22 @@ export function ReadonlyMarkdownDocument({
       active = false
     }
   }, [editor, source, resources])
+  useLayoutEffect(() => {
+    if (!line || !editor || !container) return
+    const frame = requestAnimationFrame(() => {
+      if (loaded.current !== editor) return
+      const text = current.current
+      revealReadingLine(
+        container,
+        editor.view.dom,
+        stripCclinkMarkdownMetadata(text),
+        Math.max(1, line - cclinkMarkdownMetadataLineOffset(text)),
+      )
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [line, editor, container])
   function follow(event: React.MouseEvent | React.KeyboardEvent) {
+    if (editable && !(event.ctrlKey || event.metaKey)) return
     if (!(event.target instanceof Element)) return
     const link = event.target.closest('a[data-document-link]')
     if (!link) return
@@ -258,7 +365,7 @@ export function ReadonlyMarkdownDocument({
         ref={setContainer}
         editor={editor}
         role="document"
-        aria-label={title + ' Markdown 预览'}
+        aria-label={title + (onChange ? ' Markdown 正文' : ' Markdown 预览')}
         onClick={follow}
         onKeyDown={(event) => {
           if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {

@@ -1,3 +1,4 @@
+import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { fileExtension } from '@shared/file-types'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
 import { useWorkspaceStore } from './workspace-store'
@@ -77,6 +78,9 @@ function normalizeFileTab(tab: Tab): Tab {
   if (tab.remoteFile) {
     return {
       ...tab,
+      editorPresentation: isMarkdownDocumentPath(tab.remoteFile.path)
+        ? undefined
+        : tab.editorPresentation,
       type: 'remote-file',
       filePath: tab.remoteFile.path,
       initialContent: undefined,
@@ -85,6 +89,8 @@ function normalizeFileTab(tab: Tab): Tab {
       remoteFile: { ...tab.remoteFile, line: undefined },
     }
   }
+  if (tab.type === 'editor' && tab.filePath && isMarkdownDocumentPath(tab.filePath))
+    return { ...tab, editorPresentation: undefined }
   const extension = fileExtension(tab.filePath ?? '')
   const type = getTabTypeForFile(extension)
   if (type !== 'model' && type !== 'file-preview') return tab
@@ -705,6 +711,11 @@ export const useTabStore = create<TabState>((set, get) => ({
                     type,
                     title,
                     icon,
+                    // A fresh open uses the body. Activating an existing tab alone preserves its view.
+                    editorPresentation:
+                      type === 'editor' && isMarkdownDocumentPath(filePath)
+                        ? undefined
+                        : tab.editorPresentation,
                     dirty: type === tab.type ? tab.dirty : false,
                     initialUrl: type === 'browser' ? initialUrl : tab.initialUrl,
                     initialContent:
@@ -1192,7 +1203,11 @@ export const useTabStore = create<TabState>((set, get) => ({
         if (fields.desktopView) next.desktopView = fields.desktopView
         if (fields.desktopDisplay) next.desktopDisplay = fields.desktopDisplay
         if (fields.workbenchLayout) next.workbenchLayout = fields.workbenchLayout
-        if (fields.editorPresentation) next.editorPresentation = fields.editorPresentation
+        if (
+          fields.editorPresentation &&
+          !isMarkdownDocumentPath(tab.remoteFile?.path ?? tab.filePath ?? '')
+        )
+          next.editorPresentation = fields.editorPresentation
         if (fields.ownerDraft) next.ownerDraft = fields.ownerDraft
         return normalizeDesktopIdentityTab(
           fields.desktopIdentity ? { ...next, desktopIdentity: fields.desktopIdentity } : next,

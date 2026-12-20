@@ -188,3 +188,29 @@ it('leaves focus and the current page alone for another Agent in this workspace'
   expect(useTabStore.getState().activeTabId).toBe(focus.id)
   expect(useTabStore.getState().tabs).toHaveLength(2)
 })
+
+it('opens Markdown in the body for Agent requests, tree opens and recovered workspaces', () => {
+  useAppPageStore.getState().showWorkbench()
+  const draft = { type: 'editor' as const, title: '计划.MD', icon: 'M', filePath: '/space/计划.MD' }
+  openAgentFileTab(draft, space.path)
+  const tabs = useTabStore.getState()
+  const id = tabs.activeTabId!
+  expect(id).not.toBe(focus.id)
+  tabs.setEditorPresentation(id, 'source')
+  tabs.updateTabDirty(id, true)
+  tabs.activateTab(focus.id)
+  openAgentFileTab(draft, space.path, false)
+  tabs.activateTab(id)
+  expect(tabs.getActiveTab()?.editorPresentation).toBe('source')
+  const snapshot = { tabs: useTabStore.getState().tabs, activeTabId: id }
+  openAgentFileTab(draft, space.path)
+  expect(tabs.getActiveTab()).toMatchObject({ id, dirty: true })
+  expect(tabs.getActiveTab()?.editorPresentation).toBeUndefined()
+  tabs.setEditorPresentation(id, 'source')
+  tabs.openTab(draft)
+  expect(tabs.getActiveTab()?.editorPresentation).toBeUndefined()
+  expect(useTabStore.getState().tabs).toHaveLength(2)
+  tabs.hydrateFromWorkspaceState(snapshot, { workspaceRef: space })
+  expect(tabs.getActiveTab()?.id).toBe(id)
+  expect(tabs.getActiveTab()?.editorPresentation).toBeUndefined()
+})
