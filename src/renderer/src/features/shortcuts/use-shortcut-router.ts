@@ -289,16 +289,30 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       } else if (event.key !== 'Meta' || event.isComposing) {
         hold.cancel()
       }
-      // Cmd+A stays a protected editing command. Only take it from Tiptap's
-      // default full-document keymap when the editable rich surface owns focus.
-      if (
+      // The macOS Edit menu omits the native Cmd+A accelerator so Markdown
+      // can expand selections in stages. A focused draft needs a single step.
+      const macSelectAll =
         mac &&
         event.metaKey &&
         !event.ctrlKey &&
         !event.altKey &&
         !event.shiftKey &&
         event.code === 'KeyA' &&
-        !event.defaultPrevented &&
+        !event.defaultPrevented
+      if (
+        macSelectAll &&
+        event.target instanceof HTMLTextAreaElement &&
+        event.target === document.activeElement &&
+        event.target.closest('[data-agent-landmark="composer"]')
+      ) {
+        if (event.isComposing || event.keyCode === 229) return
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        if (!event.repeat) event.target.select()
+        return
+      }
+      if (
+        macSelectAll &&
         event.target instanceof Element &&
         event.target.matches('.tiptap.ProseMirror[contenteditable="true"]') &&
         getFocusedEditorSurface()?.runMarkdownAction

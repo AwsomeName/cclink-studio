@@ -123,6 +123,36 @@ const originalMarkdown =
     'After the trip.',
   ].join('\n') + '\n'
 
+async function checkComposerSelectAll() {
+  await page.locator('.app-topbar-new').click()
+  const input = page.getByRole('textbox', { name: '对话消息', exact: true })
+  const draft = '第一行草稿\nSecond line 👋'
+  await input.fill(draft)
+  await input.evaluate((el) => el.setSelectionRange(2, 2))
+  // Playwright's Meta+KeyA injects selectAll itself, masking a missing macOS accelerator.
+  const win = await app.browserWindow(page)
+  await win.evaluate((win) => {
+    win.focus()
+    for (const type of ['keyDown', 'keyUp'])
+      win.webContents.sendInputEvent({ type, keyCode: 'A', modifiers: ['meta'] })
+  })
+  await page.waitForFunction(
+    (draft) => {
+      const el = document.activeElement
+      return (
+        el instanceof HTMLTextAreaElement &&
+        el.value.slice(el.selectionStart, el.selectionEnd) === draft
+      )
+    },
+    draft,
+    { timeout: 3000 },
+  )
+  await page.keyboard.insertText('替换草稿')
+  assert.equal(await input.inputValue(), '替换草稿')
+  await input.fill('')
+  console.log('PASS native Cmd+A selects and replaces the entire conversation draft')
+}
+
 async function checkMarkdownSelectAll() {
   const editor = page.locator('.tiptap:visible').first()
   const line = (text) => editor.getByText(text, { exact: true }).first()
@@ -279,6 +309,7 @@ try {
   }
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   await launch()
+  await checkComposerSelectAll()
   assert.equal(await setting('macShortcutLayout'), 'pending')
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
