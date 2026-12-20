@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Agent 同站新标签 · CCLink Studio</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #edf1f6;
+      color: #192839;
+      margin: 0;
+      font:
+        14px/1.65 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    main {
+      max-width: 1120px;
+      margin: 6vh auto;
+      padding: 0 20px;
+    }
+    header,
+    nav,
+    .bar,
+    .site,
+    .tools,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header,
+    .site,
+    footer {
+      justify-content: space-between;
+    }
+    h1 {
+      margin: 4px 0 16px;
+      font-size: 24px;
+    }
+    small,
+    footer {
+      color: #586b80;
+    }
+    button,
+    select,
+    input {
+      font: inherit;
+      border: 1px solid #c6d0da;
+      border-radius: 5px;
+      color: inherit;
+      background: white;
+      padding: 6px 12px;
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button:hover {
+      filter: brightness(0.93);
+    }
+    .frame {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 305px;
+      background: #1e2024;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 14px 36px #1232;
+      color: #eee;
+    }
+    nav {
+      background: #303238;
+      gap: 0;
+    }
+    nav button {
+      background: transparent;
+      border: none;
+      color: #bbb;
+      border-radius: 0;
+      padding: 10px 17px;
+      border-top: 2px solid transparent;
+    }
+    nav button[aria-pressed='true'] {
+      border-color: #28a1ff;
+      background: #1e2024;
+      color: white;
+    }
+    .bar {
+      padding: 8px 14px;
+      font-size: 13px;
+      color: #ccc;
+    }
+    .bar span {
+      flex: 1;
+      background: #33353a;
+      padding: 4px 10px;
+      border-radius: 5px;
+      overflow-wrap: anywhere;
+    }
+    .bar button,
+    .site button {
+      background: transparent;
+      border: none;
+      padding: 4px;
+    }
+    .site {
+      background: #0169b5;
+      color: white;
+      padding: 13px 24px;
+    }
+    article {
+      background: #fff;
+      color: #192839;
+      padding: 30px;
+      min-height: 310px;
+    }
+    h2 {
+      margin: 0 0 18px;
+      font-size: 20px;
+    }
+    .item {
+      display: flex;
+      justify-content: space-between;
+      gap: 15px;
+      border-block: 1px solid #dce5ed;
+      padding: 18px 0;
+      margin: 16px 0 28px;
+    }
+    input {
+      display: block;
+      width: 100%;
+      margin-top: 6px;
+    }
+    aside {
+      border-left: 1px solid #41434b;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    aside p {
+      margin: 0;
+      color: #ccc;
+    }
+    aside .message {
+      background: #30333b;
+      color: #eee;
+      padding: 12px;
+      border-radius: 8px;
+    }
+    .primary {
+      background: #0f75c9;
+      color: white;
+      border: none;
+      padding: 9px 18px;
+    }
+    aside .primary {
+      margin-top: auto;
+    }
+    #result {
+      color: #92d0ff;
+    }
+    #choose button {
+      background: #333b47;
+      border: 1px solid #576578;
+      margin: 5px 4px 0 0;
+    }
+    footer {
+      margin-top: 15px;
+      font-size: 13px;
+    }
+    @media (max-width: 810px) {
+      .frame {
+        grid-template-columns: 1fr;
+      }
+      main {
+        margin: 14px auto;
+        padding: 0 10px;
+      }
+      article {
+        padding: 18px;
+        min-height: 220px;
+      }
+      aside {
+        gap: 12px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div>
+        <small>CCLink Studio　/　浏览器交互原型</small>
+        <h1>Agent 独立开页，沿用同站登录</h1>
+      </div>
+      <div class="tools">
+        <select id="mode" aria-label="场景">
+          <option value="saved">已保存默认账号</option>
+          <option value="draft">未保存登录</option>
+          <option value="other">已挂载另一账号</option>
+          <option value="choose">多账号无默认</option></select
+        ><button id="reset">重置</button>
+      </div>
+    </header>
+    <div class="frame">
+      <section>
+        <nav id="tabs" aria-label="浏览器标签"></nav>
+        <div class="bar">
+          <button id="refresh" aria-label="刷新">↻</button
+          ><span>register.example.test / 用户中心</span><strong id="identity"></strong>
+        </div>
+        <div class="site"><b>著作权登记系统　 /　 用户中心</b><button id="login"></button></div>
+        <article>
+          <h2 id="heading"></h2>
+          <div id="data">
+            <div class="item"><span id="record"></span><b>待审核</b></div>
+            <label>页面备注 · 仅保留在此标签内<input id="memo" placeholder="输入测试备注" /></label>
+          </div>
+          <p id="expired" hidden>请手动登录后继续。</p>
+        </article>
+      </section>
+      <aside>
+        <strong>Agent　 /　 本地项目</strong>
+        <p class="message" id="request"></p>
+        <p id="result" role="status"></p>
+        <div id="choose" hidden>
+          选择本次任务使用的账号<br /><button data-account="0">主账号</button
+          ><button data-account="1">运营账号</button><button id="cancel">取消</button>
+        </div>
+        <button class="primary" id="send">让 Agent 新开标签</button>
+      </aside>
+    </div>
+    <footer>
+      <span>试着修改原页备注，再让 Agent 开页。切换标签核对账号和备注。</span
+      ><span>离线模拟 · 不访问真实网站</span>
+    </footer>
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id)
+    let accounts, tabs, active
+    function page(account, agent = false) {
+      return { account, agent, view: account.online, memo: agent ? '' : '保留在我的原页' }
+    }
+    function render() {
+      const t = tabs[active]
+      el('tabs').replaceChildren(
+        ...tabs.map((tab, i) => {
+          const b = document.createElement('button')
+          b.textContent = (tab.agent ? 'Agent · ' : '') + tab.account.name + ' / 用户中心'
+          b.setAttribute('aria-pressed', String(i === active))
+          b.onclick = () => {
+            active = i
+            render()
+          }
+          return b
+        }),
+      )
+      el('identity').textContent = t.account.saved ? t.account.name : '保存账号'
+      el('login').textContent = t.view ? '退出登录' : '模拟登录'
+      el('heading').textContent = t.view ? '软件登记 · ' + t.account.name : '登录已失效'
+      el('record').textContent = t.account.record
+      el('memo').value = t.memo
+      el('data').hidden = !t.view
+      el('expired').hidden = t.view
+    }
+    function reset() {
+      const mode = el('mode').value
+      accounts = [
+        { name: '主账号', online: true, saved: mode !== 'draft', record: '示例应用 A' },
+        { name: '运营账号', online: true, saved: true, record: '示例应用 B' },
+      ]
+      tabs = [page(accounts[0])]
+      if (mode === 'other' || mode === 'choose') tabs.push(page(accounts[1]))
+      active = 0
+      el('request').textContent =
+        (mode === 'other' ? '用已挂载的运营账号，' : '') +
+        '另开一个标签，查看登记列表。不要动我的原页。'
+      el('result').textContent =
+        mode === 'other' ? '已挂载运营账号，当前前台是主账号。' : '等待发送'
+      el('choose').hidden = true
+      render()
+    }
+    function openAgent(index) {
+      el('choose').hidden = true
+      const a = accounts[index]
+      tabs.push(page(a, true))
+      el('result').textContent = a.online
+        ? '已在后台新开标签。' + a.name + '已登录，列表中有「' + a.record + '」。'
+        : '新页需要登录。已暂停，请在该页手动登录。'
+      render()
+    }
+    el('memo').oninput = () => (tabs[active].memo = el('memo').value)
+    el('send').onclick = () => {
+      if (el('mode').value === 'choose') {
+        el('choose').hidden = false
+        el('result').textContent = '本站没有默认账号，尚未打开网页。'
+        return
+      }
+      openAgent(el('mode').value === 'other' ? 1 : 0)
+    }
+    el('choose').onclick = (e) => {
+      if (e.target.dataset.account !== undefined) openAgent(Number(e.target.dataset.account))
+    }
+    el('cancel').onclick = () => {
+      el('choose').hidden = true
+      el('result').textContent = '已取消，没有打开新页。'
+    }
+    el('refresh').onclick = () => {
+      const t = tabs[active]
+      t.view = t.account.online
+      t.memo = ''
+      render()
+    }
+    el('login').onclick = () => {
+      const t = tabs[active]
+      t.account.online = !t.view
+      el('refresh').click()
+    }
+    el('mode').onchange = el('reset').onclick = reset
+    reset()
+  </script>
+</html>

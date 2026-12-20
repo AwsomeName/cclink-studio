@@ -97,7 +97,7 @@ export function buildAgentMessageWithContext(
     '以下是用户显式挂载到当前消息的资源索引和 Skill。不要把资源索引当作资源正文。需要读取文件、查看网页或操作 Tab 时，必须使用可用工具并遵守权限确认。Skill 表示用户希望本轮遵循的流程风格，不代表可以执行未授权代码。',
     ...(resources.some((resource) => resource.ref.type === 'browser')
       ? [
-          '挂载浏览器 Tab 只提供上下文，不授予账号执行许可。涉及已登记网站账号时，先用 web_accounts_list 核对用户指定的唯一账号，再调用 web_account_open 绑定；不要反复调用失败的浏览器工具，也不要自行扩大网站范围。',
+          '用户要求操作挂载网页时，先在已绑定的原页核验页面和登录状态，按本次授权在原页操作，无需重开账号。挂载本身不扩大授权。browser_new_tab 另开同站页面时沿用已绑定页的登录环境。未挂载时本地交互任务沿用项目同站默认登录。需要切换账号时，仅对用户明确指定的已保存账号，用 web_accounts_list 核对唯一匹配后调用 web_account_open，再核验新页身份。目标不明确或工具不可用时请用户指定或挂载目标页，不要按网址猜账号。',
         ]
       : []),
     JSON.stringify(

@@ -23,6 +23,8 @@ import {
 } from '../../../browser/browser-task-runtime'
 import { browserTaskGoal } from '../../../browser/browser-task-goal'
 import type { BrowserTaskRun } from '../../../../shared/ipc/browser'
+import { browserSiteKey } from '../../../../shared/web-resources/browser-site-key'
+import { interactiveBrowserWorkspace, resolveAgentSiteLogin } from './site-login'
 import { accountNavigationOrigins } from '../../../web-resources/account-navigation-origins'
 import type { WebResourceService } from '../../../web-resources/web-resource-service'
 import type { ArticlePublishingBrowserPolicy } from '../../../article-publishing/article-publishing-browser-policy'
@@ -177,7 +179,7 @@ const BROWSER_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'browser_navigate',
     description:
-      '在任务页导航到指定 URL，未绑定时自动新建后台页。不要猜测用户当前页面，如需操作特定页面请用户先挂载',
+      '在已绑定的任务页内导航，保留该页的登录环境。本地交互任务未绑定时按项目同站默认登录打开后台页。要操作原页请用户挂载，要切换账号用 web_account_open 打开用户明确指定的已保存账号。',
     inputSchema: {
       type: 'object',
       properties: { url: { type: 'string', description: '目标 URL' } },
@@ -505,7 +507,8 @@ const BROWSER_TOOL_DEFINITIONS: ToolDefinition[] = [
   // ── 多 Tab 管理 ──────────────────────
   {
     name: 'browser_new_tab',
-    description: '在后台打开新的任务标签页并绑定后续操作，不改变用户当前标签。可指定初始 URL',
+    description:
+      '在后台新建独立任务页并将后续操作切到新页，不改变用户当前标签。本地交互任务另开同站页面时沿用已绑定页的登录环境。未绑定时沿用项目同站默认登录，可用 web_account_open 打开用户明确指定的已保存账号。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -720,6 +723,7 @@ export class BrowserToolModule implements ToolModule {
     private webResourceService?: WebResourceService | null,
     private articlePublishingBrowserPolicy?: ArticlePublishingBrowserPolicy | null,
     private fileService?: FileService | null,
+    private resolveWorkspaceId?: (path: string) => Promise<string | null>,
   ) {}
 
   async getExecutionPolicy(
@@ -779,7 +783,7 @@ export class BrowserToolModule implements ToolModule {
     if (scoped && context?.sessionEndSignal)
       context = { ...context, abortSignal: context.sessionEndSignal }
     context?.abortSignal?.throwIfAborted()
-    const actionType = toolNameToActionType(toolName)
+    let actionType = toolNameToActionType(toolName)
     if (
       scoped &&
       (!context?.conversationId ||
@@ -795,19 +799,70 @@ export class BrowserToolModule implements ToolModule {
       throw new Error('通用 Agent 不开放 Cookie 读取或写入；请在可见浏览器中由用户管理登录态')
     }
     await this.assertLocalFileAccess(actionType, params, context)
-    const {
-      tabId: visibleTabId,
-      workspaceKey,
-      hasWorkspaceContext,
-    } = await this.resolveTargetTab(actionType, context)
+    const workspace = interactiveBrowserWorkspace(context)
+    const useSiteLogin = Boolean(workspace && this.resolveWorkspaceId && this.browserTaskRuntime)
+    const target = await this.resolveTargetTab(actionType, context, useSiteLogin)
+    const { workspaceKey, hasWorkspaceContext } = target
+    let visibleTabId = target.tabId
 
     context?.abortSignal?.throwIfAborted()
+    const previous = context?.conversationId
+      ? this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId)
+      : null
+    const blankDraftId =
+      useSiteLogin && actionType === 'navigate' && previous && visibleTabId === previous.tabId
+        ? this.browserManager?.getAgentBlankDraftId(previous.tabId, previous.id)
+        : undefined
+    const url = String(params.url ?? '')
+    // A run can visit a search page first. Opening another site must resolve that site's
+    // default, never inherit the search page's profile or consult the user's active tab.
+    const anotherSite =
+      useSiteLogin &&
+      actionType === 'newTab' &&
+      previous &&
+      !context?.forceVisibleBrowser &&
+      !previous.correlation?.accountId &&
+      browserSiteKey(url) &&
+      this.browserManager?.isAgentCreatedTab(previous.tabId, previous.id) &&
+      browserSiteKey(this.browserManager.getCurrentURL(previous.tabId)) !== browserSiteKey(url)
+    const openingSite =
+      useSiteLogin &&
+      ((actionType === 'navigate' && (!visibleTabId || blankDraftId) && browserSiteKey(url)) ||
+        (actionType === 'newTab' && (!previous || anotherSite)))
+    if (openingSite && workspace && context) {
+      if (context.forceVisibleBrowser && !previous) throw new Error('挂载的网页已失效，请重新挂载')
+      const opened = await this.openSiteTask(
+        workspace,
+        url,
+        toolName,
+        context,
+        previous,
+        blankDraftId,
+      )
+      // Replacing a blank may yield while disposing its draft. Never restart a stopped task.
+      context.abortSignal?.throwIfAborted()
+      const current = this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId!)
+      if (
+        current?.id !== opened.id ||
+        current.status !== 'running' ||
+        current.reobservationRequired ||
+        this.browserManager?.getHostWorkspaceKey() !== workspaceKey ||
+        this.browserManager.getViewWorkspaceKey(opened.tabId) !== workspaceKey ||
+        this.browserManager.getViewProfileId(opened.tabId) !== opened.correlation?.profileId ||
+        this.browserManager.getViewAccountId(opened.tabId) !==
+          (opened.correlation?.accountId ?? null) ||
+        this.browserManager.getCurrentURL(opened.tabId) !== 'about:blank'
+      )
+        throw new Error('新标签任务或登录环境已变化，未执行导航')
+      visibleTabId = opened.tabId
+      // Load exactly once through the normal navigation guards, after acquiring the account lease.
+      if (actionType === 'newTab' && (!url || url === 'about:blank'))
+        return { tabId: visibleTabId, url: 'about:blank' }
+      actionType = 'navigate'
+    }
     if (actionType === 'newTab') {
       if (!this.browserManager || !hasWorkspaceContext)
         throw new Error('新建网页需要工作空间上下文')
-      const previous = context?.conversationId
-        ? this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId)
-        : null
       if (
         context?.articlePublishingPolicy ||
         context?.imageResearchPolicy ||
@@ -817,11 +872,15 @@ export class BrowserToolModule implements ToolModule {
             previous.correlation?.affairId))
       )
         throw new Error('当前任务已暂停或绑定特定网页，不能替换目标')
-      const tabId = await this.browserManager.openWorkspaceTab(
-        workspaceKey,
-        String(params.url ?? ''),
-        context?.abortSignal,
-      )
+      const source = this.resolveNewTabSource(previous, url, context)
+      const tabId = source
+        ? await this.browserManager.openWorkspaceTab(
+            workspaceKey,
+            url,
+            context?.abortSignal,
+            source,
+          )
+        : await this.browserManager.openWorkspaceTab(workspaceKey, url, context?.abortSignal)
       context?.abortSignal?.throwIfAborted()
       const current = context?.conversationId
         ? this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId)
@@ -834,9 +893,32 @@ export class BrowserToolModule implements ToolModule {
             current.correlation?.affairId))
       )
         throw new Error('新页已打开，原任务已变化，未切换操作目标')
-      const task = this.ensureAgentBrowserTask(tabId, toolName, context, previous?.id)
+      if (source) {
+        const live = this.resolveNewTabSource(current, url, context)
+        if (
+          !live ||
+          live.profileId !== source.profileId ||
+          live.accountId !== source.accountId ||
+          this.browserManager.getViewWorkspaceKey(tabId) !== workspaceKey ||
+          this.browserManager.getViewProfileId(tabId) !== source.profileId ||
+          this.browserManager.getViewAccountId(tabId) !== (source.accountId ?? null)
+        )
+          throw new Error('新页或来源网页登录环境已改变，未切换操作目标')
+      }
+      const task = this.ensureAgentBrowserTask(
+        tabId,
+        toolName,
+        context,
+        previous?.id,
+        source?.accountId,
+      )
       if (previous) this.browserTaskRuntime?.finishTask(previous.id)
       if (task) {
+        if (
+          task.correlation?.accountId &&
+          this.browserManager.getCurrentURL(tabId) !== 'about:blank'
+        )
+          await this.assertAccountOrigin(task, tabId, actionType, context, 'after')
         const log = this.browserTaskRuntime!.startActionLog({
           taskRunId: task.id,
           tabId,
@@ -856,7 +938,7 @@ export class BrowserToolModule implements ToolModule {
         }
       }
       throw new Error(
-        `浏览器资源未绑定到任务所属项目（workspace=${workspaceKey ?? 'global'}）。请用户挂载目标网页，或使用 browser_navigate 在后台打开新网页。`,
+        `浏览器资源未绑定到任务所属项目（workspace=${workspaceKey ?? 'global'}）。请用户挂载目标网页，或用 web_account_open 打开用户明确指定的已保存账号。可用 browser_navigate 按项目同站默认登录新建后台页。`,
       )
     }
     let expectedTask: BrowserTaskRun | undefined
@@ -995,7 +1077,7 @@ export class BrowserToolModule implements ToolModule {
         const log = this.browserTaskRuntime!.startActionLog({
           taskRunId: task.id,
           tabId,
-          action: actionType,
+          action: toolNameToActionType(toolName),
           paramsSummary: summarizeBrowserActionParams(actionType, params),
         })
         actionLogId = log.id
@@ -1138,6 +1220,8 @@ export class BrowserToolModule implements ToolModule {
       if (activeTask?.correlation?.accountId) {
         await this.assertAccountOrigin(activeTask, tabId, actionType, context, 'after')
       }
+      if (toolName === 'browser_new_tab' && tabId)
+        return { tabId, url: redactBrowserActionUrl(this.browserManager!.getCurrentURL(tabId)) }
       return activeTask?.correlation ? this.sanitizePageActionResult(result) : result
     } catch (error) {
       const knownUploadFailure = error instanceof BilibiliImageUploadRejectedError
@@ -1418,6 +1502,8 @@ export class BrowserToolModule implements ToolModule {
   ): Promise<void> {
     if (!tabId || actionType === 'goBack' || actionType === 'goForward') return
     const currentUrl = this.browserManager?.getCurrentURL(tabId) ?? ''
+    // A blank child has no origin yet. The navigate guard checks its destination before dispatch.
+    if (phase === 'before' && actionType === 'navigate' && currentUrl === 'about:blank') return
     if (!currentUrl || this.isAllowedAccountUrl(task, currentUrl)) return
     await this.pauseForTakeover(
       task,
@@ -1507,6 +1593,7 @@ export class BrowserToolModule implements ToolModule {
   private async resolveTargetTab(
     actionType: string,
     context?: ToolExecutionContext,
+    deferFirstNavigation = false,
   ): Promise<{
     tabId: string | null
     workspaceKey: string | null
@@ -1558,7 +1645,7 @@ export class BrowserToolModule implements ToolModule {
         throw new Error('本轮浏览器任务已中断，未切换到其他网页，请重新发起任务')
       if (!hasWorkspaceContext) throw new Error('网页任务缺少工作空间上下文')
       const tabId =
-        actionType === 'navigate'
+        actionType === 'navigate' && !deferFirstNavigation
           ? ((await this.browserManager?.openWorkspaceTab(
               workspaceKey,
               'about:blank',
@@ -1587,11 +1674,177 @@ export class BrowserToolModule implements ToolModule {
     return { tabId, workspaceKey, hasWorkspaceContext }
   }
 
+  private async openSiteTask(
+    workspace: NonNullable<ReturnType<typeof interactiveBrowserWorkspace>>,
+    url: string,
+    toolName: string,
+    context: ToolExecutionContext,
+    previous: BrowserTaskRun | null | undefined,
+    blankDraftId?: string,
+  ): Promise<BrowserTaskRun> {
+    const manager = this.browserManager
+    const tasks = this.browserTaskRuntime
+    const service = this.webResourceService
+    const { workspaceKey, rootPath } = workspace
+    if (!manager || !tasks || !service || !this.resolveWorkspaceId)
+      throw new Error('网站账号服务不可用，未打开网页')
+    const assertCurrent = () => {
+      context.abortSignal?.throwIfAborted()
+      const task = tasks.getActiveTaskForConversation(context.conversationId!)
+      if (
+        manager.getHostWorkspaceKey() !== workspaceKey ||
+        task?.id !== previous?.id ||
+        (task &&
+          (task.status !== 'running' ||
+            task.reobservationRequired ||
+            task.correlation?.accountId ||
+            task.correlation?.affairId ||
+            task.correlation?.agentRunId !== context.agentRunId ||
+            (blankDraftId
+              ? manager.getAgentBlankDraftId(task.tabId, task.id) !== blankDraftId
+              : toolName !== 'browser_new_tab' ||
+                !manager.isAgentCreatedTab(task.tabId, task.id)) ||
+            manager.getViewWorkspaceKey(task.tabId) !== workspaceKey ||
+            manager.getViewProfileId(task.tabId) !== task.correlation?.profileId))
+      )
+        throw new Error('项目、任务或空白页已变化，未打开网页')
+    }
+    assertCurrent()
+    const workspaceId = await this.resolveWorkspaceId(rootPath)
+    if (!workspaceId) throw new Error('当前项目无法解析网站登录环境')
+    const binding = await resolveAgentSiteLogin(
+      service,
+      manager,
+      workspaceKey,
+      workspaceId,
+      url,
+      blankDraftId,
+      assertCurrent,
+      context.abortSignal,
+    )
+    assertCurrent()
+    if (
+      previous &&
+      blankDraftId &&
+      binding.draftId === blankDraftId &&
+      binding.profileId === previous.correlation?.profileId
+    )
+      return previous
+    if (binding.accountId) tasks.assertAccountAvailable(binding.accountId)
+    const unassigned = !url || url === 'about:blank'
+    const tabId = await manager.openWorkspaceTab(
+      workspaceKey,
+      'about:blank',
+      context.abortSignal,
+      binding,
+      unassigned,
+    )
+    let opened: BrowserTaskRun
+    try {
+      assertCurrent()
+      if (
+        manager.getViewWorkspaceKey(tabId) !== workspaceKey ||
+        manager.getViewProfileId(tabId) !== binding.profileId ||
+        manager.getViewAccountId(tabId) !== (binding.accountId ?? null) ||
+        manager.getCurrentURL(tabId) !== 'about:blank'
+      )
+        throw new Error('新标签登录环境或网址已变化，未执行导航')
+      if (binding.accountId) tasks.assertAccountAvailable(binding.accountId)
+      const task = this.ensureAgentBrowserTask(
+        tabId,
+        toolName,
+        context,
+        previous?.id,
+        binding.accountId,
+      )
+      if (!task) throw new Error('新标签未绑定任务')
+      opened = task
+      if (unassigned) {
+        const log = tasks.startActionLog({
+          taskRunId: task.id,
+          tabId,
+          action: 'newTab',
+          paramsSummary: 'about:blank',
+        })
+        tasks.succeedActionLog(log.id)
+      }
+    } catch (error) {
+      if (manager.getCurrentURL(tabId) === 'about:blank' && !tasks.getActiveTaskForTab(tabId))
+        await manager.closeAgentView(tabId).catch(() => undefined)
+      throw error
+    }
+    if (previous) tasks.finishTask(previous.id)
+    if (previous && blankDraftId) {
+      const profileId = previous.correlation?.profileId
+      if (
+        profileId &&
+        manager.getAgentBlankDraftId(previous.tabId, previous.id) === blankDraftId &&
+        manager.getDraftAdoptionProfileId(previous.tabId, workspaceKey) === profileId
+      ) {
+        await manager.closeAgentView(previous.tabId)
+        await service.cancelDraft(workspaceId, blankDraftId, profileId, (id) =>
+          manager.clearProfileData(id),
+        )
+      }
+    }
+    return opened
+  }
+
+  /** Only derive from this run's pinned page. Never look up a user's foreground tab by URL. */
+  private resolveNewTabSource(
+    previous: BrowserTaskRun | null | undefined,
+    url: string,
+    context?: ToolExecutionContext,
+  ) {
+    const c = previous?.correlation
+    const manager = this.browserManager
+    if (
+      !manager ||
+      !previous ||
+      !c?.profileId ||
+      !context?.agentRunId ||
+      interactiveBrowserWorkspace(context)?.workspaceKey !== c.workspaceKey ||
+      c.agentRunId !== context.agentRunId
+    )
+      return
+    const sourceTabId = previous.tabId
+    const from = manager.getCurrentURL(sourceTabId)
+    const site = browserSiteKey(from)
+    const blank = !url || url === 'about:blank'
+    if (!blank && (!site || browserSiteKey(url) !== site)) return
+    const profileId = c.profileId
+    const accountId = manager.getViewAccountId(sourceTabId) ?? undefined
+    if (
+      manager.getViewWorkspaceKey(sourceTabId) !== c.workspaceKey ||
+      manager.getViewProfileId(sourceTabId) !== profileId ||
+      !this.webResourceService ||
+      (c.accountId && c.accountId !== accountId) ||
+      (this.webResourceService.resolveAccountIdByProfile(profileId) ?? undefined) !== accountId
+    )
+      throw new Error('来源网页登录环境已变化，无法派生新页')
+    if (accountId) {
+      const launch = this.webResourceService.resolveLaunch(accountId)
+      if (!launch.success || launch.data.browserProfileId !== profileId)
+        throw new Error('来源账号已归档或登录环境失效')
+      const origins = accountNavigationOrigins(new URL(launch.data.entryUrl).origin)
+      const allowed = (value: string) => {
+        const origin = new URL(value).origin
+        return origins.includes(origin) && (!c.allowedOrigins || c.allowedOrigins.includes(origin))
+      }
+      if (!site || !allowed(from) || (!blank && !allowed(url)))
+        throw new Error('新页或来源网页超出登记账号边界')
+      // A mounted account can open a child as the very first action. Acquire its lease before load.
+      if (!c.accountId) this.ensureAgentBrowserTask(sourceTabId, 'browser_new_tab', context)
+    }
+    return { sourceTabId, profileId, accountId }
+  }
+
   private ensureAgentBrowserTask(
     tabId: string,
     toolName: string,
     context?: ToolExecutionContext,
     replacingTaskId?: string,
+    inheritedAccountId?: string,
   ): BrowserTaskRun | undefined {
     const conversationId = context?.conversationId
     if (!conversationId || !this.browserTaskRuntime) return
@@ -1612,17 +1865,19 @@ export class BrowserToolModule implements ToolModule {
     // 用户关联的页面可以直接操作。保存前后沿用同一个任务，账号归属只由主进程核实。
     const accountId = this.browserManager?.getViewAccountId?.(tabId)
     const registered = this.webResourceService?.resolveAccountIdByProfile(profileId)
-    if (accountId || registered) {
-      if (!task || !accountId || accountId !== registered)
+    let accountBinding
+    if (accountId || registered || inheritedAccountId) {
+      if (!accountId || accountId !== registered || (!task && accountId !== inheritedAccountId))
         throw new Error('账号归属与关联页面不一致，请重新关联页面或调用 web_account_open')
       const launch = this.webResourceService?.resolveLaunch(accountId)
       if (!launch?.success || launch.data.browserProfileId !== profileId)
         throw new Error('关联网页账号已归档或登录环境失效')
-      return this.browserTaskRuntime.updateCorrelation(task.id, {
+      accountBinding = {
         accountId,
         profileId,
         allowedOrigins: accountNavigationOrigins(new URL(launch.data.entryUrl).origin),
-      })
+      }
+      if (task) return this.browserTaskRuntime.updateCorrelation(task.id, accountBinding)
     }
     if (task) return task
 
@@ -1631,13 +1886,18 @@ export class BrowserToolModule implements ToolModule {
       : null
     const started = this.browserTaskRuntime.startTask({
       tabId,
+      ...(inheritedAccountId &&
+        current?.correlation?.accountId === inheritedAccountId && {
+          sourceTaskId: replacingTaskId,
+        }),
       goal: browserTaskGoal(context.agentGoal, `Agent 调用 ${toolName}`),
       correlation: {
         workspaceKey: context.workspaceKey ?? null,
         conversationId,
         agentRunId: context.agentRunId ?? null,
-        agentSessionRef: null,
+        agentSessionRef: current?.correlation?.agentSessionRef ?? null,
         profileId,
+        ...accountBinding,
         ...(identity && {
           browserViewRuntimeGeneration: identity.browserViewRuntimeGeneration,
           webContentsId: identity.webContentsId,
@@ -1816,6 +2076,20 @@ export class BrowserToolModule implements ToolModule {
       await this.playwrightBridge.switchToPage(tabId)
       const page = this.getPageForTab(tabId)
       if (!page || page.isClosed()) throw new Error('目标 Tab 没有可用的 Playwright Page')
+      // Electron can finish loadURL before CDP delivers the first non-blank frame commit.
+      // Wait on the already claimed page. Never retry the navigation or select by URL.
+      if (
+        page.url?.() === 'about:blank' &&
+        browserSiteKey(this.browserManager.getCurrentURL(tabId))
+      ) {
+        await page.waitForURL((url) => url.href !== 'about:blank', {
+          waitUntil: 'commit',
+          timeout: 8000,
+        })
+        if (page !== this.getPageForTab(tabId) || page.isClosed())
+          throw new Error('首次导航时自动化页面已变化')
+        this.assertPlaywrightMatchesVisibleTab(page, tabId)
+      }
     } catch (error) {
       throw new BrowserAutomationUnavailableError(
         `可视页面动作已经派发，但自动化未能重新绑定: ${error instanceof Error ? error.message : String(error)}`,

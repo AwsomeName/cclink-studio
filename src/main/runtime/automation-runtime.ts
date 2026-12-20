@@ -99,6 +99,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
           runtime.webResourceService,
           articlePublishingBrowserPolicy,
           runtime.fileService,
+          async (path) => runtime.workspaceStateService?.getLocalProjectId(path) ?? null,
         ),
     )
   }

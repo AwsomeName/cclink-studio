@@ -1,4 +1,6 @@
 import { keepViewRendering } from './browser-view-rendering'
+import { chooseSiteAccount } from '../../shared/web-resources/choose-site-account'
+import type { SiteLoginBinding } from '../../shared/web-resources/web-resource-types'
 import { browserPostProtection, observeBrowserLoadIssues } from './browser-load-diagnostics'
 import { PageScreenshots, sharePageAddress } from './browser-page-actions'
 import type {
@@ -293,6 +295,8 @@ interface ViewEntry {
   agentOpening?: boolean
   /** 只记录原生 View 的创建来源，操作授权仍查询 BrowserTaskRuntime。 */
   agentCreatorTaskId?: string | null
+  /** Only an untouched, site-less blank created by this task can be replaced on first navigation. */
+  agentBlankDraftId?: string
   deferredHttpAuth?: boolean
   ownsBackgroundViewport?: boolean
   clearTaskViewport?: () => void
@@ -1350,6 +1354,7 @@ export class BrowserManager {
     wc.setWindowOpenHandler((details) => this.handleWindowOpen(tabId, entry, details))
     wc.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
+      if (url !== 'about:blank') entry.agentBlankDraftId = undefined
       this.screenshots.clear(tabId)
       imageDocumentUrl = undefined
       imageNavigation++
@@ -3306,11 +3311,40 @@ export class BrowserManager {
     return this.activeViewId
   }
 
+  async chooseAgentSiteAccount(
+    workspaceKey: string,
+    origin: string,
+    accounts: Extract<SiteLoginBinding, { kind: 'choose' }>['accounts'],
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    return chooseSiteAccount(origin, accounts, (options) => {
+      signal?.throwIfAborted()
+      const win = this.win()
+      if (!win || this.getHostWorkspaceKey() !== workspaceKey) throw new Error('来源项目已切换')
+      return dialog.showMessageBox(win, { ...options, signal })
+    })
+  }
+
+  getAgentBlankDraftId(tabId: string, taskId: string): string | undefined {
+    const entry = this.views.get(tabId)
+    if (
+      !entry?.agentBlankDraftId ||
+      entry.agentCreatorTaskId !== taskId ||
+      entry.accountId ||
+      entry.view.webContents.isLoading() ||
+      this.getCurrentURL(tabId) !== 'about:blank'
+    )
+      return
+    return entry.agentBlankDraftId
+  }
+
   /** 只接收本次请求创建的工作台页面，避免把并发打开的其他页面交给工具。 */
   async openWorkspaceTab(
     workspaceKey: string | null,
     url: string,
     signal?: AbortSignal,
+    source?: { sourceTabId?: string; profileId: string; accountId?: string; draftId?: string },
+    unassignedBlank = false,
   ): Promise<string> {
     signal?.throwIfAborted()
     if (this.getHostWorkspaceKey() !== workspaceKey) throw new Error('来源项目已切换')
@@ -3320,14 +3354,34 @@ export class BrowserManager {
     const newTabId = 'browser-request-' + randomUUID()
     const win = this.win()
     if (!win) throw new Error('工作台窗口不可用')
+    if (source?.sourceTabId)
+      this.assertAgentTabSource(workspaceKey, { ...source, sourceTabId: source.sourceTabId })
     win.webContents.send(browserIpcEvents.requestOpenTab, {
       workspaceKey,
       initialUrl,
       newTabId,
       forceNew: true,
+      ...source,
     })
-    await this.prepareAgentView(newTabId, workspaceKey, initialUrl, signal)
+    await this.prepareAgentView(newTabId, workspaceKey, initialUrl, signal, source)
+    const entry = this.views.get(newTabId)
+    if (entry && unassignedBlank && initialUrl === 'about:blank' && source?.draftId)
+      entry.agentBlankDraftId = source.draftId
     return newTabId
+  }
+
+  private assertAgentTabSource(
+    workspaceKey: string | null,
+    source: { sourceTabId: string; profileId: string; accountId?: string },
+  ): void {
+    const entry = this.views.get(source.sourceTabId)
+    if (
+      !entry ||
+      entry.workspaceKey !== workspaceKey ||
+      entry.profileId !== source.profileId ||
+      entry.accountId !== (source.accountId ?? null)
+    )
+      throw new Error('来源网页已关闭或登录环境已改变')
   }
 
   /** 只加载已登记的任务页，不改变 host 选中项，也不把后台 View 当成可见。 */
@@ -3336,7 +3390,7 @@ export class BrowserManager {
     workspaceKey: string | null,
     initialUrl: string,
     signal?: AbortSignal,
-    account?: { profileId: string; accountId: string },
+    account?: { profileId: string; accountId?: string; sourceTabId?: string },
   ): Promise<void> {
     const binding = () =>
       this.projection?.workspaceKey === workspaceKey
@@ -3351,6 +3405,8 @@ export class BrowserManager {
     signal?.throwIfAborted()
     const declared = binding()
     if (!declared) throw new Error('工作台未接纳后台网页')
+    if (account?.sourceTabId)
+      this.assertAgentTabSource(workspaceKey, { ...account, sourceTabId: account.sourceTabId })
     if (
       (declared.accountId ?? null) !== (account?.accountId ?? null) ||
       (account && declared.profileId !== account.profileId)
@@ -3698,6 +3754,7 @@ export class BrowserManager {
   async navigate(tabId: string, url: string): Promise<void> {
     const entry = this.views.get(tabId)
     if (!entry) throw new Error(`浏览器视图尚未就绪: ${tabId}`)
+    if (url !== 'about:blank') entry.agentBlankDraftId = undefined
     if (this.routeBrowserAuth(tabId, entry, url)) return
     const request = (entry.navigationRequest = (entry.navigationRequest ?? 0) + 1)
     await assertBrowserUrlAccess(url, entry.workspaceKey)

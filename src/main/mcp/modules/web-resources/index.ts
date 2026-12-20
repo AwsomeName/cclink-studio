@@ -27,7 +27,7 @@ const TOOLS: ToolDefinition[] = [
   {
     name: 'web_account_open',
     description:
-      '在当前项目中打开用户明确指定的已登记网站账号，并把后续浏览器操作绑定到该账号的隔离登录环境。只接收 web_accounts_list 返回的 accountId；不会返回密码、Cookie、Token、登录提示或 Browser Profile。',
+      '在当前项目另开后台标签页，沿用用户明确指定的已保存账号的登录环境，后续操作绑定该页。只接收 web_accounts_list 核对的唯一 accountId。以网页实际显示核验登录状态。操作已挂载原页无需重开。不会返回密码、Cookie、Token、登录提示或 Browser Profile。',
     inputSchema: {
       type: 'object',
       properties: {

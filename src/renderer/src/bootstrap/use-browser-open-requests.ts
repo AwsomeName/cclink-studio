@@ -65,7 +65,7 @@ async function activateBrowserRequestWorkspace(
 export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): Promise<void> {
   // Only a user opening a link from a detached browser may bring its workspace forward.
   if (
-    !(request.forceNew && request.sourceTabId) &&
+    !(request.forceNew && request.sourceTabId && !request.newTabId) &&
     workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !== request.workspaceKey
   )
     return
@@ -122,7 +122,21 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
   }
 
   if (hasRequestedProfile && request.profileId) {
-    if (request.accountId) {
+    if (request.newTabId && !request.sourceTabId) {
+      if (Boolean(request.accountId) === Boolean(request.draftId)) return
+      tabState.adoptBrowserRuntimeTab({
+        id: request.newTabId,
+        title: '浏览器',
+        initialUrl: request.initialUrl ?? 'about:blank',
+        browserProfile: request.profileId,
+        webResourceRef: request.accountId ? { accountId: request.accountId } : undefined,
+        webResourceDraftRef: request.draftId ? { draftId: request.draftId } : undefined,
+        workspaceRef: activeWorkspaceRef,
+        activate: false,
+      })
+      return
+    }
+    if (request.accountId && !request.newTabId) {
       tabState.openTab({
         type: 'browser',
         title: '浏览器',
@@ -145,23 +159,28 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
       sourceTab.browserProfile === request.profileId &&
       Number(Boolean(sourceTab.webResourceRef)) + Number(Boolean(sourceTab.webResourceDraftRef)) ===
         1
-    if (!sourceBindingIsValid) {
+    if (
+      !sourceBindingIsValid ||
+      (request.newTabId && sourceTab.webResourceRef?.accountId !== request.accountId)
+    ) {
       useToastStore
         .getState()
         .show('未打开新页面：来源账号归属不完整，已阻止创建仅有登录 Profile 的 Tab', 'error')
       return
     }
-    tabState.openTab({
-      type: 'browser',
+    const derived = {
       title: '浏览器',
-      icon: '🌐',
-      initialUrl: request.initialUrl,
+      initialUrl: request.initialUrl ?? 'about:blank',
       browserProfile: request.profileId,
       webResourceRef: sourceTab.webResourceRef,
       webResourceDraftRef: sourceTab.webResourceDraftRef,
       workspaceRef: activeWorkspaceRef,
-      forceNew: true,
-    })
+    }
+    if (request.newTabId) {
+      tabState.adoptBrowserRuntimeTab({ ...derived, id: request.newTabId, activate: false })
+    } else {
+      tabState.openTab({ ...derived, type: 'browser', icon: '🌐', forceNew: true })
+    }
     return
   }
 

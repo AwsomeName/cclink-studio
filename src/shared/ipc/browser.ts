@@ -489,8 +489,10 @@ export interface BrowserOpenTabRequest {
   initialUrl?: string
   /** 发起浏览器任务的项目；renderer 只能在同一项目内响应。 */
   workspaceKey: string | null
-  /** 新 Tab 必须继承来源页面的持久化 Profile。存在时必须同时提供 sourceTabId。 */
+  /** 主进程校验的来源页或项目同站登录环境。 */
   profileId?: string | null
+  /** 无来源页的后台任务使用主进程解析的同站草稿。 */
+  draftId?: string
   /** main 进程签发的登记账号归属；renderer 仅物化账号 Tab。 */
   accountId?: string
   /** 优先复用的来源 Browser Tab；renderer 用它恢复原现场或继承账号/草稿归属。 */
@@ -646,6 +648,12 @@ export function parseBrowserOpenTabRequest(value: unknown): BrowserOpenTabReques
     isNullableBrowserString(payload['workspaceKey'], 32_768) &&
     (payload['profileId'] === undefined || isNullableBrowserString(payload['profileId'], 128)) &&
     isOptionalBrowserString(payload['accountId'], 128) &&
+    (payload['draftId'] === undefined ||
+      (isBoundedBrowserEventString(payload['draftId'], 128) &&
+        isBoundedBrowserEventString(payload['profileId'], 128) &&
+        payload['newTabId'] !== undefined &&
+        payload['accountId'] === undefined &&
+        payload['sourceTabId'] === undefined)) &&
     isOptionalBrowserString(payload['sourceTabId'], 512) &&
     (payload['forceNew'] === undefined || typeof payload['forceNew'] === 'boolean') &&
     (payload['newTabId'] === undefined ||

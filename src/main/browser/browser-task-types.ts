@@ -19,6 +19,8 @@ export type {
 export interface StartBrowserTaskOptions {
   tabId: string
   goal: string
+  /** Main-only handoff from the pinned source page to its derived tab. */
+  sourceTaskId?: string
   correlation?: BrowserTaskRun['correlation']
 }
 

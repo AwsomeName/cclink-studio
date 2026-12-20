@@ -68,6 +68,12 @@ export class BrowserTaskRuntime {
     private readonly sendToTabOwner?: (tabId: string, channel: string, payload: unknown) => boolean,
   ) {}
 
+  assertAccountAvailable(accountId: string): void {
+    const owner = this.getLiveAccountLeaseOwner(accountId)
+    if (owner?.kind === 'recovery') throw new Error('该账号正在恢复原网页事务')
+    if (owner) throw new Error('该账号正在由另一个 Agent 任务使用，请先完成或取消原任务')
+  }
+
   startTask(options: StartBrowserTaskOptions): BrowserTaskRun {
     const accountId = options.correlation?.accountId
     const existing = this.getActiveTaskForTab(options.tabId)
@@ -89,6 +95,19 @@ export class BrowserTaskRuntime {
         throw new Error('该账号正在恢复原网页事务，请等待恢复完成或取消后重试')
       }
       const leasedTask = owner?.kind === 'task' ? this.tasks.get(owner.taskRunId) : undefined
+      if (
+        options.sourceTaskId &&
+        (!leasedTask ||
+          leasedTask.id !== options.sourceTaskId ||
+          leasedTask.status !== 'running' ||
+          leasedTask.reobservationRequired ||
+          leasedTask.correlation?.affairId ||
+          leasedTask.correlation?.conversationId !== options.correlation?.conversationId ||
+          leasedTask.correlation?.agentRunId !== options.correlation?.agentRunId ||
+          leasedTask.correlation?.workspaceKey !== options.correlation?.workspaceKey ||
+          leasedTask.correlation?.profileId !== options.correlation?.profileId)
+      )
+        throw new Error('来源任务的账号租约发生变化，未切换操作目标')
       if (leasedTask && !FINAL_STATUSES.has(leasedTask.status)) {
         if (
           leasedTask.correlation?.conversationId !== options.correlation?.conversationId &&
@@ -96,7 +115,8 @@ export class BrowserTaskRuntime {
         ) {
           throw new Error('该账号正在由另一个 Agent 任务使用，请先完成或取消原任务')
         }
-        this.cancelTask(leasedTask.id)
+        if (options.sourceTaskId) this.finishTask(leasedTask.id)
+        else this.cancelTask(leasedTask.id)
       }
     }
     if (existing && this.getActiveTaskForTab(options.tabId)?.id === existing.id) {

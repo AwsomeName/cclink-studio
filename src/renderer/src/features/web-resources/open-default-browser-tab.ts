@@ -1,7 +1,7 @@
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { useBrowserStore } from '../../stores/browser-store'
 import { currentTabWorkspace, useTabStore } from '../../stores/tab-store'
-import type { SiteLoginBinding } from '@shared/web-resources/web-resource-types'
+import { chooseSiteAccount } from '@shared/web-resources/choose-site-account'
 import { useToastStore } from '../../components/common/Toast'
 import { getBrowserTabMode } from '../browser/browser-tab-mode'
 
@@ -48,32 +48,6 @@ async function allocateDraft(
   }
 }
 
-async function chooseDefault(
-  origin: string,
-  accounts: Extract<SiteLoginBinding, { kind: 'choose' }>['accounts'],
-): Promise<string | undefined> {
-  const size = 5
-  let start = 0
-  for (;;) {
-    const group = accounts.slice(start, start + size)
-    const more = accounts.length > size
-    const buttons = group.map((a) => a.label + ' · ' + new URL(a.origin).host)
-    if (more) buttons.push('下一组')
-    buttons.push('取消')
-    const { response } = await window.cclinkStudio.dialog.showMessageBox({
-      type: 'question',
-      title: '选择默认账号',
-      message: '用哪个账号打开 ' + new URL(origin).host + '？',
-      detail: '这个项目中，普通标签会共用所选账号。其他账号仍可单独打开。',
-      buttons,
-      defaultId: buttons.length - 1,
-      cancelId: buttons.length - 1,
-    })
-    if (!more || response !== group.length) return group[response]?.id
-    start = start + size >= accounts.length ? 0 : start + size
-  }
-}
-
 async function siteLogin(workspaceRef: WorkspaceRef, origin: string, blankDraftId?: string) {
   const input = { workspaceRef, origin, blankDraftId }
   const first = await window.cclinkStudio.webResources.resolveSiteLogin(input)
@@ -94,7 +68,9 @@ async function siteLogin(workspaceRef: WorkspaceRef, origin: string, blankDraftI
   }
   let binding = first.data
   if (binding.kind === 'choose') {
-    const selectedAccountId = await chooseDefault(origin, binding.accounts)
+    const selectedAccountId = await chooseSiteAccount(origin, binding.accounts, (options) =>
+      window.cclinkStudio.dialog.showMessageBox(options),
+    )
     if (
       !selectedAccountId ||
       workspaceRefKey(currentTabWorkspace()) !== workspaceRefKey(workspaceRef)

@@ -227,7 +227,7 @@ Codex ACP。供应商无关的 Model Adapter 与自有模型循环尚未交付�
   可见 Browser Tab 执行读取、点击、填写、上传和下载。账号目录可见本身仍不是执行授权；
   账号有歧义、已归档、实时身份无法核验或运行关联不完整时必须 fail-closed。
 - Agent 账号执行必须复用人工启动的同一账号解析和 Workspace/Tab 投影入口：主进程校验
-  `accountId`，renderer 只负责在当前工作空间创建或激活可见 Tab。依据 ADR 0065，用户直接关联
+  `accountId`，renderer 只负责在当前工作空间创建或激活可见 Tab。依据 ADR 0077，用户发起的本地交互式浏览任务未挂载时，主进程按项目和站点解析默认账号或共享草稿，多个候选无默认时由用户选择。只将已校验的绑定交给本轮新建的后台页，不接管前台页或扩大受限任务的权限。依据 ADR 0065，用户直接关联
   的网页先固定 Tab，首次操作已保存账号时主进程自动校验并取得账号租约，保存中的任务沿用同一
   Profile。账号操作前固定
   `accountId + tabId + profileId + conversationId + agentRunId`。模型永远不取得 Profile、密码、

@@ -30,6 +30,9 @@ describe('buildAgentMessageWithContext', () => {
     expect(message).toContain('不要把资源索引当作资源正文')
     expect(message).toContain('"label": "README.md"')
     expect(message).toContain('"tabId": "tab-1"')
+    expect(message).toContain('在已绑定的原页核验')
+    expect(message).toContain('browser_new_tab 另开同站页面时沿用已绑定页的登录环境')
+    expect(message).toContain('web_accounts_list 核对唯一匹配后调用 web_account_open')
     expect(message).toContain('用户消息:\n总结这些资料')
   })
 
@@ -45,6 +48,7 @@ describe('buildAgentMessageWithContext', () => {
 
     expect(message).toContain('"file-19.md"')
     expect(message).not.toContain('"file-20.md"')
+    expect(message).not.toContain('web_account_open')
   })
 
   it('passes a bounded markdown selection snapshot to the agent as actual context', () => {

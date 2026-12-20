@@ -492,13 +492,13 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         ...(forceVisibleBrowser
           ? [
               '- 用户已显式 @ 绑定浏览器 Tab 或选择浏览器 scope：必须操作 CCLink Studio 左侧可视浏览器页',
-              '- browser_navigate 默认在后台任务页打开目标 URL。仅操作本轮明确绑定的网页，不要使用用户正在看的其他 Tab。指代不清时先请用户挂载目标页',
+              '- 先在本轮绑定的原页核验登录状态，browser_navigate 会在该页内导航。不要使用用户正在看的其他 Tab。指代不清时先请用户挂载目标页',
               '- 访问站点后必须用 browser_get_tab_info 或 browser_title 验证当前 URL/标题；只有 URL host 已匹配目标站点时，才能声称已经打开该站点或登录页',
               '- 如果当前 URL 仍是搜索引擎结果页，不要把搜索结果摘要、AI 摘要或页面文本当作目标站点内容；应继续直接 browser_navigate 到目标 URL、点击官方结果，或明确说明导航失败',
               '- WebFetch 可直接用于读取网页资料；它不能证明可见 Tab 已导航、已登录或已完成提交，页面操作和结果核验仍须使用 browser_* 工具',
               '- 不要使用 Claude Code 内置 WebSearch 或其他不可见搜索；需要搜索时就在可视浏览器里的搜索引擎页面完成',
               '- 不要调用 AskUserQuestion；需要用户选择、输入验证码或手动操作时，直接用普通 assistant 文本向用户说明并停止等待',
-              '- 需要多页时用 browser_new_tab 创建 Studio 后台网页，后续操作将绑定新页',
+              '- browser_new_tab 另开同站页面时沿用已绑定页的登录环境。需另用已保存账号时，用 web_accounts_list 核对用户明确指定的唯一已保存账号，再用 web_account_open 打开并核验新页身份',
             ]
           : [
               '- 用户显式要求操作页面，或 @ 挂载了浏览器 Tab 时，优先使用 browser_navigate / browser_fill / browser_click 等可视浏览器工具',
@@ -583,7 +583,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       case 'all':
         return '- 🤖 **全部**：可操作浏览器、Android、编辑器。跨域任务（如「把网页内容整理进文档」）请正常完成。'
       case 'browser':
-        return `- 🌐 **浏览器实例 ${scope.instanceId}**：本次任务聚焦操作该浏览器 Tab。只列出了 browser_* 工具；如需写文档/操作手机，提示用户切换作用域。`
+        return `- 🌐 **浏览器实例 ${scope.instanceId}**：本次任务聚焦操作该浏览器 Tab。如需写文档或操作手机，提示用户切换作用域。`
       case 'android':
         return '- 📱 **Android**：本次任务聚焦操作用户已连接的 Android 真机。只列出了 android_* / agent_device_* 工具；如需操作浏览器/编辑器，提示用户切换作用域。'
       case 'editor':

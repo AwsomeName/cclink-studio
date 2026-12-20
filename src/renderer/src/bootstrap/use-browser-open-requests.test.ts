@@ -1,6 +1,7 @@
 import { handleAgentWebResourceLaunch } from './use-agent-web-resource-launch-requests'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { localWorkspaceRef } from '@shared/workspace-ref'
+import { parseBrowserOpenTabRequest } from '@shared/ipc/browser'
 import { useTabStore } from '../stores/tab-store'
 import { useBrowserStore } from '../stores/browser-store'
 import { useRecentlyClosedStore } from '../features/tab-recovery/recently-closed-store'
@@ -57,6 +58,71 @@ afterEach(() => {
 })
 
 describe('openRequestedBrowserTab', () => {
+  it.each([true, false])('未挂载也使用主进程签发的同站默认绑定，已保存=%s', async (saved) => {
+    const input = {
+      workspaceKey: workspaceRef.path,
+      newTabId: 'browser-request-49b7ff30-c96a-4c2c-80fd-ababb8279c72',
+      forceNew: true,
+      profileId: 'profile-default',
+      initialUrl: 'about:blank',
+      ...(saved ? { accountId: 'account' } : { draftId: 'draft' }),
+    }
+    expect(parseBrowserOpenTabRequest({ ...input, accountId: 'a', draftId: 'd' })).toBeNull()
+    expect(parseBrowserOpenTabRequest({ ...input, profileId: undefined, draftId: 'd' })).toBeNull()
+    const request = parseBrowserOpenTabRequest(input)
+    expect(request).toBeTruthy()
+    await openRequestedBrowserTab(request!)
+    const tab = useTabStore.getState().tabs.find((t) => t.id === input.newTabId)
+    expect(tab?.browserProfile).toBe('profile-default')
+    expect(tab?.webResourceRef?.accountId).toBe(saved ? 'account' : undefined)
+    expect(tab?.webResourceDraftRef?.draftId).toBe(saved ? undefined : 'draft')
+    expect(window.cclinkStudio.webResources.beginDraft).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('后台派生页只继承明确来源，已保存=%s', async (saved) => {
+    const ref = saved
+      ? { webResourceRef: { accountId: 'account' } }
+      : { webResourceDraftRef: { draftId: 'draft' } }
+    const source = {
+      id: 'source',
+      type: 'browser' as const,
+      title: '用户中心',
+      icon: 'B',
+      workspaceRef,
+      browserProfile: 'p',
+      ...ref,
+    }
+    useTabStore.setState({
+      tabs: [
+        source,
+        {
+          ...source,
+          id: 'active',
+          browserProfile: 'other',
+          webResourceRef: { accountId: 'other' },
+          webResourceDraftRef: undefined,
+        },
+      ],
+      activeTabId: 'active',
+    })
+    const id = 'browser-request-49b7ff30-c96a-4c2c-80fd-ababb8279c72'
+    const request = {
+      workspaceKey: workspaceRef.path,
+      initialUrl: 'https://example.test/list',
+      sourceTabId: 'source',
+      profileId: 'p',
+      forceNew: true,
+      newTabId: id,
+      accountId: saved ? 'account' : undefined,
+    }
+    await openRequestedBrowserTab({ ...request, accountId: 'wrong' })
+    expect(useTabStore.getState().tabs).toHaveLength(2)
+    await openRequestedBrowserTab(request)
+    expect(useTabStore.getState().tabs.at(-1)).toMatchObject({ id, browserProfile: 'p', ...ref })
+    expect(useTabStore.getState().activeTabId).toBe('active')
+    expect(window.cclinkStudio.webResources.beginDraft).not.toHaveBeenCalled()
+  })
+
   it('opens a new account task without taking over the user’s tab for the same account', () => {
     const descriptor = {
       title: '账号',

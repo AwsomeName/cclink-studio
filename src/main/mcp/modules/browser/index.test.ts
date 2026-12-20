@@ -138,6 +138,16 @@ const module = new BrowserToolModule(mockBridge)
 const TOOLS = module.tools
 
 describe('BrowserToolModule 工具定义', () => {
+  it.each(['browser_new_tab', 'browser_navigate'])(
+    '%s 说明新建后台页与指定账号打开的登录差异',
+    (name) => {
+      const description = TOOLS.find((tool) => tool.name === name)?.description
+      expect(description).toContain('项目同站默认登录')
+      expect(description).toContain('web_account_open')
+      expect(description).toContain('用户明确指定')
+    },
+  )
+
   it('应该有 44 个工具定义', () => {
     expect(TOOLS).toHaveLength(44)
   })
@@ -1250,6 +1260,90 @@ describe('BrowserToolModule 可视浏览器同步', () => {
     expect(browserTaskRuntime.startTask).toHaveBeenCalledWith(
       expect.objectContaining({ tabId: 'fresh-tab' }),
     )
+  })
+
+  describe('本地交互任务派生网页', () => {
+    function setup(saved: boolean) {
+      const runtime = createBrowserRuntime()
+      const workspaceKey = '/workspace'
+      const context = {
+        conversationId: 'chat',
+        agentRunId: 'run',
+        workspaceKey,
+        trustedWorkspace: { kind: 'local' as const, workspaceKey, rootPath: workspaceKey },
+      }
+      const url = 'https://register.example.com/list'
+      const original = runtime.startTask({
+        tabId: 'mounted',
+        goal: '查看列表',
+        correlation: {
+          workspaceKey,
+          conversationId: 'chat',
+          agentRunId: 'run',
+          agentSessionRef: 'ref',
+          profileId: 'p',
+        },
+      })
+      const manager = {
+        getViewWorkspaceKey: () => workspaceKey,
+        getCurrentURL: (id: string) =>
+          id === 'mounted' ? 'https://register.example.com/home' : url,
+        getViewAccountId: () => (saved ? 'account' : null),
+        getViewProfileId: (_id: string) => 'p',
+        openWorkspaceTab: vi.fn().mockResolvedValue('child'),
+      }
+      const service = {
+        resolveAccountIdByProfile: () => (saved ? 'account' : null),
+        resolveLaunch: () => ({ success: true, data: { browserProfileId: 'p', entryUrl: url } }),
+      }
+      const tools = new BrowserToolModule(mockBridge, runtime, manager as never, service as never)
+      return { runtime, original, context, manager, tools, url }
+    }
+    it.each([true, false])('从挂载页首次新建就沿用登录，已保存=%s', async (saved) => {
+      const { runtime, original, context, manager, tools, url } = setup(saved)
+      await tools.execute('browser_new_tab', { url, profileId: 'forged' }, context)
+      expect(manager.openWorkspaceTab).toHaveBeenCalledWith(context.workspaceKey, url, undefined, {
+        sourceTabId: 'mounted',
+        profileId: 'p',
+        accountId: saved ? 'account' : undefined,
+      })
+      const child = runtime.getActiveTaskForConversation('chat')!
+      expect(child.tabId).toBe('child')
+      expect(child.correlation?.profileId).toBe('p')
+      expect(child.correlation?.accountId).toBe(saved ? 'account' : undefined)
+      expect(runtime.getTask(original.id)?.status).toBe('completed')
+      if (saved) {
+        expect(child.correlation?.allowedOrigins).toEqual(['https://register.example.com'])
+        expect(() =>
+          runtime.startTask({
+            tabId: 'conflict',
+            goal: '读取',
+            correlation: { ...child.correlation!, conversationId: 'other' },
+          }),
+        ).toThrow('另一个 Agent')
+      }
+    })
+    it('目标超出账号允许来源时不发请求', async () => {
+      const { tools, context, manager } = setup(true)
+      await expect(
+        tools.execute('browser_new_tab', { url: 'https://other.example.com/' }, context),
+      ).rejects.toThrow('账号边界')
+      expect(manager.openWorkspaceTab).not.toHaveBeenCalled()
+    })
+    it('派生途中 Profile 变化不替换原任务', async () => {
+      const { tools, context, manager, runtime, original, url } = setup(false)
+      manager.getViewProfileId = (id) => (id === 'child' ? 'other' : 'p')
+      await expect(tools.execute('browser_new_tab', { url }, context)).rejects.toThrow(
+        '登录环境已改变',
+      )
+      expect(runtime.getActiveTaskForConversation('chat')?.id).toBe(original.id)
+    })
+    it('跨站新页不继承来源登录', async () => {
+      const { tools, context, manager } = setup(false)
+      const url = 'https://different.test/'
+      await tools.execute('browser_new_tab', { url }, context)
+      expect(manager.openWorkspaceTab).toHaveBeenCalledWith(context.workspaceKey, url, undefined)
+    })
   })
 
   it('keeps one real BrowserTask across new tab, fill, click, saving the account and continuing', async () => {

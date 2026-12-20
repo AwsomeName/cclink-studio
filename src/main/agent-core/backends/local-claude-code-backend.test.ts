@@ -1847,6 +1847,8 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     expect(prompt).toContain('只有 URL host 已匹配目标站点时')
     expect(prompt).toContain('不要调用 AskUserQuestion')
     expect(prompt).toContain('| browser_new_tab |')
+    expect(prompt).toContain('browser_new_tab 另开同站页面时沿用已绑定页的登录环境')
+    expect(prompt).toContain('web_account_open')
 
     const hook = params.options.hooks.PreToolUse[0].hooks[0]
     await expect(
