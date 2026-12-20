@@ -468,6 +468,37 @@ describe('useEditorStore', () => {
   })
 
   describe('hydrateFromWorkspaceState', () => {
+    it.each(['same', 'changed', 'deleted', 'unreadable'])(
+      'checks the disk on reopening a recovered draft (%s) without replacing the draft',
+      async (state) => {
+        const path = '/project/notes.md'
+        const readTextDocument = vi.fn(async () => {
+          if (state === 'deleted') throw Error('ENOENT')
+          if (state === 'unreadable') throw Error('EACCES')
+          return { path, content: state, hash: state, modifiedAt: 2, size: 1 }
+        })
+        vi.stubGlobal('window', { cclinkStudio: { fs: { readTextDocument } } })
+        const editor = useEditorStore.getState()
+        editor.hydrateFromWorkspaceState({
+          files: {
+            [path]: {
+              savedContent: 'same',
+              currentContent: 'draft',
+              dirty: true,
+              versionHash: 'same',
+            },
+          },
+        })
+        await editor.openFile(path)
+        expect(readTextDocument).toHaveBeenCalledOnce()
+        const file = useEditorStore.getState().files[path]
+        expect(file).toMatchObject({ dirty: true, currentContent: 'draft', versionHash: 'same' })
+        expect(file.externalContent).toBe(
+          state === 'changed' ? 'changed' : state === 'deleted' ? '' : undefined,
+        )
+      },
+    )
+
     it('从工作台快照恢复编辑器草稿并清除 loading', () => {
       useEditorStore.getState().hydrateFromWorkspaceState({
         files: {

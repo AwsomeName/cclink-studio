@@ -1,3 +1,7 @@
+import {
+  discardTaskEdits,
+  readTaskEdits,
+} from '../features/scheduled-tasks/scheduled-task-draft-registry'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { fileExtension } from '@shared/file-types'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
@@ -240,6 +244,7 @@ function normalizeTabsSnapshot(
     .filter(
       (tab) =>
         tab.type !== 'scheduled-task' ||
+        Boolean(readTaskEdits(tab)) ||
         (typeof tab.scheduledTask?.taskId === 'string' && Boolean(tab.scheduledTask.taskId)),
     )
     .filter(
@@ -938,6 +943,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         state.addressFocusRequestTabId === id ? null : state.addressFocusRequestTabId
       return { tabs, activeTabId, addressFocusRequestTabId }
     })
+    if (closed.type === 'scheduled-task') discardTaskEdits(closed)
     if (closed.type === 'browser') {
       const key = closed.workspaceRef ? workspaceRefKey(closed.workspaceRef) : null
       useAgentStore.getState().pruneBrowserMounts(key, (tabId) => tabId === id)

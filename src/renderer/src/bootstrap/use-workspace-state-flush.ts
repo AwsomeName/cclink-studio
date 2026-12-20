@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { flushAgentConversationWorkspaceState, useAgentStore } from '../stores/agent-store'
+import { hasUnlistedTaskEdits } from '../features/scheduled-tasks/scheduled-task-draft-registry'
 import { useTabStore } from '../stores/tab-store'
 import type { UpdateInstallImpact } from '@shared/update'
 import type { WorkspaceStatePersistenceFailureCode } from '@shared/ipc/workspace-state'
@@ -39,7 +40,16 @@ export function useWorkspaceStateFlush(): void {
     const unsubscribe = window.cclinkStudio.workspaceState.onFlushRequest((requestId) => {
       if (requestId.startsWith('update-inspect:')) {
         const impacts: UpdateInstallImpact[] = []
-        for (const tab of useTabStore.getState().tabs) {
+        const { tabs } = useTabStore.getState()
+        if (hasUnlistedTaskEdits(tabs)) {
+          impacts.push({
+            kind: 'editor',
+            severity: 'blocked',
+            label: '定时任务有未保存的修改',
+            detail: '请返回对应项目保存或自行关闭任务草稿，再安装更新。',
+          })
+        }
+        for (const tab of tabs) {
           if (tab.dirty)
             impacts.push({
               kind: 'editor',

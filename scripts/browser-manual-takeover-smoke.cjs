@@ -1,4 +1,5 @@
 // Local Electron fixture. All downloads and browser data live in the disposable profile.
+/* eslint-disable @typescript-eslint/no-require-imports -- CommonJS loads the isolated Electron fixture before app.ready. */
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -23,6 +24,7 @@ function launch() {
           'browser/browser-task-runtime',
           'playwright/playwright-bridge',
           'runtime/app-lifecycle',
+          'playwright/browser-automation-mode',
           'cdp/cdp-port-discovery',
         ]
           .map((file) => "export * from './src/main/" + file + "'")
@@ -73,8 +75,15 @@ async function run() {
     BrowserTaskRuntime,
     PlaywrightBridge,
     configureAppCommandLine,
+    initializeBrowserAutomationMode,
     discoverCdpPort,
   } = require(path.join(root, 'fixture.cjs'))
+  // This legacy bridge fixture explicitly needs CDP. Default-mode checks live in browser-on-demand-smoke.
+  fs.writeFileSync(
+    path.join(root, 'settings.json'),
+    JSON.stringify({ browserAutomationMode: 'legacy-cdp' }),
+  )
+  initializeBrowserAutomationMode(root)
   configureAppCommandLine(app)
   await app.whenReady()
   let visits = 0

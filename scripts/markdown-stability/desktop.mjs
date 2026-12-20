@@ -240,6 +240,7 @@ try {
     await pause(800)
     assert.equal(await disk('crash.md'), '退出期间外部版本')
     assert.ok(await page.locator('.markdown-conflict-banner').isVisible())
+    assert.ok(warningOnRestore, 'missing external-change warning before save')
     return { restored, warningOnRestore, protectedOnSave: true }
   })
 } finally {

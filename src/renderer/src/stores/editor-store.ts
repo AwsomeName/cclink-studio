@@ -564,7 +564,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   openFile: async (filePath) => {
     const existing = get().files[filePath]
-    if (existing?.dirty) return
+    if (existing?.dirty) {
+      // Watchers miss changes made while the editor was unmounted. Keep the
+      // draft and its original hash even if the comparison cannot complete.
+      if (existing.versionHash && existing.externalContent === undefined) {
+        try {
+          await get().checkExternalChange(filePath)
+        } catch {
+          console.warn('[EditorStore] 暂时无法核对草稿的磁盘版本，保存时将再次检查')
+        }
+      }
+      return
+    }
     const sessionId = createEditorFileSessionId()
 
     // 先标记 loading

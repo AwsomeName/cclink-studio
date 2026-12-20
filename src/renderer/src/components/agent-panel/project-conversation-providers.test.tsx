@@ -357,9 +357,14 @@ it('leaves the selected session and the next draft alone when session creation f
   expect(host.querySelector('textarea')?.value).toBe('keep me')
 })
 
-it.each(['cclink', 'codexhost'] as const)(
-  'keeps both choices through %s refreshes and a single in-flight submission on retry',
-  async (transport) => {
+it.each([
+  ['cclink', 'refresh'],
+  ['codexhost', 'refresh'],
+  ['cclink', 'workspace switch'],
+  ['codexhost', 'workspace switch'],
+] as const)(
+  'checks %s question isolation and submission through %s',
+  async (transport, scenario) => {
     const workspace = { ...ref, transport }
     const choices = ['历史', '现状']
     let reject!: () => void
@@ -492,6 +497,28 @@ it.each(['cclink', 'codexhost'] as const)(
     await act(read)
     expectUnchanged()
     await act(olderRead)
+    expectUnchanged()
+    if (scenario === 'workspace switch') {
+      // A different timeline destroys the entire form by design. Never carry a partial answer across.
+      await show({ ...workspace, path: '/other', workspaceId: '/other' })
+      expect(boxes().some((box) => box.checked)).toBe(false)
+      await show(workspace)
+      expect(boxes().map((box) => box.checked)).toEqual([false, false])
+      expect(button().disabled).toBe(true)
+      expect(respond).not.toHaveBeenCalled()
+      return
+    }
+    const changeLink = (state: 'offline' | 'online') =>
+      act(async () => {
+        if (transport === 'cclink') useCclinkStore.setState({ realtime: { state } })
+        else useCodexHostSessionStore.setState({ links: { [workspace.endpointId]: state } })
+      })
+    await changeLink('offline')
+    expect(button().disabled).toBe(true)
+    expect(boxes().map((box) => box.checked)).toEqual([true, true])
+    await changeLink('online')
+    await act(read)
+    expect(button().disabled).toBe(false)
     expectUnchanged()
     if (transport === 'cclink') {
       const state = useCclinkStore.getState()

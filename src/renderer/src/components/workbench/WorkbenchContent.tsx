@@ -384,7 +384,9 @@ export function WorkbenchContent({
               <TerminalRecordView tab={activeTab} />
             )}
             {activeTab.type === 'data-source-query' && <DataSourceQueryTab tab={activeTab} />}
-            {activeTab.type === 'scheduled-task' && <ScheduledTaskTab tab={activeTab} />}
+            {activeTab.type === 'scheduled-task' && (
+              <ScheduledTaskTab key={activeTab.id} tab={activeTab} />
+            )}
             {activeTab.type === 'web-resource' && activeTab.webResource && (
               <WebResourceDetailTab accountId={activeTab.webResource.accountId} />
             )}

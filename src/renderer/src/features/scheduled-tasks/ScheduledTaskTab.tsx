@@ -1,8 +1,7 @@
 import { formatRunStatus } from './scheduled-task-view-model'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   ScheduledTaskResourceRef,
-  ScheduledTaskDefinitionSource,
   ScheduledTaskSchedule,
   ScheduledTaskSnapshot,
   ScheduledTaskRun,
@@ -20,7 +19,13 @@ import { copyTextToClipboard } from '../../utils/clipboard'
 import { describeSchedule, formatNextRun } from './scheduled-task-view-model'
 import { openTaskInstructionFile } from './open-task-instruction-file'
 import { normalizeWorkspaceRelativePath } from './scheduled-task-paths'
-import { registerScheduledTaskDraft } from './scheduled-task-draft-registry'
+import {
+  registerScheduledTaskDraft,
+  readTaskEdits,
+  retainTaskEdits,
+  discardTaskEdits,
+  type TaskForm,
+} from './scheduled-task-draft-registry'
 import {
   collectScheduledTaskRunDiagnosticReport,
   shouldOfferScheduledTaskRunLog,
@@ -29,22 +34,6 @@ import { recordRendererDiagnosticLog } from '../diagnostics/renderer-diagnostic-
 import './scheduled-tasks.css'
 import { useLongtermOwner } from './longterm-owner'
 import { openWorkTaskTab } from '../work-task/work-task-actions'
-
-interface TaskForm {
-  title: string
-  instruction: string
-  scheduleKind: ScheduledTaskSchedule['kind']
-  time: string
-  onceAt: string
-  weekdays: number[]
-  timezone: string
-  resourcePaths: string
-  resultMode: 'history' | 'workspace-file'
-  outputDirectory: string
-  fileNameTemplate: string
-  failureTemplate: string
-  definitionSource: ScheduledTaskDefinitionSource
-}
 
 const HISTORY_OUTPUT_DIRECTORY = '.cclink-studio/scheduled-task-results'
 const HISTORY_FILE_NAME_TEMPLATE = 'task-{taskId}-{date}-{time}-{runId}.md'
@@ -124,20 +113,38 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
   const task = tasks.find((candidate) => candidate.definition.id === taskId)
   // A task registered by a 周期值守 is defined there; here it is only started, stopped and run.
   const duty = useLongtermOwner(workspacePath, task?.definition.id)
-  const [form, setForm] = useState<TaskForm>(() => createDefaultForm())
-  const baseSignatureRef = useRef(formSignature(form))
-  const loadedRevisionRef = useRef<number | undefined>(undefined)
-  const loadedDigestRef = useRef<string | undefined>(undefined)
-  const loadedInstructionRef = useRef<string | undefined>(undefined)
+  const [restored] = useState(() => readTaskEdits(tab))
+  const [form, setForm] = useState<TaskForm>(() => restored?.form ?? createDefaultForm())
+  const baseSignatureRef = useRef(restored?.baseSignature ?? formSignature(form))
+  const loadedRevisionRef = useRef(restored?.revision)
+  const loadedDigestRef = useRef(restored?.digest)
+  const loadedInstructionRef = useRef(restored?.instruction)
   const [saving, setSaving] = useState(false)
   const [runningAction, setRunningAction] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null)
   const [gitSharingHint, setGitSharingHint] = useState<string | null>(null)
   const [externalUpdatePending, setExternalUpdatePending] = useState(false)
-  const initializedFrom = useRef<string | null>(null)
+  const initializedFrom = useRef<string | null>(restored?.sourceKey ?? null)
   const currentSignature = useMemo(() => formSignature(form), [form])
   const hasUnsavedChanges = currentSignature !== baseSignatureRef.current
+
+  // Retain edits, including the original conflict guards, before the workbench unmounts this tab.
+  useLayoutEffect(() => {
+    if (!initializedFrom.current) return
+    if (!hasUnsavedChanges) {
+      discardTaskEdits(tab)
+      return
+    }
+    retainTaskEdits(tab, {
+      form,
+      baseSignature: baseSignatureRef.current,
+      sourceKey: initializedFrom.current,
+      revision: loadedRevisionRef.current,
+      digest: loadedDigestRef.current,
+      instruction: loadedInstructionRef.current,
+    })
+  }, [form, hasUnsavedChanges, tab])
 
   useEffect(() => {
     if (workspacePath) void load(workspacePath)
@@ -260,6 +267,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
           definitionSource: form.definitionSource,
           enable,
         })
+        discardTaskEdits(tab)
         const nextForm = formFromTask(snapshot)
         const nextSignature = formSignature(nextForm)
         baseSignatureRef.current = nextSignature
@@ -291,7 +299,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
       load,
       save,
       saving,
-      tab.id,
+      tab,
       task,
       updateTabDirty,
       updateTabScheduledTask,
