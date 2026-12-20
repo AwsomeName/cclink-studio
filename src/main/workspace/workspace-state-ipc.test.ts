@@ -533,3 +533,144 @@ it.each(['cancel', 'timeout'])(
     expect(sender.listenerCount('destroyed')).toBe(0)
   },
 )
+
+it('keeps interrupted conversation chunks out of storage and isolates sender, workspace, owner and transfer', async () => {
+  const { EventEmitter } = await import('node:events')
+  const { CONVERSATION_CHUNK_BYTES: size } = await import('../../shared/ipc/workspace-state')
+  const sender = Object.assign(new EventEmitter(), { id: 30 })
+  const other = Object.assign(new EventEmitter(), { id: 31 })
+  const service = createService()
+  const canActivateWorkspace = vi.fn(() => true)
+  const guard = {
+    assert(e: { sender: unknown }) {
+      if (e.sender !== sender && e.sender !== other) throw Error('untrusted')
+    },
+  }
+  registerWorkspaceStateIpc(service as never, guard as never, undefined, {
+    canActivateWorkspace,
+  } as never)
+  const handle = mockIpcMain.handlers.get('workspaceState:saveConversationChunk')!
+  const part = {
+    transferId: crypto.randomUUID(),
+    offset: 0,
+    totalBytes: 9 * size,
+    data: new Uint8Array(size),
+  }
+  const send = (offset: number, props = {}, workspace = '/w', owner = 'owner', source = sender) =>
+    handle({ sender: source }, workspace, owner, { ...part, offset, ...props })
+  const failed = { success: false, errorCode: 'workspace_flush_failed' }
+  expect(() => send(0, {}, '/w', 'owner', {} as typeof sender)).toThrow('untrusted')
+  expect(await send(0, { totalBytes: Number.MAX_SAFE_INTEGER + 1 })).toMatchObject(failed)
+  expect(await send(0, { data: new Uint8Array(1) })).toMatchObject(failed)
+  expect(await send(0)).toEqual({ receivedBytes: size })
+  expect(await send(0)).toMatchObject(failed)
+  expect(await send(size, {}, '/w', 'owner', other)).toMatchObject(failed)
+  expect(await send(size, {}, '/w', 'other')).toMatchObject(failed)
+  expect(await send(size, {}, '/other')).toMatchObject(failed)
+  expect(await send(size, { transferId: crypto.randomUUID() })).toMatchObject(failed)
+  expect(await send(2 * size)).toMatchObject(failed)
+  canActivateWorkspace.mockReturnValueOnce(false)
+  expect(await send(size)).toMatchObject(failed)
+  expect(await send(size)).toEqual({ receivedBytes: 2 * size })
+  expect(await send(size)).toMatchObject(failed)
+  sender.emit('destroyed')
+  expect(await send(2 * size)).toMatchObject(failed)
+  expect(sender.listenerCount('render-process-gone')).toBe(0)
+  vi.useFakeTimers()
+  try {
+    expect(await send(0)).toEqual({ receivedBytes: size })
+    vi.advanceTimersByTime(31_000)
+    expect(await send(size)).toMatchObject(failed)
+  } finally {
+    vi.useRealTimers()
+  }
+  expect(sender.listenerCount('destroyed')).toBe(0)
+  expect(service.setSection).not.toHaveBeenCalled()
+})
+
+it('validates assembled message shape, order, depth and count before storage', async () => {
+  const { parseAssembledConversation: parse } = await import('../../shared/ipc/workbench-contract')
+  const message = { id: 'msg', content: [{ type: 'text', text: '好' }] }
+  const batch = (messages: unknown[], order: unknown[] = ['msg']) => ({
+    conversations: { c: { id: 'c', messages, messageOrder: order } },
+  })
+  expect(parse(batch([message]))).toEqual(batch([message]))
+  expect(() => parse(batch([message, message]))).toThrow()
+  expect(() => parse(batch([message], [1]))).toThrow()
+  expect(() => parse(batch([{ ...message, content: Array(100001).fill(null) }]))).toThrow()
+  let deep: unknown[] = []
+  for (let i = 0; i < 70; i++) deep = [deep]
+  expect(() => parse(batch([{ ...message, content: deep }]))).toThrow()
+})
+
+it('persists exactly once after a complete retry, forwarding only the final commit result', async () => {
+  const { EventEmitter } = await import('node:events')
+  const { CONVERSATION_CHUNK_BYTES: size } = await import('../../shared/ipc/workspace-state')
+  const sender = Object.assign(new EventEmitter(), { id: 32 })
+  const { mkdtemp, rm, readFile } = await import('node:fs/promises')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const { writeConversationBody, conversationFilePath } = await import('./conversation-body-store')
+  const temp = await mkdtemp(join(tmpdir(), 'cclink-chunk-retry-'))
+  try {
+    const service = {
+      ...createService(),
+      setSection: vi.fn(
+        async (
+          _workspace: string,
+          _section: string,
+          batch: { conversations: { c: Record<string, unknown> } },
+          _owner: string,
+        ) => {
+          await writeConversationBody(temp, 'c', null, batch.conversations.c)
+        },
+      ),
+    }
+    registerWorkspaceStateIpc(service as never, createGuard(sender) as never)
+    const handle = mockIpcMain.handlers.get('workspaceState:saveConversationChunk')!
+    const text = 'x'.repeat(size * 8) + '尾部🙂'
+    const bytes = new TextEncoder().encode(
+      JSON.stringify({
+        conversations: {
+          c: {
+            id: 'c',
+            messages: [{ id: 'm', role: 'assistant', content: [{ type: 'text', text }] }],
+            messageOrder: ['m'],
+          },
+        },
+        conversationOrder: ['c'],
+        activeConversationId: 'c',
+        schemaVersion: 2,
+      }),
+    )
+    const send = (transferId: string, offset: number) =>
+      handle({ sender }, '/workspace', 'owner', {
+        transferId,
+        offset,
+        totalBytes: bytes.length,
+        data: bytes.slice(offset, offset + size),
+      })
+    const oldId = crypto.randomUUID()
+    const id = crypto.randomUUID()
+    expect(await send(oldId, 0)).toEqual({ receivedBytes: size })
+    expect(await send(id, 0)).toEqual({ receivedBytes: size })
+    expect(await send(oldId, size)).toMatchObject({ success: false })
+    for (let offset = size; offset < bytes.length; offset += size) {
+      expect(service.setSection).not.toHaveBeenCalled()
+      const reply = await send(id, offset)
+      if (offset + size < bytes.length) expect(reply).toEqual({ receivedBytes: offset + size })
+      else expect(reply).toEqual({ success: true })
+    }
+    expect(service.setSection).toHaveBeenCalledOnce()
+    const [path, section, , owner] = service.setSection.mock.calls[0]!
+    expect([path, section, owner]).toEqual(['/workspace', 'agentConversations', 'owner'])
+    // A normal v1 reader must see the original text, never a marker or temp file.
+    const stored = JSON.parse(await readFile(conversationFilePath(temp, 'c'), 'utf8'))
+    expect(stored.conversation.messages[0].content[0].text === text).toBe(true)
+    expect(sender.listenerCount('destroyed')).toBe(0)
+    expect(await send(id, size * 8)).toMatchObject({ success: false })
+    expect(service.setSection).toHaveBeenCalledOnce()
+  } finally {
+    await rm(temp, { recursive: true, force: true })
+  }
+}, 20000)

@@ -8,6 +8,7 @@ import {
   personalDiarySourceSection,
 } from '../../shared/personal-diary-source'
 import { workspaceStateIpcContracts } from '../../shared/ipc/workbench-contract'
+import { ConversationChunks } from './conversation-chunks'
 import { MissingConversationBaseError, WorkspaceStateService } from './workspace-state-service'
 import type { DiaryChangeTracker } from './diary-change-tracker'
 import {
@@ -573,15 +574,62 @@ export function registerWorkspaceStateIpc(
     },
   )
 
+  const chunks = new ConversationChunks()
+  trustedRendererGuard.ipcRegistrations?.onDispose(() => chunks.dispose())
   registerTrustedIpcContract(
     workspaceStateIpcContracts.get,
     trustedRendererGuard,
     async (event, workspaceKey, ownerKey, known) => {
       assertWorkspaceAccess(event.sender.id, workspaceKey)
-      return workspaceStateService.getSnapshot(workspaceKey, ownerKey, known ?? [])
+      const snapshot = await workspaceStateService.getSnapshot(
+        workspaceKey,
+        ownerKey,
+        known ?? [],
+        true,
+      )
+      return chunks.project(
+        { sender: event.sender, workspace: workspaceKey ?? null, owner: ownerKey ?? null },
+        snapshot,
+      )
     },
   )
 
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.readConversationChunk,
+    trustedRendererGuard,
+    ({ sender }, id, sequence) =>
+      chunks.read(sender, id, sequence, (workspace) => assertWorkspaceAccess(sender.id, workspace)),
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.saveConversationChunk,
+    trustedRendererGuard,
+    async ({ sender }, workspace, owner, chunk, options) => {
+      try {
+        assertWorkspaceAccess(sender.id, workspace)
+        if (options && chunk.offset + chunk.data.byteLength !== chunk.totalBytes)
+          throw Error('仅最后一块可携带会话操作')
+        return await chunks.receive({ sender, workspace, owner }, chunk, async (value) => {
+          assertWorkspaceAccess(sender.id, workspace)
+          await workspaceStateService.setSection(
+            workspace,
+            'agentConversations',
+            value,
+            owner,
+            options,
+          )
+        })
+      } catch (error) {
+        return {
+          success: false,
+          ...(error instanceof MissingConversationBaseError
+            ? { retryFullConversationSnapshot: true }
+            : {}),
+          errorCode: 'workspace_flush_failed' as const,
+          error: error instanceof Error ? error.message : '保存会话分块失败',
+        }
+      }
+    },
+  )
   registerTrustedIpcContract(
     workspaceStateIpcContracts.setSection,
     trustedRendererGuard,
