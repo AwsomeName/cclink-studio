@@ -8,6 +8,10 @@ import {
   normalizeConversationMarkdownFilePath,
   normalizeConversationHttpUrl,
 } from './ConversationMarkdown'
+import {
+  ConversationDocuments,
+  documentsForReply,
+} from '../../features/agent-conversations/conversation-documents'
 import { buildDrawingPartCatalog } from '../../features/altium/altium-part-matcher'
 
 beforeAll(() => {
@@ -206,4 +210,85 @@ it('keeps a version number, a command and encoded controls out of conversation f
   )
   expect(html).not.toContain('conversation-markdown-file-link')
   expect(normalizeConversationMarkdownFilePath('docs/item%00.md')).toBeNull()
+})
+
+it('links exact successful document references and paths while preserving explicit web links', () => {
+  const docs = documentsForReply({
+    id: 'answer',
+    role: 'assistant',
+    timestamp: 1,
+    rawText: '',
+    content: [
+      {
+        type: 'tool_use',
+        id: 'a',
+        name: 'editor_write',
+        input: { filePath: 'docs/方案 1B.md', content: '# 推进计划' },
+      },
+      { type: 'tool_result', tool_use_id: 'a', content: 'ok' },
+      { type: 'tool_use', id: 'b', name: 'Write', input: { file_path: 'other/方案 1B.md' } },
+      { type: 'tool_result', tool_use_id: 'b', content: 'failed', is_error: true },
+      {
+        type: 'tool_use',
+        id: 'c',
+        name: 'fileChange',
+        input: { changes: [{ path: 'old/推进计划.md' }] },
+      },
+      { type: 'tool_result', tool_use_id: 'c', content: 'ok' },
+    ],
+  })
+  const html = renderToStaticMarkup(
+    <ConversationDocuments.Provider value={docs}>
+      <ConversationMarkdown
+        source={
+          '**《方案 1B》** 《推进计划》 《未知》 docs/report.md README.md [网页](https://example.org/file.md)'
+        }
+        onOpenFilePath={() => {}}
+      />
+    </ConversationDocuments.Provider>,
+  )
+  expect(html).toContain('title="打开 docs/方案 1B.md"')
+  expect(html).toContain('title="选择同名文档"')
+  expect(html).not.toContain('other/方案')
+  expect(html).not.toContain('>《未知》</button>')
+  expect(html).toContain('title="打开 docs/report.md"')
+  expect(html).toContain('title="打开 README.md"')
+  expect(html).toContain('href="https://example.org/file.md"')
+})
+
+it('keeps a standalone Markdown file clickable when it ends a paragraph', () => {
+  const html = renderToStaticMarkup(
+    <ConversationMarkdown source="alias.md" onOpenFilePath={() => {}} />,
+  )
+  expect(html).toContain('title="打开 alias.md"')
+})
+
+it('resolves a filename inside a title against this turn, not the workspace root', () => {
+  const html = renderToStaticMarkup(
+    <ConversationDocuments.Provider value={new Map([['README.md', ['docs/README.md']]])}>
+      <ConversationMarkdown source="打开《README.md》" onOpenFilePath={() => {}} />
+    </ConversationDocuments.Provider>,
+  )
+  expect(html).toContain('title="打开 docs/README.md"')
+  expect(html).not.toContain('title="打开 README.md"')
+})
+
+it('offers inline commands only in actionable message contexts, outside links', () => {
+  const source = '\x60pwd\x60 [\x60ls\x60](https://example.org) \x60npm publish\x60 \x60npm\x60'
+  const html = renderToStaticMarkup(
+    <ConversationMarkdown
+      source={source}
+      commandContext={{
+        conversationId: 'c',
+        messageId: 'm',
+        contentIndex: 0,
+        workspaceKey: '/a',
+        isStreaming: false,
+      }}
+    />,
+  )
+  expect(html.match(/data-code-command=/g)).toHaveLength(2)
+  expect(renderToStaticMarkup(<ConversationMarkdown source={source} />)).not.toContain(
+    'data-code-command',
+  )
 })

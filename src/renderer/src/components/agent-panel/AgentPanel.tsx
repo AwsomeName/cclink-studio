@@ -88,7 +88,6 @@ import {
 import { localAgentStatus } from './local-agent-status'
 import { RemoteAgentController } from '../../features/cclink-remote/remote-agent-controller'
 import { CodexHostAgentPanel } from '../../features/codexhost-workspace/CodexHostAgentPanel'
-import { useTerminalConfirmationViewModels } from './terminal-confirmation-view-model'
 import { agentPanelSurfaces } from './agent-panel-surfaces'
 import {
   selectBrowserTabConversationTask,
@@ -282,7 +281,6 @@ export function LocalAgentPanelController({
       ),
     [activeConversationId, allPendingConfirmations],
   )
-  const terminalConfirmationModels = useTerminalConfirmationViewModels()
   const runController = useMemo(
     () => createConversationRunController({ conversationId: activeConversationId }),
     [activeConversationId],
@@ -1202,6 +1200,10 @@ export function LocalAgentPanelController({
     <ProjectConversation
       session={{
         runtime: 'local',
+        fileWorkspace: activeConversation.hubSource
+          ? undefined
+          : activeConversation.runtime.workspaceRef,
+        pinned: Boolean(pinnedId),
         variant,
         timelineKey,
         editTitle: {
@@ -1338,7 +1340,7 @@ export function LocalAgentPanelController({
             : []),
         ],
         activities: activities,
-        permissions: [...permissionModels, ...(pinnedId ? [] : terminalConfirmationModels)],
+        permissions: permissionModels,
         timeline,
         cost: lastCost,
         input: {

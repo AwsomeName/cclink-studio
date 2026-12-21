@@ -1,4 +1,7 @@
-import { terminalReason } from '../../features/workspace-open/project-tools'
+import {
+  ensureTerminalAvailable,
+  terminalReason,
+} from '../../features/workspace-open/project-tools'
 import {
   isTerminalFinalStatus,
   terminalRuntimeMatchesWorkspace,
@@ -27,23 +30,6 @@ export function focusedTabs(): Tab[] {
 export function terminalAvailability() {
   const reason = terminalReason(useWorkspaceStore.getState())
   return reason ? { enabled: false, reason } : true
-}
-
-async function ensureTerminalAvailable() {
-  const { activeWorkspaceRef: ref, generation, refreshRemoteStatus } = useWorkspaceStore.getState()
-  if (ref.kind !== 'remote') return ref
-  const id = useTabStore.getState().activeTabId
-  if (ref.transport === 'cclink') await refreshRemoteStatus()
-  const current = useWorkspaceStore.getState()
-  if (
-    current.generation !== generation ||
-    ref !== current.activeWorkspaceRef ||
-    useTabStore.getState().activeTabId !== id
-  )
-    throw new Error('已切换项目或标签，请重试')
-  const reason = terminalReason(current)
-  if (reason) throw new Error(reason)
-  return ref
 }
 
 export async function newTerminal(from?: TerminalRuntimeRef) {

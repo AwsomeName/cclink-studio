@@ -1,5 +1,5 @@
 import { ChatConsentDialog } from './ChatConsentDialog'
-import { openRemoteFile, refreshRemoteTree } from '../cclink-remote/remote-file-navigation'
+import { refreshRemoteTree } from '../cclink-remote/remote-file-navigation'
 import { shouldEnqueue } from '../agent-conversations/conversation-queue'
 import {
   ProjectConversation,
@@ -601,9 +601,7 @@ function CodexHostController({
     if (card.permission) permissions.push(card.permission)
   }
   const facts: ProjectSession = {
-    onOpenFilePath: (path) => {
-      if (!openRemoteFile(workspaceRef, path)) setError('无法打开此项目外的文件')
-    },
+    fileWorkspace: workspaceRef,
     runtime: 'remote',
     context: { activeWorkspaceRef: workspaceRef, scope: { kind: 'all' } },
     variant,

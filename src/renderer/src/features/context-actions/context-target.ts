@@ -92,7 +92,11 @@ export type ContextTarget =
       conversationId: string
       messageId: string
       panelId?: string
-      codeBlock?: { contentIndex: number; line: number }
+      remoteCommandWorkspace?: import('@shared/workspace-ref').RemoteWorkspaceRef
+      codeBlock?: Pick<
+        import('@shared/terminal').TerminalCodeBlockSource,
+        'contentIndex' | 'line' | 'inlineIndex'
+      >
     }
   | {
       kind: 'editor'

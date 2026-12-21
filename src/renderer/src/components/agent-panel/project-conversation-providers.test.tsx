@@ -942,3 +942,57 @@ it.each(['stop', 'tool', 'file'] as const)(
     expect(buttons().every((b) => !b.disabled)).toBe(true)
   },
 )
+
+it('opens a completed CodexHost file change in its read-only provider and offers copy only', async () => {
+  const { useTabStore } = await import('../../stores/tab-store')
+  const initial = useTabStore.getState()
+  Object.assign(window.cclinkStudio.codexHostWorkspace, {
+    readSession: async () =>
+      ok({
+        session: summary('a'),
+        epoch: 'test',
+        interactions: [],
+        turns: [
+          {
+            id: 'turn',
+            state: 'completed',
+            items: [
+              { kind: 'file-change', id: 'file', status: 'completed', paths: ['docs/计划.md'] },
+              {
+                kind: 'assistant',
+                id: 'answer',
+                text: '打开《计划》或 [原文](docs/计划.md)\n\n`pwd`\n\n```sh\npwd\n```',
+              },
+            ],
+          },
+          {
+            id: 'next',
+            state: 'completed',
+            items: [
+              { kind: 'user', id: 'question', text: '下一轮' },
+              { kind: 'assistant', id: 'unrelated', text: '《计划》' },
+            ],
+          },
+        ],
+      }),
+  })
+  try {
+    await show(ref)
+    await act(async () => useCodexHostSessionStore.getState().select(ref, 'a'))
+    expect(host.querySelector('.conversation-markdown-code-copy')).toBeTruthy()
+    expect(host.querySelector('.conversation-command-unavailable')?.textContent).toContain(
+      'CodexHost',
+    )
+    expect(host.querySelector('[data-code-command]')).toBeNull()
+    const links = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('.conversation-markdown-file-link'),
+    )
+    expect(links.map((b) => b.textContent)).toEqual(['《计划》', '原文'])
+    for (const link of links) await act(async () => link.click())
+    const files = useTabStore.getState().tabs.filter((tab) => tab.type === 'remote-file')
+    expect(files).toHaveLength(1)
+    expect(files[0]).toMatchObject({ workspaceRef: ref, filePath: '/test/docs/计划.md' })
+  } finally {
+    await act(async () => useTabStore.setState(initial, true))
+  }
+})

@@ -9660,6 +9660,39 @@ summary.agent-panel-activity-heading {
   color: var(--text-accent);
   font: inherit;
   cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.conversation-document-picker {
+  width: min(460px, 90vw);
+  max-height: 75vh;
+  padding: 18px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--text-primary);
+  background: var(--bg-workbench);
+}
+.conversation-document-picker::backdrop {
+  background: #0007;
+}
+.conversation-document-picker button {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.conversation-document-picker button:hover {
+  background: var(--bg-hover);
 }
 
 .conversation-markdown-file-link:hover,
@@ -9735,6 +9768,27 @@ summary.agent-panel-activity-heading {
   background: var(--bg-hover);
   color: var(--text-primary);
   opacity: 1;
+}
+
+.conversation-markdown-code-run {
+  color: var(--text-accent);
+  opacity: 1;
+}
+.conversation-inline-command .conversation-markdown-code-run {
+  vertical-align: middle;
+  padding: 0 5px;
+  height: 20px;
+  margin-left: 2px;
+}
+
+.conversation-command-unavailable {
+  max-width: 16em;
+  align-self: center;
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .conversation-markdown-code-run:disabled {

@@ -93,6 +93,15 @@ for (const key of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFi
           '-do',
           path.join(routeDir, 'board.ses'),
         ])
+    // The real macOS file opener checks SF_DATALESS before sampling a local document.
+    const localFileFlags =
+      key === 'execFile' &&
+      file === '/usr/bin/stat' &&
+      args[0]?.length === 3 &&
+      args[0][0] === '-f' &&
+      args[0][1] === '%f' &&
+      typeof args[0][2] === 'string' &&
+      path.resolve(args[0][2]).startsWith(process.env.HOME + path.sep)
     const terminal =
       process.env.CCLINK_SMOKE_TERMINAL === '1' &&
       key === 'execFile' &&
@@ -103,6 +112,7 @@ for (const key of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFi
     if (
       !routing &&
       !folderProbe &&
+      !localFileFlags &&
       !terminal &&
       !alias &&
       !kicad &&

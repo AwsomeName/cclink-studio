@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  commandNeedsTerminal,
-  findCommandCodeBlock,
-  terminalInteractionPrompt,
-} from './conversation-command'
+import { findCommandCodeBlock, terminalInteractionPrompt } from './conversation-command'
 
 describe('conversation command eligibility', () => {
   it('accepts completed shell fences and conservative unlabelled commands', () => {
@@ -26,17 +22,32 @@ describe('conversation command eligibility', () => {
     }
     expect(findCommandCodeBlock('```sh\npwd\n```', 1)).toBeNull()
   })
-  it('opens known interactive commands but leaves ordinary work in the background', () => {
-    for (const command of [
-      'sudo xcodebuild -license',
-      'read answer',
-      'ssh host',
-      'vim README.md',
-      'python3',
-    ])
-      expect(commandNeedsTerminal(command)).toBe(true)
-    for (const command of ['pwd', 'pnpm test', 'git status', 'python3 check.py'])
-      expect(commandNeedsTerminal(command)).toBe(false)
+  it('resolves individual inline spans, not links, incomplete or compound commands', () => {
+    const source = ['pwd', 'git status', 'npm publish'].map((v) => '\x60' + v + '\x60').join(' 和 ')
+    expect(findCommandCodeBlock(source, 0, 0)).toBe('pwd')
+    expect(findCommandCodeBlock(source, 0, 1)).toBe('git status')
+    expect(findCommandCodeBlock(source, 0, 2)).toBe('npm publish')
+    expect(findCommandCodeBlock(source, 0)).toBeNull()
+    for (const value of [
+      'npm',
+      'ls.md',
+      'git status && pwd',
+      'npm\npublish',
+      'echo $HOME',
+      'pnpm test; pwd',
+    ]) {
+      expect(findCommandCodeBlock('\x60' + value + '\x60', 0, 0)).toBeNull()
+    }
+    expect(findCommandCodeBlock('[\x60pwd\x60](https://example.org)', 0, 0)).toBeNull()
+  })
+  it('checks the exact span when a multiline command has an identical single-line neighbour', () => {
+    for (const index of [0, 1]) {
+      const spans = ['\x60git status\x60', '\x60git\nstatus\x60']
+      const source = (index ? spans.reverse() : spans).join(' 和 ')
+      expect(findCommandCodeBlock(source, 0, index)).toBe('git status')
+      expect(findCommandCodeBlock(source, 0, 1 - index)).toBeNull()
+    }
+    expect(findCommandCodeBlock('\x60\x60\x60sh\necho a\0b\n\x60\x60\x60', 0)).toBeNull()
   })
   it('recognizes password, choice and ANSI prompts without treating ordinary output as completion', () => {
     for (const prompt of [

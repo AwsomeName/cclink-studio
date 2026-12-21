@@ -1,3 +1,4 @@
+import { DocumentTitle } from '../../features/agent-conversations/conversation-documents'
 import type { ReactNode } from 'react'
 import { decodeFileLinkPath } from '@shared/remote-file-path'
 import type Token from 'markdown-it/lib/token.mjs'
@@ -11,6 +12,7 @@ import { IconClipboard } from './Icons'
 import {
   conversationMarkdown,
   startsWithShellCommand,
+  inlineCommands,
   runnableCodeBlock,
 } from '../../features/terminal/conversation-command'
 import {
@@ -61,7 +63,7 @@ export function ConversationMarkdown({
   /** Shared per-message link budget when a single assistant message spans multiple text blocks. */
   partLinkBudget?: { remaining: number }
 }): React.ReactElement {
-  const tokens = conversationMarkdown.parse(source, {})
+  const tokens = conversationMarkdown.parse(source, { fileLinks: !!onOpenFilePath })
   const effectiveBudget = partLinkBudget ?? { remaining: MAX_PART_LINKS_PER_MESSAGE }
   return (
     <div className="conversation-markdown">
@@ -72,6 +74,7 @@ export function ConversationMarkdown({
         partLinkEnv: partLinkEnv && partLinkEnv.catalog.totalParts > 0 ? partLinkEnv : undefined,
         partLinkBudget: effectiveBudget,
         source,
+        commands: commandContext ? inlineCommands(tokens) : undefined,
         workspaceKey,
       })}
     </div>
@@ -100,6 +103,7 @@ function collectTokenText(token: Token): string[] {
 }
 
 interface ConversationMarkdownRenderOptions {
+  commands?: ReturnType<typeof inlineCommands>
   resolveLocalLink?: (href: string) => (() => void) | undefined
   onOpenFilePath?: (path: string) => void
   commandContext?: ConversationCodeCommandContext
@@ -124,7 +128,7 @@ function renderTokens(tokens: Token[], options: ConversationMarkdownRenderOption
       const closeIndex = findMatchingClose(tokens, index)
       const childOptions =
         token.type === 'link_open'
-          ? { ...options, onOpenFilePath: undefined, partLinkEnv: undefined }
+          ? { ...options, onOpenFilePath: undefined, partLinkEnv: undefined, commands: undefined }
           : options
       const nested = tokens.slice(index + 1, closeIndex)
       if (token.type === 'link_open' && nested.some((child) => child.type === 'image')) {
@@ -237,6 +241,75 @@ function renderContainerToken(
   return <Tag key={key}>{children}</Tag>
 }
 
+// Only stand-alone paths with familiar file extensions. Paths with spaces use Markdown or inline code.
+const documentReference =
+  /《[^《》\n]{1,200}》|(?<![^\s，。、；：（(【「])(?:\.?\/)?[\p{L}\p{N}_-][\p{L}\p{N}_./-]*\.(?:md|markdown|txt|pdf|docx?|xlsx?|pptx?|csv|json|ya?ml|tsx?|jsx?|css|html|py|png|jpe?g|svg)(?=$|[\s，。、；：）)】」,.!?！？])/giu
+
+function renderProse(
+  text: string,
+  key: number,
+  options: ConversationMarkdownRenderOptions,
+): ReactNode {
+  const open = options.onOpenFilePath
+  if (!open) return renderParts(text, key, options)
+  const nodes: ReactNode[] = []
+  let start = 0
+  for (const match of text.matchAll(documentReference)) {
+    const value = match[0]
+    const index = match.index
+    if (index > start) nodes.push(renderParts(text.slice(start, index), index, options))
+    nodes.push(
+      value.startsWith('《') ? (
+        <DocumentTitle key={index} text={value} open={open} />
+      ) : (
+        <button
+          key={index}
+          type="button"
+          className="conversation-markdown-file-link"
+          title={'打开 ' + value}
+          onClick={() => open(value)}
+        >
+          {value}
+        </button>
+      ),
+    )
+    start = index + value.length
+  }
+  if (!start) return renderParts(text, key, options)
+  nodes.push(renderParts(text.slice(start), start, options))
+  return nodes
+}
+
+function renderParts(
+  text: string,
+  key: number,
+  options: ConversationMarkdownRenderOptions,
+): ReactNode {
+  if (!options.partLinkEnv || options.partLinkBudget.remaining <= 0) {
+    return text
+  }
+  const segments = segmentTextWithPartLinks(
+    text,
+    options.partLinkEnv.catalog,
+    options.partLinkEnv.rankingContext,
+    options.partLinkBudget,
+  )
+  if (segments.length === 1 && segments[0].kind === 'text') {
+    return text
+  }
+  return segments.map((segment, segIndex) =>
+    segment.kind === 'text' ? (
+      segment.text
+    ) : (
+      <AltiumPartLink
+        key={`${key}-${segIndex}-${segment.match.normalizedKey}`}
+        text={segment.text}
+        match={segment.match}
+      />
+    ),
+  )
+}
+
 function renderLeafToken(
   token: Token,
   key: number,
@@ -244,29 +317,7 @@ function renderLeafToken(
 ): ReactNode {
   switch (token.type) {
     case 'text': {
-      if (!options.partLinkEnv || options.partLinkBudget.remaining <= 0) {
-        return token.content
-      }
-      const segments = segmentTextWithPartLinks(
-        token.content,
-        options.partLinkEnv.catalog,
-        options.partLinkEnv.rankingContext,
-        options.partLinkBudget,
-      )
-      if (segments.length === 1 && segments[0].kind === 'text') {
-        return token.content
-      }
-      return segments.map((segment, segIndex) =>
-        segment.kind === 'text' ? (
-          segment.text
-        ) : (
-          <AltiumPartLink
-            key={`${key}-${segIndex}-${segment.match.normalizedKey}`}
-            text={segment.text}
-            match={segment.match}
-          />
-        ),
-      )
+      return renderProse(token.content, key, options)
     }
     case 'softbreak':
     case 'hardbreak':
@@ -297,6 +348,14 @@ function renderLeafToken(
           return <AltiumPartLink key={key} text={token.content} match={match} isInlineCode />
         }
       }
+      const location = options.commands?.get(token)
+      if (location && options.commandContext)
+        return (
+          <span className="conversation-inline-command" key={key}>
+            <code>{token.content}</code>
+            <ConversationCodeRunButton context={options.commandContext} {...location} />
+          </span>
+        )
       return <code key={key}>{token.content}</code>
     }
     case 'fence':

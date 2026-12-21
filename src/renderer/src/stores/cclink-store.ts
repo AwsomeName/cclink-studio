@@ -26,6 +26,16 @@ import {
   type RemoteControlSlice,
 } from '../features/cclink-remote/remote-control-state'
 
+export function remoteHostPresence(
+  state: Pick<CclinkState, 'servers' | 'serversCheckedAt'>,
+  endpointId: string,
+) {
+  return (
+    state.servers.find((server) => server.id === endpointId)?.status ??
+    (state.serversCheckedAt ? 'missing' : undefined)
+  )
+}
+
 export interface CclinkState
   extends RemoteMessageQueueSlice, RemoteQuestionSlice, RemoteControlSlice {
   service: AuthServiceStatus | null

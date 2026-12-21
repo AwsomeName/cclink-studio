@@ -46,18 +46,24 @@ export interface TerminalCodeBlockSource {
   messageId: string
   contentIndex: number
   line: number
+  /** Ordinal of inline code in the text block. Absent for fenced commands. */
+  inlineIndex?: number
 }
 
 export function terminalCodeBlockSourceKey(
   source: TerminalCodeBlockSource,
   workspaceKey: string | null,
+  ref?: WorkspaceRef,
 ): string {
   return JSON.stringify([
     workspaceKey,
+    // A remote workspace ID can be rebound to a different directory. Keep local keys unchanged.
+    ...(ref?.kind === 'remote' ? [ref.path] : []),
     source.conversationId,
     source.messageId,
     source.contentIndex,
     source.line,
+    ...(source.inlineIndex === undefined ? [] : [source.inlineIndex]),
   ])
 }
 

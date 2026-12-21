@@ -111,7 +111,7 @@ function showFailures(failures: OpenFailure[], switchToMatchedWorkspace: boolean
 
 export async function openLocalFile(
   requested: string | readonly string[],
-  { switchToMatchedWorkspace = false } = {},
+  { switchToMatchedWorkspace = false, workspaceOnly = false } = {},
 ): Promise<string | undefined> {
   const target = captureActiveWorkspaceTarget()
   const paths = typeof requested === 'string' ? [requested] : requested
@@ -119,14 +119,19 @@ export async function openLocalFile(
   const failures: OpenFailure[] = []
   const previous = target.ref
   const current = previous.kind === 'local' ? previous.path : null
+  const checkScope = (info: LocalFileInfo) => {
+    if (workspaceOnly && !isCurrentProjectFile(info.path, current, info.workspacePath))
+      throw Error('文件不在会话所属工作空间内')
+  }
   const unchecked = new Set<LocalFileInfo>()
   const checkExisting = useTabStore.getState().tabs.some((tab) => tab.filePath && !tab.remoteFile)
   for (const path of paths) {
     try {
       // Resolve identities before switching. Only sample new files in the destination.
-      if (checkExisting || switchToMatchedWorkspace) {
+      if (checkExisting || switchToMatchedWorkspace || workspaceOnly) {
         const info = await window.cclinkStudio.fs.resolveLocalFile(path, 'identity')
         if (!isWorkspaceTargetCurrent(target)) return
+        checkScope(info)
         const existing = findLocalTab(
           useTabStore.getState().tabs,
           workspaceRefKey(previous),
@@ -139,12 +144,14 @@ export async function openLocalFile(
             ? await window.cclinkStudio.fs.resolveLocalFile(path, 'availability')
             : info
           if (!isWorkspaceTargetCurrent(target)) return
+          checkScope(verified)
           files.set(verified.path.normalize('NFC'), verified)
           unchecked.add(verified)
           continue
         }
       }
       const info = await window.cclinkStudio.fs.resolveLocalFile(path)
+      checkScope(info)
       files.set(info.path.normalize('NFC'), info)
     } catch (error) {
       failures.push({ path, error })
@@ -235,7 +242,15 @@ export async function openLocalFile(
     const first = opened[0]
     if (first) await activateOrFocusTab(first, revealLocalTab)
     if (!isWorkspaceTargetCurrent(destination)) return
-    if (failures.length && (!switched || !first)) showFailures(failures, switchToMatchedWorkspace)
+    if (failures.length && (!switched || !first)) {
+      if (workspaceOnly)
+        reportError(
+          failures
+            .map(({ path, error }) => path + ' · ' + String(error).replace(/^.*?Error: /, ''))
+            .join(' · '),
+        )
+      else showFailures(failures, switchToMatchedWorkspace)
+    }
     if (switched && first) {
       const label =
         previous.kind === 'remote'

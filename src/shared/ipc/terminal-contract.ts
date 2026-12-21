@@ -108,6 +108,7 @@ const terminalLifecycleAuditInputSchema = z
         messageId: terminalIdSchema,
         contentIndex: z.number().int().min(0).max(100_000),
         line: z.number().int().min(0).max(100_000),
+        inlineIndex: z.number().int().min(0).max(100_000).optional(),
       })
       .strict()
       .optional(),

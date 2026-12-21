@@ -1,3 +1,4 @@
+import { remoteHostPresence } from '../../stores/cclink-store'
 import { isAutomaticInstallPhase } from '@shared/update'
 import { useImageDownloadNotifications } from '../../features/browser/image-download-notifications'
 import { useProjectTools } from '../../features/project-sync/use-project-tools'
@@ -76,10 +77,15 @@ export function StatusBar(): React.ReactElement {
     previous.current = result
   }, [result])
   const realtime = useCclinkStore((s) => s.realtime.state)
+  const hostPresence = useCclinkStore((s) =>
+    activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'cclink'
+      ? remoteHostPresence(s, activeWorkspaceRef.endpointId)
+      : undefined,
+  )
   const generation = useWorkspaceStore((s) => s.generation)
   useEffect(() => {
     void useWorkspaceStore.getState().refreshRemoteStatus()
-  }, [generation, realtime])
+  }, [generation, realtime, hostPresence])
   const switchingPath = useFsStore((s) => s.switchingPath)
   const updateSnapshot = useUpdateStore((state) => state.snapshot)
   const openUpdatePanel = useUpdateStore((state) => state.openPanel)

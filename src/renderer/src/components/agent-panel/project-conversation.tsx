@@ -2,8 +2,12 @@ import { droppedLocalFile, hasLocalFileDrag } from '../../features/local-browse/
 import { attachLocalEntry } from '../../features/context-actions/domains/tab-conversation-actions'
 import { fileFormat } from '@shared/file-types'
 import { MAX_AGENT_SOURCE_IMAGE_BYTES } from '@shared/agent-image-limits'
+import { RemoteConversationTerminal } from '../../features/terminal/conversation-code-run-button'
+import { useTerminalReason } from '../../features/workspace-open/project-tools'
+import { useConversationFileOpener } from '../../features/agent-conversations/use-conversation-file-opener'
+import { useTerminalConfirmationViewModels } from './terminal-confirmation-view-model'
 import { useEffect, useMemo, type RefObject } from 'react'
-import { workspaceRefLabel } from '@shared/workspace-ref'
+import { workspaceRefLabel, type WorkspaceRef } from '@shared/workspace-ref'
 import { buildActiveContextChips } from '../../features/agent-conversations/view-model'
 import type { QueueFacts } from '../../features/agent-conversations/queued-message-list'
 import {
@@ -82,15 +86,11 @@ type InputFacts = Pick<
 
 export interface ProjectSession extends Pick<
   AgentPanelViewModel,
-  | 'variant'
-  | 'runtime'
-  | 'timelineKey'
-  | 'timeline'
-  | 'permissions'
-  | 'notices'
-  | 'onOpenFilePath'
-  | 'restoreArchived'
+  'variant' | 'runtime' | 'timelineKey' | 'timeline' | 'permissions' | 'notices' | 'restoreArchived'
 > {
+  fileWorkspace?: WorkspaceRef | null
+  pinned?: boolean
+  terminalUnavailable?: string
   title: string
   device?: AgentPanelViewModel['header']['device']
   editTitle?: AgentPanelViewModel['header']['editTitle']
@@ -274,6 +274,17 @@ function followUpActions(follow: InputFacts['followUp']) {
 export function ProjectConversation({ session }: { session: ProjectSession }) {
   const { input, variant, timelineKey, timeline, status } = session
   const { toolbar, textareaRef, followUp } = input
+  const openFile = useConversationFileOpener(session.fileWorkspace)
+  const confirmations = useTerminalConfirmationViewModels()
+  const terminalReason = useTerminalReason()
+  const remoteScope = useMemo(
+    () =>
+      session.fileWorkspace?.kind === 'remote'
+        ? { ref: session.fileWorkspace, unavailable: session.terminalUnavailable ?? terminalReason }
+        : undefined,
+    [session.fileWorkspace, session.terminalUnavailable, terminalReason],
+  )
+
   const messages = useMemo(
     () => timeline.flatMap((item) => (item.kind === 'message' ? [item.message] : [])),
     [timeline],
@@ -447,43 +458,48 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     },
   }
   return (
-    <AgentPanelView
-      model={{
-        runtime: session.runtime,
-        variant,
-        timelineKey,
-        timeline,
-        composer,
-        header: {
-          title: session.title,
-          editTitle: session.editTitle,
-          device: session.device,
-          runtimeLabel: toolbar.runtime.label,
-          diagnostics: session.diagnostics,
-          status: working ? { ...status, label, tone: 'working' } : status,
-        },
-        contextChips:
-          variant === 'center'
-            ? buildActiveContextChips(session.context).filter((chip) => chip.kind !== 'workspace')
-            : [],
-        activities: session.activities ?? [],
-        permissions: session.permissions,
-        notices: session.notices,
-        onOpenFilePath: session.onOpenFilePath,
-        restoreArchived: session.restoreArchived,
-        costLabel: session.cost == null ? null : '费用 $' + session.cost.toFixed(4),
-        empty: {
-          title: session.syncing
-            ? '正在同步会话…'
-            : workspaceName
-              ? `我们应该在 ${workspaceName} 中构建什么？`
-              : '开始工作',
-          description: 'Agent 会以当前工作空间和上下文栏中的目标作为操作边界。',
-          suggestions: toolbar.onOpenResourceMenu
-            ? ['打开网页并整理资料', '新建 Markdown 草稿', '继续当前工作空间任务']
-            : ['分析当前工作空间', '检查最近修改', '继续已有任务'],
-        },
-      }}
-    />
+    <RemoteConversationTerminal.Provider value={remoteScope}>
+      <AgentPanelView
+        model={{
+          runtime: session.runtime,
+          variant,
+          timelineKey,
+          timeline,
+          composer,
+          header: {
+            title: session.title,
+            editTitle: session.editTitle,
+            device: session.device,
+            runtimeLabel: toolbar.runtime.label,
+            diagnostics: session.diagnostics,
+            status: working ? { ...status, label, tone: 'working' } : status,
+          },
+          contextChips:
+            variant === 'center'
+              ? buildActiveContextChips(session.context).filter((chip) => chip.kind !== 'workspace')
+              : [],
+          activities: session.activities ?? [],
+          permissions:
+            session.pinned || input.reading
+              ? session.permissions
+              : [...session.permissions, ...confirmations],
+          notices: session.notices,
+          onOpenFilePath: openFile,
+          restoreArchived: session.restoreArchived,
+          costLabel: session.cost == null ? null : '费用 $' + session.cost.toFixed(4),
+          empty: {
+            title: session.syncing
+              ? '正在同步会话…'
+              : workspaceName
+                ? `我们应该在 ${workspaceName} 中构建什么？`
+                : '开始工作',
+            description: 'Agent 会以当前工作空间和上下文栏中的目标作为操作边界。',
+            suggestions: toolbar.onOpenResourceMenu
+              ? ['打开网页并整理资料', '新建 Markdown 草稿', '继续当前工作空间任务']
+              : ['分析当前工作空间', '检查最近修改', '继续已有任务'],
+          },
+        }}
+      />
+    </RemoteConversationTerminal.Provider>
   )
 }

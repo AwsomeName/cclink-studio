@@ -2619,7 +2619,10 @@ export class AgentBridge {
       ref: { roleId: role.id, version: role.version },
       label: role.label,
       ...(role.disclaimer ? { disclaimer: role.disclaimer } : {}),
-      systemInstructions: this.roleRegistry.buildSystemInstructions(role),
+      systemInstructions: [
+        this.roleRegistry.buildSystemInstructions(role),
+        '在回复中提及已核实的当前工作空间文档时，使用 Markdown 链接 [《文档标题》](<相对路径>)，保留真实文件名和扩展名，不猜路径。建议用户手动执行的终端命令用单独的 shell 代码块，简短单条命令可用行内代码。不要把说明或示例输出混入命令。',
+      ].join('\n'),
     }
   }
 }

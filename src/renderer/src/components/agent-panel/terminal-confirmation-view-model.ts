@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useTerminalStore } from '../../stores/terminal-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { workspaceRefKey } from '@shared/workspace-ref'
+import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import { isTerminalConfirmationVisible } from '../../utils/workspace-resource-visibility'
 import {
   formatTerminalExpiresIn,
@@ -19,10 +19,12 @@ export function useTerminalConfirmationViewModels(): AgentPanelPermissionModel[]
   const activeWorkspaceKey = workspaceRefKey(activeWorkspaceRef)
   const pendingConfirmations = useMemo(
     () =>
-      allPendingConfirmations.filter((request) =>
-        isTerminalConfirmationVisible(request, activeWorkspaceKey),
+      allPendingConfirmations.filter(
+        (request) =>
+          isTerminalConfirmationVisible(request, activeWorkspaceKey) &&
+          sameWorkspaceIdentity(request.runtime.workspaceRef, activeWorkspaceRef),
       ),
-    [activeWorkspaceKey, allPendingConfirmations],
+    [activeWorkspaceKey, activeWorkspaceRef, allPendingConfirmations],
   )
 
   const resolveConfirmation = async (id: string, approved: boolean): Promise<void> => {

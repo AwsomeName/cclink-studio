@@ -233,6 +233,7 @@ export class TerminalCommandOrchestrator {
         // 用户确认期间目录也可能被移走；禁止降级到宿主进程 cwd。
         if (
           session.codeBlockSource &&
+          ref.kind === 'local' &&
           (!session.runtime.cwd || !(await stat(session.runtime.cwd)).isDirectory())
         ) {
           throw new Error('消息所属工作空间目录不存在，未执行命令')

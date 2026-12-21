@@ -39,6 +39,7 @@ import type {
 import type { AgentMountedResource } from '../../types'
 import type { AgentSkillRef } from '@shared/agent-role'
 import type { AgentSkillSummary } from '@shared/agent-skill'
+import { documentsForReply } from '../../features/agent-conversations/conversation-documents'
 import { ConversationMessageRenderer } from '../common/ConversationMessageRenderer'
 import {
   IconCheck,
@@ -854,6 +855,10 @@ export function MessageTimeline({
   onTouchStart?: TouchEventHandler<HTMLDivElement>
   onOpenFilePath?: (path: string) => void
 }): ReactElement {
+  // Projections can split one reply into tool and prose messages. Use the same bounded
+  // turn history for both, without copying remote messages into the local Agent store.
+  const turn: AgentMessage[] = []
+  let previousMessage: Extract<AgentPanelTimelineItem, { kind: 'message' }> | undefined
   // History-only snapshots can temporarily omit live requests. Keep only answers
   // here, never a stale card or its submit callback. The timeline is keyed by session.
   const [drafts, setDrafts] = useState(() => new Map<string, QuestionDraft>())
@@ -889,10 +894,28 @@ export function MessageTimeline({
       ) : (
         items.map((item) => {
           if (item.kind === 'message') {
+            if (
+              item.message.role === 'user' ||
+              previousMessage?.conversationId !== item.conversationId ||
+              previousMessage?.workspaceKey !== item.workspaceKey
+            )
+              turn.length = 0
+            previousMessage = item
+            turn.push(item.message)
+            const documents =
+              onOpenFilePath &&
+              !item.message.isStreaming &&
+              item.message.role === 'assistant' &&
+              item.message.content.some(
+                (block) => block.type === 'text' && block.text.includes('《'),
+              )
+                ? documentsForReply(item.message, turn)
+                : undefined
             return (
               <Fragment key={item.id}>
                 <ConversationMessageRenderer
                   panelId={panelId}
+                  documents={documents}
                   detached={item.detached}
                   showAuthor={showAuthor}
                   message={item.message}

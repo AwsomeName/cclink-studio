@@ -80,6 +80,7 @@ export class CclinkTerminalExecutionAdapter implements TerminalExecutionAdapter 
       input.runtime.location !== 'remote' ||
       input.runtime.transport !== 'cclink' ||
       ref.kind !== 'remote' ||
+      ref.transport !== 'cclink' ||
       input.runtime.endpointId !== ref.endpointId ||
       (input.runtime.cwd && input.runtime.cwd !== ref.path)
     ) {
@@ -87,6 +88,8 @@ export class CclinkTerminalExecutionAdapter implements TerminalExecutionAdapter 
     }
     const status = await this.service.getStatus(ref)
     if (status.state !== 'online') throw terminalError('TERMINAL_OFFLINE', '远程设备不在线', true)
+    if (status.compatibility === 'upgrade-required')
+      throw terminalError('TERMINAL_UNAVAILABLE', '远程设备版本不兼容，请升级后重试')
     if (!status.capabilities.shell.pty) {
       const remoteError = remoteTerminalUnavailableError(status)!
       const error = Object.assign(

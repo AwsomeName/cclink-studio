@@ -6,7 +6,7 @@ import {
 } from '../../shared/terminal'
 import type { IpcMainInvokeEvent, WebContents } from 'electron'
 import { stat } from 'node:fs/promises'
-import { isAbsolute, resolve } from 'node:path'
+import { isAbsolute } from 'node:path'
 import type {
   TerminalAuditListFilter,
   TerminalLifecycleAuditInput,
@@ -444,21 +444,23 @@ async function syncTerminalSessionRegistry(
         return { success: false, error: 'Terminal 来源或工作空间不匹配' }
       if (input.codeBlockSource) {
         const runtime = input.runtime
+        // terminalRuntimeMatchesWorkspace checked transport, backend and endpoint above.
+        // The remote adapter validates the exact root against the host's PTY open receipt.
+        const ref = runtime.workspaceRef
         if (
-          runtime.location !== 'local' ||
-          runtime.transport !== 'local' ||
-          runtime.backend !== 'local-shell' ||
-          runtime.workspaceRef.kind !== 'local' ||
+          ref.kind === 'global' ||
           !runtime.cwd ||
-          !isAbsolute(runtime.cwd) ||
-          resolve(runtime.cwd) !== resolve(runtime.workspaceRef.path) ||
-          !(await stat(runtime.cwd)).isDirectory()
+          runtime.cwd !== ref.path ||
+          input.workspaceKey !== workspaceRefKey(ref) ||
+          (ref.kind === 'local' &&
+            (!isAbsolute(runtime.cwd) || !(await stat(runtime.cwd)).isDirectory()))
         ) {
-          return { success: false, error: '消息命令需要有效的本地工作空间目录' }
+          return { success: false, error: '消息命令需要有效的工作空间目录' }
         }
         const sourceKey = terminalCodeBlockSourceKey(
           input.codeBlockSource,
           workspaceRefKey(runtime.workspaceRef),
+          runtime.workspaceRef,
         )
         const existing = terminalSessionRegistry
           .list()
@@ -468,6 +470,7 @@ async function syncTerminalSessionRegistry(
               terminalCodeBlockSourceKey(
                 item.codeBlockSource,
                 workspaceRefKey(item.runtime.workspaceRef),
+                item.runtime.workspaceRef,
               ) === sourceKey,
           )
         if (existing && existing.sessionId !== input.terminalSessionId) {
@@ -480,6 +483,7 @@ async function syncTerminalSessionRegistry(
             terminalCodeBlockSourceKey(
               registered.codeBlockSource,
               workspaceRefKey(registered.runtime.workspaceRef),
+              registered.runtime.workspaceRef,
             ) !== sourceKey ||
             !sameTerminalRuntime(registered.runtime, input.runtime)
           ) {

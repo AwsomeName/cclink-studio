@@ -6,7 +6,7 @@ import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { RemoteStatus } from '@shared/remote-protocol'
 import type { RemoteDiagnosticReport } from '@shared/remote-protocol'
 import type { CclinkRemoteMessage } from '@shared/cclink'
-import { useCclinkStore } from '../../stores'
+import { remoteHostPresence, useCclinkStore } from '../../stores/cclink-store'
 import { useToastStore } from '../../components/common/Toast'
 import { APP_VERSION } from '../../app-metadata'
 import { buildRemoteAgentDiagnosticMarkdown } from '../diagnostics/remote-agent-diagnostic-report'
@@ -17,9 +17,9 @@ import {
   type AgentPanelVariant,
 } from '../../components/agent-panel/agent-panel-view'
 import { isWorkspaceTargetCurrent, type WorkspaceTarget } from '../../stores/workspace-store'
-import type { AgentMessage } from '../../types'
+import { toUnifiedRemoteMessage } from './remote-message-projection'
+export { toUnifiedRemoteMessage } from './remote-message-projection'
 import type { TransientImageAttachment } from '@shared/image-attachment'
-import { openRemoteFile } from './remote-file-navigation'
 import { approvalKey, needsApproval } from './remote-control-state'
 import { pendingRemotePause, remoteAgentComposerKey } from './remote-message-queue-state'
 import {
@@ -124,11 +124,7 @@ export function RemoteAgentController({
   const selectedSessionId = useCclinkStore((state) => state.selectedSessionId)
   const loading = useCclinkStore((state) => state.loading)
   const error = useCclinkStore((state) => state.error)
-  const hostPresence = useCclinkStore(
-    (state) =>
-      state.servers.find((s) => s.id === workspaceRef.endpointId)?.status ??
-      (state.serversCheckedAt ? 'missing' : undefined),
-  )
+  const hostPresence = useCclinkStore((state) => remoteHostPresence(state, workspaceRef.endpointId))
   const realtimeState = useCclinkStore((state) => state.realtime.state)
   const connectRealtime = useCclinkStore((state) => state.connectRealtime)
   const selectSession = useCclinkStore((state) => state.selectSession)
@@ -560,11 +556,12 @@ export function RemoteAgentController({
         activities: [],
         permissions: [...filePermissions, ...toolPermissions],
         timeline,
-        onOpenFilePath: (path) => {
-          if (!openRemoteFile(workspaceRef, path)) {
-            showToast('文件路径不在当前远程工作空间内', 'error')
-          }
-        },
+        fileWorkspace: workspaceRef,
+        terminalUnavailable: !agentAvailable
+          ? '远程设备不可用'
+          : running || sending
+            ? '回复完成后可运行'
+            : undefined,
         syncing: loading,
         input: {
           textareaRef: inputRef,
@@ -665,69 +662,4 @@ export function RemoteAgentController({
       }}
     />
   )
-}
-
-export function toUnifiedRemoteMessage(
-  message: Exclude<CclinkRemoteMessage, { type: 'userQuestion' }>,
-): AgentMessage {
-  if (message.type === 'agentTool') {
-    const stateLabels = {
-      pending: '等待执行',
-      executing: '正在执行',
-      completed: '执行完成',
-      failed: '执行失败',
-      denied: '已拒绝',
-    } as const
-    const result =
-      message.tool.error ||
-      message.tool.output ||
-      (message.tool.state === 'completed' ||
-      message.tool.state === 'failed' ||
-      message.tool.state === 'denied'
-        ? stateLabels[message.tool.state]
-        : null)
-    return {
-      id: message.id,
-      role: 'assistant',
-      timestamp: message.timestamp,
-      rawText: `${message.tool.name}${result ? `\n${result}` : ''}`,
-      isStreaming: message.tool.state === 'pending' || message.tool.state === 'executing',
-      content: [
-        {
-          type: 'tool_use',
-          id: message.tool.id,
-          name: message.tool.name,
-          input: message.tool.input ?? {},
-        },
-        ...(result
-          ? [
-              {
-                type: 'tool_result' as const,
-                tool_use_id: message.tool.id,
-                content: result,
-                is_error: message.tool.state === 'failed' || message.tool.state === 'denied',
-              },
-            ]
-          : []),
-      ],
-    }
-  }
-  return {
-    id: message.id,
-    role: message.type === 'agentText' ? 'assistant' : message.type,
-    timestamp: message.timestamp,
-    rawText: message.content,
-    content: [{ type: 'text', text: message.content }],
-    ...(message.type === 'user' && message.images?.length
-      ? {
-          resources: message.images.map((sourceUrl, index) => ({
-            id: `${message.id}:image:${index + 1}`,
-            kind: 'image' as const,
-            label: `图片 ${index + 1}`,
-            detail: sourceUrl,
-            ref: { type: 'image' as const, sourceUrl },
-          })),
-        }
-      : {}),
-  }
 }

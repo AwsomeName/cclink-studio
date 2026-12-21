@@ -1,5 +1,10 @@
-import { memo, useState } from 'react'
-import { workspaceRefKey } from '@shared/workspace-ref'
+import { supportsConversationCommands } from '../../features/terminal/conversation-command'
+import {
+  ConversationDocuments,
+  type Documents,
+} from '../../features/agent-conversations/conversation-documents'
+import { memo, useState, useContext } from 'react'
+import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { SyncRepositoryReply } from '../../features/project-sync/SyncRepositoryReply'
 import { ReminderFromReply } from '../../features/reminders/ReminderForm'
@@ -18,7 +23,10 @@ import { ConversationMarkdown, markdownPreviewText } from './ConversationMarkdow
 import { MessageImagePreview } from '../../features/agent-conversations/message-image-preview'
 import { useAgentStore } from '../../stores/agent-store'
 import { useAppPageStore } from '../../stores/app-page-store'
-import type { ConversationCodeCommandContext } from '../../features/terminal/conversation-code-run-button'
+import {
+  RemoteConversationTerminal,
+  type ConversationCodeCommandContext,
+} from '../../features/terminal/conversation-code-run-button'
 import {
   useConversationAltiumPartEnv,
   type ConversationAltiumPartEnv,
@@ -41,6 +49,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
   onOpenFilePath,
   author,
   panelId,
+  documents,
   detached = false,
 }: {
   message: AgentMessage
@@ -52,6 +61,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
   author?: { name: string; avatar?: React.ReactNode }
   /** Resolves menu actions against the originating live project conversation. */
   panelId?: string
+  documents?: Documents
   /** Projected messages cannot run local commands or fall back to a local conversation. */
   detached?: boolean
 }): React.ReactElement {
@@ -64,14 +74,16 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
   })
   const activePartLinkEnv = partLinkEnv.catalog.totalParts > 0 ? partLinkEnv : undefined
   const messagePartLinkBudget = { remaining: MAX_PART_LINKS_PER_MESSAGE }
+  const scope = useContext(RemoteConversationTerminal)
+  const remote = detached ? scope : undefined
+  const remoteCurrent = useWorkspaceStore(
+    (state) => !!remote && sameWorkspaceIdentity(remote.ref, state.activeWorkspaceRef),
+  )
+  const commandKey = remote ? workspaceRefKey(remote.ref) : workspaceKey
   const canRunCommands = useAgentStore((state) => {
-    if (detached) return false
+    if (detached) return remoteCurrent
     const conversation = state.conversations[conversationId]
-    return (
-      conversation?.runtime.location === 'local' &&
-      conversation.runtime.workspaceRef?.kind === 'local' &&
-      ['claude-code', 'claude-local'].includes(conversation.runtimeBinding?.kind ?? 'claude-code')
-    )
+    return supportsConversationCommands(conversation) && workspaceKey === activeWorkspaceKey
   })
   const copyText = getMessageCopyText(message)
   const imageResources = (message.resources ?? []).filter((resource) => resource.kind === 'image')
@@ -199,29 +211,32 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
             {message.supplement.error ? <div>{message.supplement.error}</div> : null}
           </div>
         ) : null}
-        {units.map((unit, index) => (
-          <ContentRenderUnitRenderer
-            key={index}
-            workspaceKey={workspaceKey}
-            unit={unit}
-            isStreaming={message.isStreaming === true}
-            renderMarkdown={message.role === 'assistant'}
-            onOpenFilePath={onOpenFilePath}
-            partLinkEnv={activePartLinkEnv}
-            partLinkBudget={messagePartLinkBudget}
-            commandContext={
-              !detached && canRunCommands && workspaceKey && unit.type === 'block'
-                ? {
-                    conversationId,
-                    messageId: message.id,
-                    workspaceKey,
-                    contentIndex: message.content.indexOf(unit.block),
-                    isStreaming: message.isStreaming === true,
-                  }
-                : undefined
-            }
-          />
-        ))}
+        <ConversationDocuments.Provider value={documents}>
+          {units.map((unit, index) => (
+            <ContentRenderUnitRenderer
+              key={index}
+              workspaceKey={workspaceKey}
+              unit={unit}
+              isStreaming={message.isStreaming === true}
+              renderMarkdown={message.role === 'assistant'}
+              onOpenFilePath={onOpenFilePath}
+              partLinkEnv={activePartLinkEnv}
+              partLinkBudget={messagePartLinkBudget}
+              commandContext={
+                canRunCommands && commandKey && unit.type === 'block'
+                  ? {
+                      conversationId,
+                      messageId: message.id,
+                      workspaceKey: commandKey,
+                      remote,
+                      contentIndex: message.content.indexOf(unit.block),
+                      isStreaming: message.isStreaming === true,
+                    }
+                  : undefined
+              }
+            />
+          ))}
+        </ConversationDocuments.Provider>
         {!isUserImageMessage && imageList}
         {replyText && workspaceKey && /git|仓库|同步|origin|https:\/\//i.test(replyText) && (
           <SyncRepositoryReply
@@ -353,6 +368,7 @@ function sameCommandContext(
 ): boolean {
   if (!previous || !next) return previous === next
   return (
+    previous.remote === next.remote &&
     previous.conversationId === next.conversationId &&
     previous.messageId === next.messageId &&
     previous.contentIndex === next.contentIndex &&

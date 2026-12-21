@@ -1,0 +1,783 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CCLink Studio · 会话中的文档与命令</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #191c20;
+      --line: #33383e;
+      --muted: #9ba6b1;
+      --link: #77c6ff;
+      --mint: #7bdbc0;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: #d6dce2;
+      font:
+        14px/1.72 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    button,
+    select {
+      font: inherit;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      border: 0;
+      padding: 0;
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--link);
+      outline-offset: 3px;
+    }
+    button:hover {
+      color: white;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    header,
+    nav,
+    footer,
+    .row,
+    .tools,
+    .tab,
+    .btn,
+    .crumb,
+    aside {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    header,
+    footer {
+      background: #202329;
+      padding: 0 18px;
+      font-size: 12px;
+      color: var(--muted);
+      height: 39px;
+    }
+    header strong {
+      font-weight: 550;
+      letter-spacing: 0.2px;
+      color: #d7dfe7;
+    }
+    svg {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      vertical-align: -3px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.65;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .brand {
+      color: var(--link);
+      width: 20px;
+      height: 20px;
+    }
+    .end {
+      margin-left: auto;
+    }
+    nav {
+      overflow-x: auto;
+      gap: 0;
+      background: #13161a;
+      border-block: 1px solid var(--line);
+    }
+    .tab {
+      flex: none;
+      border-right: 1px solid var(--line);
+      padding: 0 14px;
+      height: 38px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .tab.active {
+      background: var(--bg);
+      color: #f4f7fa;
+      box-shadow: inset 0 2px #5aacf0;
+    }
+    .tab > button:first-child {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      height: 100%;
+    }
+    .tab svg,
+    .link svg,
+    .meta svg {
+      color: var(--link);
+    }
+    .tab .close {
+      font-size: 17px;
+      line-height: 18px;
+      width: 18px;
+      border-radius: 4px;
+      color: #aeb7bf;
+    }
+    .close:hover {
+      background: #3c4146;
+    }
+    main {
+      height: calc(100dvh - 118px);
+      overflow: auto;
+    }
+    article {
+      max-width: 850px;
+      margin: auto;
+      padding: clamp(18px, 4vh, 40px) 26px 48px;
+    }
+    .ask {
+      background: #262e38;
+      border-radius: 13px 13px 3px 13px;
+      width: fit-content;
+      margin: 0 0 22px auto;
+      padding: 10px 16px;
+      color: #e1e8ef;
+    }
+    .agent {
+      font-weight: 600;
+      color: #f1f4f7;
+    }
+    .agent svg {
+      height: 19px;
+      width: 19px;
+      color: var(--mint);
+    }
+    .meta,
+    .caption,
+    .crumb {
+      font-weight: 400;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    p {
+      margin: 10px 0;
+    }
+    .link,
+    .path {
+      color: var(--link);
+      text-decoration: underline;
+      text-decoration-color: #5484a2;
+      text-underline-offset: 4px;
+      text-align: left;
+      font-weight: 500;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    .link:hover,
+    .path:hover {
+      color: #a3dbff;
+      text-decoration-color: currentColor;
+    }
+    #ref {
+      position: relative;
+      display: inline;
+    }
+    #tip {
+      position: absolute;
+      left: 0;
+      bottom: calc(100% + 6px);
+      width: max-content;
+      max-width: min(78vw, 440px);
+      border: 1px solid #454b53;
+      padding: 5px 10px;
+      background: #282e35;
+      border-radius: 5px;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+      display: none;
+      box-shadow: 0 3px 15px #0005;
+    }
+    #ref:hover #tip,
+    #ref:focus-within #tip {
+      display: block;
+    }
+    h2 {
+      font-size: 17px;
+      margin: 22px 0 10px;
+      color: #ebedf0;
+    }
+    h1 {
+      font-size: 24px;
+      line-height: 1.45;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      margin: 8px 0 18px;
+      font-size: 13px;
+      text-align: left;
+    }
+    th,
+    td {
+      border: 1px solid #393d42;
+      padding: 7px 12px;
+    }
+    th {
+      background: #272b30;
+      font-weight: 550;
+    }
+    td:first-child {
+      white-space: nowrap;
+    }
+    code,
+    pre,
+    .path {
+      font:
+        13px/1.7 'SFMono-Regular',
+        Menlo,
+        monospace;
+    }
+    .inline {
+      display: inline-flex;
+      gap: 4px;
+      align-items: center;
+      vertical-align: middle;
+      border-radius: 5px;
+      border: 1px solid #404750;
+      background: #252b31;
+      color: #d5eaff;
+      padding-left: 6px;
+    }
+    .inline button {
+      padding: 0 5px;
+      color: var(--mint);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      height: 24px;
+      font-size: 12px;
+    }
+    .inline button:hover {
+      background: #354842;
+    }
+    .block {
+      background: #14171b;
+      border: 1px solid #373c42;
+      border-radius: 7px;
+      margin-top: 12px;
+    }
+    .tools {
+      padding: 6px 9px 6px 14px;
+      border-bottom: 1px solid #2c3036;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .btn,
+    select {
+      border: 1px solid #41474e;
+      border-radius: 5px;
+      gap: 5px;
+      padding: 3px 9px;
+      font-size: 12px;
+      color: #d5dce1;
+    }
+    .btn:hover,
+    select:hover {
+      background: #353b42;
+    }
+    .btn svg,
+    .inline svg {
+      width: 14px;
+      height: 14px;
+    }
+    .run {
+      color: #a4e7cf;
+      border-color: #375c54;
+      background: #203731;
+    }
+    .run:hover {
+      background: #2b4c43;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      margin: 0;
+      padding: 13px 16px;
+    }
+    footer {
+      border-top: 1px solid var(--line);
+      gap: 12px;
+    }
+    footer select {
+      background: #252a30;
+      padding: 1px 6px;
+    }
+    .crumb {
+      padding: 10px 18px;
+      border-bottom: 1px solid var(--line);
+      overflow-wrap: anywhere;
+    }
+    #screen {
+      background: #121518;
+      min-height: 100%;
+    }
+    #screen pre {
+      padding: 24px;
+      font-size: 14px;
+    }
+    .prompt {
+      color: var(--mint);
+    }
+    .blue {
+      color: var(--link);
+    }
+    dialog {
+      background: #24282e;
+      color: inherit;
+      border: 1px solid #464d56;
+      border-radius: 10px;
+      box-shadow: 0 15px 45px #0007;
+      width: min(460px, 94vw);
+      padding: 22px;
+    }
+    dialog::backdrop {
+      background: #0008;
+    }
+    dialog h2 {
+      margin: 0 0 12px;
+    }
+    dialog pre {
+      background: #16191d;
+      border-radius: 5px;
+      margin: 14px 0;
+    }
+    .actions {
+      justify-content: flex-end;
+      margin-top: 19px;
+    }
+    .actions button {
+      font-size: 13px;
+      padding: 5px 15px;
+    }
+    .primary {
+      background: #1269a8;
+      border-color: #297fbf;
+      color: white;
+    }
+    .primary:hover {
+      background: #197cbe;
+    }
+    .choice {
+      padding: 11px 12px;
+      text-align: left;
+      width: 100%;
+      background: #191e23;
+      border: 1px solid var(--line);
+      margin-top: 6px;
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+    }
+    .choice:hover {
+      border-color: var(--link);
+    }
+    #notice {
+      position: fixed;
+      bottom: 52px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #303640;
+      max-width: 92vw;
+      overflow-wrap: anywhere;
+      border: 1px solid #555e69;
+      box-shadow: 0 8px 20px #0005;
+      padding: 9px 15px;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+    @media (max-width: 600px) {
+      article {
+        padding: 18px 15px 32px;
+      }
+      header,
+      footer {
+        padding: 0 10px;
+        gap: 6px;
+      }
+      .wide {
+        display: none;
+      }
+      th,
+      td {
+        padding: 6px;
+      }
+      #ref {
+        display: block;
+      }
+      #tip {
+        max-width: 90vw;
+      }
+      .tools {
+        gap: 5px;
+      }
+      .btn {
+        padding: 3px 6px;
+      }
+    }
+  </style>
+  <svg style="display: none" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="chat" viewBox="0 0 24 24">
+      <path d="M20 15a3 3 0 0 1-3 3H9l-5 4v-4H3V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2zM7 9h9M7 13h6" />
+    </symbol>
+    <symbol id="file" viewBox="0 0 24 24">
+      <path d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h5" />
+    </symbol>
+    <symbol id="term" viewBox="0 0 24 24">
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="m6 9 3 3-3 3m6 0h5" />
+    </symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8z" /></symbol>
+    <symbol id="copy" viewBox="0 0 24 24">
+      <rect x="8" y="8" width="12" height="13" rx="2" />
+      <path d="M5 16H3V3h12v2" />
+    </symbol>
+    <symbol id="logo" viewBox="0 0 24 24">
+      <path d="m9 14 6-6m-6 2 4-5a5 5 0 0 1 7 7l-4 4m-1-3-4 5a5 5 0 1 1-7-7l4-4" />
+    </symbol>
+  </svg>
+  <header>
+    <svg class="brand"><use href="#logo" /></svg><strong>CCLink Studio</strong><span> / </span
+    ><span class="wide">开发板 1B</span>
+    <select id="host" class="end" aria-label="会话所属设备">
+      <option value="remote">CCLink · 研发机</option>
+      <option value="host">CodexHost · 研发机</option>
+      <option value="limited">CCLink · 未提供终端</option>
+      <option value="offline">CCLink · 设备离线</option>
+      <option value="local">本机</option>
+    </select>
+  </header>
+  <nav id="tabs" aria-label="工作台标签页"></nav>
+  <main id="stage" tabindex="-1">
+    <article id="thread">
+      <div class="ask">把方案 1B 的研发计划整理成文档，再告诉我怎么检查配套示例。</div>
+      <div class="row agent">
+        <svg><use href="#logo" /></svg>Agent<span class="caption" id="agent"></span>
+      </div>
+      <p class="meta">✓　已完成 13 个动作 · 已保存文档</p>
+      <p>
+        推进计划已保存到工作空间。先验证最小系统，再逐项接入通信、相机和音频，出问题时更容易定位。
+      </p>
+      <div>
+        打开
+        <span id="ref"
+          ><button class="link" id="title" aria-describedby="tip">
+            <svg><use href="#file" /></svg>《方案 1B 全流程研发练习与推进计划》</button
+          ><span role="tooltip" id="tip"></span
+        ></span>
+      </div>
+      <h2>一、研发路线</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>阶段</th>
+            <th>研究内容</th>
+            <th>阶段成果</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>01</td>
+            <td>认识现有硬件</td>
+            <td>看懂原理图，掌握整机工作原理</td>
+          </tr>
+          <tr>
+            <td>02</td>
+            <td>Android 底层开发</td>
+            <td>独立编译、刷机，验证系统启动</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="caption">完整计划见 <button class="path" id="path">docs/方案 1B.md</button></p>
+      <h2>二、检查配套示例</h2>
+      <p id="reason" class="caption"></p>
+      <p>
+        先用
+        <span class="inline"
+          ><code>pwd</code
+          ><button
+            id="single"
+            aria-label="在终端运行 pwd"
+            title="在终端运行 pwd · 本机 · ~/board-1b"
+          >
+            <svg><use href="#play" /></svg></button
+        ></span>
+        核对工作目录，再进入示例目录运行测试。
+      </p>
+      <div class="block">
+        <div class="tools">
+          <code>bash</code
+          ><button class="btn run end" id="multi">
+            <svg><use href="#play" /></svg>在终端运行</button
+          ><button class="btn" id="clipboard">
+            <svg><use href="#copy" /></svg>复制
+          </button>
+        </div>
+        <pre id="snippet">
+cd examples
+npm test</pre
+        >
+      </div>
+    </article>
+    <section id="document" hidden>
+      <div class="crumb" id="location"></div>
+      <article>
+        <div class="caption" id="edition"></div>
+        <h1>方案 1B 全流程研发练习与推进计划</h1>
+        <p>先建立能稳定启动的最小系统，记录每次改动后的启动日志。后续每次只增加一项外设。</p>
+        <h2>01　认识现有硬件</h2>
+        <p>对照原理图标注供电、复位和调试串口，画出主控到各外设的连接关系。</p>
+        <h2>02　Android 底层开发</h2>
+        <p>记录编译配置和镜像版本。刷机后保留首次启动日志，再验证重启和断电恢复。</p>
+        <h2>03　逐项接入外设</h2>
+        <p>按通信、相机、音频的顺序逐一验证，每完成一项就记录测试条件和结果。</p>
+      </article>
+    </section>
+    <section id="screen" hidden>
+      <div class="crumb">
+        <svg><use href="#term" /></svg><span id="target"></span> <span class="end">模拟输出</span>
+      </div>
+      <pre id="output"></pre>
+    </section>
+  </main>
+  <footer>
+    <span class="blue">交互原型</span><span>不执行命令</span
+    ><label class="end"
+      ><span class="wide">文档场景　</span
+      ><select id="mode" aria-label="文档场景">
+        <option value="ok">正常打开</option>
+        <option value="two">同名文档</option>
+        <option value="gone">文件已移走</option>
+      </select></label
+    ><button id="reset">重置</button>
+  </footer>
+  <dialog id="pick">
+    <h2>要打开哪份方案？</h2>
+    本轮会话引用了两份同名文档。 <button class="choice" id="first">docs/方案 1B.md</button
+    ><button class="choice" id="second">archive/方案 1B.md</button>
+    <div class="row actions"><button class="btn" data-cancel>取消</button></div>
+  </dialog>
+  <dialog id="confirm">
+    <h2 id="approvalTitle"></h2>
+    <div class="row">
+      <svg><use href="#term" /></svg><span id="approvalTarget"></span>
+    </div>
+    <pre id="preview"></pre>
+    <p>命令会进入 examples 目录，执行该目录的项目测试脚本。请先核对脚本来源。</p>
+    <div class="caption">原型只演示确认流程，不会启动进程。</div>
+    <div class="row actions">
+      <button class="btn" data-cancel autofocus>取消</button
+      ><button class="btn primary" id="allow">允许一次</button>
+    </div>
+  </dialog>
+  <div id="notice" role="status" hidden></div>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const icon = (name) => '<svg aria-hidden="true"><use href="#' + name + '"/></svg>'
+    const paths = { doc: 'docs/方案 1B.md', archive: 'archive/方案 1B.md' }
+    const names = {
+      thread: '研发计划与示例',
+      doc: '方案 1B.md',
+      archive: '方案 1B.md · archive',
+      single: 'Terminal · pwd',
+      multi: 'Terminal · npm test',
+    }
+    const destinations = {
+      local: { label: '本机', root: '/Users/demo/board-1b' },
+      remote: { label: 'CCLink · 研发机', root: '/home/demo/board-1b' },
+      limited: {
+        label: 'CCLink · 研发机',
+        root: '/home/demo/board-1b',
+        reason: '远程设备未提供终端，命令可复制。',
+      },
+      offline: {
+        label: 'CCLink · 研发机',
+        root: '/home/demo/board-1b',
+        reason: '设备离线，恢复连接后可打开文件和运行命令。',
+        offline: true,
+      },
+      host: {
+        label: 'CodexHost · 研发机',
+        root: '/home/demo/board-1b',
+        reason: 'CodexHost 未提供终端，命令可复制。',
+        readOnly: true,
+      },
+    }
+    let destination
+    const cmd = { single: 'pwd', multi: $('snippet').textContent }
+    const result = {
+      single: '/Users/demo/board-1b',
+      multi:
+        '> board-example test\n> node --test\n\n✔ 配置文件检查\n✔ 示例数据读取\n\n2 项测试通过',
+    }
+    let opened = ['thread'],
+      current = 'thread',
+      positions = {},
+      started = new Set(),
+      timer
+    function toast(s) {
+      clearTimeout(timer)
+      $('notice').textContent = s
+      $('notice').hidden = false
+      timer = setTimeout(() => ($('notice').hidden = true), 4000)
+    }
+    function tabs() {
+      $('tabs').replaceChildren()
+      for (const id of opened) {
+        const wrap = document.createElement('div')
+        wrap.className = 'tab' + (id === current ? ' active' : '')
+        const b = document.createElement('button')
+        b.innerHTML = icon(id === 'thread' ? 'chat' : paths[id] ? 'file' : 'term') + names[id]
+        b.title = paths[id] || names[id]
+        if (current === id) b.setAttribute('aria-current', 'page')
+        b.onclick = () => show(id)
+        wrap.append(b)
+        if (id !== 'thread') {
+          const x = document.createElement('button')
+          x.className = 'close'
+          x.textContent = '×'
+          x.setAttribute('aria-label', '关闭 ' + names[id])
+          x.onclick = () => {
+            opened = opened.filter((key) => key !== id)
+            if (current === id) show('thread')
+            else tabs()
+          }
+          wrap.append(x)
+        }
+        $('tabs').append(wrap)
+        if (id === current) wrap.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+      }
+    }
+    function show(id) {
+      $('notice').hidden = true
+      positions[current] = $('stage').scrollTop
+      current = id
+      if (!opened.includes(id)) opened.push(id)
+      $('thread').hidden = id !== 'thread'
+      $('document').hidden = !paths[id]
+      $('screen').hidden = !cmd[id]
+      if (paths[id]) {
+        $('location').textContent =
+          destination.label +
+          (destination.readOnly ? ' · 只读' : '') +
+          ' / board-1b / ' +
+          paths[id].replace('/', ' / ')
+        $('edition').textContent = id === 'archive' ? '归档版本 · 11 月' : '工作版本 · 12 月'
+      }
+      if (cmd[id]) {
+        const prompt = '<span class="prompt">➜</span> <span class="blue">board-1b</span> '
+        $('output').innerHTML =
+          prompt +
+          cmd[id] +
+          '\n' +
+          (id === 'single' ? destination.root : result[id]) +
+          '\n\n' +
+          prompt.replace('board-1b', id === 'multi' ? 'examples' : 'board-1b') +
+          '▏'
+      }
+      tabs()
+      $('stage').scrollTop = positions[id] || 0
+      if (document.activeElement !== document.body) $('stage').focus({ preventScroll: true })
+    }
+    function openFile(id) {
+      $('pick').close()
+      if (destination.offline) return toast('研发机离线，无法读取远程文档。')
+      if ($('mode').value === 'gone') return toast('找不到 docs/方案 1B.md，文件可能已移动或删除。')
+      show(id)
+    }
+    $('title').onclick = () => ($('mode').value === 'two' ? $('pick').showModal() : openFile('doc'))
+    $('path').onclick = $('first').onclick = () => openFile('doc')
+    $('second').onclick = () => openFile('archive')
+    function run(id) {
+      if (destination.reason) return toast(destination.reason)
+      if (!started.has(id)) {
+        started.add(id)
+        $(id).innerHTML = icon('term') + '查看终端'
+        $(id).title = '查看终端 · ' + names[id]
+        $(id).setAttribute('aria-label', $(id).title)
+      }
+      show(id)
+    }
+    $('single').onclick = () => run('single')
+    $('multi').onclick = () => {
+      if (started.has('multi')) return show('multi')
+      $('preview').textContent = cmd.multi
+      $('confirm').showModal()
+    }
+    $('allow').onclick = () => {
+      $('confirm').close()
+      run('multi')
+    }
+    document
+      .querySelectorAll('[data-cancel]')
+      .forEach((b) => (b.onclick = () => b.closest('dialog').close()))
+    $('clipboard').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(cmd.multi)
+        toast('已复制两行命令')
+      } catch {
+        const r = document.createRange()
+        r.selectNodeContents($('snippet'))
+        getSelection().removeAllRanges()
+        getSelection().addRange(r)
+        toast('命令已选中，请使用系统复制快捷键')
+      }
+    }
+    function scene() {
+      opened = opened.filter((id) => !paths[id])
+      $('tip').textContent =
+        $('mode').value === 'two' ? '有两份同名文档，点击选择' : '在工作台打开 · ' + paths.doc
+      show('thread')
+    }
+    const states = new Map()
+    function selectHost() {
+      if (destination) states.set(destination, { started, opened, positions })
+      const id = $('host').value
+      destination = destinations[id]
+      const previous = states.get(destination)
+      started = previous?.started ?? new Set()
+      opened = previous?.opened ?? ['thread']
+      positions = previous?.positions ?? {}
+      current = 'thread'
+      $('stage').scrollTop = positions.thread ?? 0
+      const label = destination.label + ' · ' + destination.root
+      $('agent').textContent = destination.label + ' · ' + (id === 'local' ? 'Claude' : 'Codex')
+      $('approvalTitle').textContent =
+        '在' + (id === 'local' ? '本机' : '远程') + '终端运行这两行命令？'
+      $('approvalTarget').textContent = $('target').textContent = label
+      $('reason').textContent = destination.reason ?? ''
+      $('reason').hidden = !destination.reason
+      for (const key of ['single', 'multi']) {
+        const view = started.has(key)
+        const action = view ? '查看终端' : '在终端运行'
+        const button = $(key)
+        button.hidden = !!destination.reason
+        button.title = action + ' · ' + label
+        button.setAttribute('aria-label', button.title + ' · ' + cmd[key])
+        button.innerHTML = icon(view ? 'term' : 'play') + (key === 'multi' || view ? action : '')
+        names[key] =
+          'Terminal · ' + destination.label + ' · ' + (key === 'single' ? 'pwd' : 'npm test')
+      }
+      show('thread')
+    }
+    $('host').onchange = selectHost
+    $('mode').onchange = scene
+    $('reset').onclick = () => location.reload()
+    $('mode').value = 'ok'
+    $('host').value = 'remote'
+    selectHost()
+    scene()
+  </script>
+</html>

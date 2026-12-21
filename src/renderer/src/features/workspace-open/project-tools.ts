@@ -1,3 +1,4 @@
+import { useTabStore } from '../../stores/tab-store'
 import { refreshRemoteTree } from '../cclink-remote/remote-file-navigation'
 import { useCommandStore } from '../../stores/command-store'
 import { useToastStore } from '../../components/common/Toast'
@@ -50,10 +51,27 @@ export function terminalReason({
   if (!status) return '无法确认当前设备能力，刷新项目后重试'
   if (status.state !== 'online') return '远程设备未在线，刷新项目后重试'
   if (status.compatibility === 'upgrade-required') return '设备版本不兼容，请升级后重试'
-  if (!status.capabilities.shell.pty) return '当前连接未提供远程终端（PTY）'
+  if (!status.capabilities.shell?.pty) return '当前连接未提供远程终端（PTY）'
   return undefined
 }
 
 export function useTerminalReason() {
   return useWorkspaceStore(terminalReason)
+}
+
+export async function ensureTerminalAvailable() {
+  const { activeWorkspaceRef: ref, generation, refreshRemoteStatus } = useWorkspaceStore.getState()
+  if (ref.kind !== 'remote') return ref
+  const id = useTabStore.getState().activeTabId
+  if (ref.transport === 'cclink') await refreshRemoteStatus()
+  const current = useWorkspaceStore.getState()
+  if (
+    current.generation !== generation ||
+    ref !== current.activeWorkspaceRef ||
+    useTabStore.getState().activeTabId !== id
+  )
+    throw new Error('已切换项目或标签，请重试')
+  const reason = terminalReason(current)
+  if (reason) throw new Error(reason)
+  return ref
 }

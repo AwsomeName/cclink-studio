@@ -31,7 +31,10 @@ export const TERMINAL_ACTOR_LABEL: Record<TerminalCommandActor, string> = {
 }
 
 export function formatTerminalRuntime(runtime: TerminalRuntimeRef): string {
-  const source = workspaceRefSourceLabel(runtime.workspaceRef)
+  const ref = runtime.workspaceRef
+  const source =
+    workspaceRefSourceLabel(ref) +
+    (ref.kind === 'remote' && !ref.endpointName ? ' · ' + ref.endpointId : '')
   const workspace = workspaceRefLabel(runtime.workspaceRef)
   const backend = runtime.backend
   return `${source} · ${workspace} · ${backend}`
