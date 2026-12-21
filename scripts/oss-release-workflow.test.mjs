@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
-import { readFileSync, chmodSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { readFileSync, chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import test from 'node:test'
+import { tmpdir } from 'node:os'
+import { parse } from 'yaml'
+import { canReuseSourceCi } from './release/ci-version.mjs'
 
 const workflow = readFileSync(resolve('.github/workflows/release-oss.yml'), 'utf8')
 const ciWorkflow = readFileSync(resolve('.github/workflows/ci.yml'), 'utf8')
@@ -37,22 +40,160 @@ test('release validation reuses exact successful main CI without rerunning the f
   assert.doesNotMatch(validateSection, /pnpm --dir source smoke:standalone/)
 })
 
-test('source CI runs isolated smoke groups in parallel instead of one serial chain', () => {
-  assert.match(ciWorkflow, /strategy:\n\s+fail-fast: false\n\s+matrix:/)
-  for (const command of [
-    'pnpm smoke:local',
-    'pnpm smoke:ui',
-    'pnpm smoke:workflow',
-    'pnpm smoke:restore',
-    'pnpm smoke:update-recovery',
-    'pnpm smoke:auth-window',
-  ]) {
-    assert.match(ciWorkflow, new RegExp(`command: ${command.replaceAll(':', '\\:')}`))
+const groups = ['local', 'ui', 'workflow', 'restore', 'update-recovery', 'auth-window']
+const action = parse(readFileSync('.github/actions/ci-smoke/action.yml', 'utf8'))
+const { version, verify, smoke } = parse(ciWorkflow).jobs
+
+test('ordinary CI uses two parallel Macs, version pushes only skip on positive proof', () => {
+  assert.equal(version['runs-on'], 'ubuntu-latest')
+  assert.equal(version.permissions.actions, 'read')
+  assert.match(version.if, /github.event_name == 'push' && github.ref == 'refs\/heads\/main'/)
+  assert.equal(version.steps[0].with['fetch-depth'], 2)
+  assert.equal(version.steps[1].run, 'node scripts/release/ci-version.mjs')
+  assert.equal(version.outputs.reuse, '${{ steps.check.outputs.reuse }}')
+  assert.equal(
+    Object.values(parse(ciWorkflow).jobs).filter((j) => j['runs-on'].startsWith('macos')).length,
+    2,
+  )
+  for (const job of [verify, smoke]) {
+    assert.equal(job['runs-on'], 'macos-latest')
+    assert.equal(job.needs, 'version')
+    assert.equal(job.if, "${{ !cancelled() && needs.version.outputs.reuse != 'true' }}")
+    assert.equal(job.strategy, undefined)
+    assert.equal(
+      job.steps.filter((step) => step.run === 'pnpm install --frozen-lockfile').length,
+      1,
+    )
   }
-  assert.match(ciWorkflow, /cclink-studio-\$\{\{ matrix\.id \}\}/)
-  assert.match(ciWorkflow, /cclink-studio-smoke-logs-\$\{\{ matrix\.id \}\}/)
-  assert.doesNotMatch(ciWorkflow, /\n\s+needs: verify/)
-  assert.doesNotMatch(ciWorkflow, /pnpm smoke:standalone/)
+  assert.ok(verify.steps.some((step) => step.run === 'pnpm verify'))
+  const checks = smoke.steps.slice(smoke.steps.findIndex((step) => step.id === 'install') + 1)
+  assert.deepEqual(
+    checks.map((step) => step.with.group),
+    groups,
+  )
+  for (const check of checks) {
+    assert.equal(check.uses, './.github/actions/ci-smoke')
+    assert.equal(check.if, "${{ !cancelled() && steps.install.outcome == 'success' }}")
+    assert.equal(check['continue-on-error'], undefined)
+  }
+})
+
+test('smoke action isolates evidence and propagates failures through tee', (t) => {
+  const [run, upload] = action.runs.steps
+  for (const key of ['RUN_DIR', 'LOG_FILE', 'SCREEN_NAME'])
+    assert.match(run.env['CCLINK_STUDIO_' + key], /inputs\.group/)
+  assert.equal(
+    run.env.CCLINK_AUTH_SMOKE_PROFILE_ONLY,
+    "${{ inputs.group == 'auth-window' && '1' || '' }}",
+  )
+  assert.equal(upload.if, "failure() && steps.test.outcome == 'failure'")
+  assert.equal(upload.with['retention-days'], 14)
+  assert.match(upload.with.name, /inputs\.group/)
+  assert.equal(upload.with.path, run.env.CCLINK_STUDIO_RUN_DIR)
+  const dir = mkdtempSync(resolve(tmpdir(), 'studio-ci-smoke-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const result = spawnSync(
+    'bash',
+    [
+      '-e',
+      '-c',
+      `pnpm() { echo "$1"; return 7; }
+${run.run}`,
+    ],
+    {
+      env: { ...process.env, GROUP: 'ui', CCLINK_STUDIO_RUN_DIR: dir },
+    },
+  )
+  assert.equal(result.status, 7)
+  assert.equal(readFileSync(resolve(dir, 'smoke.log'), 'utf8').trim(), 'smoke:ui')
+})
+
+test('only a tagged version bump directly on a fully tested main push reuses CI', (t) => {
+  const cwd = mkdtempSync(resolve(tmpdir(), 'studio-ci-version-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const git = (...args) =>
+    execFileSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+      },
+    })
+  git('init', '-q', '-b', 'main')
+  git('config', 'user.email', 'ci@example.invalid')
+  git('config', 'user.name', 'CI')
+  git('remote', 'add', 'origin', '.')
+  const commit = (version, extra = {}) => {
+    writeFileSync(
+      resolve(cwd, 'package.json'),
+      JSON.stringify({ version, ...extra }, null, 2) + '\n',
+    )
+    git('add', '.')
+    git('commit', '-qm', 'chore: prepare v' + version)
+    git('tag', '-a', 'v' + version, '-m', version)
+    return git('rev-parse', 'HEAD').trim()
+  }
+  const parent = commit('1.2.3')
+  const sha = commit('1.2.4')
+  const env = {
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_SHA: sha,
+    PUSH_BEFORE: parent,
+    GITHUB_REPOSITORY: 'owner/repo',
+  }
+  const source = {
+    id: 123,
+    head_sha: parent,
+    event: 'push',
+    head_branch: 'main',
+    status: 'completed',
+    conclusion: 'success',
+  }
+  const jobs = ['verify', 'smoke'].map((name) => ({ name, conclusion: 'success' }))
+  function check(overrides = {}, run = source, checks = jobs) {
+    return canReuseSourceCi({ ...env, ...overrides }, (cmd, args) => {
+      if (cmd === 'git') return git(...args)
+      assert.equal(cmd, 'gh')
+      assert.equal(args[0], 'api')
+      if (args[1].includes('workflows/ci.yml/runs?')) {
+        assert.ok(args[1].includes('head_sha=' + parent))
+        return JSON.stringify({ workflow_runs: [run] })
+      }
+      assert.match(args[1], /runs\/123\/jobs/)
+      return JSON.stringify({ jobs: checks })
+    })
+  }
+  assert.equal(check(), true)
+  for (const change of [
+    { GITHUB_EVENT_NAME: 'pull_request' },
+    { GITHUB_REF: 'refs/heads/codex/test' },
+    { PUSH_BEFORE: sha },
+    { GITHUB_SHA: parent },
+  ]) {
+    assert.equal(check(change), false)
+  }
+  for (const change of [
+    { head_sha: sha },
+    { head_branch: 'codex/test' },
+    { event: 'pull_request' },
+    { status: 'queued' },
+    { conclusion: 'failure' },
+  ]) {
+    assert.equal(check({}, { ...source, ...change }), false)
+  }
+  assert.equal(check({}, source, [jobs[0], { name: 'smoke', conclusion: 'skipped' }]), false)
+  git('tag', '-f', 'v1.2.4', parent)
+  assert.equal(check(), false)
+  env.PUSH_BEFORE = sha
+  env.GITHUB_SHA = commit('1.2.5', { private: true })
+  assert.equal(check(), false)
+  writeFileSync(resolve(cwd, 'extra.txt'), 'changed')
+  env.PUSH_BEFORE = env.GITHUB_SHA
+  env.GITHUB_SHA = commit('1.2.6', { private: true })
+  assert.equal(check(), false)
 })
 
 test('release workflow verifies the P12 password and Developer ID identity before build', () => {

@@ -37,6 +37,21 @@ GitHub Actions，等待签名、公证和正式 Release。CI 失败、超时或�
 公证、打包边界、更新 Manifest、发布工作流时，才升级为额外本地验证或独立产物复核；执行
 前先说明原因。`--no-wait` 仅用于用户明确接受后台完成的场景，不能据此提前宣称发布成功。
 
+## Mac 运行机调度
+
+正常发版从一次源码推送到公开共申请 3 台次 Mac。排队取消、失败重试和额外推送另计。
+
+1. 普通 CI 在两台 Mac 上并行执行 `verify` 和 `smoke`。前者运行完整的 `pnpm verify`。
+   后者只安装一次依赖，依次运行 local、ui、workflow、restore、update-recovery、auth-window。
+   各组独立使用运行目录和日志，登录窗口仍只检查配置持久化。依赖安装成功后，单组失败
+   会保留失败状态和日志，其他组继续执行。重跑失败的 `smoke` 作业会重跑六组。
+2. 正式脚本把版本提交和 Tag 一起推送后，普通 CI 用 Linux 核对 `main` 的单次版本递增、
+   远端 Tag 指向、文件差异和父提交。只有父提交与推送前的 `main` 一致，且同一 SHA 的
+   `main` push CI 成功、`verify` 和 `smoke` 都实际通过，才跳过这两台 Mac。仅提交标题匹配
+   不足以跳过检查。缺少证据或查询异常时回到完整 CI。PR 和开发分支始终走完整 CI。
+3. `release-oss.yml` 独立检查版本提交和父提交的绿色 CI。正式打包、签名、公证和安装包
+   自检仍在受保护的第三台 Mac 上执行。Manifest 校验通过后才公开。
+
 ## 一次性准备
 
 仓库必须存在 `studio-release` Environment，并配置：
