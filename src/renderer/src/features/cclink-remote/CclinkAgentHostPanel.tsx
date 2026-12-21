@@ -264,8 +264,8 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
                 <span>重置后无法恢复</span>
                 <span className="settings-description">
                   将清除这台电脑上 CCLink Agent
-                  的身份、全部配对和会话，所有已配对的电脑和手机都将无法再访问这台电脑，需要重新输入配对码。云端的旧主机记录不会因此删除，请在
-                  CCLink 手机 App 中删除。
+                  的身份、全部配对和会话，所有已配对的电脑和手机都将无法再访问这台电脑，需要重新输入配对码。旧的主机记录不会因此删除，可在上方
+                  CCLink 主机列表中点「移除」。
                 </span>
                 <label className="settings-description">
                   <input

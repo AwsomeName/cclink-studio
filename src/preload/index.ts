@@ -187,6 +187,7 @@ const authApi: AuthApiContract = {
 const cclinkApi: CclinkApiContract = {
   generateSetupCode: () => invokeIpcContract(cclinkIpc.generateSetupCode),
   listServers: () => invokeIpcContract(cclinkIpc.listServers),
+  unpairServer: (serverId) => invokeIpcContract(cclinkIpc.unpairServer, serverId),
   connectRealtime: (...args) => invokeIpcContract(cclinkIpc.connectRealtime, ...args),
   getRealtimeStatus: () => invokeIpcContract(cclinkIpc.getRealtimeStatus),
   browseDirectory: (input) => invokeIpcContract(cclinkIpc.browseDirectory, input),

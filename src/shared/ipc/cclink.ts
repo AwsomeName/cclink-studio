@@ -32,6 +32,8 @@ export interface CclinkSetupCode {
 export interface CclinkApiContract {
   generateSetupCode(): Promise<CclinkSetupCode>
   listServers(): Promise<CclinkServer[]>
+  /** 从当前账号删除主机：本账号所有设备都不再能连接它（与手机 App 删除主机相同）。 */
+  unpairServer(serverId: string): Promise<void>
   connectRealtime(consent?: 'register-device'): Promise<CclinkRealtimeStatus>
   getRealtimeStatus(): Promise<CclinkRealtimeStatus>
   browseDirectory(input: { serverId: string; path: string }): Promise<RemoteFileTreeResult>
@@ -338,6 +340,7 @@ function isOptionalEventString(value: unknown, maxLength: number): boolean {
 export const cclinkIpc = {
   generateSetupCode: defineIpcCall<[], CclinkSetupCode>('cclink:generateSetupCode'),
   listServers: defineIpcCall<[], CclinkServer[]>('cclink:listServers'),
+  unpairServer: defineIpcCall<[serverId: string], void>('cclink:unpairServer'),
   connectRealtime: defineIpcCall<[consent?: 'register-device'], CclinkRealtimeStatus>(
     'cclink:connectRealtime',
   ),

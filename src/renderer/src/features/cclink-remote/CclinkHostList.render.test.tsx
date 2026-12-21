@@ -92,8 +92,6 @@ it('lists CCLink hosts as shared cards, with this computer apart and twins told 
     [...card.querySelectorAll('button')].find((item) => item.textContent === label)!
   expect(button(old, '打开远程项目').disabled).toBe(true)
   expect(button(mine, '打开远程项目').disabled).toBe(true)
-  expect(button(old, '移除').disabled).toBe(true)
-  expect(button(old, '移除').title).toContain('手机 App')
   expect(button(old, '重命名').disabled).toBe(true)
 
   const open = button(air, '打开远程项目')
@@ -104,4 +102,27 @@ it('lists CCLink hosts as shared cards, with this computer apart and twins told 
     step: 'remote',
     initialCclinkServerId: 'agent-air-1c8e',
   })
+})
+
+it('removes a host from the account after confirming, then refreshes the list', async () => {
+  const unpairServer = vi.fn(async () => undefined)
+  const refreshServers = vi.fn(async () => [])
+  Object.assign(window.cclinkStudio, { cclink: { unpairServer } })
+  useCclinkStore.setState({ refreshServers })
+  act(() => root.render(<CclinkHostList />))
+  const old = [...container.querySelectorAll('.cs-host')][1]
+  const removeButton = [...old.querySelectorAll('button')].find((b) => b.textContent === '移除')!
+  expect(removeButton.disabled).toBe(false)
+  act(() => removeButton.click())
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain('这个账号的所有设备')
+  expect(dialog.textContent).toContain('ID …2d19')
+  expect(unpairServer).not.toHaveBeenCalled()
+  const confirm = [...dialog.querySelectorAll('button')].find(
+    (b) => b.textContent === '从账号删除',
+  )!
+  await act(async () => confirm.click())
+  expect(unpairServer).toHaveBeenCalledWith('agent-old-2d19')
+  expect(refreshServers).toHaveBeenCalled()
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
 })

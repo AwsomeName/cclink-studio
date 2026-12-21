@@ -597,7 +597,7 @@ function pairingError(output: string): string {
   if (/could not save its local state|PAIR_LOCAL_COMMIT_FAILED/i.test(output))
     return '云端已受理，但本机未保存配对。请在发码设备核对新增主机，不要重复提交。'
   if (/no longer exists|AGENT_IDENTITY_REPAIR_REQUIRED|Delete the old server/.test(output))
-    return '这台电脑以前的配对已在云端失效。请先在手机 App 中删除旧的这台电脑，再在「管理 Agent」中重置本机配对后重试。'
+    return '这台电脑以前的配对已在云端失效。请先在发码设备的主机列表中移除旧的这台电脑，再在「管理 Agent」中重置本机配对后重试。'
   // Never relay Agent output to the renderer. It can include the submitted code.
   if (/AGENT_LIMIT|最多可绑定|主机数量已达/.test(output))
     return '发码账号的主机名额已满，请核对已配对设备。'

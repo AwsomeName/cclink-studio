@@ -157,4 +157,27 @@ describe('Studio host pairing', () => {
     fetch.mockResolvedValueOnce(reply({ agents: [] }))
     expect(await service.listServers()).toEqual([])
   })
+
+  it('removes a host from the account with the phone app cloud call and hides the error body', async () => {
+    const { service, fetch } = create()
+    fetch.mockResolvedValueOnce(
+      reply({ agents: [{ agent_id: 'old-2d19', name: 'MBP', current_device_paired: true }] }),
+    )
+    expect(await service.listServers()).toHaveLength(1)
+    fetch.mockResolvedValueOnce(reply({ removed_clients: ['demo-client'] }))
+    await service.unpairServer('old-2d19')
+    expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual(
+      expect.objectContaining({
+        type: 'unpairAgent',
+        user_id: 'demo',
+        auth_token: 'private',
+        client_im_user_id: 'demo-client',
+        agent_id: 'old-2d19',
+      }),
+    )
+    fetch.mockResolvedValueOnce(reply(null, 'AUTH_REQUIRED'))
+    await expect(service.unpairServer('old-2d19')).rejects.toThrow('重新登录')
+    fetch.mockResolvedValueOnce(reply(null, 'HANDLER_ERROR'))
+    await expect(service.unpairServer('old-2d19')).rejects.toThrow(/^未能删除主机/)
+  })
 })

@@ -1078,14 +1078,19 @@ function FailureView(props: {
 }
 
 /** Remove confirmation: says plainly that removing does not revoke the token. */
+/** The one host removal confirmation; each source says what removing means for it. */
 export function RemoveMachineDialog(props: {
   name: string
   busy: boolean
   onConfirm: () => void
   onClose: () => void
+  notes?: React.ReactNode
+  confirmLabel?: string
+  error?: string | null
 }): React.ReactElement {
   useFloatingSurfaceRegistration(true)
   useEscapeDismiss(true, props.onClose)
+  const confirmLabel = props.confirmLabel ?? '移除'
   return (
     <div
       className="compute-slots cs-overlay"
@@ -1096,16 +1101,25 @@ export function RemoveMachineDialog(props: {
       <div className="cs-dialog">
         <h3>移除主机“{props.name}”？</h3>
         <ul className="cs-remove-notes">
-          <li>
-            会立即删除 Studio 本机保存的这台电脑的地址和远程访问令牌，不会停止或修改那台电脑上的
-            CodexHost。
-          </li>
-          <li>
-            <strong>移除不会让令牌失效。</strong>
-            这个令牌由所有已连接设备共用、不会过期。要真正收回权限，请到那台电脑的 CodexHost“设置 →
-            连接设备”点“重新生成”（手机等其他设备也需要重新登录）。
-          </li>
+          {props.notes ?? (
+            <>
+              <li>
+                会立即删除 Studio 本机保存的这台电脑的地址和远程访问令牌，不会停止或修改那台电脑上的
+                CodexHost。
+              </li>
+              <li>
+                <strong>移除不会让令牌失效。</strong>
+                这个令牌由所有已连接设备共用、不会过期。要真正收回权限，请到那台电脑的
+                CodexHost“设置 → 连接设备”点“重新生成”（手机等其他设备也需要重新登录）。
+              </li>
+            </>
+          )}
         </ul>
+        {props.error && (
+          <p className="cs-banner cs-banner-bad" role="alert">
+            {props.error}
+          </p>
+        )}
         <div className="cs-actions cs-dialog-actions">
           <button type="button" onClick={props.onClose}>
             取消
@@ -1116,7 +1130,7 @@ export function RemoveMachineDialog(props: {
             disabled={props.busy}
             onClick={props.onConfirm}
           >
-            {props.busy ? '正在移除…' : '移除'}
+            {props.busy ? '正在移除…' : confirmLabel}
           </button>
         </div>
       </div>

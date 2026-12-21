@@ -393,6 +393,32 @@ export class CclinkRemoteService implements RemoteProvider {
     }
   }
 
+  /**
+   * Removes a host from this account, the same cloud call the phone app makes: every device of
+   * this account loses its pairing to that host; other accounts and the host itself are untouched.
+   * The cloud's revoked pairing keeps the host from coming back on the next list.
+   */
+  async unpairServer(serverId: string): Promise<void> {
+    const identity = await this.auth.ensureIdentity()
+    try {
+      await callCclinkCloud<{ removed_clients?: unknown }>(
+        this.baseUrl,
+        'unpairAgent',
+        {
+          user_id: identity.accountUserId,
+          auth_token: identity.authToken,
+          client_im_user_id: identity.clientImUserId,
+          agent_id: serverId,
+        },
+        AbortSignal.timeout(15000),
+      )
+    } catch (error) {
+      if (isTerminalAuthError(error)) throw new Error('登录已失效，请重新登录 CCLink。')
+      throw new Error('未能删除主机，请检查网络后重试。')
+    }
+    this.servers.delete(serverId)
+  }
+
   private async refreshServerList(request: number): Promise<CclinkServer[]> {
     const identity = await this.auth.ensureIdentity()
     const checkCurrent = () => {

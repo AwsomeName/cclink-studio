@@ -212,6 +212,11 @@ export function registerCclinkRemoteIpc(
     service.generateSetupCode(),
   )
   registerTrustedIpcContract(noArgs(cclinkIpc.listServers), guard, () => service.listServers())
+  registerTrustedIpcContract(
+    bindIpcParser(cclinkIpc.unpairServer, (args) => z.tuple([idSchema]).parse(args)),
+    guard,
+    (_event, serverId) => service.unpairServer(serverId),
+  )
   const browseDirectorySchema = z
     .object({ serverId: idSchema, path: cclinkBrowseDirectoryPathSchema })
     .strict()

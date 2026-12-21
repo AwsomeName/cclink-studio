@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { CclinkServer } from '@shared/cclink'
 import { HostCard } from '../../components/settings/HostCard'
+import { RemoveMachineDialog } from '../../components/settings/compute-slots/CodexHostConnectionDialog'
 import type { Tone } from '../../components/settings/compute-slots/compute-slots-view'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useCclinkStore } from '../../stores'
@@ -13,9 +14,6 @@ const STATUS: Record<CclinkServer['status'], { label: string; tone: Tone }> = {
   offline: { label: '离线', tone: 'muted' },
 }
 
-/** Deleting a host is a cloud fact; Studio has no verified call for it yet (see the review doc). */
-const REMOVE_UNAVAILABLE =
-  '请在 CCLink 手机 App 中删除这台主机。Studio 内删除需等业务云删除接口核实后提供。'
 const RENAME_UNAVAILABLE = 'CCLink 主机名称由这台主机上报，Studio 暂不支持改名。'
 
 export function idSuffix(id: string): string {
@@ -48,6 +46,11 @@ export function CclinkHostList(): React.ReactElement {
   const realtimeOnline = useCclinkStore((state) => state.realtime.state === 'online')
   const agentHost = useAgentHostStatus()
   const [checking, setChecking] = useState(false)
+  const [removing, setRemoving] = useState<{ server: CclinkServer; thisMachine: boolean } | null>(
+    null,
+  )
+  const [removeBusy, setRemoveBusy] = useState(false)
+  const [removeError, setRemoveError] = useState<string | null>(null)
 
   useEffect(() => {
     if (agentHost?.version && !agentHost.agentId) void useAgentHostStatusStore.getState().identify()
@@ -62,6 +65,21 @@ export function CclinkHostList(): React.ReactElement {
       ])
     } finally {
       setChecking(false)
+    }
+  }
+
+  const remove = async (serverId: string): Promise<void> => {
+    setRemoveBusy(true)
+    setRemoveError(null)
+    try {
+      await window.cclinkStudio.cclink.unpairServer(serverId)
+      setRemoving(null)
+      await useCclinkStore.getState().refreshServers()
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error)
+      setRemoveError(text.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+    } finally {
+      setRemoveBusy(false)
     }
   }
 
@@ -108,7 +126,12 @@ export function CclinkHostList(): React.ReactElement {
         busy={checking}
         onCheck={() => void check()}
         rename={{ unavailable: RENAME_UNAVAILABLE }}
-        remove={{ unavailable: REMOVE_UNAVAILABLE }}
+        remove={{
+          onRemove: () => {
+            setRemoveError(null)
+            setRemoving({ server, thisMachine })
+          },
+        }}
       />
     )
   }
@@ -118,7 +141,7 @@ export function CclinkHostList(): React.ReactElement {
       {duplicates.size > 0 && (
         <p className="cs-banner" role="status">
           发现同名主机：{[...duplicates].join('、')}。请按 ID 尾码和最后在线时间核对，
-          不再使用的旧记录请在 CCLink 手机 App 中删除。
+          不再使用的旧记录可点「移除」从账号中删除。
         </p>
       )}
       {remote.map((server) => card(server, false))}
@@ -130,6 +153,38 @@ export function CclinkHostList(): React.ReactElement {
           </div>
           {card(local, true)}
         </>
+      )}
+      {removing && (
+        <RemoveMachineDialog
+          name={removing.server.name}
+          busy={removeBusy}
+          error={removeError}
+          confirmLabel="从账号删除"
+          onClose={() => {
+            if (!removeBusy) setRemoving(null)
+          }}
+          onConfirm={() => void remove(removing.server.id)}
+          notes={
+            <>
+              <li>
+                将从你的 CCLink 账号中删除这台主机（ID {idSuffix(removing.server.id)}
+                {removing.server.status === 'offline'
+                  ? `，${lastSeenText(removing.server.lastSeen) ?? '离线'}`
+                  : '，当前在线'}
+                ）。<strong>这个账号的所有设备</strong>，包括手机和其他
+                Studio，都将不再能连接它，与在手机 App 中删除主机相同。
+              </li>
+              <li>正在打开的这台主机的远程项目、对话和终端会断开。其他账号对它的访问不受影响。</li>
+              {removing.thisMachine ? (
+                <li>
+                  这是这台电脑。删除后本账号的设备将无法远程访问它；本机托管和本地项目不受影响。
+                </li>
+              ) : (
+                <li>以后要再使用，需在那台电脑上重新输入配对码。</li>
+              )}
+            </>
+          }
+        />
       )}
     </div>
   )
