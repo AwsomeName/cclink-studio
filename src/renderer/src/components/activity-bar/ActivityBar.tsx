@@ -2,6 +2,7 @@ import { isRegisteredSite } from '@shared/registered-application'
 import { useProjectBlockers } from '../../features/owner/owner-signals'
 import { useDetectRegisteredSite } from '../../features/personal-app/RegisteredApplication'
 import { openHosting } from '../../features/personal-app/hosting-navigation'
+import { isFixedSpacePath } from '@shared/fixed-spaces'
 import { toggleBrowserPanel } from '../../features/browser/toggle-browser-panel'
 import { useCustomNavigation } from '../../features/personal-app/custom-navigation'
 import type { SpacePage } from '@shared/personal-space'
@@ -334,8 +335,8 @@ function ProjectActivities(): React.ReactElement {
   useDetectRegisteredSite()
   const nav = isProjectNavPanel(activePanel)
   const homeSelected = nav && activeTab?.type === 'workspace-home' && !activeTab.settingsSection
-  const companyPath = useFixedSpacesStore((s) => s.spaces?.company?.workspacePath)
-  const hosting = activeRef.kind === 'local' && !isPersonal && activeRef.path !== companyPath
+  const fixed = useFixedSpacesStore((s) => s.spaces)
+  const hosting = activeRef.kind === 'local' && !isFixedSpacePath(fixed, activeRef.path)
   // Keep the original sidebar sizing for existing custom spaces.
   const standard = useWorkspaceStore(isStandardProject) && hosting
   let gridClass = 'activity-grid'

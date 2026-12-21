@@ -4,13 +4,11 @@ import {
   wasHandled,
 } from '../../features/running-work/work-cleanup'
 import { useEffect, useRef, useState } from 'react'
-import { useAppPageStore } from '../../stores/app-page-store'
-import { useUIStore } from '../../stores/ui-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { openWorkspaceRef } from '../../features/workspace-open/workspace-open-controller'
-import { openConversationInWorkbench } from '../../features/agent-conversations/conversation-workbench'
+import { visitConversation } from '../../features/agent-conversations/visit-conversation'
 import { createScheduledTaskTab } from '../../features/scheduled-tasks/scheduled-task-view-model'
 import { runningAffairTab } from '../../features/running-work/workspace-work'
 import {
@@ -69,19 +67,7 @@ function Mark({ kind, size = 16 }: { kind: keyof typeof paths; size?: number }) 
 const folder = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path
 async function visit({ target, path }: WorkRow) {
   if ('owner' in target) return visitOwnerAffair(target.owner)
-  if ('conversation' in target) {
-    const c = target.conversation
-    const ref = c.runtime.workspaceRef
-    if (ref && ref.kind !== 'global') await openWorkspaceRef(ref)
-    if (c.hubSource) {
-      useAgentStore.getState().switchConversation(c.id)
-      useAppPageStore.getState().openProjectHub()
-      useUIStore.getState().showAgentChat()
-      return
-    }
-    if (!openConversationInWorkbench(c.id)) throw Error('会话不可用')
-    return
-  }
+  if ('conversation' in target) return visitConversation(target.conversation.id)
   const ref = await openWorkspaceRef({ kind: 'local', path })
   if ('task' in target) useTabStore.getState().openTab(createScheduledTaskTab(path, target.task))
   if ('web' in target) useTabStore.getState().openTab(runningAffairTab(ref, target.web))

@@ -94,17 +94,21 @@ export function hydrateRuntimeSections(
       sections.browserBookmarks && typeof sections.browserBookmarks === 'object'
         ? sections.browserBookmarks
         : null
-    traceSwitchSyncStep('恢复浏览器标签', () =>
-      useBrowserStore.getState().hydrateFromWorkspaceState(
-        scopeWorkspaceBrowserSnapshot(
-          {
-            ...browserTabsSection,
-            ...(browserBookmarksSection ?? {}),
-          },
-          scopedTabsSnapshot,
-        ),
-      ),
-    )
+    traceSwitchSyncStep('恢复浏览器标签', () => {
+      const incoming = scopeWorkspaceBrowserSnapshot(
+        {
+          ...browserTabsSection,
+          ...(browserBookmarksSection ?? {}),
+        },
+        scopedTabsSnapshot,
+      )
+      const browser = useBrowserStore.getState()
+      for (const tab of useTabStore.getState().tabs) {
+        if (tab.tabScope !== undefined && tab.type === 'browser' && browser.tabs[tab.id])
+          incoming.tabs[tab.id] = browser.tabs[tab.id]
+      }
+      browser.hydrateFromWorkspaceState(incoming)
+    })
     const placements = useWorkbenchWindowStore.getState().placements
     const preserveTabIds = Object.values(placements)
       .filter(isDetachedFromMain)

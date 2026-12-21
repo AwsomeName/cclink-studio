@@ -1,3 +1,4 @@
+import { isFixedSpacePath } from '@shared/fixed-spaces'
 import { HostingHomeEntry } from '../personal-app/HostingPage'
 import { useState, useSyncExternalStore, type ReactNode } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -23,11 +24,7 @@ export function WorkspaceHomeFrame({
     () => !!briefDrafts.get(workspaceRefKey(ref)!)?.dirty,
     () => false,
   )
-  if (
-    ref.kind !== 'local' ||
-    ref.path === fixed?.personal?.workspacePath ||
-    ref.path === fixed?.company?.workspacePath
-  )
+  if (ref.kind !== 'local' || isFixedSpacePath(fixed, ref.path))
     return <div style={{ display: visible ? 'contents' : 'none' }}>{children}</div>
   return (
     <HomeRefresh.Provider value={{ revision, drafting, setDrafting }}>

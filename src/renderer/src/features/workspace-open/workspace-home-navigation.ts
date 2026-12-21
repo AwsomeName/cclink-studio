@@ -1,3 +1,5 @@
+import { isHubWorkspace } from './fixed-spaces-store'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { openHosting } from '../personal-app/hosting-navigation'
 import { useTabStore } from '../../stores/tab-store'
@@ -15,6 +17,15 @@ export function showWorkspaceHome(
     workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !== workspaceRefKey(ref)
   )
     return false
+  if (isHubWorkspace(ref) && (!section || section === 'workspace')) {
+    useAppPageStore.getState().openProjectHub()
+    if (section === 'workspace') useAppPageStore.setState({ hubSettingsRequested: true })
+    else
+      useTabStore
+        .getState()
+        .openTab({ type: 'workspace-home', title: '研发总览', icon: '⌂', hubPath: ['home'] })
+    return true
+  }
   const snapshot = useWorkspaceStore.getState().settingsSnapshot
   if (
     section === 'personalization' &&

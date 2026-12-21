@@ -1,3 +1,4 @@
+import { terminalExecutionLine, terminalExecutionPatch } from '../../shared/terminal'
 import { app } from 'electron'
 import { dirname, join } from 'node:path'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
@@ -216,64 +217,8 @@ export class TerminalSessionStore {
   }
 
   async appendExecutionEvent(event: TerminalExecutionEvent): Promise<void> {
-    await this.ensureLoaded()
-    const record = this.state.sessions.find((session) => session.sessionId === event.sessionId)
-    if (!record) return
-    if (event.kind === 'started') {
-      await this.patchSession({
-        sessionId: event.sessionId,
-        status: 'running',
-        processId: event.processId,
-        attachable: true,
-        now: event.timestamp,
-      })
-      await this.appendOutputLine(event.sessionId, {
-        kind: 'system',
-        text: `Terminal 进程已启动${event.processId ? `：${event.processId}` : ''}\n`,
-        timestamp: event.timestamp,
-      })
-      return
-    }
-    if (event.kind === 'output') {
-      await this.appendOutputLine(event.sessionId, {
-        kind: event.stream,
-        text: event.data,
-        timestamp: event.timestamp,
-      })
-      return
-    }
-    if (event.kind === 'exit') {
-      await this.patchSession({
-        sessionId: event.sessionId,
-        status: 'exited',
-        exitCode: event.exitCode,
-        signal: event.signal,
-        exitedAt: event.timestamp,
-        attachable: false,
-        errorMessage: event.signal ? `signal: ${event.signal}` : undefined,
-        now: event.timestamp,
-      })
-      await this.appendOutputLine(event.sessionId, {
-        kind: 'system',
-        text: `\nTerminal 进程已退出${typeof event.exitCode === 'number' ? `，退出码 ${event.exitCode}` : ''}${event.signal ? `，信号 ${event.signal}` : ''}\n`,
-        timestamp: event.timestamp,
-      })
-      return
-    }
-    if (event.kind === 'error') {
-      await this.patchSession({
-        sessionId: event.sessionId,
-        status: 'error',
-        errorMessage: event.message,
-        attachable: false,
-        now: event.timestamp,
-      })
-      await this.appendOutputLine(event.sessionId, {
-        kind: 'error',
-        text: `${event.message}\n`,
-        timestamp: event.timestamp,
-      })
-    }
+    const line = terminalExecutionLine(event)
+    if (line) await this.appendOutputLine(event.sessionId, line, terminalExecutionPatch(event))
   }
 
   async appendCommand(
@@ -309,12 +254,14 @@ export class TerminalSessionStore {
   async appendOutputLine(
     sessionId: string,
     line: Omit<TerminalSessionOutputLine, 'id'>,
+    patch?: ReturnType<typeof terminalExecutionPatch>,
   ): Promise<void> {
     await this.ensureLoaded()
     const record = this.state.sessions.find((session) => session.sessionId === sessionId)
     if (!record) return
     const next: TerminalSessionRecord = {
       ...record,
+      ...patch,
       updatedAt: line.timestamp,
       outputBuffer: [
         ...record.outputBuffer,

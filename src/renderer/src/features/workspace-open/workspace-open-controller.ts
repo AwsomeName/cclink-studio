@@ -1,9 +1,8 @@
-import type { LocalWorkspaceRef, RemoteWorkspaceRef, WorkspaceRef } from '@shared/workspace-ref'
+import type { RemoteWorkspaceRef, WorkspaceRef } from '@shared/workspace-ref'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useFsStore } from '../../stores/fs-store'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
 import { confirmRemoteWorkspaceRef } from '../cclink-remote/remote-workspace-confirmation'
-import { showWorkspaceHome } from './workspace-home-navigation'
 import {
   applyWorkspaceRuntimeTransition,
   beginWorkspaceRuntimeTransition,
@@ -62,23 +61,6 @@ export async function pickLocalWorkspace(): Promise<boolean> {
   const path = useFsStore.getState().workspacePath
   if (!path) return false
   return true
-}
-
-export async function openDefaultWorkspace(): Promise<LocalWorkspaceRef | null> {
-  const generation = beginWorkspaceRuntimeTransition()
-  const result = await window.cclinkStudio.workspaceState.ensureDefaultWorkspace()
-  if (!isWorkspaceRuntimeTransitionCurrent(generation)) return null
-  if (result.success && !result.workspacePath) {
-    // My Space is not set up yet: show first use instead of creating a folder (D2).
-    const { useFixedSpacesStore } = await import('./fixed-spaces-store')
-    useFixedSpacesStore.setState({ firstUse: true })
-    return null
-  }
-  if (!result.success || !result.workspacePath)
-    throw new Error(result.error || '默认工作空间不可用')
-  const ref: LocalWorkspaceRef = { kind: 'local', path: result.workspacePath }
-  await openWorkspaceRef(ref)
-  return showWorkspaceHome(ref) ? ref : null
 }
 
 /**

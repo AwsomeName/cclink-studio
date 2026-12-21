@@ -113,9 +113,22 @@ export function currentTabWorkspace(): WorkspaceRef {
   return key && workspaceRefKey(active) !== key ? workspaceRefFromKey(key) : active
 }
 
+/** Research pages and browser sessions belong to one source. Project tools belong
+ * to the workspace and must remain reachable across source changes and restores. */
+export function inTabScope(tab: Tab, scope?: string): boolean {
+  return (
+    tab.tabScope === scope ||
+    (tab.tabScope === undefined &&
+      scope !== undefined &&
+      tab.type !== 'workspace-home' &&
+      tab.type !== 'project-hub' &&
+      tab.type !== 'browser')
+  )
+}
+
 export function belongsToWorkspace(tab: Tab, key: string | null, scope?: string): boolean {
   return (
-    tab.tabScope === scope &&
+    inTabScope(tab, scope) &&
     workspaceRefKey(tab.workspaceRef ?? workspaceRefFromKey(null)) === key &&
     tabMatchesWorkspace(tab, key)
   )
@@ -626,10 +639,13 @@ export const useTabStore = create<TabState>((set, get) => ({
       return
     }
     // 与原先设置 Tab 的行为一致：从设置页里打开其它 Tab 时回到工作台显示它。
-    const staysInScope = get().tabScope !== undefined && (type === 'browser' || !!hubPath)
-    if ((type === 'project-hub' || hubPath) && !staysInScope) return
-    if (!restore && !staysInScope && useAppPageStore.getState().page !== 'workbench') {
-      useAppPageStore.getState().showWorkbench()
+    const scope = get().tabScope
+    if ((type === 'project-hub' || hubPath) && scope === undefined) return
+    if (!restore) {
+      const app = useAppPageStore.getState()
+      if (scope !== undefined) {
+        if (app.page !== 'project-hub') app.openProjectHub()
+      } else if (app.page !== 'workbench') app.showWorkbench()
     }
     if (
       type === 'browser' &&
@@ -892,7 +908,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         title,
         icon,
         workspaceRef: resolvedWorkspaceRef,
-        ...(tabScope !== undefined ? { tabScope, hubPath } : {}),
+        ...(tabScope !== undefined && (type === 'browser' || hubPath) ? { tabScope, hubPath } : {}),
         filePath,
         remoteFile,
         initialContent,
@@ -1425,10 +1441,15 @@ export const useTabStore = create<TabState>((set, get) => ({
     set((state) => {
       const incomingIds = new Set(next.tabs.map((tab) => tab.id))
       const preserveTabIds = new Set(options?.preserveTabIds ?? [])
-      const preservedDetachedTabs = state.tabs.filter(
+      // Scoped Hub tabs live only for this window, outside ordinary project snapshots.
+      for (const tab of state.tabs) if (tab.tabScope !== undefined) preserveTabIds.add(tab.id)
+      const preservedTabs = state.tabs.filter(
         (tab) => preserveTabIds.has(tab.id) && !incomingIds.has(tab.id),
       )
-      const tabs = [...preservedDetachedTabs, ...next.tabs].sort(compareTabGroups)
+      const selections = new Map(state.selections)
+      selections.delete(undefined)
+      if (state.tabScope !== undefined) selections.set(state.tabScope, state.activeTabId)
+      const tabs = [...preservedTabs, ...next.tabs].sort(compareTabGroups)
       const ref = options?.workspaceRef
       if (ref && ref.kind !== 'global' && !next.tabs.some((tab) => tab.type === 'workspace-home')) {
         tabs.unshift({
@@ -1446,7 +1467,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         tabs,
         activeTabId,
         tabScope: undefined,
-        selections: new Map(),
+        selections,
         addressFocusRequestTabId: null,
       }
     })

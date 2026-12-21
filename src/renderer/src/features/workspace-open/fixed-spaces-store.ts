@@ -1,3 +1,5 @@
+import type { FixedSpaceRole } from '@shared/fixed-spaces'
+import type { LocalWorkspaceRef, WorkspaceRef } from '@shared/workspace-ref'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import { create } from 'zustand'
 import type { FixedSpaces } from '@shared/ipc/workspace-state'
@@ -25,49 +27,70 @@ export async function refreshFixedSpaces(): Promise<FixedSpaces> {
   return spaces
 }
 
-export async function openPersonalSpace(): Promise<void> {
+export function isHubWorkspace(ref: WorkspaceRef, spaces = useFixedSpacesStore.getState().spaces) {
+  return ref.kind === 'local' && ref.path === spaces?.hub?.workspacePath
+}
+
+export async function openPersonalSpace(): Promise<LocalWorkspaceRef | null> {
+  const ref = await openFixedSpace('personal')
+  if (!ref) return null
   const nav = useDiaryNavigation.getState()
-  const home =
-    nav.personal?.path === useFixedSpacesStore.getState().spaces?.personal?.workspacePath
-      ? nav.personal?.layout.home
-      : undefined
+  const home = nav.personal?.path === ref.path ? nav.personal.layout.home : undefined
   nav.setPage(home && home !== '文件' ? home : '今天')
-  const generation = beginWorkspaceRuntimeTransition()
-  const spaces = await window.cclinkStudio.workspaceState.ensurePersonalSpace().catch((error) => {
-    useFsStore.setState({ error: '我的空间暂时打不开，资料已保留：' + String(error) })
-    throw error
-  })
-  useFixedSpacesStore.setState({ spaces })
-  if (!isWorkspaceRuntimeTransitionCurrent(generation)) return
-  const path = spaces.personal?.workspacePath
-  if (!path) {
-    useFixedSpacesStore.setState({ firstUse: true })
-    return
-  }
-  const ref = { kind: 'local' as const, path }
-  await openWorkspaceRef(ref)
-  showWorkspaceHome(ref)
+  return showWorkspaceHome(ref) ? ref : null
 }
 
 export async function openBoundCompany(section: CompanySection): Promise<boolean> {
-  const generation = beginWorkspaceRuntimeTransition()
-  const spaces = await refreshFixedSpaces()
-  if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
-  if (!spaces.company) {
-    useFixedSpacesStore.setState({ setup: { section, generation } })
-    return false
+  return !!(await openFixedSpace('company', section))
+}
+
+// Only first-use setup and identity checks depend on the role.
+async function resolveFixedPath(role: FixedSpaceRole, generation: number, section: CompanySection) {
+  const api = window.cclinkStudio.workspaceState
+  if (role === 'personal') {
+    const spaces = await api.ensurePersonalSpace().catch((error) => {
+      useFsStore.setState({ error: '我的空间暂时打不开，资料已保留：' + String(error) })
+      throw error
+    })
+    if (!isWorkspaceRuntimeTransitionCurrent(generation)) return
+    useFixedSpacesStore.setState({ spaces })
+    if (!spaces.personal) useFixedSpacesStore.setState({ firstUse: true })
+    return spaces.personal?.workspacePath
   }
-  const result = await window.cclinkStudio.workspaceState.resolveFixedSpace('company')
-  if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
+  if (role === 'company') {
+    const spaces = await refreshFixedSpaces()
+    if (!isWorkspaceRuntimeTransitionCurrent(generation)) return
+    if (!spaces.company) {
+      useFixedSpacesStore.setState({ setup: { section, generation } })
+      return
+    }
+  }
+  const result = await api.resolveFixedSpace(role)
+  if (!isWorkspaceRuntimeTransitionCurrent(generation)) return
   if (!result.success || !result.workspacePath) {
+    if (role === 'hub') throw Error(result.error || '项目管理工作空间不可用')
     useFixedSpacesStore.setState({
       setup: { section, generation, error: result.error || '原公司目录不可用' },
     })
-    return false
+    return
   }
-  await openWorkspaceRef({ kind: 'local', path: result.workspacePath })
+  if (useFixedSpacesStore.getState().spaces?.[role]?.workspacePath !== result.workspacePath) {
+    const spaces = await refreshFixedSpaces()
+    if (spaces[role]?.workspacePath !== result.workspacePath) throw Error('固定空间已变化，请重试')
+  }
+  return result.workspacePath
+}
+
+export async function openFixedSpace(
+  role: FixedSpaceRole,
+  section: CompanySection = 'overview',
+): Promise<LocalWorkspaceRef | null> {
+  const generation = beginWorkspaceRuntimeTransition()
+  const path = await resolveFixedPath(role, generation, section)
+  if (!path || !isWorkspaceRuntimeTransitionCurrent(generation)) return null
+  await openWorkspaceRef({ kind: 'local', path })
   const active = useWorkspaceStore.getState().activeWorkspaceRef
-  return active.kind === 'local' && active.path === result.workspacePath
+  return active.kind === 'local' && active.path === path ? active : null
 }
 
 /** The fixed label does not override the project's explicit type. */

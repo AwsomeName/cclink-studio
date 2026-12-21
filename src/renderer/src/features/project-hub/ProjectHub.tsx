@@ -1,3 +1,4 @@
+import { returnFromResearchBoard } from './navigation'
 import { HubExplorer } from './HubExplorer'
 import { ActivityFilesIcon } from '../../components/activity-bar/activity-bar-icons'
 import {
@@ -344,7 +345,7 @@ function HubContent() {
     [path, scrollPositions],
   )
   const data = r?.data
-  const exit = () => useAppPageStore.getState().showWorkbench()
+  const exit = () => void returnFromResearchBoard()
   const count = (data?.issues.length ?? 0) + (r?.issues.length ?? 0)
   const status = data?.offline
     ? '离线快照'

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, type ReactNode } from 'react'
 import { useWorkspaceStore, useAgentStore } from '../../stores'
+import { isHubWorkspace, useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { ReadingContext } from '../agent-conversations/reading-context'
 import {
   ensureProjectConversation,
@@ -14,7 +15,7 @@ import type { Research } from './research-model'
 export function ensureHubConversation(data: Research['data']) {
   const ref = useWorkspaceStore.getState().activeWorkspaceRef
   const source = data.repository ?? data.directory
-  if (!source || ref.kind === 'remote') return null
+  if (!source || !isHubWorkspace(ref)) return null
   return ensureProjectConversation(
     ref,
     source,
@@ -122,14 +123,13 @@ export function HubAgent({
   children: (header?: ReactNode) => ReactNode
 }) {
   const { research } = useHub()
-  const remote = useWorkspaceStore((s) => s.activeWorkspaceRef.kind === 'remote')
+  const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const ready = useFixedSpacesStore((s) => isHubWorkspace(ref, s.spaces))
   if (!active) return <>{children()}</>
-  if (remote || !research)
+  if (!ready || !research)
     return (
       <div className="hub-context">
-        {remote
-          ? '请切换至本地工作区后打开项目管理，研发资料不会发送到远端设备。'
-          : '连接汇总仓库后可使用研发会话。'}
+        {!ready ? '正在打开项目管理工作空间…' : '连接汇总仓库后可使用研发会话。'}
       </div>
     )
   return <ReadingPanel r={research}>{children}</ReadingPanel>

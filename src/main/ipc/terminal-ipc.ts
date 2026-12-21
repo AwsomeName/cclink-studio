@@ -1,3 +1,4 @@
+import { terminalExecutionPatch } from '../../shared/terminal'
 import type { IpcMainInvokeEvent, WebContents } from 'electron'
 import { stat } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
@@ -522,33 +523,23 @@ function syncTerminalExecutionRegistry(
   const session = terminalSessionRegistry.get(event.sessionId)
   if (!session) return
 
-  if (event.kind === 'started') {
-    if (session.status === 'idle' && canTransitionTerminalStatus('idle', 'starting')) {
-      terminalSessionRegistry.transition(event.sessionId, 'starting', { now: event.timestamp })
-    }
-    const current = terminalSessionRegistry.get(event.sessionId)
-    if (current && canTransitionTerminalStatus(current.status, 'running')) {
-      terminalSessionRegistry.transition(event.sessionId, 'running', {
-        now: event.timestamp,
-        processId: event.processId,
-      })
-    }
-    return
+  const patch = terminalExecutionPatch(event)
+  if (!patch) return
+  if (
+    patch.status === 'running' &&
+    session.status === 'idle' &&
+    canTransitionTerminalStatus('idle', 'starting')
+  ) {
+    terminalSessionRegistry.transition(event.sessionId, 'starting', { now: patch.updatedAt })
   }
-
-  if (event.kind === 'exit' && canTransitionTerminalStatus(session.status, 'exited')) {
-    terminalSessionRegistry.transition(event.sessionId, 'exited', {
-      now: event.timestamp,
-      exitCode: event.exitCode,
-      errorMessage: event.signal ? `signal: ${event.signal}` : undefined,
-    })
-    return
-  }
-
-  if (event.kind === 'error' && canTransitionTerminalStatus(session.status, 'error')) {
-    terminalSessionRegistry.transition(event.sessionId, 'error', {
-      now: event.timestamp,
-      errorMessage: event.message,
+  const current = terminalSessionRegistry.get(event.sessionId)
+  if (current && canTransitionTerminalStatus(current.status, patch.status)) {
+    terminalSessionRegistry.transition(event.sessionId, patch.status, {
+      now: patch.updatedAt,
+      ...(patch.status === 'running'
+        ? { processId: patch.processId }
+        : { errorMessage: patch.errorMessage }),
+      ...(patch.status === 'exited' ? { exitCode: patch.exitCode } : {}),
     })
   }
 }

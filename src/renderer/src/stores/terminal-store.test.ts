@@ -49,6 +49,29 @@ describe('useTerminalStore', () => {
       status: 'running',
       processId: 42,
     })
+    store.appendExecutionEvent({
+      kind: 'exit',
+      sessionId: 'code',
+      exitCode: 143,
+      signal: 'SIGTERM',
+      timestamp: 4,
+    })
+    expect(useTerminalStore.getState().sessions[0]).toMatchObject({
+      status: 'exited',
+      exitCode: 143,
+      signal: 'SIGTERM',
+      exitedAt: 4,
+      errorMessage: 'signal: SIGTERM',
+      attachable: false,
+    })
+    store.appendExecutionEvent({ kind: 'started', sessionId: 'code', processId: 43, timestamp: 5 })
+    expect(useTerminalStore.getState().sessions[0]).toMatchObject({
+      status: 'running',
+      signal: undefined,
+      exitedAt: undefined,
+      errorMessage: undefined,
+      processId: 43,
+    })
     store.mergeSessions([])
     expect(useTerminalStore.getState().sessions).toEqual([])
   })

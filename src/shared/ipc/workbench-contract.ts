@@ -1,4 +1,5 @@
 import { backgroundWorkRequest } from '../background-work'
+import { fixedSpaceRoles } from '../fixed-spaces'
 import { hubAction, hubImageInput } from '../project-hub'
 import { anyRemoteWorkspaceRefSchema } from './remote-workspace-ref-schema'
 import { homeFileRequest } from '../studio-home'
@@ -417,7 +418,7 @@ export const workspaceStateIpcContracts = {
     ),
   ),
   resolveFixedSpace: bindIpcParser(workspaceStateIpc.resolveFixedSpace, (args) =>
-    ipcArgs(z.enum(['personal', 'company']).parse(args[0])),
+    ipcArgs(z.enum(fixedSpaceRoles).parse(args[0])),
   ),
   getDefaultWorkspace: bindLegacyNoArgs(workspaceStateIpc.getDefaultWorkspace),
   ensureDefaultWorkspace: bindLegacyNoArgs(workspaceStateIpc.ensureDefaultWorkspace),

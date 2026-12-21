@@ -129,6 +129,62 @@ export type TerminalExecutionEvent =
       timestamp: number
     }
 
+// One event projection for the registry, persistent history and live UI.
+export function terminalExecutionPatch(event: TerminalExecutionEvent) {
+  const updatedAt = event.timestamp
+  switch (event.kind) {
+    case 'started':
+      return {
+        status: 'running',
+        processId: event.processId,
+        attachable: true,
+        updatedAt,
+        exitCode: undefined,
+        signal: undefined,
+        exitedAt: undefined,
+        errorMessage: undefined,
+      } as const
+    case 'exit':
+      return {
+        status: 'exited',
+        exitCode: event.exitCode,
+        signal: event.signal,
+        exitedAt: updatedAt,
+        errorMessage: event.signal ? 'signal: ' + event.signal : undefined,
+        attachable: false,
+        updatedAt,
+      } as const
+    case 'error':
+      return { status: 'error', errorMessage: event.message, attachable: false, updatedAt } as const
+    default:
+      return undefined
+  }
+}
+
+export function terminalExecutionLine(event: TerminalExecutionEvent) {
+  const timestamp = event.timestamp
+  switch (event.kind) {
+    case 'started':
+      return {
+        kind: 'system',
+        text: `Terminal 进程已启动${event.processId ? `：${event.processId}` : ''}\n`,
+        timestamp,
+      } as const
+    case 'output':
+      return { kind: event.stream, text: event.data, timestamp } as const
+    case 'exit':
+      return {
+        kind: 'system',
+        text: `\nTerminal 进程已退出${typeof event.exitCode === 'number' ? `，退出码 ${event.exitCode}` : ''}${event.signal ? `，信号 ${event.signal}` : ''}\n`,
+        timestamp,
+      } as const
+    case 'error':
+      return { kind: 'error', text: event.message + '\n', timestamp } as const
+    default:
+      return undefined
+  }
+}
+
 export interface TerminalTabRef {
   codeBlockSource?: TerminalCodeBlockSource
   runtime: TerminalRuntimeRef

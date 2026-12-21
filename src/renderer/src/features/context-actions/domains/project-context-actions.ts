@@ -1,3 +1,6 @@
+import { closeProjectView } from '../../workspace-open/close-project'
+import { openResearchBoard } from '../../project-hub/navigation'
+import { isFixedSpacePath } from '@shared/fixed-spaces'
 import { requestWorkCleanup, localConversations } from '../../running-work/work-cleanup'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { inspectWorkspaceWork } from '../../running-work/workspace-work'
@@ -12,11 +15,7 @@ import {
 } from '../../workspace-open/fixed-spaces-store'
 import type { Command } from '../../../stores/command-store'
 import { useFsStore } from '../../../stores/fs-store'
-import {
-  getProjectCloseSuccessor,
-  useOpenProjectsStore,
-  workspaceStripGroup,
-} from '../../../stores/open-projects-store'
+import { useOpenProjectsStore } from '../../../stores/open-projects-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { useToastStore } from '../../../components/common/Toast'
 import type { CommandContext } from '../context-target'
@@ -34,12 +33,13 @@ function pinnableWorkspaceKey(context?: CommandContext): string | null {
 
 function isFixedProject(path: string | null): boolean {
   const spaces = useFixedSpacesStore.getState().spaces
-  return (
-    !!path && (path === spaces?.personal?.workspacePath || path === spaces?.company?.workspacePath)
-  )
+  return !!path && isFixedSpacePath(spaces, path)
 }
 
 async function activateProject(path: string): Promise<boolean> {
+  if (path === useFixedSpacesStore.getState().spaces?.personal?.workspacePath)
+    return !!(await openPersonalSpace())
+  if (path === useFixedSpacesStore.getState().spaces?.hub?.workspacePath) return openResearchBoard()
   if (path === useFixedSpacesStore.getState().spaces?.company?.workspacePath)
     return openBoundCompany('overview')
   const active = useWorkspaceStore.getState().activeWorkspaceRef
@@ -113,6 +113,9 @@ export function createProjectContextCommands(): Command[] {
     {
       id: 'project.settings',
       label: '项目设置',
+      // The Hub edits its source in the existing sidebar, never ordinary project settings.
+      visible: (context) =>
+        projectPath(context) !== useFixedSpacesStore.getState().spaces?.hub?.workspacePath,
       contextOnly: true,
       category: '项目',
       action: async (context) => {
@@ -184,34 +187,7 @@ export function createProjectContextCommands(): Command[] {
           )
             return
         }
-        const currentActive = useWorkspaceStore.getState().activeWorkspaceRef
-        const projectsStore = useOpenProjectsStore.getState()
-        const isActive = currentActive.kind === 'local' && currentActive.path === path
-        if (!isActive) {
-          projectsStore.removeProject(path)
-          return
-        }
-
-        const group = (key: string) => workspaceStripGroup(key, projectsStore.pinnedWorkspaceKeys)
-        const visiblePaths = projectsStore.openProjectPaths
-          .filter((item) => !isFixedProject(item))
-          .sort((left, right) => group(left) - group(right))
-        const nextPath = getProjectCloseSuccessor(visiblePaths, path)
-        if (nextPath) {
-          if (await activateProject(nextPath)) useOpenProjectsStore.getState().removeProject(path)
-          return
-        }
-
-        await openPersonalSpace()
-        const active = useWorkspaceStore.getState().activeWorkspaceRef
-        const personalPath = useFixedSpacesStore.getState().spaces?.personal?.workspacePath
-        if (active.kind === 'local' && active.path === personalPath) {
-          useOpenProjectsStore.getState().removeProject(path)
-        } else if (!personalPath) {
-          // My Space is not set up yet (first use is offered): closing still closes.
-          await useFsStore.getState().closeWorkspace()
-          useOpenProjectsStore.getState().removeProject(path)
-        }
+        await closeProjectView({ kind: 'local', path })
       },
     },
   ]

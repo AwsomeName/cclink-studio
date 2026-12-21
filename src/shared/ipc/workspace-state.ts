@@ -1,3 +1,4 @@
+import type { FixedSpaceRole } from '../fixed-spaces'
 import type { BackgroundWorkRequest, BackgroundWorkResult } from '../background-work'
 import type { HomeFileRequest, HomeFileResult } from '../studio-home'
 import type { MemoryRequest, MemoryView } from '../workspace-memory'
@@ -280,6 +281,8 @@ export interface DiaryImportResult {
 }
 
 export interface FixedSpaces {
+  /** Local session workspace, independent of the read-only Hub source. */
+  hub?: FixedSpaceRef
   /** Read-only data source, never a workspace permission or activation target. */
   hubDirectory?: string
   hubRepository?: string
@@ -340,7 +343,7 @@ export interface WorkspaceStateApiContract {
   listCompanySpaces: () => Promise<CompanySpaceCandidate[]>
   inspectCompanySpace: (workspacePath: string) => Promise<CompanySpaceCandidate>
   connectCompanySpace: (input: ConnectCompanySpaceInput) => Promise<FixedSpaces>
-  resolveFixedSpace: (role: 'personal' | 'company') => Promise<DefaultWorkspaceResult>
+  resolveFixedSpace: (role: FixedSpaceRole) => Promise<DefaultWorkspaceResult>
   getDefaultWorkspace: () => Promise<DefaultWorkspaceResult>
   ensureDefaultWorkspace: () => Promise<DefaultWorkspaceResult>
   resolveLocalWorkspace: (workspacePath: string) => Promise<WorkspaceStateResolveResult>
@@ -430,7 +433,7 @@ export const workspaceStateIpc = {
   connectCompanySpace: defineIpcCall<[input: ConnectCompanySpaceInput], FixedSpaces>(
     'workspaceState:connectCompanySpace',
   ),
-  resolveFixedSpace: defineIpcCall<[role: 'personal' | 'company'], DefaultWorkspaceResult>(
+  resolveFixedSpace: defineIpcCall<[role: FixedSpaceRole], DefaultWorkspaceResult>(
     'workspaceState:resolveFixedSpace',
   ),
   getDefaultWorkspace: defineIpcCall<[], DefaultWorkspaceResult>(

@@ -1,3 +1,4 @@
+import { isFixedSpacePath } from '@shared/fixed-spaces'
 import { WorkCleanupDialog } from '../../features/running-work/WorkCleanupDialog'
 import { useOwners } from '../../features/owner/owner-store'
 import { useAffairPresentations } from '../../features/owner/use-affair-presentations'
@@ -12,8 +13,8 @@ import {
   useUIStore,
   useWorkspaceStore,
 } from '../../stores'
-import { workspaceStripGroup } from '../../stores/open-projects-store'
-import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { closeProjectView } from '../../features/workspace-open/close-project'
+import { projectStripEntries } from '../../stores/open-projects-store'
 import type { ContextTarget } from '../../features/context-actions/context-target'
 import { localWorkspaceRef, remoteWorkspaceSubtitle, workspaceRefKey } from '@shared/workspace-ref'
 import { getRunningProjectCounts } from '../../features/agent-conversations/project-activity'
@@ -35,7 +36,6 @@ import {
 } from '../../features/context-actions/context-menu-trigger'
 import { openWorkspaceRef } from '../../features/workspace-open/workspace-open-controller'
 import { openResearchBoard } from '../../features/project-hub/navigation'
-import { useAppPageStore } from '../../stores/app-page-store'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
 
@@ -103,9 +103,10 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
   const allOpenProjectPaths = useOpenProjectsStore((state) => state.openProjectPaths)
   const personalPath = spaces?.personal?.workspacePath
   const companyPath = spaces?.company?.workspacePath
+  const hubPath = spaces?.hub?.workspacePath
   const openProjectPaths = useMemo(
-    () => allOpenProjectPaths.filter((path) => path !== personalPath && path !== companyPath),
-    [allOpenProjectPaths, personalPath, companyPath],
+    () => allOpenProjectPaths.filter((path) => !isFixedSpacePath(spaces, path)),
+    [allOpenProjectPaths, spaces],
   )
   useEffect(() => {
     void refreshFixedSpaces().catch(() => {})
@@ -113,13 +114,15 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
   const reorderProject = useOpenProjectsStore((state) => state.reorderProject)
   const openRemoteWorkspaceRefs = useOpenProjectsStore((state) => state.openRemoteWorkspaceRefs)
   const pinnedWorkspaceKeys = useOpenProjectsStore((state) => state.pinnedWorkspaceKeys)
-  const stripEntries = useMemo(() => {
-    const entries = [...openProjectPaths.map(localWorkspaceRef), ...openRemoteWorkspaceRefs]
-    const group = (key: string) => workspaceStripGroup(key, pinnedWorkspaceKeys)
-    return entries.sort((a, b) => group(workspaceRefKey(a)!) - group(workspaceRefKey(b)!))
-  }, [openProjectPaths, openRemoteWorkspaceRefs, pinnedWorkspaceKeys])
+  const stripEntries = useMemo(
+    () =>
+      projectStripEntries(
+        { openProjectPaths: allOpenProjectPaths, openRemoteWorkspaceRefs, pinnedWorkspaceKeys },
+        spaces,
+      ),
+    [allOpenProjectPaths, openRemoteWorkspaceRefs, pinnedWorkspaceKeys, spaces],
+  )
   const recentWorkspaceRefs = useOpenProjectsStore((state) => state.recentWorkspaceRefs)
-  const removeRemoteProject = useOpenProjectsStore((state) => state.removeRemoteProject)
   const switchingPath = useFsStore((state) => state.switchingPath)
   const workspaceLoading = useFsStore((state) => state.loading)
   const workspacePicking = useFsStore((state) => state.picking)
@@ -151,8 +154,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
   })
 
   const settingsSnapshot = useWorkspaceStore((state) => state.settingsSnapshot)
-  const inHub = useAppPageStore((s) => s.page === 'project-hub')
-  const activePath = !inHub && activeWorkspaceRef.kind === 'local' ? activeWorkspaceRef.path : null
+  const activePath = activeWorkspaceRef.kind === 'local' ? activeWorkspaceRef.path : null
   const activeWorkspaceKey = workspaceRefKey(activeWorkspaceRef)
   const workspaceBusy = workspaceLoading || workspacePicking || switchingPath !== null
   const [appPaths, setAppPaths] = useState<Set<string>>(() => new Set())
@@ -197,12 +199,14 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
     [conversations],
   )
   const historyWorkspaceRefs = useMemo(() => {
-    const openLocalPaths = new Set([...openProjectPaths, personalPath, companyPath])
+    const openLocalPaths = new Set(openProjectPaths)
     const openKeys = new Set(openRemoteWorkspaceRefs.map(workspaceRefKey))
     return recentWorkspaceRefs.filter((ref) =>
-      ref.kind === 'local' ? !openLocalPaths.has(ref.path) : !openKeys.has(workspaceRefKey(ref)),
+      ref.kind === 'local'
+        ? !isFixedSpacePath(spaces, ref.path) && !openLocalPaths.has(ref.path)
+        : !openKeys.has(workspaceRefKey(ref)),
     )
-  }, [openProjectPaths, openRemoteWorkspaceRefs, recentWorkspaceRefs, personalPath, companyPath])
+  }, [openProjectPaths, openRemoteWorkspaceRefs, recentWorkspaceRefs, spaces])
 
   useEffect(() => {
     if (!activePath) return
@@ -253,36 +257,6 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
       )
       return false
     }
-  }
-
-  const closeRemoteProject = async (ref: RemoteWorkspaceRef): Promise<void> => {
-    const closingActive = workspaceRefKey(ref) === activeWorkspaceKey
-    if (!closingActive) {
-      removeRemoteProject(ref)
-      return
-    }
-    const fallbackRemote = openRemoteWorkspaceRefs.find(
-      (candidate) => workspaceRefKey(candidate) !== workspaceRefKey(ref),
-    )
-    let switched = false
-    if (fallbackRemote) {
-      switched = await activateRemoteProject(fallbackRemote)
-    } else {
-      const fallbackLocal = openProjectPaths.at(-1)
-      if (fallbackLocal) {
-        switched = await activateProject(fallbackLocal)
-      } else {
-        await openPersonalSpace().catch((error) => showToast(String(error), 'error'))
-        const active = useWorkspaceStore.getState().activeWorkspaceRef
-        switched =
-          active.kind === 'local' &&
-          active.path === useFixedSpacesStore.getState().spaces?.personal?.workspacePath
-        if (!switched) {
-          showToast(useFsStore.getState().error || '项目关闭失败，已保留当前项目', 'error')
-        }
-      }
-    }
-    if (switched) removeRemoteProject(ref)
   }
 
   const openHistoryProject = async (path: string): Promise<void> => {
@@ -360,6 +334,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
             [
               ['我的空间', personalPath, openPersonalSpace, IconHome],
               ['我的公司', companyPath, openCompanySpaceHome, IconBuilding],
+              ['项目管理', hubPath, openResearchBoard, IconProjects],
             ] as const
           ).map(([label, path, open, Icon]) => {
             const active = !!path && path === activePath
@@ -368,6 +343,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                 key={label}
                 type="button"
                 className={`project-strip-item project-strip-space ${active ? 'active' : ''}`}
+                aria-label={label}
                 data-project-path={path}
                 title={path ? `${label} · ${path}` : label}
                 aria-current={active ? 'page' : undefined}
@@ -379,7 +355,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                 }}
                 {...(path && projectMenuHandlers({ kind: 'project', workspaceKey: path, path }))}
                 onClick={() => {
-                  if (active) useUIStore.getState().showProjectNav()
+                  if (active) useUIStore.getState().showProjectNav(path === hubPath)
                   void open().catch((error) => showToast(String(error), 'error'))
                 }}
               >
@@ -390,18 +366,6 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
               </button>
             )
           })}
-          <button
-            type="button"
-            className={'project-strip-item project-strip-space' + (inHub ? ' active' : '')}
-            aria-current={inHub ? 'page' : undefined}
-            title="项目管理"
-            aria-label="项目管理"
-            disabled={workspaceBusy}
-            onClick={openResearchBoard}
-          >
-            <IconProjects size={14} />
-            {inHub && <span>项目管理</span>}
-          </button>
         </div>
         <span className="project-strip-sep" aria-hidden="true" />
         <div
@@ -423,7 +387,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                   : { kind: 'remote-workspace', workspaceKey: key }
               const menuHandlers = projectMenuHandlers(target)
               if (ref.kind === 'remote') {
-                const active = !inHub && key === activeWorkspaceKey
+                const active = key === activeWorkspaceKey
                 return (
                   <div key={key} className="project-strip-remote-item">
                     <button
@@ -454,7 +418,11 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                         aria-label={`移除远程项目 ${ref.label || getProjectName(ref.path)}`}
                         title="从项目条移除"
                         disabled={workspaceBusy}
-                        onClick={() => void closeRemoteProject(ref)}
+                        onClick={() =>
+                          void closeProjectView(ref).catch((error) =>
+                            showToast(String(error), 'error'),
+                          )
+                        }
                       >
                         ×
                       </button>

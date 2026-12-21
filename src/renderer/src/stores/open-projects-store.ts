@@ -1,3 +1,5 @@
+import { isFixedSpacePath } from '@shared/fixed-spaces'
+import type { FixedSpaces } from '@shared/ipc/workspace-state'
 import { create } from 'zustand'
 import { getWorkspaceStateOwnerKey, persistWorkspaceSection } from '../utils/workspace-state'
 import type { LocalWorkspaceRef, RemoteWorkspaceRef } from '@shared/workspace-ref'
@@ -80,6 +82,25 @@ export function reorderOpenProjectPaths(
 
 export function workspaceStripGroup(key: string, pinnedKeys: string[]): number {
   return pinnedKeys.includes(key) ? 1 : 2
+}
+
+export function projectStripEntries(
+  {
+    openProjectPaths,
+    openRemoteWorkspaceRefs,
+    pinnedWorkspaceKeys,
+  }: Pick<
+    OpenProjectsState,
+    'openProjectPaths' | 'openRemoteWorkspaceRefs' | 'pinnedWorkspaceKeys'
+  >,
+  spaces?: FixedSpaces | null,
+) {
+  const local = openProjectPaths
+    .filter((path) => !isFixedSpacePath(spaces, path))
+    .map(localWorkspaceRef)
+  const group = (ref: OpenableWorkspaceRef) =>
+    workspaceStripGroup(workspaceRefKey(ref)!, pinnedWorkspaceKeys)
+  return [...local, ...openRemoteWorkspaceRefs].sort((a, b) => group(a) - group(b))
 }
 
 export function getProjectCloseSuccessor(paths: string[], closingPath: string): string | null {

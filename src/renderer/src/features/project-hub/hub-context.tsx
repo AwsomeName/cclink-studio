@@ -81,15 +81,8 @@ function useHubState(active: boolean) {
   // Switch the shared Workbench synchronously, before the next openTab in the same event.
   useLayoutEffect(() => {
     const key = 'hub:' + JSON.stringify([workspace, source])
-    const sync = () =>
-      useTabStore
-        .getState()
-        .selectScope(useAppPageStore.getState().page === 'project-hub' ? key : undefined)
-    sync()
-    return useAppPageStore.subscribe((state, previous) => {
-      if (state.page !== previous.page) sync()
-    })
-  }, [workspace, source])
+    useTabStore.getState().selectScope(active ? key : undefined)
+  }, [active, workspace, source])
   useLayoutEffect(() => {
     if (!active || !source) return
     useAppPageStore.setState({ hubSource: source })
@@ -128,6 +121,12 @@ function useHubState(active: boolean) {
     if (visible && !activePath) navigate(path)
     setSourcesPath(visible ? useTabStore.getState().getActiveTab()?.hubPath : undefined)
   }
+  const settingsRequested = useAppPageStore((s) => s.hubSettingsRequested)
+  useLayoutEffect(() => {
+    if (!settingsRequested) return
+    if (active) setShow(true)
+    useAppPageStore.setState({ hubSettingsRequested: false })
+  }, [active, settingsRequested])
   const route = path.at(-1)!
   useLayoutEffect(() => {
     if (!research || !activePath) return

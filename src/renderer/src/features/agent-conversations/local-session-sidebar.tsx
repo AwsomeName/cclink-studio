@@ -1,6 +1,7 @@
 import {
   useProjectSessions,
   selectedProjectConversation,
+  selectProjectConversation,
   type WorkspaceConversationGroups,
 } from './project-conversations'
 export {
@@ -124,7 +125,7 @@ export async function openProjectConversation(
       return
     }
   } else {
-    useAgentStore.getState().switchConversation(conversation.id)
+    selectProjectConversation(target.ref, conversation.hubSource ?? undefined, conversation.id)
   }
   trace('selection-result')
   if (

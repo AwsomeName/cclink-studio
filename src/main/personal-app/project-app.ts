@@ -1,3 +1,4 @@
+import { isFixedSpacePath } from '../../shared/fixed-spaces'
 import { lstat, realpath } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type { CustomStatus, CustomRequest } from '../../shared/ipc/personal-app'
@@ -44,8 +45,7 @@ export async function registeredWorkspaceIdentity(spaces: WorkspaceStateService,
   const fixed = spaces.getFixedSpaces()
   if (
     active.workspacePath !== root ||
-    fixed.personal?.workspacePath === root ||
-    fixed.company?.workspacePath === root ||
+    isFixedSpacePath(fixed, root) ||
     (await realpath(root)) !== root
   )
     throw new ProjectProblem('仅支持当前普通本地项目')

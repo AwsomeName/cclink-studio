@@ -1,3 +1,4 @@
+import type { WorkspaceRef } from '@shared/workspace-ref'
 import { create } from 'zustand'
 
 /**
@@ -12,12 +13,14 @@ interface AppPageState {
   page: AppPage
   /** Current source for commands while the Hub page is mounted. */
   hubSource?: string
+  hubSettingsRequested?: boolean
   /** 打开 Studio 设置时要定位的分区；undefined 表示保持当前分区。 */
   settingsSection?: string
   /** 每次请求打开设置时递增，让同一分区的重复请求也能重新定位。 */
   settingsRequest: number
   openWechat: () => void
-  openProjectHub: () => void
+  hubReturnTarget?: WorkspaceRef
+  openProjectHub: (from?: WorkspaceRef) => void
   openSettings: (section?: string) => void
   showWorkbench: () => void
 }
@@ -27,7 +30,7 @@ export const useAppPageStore = create<AppPageState>((set) => ({
   settingsSection: undefined,
   settingsRequest: 0,
   openWechat: () => set({ page: 'wechat' }),
-  openProjectHub: () => set({ page: 'project-hub' }),
+  openProjectHub: (from) => set({ page: 'project-hub', ...(from && { hubReturnTarget: from }) }),
   openSettings: (section) =>
     set((state) => ({
       page: 'settings',

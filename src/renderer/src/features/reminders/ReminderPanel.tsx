@@ -8,10 +8,9 @@ import {
   type ReminderReply,
 } from '@shared/scheduled-task/reminder'
 import { useSettingsStore } from '../../stores/settings-store'
-import { useAppPageStore } from '../../stores/app-page-store'
 import { askAi } from '../workspace-open/diary-ai'
 import { ReminderForm, label, when } from './ReminderForm'
-import { request, useReminderFocus, visit } from './reminder-navigation'
+import { openReminderWorkspace, request, useReminderFocus, visit } from './reminder-navigation'
 
 const categories = {
   notifySchedule: '时刻提醒',
@@ -239,11 +238,7 @@ function Plan({
     }
   }
   async function agent() {
-    if (scope)
-      await (
-        await import('../workspace-open/workspace-open-controller')
-      ).openWorkspaceRef({ kind: 'local', path: scope })
-    useAppPageStore.getState().showWorkbench()
+    const target = await openReminderWorkspace(scope)
     askAi(
       '请用 reminder_list 和 reminder_save 修改' +
         label(scope) +
@@ -252,6 +247,7 @@ function Plan({
         '」（scope=' +
         (scope ? 'project' : 'personal') +
         '），保留其他行和备注。我的要求是：',
+      target,
     )
   }
   function remove() {

@@ -1,3 +1,14 @@
+import { useToastStore } from '../../components/common/Toast'
+import { useWorkspaceStore, captureActiveWorkspaceTarget } from '../../stores/workspace-store'
+import { useFsStore } from '../../stores/fs-store'
+import {
+  isHubWorkspace,
+  useFixedSpacesStore,
+  openPersonalSpace,
+} from '../workspace-open/fixed-spaces-store'
+import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
+import { selectedProjectConversation } from '../agent-conversations/project-conversations'
+import { visitConversation as visit } from '../agent-conversations/visit-conversation'
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import type { ReminderCommand, ReminderEvent } from '@shared/scheduled-task/reminder'
@@ -6,6 +17,8 @@ import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 
+export { visit }
+
 type Target = Extract<ReminderEvent, { kind: 'plan' }>
 export const useReminderFocus = create<{ target?: Target; version: number }>(() => ({ version: 0 }))
 export async function request(cmd: ReminderCommand) {
@@ -13,41 +26,51 @@ export async function request(cmd: ReminderCommand) {
   if (!result.ok) throw Error(result.error)
   return result
 }
+export async function openReminderWorkspace(scope: string | null) {
+  const active = () => useWorkspaceStore.getState().activeWorkspaceRef
+  const ref = active()
+  if (scope) {
+    if (ref.kind !== 'local' || ref.path !== scope)
+      await openWorkspaceRef({ kind: 'local', path: scope })
+    const opened = active()
+    if (opened.kind !== 'local' || opened.path !== scope) throw Error('项目已切换，未填写提醒')
+  } else if (ref.kind === 'remote' || isHubWorkspace(ref)) {
+    // Personal reminders belong to Studio. They must never target a remote or research chat.
+    if (useFixedSpacesStore.getState().spaces?.personal) {
+      if (!(await openPersonalSpace())) throw Error('个人空间未打开，未填写提醒')
+    } else {
+      await useFsStore.getState().closeWorkspace()
+      if (active().kind !== 'global') throw Error('未归档工作区未打开，未填写提醒')
+    }
+  }
+  return captureActiveWorkspaceTarget()
+}
+
 export function manage(target?: Target) {
   useReminderFocus.setState({ target })
   useAppPageStore.getState().openSettings('reminders')
 }
-export async function visit(id: string) {
-  if (id.startsWith('owner-desk-')) {
-    useAppPageStore.getState().showWorkbench()
-    await (await import('../owner/owner-workbench')).openOwnerDesk(id.slice('owner-desk-'.length))
-    return
-  }
-  const c = useAgentStore.getState().conversations[id]
-  if (!c) throw Error('来源会话已不可用')
-  const ref = c.runtime.workspaceRef
-  if (ref && ref.kind !== 'global')
-    await (await import('../workspace-open/workspace-open-controller')).openWorkspaceRef(ref)
-  useAppPageStore.getState().showWorkbench()
-  if (
-    !(await import('../agent-conversations/conversation-workbench')).openConversationInWorkbench(id)
-  )
-    throw Error('无法打开会话')
-}
 export function useReminderNavigation() {
-  const panelId = useAgentStore((s) => s.activeConversationId)
+  const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const page = useAppPageStore((s) => s.page)
+  const source = useAppPageStore((s) => s.hubSource)
+  const panelId = useAgentStore((s) => {
+    if (ref.kind === 'remote') return undefined
+    if (page === 'project-hub')
+      return source ? selectedProjectConversation(s, ref, source)?.id : undefined
+    return page === 'workbench' ? selectedProjectConversation(s, ref)?.id : undefined
+  })
   const tabId = useTabStore(
     (s) => s.tabs.find((t) => t.id === s.activeTabId)?.conversation?.sessionId,
   )
   const center = useUIStore((s) => s.agentPanelMode === 'center')
   const visible = useUIStore((s) => s.agentPanelMode !== 'hidden' && s.agentContentMode === 'chat')
-  const page = useAppPageStore((s) => s.page)
   useEffect(() => {
     const ids =
-      page === 'settings'
+      page !== 'workbench' && page !== 'project-hub'
         ? []
         : [
-            ...(visible ? [panelId] : []),
+            ...(visible && panelId ? [panelId] : []),
             ...(!center && tabId && page === 'workbench' ? [tabId] : []),
           ]
     void request({ action: 'viewing', ids }).catch(() => {})
@@ -56,7 +79,10 @@ export function useReminderNavigation() {
     () =>
       window.cclinkStudio?.scheduledTasks?.onReminder?.((event) => {
         if (event.kind === 'changed') useReminderFocus.setState((s) => ({ version: s.version + 1 }))
-        else if (event.kind === 'conversation') void visit(event.id).catch(() => manage())
+        else if (event.kind === 'conversation')
+          void visit(event.id).catch((error) =>
+            useToastStore.getState().show(String(error), 'error'),
+          )
         else if (event.kind === 'plan') manage(event)
         else manage()
       }),

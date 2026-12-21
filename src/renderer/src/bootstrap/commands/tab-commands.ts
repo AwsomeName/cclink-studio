@@ -86,7 +86,7 @@ export function createTabCommands(standard = false, terminalFirst = false): Comm
       category: 'Terminal',
       ...macShortcut('global', { code: 'Backquote', modifiers: ['control', 'shift'] }),
       enabled: terminalAvailability,
-      action: newTerminal,
+      action: () => newTerminal(),
     },
     ...(mac
       ? [

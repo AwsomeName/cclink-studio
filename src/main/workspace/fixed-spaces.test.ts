@@ -63,7 +63,48 @@ const configure = async (
   })
 }
 
-describe('fixed personal/company spaces preserve original data', () => {
+describe('fixed spaces preserve original data', () => {
+  it('lazily binds one independent Hub, persists its identity and never repairs a missing root', async () => {
+    const fixed = await service.ensurePersonalSpace()
+    expect(fixed.hub).toBeUndefined()
+    const [path, second] = await Promise.all([
+      service.resolveFixedSpace('hub'),
+      service.resolveFixedSpace('hub'),
+    ])
+    expect(path).toBe(join(paths.root, 'CCLink Studio', '项目管理'))
+    expect(second).toBe(path)
+    const bound = service.getFixedSpaces()
+    expect(bound.personal).toEqual(fixed.personal)
+    expect(bound.company).toBeNull()
+    expect(bound.hub?.projectId).not.toEqual(fixed.personal!.projectId)
+    expect(bound.hubDirectory).toBeUndefined()
+    await expect(
+      service.connectCompanySpace({ workspacePath: path, shortcutOnly: true }, configure),
+    ).rejects.toThrow('独立目录')
+    await expect(service.hubOverview(path)).rejects.toThrow('独立目录')
+    await service.flush()
+    const restarted = new WorkspaceStateService()
+    await restarted.loadState()
+    expect(await restarted.resolveFixedSpace('hub')).toBe(path)
+    expect(restarted.getFixedSpaces().hub).toEqual(bound.hub)
+    await rename(path, path + '-moved')
+    await expect(restarted.resolveFixedSpace('hub')).rejects.toThrow()
+    await expect(readdir(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    await symlink(path + '-moved', path, 'dir')
+    await expect(restarted.resolveFixedSpace('hub')).rejects.toThrow('目录指向')
+    expect((await restarted.resolveLocalWorkspace(path)).valid).toBe(false)
+    await restarted.flush()
+  })
+
+  it('never adopts an existing folder or writes identity into a Hub source', async () => {
+    const path = join(paths.root, 'CCLink Studio', '项目管理')
+    await mkdir(path, { recursive: true })
+    await writeFile(join(path, 'notes.md'), '保留')
+    await expect(service.resolveFixedSpace('hub')).rejects.toThrow('已被占用')
+    expect(await readdir(path)).toEqual(['notes.md'])
+    expect(service.getFixedSpaces().hub).toBeUndefined()
+  })
+
   it('restores a project app only for its original identity and keeps legacy choices', async () => {
     const path = join(paths.root, '项目')
     await mkdir(path)

@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useTerminalStore } from '../stores/terminal-store'
 import { useTabStore } from '../stores/tab-store'
 import type { TerminalCommandConfirmationRequest } from '../types'
-import type { TerminalExecutionEvent, TerminalTabRef } from '@shared/terminal'
+import { terminalExecutionPatch, type TerminalExecutionEvent } from '@shared/terminal'
 import {
   createConversationTerminalAttentionObserver,
   refreshTerminalSessions,
@@ -39,32 +39,11 @@ function updateTerminalTabFromExecutionEvent(event: TerminalExecutionEvent): voi
   const tab = tabStore.tabs.find((item) => item.terminal?.sessionId === event.sessionId)
   if (!tab?.terminal) return
 
-  const terminal = patchTerminalFromExecutionEvent(tab.terminal, event)
-  tabStore.updateTabTerminal(tab.id, terminal)
-}
-
-function patchTerminalFromExecutionEvent(
-  terminal: TerminalTabRef,
-  event: TerminalExecutionEvent,
-): TerminalTabRef {
-  if (event.kind === 'started') {
-    return {
-      ...terminal,
-      status: 'running',
-      processId: event.processId,
-    }
-  }
-  if (event.kind === 'exit') {
-    return {
-      ...terminal,
-      status: 'exited',
-    }
-  }
-  if (event.kind === 'error') {
-    return {
-      ...terminal,
-      status: 'error',
-    }
-  }
-  return terminal
+  const patch = terminalExecutionPatch(event)
+  if (patch)
+    tabStore.updateTabTerminal(tab.id, {
+      ...tab.terminal,
+      status: patch.status,
+      ...(patch.status === 'running' ? { processId: patch.processId } : {}),
+    })
 }

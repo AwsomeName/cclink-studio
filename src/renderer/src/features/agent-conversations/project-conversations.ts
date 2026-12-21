@@ -1,3 +1,6 @@
+import { useAppPageStore } from '../../stores/app-page-store'
+import { useUIStore } from '../../stores/ui-store'
+import { isHubWorkspace } from '../workspace-open/fixed-spaces-store'
 import { useCommandStore } from '../../stores/command-store'
 import { useToastStore } from '../../components/common/Toast'
 import { useMemo } from 'react'
@@ -9,7 +12,7 @@ import { createConversationRuntimeForWorkspace } from './view-model'
 
 type AgentState = ReturnType<typeof useAgentStore.getState>
 
-function belongsToProject(
+export function belongsToProject(
   conversation: AgentConversationState,
   workspace: WorkspaceRef,
   source?: string,
@@ -29,6 +32,24 @@ export function selectedProjectConversation(
   const id = source ? state.selectedHubConversationId : state.activeConversationId
   const chat = id ? state.conversations[id] : undefined
   return chat && !chat.archivedAt && belongsToProject(chat, workspace, source) ? chat : undefined
+}
+
+export function selectProjectConversation(
+  workspace: WorkspaceRef,
+  source: string | undefined,
+  id: string,
+) {
+  const state = useAgentStore.getState()
+  const chat = state.conversations[id]
+  if (
+    !chat ||
+    chat.archivedAt ||
+    isOwnerConversationId(id) ||
+    !belongsToProject(chat, workspace, source)
+  )
+    return false
+  state.switchConversation(id)
+  return selectedProjectConversation(useAgentStore.getState(), workspace, source)?.id === id
 }
 
 export interface WorkspaceConversationGroups {
@@ -82,15 +103,41 @@ export async function runNewConversationCommand(workspace: WorkspaceRef, beforeO
   if (!result.ok) useToastStore.getState().show(result.message ?? '新建项目会话失败', 'error')
 }
 
+/** null means the fixed local workspace is still waiting for a source. */
+export function activeProjectSource(workspace: WorkspaceRef) {
+  return isHubWorkspace(workspace) ? (useAppPageStore.getState().hubSource ?? null) : undefined
+}
+
+export function revealProjectChat(source?: string) {
+  const app = useAppPageStore.getState()
+  if (source) app.openProjectHub()
+  else app.showWorkbench()
+  useUIStore.getState().showAgentChat()
+}
+
+export function startProjectConversation(
+  workspace: WorkspaceRef,
+  runtimeBinding?: AgentConversationState['runtimeBinding'],
+  draft?: string,
+) {
+  const source = activeProjectSource(workspace)
+  if (source === null) throw Error('请先在项目管理中连接汇总仓库')
+  const id = createProjectConversation(workspace, source, runtimeBinding, draft)
+  revealProjectChat(source)
+  return id
+}
+
 export function createProjectConversation(
   workspace: WorkspaceRef,
   hubSource?: string,
   runtimeBinding?: AgentConversationState['runtimeBinding'],
+  input?: string,
 ) {
   return useAgentStore.getState().createConversation({
     runtime: createConversationRuntimeForWorkspace(workspace),
     hubSource,
     runtimeBinding,
+    input,
     activate: true,
   })
 }
@@ -112,7 +159,7 @@ export function ensureProjectConversation(
   )
   const first = hubSource ? current.sort((a, b) => b.updatedAt - a.updatedAt)[0] : current[0]
   if (first) {
-    state.switchConversation(first.id)
+    selectProjectConversation(workspace, hubSource, first.id)
     return first.id
   }
   const id = createProjectConversation(workspace, hubSource)

@@ -134,7 +134,10 @@ export function scopeWorkspaceTabSnapshot(
   }
 }
 
-export function scopeWorkspaceBrowserSnapshot(value: unknown, tabsSnapshot: unknown): unknown {
+export function scopeWorkspaceBrowserSnapshot(
+  value: unknown,
+  tabsSnapshot: unknown,
+): { tabs: Record<string, unknown> } {
   if (!value || typeof value !== 'object') return { tabs: {} }
   const parsed = value as { tabs?: Record<string, unknown> }
   const tabState =

@@ -1,3 +1,4 @@
+import { isFixedSpacePath } from '@shared/fixed-spaces'
 import { useEffect, useState } from 'react'
 import type { CustomStatus } from '@shared/ipc/personal-app'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -72,8 +73,7 @@ export function ProjectAppControls() {
   const snapshot = useWorkspaceStore((s) => s.settingsSnapshot)
   if (
     ref.kind !== 'local' ||
-    ref.path === fixed?.personal?.workspacePath ||
-    ref.path === fixed?.company?.workspacePath ||
+    isFixedSpacePath(fixed, ref.path) ||
     snapshot?.workspacePath !== ref.path
   )
     return null

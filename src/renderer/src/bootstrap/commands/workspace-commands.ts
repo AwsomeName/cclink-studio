@@ -4,7 +4,6 @@ import { useUIStore } from '../../stores/ui-store'
 import { useDiaryNavigation } from '../../features/workspace-open/personal-diary-navigation'
 import type { Command } from '../../stores/command-store'
 import { useWorkspaceOpenStore } from '../../features/workspace-open/workspace-open-store'
-import { openDefaultWorkspace } from '../../features/workspace-open/workspace-open-controller'
 import { useFsStore } from '../../stores/fs-store'
 import { createOperationsDraft } from '../../features/article-publishing/create-operations-draft'
 import { createPersonalNote } from '../../features/workspace-open/WorkspaceHome'
@@ -80,7 +79,7 @@ export function createWorkspaceCommands(): Command[] {
       id: 'workspace.open-default',
       label: '打开我的空间',
       category: '工作空间',
-      action: openDefaultWorkspace,
+      action: openPersonalSpace,
     },
     {
       id: 'workspace.unfiled',

@@ -593,9 +593,10 @@ export function LocalAgentPanelController({
   const machineAccess = useMachineAccess(
     activeConversationId,
     activeWorkspaceRef,
-    ['codex', 'claude-local', 'claude-code'].includes(
-      (activeConversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING).kind,
-    ) &&
+    !reading &&
+      ['codex', 'claude-local', 'claude-code'].includes(
+        (activeConversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING).kind,
+      ) &&
       scope.kind === 'all' &&
       !activeTabConversationTask,
   )

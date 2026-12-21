@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { workspaceRefKey } from '@shared/workspace-ref'
-import { useTabStore } from '../../stores/tab-store'
+import { inTabScope, useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { isDetachedFromMain, useWorkbenchWindowStore } from '../../stores/workbench-window-store'
 import type { Tab } from '../../types'
@@ -82,7 +82,7 @@ function currentKey(): string {
 export function mainWindowTabs(tabs: Tab[]): Tab[] {
   const placements = useWorkbenchWindowStore.getState().placements
   const { tabScope } = useTabStore.getState()
-  return tabs.filter((tab) => tab.tabScope === tabScope && !isDetachedFromMain(placements[tab.id]))
+  return tabs.filter((tab) => inTabScope(tab, tabScope) && !isDetachedFromMain(placements[tab.id]))
 }
 
 function setLayout(key: string, layout: GroupLayout): void {

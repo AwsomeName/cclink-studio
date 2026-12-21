@@ -78,6 +78,7 @@ import {
 import { WechatInbox, WechatEntry } from './features/wechat-inbox/WechatInbox'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
 import { useAppPageStore } from './stores/app-page-store'
+import { isHubWorkspace, useFixedSpacesStore } from './features/workspace-open/fixed-spaces-store'
 import { isStandardProject } from './stores/workspace-store'
 import { ProjectStrip } from './components/project-strip/ProjectStrip'
 import { useAnyFloatingSurfaceOpen } from './components/common/floating-surface-registry'
@@ -109,7 +110,7 @@ function WorkspaceSidebar({
   const diary = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type === 'diary')
   const visible = useUIStore((s) => s.sidebarVisible)
   const panel = useUIStore((s) => currentSidebarPanel(s, inHub))
-  const { source, setShow, sourcesPath, path } = useHub()
+  const { source, sourcesPath, path } = useHub()
   const hubSource = inHub ? source : undefined
   const subPanel = !isProjectNavPanel(panel)
   const hasPanel = inHub || subPanel
@@ -147,7 +148,7 @@ function WorkspaceSidebar({
           {inHub ? <HubSidebarContent /> : <Sidebar />}
         </section>
       )}
-      {(!inHub || (hubSource && workspace.kind !== 'remote')) && (
+      {(!inHub || hubSource) && (
         <ProjectSessionsDock
           key={JSON.stringify([workspaceRefKey(workspace), hubSource])}
           workspace={workspace}
@@ -165,7 +166,7 @@ function WorkspaceSidebar({
             aria-current={settingsActive ? 'page' : undefined}
             disabled={!inHub && settingsDisabled}
             title={hubSource}
-            onClick={inHub ? () => setShow(true) : openWorkspaceSettings}
+            onClick={openWorkspaceSettings}
           >
             <IconSettings size={18} />
             项目设置
@@ -183,7 +184,14 @@ function MainLayout(): React.ReactElement {
   const standardProject = useWorkspaceStore(isStandardProject)
   useReminderNavigation()
   const appPage = useAppPageStore((s) => s.page)
-  const inHub = appPage === 'project-hub'
+  const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const hubWorkspace = useFixedSpacesStore((s) => isHubWorkspace(activeWorkspaceRef, s.spaces))
+  const inHub = hubWorkspace && appPage === 'project-hub'
+  // Restore the fixed workspace's page after startup, settings, and non-strip navigation.
+  useLayoutEffect(() => {
+    if (hubWorkspace && appPage === 'workbench') useAppPageStore.getState().openProjectHub()
+    if (!hubWorkspace && appPage === 'project-hub') useAppPageStore.getState().showWorkbench()
+  }, [hubWorkspace, appPage])
   const wechatEntry = useRef<HTMLButtonElement>(null)
   const workspaceReady = useWorkspaceBootstrap()
   useComponentSetupOnboarding(workspaceReady)
@@ -205,7 +213,6 @@ function MainLayout(): React.ReactElement {
   const executeCommand = useCommandStore((s) => s.executeCommand)
   const workspaceOpen = useWorkspaceOpenStore((s) => s.open)
   const closeWorkspaceOpen = useWorkspaceOpenStore((s) => s.close)
-  const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const wechatScope = activeWorkspaceRef.kind === 'local' ? activeWorkspaceRef.path : null
   const wechat = useMemo(() => createWechatConnection(), [wechatScope])
   const wechatStatus = useStore(wechat, (s) => s.status)
@@ -435,9 +442,7 @@ function MainLayout(): React.ReactElement {
           const button = e.target.closest('button')
           if (
             inHub &&
-            button?.closest(
-              '.app-topbar-agent-actions,[data-project-nav-button],[aria-label="项目管理"]',
-            )
+            button?.closest('.app-topbar-agent-actions,[data-project-nav-button],.project-strip')
           )
             return
           if (
@@ -630,7 +635,7 @@ function MainLayout(): React.ReactElement {
           />
         )}
       </WechatConnectionContext.Provider>
-      <HubProvider active={inHub}>
+      <HubProvider active={hubWorkspace}>
         <div className="main-area" style={workbenchCovered ? { display: 'none' } : undefined}>
           <div
             id="workspace-sidebar"

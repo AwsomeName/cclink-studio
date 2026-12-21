@@ -45,7 +45,8 @@ import { resolveConversationTab } from '../../utils/conversation-tab'
 import { submitTerminalCommand } from '../../utils/terminal-command'
 import { resolveTerminalAltArrowSequence } from '../../utils/terminal-keyboard'
 import { subscribeTerminalInputAfterReplay } from '../../utils/terminal-replay'
-import { buildTerminalTabDraft, isInteractiveTerminalRuntime } from '../../utils/terminal-tab'
+import { newTerminal } from '../../bootstrap/commands/terminal-navigation'
+import { isInteractiveTerminalRuntime } from '../../utils/terminal-tab'
 import { ErrorBoundary } from '../common/ErrorBoundary'
 import { PanelErrorFallback } from '../common/ErrorFallback'
 import { DataSourceQueryTab } from '../data-sources/DataSourceQueryTab'
@@ -431,7 +432,6 @@ export function WorkbenchContent({
 
 function TerminalRecordView({ tab }: { tab: Tab }): React.ReactElement {
   const record = tab.terminalRecord
-  const openTab = useTabStore((state) => state.openTab)
   if (!record) {
     return (
       <div className="conversation-shell local">
@@ -443,7 +443,9 @@ function TerminalRecordView({ tab }: { tab: Tab }): React.ReactElement {
   }
 
   const openFreshTerminal = (): void => {
-    openTab(buildTerminalTabDraft(record.runtime.workspaceRef))
+    void newTerminal(record.runtime).catch((error) =>
+      useToastStore.getState().show(String(error), 'error'),
+    )
   }
 
   return (

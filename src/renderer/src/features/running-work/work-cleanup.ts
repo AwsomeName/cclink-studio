@@ -1,3 +1,4 @@
+import { fixedSpaceRefs, isFixedSpacePath } from '@shared/fixed-spaces'
 import { create } from 'zustand'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import {
@@ -65,8 +66,7 @@ export function localConversations(path: string) {
 }
 function checkOpen(path: string, closed: boolean) {
   const fixed = useFixedSpacesStore.getState().spaces
-  if (path === fixed?.personal?.workspacePath || path === fixed?.company?.workspacePath)
-    throw Error('固定空间不能批量清理')
+  if (isFixedSpacePath(fixed, path)) throw Error('固定空间不能批量清理')
   if (useOpenProjectsStore.getState().openProjectPaths.includes(path) === closed)
     throw Error('项目打开状态已变化，请重新检查')
 }
@@ -84,8 +84,7 @@ export async function listCleanupRoots(request: CleanupRequest) {
   const fixed = useFixedSpacesStore.getState().spaces
   const excluded = new Set([
     ...useOpenProjectsStore.getState().openProjectPaths,
-    fixed?.personal?.workspacePath,
-    fixed?.company?.workspacePath,
+    ...fixedSpaceRefs(fixed).map((ref) => ref.workspacePath),
   ])
   const candidates = known.filter((w) => !excluded.has(w.workspacePath))
   const work = await Promise.all(candidates.map((w) => readProjectWork(w.workspacePath)))

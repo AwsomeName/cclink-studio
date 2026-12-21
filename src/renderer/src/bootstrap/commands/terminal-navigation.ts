@@ -1,4 +1,4 @@
-import { isTerminalFinalStatus } from '@shared/terminal'
+import { isTerminalFinalStatus, type TerminalRuntimeRef } from '@shared/terminal'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -40,11 +40,17 @@ async function ensureTerminalAvailable() {
   return ref
 }
 
-export async function newTerminal() {
+export async function newTerminal(from?: TerminalRuntimeRef) {
   const ref = await ensureTerminalAvailable()
   if (ref !== useWorkspaceStore.getState().activeWorkspaceRef) throw new Error('已切换项目，请重试')
+  if (from && workspaceRefKey(from.workspaceRef) !== workspaceRefKey(ref))
+    throw Error('终端记录不属于当前项目')
   const draft = buildTerminalTabDraft(ref)
+  if (from?.cwd) draft.terminal.runtime.cwd = from.cwd
   useTabStore.getState().openTab(draft)
+  const opened = useTabStore.getState().getActiveTab()
+  if (opened?.terminal?.sessionId !== draft.terminal.sessionId)
+    throw Error('终端未打开，项目或标签已切换')
   void recordTerminalLifecycleEvent(draft.terminal, 'created', 'Terminal Tab 已创建')
 }
 

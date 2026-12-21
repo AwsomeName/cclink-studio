@@ -1,6 +1,10 @@
 import { create } from 'zustand'
 import type { TerminalCommandConfirmationRequest } from '../types'
-import type { TerminalExecutionEvent } from '@shared/terminal'
+import {
+  terminalExecutionPatch,
+  terminalExecutionLine,
+  type TerminalExecutionEvent,
+} from '@shared/terminal'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 
 export interface TerminalOutputLine {
@@ -84,73 +88,15 @@ export const useTerminalStore = create<TerminalState>((set) => ({
     }),
 
   appendExecutionEvent: (event) => {
-    if (event.kind !== 'output') {
+    const patch = terminalExecutionPatch(event)
+    if (patch)
       set((state) => ({
-        sessions: state.sessions.map((session) => {
-          if (session.sessionId !== event.sessionId) return session
-          if (event.kind === 'started')
-            return {
-              ...session,
-              status: 'running',
-              processId: event.processId,
-              attachable: true,
-              updatedAt: event.timestamp,
-            }
-          if (event.kind === 'exit')
-            return {
-              ...session,
-              status: 'exited',
-              exitCode: event.exitCode,
-              attachable: false,
-              updatedAt: event.timestamp,
-            }
-          if (event.kind === 'error')
-            return {
-              ...session,
-              status: 'error',
-              errorMessage: event.message,
-              attachable: false,
-              updatedAt: event.timestamp,
-            }
-          return session
-        }),
+        sessions: state.sessions.map((session) =>
+          session.sessionId === event.sessionId ? { ...session, ...patch } : session,
+        ),
       }))
-    }
-    if (event.kind === 'output') {
-      useTerminalStore.getState().appendOutputLine({
-        sessionId: event.sessionId,
-        kind: event.stream,
-        text: event.data,
-        timestamp: event.timestamp,
-      })
-      return
-    }
-    if (event.kind === 'started') {
-      useTerminalStore.getState().appendOutputLine({
-        sessionId: event.sessionId,
-        kind: 'system',
-        text: `Terminal 进程已启动${event.processId ? `：${event.processId}` : ''}\n`,
-        timestamp: event.timestamp,
-      })
-      return
-    }
-    if (event.kind === 'exit') {
-      useTerminalStore.getState().appendOutputLine({
-        sessionId: event.sessionId,
-        kind: 'system',
-        text: `\nTerminal 进程已退出${typeof event.exitCode === 'number' ? `，退出码 ${event.exitCode}` : ''}${event.signal ? `，信号 ${event.signal}` : ''}\n`,
-        timestamp: event.timestamp,
-      })
-      return
-    }
-    if (event.kind === 'error') {
-      useTerminalStore.getState().appendOutputLine({
-        sessionId: event.sessionId,
-        kind: 'error',
-        text: `${event.message}\n`,
-        timestamp: event.timestamp,
-      })
-    }
+    const line = terminalExecutionLine(event)
+    if (line) useTerminalStore.getState().appendOutputLine({ sessionId: event.sessionId, ...line })
   },
 
   clearOutput: (sessionId) =>

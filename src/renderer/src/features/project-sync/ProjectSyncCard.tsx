@@ -23,8 +23,13 @@ import './project-sync.css'
 export function useProjectSyncPath(): string | null {
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const settings = useWorkspaceStore((s) => s.settingsSnapshot)
-  const personal = useFixedSpacesStore((s) => s.spaces?.personal?.workspacePath)
-  if (ref.kind !== 'local' || ref.path === personal) return null
+  const spaces = useFixedSpacesStore((s) => s.spaces)
+  if (
+    ref.kind !== 'local' ||
+    ref.path === spaces?.personal?.workspacePath ||
+    ref.path === spaces?.hub?.workspacePath
+  )
+    return null
   if (settings?.workspacePath !== ref.path || settings.settings.type === 'diary') return null
   return ref.path
 }

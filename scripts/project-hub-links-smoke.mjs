@@ -32,23 +32,21 @@ try {
   const active = page.locator('[data-project-path="' + project + '"][aria-current="page"]')
   await active.waitFor()
   await page.locator('.workbench .tab.active').first().waitFor()
-  // Serve a fixture inside each real Electron session. Only the initial project page sets the marker.
+  // Serve a fixture inside each real Electron session. An ordinary project and the fixed Hub must use separate site drafts.
   await s.app.evaluate(({ app }) => {
     const seen = new WeakSet()
     app.on('web-contents-created', (_, contents) => {
       const session = contents.session
       if (seen.has(session)) return
       seen.add(session)
-      session.protocol.handle(
-        'https',
-        (req) =>
-          new Response(
-            '<title>Repo</title><body><script>' +
-              (req.url.endsWith('/demo/seed') ? 'localStorage.setItem("account","tester");' : '') +
-              'document.body.innerText=localStorage.getItem("account")||"signed out"</script>',
-            { headers: { 'content-type': 'text/html' } },
-          ),
-      )
+      session.protocol.handle('https', (req) => {
+        return new Response(
+          '<title>Repo</title><body><script>' +
+            (req.url.endsWith('/demo/seed') ? 'localStorage.setItem("account","tester");' : '') +
+            'document.body.innerText=localStorage.getItem("account")||"signed out"</script>',
+          { headers: { 'content-type': 'text/html' } },
+        )
+      })
     })
   })
   const tabs = () =>
@@ -57,7 +55,7 @@ try {
       .evaluateAll((list) =>
         list.map((e) => [e.dataset.workbenchTabId, e.classList.contains('active')]),
       )
-  async function verifyAccount(path) {
+  async function verifyAccount(path, expected = 'tester') {
     for (let i = 0; i < 100; i++) {
       const label = await s.app.evaluate(async ({ BrowserWindow }, url) => {
         const children = BrowserWindow.getAllWindows()[0].contentView.children
@@ -67,7 +65,7 @@ try {
         return view?.webContents.executeJavaScript('document.body?.innerText')
       }, 'https://github.com/demo/' + path)
       if (label) {
-        assert.equal(label, 'tester')
+        assert.equal(label, expected)
         return
       }
       await delay(100)
@@ -96,7 +94,7 @@ try {
   assert.equal(home.length, 1)
   await link.click()
   await addr.waitFor()
-  await verifyAccount('reports')
+  await verifyAccount('reports', 'signed out')
   assert.equal((await tabs()).length, 2)
   assert.equal(await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1)
   await page.locator('.workbench .tab.active .tab-close').click()
@@ -108,7 +106,17 @@ try {
   const detail = await tabs()
   assert.equal(detail.length, 2)
   await panel.getByRole('button', { name: 'GitHub', exact: true }).click()
-  await verifyAccount('reports')
+  // Closing the last unsaved tab discards its site draft. Sign into this one once.
+  await verifyAccount('reports', 'signed out')
+  await s.app.evaluate(async ({ BrowserWindow }) => {
+    const view = BrowserWindow.getAllWindows()[0].contentView.children.find(
+      (v) => v.webContents?.getURL() === 'https://github.com/demo/reports' && v.getVisible(),
+    )
+    await view.webContents.executeJavaScript(
+      'localStorage.setItem("account","hub-tester");document.body.innerText=localStorage.getItem("account")',
+    )
+  })
+  await verifyAccount('reports', 'hub-tester')
   assert.equal(await hub.getAttribute('aria-current'), 'page')
   const withWeb = await tabs()
   assert.equal(withWeb.length, 3)
@@ -134,10 +142,10 @@ try {
   await page.locator('.hub-detail-tabs').waitFor()
   assert.deepEqual((await tabs()).slice(0, 2), detail)
   await page.locator('[data-workbench-tab-id="' + withWeb[2][0] + '"]').click()
-  await verifyAccount('reports')
+  await verifyAccount('reports', 'hub-tester')
   assert.deepEqual(await tabs(), withWeb)
   console.log(
-    'PASS: shared Workbench, session reuse, close, project selection and hub detail return',
+    'PASS: shared Workbench, isolated site drafts, close, project selection and hub detail return',
   )
 } catch (error) {
   console.log(

@@ -15,8 +15,7 @@ import { useAppPageStore } from '../../../stores/app-page-store'
 import { useUpdateStore } from '../../../stores/update-store'
 import { isStandardProject, useWorkspaceStore } from '../../../stores/workspace-store'
 import type { ActivityPanel } from '../../../types'
-import { recordTerminalLifecycleEvent } from '../../../utils/terminal-lifecycle'
-import { buildTerminalTabDraft } from '../../../utils/terminal-tab'
+import { newTerminal } from '../../../bootstrap/commands/terminal-navigation'
 import { createScheduledTaskTab } from '../../scheduled-tasks/scheduled-task-view-model'
 import { enterCompanyWorkspace } from '../../company-workspace/company-workspace-commands'
 import { openDefaultBrowserTab } from '../../web-resources/open-default-browser-tab'
@@ -160,18 +159,7 @@ async function createForSidebar(panelId: string): Promise<void> {
     await openDefaultBrowserTab(workspaceRef)
     return
   }
-  if (panelId === 'terminal') {
-    if (workspaceRef.kind === 'remote') {
-      const status = await window.cclinkStudio.remote.getStatus(workspaceRef)
-      if (status.state !== 'online' || !status.capabilities.shell.pty) {
-        throw new Error('当前 Agent 未提供远程 Workspace PTY')
-      }
-    }
-    const draft = buildTerminalTabDraft(workspaceRef)
-    useTabStore.getState().openTab(draft)
-    void recordTerminalLifecycleEvent(draft.terminal, 'created', 'Terminal Tab 已创建')
-    return
-  }
+  if (panelId === 'terminal') return newTerminal()
   if (panelId === 'scheduled-tasks') {
     const workspacePath = useFsStore.getState().workspacePath
     if (!workspacePath || workspaceRef.kind !== 'local') throw new Error('当前没有本地工作区')

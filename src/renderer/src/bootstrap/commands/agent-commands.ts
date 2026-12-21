@@ -4,7 +4,6 @@ import {
   steerCodexHost,
 } from '../../features/codexhost-workspace/codexhost-steer'
 import type { Command } from '../../stores/command-store'
-import { useAppPageStore } from '../../stores/app-page-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useUIStore } from '../../stores/ui-store'
@@ -14,7 +13,8 @@ import {
   isWorkspaceTargetCurrent,
 } from '../../stores/workspace-store'
 import {
-  createProjectConversation,
+  activeProjectSource,
+  startProjectConversation,
   selectedProjectConversation,
 } from '../../features/agent-conversations/project-conversations'
 import { focusAgentComposer } from '../../features/markdown/markdown-navigation'
@@ -34,13 +34,9 @@ import { isWorkspaceStateRestoring } from '../../utils/workspace-state'
 
 function commandConversation() {
   const state = useAgentStore.getState()
-  const { page, hubSource } = useAppPageStore.getState()
-  if (page === 'project-hub' && !hubSource) return undefined
-  return selectedProjectConversation(
-    state,
-    captureActiveWorkspaceTarget().ref,
-    page === 'project-hub' ? hubSource : undefined,
-  )
+  const { ref } = captureActiveWorkspaceTarget()
+  const source = activeProjectSource(ref)
+  return source === null ? undefined : selectedProjectConversation(state, ref, source)
 }
 
 function resetUnavailableReason(): string | undefined {
@@ -143,9 +139,6 @@ export function createAgentCommands(): Command[] {
       action: async () => {
         const target = captureActiveWorkspaceTarget()
         const activeWorkspaceRef = target.ref
-        const { page, hubSource } = useAppPageStore.getState()
-        if (page === 'project-hub' && (!hubSource || activeWorkspaceRef.kind === 'remote'))
-          throw new Error('请先在本地工作区连接汇总仓库')
         if (activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'codexhost') {
           // CodexHost creates the session with its first message, so this only opens a blank draft.
           useCodexHostSessionStore.getState().select(activeWorkspaceRef, null)
@@ -174,11 +167,7 @@ export function createAgentCommands(): Command[] {
           }
           return
         }
-        const conversationId = createProjectConversation(
-          activeWorkspaceRef,
-          page === 'project-hub' ? hubSource : undefined,
-        )
-        useUIStore.getState().showAgentChat()
+        const conversationId = startProjectConversation(activeWorkspaceRef)
         try {
           await window.cclinkStudio.agent.resetSession(conversationId)
         } finally {

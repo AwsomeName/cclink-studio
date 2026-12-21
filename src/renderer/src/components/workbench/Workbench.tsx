@@ -134,7 +134,7 @@ export function Workbench({
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const detachedTabs = allTabs.filter(
     (tab) =>
-      tab.tabScope === tabScope &&
+      belongsToWorkspace(tab, workspaceRefKey(activeWorkspaceRef), tabScope) &&
       isDetachedFromMain(placements[tab.id]) &&
       placements[tab.id]?.workspaceKey === workspaceRefKey(activeWorkspaceRef),
   )

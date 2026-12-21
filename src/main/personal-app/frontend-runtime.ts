@@ -1,3 +1,4 @@
+import { isFixedSpacePath } from '../../shared/fixed-spaces'
 import type { BrowserWindow } from 'electron'
 import { app } from 'electron'
 import { ManagedSite, inspectSite, randomSecret } from './managed-site'
@@ -144,12 +145,7 @@ export class FrontendRuntime {
   }
   private async verifyResident(root: string, identity: string) {
     const fixed = this.spaces.getFixedSpaces()
-    if (
-      fixed.personal?.workspacePath === root ||
-      fixed.company?.workspacePath === root ||
-      (await realpath(root)) !== root
-    )
-      throw changed()
+    if (isFixedSpacePath(fixed, root) || (await realpath(root)) !== root) throw changed()
     await this.spaces.verifyLocalIdentity(root, identity)
     return identity
   }

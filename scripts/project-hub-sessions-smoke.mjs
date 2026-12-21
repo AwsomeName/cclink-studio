@@ -10,7 +10,7 @@ const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-hub-sessions-')
 console.log('Isolated profile:', root)
 let session
 try {
-  session = await makeHome(root, 'test')
+  session = await makeHome(root, 'test', { browserAutomationMode: 'legacy-cdp' })
   const env = { HOME: session.home, GH_CONFIG_DIR: join(session.home, 'empty-gh') }
   const source = join(root, 'hub')
   await mkdir(join(source, 'projects'), { recursive: true })
@@ -51,7 +51,19 @@ try {
   await expand()
   const personal = await ids(rows())
   assert.ok(personal.length)
+  const hubPath = join(session.home, 'CCLink Studio', '项目管理')
+  const expectHub = async () => {
+    await page.locator('.project-hub').waitFor()
+    const spaces = await page.evaluate(() => window.cclinkStudio.workspaceState.getFixedSpaces())
+    assert.equal(spaces.hub.workspacePath, hubPath)
+    assert.notEqual(spaces.hub.projectId, spaces.personal.projectId)
+    assert.equal(spaces.company, null)
+    assert.equal(await fixed('项目管理').getAttribute('aria-current'), 'page')
+    assert.equal(await page.locator('[data-project-path="' + hubPath + '"]').count(), 1)
+    return spaces.hub.projectId
+  }
   await fixed('项目管理').click()
+  const hubId = await expectHub()
   await page.locator('.app-topbar-conversation-current').click()
   await page.locator('.agent-side-shell.collapsed').waitFor({ state: 'attached' })
   await session.pickDirectory(source)
@@ -87,6 +99,7 @@ try {
   assert.ok(!personal.includes(initial[0]))
   await page.locator('.hub-context').getByRole('button', { name: '收起', exact: true }).click()
   await tools.getByRole('button', { name: '首页' }).click()
+  assert.equal(await page.getByText('允许自动模式访问全机？').count(), 0)
   await composer().fill('研发草稿')
   await dock().getByRole('button', { name: '新建项目会话', exact: true }).click()
   await expectDraft('')
@@ -118,13 +131,15 @@ try {
   await page.locator('.project-hub button[aria-label="刷新"]').click()
   await page.locator('.hub-card').getByText('资料已更新').first().waitFor()
   await pins.waitFor({ state: 'detached' })
-  await fixed('我的空间').click()
+  assert.equal(await expectHub(), hubId)
   console.log(
     'PASS: first citation with chat hidden, separate drafts and local citation invalidation',
   )
   await session.close()
   page = await session.launch(env)
+  assert.equal(await expectHub(), hubId)
   await fixed('我的空间').click()
+  await fixed('我的空间').and(page.locator('[aria-current="page"]')).waitFor()
   await expand()
   assert.deepEqual(await ids(rows()), personal)
   await fixed('项目管理').click()
@@ -146,12 +161,14 @@ try {
     research.filter((id) => id !== initial[0]),
   )
   await fixed('我的空间').click()
+  await fixed('我的空间').and(page.locator('[aria-current="page"]')).waitFor()
   await expand()
   await dock()
     .getByRole('button', { name: /已归档\s*0/ })
     .click()
   assert.deepEqual(await ids(rows()), [])
   await fixed('项目管理').click()
+  await page.locator('.hub-context select').waitFor()
   await expand()
   await dock()
     .getByRole('button', { name: /已归档\s*1/ })
@@ -185,6 +202,50 @@ try {
   await fixed('我的空间').click()
   await expectDraft('个人草稿')
   console.log('PASS: switching between sources with identical titles keeps both histories separate')
+  // Exercise the actual project strip and workspace switch without a live remote account.
+  await page.evaluate(async () => {
+    const api = window.cclinkStudio.workspaceState
+    const strip = (await api.get(null, null)).sections.projectStrip
+    const remote = {
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'offline',
+      workspaceId: 'fixture',
+      path: '/fixture',
+      label: '离线远程示例',
+    }
+    const result = await api.setSection(
+      null,
+      'projectStrip',
+      {
+        ...strip,
+        version: 3,
+        openRemoteWorkspaceRefs: [remote],
+        recentWorkspaceRefs: [remote],
+      },
+      null,
+    )
+    if (!result.success) throw Error(result.error)
+  })
+  await page.reload()
+  const remote = page
+    .locator('.project-strip-remote-item .project-strip-item')
+    .filter({ hasText: '离线远程示例' })
+  await remote.click()
+  const activeRemote = remote.and(page.locator('[aria-current="page"]'))
+  await activeRemote.waitFor()
+  await fixed('项目管理').click()
+  assert.equal(await expectHub(), hubId)
+  await expand()
+  await rows().filter({ hasText: '研发总览' }).click()
+  await expectDraft('研发草稿')
+  await page.locator('.project-hub button[aria-label="返回工作台"]').click()
+  await activeRemote.waitFor()
+  await page.locator('.project-hub').waitFor({ state: 'hidden' })
+  await fixed('项目管理').click()
+  assert.equal(await expectHub(), hubId)
+  await expectDraft('研发草稿')
+  console.log('PASS: offline CodexHost → local Hub → same remote → same Hub draft')
 } catch (error) {
   if (session?.page && !session.page.isClosed())
     console.log((await session.page.locator('body').innerText()).slice(0, 1200))
