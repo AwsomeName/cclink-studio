@@ -465,6 +465,18 @@ describe('CclinkAgentHostService', () => {
     await vi.waitFor(() => expect(service.getStatus().agentId).toBe('agent_mbp_9f3a'))
     await service.disable()
     expect((await service.identify()).agentId).toBe('agent_mbp_9f3a')
+    // A ping that crashed says nothing about the identity: keep the known one.
+    run.mockImplementation(async (target: { packageRoot: string }, args: string[]) =>
+      args[0] === 'ping' ? { code: null, output: '' } : ping(target, args),
+    )
+    expect((await service.identify()).agentId).toBe('agent_mbp_9f3a')
+    // A definite report without an identity (never paired, or reset) clears it.
+    run.mockImplementation(async (target: { packageRoot: string }, args: string[]) =>
+      args[0] === 'ping'
+        ? { code: 1, output: JSON.stringify({ ok: false, code: 'NO_CREDENTIALS' }) }
+        : ping(target, args),
+    )
+    expect((await service.identify()).agentId).toBeNull()
   })
 
   it('resets the local pairing only for its own Agent, then waits for a new code', async () => {

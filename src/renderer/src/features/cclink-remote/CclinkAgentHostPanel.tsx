@@ -195,47 +195,49 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
       {(status.enabled || status.version) && (
         <details>
           <summary>管理 Agent</summary>
-          <div className="settings-row">
-            <div className="settings-label">
-              <span>CCLink Agent {status.version ?? ''}</span>
-              <span className="settings-description">
-                {status.pendingVersion
-                  ? `${status.pendingVersion} 已下载，会在没有远程任务时自动切换。`
-                  : status.updateError
-                    ? `更新检查：${status.updateError}`
-                    : status.lastCheckedAt
-                      ? `已是最新，${new Date(status.lastCheckedAt).toLocaleString()} 检查。`
-                      : '自动跟随最新版本。'}
-              </span>
+          {status.enabled && (
+            <div className="settings-row">
+              <div className="settings-label">
+                <span>CCLink Agent {status.version ?? ''}</span>
+                <span className="settings-description">
+                  {status.pendingVersion
+                    ? `${status.pendingVersion} 已下载，会在没有远程任务时自动切换。`
+                    : status.updateError
+                      ? `更新检查：${status.updateError}`
+                      : status.lastCheckedAt
+                        ? `已是最新，${new Date(status.lastCheckedAt).toLocaleString()} 检查。`
+                        : '自动跟随最新版本。'}
+                </span>
+              </div>
+              <div className="settings-input-group">
+                <button
+                  className="settings-secondary-btn"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    void run('update', api.checkForUpdate, (next) =>
+                      next.pendingVersion ? `已下载 ${next.pendingVersion}。` : '没有更新的版本。',
+                    )
+                  }
+                >
+                  {busy === 'update' ? '正在检查…' : '检查更新'}
+                </button>
+                <button
+                  className="settings-secondary-btn"
+                  disabled={busy !== null}
+                  title="会中断正在运行的远程任务和终端"
+                  onClick={() => void run('restart', api.restart)}
+                >
+                  {busy === 'restart'
+                    ? '正在重启…'
+                    : status.pendingVersion
+                      ? '立即切换'
+                      : ['waiting', 'conflict', 'failed'].includes(status.phase)
+                        ? '重试'
+                        : '重启 Agent'}
+                </button>
+              </div>
             </div>
-            <div className="settings-input-group">
-              <button
-                className="settings-secondary-btn"
-                disabled={busy !== null}
-                onClick={() =>
-                  void run('update', api.checkForUpdate, (next) =>
-                    next.pendingVersion ? `已下载 ${next.pendingVersion}。` : '没有更新的版本。',
-                  )
-                }
-              >
-                {busy === 'update' ? '正在检查…' : '检查更新'}
-              </button>
-              <button
-                className="settings-secondary-btn"
-                disabled={busy !== null}
-                title="会中断正在运行的远程任务和终端"
-                onClick={() => void run('restart', api.restart)}
-              >
-                {busy === 'restart'
-                  ? '正在重启…'
-                  : status.pendingVersion
-                    ? '立即切换'
-                    : ['waiting', 'conflict', 'failed'].includes(status.phase)
-                      ? '重试'
-                      : '重启 Agent'}
-              </button>
-            </div>
-          </div>
+          )}
           <div className="settings-row">
             <div className="settings-label">
               <span>本机配对</span>

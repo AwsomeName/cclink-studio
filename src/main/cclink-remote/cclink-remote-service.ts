@@ -416,6 +416,8 @@ export class CclinkRemoteService implements RemoteProvider {
       if (isTerminalAuthError(error)) throw new Error('登录已失效，请重新登录 CCLink。')
       throw new Error('未能删除主机，请检查网络后重试。')
     }
+    // A list refresh already in flight may still carry this host; let only newer ones apply.
+    this.serverListGeneration += 1
     this.servers.delete(serverId)
   }
 

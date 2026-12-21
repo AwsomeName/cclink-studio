@@ -25,8 +25,11 @@ export function localAuthorization({ code, output }: AgentCommandResult) {
  * The cloud id of this computer's Agent, as its own `ping --json` reports it (also on a rejected
  * ping). It is the same id the paired-host list shows, so it marks “这台电脑” there.
  */
-export function agentIdentity({ output }: AgentCommandResult): string | null {
-  const id = report(output)?.agent_id
+export function agentIdentity({ output }: AgentCommandResult): string | null | undefined {
+  const data = report(output)
+  // No report at all (crash, timeout): unknown, so the caller keeps what it knew.
+  if (!data || typeof data !== 'object') return undefined
+  const id = data.agent_id
   return typeof id === 'string' && /^[A-Za-z0-9_.:@-]{1,128}$/u.test(id) ? id : null
 }
 

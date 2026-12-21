@@ -164,9 +164,18 @@ describe('Studio host pairing', () => {
       reply({ agents: [{ agent_id: 'old-2d19', name: 'MBP', current_device_paired: true }] }),
     )
     expect(await service.listServers()).toHaveLength(1)
+    // A list request still in flight when the host is removed must not bring it back.
+    let finishList!: (value: Response) => void
+    fetch.mockReturnValueOnce(new Promise((resolve) => (finishList = resolve)))
+    const stale = service.listServers()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
     fetch.mockResolvedValueOnce(reply({ removed_clients: ['demo-client'] }))
     await service.unpairServer('old-2d19')
-    expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual(
+    finishList(
+      reply({ agents: [{ agent_id: 'old-2d19', name: 'MBP', current_device_paired: true }] }),
+    )
+    await expect(stale).rejects.toThrow()
+    expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).toEqual(
       expect.objectContaining({
         type: 'unpairAgent',
         user_id: 'demo',

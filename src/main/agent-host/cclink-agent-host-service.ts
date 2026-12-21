@@ -148,7 +148,8 @@ export class CclinkAgentHostService {
       const generation = this.identityGeneration
       const result = await this.run(await this.target(version), ['ping', '--json'])
       if (generation !== this.identityGeneration) continue
-      this.agentId = agentIdentity(result)
+      const id = agentIdentity(result)
+      if (id !== undefined) this.agentId = id
       return
     }
   }

@@ -116,7 +116,9 @@ export function CclinkHostList(): React.ReactElement {
           title: thisMachine
             ? '这是这台电脑，本地项目请直接在工作区打开'
             : server.status !== 'online'
-              ? '主机离线，上线后才能打开远程项目'
+              ? server.status === 'connecting'
+                ? '主机正在连接，上线后才能打开远程项目'
+                : '主机离线，上线后才能打开远程项目'
               : undefined,
           onOpen: () => {
             useAppPageStore.getState().showWorkbench()
