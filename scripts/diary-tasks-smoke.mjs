@@ -1,6 +1,7 @@
 // Real Electron + real local Codex login: user-authored section requirements for the daily
 // briefing and weekly review, saved/reopened verbatim, then manual and scheduled runs whose
 // Markdown is inspected. Simulated diary text only; isolated profile; tasks are test-only.
+import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { readFile, copyFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -113,6 +114,7 @@ try {
     void dialog.accept()
   })
   await confirmExisting(s, project)
+  await pinSidebarEntries(s.page, '定时整理')
   const seed = (input) =>
     page.evaluate(async (i) => {
       const r = await window.cclinkStudio.scheduledTasks.save(i)

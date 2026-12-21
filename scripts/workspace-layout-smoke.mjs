@@ -1086,7 +1086,7 @@ try {
               'Keyboard focus clipped',
             )
             await page.keyboard.press('Escape')
-            await page.locator('.activity-mode').focus()
+            await page.locator('.activity-all').focus()
             // Every expanded file row is a Tab stop, and the tree fixture has 80 of them.
             for (
               let index = 0;

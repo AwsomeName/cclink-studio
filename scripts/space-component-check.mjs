@@ -38,16 +38,15 @@ export async function checkComponent({ page, space, click, guest, waitGuest, rea
       buttons.map((button) => [button.innerText, button.offsetLeft, button.offsetTop]),
     )
   assert.deepEqual(
-    cells.slice(12).map(([label]) => label),
-    ['同步', '交办', 'Bot', '浏览器', '个性化'],
+    cells.slice(-2).map(([label]) => label),
+    ['个性化', '全部'],
   )
-  assert.equal(cells[16][2], cells[15][2])
-  assert.equal(cells[16][1], cells[4][1])
+  assert(cells.some(([label]) => label === '浏览器'))
   if (process.env.SPACE_ENTRY_SCREENSHOT) {
     await page.mouse.move(2, 2)
     await grid.screenshot({ path: process.env.SPACE_ENTRY_SCREENSHOT, animations: 'disabled' })
   }
-  console.log('PASS personal entry right of browser before Git setup', cells.slice(12))
+  console.log('PASS personal entry pinned before Git setup', cells.slice(12))
   await click('启用本地 Git')
   const toggle = page.getByRole('switch', { name: '使用我的 Git 代码' })
   await toggle.click()

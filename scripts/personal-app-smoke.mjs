@@ -1,4 +1,5 @@
 // Run after electron-vite build. All fixture edits take place in an isolated personal workspace.
+import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, rm, rename, realpath } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -263,10 +264,7 @@ try {
   if (realCodex) {
     const settings = join(s.profile, 'settings.json')
     const base = JSON.parse(await readFile(settings, 'utf8'))
-    await writeFile(
-      settings,
-      JSON.stringify({ ...base, permissionMode: 'auto' }),
-    )
+    await writeFile(settings, JSON.stringify({ ...base, permissionMode: 'auto' }))
   }
   await launch()
   let importFrom
@@ -287,6 +285,18 @@ try {
     }
   }
   const space = await firstUse(s, { importFrom, disableAutomation: true })
+  await pinSidebarEntries(
+    s.page,
+    '主页',
+    '事务',
+    '科技日报',
+    '定时整理',
+    '财务',
+    '健康',
+    '饮食',
+    '心理',
+    '个性化',
+  )
   const source = join(space, '应用', 'App.tsx'),
     data = join(space, '应用数据', '个人应用.json')
   if (componentCheck) {

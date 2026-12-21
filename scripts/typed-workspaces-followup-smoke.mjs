@@ -370,7 +370,7 @@ try {
   originals.set(definitionPath, await readFile(definitionPath, 'utf8'))
   if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
     await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
-  await page.locator('.activity-more').click()
+  await page.locator('.activity-all').click()
   await page.getByRole('button', { name: '定时调度', exact: true }).click()
   await page.getByText('模拟长整理任务', { exact: true }).first().click()
   await page.locator('.scheduled-task-tab').waitFor()

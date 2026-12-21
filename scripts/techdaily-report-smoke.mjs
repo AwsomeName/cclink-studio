@@ -6,6 +6,7 @@
 //
 //   pnpm exec electron-vite build --outDir .cache/techdaily-build
 //   DIARY_BUILD=.cache/techdaily-build node scripts/techdaily-report-smoke.mjs
+import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -47,6 +48,7 @@ const step = (name) => console.log('PASS ' + name)
 try {
   let page = await s.launch()
   const space = await firstUse(s)
+  await pinSidebarEntries(s.page, '科技日报')
   // Configure through the real settings IPC (the settings page itself is covered by
   // techdaily-settings-smoke): SearXNG stand-in, 6 searches.
   await page.evaluate(

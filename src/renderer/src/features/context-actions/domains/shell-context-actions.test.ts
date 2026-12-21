@@ -58,10 +58,11 @@ describe('shell context commands', () => {
       source: 'context-menu' as const,
       target: { kind: 'activity' as const, activityId },
     }
-    const originalOpen = useFsStore.getState().openRecentWorkspace
+    const { openRecentWorkspace: originalOpen, workspacePath } = useFsStore.getState()
     if (isCompanyActivity) {
       useFsStore.setState({
         openRecentWorkspace: async (path) => {
+          useFsStore.setState({ workspacePath: path })
           useWorkspaceStore.getState().commitActiveWorkspace(localWorkspaceRef(path))
           return true
         },
@@ -71,7 +72,7 @@ describe('shell context commands', () => {
       await command.action(context)
       await command.action(context)
     } finally {
-      useFsStore.setState({ openRecentWorkspace: originalOpen })
+      useFsStore.setState({ openRecentWorkspace: originalOpen, workspacePath })
     }
     // 会话列表只在左侧（2026-12-04）：「会话」和其他入口一样打开左侧侧栏。
     expect(useUIStore.getState()).toMatchObject({

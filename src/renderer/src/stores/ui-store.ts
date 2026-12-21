@@ -1,3 +1,10 @@
+import {
+  defaultCapabilities,
+  readCapabilities,
+  setCapabilityVisible,
+  type CapabilityLayout,
+} from './capability-layout'
+import { useToastStore } from '../components/common/Toast'
 import { create } from 'zustand'
 import type { ActivityPanel } from '../types'
 import {
@@ -43,7 +50,8 @@ export type WorkContext =
 
 export type WorkModeKey = ActivityPanel | `custom:${string}`
 export interface WorkspaceLayoutSnapshot {
-  /** 本机项目导航偏好，自定义模式使用稳定 ID，改名不影响可见性。 */
+  capabilities: CapabilityLayout
+  /** Serialized projection for old Studio versions. Never used for display. */
   hiddenWorkModes: WorkModeKey[]
   /** 当前激活的 Activity Bar 面板 */
   activePanel: ActivityPanel
@@ -82,7 +90,8 @@ interface UIState extends WorkspaceLayoutSnapshot {
   /** 展开左栏并落到项目导览；当前是子面板时回到项目首页导览。 */
   showProjectNav: (inHub?: boolean) => void
   setAgentDrawerOpen: (open: boolean) => void
-  setWorkModeHidden: (panel: WorkModeKey | WorkModeKey[], hidden: boolean) => void
+  setCapabilityLayout: (layout: CapabilityLayout) => void
+  pinCapability: (id: string, pinned: boolean) => void
   // --- Actions ---
   setActivePanel: (panel: ActivityPanel) => void
   /** 程序化展示面板；与 Activity Bar 的再次点击折叠语义分离。 */
@@ -129,6 +138,7 @@ interface UIState extends WorkspaceLayoutSnapshot {
 
 /** UI 状态默认值 */
 export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
+  capabilities: defaultCapabilities(),
   hiddenWorkModes: [],
   activePanel: 'workspace-home' as ActivityPanel,
   sidebarVisible: true,
@@ -248,10 +258,15 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { ...UI_DEFAULTS }
   const parsed = value as Partial<UIState>
   const mode = normalizeStoredAgentPanelMode(parsed.agentPanelMode, parsed.agentPanelVisible)
+  const capabilities = readCapabilities(
+    parsed.capabilities,
+    Array.isArray(parsed.hiddenWorkModes)
+      ? parsed.hiddenWorkModes.filter(isHideableMode)
+      : undefined,
+  )
   return {
-    hiddenWorkModes: Array.isArray(parsed.hiddenWorkModes)
-      ? [...new Set(parsed.hiddenWorkModes.filter(isHideableMode))]
-      : [],
+    capabilities,
+    hiddenWorkModes: capabilities.hidden.filter(isHideableMode),
     activePanel:
       parsed.activePanel === 'affairs'
         ? 'workspace-home'
@@ -615,16 +630,12 @@ export const useUIStore = create<UIState>((set) => ({
       agentDrawerOpen: false,
       sessionActivityFilter: null,
     })),
-  setWorkModeHidden: (panel, hidden) =>
-    set((state) => {
-      const keys = (Array.isArray(panel) ? panel : [panel]).filter(isHideableMode)
-      const next = new Set(state.hiddenWorkModes)
-      for (const key of keys) {
-        if (hidden) next.add(key)
-        else next.delete(key)
-      }
-      return next.size === state.hiddenWorkModes.length ? state : { hiddenWorkModes: [...next] }
-    }),
+  setCapabilityLayout: (capabilities) =>
+    set({ capabilities, hiddenWorkModes: capabilities.hidden.filter(isHideableMode) }),
+  pinCapability: (id, pinned) => {
+    const ui = useUIStore.getState()
+    ui.setCapabilityLayout(setCapabilityVisible(ui.capabilities, id, pinned))
+  },
   hydrateFromWorkspaceState: (value) => {
     set({
       ...normalizeWorkspaceLayout(value),
@@ -634,12 +645,31 @@ export const useUIStore = create<UIState>((set) => ({
   },
 }))
 
-useUIStore.subscribe((state) => {
+useUIStore.subscribe((state, previous) => {
   if (
     isWorkspaceStateRestoring() ||
     typeof window === 'undefined' ||
     !window.cclinkStudio?.workspaceState?.setSection
   )
     return
-  void persistCapturedWorkspaceLayout(captureLayout(state)).catch(() => {})
+  const captured = captureLayout(state)
+  void persistCapturedWorkspaceLayout(captured).catch(() => {
+    const current = () =>
+      isWorkspaceTargetCurrent(captured.target) && captured.ownerKey === getWorkspaceStateOwnerKey()
+    if (
+      state.capabilities === previous.capabilities ||
+      !current() ||
+      state.capabilities !== useUIStore.getState().capabilities
+    )
+      return
+    useToastStore.getState().show('侧栏布局未保存，当前工作仍保留', 'error', {
+      action: {
+        label: '重试',
+        run: () => {
+          if (current())
+            useUIStore.getState().setCapabilityLayout({ ...useUIStore.getState().capabilities })
+        },
+      },
+    })
+  })
 })

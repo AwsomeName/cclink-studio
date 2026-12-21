@@ -1,11 +1,7 @@
 import { returnFromResearchBoard } from './navigation'
 import { HubExplorer } from './HubExplorer'
 import { ActivityFilesIcon } from '../../components/activity-bar/activity-bar-icons'
-import {
-  ActivityButton,
-  ActivityGrid,
-  ActivityMore,
-} from '../../components/activity-bar/ActivityBar'
+import { CapabilityGrid, type Capability } from '../../components/activity-bar/capability-grid'
 import { useCallback, useState } from 'react'
 import { hubRepo, type HubOverview, type HubAction } from '@shared/project-hub'
 import { HubPage, useHub } from './hub-context'
@@ -139,64 +135,76 @@ export function HubTools() {
     : research
       ? '当前为本机目录，请使用下方刷新'
       : '请先连接 GitHub 汇总仓库'
+  const entries: Capability[] = [
+    {
+      id: 'hub:home',
+      label: '首页',
+      Icon: IconHome,
+      open: () => {
+        go('home')
+        setMode('workspace-home')
+      },
+    },
+    {
+      id: 'hub:projects',
+      label: '项目',
+      Icon: IconProjects,
+      active: mode === 'workspace-home',
+      open: () => setMode('workspace-home'),
+    },
+  ]
+  for (const [id, label, Icon] of [
+    ['files', '文件', ActivityFilesIcon],
+    ['search', '搜索', IconSearch],
+  ] as const) {
+    entries.push({
+      id: 'hub:' + id,
+      label,
+      Icon,
+      active: mode === id,
+      reason: !research ? '请先连接数据来源' : undefined,
+      open: (fromMenu) => setMode(!fromMenu && mode === id ? 'workspace-home' : id),
+    })
+  }
+  entries.push(
+    {
+      id: 'hub:sync',
+      label: '同步',
+      Icon: IconCloudDownload,
+      locked: true,
+      hint: syncHint,
+      reason: busy || !research?.data.repository ? (syncing ? '正在同步' : syncHint) : undefined,
+      open: () => void load('sync'),
+    },
+    {
+      id: 'hub:sources',
+      label: '数据来源',
+      Icon: IconSettings,
+      legacy: false,
+      open: () => setShow(true),
+    },
+  )
+  if (research) {
+    for (const [route, label, Icon] of [
+      ['history', 'Git 历史', IconHistory],
+      ['repos', '仓库列表', IconBranch],
+      ['file:projects/registry.json', '项目登记表', IconFile],
+    ] as const)
+      entries.push({
+        id: 'hub:' + (route.startsWith('file:') ? 'registry' : route),
+        label,
+        Icon,
+        legacy: false,
+        recommended: false,
+        open: () => go(route),
+      })
+  }
   return (
-    <ActivityGrid label="项目管理工具">
-      <ActivityButton
-        label="首页"
-        Icon={IconHome}
-        onClick={() => {
-          go('home')
-          setMode('workspace-home')
-        }}
-      />
-      <ActivityButton
-        label="项目"
-        Icon={IconProjects}
-        active={mode === 'workspace-home'}
-        aria-pressed={mode === 'workspace-home'}
-        onClick={() => setMode('workspace-home')}
-      />
-      {(
-        [
-          { id: 'files', label: '文件', Icon: ActivityFilesIcon },
-          { id: 'search', label: '搜索', Icon: IconSearch },
-        ] as const
-      ).map(({ id, label, Icon }) => (
-        <ActivityButton
-          key={id}
-          label={label}
-          Icon={Icon}
-          disabled={!research}
-          active={mode === id}
-          aria-pressed={mode === id}
-          onClick={() => setMode(mode === id ? 'workspace-home' : id)}
-        />
-      ))}
-      <ActivityButton
-        label={syncing ? '同步中' : '同步'}
-        aria-label="同步"
-        className="hub-sync"
-        Icon={IconCloudDownload}
-        title={syncHint}
-        aria-busy={syncing}
-        disabled={busy || !research?.data.repository}
-        onClick={() => void load('sync')}
-      />
-      <ActivityMore>
-        {research && (
-          <>
-            <ActivityButton Icon={IconHistory} label="Git 历史" onClick={() => go('history')} />
-            <ActivityButton Icon={IconBranch} label="仓库列表" onClick={() => go('repos')} />
-            <ActivityButton
-              Icon={IconFile}
-              label="项目登记表"
-              onClick={() => go('file:projects/registry.json')}
-            />
-          </>
-        )}
-        <ActivityButton Icon={IconSettings} label="数据来源" onClick={() => setShow(true)} />
-      </ActivityMore>
-    </ActivityGrid>
+    <CapabilityGrid
+      label="项目管理工具"
+      className="activity-grid project-grid standard-project-grid"
+      entries={entries}
+    />
   )
 }
 function HubNavigation() {

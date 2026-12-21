@@ -1,0 +1,93 @@
+/** Layout only. The current workspace supplies the actual capabilities and actions. */
+export interface CapabilityLayout {
+  legacy: boolean
+  order: string[]
+  visible: string[]
+  hidden: string[]
+}
+export const defaultCapabilities = (): CapabilityLayout => ({
+  legacy: false,
+  order: [],
+  visible: [],
+  hidden: [],
+})
+
+const validKey = (id: unknown): id is string =>
+  typeof id === 'string' && /^[\p{L}\p{N}:-]{1,96}$/u.test(id)
+const keys = (raw: unknown) => (Array.isArray(raw) ? [...new Set(raw.filter(validKey))] : [])
+
+export function readCapabilities(raw: unknown, legacyHidden?: string[]): CapabilityLayout {
+  if (raw === undefined && legacyHidden)
+    return { ...defaultCapabilities(), legacy: true, hidden: keys(legacyHidden) }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaultCapabilities()
+  const value = raw as Partial<CapabilityLayout>
+  return {
+    legacy: value.legacy === true,
+    order: keys(value.order),
+    visible: keys(value.visible),
+    hidden: keys(value.hidden),
+  }
+}
+
+export interface Placement {
+  id: string
+  locked?: boolean
+  recommended?: boolean
+  legacy?: boolean
+}
+
+export function layoutEntries<T extends Placement>(items: T[], layout: CapabilityLayout) {
+  const hidden = new Set(layout.hidden)
+  const visible = new Set(layout.visible)
+  const pinned: T[] = [],
+    others: T[] = []
+  for (const item of items) {
+    const preset = layout.legacy ? item.legacy !== false : item.recommended !== false
+    const show = item.locked || (!hidden.has(item.id) && (visible.has(item.id) || preset))
+    ;(show ? pinned : others).push(item)
+  }
+  const order = new Map(layout.order.map((id, i) => [id, i]))
+  const appended = new Map(layout.visible.map((id, i) => [id, i]))
+  const position = (id: string) => order.get(id) ?? order.size + (appended.get(id) ?? -1) + 1
+  pinned.sort((a, b) => position(a.id) - position(b.id))
+  return { pinned, others, movable: pinned.filter((item) => !item.locked) }
+}
+
+export function moveCapability(
+  layout: CapabilityLayout,
+  pinned: Placement[],
+  from: string,
+  to: string,
+) {
+  const ids = pinned.filter((item) => !item.locked).map((item) => item.id)
+  const next = ids.slice()
+  const i = ids.indexOf(from),
+    j = ids.indexOf(to)
+  if (i < 0 || j < 0 || i === j) return layout
+  next.splice(i, 1)
+  next.splice(j, 0, from)
+  // Retain positions of temporarily unavailable items.
+  const current = new Set(ids)
+  const slots = [...new Set([...layout.order, ...pinned.map((item) => item.id)])]
+  let n = 0
+  return { ...layout, order: slots.map((id) => (current.has(id) ? next[n++] : id)) }
+}
+
+export function setCapabilityVisible(layout: CapabilityLayout, id: string, show: boolean) {
+  if (!validKey(id)) return layout
+  const visible = new Set(layout.visible),
+    hidden = new Set(layout.hidden)
+  if (show) {
+    visible.add(id)
+    hidden.delete(id)
+  } else {
+    hidden.add(id)
+    visible.delete(id)
+  }
+  return {
+    ...layout,
+    order: layout.order.filter((key) => key !== id),
+    visible: [...visible],
+    hidden: [...hidden],
+  }
+}

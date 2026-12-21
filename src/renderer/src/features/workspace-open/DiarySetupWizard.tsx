@@ -15,7 +15,7 @@ import { showWorkspaceHome } from './workspace-home-navigation'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import { DiaryImportPicker, ipcMessage } from './DiaryImport'
 import { DiaryRepositoryForm, type DiaryConnection } from './DiaryRepositoryForm'
-import { syncDiarySpace } from './diary-sync-store'
+import { syncDiarySpace } from './diary-sync-controller'
 import { defaultBuiltInChoice, ensureBuiltInDiaryTasks } from './diary-builtin-tasks'
 import notebook from './diary-notebook.svg'
 

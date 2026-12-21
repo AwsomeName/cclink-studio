@@ -2,6 +2,7 @@
 // mockup-v5.html for the sleep / exercise / bowel charts and the folded details).
 // Isolated home/profile and simulated diaries; nothing touches the real My Space.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/diary-ledger-smoke.mjs
+import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, readFile, appendFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -53,6 +54,7 @@ await writeDiary(
 try {
   const page = await s.launch()
   const space = await firstUse(s, { importFrom: project })
+  await pinSidebarEntries(s.page, '健康', '财务')
   const bar = page.getByRole('group', { name: '项目功能' })
 
   // 健康: details folded until asked, diary rows, weight line, and a record of my own.

@@ -11,7 +11,7 @@ import { useFsStore } from '../../../stores/fs-store'
 import { useGitBackupStore } from '../../../stores/git-backup-store'
 import { useGitStore } from '../../../stores/git-store'
 import { useTabStore } from '../../../stores/tab-store'
-import { isHideableMode, UI_DEFAULTS, useUIStore } from '../../../stores/ui-store'
+import { UI_DEFAULTS, useUIStore } from '../../../stores/ui-store'
 import { useAppPageStore } from '../../../stores/app-page-store'
 import { useUpdateStore } from '../../../stores/update-store'
 import { isStandardProject, useWorkspaceStore } from '../../../stores/workspace-store'
@@ -74,6 +74,16 @@ function statusTarget(context?: CommandContext): StatusTarget | null {
 
 function layoutTarget(context?: CommandContext): LayoutTarget | null {
   return context?.target?.kind === 'layout' ? context.target : null
+}
+
+function pinActivity(context: CommandContext | undefined, pinned: boolean) {
+  const target = activityTarget(context)
+  if (
+    !target?.capability ||
+    target.capability.generation !== useWorkspaceStore.getState().generation
+  )
+    throw Error('工作空间已切换')
+  useUIStore.getState().pinCapability(target.activityId, pinned)
 }
 
 function activityPanel(id: string): ActivityPanel | null {
@@ -175,7 +185,9 @@ export function createShellContextCommands(): Command[] {
     {
       id: 'activity.open',
       label: '打开面板',
-      visible: (context) => !activityTarget(context)?.activityId.startsWith('custom:'),
+      visible: (context) =>
+        activityTarget(context)?.capability?.panel ??
+        !activityTarget(context)?.activityId.startsWith('custom:'),
       contextOnly: true,
       category: '工作台',
       contextLabel: (context) => {
@@ -211,37 +223,19 @@ export function createShellContextCommands(): Command[] {
     },
     {
       id: 'activity.hideWorkMode',
-      label: '隐藏工作模式入口',
+      label: '移出常用',
       contextOnly: true,
       category: '工作台',
-      visible: (context) => {
-        const panel = activityTarget(context)?.activityId
-        return Boolean(
-          panel && isHideableMode(panel) && !useUIStore.getState().hiddenWorkModes.includes(panel),
-        )
-      },
-      action: (context) => {
-        const panel = activityTarget(context)?.activityId
-        if (!isHideableMode(panel)) throw new Error('活动入口已失效')
-        useUIStore.getState().setWorkModeHidden(panel, true)
-      },
+      visible: (context) => activityTarget(context)?.capability?.pinned === true,
+      action: (context) => pinActivity(context, false),
     },
     {
       id: 'activity.showWorkMode',
-      label: '显示工作模式入口',
+      label: '固定到常用',
       contextOnly: true,
       category: '工作台',
-      visible: (context) => {
-        const panel = activityTarget(context)?.activityId
-        return Boolean(
-          isHideableMode(panel) && useUIStore.getState().hiddenWorkModes.includes(panel),
-        )
-      },
-      action: (context) => {
-        const panel = activityTarget(context)?.activityId
-        if (!isHideableMode(panel)) throw new Error('活动入口已失效')
-        useUIStore.getState().setWorkModeHidden(panel, false)
-      },
+      visible: (context) => activityTarget(context)?.capability?.pinned === false,
+      action: (context) => pinActivity(context, true),
     },
     {
       id: 'sidebar.createCurrent',

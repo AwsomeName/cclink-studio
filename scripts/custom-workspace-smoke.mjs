@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { tmpdir, homedir } from 'node:os'
 import { execFileSync } from 'node:child_process'
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 import { makeHome } from './diary-acceptance-lib.mjs'
 import assert from 'node:assert/strict'
 process.env.DIARY_BUILD ??= 'out'
@@ -206,7 +207,7 @@ try {
   await create('实验室')
   assert(!(await guest(body)).includes('资料更新'))
   await page.locator('.project-strip-list button').filter({ hasText: '研究组' }).first().click()
-  const apps = () => page.locator('.activity-grid [aria-label="应用"]').click()
+  const apps = async () => (await sidebarEntry(page, '应用')).click()
   const oldApp = (name) =>
     page
       .locator('.hosting-page article')
@@ -383,12 +384,14 @@ try {
   await appPages.getByText('发版测试').waitFor()
   assert.equal(await entry('发版测试').count(), 0)
   assert.equal(await appPages.locator('button[aria-pressed]').count(), 25)
-  assert.deepEqual(await grid.locator('.project-mode-button').allInnerTexts(), [
-    '写作',
-    '文章发布',
-    '视频创作',
-    '结构设计',
-  ])
+  await entry('写作').waitFor()
+  await entry('全部').click()
+  for (const name of ['文章发布', '视频创作', '结构设计']) {
+    const pin = page.getByRole('button', { name: '固定到常用：' + name })
+    if (await pin.count()) await pin.click()
+    await entry(name).waitFor()
+  }
+  await page.keyboard.press('Escape')
   assert.equal(await page.locator('.activity-tools-row').count(), 0)
   await entry('文件').click()
   await page.locator('.activity-panel[data-panel="files"]').waitFor()
@@ -413,14 +416,14 @@ try {
     )
     await page.waitForFunction(() => {
       const bar = document.querySelector('.activity-bar').getBoundingClientRect()
-      const tile = document.querySelector('.custom-project-grid .project-mode-button.active')
+      const tile = document.querySelector('.custom-project-grid .activity-bar-icon.active')
       const rect = tile?.getBoundingClientRect()
       return rect && rect.top >= bar.top && rect.bottom <= bar.bottom
     })
 
     assert(
       await grid
-        .locator('.project-mode-button .activity-bar-label')
+        .locator('.activity-bar-icon .activity-bar-label')
         .evaluateAll((labels) => labels.every((label) => label.scrollWidth <= label.clientWidth)),
     )
     if (process.env.CUSTOM_GRID_SHOT && width === 268)
@@ -428,15 +431,15 @@ try {
   }
   await entry('写作').click()
   await page.locator('.work-task-sidebar[aria-label="写作"]').waitFor()
-  await entry('模式').click()
+  await entry('全部').click()
   const popup = page.locator('.activity-popup')
-  await popup.getByRole('checkbox', { name: '在顶部显示写作' }).uncheck()
+  await popup.getByRole('button', { name: '移出常用：写作' }).click()
   await entry('写作').waitFor({ state: 'detached' })
-  assert.equal(await entry('模式').getAttribute('aria-pressed'), 'true')
+  assert.equal(await entry('全部').getAttribute('aria-pressed'), 'true')
   await popup.getByRole('button', { name: '写作', exact: true }).click()
   assert.equal(await entry('写作').count(), 0)
-  await entry('模式').click()
-  await popup.getByRole('button', { name: '全部显示' }).click()
+  await entry('全部').click()
+  await popup.getByRole('button', { name: '固定到常用：写作' }).click()
   await page.keyboard.press('Escape')
   await entry('写作').click()
   await apps()

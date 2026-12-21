@@ -91,7 +91,7 @@ try {
 
   // W1: local project modes are directly available in the grid.
   const direct = (name) => bar.getByRole('button', { name, exact: true })
-  const manage = () => direct('模式').click()
+  const manage = () => direct('全部').click()
   const checkPlacement = () =>
     page.waitForFunction(
       () => {
@@ -100,27 +100,29 @@ try {
         return (
           grid &&
           popup &&
-          popup.right <= grid.right + 1 &&
-          Math.abs(popup.top - grid.bottom - 8) <= 1
+          popup.left >= 0 &&
+          popup.right <= innerWidth &&
+          popup.top >= 0 &&
+          popup.bottom <= innerHeight
         )
       },
       undefined,
       { timeout: 3000 },
     )
-  const check = (name) => modes.getByRole('checkbox', { name: '在顶部显示' + name, exact: true })
+  const pin = (name, show) =>
+    modes.getByRole('button', { name: (show ? '固定到常用：' : '移出常用：') + name, exact: true })
   await direct('写作').waitFor()
-  assert.deepEqual(await bar.locator('.project-mode-button').allInnerTexts(), [
-    '写作',
-    '文章发布',
-    '视频创作',
-    '结构设计',
-  ])
-
+  await manage()
+  await modes.getByRole('button', { name: /视频创作 · 产品开箱 15 秒/ }).click()
+  await page.locator('.work-task-header h2').filter({ hasText: '产品开箱 15 秒' }).waitFor()
+  await manage()
+  for (const name of ['文章发布', '视频创作', '结构设计']) await pin(name, true).click()
+  await page.keyboard.press('Escape')
   // W2: pending dots on visible modes, counts in the manager. Hiding doesn't close a panel.
   const dot = (name) => direct(name).locator('.project-mode-dot')
   await dot('视频创作').waitFor()
   assert.equal(await dot('写作').count(), 0)
-  assert.equal(await dot('模式').count(), 0)
+  assert.equal(await dot('全部').count(), 0)
   await direct('写作').click()
   await page.locator('.work-task-sidebar[aria-label="写作"]').getByText('整理需求说明').click()
   const writing = page.locator('.work-task-header h2').filter({ hasText: '整理需求说明' })
@@ -134,14 +136,14 @@ try {
     ['结构设计', null],
   ]) {
     const badge = modes.getByRole('button', { name, exact: true }).locator('small')
-    if (count) assert.equal(await badge.innerText(), count)
+    if (count) assert.equal(await badge.innerText(), count + ' 未完成')
     else assert.equal(await badge.count(), 0)
   }
-  await check('写作').uncheck()
-  await check('视频创作').uncheck()
+  await pin('写作', false).click()
+  await pin('视频创作', false).click()
   assert.equal(await direct('写作').count(), 0)
-  assert.equal(await direct('模式').getAttribute('aria-pressed'), 'true')
-  assert.match(await dot('模式').getAttribute('aria-label'), /1 件等你确认/)
+  assert.equal(await direct('全部').getAttribute('aria-pressed'), 'true')
+  assert.match(await dot('全部').getAttribute('aria-label'), /1 件等你确认/)
   assert(await page.locator('.work-task-sidebar[aria-label="写作"]').isVisible())
   assert(await writing.isVisible())
   await checkPlacement()
@@ -150,37 +152,37 @@ try {
   await page.locator('.work-task-sidebar[aria-label="视频创作"]').waitFor()
   assert.equal(await direct('视频创作').count(), 0)
   await manage()
-  await modes.getByText('全部隐藏', { exact: true }).click()
-  assert.equal(await bar.locator('.project-mode-button').count(), 0)
+  for (const name of ['文章发布', '结构设计']) await pin(name, false).click()
   await checkPlacement()
-  assert.match(await dot('模式').getAttribute('aria-label'), /2 件等你确认/)
-  await modes.getByText('全部显示', { exact: true }).click()
-  assert.equal(await bar.locator('.project-mode-button').count(), 4)
-  assert.equal(await dot('模式').count(), 0)
+  assert.match(await dot('全部').getAttribute('aria-label'), /2 件等你确认/)
+  for (const name of ['文章发布', '视频创作', '结构设计', '写作']) await pin(name, true).click()
+  assert.equal(await dot('全部').count(), 0)
   await page.keyboard.press('Escape')
   await direct('写作').click()
 
-  // W3: 工具 holds only general tools; the four former tool entries are gone.
+  // W3: project tools and working modes share the directory.
   await sidebarEntry(page, '终端记录')
   const tools = page.locator('.activity-popup')
   const toolLabels = await tools
     .locator('.activity-bar-icon')
     .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))
-  for (const name of ['终端记录', '定时调度', '网站与账号', '数据源'])
-    assert.ok(toolLabels.includes(name), `工具里缺「${name}」：${toolLabels}`)
   for (const name of [
+    '终端记录',
+    '定时调度',
+    '网站与账号',
+    '数据源',
     '文章发布',
     '视频创作',
     '硬件生产',
     '结构设计',
-    '事务',
-    '定时任务',
     '浏览器',
-    'Terminal',
   ])
+    assert.ok(toolLabels.includes(name), `工具里缺「${name}」：${toolLabels}`)
+  for (const name of ['事务', '定时任务', 'Terminal'])
     assert.ok(!toolLabels.includes(name), `工具里仍有「${name}」`)
   await page.screenshot({ path: join(shots, '1-bar.png') })
 
+  await page.keyboard.press('Escape')
   // W4: 视频创作 = this mode's work on top, all video projects below.
   await entry('视频创作')
   const sidebar = page.locator('.work-mode-sidebar')
@@ -227,12 +229,12 @@ try {
   if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
     await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
   await direct('结构设计').click({ button: 'right' })
-  await page.getByRole('menuitem', { name: /隐藏工作模式入口/ }).click()
+  await page.getByRole('menuitem', { name: /移出常用/ }).click()
   await direct('结构设计').waitFor({ state: 'detached' })
   await manage()
-  assert.equal(await check('结构设计').isChecked(), false)
+  await pin('结构设计', true).waitFor()
   await modes.getByRole('button', { name: '结构设计', exact: true }).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: /显示工作模式入口/ }).click()
+  await page.getByRole('menuitem', { name: /固定到常用/ }).click()
   await direct('结构设计').waitFor()
   await page.keyboard.press('Escape')
   await entry('结构设计')

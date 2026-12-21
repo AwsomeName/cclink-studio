@@ -1,5 +1,6 @@
 // Real Electron + real git + real local Codex: second-version daily use. Simulated data only;
 // the only remote is a bare repository inside the test folder.
+import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -74,6 +75,7 @@ try {
     url: remote,
     shot: join(shots, 'v3-first-import-daily.png'),
   })
+  await pinSidebarEntries(s.page, '定时整理')
   const home = page.locator('.personal-diary-home')
   const nav = (name) =>
     page

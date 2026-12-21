@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { sidebarEntry, sidebarGridRows } from './sidebar-entry-lib.mjs'
 import { makeHome, firstUse } from './diary-acceptance-lib.mjs'
 
-const temp = resolve('.cache')
+const temp = resolve(process.env.CAP_SMOKE_DIR ?? '.cache')
 await mkdir(temp, { recursive: true })
 const root = await mkdtemp(join(temp, 'sidebar-nav-'))
 const s = await makeHome(root, 'studio', { browserAutomationMode: 'legacy-cdp' })
@@ -84,7 +84,7 @@ try {
   await s.pickDirectory(project)
   await chooser.click()
   await page.getByRole('button', { name: /打开已有项目/ }).click()
-  await entry('模式').waitFor()
+  await entry('写作').waitFor()
   assert.deepEqual(await bar.locator('.activity-grid button').allInnerTexts(), [
     '首页',
     '文件',
@@ -97,14 +97,8 @@ try {
     '会话',
     '终端',
     '浏览器',
-    '应用',
-    '后台',
     '写作',
-    '文章发布',
-    '视频创作',
-    '结构设计',
-    '模式',
-    '更多',
+    '全部',
   ])
   const bounds = await bar.boundingBox()
   assert.equal(bounds.height, 211)
@@ -177,12 +171,18 @@ try {
     await resizeSidebar(width)
     await checkOriginalTab('拖动至 ' + width + 'px')
     const columns = Math.floor((width - 8) / 56)
-    const rows = await sidebarGridRows(grid.locator('button'))
-    const expected = Array.from({ length: Math.ceil(19 / columns) }, (_, i) =>
-      Math.min(columns, 19 - i * columns),
+    const rows = await sidebarGridRows(grid.locator('button:not(.activity-all)'))
+    const all = await grid.locator('.activity-all').boundingBox()
+    const viewport = await grid.boundingBox()
+    assert(
+      all.y >= viewport.y - 1 && all.y + all.height <= viewport.y + viewport.height + 1,
+      '全部应始终可见',
+    )
+    const expected = Array.from({ length: Math.ceil(12 / columns) }, (_, i) =>
+      Math.min(columns, 12 - i * columns),
     )
     assert.deepEqual(rows, expected, width + 'px')
-    assert.equal((await bar.boundingBox()).height, Math.min(211, expected.length * 50 + 11))
+    assert.equal((await bar.boundingBox()).height, Math.min(211, Math.ceil(13 / columns) * 50 + 11))
     assert.deepEqual(
       await grid
         .locator('.activity-bar-label')
@@ -197,8 +197,8 @@ try {
   }
   for (const element of [
     bar,
-    bar.locator('.activity-mode'),
-    bar.locator('.activity-mode-label'),
+    bar.locator('.activity-all'),
+    bar.locator('.activity-all .activity-bar-label'),
     page.locator('#project-sessions header'),
   ]) {
     assert(await element.evaluate((el) => el.scrollWidth <= el.clientWidth), '160px 侧栏横向溢出')
@@ -216,6 +216,9 @@ try {
   const divider = page.getByRole('separator', { name: '侧栏宽度', exact: true })
   await divider.dblclick()
   await page.waitForFunction(() => document.querySelector('#workspace-sidebar').clientWidth === 400)
+  await entry('全部').click()
+  await page.getByRole('button', { name: '固定到常用：结构设计' }).click()
+  await page.keyboard.press('Escape')
   await entry('结构设计').click()
   await page.locator('.work-task-sidebar[aria-label="结构设计"]').waitFor()
   const checkActive = () =>
@@ -239,23 +242,23 @@ try {
     )
     await bar.screenshot({ path: join(shots, 'grid-' + width + '.png'), scale: 'css' })
   }
-  await entry('模式').click()
+  await entry('全部').click()
   const popup = page.locator('.activity-popup')
-  await popup.getByText('全部隐藏', { exact: true }).click()
-  assert.equal(await grid.locator('button').count(), 15)
-  assert.equal(await entry('模式').getAttribute('aria-pressed'), 'true')
-  await popup.getByText('全部显示', { exact: true }).click()
+  await popup.getByRole('button', { name: '移出常用：结构设计' }).click()
+  assert.equal(await grid.locator('button').count(), 13)
+  assert.equal(await entry('全部').getAttribute('aria-pressed'), 'true')
+  await popup.getByRole('button', { name: '固定到常用：结构设计' }).click()
   await page.keyboard.press('Escape')
   await checkActive()
   await resizeSidebar(bounds.width)
   await close.click()
-  await entry('模式').click()
+  await entry('全部').click()
   await page
     .locator('.activity-popup')
     .getByRole('button', { name: '文章发布', exact: true })
     .click()
   await page.locator('.activity-panel .work-task-sidebar[aria-label="文章发布"]').waitFor()
-  assert.match(await entry('文章发布').getAttribute('class'), /active/)
+  assert.match(await entry('全部').getAttribute('class'), /active/)
   await checkPanelControls()
   await shot('03-文章发布')
   await close.click()
@@ -281,22 +284,18 @@ try {
     assert(await entry('文件').isVisible(), name + ' 打开时入口不可见')
     if (name === '浏览器') {
       assert.equal(await panel.getAttribute('data-panel'), 'browser')
-      assert.equal(await entry('更多').getAttribute('aria-pressed'), 'false')
+      assert.equal(await entry('全部').getAttribute('aria-pressed'), 'false')
     }
     await close.click()
   }
   await firstUse(s)
   const checkSpaceModes = async (space) => {
     const tiles = grid.locator('button')
-    assert.deepEqual((await tiles.allInnerTexts()).slice(-6), [
-      '写作',
-      '文章发布',
-      '视频创作',
-      '结构设计',
-      '模式',
-      '更多',
-    ])
+    for (const label of ['交办', 'Bot', '写作', '全部']) assert(await entry(label).isVisible())
     assert.equal(await bar.locator('.activity-tools-row').count(), 0)
+    await entry('全部').click()
+    await page.getByRole('button', { name: '固定到常用：结构设计' }).click()
+    await page.keyboard.press('Escape')
     await entry('结构设计').click()
     await page.locator('.work-task-sidebar[aria-label="结构设计"]').waitFor()
     for (const width of [400, 399, 250, 160]) {
@@ -307,37 +306,32 @@ try {
       if (width === 400 || width === 160)
         await grid.screenshot({ path: join(shots, space + '-' + width + '.png'), scale: 'css' })
     }
-    await entry('模式').click()
-    const show = popup.getByRole('checkbox', { name: '在顶部显示结构设计' })
-    await show.uncheck()
+    await entry('全部').click()
+    await popup.getByRole('button', { name: '移出常用：结构设计' }).click()
     assert.equal(await entry('结构设计').count(), 0)
-    assert.equal(await entry('模式').getAttribute('aria-pressed'), 'true')
-    await show.check()
+    assert.equal(await entry('全部').getAttribute('aria-pressed'), 'true')
+    await popup.getByRole('button', { name: '固定到常用：结构设计' }).click()
     await page.keyboard.press('Escape')
     await checkActive()
     await close.click()
     await resizeSidebar(400)
   }
+  for (const name of ['今天', '日记', '计划', '文件', '同步', '交办', 'Bot', '浏览器', '全部'])
+    assert(await entry(name).isVisible(), name)
+  await entry('全部').click()
   for (const name of [
-    '今天',
     '主页',
-    '日记',
-    '计划',
     '事务',
-    '文件',
     '科技日报',
     '定时整理',
     '财务',
     '健康',
     '饮食',
     '心理',
-    '同步',
-    '交办',
-    'Bot',
-    '浏览器',
-    '更多',
+    '个性化',
   ])
-    assert(await entry(name).isVisible(), name)
+    await popup.getByRole('button', { name, exact: true }).waitFor()
+  await page.keyboard.press('Escape')
   await checkSpaceModes('personal')
   await entry('文件').click()
   await checkPanelControls()
@@ -351,14 +345,14 @@ try {
   await page.getByLabel('新项目名称', { exact: true }).fill('公司示例')
   await page.getByRole('button', { name: '选择父目录', exact: true }).click()
   await page.getByRole('button', { name: '仅在本机创建', exact: true }).click()
-  await bar.locator('.company-grid').waitFor()
+  await entry('公司账目').waitFor()
   await checkSpaceModes('company')
   for (const name of ['业务项目', '推广', '客户与售后', '公司账目']) {
     await entry(name).click()
     await page.waitForFunction(
       (label) =>
         document
-          .querySelector(`.company-grid [aria-label="${label}"]`)
+          .querySelector(`.activity-grid [aria-label="${label}"]`)
           ?.getAttribute('aria-pressed') === 'true',
       name,
     )
@@ -391,14 +385,23 @@ try {
     .first()
     .click()
   await page.waitForFunction(
-    () => !document.querySelector('.activity-mode') && document.querySelector('.activity-grid'),
+    () =>
+      !document.querySelector('.activity-grid [aria-label="公司账目"]') &&
+      document.querySelector('.activity-all'),
   )
-  for (const name of ['项目首页', '交办', 'Bot', '文件', '更多'])
+  for (const name of ['项目首页', '交办', 'Bot', '文件', '全部'])
     assert(await entry(name).isVisible(), name)
   if ((await entry('文件').getAttribute('aria-pressed')) !== 'true') await entry('文件').click()
   await checkPanelControls()
+  await entry('全部').click()
+  for (const name of ['新建能力', '后台', '结构设计', '定时调度'])
+    assert(await popup.getByRole('button', { name, exact: true }).isDisabled())
+  await page.keyboard.press('Escape')
   await shot('06-远程项目')
   console.log('sidebar-nav smoke passed')
+} catch (error) {
+  await s.page?.screenshot({ path: join(shots, 'failure.png') }).catch(() => {})
+  throw error
 } finally {
   await s.close()
 }

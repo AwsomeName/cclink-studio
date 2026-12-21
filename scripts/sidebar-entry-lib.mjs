@@ -13,16 +13,30 @@ export async function sidebarGridRows(buttons) {
 export async function sidebarEntry(page, name) {
   const bar = page.locator('.activity-bar')
   if (!(await bar.isVisible())) await page.locator('[data-project-nav-button]').click()
-  const direct = bar
-    .getByRole('button', { name, exact: true })
-    .and(page.locator(':not(.activity-mode)'))
+  const direct = bar.getByRole('button', { name, exact: true })
   if (await direct.isVisible()) return direct
-  const mode = ['写作', '文章发布', '视频创作', '结构设计', '新建工作模式'].includes(name)
-  const trigger = bar.locator(mode ? '.activity-mode' : '.activity-more')
+  const trigger = bar.locator('.activity-all')
   if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
   const popup = page.locator('.activity-popup')
   await popup.getByRole('button').first().waitFor()
   return popup.getByRole('button', { name, exact: true })
+}
+
+// Scenarios that revisit a particular diary page exercise the persistent shortcut.
+export async function pinSidebarEntries(page, ...names) {
+  const bar = page.locator('.activity-bar')
+  await bar.locator('.activity-all').click()
+  const directory = page.locator('.cap-directory')
+  await directory.waitFor()
+  for (const name of names) {
+    const tile = bar.getByRole('button', { name, exact: true })
+    if (!(await tile.count())) {
+      await directory.getByRole('button', { name: '固定到常用：' + name, exact: true }).click()
+      await tile.waitFor()
+    }
+  }
+  await page.keyboard.press('Escape')
+  await directory.waitFor({ state: 'hidden' })
 }
 
 export async function openPanelCommand(page, label) {

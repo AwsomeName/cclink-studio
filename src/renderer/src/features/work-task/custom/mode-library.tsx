@@ -42,8 +42,8 @@ function storedLibrary(root: string) {
     return null
   }
 }
-export function useLibrary(root: string) {
-  const text = useSyncExternalStore(subscribe, () => storedLibrary(root))
+export function useLibrary(root: string | null) {
+  const text = useSyncExternalStore(subscribe, () => (root ? storedLibrary(root) : null))
   return useMemo(() => {
     try {
       return library.parse(JSON.parse(text ?? '[]'))
@@ -57,6 +57,7 @@ export function updateRecipe(
   previous: Recipe | undefined,
   id: string,
   change: ModeRules | number,
+  pinOnCreate = true,
 ) {
   const entries = library.parse(JSON.parse(localStorage.getItem(key(root)) ?? '[]'))
   const now = entries.find((r) => r.id === id)
@@ -84,6 +85,19 @@ export function updateRecipe(
           '浏览器',
           '模式',
           '更多',
+          '全部',
+          '新建能力',
+          '刷新',
+          '同步',
+          '设置',
+          '会话',
+          '终端',
+          '终端记录',
+          '网站与账号',
+          '定时调度',
+          '数据源',
+          '硬件生产',
+          '周期值守',
         ].includes(change.name)) ||
       entries.some((e) => e.id !== id && e.versions.some((v) => v.name === change.name))
     )
@@ -99,6 +113,8 @@ export function updateRecipe(
   }
   const next = now ? entries.map((e) => (e.id === id ? recipe : e)) : [...entries, recipe]
   localStorage.setItem(key(root), JSON.stringify(library.parse(next)))
+  // Both creation paths record the initial pin once. Later rule edits preserve the layout.
+  if (!now && inRoot(root)) useUIStore.getState().pinCapability('custom:' + id, pinOnCreate)
   window.dispatchEvent(new Event(changed))
   return recipe
 }

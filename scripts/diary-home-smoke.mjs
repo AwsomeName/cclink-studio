@@ -3,6 +3,7 @@
 // mockup data (docs/design/my-space-home-2026-12-13/mockup.html).
 // Run:
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/diary-home-smoke.mjs
+import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -543,10 +544,12 @@ try {
     await resizeWindow(sEmpty, 1440, 900)
     await installIsolatedTrash(sEmpty, emptyTrashDir)
     const emptySpace = await firstUse(sEmpty, { importFrom: emptyHistory })
+    await pinSidebarEntries(sEmpty.page, '主页')
 
     const bar = page.getByRole('group', { name: '项目功能' })
     const navButtons = (await bar.locator('button').allInnerTexts()).map((t) => t.trim())
-    assert.deepEqual(navButtons.slice(0, 3), ['今天', '主页', '日记'])
+    assert.deepEqual(navButtons.slice(0, 3), ['今天', '日记', '计划'])
+    assert.equal(navButtons.at(-2), '主页')
 
     await bar.getByRole('button', { name: '主页', exact: true }).click()
     const home = page.locator('.diary-long-term-home')
@@ -702,6 +705,7 @@ try {
   await resizeWindow(sMain, 1440, 900)
   await installIsolatedTrash(sMain, mainTrashDir)
   const space = await firstUse(sMain, { importFrom: history })
+  await pinSidebarEntries(sMain.page, '主页')
 
   const longDir = join(space, '计划', '长期')
   await mkdir(longDir, { recursive: true })

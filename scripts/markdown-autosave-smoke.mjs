@@ -384,7 +384,7 @@ try {
   pass('A11 粘贴新图后 Markdown 等待自动保存时切到同名文件，原图与编辑只保留在原项目')
   await openFile('other-workspace.md')
   if (!(await page.locator('[title="定时调度"]').first().isVisible()))
-    await page.getByRole('button', { name: '更多', exact: true }).first().click()
+    await page.getByRole('button', { name: '全部', exact: true }).first().click()
   await page.getByText('定时调度', { exact: true }).first().click()
   await page.locator('[aria-label="新建定时任务"]').click()
   await page.getByRole('textbox', { name: '任务内容', exact: true }).fill('UNSAVED-TASK-ASSESSMENT')

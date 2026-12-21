@@ -543,6 +543,7 @@ describe('workspace-open-controller', () => {
         agentPanelWidth: 620,
         agentContentMode: 'chat',
         agentListWidth: 200,
+        capabilities: { legacy: false, order: [], hidden: [], visible: [] },
         hiddenWorkModes: [],
       },
       'local:owner',

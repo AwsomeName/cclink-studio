@@ -361,7 +361,8 @@ describe('useUIStore', () => {
         prior.hydrateFromWorkspaceState(undefined)
         expect(useUIStore.getState().hiddenWorkModes).toEqual([])
         prior.hydrateFromWorkspaceState(saved)
-        prior.setWorkModeHidden(['writing', key], false)
+        prior.pinCapability('writing', true)
+        prior.pinCapability(key, true)
         expect(useUIStore.getState().hiddenWorkModes).toEqual([])
         expect(saved.hiddenWorkModes).toEqual(['writing', key])
       } finally {
@@ -381,10 +382,10 @@ describe('useUIStore', () => {
       ).not.toHaveProperty('pinnedTools')
     })
     it('folds and restores a 做法 entry', () => {
-      useUIStore.getState().setWorkModeHidden('production', true)
-      useUIStore.getState().setWorkModeHidden('longterm', true)
+      useUIStore.getState().pinCapability('production', false)
+      useUIStore.getState().pinCapability('longterm', false)
       expect(useUIStore.getState().hiddenWorkModes).toEqual(['production'])
-      useUIStore.getState().setWorkModeHidden('production', false)
+      useUIStore.getState().pinCapability('production', true)
       expect(useUIStore.getState().hiddenWorkModes).toEqual([])
     })
   })

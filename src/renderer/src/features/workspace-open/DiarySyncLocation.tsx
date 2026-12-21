@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useFloatingSurfaceRegistration } from '../../components/common/floating-surface-registry'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import { syncLocation } from './diary-sync-state'
-import { syncDiarySpace, useDiaryState, useDiaryDirtyTab } from './diary-sync-store'
+import { syncDiarySpace, useDiaryState, useDiaryDirtyTab } from './diary-sync-controller'
 import {
   DiaryLocalSummary,
   DiaryConnectionChoices,

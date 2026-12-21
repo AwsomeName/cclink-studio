@@ -40,24 +40,35 @@ const size = async (h) => {
   )
   await page.waitForFunction((h) => innerHeight === h, h)
 }
-const file = async (path) =>
-  page
+const file = async (path) => {
+  await page
     .locator('.file-tree-item')
     .and(page.getByTitle(join(project, path), { exact: true }))
     .click()
+  await page
+    .getByRole('tab', { name: path, exact: true })
+    .and(page.locator('.tab.active'))
+    .waitFor()
+}
 const checkSections = async (remote = false) => {
   assert.equal(await page.locator('.open-pages,[data-open-page]').count(), 0)
   assert.equal(await page.locator('.project-sessions-dock').count(), 1)
   await button('浏览器').waitFor()
-  assert.equal(await page.locator('.activity-bar .activity-mode').count(), remote ? 0 : 1)
+  assert.equal(await page.locator('.activity-grid [aria-label="写作"]').count(), remote ? 0 : 1)
   assert.equal(await page.locator('.activity-tools-row').count(), 0)
   assert.equal(await button('工作模式').count(), 0)
-  assert.equal(await page.locator('.activity-grid .activity-more').count(), 1)
+  assert.equal(await page.locator('.activity-grid .activity-all').count(), 1)
 }
-const checkMore = async (limited = false) => {
-  await button('更多').click()
-  const entries = await page.locator('.activity-popup button').allTextContents()
-  assert.deepEqual(entries, ['终端记录', '网站与账号', ...(limited ? [] : ['定时调度']), '数据源'])
+const openDirectory = () => page.locator('.activity-grid .activity-all').click()
+const checkDirectory = async (limited = false) => {
+  await openDirectory()
+  const directory = page.locator('.activity-popup')
+  for (const name of ['终端记录', '网站与账号', '数据源'])
+    await directory.getByRole('button', { name, exact: true }).waitFor()
+  assert.equal(
+    await directory.getByRole('button', { name: '定时调度', exact: true, disabled: false }).count(),
+    limited ? 0 : 1,
+  )
   await page.keyboard.press('Escape')
 }
 const resizeSidebar = async (width) => {
@@ -76,7 +87,7 @@ const resizeSidebar = async (width) => {
     width,
   )
 }
-const checkGrid = async () => {
+const checkGrid = async (company = false) => {
   await resizeSidebar(250)
   const buttons = page.locator('.activity-grid[aria-label="项目功能"] button')
   assert.deepEqual(await buttons.allInnerTexts(), [
@@ -91,16 +102,11 @@ const checkGrid = async () => {
     '会话',
     '终端',
     '浏览器',
-    '应用',
-    '后台',
     '写作',
-    '文章发布',
-    '视频创作',
-    '结构设计',
-    '模式',
-    '更多',
+    ...(company ? ['文章发布', '项目', '推广', '客户', '账目'] : []),
+    '全部',
   ])
-  assert.deepEqual(await sidebarGridRows(buttons), [4, 4, 4, 4, 3])
+  assert.deepEqual(await sidebarGridRows(buttons), company ? [4, 4, 4, 4, 1, 1] : [4, 4, 4, 1])
   assert(
     await button('浏览器').evaluate((n) => {
       const label = n.querySelector('span'),
@@ -132,7 +138,7 @@ try {
   await activeProject(project).waitFor()
   await checkSections()
   await checkGrid()
-  await checkMore()
+  await checkDirectory()
   await button('浏览器').dblclick()
   await page.locator('.browser-new-tab').waitFor()
   assert.equal(await page.locator('.tab:not([data-home-tab])').count(), 1)
@@ -199,6 +205,7 @@ try {
   await file('note-1.md')
   const fileId = await web.getAttribute('data-workbench-tab-id')
   await button('浏览器').click()
+  await panel.waitFor()
   assert.equal(await web.getAttribute('data-workbench-tab-id'), fileId)
   await page.locator('.tab[data-workbench-tab-id="' + browserId + '"]').click({ button: 'right' })
   const [auxiliary] = await Promise.all([
@@ -210,6 +217,7 @@ try {
   if (await panel.isVisible()) await button('浏览器').click()
   const currentBeforePanel = await page.locator('.tab.active').getAttribute('data-workbench-tab-id')
   await button('浏览器').click()
+  await panel.waitFor()
   assert.equal(
     await page.locator('.tab.active').getAttribute('data-workbench-tab-id'),
     currentBeforePanel,
@@ -271,8 +279,11 @@ try {
   await detached.waitFor()
   await page.keyboard.press('Escape')
   await returnTab.click()
-  await button('更多').click()
-  await page.locator('.activity-popup').getByRole('button', { name: '终端记录' }).click()
+  await openDirectory()
+  await page
+    .locator('.activity-popup')
+    .getByRole('button', { name: '终端记录', exact: true })
+    .click()
   const terminal = page.locator('.activity-panel[data-panel=terminal]')
   await terminal.getByRole('button', { name: '新建 Terminal' }).click()
   await page.locator('.tab.active').waitFor()
@@ -286,11 +297,9 @@ try {
   assert.equal(await button('新建事务').count(), 0)
   await page.getByText('当前项目没有历史网页事务记录。').waitFor()
   await resizeSidebar(160)
-  for (const name of ['模式', '更多']) {
-    await button(name).click()
-    await page.locator('.activity-popup').waitFor()
-    await page.keyboard.press('Escape')
-  }
+  await openDirectory()
+  await page.locator('.activity-popup').waitFor()
+  await page.keyboard.press('Escape')
   assert.equal(
     await page
       .locator('.activity-grid')
@@ -303,7 +312,7 @@ try {
   const personal = await firstUse(s)
   await activeProject(personal).waitFor()
   await checkSections()
-  await checkMore(true)
+  await checkDirectory(true)
   await shot('我的空间')
   await button('浏览器').click()
   const personalWeb = page.locator('.tab.active')
@@ -358,12 +367,12 @@ try {
   await button('选择父目录').click()
   await button('仅在本机创建').click()
   await page
-    .locator('.company-grid')
+    .locator('.activity-grid')
     .getByRole('button', { name: '业务项目', exact: true })
     .waitFor()
   await checkSections()
-  await checkGrid()
-  await checkMore()
+  await checkGrid(true)
+  await checkDirectory()
   await shot('公司')
   // A restored offline CodexHost project exercises remote navigation without a live account.
   await page.evaluate(async () => {
@@ -404,7 +413,7 @@ try {
   await dock.getByRole('button', { name: '新建项目会话' }).click()
   await page.locator('.agent-workspace[data-agent-navigation="chat"]').waitFor()
   await button('Bot').waitFor()
-  await checkMore(true)
+  await checkDirectory(true)
   await shot('远程项目')
   console.log('nav-entries smoke passed')
 } catch (error) {

@@ -1,6 +1,7 @@
 // Real Electron: My Space 心理 page (docs/design/my-space-mind-2026-11-30/mockup.html).
 // Isolated home/profile and simulated diaries; nothing touches the real My Space.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/diary-mind-smoke.mjs
+import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -50,6 +51,7 @@ await writeDiary(project, D, rel(d0), diary(d0, '昨日心情：4 累，因为�
 try {
   const page = await s.launch()
   const space = await firstUse(s, { importFrom: project })
+  await pinSidebarEntries(s.page, '心理')
   const bar = page.getByRole('group', { name: '项目功能' })
 
   await bar.getByRole('button', { name: '心理', exact: true }).click()

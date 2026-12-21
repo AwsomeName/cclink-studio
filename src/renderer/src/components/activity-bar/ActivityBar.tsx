@@ -17,9 +17,9 @@ import { PlanSidebarSlot } from '../../features/space-host/plan-sidebar'
 import { openDiarySync } from '../../features/workspace-open/open-diary-sync'
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 import { openCompanyWorkspace } from '../../features/company-workspace/company-workspace-commands'
-import { ActivityButton, EntryMenu } from './activity-entry'
-import { ProjectModeGrid } from './project-mode-grid'
-export { ActivityButton } from './activity-entry'
+import { CapabilityGrid, type Capability } from './capability-grid'
+import { useWorkCapabilities } from './project-mode-grid'
+import { workspaceRefKey } from '@shared/workspace-ref'
 import './ActivityBar.css'
 import React, { useEffect, useRef, useState } from 'react'
 import {
@@ -47,7 +47,6 @@ import {
   IconMind,
   IconHistory,
   IconNewspaper,
-  IconTool,
   IconList,
   IconUser,
   IconSend,
@@ -73,10 +72,10 @@ import {
   ActivityVideoCreationIcon,
   ActivityWebAccountsIcon,
 } from './activity-bar-icons'
-import { useDiarySyncIndicator } from '../../features/workspace-open/diary-sync-store'
+import { useDiarySyncIndicator } from '../../features/workspace-open/diary-sync-controller'
 import { DiaryCalendar } from '../../features/workspace-open/DiaryCalendar'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
-import { countWorkByMode, type WorkModeCounts } from '../../features/work-task/work-modes'
+import type { WorkTaskListItemDto } from '@shared/ipc/work-task'
 import type { WorkTaskMode } from '@shared/work-task/work-task-file'
 interface ActivityBarItem {
   id: ActivityPanel
@@ -109,90 +108,6 @@ const WORK_MODE_ICONS: Record<WorkTaskMode, React.ComponentType<{ size?: number 
   'board-check': ActivityProductionIcon,
 }
 
-export function ActivityMore({
-  children,
-  active = false,
-}: {
-  children: React.ReactNode
-  active?: boolean
-}) {
-  return (
-    <EntryMenu
-      label="更多"
-      className="activity-more"
-      active={active}
-      trigger={
-        <>
-          <IconTool size={18} />
-          <span className="activity-bar-label">更多</span>
-        </>
-      }
-    >
-      {children}
-    </EntryMenu>
-  )
-}
-
-export function ActivityGrid({
-  children,
-  className = 'activity-grid',
-  label = '项目功能',
-}: {
-  children: React.ReactNode
-  className?: string
-  label?: string
-}) {
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const grid = ref.current
-    if (!grid?.classList.contains('project-grid')) return
-    // Custom homepages scroll the whole activity bar. Spaces with a calendar or
-    // company shortcuts scroll only their grid.
-    const viewport = grid.classList.contains('custom-project-grid')
-      ? grid.closest<HTMLElement>('.activity-bar')
-      : grid
-    if (!viewport) return
-    // Follow the selected tile on reflow without scrolling the whole sidebar or
-    // fighting manual scrolling. An open menu keeps its trigger in view.
-    const reveal = () => {
-      if (viewport.scrollHeight <= viewport.clientHeight || !viewport.clientHeight) return
-      const tile = grid.querySelector('[aria-expanded="true"]') ?? grid.querySelector('.active')
-      if (!tile) return
-      const box = viewport.getBoundingClientRect()
-      const item = tile.getBoundingClientRect()
-      if (item.top < box.top) viewport.scrollTop += item.top - box.top
-      else if (item.bottom > box.bottom) viewport.scrollTop += item.bottom - box.bottom
-    }
-    const resize = new ResizeObserver(reveal)
-    resize.observe(grid)
-    if (viewport !== grid) resize.observe(viewport)
-    const changes = new MutationObserver((records) => {
-      // Updating a count or a waiting dot must not undo a user's scroll.
-      if (
-        records.some(
-          ({ target, type }) =>
-            target === grid || (type === 'attributes' && target.parentElement === grid),
-        )
-      )
-        reveal()
-    })
-    changes.observe(grid, {
-      childList: true,
-      subtree: true,
-      attributeFilter: ['class', 'aria-expanded'],
-    })
-    return () => {
-      resize.disconnect()
-      changes.disconnect()
-    }
-  }, [className])
-  return (
-    <div ref={ref} className={className} role="group" aria-label={label}>
-      {children}
-    </div>
-  )
-}
-
 export function ActivityBar({
   children,
   ...props
@@ -204,46 +119,6 @@ export function ActivityBar({
     >
       {children ?? <ProjectActivities />}
     </div>
-  )
-}
-
-function HandoffIndicator() {
-  const { total } = useProjectBlockers()
-  return total ? (
-    <span className="activity-handoff-dot" aria-hidden="true" title="本项目有交办待处理" />
-  ) : null
-}
-
-function ProjectActions({ settingsActive }: { settingsActive: boolean }) {
-  const { target, refresh, pending, label } = useProjectTools()
-  const switching = useFsStore((s) => !!s.switchingPath || s.loading || s.picking)
-  return (
-    <>
-      <ActivityButton
-        Icon={IconRefresh}
-        label="刷新"
-        title="重新读取项目，不拉取或推送"
-        disabled={pending || switching}
-        onClick={() => void refresh()}
-      />
-      <ProjectSyncButton
-        className="activity-bar-icon"
-        aria-label="同步"
-        title={'Git 同步 · ' + label}
-        disabled={switching}
-      >
-        <IconSync size={18} />
-        <span className="activity-bar-label">同步</span>
-      </ProjectSyncButton>
-      <ActivityButton
-        Icon={IconSettings}
-        label="设置"
-        title="项目设置"
-        active={settingsActive}
-        disabled={switching}
-        onClick={() => showWorkspaceHome(target.ref, 'user', 'workspace')}
-      />
-    </>
   )
 }
 
@@ -265,6 +140,11 @@ function ProjectActivities(): React.ReactElement {
   const personal = useDiaryNavigation((state) => state.personal)
   const layout =
     isPersonal && personal && personal.path === personalPath ? personal.layout : defaultSpace
+  const customPages =
+    isPersonal &&
+    layout !== defaultSpace &&
+    JSON.stringify(layout.pages) !== JSON.stringify(defaultSpace.pages)
+  const legacy = useUIStore((s) => s.capabilities.legacy)
   const pages: SpacePage[] = isPersonal
     ? layout.pages
     : [
@@ -287,11 +167,12 @@ function ProjectActivities(): React.ReactElement {
   const setActivePanel = useUIStore((s) => s.setActivePanel)
   const setAgentPanelMode = useUIStore((s) => s.setAgentPanelMode)
   const [scheduledRunCount, setScheduledRunCount] = useState(0)
-  const [workCounts, setWorkCounts] = useState<WorkModeCounts | null>(null)
+  const [work, setWork] = useState<{ root: string; items: WorkTaskListItemDto[]; error: boolean }>()
+  const [reload, retry] = useState(0)
 
   // 每个做法未完成 / 等你确认的件数；任务文件经 Studio 变化时刷新。
   useEffect(() => {
-    setWorkCounts(null)
+    setWork(undefined)
     if (activeRef.kind !== 'local') return
     let disposed = false
     let generation = 0
@@ -301,9 +182,16 @@ function ProjectActivities(): React.ReactElement {
         .list()
         .then((result) => {
           if (!disposed && requested === generation)
-            setWorkCounts(result.success && !result.warning ? countWorkByMode(result.data) : null)
+            setWork({
+              root: activeRef.path,
+              items: result.success ? result.data : [],
+              error: !result.success || !!result.warning,
+            })
         })
-        .catch(() => undefined)
+        .catch(() => {
+          if (!disposed && requested === generation)
+            setWork({ root: activeRef.path, items: [], error: true })
+        })
     }
     refresh()
     const unsubscribe = window.cclinkStudio.workTask.onChanged((root) => {
@@ -313,7 +201,7 @@ function ProjectActivities(): React.ReactElement {
       disposed = true
       unsubscribe()
     }
-  }, [activeRef])
+  }, [activeRef, reload])
 
   useEffect(() => {
     setScheduledRunCount(0)
@@ -346,7 +234,8 @@ function ProjectActivities(): React.ReactElement {
     }
   }, [activeRef])
 
-  const handleClick = (id: ActivityPanel): void => {
+  const handleClick = (id: ActivityPanel, fromMenu = false): void => {
+    if (fromMenu && id === activePanel && sidebarVisible && id !== 'workspace-home') return
     if (id === 'browser') {
       void toggleBrowserPanel()
       return
@@ -395,77 +284,61 @@ function ProjectActivities(): React.ReactElement {
     gridClass += ' project-grid standard-project-grid'
     if (!standard && activeRef.kind === 'local') gridClass += ' space-grid'
   }
-  const entries = hosting && (
-    <>
-      <button
-        type="button"
-        className={
-          'activity-bar-icon ' +
-          (nav &&
-          (activeTab?.type === 'workspace-apps' ||
-            activeTab?.type === 'workspace-frontend' ||
-            (activeTab?.type === 'browser' && isRegisteredSite(activeTab.initialUrl)))
-            ? 'active'
-            : '')
-        }
-        aria-label="应用"
-        title="项目应用"
-        onClick={() => openHosting(activeRef.path, 'apps')}
-      >
-        <ActivityProjectsIcon size={18} />
-        应用
-      </button>
-      <button
-        type="button"
-        className={
-          'activity-bar-icon ' + (nav && activeTab?.type === 'workspace-services' ? 'active' : '')
-        }
-        aria-label="后台"
-        title="后台管理"
-        onClick={() => openHosting(activeRef.path, 'services')}
-      >
-        {standard || custom ? <ActivityServicesIcon size={18} /> : <IconCube size={18} />}
-        后台
-        {customNav?.root === activeRef.path && customNav?.state.service?.running && (
-          <span className="hosting-running" aria-label="本项目清单服务运行中" />
-        )}
-      </button>
-    </>
+  const entries: Capability[] = []
+  const root = activeRef.kind === 'local' ? activeRef.path : undefined
+  const jobs = work && work.root === root ? work : undefined
+  const modes = useWorkCapabilities(
+    root,
+    jobs?.items ?? [],
+    WORK_MODE_ICONS,
+    handleClick,
+    workspaceType,
   )
-  const progressSelected = nav && activeTab?.type === 'workspace-progress'
-  const moreTools = TOOL_ENTRIES.filter(
-    (item) =>
-      (workspaceType !== 'diary' && activeRef.kind !== 'remote') || item.id !== 'scheduled-tasks',
-  )
-  const renderItem = ({ id, Icon, label, hint }: ActivityBarItem) => (
-    <ActivityButton
-      Icon={Icon}
-      label={label}
-      key={id}
-      active={activePanel === id}
-      onClick={() => handleClick(id)}
-      aria-pressed={activePanel === id}
-      title={hint ?? label}
-      contextId={id}
-    >
-      {id === 'handoffs' && <HandoffIndicator />}
-      {id === 'scheduled-tasks' && scheduledRunCount > 0 && (
-        <span
-          className="activity-bar-badge"
-          role="status"
-          aria-label={`${scheduledRunCount} 个任务排队或运行中`}
-        >
-          {scheduledRunCount > 99 ? '99+' : scheduledRunCount}
-        </span>
-      )}
-    </ActivityButton>
-  )
-  const renderDiaryPage = ({
+  const { total } = useProjectBlockers()
+  const panel = ({ id, Icon, label, hint }: ActivityBarItem): Capability => ({
+    id,
+    Icon,
+    label,
+    hint,
+    panel: true,
+    active: activePanel === id,
+    open: (fromMenu) => handleClick(id, fromMenu),
+  })
+  const hostingEntries: Capability[] = hosting
+    ? [
+        {
+          id: 'apps',
+          label: '应用',
+          Icon: ActivityProjectsIcon,
+          hint: '项目应用',
+          recommended: custom,
+          active:
+            nav &&
+            (activeTab?.type === 'workspace-apps' ||
+              activeTab?.type === 'workspace-frontend' ||
+              (activeTab?.type === 'browser' && isRegisteredSite(activeTab.initialUrl))),
+          open: () => openHosting(activeRef.path, 'apps'),
+        },
+        {
+          id: 'services',
+          label: '后台',
+          Icon: standard || custom ? ActivityServicesIcon : IconCube,
+          hint: '后台管理',
+          recommended: custom,
+          active: nav && activeTab?.type === 'workspace-services',
+          open: () => openHosting(activeRef.path, 'services'),
+          badge: customNav?.root === activeRef.path && customNav?.state.service?.running && (
+            <span className="hosting-running" aria-label="本项目清单服务运行中" />
+          ),
+        },
+      ]
+    : []
+  const diaryEntry = ({
     id: page,
     label: caption,
     short,
-  }: SpacePage | { id: '个性化'; label?: string; short?: string }) => {
-    if (page === '文件') return renderItem(FILE_ENTRY)
+  }: SpacePage | { id: '个性化'; label?: string; short?: string }): Capability => {
+    if (page === '文件') return panel(FILE_ENTRY)
     const icons = {
       今天: ActivityProjectsIcon,
       主页: IconHome,
@@ -492,159 +365,235 @@ function ProjectActivities(): React.ReactElement {
           activeTab?.type === 'workspace-home' &&
           !activeTab.settingsSection &&
           diaryPage === page
-    return (
-      <button
-        key={page}
-        aria-label={label}
-        title={hint ? syncIndicator.label : label}
-        aria-current={selected ? 'page' : undefined}
-        className={`activity-bar-icon ${selected ? 'active' : ''}`}
-        onClick={() => {
-          if (page === '个性化') {
-            showWorkspaceHome(activeRef, 'user', 'personalization')
-            return
-          }
-          if (page === 'Git' && isPersonal) return openDiarySync(activeRef)
-          useDiaryNavigation.getState().setPage(page)
-          if (page === '今天') handleClick('workspace-home')
-          else showWorkspaceHome(activeRef)
-        }}
-      >
-        <Icon size={18} />
-        {hint && <span className="ds-dot" aria-hidden="true" />}
-        {short ?? label}
-      </button>
+    return {
+      id: 'diary:' + page,
+      Icon,
+      label,
+      short,
+      active: selected,
+      locked: page === 'Git',
+      recommended:
+        !isPersonal ||
+        customPages ||
+        page === layout.home ||
+        ['今天', '日记', '计划'].includes(page),
+      hint: hint ? syncIndicator.label : label,
+      badge: hint ? <span className="ds-dot" aria-hidden="true" /> : undefined,
+      open: () => {
+        if (page === '个性化') return showWorkspaceHome(activeRef, 'user', 'personalization')
+        if (page === 'Git' && isPersonal) return openDiarySync(activeRef)
+        useDiaryNavigation.getState().setPage(page)
+        if (page === '今天') handleClick('workspace-home')
+        else showWorkspaceHome(activeRef)
+      },
+    }
+  }
+  const fixedCompany = workspaceType === 'company' && !hosting && activeRef.kind === 'local'
+  const { target, refresh, pending, label: syncLabel } = useProjectTools()
+  const switching = useFsStore((s) => !!s.switchingPath || s.loading || s.picking)
+  if (workspaceType === 'diary') {
+    entries.push(...hostingEntries, ...pages.map(diaryEntry))
+  } else {
+    entries.push({
+      id: 'workspace-home',
+      label: '项目首页',
+      short: '首页',
+      Icon: projectTools ? ActivityHomeIcon : ActivityProjectsIcon,
+      active: homeSelected,
+      open: () => handleClick('workspace-home'),
+    })
+    if (projectTools || (fixedCompany && !legacy)) entries.push(panel(FILE_ENTRY))
+    else entries.push(...hostingEntries)
+    if (activeRef.kind !== 'global')
+      entries.push({
+        id: 'progress',
+        label: '进度',
+        recommended: !fixedCompany,
+        Icon: IconHistory,
+        hint:
+          activeRef.kind === 'remote'
+            ? '从项目首页查看研发进度'
+            : '进度：项目日志里每件事的目标、进展和计划',
+        active: nav && activeTab?.type === 'workspace-progress',
+        open: () => showWorkspaceHome(activeRef, 'user', 'progress'),
+      })
+  }
+  if (projectTools)
+    entries.push(
+      {
+        id: 'refresh',
+        label: '刷新',
+        Icon: IconRefresh,
+        locked: true,
+        hint: '重新读取项目，不拉取或推送',
+        reason: pending || switching ? '项目正在处理' : undefined,
+        open: () => void refresh(),
+      },
+      {
+        id: 'sync',
+        label: '同步',
+        Icon: IconSync,
+        locked: true,
+        open: () => {},
+        direct: (
+          <ProjectSyncButton
+            key="sync"
+            data-capability="sync"
+            className="activity-bar-icon"
+            aria-label="同步"
+            title={'Git 同步 · ' + syncLabel}
+            disabled={switching}
+          >
+            <IconSync size={18} />
+            <span className="activity-bar-label">同步</span>
+          </ProjectSyncButton>
+        ),
+      },
+      {
+        id: 'settings',
+        label: '设置',
+        Icon: IconSettings,
+        locked: true,
+        hint: '项目设置',
+        active: activeTab?.type === 'settings' && activeTab.settingsSection === 'workspace',
+        reason: switching ? '正在切换项目' : undefined,
+        open: () => showWorkspaceHome(target.ref, 'user', 'workspace'),
+      },
+    )
+  for (const item of COMMON_ENTRIES)
+    entries.push({
+      ...panel(item),
+      locked: true,
+      hint:
+        activeRef.kind === 'remote'
+          ? item.id === 'bots'
+            ? '远程项目暂不支持运行本地 Bot'
+            : '远程项目暂不支持运行本地交办'
+          : undefined,
+      badge:
+        item.id === 'handoffs' && total > 0 ? (
+          <span className="activity-handoff-dot" aria-hidden="true" title="本项目有交办待处理" />
+        ) : undefined,
+    })
+  if (projectTools)
+    entries.push(
+      {
+        id: 'conversations',
+        label: '会话',
+        Icon: IconConversation,
+        open: () => void runProjectCommand('agent.showConversations'),
+      },
+      {
+        id: 'new-terminal',
+        label: '终端',
+        Icon: ActivityTerminalIcon,
+        hint: '新建项目终端',
+        reason: terminalReason,
+        open: () => void runProjectCommand('terminal.newTab'),
+      },
+    )
+  if (!projectTools && workspaceType !== 'diary' && !(fixedCompany && !legacy))
+    entries.push(panel(FILE_ENTRY))
+  entries.push({
+    ...panel({ id: 'browser', Icon: ActivityBrowserIcon, label: '浏览器' }),
+    recommended: !fixedCompany,
+  })
+  if (projectTools) entries.push(...hostingEntries)
+  if (workspaceType === 'diary' && isPersonal) entries.push(diaryEntry({ id: '个性化' }))
+  if (!legacy && workspaceType === 'electronics') {
+    modes.sort(
+      (a, b) =>
+        Number(b.id === 'product-shape' || b.id === 'production') -
+        Number(a.id === 'product-shape' || a.id === 'production'),
     )
   }
+  if (!fixedCompany || legacy) entries.push(...modes)
+  if (workspaceType === 'company') {
+    for (const [section, label, short, Icon] of [
+      ['projects', '业务项目', '项目', IconList],
+      ['promote', '推广', '推广', IconSend],
+      ['customers', '客户与售后', '客户', IconUser],
+      ['finance', '公司账目', '账目', IconDollar],
+    ] as const) {
+      const current = activeTab?.companyWorkspace?.section
+      const selected =
+        nav &&
+        (activeTab?.type === 'company-accounts'
+          ? section === 'finance'
+          : activeTab?.type === 'article-publishing'
+            ? section === 'promote'
+            : activeTab?.type === 'company-workspace' &&
+              (current === 'operations' ? 'promote' : current) === section)
+      entries.push({
+        id: 'company:' + section,
+        label,
+        short,
+        Icon,
+        active: selected,
+        open: () => openCompanyWorkspace(section),
+      })
+    }
+  }
+  if (fixedCompany && !legacy)
+    entries.push(
+      ...modes.map((item) => (item.id === 'writing' ? { ...item, recommended: false } : item)),
+    )
+  if (activeRef.kind === 'remote') {
+    for (const [id, label, Icon] of [
+      ['product-shape', '结构设计', ActivityStructureIcon],
+      ['services', '后台', ActivityServicesIcon],
+      ['scheduled-tasks', '定时调度', ActivityScheduledTasksIcon],
+    ] as const)
+      entries.push({
+        id,
+        label,
+        Icon,
+        reason: '需要本地项目',
+        legacy: false,
+        recommended: false,
+        open: () => {},
+      })
+  }
+  for (const item of TOOL_ENTRIES) {
+    if ((workspaceType === 'diary' || activeRef.kind === 'remote') && item.id === 'scheduled-tasks')
+      continue
+    entries.push({
+      ...panel(item),
+      legacy: false,
+      recommended: false,
+      badge:
+        item.id === 'scheduled-tasks' && scheduledRunCount > 0 ? (
+          <span
+            className="activity-bar-badge"
+            role="status"
+            aria-label={scheduledRunCount + ' 个任务排队或运行中'}
+          >
+            {scheduledRunCount > 99 ? '99+' : scheduledRunCount}
+          </span>
+        ) : undefined,
+    })
+  }
+  if (root)
+    entries.push({
+      ...panel({ id: 'longterm', label: '周期值守', Icon: IconClock }),
+      legacy: false,
+      recommended: false,
+    })
   const showPlans =
     workspaceType === 'diary' && diaryPage === '计划' && homeSelected && sidebarVisible
   return (
     <>
       <div className="activity-bar-main">
-        <ActivityGrid className={gridClass}>
-          {workspaceType === 'diary' ? (
-            <>
-              {entries}
-              {pages.map(renderDiaryPage)}
-            </>
-          ) : (
-            <>
-              <button
-                className={`activity-bar-icon ${homeSelected ? 'active' : ''}`}
-                aria-label="项目首页"
-                title="项目首页"
-                aria-current={homeSelected ? 'page' : undefined}
-                onClick={() => {
-                  handleClick('workspace-home')
-                }}
-              >
-                {projectTools ? <ActivityHomeIcon size={18} /> : <ActivityProjectsIcon size={18} />}
-                首页
-              </button>
-              {projectTools ? renderItem(FILE_ENTRY) : entries}
-              {activeRef.kind !== 'global' && (
-                <button
-                  className={`activity-bar-icon ${progressSelected ? 'active' : ''}`}
-                  aria-label="进度"
-                  aria-current={progressSelected ? 'page' : undefined}
-                  title={
-                    activeRef.kind === 'remote'
-                      ? '从项目首页查看研发进度'
-                      : '进度：项目日志里每件事的目标、进展和计划'
-                  }
-                  onClick={() => {
-                    showWorkspaceHome(activeRef, 'user', 'progress')
-                  }}
-                >
-                  <IconHistory size={18} />
-                  进度
-                </button>
-              )}
-            </>
-          )}
-          {projectTools && (
-            <ProjectActions
-              settingsActive={
-                activeTab?.type === 'settings' && activeTab.settingsSection === 'workspace'
-              }
-            />
-          )}
-          {COMMON_ENTRIES.map(renderItem)}
-          {projectTools && (
-            <>
-              <ActivityButton
-                Icon={IconConversation}
-                label="会话"
-                onClick={() => void runProjectCommand('agent.showConversations')}
-              />
-              <ActivityButton
-                Icon={ActivityTerminalIcon}
-                label="终端"
-                title={terminalReason ?? '新建项目终端'}
-                disabled={!!terminalReason}
-                onClick={() => void runProjectCommand('terminal.newTab')}
-              />
-            </>
-          )}
-          {!projectTools && workspaceType !== 'diary' && renderItem(FILE_ENTRY)}
-          {renderItem({ id: 'browser', Icon: ActivityBrowserIcon, label: '浏览器' })}
-          {projectTools && entries}
-          {workspaceType === 'diary' && isPersonal && renderDiaryPage({ id: '个性化' })}
-          {activeRef.kind === 'local' && (
-            <ProjectModeGrid
-              key={activeRef.path}
-              root={activeRef.path}
-              counts={workCounts}
-              icons={WORK_MODE_ICONS}
-              onSelect={handleClick}
-            />
-          )}
-          <ActivityMore active={moreTools.some((item) => item.id === activePanel)}>
-            {moreTools.map(renderItem)}
-            {activeRef.kind === 'remote' && (
-              <p className="remote-tools-note">应用、后台、工作模式和定时调度需要本地项目。</p>
-            )}
-          </ActivityMore>
-        </ActivityGrid>
-        {workspaceType === 'company' && (
-          <div className="activity-grid company-grid" role="group" aria-label="公司经营">
-            {(
-              [
-                ['projects', '业务项目', IconList],
-                ['promote', '推广', IconSend],
-                ['customers', '客户与售后', IconUser],
-                ['finance', '公司账目', IconDollar],
-              ] as const
-            ).map(([section, label, Icon]) => {
-              const current = activeTab?.companyWorkspace?.section
-              const selected =
-                nav &&
-                (activeTab?.type === 'company-accounts'
-                  ? section === 'finance'
-                  : activeTab?.type === 'article-publishing'
-                    ? section === 'promote'
-                    : activeTab?.type === 'company-workspace' &&
-                      (current === 'operations' ? 'promote' : current) === section)
-              return (
-                <button
-                  key={section}
-                  aria-label={label}
-                  title={label}
-                  aria-pressed={selected}
-                  className={`activity-bar-icon ${selected ? 'active' : ''}`}
-                  onClick={() => openCompanyWorkspace(section)}
-                >
-                  <Icon size={18} />
-                  {
-                    { projects: '项目', promote: '推广', customers: '客户', finance: '账目' }[
-                      section
-                    ]
-                  }
-                </button>
-              )
-            })}
-          </div>
-        )}
+        <CapabilityGrid
+          key={workspaceRefKey(activeRef)}
+          entries={entries}
+          root={root}
+          note={
+            activeRef.kind === 'remote' ? '应用、后台、工作模式和定时调度需要本地项目。' : undefined
+          }
+          className={gridClass}
+          retry={jobs?.error ? () => retry((n) => n + 1) : undefined}
+        />
       </div>
       {showPlans && activeRef.kind === 'local' && <PlanSidebarSlot workspace={activeRef.path} />}
       {workspaceType === 'diary' && (!isPersonal || layout.calendar) && sidebarVisible && nav && (

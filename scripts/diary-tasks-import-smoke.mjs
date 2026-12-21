@@ -1,4 +1,5 @@
 // Real Electron: one-click import of an earlier project's diary tasks and duplicate cleanup.
+import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { makeRoot, makeHome, writeDiary, firstUse, shots } from './diary-acceptance-lib.mjs'
@@ -34,6 +35,7 @@ try {
   const page = await s.launch()
   page.on('dialog', (d) => void d.accept())
   space = await firstUse(s, { importFrom: history })
+  await pinSidebarEntries(s.page, '定时整理')
   // The earlier project, opened once so Studio knows it, with two diary tasks and one unrelated.
   await s.pickDirectory(oldProject)
   await page.locator('.app-topbar-open-project').first().click()

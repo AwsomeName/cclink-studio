@@ -1,5 +1,6 @@
 // Real Electron + real local Codex: today's draft run does not complete (interrupted by quitting,
 // handled like a failure); the first visit to Today afterwards starts generation automatically.
+import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { rename } from 'node:fs/promises'
@@ -17,6 +18,7 @@ try {
   const page = await s.launch()
   page.on('dialog', (d) => void d.accept())
   const project = await firstUse(s)
+  await pinSidebarEntries(s.page, '定时整理')
   await page.getByRole('article', { name: '今天的日记' }).waitFor()
   await page
     .locator('.workspace-sidebar-shell')

@@ -21,8 +21,8 @@ const button = (label: string) =>
   document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
 const popupButton = (name: string) =>
   document.querySelector<HTMLButtonElement>(`.activity-popup button[aria-label="${name}"]`)!
-const checkbox = (name: string) =>
-  document.querySelector<HTMLInputElement>(`.activity-popup input[aria-label="在顶部显示${name}"]`)!
+const pin = (name: string) =>
+  document.querySelector<HTMLButtonElement>(`.activity-popup .cap-pin[aria-label$="：${name}"]`)!
 const click = (el: HTMLElement) => act(() => el.click())
 beforeEach(() => {
   scheduledCount = 1
@@ -42,8 +42,8 @@ beforeEach(() => {
       list: async () => ({
         success: true,
         data: [
-          { mode: 'publishing', status: 'waiting' },
-          { mode: 'board-check', status: 'waiting' },
+          { path: 'article', title: '文章', mode: 'publishing', status: 'waiting' },
+          { path: 'board', title: '电路板', mode: 'board-check', status: 'waiting' },
         ],
       }),
       onChanged: () => () => {},
@@ -60,6 +60,7 @@ beforeEach(() => {
     activePanel: 'workspace-home',
     sidebarVisible: true,
     leftSessionsExpanded: true,
+    capabilities: { legacy: true, order: [], visible: [], hidden: [] },
     hiddenWorkModes: [],
   })
 })
@@ -101,18 +102,20 @@ describe('ActivityBar', () => {
       const grid = container.querySelector('.space-grid')!
       expect(container.querySelector('.activity-tools-row')).toBeNull()
       expect(button('工作模式')).toBeNull()
-      for (const name of ['写作', '文章发布', '视频创作', '结构设计', '模式', '更多'])
+      for (const name of ['写作', '文章发布', '视频创作', '结构设计', '全部'])
         expect(button(name).parentElement).toBe(grid)
       expect(
-        container.querySelector(type === 'diary' ? '.activity-calendar' : '.company-grid'),
+        container.querySelector(
+          type === 'diary' ? '.activity-calendar' : '[aria-label="业务项目"]',
+        ),
       ).not.toBeNull()
       click(button('文章发布'))
-      click(button('模式'))
-      click(checkbox('文章发布'))
+      click(button('全部'))
+      click(pin('文章发布'))
       expect(grid.querySelector('[aria-label="文章发布"]')).toBeNull()
-      expect(button('模式').getAttribute('aria-pressed')).toBe('true')
-      expect(button('模式').querySelector('[role=status]')).not.toBeNull()
-      click(checkbox('文章发布'))
+      expect(button('全部').getAttribute('aria-pressed')).toBe('true')
+      expect(button('全部').querySelector('[role=status]')).not.toBeNull()
+      click(pin('文章发布'))
       expect(button('文章发布').getAttribute('aria-pressed')).toBe('true')
     } finally {
       act(() => {
@@ -122,6 +125,44 @@ describe('ActivityBar', () => {
     }
   })
 
+  it('retains failed layout changes, retries in place and ignores stale retries', async () => {
+    const setSection = vi
+      .fn()
+      .mockRejectedValueOnce(Error('只读'))
+      .mockResolvedValue({ success: true })
+    const show = vi.spyOn(useToastStore.getState(), 'show').mockImplementation(() => {})
+    Object.assign(window.cclinkStudio, { workspaceState: { setSection } })
+    useUIStore.getState().pinCapability('files', false)
+    await vi.waitFor(() =>
+      expect(show).toHaveBeenCalledWith(
+        expect.stringContaining('布局未保存'),
+        'error',
+        expect.anything(),
+      ),
+    )
+    const retry = show.mock.calls[0][2]!.action!
+    expect(useUIStore.getState().capabilities.hidden).toEqual(['files'])
+    await retry.run()
+    await vi.waitFor(() => expect(setSection).toHaveBeenCalledTimes(2))
+    expect(setSection.mock.calls[1][2].capabilities.hidden).toEqual(['files'])
+    useWorkspaceStore.setState({ activeWorkspaceRef: localWorkspaceRef('/another') })
+    await retry.run()
+    expect(setSection).toHaveBeenCalledTimes(2)
+  })
+  it('does not present a read failure as an empty waiting list', async () => {
+    vi.spyOn(window.cclinkStudio.workTask, 'list').mockResolvedValueOnce({
+      success: false,
+      error: '读取中断',
+    })
+    await act(async () => root.render(<ActivityBar />))
+    expect(button('全部').querySelector('.cap-error')).not.toBeNull()
+    click(button('全部'))
+    const retry = document.querySelector<HTMLButtonElement>('.cap-alerts button')!
+    expect(retry.textContent).toBe('重试')
+    await act(async () => retry.click())
+    expect(button('全部').querySelector('.cap-error')).toBeNull()
+    expect(document.querySelector('.cap-alerts')?.textContent).toContain('电路板')
+  })
   it('keeps the project homepage and modes when a custom app is live', async () => {
     const { settingsSnapshot } = useWorkspaceStore.getState()
     const { current } = useCustomNavigation.getState()
@@ -178,15 +219,14 @@ describe('ActivityBar', () => {
         '文章发布',
         '视频创作',
         '结构设计',
-        '模式',
-        '更多',
+        '全部',
       ])
       expect(container.querySelector('.activity-tools-row')).toBeNull()
       click(button('写作'))
-      click(button('模式'))
-      click(checkbox('写作'))
+      click(button('全部'))
+      click(pin('写作'))
       expect(labels()).not.toContain('写作')
-      expect(button('模式').getAttribute('aria-pressed')).toBe('true')
+      expect(button('全部').getAttribute('aria-pressed')).toBe('true')
       click(popupButton('写作'))
       expect(useUIStore.getState().activePanel).toBe('writing')
       act(() => useWorkspaceStore.setState({ settingsSnapshot }))
@@ -279,14 +319,15 @@ describe('ActivityBar', () => {
       '文章发布',
       '视频创作',
       '结构设计',
-      '模式',
-      '更多',
+      '全部',
     ])
     expect(button('交办').querySelector('[role=status]')).toBeNull()
     expect(button('文章发布').querySelector('[role=status]')?.getAttribute('aria-label')).toContain(
       '1 件等你确认',
     )
-    expect(button('模式').querySelector('[role=status]')).toBeNull()
+    expect(button('全部').querySelector('[role=status]')?.getAttribute('aria-label')).toContain(
+      '1 件等你确认',
+    )
     click(button('文章发布'))
     expect(button('文章发布').classList.contains('active')).toBe(true)
     expect(document.querySelector('.activity-popup')).toBeNull()
@@ -297,59 +338,60 @@ describe('ActivityBar', () => {
       activePanel: 'workspace-home',
     })
     expect(useTabStore.getState().activeTabId).toBe(tab)
-    click(button('更多'))
+    click(button('全部'))
     expect(button('定时调度').querySelector('[role=status]')?.getAttribute('aria-label')).toBe(
       '1 个任务排队或运行中',
     )
-    for (const label of ['网页事务', '浏览器'])
-      expect(document.querySelector(`.activity-popup [aria-label="${label}"]`)).toBeNull()
+    expect(popupButton('网页事务')).toBeNull()
+    expect(popupButton('浏览器')).toBeTruthy()
     for (const label of ['终端记录', '数据源', '网站与账号']) expect(button(label)).toBeTruthy()
   })
   it('hides entries without changing the selected work and lets hidden modes open temporarily', async () => {
     await act(async () => root.render(<ActivityBar />))
     click(button('写作'))
-    click(button('模式'))
-    click(checkbox('写作'))
-    click(checkbox('文章发布'))
+    click(button('全部'))
+    click(pin('写作'))
+    click(pin('文章发布'))
     expect(container.querySelector('button[aria-label="写作"]')).toBeNull()
     expect(useUIStore.getState().activePanel).toBe('writing')
-    expect(button('模式').getAttribute('aria-pressed')).toBe('true')
-    expect(button('模式').querySelector('[role=status]')?.getAttribute('aria-label')).toContain(
-      '1 件等你确认',
+    expect(button('全部').getAttribute('aria-pressed')).toBe('true')
+    expect(button('全部').querySelector('[role=status]')?.getAttribute('aria-label')).toContain(
+      '2 件等你确认',
     )
     click(popupButton('文章发布'))
     expect(useUIStore.getState().activePanel).toBe('article-publishing')
     expect(useUIStore.getState().hiddenWorkModes).toEqual(['writing', 'article-publishing'])
     expect(document.querySelector('.activity-popup')).toBeNull()
-    click(button('模式'))
-    const [hide, show] = document.querySelectorAll<HTMLButtonElement>(
-      '.project-mode-heading button',
-    )
-    click(hide)
-    expect(container.querySelectorAll('.project-grid button')).toHaveLength(15)
-    click(show)
-    expect(container.querySelectorAll('.project-grid button')).toHaveLength(19)
-    expect(button('模式').querySelector('[role=status]')).toBeNull()
+    click(button('全部'))
+    click(document.querySelector<HTMLButtonElement>('.cap-directory footer button')!)
+    expect(container.querySelectorAll('.project-grid button')).toHaveLength(13)
+    expect(button('全部').getAttribute('aria-pressed')).toBe('true')
+    expect(pin('交办')).toBeNull()
+    expect(pin('Bot')).toBeNull()
+    click(pin('文章发布'))
     expect(button('文章发布').getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('keeps legacy panels and their badges out of the menu, even after restoring a project', async () => {
+  it('keeps legacy panels reachable after restoring a project', async () => {
     const previous = useUIStore.getState()
     try {
-      useUIStore.setState({ activePanel: 'production', hiddenWorkModes: ['production', 'writing'] })
+      previous.hydrateFromWorkspaceState({
+        activePanel: 'production',
+        hiddenWorkModes: ['production', 'writing'],
+      })
       await act(async () => root.render(<ActivityBar />))
       expect(
         button('文章发布').querySelector('[role=status]')?.getAttribute('aria-label'),
       ).toContain('1 件等你确认')
-      click(button('模式'))
-      expect(button('周期值守')).toBeNull()
-      expect(button('硬件生产')).toBeNull()
+      click(button('全部'))
+      expect(popupButton('周期值守')).toBeTruthy()
+      expect(popupButton('硬件生产')).toBeTruthy()
       expect(button('产品设计')).toBeNull()
-      expect(checkbox('写作').checked).toBe(false)
+      expect(pin('写作').getAttribute('aria-pressed')).toBe('false')
       click(popupButton('结构设计'))
       expect(useUIStore.getState().activePanel).toBe('product-shape')
       act(() => useUIStore.setState({ activePanel: 'longterm' }))
-      expect(button('模式')).toBeTruthy()
+      expect(button('全部')).toBeTruthy()
     } finally {
       act(() => useUIStore.setState(previous))
     }
@@ -375,9 +417,9 @@ describe('ActivityBar', () => {
         expect(selected()).toEqual([label])
         click(button('结构设计'))
         expect(selected()).toEqual(['结构设计'])
-        click(button('模式'))
-        click(checkbox('结构设计'))
-        expect(selected()).toEqual(['模式'])
+        click(button('全部'))
+        click(pin('结构设计'))
+        expect(selected()).toEqual(['全部'])
       } finally {
         act(() => useTabStore.setState({ tabs: previous.tabs, activeTabId: previous.activeTabId }))
       }
@@ -407,23 +449,20 @@ describe('ActivityBar', () => {
   )
   it('returns keyboard focus to the work mode row after Escape', async () => {
     await act(async () => root.render(<ActivityBar />))
-    const trigger = button('模式')
+    const trigger = button('全部')
     const press = (target: HTMLElement, key: string) =>
       act(() => {
         target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
       })
     press(trigger, 'ArrowDown')
     await act(() => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve())))
-    expect(document.activeElement).toBe(popupButton('写作'))
-    for (const item of document.querySelectorAll<HTMLElement>(
-      '.activity-popup button, .activity-popup input',
-    ))
-      item.checkVisibility = () => true
-    press(popupButton('写作'), 'ArrowDown')
-    expect(document.activeElement).toBe(checkbox('写作'))
-    press(checkbox('写作'), 'ArrowDown')
-    expect(document.activeElement).toBe(popupButton('文章发布'))
-    press(popupButton('文章发布'), 'Escape')
+    const input = document.querySelector<HTMLInputElement>('.cap-directory input')!
+    expect(document.activeElement).toBe(input)
+    press(input, 'ArrowDown')
+    expect(document.activeElement).toBe(popupButton('项目首页'))
+    press(popupButton('项目首页'), 'ArrowDown')
+    expect(document.activeElement).toBe(popupButton('文件'))
+    press(popupButton('文件'), 'Escape')
     expect(document.activeElement).toBe(trigger)
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
   })
@@ -439,7 +478,7 @@ describe('ActivityBar', () => {
     async (count) => {
       scheduledCount = count
       await act(async () => root.render(<ActivityBar />))
-      click(button('更多'))
+      click(button('全部'))
       const badge = button('定时调度').querySelector('[role=status]')
       if (!count) expect(badge).toBeNull()
       else {

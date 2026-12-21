@@ -274,7 +274,7 @@ try {
     .locator('.activity-grid')
     .getByRole('button', { name: '浏览器', exact: true })
     .waitFor()
-  await page.locator('.activity-more').click()
+  await page.locator('.activity-all').click()
   await page
     .locator('.activity-popup')
     .getByRole('button', { name: '终端记录', exact: true })
@@ -337,7 +337,7 @@ try {
     .locator('.activity-grid')
     .getByRole('button', { name: '浏览器', exact: true })
     .waitFor()
-  await page.locator('.activity-more').click()
+  await page.locator('.activity-all').click()
   await page
     .locator('.activity-popup')
     .getByRole('button', { name: '终端记录', exact: true })
@@ -469,7 +469,7 @@ try {
   await page.locator('.settings-nav').getByText('CodexHost', { exact: true }).click()
   await page.getByRole('heading', { name: 'CodexHost', exact: true }).waitFor()
   await leaveStudioSettings()
-  await page.locator('.activity-more').click()
+  await page.locator('.activity-all').click()
   await page.getByRole('button', { name: '数据源', exact: true }).click()
   await page.getByRole('button', { name: '管理数据源连接 →', exact: true }).waitFor()
   assert.equal(

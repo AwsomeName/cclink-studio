@@ -1,6 +1,7 @@
 // Real Electron: My Space 事务 page (docs/design/my-space-affairs-2026-11-27/mockup-v3.html).
 // Isolated home/profile and simulated diaries; nothing touches the real My Space.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/diary-affairs-smoke.mjs
+import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -141,6 +142,7 @@ async function seedDraftRun(spaceRoot) {
 try {
   await s.launch()
   const space = await firstUse(s, { importFrom: project })
+  await pinSidebarEntries(s.page, '事务')
   await s.close()
   await seedDraftRun(space)
   const page = await s.launch()

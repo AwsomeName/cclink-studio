@@ -20,7 +20,7 @@ import {
   useDiaryState,
   useDiaryDirtyTab,
   refreshDiarySyncStatus,
-} from './diary-sync-store'
+} from './diary-sync-controller'
 import './diary-sync.css'
 
 function ConflictReview({ path, snapshot }: { path: string; snapshot: GitTransferSnapshot }) {

@@ -586,28 +586,29 @@ async function main() {
           '会话',
           '终端',
           '浏览器',
-          '应用',
-          '后台',
           '写作',
-          '文章发布',
-          '视频创作',
-          '结构设计',
-          '模式',
-          '更多',
+          '全部',
         ]),
       'navigation grid order: ' + labels,
     )
-    for (const [trigger, expected] of [
-      ['.activity-mode', ['写作', '文章发布', '视频创作', '结构设计', '新建工作模式']],
-      ['.activity-more', ['终端记录', '网站与账号', '定时调度', '数据源']],
-    ]) {
-      await bar.locator(trigger).click()
-      const items = await page
-        .locator('.activity-popup button[aria-label]')
-        .evaluateAll((buttons) => buttons.map((el) => el.getAttribute('aria-label')))
-      assert(JSON.stringify(items) === JSON.stringify(expected), 'popup contents: ' + items)
-      await page.keyboard.press('Escape')
-    }
+    await bar.locator('.activity-all').click()
+    const directory = page.locator('.cap-directory')
+    for (const name of [
+      '应用',
+      '后台',
+      '写作',
+      '文章发布',
+      '视频创作',
+      '结构设计',
+      '硬件生产',
+      '新建能力',
+      '终端记录',
+      '网站与账号',
+      '定时调度',
+      '数据源',
+    ])
+      await directory.getByRole('button', { name, exact: true }).waitFor()
+    await page.keyboard.press('Escape')
     const width = await page.evaluate(() => {
       return {
         actual: document.querySelector('.activity-bar').getBoundingClientRect().width,

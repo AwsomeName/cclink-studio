@@ -1,6 +1,6 @@
 # CCLink Studio
 
-**把文件、网页、文档和 Agent 放在同一个桌面工作空间。**
+**以项目为中心，和 AI 在同一个本地工作台里完成工作。**
 
 [![GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/AwsomeName/cclink-studio)
@@ -69,8 +69,9 @@ KiCad 工程可以直接在 Studio 里编辑：画原理图、摆放和布线、
 | 场景 | 你可以做的事 |
 | --- | --- |
 | 把事情交给 Bot | 在项目里新建 Bot，约定目标和完成条件后由它持续推进，卡住时再找你；目前自动执行只支持调研类。[Bot 与交办](docs/features/ai-employees.md) |
-| 按工作模式做事 | 写作、板子检查、文章发布、零件修改、视频生成等短工作，以及长期任务。[工作模式](docs/features/work-modes.md) |
-| 管理个人与公司资料 | “我的空间”和“我的公司”两个固定入口，资料可同步到你的 GitHub 私有仓库。[固定入口](docs/features/personal-company-spaces-product-design.md) · [项目同步](docs/features/project-sync-product-design.md) |
+| 选择项目能力 | 点左上角「全部」查找并打开能力，固定常用项、调整顺序。交办和 Bot 保留直达入口。本地项目可新建逐条评审或供应商比选。[左侧导航](docs/features/unified-left-navigation.md) · [自定义工作模式](docs/features/custom-work-modes.md) |
+| 继续已有工作 | 从项目找回工作和成果。硬件生产和周期值守可从「全部」或命令面板打开。[工作模式与任务文件](docs/features/work-modes.md) |
+| 管理个人、公司和项目资料 | 从「我的空间」「我的公司」处理日常资料，从「项目管理」只读查看已连接的研发汇总。[个人与公司](docs/features/personal-company-spaces-product-design.md) · [项目管理](docs/design/project-management-2026-12-16/README.md) · [项目同步](docs/features/project-sync-product-design.md) |
 | 查看模型用量 | 查看已观测的调用与 Token 用量，按工作空间、类别和模型分析。[模型用量](docs/features/model-usage.md) |
 | 连接自己的设备与数据 | 连接 USB / Wi-Fi ADB Android 真机，或只读查询用户配置的数据源。[Android](docs/features/agent-device.md) · [数据源](docs/features/data-sources.md) |
 | 继续远程工作 | 按需登录 CCLink，连接已配对的远程 Agent，使用远程文件、会话和 Terminal；本地工作台独立可用。 |

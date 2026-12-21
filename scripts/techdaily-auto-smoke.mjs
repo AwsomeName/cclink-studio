@@ -11,6 +11,7 @@
 //
 //   pnpm exec electron-vite build --outDir .cache/techdaily-build
 //   DIARY_BUILD=.cache/techdaily-build node scripts/techdaily-auto-smoke.mjs
+import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -72,6 +73,7 @@ const expectNoNewRun = async (previousRunId) => {
 try {
   let page = await s.launch()
   const space = await firstUse(s)
+  await pinSidebarEntries(s.page, '科技日报')
 
   // 0. Default on: no 设置.yaml, no click; today's time (06:10) has passed → catch-up.
   let view = await openToday(page)

@@ -8,7 +8,7 @@ import {
 } from './project-sync-view-state'
 import { CopyRepository } from './SyncRepository'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
-import { useDiaryState, verifyDiaryLocation } from '../workspace-open/diary-sync-store'
+import { useDiaryState, verifyDiaryLocation } from '../workspace-open/diary-sync-controller'
 import { syncLocation } from '../workspace-open/diary-sync-state'
 import { openDiarySync } from '../workspace-open/open-diary-sync'
 

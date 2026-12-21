@@ -48,7 +48,7 @@ export async function runActivityCountSmoke({ evidenceDir, workspaceRoot, rootDi
   try {
     const page = await fixture.firstWindow()
     await page.locator('.activity-bar').waitFor()
-    await page.locator('.activity-more').click()
+    await page.locator('.activity-all').click()
     const badge = page.locator('.activity-bar-badge')
     if (await badge.count()) throw new Error('Counter must initially be hidden')
     const started = await page.evaluate(async (workspacePath) => {

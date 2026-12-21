@@ -1,0 +1,3631 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CCLink Studio · 项目能力 · 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --bg: #1e1e1e;
+      --line: #343537;
+      --muted: #96999e;
+      --side: 320px;
+      --accent: #2b9eef;
+      --right: 350px;
+      --amber: #e5a93c;
+    }
+    body {
+      margin: 0;
+      color: #d3d4d5;
+      background: var(--bg);
+      font:
+        12px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+      overflow: hidden;
+    }
+    button,
+    input,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+      border: none;
+      background: none;
+      padding: 0;
+    }
+    button {
+      cursor: pointer;
+      display: inline-flex;
+      justify-content: center;
+      align-items: center;
+      gap: 5px;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+    button:hover {
+      background: #ffffff0f;
+      color: #fff;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible {
+      outline: 1px solid var(--accent);
+      outline-offset: -1px;
+    }
+    svg {
+      display: block;
+      flex: none;
+    }
+    .ico {
+      width: 26px;
+      height: 26px;
+      color: #aaaeb4;
+    }
+    small,
+    .muted {
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .flex,
+    .bar,
+    .toolbar,
+    .session,
+    .tree,
+    .sect,
+    .tab,
+    .bubblehead,
+    .status,
+    .top,
+    .tools,
+    .dock,
+    .heading {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .truncate {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    #app {
+      display: grid;
+      height: 100dvh;
+      grid-template-rows: 50px minmax(0, 1fr) 26px;
+    }
+    .top {
+      background: linear-gradient(#21242a, #1b1f24);
+      padding: 0 12px 0 4px;
+      border-bottom: 1px solid #2a2f35;
+      gap: 10px;
+    }
+    .dock {
+      background: #14181d;
+      padding: 2px 4px;
+      gap: 2px;
+      border-radius: 9px;
+      height: 31px;
+    }
+    .dock button,
+    .top > button {
+      height: 26px;
+      padding: 0 7px;
+      color: #b7bbc0;
+    }
+    .dock .current {
+      background: #2e3237;
+      color: white;
+      font-weight: 600;
+      position: relative;
+    }
+    .dock .current:after {
+      content: '';
+      position: absolute;
+      height: 2px;
+      bottom: -1px;
+      background: var(--accent);
+      left: 9px;
+      right: 9px;
+    }
+    .top .chosen {
+      color: #e2efff;
+      background: #1e2b3e;
+      box-shadow: inset 0 0 0 1px #334358;
+    }
+    .top .chosen svg {
+      color: #71baf9;
+    }
+    .top .account {
+      background: #ffffff08;
+      border: 1px solid #ffffff0e;
+      padding: 0 10px;
+      border-radius: 7px;
+    }
+    #workspace {
+      display: grid;
+      grid-template-columns: var(--side) minmax(0, 1fr) var(--right);
+      min-height: 0;
+      position: relative;
+    }
+    #workspace.nochat {
+      --right: 0px;
+    }
+    #workspace.nochat #right {
+      display: none;
+    }
+    #workspace.noside {
+      grid-template-columns: 0 minmax(0, 1fr) var(--right);
+    }
+    #workspace.noside aside,
+    #workspace.noside #drag {
+      visibility: hidden;
+    }
+    aside {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+      background: #252526;
+      box-shadow: inset -1px 0 #333;
+    }
+    #drag {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: calc(var(--side) - 3px);
+      width: 6px;
+      cursor: col-resize;
+      z-index: 8;
+      touch-action: none;
+    }
+    #drag:hover,
+    #drag:focus-visible,
+    #drag.dragging {
+      background: linear-gradient(
+        90deg,
+        transparent 2px,
+        #007acc 2px,
+        #007acc 4px,
+        transparent 4px
+      );
+    }
+    #left {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 80px;
+      overflow: auto;
+    }
+    .heading {
+      height: 41px;
+      flex-shrink: 0;
+      padding: 0 8px 0 14px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+      gap: 0;
+    }
+    .toolbar {
+      padding: 5px 9px 5px 12px;
+      gap: 2px;
+      border-bottom: 1px solid var(--line);
+    }
+    .toolbar button,
+    .tools button {
+      height: 24px;
+      min-width: 21px;
+      padding: 0 5px;
+      font-size: 11px;
+    }
+    .tools {
+      gap: 1px;
+    }
+    .toolbar .picked {
+      background: #424244;
+      color: #fff;
+    }
+    .tree,
+    .session {
+      height: 29px;
+      padding: 0 10px;
+      width: 100%;
+      border-radius: 0;
+      justify-content: flex-start;
+      text-align: left;
+      gap: 6px;
+    }
+    .tree {
+      padding-left: 18px;
+    }
+    .tree.folder {
+      padding-left: 7px;
+      height: 28px;
+      color: #c5c7ca;
+    }
+    .tree.selected {
+      background: #29384b;
+      color: white;
+    }
+    .tree small {
+      font-size: 10px;
+    }
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #7c838c;
+      flex: none;
+    }
+    .running {
+      background: #529bd8;
+    }
+    .wait {
+      background: var(--amber);
+    }
+    .done {
+      background: #65af8e;
+    }
+    #sessions {
+      border-top: 1px solid #3b3b3c;
+      background: #1a1a1b;
+      height: min(26vh, 227px);
+      flex: none;
+      overflow: auto;
+    }
+    #sessions.fold {
+      height: 32px;
+    }
+    .sect {
+      height: 32px;
+      padding: 0 6px 0 9px;
+      gap: 0;
+    }
+    .sect .ico {
+      width: 23px;
+    }
+    .sessFilter {
+      display: flex;
+      gap: 12px;
+      padding: 0 11px;
+      height: 26px;
+      border-bottom: 1px solid var(--line);
+    }
+    .sessFilter button {
+      border-radius: 0;
+      color: #989899;
+    }
+    .sessFilter .sel {
+      color: #fff;
+      border-bottom: 2px solid #0085d0;
+    }
+    .session {
+      width: calc(100% - 12px);
+      margin: 2px 6px;
+      padding: 0 7px;
+      color: #bbb;
+      border-radius: 4px;
+      height: 28px;
+    }
+    .session.selected {
+      box-shadow: inset 2px 0 0 #1797e6;
+      color: white;
+      background: #292b2d;
+    }
+    .session svg {
+      opacity: 0.74;
+    }
+    .projectSettings {
+      padding: 0 12px;
+      height: 42px;
+      border-top: 1px solid #3a3a3b;
+      justify-content: flex-start;
+      flex: none;
+    }
+    #center,
+    #right {
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #right {
+      background: #191d21;
+      border-left: 2px solid #3a3b3c;
+    }
+    #tabs {
+      height: 37px;
+      background: #2b2b2b;
+      display: flex;
+      flex: none;
+    }
+    #tabstrip {
+      min-width: 0;
+      flex: 1;
+      overflow: auto;
+      display: flex;
+      scrollbar-width: none;
+    }
+    .tab {
+      flex: none;
+      padding: 0 9px 0 12px;
+      color: #aaa;
+      gap: 7px;
+      border-radius: 0;
+      border-right: 1px solid #242424;
+      max-width: 213px;
+      position: relative;
+      cursor: pointer;
+    }
+    .tab:hover {
+      background: #2f3032;
+    }
+    .tab.sel {
+      background: var(--bg);
+      color: #fff;
+      box-shadow: inset 0 2px 0 #008bd5;
+    }
+    .tab .ico {
+      margin-left: 6px;
+      width: 17px;
+      height: 18px;
+      opacity: 0.65;
+    }
+    .bar {
+      height: 39px;
+      flex: none;
+      padding: 0 12px;
+      gap: 8px;
+      border-bottom: 1px solid var(--line);
+      color: #c9c9ca;
+    }
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border: 1px solid #44474a;
+      border-radius: 4px;
+      font-size: 11px;
+      padding: 2px 7px;
+      color: #c5c9cd;
+    }
+    .bar .path {
+      font-size: 11px;
+      color: #a5a8aa;
+    }
+    .format {
+      height: 34px;
+      border-bottom: 1px solid #303132;
+      padding: 0 11px;
+      gap: 3px;
+      color: #b5b7bb;
+    }
+    .format button {
+      min-width: 24px;
+      height: 23px;
+      padding: 0 5px;
+    }
+    .sep {
+      width: 1px;
+      height: 14px;
+      background: #414346;
+      margin: 0 5px;
+    }
+    #canvas {
+      flex: 1;
+      overflow: auto;
+    }
+    .article {
+      max-width: 845px;
+      padding: clamp(25px, 3vw, 46px) clamp(18px, 4.1vw, 70px) 68px;
+      margin: auto;
+      color: #cecfd1;
+      user-select: text;
+      font-size: 15px;
+      line-height: 1.9;
+      overflow-wrap: anywhere;
+    }
+    .article h1,
+    .article h2 {
+      color: #f0f0f2;
+      line-height: 1.45;
+    }
+    .article h1 {
+      font-size: clamp(22px, 2vw, 30px);
+      margin: 0 0 15px;
+      font-weight: 650;
+      letter-spacing: 0.3px;
+    }
+    .article h2 {
+      font-size: 19px;
+      margin: 25px 0 8px;
+    }
+    .article p {
+      margin: 8px 0 14px;
+    }
+    .article strong {
+      color: #e6e6e6;
+    }
+    .article figure {
+      margin: 19px 0 22px;
+      display: block;
+    }
+    .article figure svg {
+      width: 100%;
+      height: auto;
+      border-radius: 5px;
+    }
+    .article figcaption {
+      text-align: center;
+      color: #92989f;
+      font-size: 11px;
+      margin-top: 6px;
+      letter-spacing: 0.3px;
+    }
+    .article section {
+      border: 1px solid #393d41;
+      border-radius: 5px;
+      margin: 10px 0;
+      padding: 13px 16px;
+      font-size: 13px;
+    }
+    .article blockquote {
+      border-left: 3px solid #4579a2;
+      background: #24282c;
+      margin: 16px 0;
+      padding: 10px 16px;
+      font-size: 14px;
+    }
+    [contenteditable] {
+      outline: none;
+      cursor: text;
+    }
+    .article .kicker {
+      font-size: 11px;
+      letter-spacing: 1px;
+      color: #79b6e3;
+      margin-bottom: 12px;
+    }
+    #right .bar {
+      height: 40px;
+      gap: 5px;
+    }
+    #history {
+      flex: 1;
+      overflow: auto;
+      padding: 18px 15px 12px;
+      font-size: 13px;
+      line-height: 1.75;
+      color: #d0d3d9;
+      user-select: text;
+    }
+    #history p {
+      margin: 9px 0 13px;
+    }
+    .bubble {
+      background: #26313e;
+      margin: 4px 0 20px 17px;
+      border-radius: 10px 10px 2px 10px;
+      padding: 11px 13px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .bubblehead {
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .bubblehead svg {
+      color: #72b9ef;
+    }
+    #history .excerpt {
+      background: #20252a;
+      border-left: 2px solid #477da4;
+      padding: 9px 12px;
+      color: #c8d1da;
+    }
+    .textAction {
+      color: #78baf1;
+      padding: 4px 0;
+    }
+    .source {
+      font-size: 11px;
+      color: #a1c4e1;
+      max-width: 100%;
+      padding: 3px 6px;
+      background: #24303b;
+      border-radius: 4px;
+    }
+    #composer {
+      margin: 9px 10px 11px;
+      border-radius: 10px;
+      border: 1px solid #414953;
+      background: #1f242a;
+    }
+    #composer:focus-within {
+      border-color: #477ca6;
+    }
+    #composer textarea {
+      width: 100%;
+      resize: none;
+      display: block;
+      outline: 0;
+      padding: 10px 12px;
+      min-height: 89px;
+      line-height: 1.65;
+      font-size: 13px;
+    }
+    #composer .bar {
+      height: 35px;
+      border-color: #343a41;
+      padding: 0 8px;
+    }
+    .bottomline {
+      padding: 7px 9px;
+      gap: 5px;
+      color: #a5abb3;
+    }
+    .send {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      background: #91c9ef;
+      color: #1c2d3c;
+    }
+    .send:hover {
+      background: #b6e1ff;
+      color: #152c42;
+    }
+    .status {
+      background: #007acc;
+      color: white;
+      gap: 13px;
+      font-size: 11px;
+      padding: 0 12px;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .status button {
+      height: 24px;
+      padding: 0 3px;
+    }
+    .status select {
+      cursor: pointer;
+      outline: 0;
+      appearance: none;
+      text-align: center;
+      border-radius: 3px;
+      background: #ffffff19;
+      color: white;
+      padding: 1px 6px;
+    }
+    .status option {
+      color: #eee;
+      background: #272727;
+    }
+    #hint {
+      position: fixed;
+      bottom: 43px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #303438;
+      color: white;
+      box-shadow: 0 5px 24px #0006;
+      border: 1px solid #464d53;
+      border-radius: 6px;
+      padding: 10px 18px;
+      z-index: 11000;
+    }
+    #hint:empty {
+      display: none;
+    }
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: #ffffff24 transparent;
+    }
+    @media (max-width: 1200px) {
+      :root {
+        --right: 302px;
+      }
+      .wide {
+        display: none !important;
+      }
+      .article {
+        font-size: 14px;
+        padding: 28px;
+      }
+      .status {
+        gap: 7px;
+      }
+    }
+    @media (max-width: 940px) {
+      :root {
+        --right: 0px;
+      }
+      #right {
+        display: none;
+      }
+      #workspace.chat #right {
+        display: flex;
+        position: absolute;
+        inset: 0 0 0 auto;
+        width: min(330px, 100%);
+        box-shadow: -3px 0 20px #0008;
+        z-index: 9;
+      }
+      .optional {
+        display: none !important;
+      }
+      .top {
+        gap: 3px;
+      }
+      .top .dock {
+        gap: 0;
+      }
+      .article {
+        padding: 20px;
+      }
+    }
+    @media (max-width: 670px) {
+      .narrow-hide {
+        display: none !important;
+      }
+      .top {
+        padding: 0 5px;
+      }
+      .status {
+        padding: 0 5px;
+      }
+      .dock button {
+        padding: 0 5px;
+      }
+      #workspace:not(.noside) aside {
+        position: relative;
+        z-index: 2;
+      }
+      #workspace:not(.noside) #center {
+        min-width: 280px;
+      }
+      .article {
+        font-size: 13px;
+      }
+      #app {
+        overflow: hidden;
+      }
+    }
+    @media (max-height: 700px) {
+      #sessions {
+        height: 140px;
+      }
+      .projectSettings {
+        height: 30px;
+      }
+    }
+    #capbar {
+      flex: none;
+      max-height: min(39vh, 270px);
+      overflow: auto;
+    }
+    .top {
+      overflow: auto;
+      scrollbar-width: none;
+    }
+    .top .dock {
+      flex: none;
+    }
+    #tabs {
+      align-items: stretch;
+    }
+    #tabs > .ico {
+      align-self: center;
+      margin: 0 6px;
+    }
+    .article table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    .article th,
+    .article td {
+      padding: 9px 7px;
+      border-bottom: 1px solid #383b3e;
+      text-align: left;
+    }
+    .article th {
+      font-weight: 500;
+      color: #a4aab1;
+      font-size: 12px;
+    }
+    .article tr.chosen {
+      background: #243748;
+      color: #cce7fd;
+    }
+    .article button,
+    .article select,
+    .article input,
+    .article textarea {
+      border-radius: 5px;
+      background: #2b2c2e;
+      border: 1px solid #44474b;
+      padding: 5px 10px;
+      font-size: 12px;
+    }
+    .article button:hover {
+      background: #383a3c;
+    }
+    .article button.primary {
+      background: #086fac;
+      color: white;
+      border-color: #2584bc;
+    }
+    .article button:disabled {
+      opacity: 0.48;
+      cursor: default;
+    }
+    .article textarea {
+      display: block;
+      width: 100%;
+      resize: vertical;
+      line-height: 1.7;
+      font-size: 14px;
+      padding: 12px;
+    }
+    .article .actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin: 12px 0;
+    }
+    .article .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      color: #aaa;
+    }
+    .metrics b {
+      display: block;
+      font-size: 19px;
+      color: #e5e6e9;
+      font-weight: 500;
+    }
+    #guide {
+      border: none;
+      background: #25272b;
+      border-radius: 10px;
+      padding: 24px;
+      color: #e3e4e5;
+      width: min(430px, 94vw);
+      box-shadow: 0 10px 60px #0009;
+    }
+    #guide::backdrop {
+      background: #0006;
+    }
+    #guide h2 {
+      margin: 0 0 8px;
+    }
+    #guide p {
+      line-height: 1.8;
+      color: #c6c9ce;
+    }
+    #guide button {
+      background: #1578b8;
+      padding: 6px 14px;
+      float: right;
+    }
+    #guide b,
+    .blue {
+      color: #81c5ff;
+    }
+    #sessions .sect {
+      padding: 0 12px;
+    }
+    .tree {
+      flex-shrink: 0;
+    }
+    .article .choose {
+      display: flex;
+      gap: 8px;
+      width: 100%;
+      margin: 6px 0;
+      text-align: left;
+      justify-content: flex-start;
+      padding: 10px 14px;
+    }
+    #left .heading {
+      gap: 6px;
+    }
+    #workspace {
+      overflow: hidden;
+    }
+    @media (max-width: 670px) {
+      #workspace:not(.noside) aside {
+        box-shadow: 6px 0 24px #0006;
+      }
+      #workspace:not(.noside) {
+        grid-template-columns: var(--side) minmax(0, 1fr);
+      }
+      #workspace:not(.noside) #center {
+        min-width: 0;
+      }
+      .status {
+        gap: 6px;
+      }
+    }
+  </style>
+  <body>
+    <div id="app">
+      <header class="top" id="top"></header>
+      <div id="workspace">
+        <aside>
+          <div id="capbar"></div>
+          <section id="left"></section>
+          <section id="sessions"></section>
+        </aside>
+        <div
+          id="drag"
+          role="separator"
+          tabindex="0"
+          aria-label="调整左栏宽度"
+          aria-orientation="vertical"
+          title="拖动调整宽度，双击恢复"
+        ></div>
+        <main id="center">
+          <div id="tabs"></div>
+          <div id="sub"></div>
+          <div id="canvas"></div>
+        </main>
+        <section id="right"></section>
+      </div>
+      <footer class="status" id="status"></footer>
+    </div>
+    <div id="hint" role="status"></div>
+    <dialog id="guide">
+      <h2>试用项目能力</h2>
+      <p>
+        在左上角点 <b>全部</b>，找到「数据源」。点击名称临时打开，点图钉加入常用。试着拖动调整位置。
+      </p>
+      <p>
+        点
+        <b>新建能力</b
+        >，用供应商比选创建「镜架选厂」。试选一家，切换到交期优先再开一轮，对照两次决定。
+      </p>
+      <p>
+        移出有待确认工作的入口，看看提醒去了哪里。再切到「我的公司」和「远程项目」，比较各自可用的能力。
+      </p>
+      <p>底栏可试用旧布局。资料全部为样例，仅保存在此浏览器。</p>
+      <form method="dialog"><button>开始试用</button></form>
+    </dialog>
+    <script>
+      const icons = {
+        Conversation:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM5.5 6h5M5.5 8.5h3" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"></path></svg>',
+        Bots: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M3.5 5.5h9a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1ZM8 5.5V3M6 8.5v1M10 8.5v1M1 8.5v2M15 8.5v2" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"></path></svg>',
+        Home: '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M3.5 10.75 12 4l8.5 6.75"></path><path d="M5.75 9.25V19a1.25 1.25 0 0 0 1.25 1.25h10A1.25 1.25 0 0 0 18.25 19V9.25"></path><path d="M9.75 20.25v-5.25a1 1 0 0 1 1-1h2.5a1 1 0 0 1 1 1v5.25"></path></g></svg>',
+        Backend:
+          '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="6.2" rx="1.6" width="17" x="3.5" y="4.2"></rect><rect height="6.2" rx="1.6" width="17" x="3.5" y="13.6"></rect><path d="M7.2 7.3h.01M7.2 16.7h.01" stroke-width="2.3"></path><path d="M11 7.3h6M11 16.7h6"></path></g></svg>',
+        Structure:
+          '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M12 3.2 19.8 7.6v8.8L12 20.8 4.2 16.4V7.6L12 3.2Z"></path><path d="M4.2 7.6 12 12l7.8-4.4M12 12v8.8"></path><path d="M12 5.5 15.7 7.6 12 9.7 8.3 7.6 12 5.5Z" stroke-width="1.25"></path></g></svg>',
+        List: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M6 4h8M6 8h8M6 12h8M2 4h.3M2 8h.3M2 12h.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path></svg>',
+        Pencil:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="m3 10 7.8-7.8 2.1 2.1L5 12l-3 .7z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"></path></svg>',
+        Paperclip:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="m6 10 5-5q2-2 3 0 .5 1-1 2.5l-6 6q-3 2-5-1-1-2 1-4l6-6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"></path></svg>',
+        Files:
+          '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M3 6.5a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11Z"></path><path d="M8 10v6M8 12.5h4M12 12.5v3M12 15.5h3"></path><path d="M8 10h.01M8 16h.01M15 15.5h.01" stroke-width="2.4"></path></g></svg>',
+        Cube: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M8 1.75 13.75 5v6L8 14.25 2.25 11V5z" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"></path><path d="M2.5 5.1 8 8.25l5.5-3.15M8 8.25v5.8" stroke="currentColor" stroke-width="1.15"></path></svg>',
+        Search:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><circle cx="6.5" cy="6.5" r="4" stroke="currentColor" stroke-width="1.2"></circle><path d="M9.5 9.5L14 14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path></svg>',
+        Globe:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.2"></circle><ellipse cx="8" cy="8" rx="2.5" ry="6" stroke="currentColor" stroke-width="1.0"></ellipse><path d="M2.5 8h11M3 5.5h10M3 10.5h10" stroke="currentColor" stroke-width="0.8" opacity="0.6"></path></svg>',
+        Database:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><ellipse cx="8" cy="3.5" rx="5" ry="2" stroke="currentColor" stroke-width="1.15"></ellipse><path d="M3 3.5v4c0 1.1 2.2 2 5 2s5-.9 5-2v-4" stroke="currentColor" stroke-width="1.15"></path><path d="M3 7.5v4c0 1.1 2.2 2 5 2s5-.9 5-2v-4" stroke="currentColor" stroke-width="1.15"></path><path d="M3 7.5c0 1.1 2.2 2 5 2s5-.9 5-2" stroke="currentColor" stroke-width="1.15"></path></svg>',
+        Clock:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.2"></circle><path d="M8 4.5v3.8l2.7 1.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+        Settings:
+          '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M9.7 3.2h4.6l.5 2a7.8 7.8 0 0 1 1.5.9l2-.6 2.3 4-1.5 1.4a7.4 7.4 0 0 1 0 2.2l1.5 1.4-2.3 4-2-.6a7.8 7.8 0 0 1-1.5.9l-.5 2H9.7l-.5-2a7.8 7.8 0 0 1-1.5-.9l-2 .6-2.3-4 1.5-1.4a7.4 7.4 0 0 1 0-2.2L3.4 9.5l2.3-4 2 .6a7.8 7.8 0 0 1 1.5-.9l.5-2Z"></path><circle cx="12" cy="12" r="3"></circle></g></svg>',
+        PanelLeft:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3" width="11" height="10" rx="1.4" stroke="currentColor" stroke-width="1.2"></rect><path d="M6 3v10" stroke="currentColor" stroke-width="1.2"></path></svg>',
+        PanelRight:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3" width="11" height="10" rx="1.4" stroke="currentColor" stroke-width="1.2"></rect><path d="M10 3v10" stroke="currentColor" stroke-width="1.2"></path></svg>',
+        User: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="5.2" r="2.7" stroke="currentColor" stroke-width="1.1"></circle><path d="M3.2 14c.5-2.8 2.3-4.2 4.8-4.2s4.3 1.4 4.8 4.2" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"></path></svg>',
+        Folder:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M1.5 3.5A1 1 0 0 1 2.5 2.5h3l1.5 1.5h6.5a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-8.5z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"></path></svg>',
+        File: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M4 1.5h5.5L13 5v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"></path></svg>',
+        ChevronRight:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+        ChevronDown:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M3 6l5 5 5-5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+        Refresh:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M13.5 8A5.5 5.5 0 1 1 8 2.5M13.5 2.5v3h-3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+        Send: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M8 2v12M4 6l4-4 4 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+        Mic: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25" stroke="currentColor" stroke-width="1.3"></rect><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.25M5.75 14.25h4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"></path></svg>',
+        Building:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M3.5 14V2.5h9V14M2 14h12M6 5h1M9 5h1M6 7.5h1M9 7.5h1M7 14v-3h2v3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+        Download:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M8 2v8M4.8 7L8 10.2 11.2 7M2.5 12.5v1h11v-1" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+        History:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.1"></circle><path d="M8 4.5V8l2.5 1.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+        Terminal:
+          '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="16" rx="2" width="19" x="2.5" y="4"></rect><path d="M2.5 8h19M6.5 11.5 9 14l-2.5 2.5M11.5 16.5h5"></path></g></svg>',
+        Close:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path></svg>',
+        Plus: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path></svg>',
+        Tool: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M13.5 4.5l-2 2-2-2 2-2a3.5 3.5 0 0 0-4 4.5L3 9.5a1.5 1.5 0 0 0 2 2L9.5 7a3.5 3.5 0 0 0 4-2.5z" stroke="currentColor" stroke-width="1.0" stroke-linejoin="round"></path></svg>',
+        Check:
+          '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.5l3 3 6-7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+        Apps: '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="6" rx="1.4" width="7" x="3" y="4"></rect><rect height="6" rx="1.4" width="7" x="14" y="4"></rect><rect height="6" rx="1.4" width="7" x="3" y="14"></rect><rect height="6" rx="1.4" width="7" x="14" y="14"></rect></g></svg>',
+        Roles:
+          '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M3 4.5c2.4-.8 4.8-.8 7 0v6c0 2.4-1.4 4.3-3.5 5.4C4.4 14.8 3 12.9 3 10.5v-6Z"></path><path d="M5 8h.01M8 8h.01M5.1 11.4c.9.6 1.8.6 2.7 0"></path><path d="M11.5 6.5c3-.8 5.8-.8 8.5 0v7c0 3-1.7 5.2-4.25 6.4-2.55-1.2-4.25-3.4-4.25-6.4v-7Z"></path><path d="M14 11h.01M17.5 11h.01M13.9 15c1.2-.9 2.5-.9 3.7 0"></path></g></svg>',
+        Browser:
+          '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="16" rx="2" width="19" x="2.5" y="4"></rect><path d="M2.5 8.5h19M6 6.25h.01M9 6.25h.01"></path><circle cx="12" cy="14" r="3.4"></circle><path d="M8.6 14h6.8M12 10.6c1 1 1.5 2.1 1.5 3.4s-.5 2.4-1.5 3.4M12 10.6c-1 1-1.5 2.1-1.5 3.4s.5 2.4 1.5 3.4"></path></g></svg>',
+        Affairs:
+          '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><circle cx="5" cy="6" r="2"></circle><circle cx="5" cy="18" r="2"></circle><circle cx="13" cy="12" r="2"></circle><path d="M7 6h2a4 4 0 0 1 4 4M7 18h2a4 4 0 0 0 4-4M15 12h2.5"></path><path d="m17.5 12 1.8 1.8 3.2-4"></path></g></svg>',
+        ArticlePublishing:
+          '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M5 3.5h10l4 4v13H5v-17Z"></path><path d="M15 3.5v4h4M8 11h8M8 14h6"></path><path d="m11 18 2 2 4-4"></path></g></svg>',
+        VideoCreation:
+          '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="14" rx="2" width="18" x="3" y="6"></rect><path d="M3 10h18M7 3l2 3m4-3 2 3m4-3 2 3"></path><path d="m10 13 4 2.5-4 2.5v-5Z"></path></g></svg>',
+      }
+      const $ = (id) => document.getElementById(id)
+      const icon = (n, s = 15) =>
+        icons[Object.hasOwn(icons, n) ? n : 'List'].replace(
+          /(width|height)="18"/g,
+          '$1="' + s + '"',
+        )
+      const navIcon = {
+        首页: 'Home',
+        应用: 'Apps',
+        后台: 'Backend',
+        进度: 'History',
+        交办: 'Affairs',
+        Bot: 'Roles',
+        文件: 'Files',
+        浏览器: 'Browser',
+        写作: 'Pencil',
+        文章发布: 'ArticlePublishing',
+        视频创作: 'VideoCreation',
+        结构设计: 'Structure',
+        模式: 'List',
+        更多: 'Tool',
+        终端记录: 'Terminal',
+        网站与账号: 'Globe',
+        定时调度: 'Clock',
+        数据源: 'Database',
+      }
+
+      const esc = (s) =>
+        String(s)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+
+      const diagram = `<svg viewBox="0 0 720 238" role="img" aria-label="轻量眼镜结构示意，前框与镜片、光机和镜腿模组" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M0 20V0H20" stroke="#779bb5" opacity=".11" fill="none"/></pattern>
+<linearGradient id="lens" x2=".8" y2="1"><stop stop-color="#77dcf3" stop-opacity=".36"/><stop offset=".44" stop-color="#70abda" stop-opacity=".08"/><stop offset="1" stop-color="#5daafa" stop-opacity=".29"/></linearGradient>
+<linearGradient id="frame" x2=".1" y2="1"><stop stop-color="#82aace"/><stop offset=".19" stop-color="#374f65"/><stop offset=".62" stop-color="#1b2834"/><stop offset="1" stop-color="#506e88"/></linearGradient>
+<path id="rim" fill-rule="evenodd" d="M0 0Q-9 2 -6 20L4 69Q9 89 39 91L104 91Q130 88 137 69L152 23Q158 4 138 1Q63 -7 0 0ZM11 9Q4 10 5 19L14 65Q17 80 40 82L101 82Q122 81 128 65L140 23Q143 12 132 11Q65 4 11 9Z"/>
+<path id="glass" d="M11 9Q4 10 5 19L14 65Q17 80 40 82L101 82Q122 81 128 65L140 23Q143 12 132 11Q65 4 11 9Z"/>
+<g id="optics"><use href="#glass" fill="url(#lens)" stroke="#7eafd1"/><path d="M26 66 64 12M38 66 75 12M45 66 82 12" opacity=".19" stroke="#acd9ef" fill="none"/><use href="#rim" stroke="#385776" stroke-width="3" fill="#17202c" transform="translate(3 -3)"/><use href="#rim" fill="url(#frame)" stroke="#acd1e9" stroke-width="1.3"/></g></defs>
+<rect width="720" height="238" fill="#152431"/><rect width="720" height="238" fill="url(#grid)"/>
+<g fill="none" stroke="#64a6d4" stroke-width=".9" stroke-dasharray="4 5" opacity=".48"><path d="M77 81 568 158M213 51 636 116M142 190 375 33M436 221 671 61"/></g>
+<g stroke="#90b9d8" stroke-linejoin="round" stroke-width="1.25">
+<path fill="url(#frame)" d="M151 91 281 25Q291 20 317 24L391 40Q404 42 394 48L318 35Q299 31 286 37L154 109Z"/>
+<path fill="#294259" d="M151 90 230 49 250 51 243 67 160 112 151 109Z"/>
+<path fill="#182e40" d="M164 94 243 53 240 63 164 105Z"/>
+<path fill="url(#frame)" d="M480 139 579 71Q591 59 615 60L679 70Q695 75 684 80L616 71Q600 70 593 78L486 158Z"/>
+<path fill="#2d516a" d="M477 140 556 86 578 88 576 100 497 157 482 160Z"/>
+<path fill="#1e3547" d="M489 144 574 90 572 99 490 155Z"/>
+<path stroke="#71bdea" d="M506 139 549 111M507 142 550 114"/>
+<path fill="#539acb" d="M466 131 485 129 499 137 494 158 474 160 459 150Z"/>
+</g>
+<g transform="translate(156 88) matrix(.94 .15 .10 .88 0 0)">
+<use href="#optics"/><use href="#optics" transform="translate(334 0) scale(-1 1)"/>
+<path d="M146 12Q166 -1 188 12L184 23Q167 12 150 23Z" fill="url(#frame)" stroke="#a8cce4"/>
+<path d="M148 37Q139 66 147 68Q158 64 158 48ZM186 37Q195 66 187 68Q176 64 176 48Z" fill="#86bdce" opacity=".63" stroke="#a8daed"/>
+<rect x="-12" y="3" width="27" height="17" rx="4" fill="#293e50" stroke="#a6c9df"/>
+<circle cx="0" cy="11" r="5" fill="#0b1a29" stroke="#91bfdb"/><circle cx="1" cy="10" r="1.8" fill="#5fbde7"/>
+<rect x="316" y="1" width="25" height="19" rx="4" fill="#293e50" stroke="#a6c9df"/>
+<path d="M321 10 262 52 239 34 321 6" fill="#4cbbff" opacity=".23"/>
+<path d="M323 9 256 43 253 51" fill="none" stroke="#54c6fc" stroke-dasharray="4 2"/>
+</g>
+<g fill="none" stroke="#87bddf" stroke-width="1"><path d="M46 55H138L188 85M449 34H505L541 119M74 180H126L205 145"/><g fill="#72cdfb"><circle cx="188" cy="85" r="2.7"/><circle cx="541" cy="119" r="2.7"/><circle cx="205" cy="145" r="2.7"/></g></g>
+<g fill="#c4deef" font-family="PingFang SC,sans-serif" font-size="13"><text x="46" y="45">光机模组</text><text x="449" y="24">镜腿电池</text><text x="46" y="170">前框与镜片</text></g>
+<g fill="#7393ac" font-family="monospace" font-size="10" letter-spacing="1.6"><text x="26" y="218">FIG. 01</text><text x="566" y="218">AR-03 / REV. B</text></g></svg>`
+    </script>
+    <style>
+      #capbar,
+      .cb-pop,
+      .cb-modal-mask {
+        font-family:
+          'PingFang SC',
+          -apple-system,
+          BlinkMacSystemFont,
+          'SF Pro Text',
+          sans-serif;
+        font-size: 12px;
+        color: #d3d4d5;
+        box-sizing: border-box;
+      }
+      #capbar *,
+      .cb-pop *,
+      .cb-modal-mask * {
+        box-sizing: border-box;
+      }
+      #capbar {
+        background: #242526;
+        border-bottom: 1px solid #38393c;
+        padding: 7px 7px 8px;
+        max-height: 220px;
+        overflow-y: auto;
+        user-select: none;
+        scrollbar-width: thin;
+        scrollbar-color: #3f4145 transparent;
+      }
+      #capbar::-webkit-scrollbar,
+      .cb-pop-body::-webkit-scrollbar {
+        width: 5px;
+        height: 5px;
+      }
+      #capbar::-webkit-scrollbar-thumb,
+      .cb-pop-body::-webkit-scrollbar-thumb {
+        background: #3f4145;
+        border-radius: 99px;
+      }
+      .cb-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+        gap: 4px;
+      }
+      .cb-tile {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        min-width: 52px;
+        height: 50px;
+        padding: 5px 3px 4px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: transparent;
+        color: #c2c4c7;
+        cursor: pointer;
+        outline: none;
+        transition:
+          background 0.12s,
+          border-color 0.12s,
+          color 0.12s,
+          opacity 0.12s;
+        font: inherit;
+      }
+      .cb-tile:hover:not(:disabled) {
+        background: rgba(255, 255, 255, 0.06);
+        color: #eceeef;
+      }
+      .cb-tile:focus-visible {
+        border-color: #52afff;
+        box-shadow: 0 0 0 1px rgba(82, 175, 255, 0.4);
+      }
+      .cb-tile.is-active {
+        background: rgba(82, 175, 255, 0.14);
+        border-color: rgba(82, 175, 255, 0.42);
+        color: #eef3f8;
+      }
+      .cb-tile.is-active .cb-ico {
+        color: #52afff;
+      }
+      .cb-tile.is-active::after {
+        content: '';
+        position: absolute;
+        left: 14px;
+        right: 14px;
+        bottom: 2px;
+        height: 2px;
+        border-radius: 2px;
+        background: #52afff;
+      }
+      .cb-tile.is-disabled {
+        opacity: 0.42;
+        cursor: not-allowed;
+      }
+      .cb-tile.cb-all {
+        background: rgba(255, 255, 255, 0.03);
+        border-color: rgba(255, 255, 255, 0.09);
+        color: #d3d4d5;
+      }
+      .cb-tile.cb-all:hover {
+        background: rgba(255, 255, 255, 0.08);
+        border-color: rgba(255, 255, 255, 0.16);
+      }
+      .cb-tile.cb-all.is-open {
+        background: rgba(82, 175, 255, 0.12);
+        border-color: rgba(82, 175, 255, 0.45);
+        color: #eef3f8;
+      }
+      .cb-tile.cb-all.is-open .cb-ico {
+        color: #52afff;
+      }
+      .cb-tile.is-dragging {
+        opacity: 0.35;
+      }
+      .cb-tile.is-drop-before {
+        box-shadow: -2px 0 0 #52afff;
+      }
+      .cb-tile.is-drop-after {
+        box-shadow: 2px 0 0 #52afff;
+      }
+      .cb-ico {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        line-height: 0;
+      }
+      .cb-ico svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      .cb-tile .cb-ico {
+        width: 18px;
+        height: 18px;
+      }
+      .cb-lbl {
+        display: block;
+        max-width: 100%;
+        font-size: 11px;
+        line-height: 1.2;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        letter-spacing: -0.01em;
+      }
+      .cb-badge {
+        position: absolute;
+        top: 2px;
+        right: 3px;
+        min-width: 15px;
+        height: 15px;
+        padding: 0 4px;
+        border-radius: 99px;
+        background: #efb449;
+        color: #1e1e1e;
+        font-size: 10px;
+        font-weight: 700;
+        line-height: 15px;
+        text-align: center;
+        box-shadow: 0 0 0 1.5px #242526;
+      }
+      .cb-dot-active {
+        position: absolute;
+        top: 5px;
+        left: 5px;
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: #52afff;
+      }
+
+      .cb-pop {
+        position: fixed;
+        z-index: 9900;
+        width: 348px;
+        max-width: calc(100vw - 16px);
+        display: flex;
+        flex-direction: column;
+        background: #242526;
+        border: 1px solid #3c3e42;
+        border-radius: 9px;
+        box-shadow:
+          0 16px 40px rgba(0, 0, 0, 0.55),
+          0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+        overflow: hidden;
+      }
+      .cb-pop[hidden] {
+        display: none;
+      }
+      .cb-pop-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 9px 10px;
+        border-bottom: 1px solid #38393c;
+        background: #202123;
+      }
+      .cb-search-wrap {
+        position: relative;
+        flex: 1;
+        display: flex;
+        align-items: center;
+        background: #1b1c1d;
+        border: 1px solid #38393c;
+        border-radius: 6px;
+        padding: 0 7px;
+        height: 28px;
+        gap: 6px;
+        transition: border-color 0.12s;
+      }
+      .cb-search-wrap:focus-within {
+        border-color: #52afff;
+      }
+      .cb-search-wrap .cb-ico {
+        width: 14px;
+        height: 14px;
+        color: #86898e;
+      }
+      .cb-search {
+        flex: 1;
+        min-width: 0;
+        border: 0;
+        outline: 0;
+        background: transparent;
+        color: #e4e5e7;
+        font: inherit;
+        font-size: 12px;
+      }
+      .cb-search::placeholder {
+        color: #787b80;
+      }
+      .cb-clear {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 16px;
+        height: 16px;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: #8e9196;
+        cursor: pointer;
+        padding: 0;
+      }
+      .cb-clear:hover {
+        background: rgba(255, 255, 255, 0.08);
+        color: #e4e5e7;
+      }
+      .cb-clear[hidden] {
+        display: none;
+      }
+      .cb-btn-new {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 28px;
+        padding: 0 9px;
+        border: 1px solid rgba(82, 175, 255, 0.4);
+        border-radius: 6px;
+        background: rgba(82, 175, 255, 0.14);
+        color: #8ccaff;
+        font: inherit;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+        transition:
+          background 0.12s,
+          border-color 0.12s;
+      }
+      .cb-btn-new:hover:not(:disabled) {
+        background: rgba(82, 175, 255, 0.22);
+        border-color: #52afff;
+        color: #d6ecff;
+      }
+      .cb-btn-new:disabled {
+        opacity: 0.42;
+        cursor: not-allowed;
+        border-color: #38393c;
+        background: transparent;
+        color: #8e9196;
+      }
+      .cb-btn-new .cb-ico {
+        width: 13px;
+        height: 13px;
+      }
+
+      .cb-strip {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 5px;
+        padding: 7px 10px;
+        border-bottom: 1px solid #38393c;
+        background: rgba(239, 180, 73, 0.07);
+      }
+      .cb-strip.is-info {
+        background: rgba(82, 175, 255, 0.07);
+      }
+      .cb-strip[hidden] {
+        display: none;
+      }
+      .cb-strip-lbl {
+        font-size: 11px;
+        color: #b8bac0;
+        margin-right: 2px;
+      }
+      .cb-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 21px;
+        padding: 0 7px;
+        border-radius: 99px;
+        border: 1px solid rgba(239, 180, 73, 0.42);
+        background: rgba(239, 180, 73, 0.14);
+        color: #f5ca74;
+        font: inherit;
+        font-size: 11px;
+        cursor: pointer;
+      }
+      .cb-chip:hover {
+        background: rgba(239, 180, 73, 0.24);
+      }
+      .cb-chip.is-blue {
+        border-color: rgba(82, 175, 255, 0.42);
+        background: rgba(82, 175, 255, 0.14);
+        color: #92ceff;
+      }
+      .cb-chip.is-blue:hover {
+        background: rgba(82, 175, 255, 0.24);
+      }
+      .cb-chip-cnt {
+        font-weight: 700;
+        color: #efb449;
+      }
+
+      .cb-pop-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 6px 6px 8px;
+        scrollbar-width: thin;
+        scrollbar-color: #3f4145 transparent;
+      }
+      .cb-sec-hd {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 6px 4px;
+        font-size: 11px;
+        color: #8c8f95;
+      }
+      .cb-sec-hd strong {
+        font-weight: 600;
+        color: #a9acb2;
+      }
+      .cb-sec-sp {
+        margin-top: 6px;
+        padding-top: 8px;
+        border-top: 1px solid #323336;
+      }
+
+      .cb-row {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        min-height: 32px;
+        padding: 3px 4px;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        transition: background 0.1s;
+      }
+      .cb-row:hover {
+        background: rgba(255, 255, 255, 0.045);
+      }
+      .cb-row.is-active {
+        background: rgba(82, 175, 255, 0.11);
+        border-color: rgba(82, 175, 255, 0.28);
+      }
+      .cb-row.is-dragging {
+        opacity: 0.35;
+      }
+      .cb-row.is-drop-before::before,
+      .cb-row.is-drop-after::after {
+        content: '';
+        position: absolute;
+        left: 8px;
+        right: 8px;
+        height: 2px;
+        background: #52afff;
+        border-radius: 2px;
+        pointer-events: none;
+      }
+      .cb-row.is-drop-before::before {
+        top: -1px;
+      }
+      .cb-row.is-drop-after::after {
+        bottom: -1px;
+      }
+      .cb-handle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 18px;
+        height: 24px;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: #6c7076;
+        cursor: grab;
+        padding: 0;
+        flex: none;
+      }
+      .cb-handle:hover {
+        color: #c8cacf;
+        background: rgba(255, 255, 255, 0.06);
+      }
+      .cb-handle:focus-visible {
+        outline: 1px solid #52afff;
+        color: #52afff;
+      }
+      .cb-handle.is-locked {
+        cursor: default;
+        color: #5d6066;
+      }
+      .cb-handle.is-locked:hover {
+        background: transparent;
+        color: #5d6066;
+      }
+      .cb-handle .cb-ico {
+        width: 13px;
+        height: 13px;
+      }
+      .cb-row-main {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 3px 4px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: #d3d4d5;
+        text-align: left;
+        cursor: pointer;
+        font: inherit;
+      }
+      .cb-row-main:focus-visible {
+        outline: 1px solid #52afff;
+      }
+      .cb-row-main:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+      }
+      .cb-row-main .cb-ico {
+        width: 16px;
+        height: 16px;
+        color: #b9bcc2;
+      }
+      .cb-row.is-active .cb-row-main .cb-ico {
+        color: #52afff;
+      }
+      .cb-row-txt {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+      .cb-row-top {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+      }
+      .cb-row-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-weight: 500;
+      }
+      .cb-row-reason {
+        font-size: 11px;
+        color: #8e9196;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .cb-tag {
+        flex: none;
+        padding: 0 5px;
+        height: 16px;
+        line-height: 16px;
+        border-radius: 4px;
+        font-size: 10px;
+        font-weight: 500;
+      }
+      .cb-tag-cur {
+        background: rgba(82, 175, 255, 0.18);
+        color: #7cc2ff;
+      }
+      .cb-tag-wait {
+        background: rgba(239, 180, 73, 0.18);
+        color: #efb449;
+        font-weight: 600;
+      }
+      .cb-tag-lock {
+        background: rgba(255, 255, 255, 0.06);
+        color: #8a8d93;
+      }
+
+      .cb-acts {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        flex: none;
+      }
+      .cb-act {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: #93969c;
+        cursor: pointer;
+        padding: 0;
+        transition:
+          background 0.1s,
+          color 0.1s;
+      }
+      .cb-act:hover:not(:disabled) {
+        background: rgba(255, 255, 255, 0.09);
+        color: #eef0f2;
+      }
+      .cb-act:focus-visible {
+        outline: 1px solid #52afff;
+      }
+      .cb-act:disabled {
+        opacity: 0.28;
+        cursor: not-allowed;
+      }
+      .cb-act.is-pinned {
+        color: #52afff;
+      }
+      .cb-act.is-pinned:hover:not(:disabled) {
+        background: rgba(82, 175, 255, 0.16);
+        color: #8acbff;
+      }
+      .cb-act .cb-ico {
+        width: 13px;
+        height: 13px;
+      }
+      .cb-empty {
+        padding: 24px 12px;
+        text-align: center;
+        color: #8a8d93;
+      }
+      .cb-empty p {
+        margin: 0 0 10px;
+      }
+
+      .cb-pop-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 10px;
+        border-top: 1px solid #38393c;
+        background: #202123;
+        font-size: 11px;
+        color: #888b91;
+      }
+      .cb-foot-msg {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .cb-foot-msg.is-ok {
+        color: #7cc2ff;
+      }
+      .cb-reset {
+        border: 0;
+        background: transparent;
+        color: #9da0a6;
+        font: inherit;
+        font-size: 11px;
+        cursor: pointer;
+        padding: 3px 6px;
+        border-radius: 4px;
+        white-space: nowrap;
+      }
+      .cb-reset:hover {
+        background: rgba(255, 255, 255, 0.07);
+        color: #e4e5e7;
+      }
+
+      .cb-modal-mask {
+        position: fixed;
+        inset: 0;
+        z-index: 9950;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        background: rgba(0, 0, 0, 0.58);
+        backdrop-filter: blur(2px);
+      }
+      .cb-modal-mask[hidden] {
+        display: none;
+      }
+      .cb-modal {
+        width: 416px;
+        max-width: 100%;
+        max-height: calc(100vh - 32px);
+        display: flex;
+        flex-direction: column;
+        background: #242526;
+        border: 1px solid #3e4044;
+        border-radius: 10px;
+        box-shadow: 0 22px 54px rgba(0, 0, 0, 0.65);
+        overflow: hidden;
+      }
+      .cb-m-hd {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 13px 15px 11px;
+        border-bottom: 1px solid #38393c;
+      }
+      .cb-m-hd h3 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+        color: #eceeef;
+      }
+      .cb-m-hd p {
+        margin: 3px 0 0;
+        font-size: 11px;
+        color: #8e9196;
+      }
+      .cb-m-bd {
+        padding: 13px 15px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .cb-field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .cb-field label,
+      .cb-f-lbl {
+        font-size: 11px;
+        font-weight: 500;
+        color: #b2b5bb;
+      }
+      .cb-tpls {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .cb-tpl {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding: 9px 10px;
+        border: 1px solid #38393c;
+        border-radius: 7px;
+        background: #1f2021;
+        color: #d3d4d5;
+        text-align: left;
+        cursor: pointer;
+        font: inherit;
+        transition:
+          border-color 0.12s,
+          background 0.12s;
+      }
+      .cb-tpl:hover {
+        border-color: #505358;
+        background: #27282b;
+      }
+      .cb-tpl.is-on {
+        border-color: #52afff;
+        background: rgba(82, 175, 255, 0.12);
+      }
+      .cb-tpl-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-weight: 600;
+        color: #eceeef;
+      }
+      .cb-tpl-chk {
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        border: 1px solid #55585e;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: #1e1e1e;
+      }
+      .cb-tpl.is-on .cb-tpl-chk {
+        background: #52afff;
+        border-color: #52afff;
+      }
+      .cb-tpl-chk .cb-ico {
+        width: 10px;
+        height: 10px;
+      }
+      .cb-tpl-desc {
+        font-size: 11px;
+        line-height: 1.35;
+        color: #8e9196;
+      }
+      .cb-input {
+        width: 100%;
+        height: 31px;
+        padding: 0 9px;
+        border: 1px solid #3c3e42;
+        border-radius: 6px;
+        background: #1b1c1d;
+        color: #eceeef;
+        font: inherit;
+        outline: none;
+        transition: border-color 0.12s;
+      }
+      .cb-input:focus {
+        border-color: #52afff;
+      }
+      .cb-input.is-err {
+        border-color: #e06c75;
+      }
+      .cb-err {
+        font-size: 11px;
+        color: #ef7d84;
+        min-height: 15px;
+      }
+      .cb-row2 {
+        display: grid;
+        grid-template-columns: 116px 1fr;
+        gap: 10px;
+        align-items: start;
+      }
+      .cb-seg {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4px;
+        padding: 3px;
+        border-radius: 6px;
+        background: #1b1c1d;
+        border: 1px solid #38393c;
+        height: 31px;
+      }
+      .cb-seg button {
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: #9ea1a7;
+        font: inherit;
+        font-size: 11px;
+        cursor: pointer;
+        transition:
+          background 0.12s,
+          color 0.12s;
+      }
+      .cb-seg button.is-on {
+        background: rgba(82, 175, 255, 0.2);
+        color: #9dd2ff;
+        font-weight: 600;
+      }
+      .cb-checks {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding: 9px 10px;
+        border-radius: 7px;
+        background: #1e1f20;
+        border: 1px solid #323336;
+      }
+      .cb-chk {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        color: #d3d4d5;
+        user-select: none;
+      }
+      .cb-chk input {
+        accent-color: #52afff;
+        width: 14px;
+        height: 14px;
+        margin: 0;
+        cursor: pointer;
+      }
+      .cb-chk span {
+        flex: 1;
+      }
+      .cb-chk small {
+        display: block;
+        font-size: 11px;
+        color: #82858b;
+        margin-top: 1px;
+      }
+      .cb-note {
+        padding: 7px 9px;
+        border-radius: 6px;
+        background: rgba(82, 175, 255, 0.07);
+        border: 1px solid rgba(82, 175, 255, 0.18);
+        font-size: 11px;
+        color: #a5bfd6;
+        line-height: 1.4;
+      }
+      .cb-m-ft {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 10px 15px;
+        border-top: 1px solid #38393c;
+        background: #202123;
+      }
+      .cb-btn {
+        height: 29px;
+        padding: 0 12px;
+        border-radius: 6px;
+        border: 1px solid #3f4146;
+        background: #2b2d30;
+        color: #d3d4d5;
+        font: inherit;
+        cursor: pointer;
+      }
+      .cb-btn:hover {
+        background: #34363a;
+      }
+      .cb-btn-pri {
+        border-color: #52afff;
+        background: #52afff;
+        color: #12161b;
+        font-weight: 600;
+      }
+      .cb-btn-pri:hover:not(:disabled) {
+        background: #6dbdff;
+      }
+      .cb-btn-pri:disabled {
+        opacity: 0.42;
+        cursor: not-allowed;
+      }
+
+      .cb-tpl {
+        white-space: normal;
+        min-width: 0;
+        align-items: stretch;
+        justify-content: flex-start;
+        gap: 6px;
+      }
+      .cb-tpls {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .cb-modal form {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      .cb-modal {
+        width: 456px;
+      }
+      .cb-m-bd > * {
+        flex-shrink: 0;
+      }
+      .cb-tpl-desc {
+        line-height: 1.55;
+        color: #a8abb1;
+      }
+      .cb-search:focus-visible {
+        outline: none;
+      }
+      .cb-strip {
+        max-height: 86px;
+        overflow: auto;
+      }
+      .cb-row-reason {
+        white-space: normal;
+      }
+      #capbar {
+        max-height: none;
+        overflow: visible;
+        flex: none;
+      }
+      #capbar .cb-grid {
+        overflow-y: auto;
+        max-height: min(212px, 34vh);
+        align-content: start;
+      }
+      #capbar .cb-grid.is-long {
+        max-height: min(158px, 29vh);
+      }
+      #capbar > .cb-all {
+        width: 100%;
+        height: 30px;
+        margin-top: 5px;
+        flex-direction: row;
+        gap: 6px;
+      }
+      #capbar > .cb-all .cb-badge {
+        position: static;
+      }
+      #capbar > .cb-all .cb-dot-active {
+        display: none;
+      }
+      .cb-tile .cb-lbl {
+        max-width: 100%;
+      }
+      @media (max-height: 620px) {
+        #sessions {
+          height: 84px;
+        }
+        .cb-m-bd {
+          gap: 7px;
+        }
+      }
+    </style>
+    <script>
+      ;(function () {
+        var curApi = null
+        var lastKey = void 0
+        var popOpen = false
+        var modalOpen = false
+        var query = ''
+        var dragId = null
+        var dragCtx = null
+        var dragAfter = false
+        var pendingFocusKey = null
+        var toastText = ''
+        var toastTimer = null
+
+        var popEl, searchEl, clearBtn, newBtn, stripEl, bodyEl, footMsgEl
+        var modalMask, formEl, nameInput, errEl, daysInput, reqInput, pinInput, saveBtn
+        var tplBtns = {},
+          prioBtns = {}
+        var mState = { type: '比选', priority: '低价优先' }
+
+        function el(tag, cls, text) {
+          var n = document.createElement(tag)
+          if (cls) n.className = cls
+          if (text != null) n.textContent = text
+          return n
+        }
+
+        function svgSpan(svg, cls) {
+          var s = el('span', cls ? 'cb-ico ' + cls : 'cb-ico')
+          s.innerHTML = svg || ''
+          return s
+        }
+
+        function glyph(name, size) {
+          return curApi && curApi.glyph ? curApi.glyph(name, size) : ''
+        }
+
+        function getSortableIds() {
+          if (!curApi) return []
+          var out = []
+          for (var i = 0; i < curApi.items.length; i++) {
+            var it = curApi.items[i]
+            if (it.pinned && !it.locked) out.push(it.id)
+          }
+          return out
+        }
+
+        function moveByDrop(fromId, targetId, after) {
+          if (!curApi || !fromId || !targetId || fromId === targetId) return
+          var list = getSortableIds()
+          var fromIdx = list.indexOf(fromId)
+          var tgtIdx = list.indexOf(targetId)
+          if (fromIdx < 0 || tgtIdx < 0) return
+          var raw = after ? tgtIdx + 1 : tgtIdx
+          var toIdx = fromIdx < raw ? raw - 1 : raw
+          var delta = toIdx - fromIdx
+          if (delta !== 0) curApi.move(fromId, delta)
+        }
+
+        function flashFoot(msg) {
+          toastText = msg
+          if (toastTimer) clearTimeout(toastTimer)
+          updateFootMsg()
+          toastTimer = setTimeout(function () {
+            toastText = ''
+            updateFootMsg()
+          }, 2000)
+        }
+
+        function updateFootMsg() {
+          if (!footMsgEl) return
+          if (toastText) {
+            footMsgEl.textContent = toastText
+            footMsgEl.className = 'cb-foot-msg is-ok'
+          } else {
+            footMsgEl.textContent = '点名称临时打开 · 布局仅作用于当前空间'
+            footMsgEl.className = 'cb-foot-msg'
+          }
+        }
+
+        function clearDropMarks(root) {
+          if (!root) return
+          var els = root.querySelectorAll('.is-drop-before,.is-drop-after,.is-dragging')
+          for (var i = 0; i < els.length; i++) {
+            els[i].classList.remove('is-drop-before', 'is-drop-after', 'is-dragging')
+          }
+        }
+
+        function renderBar() {
+          var bar = document.getElementById('capbar')
+          if (!bar || !curApi) return
+          var items = curApi.items || []
+          var grid = el('div', 'cb-grid')
+          grid.setAttribute('role', 'toolbar')
+          grid.setAttribute('aria-label', '项目常用能力')
+
+          var activeItem = null
+          var hiddenWait = 0
+          for (var i = 0; i < items.length; i++) {
+            var it = items[i]
+            if (it.id === curApi.active) activeItem = it
+            if (!it.pinned && it.wait > 0) hiddenWait += it.wait
+            if (!it.pinned) continue
+
+            var tile = el('button', 'cb-tile')
+            tile.type = 'button'
+            tile.dataset.id = it.id
+            if (it.id === curApi.active) tile.classList.add('is-active')
+            if (it.reason) {
+              tile.classList.add('is-disabled')
+              tile.disabled = true
+              tile.title = it.name + '（不可用：' + it.reason + '）'
+            } else {
+              tile.title =
+                it.name +
+                (it.wait > 0 ? ' · ' + it.wait + ' 项待确认' : '') +
+                (it.locked ? '（常驻）' : '')
+            }
+
+            tile.appendChild(svgSpan(it.icon))
+            tile.appendChild(el('span', 'cb-lbl', it.name))
+            if (it.wait > 0) {
+              tile.appendChild(el('span', 'cb-badge', it.wait > 99 ? '99+' : String(it.wait)))
+            }
+
+            ;(function (item, btn) {
+              btn.addEventListener('click', function () {
+                if (item.reason || !curApi) return
+                curApi.open(item.id)
+              })
+              if (!item.locked) {
+                btn.draggable = true
+                btn.addEventListener('dragstart', function (e) {
+                  dragId = item.id
+                  dragCtx = 'bar'
+                  btn.classList.add('is-dragging')
+                  if (e.dataTransfer) {
+                    e.dataTransfer.effectAllowed = 'move'
+                    e.dataTransfer.setData('text/plain', item.id)
+                  }
+                })
+                btn.addEventListener('dragover', function (e) {
+                  if (dragCtx !== 'bar' || !dragId || dragId === item.id) return
+                  e.preventDefault()
+                  var r = btn.getBoundingClientRect()
+                  dragAfter = e.clientX - r.left > r.width / 2
+                  btn.classList.toggle('is-drop-before', !dragAfter)
+                  btn.classList.toggle('is-drop-after', dragAfter)
+                })
+                btn.addEventListener('dragleave', function () {
+                  btn.classList.remove('is-drop-before', 'is-drop-after')
+                })
+                btn.addEventListener('drop', function (e) {
+                  if (dragCtx !== 'bar' || !dragId) return
+                  e.preventDefault()
+                  var from = dragId
+                  var after = dragAfter
+                  dragId = null
+                  dragCtx = null
+                  clearDropMarks(bar)
+                  moveByDrop(from, item.id, after)
+                })
+                btn.addEventListener('dragend', function () {
+                  dragId = null
+                  dragCtx = null
+                  clearDropMarks(bar)
+                })
+              }
+            })(it, tile)
+
+            grid.appendChild(tile)
+          }
+
+          var activeHidden = Boolean(activeItem && !activeItem.pinned)
+          var allBtn = el('button', 'cb-tile cb-all')
+          allBtn.type = 'button'
+          allBtn.id = 'cb-all-btn'
+          allBtn.setAttribute('aria-haspopup', 'dialog')
+          allBtn.setAttribute('aria-expanded', popOpen ? 'true' : 'false')
+          if (popOpen) allBtn.classList.add('is-open')
+          if (activeHidden) allBtn.classList.add('is-active')
+          var tips = ['全部能力与管理']
+          if (activeHidden) tips.push('当前：' + activeItem.name)
+          if (hiddenWait > 0) tips.push('隐藏项待确认：' + hiddenWait)
+          allBtn.title = tips.join(' · ')
+
+          if (activeHidden) allBtn.appendChild(el('span', 'cb-dot-active'))
+          allBtn.appendChild(svgSpan(glyph('grid', 18)))
+          allBtn.appendChild(el('span', 'cb-lbl', '全部'))
+          if (hiddenWait > 0) {
+            allBtn.appendChild(el('span', 'cb-badge', hiddenWait > 99 ? '99+' : String(hiddenWait)))
+          }
+          allBtn.addEventListener('click', function (e) {
+            e.stopPropagation()
+            if (popOpen) closePop(false)
+            else openPop()
+          })
+          grid.appendChild(allBtn)
+
+          var oldScroll = bar.querySelector('.cb-grid')?.scrollTop || 0
+          bar.replaceChildren(grid)
+          grid.scrollTop = oldScroll
+          fitGrid()
+        }
+
+        function fitGrid() {
+          const bar = document.getElementById('capbar'),
+            grid = bar.querySelector('.cb-grid'),
+            all = document.getElementById('cb-all-btn')
+          if (!grid || !all) return
+          const columns = Math.max(1, Math.floor((bar.clientWidth - 10) / 56))
+          const long =
+            Math.ceil((curApi.items.filter((i) => i.pinned).length + 1) / columns) * 54 - 4 >
+            Math.min(212, innerHeight * 0.34)
+          grid.classList.toggle('is-long', long)
+          const target = long ? bar : grid
+          if (all.parentElement !== target) target.appendChild(all)
+          const active = grid.querySelector('.is-active')
+          if (active && !popOpen) active.scrollIntoView({ block: 'nearest' })
+        }
+        new ResizeObserver(() => {
+          fitGrid()
+          if (popOpen) positionPop()
+        }).observe(document.getElementById('capbar'))
+        function ensurePop() {
+          if (popEl) return
+          popEl = el('div', 'cb-pop')
+          popEl.setAttribute('role', 'dialog')
+          popEl.setAttribute('aria-label', '全部能力目录')
+          popEl.hidden = true
+
+          var hd = el('div', 'cb-pop-head')
+          var sw = el('div', 'cb-search-wrap')
+          sw.appendChild(svgSpan(glyph('search', 14)))
+          searchEl = el('input', 'cb-search')
+          searchEl.type = 'text'
+          searchEl.placeholder = '查找能力，回车打开…'
+          searchEl.setAttribute('aria-label', '查找能力')
+          searchEl.addEventListener('input', function () {
+            query = searchEl.value
+            clearBtn.hidden = !query
+            renderPopBody()
+          })
+          searchEl.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') {
+              var first = bodyEl.querySelector('.cb-row-main:not(:disabled)')
+              if (first) {
+                e.preventDefault()
+                first.click()
+              }
+            } else if (e.key === 'ArrowDown') {
+              var next = bodyEl.querySelector('.cb-row-main:not(:disabled)')
+              if (next) {
+                e.preventDefault()
+                next.focus()
+              }
+            }
+          })
+          clearBtn = el('button', 'cb-clear')
+          clearBtn.type = 'button'
+          clearBtn.title = '清空搜索'
+          clearBtn.hidden = true
+          clearBtn.appendChild(svgSpan(glyph('close', 12)))
+          clearBtn.addEventListener('click', function () {
+            query = ''
+            searchEl.value = ''
+            clearBtn.hidden = true
+            renderPopBody()
+            searchEl.focus()
+          })
+          sw.appendChild(searchEl)
+          sw.appendChild(clearBtn)
+
+          newBtn = el('button', 'cb-btn-new')
+          newBtn.type = 'button'
+          newBtn.appendChild(svgSpan(glyph('plus', 13)))
+          newBtn.appendChild(el('span', '', '新建能力'))
+          newBtn.addEventListener('click', function () {
+            if (!curApi || !curApi.canCreate) return
+            openModal('')
+          })
+
+          hd.appendChild(sw)
+          hd.appendChild(newBtn)
+
+          stripEl = el('div', 'cb-strip')
+          stripEl.hidden = true
+
+          bodyEl = el('div', 'cb-pop-body')
+
+          var ft = el('div', 'cb-pop-foot')
+          footMsgEl = el('span', 'cb-foot-msg')
+          var resetBtn = el('button', 'cb-reset', '恢复默认')
+          resetBtn.type = 'button'
+          resetBtn.title = '恢复当前空间默认常用布局'
+          resetBtn.addEventListener('click', function () {
+            if (!curApi) return
+            curApi.reset()
+            flashFoot('已恢复默认常用布局')
+          })
+          ft.appendChild(footMsgEl)
+          ft.appendChild(resetBtn)
+
+          popEl.appendChild(hd)
+          popEl.appendChild(stripEl)
+          popEl.appendChild(bodyEl)
+          popEl.appendChild(ft)
+          document.body.appendChild(popEl)
+        }
+
+        function positionPop() {
+          if (!popEl || !popOpen) return
+          var bar = document.getElementById('capbar')
+          var btn = document.getElementById('cb-all-btn')
+          if (!bar) return
+          var br = bar.getBoundingClientRect()
+          var ar = btn ? btn.getBoundingClientRect() : br
+          var vw = window.innerWidth
+          var vh = window.innerHeight
+          var w = Math.min(348, vw - 16)
+          popEl.style.width = w + 'px'
+
+          var top = ar.bottom + 6
+          var availBelow = vh - top - 12
+          var left = Math.max(8, Math.min(br.left + 4, vw - w - 8))
+
+          if (availBelow < 240 && br.right + 8 + w <= vw - 8) {
+            left = br.right + 8
+            top = Math.max(54, Math.min(br.top, vh - 320))
+          } else {
+            top = Math.max(54, Math.min(top, vh - 220))
+          }
+
+          popEl.style.left = Math.round(left) + 'px'
+          popEl.style.top = Math.round(top) + 'px'
+          popEl.style.maxHeight = Math.max(200, Math.min(540, vh - top - 12)) + 'px'
+        }
+
+        function openPop() {
+          if (!curApi) return
+          ensurePop()
+          popOpen = true
+          popEl.hidden = false
+          searchEl.value = query
+          clearBtn.hidden = !query
+          renderBar()
+          renderPop()
+          positionPop()
+          requestAnimationFrame(function () {
+            if (popOpen && searchEl) searchEl.focus()
+          })
+        }
+
+        function closePop(restoreFocus) {
+          if (!popOpen) return
+          popOpen = false
+          query = ''
+          bodyEl.scrollTop = 0
+          if (popEl) popEl.hidden = true
+          renderBar()
+          if (restoreFocus) {
+            var btn = document.getElementById('cb-all-btn')
+            if (btn) btn.focus()
+          }
+        }
+
+        function renderPop() {
+          if (!popOpen || !curApi) return
+          ensurePop()
+          newBtn.disabled = !curApi.canCreate
+          newBtn.title = curApi.canCreate ? '基于模板新建自定义能力' : '当前空间不支持新建能力'
+          updateFootMsg()
+          renderStrip()
+          renderPopBody()
+          positionPop()
+        }
+
+        function renderStrip() {
+          var items = curApi.items || []
+          var waitHidden = []
+          var activeHidden = null
+          for (var i = 0; i < items.length; i++) {
+            var it = items[i]
+            if (!it.pinned) {
+              if (it.wait > 0) waitHidden.push(it)
+              if (it.id === curApi.active) activeHidden = it
+            }
+          }
+          stripEl.innerHTML = ''
+          if (query.trim() || (!waitHidden.length && !activeHidden)) {
+            stripEl.hidden = true
+            return
+          }
+          stripEl.hidden = false
+          stripEl.className = waitHidden.length ? 'cb-strip' : 'cb-strip is-info'
+          stripEl.appendChild(
+            el('span', 'cb-strip-lbl', waitHidden.length ? '隐藏待确认：' : '当前未固定：'),
+          )
+
+          if (waitHidden.length) {
+            for (var j = 0; j < waitHidden.length; j++) {
+              ;(function (it) {
+                var chip = el('button', 'cb-chip')
+                chip.type = 'button'
+                chip.appendChild(el('span', '', it.name))
+                chip.appendChild(el('span', 'cb-chip-cnt', String(it.wait)))
+                chip.title = '立即进入 ' + it.name
+                chip.addEventListener('click', function () {
+                  if (it.reason) return
+                  curApi.open(it.id, true)
+                  closePop(false)
+                })
+                stripEl.appendChild(chip)
+              })(waitHidden[j])
+            }
+          }
+          if (activeHidden && !(activeHidden.wait > 0)) {
+            var ac = el('button', 'cb-chip is-blue', activeHidden.name + '（正在使用）')
+            ac.type = 'button'
+            ac.addEventListener('click', function () {
+              if (activeHidden.reason) return
+              curApi.open(activeHidden.id)
+              closePop(false)
+            })
+            stripEl.appendChild(ac)
+          }
+        }
+
+        function makeRow(it, sortIdx, sortLen, allowReorder) {
+          var row = el('div', 'cb-row')
+          row.dataset.id = it.id
+          if (it.id === curApi.active) row.classList.add('is-active')
+
+          if (it.pinned) {
+            if (it.locked) {
+              var lk = el('span', 'cb-handle is-locked')
+              lk.title = '锁定直达，不可移出或排序'
+              lk.appendChild(svgSpan(glyph('lock', 12)))
+              row.appendChild(lk)
+            } else {
+              var grip = el('button', 'cb-handle')
+              grip.type = 'button'
+              grip.dataset.fk = 'grip:' + it.id
+              grip.title = allowReorder ? '拖动或按上下方向键排序' : '清空搜索后可排序'
+              grip.disabled = !allowReorder
+              grip.appendChild(svgSpan(glyph('grip', 13)))
+              grip.addEventListener('keydown', function (e) {
+                if (!allowReorder) return
+                if (e.key === 'ArrowUp' && sortIdx > 0) {
+                  e.preventDefault()
+                  pendingFocusKey = 'grip:' + it.id
+                  curApi.move(it.id, -1)
+                } else if (e.key === 'ArrowDown' && sortIdx < sortLen - 1) {
+                  e.preventDefault()
+                  pendingFocusKey = 'grip:' + it.id
+                  curApi.move(it.id, 1)
+                }
+              })
+              row.appendChild(grip)
+
+              if (allowReorder) {
+                row.draggable = true
+                row.addEventListener('dragstart', function (e) {
+                  dragId = it.id
+                  dragCtx = 'pop'
+                  row.classList.add('is-dragging')
+                  if (e.dataTransfer) {
+                    e.dataTransfer.effectAllowed = 'move'
+                    e.dataTransfer.setData('text/plain', it.id)
+                  }
+                })
+                row.addEventListener('dragover', function (e) {
+                  if (dragCtx !== 'pop' || !dragId || dragId === it.id) return
+                  e.preventDefault()
+                  var r = row.getBoundingClientRect()
+                  dragAfter = e.clientY - r.top > r.height / 2
+                  row.classList.toggle('is-drop-before', !dragAfter)
+                  row.classList.toggle('is-drop-after', dragAfter)
+                })
+                row.addEventListener('dragleave', function () {
+                  row.classList.remove('is-drop-before', 'is-drop-after')
+                })
+                row.addEventListener('drop', function (e) {
+                  if (dragCtx !== 'pop' || !dragId) return
+                  e.preventDefault()
+                  var from = dragId
+                  var after = dragAfter
+                  dragId = null
+                  dragCtx = null
+                  clearDropMarks(bodyEl)
+                  moveByDrop(from, it.id, after)
+                })
+                row.addEventListener('dragend', function () {
+                  dragId = null
+                  dragCtx = null
+                  clearDropMarks(bodyEl)
+                })
+              }
+            }
+          }
+
+          var main = el('button', 'cb-row-main')
+          main.type = 'button'
+          main.dataset.fk = 'open:' + it.id
+          if (it.reason) {
+            main.disabled = true
+            main.title = it.reason
+          } else {
+            main.title = it.pinned ? '打开 ' + it.name : '临时打开 ' + it.name + '（不固定到常用）'
+          }
+          main.appendChild(svgSpan(it.icon))
+
+          var txt = el('span', 'cb-row-txt')
+          var top = el('span', 'cb-row-top')
+          top.appendChild(el('span', 'cb-row-name', it.name))
+          if (it.id === curApi.active) top.appendChild(el('span', 'cb-tag cb-tag-cur', '当前'))
+          if (it.wait > 0) top.appendChild(el('span', 'cb-tag cb-tag-wait', '待确认 ' + it.wait))
+          if (it.locked)
+            top.appendChild(
+              el(
+                'span',
+                'cb-tag cb-tag-lock',
+                ['交办', 'Bot'].includes(it.id) ? '顶部直达' : '常驻',
+              ),
+            )
+          txt.appendChild(top)
+          if (it.reason) txt.appendChild(el('span', 'cb-row-reason', it.reason))
+          main.appendChild(txt)
+
+          main.addEventListener('click', function () {
+            if (it.reason || !curApi) return
+            if (it.locked && ['交办', 'Bot'].includes(it.id)) {
+              closePop(false)
+              const direct = document.querySelector('.cb-tile[data-id="' + it.id + '"]')
+              direct?.focus()
+              direct?.scrollIntoView({ block: 'nearest' })
+              return
+            }
+            curApi.open(it.id)
+            closePop(false)
+          })
+          main.addEventListener('keydown', function (e) {
+            if (e.altKey && allowReorder && it.pinned && !it.locked) {
+              if (e.key === 'ArrowUp' && sortIdx > 0) {
+                e.preventDefault()
+                pendingFocusKey = 'open:' + it.id
+                curApi.move(it.id, -1)
+              } else if (e.key === 'ArrowDown' && sortIdx < sortLen - 1) {
+                e.preventDefault()
+                pendingFocusKey = 'open:' + it.id
+                curApi.move(it.id, 1)
+              }
+            }
+          })
+          row.appendChild(main)
+
+          var acts = el('div', 'cb-acts')
+          if (it.pinned && !it.locked && allowReorder) {
+            var up = el('button', 'cb-act')
+            up.type = 'button'
+            up.dataset.fk = 'up:' + it.id
+            up.title = '上移一位 (Alt+↑)'
+            up.disabled = sortIdx <= 0
+            up.appendChild(svgSpan(glyph('up', 13)))
+            up.addEventListener('click', function (e) {
+              e.stopPropagation()
+              pendingFocusKey = sortIdx - 1 > 0 ? 'up:' + it.id : 'down:' + it.id
+              curApi.move(it.id, -1)
+            })
+
+            var dn = el('button', 'cb-act')
+            dn.type = 'button'
+            dn.dataset.fk = 'down:' + it.id
+            dn.title = '下移一位 (Alt+↓)'
+            dn.disabled = sortIdx >= sortLen - 1
+            dn.appendChild(svgSpan(glyph('down', 13)))
+            dn.addEventListener('click', function (e) {
+              e.stopPropagation()
+              pendingFocusKey = sortIdx + 1 < sortLen - 1 ? 'down:' + it.id : 'up:' + it.id
+              curApi.move(it.id, 1)
+            })
+
+            acts.appendChild(up)
+            acts.appendChild(dn)
+          }
+
+          if (!it.locked) {
+            var pin = el('button', 'cb-act' + (it.pinned ? ' is-pinned' : ''))
+            pin.type = 'button'
+            pin.dataset.fk = 'pin:' + it.id
+            pin.title = it.pinned ? '移出常用区' : it.reason ? it.reason : '固定到常用区'
+            if (!it.pinned && it.reason) pin.disabled = true
+            pin.appendChild(svgSpan(glyph('pin', 13)))
+            pin.addEventListener('click', function (e) {
+              e.stopPropagation()
+              pendingFocusKey = 'pin:' + it.id
+              curApi.pin(it.id)
+            })
+            acts.appendChild(pin)
+          }
+
+          row.appendChild(acts)
+          return row
+        }
+
+        function renderPopBody() {
+          if (!bodyEl || !curApi) return
+          var scrollTop = bodyEl.scrollTop
+          var q = query.trim().toLowerCase()
+          var allowReorder = !q
+          var items = curApi.items || []
+          var pinned = []
+          var unpinned = []
+          var sortIds = getSortableIds()
+
+          for (var i = 0; i < items.length; i++) {
+            var it = items[i]
+            if (q) {
+              var hay = (it.name + ' ' + it.id + ' ' + (it.reason || '')).toLowerCase()
+              if (hay.indexOf(q) < 0) continue
+            }
+            if (it.pinned) pinned.push(it)
+            else unpinned.push(it)
+          }
+
+          bodyEl.innerHTML = ''
+          if (!pinned.length && !unpinned.length) {
+            var emp = el('div', 'cb-empty')
+            emp.appendChild(el('p', '', '未找到与「' + query.trim() + '」匹配的能力'))
+            if (curApi.canCreate) {
+              var quick = el('button', 'cb-btn-new')
+              quick.type = 'button'
+              quick.appendChild(svgSpan(glyph('plus', 13)))
+              quick.appendChild(el('span', '', '新建「' + query.trim().slice(0, 12) + '」'))
+              quick.addEventListener('click', function () {
+                openModal(query.trim().slice(0, 16))
+              })
+              emp.appendChild(quick)
+            }
+            bodyEl.appendChild(emp)
+            return
+          }
+
+          if (pinned.length) {
+            var h1 = el('div', 'cb-sec-hd')
+            h1.appendChild(el('strong', '', '已固定常用 (' + pinned.length + ')'))
+            h1.appendChild(el('span', '', allowReorder ? '可拖动或按键排序' : '搜索结果'))
+            bodyEl.appendChild(h1)
+            for (var p = 0; p < pinned.length; p++) {
+              var pit = pinned[p]
+              var sIdx = sortIds.indexOf(pit.id)
+              bodyEl.appendChild(makeRow(pit, sIdx, sortIds.length, allowReorder))
+            }
+          }
+
+          if (unpinned.length) {
+            var h2 = el('div', 'cb-sec-hd' + (pinned.length ? ' cb-sec-sp' : ''))
+            h2.appendChild(el('strong', '', '未固定 (' + unpinned.length + ')'))
+            h2.appendChild(el('span', '', '点名称临时打开'))
+            bodyEl.appendChild(h2)
+            for (var u = 0; u < unpinned.length; u++) {
+              bodyEl.appendChild(makeRow(unpinned[u], -1, 0, false))
+            }
+          }
+
+          bodyEl.scrollTop = scrollTop
+          if (pendingFocusKey) {
+            var fk = pendingFocusKey
+            pendingFocusKey = null
+            var target = bodyEl.querySelector('[data-fk="' + fk.replace(/"/g, '\\"') + '"]')
+            if (target && !target.disabled) target.focus()
+          }
+        }
+
+        function sanitizeName(raw) {
+          return String(raw || '')
+            .replace(/[\x00-\x1f\x7f]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+        }
+
+        function validateModal(showEmptyErr) {
+          if (!modalOpen || !curApi) return null
+          var clean = sanitizeName(nameInput.value)
+          var err = ''
+          if (!clean) {
+            if (showEmptyErr) err = '请输入能力名称'
+          } else if (/[<>\\/:*?"|]/.test(clean)) {
+            err = '名称不能包含 < > / \\ : * ? " | 等特殊字符'
+          } else if (clean === '全部') {
+            err = '「全部」是目录名称，请换一个名称'
+          } else if (clean.length > 16) {
+            err = '名称请控制在 16 个字以内'
+          } else {
+            var low = clean.toLowerCase()
+            var items = curApi.items || []
+            for (var i = 0; i < items.length; i++) {
+              if (sanitizeName(items[i].name).toLowerCase() === low) {
+                err = '已存在同名能力「' + items[i].name + '」，请更换名称'
+                break
+              }
+            }
+          }
+
+          var days = mState.type === '评审' ? 14 : Number(daysInput.value)
+          if (!err && (!Number.isInteger(days) || days < 1 || days > 365)) {
+            err = '交期上限需为 1 至 365 之间的整数'
+          }
+
+          nameInput.classList.toggle('is-err', Boolean(err && clean))
+          errEl.textContent = err
+          var valid = Boolean(clean) && !err
+          saveBtn.disabled = !valid
+          return valid
+            ? {
+                name: clean,
+                type: mState.type,
+                days: days,
+                priority: mState.priority,
+                required: Boolean(reqInput.checked),
+                pin: Boolean(pinInput.checked),
+              }
+            : null
+        }
+
+        function setModalType(t) {
+          mState.type = t
+          daysInput.parentElement.parentElement.style.display = t === '评审' ? 'none' : ''
+          daysInput.disabled = t === '评审'
+          reqInput.nextElementSibling.firstChild.nodeValue =
+            t === '评审' ? '评审意见必填' : '入围理由必填'
+          reqInput.nextElementSibling.lastChild.textContent =
+            t === '评审' ? '逐条核对记录，再填写评审意见' : 'AI 可给建议，最终入围与理由由用户确认'
+          validateModal(false)
+          ;['比选', '评审'].forEach(function (k) {
+            if (tplBtns[k]) tplBtns[k].classList.toggle('is-on', k === t)
+          })
+          if (nameInput) nameInput.placeholder = t === '比选' ? '例如：镜架选厂' : '例如：结构评审'
+        }
+
+        function setModalPrio(p) {
+          mState.priority = p
+          ;['低价优先', '交期优先'].forEach(function (k) {
+            if (prioBtns[k]) prioBtns[k].classList.toggle('is-on', k === p)
+          })
+        }
+
+        function ensureModal() {
+          if (modalMask) return
+          modalMask = el('div', 'cb-modal-mask')
+          modalMask.hidden = true
+          modalMask.addEventListener('mousedown', function (e) {
+            if (e.target === modalMask) closeModal(true)
+          })
+
+          var dlg = el('div', 'cb-modal')
+          dlg.setAttribute('role', 'dialog')
+          dlg.setAttribute('aria-modal', 'true')
+          dlg.setAttribute('aria-label', '新建能力')
+
+          var hd = el('div', 'cb-m-hd')
+          var htxt = el('div')
+          htxt.appendChild(el('h3', '', '新建能力'))
+          htxt.appendChild(el('p', '', '选择模板和规则，保存后即可开始第一轮工作'))
+          var xBtn = el('button', 'cb-act')
+          xBtn.type = 'button'
+          xBtn.title = '关闭'
+          xBtn.appendChild(svgSpan(glyph('close', 14)))
+          xBtn.addEventListener('click', function () {
+            closeModal(true)
+          })
+          hd.appendChild(htxt)
+          hd.appendChild(xBtn)
+
+          formEl = el('form')
+          formEl.noValidate = true
+          formEl.addEventListener('submit', function (e) {
+            e.preventDefault()
+            var payload = validateModal(true)
+            if (!payload || !curApi) return
+            curApi.create(payload)
+            closeModal(false)
+          })
+
+          var bd = el('div', 'cb-m-bd')
+
+          var fTpl = el('div', 'cb-field')
+          fTpl.appendChild(el('span', 'cb-f-lbl', '选择模板'))
+          var tpls = el('div', 'cb-tpls')
+          ;[
+            {
+              key: '比选',
+              title: '供应商比选',
+              desc: '对照报价与交期规则，形成入围名单与比选报告',
+            },
+            { key: '评审', title: '逐条评审', desc: '按条目核对反馈与修改建议，追踪确认结论' },
+          ].forEach(function (cfg) {
+            var b = el('button', 'cb-tpl')
+            b.type = 'button'
+            var top = el('div', 'cb-tpl-top')
+            top.appendChild(el('span', '', cfg.title))
+            var chk = el('span', 'cb-tpl-chk')
+            chk.appendChild(svgSpan(glyph('check', 10)))
+            top.appendChild(chk)
+            b.appendChild(top)
+            b.appendChild(el('span', 'cb-tpl-desc', cfg.desc))
+            b.addEventListener('click', function () {
+              setModalType(cfg.key)
+            })
+            tplBtns[cfg.key] = b
+            tpls.appendChild(b)
+          })
+          fTpl.appendChild(tpls)
+          bd.appendChild(fTpl)
+
+          var fName = el('div', 'cb-field')
+          var lName = el('label', '', '能力名称')
+          lName.htmlFor = 'cb-new-name'
+          nameInput = el('input', 'cb-input')
+          nameInput.id = 'cb-new-name'
+          nameInput.type = 'text'
+          nameInput.maxLength = 20
+          nameInput.autocomplete = 'off'
+          nameInput.addEventListener('input', function () {
+            validateModal(false)
+          })
+          errEl = el('div', 'cb-err')
+          errEl.setAttribute('role', 'alert')
+          fName.appendChild(lName)
+          fName.appendChild(nameInput)
+          fName.appendChild(errEl)
+          bd.appendChild(fName)
+
+          var row2 = el('div', 'cb-row2')
+          var fDays = el('div', 'cb-field')
+          var lDays = el('label', '', '交期上限（天）')
+          lDays.htmlFor = 'cb-new-days'
+          daysInput = el('input', 'cb-input')
+          daysInput.id = 'cb-new-days'
+          daysInput.type = 'number'
+          daysInput.min = '1'
+          daysInput.max = '365'
+          daysInput.value = '14'
+          daysInput.addEventListener('input', function () {
+            validateModal(false)
+          })
+          fDays.appendChild(lDays)
+          fDays.appendChild(daysInput)
+
+          var fPrio = el('div', 'cb-field')
+          fPrio.appendChild(el('span', 'cb-f-lbl', '默认排序规则'))
+          var seg = el('div', 'cb-seg')
+          ;['低价优先', '交期优先'].forEach(function (p) {
+            var b = el('button', '', p)
+            b.type = 'button'
+            b.addEventListener('click', function () {
+              setModalPrio(p)
+            })
+            prioBtns[p] = b
+            seg.appendChild(b)
+          })
+          fPrio.appendChild(seg)
+          row2.appendChild(fDays)
+          row2.appendChild(fPrio)
+          bd.appendChild(row2)
+
+          var chks = el('div', 'cb-checks')
+          var c1 = el('label', 'cb-chk')
+          reqInput = el('input')
+          reqInput.type = 'checkbox'
+          reqInput.checked = true
+          var s1 = el('span')
+          s1.appendChild(document.createTextNode('入围理由必填'))
+          s1.appendChild(el('small', '', 'AI 可给建议，最终入围与理由由用户确认'))
+          c1.appendChild(reqInput)
+          c1.appendChild(s1)
+
+          var c2 = el('label', 'cb-chk')
+          pinInput = el('input')
+          pinInput.type = 'checkbox'
+          pinInput.checked = true
+          var s2 = el('span')
+          s2.appendChild(document.createTextNode('创建后固定到左上角常用区'))
+          s2.appendChild(el('small', '', '随时可在「全部」里隐藏或调整位置'))
+          c2.appendChild(pinInput)
+          c2.appendChild(s2)
+
+          chks.appendChild(c1)
+          chks.appendChild(c2)
+          bd.appendChild(chks)
+
+          bd.appendChild(
+            el(
+              'div',
+              'cb-note',
+              '修改规则仅影响之后新建的工作；固定能力不会自动把本地数据源或报价发送给模型。',
+            ),
+          )
+
+          var ft = el('div', 'cb-m-ft')
+          var cancelBtn = el('button', 'cb-btn', '取消')
+          cancelBtn.type = 'button'
+          cancelBtn.addEventListener('click', function () {
+            closeModal(true)
+          })
+          saveBtn = el('button', 'cb-btn cb-btn-pri', '保存能力')
+          saveBtn.type = 'submit'
+          ft.appendChild(cancelBtn)
+          ft.appendChild(saveBtn)
+
+          formEl.appendChild(bd)
+          formEl.appendChild(ft)
+          dlg.appendChild(hd)
+          dlg.appendChild(formEl)
+          modalMask.appendChild(dlg)
+          document.body.appendChild(modalMask)
+        }
+
+        function openModal(prefill) {
+          ensureModal()
+          closePop(false)
+          modalOpen = true
+          modalMask.hidden = false
+          setModalType('比选')
+          setModalPrio('低价优先')
+          nameInput.value = prefill || ''
+          daysInput.value = '14'
+          reqInput.checked = true
+          pinInput.checked = true
+          validateModal(false)
+          requestAnimationFrame(function () {
+            if (modalOpen && nameInput) {
+              nameInput.focus()
+              nameInput.select()
+            }
+          })
+        }
+
+        function closeModal(restoreFocus) {
+          if (!modalOpen) return
+          modalOpen = false
+          if (modalMask) modalMask.hidden = true
+          if (restoreFocus) {
+            var btn = document.getElementById('cb-all-btn')
+            if (btn) btn.focus()
+          }
+        }
+
+        document.addEventListener('mousedown', function (e) {
+          if (!popOpen) return
+          if (popEl && popEl.contains(e.target)) return
+          if (modalMask && !modalMask.hidden && modalMask.contains(e.target)) return
+          var allBtn = document.getElementById('cb-all-btn')
+          if (allBtn && allBtn.contains(e.target)) return
+          closePop(false)
+        })
+
+        document.addEventListener('keydown', function (e) {
+          if (e.key !== 'Escape') return
+          if (modalOpen) {
+            e.preventDefault()
+            closeModal(true)
+          } else if (popOpen) {
+            e.preventDefault()
+            closePop(true)
+          }
+        })
+
+        window.addEventListener('resize', function () {
+          if (popOpen) positionPop()
+        })
+
+        window.drawCapabilities = function (api) {
+          var keyChanged = lastKey !== void 0 && api.key !== lastKey
+          curApi = api
+          lastKey = api.key
+
+          if (keyChanged) {
+            query = ''
+            toastText = ''
+            if (searchEl) searchEl.value = ''
+            if (clearBtn) clearBtn.hidden = true
+            closeModal(false)
+            closePop(false)
+          }
+
+          renderBar()
+          if (popOpen) renderPop()
+          if (modalOpen) {
+            if (!api.canCreate) closeModal(false)
+            else validateModal(false)
+          }
+        }
+      })()
+    </script>
+
+    <script>
+      ;(() => {
+        const iconMap = {
+          ...navIcon,
+          刷新: 'Refresh',
+          同步: 'Download',
+          设置: 'Settings',
+          会话: 'Conversation',
+          终端: 'Terminal',
+          项目: 'Folder',
+          推广: 'ArticlePublishing',
+          客户: 'User',
+          账目: 'Database',
+          今天: 'Home',
+          日记: 'Pencil',
+          计划: 'Clock',
+          搜索: 'Search',
+          数据来源: 'Database',
+          仓库列表: 'Folder',
+          'Git 历史': 'History',
+          硬件生产: 'Tool',
+          周期值守: 'Clock',
+          定时整理: 'Clock',
+          后台: 'Backend',
+        }
+        function glyph(n, s = 16) {
+          const shapes = {
+            pin: 'M8 3h8M9 3v7l-4 4v2h14v-2l-4-4V3M12 16v6',
+            grip: 'M9 5v1m6-1v1M9 11v1m6-1v1M9 17v1m6-1v1',
+            lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+            up: 'M5 15l7-7 7 7',
+            down: 'M5 9l7 7 7-7',
+            grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+          }
+          return shapes[n]
+            ? `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${shapes[n]}"/></svg>`
+            : icon(n[0].toUpperCase() + n.slice(1), s)
+        }
+        const words = (s) => s.split(' '),
+          base = words('首页 文件 进度 刷新 同步 设置 交办 Bot 会话 终端 浏览器'),
+          local = [
+            ...base,
+            ...words(
+              '应用 后台 写作 文章发布 视频创作 结构设计 终端记录 网站与账号 定时调度 数据源 硬件生产 周期值守',
+            ),
+          ],
+          locked = words('刷新 同步 设置 交办 Bot')
+        const spaces = {
+          lab: [
+            '轻量眼镜',
+            'Structure',
+            local,
+            [...base, '结构设计', '硬件生产', '写作'],
+            '结构设计',
+          ],
+          personal: [
+            '我的空间',
+            'Home',
+            words(
+              '今天 日记 计划 文件 定时整理 同步 交办 Bot 浏览器 写作 文章发布 视频创作 结构设计 终端记录 网站与账号 数据源',
+            ),
+            '今天 日记 计划 文件 同步 交办 Bot 浏览器 写作',
+            '今天',
+          ],
+          company: [
+            '我的公司',
+            'Building',
+            words(
+              '首页 进度 交办 Bot 文件 浏览器 写作 文章发布 视频创作 结构设计 终端记录 网站与账号 定时调度 数据源 项目 推广 客户 账目',
+            ),
+            '首页 文件 交办 Bot 项目 推广 客户 账目 文章发布',
+            '推广',
+          ],
+          hub: [
+            '项目管理',
+            'Apps',
+            words('首页 项目 文件 搜索 同步 数据来源 仓库列表 项目登记表').concat('Git 历史'),
+            '首页 项目 文件 搜索 同步 数据来源',
+            '项目',
+          ],
+          remote: [
+            '远程项目',
+            'Globe',
+            [...base, '终端记录', '网站与账号', '数据源', '结构设计', '后台', '定时调度'],
+            base,
+            '文件',
+          ],
+          old: [
+            '旧项目',
+            'History',
+            local,
+            local.slice(0, 17).filter((n) => n !== '视频创作'),
+            '写作',
+          ],
+        }
+        const disabled = {
+          终端: 'CodexHost 不提供远程终端',
+          Bot: '远程项目不能运行本地 Bot',
+          交办: '本地交办不可在此远程项目运行',
+          结构设计: '需要本地项目',
+          后台: '需要本地项目',
+          定时调度: '需要本地项目',
+          同步: '远程仓库同步不可用',
+        }
+        const storeKey = 'studio.cap.demo.v1'
+        let state = { key: 'lab', spaces: {} }
+        try {
+          state = JSON.parse(localStorage.getItem(storeKey)) || state
+        } catch {}
+        let k, w, space, timer
+        function note(t) {
+          $('hint').textContent = t
+          clearTimeout(timer)
+          timer = setTimeout(() => ($('hint').textContent = ''), 2100)
+        }
+        function save() {
+          try {
+            localStorage.setItem(storeKey, JSON.stringify(state))
+          } catch {
+            note('浏览器未允许保存，仅本次有效')
+          }
+        }
+        const defaults = () =>
+          k === 'old'
+            ? spaces.lab[3].slice()
+            : typeof space[3] === 'string'
+              ? words(space[3])
+              : space[3].slice()
+        const cap = (id) => w.custom.find((c) => c.id === id)
+        const name = (id) => cap(id)?.name || id
+        const ico = (id, s = 18) => icon(iconMap[id] || 'List', s)
+        const canCreate = () => !['remote', 'hub'].includes(k)
+        function select(key) {
+          k = state.key = key
+          space = spaces[k]
+          w = state.spaces[k] ??= {
+            pins: k === 'old' ? space[3].slice() : defaults(),
+            active: space[4],
+            custom: [],
+            tabs: k === 'lab' ? ['结构设计', '写作', '文件'] : [space[4]],
+            drafts: {},
+            sent: {},
+            done: {},
+            files: {},
+            width: 320,
+            session: 0,
+          }
+          $('workspace').classList.remove('noside', 'chat')
+          resize(w.width)
+          render()
+        }
+        function items() {
+          return [...new Set([...w.pins, ...space[2], ...w.custom.map((c) => c.id)])].map((id) => ({
+            id,
+            name: name(id),
+            icon: ico(id),
+            locked: locked.includes(id),
+            pinned: w.pins.includes(id),
+            reason: k === 'remote' ? disabled[id] || '' : '',
+            wait:
+              cap(id)?.rounds.filter((r) => !r.done).length ||
+              Number(canCreate() && ['交办', '文章发布'].includes(id) && !w.done[id]),
+          }))
+        }
+        function nav() {
+          drawCapabilities({
+            key: k,
+            items: items(),
+            active: w.active,
+            glyph,
+            canCreate: canCreate(),
+            open: go,
+            pin(id) {
+              if (locked.includes(id)) return
+              w.pins = w.pins.includes(id) ? w.pins.filter((i) => i !== id) : w.pins.concat(id)
+              save()
+              nav()
+            },
+            move(id, d) {
+              const a = w.pins.filter((i) => !locked.includes(i)),
+                i = a.indexOf(id)
+              if (i < 0) return
+              a.splice(Math.max(0, Math.min(a.length - 1, i + d)), 0, ...a.splice(i, 1))
+              w.pins = w.pins.map((x) => (locked.includes(x) ? x : a.shift()))
+              save()
+              nav()
+            },
+            reset() {
+              w.pins = defaults()
+              save()
+              nav()
+              note('已恢复本空间默认布局，工作已保留')
+            },
+            create(o) {
+              if (!canCreate()) return
+              const id = 'c' + Date.now()
+              const c = { ...o, id, rounds: [], index: 0 }
+              w.custom.push(c)
+              if (o.pin) w.pins.push(id)
+              addRound(c, o.priority)
+              go(id)
+              note('已创建「' + o.name + '」，当前使用样例资料')
+            },
+          })
+        }
+        function addRound(c, p) {
+          c.index = c.rounds.length
+          c.rounds.push({
+            priority: p || '低价优先',
+            choice: -1,
+            why: '',
+            done: false,
+            review: [],
+            rows: [
+              ['北辰零件', 82, 12],
+              ['川屿精工', 95, 7],
+              ['青岚光学', 88, 9],
+            ],
+          })
+        }
+        function go(id, wait = false) {
+          if (wait && cap(id))
+            cap(id).index = Math.max(
+              0,
+              cap(id).rounds.findIndex((x) => !x.done),
+            )
+          if (wait && id === '文章发布') w.files[id] = 0
+          const t = items().find((x) => x.id === id)
+          if (!t || t.reason) return note(t?.reason || '此空间不可用')
+          if (id === '刷新' || id === '同步')
+            return note(id === '刷新' ? '示例资料已刷新' : '原型仅演示入口，未执行同步')
+          if (id === '设置') return note('项目设置沿用原入口，此处只演示能力整理')
+          w.active = id
+          w.session = 0
+          if (!w.tabs.includes(id)) w.tabs.push(id)
+          render()
+          if (innerWidth < 670) $('workspace').classList.add('noside')
+        }
+        function resize(n) {
+          w.width = Math.max(160, Math.min(400, Math.round(n)))
+          document.documentElement.style.setProperty(
+            '--side',
+            Math.min(innerWidth - 8, w.width) + 'px',
+          )
+          $('drag').setAttribute('aria-valuenow', w.width)
+          if ($('width')) $('width').value = w.width
+          save()
+        }
+        const drag = $('drag')
+        drag.onpointerdown = (e) => {
+          drag.setPointerCapture(e.pointerId)
+          drag.classList.add('dragging')
+        }
+        drag.onpointermove = (e) => {
+          if (drag.hasPointerCapture(e.pointerId)) resize(e.clientX)
+        }
+        drag.onlostpointercapture = () => drag.classList.remove('dragging')
+        drag.ondblclick = () => {
+          resize(320)
+          footer()
+        }
+        drag.onkeydown = (e) => {
+          if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+            resize(w.width + (e.key === 'ArrowLeft' ? -16 : 16))
+            footer()
+          }
+        }
+        drag.onpointerup = () => footer()
+        window.addEventListener('resize', () => resize(w.width))
+        const B = (key, label, title = '') =>
+          `<button data-act="${key}" title="${title}">${label}</button>`
+        function footer() {
+          $('status').innerHTML =
+            `<span class="flex optional">${icon('Folder', 13)} ${space[0]}　·　${k === 'remote' ? 'CodexHost 只读' : k === 'hub' ? '只读汇总' : '本地项目'}</span><span class="grow"></span><label>左栏 <select id="width">${[
+              ...new Set([160, 250, 320, 400, w.width]),
+            ]
+              .sort((a, b) => a - b)
+              .map(
+                (v) => `<option value="${v}" ${v === w.width ? 'selected' : ''}>${v} px ▾</option>`,
+              )
+              .join(
+                '',
+              )}</select></label>${B('old', k === 'old' ? '返回轻量眼镜' : '试用旧布局')}${B('reset', '重置原型')}<span class="grow"></span><span class="narrow-hide">CCLink Studio　·　交互原型</span>`
+          $('width').onchange = (e) => resize(+e.target.value)
+        }
+        const quotes = [
+          ['北辰零件', 82, 12],
+          ['川屿精工', 95, 7],
+          ['青岚光学', 88, 9],
+        ]
+        const library = {
+          结构设计: ['镜腿总成 Rev. B', '鼻托支架', '前框与镜片'],
+          交办: ['光波导镜片调研', '镜腿温升调研'],
+          Bot: ['小研 · 研发调研', '小文 · 内容编辑'],
+          写作: ['一副眼镜的 34 克', '试戴反馈小结'],
+          文件: ['镜架报价单.csv', '镜腿总成.step', '试戴记录.md'],
+          文章发布: ['一副眼镜的 34 克'],
+          数据源: ['镜架供应商报价', '零件库存'],
+          客户: ['山屿视光', '明悦眼镜'],
+          推广: ['一副眼镜的 34 克', '试戴活动回顾'],
+          账目: ['本月收支', '待核对流水'],
+          项目: ['轻量眼镜', '随身相机'],
+          今天: ['今日安排', '试戴记录'],
+          计划: ['第二轮试戴', '样机回收'],
+          日记: ['周一 · 试戴日', '周日 · 打样'],
+          浏览器: ['镜架材料参考', '人体工学数据'],
+          硬件生产: ['Rev. B 生产资料', '主板检查报告'],
+          视频创作: ['镜腿装配 · 分镜稿'],
+          会话: ['综合讨论', '试戴反馈'],
+          首页: ['项目概要', '本周计划'],
+          进度: ['本周工作记录'],
+          应用: ['供应商台账'],
+          后台: ['台账服务'],
+          终端: ['终端 1'],
+          终端记录: ['最近命令'],
+          网站与账号: ['轻量眼镜实验室'],
+          定时调度: ['每周整理试戴反馈'],
+          周期值守: ['供应商交期跟踪'],
+          数据来源: ['研发汇总仓库'],
+          搜索: ['研发资料全文搜索'],
+        }
+        function files(id) {
+          const c = cap(id)
+          if (c)
+            return c.rounds.map(
+              (r, i) => '第 ' + (i + 1) + ' 轮 · ' + (c.type === '评审' ? '反馈评审' : r.priority),
+            )
+          if (k === 'hub' && id === '文件') return ['研发总览.md', '项目登记表.json']
+          return library[id] || [name(id)]
+        }
+        const pos = (id) => cap(id)?.index ?? w.files[id] ?? 0
+        const title = (id) => files(id)[pos(id)]
+        const thread = () => w.active + '/' + pos(w.active) + '/' + w.session
+        function dot(status) {
+          return `<i class="dot ${status}"></i>`
+        }
+        function render() {
+          save()
+          $('top').innerHTML =
+            `${B('left', icon('PanelLeft'), '切换左栏')}<nav class="dock">${['personal', 'company', 'hub', 'lab', ...(k === 'old' ? ['old'] : []), 'remote'].map((x) => `<button data-space="${x}" class="${k === x ? 'current' : ''}">${icon(spaces[x][1], 14)}${spaces[x][0]}</button>`).join('')}</nav><span class="grow"></span><div class="dock">${B('chat', icon('PanelRight') + ' 对话')}</div>${B('guide', icon('List') + ' 试用说明')}<span class="optional account flex">${icon('User')} CCLink Studio</span>`
+          footer()
+          nav()
+          view()
+        }
+        function view() {
+          const id = w.active,
+            c = cap(id),
+            list = files(id),
+            i = pos(id),
+            r = c?.rounds[i],
+            status = (c ? !r.done : items().find((a) => a.id === id)?.wait && i === 0)
+              ? '待确认'
+              : r?.done || w.done[id]
+                ? '已确认'
+                : ['remote', 'hub'].includes(k)
+                  ? '只读'
+                  : '进行中'
+          $('left').innerHTML =
+            `<div class="heading">${ico(id, 15)}<b class="grow truncate">${esc(name(id))}</b><small>${list.length} 项</small></div><div class="tree folder">${icon('ChevronDown', 12)} ${space[0]}</div>${list.map((n, j) => `<button class="tree ${j === i ? 'selected' : ''}" data-file="${j}">${dot(c ? (c.rounds[j].done ? 'done' : 'wait') : j === 0 && status === '待确认' ? 'wait' : j === i ? 'running' : '')}<span class="grow truncate">${esc(n)}</span><small>${j === i ? status : ''}</small></button>`).join('')}`
+          $('tabs').innerHTML =
+            `<div id="tabstrip">${w.tabs.map((t) => `<div class="tab ${t === id ? 'sel' : ''}" tabindex="0" role="tab" data-page="${t}">${ico(t, 14)}<span class="truncate">${esc(cap(t) ? name(t) : title(t))}</span><button class="ico" title="关闭标签" data-remove="${t}">${icon('Close', 12)}</button></div>`).join('')}</div>`
+          $('tabstrip')
+            .querySelector('.sel')
+            ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+          $('sub').innerHTML =
+            `<div class="bar">${ico(id, 14)}<b class="truncate">${esc(name(id))}</b><small class="grow truncate"> /　${space[0]}</small>${dot(status === '待确认' ? 'wait' : status === '已确认' ? 'done' : 'running')} <small>${status}</small>${B('chat', '对话 ↗')}</div>`
+          $('canvas').innerHTML =
+            `<article class="article"><h1>${esc(c ? c.name : title(id))}</h1>${content(id, i, c, r)}</article>`
+          $('canvas').scrollTop = 0
+          chat()
+        }
+
+        function table(rows, r, c) {
+          return `<div style="overflow:auto"><table><thead><tr><th>供应商</th><th>单价</th><th>交期</th>${r ? '<th>入围</th>' : ''}</tr></thead><tbody>${rows.map(([vendor, price, days], i) => `<tr class="${r?.choice === i ? 'chosen' : ''}"><td>${esc(vendor)}</td><td>¥${price}</td><td>${days} 天</td>${r ? `<td><button data-pick="${i}" ${r.done || days > c.days ? 'disabled' : ''}>${days > c.days ? '超期' : r.choice === i ? '✓ 已选' : '选择'}</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`
+        }
+        function best(r, c) {
+          return r.rows
+            .filter((a) => a[2] <= c.days)
+            .sort((a, b) => {
+              let j = r.priority === '交期优先' ? 2 : 1
+              return a[j] - b[j]
+            })[0]
+        }
+        function content(id, i, c, r) {
+          const fig = `<figure>${diagram}<figcaption>图 1　轻量眼镜 AR-03 · Rev. B</figcaption></figure>`
+          const jump = (x, label = x) => `<button data-page="${x}">${esc(label)}</button>`
+          const editor = (v, rows = 7) =>
+            `<textarea rows="${rows}" aria-label="工作正文" id="bodyText">${esc(w.drafts['body/' + id + i] ?? v)}</textarea>`
+          if (c) {
+            const review = c.type === '评审',
+              rec = best(r, c)
+            const controls = `<h2>开始下一轮</h2><div class="actions">${review ? '' : '<select id="priority" aria-label="下一轮规则"><option>低价优先</option><option ' + (r.priority === '低价优先' ? 'selected' : '') + '>交期优先</option></select>'}${B('another', icon('Plus', 14) + ' 新建一轮')}<small>保留本轮记录</small></div>`
+            return (
+              `<div class="kicker">第 ${i + 1} 轮　/　${review ? '逐条评审' : r.priority + '　·　交期 ≤ ' + c.days + ' 天'}</div>` +
+              (review
+                ? `<h2>试戴反馈</h2>${['鼻托略高，低头时有压感', '右侧镜腿夹耳，长时间佩戴会发热', '走动时镜架轻微下滑'].map((t, j) => `<label class="choose"><input type="checkbox" data-review="${j}" ${r.review.includes(j) ? 'checked' : ''} ${r.done ? 'disabled' : ''}>${t}</label>`).join('')}`
+                : `${table(r.rows, r, c)}<p><small>${rec ? '按当前规则推荐 ' + esc(rec[0]) + '，由你决定入围名单。' : '暂无符合交期的报价。'}</small></p>${!r.done ? `<details><summary>粘贴报价</summary><textarea id="offer" aria-label="粘贴报价" rows="3" placeholder="每行填写供应商、单价、交期，逗号分隔">${esc(r.rows.map((row) => row.join('，')).join('\n'))}</textarea>${B('load', '替换本轮报价')}</details>` : ''}`) +
+              `<h2>${review ? '评审意见' : '入围理由'}${c.required ? ' *' : ''}</h2><textarea id="reason" rows="2" aria-label="本轮理由" ${r.done ? 'readonly' : ''} placeholder="记录本轮决定…">${esc(r.why)}</textarea><div class="actions">${r.done ? '<b style="color:#7bd7ae">✓ 本轮已确认</b>' : '<button data-act="confirm" class="primary">确认本轮成果</button>'}${r.done ? B('report', '下载报告') : ''}</div>` +
+              controls
+            )
+          }
+          if (id === '结构设计' || (id === '文件' && i === 1))
+            return `<p>Rev. B 保持整机 34 g 的目标重量，将镜腿电池向耳侧后移 8 mm，减轻鼻梁压力。下一步核对折叠间隙和左右配重。</p>${fig}<h2>装配检查</h2><section class="metrics"><div>电池后移<b>8 mm</b></div><div>开合角度<b>95°</b></div><div>铰链间隙<b>0.35 mm</b></div></section><h2>镜架打样</h2><p>三家供应商已提交首轮报价。先核对交期，再确定打样厂商。</p>${jump('数据源', '查看供应商报价')}`
+          if (id === '交办')
+            return `<p>负责人　小研 Bot　 /　${space[0]}</p><h2>调研方案</h2><p>${i ? '对比佩戴 30 分钟和 60 分钟后镜腿表面温度。' : '核对两家供应商的规格书与样机记录，对比镜片透过率、入眼亮度和批量成本。'}</p><section>交付物　对比报告与原始记录<br>待核对　测试条件一致性、样本数和报价有效期</section>${i ? '' : w.done[id] ? '<p>已确认示例方案</p>' : B('decide', '确认示例方案')}`
+          if (id === 'Bot')
+            return `<section>当前项目　${space[0]}<br>职责　${i ? '稿件润色与内容整理' : '核对供应商资料与样机记录'}<br>交办　${i ? '暂无交办' : '光波导镜片调研、镜腿温升调研'}</section>${!i ? jump('交办', '查看交办') : ''}`
+          if (k === 'hub')
+            return `<div class="kicker">研发资料汇总　/　只读快照</div><p>${i ? '随身相机模组已进入样机验证。' : '镜腿结构 B 版已完成设计，正在核对样机重量和生产报价。'}</p><h2>汇总来源</h2><section>研发汇总仓库　·　最近同步 10:32<br>只读查看档案、日志和项目状态</section>${jump('文件', '查看来源文件')}`
+          if (id === '数据源' && i)
+            return '<section>镜框毛坯　36 件<br>铰链　112 副<br>硅胶鼻托　245 副</section>'
+          if (id === '数据源' || (id === '文件' && !i))
+            return `<div class="kicker">${id === '数据源' ? '只读查询' : 'CSV 预览'}　/　3 条样例报价</div>${table(quotes)}${
+              canCreate()
+                ? `<div class="actions">${B('copy', '复制三条报价')}${w.custom
+                    .filter((c) => c.type !== '评审')
+                    .map((c) => jump(c.id, c.name))
+                    .join(
+                      '',
+                    )}</div><p>${w.custom.length ? '可在比选工作中粘贴报价。' : '从左上角「全部」选择「新建能力」，试着为这个项目创建一份供应商比选。'}</p>`
+                : ''
+            }`
+          if (id === '写作' || id === '日记')
+            return (
+              editor(
+                i
+                  ? '右侧镜腿略紧，建议复测。'
+                  : '把两副眼镜放上电子秤，读数都是 34 克。戴上十分钟，第一副在鼻梁上压出两道红印，第二副却几乎让人忘了它的存在。\n\n把镜腿电池向后移动 8 毫米，鼻梁承担的重量变小了。',
+              ) + fig
+            )
+          if (id === '文章发布' || id === '推广')
+            return `<div class="kicker">公众号　/　轻量眼镜实验室</div><p>同样是 34 克，为什么这一次戴起来更轻？我们把电池沿着镜腿向后移动了 8 毫米。</p>${fig}${id === '推广' ? jump('文章发布', '去核对发布稿') : w.done[id] ? '已核对样稿，未发布' : B('decide', '确认预览（不发布）')}`
+          if (id === '今天' || id === '计划')
+            return (
+              '<h2>今天的安排</h2><section>09:30　整理第一轮反馈<br>14:00　核对眼镜配重<br>16:30　确认镜架打样</section>' +
+              jump('日记', '打开日记')
+            )
+          if (id === '账目')
+            return '<section>本月收入　¥ 36,480<br>打样支出　¥ 2,560<br>待核对流水　3 笔</section>'
+          if (id === '客户')
+            return '<h2>试戴跟进</h2><section>已寄出 B 版样机两副，周五回访鼻托和镜腿舒适度。</section>'
+          if (id === '首页' || id === '项目')
+            return `<p>${space[0]}　/　${i ? '本周安排' : '工作概览'}</p>${fig}<h2>常用能力</h2><div class="actions">${w.pins
+              .filter((x) => !locked.includes(x) && x !== id)
+              .map((x) => jump(x, name(x)))
+              .join('')}</div>`
+          return `<div class="kicker">${space[0]}　/　${esc(id)}</div><section>${esc({ 浏览器: '镜架材料的柔韧性会影响长时间佩戴的舒适度。', 终端: '$ pwd　　~/轻量眼镜', 硬件生产: '生产资料　BOM、Gerber、坐标文件　·　待核对', 视频创作: '00:00　镜头一：电子秤读数 34 g。', 后台: '服务正在运行，移出常用不会停止服务。', 文件: '镜架试戴反馈　·　样例记录' }[id] || '已打开当前工作空间的示例内容。')}</section><small>原型只演示入口与切换，不连接实际服务。</small>`
+        }
+        function chat() {
+          const id = w.active,
+            t = thread(),
+            c = cap(id),
+            r = c?.rounds[c.index],
+            titleText = title(id)
+          const names = [id === '交办' ? '小研 · 主聊天' : '综合讨论', '资料核对', '工作记录']
+          $('sessions').innerHTML =
+            `<div class="sect"><b class="grow">项目会话</b>${B('fold', icon('ChevronDown', 13), '收放会话')}</div>${names.map((n, j) => `<button class="session ${w.session === j ? 'selected' : ''}" data-chat="${j}">${icon('Conversation', 14)}<span class="grow truncate">${n}</span><small>${['刚刚', '12 分', '昨天'][j]}</small></button>`).join('')}`
+          const [q, a, b] = w.session
+            ? ['继续上次的讨论。', '当前会话仅使用本项目示例资料。', titleText]
+            : c
+              ? [
+                  '这一轮要怎么选？',
+                  c.type === '评审'
+                    ? '请逐条核对试戴反馈，勾选需要保留的意见。'
+                    : '先筛选交期，再按' + r.priority + '比较报价。',
+                  '本轮记录独立保存，建议不会自动采纳。',
+                ]
+              : id === '结构设计'
+                ? [
+                    '对比两版电池位置。',
+                    'B 版把电池向后移动了 8 mm。整机重量基本不变，重心向耳侧移动。',
+                    '还需要验证折叠干涉和左右配重。',
+                  ]
+                : id === '交办'
+                  ? [
+                      '帮我核对调研计划。',
+                      '请核对中间的证据范围和验收条件。',
+                      '需要你的确认才能继续。',
+                    ]
+                  : [
+                      '现在查看的是什么？',
+                      '正在查看「' + space[0] + '」中的「' + titleText + '」。',
+                      '当前为离线示例，不发送任何数据。',
+                    ]
+          $('right').innerHTML =
+            `<div class="bar">${icon('Conversation')}<b class="grow">${names[w.session]}</b>${B('chat', icon('Close'), '收起对话')}</div><div id="history"><div class="bubble">${esc(q)}</div><div class="bubblehead">${icon('Bots', 18)} ${id === '交办' ? '小研 Bot' : 'Codex'}<span class="grow"></span><small>示例</small></div><p>${esc(a)}</p><div class="excerpt">${esc(b)}</div><p class="source flex">${icon('File', 13)} ${esc(titleText)}</p>${(w.sent[t] || []).map((x) => `<div class="bubble">${esc(x)}</div>`).join('')}</div><div id="composer"><div class="bar">@ <span class="source truncate">${esc(titleText)}</span></div><textarea id="input" aria-label="对话草稿" placeholder="继续讨论，或输入新的要求…">${esc(w.drafts[t] || '')}</textarea><div class="flex bottomline"><small>仅本地演示</small><span class="grow"></span><button class="send" data-act="send" title="模拟发送">${icon('Send')}</button></div></div>`
+        }
+
+        document.addEventListener('input', (e) => {
+          const t = e.target
+          if (t.id === 'input') w.drafts[thread()] = t.value
+          else if (t.id === 'reason') cap(w.active).rounds[pos(w.active)].why = t.value
+          else if (t.id === 'bodyText') w.drafts['body/' + w.active + pos(w.active)] = t.value
+          else return
+          save()
+        })
+        document.addEventListener('keydown', (e) => {
+          if (e.target.matches('[data-page]') && e.key === 'Enter' && e.target.tagName === 'DIV')
+            e.target.click()
+        })
+        document.addEventListener('click', (e) => {
+          const el = e.target.closest(
+            '[data-act],[data-page],[data-space],[data-remove],[data-pick],[data-file],[data-chat],[data-review]',
+          )
+          if (!el) return
+          const d = el.dataset,
+            id = w.active,
+            c = cap(id),
+            r = c?.rounds[c.index]
+          if (d.space) return select(d.space)
+          if (d.page) return go(d.page)
+          if (d.remove) {
+            w.tabs = w.tabs.filter((t) => t !== d.remove)
+            if (d.remove === id) go(w.tabs.at(-1) || space[4])
+            else render()
+            return
+          }
+          if (d.file) {
+            if (c) c.index = +d.file
+            else w.files[id] = +d.file
+            return render()
+          }
+          if (d.pick && !r.done) {
+            r.choice = r.choice === +d.pick ? -1 : +d.pick
+            return render()
+          }
+          if (d.review && !r.done) {
+            r.review = el.checked
+              ? r.review.concat(+d.review)
+              : r.review.filter((x) => x !== +d.review)
+            return save()
+          }
+          if (d.chat) {
+            w.session = +d.chat
+            chat()
+            $('workspace').classList.remove('nochat')
+            $('workspace').classList.add('chat')
+            return save()
+          }
+          switch (d.act) {
+            case 'reset':
+              if (confirm('清除此原型中的布局、示例工作和草稿？')) {
+                state = { spaces: {} }
+                select('lab')
+              }
+              break
+            case 'old':
+              select(k === 'old' ? 'lab' : 'old')
+              break
+            case 'guide':
+              $('guide').showModal()
+              break
+            case 'fold':
+              $('sessions').classList.toggle('fold')
+              break
+            case 'chat':
+              $('workspace').classList.toggle(innerWidth <= 940 ? 'chat' : 'nochat')
+              break
+            case 'left':
+              $('workspace').classList.toggle('noside')
+              break
+            case 'send':
+              if ($('input').value.trim()) {
+                ;(w.sent[thread()] ??= []).push($('input').value.trim())
+                w.drafts[thread()] = ''
+                save()
+                chat()
+                $('history').scrollTop = $('history').scrollHeight
+              }
+              break
+            case 'decide':
+              w.done[id] = true
+              render()
+              note('已确认样例，未调用真实服务')
+              break
+            case 'copy':
+              navigator.clipboard.writeText(quotes.map((x) => x.join('，')).join('\n')).then(
+                () => note('已复制三条示例报价'),
+                () => note('请选中表格手动复制'),
+              )
+              break
+            case 'another':
+              addRound(c, $('priority')?.value)
+              render()
+              note('已新建第 ' + (c.index + 1) + ' 轮')
+              break
+            case 'load': {
+              const rows = $('offer')
+                .value.trim()
+                .split(/\n/)
+                .map((row) => row.split(/[,，\t]/).map((x) => x.trim()))
+              if (
+                rows.length > 100 ||
+                rows.some(
+                  (x) =>
+                    x.length !== 3 ||
+                    !x[0] ||
+                    !Number.isFinite(+x[1]) ||
+                    !(+x[1] > 0) ||
+                    !Number.isInteger(+x[2]) ||
+                    !(+x[2] > 0),
+                )
+              )
+                return note('请填写供应商、单价和交期，每行一条，最多 100 条')
+              r.rows = rows.map(([n, p, t]) => [n, +p, +t])
+              r.choice = -1
+              r.why = ''
+              render()
+              break
+            }
+            case 'confirm':
+              if (c.type === '评审' ? !r.review.length : r.choice < 0)
+                return note(c.type === '评审' ? '请勾选一条反馈' : '请先选择入围供应商')
+              if (c.required && !r.why.trim()) {
+                note('请填写本轮理由')
+                $('reason').focus()
+                return
+              }
+              r.done = true
+              render()
+              note('本轮已确认，可下载报告')
+              break
+            case 'report': {
+              const report = [
+                name(id) + ' · 第 ' + (c.index + 1) + ' 轮',
+                c.type === '评审'
+                  ? r.review
+                      .map(
+                        (n) =>
+                          document.querySelector('[data-review="' + n + '"]').parentElement
+                            .textContent,
+                      )
+                      .join('\n')
+                  : [
+                      r.priority + ' · ≤ ' + c.days + ' 天',
+                      ...r.rows.map((row) => row.join(' / ')),
+                      '入围：' + r.rows[r.choice][0],
+                    ].join('\n'),
+                r.why,
+              ].join('\n\n')
+              const link = document.createElement('a')
+              link.download = name(id) + '-' + (c.index + 1) + '.txt'
+              link.href = URL.createObjectURL(
+                new Blob([report], { type: 'text/plain;charset=utf-8' }),
+              )
+              link.click()
+              setTimeout(() => URL.revokeObjectURL(link.href), 5000)
+              break
+            }
+          }
+        })
+        select(state.key)
+      })()
+    </script>
+  </body>
+</html>

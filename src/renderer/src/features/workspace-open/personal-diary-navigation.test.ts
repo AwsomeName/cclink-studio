@@ -86,7 +86,7 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
     )
   })
 
-  it('keeps 今天 → 主页 → 日记 together and prefixes only local project diaries with 应用 → 后台', async () => {
+  it('keeps 今天 → 主页 → 日记 together and makes hosting available in the local diary directory', async () => {
     // 1. Fixed My Space
     useFixedSpacesStore.setState({
       spaces: {
@@ -113,25 +113,34 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
 
     const getFeatureLabels = (): string[] => {
       const buttons = container!.querySelectorAll('[role="group"][aria-label="项目功能"] button')
-      return Array.from(buttons, (btn) => (btn.textContent ?? '').trim())
+      return Array.from(buttons, (btn) =>
+        (btn.querySelector('.activity-bar-label')?.textContent ?? '').trim(),
+      )
     }
 
-    expect(getFeatureLabels().slice(0, 3)).toEqual(['今天', '主页', '日记'])
-
-    expect(getFeatureLabels().slice(12)).toEqual([
+    expect(getFeatureLabels()).toEqual([
+      '今天',
+      '日记',
+      '计划',
+      '文件',
       '同步',
       '交办',
       'Bot',
       '浏览器',
-      '个性化',
       '写作',
-      '文章发布',
-      '视频创作',
-      '结构设计',
-      '模式',
-      '更多',
+      '全部',
     ])
-
+    const openDirectory = () =>
+      act(async () => container!.querySelector<HTMLButtonElement>('.activity-all')!.click())
+    await openDirectory()
+    for (const label of ['主页', '事务', '财务', '科技日报', '个性化'])
+      expect(document.querySelector(`.cap-popup [aria-label="${label}"]`)).toBeTruthy()
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('.cap-pin[aria-label="固定到常用：个性化"]')!
+        .click(),
+    )
+    await openDirectory()
     await act(async () => {
       useDiaryNavigation.getState().setPage('日记')
       const entry = container!.querySelector<HTMLButtonElement>('button[aria-label="个性化"]')!
@@ -155,7 +164,10 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
       })
     })
 
-    expect(getFeatureLabels().slice(0, 5)).toEqual(['应用', '后台', '今天', '主页', '日记'])
+    expect(getFeatureLabels().slice(0, 5)).toEqual(['今天', '主页', '日记', '计划', '文件'])
+    await act(async () => container!.querySelector<HTMLButtonElement>('.activity-all')!.click())
+    for (const label of ['应用', '后台'])
+      expect(document.querySelector(`.cap-popup [aria-label="${label}"]`)).toBeTruthy()
     expect(getFeatureLabels()).not.toContain('个性化')
   })
 })

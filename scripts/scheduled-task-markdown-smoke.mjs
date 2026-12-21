@@ -2,6 +2,7 @@
 // An older 每日起草 (text in JSON, separate template) is upgraded; the Agent is then asked in plain
 // words to add a reminder to the diary template, and the next draft and blank day both carry it.
 // Build first; run with DIARY_BUILD=out node scripts/scheduled-task-markdown-smoke.mjs
+import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -40,6 +41,7 @@ try {
   await s.launch()
   s.page.on('dialog', (d) => void d.accept())
   const space = await firstUse(s)
+  await pinSidebarEntries(s.page, '定时整理')
   const find = async () =>
     (await api('list', space)).tasks.find((t) => t.definition.title === '每日起草')
   const created = await until('daily task', find)

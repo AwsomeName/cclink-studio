@@ -108,7 +108,7 @@ try {
   await page.getByRole('button', { name: /^文件/ }).first().click()
   const tree = page.locator('.remote-file-tree')
   await tree.locator('.remote-tree-row', { hasText: 'README.md' }).waitFor()
-  assert.equal(await page.locator('.activity-grid .activity-more').count(), 1)
+  assert.equal(await page.locator('.activity-grid .activity-all').count(), 1)
   assert.equal(await tree.locator('.remote-tree-actions').count(), 0)
   assert.equal(
     await tree

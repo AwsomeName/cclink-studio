@@ -93,11 +93,12 @@ try {
     console.log('✓', t.title, '左栏、看板、负责人、待决、引用和草稿')
   }
   const button = (name) => page.getByRole('button', { name, exact: true }).first()
-  await page.locator('.activity-bar .activity-grid button[aria-label="应用"]').waitFor()
-  assert.equal(
-    await page.locator('.activity-grid button').nth(4).getAttribute('aria-label'),
-    '交办',
-  )
+  const shortcuts = page.locator('.activity-bar .activity-grid')
+  await shortcuts.getByRole('button', { name: '全部', exact: true }).waitFor()
+  const labels = await shortcuts
+    .locator('button')
+    .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('aria-label')))
+  assert.deepEqual(labels.slice(6, 8), ['交办', 'Bot'])
   await button('交办').click()
   await button('交办').locator('.activity-handoff-dot').waitFor()
   await select(a)

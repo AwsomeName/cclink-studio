@@ -7,6 +7,7 @@
 - `README.md`：仓库定位和快速开始。
 - `AGENTS.md`：给 Codex/Agent 的项目边界和协作规则。
 - `docs/architecture.md`：当前架构事实源。
+- [项目能力与自定义侧栏](features/workspace-capabilities.md)在左上角「全部」统一查找、固定和新建能力，保留交办、Bot 直达。[首版交互原型](design/workspace-capabilities-2026-12-21/index.html)已确认 · [改版前文档和代码盘点](reviews/sidebar-inventory-2026-12-21.md) · [ADR 0083 提案](decisions/0083-workspace-capabilities.md)。操作步骤见[现行导航](features/unified-left-navigation.md)。
 - [核心功能与核心设计备忘](project-memo.md) · [2026-12-16 核心产品与架构评估](reviews/core-product-architecture-2026-12-16.md)。按工作接续、证据核验与交付审查目录、代码和验收缺口。
 - [产品稳定化计划 · v0.3.27 起](product-stability-v0.3.27.md) · [问题清单与验收记录](ops/product-stability-v0.3.27.md)。按真实使用反馈核对数据保护、Agent、网页、远程选择、后台工作与升级恢复。
 - [工作空间切换与串仓审查](reviews/workspace-switch-2026-12-21/README.md) · [源码覆盖清单](reviews/workspace-switch-2026-12-21/coverage.md) · [项目隔离开工计划](features/workspace-switch-isolation-plan.md)。记录切换失败、后台回执、跨仓写入与同 ID 绑定风险，按三批安排整改和验收。
@@ -120,11 +121,11 @@
   会话的独立审查指令；要求对照源码寻找假运行、误中断和重复发布反例。
 - `docs/features/promotional-video-workbench.md`：宣发视频工作台产品事实源，定义稿件、分镜、素材、AI 生成、合成和导出的用户闭环与架构边界。
 - `docs/features/promotional-video-development-plan.md`：宣发视频 M0-M6 开发事实源；M0 已完成，后续连续推进 Agent 分镜、素材、国内云视频、合成导出和统一验收。
-- `docs/features/video-hardware-navigation-separation-plan.md`：已通过独立审查并实施的最小导航修复；新增“视频”入口并让现有 `production` 恢复为硬件生产，不改 IPC、工程数据或领域服务。
-- `docs/features/activity-bar-text-navigation-product-design.md`：2026-10-15 文字横排导航方案，随 v0.1.116 发布；现行左栏以 `docs/design/sidebar-redesign-2026-12-13/README.md` 为准。
+- [视频与硬件导航分离](features/video-hardware-navigation-separation-plan.md)是历史修复记录。在本地项目点「全部」可分别打开「视频创作」和「硬件生产」。
+- [文字横排导航方案](features/activity-bar-text-navigation-product-design.md)记录 v0.1.116 的布局。当前入口与尺寸见[左侧导航](features/unified-left-navigation.md)。
 - `docs/features/activity-bar-text-navigation-development-plan.md`：已实施的最小导航方案；包含入口定向修复、完整手势提交、有效栏宽和精简计数夹具；验证见文字横排验收记录。
 - `docs/features/agent-role-configuration.md`：Agent 角色中心事实源；包含已实现待异机验收的会话配置、工作空间内单例配置页、运行回执和 Session 隔离，Skill / `SOUL.md` 内容扩展，以及 AI 员工暂停后的 R0-R4 角色开发里程碑。
-- [Bot 与交办（代码名 Owner）](features/ai-employees.md)：产品定义；Bot 长期存在、归属项目，可负责多件交办。现行规则以 ADR 0038–0056 为准。
+- [Bot 与交办（代码名 Owner）](features/ai-employees.md) 依据 ADR 0038–0056 归属项目，一个 Bot 可负责多件交办。当前入口和三栏联动见 [ADR 0079](decisions/0079-handoff-workbench.md)。
 - [Owner 工作模式、固定侧栏与存储设计](design/owner-0.1/workbench-mode.md) · [事务流程与六步效果图](design/owner-0.1/README.md)：用同一主对话和一段执行会话走通芯片调研的交办、核对、补查与交付；独立调研见 [AgentOp](research/owner-0.1/agentop.md) 和 [pi-missions](research/owner-0.1/pi-missions.md)，与 [Orca](research/owner-0.1/orca.md) 的 Bot/编排对照。固定侧栏工作台的真人验收见 [owner-workbench-sidebar.md](testing/owner-workbench-sidebar.md)。
 - `docs/features/agent-profiles.md`：v0.1.14 旧角色方案的兼容与迁移说明。
 - `docs/features/ai-web-affairs-agent.md`：AI 网页事务代理人产品事实源；网站与账号按 ADR 0014
@@ -180,7 +181,7 @@
 - [我的空间主页](features/personal-space-home-redesign.md) · [饮食](features/personal-diet.md) · [科技日报](features/personal-techdaily.md)：已实现，科技日报有明确列出的未实现项。
 - [公司推广与客户愿景](features/company-marketing-product-vision.md)：未实现。[公司经营账讨论](features/company-accounts-discussion.md)：历史讨论。
 - [本地优先身份](features/local-first-identity.md) · [本地链接目录](features/local-linked-directories.md) · [文件复制粘贴](features/file-resource-clipboard.md)：已实现。
-- [左侧导航](features/unified-left-navigation.md)：已实现；现行布局见[左侧栏整体设计](design/sidebar-redesign-2026-12-13/README.md)和[两行顶栏](design/tab-two-rows-2026-12-13/README.md)。
+- [左侧导航](features/unified-left-navigation.md)记录当前入口、网格宽度、常用项管理和固定空间差异。另见[顶部标签](design/tab-two-rows-2026-12-13/README.md)。
 
 ### 文档、网页与发布
 

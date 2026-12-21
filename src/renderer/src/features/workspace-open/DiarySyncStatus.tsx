@@ -1,4 +1,4 @@
-import { useDiarySyncIndicator } from './diary-sync-store'
+import { useDiarySyncIndicator } from './diary-sync-controller'
 export {
   useDiarySyncIndicator,
   useDiarySyncLabel,
@@ -7,7 +7,7 @@ export {
   syncDiarySpace,
   refreshDiarySyncStatus,
   resumeDiarySyncAfterAccountChange,
-} from './diary-sync-store'
+} from './diary-sync-controller'
 export { DiarySyncPage } from './DiarySyncPage'
 
 export function DiarySyncStatus({

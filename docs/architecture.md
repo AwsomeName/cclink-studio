@@ -1,6 +1,6 @@
 # CCLink Studio 架构说明
 
-> 当前事实源。最后更新：2026-12-18。
+> 当前事实源。最后更新：2026-12-21。
 
 ## 结论
 
@@ -8,9 +8,11 @@ CCLink Studio 是 CCLink 唯一的 GPL-3.0-only 桌面 App。它不是“开源�
 
 本仓库提供本地优先的工作台，以及按需登录的 CCLink 托管远程客户端。本地工作区、浏览器、文档、Android、Terminal、Agent、数据源和 MCP 能力免费且免登录；用户可在右上角主动登录或注册 CCLink，只有使用托管远程服务时才要求登录。CCLink 云服务与远程 Agent runtime 仍独立部署/发布，远程服务的授权和收费由服务端事实源强制。
 
-产品定位统一为：
+**产品定位**　Studio 是以项目为中心、让人与 AI 共同完成工作的本地优先桌面工作台。项目保留资料和工作现场，用户可以亲自操作、与 Agent 协作或向项目 Bot 交办，再回到原始资料和成果核验。
 
-> 一个 Studio App：本地能力永久免费免登录，CCLink 托管远程服务按入口登录并由服务端收费。
+**已确认的产品方向**　用户按项目组织和定义工作能力，工作模式是其中一类能力。交办与 Bot 保持直达。详见[项目能力与自定义侧栏](features/workspace-capabilities.md)和 [ADR 0083 提案](decisions/0083-workspace-capabilities.md)。开发版共用 `CapabilityGrid` 和 `WorkspaceState` 的 `layout.capabilities`，原有能力负责各自的执行与状态。旧的 `hiddenWorkModes` 只用于兼容读写。操作见[左侧导航](features/unified-left-navigation.md)。
+
+**授权边界**　一个 Studio App，本地能力永久免费免登录，CCLink 托管远程服务按入口登录并由服务端收费。
 
 ## 项目边界
 
@@ -19,7 +21,7 @@ CCLink Studio 是 CCLink 唯一的 GPL-3.0-only 桌面 App。它不是“开源�
 - [远程 Agent](https://github.com/AwsomeName/agent) 独立维护和发布，安装包为 `chatcc-agent`。开发分支、npm 包和设备实装版本分别核实。
 - 旧移动端仓库中的副本与旧商业层只作历史参考。各仓库独立构建，Studio 不依赖相邻检出或内部协作资料。详见 [项目边界](../AGENTS.md#项目边界)。
 
-## AI 员工（Owner）范围
+## Bot 与交办（代码名 Owner）
 
 角色与 AI 员工采用以下统一结论：
 

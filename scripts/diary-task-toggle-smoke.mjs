@@ -1,4 +1,5 @@
 // Real workbench and scheduler. Keep the user's profile and task definitions out of the run.
+import { pinSidebarEntries } from './sidebar-entry-lib.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, realpath, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -18,6 +19,7 @@ try {
   const toggle = (name) => button(panel(), name)
   const page = await launch()
   const workspace = await firstUse(s, { disableAutomation: true })
+  await pinSidebarEntries(s.page, '定时整理')
   const list = async () => {
     const result = await s.page.evaluate(
       (path) => window.cclinkStudio.scheduledTasks.list(path),
