@@ -922,6 +922,7 @@ export class BrowserManager {
       workspaceKey?: string | null
     },
     current?: () => boolean,
+    approvedLocalHtml?: string,
   ): Promise<void> {
     const requestedProfileId = normalizeBrowserProfileId(opts?.profileId)
     if (requestedProfileId) {
@@ -934,11 +935,16 @@ export class BrowserManager {
       ? sanitizeBrowserAuthMainUrl(requestedProfileId, initialUrl)
       : undefined
     const workspaceKey = opts?.workspaceKey ?? null
-    if (safeInitialUrl) await assertBrowserUrlAccess(safeInitialUrl, workspaceKey)
+    if (safeInitialUrl)
+      await assertBrowserUrlAccess(safeInitialUrl, workspaceKey, approvedLocalHtml)
     if (opts?.restore?.history) {
       await Promise.all(
         opts.restore.history.map((url) =>
-          assertBrowserUrlAccess(sanitizeBrowserAuthMainUrl(requestedProfileId, url), workspaceKey),
+          assertBrowserUrlAccess(
+            sanitizeBrowserAuthMainUrl(requestedProfileId, url),
+            workspaceKey,
+            approvedLocalHtml,
+          ),
         ),
       )
     }

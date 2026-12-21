@@ -34,6 +34,7 @@ export function registerBrowserIpc(
   downloadStore?: BrowserDownloadStore,
   getPlaywrightBridge?: () => PlaywrightBridge | null | undefined,
   workspace?: import('../workspace/workspace-state-service').WorkspaceStateService | null,
+  getFiles?: () => import('../fs/file-service').FileService | null,
 ): void {
   const handle = <Args extends unknown[], Result>(
     contract: IpcInvokeContract<Args, Result>,
@@ -67,10 +68,26 @@ export function registerBrowserIpc(
   }
   // ─── 视图生命周期 ───
   // opts.restore：从快照重建时传入，恢复 viewMode/zoom
-  handle(browserIpcContracts.createView, async (_event, ...args) => {
+  handle(browserIpcContracts.createView, async (event, ...args) => {
     const [tabId, initialUrl, opts] = args
     if (!currentProjection(opts)) return
     if (!workspace) return browserManager.createView(tabId, initialUrl, opts)
+    if (opts?.localHtmlPath) {
+      const files = getFiles?.()
+      const path = opts.localHtmlPath
+      if (!files || opts.profileId) throw Error('本机 HTML 只能在普通预览中打开')
+      const approved = await files.withAccess({ rendererId: event.sender.id }, () =>
+        files.resolveLocalFile(path),
+      )
+      if (approved !== path || !currentProjection(opts)) throw Error('本机 HTML 路径或项目已变化')
+      return browserManager.createView(
+        tabId,
+        initialUrl,
+        opts,
+        () => currentProjection(opts),
+        approved,
+      )
+    }
     await browserManager.createView(tabId, initialUrl, opts, () => currentProjection(opts))
   })
 

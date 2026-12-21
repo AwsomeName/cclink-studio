@@ -863,13 +863,15 @@ export class WorkspaceStateService {
   private restoreLocalTabs(snapshot: WorkspaceStateSnapshot) {
     return mergeLocalSections(
       snapshot,
-      this.state.localExternalTabs?.[snapshot.workspaceId],
+      this.state.localExternalTabs?.[
+        getWorkspaceId(snapshot.workspaceKey, snapshot.ownerKey ?? null)
+      ],
       this.checkLocalPath,
     )
   }
 
   private async partitionSection(current: WorkspaceStateSnapshot, section: string, value: unknown) {
-    const id = current.workspaceId
+    const id = getWorkspaceId(current.workspaceKey, current.ownerKey ?? null)
     const previous = this.state.localExternalTabs?.[id] ?? {}
     const split = splitLocalSection(section, value, current.workspaceKey, previous)
     if (!split) return value

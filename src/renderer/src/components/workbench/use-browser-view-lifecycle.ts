@@ -109,6 +109,7 @@ export function useBrowserViewLifecycle(
         const currentTab = useTabStore.getState().tabs.find((tab) => tab.id === activeTabId)
         if (!currentTab?.workspaceRef) return
         if (
+          !currentTab.localExternal &&
           getBrowserTabMode(currentTab) === 'ordinary' &&
           !currentTab.browserSaveError &&
           !useBrowserStore.getState().tabs[activeTabId]?.ready
@@ -129,6 +130,7 @@ export function useBrowserViewLifecycle(
         await window.cclinkStudio.browser.createView(activeTabId, state.url, {
           generation,
           ...(restore ? { restore } : {}),
+          ...(currentTab.localExternal ? { localHtmlPath: currentTab.filePath } : {}),
           profileId: currentTab?.browserProfile ?? null,
           workspaceKey: activeWorkspaceKey,
         })

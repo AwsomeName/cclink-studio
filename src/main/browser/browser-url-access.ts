@@ -16,6 +16,7 @@ export function isSupportedBrowserUrl(value: string): boolean {
 export async function assertBrowserUrlAccess(
   value: string,
   workspaceKey: string | null,
+  approvedLocalHtml?: string,
 ): Promise<void> {
   if (value === 'about:blank') return
 
@@ -27,9 +28,6 @@ export async function assertBrowserUrlAccess(
   }
   if (url.protocol === 'http:' || url.protocol === 'https:') return
   if (url.protocol !== 'file:') throw new Error(`不允许的浏览器协议: ${url.protocol}`)
-  if (!workspaceKey || !path.isAbsolute(workspaceKey)) {
-    throw new Error('本地 HTML 必须绑定到本地工作空间')
-  }
 
   let requestedPath: string
   try {
@@ -41,6 +39,18 @@ export async function assertBrowserUrlAccess(
     throw new Error('内嵌浏览器只能打开工作空间内的 HTML 文件')
   }
 
+  if (approvedLocalHtml) {
+    if (
+      requestedPath !== approvedLocalHtml ||
+      (await realpath(requestedPath)) !== approvedLocalHtml ||
+      !(await stat(requestedPath)).isFile()
+    )
+      throw Error('本机 HTML 与获准预览的文件不符')
+    return
+  }
+  if (!workspaceKey || !path.isAbsolute(workspaceKey)) {
+    throw new Error('本地 HTML 必须绑定到本地工作空间')
+  }
   const [workspacePath, filePath] = await Promise.all([
     realpath(workspaceKey),
     realpath(requestedPath),

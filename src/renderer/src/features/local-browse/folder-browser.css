@@ -196,3 +196,41 @@
 .folder-browser-spacer {
   flex: 1;
 }
+
+.folder-browser-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  align-content: start;
+  gap: 6px;
+  padding: 10px;
+}
+.folder-browser-icons .folder-browser-row {
+  display: flex;
+  justify-content: center;
+  height: 94px;
+  border-radius: 6px;
+}
+.folder-browser-icons .folder-browser-head,
+.folder-browser-icons .folder-browser-row > span:not(.folder-browser-name) {
+  display: none;
+}
+.folder-browser-icons .folder-browser-row > .folder-browser-name {
+  flex-direction: column;
+  width: 100%;
+}
+.folder-browser-icons .folder-browser-icon {
+  flex-basis: 32px;
+  align-items: center;
+  font-size: 26px;
+}
+.folder-browser-icons .folder-browser-icon svg {
+  width: 30px;
+  height: 30px;
+}
+.folder-browser-icons .folder-browser-label {
+  width: 100%;
+  text-align: center;
+}
+.folder-browser-icons .folder-browser-empty {
+  grid-column: 1 / -1;
+}

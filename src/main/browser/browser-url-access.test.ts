@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -33,6 +33,28 @@ describe('browser URL resource access', () => {
     await expect(assertBrowserUrlAccess(pathToFileURL(inside).href, null)).rejects.toThrow(
       '必须绑定',
     )
+  })
+
+  it('limits a local HTML preview to the approved real file even in an offline remote project', async () => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'studio-local-html-')))
+    try {
+      const file = path.join(root, 'one.html')
+      const other = path.join(root, 'two.html')
+      await writeFile(file, 'first')
+      await writeFile(other, 'second')
+      const remote = 'codexhost://offline/one'
+      await expect(
+        assertBrowserUrlAccess(pathToFileURL(file).href, remote, file),
+      ).resolves.toBeUndefined()
+      await expect(assertBrowserUrlAccess(pathToFileURL(other).href, remote, file)).rejects.toThrow(
+        '不符',
+      )
+      await expect(assertBrowserUrlAccess(pathToFileURL(file).href, remote)).rejects.toThrow(
+        '必须绑定',
+      )
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('rejects a workspace symlink that resolves outside the project', async () => {

@@ -322,6 +322,7 @@ function bootstrapBrowserWindowCapability(runtime: CclinkStudioRuntimeState): vo
     runtime.browserDownloadStore,
     () => runtime.playwrightBridge,
     runtime.workspaceStateService,
+    () => runtime.fileService,
   )
 }
 

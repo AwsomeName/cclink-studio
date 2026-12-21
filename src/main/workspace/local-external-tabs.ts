@@ -32,7 +32,8 @@ export function splitLocalSection(
     delete local.tabs
     if (items.length) {
       const tabs = value.tabs.filter((tab) => !external(tab))
-      const selected = items.some(({ tab }) => tab.id === value.activeTabId)
+      const active = value.activeTabId
+      const selected = items.some(({ tab }) => tab.id === active)
       local.tabs = { items, ...(selected ? { activeTabId: value.activeTabId as string } : {}) }
       value = { ...value, tabs, activeTabId: selected ? (tabs[0]?.id ?? null) : value.activeTabId }
     }

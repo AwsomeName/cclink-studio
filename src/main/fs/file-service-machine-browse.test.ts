@@ -61,6 +61,30 @@ describe('ADR 0082 machine browsing', () => {
     ).resolves.toMatchObject({ content: '# note' })
   })
 
+  it('never treats a browsable directory as a write destination', async () => {
+    const files = service()
+    const note = join(outside, 'note.md')
+    await expect(
+      files.withAccess({ rendererId: 7 }, () =>
+        files.trashMarkdownDocument({
+          workspacePath: outside,
+          documentPath: note,
+          includeAssets: false,
+        }),
+      ),
+    ).rejects.toThrow('OUTSIDE_WORKSPACE')
+    await expect(
+      files.withAccess({ rendererId: 7 }, () =>
+        files.copyEntry({
+          sourceWorkspacePath: outside,
+          sourcePath: note,
+          targetWorkspacePath: outside,
+          targetDirectory: outside,
+        }),
+      ),
+    ).rejects.toThrow('OUTSIDE_WORKSPACE')
+  })
+
   it('keeps the old boundary when machine browsing is not configured', async () => {
     const files = new FileService({ getActiveWorkspace: () => workspace })
     await expect(
@@ -83,6 +107,9 @@ describe('ADR 0082 machine browsing', () => {
     const files = service()
     const link = join(outside, 'data-link')
     await symlink(studioData, link)
+    files.registerPickerSelection(7, [studioData], 'workspace')
+    files.registerPickerSelection(7, [join(studioData, 'session.json')], 'file-read')
+    files.registerKnownWorkspaces(7, [root])
     for (const path of [studioData, join(studioData, 'session.json'), join(link, 'session.json')]) {
       await expect(files.withAccess({ rendererId: 7 }, () => files.readFile(path))).rejects.toThrow(
         MACHINE_BROWSE_PROTECTED,
@@ -113,7 +140,7 @@ describe('ADR 0082 machine browsing', () => {
     expect(confirm).toHaveBeenCalledTimes(1)
     await expect(readFile(note, 'utf-8')).resolves.toBe('# second')
 
-    files.releaseRendererCapabilities(7)
+    files.releaseExternalWrite(7, note)
     await save('# third')
     expect(confirm).toHaveBeenCalledTimes(2)
   })
@@ -140,7 +167,7 @@ describe('ADR 0082 machine browsing', () => {
     ).rejects.toThrow(MACHINE_BROWSE_PROTECTED)
   })
 
-  it('confirms a "once" answer again on the next save after the grant expires', async () => {
+  it('confirms a "once" answer again on the next save even within the picker TTL', async () => {
     const note = join(outside, 'note.md')
     let now = 1_000
     const confirm = vi.fn(async () => 'once' as const)
@@ -156,7 +183,7 @@ describe('ADR 0082 machine browsing', () => {
       )
     await save()
     expect(confirm).toHaveBeenCalledTimes(1)
-    now += 3 * 60 * 1000
+    now += 1
     await save()
     expect(confirm).toHaveBeenCalledTimes(2)
   })

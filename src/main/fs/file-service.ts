@@ -645,12 +645,12 @@ export class FileService {
   private async validateWorkspaceTarget(
     workspacePath: string,
     targetPath: string,
-    options: { allowWorkspaceRoot: boolean; entryOnly?: boolean },
+    options: { allowWorkspaceRoot: boolean; entryOnly?: boolean; write?: boolean },
   ): Promise<{ workspacePath: string; targetPath: string }> {
     const safeWorkspacePath = await this.validatePath(workspacePath)
     const safeTargetPath = options.entryOnly
       ? await this.validateEntryPath(targetPath)
-      : await this.validatePath(targetPath)
+      : await this.validatePath(targetPath, options.write ? 'write' : 'read')
     const relativeTarget = relative(safeWorkspacePath, safeTargetPath)
     const isWithinWorkspace =
       relativeTarget === '' ||
@@ -1832,7 +1832,7 @@ export class FileService {
     const { workspacePath, targetPath: documentPath } = await this.validateWorkspaceTarget(
       input.workspacePath,
       input.documentPath,
-      { allowWorkspaceRoot: false },
+      { allowWorkspaceRoot: false, write: true },
     )
     if (!isMarkdownDocumentPath(documentPath)) throw new Error('仅支持删除 Markdown 文档资源组')
     const resourceDirectories = input.includeAssets
@@ -1840,7 +1840,10 @@ export class FileService {
       : []
     if (resourceDirectories.length) {
       await this.assertExclusiveMarkdownResources(workspacePath, documentPath, resourceDirectories)
-      await this.validateWorkspaceTarget(workspacePath, documentPath, { allowWorkspaceRoot: false })
+      await this.validateWorkspaceTarget(workspacePath, documentPath, {
+        allowWorkspaceRoot: false,
+        write: true,
+      })
     }
     const trashedPaths: string[] = []
     const failedPaths: string[] = []
@@ -2012,7 +2015,7 @@ export class FileService {
     const targetScope = await this.validateWorkspaceTarget(
       input.targetWorkspacePath,
       input.targetDirectory,
-      { allowWorkspaceRoot: true },
+      { allowWorkspaceRoot: true, write: true },
     )
     if (sourceScope.targetPath === sourceScope.workspacePath) {
       throw new Error('不能复制工作区根目录')

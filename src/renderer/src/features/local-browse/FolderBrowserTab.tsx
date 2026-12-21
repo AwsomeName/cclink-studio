@@ -9,6 +9,7 @@ import {
   IconArrowRight,
   IconChevronRight,
   IconFolder,
+  IconList,
   IconRefresh,
 } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
@@ -97,6 +98,7 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [reload, setReload] = useState(0)
+  const [icons, setIcons] = useState(false)
   const [filter, setFilter] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
   const [home, setHome] = useState<string | null>(null)
@@ -185,14 +187,29 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
       return
     }
     const index = entries.findIndex((entry) => entry.path === selected)
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (
+      event.key === 'ArrowDown' ||
+      event.key === 'ArrowUp' ||
+      (icons && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'))
+    ) {
       event.preventDefault()
+      const columns = icons
+        ? getComputedStyle(event.currentTarget).gridTemplateColumns.split(' ').length
+        : 1
+      const step =
+        event.key === 'ArrowRight'
+          ? 1
+          : event.key === 'ArrowLeft'
+            ? -1
+            : event.key === 'ArrowDown'
+              ? columns
+              : -columns
       const next =
         index === -1
-          ? event.key === 'ArrowDown'
+          ? step > 0
             ? 0
             : entries.length - 1
-          : Math.min(Math.max(index + (event.key === 'ArrowDown' ? 1 : -1), 0), entries.length - 1)
+          : Math.min(Math.max(index + step, 0), entries.length - 1)
       const entry = entries[next]
       if (entry) {
         setSelected(entry.path)
@@ -255,6 +272,32 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
             />
+            <button
+              type="button"
+              className="page-bar-button"
+              title={icons ? '切换到列表视图' : '切换到图标视图'}
+              aria-label={icons ? '切换到列表视图' : '切换到图标视图'}
+              onClick={() => setIcons((value) => !value)}
+            >
+              {icons ? (
+                <IconList size={14} />
+              ) : (
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  aria-hidden="true"
+                >
+                  {[1, 9].flatMap((x) =>
+                    [1, 9].map((y) => (
+                      <rect key={x + '-' + y} x={x} y={y} width="6" height="6" rx="1" />
+                    )),
+                  )}
+                </svg>
+              )}
+            </button>
             <button
               type="button"
               className="page-bar-button"
@@ -377,7 +420,7 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
       ) : (
         <div
           ref={listRef}
-          className="folder-browser-list"
+          className={icons ? 'folder-browser-list folder-browser-icons' : 'folder-browser-list'}
           role="grid"
           aria-label={`${path} 的内容`}
           aria-busy={loading}
@@ -415,7 +458,11 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
             >
               <span role="gridcell" className="folder-browser-name">
                 <span className="folder-browser-icon" aria-hidden="true">
-                  {entry.type === 'directory' ? <IconFolder size={14} /> : getFileIcon(entry)}
+                  {entry.type === 'directory' ? (
+                    <IconFolder size={icons ? 30 : 14} />
+                  ) : (
+                    getFileIcon(entry)
+                  )}
                 </span>
                 <span className="folder-browser-label">{entry.name}</span>
               </span>

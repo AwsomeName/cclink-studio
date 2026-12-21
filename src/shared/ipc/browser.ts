@@ -99,6 +99,7 @@ export interface BrowserCreateViewRestoreOptions {
 }
 
 export interface BrowserCreateViewOptions {
+  localHtmlPath?: string
   generation?: number
   restore?: BrowserCreateViewRestoreOptions
   profileId?: string | null

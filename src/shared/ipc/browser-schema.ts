@@ -80,6 +80,7 @@ export const browserCreateViewOptionsSchema = z
       })
       .strict()
       .optional(),
+    localHtmlPath: z.string().min(1).max(32768).optional(),
     profileId: browserProfileIdSchema.optional(),
     workspaceKey: browserWorkspaceKeySchema.optional(),
   })
