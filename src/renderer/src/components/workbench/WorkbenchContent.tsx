@@ -73,6 +73,7 @@ import { contentPresentation } from '../../utils/content-presentation'
 import {
   pasteClipboardToTerminal,
   registerTerminalContextSurface,
+  terminalContextTarget,
 } from '../../features/context-actions/terminal-context-surface'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import {
@@ -994,19 +995,10 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
     requestAnimationFrame(() => xtermRef.current?.focus())
   }
 
-  const terminalTarget = () => ({
-    kind: 'terminal' as const,
-    workspaceKey: terminal ? workspaceRefKey(terminal.runtime.workspaceRef) : null,
-    tabId: tab.id,
-    sessionId: terminal?.sessionId ?? '',
-    selectionText: xtermRef.current?.getSelection().slice(0, 8_000) ?? '',
-    status: terminal?.status ?? 'idle',
-  })
-
   const showTerminalContextMenu = (x: number, y: number, focusReturn: HTMLElement): void => {
     if (!terminal?.sessionId) return
     useContextMenuStore.getState().show({
-      target: terminalTarget(),
+      target: terminalContextTarget(tab),
       x,
       y,
       focusReturn,
@@ -1020,7 +1012,7 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
     try {
       const result = await executeCommand('terminal.restart', {
         source: 'toolbar',
-        target: terminalTarget(),
+        target: terminalContextTarget(tab),
       })
       if (!result.ok) showToast(result.message ?? 'Terminal 重新启动失败', 'error')
     } finally {
@@ -1047,7 +1039,7 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
         event.preventDefault()
         useContextMenuStore
           .getState()
-          .show(buildKeyboardContextMenuInput(terminalTarget(), event.currentTarget))
+          .show(buildKeyboardContextMenuInput(terminalContextTarget(tab), event.currentTarget))
       }}
     >
       <PageBar
@@ -1156,7 +1148,11 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
           <span className="page-bar-text">{cwdLabel}</span>
         )}
       </PageBar>
-      <div ref={containerRef} className="terminal-pty-surface" />
+      <div
+        ref={containerRef}
+        className="terminal-pty-surface"
+        data-terminal-session-id={terminal?.sessionId}
+      />
     </div>
   )
 }

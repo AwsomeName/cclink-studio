@@ -17,6 +17,7 @@ import {
   getEmbeddedEditorSurface,
   getFocusedEditorSurface,
 } from '../context-actions/editor-context-surface'
+import { terminalContextTarget } from '../context-actions/terminal-context-surface'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
 import { isAnyFloatingSurfaceOpen } from '../../components/common/floating-surface-registry'
 import { resolveEffectiveKeybindings } from './keybinding-resolver'
@@ -73,7 +74,14 @@ function activeShortcutScopes(target: EventTarget | null): Set<ShortcutScope> {
     scopes.add('editor')
     if (surface?.runMarkdownAction) scopes.add('markdown')
   }
-  if (tab.type === 'terminal') scopes.add('terminal')
+  if (
+    tab.type === 'terminal' &&
+    tab.terminal?.sessionId &&
+    target instanceof Element &&
+    target.closest<HTMLElement>('[data-terminal-session-id]')?.dataset.terminalSessionId ===
+      tab.terminal.sessionId
+  )
+    scopes.add('terminal')
   return scopes
 }
 
@@ -187,7 +195,8 @@ function shortcutHelpContext(
     nativeBrowser,
     commandContext: {
       source: 'shortcut',
-      target: composerCommandTarget(target),
+      target:
+        tab && scopes.has('terminal') ? terminalContextTarget(tab) : composerCommandTarget(target),
     },
   }
 }
@@ -374,7 +383,13 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       event.preventDefault()
       event.stopPropagation()
       event.stopImmediatePropagation()
-      const target = binding.scope === 'agent' ? composerCommandTarget(event.target) : undefined
+      const tab = useTabStore.getState().getActiveTab()
+      const target =
+        binding.scope === 'agent'
+          ? composerCommandTarget(event.target)
+          : binding.scope === 'terminal' && tab
+            ? terminalContextTarget(tab)
+            : undefined
       if (binding.commandId === AGENT_FOLLOW_UP.supplement.id && !target) {
         useToastStore.getState().show('当前会话暂不支持补充当前任务，草稿已保留', 'warning')
         return

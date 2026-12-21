@@ -1,3 +1,9 @@
+import { workspaceRefKey } from '@shared/workspace-ref'
+import type { Tab } from '../../types'
+import type { ContextTarget } from './context-target'
+
+export const TERMINAL_SELECTION_LIMIT = 8_000
+
 export interface TerminalContextSurface {
   getSelectionText: () => string
   copy: () => void | Promise<void>
@@ -23,6 +29,21 @@ export function registerTerminalContextSurface(
 
 export function getTerminalContextSurface(sessionId: string): TerminalContextSurface | null {
   return surfaces.get(sessionId) ?? null
+}
+
+export function terminalContextTarget(tab: Tab): Extract<ContextTarget, { kind: 'terminal' }> {
+  const terminal = tab.terminal
+  const sessionId = terminal?.sessionId ?? ''
+  return {
+    kind: 'terminal',
+    workspaceKey: terminal ? workspaceRefKey(terminal.runtime.workspaceRef) : null,
+    tabId: tab.id,
+    sessionId,
+    selectionText:
+      getTerminalContextSurface(sessionId)?.getSelectionText().slice(0, TERMINAL_SELECTION_LIMIT) ??
+      '',
+    status: terminal?.status ?? 'idle',
+  }
 }
 
 export async function pasteClipboardToTerminal(

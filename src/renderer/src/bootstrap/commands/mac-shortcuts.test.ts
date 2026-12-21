@@ -3,6 +3,7 @@ import { keyChordId, macShortcutProtection } from '@shared/keybindings'
 import { isBrowserPageCommand } from '@shared/ipc/browser'
 import { remoteWorkspaceRef } from '@shared/workspace-ref'
 import { createEditorContextCommands } from '../../features/context-actions/domains/editor-context-actions'
+import { createTerminalContextCommands } from '../../features/context-actions/domains/terminal-context-actions'
 import { createEditorGroupCommands } from '../../features/editor-groups/editor-group-commands'
 import { createVoiceInputCommands } from '../../features/voice-input/voice-input-commands'
 import {
@@ -41,6 +42,7 @@ function registry(standard = true) {
     ...createSettingsCommands(),
     ...createEditorGroupCommands(),
     ...createEditorContextCommands(),
+    ...createTerminalContextCommands(),
     ...createMarkdownCommands(standard),
     ...createWorkspaceCommands(),
     ...createVoiceInputCommands(),
@@ -62,9 +64,15 @@ it('keeps all standard Mac shortcuts reachable with only disjoint defaults', () 
       .filter((c) => matchShortcutQuery('cmd+t', c, c.shortcutPolicy!.defaultBindings, true))
       .map((c) => c.id),
   ).toEqual(['workbench.newTab'])
-  expect(commands).toHaveLength(73)
-  expect(new Set(bindings.map((b) => b.commandId)).size).toBe(63)
-  expect(bindings).toHaveLength(68)
+  expect(
+    bindings
+      .filter((b) => keyChordId(b.chord) === 'primary:KeyL')
+      .map((b) => b.scope)
+      .sort(),
+  ).toEqual(['browser', 'editor', 'terminal'])
+  expect(commands).toHaveLength(74)
+  expect(new Set(bindings.map((b) => b.commandId)).size).toBe(64)
+  expect(bindings).toHaveLength(69)
   expect(new Set(bindings.map((b) => keyChordId(b.chord))).size).toBe(59)
 })
 it('retains legacy habits without exposing shell or window reload to a web page', () => {

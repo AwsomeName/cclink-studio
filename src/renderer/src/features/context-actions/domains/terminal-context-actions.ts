@@ -1,3 +1,4 @@
+import { macShortcut } from '@shared/keybindings'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { isTerminalFinalStatus } from '@shared/terminal'
 import type { Command } from '../../../stores/command-store'
@@ -11,7 +12,7 @@ import { focusAgentComposer } from '../../markdown/markdown-navigation'
 import { recordTerminalLifecycleEvent } from '../../../utils/terminal-lifecycle'
 import { createTerminalId } from '../../../utils/terminal-tab'
 import type { CommandContext } from '../context-target'
-import { getTerminalContextSurface } from '../terminal-context-surface'
+import { getTerminalContextSurface, TERMINAL_SELECTION_LIMIT } from '../terminal-context-surface'
 import type { MenuContribution } from '../menu-contribution-registry'
 
 function terminalTarget(context?: CommandContext) {
@@ -116,6 +117,9 @@ async function restartTerminal(context?: CommandContext): Promise<void> {
 function mountTerminalSelection(context?: CommandContext): void {
   const { target, tab, surface } = resolveTerminal(context)
   const selectionText = surface?.getSelectionText() ?? ''
+  if (selectionText.length > TERMINAL_SELECTION_LIMIT) {
+    throw new Error(`Terminal 选区最多 ${TERMINAL_SELECTION_LIMIT} 个字符，请缩小选区`)
+  }
   if (!selectionText || selectionText !== target.selectionText) {
     throw new Error('Terminal 选区已变化')
   }
@@ -157,7 +161,7 @@ function mountTerminalSelection(context?: CommandContext): void {
         type: 'terminal',
         tabId: target.tabId,
         workspaceKey: target.workspaceKey,
-        selectedText: selectionText.slice(0, 8_000),
+        selectedText: selectionText,
       },
     },
     agentStore.activeConversationId,
@@ -216,7 +220,11 @@ export function createTerminalContextCommands(): Command[] {
       label: '添加到会话',
       contextOnly: true,
       category: 'Terminal',
-      enabled: (context) => Boolean(terminalTarget(context)?.selectionText),
+      ...macShortcut('terminal', { code: 'KeyL', modifiers: ['primary'] }),
+      enabled: (context) =>
+        terminalTarget(context)?.selectionText.trim()
+          ? true
+          : { enabled: false, reason: '先在 Terminal 里选中要添加到会话的内容' },
       action: mountTerminalSelection,
     },
     {

@@ -79,6 +79,51 @@ try {
   const chip = page.locator('.agent-resource-chip[data-kind="terminal"]:visible').first()
   await chip.waitFor()
   assert.match(await chip.innerText(), /只读/)
+  if (process.platform === 'darwin') {
+    await writeAndObserve(
+      page,
+      target.id,
+      "printf '%s%s\\n%s%s\\n' 'FAIL-' 'TEST' 'EXIT-' '1'\r",
+      'EXIT-1',
+    )
+    const resultRow = page
+      .locator('.terminal-pty-surface .xterm-rows > div')
+      .filter({ hasText: 'FAIL-TEST' })
+    const lastRow = page
+      .locator('.terminal-pty-surface .xterm-rows > div')
+      .filter({ hasText: 'EXIT-1' })
+    await lastRow.waitFor()
+    const row = await resultRow.boundingBox()
+    const last = await lastRow.boundingBox()
+    assert(row && last)
+    await page.mouse.move(row.x + 1, row.y + row.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(last.x + last.width - 2, last.y + last.height / 2, { steps: 10 })
+    await page.mouse.up()
+    await page.keyboard.press('Meta+KeyL')
+    await page.locator('[data-agent-landmark="composer"] textarea:focus').waitFor()
+    const overflow = page.locator(
+      'button.agent-resource-overflow-btn[aria-expanded="false"]:visible',
+    )
+    if (await overflow.isVisible()) await overflow.click()
+    const selection = page
+      .locator('.agent-resource-chip[data-kind="terminal"]:visible')
+      .filter({ hasText: 'Terminal 选区' })
+    await selection.waitFor()
+    const refs = await page.evaluate(async () => {
+      const { useAgentStore } = await import('/src/stores/agent-store.ts')
+      const state = useAgentStore.getState()
+      return state.conversations[state.activeConversationId].mountedResources
+        .filter((r) => r.kind === 'terminal')
+        .map((r) => r.ref)
+    })
+    assert.equal(refs.length, 2)
+    assert.equal(refs[1].selectedText, 'FAIL-TEST\nEXIT-1')
+    assert.equal(refs[1].tabId, target.tabId)
+    assert.equal(refs[1].terminalMount, undefined)
+    await selection.locator('.agent-resource-chip-close').click()
+    console.log('PASS Electron PTY selection → ⌘L → separate selection chip and composer focus')
+  }
   const binding = await page.evaluate(async () => {
     const { useAgentStore } = await import('/src/stores/agent-store.ts')
     const s = useAgentStore.getState(),

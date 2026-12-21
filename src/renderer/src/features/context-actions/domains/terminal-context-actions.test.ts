@@ -5,7 +5,7 @@ import type { Tab } from '../../../types'
 import { useCclinkStore } from '../../../stores/cclink-store'
 import { useTabStore } from '../../../stores/tab-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
-import { registerTerminalContextSurface } from '../terminal-context-surface'
+import { registerTerminalContextSurface, terminalContextTarget } from '../terminal-context-surface'
 import {
   appendRemoteTerminalSelectionDraft,
   createTerminalContextCommands,
@@ -178,6 +178,44 @@ describe('terminal restart command', () => {
       enabled: false,
       reason: 'Terminal 正在启动',
     })
+  })
+})
+
+describe('terminal selection shortcut', () => {
+  it('leaves Ctrl+L to the shell outside macOS', () => {
+    vi.stubGlobal('navigator', { platform: 'Linux x86_64' })
+    const send = createTerminalContextCommands().find(
+      (c) => c.id === 'terminal.sendSelectionToAgent',
+    )!
+    expect(send.shortcutPolicy).toBeUndefined()
+  })
+
+  it('rejects empty, changed and oversized selections without attaching a partial snapshot', () => {
+    setTerminalTab('running')
+    let text = ''
+    unregisterTerminalSurface = registerTerminalContextSurface('terminal-session-old', {
+      getSelectionText: () => text,
+      copy: vi.fn(),
+      paste: vi.fn(),
+      clear: vi.fn(),
+      openFind: vi.fn(),
+      closeFind: vi.fn(),
+    })
+    const send = createTerminalContextCommands().find(
+      (c) => c.id === 'terminal.sendSelectionToAgent',
+    )!
+    const capture = () => ({
+      source: 'shortcut' as const,
+      target: terminalContextTarget(useTabStore.getState().getActiveTab()!),
+    })
+    expect(send.enabled?.(capture())).toMatchObject({ enabled: false })
+    text = 'first'
+    const initial = capture()
+    text = 'second'
+    expect(() => send.action(initial)).toThrow('选区已变化')
+    text = 'x'.repeat(8001)
+    expect(() => send.action(capture())).toThrow('最多 8000 个字符')
+    expect(window.dispatchEvent).not.toHaveBeenCalled()
   })
 })
 
