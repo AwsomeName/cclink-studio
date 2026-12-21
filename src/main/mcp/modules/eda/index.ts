@@ -2,12 +2,15 @@
  * Agent tools for KiCad schematics (ADR 0054). The Agent reads and edits the same open document
  * the workbench shows; edits stay unsaved and highlighted for the user to review and save.
  */
-import { basename, dirname, isAbsolute } from 'node:path'
+import { basename, dirname, isAbsolute, resolve } from 'node:path'
 import {
   parseOpenFileRequest,
+  type BoardActivity,
   type WorkbenchOpenFileRequest,
   type SchematicPageInfo,
 } from '../../../../shared/ipc/eda'
+import { boardEditSteps } from '../../../eda/board-edit-steps'
+import { waitBeforeBoardEdit } from '../../../eda/board-design'
 import { sheetAccess } from '../../../eda/kicad-sheet-project'
 import { computeConnectivity, displayReference } from '../../../../shared/eda/kicad-connectivity'
 import { parseKicadSchematic, type SchSymbol } from '../../../../shared/eda/kicad-schematic'
@@ -186,13 +189,15 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'board_edit',
     description:
-      '修改 KiCad 电路板：移动封装（move，dx/dy 毫米，或 x/y 给出目标位置）、旋转 90°（rotate）、换面（flip）、改位号或值（set_field）、删除（delete：封装用 ref，走线/过孔/覆铜用 uuid）、加矩形板框（add_outline，x/y 左上角，width/height 毫米）、布线（route：net、width（默认 0.25）、segments 按层给点、vias 给过孔点；端点放在焊盘中心，焊盘坐标来自 board_read）、差分对（route_diff_pair：net、layer、start、legs），调长度（tune_length：uuid、x、y、可选 target），铺铜（add_zone：net、layer，outline 省略则整块板框）。铺铜后用 board_fill_zones 让 KiCad 计算填充。改动进入 Studio 中打开的同一块电路板并高亮，供用户审阅；不会写盘，由用户按 ⌘S 保存（保存后 KiCad 跑 DRC 检查间距与连通）。',
+      '修改 KiCad 电路板。可按顺序提交多个 edits，Studio 按器件、连接逐步执行。中途停止保留已完成的修改。过孔坐标须在路径点中。移动封装（move，dx/dy 毫米，或 x/y 给出目标位置）、旋转 90°（rotate）、换面（flip）、改位号或值（set_field）、删除（delete：封装用 ref，走线/过孔/覆铜用 uuid）、加矩形板框（add_outline，x/y 左上角，width/height 毫米）、布线（route：net、width（默认 0.25）、segments 按层给点、vias 给过孔点；端点放在焊盘中心，焊盘坐标来自 board_read）、差分对（route_diff_pair：net、layer、start、legs），调长度（tune_length：uuid、x、y、可选 target），铺铜（add_zone：net、layer，outline 省略则整块板框）。铺铜后用 board_fill_zones 让 KiCad 计算填充。改动进入 Studio 中打开的同一块电路板并高亮，供用户审阅；不会写盘，由用户按 ⌘S 保存（保存后 KiCad 跑 DRC 检查间距与连通）。',
     inputSchema: {
       type: 'object',
       properties: {
         filePath: { type: 'string', description: '.kicad_pcb 的绝对路径。' },
         edits: {
           type: 'array',
+          minItems: 1,
+          maxItems: 64,
           items: {
             type: 'object',
             properties: {
@@ -342,6 +347,7 @@ export interface EdaToolFiles {
 }
 
 export class EdaToolModule implements ToolModule {
+  private readonly drawing = new Set<string>()
   readonly name = 'eda'
   readonly tools = EDA_TOOL_DEFINITIONS
 
@@ -363,7 +369,10 @@ export class EdaToolModule implements ToolModule {
     } finally {
       // Documents the Agent opened without a view do not stay in memory (a very large board's
       // parsed tree is about 2 GB); unsaved or under-review documents stay open.
-      if (filePath && isAbsolute(filePath)) this.documents.releaseIdle(filePath)
+      // A rejected concurrent call must not evict the first writer's clean
+      // document while it awaits confirmation or loads the design rules.
+      if (filePath && isAbsolute(filePath) && !this.drawing.has(resolve(filePath)))
+        this.documents.releaseIdle(filePath)
     }
   }
 
@@ -375,17 +384,53 @@ export class EdaToolModule implements ToolModule {
     const filePath = typeof params.filePath === 'string' ? params.filePath : ''
     if (!filePath || !isAbsolute(filePath)) throw new Error('filePath 必须是绝对路径')
     const workspace = context?.trustedWorkspace
-    if (workspace?.kind !== 'local') throw new Error('原理图工具只支持本地项目')
+    if (!context || workspace?.kind !== 'local') throw new Error('原理图工具只支持本地项目')
     const access = sheetAccess(this.files, {
       trustedWorkspace: workspace,
       ownerDeskFiles: context?.ownerDeskFiles,
     })
     const workspaceKey = workspace.workspaceKey
     const conversationId = context?.conversationId
-    const requestOpen = (path: string) => {
-      const request = parseOpenFileRequest({ workspaceKey, path, conversationId })
+    const requestOpen = (path: string, board?: BoardActivity) => {
+      const request = parseOpenFileRequest({ workspaceKey, path, conversationId, board })
       if (!request) throw new Error('不能在来源项目之外打开文件')
       this.requestOpen(request)
+    }
+    const runId = context.agentRunId
+    const target = context.boardDesign
+    if (target && toolName.startsWith('board_')) {
+      if (
+        !runId ||
+        !conversationId ||
+        !context.sessionEndSignal ||
+        !/\.kicad_pcb$/i.test(filePath) ||
+        !parseOpenFileRequest({ workspaceKey, path: filePath, conversationId })
+      )
+        throw Error('绘板需要当前本地工程的有效运行和板文件')
+      context.sessionEndSignal.throwIfAborted()
+      if (target.path && target.path !== filePath) throw Error('本轮已绑定另一块板，请另起任务')
+      if (target.paused && toolName !== 'board_read')
+        throw Error('画布尚未确认上次修改，本轮已停止。请检查板面后继续')
+      if (this.drawing.has(filePath)) throw Error('请等待当前绘板操作完成')
+    }
+    const observeBoard = async (path: string, revision: number) => {
+      if (!target) return
+      if (target.path && target.path !== path) throw Error('本轮已绑定另一块板，请另起任务')
+      target.path = path
+      if (target.revision === undefined) await target.bind?.(path)
+      target.revision = revision
+      target.savedHash = this.documents.savedHash(path)
+    }
+    const report = (
+      path: string,
+      revision: number,
+      phase: BoardActivity['phase'],
+      label: string,
+      ticket?: string,
+    ) => {
+      if (runId && conversationId)
+        requestOpen(path, { runId, revision, phase, label: label.slice(0, 240), ticket })
+      else if (phase === 'applied' || phase === 'ready') requestOpen(path)
     }
     switch (toolName) {
       case 'workbench_open_file': {
@@ -458,6 +503,15 @@ export class EdaToolModule implements ToolModule {
       }
       case 'board_read': {
         const snapshot = await this.documents.attach(filePath, access)
+        if (
+          runId &&
+          conversationId &&
+          /\.kicad_pcb$/i.test(snapshot.path) &&
+          parseOpenFileRequest({ workspaceKey, path: snapshot.path, conversationId })
+        ) {
+          await observeBoard(snapshot.path, snapshot.revision)
+          report(snapshot.path, snapshot.revision, 'ready', '已读取电路板')
+        }
         if (params.lengths === true) {
           const source = await this.documents.rulesSource(snapshot.path, access)
           const board = this.documents.board(snapshot.path)
@@ -477,42 +531,152 @@ export class EdaToolModule implements ToolModule {
         }
         return describeBoard(this.documents.board(snapshot.path), snapshot.dirty)
       }
-      case 'board_edit': {
-        const snapshot = await this.documents.attach(filePath, access)
-        const source = await this.documents.rulesSource(snapshot.path, access)
-        if (this.documents.snapshot(snapshot.path).revision !== snapshot.revision)
-          throw new Error('电路板已变化，请重新读取')
-        const ops = translateBoardEdits(
-          this.documents.board(snapshot.path),
-          params.edits,
-          parseBoardRules(source.project, source.dru),
-        )
-        const outcome = this.documents.edit(snapshot.path, ops, 'agent')
-        requestOpen(snapshot.path)
-        return {
-          applied: ops.length,
-          changed: outcome.changed,
-          saved: false,
-          note: '改动已在 Studio 电路板中高亮，等待用户审阅；用户按 ⌘S 保存。',
-        }
-      }
-      case 'board_fill_zones': {
-        const snapshot = await this.documents.attach(filePath, access)
-        const result = await this.documents.fillZones(snapshot.path, 'agent')
-        requestOpen(snapshot.path)
-        return { zones: result.zones, saved: false }
-      }
+      case 'board_edit':
+      case 'board_fill_zones':
       case 'board_update_from_schematic': {
         const snapshot = await this.documents.attach(filePath, access)
-        const result = await this.documents.updateBoardFromSchematic(snapshot.path, 'agent')
-        requestOpen(snapshot.path)
-        return { ...result.summary, saved: false }
+        const { path } = snapshot
+        let revision = snapshot.revision
+        if (
+          target &&
+          (target.path !== path ||
+            target.revision !== revision ||
+            target.savedHash !== this.documents.savedHash(path) ||
+            snapshot.review?.origin === 'external')
+        )
+          throw Error('请先用 board_read 读取当前板面，存在外部修改时请用户先审阅')
+        if (
+          !/\.kicad_pcb$/i.test(path) ||
+          !parseOpenFileRequest({ workspaceKey, path, conversationId })
+        )
+          throw new Error('只能修改当前项目的电路板')
+        const wait = waitBeforeBoardEdit(context.agentGoal)
+        const session = context.sessionEndSignal
+        const signal =
+          session && context.abortSignal
+            ? AbortSignal.any([session, context.abortSignal])
+            : (session ?? context.abortSignal)
+        if (this.drawing.has(path))
+          throw new Error('请等待当前电路板操作完成，再重新读取并逐步提交')
+        this.drawing.add(path)
+        let completed = 0
+        try {
+          if (wait) {
+            if (!session || !signal || !conversationId || !runId)
+              throw new Error('请在 Studio 本地会话中确认开始绘制')
+            await this.documents.boardView.start(path, session, signal, (ticket) =>
+              report(path, revision, 'waiting', '等待开始绘制', ticket),
+            )
+          }
+          signal?.throwIfAborted()
+          const current = wait ? await this.documents.attach(path, access) : snapshot
+          signal?.throwIfAborted()
+          if (
+            current.revision !== revision ||
+            current.externalChange ||
+            current.text !== snapshot.text
+          )
+            throw new Error('电路板已变化或存在磁盘冲突，请重新读取')
+          const publish = async (next: number, label: string) => {
+            if (next === revision) {
+              report(path, next, 'unchanged', '本次操作没有改动')
+              return
+            }
+            if (signal && runId && conversationId && !signal.aborted) {
+              const reply = await this.documents.boardView.wait('painted', signal, (ticket) =>
+                report(path, next, 'applied', label, ticket),
+              )
+              if (!reply && target) target.paused = true
+            } else report(path, next, 'applied', label)
+            revision = next
+            completed++
+            await observeBoard(path, next)
+            signal?.throwIfAborted()
+            if (target?.paused) throw Error('画布未确认显示，本轮已暂停。已提交的改动请勿重复执行')
+          }
+          if (toolName === 'board_fill_zones') {
+            const result = await this.documents.fillZones(path, 'agent', signal)
+            await publish(result.snapshot.revision, '填充覆铜 · ' + result.zones + ' 个铜区')
+            return { zones: result.zones, saved: false }
+          }
+          if (toolName === 'board_update_from_schematic') {
+            const result = await this.documents.updateBoardFromSchematic(path, 'agent', signal)
+            await publish(
+              result.snapshot.revision,
+              '从原理图更新 · 新增 ' + result.summary.added.length + ' 个封装',
+            )
+            return { ...result.summary, saved: false }
+          }
+          const source = await this.documents.rulesSource(path, access)
+          signal?.throwIfAborted()
+          if (this.documents.snapshot(path).revision !== revision)
+            throw new Error('电路板已变化，请重新读取')
+          if (params.atomic === true)
+            throw Error('不支持整批覆盖，请按顺序提供 edits，Studio 将逐项执行')
+          if (!Array.isArray(params.edits) || !params.edits.length || params.edits.length > 64)
+            throw Error('每次应提交 1–64 个绘板动作')
+          const rules = parseBoardRules(source.project, source.dru)
+          for (const edit of params.edits) {
+            const board = this.documents.board(path)
+            const ops = translateBoardEdits(board, [edit], rules)
+            for (const step of boardEditSteps(ops)) {
+              if (completed) {
+                const latest = await this.documents.attach(path, access)
+                if (
+                  latest.revision !== revision ||
+                  latest.externalChange ||
+                  (target && target.savedHash !== this.documents.savedHash(path))
+                )
+                  throw Error('执行期间板面已变化，请先重新读取')
+              }
+              signal?.throwIfAborted()
+              const label = boardEditLabel(board, step)
+              const outcome = this.documents.edit(path, step, 'agent', revision)
+              await publish(outcome.snapshot.revision, label)
+            }
+          }
+          return {
+            applied: completed,
+            changed: completed > 0,
+            saved: false,
+            note: '改动已在 Studio 电路板中高亮，等待用户审阅。用户按 ⌘S 保存。',
+          }
+        } catch (error) {
+          report(
+            path,
+            revision,
+            'failed',
+            signal?.aborted
+              ? '已停止绘制'
+              : error instanceof Error
+                ? error.message
+                : '电路板修改失败',
+          )
+          if (completed)
+            throw Error(
+              '已提交 ' +
+                completed +
+                ' 步并保留草稿，请重新读取后再继续。' +
+                (error instanceof Error ? error.message : '本次绘制中断'),
+            )
+          throw error
+        } finally {
+          this.drawing.delete(path)
+        }
       }
       case 'board_create': {
         if (!filePath.toLowerCase().endsWith('.kicad_pcb'))
           throw new Error('board_create 只新建 .kicad_pcb')
-        const snapshot = await this.documents.create(filePath, access)
-        requestOpen(snapshot.path)
+        if (target) {
+          if (target.path) throw Error('本轮已有目标板，不能另建电路板')
+          target.path = filePath
+        }
+        const snapshot = await this.documents.create(filePath, access).catch((error) => {
+          if (target && !target.revision) target.path = undefined
+          throw error
+        })
+        await observeBoard(snapshot.path, snapshot.revision)
+        report(snapshot.path, snapshot.revision, 'ready', '已新建空板')
         return { created: snapshot.path }
       }
       case 'schematic_create': {
@@ -805,6 +969,32 @@ function footprintExtent(footprint: PcbFootprint): { width: number; height: numb
   return {
     width: Math.round((Math.max(...xs) - Math.min(...xs)) * 100) / 100,
     height: Math.round((Math.max(...ys) - Math.min(...ys)) * 100) / 100,
+  }
+}
+
+function boardEditLabel(board: KicadBoard, ops: BoardEditOp[]): string {
+  if (ops.length !== 1) return '整批修改 · ' + ops.length + ' 项'
+  const op = ops[0]
+  const ref = (id: string) => board.footprints.find((fp) => fp.uuid === id)?.reference ?? '封装'
+  switch (op.op) {
+    case 'move_footprint':
+      return '摆放 ' + ref(op.uuids[0])
+    case 'rotate_footprint':
+      return '旋转 ' + ref(op.uuid)
+    case 'flip_footprint':
+      return '换面 ' + ref(op.uuid)
+    case 'set_footprint_field':
+      return '更新 ' + ref(op.uuid) + ' 字段'
+    case 'delete_board_items':
+      return '移除板上对象'
+    case 'add_board_outline':
+      return '绘制板框 · ' + op.width + ' × ' + op.height + ' mm'
+    case 'add_route':
+      return '布线 ' + op.net + (op.vias.length ? ' · ' + op.vias.length + ' 个过孔' : '')
+    case 'add_zone':
+      return '绘制铜区 ' + op.net
+    default:
+      return '更新电路板'
   }
 }
 

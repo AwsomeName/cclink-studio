@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { ToolModule, ToolDefinition, ToolAnnotations, ToolExecutionContext } from './types.js'
+import { boardDesignTools } from '../../eda/board-design'
 import { commandReport, isWorkspaceCommand, type WorkspaceCommandResult } from './workspace-command'
 import { MIND_RECORD_FILE } from '../../../shared/personal-mind'
 import {
@@ -46,6 +47,11 @@ interface JsonRpcRequest {
 }
 
 type McpRequestContext = ToolExecutionContext
+
+function permittedInRun(context: ToolExecutionContext, name: string): boolean {
+  if (context.boardDesign && !boardDesignTools.some((tool) => tool === name)) return false
+  return !context.ownerAllowedTools || context.ownerAllowedTools.includes(name)
+}
 
 /** Agent 工具输入（含 JSON envelope）的硬上限；用于限制 loopback 服务的主进程内存压力。 */
 export const MAX_MCP_REQUEST_BYTES = 8 * 1024 * 1024
@@ -110,7 +116,7 @@ export class McpToolHost {
   }
 
   hasFullLocalAccess(context: ToolExecutionContext): boolean {
-    return this.authorizationBroker.hasFullLocalAccess(context)
+    return !context.boardDesign && this.authorizationBroker.hasFullLocalAccess(context)
   }
 
   /** Native Codex auto-runs trusted reads; disable that executor when Studio requires read confirmation. */
@@ -519,8 +525,16 @@ export class McpToolHost {
       }
     }
 
-    if (context.ownerAllowedTools && !context.ownerAllowedTools.includes(toolName)) {
-      return { content: [{ type: 'text', text: '此交办会话未获准使用该工具' }], isError: true }
+    if (!permittedInRun(context, toolName)) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: context.boardDesign ? '绘板任务未获准使用该工具' : '此交办会话未获准使用该工具',
+          },
+        ],
+        isError: true,
+      }
     }
 
     if (module.isVisible && !module.isVisible(context)) {
@@ -661,11 +675,7 @@ export class McpToolHost {
     for (const module of this.modules.values()) {
       if (this.disabledModules.has(module.name)) continue
       if (module.isVisible && !module.isVisible(context)) continue
-      visible.push(
-        ...module.tools.filter(
-          (tool) => !context.ownerAllowedTools || context.ownerAllowedTools.includes(tool.name),
-        ),
-      )
+      visible.push(...module.tools.filter((tool) => permittedInRun(context, tool.name)))
     }
     return visible
   }

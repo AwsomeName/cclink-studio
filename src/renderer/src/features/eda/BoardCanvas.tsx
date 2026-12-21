@@ -195,6 +195,7 @@ function drawPrimitive(ctx: CanvasRenderingContext2D, entry: DrawEntry, scale: n
 }
 
 export const BoardCanvas = memo(function BoardCanvas({
+  revision,
   items,
   visible,
   view,
@@ -202,6 +203,7 @@ export const BoardCanvas = memo(function BoardCanvas({
   height,
   hidden,
 }: {
+  revision?: number
   items: BoardDrawnItem[]
   visible: (layer: string) => boolean
   view: CanvasView | null
@@ -369,6 +371,7 @@ export const BoardCanvas = memo(function BoardCanvas({
       const elapsed = performance.now() - started
       if (!region) lastDrawMs.current = elapsed
       // Diagnostics: how long the last picture took, whether it was a patch, and how many.
+      if (revision !== undefined && !hidden) canvas.dataset.paintedRevision = String(revision)
       canvas.dataset.drawMs = String(Math.round(elapsed))
       canvas.dataset.drawKind = region ? 'region' : 'full'
       canvas.dataset.draws = String(Number(canvas.dataset.draws ?? 0) + 1)
@@ -418,6 +421,9 @@ export const BoardCanvas = memo(function BoardCanvas({
         return
       }
       if (changed.length === 0) {
+        // A metadata-only revision may reuse every prepared item. The visible
+        // bitmap is already correct in this case, including for the paint gate.
+        if (revision !== undefined && !hidden) canvas.dataset.paintedRevision = String(revision)
         paintedRef.current = { ...painted, prepared }
         return
       }
@@ -453,7 +459,7 @@ export const BoardCanvas = memo(function BoardCanvas({
     return () => {
       if (settleTimer.current !== null) window.clearTimeout(settleTimer.current)
     }
-  }, [prepared, visible, view, width, height, hidden])
+  }, [prepared, visible, view, width, height, hidden, revision])
 
   return (
     <canvas

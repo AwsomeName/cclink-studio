@@ -93,6 +93,40 @@ describe('AgentBridge main-process Claude session trust', () => {
     queryMock.mockReset()
   })
 
+  it('retains the board scope on restart and refuses fallback even after a failed startup', async () => {
+    const file = join(claudeConfigDir, randomUUID())
+    const store = new AgentRuntimeStateStore(file)
+    await store.load()
+    const id = 'agent-default'
+    const workspaceRef = { kind: 'local' as const, path: '/workspace' }
+    await store.beginRun({
+      conversationId: id,
+      runId: 'first',
+      workspaceKey: workspaceRef.path,
+      boardDesign: true,
+    })
+    await store.finishRun(id, 'first', 'failed')
+    const restored = new AgentRuntimeStateStore(file)
+    await restored.load()
+    expect(restored.hasBoardDesign(id, '/elsewhere')).toBe(false)
+    const bridge = createBridge(restored)
+    try {
+      await expect(
+        bridge.handoff(id, { from: 'codex', targets: ['opencode'], workspaceRef }, () => true),
+      ).rejects.toThrow('逐步绘板')
+      await expect(
+        bridge.sendMessage('继续', id, {
+          workspaceRef,
+          interactiveLocalMessage: true,
+          runtimeBinding: { kind: 'claude-code' },
+        }),
+      ).rejects.toThrow('本机 Codex')
+      expect(queryMock).not.toHaveBeenCalled()
+    } finally {
+      await bridge.destroy()
+    }
+  })
+
   it('returns the committed OpenCode selection so a handoff draft can retain it', async () => {
     const selection = {
       provider: 'deepseek',

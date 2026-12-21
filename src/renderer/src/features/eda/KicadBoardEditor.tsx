@@ -1,3 +1,4 @@
+import { BoardLiveDelta, useBoardLiveView } from './BoardLiveView'
 import { KicadToolbar } from './KicadToolbar'
 import { BoardLayers, useBoardLayers, fitBoardView } from './board-view'
 import { BoardAutorouteDialog } from './BoardAutorouteDialog'
@@ -212,6 +213,7 @@ export function KicadBoardEditor({
     [snapshot?.text],
   )
   const model = parsed && 'board' in parsed ? parsed : null
+  const live = useBoardLiveView(rootRef, snapshot, model?.byUuid)
 
   useEffect(() => {
     if (!snapshot?.path) return
@@ -485,6 +487,21 @@ export function KicadBoardEditor({
     if (model && !view && size.width > 0) fit()
   }, [fit, model, size, view])
 
+  const placing = live.motion?.changes.some(
+    ({ item, dx, dy }) => item.kind === 'footprint' && (dx || dy),
+  )
+  const followingBoard =
+    !placing &&
+    live.follow &&
+    (live.focus || live.activity?.phase === 'applied' || snapshot?.review?.origin === 'external')
+  useEffect(() => {
+    if (!followingBoard || !model || !size.width || !size.height) return
+    const next = fitBoardView(model, size)
+    setView((old) =>
+      old && old.x === next.x && old.y === next.y && old.scale === next.scale ? old : next,
+    )
+  }, [followingBoard, model, size])
+
   const toBoard = useCallback(
     (clientX: number, clientY: number): Point => {
       const rect = canvasRef.current?.getBoundingClientRect()
@@ -518,6 +535,7 @@ export function KicadBoardEditor({
     const element = canvasRef.current
     if (!element) return
     const onWheel = (event: WheelEvent): void => {
+      live.setFollow(false)
       event.preventDefault()
       if (event.ctrlKey || event.metaKey || Math.abs(event.deltaY) >= Math.abs(event.deltaX) * 2) {
         zoomBy(
@@ -700,12 +718,12 @@ export function KicadBoardEditor({
   const onPointerDown = (event: React.PointerEvent): void => {
     if (!view) return
     rootRef.current?.focus()
-    if (event.button === 1 || (event.button === 0 && event.altKey)) {
+    if (event.button === 1 || (event.button === 0 && (live.focus || event.altKey))) {
       setDrag({ kind: 'pan', startX: event.clientX, startY: event.clientY, view })
       ;(event.target as Element).setPointerCapture?.(event.pointerId)
       return
     }
-    if (event.button !== 0) return
+    if (live.focus || event.button !== 0) return
     if (length.drop(toBoard(event.clientX, event.clientY))) return
     if (trackDrag) {
       const drop = dragRouter?.dragSegment(
@@ -773,6 +791,7 @@ export function KicadBoardEditor({
     const dx = event.clientX - drag.startX
     const dy = event.clientY - drag.startY
     if (drag.kind === 'pan') {
+      live.setFollow(false)
       setView({
         ...drag.view,
         x: drag.view.x - dx / drag.view.scale,
@@ -881,6 +900,7 @@ export function KicadBoardEditor({
     length.start(model?.board.tracks.find((t) => selection.includes(t.uuid)))
   }
   const onKeyDown = (event: React.KeyboardEvent): void => {
+    if (live.focus) return
     if ((event.target as HTMLElement).closest('input, textarea, select')) return
     const mod = event.metaKey || event.ctrlKey
     if (mod && event.key.toLowerCase() === 'z') {
@@ -995,7 +1015,7 @@ export function KicadBoardEditor({
 
   return (
     <div
-      className="sch-editor"
+      className={live.focus ? 'sch-editor pcb-live-focus' : 'sch-editor'}
       ref={rootRef}
       tabIndex={0}
       onKeyDown={onKeyDown}
@@ -1009,6 +1029,24 @@ export function KicadBoardEditor({
         saving={doc.saving}
         onSave={() => void save()}
         scale={view?.scale}
+        extra={
+          <button
+            type="button"
+            className="pcb-live-enter"
+            onClick={live.enter}
+            disabled={
+              !!drag ||
+              !!trackDrag ||
+              routing.active ||
+              length.active ||
+              shapes.dragging ||
+              !!shapes.tool
+            }
+            data-testid="board-focus"
+          >
+            专注查看
+          </button>
+        }
         search={
           search.open ? (
             <span className="sch-search">
@@ -1419,12 +1457,13 @@ export function KicadBoardEditor({
           onPointerCancel={() => setDrag(null)}
         >
           <BoardCanvas
+            revision={snapshot.revision}
             items={model.items}
             visible={visibleLayer}
             view={view}
             width={size.width}
             height={size.height}
-            hidden={hiddenWhileDragging}
+            hidden={hiddenWhileDragging ?? live.motion?.hidden ?? null}
           />
           <svg
             className="pcb-overlay"
@@ -1435,6 +1474,7 @@ export function KicadBoardEditor({
             fontFamily="'Helvetica Neue', Arial, sans-serif"
           >
             {ratsnestOn &&
+              !placing &&
               connectivity.ratsnest.map((entry, index) => (
                 <line
                   key={index}
@@ -1448,27 +1488,36 @@ export function KicadBoardEditor({
                   pointerEvents="none"
                 />
               ))}
-            {review?.removed.map((item) => (
-              <BoardItemView
-                key={`removed-${item.uuid}`}
-                item={item}
-                visible={() => true}
-                color="#dc2626"
+            {live.motion && !hiddenWhileDragging && (
+              <BoardLiveDelta
+                key={snapshot.revision}
+                changes={live.motion.changes}
+                visible={visibleLayer}
               />
-            ))}
-            {review?.changed.map(({ uuid, added, item }) => (
-              <rect
-                key={`review-${uuid}`}
-                x={item.bounds.minX - 0.3}
-                y={item.bounds.minY - 0.3}
-                width={item.bounds.maxX - item.bounds.minX + 0.6}
-                height={item.bounds.maxY - item.bounds.minY + 0.6}
-                fill={added ? 'rgba(74,222,128,0.12)' : 'rgba(245,158,11,0.12)'}
-                stroke={added ? '#16a34a' : '#f59e0b'}
-                strokeWidth={line * 0.8}
-                pointerEvents="none"
-              />
-            ))}
+            )}
+            {!live.focus &&
+              review?.removed.map((item) => (
+                <BoardItemView
+                  key={`removed-${item.uuid}`}
+                  item={item}
+                  visible={() => true}
+                  color="#dc2626"
+                />
+              ))}
+            {!live.focus &&
+              review?.changed.map(({ uuid, added, item }) => (
+                <rect
+                  key={`review-${uuid}`}
+                  x={item.bounds.minX - 0.3}
+                  y={item.bounds.minY - 0.3}
+                  width={item.bounds.maxX - item.bounds.minX + 0.6}
+                  height={item.bounds.maxY - item.bounds.minY + 0.6}
+                  fill={added ? 'rgba(74,222,128,0.12)' : 'rgba(245,158,11,0.12)'}
+                  stroke={added ? '#16a34a' : '#f59e0b'}
+                  strokeWidth={line * 0.8}
+                  pointerEvents="none"
+                />
+              ))}
             {selection.map((uuid) => {
               const item = model.byUuid.get(uuid)
               if (!item) return null
@@ -1727,6 +1776,7 @@ export function KicadBoardEditor({
         </aside>
       </div>
 
+      {live.bar}
       <div className="sch-dock">
         <div className="sch-dock-head">
           <button

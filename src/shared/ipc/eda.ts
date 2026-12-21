@@ -221,12 +221,14 @@ export interface EdaApiContract {
   updateBoardFromSchematic: (
     path: string,
   ) => Promise<{ snapshot: KicadDocumentSnapshot; summary: BoardUpdateSummary }>
+  respondBoardView: (ticket: string, reply: BoardViewReply) => Promise<boolean>
   onDocumentChanged: (callback: (event: { path: string; revision: number }) => void) => () => void
   /** The Agent asked Studio to show a file in the workbench. */
   onOpenFileRequest: (callback: (request: WorkbenchOpenFileRequest) => void) => () => void
 }
 
 export const edaIpc = {
+  respondBoardView: defineIpcCall<[string, BoardViewReply], boolean>('eda:respondBoardView'),
   autorouteStart: defineIpcCall<[string, number, AutorouteOptions], AutorouteStatus>(
     'eda:autorouteStart',
   ),
@@ -288,7 +290,17 @@ export function parseDocumentChangedEvent(
     : null
 }
 
+export type BoardViewReply = 'start' | 'cancel' | 'painted' | 'background'
+export interface BoardActivity {
+  runId: string
+  revision: number
+  phase: 'ready' | 'waiting' | 'applied' | 'failed' | 'unchanged'
+  label: string
+  ticket?: string
+}
+
 export interface WorkbenchOpenFileRequest {
+  board?: BoardActivity
   conversationId?: string
   workspaceKey: string
   path: string
@@ -296,10 +308,29 @@ export interface WorkbenchOpenFileRequest {
 
 export function parseOpenFileRequest(value: unknown): WorkbenchOpenFileRequest | null {
   if (!value || typeof value !== 'object') return null
-  const { workspaceKey, path, conversationId } = value as Partial<WorkbenchOpenFileRequest>
+  const { workspaceKey, path, conversationId, board } = value as Partial<WorkbenchOpenFileRequest>
   if (
     conversationId !== undefined &&
     (typeof conversationId !== 'string' || !conversationId || conversationId.length > 1024)
+  )
+    return null
+  if (
+    board !== undefined &&
+    (!board ||
+      !conversationId ||
+      typeof path !== 'string' ||
+      !/\.kicad_pcb$/i.test(path) ||
+      typeof board.runId !== 'string' ||
+      !board.runId ||
+      board.runId.length > 1024 ||
+      !Number.isSafeInteger(board.revision) ||
+      board.revision < 0 ||
+      !['ready', 'waiting', 'applied', 'failed', 'unchanged'].includes(board.phase) ||
+      typeof board.label !== 'string' ||
+      board.label.length > 240 ||
+      (board.ticket !== undefined &&
+        (typeof board.ticket !== 'string' || !/^[a-f0-9-]{36}$/.test(board.ticket))) ||
+      (board.phase === 'waiting' && !board.ticket))
   )
     return null
   return typeof workspaceKey === 'string' &&
@@ -307,6 +338,11 @@ export function parseOpenFileRequest(value: unknown): WorkbenchOpenFileRequest |
     typeof path === 'string' &&
     path.length <= 4096 &&
     isWorkspaceFile(path, workspaceKey)
-    ? { workspaceKey, path, ...(conversationId ? { conversationId } : {}) }
+    ? {
+        workspaceKey,
+        path,
+        ...(board ? { board } : {}),
+        ...(conversationId ? { conversationId } : {}),
+      }
     : null
 }

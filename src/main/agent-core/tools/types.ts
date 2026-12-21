@@ -44,6 +44,14 @@ export interface MachineAccessGrant {
 
 /** 单轮 MCP 调用的宿主归属；工具不得用当前可见项目覆盖这里的来源。 */
 export interface ToolExecutionContext {
+  /** Main-issued, copied to the tool session and checked even on a direct tools/call. */
+  boardDesign?: {
+    path?: string
+    bind?: (path: string) => Promise<void>
+    revision?: number
+    savedHash?: string
+    paused?: boolean
+  }
   terminalMounts?: readonly { ref: string; tabId: string; key: string }[]
   /** Issued only for an interactive, sandboxed local Codex run. */
   workspaceCommands?: {

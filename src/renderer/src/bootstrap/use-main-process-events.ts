@@ -1,8 +1,10 @@
+import { useBoardActivity } from '../features/eda/board-activity'
 import { useEffect } from 'react'
 import { fileTabDraft } from '../features/local-browse/local-file-draft'
+import { useAppPageStore } from '../stores/app-page-store'
 import { useAgentStore } from '../stores/agent-store'
 import { useAndroidStore } from '../stores/android-store'
-import { openAgentFileTab } from '../stores/tab-store'
+import { openAgentFileTab, useTabStore } from '../stores/tab-store'
 import { useUpdateStore } from '../stores/update-store'
 
 /** 订阅主进程推送事件，并写入 renderer stores。 */
@@ -20,7 +22,32 @@ export function useMainProcessEvents(): void {
   useEffect(() => {
     // The Agent's workbench_open_file / schematic_edit: show the file in Studio's own tab, the
     // same way a click in the file tree does (ADR 0054: nothing opens in an outside program).
-    return window.cclinkStudio.eda.onOpenFileRequest(({ path, workspaceKey, conversationId }) => {
+    const pending = new Map<string, string>()
+    const releaseBackground = () => {
+      for (const [path, ticket] of pending) {
+        if (
+          !document.hidden &&
+          useAppPageStore.getState().page === 'workbench' &&
+          useTabStore.getState().getActiveTab()?.filePath === path
+        )
+          continue
+        pending.delete(path)
+        void window.cclinkStudio.eda.respondBoardView(ticket, 'background').catch(() => false)
+      }
+    }
+    // A switch while awaiting paint must release the same ticket, even if React unmounts the canvas.
+    const offTabs = useTabStore.subscribe(releaseBackground)
+    const offPages = useAppPageStore.subscribe(releaseBackground)
+    document.addEventListener('visibilitychange', releaseBackground)
+    const offOpen = window.cclinkStudio.eda.onOpenFileRequest((request) => {
+      const { path, workspaceKey, conversationId, board } = request
+      if (board) {
+        useBoardActivity.getState().receive(request)
+        if (board.phase === 'applied' && board.ticket) {
+          pending.set(path, board.ticket)
+          releaseBackground()
+        } else if (board.phase === 'failed') pending.delete(path)
+      }
       const name = path.split(/[\\/]/).at(-1) ?? path
       const dot = name.lastIndexOf('.')
       openAgentFileTab(
@@ -34,9 +61,16 @@ export function useMainProcessEvents(): void {
           workspaceKey,
         ),
         workspaceKey,
-        !conversationId || useAgentStore.getState().activeConversationId === conversationId,
+        !board &&
+          (!conversationId || useAgentStore.getState().activeConversationId === conversationId),
       )
     })
+    return () => {
+      offOpen()
+      offTabs()
+      offPages()
+      document.removeEventListener('visibilitychange', releaseBackground)
+    }
   }, [])
 
   useEffect(() => {

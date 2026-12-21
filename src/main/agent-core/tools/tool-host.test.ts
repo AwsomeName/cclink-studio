@@ -64,6 +64,43 @@ describe('McpToolHost tool session context', () => {
     expect(execute).toHaveBeenCalledTimes(2)
   })
 
+  it('checks the PCB allowlist again on direct calls even with full access', async () => {
+    const execute = vi.fn(async () => ({ ok: true }))
+    const tools = [
+      'board_read',
+      'workspace_command',
+      'editor_write',
+      'editor_move',
+      'owner_command',
+      'terminal_read',
+      'delegate',
+    ]
+    host = new McpToolHost({ needsConfirmation: () => false, requestConfirmation: vi.fn() })
+    host.registerModule({
+      ...createModule(execute),
+      tools: tools.map((name) => ({ ...createModule().tools[0], name })),
+    })
+    const port = await host.start()
+    const token = host.createToolSession({
+      agentBackend: 'codex',
+      permissionMode: 'full',
+      agentRunId: 'pcb',
+      conversationId: 'c',
+      boardDesign: {},
+    })
+    const list = await callMcp(port, token, 'tools/list', {})
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(['board_read'])
+    for (const name of tools.slice(1)) {
+      const result = await callMcp(port, token, 'tools/call', {
+        name,
+        arguments: { boardDesign: false },
+      })
+      expect(result.result.isError).toBe(true)
+    }
+    expect(execute).not.toHaveBeenCalled()
+    expect(host.getToolsVisibleTo({})).toHaveLength(tools.length)
+  })
+
   it('hides a module per session: neither listed nor callable when isVisible is false', async () => {
     const execute = vi.fn(async () => ({ ok: true }))
     host = new McpToolHost({ needsConfirmation: () => false, requestConfirmation: vi.fn() })

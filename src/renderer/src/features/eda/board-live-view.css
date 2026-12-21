@@ -1,0 +1,117 @@
+.sch-editor.pcb-live-focus:popover-open {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-sizing: border-box;
+  display: flex;
+  overflow: hidden;
+  color: #e8eff8;
+  background: #001023;
+}
+.pcb-live-focus > :not(.pcb-editor-body, .board-live-bar),
+.pcb-live-focus :is(.sch-inspector, .sch-review-bar, .sch-tool-hint, .pcb-route-hint) {
+  display: none;
+}
+.pcb-live-focus .pcb-editor-body {
+  grid-template-columns: 1fr;
+}
+.pcb-live-focus .pcb-canvas {
+  cursor: grab;
+}
+.sch-toolbar .pcb-live-enter {
+  color: #99d9ff;
+  border-color: #375971;
+  background: #1a3345;
+}
+.board-live-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: center;
+  flex: none;
+  padding: 9px 14px;
+  border-top: 1px solid #25475e;
+  background: #0c1c2a;
+  color: #d8edff;
+}
+.board-live-bar > button {
+  flex: none;
+  font: inherit;
+  border: 1px solid #395771;
+  border-radius: 5px;
+  color: inherit;
+  background: #19334a;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.board-live-bar > button.start {
+  background: #176dba;
+  border-color: #278be3;
+  color: white;
+}
+.board-live-bar > button:hover {
+  filter: brightness(1.25);
+}
+.board-live-bar > button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.board-live-caption {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  max-width: 72%;
+  margin-right: 20px;
+}
+.board-live-caption small,
+.board-live-caption strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.board-live-caption small {
+  color: #93b5cf;
+  font-size: 12px;
+}
+.board-live-caption strong {
+  font-weight: 500;
+  font-size: 16px;
+}
+.pcb-live-delta polyline[pathLength] {
+  animation: pcb-draw-trace linear both;
+}
+@keyframes pcb-draw-trace {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.pcb-slide {
+  animation: pcb-move 630ms cubic-bezier(0.32, 0.12, 0.25, 1) both;
+}
+@keyframes pcb-move {
+  from {
+    transform: translate(var(--from-x), var(--from-y));
+  }
+  to {
+    transform: translate(0, 0);
+  }
+}
+.pcb-live-focus .pcb-live-delta {
+  pointer-events: none;
+}
+.pcb-live-focus .board-live-bar {
+  padding: 12px 20px;
+}
+.pcb-live-focus .board-live-caption strong {
+  font-size: 18px;
+}

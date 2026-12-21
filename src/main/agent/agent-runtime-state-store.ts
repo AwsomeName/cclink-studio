@@ -7,6 +7,8 @@ const SCHEMA_VERSION = 1
 const MAX_RUNS = 500
 
 export interface TrustedAgentSessionRecord {
+  boardDesign?: true
+  boardPath?: string
   conversationId: string
   sessionId: string
   compatibilityFingerprint: string
@@ -84,6 +86,7 @@ export class AgentRuntimeStateStore {
   }
 
   async beginRun(input: {
+    boardDesign?: true
     permissionMode?: AgentRuntimeRunRecord['permissionMode']
     conversationId: string
     runId: string
@@ -160,6 +163,15 @@ export class AgentRuntimeStateStore {
     return Array.from(this.runs.values())
       .reverse()
       .find((run) => run.conversationId === conversationId)?.runId
+  }
+
+  // A failed thread start may not have issued a resumable session yet.
+  hasBoardDesign(conversationId: string, workspaceKey: string | null): boolean {
+    const session = this.getSession(conversationId)
+    if (session?.boardDesign && session.workspaceKey === workspaceKey) return true
+    const latest = this.latestRunId(conversationId)
+    const run = latest ? this.getRun(conversationId, latest) : null
+    return !!run?.boardDesign && run.workspaceKey === workspaceKey
   }
 
   getRun(conversationId: string, runId: string): AgentRuntimeRunRecord | null {
@@ -293,6 +305,7 @@ function isTrustedSessionRecord(value: unknown): value is TrustedAgentSessionRec
   if (!value || typeof value !== 'object') return false
   const record = value as Partial<TrustedAgentSessionRecord>
   return (
+    (record.boardPath === undefined || typeof record.boardPath === 'string') &&
     typeof record.conversationId === 'string' &&
     typeof record.sessionId === 'string' &&
     /^[a-f0-9]{64}$/.test(record.compatibilityFingerprint ?? '') &&

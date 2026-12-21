@@ -1,0 +1,3420 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CCLink Studio — PCB 实时设计与录屏观摩原型</title>
+    <style>
+      :root {
+        --bg-0: #0d1015;
+        --bg-1: #131720;
+        --bg-2: #191e2a;
+        --bg-3: #222838;
+        --border: #2a3142;
+        --border-hi: #3a455e;
+        --text-0: #e8edf5;
+        --text-1: #a4b0c5;
+        --text-2: #6f7c94;
+        --accent: #4d8ef7;
+        --accent-bg: rgba(77, 142, 247, 0.14);
+        --green: #32c47c;
+        --green-bg: rgba(50, 196, 124, 0.14);
+        --amber: #e6a23c;
+        --amber-bg: rgba(230, 162, 60, 0.15);
+        --red: #e55353;
+        --red-bg: rgba(229, 83, 83, 0.15);
+        --demo: #a87ffb;
+        --demo-bg: rgba(168, 127, 251, 0.12);
+        --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        --sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--bg-0);
+        color: var(--text-0);
+        font-family: var(--sans);
+        font-size: 12px;
+        line-height: 1.45;
+        user-select: none;
+        -webkit-font-smoothing: antialiased;
+      }
+      button {
+        font-family: inherit;
+        font-size: 12px;
+        color: var(--text-0);
+        background: var(--bg-3);
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        padding: 4px 9px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        transition:
+          background 0.14s,
+          border-color 0.14s,
+          color 0.14s;
+      }
+      button:hover {
+        background: #2b3246;
+        border-color: var(--border-hi);
+      }
+      button:disabled {
+        opacity: 0.42;
+        cursor: not-allowed;
+      }
+      button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+        font-weight: 500;
+      }
+      button.primary:hover {
+        background: #3b7de8;
+      }
+      button.subtle {
+        background: transparent;
+        border-color: transparent;
+        color: var(--text-1);
+        padding: 3px 7px;
+      }
+      button.subtle:hover {
+        background: var(--bg-3);
+        color: var(--text-0);
+      }
+      button.active-pill {
+        background: var(--accent-bg);
+        border-color: var(--accent);
+        color: #8cb8ff;
+      }
+      button.warn-pill {
+        background: var(--amber-bg);
+        border-color: var(--amber);
+        color: #f4c16f;
+      }
+      button.ok-pill {
+        background: var(--green-bg);
+        border-color: var(--green);
+        color: #6ae0a3;
+      }
+      button.demo-btn {
+        background: var(--demo-bg);
+        border-color: rgba(168, 127, 251, 0.45);
+        color: #cdb4ff;
+      }
+      button.demo-btn:hover {
+        background: rgba(168, 127, 251, 0.22);
+      }
+      button.demo-btn.on {
+        background: var(--demo);
+        border-color: var(--demo);
+        color: #110c1f;
+        font-weight: 600;
+      }
+
+      .app {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        height: 100%;
+      }
+
+      /* Top Studio Bar */
+      .topbar {
+        height: 38px;
+        flex: 0 0 38px;
+        background: var(--bg-1);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 12px;
+        gap: 10px;
+      }
+      .brand-group,
+      .top-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .brand {
+        font-weight: 600;
+        letter-spacing: 0.2px;
+        color: var(--text-0);
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .brand-mark {
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        background: linear-gradient(135deg, #3b82f6, #1db974);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 10px;
+        font-weight: 700;
+        color: #fff;
+        font-family: var(--mono);
+      }
+      .crumb {
+        color: var(--text-2);
+        font-size: 11px;
+      }
+      .ws-pill {
+        padding: 2px 7px;
+        border-radius: 4px;
+        background: var(--bg-2);
+        border: 1px solid var(--border);
+        color: var(--text-1);
+        font-family: var(--mono);
+        font-size: 11px;
+      }
+      .dirty-tag {
+        font-size: 11px;
+        padding: 2px 7px;
+        border-radius: 99px;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        background: var(--amber-bg);
+        color: #f3c16c;
+        border: 1px solid rgba(230, 162, 60, 0.4);
+      }
+      .dirty-tag.saved {
+        background: var(--green-bg);
+        color: #6de0a5;
+        border-color: rgba(50, 196, 124, 0.35);
+      }
+      .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+        display: inline-block;
+      }
+
+      /* Main Workspace */
+      .main {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        overflow: hidden;
+      }
+
+      /* Activity Bar */
+      .actbar {
+        width: 40px;
+        flex: 0 0 40px;
+        background: var(--bg-1);
+        border-right: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 8px 0;
+        gap: 6px;
+      }
+      .act-ico {
+        width: 28px;
+        height: 28px;
+        border-radius: 5px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-2);
+        justify-content: center;
+        padding: 0;
+      }
+      .act-ico:hover {
+        color: var(--text-0);
+        background: var(--bg-2);
+      }
+      .act-ico.active {
+        color: var(--accent);
+        background: var(--accent-bg);
+        border-color: rgba(77, 142, 247, 0.35);
+      }
+
+      /* Center Workbench */
+      .workbench {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg-0);
+        position: relative;
+      }
+
+      .tabbar {
+        height: 33px;
+        flex: 0 0 33px;
+        background: var(--bg-1);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: stretch;
+        justify-content: space-between;
+        padding-right: 8px;
+      }
+      .tabs {
+        display: flex;
+        align-items: stretch;
+        overflow-x: auto;
+      }
+      .tab {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 0 12px;
+        border-right: 1px solid var(--border);
+        cursor: pointer;
+        color: var(--text-2);
+        background: var(--bg-1);
+        font-size: 12px;
+        position: relative;
+      }
+      .tab:hover {
+        color: var(--text-0);
+        background: var(--bg-2);
+      }
+      .tab.active {
+        color: var(--text-0);
+        background: var(--bg-0);
+      }
+      .tab.active::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 2px;
+        background: var(--accent);
+      }
+      .tab-badge {
+        font-size: 10px;
+        padding: 0 5px;
+        border-radius: 99px;
+        background: var(--accent);
+        color: #fff;
+        font-family: var(--mono);
+        font-weight: 600;
+      }
+      .tab-dirty {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--amber);
+      }
+      .tab-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      /* Alert Banner (Conflict / Half-write / Error) */
+      .banner {
+        display: none;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 7px 12px;
+        font-size: 12px;
+        border-bottom: 1px solid var(--border);
+      }
+      .banner.show {
+        display: flex;
+      }
+      .banner.conflict {
+        background: rgba(230, 162, 60, 0.14);
+        border-bottom-color: rgba(230, 162, 60, 0.45);
+        color: #f6cb7d;
+      }
+      .banner.halfwrite {
+        background: rgba(77, 142, 247, 0.13);
+        border-bottom-color: rgba(77, 142, 247, 0.4);
+        color: #9bc2ff;
+      }
+      .banner.error {
+        background: rgba(229, 83, 83, 0.16);
+        border-bottom-color: rgba(229, 83, 83, 0.45);
+        color: #ff9c9c;
+      }
+      .banner-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      /* Viewport area */
+      .viewport-wrap {
+        flex: 1;
+        min-height: 0;
+        position: relative;
+        overflow: hidden;
+        background: #0a0d12;
+      }
+      #pcbCanvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+        cursor: grab;
+      }
+      #pcbCanvas:active {
+        cursor: grabbing;
+      }
+
+      /* Alternate Tabs (Schematic & Spec) */
+      .alt-view {
+        position: absolute;
+        inset: 0;
+        background: var(--bg-0);
+        display: none;
+        flex-direction: column;
+        padding: 20px 26px;
+        overflow: auto;
+      }
+      .alt-view.show {
+        display: flex;
+      }
+      .alt-card {
+        max-width: 760px;
+        background: var(--bg-1);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 16px 18px;
+      }
+      .alt-card h3 {
+        font-size: 14px;
+        margin-bottom: 8px;
+        color: var(--text-0);
+      }
+      .alt-card p {
+        color: var(--text-1);
+        margin-bottom: 10px;
+        line-height: 1.6;
+      }
+      .sch-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+        margin-top: 12px;
+      }
+      .sch-box {
+        background: var(--bg-2);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 10px;
+      }
+      .sch-box .k {
+        font-family: var(--mono);
+        color: var(--accent);
+        font-size: 11px;
+        margin-bottom: 4px;
+      }
+      .sch-box .v {
+        color: var(--text-1);
+        font-size: 11px;
+      }
+
+      /* Floating Canvas Overlays (Real Studio Capabilities) */
+      .hud-tl {
+        position: absolute;
+        top: 10px;
+        left: 10px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        z-index: 5;
+        pointer-events: none;
+      }
+      .hud-tl > * {
+        pointer-events: auto;
+      }
+      .hud-tr {
+        position: absolute;
+        top: 10px;
+        right: 10px;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        z-index: 5;
+        background: rgba(19, 23, 32, 0.88);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 3px 5px;
+        backdrop-filter: blur(6px);
+      }
+      .layer-btn {
+        font-size: 11px;
+        padding: 2px 6px;
+        border-radius: 4px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-2);
+      }
+      .layer-btn.on {
+        color: var(--text-0);
+        background: var(--bg-3);
+        border-color: var(--border-hi);
+      }
+      .l-swatch {
+        width: 7px;
+        height: 7px;
+        border-radius: 2px;
+        display: inline-block;
+      }
+
+      .hud-pill {
+        background: rgba(19, 23, 32, 0.88);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 4px 9px;
+        font-size: 11px;
+        color: var(--text-1);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        backdrop-filter: blur(6px);
+      }
+      .hud-pill strong {
+        color: var(--text-0);
+        font-weight: 600;
+        font-family: var(--mono);
+      }
+
+      /* Recording Subtitle Strip (Bottom Center of Canvas) */
+      .subtitle-bar {
+        position: absolute;
+        left: 50%;
+        bottom: 14px;
+        transform: translateX(-50%);
+        z-index: 6;
+        max-width: calc(100% - 28px);
+        min-width: 420px;
+        background: rgba(15, 19, 27, 0.92);
+        border: 1px solid var(--border-hi);
+        border-radius: 8px;
+        padding: 8px 14px;
+        backdrop-filter: blur(8px);
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.48);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+      }
+      .sub-left {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+      .sub-meta {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 11px;
+        color: var(--text-2);
+        font-family: var(--mono);
+      }
+      .sub-rev {
+        color: #7db4ff;
+        font-weight: 600;
+      }
+      .sub-tool {
+        padding: 1px 5px;
+        border-radius: 3px;
+        background: var(--bg-3);
+        color: var(--text-1);
+      }
+      .sub-title {
+        font-size: 13px;
+        color: var(--text-0);
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .sub-stats {
+        font-size: 11px;
+        color: var(--green);
+        font-family: var(--mono);
+        white-space: nowrap;
+      }
+      .sub-right {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+
+      /* Coords corner */
+      .coords {
+        position: absolute;
+        left: 10px;
+        bottom: 10px;
+        z-index: 4;
+        font-family: var(--mono);
+        font-size: 10px;
+        color: var(--text-2);
+        background: rgba(13, 16, 21, 0.78);
+        padding: 2px 6px;
+        border-radius: 4px;
+        border: 1px solid rgba(42, 49, 66, 0.65);
+        pointer-events: none;
+      }
+
+      /* Right AgentPanel */
+      .agent-panel {
+        width: 318px;
+        flex: 0 0 318px;
+        background: var(--bg-1);
+        border-left: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      .panel-head {
+        height: 33px;
+        flex: 0 0 33px;
+        border-bottom: 1px solid var(--border);
+        padding: 0 11px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .panel-title {
+        font-weight: 600;
+        font-size: 12px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .sess-tag {
+        font-family: var(--mono);
+        font-size: 10px;
+        color: var(--text-2);
+        background: var(--bg-2);
+        padding: 1px 5px;
+        border-radius: 3px;
+        border: 1px solid var(--border);
+      }
+      .panel-stream {
+        flex: 1;
+        overflow-y: auto;
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .user-msg {
+        background: var(--bg-2);
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        padding: 8px 10px;
+        color: var(--text-0);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      .user-msg .lbl {
+        font-size: 10px;
+        color: var(--text-2);
+        margin-bottom: 3px;
+      }
+      .activity-card {
+        background: var(--bg-2);
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        padding: 8px 9px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        transition:
+          border-color 0.15s,
+          background 0.15s;
+      }
+      .activity-card.current {
+        border-color: var(--accent);
+        background: rgba(77, 142, 247, 0.08);
+      }
+      .activity-card.pending {
+        opacity: 0.45;
+      }
+      .activity-card.failed {
+        border-color: var(--red);
+        background: var(--red-bg);
+      }
+      .card-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+      .card-tool {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: #8cb8ff;
+        font-weight: 600;
+      }
+      .card-rev {
+        font-family: var(--mono);
+        font-size: 10px;
+        color: var(--text-2);
+      }
+      .card-desc {
+        color: var(--text-0);
+        font-size: 12px;
+      }
+      .card-sub {
+        color: var(--text-2);
+        font-size: 11px;
+      }
+      .card-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        margin-top: 1px;
+      }
+      .state-chip {
+        font-size: 10px;
+        padding: 1px 6px;
+        border-radius: 99px;
+        font-family: var(--mono);
+        background: var(--bg-3);
+        color: var(--text-1);
+      }
+      .state-chip.done {
+        background: var(--green-bg);
+        color: #6ce0a4;
+      }
+      .state-chip.live {
+        background: var(--accent-bg);
+        color: #8cb8ff;
+      }
+      .state-chip.err {
+        background: var(--red-bg);
+        color: #ff9c9c;
+      }
+
+      /* Batch Sub-action Inspector (Honest view-level replay for coarse mode) */
+      .batch-replay {
+        margin-top: 4px;
+        padding: 6px 7px;
+        border-radius: 5px;
+        background: rgba(13, 16, 21, 0.7);
+        border: 1px dashed var(--border-hi);
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .batch-replay-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 10px;
+        color: var(--amber);
+      }
+      .batch-replay-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 5px;
+      }
+      .batch-replay-text {
+        font-size: 11px;
+        color: var(--text-1);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      /* Bottom Studio Status Bar */
+      .statusbar {
+        height: 24px;
+        flex: 0 0 24px;
+        background: var(--bg-1);
+        border-top: 1px solid var(--border);
+        padding: 0 10px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11px;
+        color: var(--text-2);
+        font-family: var(--mono);
+      }
+      .sb-group {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .sb-ok {
+        color: var(--green);
+      }
+      .sb-warn {
+        color: var(--amber);
+      }
+
+      /* Prototype Demo Control Dock (Explicitly Separated from Real Studio UI) */
+      .demo-dock {
+        flex: 0 0 auto;
+        background: #14111f;
+        border-top: 1px dashed rgba(168, 127, 251, 0.55);
+        padding: 7px 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .demo-dock.collapsed {
+        padding: 3px 12px;
+      }
+      .demo-dock.collapsed .demo-controls {
+        display: none;
+      }
+      .demo-tag {
+        font-size: 11px;
+        color: #cdb4ff;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .demo-pill {
+        font-size: 10px;
+        padding: 1px 6px;
+        border-radius: 3px;
+        background: rgba(168, 127, 251, 0.22);
+        border: 1px solid rgba(168, 127, 251, 0.5);
+        color: #decbff;
+        font-family: var(--mono);
+      }
+      .demo-controls {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .demo-sep {
+        width: 1px;
+        height: 16px;
+        background: rgba(168, 127, 251, 0.3);
+        margin: 0 2px;
+      }
+
+      /* Clean Recording Focus Mode */
+      .app.focus-mode .actbar,
+      .app.focus-mode .agent-panel,
+      .app.focus-mode .tabbar,
+      .app.focus-mode .topbar {
+        display: none;
+      }
+      .app.focus-mode .subtitle-bar {
+        bottom: 18px;
+        min-width: 520px;
+      }
+      .focus-exit-bar {
+        display: none;
+        position: absolute;
+        top: 10px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 8;
+        background: rgba(15, 19, 27, 0.86);
+        border: 1px solid var(--border-hi);
+        border-radius: 99px;
+        padding: 3px 6px 3px 12px;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        color: var(--text-1);
+        backdrop-filter: blur(6px);
+      }
+      .app.focus-mode .focus-exit-bar {
+        display: flex;
+      }
+
+      ::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #2c3447;
+        border-radius: 3px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+
+      :root {
+        --text-2: #94a3ba;
+        --accent: #2479d1;
+      }
+      #watchLabel,
+      #sbPoll,
+      .coords,
+      #hudRev,
+      .hud-pill:has(#hudRev) {
+        display: none;
+      }
+      #starter {
+        position: absolute;
+        top: 47%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        text-align: center;
+        width: 100%;
+        pointer-events: none;
+      }
+      #starter button {
+        pointer-events: auto;
+        font-weight: 550;
+        font-size: 14px;
+        padding: 9px 19px;
+        margin: 24px 5px 0;
+      }
+      #starter h1 {
+        font-size: clamp(22px, 3vw, 42px);
+        font-weight: 550;
+        letter-spacing: 2px;
+        margin: 8px 0;
+      }
+      #starter p {
+        color: #afc3d6;
+        font-size: 13px;
+      }
+      #starter #hint {
+        margin-top: 15px;
+        color: #94a3ba;
+        font-size: 12px;
+      }
+      .kicker {
+        color: #70d7bc;
+        letter-spacing: 2px;
+        font: 600 12px var(--mono);
+      }
+      .alt-view {
+        z-index: 10;
+      }
+      .focus-mode :is(.statusbar, .demo-dock, .hud-tr, .hud-tl, #clean) {
+        display: none;
+      }
+      .focus-mode .focus-exit-bar {
+        opacity: 0;
+        transition: opacity 0.2s;
+      }
+      .focus-mode .focus-exit-bar:hover,
+      .focus-mode.idle .focus-exit-bar {
+        opacity: 1;
+      }
+      .focus-mode .sub-title {
+        font-size: 17px;
+      }
+      .subtitle-bar,
+      .app.focus-mode .subtitle-bar {
+        width: min(560px, 95%);
+        min-width: 0;
+        bottom: 10px;
+        box-shadow: none;
+      }
+      .sub-title {
+        font-size: 14px;
+      }
+      .sub-meta {
+        font-family: var(--sans);
+      }
+      .sub-stats {
+        font-family: var(--sans);
+        color: #78dfba;
+      }
+      .sub-tool:empty {
+        display: none;
+      }
+      #cardStream {
+        gap: 0;
+        padding: 15px;
+      }
+      #cardStream .user-msg {
+        margin-bottom: 17px;
+        line-height: 1.75;
+        font-size: 13px;
+      }
+      .job {
+        font-weight: 550;
+        font-size: 14px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 10px;
+      }
+      .job small {
+        color: #75dfb5;
+        font-size: 11px;
+      }
+      .phase {
+        font-size: 11px;
+        color: #94a3ba;
+        margin: 14px 0 4px;
+      }
+      .event {
+        padding: 7px 8px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        border-radius: 5px;
+        color: #909fb2;
+        line-height: 1.45;
+      }
+      .event i {
+        font: 11px var(--mono);
+        color: inherit;
+      }
+      .event.done {
+        color: #ced8e5;
+      }
+      .event.done i {
+        color: #62cc9b;
+      }
+      .event.current {
+        color: #eaf4ff;
+        background: #183353;
+      }
+      .event.current i {
+        color: #79bdfa;
+      }
+      .event:hover {
+        background: #243249;
+      }
+      .jobnote {
+        margin-top: 16px;
+        border-top: 1px solid var(--border);
+        padding: 14px 3px;
+        color: #aabbd1;
+        line-height: 1.75;
+      }
+      #btnJumpLatest {
+        color: #8dc8ff;
+        background: #183353;
+      }
+      .demo-dock {
+        justify-content: flex-start;
+        gap: 10px;
+      }
+      @media (max-width: 1150px) {
+        .agent-panel {
+          flex-basis: 265px;
+        }
+        .demo-controls {
+          gap: 3px;
+        }
+        .demo-btn {
+          padding: 4px 6px;
+        }
+        .demo-dock {
+          gap: 5px;
+        }
+        .tab {
+          padding: 0 6px;
+        }
+        .tab svg {
+          display: none;
+        }
+      }
+      @media (max-width: 880px) {
+        .agent-panel,
+        .sb-group:nth-child(2),
+        .ws-pill,
+        .crumb,
+        .hud-pill {
+          display: none;
+        }
+        .topbar {
+          padding: 0 5px;
+        }
+        .sub-stats {
+          display: none;
+        }
+        .hud-tr {
+          max-width: 65%;
+          overflow: auto;
+        }
+        .tab {
+          white-space: nowrap;
+        }
+        .demo-dock {
+          padding: 4px;
+        }
+      }
+      @media (max-width: 560px) {
+        .brand-group,
+        .hud-tr,
+        .statusbar,
+        .demo-tag,
+        .demo-sep,
+        #btnSimConflict,
+        #btnSimHalfWrite,
+        #btnSimFail {
+          display: none;
+        }
+        .top-actions {
+          width: 100%;
+          justify-content: space-between;
+        }
+        .tab {
+          font-size: 10px;
+        }
+        .sub-title {
+          font-size: 12px !important;
+        }
+        .top-actions button {
+          font-size: 11px;
+          padding: 4px;
+        }
+        .demo-controls {
+          justify-content: center;
+        }
+        .sub-meta {
+          font-size: 10px;
+        }
+        #starter p {
+          font-size: 11px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app" id="app">
+      <!-- Studio Topbar (Real Studio Shell) -->
+      <header class="topbar">
+        <div class="brand-group">
+          <div class="brand"><span class="brand-mark">CC</span>CCLink Studio</div>
+          <span class="crumb">/</span>
+          <span class="ws-pill">轨迹球控制板</span>
+          <span class="dirty-tag" id="topDirtyTag"
+            ><span class="dot"></span><span id="topDirtyText">未保存草稿 · rev 0</span></span
+          >
+        </div>
+        <div class="top-actions">
+          <button
+            id="btnFocusMode"
+            class="active-pill"
+            title="隐藏侧栏与顶栏，保留纯净画布与底部字幕，适合录屏"
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+              <rect
+                x="1.5"
+                y="3"
+                width="13"
+                height="10"
+                rx="1.8"
+                stroke="currentColor"
+                stroke-width="1.4"
+              />
+              <circle cx="8" cy="8" r="2.2" fill="currentColor" />
+            </svg>
+            专注查看
+          </button>
+          <button id="btnSaveDoc" class="primary" title="用户审阅后手动将内存文档落盘">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+              <path d="M3 2.5h8.2L13.5 5v8.5H3V2.5z" stroke="currentColor" stroke-width="1.3" />
+              <path
+                d="M5.5 2.5v3.5h5V2.5M5.5 13.5V9.2h5v4.3"
+                stroke="currentColor"
+                stroke-width="1.2"
+              />
+            </svg>
+            模拟保存
+          </button>
+        </div>
+      </header>
+
+      <div class="main">
+        <!-- Left Activity Bar -->
+
+        <!-- Center Workbench -->
+        <section class="workbench">
+          <div class="tabbar">
+            <div class="tabs">
+              <div class="tab active" data-tab="pcb" id="tabPcb">
+                <span>trackball-ctrl.kicad_pcb</span>
+                <span
+                  class="tab-dirty"
+                  id="tabPcbDirty"
+                  style="display: none"
+                  title="未保存草稿"
+                ></span>
+                <span
+                  class="tab-badge"
+                  id="tabPcbUnread"
+                  style="display: none"
+                  title="离开期间新增版本"
+                  >+0</span
+                >
+              </div>
+              <div class="tab" data-tab="sch" id="tabSch">
+                <span>trackball-ctrl.kicad_sch</span>
+              </div>
+              <div class="tab" data-tab="spec" id="tabSpec">
+                <span>设计规格.md</span>
+              </div>
+            </div>
+            <div class="tab-right">
+              <span class="crumb" id="watchLabel">外部轮询: 可见时 ~4s</span>
+            </div>
+          </div>
+
+          <!-- Non-blocking Safety Banner -->
+          <div class="banner" id="safetyBanner">
+            <span id="bannerText"></span>
+            <div class="banner-actions" id="bannerActions"></div>
+          </div>
+
+          <!-- Viewport -->
+          <div class="viewport-wrap" id="viewportWrap">
+            <canvas id="pcbCanvas"></canvas>
+
+            <!-- Clean Focus Exit Pill -->
+            <div id="starter">
+              <div class="kicker">TRACKBALL / 02</div>
+              <h1>轨迹球控制板</h1>
+              <p>56 × 42 mm　·　双层板　·　21 个封装</p>
+              <button id="begin" class="primary">开始演示</button
+              ><button id="clean">专注查看</button>
+              <p id="hint">进入专注模式后，按空格从第一笔开始</p>
+            </div>
+            <div class="focus-exit-bar">
+              <span>演示 · 轨迹球控制板</span>
+              <button
+                id="btnExitFocus"
+                class="subtle"
+                style="padding: 2px 7px; font-size: 11px; color: #e8edf5"
+              >
+                退出专注 (Esc)
+              </button>
+            </div>
+
+            <!-- Top-Left Camera & Owner HUD -->
+            <div class="hud-tl" id="hudTl">
+              <button
+                id="btnFollow"
+                class="ok-pill"
+                title="新版本到达时自动定位到变更区域；拖动或缩放画布将自动暂停跟随"
+              >
+                <span class="dot"></span>
+                <span id="followText">自动跟随中</span>
+              </button>
+              <div class="hud-pill">
+                <span id="hudRev">rev 0</span>
+              </div>
+              <div class="hud-pill" id="hudRatnest">
+                <span>未布飞线</span>
+                <strong id="ratCount">0</strong>
+              </div>
+            </div>
+
+            <!-- Top-Right Layer Controls -->
+            <div class="hud-tr" id="hudTr">
+              <button class="layer-btn on" data-layer="fcu">
+                <span class="l-swatch" style="background: #d84348"></span>F.Cu
+              </button>
+              <button class="layer-btn on" data-layer="bcu">
+                <span class="l-swatch" style="background: #3e88e5"></span>B.Cu
+              </button>
+              <button class="layer-btn on" data-layer="zones">
+                <span class="l-swatch" style="background: #267355"></span>铺铜
+              </button>
+              <button class="layer-btn on" data-layer="ratnest">
+                <span class="l-swatch" style="background: #7ad7f0"></span>飞线
+              </button>
+              <button class="layer-btn on" data-layer="silk">
+                <span class="l-swatch" style="background: #e3e7ee"></span>丝印
+              </button>
+              <button class="layer-btn" id="btnFitBoard" title="适配全板视角">全板</button>
+            </div>
+
+            <!-- Bottom Center Subtitle Bar (Persists in Recording Focus Mode) -->
+            <div class="subtitle-bar" id="subtitleBar">
+              <div class="sub-left">
+                <div class="sub-meta">
+                  <span class="sub-rev" id="subRev">rev 0</span>
+                  <span class="sub-tool" id="subTool">待机</span>
+                  <span id="subModeTag">演示</span>
+                </div>
+                <div class="sub-title" id="subTitle">演示就绪</div>
+              </div>
+              <div class="sub-right">
+                <span class="sub-stats" id="subStats">56 x 42 mm · 双层板</span>
+              </div>
+            </div>
+
+            <div class="coords" id="coordsHud">X: 28.00 mm Y: 21.00 mm Zoom: 100%</div>
+
+            <!-- Alternate Tab: Schematic -->
+            <div class="alt-view" id="viewSch">
+              <div class="alt-card">
+                <h3>trackball-ctrl.kicad_sch（原理图只读参考）</h3>
+                <p>正在查看原理图摘要。板上的改动会继续，点「查看 PCB」回到现场。</p>
+                <div class="sch-grid">
+                  <div class="sch-box">
+                    <div class="k">U1 · RP2040 (QFN-56)</div>
+                    <div class="v">主控 MCU，12MHz 晶振，QSPI Flash，USB 原生全速</div>
+                  </div>
+                  <div class="sch-box">
+                    <div class="k">U2 · PMW3360DM</div>
+                    <div class="v">光学轨迹球传感器，SPI 总线，板中心 8.4mm 光学开窗</div>
+                  </div>
+                  <div class="sch-box">
+                    <div class="k">电源与外设</div>
+                    <div class="v">
+                      J1 USB-C 5V 输入，U4 3.3V LDO，SW1-SW3 微动按键，D1-D2 状态灯
+                    </div>
+                  </div>
+                </div>
+                <div style="margin-top: 14px">
+                  <button class="primary" id="btnBackFromSch">切回 PCB 画布并查看增量</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Alternate Tab: Spec -->
+            <div class="alt-view" id="viewSpec">
+              <div class="alt-card">
+                <h3>设计规格.md — 小型光学轨迹球控制板 (v2.1)</h3>
+                <p>尺寸：56.0 x 42.0 mm，圆角 R3.0mm，FR-4 1.6mm 沉金工艺，四角 M2.5 安装孔。</p>
+                <p>
+                  约束：J1 USB-C 居中贴左板边；U2 光学传感器严格对准 (37, 20) 处 Ø8.4mm
+                  镜头开窗；USB 差分对走 F.Cu 等长并远离晶振；双面 GND 铺铜并保留光学开窗净空。
+                </p>
+                <div style="margin-top: 14px">
+                  <button class="primary" id="btnBackFromSpec">返回 PCB 画布</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right AgentPanel (Real Studio Panel) -->
+        <aside class="agent-panel">
+          <div class="panel-head">
+            <div class="panel-title">
+              <span>Agent</span>
+              <span class="sess-tag">本机 Codex</span>
+            </div>
+            <button class="subtle" id="btnJumpLatest" title="定位到最新 PCB 变更">查看 PCB</button>
+          </div>
+          <div class="panel-stream" id="cardStream"></div>
+        </aside>
+      </div>
+
+      <!-- Studio Status Bar -->
+      <footer class="statusbar">
+        <div class="sb-group">
+          <span class="sb-ok" id="sbOwner">本地工程</span>
+          <span id="sbPoll">外部轮询: 可见(4s节流)</span>
+          <span id="sbSave">落盘状态: 未保存</span>
+        </div>
+        <div class="sb-group">
+          <span>滚轮缩放 · 拖拽平移 · Esc 退出专注</span>
+        </div>
+      </footer>
+
+      <!-- Clearly Separated Prototype Demo Control Dock -->
+      <section class="demo-dock" id="demoDock" aria-label="原型演示控制台">
+        <div class="demo-tag">
+          <span class="demo-pill">原型演示</span>
+          <button
+            class="subtle"
+            id="btnToggleDock"
+            style="color: #b69df2; font-size: 11px; padding: 1px 5px"
+          >
+            收起
+          </button>
+        </div>
+        <div class="demo-controls">
+          <button class="demo-btn on" id="btnPlayPause">自动演示</button>
+          <button class="demo-btn" id="btnPrev">上一步</button>
+          <button class="demo-btn" id="btnNext">下一步</button>
+          <button class="demo-btn" id="btnReplay">重播</button>
+          <button class="demo-btn" id="btnSpeed">速度 1x</button>
+          <span class="demo-sep"></span>
+          <button
+            class="demo-btn on"
+            id="btnModeBatch"
+            title="模拟 Agent 按阶段多次调用 board_edit"
+          >
+            逐步绘制 · 14 步
+          </button>
+          <button class="demo-btn" id="btnModeCoarse" title="模拟一次提交多项修改">
+            整批对照 · 4 步
+          </button>
+          <span class="demo-sep"></span>
+          <button class="demo-btn" id="btnSimConflict">外部冲突</button>
+          <button class="demo-btn" id="btnSimHalfWrite">写入中</button>
+          <button class="demo-btn" id="btnSimFail">铺铜失败</button>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      ;(() => {
+        // ===== 1. PCB Geometry Data: 56x42mm Compact Optical Trackball Controller =====
+        const BOARD = { w: 56, h: 42, r: 3.0 }
+        const MOUNT_HOLES = [
+          { x: 3.5, y: 3.5, d: 2.6, pad: 4.4 },
+          { x: 52.5, y: 3.5, d: 2.6, pad: 4.4 },
+          { x: 3.5, y: 38.5, d: 2.6, pad: 4.4 },
+          { x: 52.5, y: 38.5, d: 2.6, pad: 4.4 },
+        ]
+        const APERTURE = { x: 37, y: 20, r: 4.2 }
+
+        function qfnPads() {
+          const pads = []
+          const n = 14,
+            pitch = 0.48,
+            span = ((n - 1) * pitch) / 2,
+            off = 3.55
+          for (let i = 0; i < n; i++) {
+            const p = -span + i * pitch
+            pads.push({ x: -off, y: p, w: 0.9, h: 0.34, gnd: i === 2 || i === 7 })
+            pads.push({ x: p, y: off, w: 0.34, h: 0.9, gnd: i === 4 })
+            pads.push({ x: off, y: -p, w: 0.9, h: 0.34, gnd: i === 1 || i === 8 })
+            pads.push({ x: -p, y: -off, w: 0.34, h: 0.9, gnd: i === 5 })
+          }
+          pads.push({ x: 0, y: 0, w: 3.4, h: 3.4, gnd: true, ep: true })
+          return pads
+        }
+        function sensorPads() {
+          const pads = []
+          for (let i = 0; i < 8; i++) {
+            const x = -5.6 + i * 1.6
+            pads.push({
+              x,
+              y: -6.2,
+              w: 0.95,
+              h: 1.5,
+              tht: true,
+              drill: 0.55,
+              gnd: i === 1 || i === 6,
+            })
+            pads.push({
+              x,
+              y: 6.2,
+              w: 0.95,
+              h: 1.5,
+              tht: true,
+              drill: 0.55,
+              gnd: i === 2 || i === 5,
+            })
+          }
+          return pads
+        }
+        function usbPads() {
+          const pads = []
+          for (let i = 0; i < 12; i++) {
+            pads.push({ x: 2.5, y: -3.3 + i * 0.6, w: 1.25, h: 0.32, gnd: i === 0 || i === 11 })
+          }
+          pads.push({ x: -1.4, y: -4.2, w: 1.5, h: 1.1, tht: true, drill: 0.7, gnd: true })
+          pads.push({ x: -1.4, y: 4.2, w: 1.5, h: 1.1, tht: true, drill: 0.7, gnd: true })
+          pads.push({ x: 1.9, y: -4.2, w: 1.5, h: 1.1, tht: true, drill: 0.7, gnd: true })
+          pads.push({ x: 1.9, y: 4.2, w: 1.5, h: 1.1, tht: true, drill: 0.7, gnd: true })
+          return pads
+        }
+        function soic8Pads() {
+          const pads = []
+          for (let i = 0; i < 4; i++) {
+            const y = -1.9 + i * 1.27
+            pads.push({ x: -2.6, y, w: 1.35, h: 0.6, gnd: i === 3 })
+            pads.push({ x: 2.6, y, w: 1.35, h: 0.6, gnd: false })
+          }
+          return pads
+        }
+        function ldoPads() {
+          return [
+            { x: -2.3, y: -2.6, w: 1.1, h: 1.5, gnd: true },
+            { x: 0, y: -2.6, w: 1.1, h: 1.5, gnd: false },
+            { x: 2.3, y: -2.6, w: 1.1, h: 1.5, gnd: false },
+            { x: 0, y: 2.7, w: 3.4, h: 1.6, gnd: false },
+          ]
+        }
+        function xtalPads() {
+          return [
+            { x: -1.1, y: -0.8, w: 0.9, h: 0.75, gnd: false },
+            { x: 1.1, y: -0.8, w: 0.9, h: 0.75, gnd: true },
+            { x: -1.1, y: 0.8, w: 0.9, h: 0.75, gnd: true },
+            { x: 1.1, y: 0.8, w: 0.9, h: 0.75, gnd: false },
+          ]
+        }
+        function swPads() {
+          return [
+            { x: -2.5, y: -1.4, w: 1.2, h: 0.9, gnd: true },
+            { x: 2.5, y: -1.4, w: 1.2, h: 0.9, gnd: false },
+            { x: -2.5, y: 1.4, w: 1.2, h: 0.9, gnd: true },
+            { x: 2.5, y: 1.4, w: 1.2, h: 0.9, gnd: false },
+          ]
+        }
+        function smd2Pads(horiz, gndRight = true) {
+          return horiz
+            ? [
+                { x: -0.85, y: 0, w: 0.75, h: 0.85, gnd: false },
+                { x: 0.85, y: 0, w: 0.75, h: 0.85, gnd: gndRight },
+              ]
+            : [
+                { x: 0, y: -0.85, w: 0.85, h: 0.75, gnd: false },
+                { x: 0, y: 0.85, w: 0.85, h: 0.75, gnd: gndRight },
+              ]
+        }
+
+        const PARTS = [
+          {
+            ref: 'J1',
+            val: 'USB-C',
+            kind: 'usb',
+            x: 3.1,
+            y: 21,
+            w: 7.4,
+            h: 8.9,
+            sx: 63,
+            sy: 10,
+            step: 3,
+            pads: usbPads(),
+          },
+          {
+            ref: 'U2',
+            val: 'PMW3360',
+            kind: 'sensor',
+            x: 37,
+            y: 20,
+            w: 14.2,
+            h: 14.2,
+            sx: 74,
+            sy: 10,
+            step: 3,
+            pads: sensorPads(),
+          },
+          {
+            ref: 'U1',
+            val: 'RP2040',
+            kind: 'ic',
+            x: 19,
+            y: 21,
+            w: 7.2,
+            h: 7.2,
+            sx: 64,
+            sy: 21,
+            step: 4,
+            pads: qfnPads(),
+          },
+          {
+            ref: 'Y1',
+            val: '12MHz',
+            kind: 'xtal',
+            x: 19,
+            y: 30.8,
+            w: 3.2,
+            h: 2.5,
+            sx: 73,
+            sy: 22,
+            step: 4,
+            pads: xtalPads(),
+          },
+          {
+            ref: 'U3',
+            val: 'W25Q16',
+            kind: 'ic',
+            x: 12.2,
+            y: 10.2,
+            w: 4.5,
+            h: 5.2,
+            sx: 63,
+            sy: 30,
+            step: 4,
+            pads: soic8Pads(),
+          },
+          {
+            ref: 'U4',
+            val: 'LDO 3.3V',
+            kind: 'ldo',
+            x: 11.2,
+            y: 32.8,
+            w: 6.4,
+            h: 4.2,
+            sx: 73,
+            sy: 30,
+            step: 5,
+            pads: ldoPads(),
+          },
+          {
+            ref: 'SW1',
+            val: 'BTN_L',
+            kind: 'sw',
+            x: 25.5,
+            y: 6.2,
+            w: 4.6,
+            h: 3.6,
+            sx: 62,
+            sy: 38,
+            step: 5,
+            pads: swPads(),
+          },
+          {
+            ref: 'SW2',
+            val: 'BTN_M',
+            kind: 'sw',
+            x: 37.5,
+            y: 6.2,
+            w: 4.6,
+            h: 3.6,
+            sx: 69,
+            sy: 38,
+            step: 5,
+            pads: swPads(),
+          },
+          {
+            ref: 'SW3',
+            val: 'BTN_R',
+            kind: 'sw',
+            x: 48.2,
+            y: 13.5,
+            w: 4.6,
+            h: 3.6,
+            sx: 76,
+            sy: 38,
+            step: 5,
+            pads: swPads(),
+          },
+          {
+            ref: 'D1',
+            val: 'PWR',
+            kind: 'led',
+            x: 25.5,
+            y: 36.2,
+            w: 1.6,
+            h: 0.9,
+            sx: 61,
+            sy: 16,
+            step: 5,
+            pads: smd2Pads(true, true),
+          },
+          {
+            ref: 'D2',
+            val: 'DPI',
+            kind: 'led',
+            x: 31.2,
+            y: 36.2,
+            w: 1.6,
+            h: 0.9,
+            sx: 65,
+            sy: 16,
+            step: 5,
+            pads: smd2Pads(true, true),
+          },
+          {
+            ref: 'R1',
+            val: '27R',
+            kind: 'res',
+            x: 10.6,
+            y: 19.6,
+            w: 1.6,
+            h: 0.85,
+            sx: 83,
+            sy: 6,
+            step: 6,
+            pads: smd2Pads(true, false),
+          },
+          {
+            ref: 'R2',
+            val: '27R',
+            kind: 'res',
+            x: 10.6,
+            y: 22.0,
+            w: 1.6,
+            h: 0.85,
+            sx: 83,
+            sy: 9,
+            step: 6,
+            pads: smd2Pads(true, false),
+          },
+          {
+            ref: 'R3',
+            val: '5.1K',
+            kind: 'res',
+            x: 8.6,
+            y: 25.4,
+            w: 1.6,
+            h: 0.85,
+            sx: 83,
+            sy: 12,
+            step: 6,
+            pads: smd2Pads(true, true),
+          },
+          {
+            ref: 'R4',
+            val: '1K',
+            kind: 'res',
+            x: 28.2,
+            y: 33.4,
+            w: 1.6,
+            h: 0.85,
+            sx: 83,
+            sy: 15,
+            step: 6,
+            pads: smd2Pads(true, false),
+          },
+          {
+            ref: 'C1',
+            val: '10uF',
+            kind: 'cap',
+            x: 6.4,
+            y: 32.8,
+            w: 0.95,
+            h: 1.7,
+            sx: 83,
+            sy: 18,
+            step: 6,
+            pads: smd2Pads(false, true),
+          },
+          {
+            ref: 'C2',
+            val: '10uF',
+            kind: 'cap',
+            x: 15.8,
+            y: 36.4,
+            w: 1.7,
+            h: 0.95,
+            sx: 83,
+            sy: 21,
+            step: 6,
+            pads: smd2Pads(true, true),
+          },
+          {
+            ref: 'C3',
+            val: '100nF',
+            kind: 'cap',
+            x: 14.0,
+            y: 16.0,
+            w: 1.6,
+            h: 0.85,
+            sx: 83,
+            sy: 24,
+            step: 6,
+            pads: smd2Pads(true, true),
+          },
+          {
+            ref: 'C4',
+            val: '100nF',
+            kind: 'cap',
+            x: 24.4,
+            y: 25.6,
+            w: 0.85,
+            h: 1.6,
+            sx: 83,
+            sy: 27,
+            step: 6,
+            pads: smd2Pads(false, true),
+          },
+          {
+            ref: 'C5',
+            val: '18pF',
+            kind: 'cap',
+            x: 15.4,
+            y: 30.8,
+            w: 0.85,
+            h: 1.6,
+            sx: 83,
+            sy: 30,
+            step: 6,
+            pads: smd2Pads(false, true),
+          },
+          {
+            ref: 'C6',
+            val: '100nF',
+            kind: 'cap',
+            x: 46.8,
+            y: 24.8,
+            w: 0.85,
+            h: 1.6,
+            sx: 83,
+            sy: 33,
+            step: 6,
+            pads: smd2Pads(false, true),
+          },
+        ]
+
+        const VIAS = [
+          // QFN thermal vias (3x3)
+          { x: 17.8, y: 19.8, d: 0.65, drill: 0.3, net: 'GND', step: 7 },
+          { x: 19.0, y: 19.8, d: 0.65, drill: 0.3, net: 'GND', step: 7 },
+          { x: 20.2, y: 19.8, d: 0.65, drill: 0.3, net: 'GND', step: 7 },
+          { x: 17.8, y: 21.0, d: 0.65, drill: 0.3, net: 'GND', step: 7 },
+          { x: 19.0, y: 21.0, d: 0.65, drill: 0.3, net: 'GND', step: 7 },
+          { x: 20.2, y: 21.0, d: 0.65, drill: 0.3, net: 'GND', step: 7 },
+          { x: 17.8, y: 22.2, d: 0.65, drill: 0.3, net: 'GND', step: 7 },
+          { x: 19.0, y: 22.2, d: 0.65, drill: 0.3, net: 'GND', step: 7 },
+          { x: 20.2, y: 22.2, d: 0.65, drill: 0.3, net: 'GND', step: 7 },
+          // Signal & power transition vias
+          { x: 26.2, y: 18.2, d: 0.78, drill: 0.35, net: 'SPI_SCK', step: 7 },
+          { x: 26.2, y: 20.0, d: 0.78, drill: 0.35, net: 'SPI_MOSI', step: 7 },
+          { x: 26.2, y: 21.8, d: 0.78, drill: 0.35, net: 'SPI_MISO', step: 7 },
+          { x: 26.2, y: 23.6, d: 0.78, drill: 0.35, net: 'SPI_NCS', step: 7 },
+          { x: 43.2, y: 31.2, d: 0.78, drill: 0.35, net: 'BTN_R', step: 7 },
+          { x: 14.8, y: 27.2, d: 0.82, drill: 0.38, net: '3V3', step: 7 },
+          { x: 31.2, y: 30.8, d: 0.78, drill: 0.35, net: 'LED_DPI', step: 7 },
+        ]
+
+        const TRACES = [
+          // Step 8: USB diff pair & VBUS
+          {
+            net: 'USB_DP',
+            layer: 'F.Cu',
+            w: 0.32,
+            step: 8,
+            pts: [
+              [5.6, 19.6],
+              [9.8, 19.6],
+            ],
+          },
+          {
+            net: 'USB_DP',
+            layer: 'F.Cu',
+            w: 0.32,
+            step: 8,
+            pts: [
+              [11.4, 19.6],
+              [14.2, 19.6],
+              [15.5, 20.1],
+            ],
+          },
+          {
+            net: 'USB_DM',
+            layer: 'F.Cu',
+            w: 0.32,
+            step: 8,
+            pts: [
+              [5.6, 22.0],
+              [9.8, 22.0],
+            ],
+          },
+          {
+            net: 'USB_DM',
+            layer: 'F.Cu',
+            w: 0.32,
+            step: 8,
+            pts: [
+              [11.4, 22.0],
+              [14.2, 22.0],
+              [15.5, 21.5],
+            ],
+          },
+          {
+            net: 'VBUS_5V',
+            layer: 'F.Cu',
+            w: 0.58,
+            step: 8,
+            pts: [
+              [5.6, 23.8],
+              [6.4, 24.6],
+              [6.4, 31.9],
+              [8.9, 31.9],
+              [11.2, 30.2],
+            ],
+          },
+          {
+            net: 'USB_CC',
+            layer: 'F.Cu',
+            w: 0.28,
+            step: 8,
+            pts: [
+              [5.6, 22.8],
+              [7.2, 24.4],
+              [7.8, 25.4],
+            ],
+          },
+
+          // Step 9: 3.3V Star Power Rail
+          {
+            net: '3V3',
+            layer: 'F.Cu',
+            w: 0.48,
+            step: 9,
+            pts: [
+              [11.2, 35.5],
+              [14.8, 35.5],
+              [14.8, 27.2],
+            ],
+          },
+          {
+            net: '3V3',
+            layer: 'B.Cu',
+            w: 0.48,
+            step: 9,
+            pts: [
+              [14.8, 27.2],
+              [14.8, 16.0],
+              [14.0, 16.0],
+              [14.0, 12.2],
+            ],
+          },
+          {
+            net: '3V3',
+            layer: 'F.Cu',
+            w: 0.44,
+            step: 9,
+            pts: [
+              [14.8, 27.2],
+              [17.2, 24.8],
+              [24.4, 24.8],
+              [31.5, 29.0],
+              [44.2, 29.0],
+              [46.8, 26.4],
+              [46.8, 24.0],
+            ],
+          },
+          {
+            net: '3V3',
+            layer: 'F.Cu',
+            w: 0.4,
+            step: 9,
+            pts: [
+              [44.2, 29.0],
+              [41.8, 26.2],
+            ],
+          },
+
+          // Step 10: 12MHz Crystal & QSPI Flash
+          {
+            net: 'XIN',
+            layer: 'F.Cu',
+            w: 0.26,
+            step: 10,
+            pts: [
+              [17.9, 30.0],
+              [17.9, 26.8],
+              [18.3, 24.6],
+            ],
+          },
+          {
+            net: 'XOUT',
+            layer: 'F.Cu',
+            w: 0.26,
+            step: 10,
+            pts: [
+              [20.1, 31.6],
+              [21.3, 30.4],
+              [21.3, 26.5],
+              [19.8, 24.6],
+            ],
+          },
+          {
+            net: 'XIN_C',
+            layer: 'F.Cu',
+            w: 0.26,
+            step: 10,
+            pts: [
+              [17.9, 30.0],
+              [15.4, 30.0],
+            ],
+          },
+          {
+            net: 'QSPI_CS',
+            layer: 'F.Cu',
+            w: 0.26,
+            step: 10,
+            pts: [
+              [14.8, 8.3],
+              [16.8, 10.3],
+              [16.8, 17.4],
+            ],
+          },
+          {
+            net: 'QSPI_CLK',
+            layer: 'F.Cu',
+            w: 0.26,
+            step: 10,
+            pts: [
+              [14.8, 9.6],
+              [17.8, 12.6],
+              [17.8, 17.4],
+            ],
+          },
+          {
+            net: 'QSPI_D0',
+            layer: 'F.Cu',
+            w: 0.26,
+            step: 10,
+            pts: [
+              [14.8, 10.9],
+              [18.8, 14.9],
+              [18.8, 17.4],
+            ],
+          },
+          {
+            net: 'QSPI_D1',
+            layer: 'F.Cu',
+            w: 0.26,
+            step: 10,
+            pts: [
+              [14.8, 12.1],
+              [19.8, 16.0],
+              [19.8, 17.4],
+            ],
+          },
+
+          // Step 11: PMW3360 SPI Bus (Crosses to B.Cu around optical aperture)
+          {
+            net: 'SPI_SCK',
+            layer: 'F.Cu',
+            w: 0.28,
+            step: 11,
+            pts: [
+              [22.5, 18.2],
+              [26.2, 18.2],
+            ],
+          },
+          {
+            net: 'SPI_SCK',
+            layer: 'B.Cu',
+            w: 0.28,
+            step: 11,
+            pts: [
+              [26.2, 18.2],
+              [27, 18.2],
+              [31.4, 13.8],
+            ],
+          },
+          {
+            net: 'SPI_MOSI',
+            layer: 'F.Cu',
+            w: 0.28,
+            step: 11,
+            pts: [
+              [22.5, 20.0],
+              [26.2, 20.0],
+            ],
+          },
+          {
+            net: 'SPI_MOSI',
+            layer: 'B.Cu',
+            w: 0.28,
+            step: 11,
+            pts: [
+              [26.2, 20.0],
+              [29.2, 17],
+              [29.8, 17],
+              [33.0, 13.8],
+            ],
+          },
+          {
+            net: 'SPI_MISO',
+            layer: 'F.Cu',
+            w: 0.28,
+            step: 11,
+            pts: [
+              [22.5, 21.8],
+              [26.2, 21.8],
+            ],
+          },
+          {
+            net: 'SPI_MISO',
+            layer: 'B.Cu',
+            w: 0.28,
+            step: 11,
+            pts: [
+              [26.2, 21.8],
+              [30.6, 26.2],
+              [34.6, 26.2],
+            ],
+          },
+          {
+            net: 'SPI_NCS',
+            layer: 'F.Cu',
+            w: 0.28,
+            step: 11,
+            pts: [
+              [22.5, 23.6],
+              [26.2, 23.6],
+            ],
+          },
+          {
+            net: 'SPI_NCS',
+            layer: 'B.Cu',
+            w: 0.28,
+            step: 11,
+            pts: [
+              [26.2, 23.6],
+              [28.8, 26.2],
+              [31.4, 26.2],
+            ],
+          },
+
+          // Step 12: Switches & Status LEDs
+          {
+            net: 'BTN_L',
+            layer: 'F.Cu',
+            w: 0.3,
+            step: 12,
+            pts: [
+              [21.4, 17.4],
+              [21.4, 10.6],
+              [24.2, 7.8],
+              [28.0, 7.6],
+            ],
+          },
+          {
+            net: 'BTN_M',
+            layer: 'F.Cu',
+            w: 0.3,
+            step: 12,
+            pts: [
+              [22.5, 17.88],
+              [22.5, 14.6],
+              [26.9, 10.2],
+              [37.4, 10.2],
+              [40.0, 7.6],
+            ],
+          },
+          {
+            net: 'BTN_R',
+            layer: 'F.Cu',
+            w: 0.3,
+            step: 12,
+            pts: [
+              [22.5, 24.4],
+              [26.2, 28.1],
+              [40.1, 28.1],
+              [43.2, 31.2],
+            ],
+          },
+          {
+            net: 'BTN_R',
+            layer: 'B.Cu',
+            w: 0.3,
+            step: 12,
+            pts: [
+              [43.2, 31.2],
+              [50.7, 23.7],
+              [50.7, 14.9],
+            ],
+          },
+          {
+            net: 'LED_PWR',
+            layer: 'F.Cu',
+            w: 0.28,
+            step: 12,
+            pts: [
+              [15.8, 36.4],
+              [24.6, 36.2],
+            ],
+          },
+          {
+            net: 'LED_DPI',
+            layer: 'F.Cu',
+            w: 0.28,
+            step: 12,
+            pts: [
+              [21.8, 24.6],
+              [25.8, 28.6],
+              [25.8, 33.4],
+              [27.4, 33.4],
+            ],
+          },
+          {
+            net: 'LED_DPI',
+            layer: 'F.Cu',
+            w: 0.28,
+            step: 12,
+            pts: [
+              [29.0, 33.4],
+              [31.2, 30.8],
+              [31.2, 35.4],
+              [30.4, 36.2],
+            ],
+          },
+        ]
+
+        // Airwires dynamically connect part centers/pads until resolvedStep
+        const AIRWIRES = [
+          { a: 'J1', b: 'R1', resolved: 8 },
+          { a: 'J1', b: 'R2', resolved: 8 },
+          { a: 'R1', b: 'U1', resolved: 8 },
+          { a: 'R2', b: 'U1', resolved: 8 },
+          { a: 'J1', b: 'U4', resolved: 8 },
+          { a: 'U4', b: 'U1', resolved: 9 },
+          { a: 'U4', b: 'U3', resolved: 9 },
+          { a: 'U1', b: 'U2', resolved: 9 },
+          { a: 'U2', b: 'C6', resolved: 9 },
+          { a: 'Y1', b: 'U1', resolved: 10 },
+          { a: 'U3', b: 'U1', resolved: 10 },
+          { a: 'U1', b: 'U2', dy: -2.2, resolved: 11 },
+          { a: 'U1', b: 'U2', dy: 2.2, resolved: 11 },
+          { a: 'SW1', b: 'U1', resolved: 12 },
+          { a: 'SW2', b: 'U1', resolved: 12 },
+          { a: 'SW3', b: 'U1', resolved: 12 },
+          { a: 'D1', b: 'C2', resolved: 12 },
+          { a: 'D2', b: 'R4', resolved: 12 },
+        ]
+
+        const STEPS = [
+          {
+            step: 1,
+            rev: 1,
+            tool: 'board_edit',
+            title: '创建双层板框、安装孔与镜头开窗',
+            detail: '56x42mm R3 圆角板框，4x M2.5 安装孔，(37,20) Ø8.4mm 光学开窗',
+            stats: '板框 1 · 开孔 5',
+            box: [-2, -2, 58, 44],
+          },
+          {
+            step: 2,
+            rev: 2,
+            tool: 'board_update_from_schematic',
+            title: '从原理图导入 21 个封装与飞线网表',
+            detail: '封装初始停放在板外待摆区，同步建立 18 条未布飞线',
+            stats: '封装 21 · 飞线 18',
+            box: [-2, -2, 86, 44],
+          },
+          {
+            step: 3,
+            rev: 3,
+            tool: 'board_edit',
+            title: '放置 USB-C 与光学传感器',
+            detail: 'J1 贴左板边居中，U2 PMW3360 对准 Ø8.4mm 光学镜头开窗',
+            stats: '定位 2 件',
+            box: [-1, 8, 48, 32],
+          },
+          {
+            step: 4,
+            rev: 4,
+            tool: 'board_edit',
+            title: '摆放主控 RP2040、晶振与 QSPI Flash',
+            detail: 'U1 居中，Y1 贴紧时钟脚，U3 位于左上缩短 QSPI 走线',
+            stats: '定位 3 件',
+            box: [7, 5, 27, 36],
+          },
+          {
+            step: 5,
+            rev: 5,
+            tool: 'board_edit',
+            title: '摆放电源 LDO、三路微动与状态指示灯',
+            detail: 'U4 靠近 USB 输入，SW1-SW3 按人体工学分布，D1/D2 置于底边',
+            stats: '定位 6 件',
+            box: [6, 2, 54, 40],
+          },
+          {
+            step: 6,
+            rev: 6,
+            tool: 'board_edit',
+            title: '摆放 6 颗电容和 4 颗电阻',
+            detail: 'R1/R2 串接 USB 差分线，C1-C6 贴近各 IC 电源与晶振引脚',
+            stats: '定位 10 件',
+            box: [4, 13, 50, 39],
+          },
+          {
+            step: 7,
+            rev: 7,
+            tool: 'board_edit',
+            title: '放置散热过孔阵列与信号换层过孔',
+            detail: 'U1 底部 3x3 GND 散热过孔，SPI 跨层与电源换层过孔共 16 颗',
+            stats: '新增过孔 16',
+            box: [13, 15, 46, 34],
+          },
+          {
+            step: 8,
+            rev: 8,
+            tool: 'board_edit',
+            title: '布设 USB 差分对与 5V VBUS 电源输入',
+            detail: 'USB D+/D- 经 27R 匹配电阻接入 U1，VBUS 0.58mm 宽线入 LDO',
+            stats: '走线 6 · 剩余飞线 13',
+            box: [1, 16, 21, 35],
+          },
+          {
+            step: 9,
+            rev: 9,
+            tool: 'board_edit',
+            title: '布设 3.3V 主电源星型供电干线',
+            detail: '0.44-0.48mm 宽线经换层过孔覆盖 MCU、Flash、传感器与去耦电容',
+            stats: '走线 4 · 剩余飞线 9',
+            box: [9, 10, 50, 38],
+          },
+          {
+            step: 10,
+            rev: 10,
+            tool: 'board_edit',
+            title: '布设 12MHz 晶振短路径与 QSPI 高速总线',
+            detail: 'XIN/XOUT 紧贴地参考，QSPI 四线等距直连 Flash',
+            stats: '走线 7 · 剩余飞线 7',
+            box: [11, 6, 24, 34],
+          },
+          {
+            step: 11,
+            rev: 11,
+            tool: 'board_edit',
+            title: '布设 PMW3360 光学传感器 SPI 总线',
+            detail: '4 路 SPI 经 B.Cu 绕开镜头开窗接入传感器引脚',
+            stats: '走线 8 · 剩余飞线 5',
+            box: [20, 11, 40, 29],
+          },
+          {
+            step: 12,
+            rev: 12,
+            tool: 'board_edit',
+            title: '连接三路按键与指示灯',
+            detail: 'BTN_L/M/R 与状态灯闭环连接，未布飞线归零',
+            stats: '走线 7 · 飞线 0',
+            box: [13, 4, 54, 39],
+          },
+          {
+            step: 13,
+            rev: 13,
+            tool: 'board_fill_zones',
+            title: '填充双面 GND 铜区',
+            detail: 'F.Cu & B.Cu 自动生成 GND 铺铜、十字热焊盘与镜头开窗净空',
+            stats: '双面铺铜完成',
+            box: [-2, -2, 58, 44],
+          },
+          {
+            step: 14,
+            rev: 14,
+            tool: 'board_edit',
+            title: '添加丝印，交给你审阅',
+            detail: '标注 CCLink Trackball v2.1 与引脚极性；保持内存草稿待人工落盘',
+            stats: '全部完成 · 待保存',
+            box: [-2, -2, 58, 44],
+          },
+        ]
+
+        // Coarse mode groups steps 3..12+14 into ONE single board_edit call (honest rev!)
+        const COARSE_CALLS = [
+          {
+            id: 'c1',
+            rev: 1,
+            tool: 'board_edit',
+            step: 1,
+            title: '创建 56x42mm 板框与开孔',
+            detail: '单次创建板框、安装孔与镜头开窗',
+          },
+          {
+            id: 'c2',
+            rev: 2,
+            tool: 'board_update_from_schematic',
+            step: 2,
+            title: '导入 21 个封装与网表',
+            detail: '同步原理图全部器件至待摆区',
+          },
+          {
+            id: 'c3',
+            rev: 3,
+            tool: 'board_edit',
+            step: 12,
+            title: '多动作合一落板（布局 + 过孔 + 全部走线）',
+            detail: '真实合并为 1 次工具调用与 1 次版本递增；直接显示本批次的全部变化',
+            subSteps: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+          },
+          {
+            id: 'c4',
+            rev: 4,
+            tool: 'board_fill_zones',
+            step: 14,
+            title: '双面 GND 铺铜并整理丝印',
+            detail: '执行铜皮填充并生成最终待审阅草稿',
+          },
+        ]
+
+        // ===== 2. App State (Single Document Owner Projection) =====
+        const state = {
+          mode: 'batch', // 'batch' (14 steps) | 'coarse' (4 calls)
+          step: 0, // 0..14 (in coarse mode snaps to 0,1,2,12,14)
+          coarseIdx: 0, // 0..4
+          coarseSubIdx: -1, // -1 = whole batch highlight; 0..9 = view-level sub-action highlight
+          savedRev: 0,
+          playing: false,
+          speed: 1,
+          activeTab: 'pcb',
+          unreadSteps: 0,
+          follow: true,
+          focusMode: false,
+          layers: { fcu: true, bcu: true, zones: true, ratnest: true, silk: true },
+          stepEnterTs: performance.now(),
+          banner: null, // null | 'conflict' | 'halfwrite' | 'error'
+          simFailed: false,
+          pollTick: 0,
+        }
+
+        // Camera in mm coordinates -> screen pixels
+        const cam = { cx: 28, cy: 21, scale: 11.5 }
+        const targetCam = { cx: 28, cy: 21, scale: 11.5 }
+        let isDragging = false,
+          dragStart = { x: 0, y: 0, cx: 0, cy: 0 }
+        let playTimer = null,
+          halfWriteTimer = null
+
+        const canvas = document.getElementById('pcbCanvas')
+        const ctx = canvas.getContext('2d')
+
+        function getCurrentRev() {
+          if (state.mode === 'batch') return state.step
+          return state.coarseIdx === 0 ? 0 : COARSE_CALLS[state.coarseIdx - 1].rev
+        }
+
+        function isDirty() {
+          return getCurrentRev() > 0 && getCurrentRev() !== state.savedRev
+        }
+
+        function getEffectiveStep() {
+          if (state.mode === 'batch') return state.step
+          return state.coarseIdx === 0 ? 0 : COARSE_CALLS[state.coarseIdx - 1].step
+        }
+
+        function getActiveHighlightStep() {
+          if (state.mode === 'coarse' && state.coarseIdx === 3 && state.coarseSubIdx >= 0) {
+            return COARSE_CALLS[2].subSteps[state.coarseSubIdx]
+          }
+          return getEffectiveStep()
+        }
+
+        function getRemainingRatnest(effStep) {
+          if (effStep < 2) return 0
+          return AIRWIRES.filter((a) => effStep < a.resolved).length
+        }
+
+        // ===== 3. Camera Fit & Follow =====
+        function fitBox(box, immediate = false) {
+          const rect = canvas.getBoundingClientRect()
+          if (!rect.width || !rect.height) return
+          const [x1, y1, x2, y2] = box
+          const bw = Math.max(14, x2 - x1)
+          const bh = Math.max(12, y2 - y1)
+          const s = Math.min((rect.width - 34) / bw, Math.max(60, rect.height - 155) / bh)
+          targetCam.cx = (x1 + x2) / 2
+          targetCam.cy = (y1 + y2) / 2 + 18 / s
+          targetCam.scale = s
+          if (immediate) {
+            cam.cx = targetCam.cx
+            cam.cy = targetCam.cy
+            cam.scale = targetCam.scale
+          }
+        }
+
+        function focusCurrentStep(force = false) {
+          if (!force && !state.follow) return
+          const step = getEffectiveStep()
+          fitBox(step >= 2 && step <= 6 ? [-1, -1, 86, 43] : [-1, -1, 57, 43])
+        }
+
+        function setFollow(on) {
+          state.follow = on
+          const btn = document.getElementById('btnFollow')
+          const txt = document.getElementById('followText')
+          if (on) {
+            btn.className = 'ok-pill'
+            txt.textContent = '自动跟随中'
+            focusCurrentStep()
+          } else {
+            btn.className = 'warn-pill'
+            txt.textContent = '手动浏览 · 恢复跟随'
+          }
+        }
+
+        // ===== 4. Step Navigation & Playback =====
+        function applyStep(newIndex, fromUserClick = false) {
+          state.freeze = null
+          state.simFailed = false
+          if (state.banner) clearBanner()
+
+          if (state.mode === 'batch') {
+            state.step = Math.max(0, Math.min(STEPS.length, newIndex))
+          } else {
+            state.coarseIdx = Math.max(0, Math.min(COARSE_CALLS.length, newIndex))
+            state.coarseSubIdx = -1
+          }
+          state.stepEnterTs = performance.now()
+
+          if (state.activeTab !== 'pcb') {
+            state.unreadSteps++
+          } else if (state.activeTab === 'pcb') {
+            focusCurrentStep()
+          }
+          updateUI()
+        }
+
+        function stepForward() {
+          const maxIdx = state.mode === 'batch' ? STEPS.length : COARSE_CALLS.length
+          const cur = state.mode === 'batch' ? state.step : state.coarseIdx
+          if (cur < maxIdx) {
+            applyStep(cur + 1)
+          } else {
+            stopPlay()
+          }
+        }
+
+        function stepBackward() {
+          const cur = state.mode === 'batch' ? state.step : state.coarseIdx
+          if (cur > 0) applyStep(cur - 1, true)
+        }
+
+        function startPlay() {
+          const maxIdx = state.mode === 'batch' ? STEPS.length : COARSE_CALLS.length
+          const cur = state.mode === 'batch' ? state.step : state.coarseIdx
+          if (cur >= maxIdx) {
+            applyStep(0, true)
+            state.savedRev = 0
+          }
+          if (state.freeze) {
+            state.stepEnterTs += performance.now() - state.freeze
+            state.freeze = null
+          }
+          state.playing = true
+          if (getCurrentRev() === 0) stepForward()
+          scheduleNext()
+          updateUI()
+        }
+
+        function stopPlay() {
+          if (state.playing && getEffectiveStep() !== 14) state.freeze = performance.now()
+          state.playing = false
+          if (playTimer) {
+            clearTimeout(playTimer)
+            playTimer = null
+          }
+          updateUI()
+        }
+
+        function scheduleNext() {
+          if (playTimer) clearTimeout(playTimer)
+          if (!state.playing) return
+          const baseMs = state.mode === 'batch' ? 2050 : 2400
+          playTimer = setTimeout(() => {
+            if (!state.playing) return
+            stepForward()
+            if (getEffectiveStep() === 14) stopPlay()
+            if (state.playing) scheduleNext()
+          }, baseMs / state.speed)
+        }
+
+        // ===== 5. Tabs, Banners & Edge-Case Simulations =====
+        function switchTab(tabName, jumpToLatest = false) {
+          state.activeTab = tabName
+          document.querySelectorAll('.tab').forEach((el) => {
+            el.classList.toggle('active', el.dataset.tab === tabName)
+          })
+          document.getElementById('viewSch').classList.toggle('show', tabName === 'sch')
+          document.getElementById('viewSpec').classList.toggle('show', tabName === 'spec')
+
+          const pollTxt = tabName === 'pcb' ? '外部轮询: 可见(4s节流)' : '外部轮询: 已暂停(不可见)'
+          document.getElementById('sbPoll').textContent = pollTxt
+          document.getElementById('watchLabel').textContent =
+            tabName === 'pcb' ? '外部轮询: 可见时 ~4s' : '外部轮询: 隐藏时暂停'
+
+          if (tabName === 'pcb') {
+            if (state.unreadSteps > 0) {
+              state.unreadSteps = 0
+              state.stepEnterTs = -10000
+              focusCurrentStep()
+            }
+          }
+          updateUI()
+        }
+
+        function showBanner(type, text, buttons = []) {
+          state.banner = type
+          updateUI()
+          const el = document.getElementById('safetyBanner')
+          el.className = 'banner show ' + type
+          document.getElementById('bannerText').textContent = text
+          const act = document.getElementById('bannerActions')
+          act.innerHTML = ''
+          buttons.forEach((b) => {
+            const btn = document.createElement('button')
+            btn.textContent = b.label
+            if (b.cls) btn.className = b.cls
+            btn.onclick = b.onClick
+            act.appendChild(btn)
+          })
+        }
+
+        function clearBanner() {
+          state.banner = null
+          updateUI()
+          document.getElementById('safetyBanner').className = 'banner'
+        }
+
+        // ===== 6. UI Rendering (AgentPanel Cards & HUD) =====
+        function updateUI() {
+          const rev = getCurrentRev()
+          const effStep = getEffectiveStep()
+          const hlStep = getActiveHighlightStep()
+          const dirty = isDirty()
+          const rats = getRemainingRatnest(effStep)
+
+          // Top dirty pill & status bar
+          const dirtyTag = document.getElementById('topDirtyTag')
+          dirtyTag.className = 'dirty-tag' + (!dirty && rev > 0 ? ' saved' : '')
+          document.getElementById('topDirtyText').textContent =
+            rev === 0
+              ? '待设计 · rev 0'
+              : dirty
+                ? `未保存草稿 · rev ${rev}`
+                : `已审阅保存 · rev ${rev}`
+          document.getElementById('tabPcbDirty').style.display = dirty ? 'inline-block' : 'none'
+          document.getElementById('sbSave').textContent =
+            rev === 0
+              ? '落盘状态: 空白'
+              : dirty
+                ? `落盘状态: 内存草稿(rev ${rev})`
+                : `落盘状态: 已保存(rev ${rev})`
+          document.getElementById('btnSaveDoc').disabled = !dirty
+
+          // Unread badge
+          const unreadEl = document.getElementById('tabPcbUnread')
+          if (state.unreadSteps > 0 && state.activeTab !== 'pcb') {
+            unreadEl.style.display = 'inline-block'
+            unreadEl.textContent = '+' + state.unreadSteps
+          } else {
+            unreadEl.style.display = 'none'
+          }
+
+          // Canvas HUD
+          document.getElementById('hudRev').textContent = 'rev ' + rev
+          document.getElementById('ratCount').textContent = String(rats)
+
+          const list = state.mode === 'batch' ? STEPS : COARSE_CALLS,
+            current = list[rev - 1],
+            end = effStep === 14
+          const $ = (id) => document.getElementById(id)
+          $('starter').hidden = rev !== 0
+          $('app').classList.toggle('idle', !state.playing)
+          $('btnPrev').disabled = !rev
+          $('btnNext').disabled = end
+          $('btnPlayPause').disabled = !!state.banner
+          $('btnPlayPause').textContent = state.playing
+            ? '暂停演示'
+            : end
+              ? '再看一遍'
+              : rev
+                ? '继续演示'
+                : '开始演示'
+          $('btnModeBatch').classList.toggle('on', state.mode === 'batch')
+          $('btnModeCoarse').classList.toggle('on', state.mode === 'coarse')
+          $('btnSaveDoc').disabled = !dirty || !!state.banner || state.activeTab !== 'pcb'
+          $('subRev').textContent = '演示  ' + String(rev).padStart(2, '0') + ' / ' + list.length
+          $('subTool').textContent = state.simFailed
+            ? '铺铜失败'
+            : !rev
+              ? '准备就绪'
+              : end
+                ? dirty
+                  ? '待审阅'
+                  : '已模拟保存'
+                : state.playing
+                  ? '绘制中'
+                  : '已暂停'
+          $('subModeTag').textContent = 'trackball-ctrl.kicad_pcb'
+          $('subTitle').textContent = state.simFailed
+            ? '禁布区边界未闭合，已保留上一步'
+            : current?.title || '按空格开始演示，实际设计自动更新'
+          $('subStats').textContent = !rev
+            ? '演示就绪'
+            : end
+              ? dirty
+                ? '草稿未保存'
+                : '已模拟保存'
+              : current.stats?.split(' · ')[0] || '整批更新'
+          const names = [
+            '板框与开孔',
+            '从原理图导入封装',
+            'USB-C 与光学传感器',
+            '主控、晶振与闪存',
+            '电源、按键与指示灯',
+            '电阻与电容',
+            '散热与换层过孔',
+            'USB 差分线与 5V 输入',
+            '3.3V 电源',
+            '晶振与闪存总线',
+            '传感器 SPI 总线',
+            '按键与指示灯',
+            '双面铺铜',
+            '丝印与审阅',
+          ]
+          const stream = $('cardStream'),
+            scroll = stream.scrollTop
+          stream.innerHTML =
+            '<div class="user-msg">帮我画一块轨迹球控制板。</div><div class="job">trackball-ctrl.kicad_pcb<small>' +
+            $('subTool').textContent +
+            '</small></div>' +
+            list
+              .map(
+                (m, i) =>
+                  (state.mode === 'batch'
+                    ? { 0: '01　板框与布局', 6: '02　过孔与布线', 12: '03　铺铜与标注' }[i] || ''
+                    : ''
+                  ).replace(/.+/, '<div class="phase">$&</div>') +
+                  '<div class="event ' +
+                  (rev === i + 1 ? 'current' : rev > i ? 'done' : '') +
+                  '" title="' +
+                  m.detail +
+                  '"><i>' +
+                  (rev > i ? '✓' : String(i + 1).padStart(2, '0')) +
+                  '</i>' +
+                  (state.mode === 'batch' ? names[i] : m.title) +
+                  '</div>',
+              )
+              .join('') +
+            '<div class="jobnote">' +
+            (state.simFailed
+              ? '铺铜失败，请检查禁布区。'
+              : rev
+                ? current.detail
+                : '点击「专注查看」隐藏面板。开始后按空格暂停或继续，Esc 退出专注。') +
+            '</div>'
+          stream.scrollTop = scroll
+          const row = stream.querySelector('.current')
+          if (row && row.getBoundingClientRect().bottom > stream.getBoundingClientRect().bottom)
+            row.scrollIntoView({ block: 'nearest' })
+        }
+
+        // ===== 7. High-Fidelity PCB Canvas Renderer =====
+        function worldToScreen(wx, wy, w, h) {
+          return [w / 2 + (wx - cam.cx) * cam.scale, h / 2 + (wy - cam.cy) * cam.scale]
+        }
+        function screenToWorld(sx, sy, w, h) {
+          return [cam.cx + (sx - w / 2) / cam.scale, cam.cy + (sy - h / 2) / cam.scale]
+        }
+
+        function roundedRectPath(x, y, w, h, r) {
+          ctx.beginPath()
+          ctx.moveTo(x + r, y)
+          ctx.lineTo(x + w - r, y)
+          ctx.quadraticCurveTo(x + w, y, x + w, y + r)
+          ctx.lineTo(x + w, y + h - r)
+          ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
+          ctx.lineTo(x + r, y + h)
+          ctx.quadraticCurveTo(x, y + h, x, y + h - r)
+          ctx.lineTo(x, y + r)
+          ctx.quadraticCurveTo(x, y, x + r, y)
+          ctx.closePath()
+        }
+
+        function getPartLivePos(p, effStep) {
+          if (effStep === p.step && state.mode === 'batch') {
+            const group = PARTS.filter((q) => q.step === effStep)
+            const t = Math.min(
+              1,
+              Math.max(
+                0,
+                ((((state.freeze ?? performance.now()) - state.stepEnterTs) * state.speed) / 1600 -
+                  (0.66 * group.indexOf(p)) / group.length) /
+                  0.34,
+              ),
+            )
+            const f = t * t * (3 - 2 * t)
+            return { x: p.sx + (p.x - p.sx) * f, y: p.sy + (p.y - p.sy) * f, placed: true }
+          }
+          if (effStep >= p.step) return { x: p.x, y: p.y, placed: true }
+          return { x: p.sx, y: p.sy, placed: false }
+        }
+
+        function drawTracePath(pts, width, color, progress = 1) {
+          if (pts.length < 2 || progress <= 0) return
+          let total = 0
+          const segs = []
+          for (let i = 1; i < pts.length; i++) {
+            const len = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
+            segs.push(len)
+            total += len
+          }
+          let remain = total * Math.min(1, progress)
+          ctx.beginPath()
+          ctx.moveTo(pts[0][0], pts[0][1])
+          for (let i = 1; i < pts.length; i++) {
+            const len = segs[i - 1]
+            if (remain >= len) {
+              ctx.lineTo(pts[i][0], pts[i][1])
+              remain -= len
+            } else {
+              const t = len > 0 ? remain / len : 0
+              ctx.lineTo(
+                pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t,
+                pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t,
+              )
+              break
+            }
+          }
+          ctx.strokeStyle = color
+          ctx.lineWidth = width
+          ctx.lineCap = 'round'
+          ctx.lineJoin = 'round'
+          ctx.stroke()
+        }
+
+        function renderFrame(now) {
+          const dpr = window.devicePixelRatio || 1
+          const rect = canvas.getBoundingClientRect()
+          const w = Math.max(1, rect.width),
+            h = Math.max(1, rect.height)
+          if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+            canvas.width = Math.round(w * dpr)
+            canvas.height = Math.round(h * dpr)
+          }
+
+          // Smooth camera interpolation
+          cam.cx += (targetCam.cx - cam.cx) * 0.14
+          cam.cy += (targetCam.cy - cam.cy) * 0.14
+          cam.scale += (targetCam.scale - cam.scale) * 0.14
+
+          ctx.save()
+          ctx.scale(dpr, dpr)
+
+          // 1) Background & subtle KiCad mm grid
+          ctx.fillStyle = '#090c11'
+          ctx.fillRect(0, 0, w, h)
+
+          const gridStep = cam.scale > 13 ? 1 : cam.scale > 7 ? 2 : 5
+          const [wx0, wy0] = screenToWorld(0, 0, w, h)
+          const [wx1, wy1] = screenToWorld(w, h, w, h)
+          const gxStart = Math.floor(wx0 / gridStep) * gridStep
+          const gyStart = Math.floor(wy0 / gridStep) * gridStep
+
+          ctx.fillStyle = 'rgba(130, 150, 185, 0.16)'
+          for (let x = gxStart; x <= wx1; x += gridStep) {
+            for (let y = gyStart; y <= wy1; y += gridStep) {
+              const [sx, sy] = worldToScreen(x, y, w, h)
+              const major = x % 10 === 0 && y % 10 === 0
+              ctx.fillRect(
+                sx - (major ? 1 : 0.5),
+                sy - (major ? 1 : 0.5),
+                major ? 2 : 1,
+                major ? 2 : 1,
+              )
+            }
+          }
+
+          // Switch to PCB World mm Coordinate System
+          ctx.translate(w / 2 - cam.cx * cam.scale, h / 2 - cam.cy * cam.scale)
+          ctx.scale(cam.scale, cam.scale)
+
+          const effStep = getEffectiveStep()
+          const hlStep = getActiveHighlightStep()
+          const elapsed = (state.freeze ?? now) - state.stepEnterTs
+          const pulse = Math.max(0, 1 - elapsed / 1900)
+          const phase = Math.min(1, Math.max(0, (elapsed * state.speed) / 1600))
+          const progress = (items, item) => {
+            if (state.mode !== 'batch') return 1
+            const k = items.filter((t) => t.step === item.step)
+            return Math.min(1, Math.max(0, (phase - (0.72 * k.indexOf(item)) / k.length) / 0.28))
+          }
+          if (!effStep) {
+            ctx.save()
+            ctx.setLineDash([0.5, 0.5])
+            ctx.strokeStyle = '#346963'
+            ctx.lineWidth = 0.12
+            roundedRectPath(0, 0, 56, 42, 3)
+            ctx.stroke()
+            ctx.setLineDash([])
+            MOUNT_HOLES.forEach((m) => {
+              ctx.beginPath()
+              ctx.arc(m.x, m.y, 1.3, 0, 2 * Math.PI)
+              ctx.stroke()
+            })
+            ctx.restore()
+          }
+
+          // Staging area guide when parts still wait outside board
+          if (effStep >= 2 && effStep <= 6) {
+            ctx.save()
+            ctx.setLineDash([0.6, 0.6])
+            ctx.strokeStyle = 'rgba(122, 215, 240, 0.28)'
+            ctx.lineWidth = 0.16
+            ctx.strokeRect(58, 1, 27, 40)
+            ctx.fillStyle = 'rgba(122, 215, 240, 0.55)'
+            ctx.font = '1.3px sans-serif'
+            ctx.fillText('待摆放', 59, 3.4)
+            ctx.restore()
+          }
+
+          // 2) PCB Substrate (Step >= 1)
+          if (effStep >= 1) {
+            ctx.save()
+            if (effStep === 1 && state.mode === 'batch') {
+              ctx.globalAlpha = 0.26 + 0.74 * Math.min(1, phase * 2)
+            }
+            // Subtle board drop shadow
+            ctx.shadowColor = 'rgba(0,0,0,0.65)'
+            ctx.shadowBlur = 18
+            ctx.shadowOffsetY = 6
+            roundedRectPath(0, 0, BOARD.w, BOARD.h, BOARD.r)
+            ctx.fillStyle = '#0d3c2b' // Matte dark emerald soldermask
+            ctx.fill()
+            ctx.restore()
+
+            // Subtle FR-4 weave gradient
+            roundedRectPath(0, 0, BOARD.w, BOARD.h, BOARD.r)
+            const grad = ctx.createLinearGradient(0, 0, BOARD.w, BOARD.h)
+            grad.addColorStop(0, 'rgba(255,255,255,0.04)')
+            grad.addColorStop(0.5, 'rgba(0,0,0,0)')
+            grad.addColorStop(1, 'rgba(0,0,0,0.14)')
+            ctx.fillStyle = grad
+            ctx.fill()
+
+            // 3) Copper Pour Zones (Step >= 13)
+            if (effStep >= 13 && state.layers.zones) {
+              ctx.save()
+              roundedRectPath(0.65, 0.65, BOARD.w - 1.3, BOARD.h - 1.3, BOARD.r - 0.4)
+              ctx.clip()
+              if (hlStep === 13) ctx.globalAlpha = Math.min(1, phase * 1.4)
+
+              // B.Cu GND plane
+              if (state.layers.bcu) {
+                ctx.fillStyle = 'rgba(42, 108, 198, 0.20)'
+                ctx.fillRect(0, 0, BOARD.w, BOARD.h)
+              }
+              // F.Cu GND plane with fine hatch sheen
+              if (state.layers.fcu) {
+                ctx.fillStyle = 'rgba(205, 68, 72, 0.21)'
+                ctx.fillRect(0, 0, BOARD.w, BOARD.h)
+                ctx.strokeStyle = 'rgba(235, 110, 112, 0.08)'
+                ctx.lineWidth = 0.14
+                for (let d = -45; d < 90; d += 1.6) {
+                  ctx.beginPath()
+                  ctx.moveTo(d, 0)
+                  ctx.lineTo(d + 42, 42)
+                  ctx.stroke()
+                }
+              }
+
+              // Optical aperture keepout clearance
+              ctx.beginPath()
+              ctx.arc(APERTURE.x, APERTURE.y, APERTURE.r + 1.35, 0, Math.PI * 2)
+              ctx.fillStyle = '#0d3c2b'
+              ctx.fill()
+
+              // Trace clearance cutouts around copper pour
+              TRACES.forEach((tr) => {
+                if (effStep >= tr.step) {
+                  drawTracePath(tr.pts, tr.w + 0.56, '#0d3c2b', 1)
+                }
+              })
+
+              // Pad clearance cutouts & GND thermal relief spokes
+              PARTS.forEach((p) => {
+                const pos = getPartLivePos(p, effStep)
+                if (!pos.placed) return
+                p.pads.forEach((pad) => {
+                  const px = pos.x + pad.x,
+                    py = pos.y + pad.y
+                  ctx.fillStyle = '#0d3c2b'
+                  ctx.fillRect(
+                    px - pad.w / 2 - 0.28,
+                    py - pad.h / 2 - 0.28,
+                    pad.w + 0.56,
+                    pad.h + 0.56,
+                  )
+                  if (pad.gnd && state.layers.fcu) {
+                    // 4-spoke thermal relief
+                    ctx.strokeStyle = 'rgba(214, 82, 86, 0.65)'
+                    ctx.lineWidth = 0.22
+                    ctx.beginPath()
+                    ctx.moveTo(px - pad.w / 2 - 0.34, py)
+                    ctx.lineTo(px + pad.w / 2 + 0.34, py)
+                    ctx.moveTo(px, py - pad.h / 2 - 0.34)
+                    ctx.lineTo(px, py + pad.h / 2 + 0.34)
+                    ctx.stroke()
+                  }
+                })
+              })
+
+              // Mounting hole keepout rings
+              MOUNT_HOLES.forEach((m) => {
+                ctx.beginPath()
+                ctx.arc(m.x, m.y, m.pad / 2 + 0.6, 0, Math.PI * 2)
+                ctx.fillStyle = '#0d3c2b'
+                ctx.fill()
+              })
+
+              // Highlight pulse on zone step
+              if (hlStep === 13) {
+                ctx.strokeStyle = `rgba(110, 232, 174, ${0.35 + 0.45 * pulse})`
+                ctx.lineWidth = 0.35
+                roundedRectPath(0.8, 0.8, BOARD.w - 1.6, BOARD.h - 1.6, BOARD.r - 0.5)
+                ctx.stroke()
+              }
+              ctx.restore()
+            }
+
+            // 4) B.Cu Traces (drawn under F.Cu)
+            if (state.layers.bcu) {
+              TRACES.filter((t) => t.layer === 'B.Cu' && effStep >= t.step).forEach((t) => {
+                const isNew = t.step === hlStep
+                const prog = isNew ? progress(TRACES, t) : 1
+                if (isNew)
+                  drawTracePath(t.pts, t.w + 0.52, `rgba(105, 185, 255, ${0.32 * pulse})`, prog)
+                drawTracePath(t.pts, t.w, isNew ? '#66b5ff' : '#357cd4', prog)
+              })
+            }
+
+            // 5) F.Cu Traces
+            if (state.layers.fcu) {
+              TRACES.filter((t) => t.layer === 'F.Cu' && effStep >= t.step).forEach((t) => {
+                const isNew = t.step === hlStep
+                const prog = isNew ? progress(TRACES, t) : 1
+                if (isNew)
+                  drawTracePath(t.pts, t.w + 0.52, `rgba(255, 130, 110, ${0.38 * pulse})`, prog)
+                drawTracePath(t.pts, t.w, isNew ? '#ff6a64' : '#d64549', prog)
+              })
+            }
+
+            // 6) Vias (Step >= 7)
+            if (effStep >= 7) {
+              VIAS.forEach((v) => {
+                if (hlStep === 7 && state.mode === 'batch' && VIAS.indexOf(v) / VIAS.length > phase)
+                  return
+                const isNew = hlStep === 7
+                if (isNew) {
+                  ctx.beginPath()
+                  ctx.arc(v.x, v.y, v.d / 2 + 0.36, 0, Math.PI * 2)
+                  ctx.fillStyle = `rgba(120, 215, 255, ${0.32 * pulse})`
+                  ctx.fill()
+                }
+                ctx.beginPath()
+                ctx.arc(v.x, v.y, v.d / 2, 0, Math.PI * 2)
+                ctx.fillStyle = '#cfa85c'
+                ctx.fill() // ENIG annular ring
+                ctx.beginPath()
+                ctx.arc(v.x, v.y, v.drill / 2, 0, Math.PI * 2)
+                ctx.fillStyle = '#090c11'
+                ctx.fill()
+              })
+            }
+
+            // 7) Mounting Holes & Optical Sensor Aperture Cutout
+            MOUNT_HOLES.forEach((m) => {
+              ctx.beginPath()
+              ctx.arc(m.x, m.y, m.pad / 2, 0, Math.PI * 2)
+              ctx.fillStyle = '#cfa654'
+              ctx.fill()
+              ctx.beginPath()
+              ctx.arc(m.x, m.y, m.d / 2, 0, Math.PI * 2)
+              ctx.fillStyle = '#090c11'
+              ctx.fill()
+              ctx.strokeStyle = 'rgba(230,236,245,0.45)'
+              ctx.lineWidth = 0.12
+              ctx.stroke()
+            })
+
+            // Milled Optical Aperture
+            ctx.beginPath()
+            ctx.arc(APERTURE.x, APERTURE.y, APERTURE.r, 0, Math.PI * 2)
+            ctx.fillStyle = '#07090d'
+            ctx.fill()
+            ctx.strokeStyle = '#d9b56c'
+            ctx.lineWidth = 0.22
+            ctx.stroke()
+            ctx.save()
+            ctx.setLineDash([0.5, 0.45])
+            ctx.beginPath()
+            ctx.arc(APERTURE.x, APERTURE.y, APERTURE.r + 1.1, 0, Math.PI * 2)
+            ctx.strokeStyle = 'rgba(235, 210, 120, 0.45)'
+            ctx.lineWidth = 0.13
+            ctx.stroke()
+            ctx.restore()
+
+            // Board edge silkscreen & outline
+            roundedRectPath(0, 0, BOARD.w, BOARD.h, BOARD.r)
+            ctx.strokeStyle =
+              hlStep === 1 ? `rgba(120, 220, 255, ${0.55 + 0.4 * pulse})` : '#d6b656'
+            if (hlStep === 1 && state.mode === 'batch')
+              ctx.setLineDash([Math.max(0.01, phase * 198), 210])
+            ctx.lineWidth = hlStep === 1 ? 0.34 : 0.22
+            ctx.stroke()
+
+            // Final Silkscreen Title (Step >= 14)
+            if (state.layers.silk && effStep >= 14) {
+              ctx.save()
+              ctx.fillStyle =
+                hlStep === 14
+                  ? `rgba(160, 235, 255, ${0.7 + 0.3 * pulse})`
+                  : 'rgba(236, 241, 248, 0.88)'
+              ctx.font = 'bold 1.55px monospace'
+              ctx.fillText('CCLink Trackball v2.1', 29.0, 39.2)
+              ctx.font = '1.05px monospace'
+              ctx.fillStyle = 'rgba(220, 228, 238, 0.62)'
+              ctx.fillText('RP2040 + PMW3360 · 56x42mm', 29.0, 40.7)
+              ctx.restore()
+            }
+          }
+
+          // 8) Components & Pads (Step >= 2)
+          if (effStep >= 2) {
+            PARTS.forEach((p) => {
+              const pos = getPartLivePos(p, effStep)
+              const isNew = (effStep >= p.step && hlStep === p.step) || hlStep === 2
+
+              ctx.save()
+              ctx.translate(pos.x, pos.y)
+
+              // Highlight halo for newly placed/imported part
+              if (isNew) {
+                ctx.fillStyle = `rgba(92, 184, 255, ${0.14 + 0.14 * pulse})`
+                ctx.strokeStyle = `rgba(110, 200, 255, ${0.65 + 0.3 * pulse})`
+                ctx.lineWidth = 0.24
+                ctx.fillRect(-p.w / 2 - 0.8, -p.h / 2 - 0.8, p.w + 1.6, p.h + 1.6)
+                ctx.strokeRect(-p.w / 2 - 0.8, -p.h / 2 - 0.8, p.w + 1.6, p.h + 1.6)
+              }
+
+              // Pads (ENIG gold)
+              p.pads.forEach((pad) => {
+                ctx.fillStyle = pad.ep ? '#b59246' : '#ddb55c'
+                ctx.fillRect(pad.x - pad.w / 2, pad.y - pad.h / 2, pad.w, pad.h)
+                if (pad.tht && pad.drill) {
+                  ctx.beginPath()
+                  ctx.arc(pad.x, pad.y, pad.drill / 2, 0, Math.PI * 2)
+                  ctx.fillStyle = '#0a0d12'
+                  ctx.fill()
+                }
+              })
+
+              // Component Body
+              if (p.kind === 'ic') {
+                ctx.fillStyle = '#181c22'
+                ctx.fillRect(-p.w / 2 + 0.45, -p.h / 2 + 0.45, p.w - 0.9, p.h - 0.9)
+                ctx.strokeStyle = '#3a4252'
+                ctx.lineWidth = 0.14
+                ctx.strokeRect(-p.w / 2 + 0.45, -p.h / 2 + 0.45, p.w - 0.9, p.h - 0.9)
+                // Pin 1 dot
+                ctx.beginPath()
+                ctx.arc(-p.w / 2 + 1.1, -p.h / 2 + 1.1, 0.28, 0, Math.PI * 2)
+                ctx.fillStyle = '#cbd5e1'
+                ctx.fill()
+              } else if (p.kind === 'sensor') {
+                ctx.fillStyle = 'rgba(22, 26, 33, 0.86)'
+                ctx.fillRect(-p.w / 2 + 0.5, -p.h / 2 + 1.7, p.w - 1.0, p.h - 3.4)
+                ctx.strokeStyle = '#4e5b73'
+                ctx.lineWidth = 0.16
+                ctx.strokeRect(-p.w / 2 + 0.5, -p.h / 2 + 1.7, p.w - 1.0, p.h - 3.4)
+                // Keep central optical lens window transparent!
+                ctx.beginPath()
+                ctx.arc(0, 0, 3.6, 0, Math.PI * 2)
+                ctx.fillStyle = '#07090d'
+                ctx.fill()
+                ctx.strokeStyle = '#6c7c99'
+                ctx.lineWidth = 0.16
+                ctx.stroke()
+              } else if (p.kind === 'usb') {
+                ctx.fillStyle = '#8e98a8'
+                ctx.fillRect(-p.w / 2, -p.h / 2 + 0.2, p.w - 0.7, p.h - 0.4)
+                ctx.fillStyle = '#5e6776'
+                ctx.fillRect(-p.w / 2 + 0.6, -p.h / 2 + 1.1, p.w - 2.3, p.h - 2.2)
+              } else if (p.kind === 'ldo') {
+                ctx.fillStyle = '#1a1e24'
+                ctx.fillRect(-p.w / 2, -p.h / 2 + 0.3, p.w, p.h - 0.8)
+              } else if (p.kind === 'xtal') {
+                ctx.fillStyle = '#b4bcc9'
+                ctx.fillRect(-p.w / 2 + 0.15, -p.h / 2 + 0.15, p.w - 0.3, p.h - 0.3)
+                ctx.strokeStyle = '#6f7887'
+                ctx.lineWidth = 0.14
+                ctx.strokeRect(-p.w / 2 + 0.15, -p.h / 2 + 0.15, p.w - 0.3, p.h - 0.3)
+              } else if (p.kind === 'sw') {
+                ctx.fillStyle = '#252b36'
+                ctx.fillRect(-p.w / 2 + 0.4, -p.h / 2, p.w - 0.8, p.h)
+                ctx.beginPath()
+                ctx.arc(0, 0, 1.05, 0, Math.PI * 2)
+                ctx.fillStyle = '#c5ccd8'
+                ctx.fill()
+              } else if (p.kind === 'cap') {
+                ctx.fillStyle = '#9b6f45'
+                ctx.fillRect(-p.w / 2 + 0.15, -p.h / 2 + 0.15, p.w - 0.3, p.h - 0.3)
+              } else if (p.kind === 'res') {
+                ctx.fillStyle = '#1b2028'
+                ctx.fillRect(-p.w / 2 + 0.2, -p.h / 2 + 0.12, p.w - 0.4, p.h - 0.24)
+              } else if (p.kind === 'led') {
+                ctx.fillStyle = p.ref === 'D1' ? '#29d17d' : '#4fa3ff'
+                ctx.fillRect(-0.45, -0.32, 0.9, 0.64)
+              }
+
+              // Silkscreen RefDes
+              if (state.layers.silk) {
+                ctx.fillStyle = 'rgba(234, 240, 248, 0.84)'
+                ctx.font =
+                  p.kind === 'ic' || p.kind === 'sensor' || p.kind === 'usb'
+                    ? '1.35px monospace'
+                    : '1.05px monospace'
+                ctx.textAlign = 'center'
+                const ly = p.kind === 'ic' || p.kind === 'usb' ? 0.45 : -p.h / 2 - 0.55
+                ctx.fillText(p.ref, 0, ly)
+              }
+              ctx.restore()
+            })
+
+            // 9) Ratnest Airwires (disappear as each net gets routed)
+            if (state.layers.ratnest) {
+              const partMap = Object.fromEntries(
+                PARTS.map((p) => [p.ref, getPartLivePos(p, effStep)]),
+              )
+              ctx.save()
+              ctx.strokeStyle = 'rgba(130, 220, 248, 0.46)'
+              ctx.lineWidth = 0.13
+              ctx.setLineDash([0.45, 0.45])
+              AIRWIRES.forEach((aw) => {
+                if (effStep >= aw.resolved) return
+                const a = partMap[aw.a],
+                  b = partMap[aw.b]
+                if (!a || !b) return
+                const dy = aw.dy || 0
+                ctx.beginPath()
+                ctx.moveTo(a.x, a.y + dy)
+                ctx.lineTo(b.x, b.y + dy)
+                ctx.stroke()
+              })
+              ctx.restore()
+            }
+          }
+
+          // Failure visual marker if simulated
+          if (state.simFailed) {
+            ctx.save()
+            ctx.strokeStyle = `rgba(255, 92, 92, ${0.55 + 0.4 * pulse})`
+            ctx.lineWidth = 0.35
+            ctx.setLineDash([0.7, 0.4])
+            ctx.strokeRect(30.5, 13.5, 13, 13)
+            ctx.restore()
+          }
+
+          ctx.restore()
+          requestAnimationFrame(renderFrame)
+        }
+
+        // ===== 8. Pointer Pan / Zoom & Auto-Follow Takeover =====
+        canvas.addEventListener('mousedown', (e) => {
+          isDragging = true
+          dragStart = { x: e.clientX, y: e.clientY, cx: cam.cx, cy: cam.cy }
+        })
+        window.addEventListener('mousemove', (e) => {
+          const rect = canvas.getBoundingClientRect()
+          const [wx, wy] = screenToWorld(
+            e.clientX - rect.left,
+            e.clientY - rect.top,
+            rect.width,
+            rect.height,
+          )
+          document.getElementById('coordsHud').textContent =
+            `X: ${wx.toFixed(2)} mm  Y: ${wy.toFixed(2)} mm  Zoom: ${Math.round((cam.scale / 11.5) * 100)}%`
+
+          if (!isDragging) return
+          const dx = e.clientX - dragStart.x
+          const dy = e.clientY - dragStart.y
+          if (Math.hypot(dx, dy) > 3 && state.follow) setFollow(false)
+          targetCam.cx = cam.cx = dragStart.cx - dx / cam.scale
+          targetCam.cy = cam.cy = dragStart.cy - dy / cam.scale
+        })
+        window.addEventListener('mouseup', () => {
+          isDragging = false
+        })
+
+        canvas.addEventListener(
+          'wheel',
+          (e) => {
+            e.preventDefault()
+            if (state.follow) setFollow(false)
+            const rect = canvas.getBoundingClientRect()
+            const mx = e.clientX - rect.left,
+              my = e.clientY - rect.top
+            const [wxBefore, wyBefore] = screenToWorld(mx, my, rect.width, rect.height)
+            const factor = e.deltaY < 0 ? 1.14 : 0.88
+            const nextScale = Math.max(4.5, Math.min(34, targetCam.scale * factor))
+            targetCam.scale = cam.scale = nextScale
+            targetCam.cx = cam.cx = wxBefore - (mx - rect.width / 2) / nextScale
+            targetCam.cy = cam.cy = wyBefore - (my - rect.height / 2) / nextScale
+          },
+          { passive: false },
+        )
+
+        // ===== 9. Bind Controls =====
+        document.getElementById('btnFollow').onclick = () => setFollow(!state.follow)
+        document.getElementById('btnFitBoard').onclick = () => {
+          setFollow(false)
+          fitBox([-3, -3, 59, 45])
+        }
+
+        document.querySelectorAll('[data-layer]').forEach((btn) => {
+          btn.onclick = () => {
+            const k = btn.dataset.layer
+            state.layers[k] = !state.layers[k]
+            btn.classList.toggle('on', state.layers[k])
+          }
+        })
+
+        document.querySelectorAll('.tab').forEach((tab) => {
+          tab.onclick = () => switchTab(tab.dataset.tab)
+        })
+        document.getElementById('btnBackFromSch').onclick = () => switchTab('pcb', true)
+        document.getElementById('btnBackFromSpec').onclick = () => switchTab('pcb', true)
+        document.getElementById('btnJumpLatest').onclick = () => {
+          switchTab('pcb', true)
+        }
+
+        // Focus Mode
+        function toggleFocus(on) {
+          if (on) switchTab('pcb')
+          state.focusMode = on
+          document.getElementById('app').classList.toggle('focus-mode', on)
+          focusCurrentStep()
+        }
+        document.getElementById('btnFocusMode').onclick = () => toggleFocus(!state.focusMode)
+        document.getElementById('btnExitFocus').onclick = () => toggleFocus(false)
+        window.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && state.focusMode) toggleFocus(false)
+        })
+
+        // Manual Save
+        document.getElementById('btnSaveDoc').onclick = () => {
+          state.savedRev = getCurrentRev()
+          if (state.banner === 'conflict') clearBanner()
+          updateUI()
+        }
+
+        // Demo Dock Controls
+        document.getElementById('btnToggleDock').onclick = (e) => {
+          const dock = document.getElementById('demoDock')
+          const col = dock.classList.toggle('collapsed')
+          e.target.textContent = col ? '展开演示条' : '收起'
+        }
+        document.getElementById('btnPlayPause').onclick = () =>
+          state.playing ? stopPlay() : startPlay()
+        document.getElementById('btnPrev').onclick = () => {
+          stopPlay()
+          stepBackward()
+        }
+        document.getElementById('btnNext').onclick = () => {
+          stopPlay()
+          stepForward()
+        }
+        document.getElementById('btnReplay').onclick = () => {
+          stopPlay()
+          state.savedRev = 0
+          clearBanner()
+          applyStep(0, true)
+          setFollow(true)
+          startPlay()
+        }
+        const speeds = [0.7, 1, 2]
+        document.getElementById('btnSpeed').onclick = (e) => {
+          const idx = (speeds.indexOf(state.speed) + 1) % speeds.length
+          state.speed = speeds[idx]
+          e.target.textContent = `速度 ${state.speed}x`
+          if (state.playing) scheduleNext()
+        }
+
+        document.getElementById('btnModeBatch').onclick = () => {
+          stopPlay()
+          state.mode = 'batch'
+          resetMode()
+        }
+        document.getElementById('btnModeCoarse').onclick = () => {
+          stopPlay()
+          state.mode = 'coarse'
+          resetMode()
+        }
+        function resetMode() {
+          state.savedRev = 0
+          state.unreadSteps = 0
+          clearBanner()
+          switchTab('pcb')
+          setFollow(true)
+          applyStep(0)
+        }
+        // Edge-case simulations
+        document.getElementById('btnSimConflict').onclick = () => {
+          state.simFailed = false
+          stopPlay()
+          switchTab('pcb')
+          if (getCurrentRev() === 0) applyStep(4, true)
+          if (!isDirty()) state.savedRev = Math.max(0, getCurrentRev() - 1)
+          updateUI()
+          showBanner(
+            'conflict',
+            '外部进程（Bash 脚本）修改了磁盘上的 trackball-ctrl.kicad_pcb；当前内存存在未保存草稿，已阻止自动覆盖。',
+            [
+              { label: '保留当前草稿', cls: 'primary', onClick: () => clearBanner() },
+              {
+                label: '放弃草稿并加载磁盘版',
+                onClick: () => {
+                  applyStep(1, true)
+                  state.savedRev = getCurrentRev()
+                  clearBanner()
+                  updateUI()
+                },
+              },
+            ],
+          )
+        }
+
+        document.getElementById('btnSimHalfWrite').onclick = () => {
+          state.simFailed = false
+          switchTab('pcb')
+          stopPlay()
+          if (halfWriteTimer) clearTimeout(halfWriteTimer)
+          showBanner(
+            'halfwrite',
+            '可见轮询检测到外部文件正在写入（S-expression 括号未配平），保持当前 rev ' +
+              getCurrentRev() +
+              ' 画面不变，等待文件稳定...',
+            [{ label: '知道了', onClick: () => clearBanner() }],
+          )
+          halfWriteTimer = setTimeout(() => {
+            if (state.banner === 'halfwrite') clearBanner()
+          }, 3200)
+        }
+
+        document.getElementById('btnSimFail').onclick = () => {
+          stopPlay()
+          switchTab('pcb')
+          applyStep(state.mode === 'batch' ? 12 : 3, true)
+          state.simFailed = true
+          showBanner(
+            'error',
+            'board_fill_zones 执行失败：镜头开窗禁止区多边形未闭合。画布保持在上一有效版本 rev ' +
+              getCurrentRev() +
+              '。',
+            [
+              {
+                label: '关闭提示',
+                onClick: () => {
+                  state.simFailed = false
+                  clearBanner()
+                  updateUI()
+                },
+              },
+            ],
+          )
+          focusCurrentStep()
+          updateUI()
+        }
+
+        document.getElementById('clean').onclick = () => toggleFocus(true)
+        document.getElementById('begin').onclick = () => {
+          document.activeElement.blur()
+          startPlay()
+        }
+        window.addEventListener('keydown', (e) => {
+          if (e.code === 'Space' && !e.repeat) {
+            e.preventDefault()
+            document.getElementById('btnPlayPause').click()
+          }
+          if (e.key === 'ArrowRight') document.getElementById('btnNext').click()
+          if (e.key === 'ArrowLeft') document.getElementById('btnPrev').click()
+        })
+        new ResizeObserver(() => focusCurrentStep()).observe(canvas)
+        fitBox([-1, -1, 57, 43], true)
+        applyStep(0)
+        requestAnimationFrame(renderFrame)
+      })()
+    </script>
+  </body>
+</html>

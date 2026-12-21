@@ -39,6 +39,12 @@ const pathAndKnownRevision = <Result>(definition: {
   })
 
 export const edaIpcContracts = {
+  respondBoardView: bindIpcParser(edaIpc.respondBoardView, (args) => {
+    const [ticket, reply] = z
+      .tuple([z.string().uuid(), z.enum(['start', 'cancel', 'painted', 'background'])])
+      .parse(args)
+    return ipcArgs(ticket, reply)
+  }),
   autorouteStart: bindIpcParser(edaIpc.autorouteStart, (args) => {
     const [path, rev, opts] = z
       .tuple([fsPathSchema, z.number().int().nonnegative(), autorouteOptions])

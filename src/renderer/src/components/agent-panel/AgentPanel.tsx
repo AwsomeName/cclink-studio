@@ -1,4 +1,6 @@
 import { studioToolPermissions } from './studio-tool-permissions'
+import { useBoardActivity } from '../../features/eda/board-activity'
+import { belongsToWorkspace } from '../../stores/tab-store'
 import {
   createProjectConversation,
   ensureProjectConversation,
@@ -31,7 +33,7 @@ import { useEditorFileStatus } from '../../features/agent-conversations/use-edit
 import { isOwnerConversationId } from '../../../../shared/owner/profile'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { isDetachedFromMain, useWorkbenchWindowStore } from '../../stores/workbench-window-store'
-import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
+import { activateOrFocusTab, revealTabFromConversation } from '../../utils/activate-or-focus-tab'
 import { workspaceRefKey } from '../../../../shared/workspace-ref'
 import {
   resolveAgentMessageText,
@@ -802,6 +804,41 @@ export function LocalAgentPanelController({
     activeBrowserTask &&
     (inCenter || inHub || activeBrowserTask.tabId !== activeBrowserTabId) &&
     tabs.some((tab) => tab.type === 'browser' && tab.id === activeBrowserTask.tabId)
+  const showTaskTab = (tabId: string) => {
+    if (!isDetachedFromMain(useWorkbenchWindowStore.getState().placements[tabId])) {
+      useAppPageStore.getState().showWorkbench()
+      revealTabFromConversation()
+    }
+    void activateOrFocusTab(tabId)
+  }
+  const boardActivities: AgentPanelActivityModel[] = useBoardActivity((s) => s.entries).flatMap(
+    (entry) => {
+      if (
+        entry.dismissed ||
+        entry.workspaceKey !== workspaceRefKey(activeWorkspaceRef) ||
+        entry.conversationId !== activeConversationId
+      )
+        return []
+      const tab = tabs.find(
+        (t) => t.filePath === entry.path && belongsToWorkspace(t, entry.workspaceKey),
+      )
+      if (!tab) return []
+      const { phase, label } = entry.board
+      return [
+        {
+          id: 'board:' + tab.id,
+          title: 'PCB · ' + entry.path.split(/[\\/]/).at(-1),
+          status: phase === 'waiting' ? '等待开始' : phase === 'failed' ? '未完成' : '查看现场',
+          tone: phase === 'waiting' ? 'warning' : phase === 'failed' ? 'error' : 'info',
+          detail: label,
+          rows: [],
+          onDismiss:
+            phase === 'waiting' ? undefined : () => useBoardActivity.getState().dismiss(entry),
+          actions: [{ id: 'view-pcb', label: '查看 PCB', onInvoke: () => showTaskTab(tab.id) }],
+        },
+      ]
+    },
+  )
   const browserActivities: AgentPanelActivityModel[] = activeBrowserTask
     ? [
         {
@@ -853,16 +890,7 @@ export function LocalAgentPanelController({
                   {
                     id: 'view-page',
                     label: activeBrowserTask.takeoverReason ? '去处理' : '查看网页',
-                    onInvoke: () => {
-                      const tabId = activeBrowserTask.tabId
-                      if (
-                        !isDetachedFromMain(useWorkbenchWindowStore.getState().placements[tabId])
-                      ) {
-                        useAppPageStore.getState().showWorkbench()
-                        if (inCenter) useUIStore.getState().setAgentPanelMode('right')
-                      }
-                      void activateOrFocusTab(tabId)
-                    },
+                    onInvoke: () => showTaskTab(activeBrowserTask.tabId),
                   },
                 ]
               : []),
@@ -1101,7 +1129,7 @@ export function LocalAgentPanelController({
 
   const binding = activeConversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING
   const suggestionRun = activeConversation.activeRunId ?? activeConversation.lastRunId
-  const activities = [...browserActivities]
+  const activities = [...browserActivities, ...boardActivities]
   if (pinnedId) {
     const activity = getConversationActivity(activeConversation)
     if (activity.kind !== 'idle' || pendingConfirmations.length)

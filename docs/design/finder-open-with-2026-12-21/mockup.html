@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>macOS「打开方式」设为 CCLink Studio · 可操作原型（2026-12-21）</title>
+<title>macOS「打开方式」设为 CCLink Studio · 可操作原型（已对齐共用外部文件规则）</title>
 <style>
   :root {
     --bg-desktop: #121418;
@@ -78,750 +78,308 @@
     flex-direction: column;
     overflow: hidden;
   }
-  button, select {
-    font: inherit;
-    color: inherit;
-    cursor: pointer;
-  }
+  button, select { font: inherit; color: inherit; cursor: pointer; }
 
-  /* ── Top Prototype Control Bar ── */
   .proto-bar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    padding: 8px 14px;
-    background: var(--bg-shell);
-    border-bottom: 1px solid var(--border);
-    flex: none;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 8px 14px; background: var(--bg-shell);
+    border-bottom: 1px solid var(--border); flex: none;
   }
   .proto-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--green);
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: var(--green-soft);
-    white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12px; font-weight: 600; color: var(--green);
+    padding: 2px 8px; border-radius: 999px; background: var(--green-soft); white-space: nowrap;
   }
-  .proto-scenes {
-    display: flex;
-    gap: 5px;
-    flex-wrap: wrap;
-    flex: 1;
-  }
+  .proto-scenes { display: flex; gap: 5px; flex-wrap: wrap; flex: 1; }
   .scene-btn {
-    border: 1px solid var(--border);
-    background: var(--bg-card);
-    color: var(--text-primary);
-    border-radius: 6px;
-    padding: 4px 9px;
-    font-size: 12px;
-    transition: background 0.12s, border-color 0.12s;
+    border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary);
+    border-radius: 6px; padding: 4px 9px; font-size: 12px;
   }
   .scene-btn:hover { background: var(--bg-hover); }
-  .scene-btn.active {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #fff;
-    font-weight: 500;
-  }
-  .proto-opts {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 12px;
-    color: var(--text-secondary);
-  }
+  .scene-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
+  .proto-opts { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); }
   .proto-opts select {
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 3px 8px;
-    font-size: 12px;
+    background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: 6px; padding: 3px 8px; font-size: 12px;
   }
   .icon-btn {
-    border: 1px solid var(--border);
-    background: var(--bg-card);
-    border-radius: 6px;
-    padding: 4px 8px;
-    font-size: 12px;
+    border: 1px solid var(--border); background: var(--bg-card);
+    border-radius: 6px; padding: 4px 8px; font-size: 12px;
   }
   .icon-btn:hover { background: var(--bg-hover); }
 
-  /* ── Main Stage: Finder (Left) + Studio (Right) ── */
   .stage {
-    flex: 1;
-    min-height: 0;
-    display: grid;
-    grid-template-columns: 370px minmax(0, 1fr);
-    gap: 12px;
-    padding: 12px;
-    position: relative;
+    flex: 1; min-height: 0;
+    display: grid; grid-template-columns: 376px minmax(0, 1fr);
+    gap: 12px; padding: 12px; position: relative;
   }
-  @media (max-width: 1080px) {
-    .stage { grid-template-columns: 310px minmax(0, 1fr); }
-  }
+  @media (max-width: 1080px) { .stage { grid-template-columns: 318px minmax(0, 1fr); } }
 
-  /* ── macOS Window Chrome ── */
   .mac-win {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    border: 1px solid var(--border-strong);
-    border-radius: 10px;
-    overflow: hidden;
-    background: var(--bg-shell);
-    box-shadow: var(--shadow);
-    position: relative;
+    display: flex; flex-direction: column; min-height: 0;
+    border: 1px solid var(--border-strong); border-radius: 10px;
+    overflow: hidden; background: var(--bg-shell); box-shadow: var(--shadow); position: relative;
   }
   .mac-titlebar {
-    height: 36px;
-    padding: 0 12px;
-    background: var(--bg-titlebar);
+    height: 36px; padding: 0 12px; background: var(--bg-titlebar);
     border-bottom: 1px solid var(--border);
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex: none;
-    user-select: none;
+    display: flex; align-items: center; gap: 10px; flex: none; user-select: none;
   }
-  .traffic {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-  }
-  .traffic span {
-    width: 11px; height: 11px; border-radius: 50%; display: inline-block;
-  }
-  .t-red { background: #ff5f57; }
-  .t-yel { background: #febc2e; }
-  .t-grn { background: #28c840; }
+  .traffic { display: flex; gap: 6px; align-items: center; }
+  .traffic span { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+  .t-red { background: #ff5f57; } .t-yel { background: #febc2e; } .t-grn { background: #28c840; }
   .mac-title {
-    font-size: 12.5px;
-    font-weight: 600;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 6px;
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .mac-title-sub {
-    font-weight: 400;
-    color: var(--text-secondary);
-    font-size: 11.5px;
-  }
+  .mac-title-sub { font-weight: 400; color: var(--text-secondary); font-size: 11.5px; }
   .spacer { flex: 1; }
 
-  /* ── Finder Panel ── */
-  .finder-body {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    background: var(--finder-bg);
-  }
+  .finder-body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--finder-bg); }
   .finder-tip {
-    padding: 7px 11px;
-    background: var(--accent-soft);
-    border-bottom: 1px solid var(--border);
-    font-size: 11.5px;
-    color: var(--text-primary);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    padding: 7px 11px; background: var(--accent-soft); border-bottom: 1px solid var(--border);
+    font-size: 11.5px; color: var(--text-primary); display: flex; align-items: center; justify-content: space-between; gap: 8px;
   }
   .finder-folders {
-    display: flex;
-    gap: 4px;
-    padding: 7px 8px;
-    background: var(--finder-side);
-    border-bottom: 1px solid var(--border);
-    overflow-x: auto;
-    flex: none;
+    display: flex; gap: 4px; padding: 7px 8px; background: var(--finder-side);
+    border-bottom: 1px solid var(--border); overflow-x: auto; flex: none;
   }
   .folder-pill {
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--text-secondary);
-    border-radius: 6px;
-    padding: 3px 8px;
-    font-size: 11.5px;
-    white-space: nowrap;
+    border: 1px solid transparent; background: transparent; color: var(--text-secondary);
+    border-radius: 6px; padding: 3px 8px; font-size: 11.5px; white-space: nowrap;
   }
   .folder-pill:hover { background: var(--bg-hover); color: var(--text-primary); }
-  .folder-pill.active {
-    background: var(--bg-card);
-    border-color: var(--border);
-    color: var(--text-primary);
-    font-weight: 600;
-  }
+  .folder-pill.active { background: var(--bg-card); border-color: var(--border); color: var(--text-primary); font-weight: 600; }
   .finder-path {
-    padding: 5px 10px;
-    font-size: 11px;
-    color: var(--text-muted);
-    border-bottom: 1px solid var(--border);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
+    padding: 5px 10px; font-size: 11px; color: var(--text-muted);
+    border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 6px;
   }
-  .finder-list {
-    flex: 1;
-    overflow: auto;
-    padding: 6px;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
+  .finder-list { flex: 1; overflow: auto; padding: 6px; display: flex; flex-direction: column; gap: 3px; }
   .f-item {
-    display: grid;
-    grid-template-columns: 22px minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 8px;
-    padding: 7px 8px;
-    border-radius: 6px;
-    border: 1px solid transparent;
-    cursor: pointer;
-    user-select: none;
+    display: grid; grid-template-columns: 22px minmax(0, 1fr) auto;
+    align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px;
+    border: 1px solid transparent; cursor: pointer; user-select: none;
   }
   .f-item:hover { background: var(--bg-hover); }
-  .f-item.selected {
-    background: var(--accent-soft);
-    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  }
+  .f-item.selected { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
   .f-icon { font-size: 16px; text-align: center; }
   .f-meta { min-width: 0; }
-  .f-name {
-    font-size: 12.5px;
-    font-weight: 500;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .f-sub {
-    font-size: 11px;
-    color: var(--text-secondary);
-    display: flex;
-    gap: 6px;
-    align-items: center;
-  }
+  .f-name { font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .f-sub { font-size: 11px; color: var(--text-secondary); display: flex; gap: 6px; align-items: center; }
   .tier-tag {
-    font-size: 10px;
-    padding: 0 5px;
-    border-radius: 4px;
-    border: 1px solid var(--border);
-    color: var(--text-secondary);
-    white-space: nowrap;
+    font-size: 10px; padding: 0 5px; border-radius: 4px;
+    border: 1px solid var(--border); color: var(--text-secondary); white-space: nowrap;
   }
   .tier-tag.s { color: var(--green); border-color: color-mix(in srgb, var(--green) 45%, transparent); background: var(--green-soft); }
   .tier-tag.t1 { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); }
   .tier-tag.t2 { color: var(--purple); border-color: color-mix(in srgb, var(--purple) 45%, transparent); background: var(--purple-soft); }
   .tier-tag.t3 { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); background: var(--amber-soft); }
+  .tier-tag.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); background: var(--red-soft); }
 
-  .f-actions {
-    display: flex;
-    gap: 4px;
-  }
   .mini-btn {
-    border: 1px solid var(--border);
-    background: var(--bg-card);
-    color: var(--text-primary);
-    border-radius: 5px;
-    padding: 2px 7px;
-    font-size: 11px;
-    white-space: nowrap;
+    border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary);
+    border-radius: 5px; padding: 2px 7px; font-size: 11px; white-space: nowrap;
   }
   .mini-btn:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
 
   .finder-footer {
-    padding: 8px 10px;
-    border-top: 1px solid var(--border);
-    background: var(--finder-side);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+    padding: 8px 10px; border-top: 1px solid var(--border); background: var(--finder-side);
+    display: flex; flex-direction: column; gap: 6px;
   }
   .dock-strip {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 6px 8px;
-    border-radius: 8px;
-    background: var(--bg-card);
-    border: 1px dashed var(--border-strong);
-    font-size: 11.5px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 8px; border-radius: 8px; background: var(--bg-card);
+    border: 1px dashed var(--border-strong); font-size: 11.5px;
   }
-  .dock-app {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-weight: 600;
-  }
-  .dock-dot {
-    width: 6px; height: 6px; border-radius: 50%;
-    background: var(--green);
-    display: inline-block;
-  }
+  .dock-app { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+  .dock-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); display: inline-block; }
   .dock-dot.off { background: var(--text-muted); opacity: 0.4; }
 
-  /* ── macOS Context Menu ── */
-  .ctx-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-    display: none;
-  }
+  .ctx-backdrop { position: fixed; inset: 0; z-index: 40; display: none; }
   .ctx-backdrop.open { display: block; }
-  .mac-menu {
-    position: fixed;
-    z-index: 50;
-    min-width: 215px;
-    padding: 5px;
-    border-radius: 8px;
-    background: var(--menu-bg);
-    border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow);
-    backdrop-filter: blur(14px);
-    font-size: 12.5px;
+  .mac-menu, .mac-submenu {
+    position: fixed; padding: 5px; border-radius: 8px;
+    background: var(--menu-bg); border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow); backdrop-filter: blur(14px); font-size: 12.5px;
   }
+  .mac-menu { z-index: 50; min-width: 215px; }
+  .mac-submenu { z-index: 55; min-width: 250px; }
   .mac-menu-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 5px 10px;
-    border-radius: 5px;
-    cursor: pointer;
-    user-select: none;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 5px 10px; border-radius: 5px; cursor: pointer; user-select: none;
   }
-  .mac-menu-item:hover, .mac-menu-item.hl {
-    background: var(--accent);
-    color: #fff;
-  }
-  .mac-menu-item.muted {
-    color: var(--text-muted);
-    cursor: default;
-  }
+  .mac-menu-item:hover, .mac-menu-item.hl { background: var(--accent); color: #fff; }
+  .mac-menu-item.muted { color: var(--text-muted); cursor: default; }
   .mac-menu-item.muted:hover { background: transparent; color: var(--text-muted); }
-  .mac-menu-sep {
-    height: 1px;
-    background: var(--border);
-    margin: 4px 6px;
-  }
-  .mac-menu-tag {
-    font-size: 10.5px;
-    opacity: 0.82;
-  }
-  .mac-submenu {
-    position: fixed;
-    z-index: 55;
-    min-width: 245px;
-    padding: 5px;
-    border-radius: 8px;
-    background: var(--menu-bg);
-    border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow);
-    backdrop-filter: blur(14px);
-    font-size: 12.5px;
-  }
-  .studio-highlight {
-    font-weight: 600;
-  }
+  .mac-menu-sep { height: 1px; background: var(--border); margin: 4px 6px; }
+  .mac-menu-tag { font-size: 10.5px; opacity: 0.82; }
+  .studio-highlight { font-weight: 600; }
 
-  /* ── Studio Workbench Window ── */
-  .studio-win {
-    transition: opacity 0.2s, transform 0.2s;
-  }
-  .studio-win.minimized {
-    opacity: 0.35;
-    filter: grayscale(0.5);
-  }
+  .studio-win { transition: opacity 0.2s, transform 0.2s; }
+  .studio-win.minimized { opacity: 0.35; filter: grayscale(0.5); }
   .studio-topbar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 10px;
-    background: var(--bg-titlebar);
-    border-bottom: 1px solid var(--border);
-    flex: none;
-    flex-wrap: wrap;
+    display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+    background: var(--bg-titlebar); border-bottom: 1px solid var(--border); flex: none; flex-wrap: wrap;
   }
   .ws-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 9px;
-    border-radius: 6px;
-    border: 1px solid var(--border);
-    background: var(--bg-card);
-    font-size: 12px;
-    color: var(--text-secondary);
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg-card); font-size: 12px; color: var(--text-secondary);
   }
   .ws-chip:hover { background: var(--bg-hover); color: var(--text-primary); }
-  .ws-chip.active {
-    background: var(--accent-soft);
-    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-    color: var(--text-primary);
-    font-weight: 600;
-  }
-  .ws-chip.remote.active {
-    background: var(--purple-soft);
-    border-color: color-mix(in srgb, var(--purple) 55%, transparent);
-  }
+  .ws-chip.active { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--text-primary); font-weight: 600; }
+  .ws-chip.remote.active { background: var(--purple-soft); border-color: color-mix(in srgb, var(--purple) 55%, transparent); }
 
-  .studio-body {
-    flex: 1;
-    min-height: 0;
-    display: grid;
-    grid-template-columns: 205px minmax(0, 1fr);
-    position: relative;
-  }
-  .studio-sidebar {
-    background: var(--bg-sidebar);
-    border-right: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-  }
+  .studio-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 205px minmax(0, 1fr); position: relative; }
+  .studio-sidebar { background: var(--bg-sidebar); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
   .sb-head {
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--border);
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-secondary);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+    padding: 8px 10px; border-bottom: 1px solid var(--border);
+    font-size: 11px; font-weight: 600; color: var(--text-secondary);
+    display: flex; align-items: center; justify-content: space-between;
   }
-  .sb-tree {
-    flex: 1;
-    overflow: auto;
-    padding: 6px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .sb-node {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 7px;
-    border-radius: 5px;
-    font-size: 12px;
-    color: var(--text-secondary);
-    cursor: pointer;
-  }
-  .sb-node:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .sb-tree { flex: 1; overflow: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+  .sb-node { display: flex; align-items: center; gap: 6px; padding: 4px 7px; border-radius: 5px; font-size: 12px; color: var(--text-secondary); }
   .sb-node.active { background: var(--accent-soft); color: var(--text-primary); font-weight: 500; }
-  .sb-empty {
-    padding: 12px 10px;
-    font-size: 11.5px;
-    color: var(--text-muted);
-    line-height: 1.6;
-  }
+  .sb-empty { padding: 12px 10px; font-size: 11.5px; color: var(--text-muted); line-height: 1.6; }
 
-  /* ── Workbench Tabs & Content ── */
-  .workbench {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    background: var(--bg-workbench);
-    position: relative;
-  }
+  .workbench { display: flex; flex-direction: column; min-height: 0; background: var(--bg-workbench); position: relative; }
   .tabbar {
-    display: flex;
-    align-items: stretch;
-    gap: 1px;
-    background: var(--bg-sidebar);
-    border-bottom: 1px solid var(--border);
-    overflow-x: auto;
-    flex: none;
-    min-height: 35px;
+    display: flex; align-items: stretch; gap: 1px;
+    background: var(--bg-sidebar); border-bottom: 1px solid var(--border);
+    overflow-x: auto; flex: none; min-height: 35px;
   }
   .tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 10px;
-    height: 35px;
-    background: var(--bg-tab-inactive);
-    color: var(--text-secondary);
-    border-right: 1px solid var(--border);
-    font-size: 12px;
-    white-space: nowrap;
-    cursor: pointer;
-    position: relative;
+    display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; height: 35px;
+    background: var(--bg-tab-inactive); color: var(--text-secondary);
+    border-right: 1px solid var(--border); font-size: 12px; white-space: nowrap; cursor: pointer;
   }
   .tab:hover { color: var(--text-primary); }
-  .tab.active {
-    background: var(--bg-tab-active);
-    color: var(--text-primary);
-    font-weight: 500;
-    box-shadow: inset 0 2px 0 var(--accent);
-  }
-  .tab.pulse {
-    animation: tabPulse 0.9s ease;
-  }
+  .tab.active { background: var(--bg-tab-active); color: var(--text-primary); font-weight: 500; box-shadow: inset 0 2px 0 var(--accent); }
+  .tab.pulse { animation: tabPulse 0.9s ease; }
   @keyframes tabPulse {
     0% { box-shadow: inset 0 0 0 2px var(--green), 0 0 0 3px var(--green-soft); }
     100% { box-shadow: inset 0 2px 0 var(--accent); }
   }
   .tab-ext-badge {
-    font-size: 10px;
-    padding: 0 4px;
-    border-radius: 4px;
-    background: var(--amber-soft);
-    color: var(--amber);
+    font-size: 10px; padding: 0 4px; border-radius: 4px;
+    background: var(--amber-soft); color: var(--amber);
     border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent);
   }
-  .dirty-dot {
-    width: 7px; height: 7px; border-radius: 50%;
-    background: var(--amber);
-    display: inline-block;
+  .tab-local-badge {
+    font-size: 10px; padding: 0 4px; border-radius: 4px;
+    background: var(--accent-soft); color: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   }
-  .tab-close {
-    border: none;
-    background: transparent;
-    color: var(--text-muted);
-    padding: 0 2px;
-    font-size: 13px;
-    line-height: 1;
-    border-radius: 3px;
-  }
+  .dirty-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); display: inline-block; }
+  .tab-close { border: none; background: transparent; color: var(--text-muted); padding: 0 2px; font-size: 13px; line-height: 1; border-radius: 3px; }
   .tab-close:hover { background: var(--bg-hover); color: var(--text-primary); }
 
-  /* ── External File Banner ── */
   .ext-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    flex-wrap: wrap;
-    padding: 7px 12px;
-    background: var(--amber-soft);
-    border-bottom: 1px solid color-mix(in srgb, var(--amber) 35%, transparent);
-    font-size: 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 7px 12px; background: var(--amber-soft);
+    border-bottom: 1px solid color-mix(in srgb, var(--amber) 35%, transparent); font-size: 12px;
   }
-  .ext-banner-text {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
+  .ext-banner.remote-local {
+    background: var(--accent-soft);
+    border-bottom-color: color-mix(in srgb, var(--accent) 40%, transparent);
   }
   .ext-banner code {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 11.5px;
-    background: rgba(0, 0, 0, 0.16);
-    padding: 1px 5px;
-    border-radius: 4px;
+    font-size: 11.5px; background: rgba(0, 0, 0, 0.16); padding: 1px 5px; border-radius: 4px;
   }
-  .ext-banner-actions {
-    display: flex;
-    gap: 6px;
-  }
+  .ext-banner-actions { display: flex; gap: 6px; }
   .btn-primary {
-    border: 1px solid var(--accent);
-    background: var(--accent);
-    color: #fff;
-    border-radius: 5px;
-    padding: 4px 10px;
-    font-size: 12px;
-    font-weight: 500;
+    border: 1px solid var(--accent); background: var(--accent); color: #fff;
+    border-radius: 5px; padding: 4px 10px; font-size: 12px; font-weight: 500;
   }
   .btn-primary:hover { filter: brightness(1.08); }
   .btn-ghost {
-    border: 1px solid var(--border-strong);
-    background: var(--bg-card);
-    color: var(--text-primary);
-    border-radius: 5px;
-    padding: 4px 10px;
-    font-size: 12px;
+    border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text-primary);
+    border-radius: 5px; padding: 4px 10px; font-size: 12px;
   }
   .btn-ghost:hover { background: var(--bg-hover); }
 
-  /* ── Editor / Preview Surface ── */
-  .surface {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: 18px 22px;
-  }
-  .md-doc {
-    max-width: 680px;
-  }
+  .surface { flex: 1; min-height: 0; overflow: auto; padding: 18px 22px; }
+  .md-doc { max-width: 680px; }
   .md-doc h2 { margin: 0 0 8px; font-size: 18px; }
   .md-doc p { margin: 0 0 10px; color: var(--text-secondary); }
   .md-textarea {
-    width: 100%;
-    min-height: 120px;
-    background: var(--bg-card);
-    color: var(--text-primary);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 10px 12px;
-    font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
-    resize: vertical;
+    width: 100%; min-height: 120px; background: var(--bg-card); color: var(--text-primary);
+    border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px;
+    font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical;
   }
-  .preview-box {
-    max-width: 660px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg-card);
-    padding: 18px;
-  }
-  .pdf-page {
-    background: #fff;
-    color: #222;
-    border-radius: 6px;
-    padding: 20px;
-    margin-top: 10px;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
-  }
+  .preview-box { max-width: 660px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card); padding: 18px; }
+  .pdf-page { background: #fff; color: #222; border-radius: 6px; padding: 20px; margin-top: 10px; box-shadow: 0 2px 10px rgba(0,0,0,.2); }
   .unsupported-card {
-    max-width: 520px;
-    margin: 24px auto;
-    padding: 22px;
-    border-radius: 10px;
-    border: 1px solid var(--border-strong);
-    background: var(--bg-card);
-    text-align: center;
+    max-width: 540px; margin: 20px auto; padding: 22px; border-radius: 10px;
+    border: 1px solid var(--border-strong); background: var(--bg-card); text-align: center;
   }
   .unsupported-card h3 { margin: 8px 0 6px; font-size: 16px; }
   .unsupported-card p { margin: 0 0 12px; color: var(--text-secondary); font-size: 12.5px; }
   .unsupported-meta {
-    font-size: 11.5px;
-    color: var(--text-muted);
-    background: var(--bg-workbench);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 7px 10px;
-    margin-bottom: 14px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    word-break: break-all;
+    font-size: 11.5px; color: var(--text-muted); background: var(--bg-workbench);
+    border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; margin-bottom: 14px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all;
   }
-  .unsupported-actions {
-    display: flex;
-    justify-content: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
+  .unsupported-actions { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
   .loop-warn {
-    margin-top: 12px;
-    padding: 10px 12px;
-    border-radius: 6px;
-    background: var(--red-soft);
-    border: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
-    color: var(--text-primary);
-    font-size: 12px;
-    text-align: left;
+    margin-top: 12px; padding: 10px 12px; border-radius: 6px;
+    background: var(--red-soft); border: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
+    color: var(--text-primary); font-size: 12px; text-align: left;
   }
 
-  /* ── Cold Start Overlay ── */
+  /* Save Confirm Dialog (ADR 0082 file-write) */
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 70; background: rgba(0,0,0,0.52);
+    display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-card {
+    width: 460px; max-width: 100%; border-radius: 10px;
+    background: var(--bg-shell); border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow); padding: 18px 20px;
+  }
+  .modal-card h3 { margin: 0 0 8px; font-size: 15px; }
+  .modal-card p { margin: 0 0 10px; font-size: 12.5px; color: var(--text-secondary); }
+  .modal-path {
+    padding: 8px 10px; border-radius: 6px; background: var(--bg-card);
+    border: 1px solid var(--border); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px; word-break: break-all; margin-bottom: 12px;
+  }
+  .modal-check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-primary); margin-bottom: 14px; cursor: pointer; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
   .cold-overlay {
-    position: absolute;
-    inset: 36px 0 0 0;
-    background: var(--bg-shell);
-    z-index: 20;
-    display: none;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 24px;
-    text-align: center;
+    position: absolute; inset: 36px 0 0 0; background: var(--bg-shell); z-index: 20;
+    display: none; flex-direction: column; align-items: center; justify-content: center;
+    padding: 24px; text-align: center;
   }
   .cold-overlay.show { display: flex; }
-  .boot-steps {
-    margin-top: 16px;
-    width: 440px;
-    max-width: 100%;
-    text-align: left;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .boot-step {
-    padding: 7px 10px;
-    border-radius: 6px;
-    border: 1px solid var(--border);
-    background: var(--bg-card);
-    font-size: 12px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
+  .boot-steps { margin-top: 16px; width: 470px; max-width: 100%; text-align: left; display: flex; flex-direction: column; gap: 6px; }
+  .boot-step { padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-card); font-size: 12px; }
   .boot-step.done { border-color: color-mix(in srgb, var(--green) 50%, transparent); }
   .boot-step.running { border-color: var(--accent); background: var(--accent-soft); }
 
-  /* ── Toast inside Studio ── */
-  .toast-wrap {
-    position: absolute;
-    top: 46px;
-    right: 14px;
-    z-index: 30;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    max-width: 430px;
-  }
+  .toast-wrap { position: absolute; top: 46px; right: 14px; z-index: 30; display: flex; flex-direction: column; gap: 8px; max-width: 440px; }
   .toast {
-    padding: 9px 12px;
-    border-radius: 8px;
-    background: var(--bg-card);
-    border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow);
-    font-size: 12px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
+    padding: 9px 12px; border-radius: 8px; background: var(--bg-card);
+    border: 1px solid var(--border-strong); box-shadow: var(--shadow);
+    font-size: 12px; display: flex; align-items: center; gap: 10px;
   }
   .toast.info { border-left: 3px solid var(--accent); }
   .toast.ok { border-left: 3px solid var(--green); }
   .toast.warn { border-left: 3px solid var(--amber); }
 
-  /* ── Status Bar + Trace Drawer ── */
   .statusbar {
-    height: 24px;
-    padding: 0 12px;
-    background: var(--statusbar);
-    color: #fff;
-    font-size: 11.5px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    flex: none;
+    height: 24px; padding: 0 12px; background: var(--statusbar); color: #fff;
+    font-size: 11.5px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none;
   }
   .trace-bar {
-    flex: none;
-    background: var(--bg-shell);
-    border-top: 1px solid var(--border);
-    padding: 6px 12px;
-    font-size: 11.5px;
-    max-height: 104px;
-    overflow: auto;
+    flex: none; background: var(--bg-shell); border-top: 1px solid var(--border);
+    padding: 6px 12px; font-size: 11.5px; max-height: 108px; overflow: auto;
   }
-  .trace-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 4px;
-    color: var(--text-secondary);
-    font-weight: 600;
-  }
-  .trace-line {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 11px;
-    color: var(--text-secondary);
-    line-height: 1.55;
-  }
+  .trace-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; color: var(--text-secondary); font-weight: 600; }
+  .trace-line { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--text-secondary); line-height: 1.55; }
   .trace-line b { color: var(--text-primary); }
   .trace-line .ok { color: var(--green); }
   .trace-line .warn { color: var(--amber); }
@@ -829,41 +387,40 @@
 </head>
 <body>
 
-  <!-- 顶部原型控制条 -->
   <div class="proto-bar">
-    <span class="proto-badge">● 交互原型 · macOS 打开方式</span>
+    <span class="proto-badge">● 交互原型 · macOS 打开方式（对齐共用规则 & ADR 0082）</span>
     <div class="proto-scenes" id="sceneBtns">
       <button class="scene-btn active" data-scene="finder">1. Finder 右键菜单</button>
       <button class="scene-btn" data-scene="cold">2. 冷启动打开项目内文件</button>
-      <button class="scene-btn" data-scene="switch">3. 跨项目 / 我的空间切换</button>
-      <button class="scene-btn" data-scene="external">4. 打开项目外文件</button>
-      <button class="scene-btn" data-scene="dedup">5. 同文件已打开聚焦</button>
-      <button class="scene-btn" data-scene="unsupported">6. 不支持类型 & 防循环</button>
+      <button class="scene-btn" data-scene="switch">3. 跨项目 / 我的空间</button>
+      <button class="scene-btn" data-scene="external">4. 项目外文件 + 保存确认</button>
+      <button class="scene-btn" data-scene="remote">5. 远程项目下打开本机文件</button>
+      <button class="scene-btn" data-scene="dedup">6. 同文件聚焦</button>
+      <button class="scene-btn" data-scene="unsupported">7. 不支持 & 禁区</button>
     </div>
     <div class="proto-opts">
-      <label>项目外落点(D1)：
-        <select id="externalPolicy">
-          <option value="temp">★ 当前工作台临时标签（推荐）</option>
-          <option value="unarchived">备选：一律切到「未归档」</option>
+      <label>远程项目下(Q1)：
+        <select id="remotePolicy">
+          <option value="stay">★ 留在远程工作台（带「本机」标识）</option>
+          <option value="unarchived">备选：切到「未归档」</option>
         </select>
       </label>
-      <button class="icon-btn" id="themeBtn" title="切换深色/浅色主题">浅色</button>
+      <button class="icon-btn" id="themeBtn">浅色</button>
     </div>
   </div>
 
-  <!-- 主舞台：左侧 Finder + 右侧 CCLink Studio -->
   <div class="stage">
-    <!-- 左侧：macOS Finder 模拟 -->
+    <!-- 左侧：macOS Finder -->
     <section class="mac-win" aria-label="macOS Finder">
       <div class="mac-titlebar">
         <div class="traffic"><span class="t-red"></span><span class="t-yel"></span><span class="t-grn"></span></div>
-        <div class="mac-title">Finder <span class="mac-title-sub" id="finderSub">· 右键或点「打开方式」</span></div>
+        <div class="mac-title">Finder <span class="mac-title-sub">· 右键或点「打开方式」</span></div>
         <div class="spacer"></div>
-        <button class="mini-btn" id="multiColdBtn" title="模拟冷启动多选打开">多选 3 文件冷启</button>
+        <button class="mini-btn" id="multiColdBtn">多选 3 文件冷启</button>
       </div>
       <div class="finder-body">
-        <div class="finder-tip" id="finderTip">
-          <span>在任意文件上 <b>右键</b>（或点右侧「打开方式」）查看候选列表</span>
+        <div class="finder-tip">
+          <span>在任意文件上 <b>右键</b>（或点「打开方式」）模拟 macOS <code>open-file</code></span>
         </div>
         <div class="finder-folders" id="folderTabs"></div>
         <div class="finder-path">
@@ -873,19 +430,16 @@
         <div class="finder-list" id="finderList"></div>
         <div class="finder-footer">
           <div class="dock-strip">
-            <span class="dock-app">
-              <span class="dock-dot" id="dockDot"></span>
-              Dock · CCLink Studio
-            </span>
+            <span class="dock-app"><span class="dock-dot" id="dockDot"></span> Dock · CCLink Studio</span>
             <div style="display:flex;gap:5px;">
               <button class="mini-btn" id="togglePowerBtn">模拟退出 (⌘Q)</button>
               <button class="mini-btn" id="toggleMinBtn">最小化</button>
             </div>
           </div>
           <div style="font-size:11px;color:var(--text-muted);display:flex;justify-content:space-between;align-items:center;">
-            <span>所有声明类型均为 <code>Alternate</code>，绝不抢占系统默认</span>
+            <span>全部 <code>Alternate</code> 不抢默认 · 重启自动恢复外部标签</span>
             <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
-              <input type="checkbox" id="simulateDefaultChk" /> 模拟 Studio 为默认
+              <input type="checkbox" id="simulateDefaultChk" /> 模拟设为默认
             </label>
           </div>
         </div>
@@ -898,13 +452,11 @@
         <div class="traffic"><span class="t-red"></span><span class="t-yel"></span><span class="t-grn"></span></div>
         <div class="mac-title">CCLink Studio <span class="mac-title-sub" id="studioStateLabel">· 运行中</span></div>
         <div class="spacer"></div>
-        <button class="mini-btn" id="detachedBtn" title="演示文件在独立窗口时的聚焦">独立窗口演示</button>
+        <button class="mini-btn" id="detachedBtn">独立窗口聚焦</button>
       </div>
 
-      <!-- 工作空间项目条 -->
       <div class="studio-topbar" id="wsStrip"></div>
 
-      <!-- 侧栏 + 工作区 -->
       <div class="studio-body">
         <aside class="studio-sidebar">
           <div class="sb-head">
@@ -920,132 +472,98 @@
           <div class="surface" id="surface"></div>
         </main>
 
-        <!-- Toast 浮层 -->
         <div class="toast-wrap" id="toastWrap"></div>
       </div>
 
-      <!-- 冷启动遮罩 -->
       <div class="cold-overlay" id="coldOverlay">
         <div style="font-size:28px;">⚡</div>
         <h3 style="margin:6px 0 4px;" id="coldTitle">CCLink Studio 未运行</h3>
-        <p style="margin:0;color:var(--text-secondary);font-size:12.5px;" id="coldDesc">
-          上次退出时停留在「项目 A」。请在左侧 Finder 用 CCLink Studio 打开「项目 B」的文件，观察一步冷启动过程。
-        </p>
+        <p style="margin:0;color:var(--text-secondary);font-size:12.5px;" id="coldDesc"></p>
         <div class="boot-steps" id="bootSteps"></div>
       </div>
 
       <div class="statusbar">
-        <span id="statusLeft">工作空间：项目 A · 复用 fileTabDraft + openTab</span>
-        <span id="statusRight">免登录本地可用 · 单文件授权就绪</span>
+        <span id="statusLeft">当前工作空间：项目 A · 复用 ADR 0082 machine-browse</span>
+        <span id="statusRight">外部标签落盘：userData/workspace-state.json（不污染项目目录）</span>
       </div>
     </section>
   </div>
 
-  <!-- 底部事件链路追踪 -->
+  <!-- 底部事件追踪 -->
   <div class="trace-bar">
     <div class="trace-head">
-      <span>主进程 → 渲染进程调用链实时追踪（验证同一套实现与边界约束）</span>
+      <span>主进程 → 渲染进程统一调用链追踪（ADR 0082 machine-browse / file-write / fileTabDraft / openTab）</span>
       <button class="mini-btn" id="clearTraceBtn">清空</button>
     </div>
     <div id="traceList"></div>
   </div>
 
-  <!-- Finder 右键菜单容器 -->
+  <!-- Finder 右键菜单 -->
   <div class="ctx-backdrop" id="ctxBackdrop"></div>
   <div class="mac-menu" id="ctxMenu" style="display:none;"></div>
   <div class="mac-submenu" id="ctxSubmenu" style="display:none;"></div>
 
+  <!-- 主进程项目外写入确认模态框（三入口统一规则） -->
+  <div class="modal-backdrop" id="saveModal">
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <h3>确认写入工作区外文件</h3>
+      <p>此文件位于当前本地工作空间之外，保存将直接修改磁盘上的以下文件（由主进程签发 <code>file-write</code>）：</p>
+      <div class="modal-path" id="saveModalPath"></div>
+      <label class="modal-check">
+        <input type="checkbox" id="saveDontAskChk" />
+        <span>本次打开期间不再询问此文件（关闭标签或重启 Studio 后重置）</span>
+      </label>
+      <div class="modal-actions">
+        <button class="btn-ghost" id="saveCancelBtn">取消</button>
+        <button class="btn-primary" id="saveConfirmBtn">确认写入磁盘</button>
+      </div>
+    </div>
+  </div>
+
 <script>
 (() => {
   const WORKSPACES = {
-    'proj-a': {
-      id: 'proj-a',
-      name: '项目 A',
-      kind: 'local',
-      path: '~/Projects/project-a',
-      files: ['notes.md', 'src/app.ts', 'design.png'],
-    },
-    'proj-b': {
-      id: 'proj-b',
-      name: '项目 B',
-      kind: 'local',
-      path: '~/Projects/project-b',
-      files: ['README.md', '架构图.png', '规格书.pdf', 'power.kicad_sch'],
-    },
-    'personal': {
-      id: 'personal',
-      name: '我的空间',
-      kind: 'local',
-      path: '~/CCLink Studio/我的空间',
-      files: ['2026-12-21.md', '阅读摘录.md'],
-    },
-    'remote': {
-      id: 'remote',
-      name: 'CodexHost · 远端服务',
-      kind: 'remote',
-      path: 'codexhost://studio-box/srv',
-      files: ['server.ts (远端只读)', 'README.md (远端只读)'],
-    },
-    'unarchived': {
-      id: 'unarchived',
-      name: '未归档',
-      kind: 'global',
-      path: null,
-      files: [],
-    },
+    'proj-a': { id: 'proj-a', name: '项目 A', kind: 'local', path: '~/Projects/project-a', files: ['notes.md', 'src/app.ts', 'design.png'] },
+    'proj-b': { id: 'proj-b', name: '项目 B', kind: 'local', path: '~/Projects/project-b', files: ['README.md', '架构图.png', '规格书.pdf', 'power.kicad_sch'] },
+    'personal': { id: 'personal', name: '我的空间', kind: 'local', path: '~/CCLink Studio/我的空间', files: ['2026-12-21.md', '阅读摘录.md'] },
+    'remote': { id: 'remote', name: 'CodexHost · 远端服务', kind: 'remote', path: 'codexhost://studio-box/srv', files: ['server.ts (远端只读)', 'README.md (远端只读)'] },
+    'unarchived': { id: 'unarchived', name: '未归档', kind: 'global', path: null, files: [] },
   };
 
   const FINDER_FOLDERS = [
     {
-      id: 'f-proj-b',
-      label: '项目 B',
-      path: '~/Projects/project-b',
-      scope: '已登记项目',
-      wsId: 'proj-b',
+      id: 'f-proj-b', label: '项目 B', path: '~/Projects/project-b', scope: '已登记项目',
       files: [
-        { name: 'README.md', path: '~/Projects/project-b/README.md', ext: '.md', tier: 'S 级', tierCls: 's', icon: '📝', defaultApp: 'Typora', declared: true, role: 'Editor', view: 'markdown', body: '# 项目 B · 需求文档\n\n从 Finder 打开项目内 Markdown，直接进入 S 级所见即所得编辑器。' },
-        { name: '架构图.png', path: '~/Projects/project-b/架构图.png', ext: '.png', tier: '一级', tierCls: 't1', icon: '🖼️', defaultApp: '预览', declared: true, role: 'Viewer', view: 'image' },
-        { name: '规格书.pdf', path: '~/Projects/project-b/规格书.pdf', ext: '.pdf', tier: '一级', tierCls: 't1', icon: '📄', defaultApp: '预览', declared: true, role: 'Viewer', view: 'pdf' },
-        { name: 'power.kicad_sch', path: '~/Projects/project-b/power.kicad_sch', ext: '.kicad_sch', tier: '二级', tierCls: 't2', icon: '⚡', defaultApp: 'KiCad', declared: true, role: 'Editor', view: 'kicad' },
+        { name: 'README.md', path: '~/Projects/project-b/README.md', tier: 'S 级', tierCls: 's', icon: '📝', defaultApp: 'Typora', declared: true, role: 'Editor', view: 'markdown', body: '# 项目 B · 需求文档\n\n命中已登记项目，走普通项目内标签，直接保存无外部确认框。' },
+        { name: '架构图.png', path: '~/Projects/project-b/架构图.png', tier: '一级', tierCls: 't1', icon: '🖼️', defaultApp: '预览', declared: true, role: 'Viewer', view: 'image' },
+        { name: '规格书.pdf', path: '~/Projects/project-b/规格书.pdf', tier: '一级', tierCls: 't1', icon: '📄', defaultApp: '预览', declared: true, role: 'Viewer', view: 'pdf' },
+        { name: 'power.kicad_sch', path: '~/Projects/project-b/power.kicad_sch', tier: '二级', tierCls: 't2', icon: '⚡', defaultApp: 'KiCad', declared: true, role: 'Editor', view: 'kicad' },
       ],
     },
     {
-      id: 'f-personal',
-      label: '我的空间',
-      path: '~/CCLink Studio/我的空间',
-      scope: '固定入口',
-      wsId: 'personal',
+      id: 'f-personal', label: '我的空间', path: '~/CCLink Studio/我的空间', scope: '固定入口',
       files: [
-        { name: '2026-12-21.md', path: '~/CCLink Studio/我的空间/2026-12-21.md', ext: '.md', tier: 'S 级', tierCls: 's', icon: '📓', defaultApp: 'TextEdit', declared: true, role: 'Editor', view: 'markdown', body: '# 2026-12-21 日记\n\n「我的空间」与普通项目共用同一套工作空间切换和恢复机制。' },
+        { name: '2026-12-21.md', path: '~/CCLink Studio/我的空间/2026-12-21.md', tier: 'S 级', tierCls: 's', icon: '📓', defaultApp: 'TextEdit', declared: true, role: 'Editor', view: 'markdown', body: '# 2026-12-21 日记\n\n「我的空间」与普通项目共用同一套工作空间切换和恢复机制。' },
       ],
     },
     {
-      id: 'f-downloads',
-      label: 'Downloads (项目外)',
-      path: '~/Downloads',
-      scope: '未登记目录',
-      wsId: null,
+      id: 'f-downloads', label: 'Downloads (工作区外)', path: '~/Downloads', scope: '未登记目录',
       files: [
-        { name: '合同草案.md', path: '~/Downloads/合同草案.md', ext: '.md', tier: 'S 级', tierCls: 's', icon: '📝', defaultApp: 'TextEdit', declared: true, role: 'Editor', view: 'markdown', body: '# 合作协议草案（外部文件）\n\n此文件位于 ~/Downloads，不属于任何已登记项目。\n你可以直接编辑保存，不会向 ~/Downloads 写入 .cclink-studio。' },
-        { name: '产品手册.pdf', path: '~/Downloads/产品手册.pdf', ext: '.pdf', tier: '一级', tierCls: 't1', icon: '📄', defaultApp: '预览', declared: true, role: 'Viewer', view: 'pdf' },
-        { name: '季度汇总.docx', path: '~/Downloads/季度汇总.docx', ext: '.docx', tier: '一级只读', tierCls: 't1', icon: '📘', defaultApp: 'Microsoft Word', declared: true, role: 'Viewer', view: 'docx' },
+        { name: '合同草案.md', path: '~/Downloads/合同草案.md', tier: 'S 级', tierCls: 's', icon: '📝', defaultApp: 'TextEdit', declared: true, role: 'Editor', view: 'markdown', body: '# 合作协议草案（工作区外本机文件）\n\n读取走 ADR 0082 machine-browse（含同级 合同草案.assets/ 配图）。\n试着修改并点「保存 (⌘S)」体验含完整路径的写入确认框！\n再点左侧「模拟退出」并重新启动，观察该外部标签直接恢复且写入确认重置。' },
+        { name: '产品手册.pdf', path: '~/Downloads/产品手册.pdf', tier: '一级', tierCls: 't1', icon: '📄', defaultApp: '预览', declared: true, role: 'Viewer', view: 'pdf' },
+        { name: '发布任务.work.md', path: '~/Downloads/发布任务.work.md', tier: '工作区外降级', tierCls: 't2', icon: '📝', defaultApp: 'Typora', declared: true, role: 'Editor', view: 'work-degraded', body: '# 发布任务（工作区外 .work.md）\n\n因不在任何已登记项目中，三入口统一降级为普通 Markdown 编辑器，不强行创建工作模式绑定。' },
       ],
     },
     {
-      id: 'f-unsupported',
-      label: '桌面 (三级不支持)',
-      path: '~/Desktop',
-      scope: '未登记目录',
-      wsId: null,
+      id: 'f-unsupported', label: '不支持 & userData 禁区', path: '~/Desktop', scope: '边界测试',
       files: [
-        { name: '季度提案.pages', path: '~/Desktop/季度提案.pages', ext: '.pages', tier: '三级降级', tierCls: 't3', icon: '📙', defaultApp: 'Pages 文稿', declared: false, role: null, view: 'unsupported', reason: 'Apple iWork 文件当前不内置解析器。请用系统应用打开，或导出为 docx/xlsx/pptx 后再预览。', size: '4.2 MB' },
-        { name: 'Install-Tool.dmg', path: '~/Desktop/Install-Tool.dmg', ext: '.dmg', tier: '三级降级', tierCls: 't3', icon: '💿', defaultApp: '磁盘映像挂载器', declared: false, role: null, view: 'unsupported', reason: '安装包/磁盘映像（.dmg）不做内置解析，已阻止以文本打开。', size: '128.4 MB' },
-        { name: '素材归档.zip', path: '~/Desktop/素材归档.zip', ext: '.zip', tier: '二级不声明', tierCls: 't3', icon: '🗜️', defaultApp: '归档实用工具', declared: false, role: null, view: 'unsupported', reason: '压缩包不做内置预览。请在 Finder 中解压，或将所在文件夹作为项目打开后使用文件树右键解压。', size: '24.6 MB' },
+        { name: '季度提案.pages', path: '~/Desktop/季度提案.pages', tier: '三级降级', tierCls: 't3', icon: '📙', defaultApp: 'Pages 文稿', declared: false, role: null, view: 'unsupported', reason: 'Apple iWork 文件当前不内置解析器。请用系统应用打开，或导出为 docx/xlsx/pptx 后再预览。', size: '4.2 MB' },
+        { name: 'Install-Tool.dmg', path: '~/Desktop/Install-Tool.dmg', tier: '三级降级', tierCls: 't3', icon: '💿', defaultApp: '磁盘映像挂载器', declared: false, role: null, view: 'unsupported', reason: '安装包/磁盘映像（.dmg）不做内置解析，已阻止以文本打开。', size: '128.4 MB' },
+        { name: 'session.json (userData 禁区)', path: '~/Library/Application Support/CCLink Studio/session.json', tier: 'protectedRoots', tierCls: 'danger', icon: '🔒', defaultApp: 'TextEdit', declared: true, role: 'Editor', view: 'protected', reason: '此路径位于 Studio 自身数据目录（userData / protectedRoots），按 ADR 0082 与 NO_SYSTEM_KEYCHAIN 规则禁止读取或打开（含符号链接绕道拦截）。' },
       ],
     },
   ];
 
-  // App simulation state
   const state = {
     running: true,
     minimized: false,
@@ -1053,33 +571,25 @@
     lastWsBeforeQuit: 'proj-a',
     activeFolder: 'f-proj-b',
     selectedFilePath: null,
-    externalPolicy: 'temp',
+    remotePolicy: 'stay',
     simulateStudioAsDefault: false,
     detachedFilePath: null,
-    // Per-workspace saved tabs
+    // In-memory write confirmation exemptions (cleared on tab close or app restart!)
+    writeExemptTabs: new Set(),
+    pendingSaveTab: null,
     tabsByWs: {
       'proj-a': [
-        { id: 't-a1', title: 'notes.md', icon: '📝', path: '~/Projects/project-a/notes.md', view: 'markdown', dirty: true, external: false, body: '# 项目 A · 正在编辑的草稿\n\n这里有未保存的改动（●），切走或打开外部文件都不能丢失！' },
-        { id: 't-a2', title: 'app.ts', icon: '🧩', path: '~/Projects/project-a/src/app.ts', view: 'code', dirty: false, external: false },
+        { id: 't-a1', title: 'notes.md', icon: '📝', path: '~/Projects/project-a/notes.md', view: 'markdown', dirty: true, localExternal: false, body: '# 项目 A · 正在编辑的草稿\n\n未保存修改（●）在切换项目、打开外部文件或重复聚焦时都绝不丢失。' },
+        { id: 't-a2', title: 'app.ts', icon: '🧩', path: '~/Projects/project-a/src/app.ts', view: 'code', dirty: false, localExternal: false },
       ],
       'proj-b': [
-        { id: 't-b1', title: 'README.md', icon: '📝', path: '~/Projects/project-b/README.md', view: 'markdown', dirty: false, external: false, body: '# 项目 B · 需求文档\n\n从 Finder 打开项目内 Markdown，直接进入 S 级所见即所得编辑器。' },
+        { id: 't-b1', title: 'README.md', icon: '📝', path: '~/Projects/project-b/README.md', view: 'markdown', dirty: false, localExternal: false, body: '# 项目 B · 需求文档\n\n命中已登记项目，走普通项目内标签。' },
       ],
-      'personal': [
-        { id: 't-p1', title: '主页', icon: '🏠', path: null, view: 'home', dirty: false, external: false },
-      ],
-      'remote': [
-        { id: 't-r1', title: 'server.ts', icon: '☁️', path: 'codexhost://studio-box/srv/server.ts', view: 'remote', dirty: false, external: false },
-      ],
+      'personal': [{ id: 't-p1', title: '主页', icon: '🏠', path: null, view: 'home', dirty: false, localExternal: false }],
+      'remote': [{ id: 't-r1', title: 'server.ts', icon: '☁️', path: 'codexhost://studio-box/srv/server.ts', view: 'remote', dirty: false, localExternal: false }],
       'unarchived': [],
     },
-    activeTabByWs: {
-      'proj-a': 't-a1',
-      'proj-b': 't-b1',
-      'personal': 't-p1',
-      'remote': 't-r1',
-      'unarchived': null,
-    },
+    activeTabByWs: { 'proj-a': 't-a1', 'proj-b': 't-b1', 'personal': 't-p1', 'remote': 't-r1', 'unarchived': null },
     registeredPaths: new Set(['~/Projects/project-a', '~/Projects/project-b', '~/CCLink Studio/我的空间']),
     loopWarningTabId: null,
     pulseTabId: null,
@@ -1090,13 +600,12 @@
 
   function logTrace(text, cls = '') {
     const list = $('traceList');
-    const now = new Date();
-    const ts = now.toTimeString().slice(0, 8);
+    const ts = new Date().toTimeString().slice(0, 8);
     const div = document.createElement('div');
     div.className = 'trace-line';
     div.innerHTML = `<span style="opacity:.65">[${ts}]</span> <span class="${cls}">${text}</span>`;
     list.prepend(div);
-    while (list.children.length > 18) list.removeChild(list.lastChild);
+    while (list.children.length > 20) list.removeChild(list.lastChild);
   }
 
   function showToast(html, kind = 'info', action = null) {
@@ -1108,10 +617,7 @@
       const btn = document.createElement('button');
       btn.className = 'mini-btn';
       btn.textContent = action.label;
-      btn.onclick = () => {
-        action.onClick();
-        el.remove();
-      };
+      btn.onclick = () => { action.onClick(); el.remove(); };
       el.appendChild(btn);
     }
     wrap.appendChild(el);
@@ -1119,7 +625,6 @@
   }
 
   function matchWorkspaceByPath(filePath) {
-    // Longest prefix match among registered local workspaces only (remote never participates)
     let hit = null;
     for (const ws of Object.values(WORKSPACES)) {
       if (ws.kind !== 'local' || !ws.path) continue;
@@ -1146,14 +651,14 @@
   function runColdStart(files, sourceLabel) {
     const first = files[0];
     const matched = matchWorkspaceByPath(first.path);
-    const targetWsName = matched ? matched.name : (state.externalPolicy === 'unarchived' ? '未归档' : WORKSPACES[state.lastWsBeforeQuit].name);
+    const targetWsName = matched ? matched.name : WORKSPACES[state.lastWsBeforeQuit].name;
     const steps = [
       `1. 主进程同步捕获 macOS open-file（${files.length} 个文件，80ms 合并批次）`,
-      `2. 加载固定空间与本地项目索引 → realpath 归属判定：${matched ? `命中「${matched.name}」` : '项目外文件'}`,
+      `2. 加载固定空间与项目索引 → realpath 判定：${matched ? `命中「${matched.name}」` : '工作区外本机文件'}`,
       matched
         ? `3. 覆盖启动目标为「${matched.name}」（跳过恢复上次「${WORKSPACES[state.lastWsBeforeQuit].name}」，零闪烁）`
-        : `3. 正常恢复工作空间「${targetWsName}」并签发单文件临时授权`,
-      `4. 渲染进程握手就绪 → 复用 fileTabDraft + openTab 打开并聚焦`,
+        : `3. 恢复「${targetWsName}」及其已有本机外部标签（ADR 0082 machine-browse 无需重授权）`,
+      `4. 渲染进程握手就绪 → 统一走 fileTabDraft + openTab 打开并聚焦`,
     ];
 
     $('coldTitle').textContent = 'CCLink Studio 冷启动中…';
@@ -1162,13 +667,10 @@
     box.innerHTML = '';
     steps.forEach((s, i) => {
       const d = document.createElement('div');
-      d.className = 'boot-step';
-      d.id = `bs-${i}`;
-      d.textContent = s;
+      d.className = 'boot-step'; d.id = `bs-${i}`; d.textContent = s;
       box.appendChild(d);
     });
-
-    logTrace(`<b>冷启动</b> ${sourceLabel} → 入队 ${files.length} 个文件，跳过旧工作区直达「${targetWsName}」`, 'ok');
+    logTrace(`<b>冷启动</b> ${sourceLabel} → 入队 ${files.length} 个文件，目标「${targetWsName}」`, 'ok');
 
     let idx = 0;
     const tick = () => {
@@ -1176,10 +678,11 @@
       if (idx < steps.length) {
         $(`bs-${idx}`).className = 'boot-step running';
         idx += 1;
-        setTimeout(tick, 420);
+        setTimeout(tick, 390);
       } else {
         state.running = true;
         state.minimized = false;
+        state.writeExemptTabs.clear();
         processOpenBatch(files, `${sourceLabel}（冷启动）`, true);
       }
     };
@@ -1190,26 +693,26 @@
     const prevWsId = state.activeWs;
     const prevWs = WORKSPACES[prevWsId];
 
-    // Determine single anchor workspace for the batch
+    // ProtectedRoots check (ADR 0082 fixed exception)
+    const protectedFile = files.find((f) => f.view === 'protected');
+    if (protectedFile) {
+      logTrace(`<b>ADR 0082 protectedRoots 拦截</b> realpath 命中 Studio 自身 userData：「${protectedFile.path}」，禁止读取/打开`, 'warn');
+    }
+
     let anchorWsId = prevWsId;
     const firstMatched = files.map((f) => matchWorkspaceByPath(f.path)).find(Boolean);
 
     if (firstMatched) {
-      anchorWsId = firstMatched.id;
+      anchorWsId = firstMatched.id; // Finder switchToMatchedWorkspace = true
+    } else if (prevWs.kind === 'remote' && state.remotePolicy === 'unarchived') {
+      anchorWsId = 'unarchived';
     } else {
-      // All external files
-      if (prevWs.kind === 'remote') {
-        anchorWsId = 'unarchived';
-      } else if (state.externalPolicy === 'unarchived') {
-        anchorWsId = 'unarchived';
-      } else {
-        anchorWsId = fromCold ? state.lastWsBeforeQuit : prevWsId;
-      }
+      anchorWsId = fromCold ? state.lastWsBeforeQuit : prevWsId;
     }
 
     const switched = anchorWsId !== prevWsId && !fromCold;
     if (switched) {
-      logTrace(`<b>workspace-transition</b> 保护「${prevWs.name}」现场（草稿/Tab 不丢失）→ 切换到「${WORKSPACES[anchorWsId].name}」`, 'ok');
+      logTrace(`<b>workspace-transition</b> 保存「${prevWs.name}」现场 → 切换到「${WORKSPACES[anchorWsId].name}」（switchToMatchedWorkspace=true）`, 'ok');
     }
     state.activeWs = anchorWsId;
 
@@ -1217,7 +720,6 @@
     let firstTabId = null;
 
     files.forEach((file) => {
-      // Detached window check
       if (state.detachedFilePath === file.path) {
         logTrace(`<b>activateOrFocusTab</b> 命中分离独立窗口：直接前置聚焦「${file.name}」，不重复打开`, 'ok');
         showToast(`已在独立窗口聚焦 <b>${file.name}</b>（未重复打开）`, 'ok');
@@ -1225,7 +727,7 @@
       }
 
       const fileWs = matchWorkspaceByPath(file.path);
-      const isExternalToAnchor = !fileWs || fileWs.id !== anchorWsId;
+      const isExternal = !fileWs || fileWs.id !== anchorWsId;
       const list = state.tabsByWs[anchorWsId];
       const existing = list.find((t) => t.path === file.path);
 
@@ -1233,29 +735,30 @@
         state.activeTabByWs[anchorWsId] = existing.id;
         state.pulseTabId = existing.id;
         if (!firstTabId) firstTabId = existing.id;
-        logTrace(`<b>openTab 去重命中</b> realpath 匹配已有标签「${file.name}」${existing.dirty ? '（保留未保存修改 ●）' : ''} → 仅聚焦`, 'ok');
+        logTrace(`<b>openTab 去重命中</b> realpath 匹配「${file.name}」${existing.dirty ? '（保留未保存修改 ●）' : ''} → 仅聚焦`, 'ok');
         showToast(`已聚焦已打开的 <b>${file.name}</b>${existing.dirty ? '（未保存修改已保留）' : ''}`, 'ok');
       } else {
         const id = `t-${++tabSeq}`;
-        const tab = {
+        list.push({
           id,
           title: file.name,
           icon: file.icon,
           path: file.path,
           view: file.view,
           dirty: false,
-          external: isExternalToAnchor,
+          localExternal: isExternal,
           externalOwnerName: fileWs ? fileWs.name : null,
           body: file.body || '',
           reason: file.reason || '',
           size: file.size || '1.2 MB',
-        };
-        list.push(tab);
+        });
         if (!firstTabId) firstTabId = id;
-        logTrace(
-          `<b>fileTabDraft → openTab</b> 「${file.name}」→ ${file.view}${isExternalToAnchor ? '（签发单文件临时授权，不写 .cclink-studio，Agent 不可见）' : '（工作空间内正常权限）'}`,
-          file.view === 'unsupported' ? 'warn' : 'ok'
-        );
+        const routeNote = file.view === 'protected'
+          ? '命中 userData 禁区，拦截只给 Finder 定位'
+          : isExternal
+            ? `ADR 0082 machine-browse 整盘只读；localExternal=true；落盘 userData/workspace-state.json`
+            : '普通项目内文件';
+        logTrace(`<b>fileTabDraft → openTab</b> 「${file.name}」→ ${file.view}（${routeNote}）`, (file.view === 'unsupported' || file.view === 'protected') ? 'warn' : 'ok');
       }
     });
 
@@ -1263,24 +766,45 @@
 
     if (switched) {
       const reason = prevWs.kind === 'remote' && !firstMatched
-        ? `远程项目不混入本机文件，已在 <b>未归档</b> 打开 <b>${files[0].name}</b>`
+        ? `已按备选方案在 <b>未归档</b> 打开本机文件 <b>${files[0].name}</b>`
         : `已切换到 <b>${anchorWs.name}</b> 并打开 <b>${files.map((f) => f.name).join('、')}</b>`;
       showToast(reason, 'info', {
         label: `返回「${prevWs.name}」`,
         onClick: () => {
           state.activeWs = prevWsId;
-          logTrace(`<b>一键返回</b> 切回「${prevWs.name}」，原草稿与 Tab 现场完好`, 'ok');
+          logTrace(`<b>一键返回</b> 切回「${prevWs.name}」，原草稿与标签现场完好`, 'ok');
           render();
         },
       });
     } else if (fromCold) {
-      showToast(`冷启动完成：已直接进入 <b>${anchorWs.name}</b> 并打开 ${files.length} 个文件`, 'ok');
+      showToast(`冷启动完成：进入 <b>${anchorWs.name}</b> 并打开 ${files.length} 个文件`, 'ok');
+    } else if (anchorWs.kind === 'remote' && !firstMatched) {
+      showToast(`已在当前远程工作台打开本机文件 <b>${files[0].name}</b>（带「本机」标识，未上传远端）`, 'info');
     }
 
     render();
-    if (state.pulseTabId) {
-      setTimeout(() => { state.pulseTabId = null; }, 950);
+    if (state.pulseTabId) setTimeout(() => { state.pulseTabId = null; }, 950);
+  }
+
+  function requestSaveTab(tab) {
+    if (!tab.localExternal) {
+      tab.dirty = false;
+      logTrace(`<b>项目内直接保存</b> 已写回「${tab.path}」（无需外部确认框）`, 'ok');
+      showToast(`已保存 <b>${tab.title}</b>`, 'ok');
+      renderStudio();
+      return;
     }
+    if (state.writeExemptTabs.has(tab.id)) {
+      tab.dirty = false;
+      logTrace(`<b>file-write（本次打开已免问）</b> 直接写回「${tab.path}」（关闭标签或重启后重置）`, 'ok');
+      showToast(`已保存工作区外文件 <b>${tab.title}</b>（本次打开免问生效）`, 'ok');
+      renderStudio();
+      return;
+    }
+    state.pendingSaveTab = tab;
+    $('saveModalPath').textContent = tab.path;
+    $('saveDontAskChk').checked = false;
+    $('saveModal').classList.add('open');
   }
 
   function openContextMenu(file, x, y) {
@@ -1288,26 +812,21 @@
     state.selectedFilePath = file.path;
     renderFinder();
 
-    const menu = $('ctxMenu');
-    const sub = $('ctxSubmenu');
-    const backdrop = $('ctxBackdrop');
-    backdrop.classList.add('open');
+    const menu = $('ctxMenu'), sub = $('ctxSubmenu');
+    $('ctxBackdrop').classList.add('open');
 
     const defaultLabel = state.simulateStudioAsDefault ? 'CCLink Studio' : file.defaultApp;
     menu.innerHTML = `
       <div class="mac-menu-item" id="mi-default"><span>打开</span><span class="mac-menu-tag">${defaultLabel}（默认）</span></div>
-      <div class="mac-menu-item hl" id="mi-openwith"><span>打开方式</span><span>▸</span></div>
+      <div class="mac-menu-item hl"><span>打开方式</span><span>▸</span></div>
       <div class="mac-menu-sep"></div>
       <div class="mac-menu-item muted"><span>显示简介 (⌘I)</span></div>
-      <div class="mac-menu-item muted"><span>复制“${file.name}”</span></div>
     `;
     menu.style.display = 'block';
-    const mx = Math.min(x, window.innerWidth - 480);
-    const my = Math.min(y, window.innerHeight - 220);
-    menu.style.left = `${Math.max(12, mx)}px`;
-    menu.style.top = `${Math.max(54, my)}px`;
+    const mx = Math.max(12, Math.min(x, window.innerWidth - 490));
+    const my = Math.max(54, Math.min(y, window.innerHeight - 220));
+    menu.style.left = `${mx}px`; menu.style.top = `${my}px`;
 
-    // Build submenu
     const studioRow = file.declared
       ? `<div class="mac-menu-item studio-highlight" id="sub-studio"><span>⚡ CCLink Studio</span><span class="mac-menu-tag">${file.role} · Alternate</span></div>`
       : `<div class="mac-menu-item muted"><span>（未声明此类型 · 不污染菜单）</span></div>`;
@@ -1316,38 +835,23 @@
       <div class="mac-menu-item" id="sub-default"><span>${file.defaultApp}（默认）</span></div>
       <div class="mac-menu-sep"></div>
       ${studioRow}
-      <div class="mac-menu-item muted"><span>其他系统应用…</span></div>
       <div class="mac-menu-sep"></div>
       <div class="mac-menu-item" id="sub-force"><span>其他… → 强选 CCLink Studio</span><span class="mac-menu-tag">所有应用</span></div>
     `;
     sub.style.display = 'block';
-    sub.style.left = `${Math.max(12, mx) + 218}px`;
-    sub.style.top = `${Math.max(54, my) + 24}px`;
+    sub.style.left = `${mx + 218}px`; sub.style.top = `${my + 24}px`;
 
     $('mi-default').onclick = () => {
       closeContextMenu();
-      if (state.simulateStudioAsDefault) {
-        openFilesFromFinder([file], 'Finder 双击（已设为默认）');
-      } else {
+      if (state.simulateStudioAsDefault) openFilesFromFinder([file], 'Finder 双击（已设为默认）');
+      else {
         logTrace(`<b>不抢默认验证</b> 双击「${file.name}」仍由原默认应用「${file.defaultApp}」打开`, 'ok');
         showToast(`未抢占默认：<b>${file.name}</b> 仍由 <b>${file.defaultApp}</b> 打开`, 'ok');
       }
     };
-    $('sub-default').onclick = () => {
-      closeContextMenu();
-      logTrace(`选择原默认应用「${file.defaultApp}」打开「${file.name}」`, '');
-      showToast(`由系统原默认应用 <b>${file.defaultApp}</b> 打开`, 'info');
-    };
-    if ($('sub-studio')) {
-      $('sub-studio').onclick = () => {
-        closeContextMenu();
-        openFilesFromFinder([file], 'Finder 右键「打开方式 → CCLink Studio」');
-      };
-    }
-    $('sub-force').onclick = () => {
-      closeContextMenu();
-      openFilesFromFinder([file], 'Finder「打开方式 → 其他… → 强选 CCLink Studio」');
-    };
+    $('sub-default').onclick = () => { closeContextMenu(); showToast(`由系统原默认应用 <b>${file.defaultApp}</b> 打开`, 'info'); };
+    if ($('sub-studio')) $('sub-studio').onclick = () => { closeContextMenu(); openFilesFromFinder([file], 'Finder 右键「打开方式 → CCLink Studio」'); };
+    $('sub-force').onclick = () => { closeContextMenu(); openFilesFromFinder([file], 'Finder「其他… → 强选 CCLink Studio」'); };
   }
 
   function closeContextMenu() {
@@ -1382,102 +886,80 @@
             <span>默认：${state.simulateStudioAsDefault ? 'Studio' : file.defaultApp}</span>
           </div>
         </div>
-        <div class="f-actions">
-          <button class="mini-btn" data-act="menu">打开方式 ▾</button>
-        </div>
+        <button class="mini-btn" data-act="menu">打开方式 ▾</button>
       `;
-      row.oncontextmenu = (e) => {
-        e.preventDefault();
-        openContextMenu(file, e.clientX, e.clientY);
-      };
+      row.oncontextmenu = (e) => { e.preventDefault(); openContextMenu(file, e.clientX, e.clientY); };
       row.onclick = (e) => {
         if (e.target.dataset.act === 'menu') {
-          const rect = e.target.getBoundingClientRect();
-          openContextMenu(file, rect.left - 80, rect.bottom + 6);
+          const r = e.target.getBoundingClientRect();
+          openContextMenu(file, r.left - 80, r.bottom + 6);
           return;
         }
-        state.selectedFilePath = file.path;
-        renderFinder();
-      };
-      row.ondblclick = () => {
-        if (state.simulateStudioAsDefault) {
-          openFilesFromFinder([file], 'Finder 双击（已设为默认）');
-        } else {
-          openContextMenu(file, 260, 220);
-        }
+        state.selectedFilePath = file.path; renderFinder();
       };
       list.appendChild(row);
     });
 
     $('dockDot').className = state.running ? 'dock-dot' : 'dock-dot off';
-    $('togglePowerBtn').textContent = state.running ? '模拟退出 (⌘Q)' : '已退出（点击启动）';
+    $('togglePowerBtn').textContent = state.running ? '模拟退出 (⌘Q)' : '重新启动 Studio';
     $('toggleMinBtn').textContent = state.minimized ? '已最小化' : '最小化';
   }
 
   function renderStudio() {
     const ws = WORKSPACES[state.activeWs];
     $('studioWin').className = `mac-win studio-win ${state.minimized ? 'minimized' : ''}`;
-    $('studioStateLabel').textContent = !state.running
-      ? '· 已退出'
-      : state.minimized
-        ? '· 已最小化（从 Finder 打开会自动还原）'
-        : `· ${ws.name}`;
-
+    $('studioStateLabel').textContent = !state.running ? '· 已退出' : state.minimized ? '· 已最小化' : `· ${ws.name}`;
     $('coldOverlay').className = state.running ? 'cold-overlay' : 'cold-overlay show';
     if (!state.running && !$('bootSteps').children.length) {
       $('coldTitle').textContent = 'CCLink Studio 未运行';
-      $('coldDesc').textContent = `上次退出停留在「${WORKSPACES[state.lastWsBeforeQuit].name}」。在左侧 Finder 用 CCLink Studio 打开「项目 B」的文件（或点「多选 3 文件冷启」）体验冷启动。`;
+      $('coldDesc').textContent = `上次退出停留在「${WORKSPACES[state.lastWsBeforeQuit].name}」。点击「重新启动 Studio」验证工作区外标签直接恢复（写入免问重置），或在左侧 Finder 打开「项目 B」文件体验直达冷启动。`;
     }
 
-    // Workspace strip
     $('wsStrip').innerHTML = Object.values(WORKSPACES).map((item) => `
       <button class="ws-chip ${item.kind === 'remote' ? 'remote' : ''} ${item.id === state.activeWs ? 'active' : ''}" data-ws="${item.id}">
         ${item.kind === 'remote' ? '☁️' : item.kind === 'global' ? '📥' : item.id === 'personal' ? '🏠' : '📁'} ${item.name}
       </button>
     `).join('');
     $('wsStrip').querySelectorAll('.ws-chip').forEach((btn) => {
-      btn.onclick = () => {
-        state.activeWs = btn.dataset.ws;
-        render();
-      };
+      btn.onclick = () => { state.activeWs = btn.dataset.ws; render(); };
     });
 
-    // Sidebar tree
     $('sbTitle').textContent = `${ws.name} · 文件树`;
     $('sbTag').textContent = ws.kind === 'remote' ? '远程只读' : ws.kind === 'global' ? '未归档' : '本地';
     const tree = $('sbTree');
+    const tabs = state.tabsByWs[ws.id] || [];
+    let activeTab = tabs.find((t) => t.id === state.activeTabByWs[ws.id]) || tabs[0] || null;
+    if (activeTab) state.activeTabByWs[ws.id] = activeTab.id;
+
     if (ws.files.length === 0) {
-      tree.innerHTML = `<div class="sb-empty">未归档区域不绑定本地文件夹。<br/>外部打开的本机文件可在此查看或保存。</div>`;
+      tree.innerHTML = `<div class="sb-empty">未归档区域不绑定本地文件夹。<br/>外部本机文件可在此查看或保存。</div>`;
     } else {
-      const activeTab = (state.tabsByWs[ws.id] || []).find((t) => t.id === state.activeTabByWs[ws.id]);
       tree.innerHTML = ws.files.map((name) => {
         const isAct = activeTab && activeTab.title === name.split('/').pop();
         return `<div class="sb-node ${isAct ? 'active' : ''}"><span>📄</span><span>${name}</span></div>`;
       }).join('');
     }
 
-    // Tab bar
-    const tabs = state.tabsByWs[ws.id] || [];
-    let activeTab = tabs.find((t) => t.id === state.activeTabByWs[ws.id]) || tabs[0] || null;
-    if (activeTab) state.activeTabByWs[ws.id] = activeTab.id;
-
     const tabBar = $('tabBar');
     tabBar.innerHTML = '';
     tabs.forEach((t) => {
+      const badge = t.localExternal
+        ? (ws.kind === 'remote' ? '<span class="tab-local-badge">本机</span>' : (ws.kind === 'local' ? '<span class="tab-ext-badge">外部</span>' : ''))
+        : '';
       const el = document.createElement('div');
       el.className = `tab ${activeTab && activeTab.id === t.id ? 'active' : ''} ${state.pulseTabId === t.id ? 'pulse' : ''}`;
       el.innerHTML = `
         <span>${t.icon}</span>
         <span>${t.title}</span>
-        ${t.external ? '<span class="tab-ext-badge">外部</span>' : ''}
+        ${badge}
         ${t.dirty ? '<span class="dirty-dot" title="有未保存修改"></span>' : ''}
-        <button class="tab-close" title="关闭标签并撤销外部授权">×</button>
+        <button class="tab-close" title="关闭标签">×</button>
       `;
       el.onclick = (e) => {
         if (e.target.classList.contains('tab-close')) {
           state.tabsByWs[ws.id] = tabs.filter((x) => x.id !== t.id);
-          if (t.external) {
-            logTrace(`<b>关闭外部标签</b> 已回收「${t.path}」单文件授权`, 'ok');
+          if (state.writeExemptTabs.delete(t.id)) {
+            logTrace(`<b>关闭标签</b> 已清除「${t.path}」本次打开写入免问状态`, 'ok');
           }
           render();
           return;
@@ -1488,20 +970,22 @@
       tabBar.appendChild(el);
     });
 
-    // External Banner
     const bannerSlot = $('extBannerSlot');
-    if (activeTab && activeTab.external) {
+    if (activeTab && activeTab.localExternal && activeTab.view !== 'protected') {
       const parentDir = activeTab.path.split('/').slice(0, -1).join('/');
+      const isRemoteWs = ws.kind === 'remote';
+      const exemptText = state.writeExemptTabs.has(activeTab.id) ? '本次打开免保存确认' : '首次保存弹路径确认框';
       bannerSlot.innerHTML = `
-        <div class="ext-banner">
-          <div class="ext-banner-text">
-            <span>⚠️ <b>外部临时文件</b> · <code>${activeTab.path}</code>（单文件授权 · Agent 不可见 · 不写 .cclink-studio）</span>
+        <div class="ext-banner ${isRemoteWs ? 'remote-local' : ''}">
+          <div>
+            ${isRemoteWs
+              ? `<span>💻 <b>本机文件（仅此电脑可见，未上传到远程主机）</b> · <code>${activeTab.path}</code> · 不走 RemoteProvider · 远端 Agent 不可见</span>`
+              : `<span>📂 <b>工作区外本机文件</b> · <code>${activeTab.path}</code> · ADR 0082 整盘只读 · ${exemptText} · 重启自动恢复 · Agent 不可见</span>`}
           </div>
           <div class="ext-banner-actions">
             ${activeTab.externalOwnerName
               ? `<button class="btn-primary" id="bannerSwitchOwner">切换到「${activeTab.externalOwnerName}」</button>`
-              : `<button class="btn-primary" id="bannerOpenAsProj">将 ${parentDir} 作为项目打开</button>`
-            }
+              : `<button class="btn-primary" id="bannerOpenAsProj">将 ${parentDir} 作为项目打开</button>`}
           </div>
         </div>
       `;
@@ -1511,12 +995,12 @@
           const dirName = parentDir.split('/').pop();
           WORKSPACES[newId] = { id: newId, name: dirName, kind: 'local', path: parentDir, files: [activeTab.title, '其他文件…'] };
           state.registeredPaths.add(parentDir);
-          activeTab.external = false;
+          activeTab.localExternal = false;
           state.tabsByWs[newId] = [activeTab];
           state.activeTabByWs[newId] = activeTab.id;
           state.tabsByWs[ws.id] = state.tabsByWs[ws.id].filter((x) => x.id !== activeTab.id);
           state.activeWs = newId;
-          logTrace(`<b>workspace.open</b> 将「${parentDir}」激活为本地工作空间，复用同一激活链路`, 'ok');
+          logTrace(`<b>workspace.open</b> 将「${parentDir}」激活为本地项目（远程连接保持不断开）`, 'ok');
           showToast(`已将 <b>${parentDir}</b> 作为项目打开`, 'ok');
           render();
         };
@@ -1531,36 +1015,34 @@
       bannerSlot.innerHTML = '';
     }
 
-    // Surface
     const surface = $('surface');
     if (!activeTab) {
-      surface.innerHTML = `<div style="color:var(--text-muted);padding:32px;text-align:center;">当前工作台没有打开的标签。请从左侧 Finder 选择文件用 CCLink Studio 打开。</div>`;
-    } else if (activeTab.view === 'markdown') {
+      surface.innerHTML = `<div style="color:var(--text-muted);padding:32px;text-align:center;">当前工作台没有打开的标签。请从左侧 Finder 选择文件打开。</div>`;
+    } else if (activeTab.view === 'markdown' || activeTab.view === 'work-degraded') {
+      const badgeText = activeTab.view === 'work-degraded'
+        ? '工作区外 .work.md 降级 → 普通 Markdown 编辑器（三入口一致）'
+        : 'S 级所见即所得编辑器 · fileTabDraft → editor';
       surface.innerHTML = `
         <div class="md-doc">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-            <span class="tier-tag s">S 级所见即所得编辑器 · fileTabDraft → editor</span>
-            <button class="mini-btn" id="saveDocBtn">${activeTab.dirty ? '保存 (⌘S) ●' : '已保存'}</button>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+            <span class="tier-tag ${activeTab.view === 'work-degraded' ? 't2' : 's'}">${badgeText}</span>
+            <button class="btn-primary" id="saveDocBtn">${activeTab.dirty ? '保存 (⌘S) ●' : '保存 (⌘S)'}</button>
           </div>
           <h2>${activeTab.title}</h2>
           <p style="font-size:12px;">路径：<code>${activeTab.path}</code></p>
           <textarea class="md-textarea" id="mdEditor">${activeTab.body || ''}</textarea>
-          <p style="font-size:11.5px;margin-top:8px;">提示：编辑文本产生未保存圆点 ● 后，再次从 Finder 打开此文件，验证「只聚焦、不覆盖未保存内容」。</p>
+          <p style="font-size:11.5px;margin-top:8px;">
+            ${activeTab.localExternal
+              ? '点右上角「保存 (⌘S)」验证 ADR 0082 统一保存确认框；再点左侧「模拟退出」并「重新启动 Studio」验证外部标签直接恢复且写入免问重置。'
+              : '项目内文件直接保存，不弹项目外确认框。'}
+          </p>
         </div>
       `;
       $('mdEditor').oninput = (e) => {
         activeTab.body = e.target.value;
-        if (!activeTab.dirty) {
-          activeTab.dirty = true;
-          renderStudio();
-        }
+        if (!activeTab.dirty) { activeTab.dirty = true; renderStudio(); }
       };
-      $('saveDocBtn').onclick = () => {
-        activeTab.dirty = false;
-        logTrace(`<b>保存成功</b> 已写回「${activeTab.path}」${activeTab.external ? '（使用外部单文件能力）' : ''}`, 'ok');
-        showToast(`已保存 <b>${activeTab.title}</b>`, 'ok');
-        renderStudio();
-      };
+      $('saveDocBtn').onclick = () => requestSaveTab(activeTab);
     } else if (activeTab.view === 'pdf') {
       surface.innerHTML = `
         <div class="preview-box">
@@ -1571,29 +1053,40 @@
           <div class="pdf-page">
             <h3 style="margin:0 0 8px;">${activeTab.title.replace('.pdf', '')}</h3>
             <p style="margin:0 0 6px;font-size:12.5px;color:#555;">路径：${activeTab.path}</p>
-            <p style="margin:0;font-size:12.5px;line-height:1.7;">这是内嵌 PDF.js 只读预览视图（支持分页与 50%～200% 缩放），与从项目文件树双击打开走完全相同的 <code>FilePreview</code> 组件。</p>
+            <p style="margin:0;font-size:12.5px;line-height:1.7;">复用现有 <code>FilePreview</code> 内嵌 PDF.js 只读预览。读取权限来自 ADR 0082 <code>machine-browse</code>，不走 RemoteProvider。</p>
           </div>
         </div>
       `;
-    } else if (activeTab.view === 'image' || activeTab.view === 'kicad' || activeTab.view === 'docx') {
-      const labelMap = {
-        image: '图片预览 · fileTabDraft → file-preview',
-        kicad: 'KiCad 内置原理图编辑器（ADR 0054）· fileTabDraft → file-preview',
-        docx: 'Word 只读内容预览 · fileTabDraft → file-preview',
-      };
+    } else if (activeTab.view === 'image' || activeTab.view === 'kicad') {
       surface.innerHTML = `
         <div class="preview-box">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
             <b>${activeTab.icon} ${activeTab.title}</b>
-            <span class="tier-tag t1">${labelMap[activeTab.view]}</span>
+            <span class="tier-tag t1">${activeTab.view === 'image' ? '图片预览' : 'KiCad 内置编辑器（ADR 0054）'}</span>
           </div>
-          <div style="height:180px;border-radius:6px;background:var(--bg-workbench);border:1px dashed var(--border-strong);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;color:var(--text-secondary);">
-            <div style="font-size:34px;">${activeTab.icon}</div>
-            <div>已按现有文件类型路由正常渲染</div>
+          <div style="height:170px;border-radius:6px;background:var(--bg-workbench);border:1px dashed var(--border-strong);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;color:var(--text-secondary);">
+            <div style="font-size:32px;">${activeTab.icon}</div>
+            <div>复用统一 fileTabDraft 链路渲染</div>
             <div style="font-size:11.5px;color:var(--text-muted);">${activeTab.path}</div>
           </div>
         </div>
       `;
+    } else if (activeTab.view === 'protected') {
+      surface.innerHTML = `
+        <div class="unsupported-card">
+          <div style="font-size:36px;">🔒</div>
+          <h3>Studio 自身数据目录（受保护）</h3>
+          <p>${activeTab.reason}</p>
+          <div class="unsupported-meta">${activeTab.path}</div>
+          <div class="unsupported-actions">
+            <button class="btn-primary" id="btnShowProtectedFinder">在 Finder 中显示</button>
+          </div>
+        </div>
+      `;
+      $('btnShowProtectedFinder').onclick = () => {
+        logTrace(`<b>shell.showItemInFolder</b> 在 Finder 中定位受保护路径（未向渲染进程暴露内容）`, 'ok');
+        showToast(`已在 Finder 中定位 <b>${activeTab.title}</b>`, 'info');
+      };
     } else if (activeTab.view === 'unsupported') {
       const showLoop = state.loopWarningTabId === activeTab.id;
       surface.innerHTML = `
@@ -1606,25 +1099,16 @@
             <button class="btn-primary" id="btnShowFinder">在 Finder 中显示</button>
             <button class="btn-ghost" id="btnOpenSys">用系统默认应用打开</button>
           </div>
-          ${showLoop ? `
-            <div class="loop-warn">
-              <b>🛑 已拦截默认打开自循环</b><br/>
-              检测到 CCLink Studio 当前是此文件的默认打开方式，调用系统打开会再次回到 Studio。请点击「在 Finder 中显示」后右键选择其他应用，或在「显示简介 (⌘I)」中更改默认应用。
-            </div>
-          ` : ''}
+          ${showLoop ? `<div class="loop-warn"><b>🛑 已拦截默认打开自循环</b><br/>检测到 CCLink Studio 当前是此文件的默认打开方式。请点「在 Finder 中显示」后右键选择其他应用，或在「显示简介 (⌘I)」中更改默认应用。</div>` : ''}
         </div>
       `;
-      $('btnShowFinder').onclick = () => {
-        logTrace(`<b>shell.showItemInFolder</b> 已在 Finder 中定位「${activeTab.path}」`, 'ok');
-        showToast(`已在 Finder 中显示 <b>${activeTab.title}</b>`, 'ok');
-      };
+      $('btnShowFinder').onclick = () => showToast(`已在 Finder 中显示 <b>${activeTab.title}</b>`, 'ok');
       $('btnOpenSys').onclick = () => {
         if (state.simulateStudioAsDefault) {
           state.loopWarningTabId = activeTab.id;
-          logTrace(`<b>防自循环拦截</b> 3 秒内回流同一不支持路径「${activeTab.path}」，中止 shell.openPath 循环`, 'warn');
+          logTrace(`<b>防自循环拦截</b> 3 秒内回流同一不支持路径「${activeTab.path}」`, 'warn');
           renderStudio();
         } else {
-          logTrace(`<b>shell.openPath</b> 转交系统默认应用打开「${activeTab.path}」`, 'ok');
           showToast(`已调用系统默认应用打开 <b>${activeTab.title}</b>`, 'info');
         }
       };
@@ -1634,7 +1118,7 @@
           <b>${activeTab.icon} ${activeTab.title}</b>
           <p style="color:var(--text-secondary);margin-top:8px;">
             ${activeTab.view === 'remote'
-              ? '当前处于远程项目（CodexHost）。此时从 Finder 打开本机外部文件不会混入此标签栏，将自动切到「未归档」打开并提供一键返回。'
+              ? '当前处于远程项目（CodexHost）。打开工作区外本机文件时，按 Q1 推荐方案将在本工作台以「本机」标签打开（严格不走 RemoteProvider，不传给远端 Agent）。'
               : '当前工作空间默认视图。'}
           </p>
         </div>
@@ -1644,137 +1128,104 @@
     $('statusLeft').textContent = `当前工作空间：${ws.name}（${ws.path || 'global'}） · 标签数：${tabs.length}`;
   }
 
-  function render() {
-    renderFinder();
-    renderStudio();
-  }
+  function render() { renderFinder(); renderStudio(); }
 
-  // Preset scene walkthroughs
   function applyScene(scene) {
     closeContextMenu();
     state.loopWarningTabId = null;
     state.detachedFilePath = null;
-    $('sceneBtns').querySelectorAll('.scene-btn').forEach((b) => {
-      b.classList.toggle('active', b.dataset.scene === scene);
-    });
+    $('sceneBtns').querySelectorAll('.scene-btn').forEach((b) => b.classList.toggle('active', b.dataset.scene === scene));
 
     if (scene === 'finder') {
-      state.running = true;
-      state.minimized = false;
-      state.activeFolder = 'f-proj-b';
-      state.activeWs = 'proj-a';
+      state.running = true; state.minimized = false; state.activeFolder = 'f-proj-b'; state.activeWs = 'proj-a';
       render();
-      const first = FINDER_FOLDERS[0].files[0];
-      setTimeout(() => openContextMenu(first, 250, 195), 80);
-      logTrace(`<b>场景 1</b> 展示 Finder 右键「打开方式」出现 CCLink Studio（Alternate 不抢默认）`, 'ok');
+      setTimeout(() => openContextMenu(FINDER_FOLDERS[0].files[0], 250, 195), 80);
     } else if (scene === 'cold') {
-      state.running = false;
-      state.lastWsBeforeQuit = 'proj-a';
-      state.activeFolder = 'f-proj-b';
-      $('bootSteps').innerHTML = '';
-      render();
-      setTimeout(() => {
-        openFilesFromFinder([FINDER_FOLDERS[0].files[0]], 'Finder 右键「打开方式」');
-      }, 450);
+      state.running = false; state.lastWsBeforeQuit = 'proj-a'; state.activeFolder = 'f-proj-b';
+      $('bootSteps').innerHTML = ''; render();
+      setTimeout(() => openFilesFromFinder([FINDER_FOLDERS[0].files[0]], 'Finder 右键「打开方式」'), 420);
     } else if (scene === 'switch') {
-      state.running = true;
-      state.minimized = false;
-      state.activeWs = 'proj-a';
-      state.activeFolder = 'f-personal';
+      state.running = true; state.minimized = false; state.activeWs = 'proj-a'; state.activeFolder = 'f-personal';
       render();
-      setTimeout(() => {
-        openFilesFromFinder([FINDER_FOLDERS[1].files[0]], 'Finder 右键「打开方式」');
-      }, 220);
+      setTimeout(() => openFilesFromFinder([FINDER_FOLDERS[1].files[0]], 'Finder 右键「打开方式」'), 200);
     } else if (scene === 'external') {
-      state.running = true;
-      state.minimized = false;
-      state.activeWs = 'proj-a';
-      state.activeFolder = 'f-downloads';
+      state.running = true; state.minimized = false; state.activeWs = 'proj-a'; state.activeFolder = 'f-downloads';
       render();
       setTimeout(() => {
         openFilesFromFinder([FINDER_FOLDERS[2].files[0]], 'Finder 右键「打开方式」');
-      }, 220);
+        const t = state.tabsByWs['proj-a'].find((x) => x.path === '~/Downloads/合同草案.md');
+        if (t) { t.dirty = true; renderStudio(); }
+      }, 200);
+    } else if (scene === 'remote') {
+      state.running = true; state.minimized = false; state.activeWs = 'remote'; state.activeFolder = 'f-downloads';
+      render();
+      setTimeout(() => openFilesFromFinder([FINDER_FOLDERS[2].files[1]], 'Finder 打开本机 PDF（当前处于远程项目）'), 240);
     } else if (scene === 'dedup') {
-      state.running = true;
-      state.minimized = false;
-      state.activeWs = 'proj-a';
-      // Ensure notes.md is dirty and user is currently viewing app.ts
-      state.tabsByWs['proj-a'][0].dirty = true;
-      state.activeTabByWs['proj-a'] = 't-a2';
-      state.activeFolder = 'f-proj-b';
+      state.running = true; state.minimized = false; state.activeWs = 'proj-a';
+      state.tabsByWs['proj-a'][0].dirty = true; state.activeTabByWs['proj-a'] = 't-a2';
       render();
-      setTimeout(() => {
-        openFilesFromFinder([{
-          name: 'notes.md',
-          path: '~/Projects/project-a/notes.md',
-          ext: '.md',
-          icon: '📝',
-          view: 'markdown',
-        }], 'Finder 再次打开已有文件');
-      }, 300);
+      setTimeout(() => openFilesFromFinder([{ name: 'notes.md', path: '~/Projects/project-a/notes.md', icon: '📝', view: 'markdown' }], 'Finder 再次打开已有文件'), 280);
     } else if (scene === 'unsupported') {
-      state.running = true;
-      state.minimized = false;
-      state.activeWs = 'proj-a';
-      state.activeFolder = 'f-unsupported';
-      state.simulateStudioAsDefault = true;
-      $('simulateDefaultChk').checked = true;
+      state.running = true; state.minimized = false; state.activeWs = 'proj-a'; state.activeFolder = 'f-unsupported';
+      state.simulateStudioAsDefault = true; $('simulateDefaultChk').checked = true;
       render();
-      setTimeout(() => {
-        openFilesFromFinder([FINDER_FOLDERS[3].files[0]], 'Finder「其他… → 强选 CCLink Studio」');
-      }, 220);
+      setTimeout(() => openFilesFromFinder([FINDER_FOLDERS[3].files[0]], 'Finder「其他… → 强选 CCLink Studio」'), 200);
     }
   }
 
-  // Wire controls
-  $('sceneBtns').querySelectorAll('.scene-btn').forEach((btn) => {
-    btn.onclick = () => applyScene(btn.dataset.scene);
-  });
-  $('externalPolicy').onchange = (e) => {
-    state.externalPolicy = e.target.value;
-    logTrace(`切换 D1 外部文件策略为：<b>${e.target.selectedOptions[0].text}</b>`, 'ok');
+  $('sceneBtns').querySelectorAll('.scene-btn').forEach((btn) => { btn.onclick = () => applyScene(btn.dataset.scene); });
+  $('remotePolicy').onchange = (e) => {
+    state.remotePolicy = e.target.value;
+    logTrace(`切换 Q1 远程项目下本机外部文件策略：<b>${e.target.selectedOptions[0].text}</b>`, 'ok');
   };
-  $('simulateDefaultChk').onchange = (e) => {
-    state.simulateStudioAsDefault = e.target.checked;
-    state.loopWarningTabId = null;
-    render();
-  };
+  $('simulateDefaultChk').onchange = (e) => { state.simulateStudioAsDefault = e.target.checked; state.loopWarningTabId = null; render(); };
   $('togglePowerBtn').onclick = () => {
     if (state.running) {
       state.lastWsBeforeQuit = state.activeWs;
       state.running = false;
+      state.writeExemptTabs.clear();
       $('bootSteps').innerHTML = '';
-      logTrace(`已退出 CCLink Studio（上次活动工作空间：${WORKSPACES[state.lastWsBeforeQuit].name}）`, '');
+      logTrace(`已退出 CCLink Studio（外部标签已存于 userData/workspace-state.json；内存写入免问已清空）`, '');
     } else {
       state.running = true;
-      logTrace(`手动启动 CCLink Studio，恢复「${WORKSPACES[state.lastWsBeforeQuit].name}」`, 'ok');
+      state.activeWs = state.lastWsBeforeQuit;
+      const extCount = (state.tabsByWs[state.activeWs] || []).filter((t) => t.localExternal).length;
+      logTrace(`<b>重启恢复</b> 直接恢复「${WORKSPACES[state.activeWs].name}」（含 ${extCount} 个外部标签，ADR 0082 无需重授权；首次保存将重新弹确认框）`, 'ok');
+      showToast(`重启已直接恢复「${WORKSPACES[state.activeWs].name}」${extCount ? `（含 ${extCount} 个工作区外标签，写入免问已重置）` : ''}`, 'ok');
     }
     render();
   };
   $('toggleMinBtn').onclick = () => {
     if (!state.running) return;
     state.minimized = !state.minimized;
-    logTrace(state.minimized ? '主窗口已最小化（从 Finder 打开文件将自动还原聚焦）' : '主窗口已还原', '');
     render();
   };
   $('multiColdBtn').onclick = () => {
-    state.lastWsBeforeQuit = 'proj-a';
-    state.running = false;
-    state.activeFolder = 'f-proj-b';
-    $('bootSteps').innerHTML = '';
-    render();
-    setTimeout(() => {
-      openFilesFromFinder(FINDER_FOLDERS[0].files.slice(0, 3), 'Finder 多选 3 文件右键打开');
-    }, 280);
+    state.lastWsBeforeQuit = 'proj-a'; state.running = false; state.activeFolder = 'f-proj-b';
+    $('bootSteps').innerHTML = ''; render();
+    setTimeout(() => openFilesFromFinder(FINDER_FOLDERS[0].files.slice(0, 3), 'Finder 多选 3 文件右键打开'), 260);
   };
   $('detachedBtn').onclick = () => {
-    state.running = true;
-    state.detachedFilePath = '~/Projects/project-b/规格书.pdf';
+    state.running = true; state.detachedFilePath = '~/Projects/project-b/规格书.pdf';
     showToast('已模拟将 <b>规格书.pdf</b> 拖入分离独立窗口；现在从 Finder 打开它演示跨窗口聚焦', 'info');
-    setTimeout(() => {
-      openFilesFromFinder([FINDER_FOLDERS[0].files[2]], 'Finder 打开（已存在于独立窗口）');
-      state.detachedFilePath = null;
-    }, 450);
+    setTimeout(() => { openFilesFromFinder([FINDER_FOLDERS[0].files[2]], 'Finder 打开（独立窗口）'); state.detachedFilePath = null; }, 420);
+  };
+  $('saveCancelBtn').onclick = () => {
+    $('saveModal').classList.remove('open');
+    logTrace(`<b>取消写入</b> 未修改磁盘，保留未保存状态 ●`, '');
+    state.pendingSaveTab = null;
+  };
+  $('saveConfirmBtn').onclick = () => {
+    const tab = state.pendingSaveTab;
+    $('saveModal').classList.remove('open');
+    if (!tab) return;
+    const exempt = $('saveDontAskChk').checked;
+    if (exempt) state.writeExemptTabs.add(tab.id);
+    tab.dirty = false;
+    logTrace(`<b>file-write 确认写入</b> 已写回「${tab.path}」${exempt ? '（勾选本次打开不再询问，内存态）' : '（单次授权）'}`, 'ok');
+    showToast(`已写入磁盘：<b>${tab.title}</b>${exempt ? '（本次打开期间不再询问）' : ''}`, 'ok');
+    state.pendingSaveTab = null;
+    renderStudio();
   };
   $('themeBtn').onclick = () => {
     const isLight = document.documentElement.dataset.theme === 'light';
@@ -1783,11 +1234,12 @@
   };
   $('clearTraceBtn').onclick = () => { $('traceList').innerHTML = ''; };
   $('ctxBackdrop').onclick = closeContextMenu;
-  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeContextMenu(); });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { closeContextMenu(); $('saveModal').classList.remove('open'); }
+  });
 
-  // Init
   render();
-  logTrace('原型就绪：点击顶部 6 个场景按钮，或在左侧 Finder 右键任意文件体验完整交互。', 'ok');
+  logTrace('原型已对齐共用规则（rules.md & ADR 0082）：体验「4. 项目外文件 + 保存确认」「5. 远程项目」「7. 禁区」及退出重启恢复。', 'ok');
 })();
 </script>
 </body>

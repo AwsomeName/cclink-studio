@@ -58,6 +58,9 @@ export function registerEdaIpc(
   const projectDir = async (event: Electron.IpcMainInvokeEvent, path: string): Promise<string> =>
     dirname(await files.withAccess(access(event), () => files.assertReadableFile(path)))
 
+  registerTrustedIpcContract(edaIpcContracts.respondBoardView, guard, (_event, ticket, reply) =>
+    documents.boardView.respond(ticket, reply),
+  )
   registerTrustedIpcContract(
     edaIpcContracts.autorouteStart,
     guard,

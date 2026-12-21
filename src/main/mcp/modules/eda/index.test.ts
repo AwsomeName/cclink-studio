@@ -1,3 +1,5 @@
+import { blankBoard } from '../../../../shared/eda/kicad-pcb-edit'
+import { parseOpenFileRequest, type WorkbenchOpenFileRequest } from '../../../../shared/ipc/eda'
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { SMALL_SCHEMATIC } from '../../../../shared/eda/kicad-test-fixtures'
@@ -9,12 +11,11 @@ const context = {
   trustedWorkspace: { kind: 'local' as const, rootPath: '/workspace', workspaceKey: '/workspace' },
 }
 
-function setup() {
-  const content = SMALL_SCHEMATIC
+function setup(path = PATH, content = SMALL_SCHEMATIC) {
   const files = {
     withAccess: <T>(_context: unknown, operation: () => T) => operation(),
     readTextDocument: async () => ({
-      path: PATH,
+      path,
       content,
       size: content.length,
       modifiedAt: 0,
@@ -27,7 +28,7 @@ function setup() {
     checkSchematic: vi.fn(),
     ercSchematic: vi.fn(),
   })
-  const opened: { workspaceKey: string; path: string }[] = []
+  const opened: WorkbenchOpenFileRequest[] = []
   const module = new EdaToolModule(documents, files, (request) => opened.push(request), {
     search: async () => [],
   })
@@ -119,5 +120,208 @@ describe('EDA tools for the Agent', () => {
     expect(
       translateEdits(SMALL_SCHEMATIC, [{ op: 'move', ref: 'R1', dx: 2.54, detach: true }]),
     ).toEqual([{ op: 'move', uuids: ['sym-r1'], dx: 2.54, dy: 0 }])
+  })
+})
+
+describe('PCB live view', () => {
+  const filePath = '/workspace/live.kicad_pcb'
+  const outline = { op: 'add_outline', x: 100, y: 80, width: 32, height: 24 }
+  function live() {
+    const session = new AbortController()
+    const app = setup(filePath, blankBoard())
+    const ctx = {
+      ...context,
+      agentGoal: '设计 PCB，等我开始',
+      conversationId: 'conv',
+      agentRunId: 'run',
+      sessionEndSignal: session.signal,
+    }
+    const draw = () => app.module.execute('board_edit', { filePath, edits: [outline] }, ctx)
+    return { ...app, session, ctx, draw }
+  }
+
+  it('waits before editing and acknowledges the committed revision only once', async () => {
+    const { opened, documents, draw, files } = live()
+    const run = draw()
+    await vi.waitFor(() => expect(opened.length).toBe(1))
+    const wait = opened[0].board!
+    expect(parseOpenFileRequest(opened[0])).toEqual(opened[0])
+    expect(wait.phase).toBe('waiting')
+    expect(documents.snapshot(filePath).dirty).toBe(false)
+    expect(documents.boardView.respond(wait.ticket!, 'painted')).toBe(false)
+    expect(documents.boardView.respond(wait.ticket!, 'background')).toBe(false)
+    expect(documents.boardView.respond(wait.ticket!, 'start')).toBe(true)
+    expect(documents.boardView.respond(wait.ticket!, 'start')).toBe(false)
+    await vi.waitFor(() => expect(opened.length).toBe(2))
+    const step = opened[1].board!
+    expect(step).toMatchObject({ runId: 'run', phase: 'applied', revision: wait.revision + 1 })
+    expect(documents.snapshot(filePath).review?.origin).toBe('agent')
+    expect(documents.boardView.respond(step.ticket!, 'painted')).toBe(true)
+    await expect(run).resolves.toMatchObject({ changed: true, saved: false })
+    expect(files.saveTextDocument).not.toHaveBeenCalled()
+  })
+
+  it('fails closed if cancelled or manually edited during preparation', async () => {
+    for (const manual of [false, true]) {
+      const { opened, documents, draw, session } = live()
+      const run = draw()
+      await vi.waitFor(() => expect(opened.length).toBe(1))
+      const id = opened[0].board!.ticket!
+      if (manual) {
+        documents.edit(
+          filePath,
+          [{ op: 'add_board_outline', x: 50, y: 50, width: 10, height: 10 }],
+          'user',
+        )
+        documents.boardView.respond(id, 'start')
+      } else session.abort()
+      await expect(run).rejects.toThrow()
+      expect(opened.at(-1)?.board?.phase).toBe('failed')
+      expect(documents.boardView.respond(id, 'start')).toBe(false)
+      if (manual) expect(documents.snapshot(filePath).review).toBeFalsy()
+    }
+  })
+
+  it('offers a view on first read and paces ordinary design without recording keywords', async () => {
+    const { module, ctx, opened, documents } = live()
+    const normal = { ...ctx, agentGoal: '设计PCB' }
+    await module.execute('board_read', { filePath }, normal)
+    expect(opened[0]).toMatchObject({
+      path: filePath,
+      conversationId: 'conv',
+      board: { phase: 'ready' },
+    })
+    const run = module.execute('board_edit', { filePath, edits: [outline] }, normal)
+    await vi.waitFor(() => expect(opened).toHaveLength(2))
+    const step = opened[1].board!
+    expect(step.phase).toBe('applied')
+    expect(documents.boardView.respond(step.ticket!, 'start')).toBe(false)
+    expect(documents.boardView.respond(step.ticket!, 'painted')).toBe(true)
+    await expect(run).resolves.toMatchObject({ changed: true })
+  })
+
+  it('rejects self-approved batches and advances one real edit per display receipt', async () => {
+    const { module, ctx, opened, documents } = live()
+    const normal = { ...ctx, agentGoal: '画块板', boardDesign: {} }
+    const params = { filePath, edits: [outline, { ...outline, x: 150 }] }
+    await expect(module.execute('board_edit', params, normal)).rejects.toThrow('board_read')
+    await module.execute('board_read', { filePath }, normal)
+    await expect(module.execute('board_edit', { ...params, atomic: true }, normal)).rejects.toThrow(
+      '整批',
+    )
+    await expect(
+      module.execute('board_create', { filePath: '/workspace/b.kicad_pcb' }, normal),
+    ).rejects.toThrow('另一块板')
+    const run = module.execute('board_edit', params, normal)
+    await vi.waitFor(() => expect(opened).toHaveLength(3))
+    expect(documents.snapshot(filePath).revision).toBe(2)
+    await expect(module.execute('board_edit', params, normal)).rejects.toThrow('等待')
+    const first = opened[2].board!.ticket!
+    expect(documents.boardView.respond(first, 'painted')).toBe(true)
+    await vi.waitFor(() => expect(opened).toHaveLength(4))
+    expect(documents.snapshot(filePath).revision).toBe(3)
+    expect(documents.boardView.respond(first, 'painted')).toBe(false)
+    expect(documents.boardView.respond(opened[3].board!.ticket!, 'background')).toBe(true)
+    await expect(run).resolves.toMatchObject({ applied: 2, changed: true })
+  })
+
+  it('keeps the clean board attached when a parallel call is refused during preparation', async () => {
+    const { module, ctx, opened, documents } = live()
+    const normal = { ...ctx, boardDesign: {} }
+    await module.execute('board_read', { filePath }, normal)
+    const task = module.execute('board_edit', { filePath, edits: [outline] }, normal)
+    await vi.waitFor(() => expect(opened.at(-1)?.board?.phase).toBe('waiting'))
+    await expect(module.execute('board_read', { filePath }, normal)).rejects.toThrow('等待')
+    expect(documents.isOpen(filePath)).toBe(true)
+    documents.boardView.respond(opened.at(-1)!.board!.ticket!, 'start')
+    await vi.waitFor(() => expect(opened.at(-1)?.board?.phase).toBe('applied'))
+    documents.boardView.respond(opened.at(-1)!.board!.ticket!, 'painted')
+    await expect(task).resolves.toMatchObject({ applied: 1 })
+  })
+
+  it('stops the plan on manual changes, preserving the completed step', async () => {
+    const { module, ctx, opened, documents } = live()
+    const normal = { ...ctx, agentGoal: '设计 PCB', boardDesign: {} }
+    await module.execute('board_read', { filePath }, normal)
+    const run = module.execute(
+      'board_edit',
+      { filePath, edits: [outline, { ...outline, x: 150 }] },
+      normal,
+    )
+    await vi.waitFor(() => expect(opened).toHaveLength(2))
+    documents.edit(
+      filePath,
+      [{ op: 'add_board_outline', x: 55, y: 55, width: 10, height: 10 }],
+      'user',
+    )
+    documents.boardView.respond(opened[1].board!.ticket!, 'painted')
+    await expect(run).rejects.toThrow('已提交 1 步')
+    expect(documents.snapshot(filePath).revision).toBe(3)
+    expect(opened.at(-1)?.board?.phase).toBe('failed')
+  })
+
+  it('holds a slow visible canvas and never treats a timeout as painted', async () => {
+    const { module, ctx, opened, documents } = live()
+    const normal = { ...ctx, agentGoal: '画板', boardDesign: {} }
+    await module.execute('board_read', { filePath }, normal)
+    vi.useFakeTimers()
+    try {
+      const params = { filePath, edits: [outline, { ...outline, x: 150 }] }
+      const run = expect(module.execute('board_edit', params, normal)).rejects.toThrow('画布未确认')
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(opened).toHaveLength(2)
+      expect(documents.snapshot(filePath).revision).toBe(2)
+      await vi.advanceTimersByTimeAsync(27000)
+      await run
+      await expect(module.execute('board_edit', params, normal)).rejects.toThrow('本轮已停止')
+      expect(documents.snapshot(filePath).revision).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('PCB activity boundary', () => {
+  const request = {
+    workspaceKey: '/workspace',
+    path: '/workspace/live.kicad_pcb',
+    conversationId: 'chat',
+    board: { runId: 'run', revision: 1, phase: 'applied', label: '板框' },
+  }
+  it('requires a local board, bounded label and scoped run', () => {
+    expect(parseOpenFileRequest(request)).toEqual(request)
+    for (const invalid of [
+      { path: '/sibling/other.kicad_pcb' },
+      { conversationId: null },
+      { path: PATH },
+      ...[{ label: 'x'.repeat(241) }, { revision: -1 }, { phase: 'waiting' }, { runId: '' }].map(
+        (patch) => ({ board: { ...request.board, ...patch } }),
+      ),
+    ])
+      expect(parseOpenFileRequest({ ...request, ...invalid })).toBeNull()
+  })
+  it('does not unlock a cancelled recording on retry or after timeout', async () => {
+    const { documents } = setup()
+    const session = new AbortController()
+    const signals = documents.boardView
+    const show = vi.fn((id: string) => signals.respond(id, 'cancel'))
+    for (let i = 0; i < 2; i++)
+      await expect(
+        signals.start(request.path, session.signal, session.signal, show),
+      ).rejects.toThrow('取消')
+    expect(show).toHaveBeenCalledTimes(1)
+    vi.useFakeTimers()
+    try {
+      const expired = expect(
+        signals.start('/workspace/next.kicad_pcb', session.signal, session.signal, () => {}),
+      ).rejects.toThrow('超时')
+      await vi.advanceTimersByTimeAsync(55000)
+      await expired
+      const painted = signals.wait('painted', session.signal, () => {})
+      await vi.advanceTimersByTimeAsync(30000)
+      expect(await painted).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

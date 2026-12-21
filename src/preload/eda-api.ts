@@ -38,6 +38,7 @@ export const edaApi: EdaApiContract = {
   upgradeBoardFormat: (path) => invokeIpcContract(edaIpc.upgradeBoardFormat, path),
   boardRulesSource: (path) => invokeIpcContract(edaIpc.boardRulesSource, path),
   updateBoardFromSchematic: (path) => invokeIpcContract(edaIpc.updateBoardFromSchematic, path),
+  respondBoardView: (ticket, reply) => invokeIpcContract(edaIpc.respondBoardView, ticket, reply),
   onDocumentChanged: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {
       const parsed = parseDocumentChangedEvent(value)

@@ -219,7 +219,7 @@ export async function checkPageCodex({ page, space, click, guest, waitGuest, act
   await click('同步')
   await page
     .getByLabel('我的空间同步')
-    .getByRole('radio', { name: /使用已有仓库地址/ })
+    .getByRole('button', { name: /连接已有仓库/ })
     .waitFor()
   assert.equal(await guest('true'), null)
   await click('今天')

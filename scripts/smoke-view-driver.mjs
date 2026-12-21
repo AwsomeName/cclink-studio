@@ -106,11 +106,15 @@ async function prepare(directory, origin, integration, scenario) {
   await symlink(join(process.cwd(), 'node_modules'), join(directory, 'node_modules'), 'dir')
   const vite = await createServer({
     ...config.renderer,
+    // Other Studio windows can be rebuilding dependencies during a recording.
+    ...(process.argv.includes('--live-view') ? { cacheDir: join(directory, 'vite-cache') } : {}),
     server: {
       ...config.renderer.server,
       port: Number(new URL(origin).port),
       host: 'localhost',
       strictPort: true,
+      // A recording may span several minutes. Keep its renderer on the same source version.
+      ...(process.argv.includes('--live-view') ? { hmr: false, watch: null } : {}),
     },
   })
   try {

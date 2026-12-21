@@ -32,6 +32,7 @@ import { deskPathAccess } from '../../owner/owner-desk-files'
 import { machineWriteProtected } from '../../fs/machine-access'
 import { randomUUID } from 'node:crypto'
 import { isOwnerConversationId } from '../../../shared/owner/profile'
+import { boardDesignTools } from '../../eda/board-design'
 import { canInheritNativeMcp } from './native-mcp'
 import { backendWorkspacePath } from './workspace-path'
 import { resolve, relative, isAbsolute, sep, join } from 'node:path'
@@ -249,6 +250,20 @@ export class LocalCodexBackend implements IAgentBackend {
     const workspacePath = backendWorkspacePath(options, this.getWorkspacePath)
     const global = options.resourceContext?.workspace.ref.kind === 'global'
     this.cwd = resolve(workspacePath || tmpdir())
+    if (
+      options.boardDesign &&
+      (!options.disableBuiltinTools ||
+        !options.allowedTools ||
+        !options.runId ||
+        !options.conversationId ||
+        !workspacePath ||
+        options.machineAccess ||
+        options.ownerExecutionId ||
+        options.ownerSession ||
+        options.terminalMounts?.length ||
+        this.scope.kind !== 'all')
+    )
+      throw new Error('逐步绘板的运行权限不完整，已停止。')
     const unattendedReads = this.toolHost.allowsUnattendedNativeReads(options.permissionMode)
     const bot = isOwnerConversationId(options.conversationId)
     const brokeredCommand =
@@ -268,6 +283,7 @@ export class LocalCodexBackend implements IAgentBackend {
     this.context = {
       conversationId: options.conversationId,
       agentRunId: options.runId,
+      ...(options.boardDesign ? { boardDesign: options.boardDesign } : {}),
       terminalMounts: options.terminalMounts,
       permissionMode: options.permissionMode,
       agentGoal: operation === 'message' ? options.agentGoal : undefined,
@@ -540,6 +556,13 @@ export class LocalCodexBackend implements IAgentBackend {
           }),
       )
       this.allowedStudioTools = new Set(tools.map((tool) => tool.name))
+      if (
+        options.boardDesign &&
+        (this.allowedStudioTools.size !== boardDesignTools.length ||
+          boardDesignTools.some((name) => !this.allowedStudioTools.has(name)))
+      ) {
+        throw new Error('逐步绘板工具不可用，请检查 Studio 的电路板和文件工具设置。')
+      }
       const studioUrl = `http://127.0.0.1:${this.toolHost.getPort()}/mcp?session=${this.sessionToken}`
       mcpServers.cclink_studio = {
         url: studioUrl,
@@ -619,9 +642,11 @@ export class LocalCodexBackend implements IAgentBackend {
           !machine && !fullLocal && !global && this.context.nativeMcp
             ? LIMITED_ACCESS_GUIDANCE
             : '',
-          this.nativeToolsAllowed
-            ? EDITOR_WRITE_GUIDANCE
-            : '目录整理使用 editor_mkdir、editor_move；先列出文件并说明方案，再一次提交搬移清单。',
+          options.boardDesign
+            ? '绘板使用当前工程的 Studio 电路板工具，修改保留在共享文档中供审阅。'
+            : this.nativeToolsAllowed
+              ? EDITOR_WRITE_GUIDANCE
+              : '目录整理使用 editor_mkdir、editor_move；先列出文件并说明方案，再一次提交搬移清单。',
           global ? '' : agentImageOutputGuidance(this.cwd),
           (machine
             ? MACHINE_ACCESS_GUIDANCE
@@ -711,6 +736,15 @@ export class LocalCodexBackend implements IAgentBackend {
         hasNextCursor: Boolean(status.nextCursor),
       })
       if (
+        (options.boardDesign &&
+          !servers.some((entry) => {
+            if (entry.name !== 'cclink_studio') return false
+            const names = Object.keys(record(entry.tools))
+            return (
+              names.length === this.allowedStudioTools.size &&
+              names.every((name) => this.allowedStudioTools.has(name))
+            )
+          })) ||
         status.nextCursor ||
         (!noTools && !servers.some((entry) => entry.name === 'cclink_studio')) ||
         servers.some(

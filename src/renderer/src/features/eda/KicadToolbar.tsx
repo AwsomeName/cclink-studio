@@ -9,6 +9,7 @@ interface Props {
   saving: boolean
   onSave: () => void
   scale?: number
+  extra?: ReactNode
   search: ReactNode
   children: ReactNode
 }
@@ -22,6 +23,7 @@ export function KicadToolbar({
   saving,
   onSave,
   scale,
+  extra,
   search,
   children,
 }: Props) {
@@ -74,6 +76,7 @@ export function KicadToolbar({
           <div className="sch-tool-list">{children}</div>
         </ToolbarMore>
       )}
+      {extra}
       {search}
       <button
         type="button"

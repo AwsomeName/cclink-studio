@@ -2,7 +2,7 @@
   height: 100%;
   flex: none;
 }
-.status-bar .recording-trigger {
+:is(.status-bar, .recording-slot) .recording-trigger {
   height: 100%;
   border: none;
   background: transparent;
@@ -13,11 +13,11 @@
   font-variant-numeric: tabular-nums;
   padding: 0 7px;
 }
-.status-bar .recording-trigger:hover,
-.status-bar .recording-trigger[aria-expanded='true'] {
+:is(.status-bar, .recording-slot) .recording-trigger:hover,
+:is(.status-bar, .recording-slot) .recording-trigger[aria-expanded='true'] {
   background: #ffffff24;
 }
-.status-bar .recording-trigger.live {
+:is(.status-bar, .recording-slot) .recording-trigger.live {
   background: #a72633;
   opacity: 1;
 }
@@ -154,4 +154,23 @@
   .status-bar-right:has(.recording-trigger.live) > .status-bar-edition {
     display: none;
   }
+}
+
+.recording-slot {
+  position: relative;
+  flex: none;
+  height: 34px;
+  font-size: 13px;
+}
+.recording-slot .recording-root {
+  height: 100%;
+}
+.recording-slot .recording-trigger {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 5px;
+  background: #19334a;
+}
+.recording-slot .recording-popover {
+  right: 0;
 }

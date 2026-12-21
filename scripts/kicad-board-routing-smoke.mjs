@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Real Electron acceptance for routing and copper zones (ADR 0054, MVP-4).
-// Usage: node scripts/kicad-board-routing-smoke.mjs [--agent]
+// Usage: node scripts/kicad-board-routing-smoke.mjs [--agent [--live-view [--frames] [--new-board]]]
 // Builds a small project through Studio's own IPC (schematic, board, update from schematic,
 // placement), then routes it in the board editor with the mouse and keyboard: tracks, a via
 // with a layer change, a GND zone filled by KiCad. Saves and checks KiCad's DRC: every net
@@ -19,6 +19,8 @@ const studio = createDevelopmentSmoke(import.meta.url, {
 })
 const { rootDir, runDir } = studio
 const withAgent = process.argv.includes('--agent')
+const live = process.argv.includes('--live-view')
+if (live) assert(withAgent && !studio.offline, '--live-view requires --agent and a local Agent')
 const kicadApp = process.env.KICAD_APP ?? join(homedir(), 'Applications/KiCad/KiCad.app')
 const kicadCli = process.env.KICAD_CLI ?? join(kicadApp, 'Contents/MacOS/kicad-cli')
 const template = join(kicadApp, 'Contents/SharedSupport/template/kicad.kicad_pro')
@@ -50,7 +52,7 @@ const pass = (name) => {
   console.log(`  ok ${name}`)
 }
 
-try {
+async function exercise() {
   await mkdir(join(runDir, 'user-data'), { recursive: true })
   await writeFile(
     join(runDir, 'user-data', 'workspace-state.json'),
@@ -78,7 +80,8 @@ try {
       permissionMode: 'auto',
     }),
   )
-  page = (await studio.launch()).page
+  const browser = await studio.launch()
+  page = browser.page
   page.on('pageerror', (error) => errors.push(error.message))
   await page.setViewportSize({ width: 1560, height: 1000 })
   await page.waitForSelector('.main-window', { timeout: 60_000 })
@@ -107,7 +110,7 @@ try {
 
   // Set-up through Studio's own IPC: schematic with footprints, saved; board updated and placed.
   await page.evaluate(
-    async ({ schematicPath, boardPath, root }) => {
+    async ({ schematicPath, boardPath, root, live, newBoard }) => {
       const eda = window.cclinkStudio.eda
       const { parseKicadSchematic } = await import(`/@fs${root}/src/shared/eda/kicad-schematic.ts`)
       const { placedPins } = await import(`/@fs${root}/src/shared/eda/kicad-connectivity.ts`)
@@ -154,7 +157,9 @@ try {
       ])
       const saved = await eda.saveDocument(schematicPath, false)
       if (saved.status !== 'saved') throw new Error(`schematic not saved: ${saved.status}`)
+      if (newBoard) return
       snap = await eda.createDocument(boardPath)
+      if (live) return
       await edit(boardPath, [{ op: 'add_board_outline', x: 100, y: 80, width: 30, height: 20 }])
       snap = (await eda.updateBoardFromSchematic(boardPath)).snapshot
       const board = parseKicadBoard(snap.text)
@@ -166,10 +171,25 @@ try {
       const done = await eda.saveDocument(boardPath, false)
       if (done.status !== 'saved') throw new Error(`board not saved: ${done.status}`)
     },
-    { schematicPath, boardPath, root: rootDir },
+    {
+      schematicPath,
+      boardPath,
+      root: rootDir,
+      live,
+      newBoard: live && process.argv.includes('--new-board'),
+    },
   )
   pass('project-set-up-through-studio')
 
+  if (live) {
+    const { exerciseLiveBoard } = await import('./exercise-live-board.mjs')
+    await exerciseLiveBoard(page, boardPath, runDir, () =>
+      browser.fixture('focusMain', 'recording'),
+    )
+    assert.deepEqual(errors, [])
+    pass('live-board-agent')
+    return
+  }
   // Open the board from the file tree.
   await page.locator('.file-tree-item.file').filter({ hasText: 'ring.kicad_pcb' }).click()
   const editor = page.locator('[data-testid="kicad-board-editor"]')
@@ -364,6 +384,9 @@ try {
     join(runDir, 'acceptance.json'),
     JSON.stringify({ project, checks, errors }, null, 2),
   )
+}
+try {
+  await exercise()
   console.log(`PASS ${checks.length} checks; evidence: ${runDir}`)
 } catch (error) {
   console.error(error)

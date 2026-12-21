@@ -107,6 +107,12 @@ globalThis.startSmokeHost = (runtime, register) => {
     if (action.startsWith('scenario:') && scenario) return scenario(action.slice(9), tabId)
     if (action === 'focusMain' || action === 'focusAuxiliary') {
       const win = action === 'focusMain' ? runtime.mainWindow : auxiliaries()[0]
+      if (action === 'focusMain' && tabId === 'recording' && !win.isFocused()) {
+        // Match recording-smoke.mjs. Only the focused, visible main window can start.
+        if (win.isMinimized()) win.restore()
+        win.show()
+        app.focus({ steal: true })
+      }
       win.focus()
       for (let i = 0; !win.isFocused() && i < 50; i++)
         await new Promise((resolve) => setTimeout(resolve, 40))

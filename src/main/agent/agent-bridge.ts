@@ -4,6 +4,7 @@ import {
   type HandoffRequest,
   type HandoffResult,
 } from '../../shared/agent-handoff'
+import { boardDesignTools, requestsBoardDesign } from '../eda/board-design'
 import { retainMachineAccess } from './personal-space-access'
 import { detectLocalClaudeForOwnLogin } from './claude-code-detector'
 import { tmpdir } from 'node:os'
@@ -473,6 +474,40 @@ export class AgentBridge {
     const resolvedSkills = this.bindConversationSkills(conversationId, context?.skills ?? [])
     const runId = context?.runId?.trim() || `run-${randomUUID()}`
     const workspaceKey = context?.workspaceRef ? workspaceRefKey(context.workspaceRef) : null
+    const previous = this.runtimeStateStore.getSession(conversationId)
+    const continuingBoard = this.runtimeStateStore.hasBoardDesign(conversationId, workspaceKey)
+    const boardDesign = !!(
+      context?.interactiveLocalMessage &&
+      context.workspaceRef?.kind === 'local' &&
+      ordinaryAgentChat(conversationId) &&
+      !context.automaticRuntime &&
+      !context.ownerSession &&
+      !context.ownerExecutionId &&
+      !context.allowedTools &&
+      !context.disableBuiltinTools &&
+      !context.articlePublishingPolicy &&
+      !context.imageResearchPolicy &&
+      (continuingBoard ||
+        requestsBoardDesign(
+          message,
+          context.resources?.some((r) => /\.kicad_pcb$/i.test(r.ref.path ?? '')),
+        ))
+    )
+    if (continuingBoard && !boardDesign)
+      throw Error('绘板会话仅支持本机 Codex 项目对话。其他任务请新建会话。')
+    if (boardDesign) {
+      if (
+        effectiveRuntime.kind !== 'codex' ||
+        this.runtime.getBackendType(conversationId) !== 'local-codex'
+      )
+        throw new Error('逐步绘板目前需要本机 Codex。请使用本机 Codex 会话打开这个工程。')
+      if (
+        this.runtime.getScope(conversationId).kind !== 'all' ||
+        this.getMountedBrowserTabId(context, workspaceKey)
+      )
+        throw new Error('绘板需要本地工程作用域，请先解除其他操作目标。')
+      context = { ...context, allowedTools: [...boardDesignTools], disableBuiltinTools: true }
+    }
     this.conversationWorkspaceKeys.set(conversationId, workspaceKey)
     let runtimeSessionMode: AgentRunConfigurationReceipt['runtimeSessionMode'] = 'new'
     let workTaskRunId: string | null = null
@@ -483,6 +518,7 @@ export class AgentBridge {
         : null
     try {
       const startedRun = await this.runtimeStateStore.beginRun({
+        ...(boardDesign ? { boardDesign: true as const } : {}),
         permissionMode: this.permissionManager.getMode(),
         conversationId,
         runId,
@@ -595,7 +631,9 @@ export class AgentBridge {
       preparation?.controller.signal.throwIfAborted()
       // Use the same mode for the grant, executor and every approval, even after async preparation.
       const grant =
-        workTask || desk || ownerSession ? undefined : retainMachineAccess(conversationId, context)
+        boardDesign || workTask || desk || ownerSession
+          ? undefined
+          : retainMachineAccess(conversationId, context)
       const machineAccess =
         grant?.automaticProject &&
         (startedRun.permissionMode !== 'auto' ||
@@ -642,6 +680,7 @@ export class AgentBridge {
           : undefined
       await this.runtime.sendMessage(
         buildAgentMessageWithContext(studioContext ? `${studioContext}\n${message}` : message, {
+          boardDesign,
           resources: context?.resources,
           terminalMounts,
           reviewContext:
@@ -665,6 +704,28 @@ export class AgentBridge {
         conversationId,
         {
           ...sendPlan.options,
+          ...(boardDesign
+            ? {
+                boardDesign: {
+                  path: previous?.workspaceKey === workspaceKey ? previous?.boardPath : undefined,
+                  bind: async (path: string) => {
+                    const session = this.runtimeStateStore.getSession(conversationId)
+                    if (
+                      !session?.boardDesign ||
+                      session.workspaceKey !== workspaceKey ||
+                      this.runtimeStateStore.getActiveRun(conversationId)?.runId !== runId
+                    )
+                      throw Error('绘板会话已变化，请重新发起')
+                    if (session.boardPath && session.boardPath !== path)
+                      throw Error('绘板会话已绑定另一块板，请新建会话')
+                    if (session.boardPath === path) return
+                    const bound = { ...session, boardPath: path }
+                    this.trustedClaudeSessions.set(conversationId, bound)
+                    await this.runtimeStateStore.rememberSession(bound)
+                  },
+                },
+              }
+            : {}),
           ...(terminalMounts?.length ? { terminalMounts } : {}),
           permissionMode: startedRun.permissionMode,
           ...(context?.interactiveLocalMessage && !context.automaticRuntime
@@ -1303,6 +1364,8 @@ export class AgentBridge {
       throw Error('只能交接已停止的普通本机会话')
     const key = workspaceRefKey(workspace)
     const check = () => {
+      if (this.runtimeStateStore.hasBoardDesign(id, key))
+        throw Error('逐步绘板会话不能切换后端。其他任务请新建会话。')
       const live = this.runtime.getStatus(id)
       const source = this.conversationRuntimeBindings.get(id)
       const previous = this.runtimeStateStore.getSession(id)
@@ -2292,7 +2355,14 @@ export class AgentBridge {
     const sessionId = this.runtime.getStatus(conversationId).sessionId?.trim()
     const compatibilityFingerprint = this.getConversationCompatibilityFingerprint(conversationId)
     if (!sessionId || !compatibilityFingerprint) return
+    const active = this.runtimeStateStore.getActiveRun(conversationId)
+    const prior = this.runtimeStateStore.getSession(conversationId)
+    const sameBoard =
+      prior?.boardDesign &&
+      prior.workspaceKey === this.conversationWorkspaceKeys.get(conversationId)
     const record: TrustedAgentSessionRecord = {
+      ...(active?.boardDesign || sameBoard ? { boardDesign: true as const } : {}),
+      ...(sameBoard && prior.boardPath ? { boardPath: prior.boardPath } : {}),
       conversationId,
       sessionId,
       compatibilityFingerprint,

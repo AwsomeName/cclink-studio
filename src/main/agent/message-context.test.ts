@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { buildAgentMessageWithContext } from './message-context'
 
 describe('buildAgentMessageWithContext', () => {
+  it('only supplies the PCB tool workflow to a scoped design run', () => {
+    const request = '请设计 PCB'
+    expect(buildAgentMessageWithContext(request, { boardDesign: false })).toBe(request)
+    const prompt = buildAgentMessageWithContext('继续', { boardDesign: true })
+    expect(prompt).toContain('board_edit')
+    expect(prompt).not.toMatch(/脚本|录屏/)
+  })
+
   it('only sends short refs to the model, never PTY keys or grants for selections', () => {
     const ref = { type: 'terminal' as const, tabId: 'tab', terminalMount: 'mount-key' }
     const resource = { kind: 'terminal' as const, id: 'A', label: 'A', ref }

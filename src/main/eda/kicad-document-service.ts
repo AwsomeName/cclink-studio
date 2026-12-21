@@ -1,3 +1,4 @@
+import { BoardViewSignals } from './board-view-signals'
 import { exportDsn, importSes, type AutorouteOptions } from '../../shared/eda/kicad-specctra'
 import { parseBoardRules } from '../../shared/eda/kicad-rules'
 import { routeDsn } from './freerouting-engine'
@@ -232,6 +233,7 @@ export class KicadDocumentService {
     OpenDocument,
     { controller: AbortController; status: AutorouteStatus }
   >()
+  readonly boardView = new BoardViewSignals()
   private readonly documents = new Map<string, OpenDocument>()
 
   constructor(
@@ -250,6 +252,7 @@ export class KicadDocumentService {
   async updateBoardFromSchematic(
     path: string,
     origin: 'user' | 'agent',
+    signal?: AbortSignal,
   ): Promise<{ snapshot: KicadDocumentSnapshot; summary: BoardUpdateSummary }> {
     const document = this.require(path)
     if (document.kind !== 'board') throw new KicadDocumentError('只有电路板可以从原理图更新')
@@ -261,6 +264,7 @@ export class KicadDocumentService {
     if (!this.kicad.exportNetlist || !this.footprints) {
       throw new KicadDocumentError('从原理图更新需要 KiCad 在后台生成网表')
     }
+    const startRevision = document.revision
     const netlist = await this.kicad.exportNetlist(schematicPath)
     if (netlist.status === 'missing') {
       throw new KicadDocumentError(
@@ -280,7 +284,10 @@ export class KicadDocumentService {
       (libId) => footprints.getFootprint(dirname(document.path), libId),
       basename(schematicPath),
     )
+    signal?.throwIfAborted()
     this.requireUnchanged(document, startText, '从原理图更新')
+    if (document.revision !== startRevision)
+      throw new KicadDocumentError('电路板已变化，请重新读取')
     const empty =
       !result.plan.add.length &&
       !result.plan.fields.length &&
@@ -386,11 +393,13 @@ export class KicadDocumentService {
   async fillZones(
     path: string,
     origin: 'user' | 'agent',
+    signal?: AbortSignal,
   ): Promise<{ snapshot: KicadDocumentSnapshot; zones: number }> {
     const document = this.require(path)
     if (document.kind !== 'board') throw new KicadDocumentError('只有电路板可以填充覆铜')
     if (!this.kicad.refillZones) throw new KicadDocumentError('填充覆铜需要 KiCad')
     const startText = document.text
+    const startRevision = document.revision
     const result = await this.kicad.refillZones(document.path, startText)
     if (result.status === 'missing') {
       throw new KicadDocumentError('KICAD_MISSING: 覆铜由 KiCad 在后台计算填充，请先安装 KiCad')
@@ -398,10 +407,11 @@ export class KicadDocumentService {
     if (result.status === 'failed')
       throw new KicadDocumentError(`KiCad 填充覆铜失败：${result.message}`)
     // A fill computed for the board as it was would be wrong for the board as it is now.
+    signal?.throwIfAborted()
     this.requireUnchanged(document, startText, '填充覆铜')
     const zones = zoneFillsFrom(result.text)
     const snapshot = zones.length
-      ? this.edit(document.path, [{ op: 'set_zone_fills', zones }], origin).snapshot
+      ? this.edit(document.path, [{ op: 'set_zone_fills', zones }], origin, startRevision).snapshot
       : this.toSnapshot(document)
     return { snapshot, zones: zones.length }
   }
@@ -864,6 +874,11 @@ export class KicadDocumentService {
   async attach(path: string, access: FileAccessContext): Promise<KicadDocumentSnapshot> {
     const document = await this.ensure(path, access)
     return this.refreshFromDisk(document, access)
+  }
+
+  /** Identifies the disk baseline even when a clean idle board reopens at revision 1. */
+  savedHash(path: string): string {
+    return this.require(path).savedHash
   }
 
   isOpen(path: string): boolean {

@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom'
+import { useRecordingSlot } from './recording-slot'
 import { useEffect, useRef, useState } from 'react'
 import {
   recordingFps,
@@ -24,6 +26,7 @@ export function RecordingStatusItem({
 }: {
   workspacePath: string | null
 }): React.ReactElement {
+  const slot = useRecordingSlot((state) => state.slot)
   const [speed, setSpeed] = useState<RecordingSpeed>(1)
   const [snapshot, setSnapshot] = useState<RecordingSnapshot>({ phase: 'idle' })
   const [panel, setPanel] = useState<'setup' | 'result' | null>(null)
@@ -117,6 +120,7 @@ export function RecordingStatusItem({
     setLocationError('')
     try {
       await openRecordingLocation(source)
+      slot?.revealWorkbench()
       setPanel(null)
     } catch (error) {
       setLocationError(error instanceof Error ? error.message : '无法打开录屏目录，请重试')
@@ -134,7 +138,7 @@ export function RecordingStatusItem({
       : snapshot.phase === 'starting'
         ? '准备录制'
         : '录屏'
-  return (
+  const control = (
     <div className="recording-root" ref={root}>
       <button
         ref={trigger}
@@ -273,4 +277,5 @@ export function RecordingStatusItem({
       )}
     </div>
   )
+  return slot ? createPortal(control, slot.element) : control
 }

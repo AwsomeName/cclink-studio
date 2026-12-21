@@ -1,3 +1,4 @@
+import { boardDesignHint } from '../eda/board-design'
 import type {
   AgentConversationContinuity,
   AgentImageAttachment,
@@ -56,6 +57,7 @@ export interface AgentSendMessageContext {
 }
 
 type AgentCompiledMessageContext = Omit<AgentSendMessageContext, 'skills'> & {
+  boardDesign?: boolean
   skills?: AgentResolvedSkillContext[]
 }
 
@@ -79,6 +81,7 @@ export function buildAgentMessageWithContext(
   message: string,
   context?: AgentCompiledMessageContext,
 ): string {
+  if (context?.boardDesign) message = boardDesignHint(message) + '\n\n用户消息：\n' + message
   // A resumed CLI may keep its original developer prompt. Deliver the Host result
   // in this turn's input, keeping the actual user request and authorization separate.
   if (context?.reviewContext) {

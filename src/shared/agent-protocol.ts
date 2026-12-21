@@ -250,6 +250,8 @@ export type AgentRuntimeRunStatus = 'running' | 'cancelling' | 'succeeded' | 'fa
 
 /** 主进程持久拥有的单轮运行事实；不包含消息正文、凭证或原生 Session ID。 */
 export interface AgentRuntimeRunRecord {
+  /** Main-issued restriction, never accepted from the incoming message. */
+  boardDesign?: true
   /** Main-process permission at run start, absent on historical records. */
   permissionMode?: import('./settings-constants').PermissionMode
   conversationId: string
