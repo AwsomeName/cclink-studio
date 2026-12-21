@@ -1,0 +1,145 @@
+import { useLayoutEffect, useRef } from 'react'
+import {
+  MIN_LEFT_SESSIONS_HEIGHT,
+  MIN_SHORTCUT_HEIGHT,
+  UI_DEFAULTS,
+  useUIStore,
+} from '../../stores/ui-store'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+} from '../../stores/workspace-store'
+import './sidebar-height-sash.css'
+
+type Pane = 'shortcuts' | 'sessions'
+
+// The middle panel absorbs the delta. A temporary constraint never changes the saved size.
+function measure(sash: HTMLElement, pane: Pane) {
+  const above = sash.previousElementSibling
+  const below = sash.nextElementSibling
+  if (!(above instanceof HTMLElement) || !(below instanceof HTMLElement)) return
+  const shortcuts = pane === 'shortcuts'
+  const target = shortcuts
+    ? (above.querySelector<HTMLElement>('.standard-project-grid') ?? above)
+    : below
+  const height = target.offsetHeight
+  const min = shortcuts ? (target === above ? 61 : MIN_SHORTCUT_HEIGHT) : MIN_LEFT_SESSIONS_HEIGHT
+  const free = (shortcuts ? below : above).clientHeight - 110
+  const limit = shortcuts ? target.scrollHeight : (sash.parentElement?.clientHeight ?? 0) * 0.7
+  const max = Math.max(min, Math.floor(Math.min(limit, height + free)))
+  return { target, height, min, max }
+}
+
+export function SidebarHeightSash({ pane }: { pane: Pane }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const shortcuts = pane === 'shortcuts'
+  const label = shortcuts ? '调整快捷入口高度' : '调整会话分区高度'
+  const drag = useRef<{
+    id: number
+    initial: number
+    workspace: ReturnType<typeof captureActiveWorkspaceTarget>
+    target: HTMLElement
+    at: (y: number) => number
+  } | null>(null)
+
+  function cancel() {
+    const active = drag.current
+    if (!active) return
+    drag.current = null
+    active.target.style.removeProperty('--pane-preview')
+    const sash = ref.current
+    if (sash?.hasPointerCapture(active.id)) sash.releasePointerCapture(active.id)
+  }
+
+  useLayoutEffect(() => {
+    const sash = ref.current!
+    const sync = () => {
+      const size = measure(sash, pane)
+      if (!size) return
+      sash.setAttribute('aria-valuenow', String(size.height))
+      sash.setAttribute('aria-valuemin', String(size.min))
+      sash.setAttribute('aria-valuemax', String(size.max))
+    }
+    const observer = new ResizeObserver(sync)
+    if (sash.previousElementSibling) observer.observe(sash.previousElementSibling)
+    if (sash.nextElementSibling) observer.observe(sash.nextElementSibling)
+    window.addEventListener('blur', cancel)
+    return () => {
+      cancel()
+      observer.disconnect()
+      window.removeEventListener('blur', cancel)
+    }
+  }, [pane])
+
+  function commit(height: number | null) {
+    const ui = useUIStore.getState()
+    if (shortcuts) ui.setShortcutHeight(height)
+    else ui.setLeftSessionsHeight(height ?? UI_DEFAULTS.leftSessionsHeight)
+  }
+
+  function start(sash: HTMLElement, y: number) {
+    const size = measure(sash, pane)
+    if (!size) return
+    const { target, height, min, max } = size
+    return {
+      target,
+      initial: height,
+      at: (next: number) =>
+        Math.max(min, Math.min(max, Math.round(height + (shortcuts ? next - y : y - next)))),
+    }
+  }
+
+  return (
+    <div
+      ref={ref}
+      className={shortcuts ? 'sidebar-height-sash shortcut-sash' : 'sidebar-height-sash dock-sash'}
+      role="separator"
+      aria-label={label}
+      aria-orientation="horizontal"
+      aria-controls={shortcuts ? 'workspace-shortcuts' : 'project-sessions'}
+      tabIndex={0}
+      title={`拖动${label}，双击恢复默认`}
+      onPointerDown={(e) => {
+        if (e.button !== 0 || drag.current) return
+        const size = start(e.currentTarget, e.clientY)
+        if (!size) return
+        e.preventDefault()
+        e.currentTarget.focus({ preventScroll: true })
+        e.currentTarget.setPointerCapture(e.pointerId)
+        drag.current = { ...size, id: e.pointerId, workspace: captureActiveWorkspaceTarget() }
+      }}
+      onPointerMove={(e) => {
+        const active = drag.current
+        if (active?.id === e.pointerId)
+          active.target.style.setProperty('--pane-preview', `${active.at(e.clientY)}px`)
+      }}
+      onPointerUp={(e) => {
+        const active = drag.current
+        if (!active || active.id !== e.pointerId) return
+        const next = active.at(e.clientY)
+        const changed = next !== active.initial
+        cancel()
+        if (changed && active.target.isConnected && isWorkspaceTargetCurrent(active.workspace))
+          commit(next)
+      }}
+      onPointerCancel={cancel}
+      onLostPointerCapture={cancel}
+      onDoubleClick={() => commit(null)}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && drag.current) {
+          e.stopPropagation()
+          cancel()
+          return
+        }
+        if (drag.current || !['ArrowUp', 'ArrowDown', 'Home'].includes(e.key)) return
+        e.preventDefault()
+        if (e.key === 'Home') return commit(null)
+        const size = start(e.currentTarget, 0)
+        if (!size) return
+        const next = size.at(e.key === 'ArrowUp' ? -16 : 16)
+        // A reflow may have capped the visible height below the user's preference.
+        if (next !== size.initial) commit(next)
+      }}
+    />
+  )
+}

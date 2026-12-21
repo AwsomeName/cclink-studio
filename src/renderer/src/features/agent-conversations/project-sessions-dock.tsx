@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react'
 import { workspaceRefKey, type RemoteWorkspaceRef, type WorkspaceRef } from '@shared/workspace-ref'
 import { useAgentStore, useCclinkStore, useUIStore } from '../../stores'
 import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
-import { MIN_LEFT_SESSIONS_HEIGHT, UI_DEFAULTS } from '../../stores/ui-store'
+import { SidebarHeightSash } from '../../components/sidebar/SidebarHeightSash'
+import { MIN_LEFT_SESSIONS_HEIGHT } from '../../stores/ui-store'
 import {
   IconArchive,
   IconClose,
@@ -307,9 +308,6 @@ export function ProjectSessionsDock({
   const compact = short && hasPanel
   const expanded = compact ? (manual ?? false) : preferred
   const height = useUIStore((s) => s.leftSessionsHeight)
-  const [previewHeight, setPreviewHeight] = useState<number | null>(null)
-  const section = useRef<HTMLElement>(null)
-  const drag = useRef<{ y: number; height: number; max: number } | null>(null)
   const newConversation = () => runNewConversationCommand(workspace, revealChatLayout)
   const setExpanded = (value: boolean) =>
     compact ? setManual(value) : useUIStore.getState().setLeftSessionsExpanded(value)
@@ -332,76 +330,16 @@ export function ProjectSessionsDock({
   )
   const frame = { expanded, setExpanded, heading, newButton, newConversation, revealChatLayout }
   const key = JSON.stringify([workspaceRefKey(workspace), hubSource])
-  const draggedHeight = (y: number) => {
-    const start = drag.current!
-    return Math.max(MIN_LEFT_SESSIONS_HEIGHT, Math.min(start.max, start.height + start.y - y))
-  }
-
   return (
     <>
-      {expanded && hasPanel && (
-        <div
-          className="dock-sash"
-          role="separator"
-          aria-label="调整会话分区高度"
-          aria-orientation="horizontal"
-          aria-controls="project-sessions"
-          tabIndex={0}
-          aria-valuenow={previewHeight ?? height}
-          title="拖动调整会话分区高度，双击恢复默认"
-          onPointerDown={(e) => {
-            if (e.button !== 0 || !section.current || !section.current.parentElement) return
-            e.preventDefault()
-            const actual = section.current.offsetHeight
-            const upper = e.currentTarget.previousElementSibling
-            drag.current = {
-              y: e.clientY,
-              height: actual,
-              max: Math.min(
-                section.current.parentElement.clientHeight * 0.7,
-                actual + (upper?.clientHeight ?? 110) - 110,
-              ),
-            }
-            e.currentTarget.setPointerCapture(e.pointerId)
-          }}
-          onPointerMove={(e) => {
-            if (drag.current) setPreviewHeight(draggedHeight(e.clientY))
-          }}
-          onPointerUp={(e) => {
-            if (drag.current && drag.current.y !== e.clientY)
-              useUIStore.getState().setLeftSessionsHeight(draggedHeight(e.clientY))
-            drag.current = null
-            setPreviewHeight(null)
-          }}
-          onLostPointerCapture={() => {
-            drag.current = null
-            setPreviewHeight(null)
-          }}
-          onDoubleClick={() =>
-            useUIStore.getState().setLeftSessionsHeight(UI_DEFAULTS.leftSessionsHeight)
-          }
-          onKeyDown={(e) => {
-            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'Home') return
-            e.preventDefault()
-            const actual = section.current?.offsetHeight ?? height
-            useUIStore
-              .getState()
-              .setLeftSessionsHeight(
-                e.key === 'Home'
-                  ? UI_DEFAULTS.leftSessionsHeight
-                  : actual + (e.key === 'ArrowUp' ? 16 : -16),
-              )
-          }}
-        />
-      )}
+      {expanded && hasPanel && <SidebarHeightSash pane="sessions" />}
       <section
         id="project-sessions"
-        ref={section}
         className={`project-sessions-dock ${expanded && !hasPanel ? 'fill' : ''}`}
         aria-label="项目会话"
         style={{
           height: expanded
-            ? `clamp(${MIN_LEFT_SESSIONS_HEIGHT}px, ${previewHeight ?? height}px, 70%)`
+            ? `clamp(${MIN_LEFT_SESSIONS_HEIGHT}px, var(--pane-preview, ${height}px), 70%)`
             : 30,
         }}
       >

@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CCLink Studio · 左栏高度原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #191a1c;
+      color: #d5d6d8;
+      font:
+        13px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      color-scheme: dark;
+      user-select: none;
+    }
+    main {
+      display: flex;
+      min-height: 300px;
+      height: 100dvh;
+    }
+    aside {
+      width: min(var(--width, 366px), 100vw);
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      background: #252526;
+      box-shadow: 4px 0 #101112;
+    }
+    #grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+      gap: 4px;
+      overflow: auto;
+      scrollbar-gutter: stable;
+      margin: 6px 2px 8px 6px;
+      flex: none;
+      overscroll-behavior: contain;
+      overflow-anchor: none;
+    }
+    ::-webkit-scrollbar {
+      width: 4px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #666;
+      border-radius: 4px;
+    }
+    button,
+    select {
+      cursor: pointer;
+      font: inherit;
+      color: inherit;
+      background: transparent;
+      border: 1px solid #424449;
+      border-radius: 5px;
+      padding: 5px 12px;
+    }
+    button:hover,
+    select:hover {
+      background: #37383b;
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 1px solid #60b6fa;
+    }
+    #grid button {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 46px;
+      font-size: 11px;
+      line-height: 14px;
+      padding: 0;
+      color: #aeb2b8;
+      border-color: transparent;
+      border-radius: 6px;
+    }
+    #grid button[aria-pressed='true'] {
+      background: #253443;
+      color: #f3f8ff;
+      border-color: #42698a;
+    }
+    #grid [aria-pressed='true'] svg {
+      color: #7cc4ff;
+    }
+    #sash {
+      position: relative;
+      flex: none;
+      height: 10px;
+      margin: -5px 0;
+      cursor: ns-resize;
+      touch-action: none;
+      outline: none;
+    }
+    #sash:after {
+      content: '';
+      position: absolute;
+      top: 5px;
+      width: 100%;
+      height: 1px;
+      background: #404041;
+    }
+    #sash:is(:hover, :focus-visible, .drag):after {
+      top: 3px;
+      height: 4px;
+      background: #339cff;
+    }
+    body:has(.drag) {
+      cursor: ns-resize;
+    }
+    section {
+      flex: 1;
+      overflow: auto;
+      padding: 10px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin: 0 6px 12px;
+    }
+    header span {
+      margin-left: auto;
+      color: #aaa;
+    }
+    small,
+    p {
+      color: #a2a6ad;
+    }
+    .filters {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 15px;
+    }
+    .filters button {
+      padding: 1px;
+      flex: 1;
+      border-radius: 16px;
+      font-size: 12px;
+      color: #aaa;
+    }
+    .filters .active {
+      border-color: #359cff;
+      color: #58acff;
+    }
+    .row {
+      padding: 10px 6px;
+      border-bottom: 1px solid #363638;
+    }
+    .row small {
+      display: block;
+      margin-top: 3px;
+    }
+    footer {
+      border-top: 1px solid #404041;
+      padding: 8px 14px;
+      background: #202022;
+    }
+    article {
+      width: min(420px, 100%);
+      align-self: center;
+      margin: 0 auto;
+      padding: 24px;
+    }
+    h1 {
+      font-size: 22px;
+      margin: 8px 0;
+    }
+    p {
+      margin: 8px 0 24px;
+      line-height: 1.9;
+    }
+    .label {
+      color: #7cc4ff;
+      font-size: 12px;
+    }
+    label,
+    output {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 0;
+      border-top: 1px solid #33363a;
+      gap: 8px;
+    }
+    output b {
+      font-weight: 500;
+      color: #7cc4ff;
+      font-variant-numeric: tabular-nums;
+    }
+    nav {
+      display: flex;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    @media (max-width: 720px) {
+      main {
+        display: block;
+      }
+      aside {
+        height: max(300px, 70dvh);
+        margin: auto;
+      }
+      article {
+        padding: 16px;
+      }
+    }
+    @media (max-height: 444px) {
+      article {
+        align-self: flex-start;
+        padding-top: 8px;
+      }
+      p {
+        margin: 4px 0;
+      }
+    }
+  </style>
+  <main>
+    <aside>
+      <div id="grid" aria-label="快捷入口"></div>
+      <div
+        id="sash"
+        role="separator"
+        tabindex="0"
+        aria-label="调整快捷入口高度"
+        aria-controls="grid"
+        aria-orientation="horizontal"
+        title="上下拖动调整高度，双击恢复默认"
+      ></div>
+      <section>
+        <header>
+          <strong id="panel">结构设计</strong><small>单次</small
+          ><span aria-hidden="true">＋　↻　⊟　×</span>
+        </header>
+        <div class="filters">
+          <button class="active">未完成</button><button>等你确认</button><button>全部</button>
+        </div>
+        <div id="rows"></div>
+      </section>
+      <footer>›　项目会话</footer>
+    </aside>
+    <article>
+      <div class="label">CCLink Studio　/　交互原型</div>
+      <h1>调整快捷入口高度</h1>
+      <p>
+        向上拖动快捷入口下方的横线，给任务列表腾出空间。切换到窄栏后，向下拖可以显示更多行。双击横线恢复默认。
+      </p>
+      <label
+        >工作空间<select id="workspace">
+          <option value="a">轻量眼镜</option>
+          <option value="b">桌面支架</option>
+        </select></label
+      >
+      <label
+        >左栏宽度<select id="width">
+          <option value="366">常规 · 366 px</option>
+          <option value="250">窄栏 · 250 px</option>
+          <option value="190">窄栏 · 190 px</option>
+        </select></label
+      >
+      <output>入口区高度<b id="value"></b></output>
+      <nav><button id="reload">刷新验证记忆</button><button id="reset">恢复默认</button></nav>
+    </article>
+  </main>
+  <script>
+    const entries = [
+      [
+        '首页',
+        '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M3.5 10.75 12 4l8.5 6.75"></path><path d="M5.75 9.25V19a1.25 1.25 0 0 0 1.25 1.25h10A1.25 1.25 0 0 0 18.25 19V9.25"></path><path d="M9.75 20.25v-5.25a1 1 0 0 1 1-1h2.5a1 1 0 0 1 1 1v5.25"></path></g></svg>',
+      ],
+      [
+        '文件',
+        '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M3 6.5a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11Z"></path><path d="M8 10v6M8 12.5h4M12 12.5v3M12 15.5h3"></path><path d="M8 10h.01M8 16h.01M15 15.5h.01" stroke-width="2.4"></path></g></svg>',
+      ],
+      [
+        '进度',
+        '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.2"></circle><path d="M8 4.5v3.8l2.7 1.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+      ],
+      [
+        '刷新',
+        '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M13.5 8A5.5 5.5 0 1 1 8 2.5M13.5 2.5v3h-3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+      ],
+      [
+        '同步',
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><path d="M4 11a8 8 0 0 1 14-4l2 2m0-6v6h-6M20 13a8 8 0 0 1-14 4l-2-2m0 6v-6h6"/></svg>',
+      ],
+      [
+        '设置',
+        '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M9.7 3.2h4.6l.5 2a7.8 7.8 0 0 1 1.5.9l2-.6 2.3 4-1.5 1.4a7.4 7.4 0 0 1 0 2.2l1.5 1.4-2.3 4-2-.6a7.8 7.8 0 0 1-1.5.9l-.5 2H9.7l-.5-2a7.8 7.8 0 0 1-1.5-.9l-2 .6-2.3-4 1.5-1.4a7.4 7.4 0 0 1 0-2.2L3.4 9.5l2.3-4 2 .6a7.8 7.8 0 0 1 1.5-.9l.5-2Z"></path><circle cx="12" cy="12" r="3"></circle></g></svg>',
+      ],
+      [
+        '交办',
+        '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><circle cx="5" cy="6" r="2"></circle><circle cx="5" cy="18" r="2"></circle><circle cx="13" cy="12" r="2"></circle><path d="M7 6h2a4 4 0 0 1 4 4M7 18h2a4 4 0 0 0 4-4M15 12h2.5"></path><path d="m17.5 12 1.8 1.8 3.2-4"></path></g></svg>',
+      ],
+      [
+        'Bot',
+        '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M3 4.5c2.4-.8 4.8-.8 7 0v6c0 2.4-1.4 4.3-3.5 5.4C4.4 14.8 3 12.9 3 10.5v-6Z"></path><path d="M5 8h.01M8 8h.01M5.1 11.4c.9.6 1.8.6 2.7 0"></path><path d="M11.5 6.5c3-.8 5.8-.8 8.5 0v7c0 3-1.7 5.2-4.25 6.4-2.55-1.2-4.25-3.4-4.25-6.4v-7Z"></path><path d="M14 11h.01M17.5 11h.01M13.9 15c1.2-.9 2.5-.9 3.7 0"></path></g></svg>',
+      ],
+      [
+        '会话',
+        '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM5.5 6h5M5.5 8.5h3" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"></path></svg>',
+      ],
+      [
+        '终端',
+        '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="16" rx="2" width="19" x="2.5" y="4"></rect><path d="M2.5 8h19M6.5 11.5 9 14l-2.5 2.5M11.5 16.5h5"></path></g></svg>',
+      ],
+      [
+        '浏览器',
+        '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="16" rx="2" width="19" x="2.5" y="4"></rect><path d="M2.5 8.5h19M6 6.25h.01M9 6.25h.01"></path><circle cx="12" cy="14" r="3.4"></circle><path d="M8.6 14h6.8M12 10.6c1 1 1.5 2.1 1.5 3.4s-.5 2.4-1.5 3.4M12 10.6c-1 1-1.5 2.1-1.5 3.4s.5 2.4 1.5 3.4"></path></g></svg>',
+      ],
+      [
+        '应用',
+        '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="6" rx="1.4" width="7" x="3" y="4"></rect><rect height="6" rx="1.4" width="7" x="14" y="4"></rect><rect height="6" rx="1.4" width="7" x="3" y="14"></rect><rect height="6" rx="1.4" width="7" x="14" y="14"></rect></g></svg>',
+      ],
+      [
+        '后台',
+        '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="6.2" rx="1.6" width="17" x="3.5" y="4.2"></rect><rect height="6.2" rx="1.6" width="17" x="3.5" y="13.6"></rect><path d="M7.2 7.3h.01M7.2 16.7h.01" stroke-width="2.3"></path><path d="M11 7.3h6M11 16.7h6"></path></g></svg>',
+      ],
+      [
+        '写作',
+        '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="m3 10 7.8-7.8 2.1 2.1L5 12l-3 .7z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"></path></svg>',
+      ],
+      [
+        '文章发布',
+        '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M5 3.5h10l4 4v13H5v-17Z"></path><path d="M15 3.5v4h4M8 11h8M8 14h6"></path><path d="m11 18 2 2 4-4"></path></g></svg>',
+      ],
+      [
+        '视频创作',
+        '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="14" rx="2" width="18" x="3" y="6"></rect><path d="M3 10h18M7 3l2 3m4-3 2 3m4-3 2 3"></path><path d="m10 13 4 2.5-4 2.5v-5Z"></path></g></svg>',
+      ],
+      [
+        '结构设计',
+        '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M12 3.2 19.8 7.6v8.8L12 20.8 4.2 16.4V7.6L12 3.2Z"></path><path d="M4.2 7.6 12 12l7.8-4.4M12 12v8.8"></path><path d="M12 5.5 15.7 7.6 12 9.7 8.3 7.6 12 5.5Z" stroke-width="1.25"></path></g></svg>',
+      ],
+      [
+        '模式',
+        '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M6 4h8M6 8h8M6 12h8M2 4h.3M2 8h.3M2 12h.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path></svg>',
+      ],
+      [
+        '更多',
+        '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M13.5 4.5l-2 2-2-2 2-2a3.5 3.5 0 0 0-4 4.5L3 9.5a1.5 1.5 0 0 0 2 2L9.5 7a3.5 3.5 0 0 0 4-2.5z" stroke="currentColor" stroke-width="1.0" stroke-linejoin="round"></path></svg>',
+      ],
+    ]
+    const $ = (id) => document.getElementById(id)
+    const grid = $('grid'),
+      sash = $('sash'),
+      workspace = $('workspace')
+    const prefix = 'cclink.demo.shortcuts.v1.'
+    let available = true,
+      preferred = null,
+      drag = null
+    function read(key) {
+      try {
+        return localStorage.getItem(prefix + key)
+      } catch {
+        available = false
+        return null
+      }
+    }
+    function write(key, value) {
+      try {
+        if (value === null) localStorage.removeItem(prefix + key)
+        else localStorage.setItem(prefix + key, value)
+      } catch {
+        available = false
+      }
+    }
+    function restore() {
+      const height = Number(read(workspace.value))
+      preferred = Number.isFinite(height) && height >= 46 ? height : null
+      render()
+    }
+    function limits() {
+      const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').length
+      const full = Math.ceil(entries.length / cols) * 50 - 4
+      const free =
+        grid.parentElement.clientHeight - document.querySelector('footer').offsetHeight - 14 - 110
+      return { full, max: Math.max(46, Math.min(full, free)) }
+    }
+    function render(preview) {
+      const { max } = limits()
+      const h = Math.round(
+        Math.min(max, Math.max(46, preview ?? preferred ?? Math.min(196, innerHeight * 0.4 - 15))),
+      )
+      grid.style.height = h + 'px'
+      for (const [key, v] of Object.entries({ min: 46, max, now: h }))
+        sash.setAttribute('aria-value' + key, v)
+      const current = grid.querySelector('[aria-pressed=true]')
+      const top = current.getBoundingClientRect().top - grid.getBoundingClientRect().top
+      if (top < 0) grid.scrollTop += top
+      else if (top + 46 > h) grid.scrollTop += top + 46 - h
+      const status = drag
+        ? '调整中'
+        : !available
+          ? '仅本次'
+          : preferred === null
+            ? '自动'
+            : preferred === h
+              ? '已保存'
+              : '已保存 ' + preferred + ' px'
+      $('value').textContent = h + ' px · ' + status
+    }
+    function save(h) {
+      preferred = h === null ? null : Math.min(limits().max, Math.max(46, Math.round(h)))
+      write(workspace.value, preferred)
+      render()
+    }
+    function cancel() {
+      if (!drag) return
+      const { id } = drag
+      drag = null
+      sash.classList.remove('drag')
+      if (sash.hasPointerCapture(id)) sash.releasePointerCapture(id)
+      render()
+    }
+    sash.onpointerdown = (e) => {
+      if (e.button !== 0 || drag) return
+      e.preventDefault()
+      sash.focus({ preventScroll: true })
+      sash.setPointerCapture(e.pointerId)
+      drag = { id: e.pointerId, y: e.clientY, h: grid.offsetHeight }
+      sash.classList.add('drag')
+    }
+    sash.onpointermove = (e) => {
+      if (e.pointerId === drag?.id) render(drag.h + e.clientY - drag.y)
+    }
+    sash.onpointerup = (e) => {
+      if (e.pointerId !== drag?.id) return
+      const { y, h } = drag
+      cancel()
+      if (y !== e.clientY) save(h + e.clientY - y)
+    }
+    sash.onpointercancel = sash.onlostpointercapture = window.onblur = cancel
+    sash.ondblclick = $('reset').onclick = () => save(null)
+    sash.onkeydown = (e) => {
+      if (e.key === 'Escape') return cancel()
+      if (drag || !['ArrowUp', 'ArrowDown', 'Home'].includes(e.key)) return
+      e.preventDefault()
+      save(e.key === 'Home' ? null : grid.clientHeight + (e.key === 'ArrowUp' ? -16 : 16))
+    }
+    function tasks() {
+      const title = $('panel').textContent
+      const list =
+        title === '结构设计'
+          ? [
+              '检查外壳装配间隙',
+              '调整转轴孔位',
+              '复核支撑件尺寸',
+              '导出 STEP 文件',
+              '检查固定螺钉长度',
+              '核对样件清单',
+            ]
+          : [title + ' · 示例一', title + ' · 示例二']
+      const index = [...document.querySelectorAll('.filters button')].findIndex((b) =>
+        b.classList.contains('active'),
+      )
+      $('rows').replaceChildren()
+      list.forEach((name, i) => {
+        if (index === 1 && i !== 1) return
+        const row = document.createElement('div')
+        row.className = 'row'
+        row.textContent = name
+        const meta = document.createElement('small')
+        meta.textContent =
+          workspace.selectedOptions[0].textContent + '　·　' + (i === 1 ? '等你确认' : '进行中')
+        row.append(meta)
+        $('rows').append(row)
+      })
+    }
+    for (const b of document.querySelectorAll('.filters button'))
+      b.onclick = () => {
+        document.querySelector('.filters .active').classList.remove('active')
+        b.classList.add('active')
+        tasks()
+      }
+    for (const [title, svg] of entries) {
+      const button = document.createElement('button')
+      button.innerHTML = svg
+      button.append(title)
+      button.setAttribute('aria-pressed', title === '结构设计')
+      button.onclick = () => {
+        grid.querySelector('[aria-pressed=true]').setAttribute('aria-pressed', false)
+        button.setAttribute('aria-pressed', true)
+        $('panel').textContent = title
+        tasks()
+        render()
+      }
+      grid.append(button)
+    }
+    workspace.value = read('workspace') === 'b' ? 'b' : 'a'
+    workspace.onchange = () => {
+      cancel()
+      write('workspace', workspace.value)
+      restore()
+      tasks()
+    }
+    function resize() {
+      cancel()
+      document.documentElement.style.setProperty('--width', $('width').value + 'px')
+      render()
+    }
+    $('width').value = ['190', '250'].includes(read('width')) ? read('width') : '366'
+    $('width').onchange = () => {
+      write('width', $('width').value)
+      resize()
+    }
+    $('reload').onclick = () => location.reload()
+    window.onresize = resize
+    resize()
+    restore()
+    tasks()
+  </script>
+</html>

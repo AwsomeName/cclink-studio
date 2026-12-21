@@ -56,6 +56,8 @@ export interface WorkspaceLayoutSnapshot {
   /** null follows the panel default (collapsed on the diary overview). */
   leftSessionsExpanded: boolean | null
   leftSessionsHeight: number
+  /** Preferred shortcut viewport in px. null keeps the automatic row limit. */
+  shortcutHeight: number | null
   /** Agent 面板宽度 (px) */
   agentPanelWidth: number
   agentContentMode: AgentContentMode
@@ -93,6 +95,7 @@ interface UIState extends WorkspaceLayoutSnapshot {
   resetAgentLayout: () => void
   setLeftSessionsExpanded: (expanded: boolean) => void
   setLeftSessionsHeight: (height: number) => void
+  setShortcutHeight: (height: number | null) => void
   setSidebarWidth: (width: number) => void
   setAgentPanelWidth: (width: number) => void
   setAgentListWidth: (width: number) => void
@@ -133,6 +136,7 @@ export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
   sidebarWidth: 250,
   leftSessionsExpanded: null,
   leftSessionsHeight: 220,
+  shortcutHeight: null,
   agentPanelWidth: 350,
   agentContentMode: 'chat',
   agentListWidth: DEFAULT_AGENT_LIST_WIDTH,
@@ -225,6 +229,13 @@ function normalizeWidth(value: unknown, min: number, max: number, fallback: numb
 }
 
 export const MIN_LEFT_SESSIONS_HEIGHT = 120
+export const MIN_SHORTCUT_HEIGHT = 46
+
+function normalizeShortcutHeight(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= MIN_SHORTCUT_HEIGHT
+    ? Math.round(value)
+    : null
+}
 
 function normalizePaneHeight(value: unknown, min: number, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value)
@@ -252,6 +263,7 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
     agentPanelVisible: agentVisibleFromMode(mode),
     leftSessionsExpanded:
       typeof parsed.leftSessionsExpanded === 'boolean' ? parsed.leftSessionsExpanded : null,
+    shortcutHeight: normalizeShortcutHeight(parsed.shortcutHeight),
     leftSessionsHeight: normalizePaneHeight(
       parsed.leftSessionsHeight,
       MIN_LEFT_SESSIONS_HEIGHT,
@@ -515,6 +527,7 @@ export const useUIStore = create<UIState>((set) => ({
       agentListWidth: UI_DEFAULTS.agentListWidth,
       agentDrawerOpen: false,
     }),
+  setShortcutHeight: (height) => set({ shortcutHeight: normalizeShortcutHeight(height) }),
   setLeftSessionsExpanded: (leftSessionsExpanded) => set({ leftSessionsExpanded }),
   setLeftSessionsHeight: (height) =>
     set({

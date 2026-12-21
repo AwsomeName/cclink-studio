@@ -18,6 +18,21 @@ beforeEach(() => {
 })
 
 describe('useUIStore', () => {
+  it('restores the shortcut preference per workspace without inheriting missing or invalid heights', () => {
+    const ui = useUIStore.getState()
+    ui.setShortcutHeight(246.6)
+    const saved = normalizeWorkspaceLayout(useUIStore.getState())
+    expect(saved.shortcutHeight).toBe(247)
+    for (const shortcutHeight of [undefined, null, Infinity, -1, 45, '120']) {
+      ui.hydrateFromWorkspaceState({ shortcutHeight })
+      expect(useUIStore.getState().shortcutHeight).toBeNull()
+    }
+    ui.hydrateFromWorkspaceState(saved)
+    expect(useUIStore.getState().shortcutHeight).toBe(247)
+    ui.setShortcutHeight(null)
+    expect(normalizeWorkspaceLayout(useUIStore.getState()).shortcutHeight).toBeNull()
+  })
+
   it('persists the session dock preference per workspace and resets missing legacy fields', () => {
     const ui = useUIStore.getState()
     ui.setLeftSessionsExpanded(false)

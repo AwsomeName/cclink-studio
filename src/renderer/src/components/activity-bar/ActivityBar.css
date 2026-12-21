@@ -206,7 +206,7 @@
 
 /* The custom homepage keeps its existing four-column grid. */
 .activity-bar:has(.custom-project-grid) {
-  max-height: 45vh;
+  max-height: var(--pane-preview, var(--shortcut-height, 45vh));
 }
 .project-grid .project-mode-button {
   min-width: 0;
@@ -322,12 +322,35 @@
   border-bottom: 1px solid var(--border-color);
   overflow: hidden;
   max-height: none;
+  flex: 0 1 auto;
+  min-height: 61px;
+}
+/* Let the viewport shrink in a short window while retaining the preferred height. */
+.workspace-sidebar-shell > .activity-bar:has(+ .shortcut-sash) {
+  flex: 0 1 auto;
+  min-height: 61px;
+  border-bottom: 1px solid var(--border-color);
+}
+.activity-bar:has(.standard-project-grid:not(.space-grid)),
+.activity-bar:has(+ .shortcut-sash):has(.standard-project-grid),
+.activity-bar-main:has(.standard-project-grid) {
+  display: flex;
+  flex-direction: column;
+}
+.activity-bar-main:has(.standard-project-grid),
+.activity-bar:has(+ .shortcut-sash) .standard-project-grid {
+  min-height: 46px;
+}
+.activity-bar:has(+ .shortcut-sash) .company-grid {
   flex: none;
+}
+.activity-bar:has(+ .shortcut-sash):not(:has(.project-grid)) {
+  max-height: var(--pane-preview, var(--shortcut-height, none));
 }
 .activity-grid.standard-project-grid {
   grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
   gap: 4px;
-  max-height: min(196px, calc(40vh - 15px));
+  max-height: var(--pane-preview, var(--shortcut-height, min(196px, calc(40vh - 15px))));
   overflow: hidden auto;
   overscroll-behavior: contain;
   /* Place the scroll thumb in the right inset, including at a column boundary. */

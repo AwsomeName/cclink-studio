@@ -10,6 +10,7 @@ import { useThemeStore } from './stores/theme-store'
 import { openWorkspaceSettings } from './features/workspace-open/WorkspaceSettingsForm'
 import { currentSidebarPanel, isProjectNavPanel } from './stores/ui-store'
 import { ActivityBar } from './components/activity-bar/ActivityBar'
+import { SidebarHeightSash } from './components/sidebar/SidebarHeightSash'
 import { Sidebar } from './components/sidebar/Sidebar'
 import { Workbench } from './components/workbench/Workbench'
 import { SpaceAgentPanel, useSpacePanel } from './features/personal-app/SpaceAgentPanel'
@@ -114,6 +115,7 @@ function WorkspaceSidebar({
   const hubSource = inHub ? source : undefined
   const subPanel = !isProjectNavPanel(panel)
   const hasPanel = inHub || subPanel
+  const shortcutHeight = useUIStore((s) => s.shortcutHeight)
   // Plan navigation shares the sidebar height from inside the activity bar.
   const hasPlanSidebar = useHasPlanSidebar(workspace.kind === 'local' ? workspace.path : undefined)
   const settingsActive = inHub ? sourcesPath === path : projectSettingsActive
@@ -121,12 +123,21 @@ function WorkspaceSidebar({
     <>
       {visible && (
         <ActivityBar
+          id="workspace-shortcuts"
+          style={
+            shortcutHeight === null
+              ? undefined
+              : ({ '--shortcut-height': `${shortcutHeight}px` } as React.CSSProperties)
+          }
           className={inHub ? 'hub-tools' : undefined}
           role={inHub ? 'navigation' : undefined}
           aria-label={inHub ? '项目管理工具' : undefined}
         >
           {inHub ? <HubTools /> : null}
         </ActivityBar>
+      )}
+      {visible && hasPanel && (
+        <SidebarHeightSash key={workspaceRefKey(workspace)} pane="shortcuts" />
       )}
       {hasPanel && (
         <section

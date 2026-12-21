@@ -1,0 +1,17 @@
+.sidebar-height-sash {
+  flex: 0 0 10px;
+  margin-bottom: -5px;
+  /* Keep the full hit area above sticky toolbars (2) and panel controls (3). */
+  z-index: 4;
+  outline: none;
+  padding-block: 3px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.shortcut-sash {
+  margin-top: -5px;
+}
+.sidebar-height-sash:is(:hover, :focus-visible, :active) {
+  background: var(--accent);
+  background-clip: content-box;
+}

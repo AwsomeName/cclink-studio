@@ -1,19 +1,6 @@
 .project-sessions-dock.fill {
   flex: 1;
 }
-.dock-sash {
-  /* Straddle the dock's top border without moving the header or covering its buttons. */
-  flex: 0 0 10px;
-  margin-bottom: -5px;
-  z-index: 1;
-  padding-block: 3px;
-  cursor: ns-resize;
-  touch-action: none;
-}
-.dock-sash:is(:hover, :focus-visible, :active) {
-  background: var(--accent);
-  background-clip: content-box;
-}
 .project-sessions-dock {
   flex-shrink: 0;
   container-type: inline-size;
