@@ -69,7 +69,7 @@ export function DiarySetupWizard({ onDone }: { onDone?: () => void }): React.Rea
       const directory = settings.diary?.directory ?? defaultDiaryDirectory
       const timezone = settings.diary?.timezone ?? defaultDiaryTimezone
       // Enabling the daily draft after today's time makes the scheduler draft today once.
-      await ensureBuiltInDiaryTasks(path, directory, timezone, choice)
+      await ensureBuiltInDiaryTasks(path, directory, timezone, choice, 'setup')
       if (url && mode === 'import') void syncDiarySpace(path, true, { trigger: 'setup' })
       await openPersonalSpace()
       await useWorkspaceStore.getState().refreshSettings()

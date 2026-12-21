@@ -1,3 +1,4 @@
+import { isActivationRunnable } from '../../shared/scheduled-task/task-activation'
 import type { StopTaskRequest } from '../../shared/background-work'
 import { ReminderStore } from './reminder-store'
 import { StudioNotifications } from './studio-notifications'
@@ -717,12 +718,8 @@ export class ScheduledTaskService {
         await this.cancelQueuedRunsForChangedDefinition(definition)
 
         const activation = this.createActivation(definition, context.workspaceId, input.enable)
-        this.activationFile.activations[activationKey(context.workspaceId, definition.id)] =
-          activation
-        await this.writeActivationFile()
-        await this.catchUpTodayDraft(definition, context.workspaceId, activation)
-        this.armScheduler()
-        this.notifyChanged(context.workspacePath)
+        await this.persistActivation(activation)
+        await this.refreshAfterActivation(definition, activation)
         return {
           success: true,
           task: {
@@ -770,19 +767,9 @@ export class ScheduledTaskService {
         )
       if (others) throw Error('还有其他运行，请先核对任务历史')
       if (activation.enabled) {
-        const key = activationKey(workspaceId, id)
-        this.activationFile.activations[key] = this.createActivation(
-          definition,
-          workspaceId,
-          false,
-          activation,
+        await this.persistActivation(
+          this.createActivation(definition, workspaceId, false, activation),
         )
-        try {
-          await this.writeActivationFile()
-        } catch (error) {
-          this.activationFile.activations[key] = activation
-          throw error
-        }
         this.armScheduler()
         this.notifyChanged(path)
       }
@@ -832,21 +819,29 @@ export class ScheduledTaskService {
         const context = await this.resolveWorkspace(input.workspacePath, false)
         this.assertActivationStoreAvailable()
         const definition = await this.readDefinition(context.workspacePath, input.taskId)
+        if (
+          input.enabled &&
+          ((input.expectedSource !== undefined && input.expectedSource !== definition.source) ||
+            (input.expectedExecutionDigest !== undefined &&
+              input.expectedExecutionDigest !== definition.executionDigest))
+        ) {
+          throw new ScheduledTaskServiceError(
+            'SCHEDULED_TASK_REVISION_CONFLICT',
+            '任务已更新，未开启。请查看最新内容后重新确认。',
+            '打开任务查看最新内容',
+          )
+        }
         const activation = this.createActivation(
           definition,
           context.workspaceId,
           input.enabled,
           this.activationFile.activations[activationKey(context.workspaceId, definition.id)],
         )
-        this.activationFile.activations[activationKey(context.workspaceId, definition.id)] =
-          activation
-        await this.writeActivationFile()
+        await this.persistActivation(activation)
         console.log(
           `[ScheduledTaskService] 本机启用状态已写入: task=${shortId(definition.id)}, source=${definition.source}, enabled=${activation.enabled}, revision=${definition.revision}, digest=${shortDigest(definition.executionDigest)}`,
         )
-        await this.catchUpTodayDraft(definition, context.workspaceId, activation)
-        this.armScheduler()
-        this.notifyChanged(context.workspacePath)
+        await this.refreshAfterActivation(definition, activation)
         return {
           success: true,
           task: {
@@ -1083,6 +1078,25 @@ export class ScheduledTaskService {
   async flush(): Promise<void> {
     await this.mutationQueue.catch(() => {})
     if (!this.runStoreLoadError) await this.runStore.flush()
+  }
+
+  private async refreshAfterActivation(
+    definition: ScheduledTaskDefinition,
+    activation: ScheduledTaskActivation,
+  ): Promise<void> {
+    try {
+      await this.catchUpTodayDraft(definition, activation.workspaceId, activation)
+    } catch (error) {
+      const failure = toFailure(error)
+      throw new ScheduledTaskServiceError(
+        failure.code,
+        `任务已启用，今天的起草补跑失败：${failure.message}`,
+        failure.recovery,
+      )
+    } finally {
+      this.armScheduler()
+      this.notifyChanged(definition.workspaceRef.path)
+    }
   }
 
   /**
@@ -2459,7 +2473,18 @@ export class ScheduledTaskService {
     )
   }
 
-  private async writeActivationFile(): Promise<void> {
+  /** Publish the new per-device state only after the atomic file replacement succeeds. */
+  private async persistActivation(activation: ScheduledTaskActivation): Promise<void> {
+    const key = activationKey(activation.workspaceId, activation.taskId)
+    const next = {
+      ...this.activationFile,
+      activations: { ...this.activationFile.activations, [key]: activation },
+    }
+    await this.writeActivationFile(next)
+    this.activationFile = next
+  }
+
+  private async writeActivationFile(file = this.activationFile): Promise<void> {
     try {
       await mkdir(dirname(this.activationFilePath), { recursive: true })
       try {
@@ -2469,11 +2494,10 @@ export class ScheduledTaskService {
       } catch (error) {
         if (!isMissingFileError(error)) throw error
       }
-      await writeFile(
-        this.activationTempPath,
-        `${JSON.stringify(this.activationFile, null, 2)}\n`,
-        { encoding: 'utf-8', mode: 0o600 },
-      )
+      await writeFile(this.activationTempPath, `${JSON.stringify(file, null, 2)}\n`, {
+        encoding: 'utf-8',
+        mode: 0o600,
+      })
       await rename(this.activationTempPath, this.activationFilePath)
       this.activationAdopted = false
     } catch {
@@ -2661,17 +2685,6 @@ function logDefinitionChangeSuspension(
   console.warn(
     `[ScheduledTaskService] 共享任务本机暂停(definition-changed): stage=${stage}, task=${shortId(definition.id)}, wasEnabled=${activation.enabled}, previousReason=${activation.suspensionReason ?? '无'}, confirmedDigest=${shortDigest(activation.confirmedExecutionDigest)}, currentDigest=${shortDigest(definition.executionDigest)}, revision=${definition.revision}`,
   )
-}
-
-function isActivationRunnable(
-  activation: ScheduledTaskActivation | undefined,
-  definition: ScheduledTaskDefinition,
-): boolean {
-  if (!activation?.enabled || activation.suspensionReason !== null) return false
-  if (definition.source === 'local') return true
-  // Confirmation binds execution semantics only; title edits or no-op saves on another device bump
-  // the revision without changing what runs, so they must not revoke this device's confirmation.
-  return activation.confirmedExecutionDigest === definition.executionDigest
 }
 
 function toStoredDefinition(definition: ScheduledTaskDefinition): StoredScheduledTaskDefinitionV2 {

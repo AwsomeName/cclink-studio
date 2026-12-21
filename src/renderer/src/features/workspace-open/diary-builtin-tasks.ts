@@ -38,13 +38,15 @@ export const defaultBuiltInChoice: BuiltInTaskChoice = {
 
 /**
  * Creates missing built-in tasks as shared definitions and applies the device choice. Existing
- * definitions (e.g. brought by Git) are reused, never duplicated or rewritten.
+ * definitions keep their device settings unless the user opted in during setup.
+ * The automatic check on Today can run before the first task list has arrived.
  */
 export async function ensureBuiltInDiaryTasks(
   workspacePath: string,
   directory: string,
   timezone: string,
   choice: BuiltInTaskChoice,
+  mode: 'fill-missing' | 'setup' = 'fill-missing',
 ): Promise<void> {
   const api = window.cclinkStudio.scheduledTasks
   const listed = await api.list(workspacePath)
@@ -54,51 +56,49 @@ export async function ensureBuiltInDiaryTasks(
     { kind: 'directory' as const, path: directory },
   ]
   const daily = findDailyDraft(listed.tasks)
-  const apply = async (
-    existing: ScheduledTaskSnapshot | undefined,
-    create: () => Promise<{ success: boolean; error?: { message: string } }>,
-    enable: boolean,
-  ): Promise<void> => {
-    if (!existing) {
-      const created = await create()
-      if (!created.success) throw Error(created.error?.message || '内置任务创建失败')
-      return
-    }
-    if (enable && !existing.activation.enabled) {
-      const enabled = await api.setEnabled({
-        workspacePath,
-        taskId: existing.definition.id,
-        enabled: true,
-      })
-      if (!enabled.success) throw Error(enabled.error?.message || '任务启用失败')
-    }
+  if (daily) {
+    if (mode === 'setup' && choice.daily.enable) await enableExisting(workspacePath, daily)
+  } else {
+    const created = await api.save({
+      workspacePath,
+      title: '每日起草',
+      instruction: composeDiaryInstruction(
+        previousDailyDraftInstruction(directory),
+        directory,
+        null,
+      ),
+      schedule: { kind: 'daily', time: choice.daily.time, timezone },
+      resources,
+      outputPolicy: {
+        directory: `${directory}/{year}/{month}`,
+        fileNameTemplate: '{monthDay}_{weekday}.md',
+        mode: 'create-only',
+      },
+      definitionSource: 'shared',
+      enable: choice.daily.enable,
+    })
+    if (!created.success) throw Error(created.error?.message || '内置任务创建失败')
   }
-  await apply(
-    daily,
-    () =>
-      api.save({
-        workspacePath,
-        title: '每日起草',
-        instruction: composeDiaryInstruction(
-          previousDailyDraftInstruction(directory),
-          directory,
-          null,
-        ),
-        schedule: { kind: 'daily', time: choice.daily.time, timezone },
-        resources,
-        outputPolicy: {
-          directory: `${directory}/{year}/{month}`,
-          fileNameTemplate: '{monthDay}_{weekday}.md',
-          mode: 'create-only',
-        },
-        definitionSource: 'shared',
-        enable: choice.daily.enable,
-      }),
-    choice.daily.enable,
-  )
   for (const kind of ['weekly', 'monthly', 'yearly'] as const) {
-    await ensurePlanTask(workspacePath, directory, timezone, kind, choice.weekly)
+    await ensurePlanTask(workspacePath, directory, timezone, kind, choice.weekly, mode)
   }
+}
+
+async function enableExisting(workspacePath: string, task: ScheduledTaskSnapshot) {
+  if (
+    task.activation.enabled ||
+    task.activation.suspensionReason ||
+    task.definition.instructionProblem
+  )
+    return
+  const result = await window.cclinkStudio.scheduledTasks.setEnabled({
+    workspacePath,
+    taskId: task.definition.id,
+    enabled: true,
+    expectedSource: task.definition.source,
+    expectedExecutionDigest: task.definition.executionDigest,
+  })
+  if (!result.success) throw Error(result.error?.message || '任务启用失败')
 }
 
 export type PlanTaskKind = 'weekly' | 'monthly' | 'yearly'
@@ -114,6 +114,7 @@ export async function ensurePlanTask(
   timezone: string,
   kind: PlanTaskKind,
   weekly = defaultBuiltInChoice.weekly,
+  mode: 'fill-missing' | 'setup' = 'fill-missing',
 ): Promise<void> {
   const api = window.cclinkStudio.scheduledTasks
   const listed = await api.list(workspacePath)
@@ -125,14 +126,8 @@ export async function ensurePlanTask(
       task.definition.outputPolicy.fileNameTemplate === fileNameTemplate,
   )
   if (existing) {
-    if (kind === 'weekly' && weekly.enable && !existing.activation.enabled) {
-      const enabled = await api.setEnabled({
-        workspacePath,
-        taskId: existing.definition.id,
-        enabled: true,
-      })
-      if (!enabled.success) throw Error(enabled.error?.message || '周度计划启用失败')
-    }
+    if (mode === 'setup' && kind === 'weekly' && weekly.enable)
+      await enableExisting(workspacePath, existing)
     return
   }
   const result = await api.save({

@@ -202,6 +202,8 @@ export interface ScheduledTaskDefinitionIssue {
 }
 
 export interface SetScheduledTaskEnabledInput {
+  expectedSource?: ScheduledTaskDefinitionSource
+  expectedExecutionDigest?: string
   workspacePath: string
   taskId: string
   enabled: boolean

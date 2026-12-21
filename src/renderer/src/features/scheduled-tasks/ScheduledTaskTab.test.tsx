@@ -5,8 +5,8 @@ import type {
   ScheduledTaskRun,
   ScheduledTaskSnapshot,
 } from '@shared/scheduled-task/scheduled-task-types'
+import { confirmScheduledTaskAction } from './scheduled-task-confirmation'
 import {
-  confirmScheduledTaskAction,
   draftSaveKeepsEnabled,
   ScheduledTaskRunActions,
   SharedTaskActivationNote,

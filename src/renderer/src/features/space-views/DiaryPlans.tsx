@@ -246,6 +246,7 @@ export function DiaryPlans({
       t.definition.outputPolicy.directory === planOutputs[mode][1] &&
       t.definition.outputPolicy.fileNameTemplate === planOutputs[mode][2],
   )
+  const activation = task && spaceServices.taskActivation(task)
   const dated = diaries.filter(
     (d) =>
       !other &&
@@ -664,32 +665,35 @@ export function DiaryPlans({
             {!other && (
               <section className="diary-plan-info">
                 <h4>{labels[mode]}计划生成</h4>
-                {task ? (
+                {task && activation ? (
                   <>
                     <dl>
                       <dt>时机</dt>
                       <dd>{describeSchedule(task.definition.schedule)}</dd>
                       <dt>本机</dt>
                       <dd>
-                        <span className={task.activation.enabled ? 'on' : 'muted'}>
-                          {task.activation.enabled ? '已启用' : '未启用'}
+                        <span className={activation.enabled ? 'on' : 'muted'}>
+                          {activation.enabled ? '已启用' : '未启用'}
                         </span>{' '}
                         <button
                           className="link"
                           disabled={busy}
                           onClick={() =>
                             void run(async () => {
-                              const r = await spaceServices.scheduledTasks.setEnabled({
-                                workspacePath: workspace,
-                                taskId: task.definition.id,
-                                enabled: !task.activation.enabled,
-                              })
-                              if (!r.success) throw Error(r.error?.message)
-                              refresh()
+                              if (activation.review) {
+                                openTask(task)
+                                return
+                              }
+                              try {
+                                await spaceServices.toggleScheduledTask(workspace, task)
+                              } catch (error) {
+                                refresh()
+                                throw error
+                              }
                             })
                           }
                         >
-                          {task.activation.enabled ? '停用' : '启用'}
+                          {activation.review ? '查看' : activation.enabled ? '停用' : '启用'}
                         </button>
                       </dd>
                     </dl>

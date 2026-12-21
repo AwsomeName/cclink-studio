@@ -1,5 +1,5 @@
 {
-  "commit": "11b86b7aeedd77992a2bd1e565363dbc07379979",
+  "commit": "18f4ea7345c065f4ab393d50829a1f2e48d375cb",
   "files": {
     "app/App.tsx": "71269a5ceadd6708bdf02cde2f46d5c3dd71b5b59c30f756e6fdeb9e0d36927c",
     "app/README.md": "36447760f2d63918614c944a5f31347d0a4c137a306ee936b43b3237122c06cc",
@@ -10,9 +10,9 @@
     "space-views/DiaryLedgerView.tsx": "89caaee748ed9b929154dcab2f0af592d7349a97df2abc4d336d487005ddf41c",
     "space-views/DiaryLongTermHome.tsx": "f6ceb5f03e123d4aabd29daaba7f0299865c6ac9b64ee7d05db491ef358425b6",
     "space-views/DiaryMindView.tsx": "e010bfee01a5d525a360e528b7c37166b44a7ed7e11775032b8fcabb6adbd2c1",
-    "space-views/DiaryPlans.tsx": "fa7815e0a81ba2378cb62c209905ee19b6bd6c043421521337b015ab7fa242e2",
+    "space-views/DiaryPlans.tsx": "f57b4cf5bacaae43f8a62f6b3601c3951e6e74c46306f575cbacd8763771f8eb",
     "space-views/DiarySyncView.tsx": "0e3e3fd6ae856c2bf974a9de28c2f20f155e7df63ad85ea68ded1cddfe27a039",
-    "space-views/DiaryTasksView.tsx": "ab4b97f6167e51daca764f0f3d26a5d1538b8d3b71ad79fe6a8a535bddbf46d5",
+    "space-views/DiaryTasksView.tsx": "64f9cd8ec353048c846f485c2a9639283c7a7e1fc86339de4adeae417f591fa9",
     "space-views/FoodPurchases.tsx": "436012fa66afe5956124e36d0f08ba98125b796b10f6115f0c040917169cf526",
     "space-views/PersonalDiaryHome.tsx": "86897031742c9460df58313e474034c337b6b175892a41f93961ca9895217d46",
     "space-views/TechDailyDayView.tsx": "6a6fb98f68d9b0090a783cb207a426ee4672861bdcd7ce47cb527c64f3f52fc5",

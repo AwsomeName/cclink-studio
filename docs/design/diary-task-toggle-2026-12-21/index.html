@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>定时整理 · 逐条启停原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      font:
+        13px/1.5 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      color: #d2d2d2;
+      background: #1f1f1f;
+    }
+    body {
+      margin: 0;
+    }
+    main {
+      max-width: 880px;
+      margin: auto;
+      padding: 24px clamp(12px, 4.7vw, 36px);
+    }
+    h1 {
+      margin: 0 0 14px;
+      font-size: 23px;
+      line-height: 1.4;
+    }
+    h2 {
+      margin: 6px 0 9px;
+      font-size: 15px;
+    }
+    button {
+      font: inherit;
+      cursor: pointer;
+      border-radius: 4px;
+      border: 1px solid #3c3c3c;
+      background: #2d2d2d;
+      color: inherit;
+      padding: 5px 10px;
+    }
+    button:hover {
+      background: #383838;
+    }
+    button:focus-visible {
+      outline: 2px solid #54a9fc;
+      outline-offset: 1px;
+    }
+    #list {
+      display: grid;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    article {
+      background: #2c2c2c;
+      border: 1px solid #3b3b3b;
+      border-radius: 5px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding-right: 9px;
+    }
+    article:hover {
+      border-color: #4a4a4a;
+    }
+    .details {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 8px 10px 12px;
+      border: 0;
+      font-size: 12px;
+      background: transparent;
+      text-align: left;
+    }
+    .details:hover {
+      background: #333;
+    }
+    b {
+      font-weight: 550;
+      color: #d4d4d4;
+      flex-shrink: 0;
+    }
+    .info,
+    .recent {
+      color: #aaa;
+      font-size: 12px;
+    }
+    .info {
+      text-align: right;
+      text-wrap: pretty;
+    }
+    [data-on='true'] .state {
+      color: #8cc6ff;
+    }
+    .toggle {
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      width: 62px;
+      min-height: 26px;
+      padding: 2px 6px;
+      font-size: 12px;
+      color: #9bd0ff;
+      background: #263848;
+      border-color: #3b5770;
+    }
+    .toggle:hover,
+    .confirm:hover {
+      background: #304d67;
+    }
+    [data-on='true'] .toggle {
+      background: #353535;
+      border-color: #515151;
+      color: #d7d7d7;
+    }
+    [data-on='true'] .toggle:hover {
+      background: #454545;
+    }
+    .recent,
+    footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 12px;
+    }
+    .recent button {
+      font-size: 13px;
+      color: #d2d2d2;
+    }
+    dialog {
+      border: 1px solid #474747;
+      border-radius: 8px;
+      padding: 18px 20px;
+      background: #252525;
+      color: #ddd;
+      width: min(350px, 95vw);
+      box-shadow: 0 12px 38px #0005;
+    }
+    dialog::backdrop {
+      background: #0007;
+    }
+    dialog h2 {
+      margin-top: 0;
+    }
+    dialog p {
+      color: #bbb;
+      white-space: pre-line;
+    }
+    footer {
+      justify-content: flex-end;
+      padding: 6px 0 0;
+    }
+    .confirm {
+      background: #155fa2;
+      color: white;
+      border-color: #317dbe;
+    }
+    @media (max-width: 550px) {
+      .details {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+        padding: 7px 5px 7px 10px;
+      }
+      .info {
+        text-align: left;
+      }
+      .recent {
+        flex-wrap: wrap;
+      }
+    }
+  </style>
+  <main>
+    <h1>定时整理</h1>
+    <button id="import">导入原项目的定时任务</button>
+    <div id="list"></div>
+    <h2>最近运行</h2>
+    <div class="recent">
+      <span>每日起草 · 完成</span><button id="file">打开 1221_周一.md</button>
+    </div>
+  </main>
+  <dialog aria-labelledby="title">
+    <h2 id="title"></h2>
+    <p></p>
+    <form method="dialog">
+      <footer>
+        <button value="cancel" autofocus>取消</button
+        ><button value="ok" class="confirm">开启</button>
+      </footer>
+    </form>
+  </dialog>
+  <script>
+    const modal = document.querySelector('dialog')
+    function show(title, body, accept) {
+      modal.querySelector('h2').textContent = title
+      modal.querySelector('p').textContent = body
+      modal.querySelector('.confirm').hidden = !accept
+      modal.querySelector('[value=cancel]').textContent = accept ? '取消' : '返回列表'
+      modal.returnValue = ''
+      modal.onclose = () => {
+        if (modal.returnValue === 'ok') accept?.()
+      }
+      modal.showModal()
+    }
+    const tasks = [
+      ['年度计划', '每年 12 月 31 日 21:00', '12/31 21:00', false],
+      ['月度计划', '每月最后一天 21:00', '12/31 21:00', true],
+      ['周度计划', '每周日 21:00', '12/27 21:00', false],
+      ['每日起草', '每天 01:00', '12/22 01:00', false],
+    ]
+    for (let [name, schedule, next, on] of tasks) {
+      const row = document.createElement('article')
+      row.innerHTML = `<button class="details" title="打开任务详情"><b>${name}</b><span class="info">${schedule} · <span class="state" aria-live="polite"></span></span></button>
+  <button class="toggle"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 1.5V7M4.5 3.6a5.8 5.8 0 1 0 7 0"/></svg><span></span></button>`
+      const state = row.querySelector('.state'),
+        toggle = row.querySelector('.toggle')
+      function render() {
+        row.dataset.on = on
+        state.textContent = on ? '已启用 · 下次 ' + next : '未启用'
+        const action = on ? '关闭' : '开启'
+        toggle.querySelector('span').textContent = action
+        toggle.setAttribute('aria-label', action + name)
+        toggle.title = action + '此设备上的' + name
+      }
+      row.querySelector('.details').onclick = () =>
+        show(name, schedule + ' · ' + state.textContent + '\n\n在 Studio 中，此处打开任务详情。')
+      toggle.onclick = () => {
+        if (on) {
+          on = false
+          render()
+          return
+        }
+        show(
+          '在此设备启用“' + name + '”？',
+          '只在这台设备上生效。' +
+            (name === '每日起草' ? '今天尚未起草时，开启后可能立即补跑。' : ''),
+          () => {
+            on = true
+            render()
+          },
+        )
+      }
+      render()
+      document.querySelector('#list').append(row)
+    }
+    document.querySelector('#import').onclick = () =>
+      show('导入原项目的定时任务', '原型仅演示启停，不读取或导入任务。')
+    document.querySelector('#file').onclick = () => show('1221_周一.md', '原型不会打开本机文件。')
+  </script>
+</html>

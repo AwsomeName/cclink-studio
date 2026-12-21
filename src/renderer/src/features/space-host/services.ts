@@ -1,8 +1,21 @@
 // Desktop-only bindings for the built-in views. Keep references to the original service owners.
 // The sandbox uses a different origin and never receives these objects or the preload.
+import type { ScheduledTaskSnapshot } from '@shared/scheduled-task/scheduled-task-types'
+import { isActivationRunnable } from '@shared/scheduled-task/task-activation'
+import { useScheduledTaskStore } from '../scheduled-tasks/scheduled-task-store'
 type Studio = Window['cclinkStudio']
 export const spaceServices = {
   isolated: false,
+  taskActivation({ activation, definition }: ScheduledTaskSnapshot) {
+    const enabled = isActivationRunnable(activation, definition)
+    const review =
+      !enabled &&
+      Boolean(activation.enabled || activation.suspensionReason || definition.instructionProblem)
+    return { enabled, review }
+  },
+  toggleScheduledTask(workspacePath: string, task: ScheduledTaskSnapshot) {
+    return useScheduledTaskStore.getState().toggleEnabled(workspacePath, task)
+  },
   async importTasks(): Promise<void> {
     throw Error('请使用工作台任务导入')
   },
@@ -60,7 +73,6 @@ export const spaceServices = {
     | 'delete'
     | 'runNow'
     | 'cancelRun'
-    | 'setEnabled'
   > {
     return window.cclinkStudio.scheduledTasks
   },

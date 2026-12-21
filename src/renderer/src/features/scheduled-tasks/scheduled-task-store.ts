@@ -1,3 +1,6 @@
+import { isDailyDiaryDraft } from '@shared/scheduled-task/task-instruction-file'
+import { isActivationRunnable } from '@shared/scheduled-task/task-activation'
+import { confirmScheduledTaskAction } from './scheduled-task-confirmation'
 import { create } from 'zustand'
 import type {
   SaveScheduledTaskInput,
@@ -16,11 +19,10 @@ interface ScheduledTaskProjection {
   load(workspacePath: string): Promise<void>
   save(input: SaveScheduledTaskInput): Promise<ScheduledTaskSnapshot>
   delete(workspacePath: string, taskId: string, expectedRevision: number): Promise<void>
-  setEnabled(
+  toggleEnabled(
     workspacePath: string,
-    taskId: string,
-    enabled: boolean,
-  ): Promise<ScheduledTaskSnapshot>
+    task: ScheduledTaskSnapshot,
+  ): Promise<ScheduledTaskSnapshot | null>
   loadRuns(workspacePath: string, taskId: string): Promise<void>
   runNow(workspacePath: string, taskId: string): Promise<ScheduledTaskRun>
   cancelRun(workspacePath: string, runId: string): Promise<ScheduledTaskRun>
@@ -97,11 +99,27 @@ export const useScheduledTaskStore = create<ScheduledTaskProjection>((set) => ({
     }))
   },
 
-  setEnabled: async (workspacePath, taskId, enabled) => {
+  toggleEnabled: async (workspacePath, { definition, activation }) => {
+    if (definition.workspaceRef.path !== workspacePath) throw new Error('任务所属工作空间已切换')
+    const enabled = !isActivationRunnable(activation, definition)
+    if (enabled && definition.source === 'shared') {
+      const note = isDailyDiaryDraft(definition) ? '\n如果今天尚未起草，开启后可能立即补跑。' : ''
+      if (
+        !confirmScheduledTaskAction(
+          'enable-on-device',
+          definition.id,
+          `在此设备启用“${definition.title}”？${note}`,
+        )
+      )
+        return null
+    }
     const result = await window.cclinkStudio.scheduledTasks.setEnabled({
       workspacePath,
-      taskId,
+      taskId: definition.id,
       enabled,
+      ...(enabled
+        ? { expectedSource: definition.source, expectedExecutionDigest: definition.executionDigest }
+        : {}),
     })
     if (!result.success || !result.task) {
       throw new Error(result.error?.message ?? '定时任务状态更新失败')

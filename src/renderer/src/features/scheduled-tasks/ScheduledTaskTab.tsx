@@ -30,7 +30,7 @@ import {
   collectScheduledTaskRunDiagnosticReport,
   shouldOfferScheduledTaskRunLog,
 } from './scheduled-task-run-diagnostic-report'
-import { recordRendererDiagnosticLog } from '../diagnostics/renderer-diagnostic-log'
+import { confirmScheduledTaskAction } from './scheduled-task-confirmation'
 import './scheduled-tasks.css'
 import { useLongtermOwner } from './longterm-owner'
 import { openWorkTaskTab } from '../work-task/work-task-actions'
@@ -96,7 +96,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
   const load = useScheduledTaskStore((state) => state.load)
   const save = useScheduledTaskStore((state) => state.save)
   const deleteTask = useScheduledTaskStore((state) => state.delete)
-  const setEnabled = useScheduledTaskStore((state) => state.setEnabled)
+  const toggleEnabled = useScheduledTaskStore((state) => state.toggleEnabled)
   const loadRuns = useScheduledTaskStore((state) => state.loadRuns)
   const runNow = useScheduledTaskStore((state) => state.runNow)
   const cancelRun = useScheduledTaskStore((state) => state.cancelRun)
@@ -122,7 +122,13 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
   const [saving, setSaving] = useState(false)
   const [runningAction, setRunningAction] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [saveFeedback, setSaveFeedback] = useState<string | null>(null)
+  const [savedEnabled, setSavedEnabled] = useState<boolean | null>(null)
+  const saveFeedback =
+    task && savedEnabled === task.activation.enabled
+      ? savedEnabled
+        ? '已保存并启用'
+        : '已保存 · 已暂停'
+      : null
   const [gitSharingHint, setGitSharingHint] = useState<string | null>(null)
   const [externalUpdatePending, setExternalUpdatePending] = useState(false)
   const initializedFrom = useRef<string | null>(restored?.sourceKey ?? null)
@@ -227,7 +233,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
   }, [currentSignature, tab.id, updateTabDirty])
 
   useEffect(() => {
-    if (hasUnsavedChanges) setSaveFeedback(null)
+    if (hasUnsavedChanges) setSavedEnabled(null)
   }, [hasUnsavedChanges])
 
   const handleSave = useCallback(
@@ -239,7 +245,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
       }
       setSaving(true)
       setActionError(null)
-      setSaveFeedback(null)
+      setSavedEnabled(null)
       try {
         if (
           form.definitionSource === 'shared' &&
@@ -283,7 +289,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
         })
         updateTabTitle(tab.id, snapshot.definition.title)
         updateTabDirty(tab.id, false)
-        setSaveFeedback(snapshot.activation.enabled ? '已保存并启用' : '已保存 · 已暂停')
+        setSavedEnabled(snapshot.activation.enabled)
         await load(workspacePath)
         return true
       } catch (error) {
@@ -338,24 +344,13 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
 
   const handleToggleEnabled = async (): Promise<void> => {
     if (!task) return
-    if (
-      task.definition.source === 'shared' &&
-      !task.activation.enabled &&
-      !confirmScheduledTaskAction(
-        'enable-on-device',
-        task.definition.id,
-        `在此设备启用“${task.definition.title}”？`,
-      )
-    ) {
-      return
-    }
     setSaving(true)
     setActionError(null)
-    setSaveFeedback(null)
+    setSavedEnabled(null)
     try {
-      const snapshot = await setEnabled(workspacePath, task.definition.id, !task.activation.enabled)
-      setSaveFeedback(snapshot.activation.enabled ? '已启用' : '已暂停')
+      await toggleEnabled(workspacePath, task)
     } catch (error) {
+      void load(workspacePath)
       setActionError(error instanceof Error ? error.message : String(error))
     } finally {
       setSaving(false)
@@ -866,32 +861,6 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
       </main>
     </div>
   )
-}
-
-/** A person needs well over half a second to read and answer a native confirm dialog. */
-const UNSEEN_CONFIRM_THRESHOLD_MS = 500
-
-/**
- * Runs a native confirm and records the outcome to the framework log, so a dialog that something
- * dismissed before it was ever shown (e.g. CDP automation) is visible in diagnostics instead of
- * looking like a button that does nothing. Logs the action and task id prefix only, never content.
- */
-export function confirmScheduledTaskAction(
-  action: string,
-  taskId: string | undefined,
-  message: string,
-  confirm: (message: string) => boolean = (text) => window.confirm(text),
-  now: () => number = () => performance.now(),
-): boolean {
-  const startedAt = now()
-  const confirmed = confirm(message)
-  const elapsedMs = Math.round(now() - startedAt)
-  const suspectedUnseen = !confirmed && elapsedMs < UNSEEN_CONFIRM_THRESHOLD_MS
-  recordRendererDiagnosticLog(suspectedUnseen ? 'warn' : 'info', [
-    suspectedUnseen ? '[ScheduledTask] 确认框疑似未显示就被取消' : '[ScheduledTask] 确认框已作答',
-    { action, taskId: taskId?.slice(0, 8) ?? null, confirmed, elapsedMs },
-  ])
-  return confirmed
 }
 
 /**

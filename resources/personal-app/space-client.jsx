@@ -219,6 +219,8 @@ const fs = {
 }
 export const spaceServices = {
   isolated: true,
+  // A guest can display the projected state and open the trusted task tab only.
+  taskActivation: ({ activation }) => ({ enabled: activation.enabled, review: true }),
   openSync,
   importTasks: () => request({ op: 'setupTasks', kind: 'import' }),
   fs,

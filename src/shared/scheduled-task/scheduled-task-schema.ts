@@ -276,16 +276,7 @@ export function parseSaveScheduledTaskInput(value: unknown): SaveScheduledTaskIn
     expectedRevision = input.expectedRevision
   }
   if (expectedRevision !== undefined && !taskId) throw new Error('新任务不能指定 revision')
-  let expectedExecutionDigest: string | undefined
-  if (input.expectedExecutionDigest !== undefined) {
-    if (
-      typeof input.expectedExecutionDigest !== 'string' ||
-      !/^[0-9a-f]{64}$/i.test(input.expectedExecutionDigest)
-    ) {
-      throw new Error('预期执行摘要无效')
-    }
-    expectedExecutionDigest = input.expectedExecutionDigest
-  }
+  const expectedExecutionDigest = parseExpectedExecutionDigest(input.expectedExecutionDigest)
   if (expectedExecutionDigest !== undefined && !taskId) throw new Error('新任务不能指定执行摘要')
   if (
     input.expectedInstruction !== undefined &&
@@ -342,11 +333,28 @@ function parseTimestamps(
   return { createdAt: createdAtValue, updatedAt: updatedAtValue }
 }
 
+function parseExpectedExecutionDigest(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !/^[0-9a-f]{64}$/i.test(value)) {
+    throw new Error('预期执行摘要无效')
+  }
+  return value
+}
+
 export function parseSetScheduledTaskEnabledInput(value: unknown): SetScheduledTaskEnabledInput {
   const input = requireRecord(value, '定时任务启用参数无效')
-  assertAllowedKeys(input, ['workspacePath', 'taskId', 'enabled'], '定时任务启用参数包含未知字段')
+  assertAllowedKeys(
+    input,
+    ['workspacePath', 'taskId', 'enabled', 'expectedExecutionDigest', 'expectedSource'],
+    '定时任务启用参数包含未知字段',
+  )
   if (typeof input.enabled !== 'boolean') throw new Error('本机启用状态无效')
+  const expectedExecutionDigest = parseExpectedExecutionDigest(input.expectedExecutionDigest)
   return {
+    ...(input.expectedSource !== undefined
+      ? { expectedSource: parseDefinitionSource(input.expectedSource) }
+      : {}),
+    ...(expectedExecutionDigest !== undefined ? { expectedExecutionDigest } : {}),
     workspacePath: parseWorkspacePath(input.workspacePath),
     taskId: parseScheduledTaskId(input.taskId),
     enabled: input.enabled,

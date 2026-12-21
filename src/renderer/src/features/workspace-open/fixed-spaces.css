@@ -522,3 +522,76 @@
 .diary-sync-note {
   color: var(--text-secondary, #9d9d9d);
 }
+
+.personal-diary-home .diary-task-item {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+  padding-right: 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-tertiary);
+}
+.personal-diary-home .diary-task-item .diary-task-row {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 8px 10px 12px;
+  border: 0;
+  background: transparent;
+  flex-wrap: nowrap;
+}
+.personal-diary-home .diary-task-item .diary-task-row:hover {
+  background: var(--bg-hover);
+}
+.personal-diary-home .diary-task-row > span:last-child {
+  text-align: right;
+}
+.personal-diary-home .diary-task-item span {
+  font-size: 12px;
+}
+.personal-diary-home .diary-task-row b {
+  color: var(--text-primary);
+}
+.personal-diary-home .diary-task-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 62px;
+  min-height: 26px;
+  padding: 2px 6px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  border-color: color-mix(in srgb, var(--text-primary) 23%, transparent);
+}
+.personal-diary-home .diary-task-item[data-enabled='true'] .diary-task-status,
+.personal-diary-home .diary-task-item[data-enabled='false'] .diary-task-toggle {
+  color: color-mix(in srgb, var(--accent) 42%, var(--text-active));
+}
+.personal-diary-home .diary-task-item[data-enabled='false'] .diary-task-toggle {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border-color));
+}
+.personal-diary-home .diary-task-item button.diary-task-toggle:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+}
+.personal-diary-home .diary-task-toggle:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+@container (max-width: 490px) {
+  .personal-diary-home .diary-task-item .diary-task-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 7px 5px 7px 10px;
+  }
+  .personal-diary-home .diary-task-row > span:last-child {
+    text-align: left;
+  }
+}

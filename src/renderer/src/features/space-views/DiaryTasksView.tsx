@@ -52,10 +52,98 @@ function nextInZone(value: number | null, timezone: string): string {
     : `${text}（${timezone}）`
 }
 
-const enabledHere = (task: ScheduledTaskSnapshot): boolean =>
-  task.activation.enabled &&
-  (task.definition.source === 'local' ||
-    task.activation.confirmedExecutionDigest === task.definition.executionDigest)
+function DiaryTaskRow({
+  workspacePath,
+  task,
+  busy,
+  openTask,
+  onChanged,
+}: {
+  workspacePath: string
+  task: ScheduledTaskSnapshot
+  busy: boolean
+  openTask: (task: ScheduledTaskSnapshot) => void
+  onChanged: () => void
+}) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const { definition, activation } = task
+  const { enabled, review } = spaceServices.taskActivation(task)
+  const action = enabled ? '关闭' : '开启'
+  const toggle = async () => {
+    if (review || spaceServices.isolated) {
+      openTask(task)
+      return
+    }
+    setSaving(true)
+    setError('')
+    try {
+      await spaceServices.toggleScheduledTask(workspacePath, task)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      onChanged()
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <div>
+      <div className="diary-task-item" data-enabled={enabled}>
+        <button
+          className="workspace-home-record diary-task-row"
+          onClick={() => openTask(task)}
+          title="打开任务，查看内容、运行历史和产物"
+        >
+          <span>
+            <b>{definition.title}</b>
+            {definition.source === 'local' && <span className="diary-tag">仅本机</span>}
+          </span>
+          <span>
+            {describeSchedule(definition.schedule)} ·{' '}
+            <span className="diary-task-status" aria-live="polite">
+              {enabled
+                ? `已启用 · 下次 ${nextInZone(activation.nextRunAt, definition.schedule.timezone)}`
+                : activation.suspensionReason === 'definition-changed' || activation.enabled
+                  ? '内容已更新，待重新确认'
+                  : review && !spaceServices.isolated
+                    ? '已暂停，请检查任务'
+                    : '未启用'}
+            </span>
+          </span>
+        </button>
+        {!spaceServices.isolated && (
+          <button
+            type="button"
+            className="diary-task-toggle"
+            aria-label={`${review ? '查看' : action}${definition.title}`}
+            title={
+              review ? '请先查看任务内容，再在此设备启用' : `${action}此设备上的${definition.title}`
+            }
+            disabled={busy || saving}
+            onClick={() => void toggle()}
+          >
+            {!review && (
+              <svg
+                aria-hidden="true"
+                width="13"
+                height="13"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              >
+                <path d="M8 1.5V7M4.5 3.6a5.8 5.8 0 1 0 7 0" />
+              </svg>
+            )}
+            {saving ? '处理中' : review ? '查看' : action}
+          </button>
+        )}
+      </div>
+      {error && <div role="alert">{error}</div>}
+    </div>
+  )
+}
 
 /**
  * 定时整理: this project's tasks only. Importing from an earlier project is one click; whatever
@@ -115,7 +203,7 @@ export function DiaryTasksView({
       if (group.length < 2) continue
       // Keep the one that runs on this device, else the most recently updated.
       const keep =
-        group.find(enabledHere) ??
+        group.find((task) => spaceServices.taskActivation(task).enabled) ??
         [...group].sort((a, b) => b.definition.updatedAt - a.definition.updatedAt)[0]
       remove.push(...group.filter((task) => task !== keep))
     }
@@ -180,25 +268,14 @@ export function DiaryTasksView({
       )}
       {!tasks.length && <p className="muted">还没有定时整理任务。</p>}
       {tasks.map((task) => (
-        <button
-          className="workspace-home-record diary-task-row"
-          key={task.definition.id}
-          onClick={() => openTask(task)}
-          title="打开任务，查看内容、运行历史和产物"
-        >
-          <span>
-            <b>{task.definition.title}</b>
-            {task.definition.source === 'local' && <span className="diary-tag">仅本机</span>}
-          </span>
-          <span>
-            {describeSchedule(task.definition.schedule)} ·{' '}
-            {enabledHere(task)
-              ? `已启用 · 下次 ${nextInZone(task.activation.nextRunAt, task.definition.schedule.timezone)}`
-              : task.activation.enabled
-                ? '内容已更新，待重新确认'
-                : '未启用'}
-          </span>
-        </button>
+        <DiaryTaskRow
+          key={workspacePath + ':' + task.definition.id}
+          workspacePath={workspacePath}
+          task={task}
+          busy={busy}
+          openTask={openTask}
+          onChanged={onChanged}
+        />
       ))}
       {tasks.some((task) => task.latestRun) && <h3>最近运行</h3>}
       {tasks

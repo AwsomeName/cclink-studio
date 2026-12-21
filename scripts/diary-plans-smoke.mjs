@@ -284,6 +284,9 @@ try {
     assert.equal(monthly.activation.enabled, false)
     await nav.getByRole('button', { name: '月度', exact: true }).click()
     await options.click()
+    page.once('dialog', (dialog) =>
+      dialog.message().includes('在此设备启用“月度计划”') ? dialog.accept() : dialog.dismiss(),
+    )
     await plans.getByRole('button', { name: '启用', exact: true }).click()
     await plans.locator('.diary-plan-info .on').getByText('已启用').waitFor()
     const run = async () => {

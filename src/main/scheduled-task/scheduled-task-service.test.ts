@@ -12,6 +12,7 @@ vi.mock('electron', () => ({
 
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
 import { ScheduledTaskService } from './scheduled-task-service'
+import { ScheduledTaskRunStore } from './scheduled-task-run-store'
 import {
   ScheduledTaskAgentRunner,
   ScheduledTaskCancelledError,
@@ -55,6 +56,59 @@ function cleanupTask(task: ScheduledTaskSnapshot) {
 }
 
 describe('ScheduledTaskService', () => {
+  it.each([true, false])(
+    'keeps the previous device state (%s) when the toggle cannot be persisted',
+    async (enabled) => {
+      const service = createService()
+      await service.load()
+      const saved = await service.save(createInput(enabled))
+      const taskId = saved.task!.definition.id
+      const blocked = join(userDataPath, 'scheduled-tasks', `activations.json.${process.pid}.tmp`)
+      await mkdir(blocked)
+      await expect(
+        service.setEnabled({ workspacePath, taskId, enabled: !enabled }),
+      ).resolves.toMatchObject({
+        success: false,
+        error: { code: 'SCHEDULED_TASK_WRITE_FAILED' },
+      })
+      expect((await service.list(workspacePath)).tasks[0].activation).toEqual(
+        saved.task!.activation,
+      )
+      const reopened = createService()
+      await reopened.load()
+      expect((await reopened.list(workspacePath)).tasks[0].activation).toEqual(
+        saved.task!.activation,
+      )
+      await rm(blocked, { recursive: true })
+      await expect(
+        service.setEnabled({ workspacePath, taskId, enabled: !enabled }),
+      ).resolves.toMatchObject({
+        success: true,
+        task: { activation: { enabled: !enabled } },
+      })
+    },
+  )
+
+  it('requires a fresh confirmation when a local task becomes shared before the click arrives', async () => {
+    const service = createService()
+    await service.load()
+    const saved = await service.save({ ...createInput(false), definitionSource: 'shared' })
+    const { id: taskId, executionDigest: expectedExecutionDigest } = saved.task!.definition
+    await expect(
+      service.setEnabled({
+        workspacePath,
+        taskId,
+        enabled: true,
+        expectedExecutionDigest,
+        expectedSource: 'local',
+      }),
+    ).resolves.toMatchObject({
+      success: false,
+      error: { code: 'SCHEDULED_TASK_REVISION_CONFLICT' },
+    })
+    expect((await service.list(workspacePath)).tasks[0].activation.enabled).toBe(false)
+  })
+
   it('does not suspend other plans when reading one task or listing concurrently with save', async () => {
     const service = createService()
     await service.load()
@@ -1060,6 +1114,35 @@ describe('ScheduledTaskService', () => {
     await nextDay.stopRuntime()
   })
 
+  it('reports an enabled task and notifies the list even if the first catch-up cannot start', async () => {
+    const service = createService(undefined, () => Date.parse('2026-07-29T10:00:00.000Z'))
+    await service.load()
+    await service.startRuntime({} as never)
+    const conflict = vi.spyOn(ScheduledTaskRunStore.prototype, 'hasOccurrenceConflict')
+    try {
+      const saved = await service.save({
+        ...createInput(false),
+        schedule: { kind: 'daily', time: '07:30', timezone: 'UTC' },
+        outputPolicy: {
+          directory: '个人计划/{year}/{month}',
+          fileNameTemplate: '{monthDay}_{weekday}.md',
+          mode: 'create-only',
+        },
+      })
+      const changed = vi.fn()
+      service.onChanged(changed)
+      conflict.mockReturnValueOnce(true)
+      const taskId = saved.task!.definition.id
+      const result = await service.setEnabled({ workspacePath, taskId, enabled: true })
+      expect(result.error?.message).toContain('任务已启用，今天的起草补跑失败')
+      expect(changed).toHaveBeenCalledWith(workspacePath)
+      expect((await service.get(workspacePath, taskId)).task?.activation.enabled).toBe(true)
+    } finally {
+      conflict.mockRestore()
+      await service.stopRuntime()
+    }
+  })
+
   it('drafts today once when the daily diary task is enabled after its time', async () => {
     const now = Date.parse('2026-07-29T10:00:00.000Z')
     const run = vi.fn(async () => ({
@@ -1198,6 +1281,19 @@ describe('ScheduledTaskService', () => {
       definition: { revision: 5 },
       activation: { enabled: false, suspensionReason: 'definition-changed' },
     })
+    // The definition changed while the device confirmation was open.
+    await expect(
+      serviceB.setEnabled({
+        workspacePath: workspaceB,
+        taskId,
+        enabled: true,
+        expectedExecutionDigest: renamed.tasks[0].definition.executionDigest,
+      }),
+    ).resolves.toMatchObject({
+      success: false,
+      error: { code: 'SCHEDULED_TASK_REVISION_CONFLICT' },
+    })
+    expect((await serviceB.list(workspaceB)).tasks[0].activation.enabled).toBe(false)
     await serviceB.stopRuntime()
   })
 
