@@ -7,8 +7,8 @@ import type {
   ComputeSlotQuotaWindow,
   ComputeSlotRuntime,
 } from '@shared/compute-slots'
+import { effectiveRuntimeStatus } from '../../components/settings/compute-slots/compute-slots-view'
 import {
-  claudeSubscriptionCard,
   compareWindowsByUrgency,
   formatQuotaBucket,
   formatQuotaWindowLabel,
@@ -267,6 +267,35 @@ describe('quotaStatusSummary', () => {
       label: '额度 · 未检查',
     })
     expect(quotaStatusSummary(null, NOW).label).toBe('额度 · 未检查')
+  })
+
+  it('本机 Claude 与本机 CodexHost 的 Claude 只占一个底栏段，排在 Codex、agy 之后', () => {
+    const value = board([
+      node('local', [
+        runtime('claude-local', '本机 Claude', [window(22)]),
+        runtime('antigravity', 'Antigravity（agy）', [window(1)]),
+        runtime('codex', 'Codex', [window(5)]),
+      ]),
+      node('codexhost:near', [runtime('claude-code', 'Claude Code', [window(24)])]),
+    ])
+    const summary = quotaStatusSummary(value, NOW)
+    expect(summary.segments.map((s) => `${s.runtimeId} ${s.text}`)).toEqual([
+      'codex 5h5%',
+      'antigravity 5h1%',
+      'claude-local 5h22%',
+    ])
+    expect(summary.overflow).toBe(0)
+  })
+
+  it('本机 Claude 只剩过期值时改用本机 CodexHost 的当前值；都没有当前值时写已过重置点而非待刷新', () => {
+    const stale = window(100, { resetsAt: '2026-12-06T11:00:00Z' })
+    const local = node('local', [runtime('claude-local', '本机 Claude', [stale])])
+    const near = node('codexhost:near', [runtime('claude-code', 'Claude Code', [window(30)])])
+    const viaHost = quotaStatusSummary(board([local, near]), NOW).segments
+    expect(viaHost).toHaveLength(1)
+    expect(viaHost[0]).toMatchObject({ text: '5h30%', viaLocalHost: true })
+    const alone = quotaStatusSummary(board([local]), NOW).segments
+    expect(alone[0]).toMatchObject({ text: '已过重置点', short: '过期', level: 'none' })
   })
 
   it('固定顺序并排本机订阅运行时并排除 api-key 按量运行时，数字带周期', () => {
@@ -590,7 +619,13 @@ describe('formatQuotaBucket & formatResetParts', () => {
       countdown: '3h0m 后重置',
       stale: false,
     })
-    expect(formatResetParts('2026-12-06T11:00:00Z', NOW, 20)?.stale).toBe(true)
+    expect(formatResetParts('2026-12-06T11:00:00Z', NOW, 20)).toMatchObject({
+      countdown: '已过重置点 · 待刷新',
+      stale: true,
+    })
+    expect(formatResetParts('2026-12-06T11:00:00Z', NOW, 20, 'claude-local')?.countdown).toBe(
+      '已过重置点 · 下次对话后更新',
+    )
     expect(formatResetParts(null, NOW, 0)).toEqual({
       countdown: '未使用（首次调用后开始计时）',
       clock: null,
@@ -602,6 +637,31 @@ describe('formatQuotaBucket & formatResetParts', () => {
       clock: null,
       stale: false,
     })
+  })
+})
+
+describe('effectiveRuntimeStatus', () => {
+  it('满额窗口全部过了重置点就不再算已耗尽', () => {
+    const past = '2026-12-06T11:00:00Z'
+    const exhausted = (windows: ComputeSlotQuotaWindow[]) =>
+      runtime('claude-local', '本机 Claude', windows, { status: 'exhausted' })
+    expect(effectiveRuntimeStatus(exhausted([window(100)]), NOW)).toBe('exhausted')
+    expect(effectiveRuntimeStatus(exhausted([window(100, { resetsAt: null })]), NOW)).toBe(
+      'exhausted',
+    )
+    expect(
+      effectiveRuntimeStatus(
+        exhausted([
+          window(100, { resetsAt: past }),
+          window(40, { periodType: 'weekly', label: '每周' }),
+        ]),
+        NOW,
+      ),
+    ).toBe('ready')
+    expect(effectiveRuntimeStatus(exhausted([window(100, { resetsAt: past })]), NOW)).toBe(
+      'quota-unknown',
+    )
+    expect(effectiveRuntimeStatus(runtime('codex', 'Codex', [window(10)]), NOW)).toBe('ready')
   })
 })
 
@@ -621,8 +681,8 @@ describe('runtimeQuotaLine', () => {
   })
 })
 
-describe('popoverSections & claudeSubscriptionCard', () => {
-  it('排除按量运行时，本机 CodexHost 的 Claude 交由订阅状态卡展示，重复的 Codex 折叠', () => {
+describe('popoverSections', () => {
+  it('排除按量运行时；Studio 自己没有 Claude 订阅时，本机 CodexHost 的 Claude 作为独有项显示，重复的 Codex 折叠', () => {
     const paygClaude = runtime('claude-code', 'Claude Code', [], {
       status: 'quota-unknown',
       accounts: [
@@ -650,26 +710,23 @@ describe('popoverSections & claudeSubscriptionCard', () => {
     const sections = popoverSections(value)
     expect(sections.localRuntimes.map((item) => item.runtimeId)).toEqual(['codex', 'antigravity'])
     expect(sections.hasLocalHost).toBe(true)
-    expect(sections.hosts[0].unique.map((item) => item.runtimeId)).toEqual(['pi'])
+    expect(sections.hosts[0].unique.map((item) => item.runtimeId)).toEqual(['pi', 'claude-code'])
     expect(sections.hosts[0].duplicates.map((item) => item.runtimeId)).toEqual(['codex'])
     expect(sections.remote).toMatchObject({ online: 0, total: 1 })
     expect(localPaygClaudeProvider(value)).toBe('deepseek')
   })
 
-  it('只展示本机已观测的 Claude 订阅窗口，优先在线数据，缺失时不引导接入', () => {
-    const offline = node(
-      'codexhost:cached',
-      [runtime('claude-code', 'Claude Code', [window(55)])],
-      { online: false },
-    )
-    const active = node('codexhost:near', [runtime('claude-code', 'Claude Code', [window(24)])])
+  it('本机 Claude 与本机 CodexHost 的 Claude 是同一份订阅：只占一张主卡，另一份折叠；未观测到窗口的不显示', () => {
+    const local = node('local', [runtime('claude-local', '本机 Claude', [window(22)])])
+    const near = node('codexhost:near', [runtime('claude-code', 'Claude Code', [window(24)])])
     const signedOut = node('codexhost:signed-out', [
       runtime('claude-code', 'Claude Code', [], { status: 'not-logged-in', accounts: [] }),
     ])
-    expect(claudeSubscriptionCard(board([node('local', []), signedOut]))).toBeNull()
-    expect(claudeSubscriptionCard(board([offline]))?.host).toBe(offline)
-    expect(claudeSubscriptionCard(board([offline, active]))?.host).toBe(active)
-    expect(claudeSubscriptionCard(board([{ ...active, thisMachine: false }]))).toBeNull()
+    const merged = popoverSections(board([local, near]))
+    expect(merged.localRuntimes.map((item) => item.runtimeId)).toEqual(['claude-local'])
+    expect(merged.hosts[0].unique).toEqual([])
+    expect(merged.hosts[0].duplicates.map((item) => item.runtimeId)).toEqual(['claude-code'])
+    expect(popoverSections(board([node('local', []), signedOut])).hosts).toEqual([])
   })
 })
 

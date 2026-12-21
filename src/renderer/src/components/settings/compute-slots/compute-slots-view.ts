@@ -2,6 +2,7 @@ import type {
   ComputeSlotNode,
   ComputeSlotNodeStatus,
   ComputeSlotPeriodType,
+  ComputeSlotQuotaWindow,
   ComputeSlotRuntime,
   ComputeSlotRuntimeStatus,
   ComputeSlotSource,
@@ -15,6 +16,41 @@ export const SOURCE_LABEL: Record<ComputeSlotSource, string> = {
 }
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'muted' | 'info'
+
+/** A window whose reset time has passed shows an old cycle; it no longer counts as current. */
+export function isWindowStale(window: ComputeSlotQuotaWindow, now: number): boolean {
+  if (!window.resetsAt) return false
+  const time = Date.parse(window.resetsAt)
+  return Number.isFinite(time) && time <= now
+}
+
+/**
+ * Studio records the local Claude quota only from conversations it runs; refreshing the board
+ * never updates it, so an expired value waits for the next conversation instead of a refresh.
+ */
+export function isPassiveQuotaRuntime(runtimeId: string): boolean {
+  return runtimeId === 'claude-local'
+}
+
+/** Text for an expired reset point: passive runtimes update on the next conversation. */
+export function staleResetText(runtimeId?: string): string {
+  return runtimeId && isPassiveQuotaRuntime(runtimeId) ? '下次对话后更新' : '待刷新'
+}
+
+/**
+ * Status as of `now`: an `exhausted` runtime whose 100 % windows have all passed their reset
+ * point is no longer exhausted. It reads `ready` when a live window remains, otherwise unknown.
+ */
+export function effectiveRuntimeStatus(
+  runtime: ComputeSlotRuntime,
+  now: number,
+): ComputeSlotRuntimeStatus {
+  if (runtime.status !== 'exhausted') return runtime.status
+  const windows = runtime.accounts.flatMap((account) => account.windows)
+  const live = windows.filter((window) => !isWindowStale(window, now))
+  if (live.some((window) => (window.usedPercent ?? 0) >= 100)) return 'exhausted'
+  return live.some((window) => window.usedPercent !== null) ? 'ready' : 'quota-unknown'
+}
 
 export const NODE_STATUS: Record<ComputeSlotNodeStatus, { label: string; tone: Tone }> = {
   'not-probed': { label: '未探测', tone: 'muted' },
@@ -80,6 +116,7 @@ export function formatReset(
   resetsAt: string | null,
   now: number,
   usedPercent?: number | null,
+  runtimeId?: string,
 ): string | null {
   if (!resetsAt) {
     if (usedPercent === 0) return '未使用（首次调用后开始计时）'
@@ -96,7 +133,7 @@ export function formatReset(
   const pad = (value: number) => String(value).padStart(2, '0')
   const clock = `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
   const minutes = Math.round((time - now) / 60_000)
-  if (minutes <= 0) return `待刷新（${clock}）`
+  if (minutes <= 0) return `${staleResetText(runtimeId)}（${clock}）`
   const days = Math.floor(minutes / 1440)
   const hours = Math.floor((minutes % 1440) / 60)
   const mins = minutes % 60

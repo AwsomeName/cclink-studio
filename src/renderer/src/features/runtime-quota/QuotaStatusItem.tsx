@@ -7,6 +7,7 @@ import type {
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import { FloatingSurface } from '../../components/common/FloatingSurface'
 import {
+  effectiveRuntimeStatus,
   formatRelative,
   NODE_STATUS,
   RUNTIME_STATUS,
@@ -14,7 +15,6 @@ import {
 import { useAppPageStore } from '../../stores/app-page-store'
 import { RuntimeIcon } from './RuntimeIcon'
 import {
-  claudeSubscriptionCard,
   formatQuotaWindowLabel,
   formatResetParts,
   isThisMachineRefreshing,
@@ -25,7 +25,6 @@ import {
   quotaLevel,
   quotaStatusSummary,
   shortRuntimeName,
-  type ClaudeSubscriptionCardModel,
   type QuotaSegment,
   type QuotaStatusSummary,
 } from './quota-view'
@@ -423,6 +422,7 @@ function StatusSegment(props: {
 const STATE_CLASS: Record<string, string> = {
   未登录: 'signed-out',
   待刷新: 'stale',
+  已过重置点: 'stale',
   失败: 'failed',
   未知: 'unknown',
   未检查: 'unknown',
@@ -544,7 +544,6 @@ function QuotaPopover({
       {row.checking ? '◌' : row.online || row.id === null || row.warning ? '●' : '○'}
     </span>
   )
-  const claudeCard = claudeSubscriptionCard(board)
   const paygProvider = localPaygClaudeProvider(board)
   const openBoard = (section: 'compute-slots' | 'model-usage') => {
     onClose()
@@ -715,8 +714,6 @@ function QuotaPopover({
                   <RuntimeCard key={runtime.runtimeId} runtime={runtime} now={now} />
                 ))
               )}
-              {/* Claude subscription is reported only when real data exists; no placeholder card. */}
-              {claudeCard && <ClaudeSubscriptionCard model={claudeCard} now={now} />}
             </section>
 
             {sections.hosts.map(({ node, unique, duplicates }) => (
@@ -832,39 +829,6 @@ function RemoteHost({
   )
 }
 
-function ClaudeSubscriptionCard({
-  model,
-  now,
-}: {
-  model: ClaudeSubscriptionCardModel
-  now: number
-}): React.ReactElement {
-  const offline = !model.host.online
-  const status = offline
-    ? { label: '机器离线', tone: 'muted' as const }
-    : RUNTIME_STATUS[model.runtime.status]
-  const account = model.runtime.accounts[0]
-  const windows = sortedCardWindows(model.runtime)
-  const worst = worstLiveUsedPercent(windows, now)
-  const cardLevel = offline || worst === null ? 'unknown' : quotaLevel(worst)
-  return (
-    <div className={`rq-card rq-card-level-${cardLevel}`} data-claude-subscription="active">
-      <div className="rq-runtime-head">
-        <RuntimeIcon runtimeId="claude-code" name="Claude" size={14} />
-        <strong>Claude 订阅</strong>
-        <span className={`rq-pill rq-tone-${status.tone}`}>{status.label}</span>
-        <span className="rq-spacer" />
-        <span className="rq-muted rq-ellipsis" title={account?.displayLabel ?? model.host.name}>
-          {account
-            ? `${account.displayLabel}${account.plan ? ` · ${account.plan}` : ''}`
-            : `经 ${model.host.name}`}
-        </span>
-      </div>
-      <QuotaWindowRows windows={windows} now={now} offline={offline} />
-    </div>
-  )
-}
-
 function sortedCardWindows(runtime: ComputeSlotRuntime): ComputeSlotQuotaWindow[] {
   return runtime.accounts
     .flatMap((item) => item.windows)
@@ -903,10 +867,12 @@ function QuotaWindowRows({
   windows,
   now,
   offline,
+  runtimeId,
 }: {
   windows: ComputeSlotQuotaWindow[]
   now: number
   offline?: boolean
+  runtimeId: string
 }): React.ReactElement {
   const groups: Array<{
     key: string
@@ -944,7 +910,7 @@ function QuotaWindowRows({
             )
             .map((window) => {
               const used = window.usedPercent
-              const reset = formatResetParts(window.resetsAt, now, used)
+              const reset = formatResetParts(window.resetsAt, now, used, runtimeId)
               const stale = offline || isWindowStale(window, now)
               const level = stale ? 'unknown' : quotaLevel(used)
               const label =
@@ -986,7 +952,7 @@ function RuntimeCard(props: {
   children?: React.ReactNode
 }): React.ReactElement {
   const { runtime, now } = props
-  const status = RUNTIME_STATUS[runtime.status]
+  const status = RUNTIME_STATUS[effectiveRuntimeStatus(runtime, now)]
   const account = runtime.accounts[0]
   const windows = sortedCardWindows(runtime)
   const worst = worstLiveUsedPercent(windows, now)
@@ -1005,7 +971,12 @@ function RuntimeCard(props: {
           </span>
         )}
       </div>
-      <QuotaWindowRows windows={windows} now={now} offline={props.offline} />
+      <QuotaWindowRows
+        windows={windows}
+        now={now}
+        offline={props.offline}
+        runtimeId={runtime.runtimeId}
+      />
       {windows.length === 0 && runtime.detail && <p className="rq-muted">{runtime.detail}</p>}
       {props.children}
     </div>

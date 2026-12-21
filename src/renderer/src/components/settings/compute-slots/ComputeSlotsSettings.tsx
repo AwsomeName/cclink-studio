@@ -10,6 +10,7 @@ import {
   RUNTIME_STATUS,
   SOURCE_LABEL,
   boardSummary,
+  effectiveRuntimeStatus,
   formatRelative,
   formatReset,
   isHiddenByDefault,
@@ -208,7 +209,7 @@ function RuntimeRow({
       : { label: '未配置 Key', tone: 'muted' as const }
     : payg && runtime.status === 'quota-unknown'
       ? { label: '按量计费', tone: 'muted' as const }
-      : RUNTIME_STATUS[runtime.status]
+      : RUNTIME_STATUS[effectiveRuntimeStatus(runtime, now)]
   return (
     <div className="cs-runtime">
       <div className="cs-runtime-head">
@@ -229,13 +230,26 @@ function RuntimeRow({
       </div>
       {runtime.isolationNote && <p className="cs-muted cs-small">{runtime.isolationNote}</p>}
       {runtime.accounts.map((account) => (
-        <AccountRow key={account.accountId} account={account} now={now} />
+        <AccountRow
+          key={account.accountId}
+          account={account}
+          runtimeId={runtime.runtimeId}
+          now={now}
+        />
       ))}
     </div>
   )
 }
 
-function AccountRow({ account, now }: { account: ComputeSlotAccount; now: number }) {
+function AccountRow({
+  account,
+  runtimeId,
+  now,
+}: {
+  account: ComputeSlotAccount
+  runtimeId: string
+  now: number
+}) {
   return (
     <div className="cs-account">
       <div className="cs-account-head">
@@ -257,7 +271,7 @@ function AccountRow({ account, now }: { account: ComputeSlotAccount; now: number
             const tone = usedTone(window.usedPercent)
             const period = PERIOD_LABEL[window.periodType]
             const heading = formatQuotaWindowLabel(window)
-            const reset = formatReset(window.resetsAt, now, window.usedPercent)
+            const reset = formatReset(window.resetsAt, now, window.usedPercent, runtimeId)
             return (
               <div key={window.windowId} className="cs-window">
                 <div className="cs-window-label" title={heading.title ?? undefined}>

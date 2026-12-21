@@ -9,7 +9,12 @@ import type {
 import {
   NODE_STATUS,
   formatRelative,
+  isPassiveQuotaRuntime,
+  isWindowStale,
+  staleResetText,
 } from '../../components/settings/compute-slots/compute-slots-view'
+
+export { isWindowStale }
 
 /**
  * Pure presentation rules for the runtime quota entries (status bar, popover, Agent runtime menu).
@@ -148,11 +153,13 @@ export function localPaygClaudeProvider(board: ComputeSlotBoard | null): string 
   return /^API\s*Key$/i.test(label) ? '' : label
 }
 
-/** A window whose reset time has passed shows an old cycle; it no longer counts as current. */
-export function isWindowStale(window: ComputeSlotQuotaWindow, now: number): boolean {
-  if (!window.resetsAt) return false
-  const time = Date.parse(window.resetsAt)
-  return Number.isFinite(time) && time <= now
+/**
+ * The subscription a runtime draws on. Studio's own `claude-local` lane and the `claude-code`
+ * runtime a CodexHost on this computer reports are the same Claude subscription, so they share
+ * one slot and one card; every other runtime is its own subscription.
+ */
+export function quotaSubscriptionKey(runtimeId: string): string {
+  return runtimeId === 'claude-code' || runtimeId === 'claude-local' ? 'claude' : runtimeId
 }
 
 const PERIOD_DURATION_MS: Record<ComputeSlotPeriodType, number | null> = {
@@ -184,7 +191,7 @@ const URGENCY_BASE_WEIGHT = 0.4
 const URGENCY_TIME_WEIGHT = 0.6
 const SCORE_BUCKET_SIZE = 0.5
 
-const RUNTIME_ORDER = ['codex', 'antigravity', 'claude-code']
+const SUBSCRIPTION_ORDER = ['codex', 'antigravity', 'claude']
 
 /** At most this many runtimes sit side by side in the status bar; the rest become `+N`. */
 export const MAX_STATUS_SEGMENTS = 3
@@ -298,6 +305,7 @@ export function formatResetParts(
   resetsAt: string | null,
   now: number,
   usedPercent?: number | null,
+  runtimeId?: string,
 ): ResetParts | null {
   if (!resetsAt) {
     if (usedPercent === 0) {
@@ -317,7 +325,9 @@ export function formatResetParts(
   const date = new Date(time)
   const pad = (value: number) => String(value).padStart(2, '0')
   const clock = `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
-  if (time <= now) return { countdown: '已过重置点 · 待刷新', clock, stale: true }
+  if (time <= now) {
+    return { countdown: `已过重置点 · ${staleResetText(runtimeId)}`, clock, stale: true }
+  }
   return { countdown: `${shortCountdown(resetsAt, now)} 后重置`, clock, stale: false }
 }
 
@@ -359,16 +369,21 @@ function fallbackText(runtime: ComputeSlotRuntime, now: number): string {
   const hadValue = runtime.accounts.some((account) =>
     account.windows.some((window) => window.usedPercent !== null && isWindowStale(window, now)),
   )
-  if (hadValue) return '待刷新'
+  if (hadValue) return isPassiveQuotaRuntime(runtime.runtimeId) ? '已过重置点' : '待刷新'
   if (runtime.observedAt === null) return '未检查'
   return '未知'
 }
 
-const SHORT_FALLBACK: Record<string, string> = { 待刷新: '待刷', 失败: '!', 未知: '—' }
+const SHORT_FALLBACK: Record<string, string> = {
+  待刷新: '待刷',
+  已过重置点: '过期',
+  失败: '!',
+  未知: '—',
+}
 
 function runtimeOrder(a: ComputeSlotRuntime, b: ComputeSlotRuntime): number {
-  const ia = RUNTIME_ORDER.indexOf(a.runtimeId)
-  const ib = RUNTIME_ORDER.indexOf(b.runtimeId)
+  const ia = SUBSCRIPTION_ORDER.indexOf(quotaSubscriptionKey(a.runtimeId))
+  const ib = SUBSCRIPTION_ORDER.indexOf(quotaSubscriptionKey(b.runtimeId))
   if (ia !== ib) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib)
   return a.name.localeCompare(b.name)
 }
@@ -390,7 +405,8 @@ function buildSegment(
   let fallbackSource = runtime
   if (!window) {
     for (const host of hosts) {
-      const same = host.runtimes.find((item) => item.runtimeId === runtime.runtimeId)
+      const key = quotaSubscriptionKey(runtime.runtimeId)
+      const same = host.runtimes.find((item) => quotaSubscriptionKey(item.runtimeId) === key)
       if (!same || isPayAsYouGoRuntime(same)) continue
       if (fromHostOnly && fallbackSource === runtime) fallbackSource = same
       const found = representativeWindow(same, now)
@@ -640,20 +656,23 @@ export function quotaStatusSummary(
       !isPayAsYouGoRuntime(runtime) &&
       !isStudioDirectPaygClaude(runtime, 'local'),
   )
-  const localSubIds = new Set(localSubscriptions.map((runtime) => runtime.runtimeId))
+  const localSubKeys = new Set(
+    localSubscriptions.map((runtime) => quotaSubscriptionKey(runtime.runtimeId)),
+  )
   const hostOnlySubscriptions = new Map<string, ComputeSlotRuntime>()
   for (const host of hosts) {
     for (const runtime of host.runtimes) {
+      const key = quotaSubscriptionKey(runtime.runtimeId)
       if (
-        localSubIds.has(runtime.runtimeId) ||
-        hostOnlySubscriptions.has(runtime.runtimeId) ||
+        localSubKeys.has(key) ||
+        hostOnlySubscriptions.has(key) ||
         runtime.status === 'not-installed' ||
         isPayAsYouGoRuntime(runtime) ||
         !runtime.accounts.some((account) => account.windows.length > 0)
       ) {
         continue
       }
-      hostOnlySubscriptions.set(runtime.runtimeId, runtime)
+      hostOnlySubscriptions.set(key, runtime)
     }
   }
   const entries = [
@@ -747,8 +766,8 @@ export interface PopoverSections {
   /** True when at least one loopback CodexHost node is configured on this machine. */
   hasLocalHost: boolean
   /**
-   * CodexHost on this computer: non-Claude subscription runtimes not already shown by `localRuntimes`.
-   * Claude subscription is presented by {@link claudeSubscriptionCard} in the main local section.
+   * CodexHost on this computer: `unique` runtimes draw on a subscription `localRuntimes` does not
+   * show; `duplicates` repeat one it does (same {@link quotaSubscriptionKey}) and stay folded.
    */
   hosts: Array<{
     node: ComputeSlotNode
@@ -768,18 +787,22 @@ export function popoverSections(board: ComputeSlotBoard | null): PopoverSections
       !isPayAsYouGoRuntime(runtime) &&
       !isStudioDirectPaygClaude(runtime, 'local'),
   )
-  const localIds = new Set(localRuntimes.map((runtime) => runtime.runtimeId))
+  const localKeys = new Set(localRuntimes.map((runtime) => quotaSubscriptionKey(runtime.runtimeId)))
   const localHostNodes = nodes.filter((node) => node.source !== 'local' && node.thisMachine)
   const hosts = localHostNodes
     .map((node) => {
       const visible = node.runtimes.filter(
         (runtime) =>
-          runtime.runtimeId !== 'claude-code' &&
           runtime.status !== 'not-installed' &&
-          !isPayAsYouGoRuntime(runtime),
+          !isPayAsYouGoRuntime(runtime) &&
+          // A Claude subscription is only shown once CodexHost has observed its windows.
+          (quotaSubscriptionKey(runtime.runtimeId) !== 'claude' ||
+            runtime.accounts.some((account) => account.windows.length > 0)),
       )
-      const unique = visible.filter((runtime) => !localIds.has(runtime.runtimeId))
-      const duplicates = visible.filter((runtime) => localIds.has(runtime.runtimeId))
+      const isDuplicate = (runtime: ComputeSlotRuntime) =>
+        localKeys.has(quotaSubscriptionKey(runtime.runtimeId))
+      const unique = visible.filter((runtime) => !isDuplicate(runtime))
+      const duplicates = visible.filter(isDuplicate)
       return { node, unique, duplicates }
     })
     .filter((entry) => entry.unique.length > 0 || entry.duplicates.length > 0)
@@ -795,29 +818,4 @@ export function popoverSections(board: ComputeSlotBoard | null): PopoverSections
       nodes: remoteNodes,
     },
   }
-}
-
-export interface ClaudeSubscriptionCardModel {
-  host: ComputeSlotNode
-  runtime: ComputeSlotRuntime
-}
-
-/** Only show a subscription with observed windows. Prefer a live host to cached results. */
-export function claudeSubscriptionCard(
-  board: ComputeSlotBoard | null,
-): ClaudeSubscriptionCardModel | null {
-  let previous: ClaudeSubscriptionCardModel | null = null
-  for (const host of board?.nodes ?? []) {
-    if (host.source === 'local' || !host.thisMachine) continue
-    const runtime = host.runtimes.find(
-      (rt) =>
-        rt.runtimeId === 'claude-code' &&
-        !isPayAsYouGoRuntime(rt) &&
-        rt.accounts.some((account) => account.windows.length > 0),
-    )
-    if (!runtime) continue
-    if (host.online) return { host, runtime }
-    previous ??= { host, runtime }
-  }
-  return previous
 }

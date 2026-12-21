@@ -398,7 +398,7 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
       '内置 Claude 走按量 API（deepseek）· 按量 Token 统计 ↗',
     )
     // 没有 Claude 订阅数据时不显示占位卡和引导文案
-    expect(popover.querySelector('[data-claude-subscription]')).toBeNull()
+    expect(popover.textContent).not.toContain('本机 Claude')
     expect(popover.textContent).not.toContain('Claude 订阅')
 
     act(() => {
@@ -442,9 +442,43 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
         ]),
       })
     })
-    const activeCard = document.body.querySelector('[data-claude-subscription="active"]')
+    const cardNamed = (name: string) =>
+      Array.from(document.body.querySelectorAll('.rq-card')).filter(
+        (element) => element.querySelector('strong')?.textContent === name,
+      )
+    // Studio 自己没有 Claude 订阅时，本机 CodexHost 的 Claude 用同一种卡片显示在它的分区里
+    const [activeCard] = cardNamed('Claude Code')
+    expect(activeCard?.closest('.rq-section')?.textContent).toContain('经本机 CodexHost')
     expect(activeCard?.textContent).toContain('已用 18%')
     expect(activeCard?.textContent).toContain('已用 62%')
+
+    // 两边都有时只占一张主卡，CodexHost 那份折叠；满额窗口过了重置点不再标已耗尽
+    act(() => {
+      useRuntimeQuotaStore.setState({
+        board: makeBoard([
+          makeNode('local', [
+            agy,
+            paygClaude,
+            makeRuntime(
+              'claude-local',
+              '本机 Claude',
+              [makeWindow(100, { resetsAt: '2026-12-01T00:00:00Z' })],
+              { status: 'exhausted' },
+            ),
+          ]),
+          makeNode(
+            'codexhost:local',
+            [makeRuntime('claude-code', 'Claude Code', [makeWindow(18)])],
+            { thisMachine: true, name: '本机 CodexHost' },
+          ),
+        ]),
+      })
+    })
+    const [localCard] = cardNamed('本机 Claude')
+    expect(localCard?.textContent).not.toContain('已耗尽')
+    expect(localCard?.textContent).toContain('已过重置点 · 下次对话后更新')
+    expect(cardNamed('Claude Code')).toHaveLength(0)
+    expect(document.body.textContent).toContain('另有 1 个同机运行时（Claude Code')
 
     // 点击页脚「按量 Token 统计 ↗」跳转到 model-usage
     const usageBtn = Array.from(document.body.querySelectorAll('button')).find((btn) =>
