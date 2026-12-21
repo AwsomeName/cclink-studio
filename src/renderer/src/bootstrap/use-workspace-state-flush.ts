@@ -1,3 +1,4 @@
+import { dirtyExternalEditors, confirmExternalEditorsOnQuit } from '../utils/close-tab'
 import { useEffect } from 'react'
 import { flushAgentConversationWorkspaceState, useAgentStore } from '../stores/agent-store'
 import { hasUnlistedTaskEdits } from '../features/scheduled-tasks/scheduled-task-draft-registry'
@@ -79,6 +80,21 @@ export function useWorkspaceStateFlush(): void {
         return
       }
       void (async () => {
+        if (requestId.startsWith('quit:')) {
+          const tabs = dirtyExternalEditors()
+          if (tabs.length) {
+            const decision = (closeDecision: 'asking' | 'continue' | 'cancelled') =>
+              window.cclinkStudio.workspaceState.acknowledgeFlush({
+                requestId,
+                success: false,
+                closeDecision,
+              })
+            decision('asking')
+            if (!(await confirmExternalEditorsOnQuit(tabs).catch(() => false)))
+              return decision('cancelled')
+            decision('continue')
+          }
+        }
         let success = false
         let failureCode: WorkspaceStatePersistenceFailureCode | undefined
         try {

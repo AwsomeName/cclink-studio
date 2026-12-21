@@ -5,7 +5,7 @@ import { getFileIcon } from '../../components/sidebar/file-tree-icons'
 import { getTabTypeForFile } from '../../utils/model-files'
 import { fileExtension, fileFormat } from '@shared/file-types'
 import { buildHtmlBrowserTabDraft } from '../../utils/html-files'
-import type { LocalFileInfo } from '@shared/local-open'
+import { localFallback, type LocalFileInfo } from '@shared/local-open'
 import type { Tab } from '../../types'
 import type { FileTreeNode } from '../../stores/fs-store'
 import { belongsToWorkspace } from '../../stores/tab-store'
@@ -40,16 +40,15 @@ export function fileTabDraft(node: FileTreeNode, workspacePath: string | null): 
 }
 
 export function localFileDraft(info: LocalFileInfo, root: string | null) {
-  const { path, size } = info
+  const { path } = info
   const name = path.split(/[\\/]/).at(-1) || path
   const draft = fileTabDraft({ name, path, type: 'file' }, root)
-  const reason =
-    !root && fileFormat(path) === 'gerber' ? '将所在文件夹作为项目打开以浏览多图层。' : info.reason
+  const reason = localFallback(info, !root)
   return reason
     ? {
         ...draft,
         type: 'file-preview' as const,
-        localPreviewReason: reason + ' · ' + size.toLocaleString() + ' 字节',
+        localPreviewReason: reason,
       }
     : draft
 }

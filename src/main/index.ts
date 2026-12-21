@@ -1,6 +1,6 @@
 import { externalOpenQueue } from './fs/external-open-queue'
 import { fsIpcEvents } from '../shared/ipc/fs'
-import { app, BrowserWindow, protocol } from 'electron'
+import { app, BrowserWindow, protocol, dialog } from 'electron'
 import { initializeBrowserAutomationMode } from './playwright/browser-automation-mode'
 import { DOCUMENT_SCHEME } from '../shared/ipc/remote'
 import { MEDIA_SCHEME } from './codexhost/codexhost-media'
@@ -172,6 +172,14 @@ function startMainApplication(): void {
   if (process.platform === 'darwin') {
     app.on('open-file', (event, path) => {
       event.preventDefault()
+      if (externalOpenQueue.isReturning(path)) {
+        showMainWindow()
+        void dialog.showMessageBox({
+          type: 'info',
+          message: '文件被系统返回到 Studio，请在 Finder 的「显示简介」中更改默认应用。',
+        })
+        return
+      }
       externalOpenQueue.enqueue(path, wakeWorkbench)
     })
   }

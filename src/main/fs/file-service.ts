@@ -1,10 +1,16 @@
 import { externalOpenQueue } from './external-open-queue'
-import { checkLocalAvailability, localPreviewReason } from './inspect-local-file'
-import { isMacPackagePath, packageOpenError, type LocalFileInfo } from '../../shared/local-open'
+import { checkLocalAvailability, inspectLocalContent } from './inspect-local-file'
+import {
+  registeredFileRoot,
+  isCurrentProjectFile,
+  isMacPackagePath,
+  packageOpenError,
+  type LocalFileInfo,
+} from '../../shared/local-open'
 import { machineBrowseGuard, MACHINE_BROWSE_PROTECTED } from './machine-browse'
 export { MACHINE_BROWSE_PROTECTED } from './machine-browse'
 import { renderSharedPreview } from './preview-results'
-import { PreviewSizeLimitError } from './office-preview'
+import { readAuthorizedFile } from './authorized-file'
 import { openZip, openZipEntryStream } from './zip-reader'
 import { assertAgentTarget } from '../agent-core/tools/space-source-protection'
 import { resolveProjectedSymlinkTarget } from './projected-realpath'
@@ -288,10 +294,9 @@ export class FileService {
       ...this.listRegisteredWorkspaces().map((root) => resolve(root)),
       ...(registeredOnly ? [] : (this.activatedWorkspacePaths.get(rendererId) ?? [])),
     ]
+    if (registeredOnly) return registeredFileRoot(candidate, roots)
     for (const root of roots) {
-      const matches = registeredOnly
-        ? isPathWithin(root.normalize('NFC'), candidate.normalize('NFC'))
-        : isPathWithin(root, candidate)
+      const matches = isPathWithin(root, candidate)
       if (matches && (!found || root.length > found.length)) found = root
     }
     return found
@@ -406,10 +411,22 @@ export class FileService {
       !context?.ownerDeskFiles &&
       !context?.spaceEdit
     const checked = interactive ? await this.assertMachineBrowsable!(resolved) : undefined
+    // The closest registered root owns the file, even inside an active parent project.
+    const nestedOwner =
+      checked &&
+      intent === 'write' &&
+      activeRoot &&
+      isPathWithin(activeRoot, checked) &&
+      rendererId !== undefined
+        ? this.findKnownWorkspaceRoot(rendererId, checked, true)
+        : null
+    const nested = !!nestedOwner && nestedOwner !== activeRoot
+    if (nested && !context?.externalSave)
+      throw Error('OUTSIDE_WORKSPACE: 该文件属于另一个项目，请在所属项目内操作')
     if (
       checked &&
       isAbsolute(targetPath) &&
-      !(trustedRoot && isPathWithin(trustedRoot, resolved)) &&
+      (!(trustedRoot && isPathWithin(trustedRoot, resolved)) || nested) &&
       !pickerCapability &&
       (intent !== 'write' || context?.externalSave)
     ) {
@@ -490,24 +507,25 @@ export class FileService {
     return { path: canonical, size: info.size }
   }
 
-  async inspectLocalFile(requested: string, mode?: 'identity'): Promise<LocalFileInfo> {
+  async inspectLocalFile(
+    requested: string,
+    mode?: 'identity' | 'availability',
+  ): Promise<LocalFileInfo> {
     const rendererId = this.accessContexts.getStore()?.rendererId
     if (rendererId === undefined) throw Error('仅工作台可打开本机文件')
     try {
       const { path, size } = await this.localFileIdentity(requested)
-      if (externalOpenQueue.isReturning(path))
-        throw Error('文件被系统返回到 Studio，请在 Finder 的「显示简介」中更改默认应用。')
       const workspacePath = this.findKnownWorkspaceRoot(rendererId, path, true)
-      // An already open document needs only a verified identity, never another content read.
       if (mode === 'identity') return { path, size, workspacePath }
-      await checkLocalAvailability(path)
-      const sampleSize = ['text', 'markdown', 'html'].includes(fileFormat(path)) ? 8192 : 0
-      const { buffer, fileStat } = await this.readAuthorizedFile(path, Infinity, sampleSize)
+      if (mode === 'availability') {
+        await checkLocalAvailability(path)
+        await this.readAuthorizedFile(path, Infinity, 0)
+        return { path, size, workspacePath }
+      }
       return {
         path,
         workspacePath,
-        size: Number(fileStat.size),
-        reason: localPreviewReason(path, buffer),
+        ...(await inspectLocalContent(path, (target) => this.validatePath(target, 'read'))),
       }
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
@@ -762,71 +780,13 @@ export class FileService {
     )
   }
 
-  private async readAuthorizedFile(
-    filePath: string,
-    maxBytes = Infinity,
-    prefixBytes?: number,
-  ): Promise<{
-    path: string
-    buffer: Buffer
-    fileStat: Awaited<ReturnType<typeof stat>>
-  }> {
-    const safe = await this.validatePath(filePath, 'read')
-    const before = await lstat(safe)
-    if (!before.isFile()) throw new Error('文件不是普通文件')
-    const handle = await open(
-      safe,
-      fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
+  private readAuthorizedFile(path: string, maxBytes = Infinity, prefixBytes?: number) {
+    return readAuthorizedFile(
+      (target) => this.validatePath(target, 'read'),
+      path,
+      maxBytes,
+      prefixBytes,
     )
-    try {
-      const opened = await handle.stat()
-      if (before.dev !== opened.dev || before.ino !== opened.ino) {
-        throw new Error('OUTSIDE_WORKSPACE: 文件在安全检查后被替换')
-      }
-      const after = await stat(safe)
-      if (after.dev !== opened.dev || after.ino !== opened.ino) {
-        throw new Error('OUTSIDE_WORKSPACE: 文件路径在打开后发生变化')
-      }
-      await this.validatePath(safe, 'read')
-      if (!opened.isFile()) throw new Error('文件不是普通文件')
-      if (opened.size > maxBytes)
-        throw new PreviewSizeLimitError(`文件超过预览大小限制（${maxBytes / 1024 / 1024} MB）`)
-      let buffer: Buffer
-      if (prefixBytes !== undefined || Number.isFinite(maxBytes)) {
-        // Bound the read even if another process grows the file after stat().
-        const data = Buffer.alloc(
-          prefixBytes === undefined ? opened.size + 1 : Math.min(opened.size, prefixBytes),
-        )
-        let offset = 0
-        while (offset < data.length) {
-          const { bytesRead } = await handle.read(data, offset, data.length - offset, offset)
-          if (!bytesRead) break
-          offset += bytesRead
-        }
-        buffer = data.subarray(0, offset)
-      } else {
-        buffer = await handle.readFile()
-      }
-      const [openedAfterRead, pathAfterRead] = await Promise.all([handle.stat(), stat(safe)])
-      if (
-        openedAfterRead.dev !== opened.dev ||
-        openedAfterRead.ino !== opened.ino ||
-        openedAfterRead.size !== opened.size ||
-        openedAfterRead.mtimeMs !== opened.mtimeMs ||
-        openedAfterRead.ctimeMs !== opened.ctimeMs ||
-        pathAfterRead.dev !== opened.dev ||
-        pathAfterRead.ino !== opened.ino ||
-        pathAfterRead.size !== opened.size ||
-        pathAfterRead.mtimeMs !== opened.mtimeMs ||
-        pathAfterRead.ctimeMs !== opened.ctimeMs
-      ) {
-        throw new Error('SOURCE_CHANGED: 文件在读取期间发生变化')
-      }
-      await this.validatePath(safe, 'read')
-      return { path: safe, buffer, fileStat: openedAfterRead }
-    } finally {
-      await handle.close()
-    }
   }
 
   async readBoundedUtf8(filePath: string, maxBytes: number): Promise<string> {
@@ -1958,11 +1918,22 @@ export class FileService {
       showHiddenFiles: options.showHidden,
       folderTab: true,
     })
+    const root = this.getActiveWorkspace()
+    const roots = this.listRegisteredWorkspaces()
+    const directory = await this.validatePath(path, 'workspace-browse', true)
     const truncated = listed.length > BROWSE_DIRECTORY_LIMIT
     const entries = await Promise.all(
       listed.slice(0, BROWSE_DIRECTORY_LIMIT).map(async (entry): Promise<FsDirEntry> => {
         const info = await stat(entry.path).catch(() => null)
+        const actual = entry.symbolicLink?.target ?? join(directory, entry.name)
+        const owner = registeredFileRoot(actual, roots)
+        const inside =
+          root &&
+          info?.isFile() &&
+          !entry.symbolicLink?.error &&
+          isCurrentProjectFile(actual, root, owner)
         return {
+          ...(inside ? { inCurrentProject: true } : {}),
           ...entry,
           size: info && entry.type === 'file' ? info.size : 0,
           modifiedAt: info ? info.mtimeMs : 0,
@@ -1987,7 +1958,10 @@ export class FileService {
 
   async openPath(targetPath: string): Promise<void> {
     const safe = await this.validatePath(targetPath)
-    if (process.platform === 'darwin') externalOpenQueue.recordSystemOpen(await realpath(safe))
+    if (process.platform === 'darwin') {
+      externalOpenQueue.recordSystemOpen(safe)
+      externalOpenQueue.recordSystemOpen(await realpath(safe))
+    }
     const error = await shell.openPath(safe)
     if (error) throw new Error(error)
   }

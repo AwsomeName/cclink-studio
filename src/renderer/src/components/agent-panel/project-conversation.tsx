@@ -1,3 +1,7 @@
+import { droppedLocalFile, hasLocalFileDrag } from '../../features/local-browse/local-file-drag'
+import { attachLocalEntry } from '../../features/context-actions/domains/tab-conversation-actions'
+import { fileFormat } from '@shared/file-types'
+import { MAX_AGENT_SOURCE_IMAGE_BYTES } from '@shared/agent-image-limits'
 import { useEffect, useMemo, type RefObject } from 'react'
 import { workspaceRefLabel } from '@shared/workspace-ref'
 import { buildActiveContextChips } from '../../features/agent-conversations/view-model'
@@ -395,10 +399,46 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
       }
     },
     onDragOver: (event) => {
-      if (Array.from(event.dataTransfer.items).some((item) => item.kind === 'file'))
+      if (
+        hasLocalFileDrag(event.dataTransfer) ||
+        Array.from(event.dataTransfer.items).some((item) => item.kind === 'file')
+      )
         event.preventDefault()
     },
     onDrop: (event) => {
+      const path = droppedLocalFile(event.dataTransfer)
+      if (path) {
+        event.preventDefault()
+        const attach = async () => {
+          if (fileFormat(path) !== 'image') {
+            if (session.runtime !== 'local' || !session.editTitle?.id)
+              throw Error('此会话仅支持拖入图片，请通过附件入口上传其他文件')
+            return attachLocalEntry(path, session.editTitle.id)
+          }
+          if (imageDisabledReason || !images)
+            throw Error(imageDisabledReason || '当前会话不支持图片')
+          const info = await window.cclinkStudio.fs.resolveLocalFile(path, 'availability')
+          if (info.size > MAX_AGENT_SOURCE_IMAGE_BYTES) throw Error('图片超过附件大小限制')
+          if (session.runtime !== 'local') {
+            const { response } = await window.cclinkStudio.dialog.showMessageBox({
+              type: 'question',
+              title: '附加本机图片',
+              message: '将本机图片附加到远程会话的草稿？',
+              detail: info.path,
+              buttons: ['附加', '取消'],
+              defaultId: 1,
+              cancelId: 1,
+            })
+            if (response !== 0) return
+          }
+          const result = await window.cclinkStudio.fs.renderFile(info.path)
+          if (result.kind !== 'image') throw Error('图片暂时不可用')
+          const bytes = Uint8Array.from(atob(result.content), (char) => char.charCodeAt(0))
+          addImages([new File([bytes], info.path.split('/').at(-1)!, { type: result.mimeType })])
+        }
+        void attach().catch((error) => useToastStore.getState().show(error.message, 'error'))
+        return
+      }
       const files = Array.from(event.dataTransfer.files)
       if (!files.length) return
       event.preventDefault()

@@ -5,7 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAgentStore } from '../stores/agent-store'
 import { useEditorStore } from '../stores/editor-store'
 import { useTabStore } from '../stores/tab-store'
-import { closeTabWithDraftPolicy } from './close-tab'
+import {
+  closeTabWithDraftPolicy,
+  confirmExternalEditorsOnQuit,
+  dirtyExternalEditors,
+} from './close-tab'
 import { registerMediaProjectDraft } from '../features/media-production/media-project-draft-registry'
 import { registerEditorSaveGuard } from '../features/editor-save-guard'
 
@@ -788,4 +792,41 @@ it('does not apply an earlier discard decision to a restored tab with the same i
   })
   expect(await closeTabWithDraftPolicy(tab.id)).toBe(false)
   expect(useTabStore.getState().tabs[0]?.title).toBe('new')
+})
+
+it('defers discarding external edits until the last quit decision and retains missing drafts', async () => {
+  const paths = ['/private/a.md', '/private/b.md']
+  useTabStore.setState({
+    tabs: paths.map((filePath, index) => ({
+      id: filePath,
+      title: filePath,
+      filePath,
+      icon: '',
+      localExternal: true,
+      type: index ? 'file-preview' : 'editor',
+      localOpenError: index ? 'missing' : undefined,
+    })),
+  })
+  useEditorStore.setState({
+    files: Object.fromEntries(
+      paths.map((path) => [
+        path,
+        {
+          savedContent: 'old',
+          currentContent: 'dirty',
+          dirty: true,
+          loading: false,
+        },
+      ]),
+    ),
+  })
+  const ask = vi.mocked(window.cclinkStudio.dialog.showMessageBox)
+  ask.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 2 })
+  expect(await confirmExternalEditorsOnQuit(dirtyExternalEditors())).toBe(false)
+  expect(dirtyExternalEditors()).toHaveLength(2)
+  ask.mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 0 })
+  expect(await confirmExternalEditorsOnQuit(dirtyExternalEditors())).toBe(true)
+  expect(useEditorStore.getState().files[paths[0]].currentContent).toBe('old')
+  expect(useEditorStore.getState().files[paths[1]].currentContent).toBe('dirty')
+  expect(useTabStore.getState().tabs).toHaveLength(2)
 })

@@ -128,7 +128,58 @@ async function closeVirtualDraft(tab: ClosingTab, fileKey: string): Promise<bool
   return false
 }
 
-async function closeNamedEditorFile(tab: ClosingTab, fileKey: string): Promise<boolean> {
+export function dirtyExternalEditors() {
+  return useTabStore
+    .getState()
+    .tabs.filter(
+      (tab) =>
+        tab.localExternal &&
+        tab.filePath &&
+        (tab.type === 'editor' || tab.localOpenError) &&
+        (useEditorStore.getState().files[tab.filePath]?.dirty ||
+          hasPendingEditorChanges(tab.filePath)),
+    )
+}
+
+export async function confirmExternalEditorsOnQuit(tabs: Tab[]): Promise<boolean> {
+  const target = captureActiveWorkspaceTarget()
+  const discarded = new Map<string, ReturnType<typeof useEditorStore.getState>['files'][string]>()
+  for (const tab of tabs) {
+    const current = () =>
+      isWorkspaceTargetCurrent(target) &&
+      useTabStore.getState().tabs.some((t) => t.id === tab.id && t.filePath === tab.filePath)
+    if (
+      !current() ||
+      !tab.filePath ||
+      !(await closeNamedEditorFile(
+        { ...tab, current, finish: () => true },
+        tab.filePath,
+        (path) => {
+          discarded.set(path, useEditorStore.getState().files[path])
+        },
+      ))
+    )
+      return false
+  }
+  if (
+    !isWorkspaceTargetCurrent(target) ||
+    dirtyExternalEditors().some(
+      (tab) =>
+        !tab.localOpenError &&
+        discarded.get(tab.filePath!) !== useEditorStore.getState().files[tab.filePath!],
+    )
+  )
+    return false
+  for (const [path, file] of discarded)
+    useEditorStore.getState().updateContent(path, file.savedContent)
+  return true
+}
+
+async function closeNamedEditorFile(
+  tab: ClosingTab,
+  fileKey: string,
+  onDiscard?: (path: string) => void,
+): Promise<boolean> {
   const pending = pendingEditorChanges(fileKey)
   if (pending) {
     try {
@@ -147,20 +198,25 @@ async function closeNamedEditorFile(tab: ClosingTab, fileKey: string): Promise<b
   const file = editorStore.files[fileKey]
 
   if (!file?.dirty) {
-    editorStore.closeFile(fileKey)
+    if (!onDiscard) editorStore.closeFile(fileKey)
     return tab.finish()
   }
 
   const { response } = await window.cclinkStudio.dialog.showMessageBox({
     type: 'question',
-    title: '关闭文件',
-    message: `要保存对“${tab.title}”的修改吗？`,
-    detail: '不保存会丢弃本次未保存的修改。',
-    buttons: ['保存', '不保存', '取消'],
+    title: onDiscard ? '退出 Studio' : '关闭文件',
+    message: tab.localOpenError
+      ? `“${tab.title}”暂时不可用，保留未保存的草稿吗？`
+      : `要保存对“${tab.title}”的修改吗？`,
+    detail: tab.localOpenError
+      ? '可以返回标签复制草稿，或恢复原文件后重试。'
+      : '不保存会丢弃本次未保存的修改。',
+    buttons: tab.localOpenError ? ['保留草稿', '放弃修改', '取消'] : ['保存', '不保存', '取消'],
     defaultId: 0,
     cancelId: 2,
   })
 
+  if (tab.localOpenError && response === 0) return !!onDiscard && tab.current()
   if (!tab.current() || useEditorStore.getState().files[fileKey] !== file) return false
   if (response === 0) {
     try {
@@ -183,7 +239,7 @@ async function closeNamedEditorFile(tab: ClosingTab, fileKey: string): Promise<b
           ? ([fileKey, latestFiles[fileKey]] as const)
           : Object.entries(latestFiles).find(([, candidate]) => candidate.sessionId === sessionId)
       if (!latestEntry?.[1] || latestEntry[1].dirty) return false
-      editorStore.closeFile(latestEntry[0])
+      if (!onDiscard) editorStore.closeFile(latestEntry[0])
       return tab.finish()
     } catch (error) {
       await showSaveError(error)
@@ -192,7 +248,8 @@ async function closeNamedEditorFile(tab: ClosingTab, fileKey: string): Promise<b
   }
 
   if (response === 1) {
-    editorStore.closeFile(fileKey)
+    if (onDiscard) onDiscard(fileKey)
+    else editorStore.closeFile(fileKey)
     return tab.finish()
   }
   return false
@@ -487,7 +544,7 @@ async function closeOneTab(tabId: string, options: CloseOptions): Promise<boolea
     return tab.finish()
   }
 
-  if (tab.type !== 'editor') {
+  if (tab.type !== 'editor' && !tab.localOpenError) {
     return tab.finish()
   }
 

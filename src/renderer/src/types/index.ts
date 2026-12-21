@@ -226,8 +226,11 @@ export interface Tab {
   matchedLocalRoot?: string
   localPreviewReason?: string
   localOpenError?: string
+  localOriginalType?: Tab['type']
   /** ADR 0082: 文件夹标签浏览的本机目录与显示选项。 */
   folderBrowser?: { path: string; showHidden?: boolean }
+  /** Ephemeral navigation for the lifetime of a folder tab. */
+  folderView?: { back: string[]; forward: string[]; filter: string; icons: boolean }
   /** CCLink 远程文件；内容事实和有边界的修改由 RemoteProvider 处理。 */
   /** Runtime availability of a preview alongside a remote text buffer. */
   remoteTextPreview?: boolean

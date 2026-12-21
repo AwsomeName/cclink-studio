@@ -88,12 +88,7 @@ export function prepareWorkspaceRestore(
   const externalPaths = new Set<string>()
   if (object(tabs) && Array.isArray(tabs.tabs)) {
     for (const tab of tabs.tabs)
-      if (
-        object(tab) &&
-        tab.localExternal === true &&
-        !tab.localOpenError &&
-        typeof tab.filePath === 'string'
-      )
+      if (object(tab) && tab.localExternal === true && typeof tab.filePath === 'string')
         externalPaths.add(tab.filePath)
   }
   const drafts = scopeWorkspaceEditorDraftSnapshot(

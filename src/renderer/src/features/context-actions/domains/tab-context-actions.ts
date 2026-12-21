@@ -286,12 +286,14 @@ export function createTabContextCommands(): Command[] {
       visible: (context) => {
         const tabId = tabIdFromContext(context)
         const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
-        return Boolean(tab && tab.type !== 'terminal' && tab.type !== 'terminal-record')
+        return Boolean(
+          tab && !tab.localExternal && tab.type !== 'terminal' && tab.type !== 'terminal-record',
+        )
       },
       enabled: (context) => {
         const tabId = tabIdFromContext(context)
         const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
-        const enabled = tab?.type === 'browser' || tab?.type === 'editor'
+        const enabled = !tab?.localExternal && (tab?.type === 'browser' || tab?.type === 'editor')
         return { enabled, reason: enabled ? undefined : '当前标签页不支持复制' }
       },
       action: (context) => {

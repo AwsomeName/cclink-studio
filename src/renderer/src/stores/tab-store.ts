@@ -93,6 +93,7 @@ function normalizeFileTab(tab: Tab): Tab {
       remoteFile: { ...tab.remoteFile, line: undefined },
     }
   }
+  if (tab.localOpenError || tab.localPreviewReason) return tab
   if (tab.type === 'editor' && tab.filePath && isMarkdownDocumentPath(tab.filePath))
     return { ...tab, editorPresentation: undefined }
   const extension = fileExtension(tab.filePath ?? '')
@@ -214,7 +215,7 @@ export function folderTitle(path: string): string {
 }
 
 function normalizePersistedTab(tab: Tab): Tab {
-  const { browserSaveError: _error, ...persisted } = tab
+  const { browserSaveError: _error, folderView: _folderView, ...persisted } = tab
   return {
     ...persisted,
     ...(tab.type === 'workspace-home' ? { settingsSection: undefined } : {}),
@@ -478,7 +479,15 @@ interface TabState {
   setDesktopTarget: (id: string, title: string, target: NonNullable<Tab['desktopTarget']>) => void
   setDesktopView: (id: string, view: NonNullable<Tab['desktopView']>) => void
   /** ADR 0082: 文件夹标签进入另一个本机目录或切换隐藏文件；标题跟随目录名。 */
-  setFolderBrowser: (id: string, folderBrowser: NonNullable<Tab['folderBrowser']>) => void
+  setFolderBrowser: (
+    id: string,
+    folderBrowser: NonNullable<Tab['folderBrowser']>,
+    direction?: 'back' | 'forward',
+  ) => void
+  setFolderView: (
+    id: string,
+    patch: Partial<Pick<NonNullable<Tab['folderView']>, 'filter' | 'icons'>>,
+  ) => void
   setDesktopDisplay: (id: string, display: NonNullable<Tab['desktopDisplay']>) => void
   /** 改远程桌面标签的简称 / 颜色；传 null 恢复自动。 */
   setDesktopIdentity: (id: string, identity: Tab['desktopIdentity'] | null) => void
@@ -1144,13 +1153,44 @@ export const useTabStore = create<TabState>((set, get) => ({
               : tab,
       ),
     })),
-  setFolderBrowser: (id, folderBrowser) =>
+  setFolderView: (id, patch) =>
     set((state) => ({
       tabs: state.tabs.map((tab) =>
         tab.id === id && tab.type === 'folder-browser'
-          ? { ...tab, folderBrowser, title: folderTitle(folderBrowser.path) }
+          ? {
+              ...tab,
+              folderView: {
+                back: [],
+                forward: [],
+                icons: false,
+                filter: '',
+                ...tab.folderView,
+                ...patch,
+              },
+            }
           : tab,
       ),
+    })),
+  setFolderBrowser: (id, folderBrowser, direction) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) => {
+        if (tab.id !== id || tab.type !== 'folder-browser') return tab
+        const path = tab.folderBrowser?.path
+        if (!path || path === folderBrowser.path) return { ...tab, folderBrowser }
+        const { back = [], forward = [], icons = false } = tab.folderView ?? {}
+        const folderView = {
+          back: direction === 'back' ? back.slice(0, -1) : [...back, path],
+          forward:
+            direction === 'back'
+              ? [...forward, path]
+              : direction === 'forward'
+                ? forward.slice(0, -1)
+                : [],
+          icons,
+          filter: '',
+        }
+        return { ...tab, folderBrowser, folderView, title: folderTitle(folderBrowser.path) }
+      }),
     })),
 
   setDesktopView: (id, view) =>
@@ -1430,6 +1470,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     if (!tab || !belongsToWorkspace(tab, workspaceRefKey(currentTabWorkspace()), get().tabScope))
       return
 
+    if (tab.localExternal) return
     if (tab.type === 'browser') {
       // 浏览器：克隆当前 URL（从 browser-store 读取）
       const url = useBrowserStore.getState().tabs[id]?.url ?? 'https://www.baidu.com'

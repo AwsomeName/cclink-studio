@@ -1,3 +1,4 @@
+import { isCurrentProjectFile } from '@shared/local-open'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import type { Command } from '../../../stores/command-store'
 import { useCommandStore } from '../../../stores/command-store'
@@ -72,6 +73,13 @@ async function sendTab(tab: Tab, conversationId: string): Promise<void> {
       useBrowserStore.getState().tabs[tab.id]?.title,
     )
   }
+  await mountConversationResource(resource, conversationId)
+}
+
+async function mountConversationResource(
+  resource: Parameters<typeof mountFileResource>[0],
+  conversationId: string,
+) {
   const workspace = activeWorkspace()
   const note = await mountFileResource(
     resource,
@@ -82,6 +90,56 @@ async function sendTab(tab: Tab, conversationId: string): Promise<void> {
   useToastStore
     .getState()
     .show(`已挂到会话「${title}」，发送消息时使用${note ? `；${note}` : ''}`, 'success')
+}
+
+export async function attachLocalEntry(path: string, dropConversationId?: string) {
+  const workspace = activeWorkspace()
+  if (workspace.kind === 'remote') throw Error(REMOTE_REASON)
+  const id = dropConversationId ?? useAgentStore.getState().activeConversationId
+  const validate = () => {
+    const conversation = useAgentStore.getState().conversations[id]
+    if (
+      activeWorkspace() !== workspace ||
+      !conversation ||
+      conversation.archivedAt ||
+      workspaceRefKey(conversation.runtime.workspaceRef ?? { kind: 'global' }) !==
+        workspaceRefKey(workspace)
+    )
+      throw Error('请先打开当前工作台的会话')
+  }
+  validate()
+  const info = await window.cclinkStudio.fs.resolveLocalFile(path, 'availability')
+  const inside =
+    workspace.kind === 'local' &&
+    isCurrentProjectFile(info.path, workspace.path, info.workspacePath)
+  if (!inside) {
+    if (!dropConversationId) throw Error('只能添加当前项目内的文件')
+    const answer = await window.cclinkStudio.dialog.showMessageBox({
+      type: 'question',
+      title: '附加本机文件',
+      message: '将项目外文件附加到本机会话？',
+      detail: info.path,
+      buttons: ['附加', '取消'],
+      defaultId: 1,
+      cancelId: 1,
+    })
+    if (answer.response !== 0) return
+  }
+  validate()
+  if (!dropConversationId) {
+    useUIStore.getState().showAgentChat()
+    requestAnimationFrame(focusAgentComposer)
+  }
+  await mountConversationResource(
+    {
+      id: 'file:' + info.path,
+      kind: 'file',
+      label: info.path.split('/').at(-1)!,
+      detail: info.path,
+      ref: { type: 'file', path: info.path },
+    },
+    id,
+  )
 }
 
 function requireTab(context?: CommandContext): Tab {

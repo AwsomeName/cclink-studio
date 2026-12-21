@@ -12,6 +12,7 @@ import { useCommandShortcutLabel } from '../../features/shortcuts/use-command-sh
 import { useBrowserHistory } from '../../features/browser/use-browser-history'
 import { openDefaultBrowserTab } from '../../features/web-resources/open-default-browser-tab'
 import { findOrdinaryBrowserTabByUrl } from '../sidebar/browser-sidebar-view-model'
+import { workspaceRefKey } from '@shared/workspace-ref'
 import { useRecentlyClosedStore } from '../../features/tab-recovery/recently-closed-store'
 import { restoreClosedBatch } from '../../features/tab-recovery/tab-recovery'
 import { TabTypeIcon } from '../../features/tab-identity/TabIdentityIcon'
@@ -109,7 +110,7 @@ export function RecentlyClosedMenu({
   const activeWorkspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const reopenShortcut = useCommandShortcutLabel('workbench.reopenClosedTab')
   const showToast = useToastStore((state) => state.show)
-  const visibleBatches = storeWorkspaceKey && activeWorkspaceRef.kind === 'local' ? batches : []
+  const visibleBatches = storeWorkspaceKey === workspaceRefKey(activeWorkspaceRef) ? batches : []
 
   useEffect(() => {
     if (!open) return
@@ -239,9 +240,7 @@ export function RecentlyClosedMenu({
         <div className="recently-closed-empty">
           {activeWorkspaceRef.kind === 'local'
             ? '当前项目还没有关闭过的 Tab'
-            : activeWorkspaceRef.kind === 'remote'
-              ? '远程项目暂不记录'
-              : '只记录本地项目里关闭的 Tab'}
+            : '当前工作台还没有关闭过的本机文件或文件夹'}
         </div>
       ) : (
         <div className="recently-closed-list">

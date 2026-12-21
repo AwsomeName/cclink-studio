@@ -81,6 +81,7 @@ function FilePreviewContent({
   filePath,
   tabId,
   workspaceKey,
+  localExternal,
   notice,
 }: FilePreviewProps & { notice?: string }): React.ReactElement {
   // An Altium drawing coming back into view shows what it showed before, without re-parsing.
@@ -162,7 +163,7 @@ function FilePreviewContent({
 
   return (
     <FilePreviewSurface
-      {...{ filePath, tabId, workspaceKey, notice, openExternal }}
+      {...{ filePath, tabId, workspaceKey, localExternal, notice, openExternal }}
       result={state.result}
       loadMs={state.loadMs}
     />
@@ -182,6 +183,7 @@ export function FilePreviewSurface({
   filePath,
   tabId,
   workspaceKey,
+  localExternal,
   notice,
   result,
   loadMs,
@@ -213,11 +215,7 @@ export function FilePreviewSurface({
       reveal: isRemote
         ? undefined
         : async () => {
-            if (!workspaceKey) throw new Error('当前图片没有本地工作空间')
-            await window.cclinkStudio.fs.revealPath({
-              workspacePath: workspaceKey,
-              targetPath: imageResult.path,
-            })
+            await window.cclinkStudio.fs.revealLocalPath(imageResult.path)
           },
       copyImage: () => copyBase64ImageToClipboard(imageResult.content, imageResult.mimeType),
     })
@@ -289,7 +287,7 @@ export function FilePreviewSurface({
     return (
       <>
         {notice && <div className="file-preview-notice">{notice}</div>}
-        <KicadPreview key={filePath} result={result} />
+        <KicadPreview key={filePath} result={result} external={localExternal} />
       </>
     )
   }

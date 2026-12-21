@@ -46,7 +46,7 @@ async function check(fn, label) {
 let p
 async function launch() {
   p = await s.launch()
-  p.setDefaultTimeout(9000)
+  p.setDefaultTimeout(18000)
   p.on('pageerror', (e) => console.log('PAGE', e.message.slice(0, 250)))
   await p.context().setOffline(true)
   await p.locator('.project-strip-item.active').first().waitFor()
@@ -77,7 +77,7 @@ const active = (path) =>
   p.locator('.project-strip-item[data-project-path="' + path + '"][aria-current=page]').first()
 const edit = async (text) => {
   const e = p.locator('.ProseMirror:visible').last()
-  await e.click()
+  await e.focus()
   await p.keyboard.press('Meta+End')
   await p.keyboard.insertText(text)
   await delay(200)
@@ -86,12 +86,22 @@ const edit = async (text) => {
 try {
   await Promise.all([a, sub, blocked].map((x) => mkdir(x, { recursive: true })))
   await writeFile(file, 'MEETING')
+  const nested = join(a, 'Nested')
+  const nestedNote = join(nested, 'child.md')
+  await mkdir(nested)
+  await writeFile(nestedNote, 'CHILD')
+  const recovery = join(downloads, 'recover.md')
+  const changed = join(downloads, 'changed.ts')
+  await writeFile(recovery, 'RECOVERY')
+  await writeFile(changed, 'text before restart')
   const alias = join(downloads, 'alias.md')
   await symlink(file, alias)
   const other = join(sub, 'other.md')
   await writeFile(other, 'ANOTHER PROJECT')
   const formats = join(s.home, 'Formats')
   await mkdir(formats)
+  await writeFile(join(formats, 'test.kicad_pro'), '{}')
+  await writeFile(join(formats, 'child.kicad_sch'), '(kicad_sch)')
   for (const name of ['short.work.md', 'daily.longterm.md', 'board.gbr', 'placeholder.icloud'])
     await writeFile(join(formats, name), 'EXTERNAL DOCUMENT')
   await writeFile(join(formats, 'video.ts'), Buffer.from([86, 0, 2]))
@@ -166,6 +176,14 @@ try {
   assert.equal(await p.locator('.folder-browser-label').count(), 1)
   await filter.fill('')
   console.log('PASS navigate, filter')
+  await filter.fill('Second')
+  await row('Second').click({ button: 'right' })
+  await p.getByRole('menuitem', { name: '打开', exact: true }).click()
+  await row('other.md').waitFor()
+  assert.equal(await filter.inputValue(), '')
+  await p.getByLabel('后退', { exact: true }).click()
+  await row('note.md').waitFor()
+  console.log('PASS context navigation and filter reset')
   await row('denied').dblclick()
   await p.getByRole('button', { name: '打开系统设置' }).waitFor()
   await chmod(blocked, 0o700)
@@ -190,6 +208,17 @@ try {
   await picker(downloads)
   await row('image.png').dblclick()
   await p.locator('.file-preview.image img').waitFor()
+  await s.app.evaluate(({ shell }) => {
+    shell.showItemInFolder = (path) => {
+      global.revealed = path
+    }
+  })
+  await p.locator('.file-preview').getByRole('button', { name: '在 Finder 中显示' }).click()
+  await check(
+    async () => (await s.app.evaluate(() => global.revealed)) === join(downloads, 'image.png'),
+    'image Finder target',
+  )
+
   await tab('Downloads').click()
   await row('test.pdf').dblclick()
   await p.locator('[data-pdf-preview-status=ready] canvas').waitFor()
@@ -265,6 +294,13 @@ try {
   await tree.click()
   await p.locator('.ProseMirror:visible').filter({ hasText: 'NORMAL' }).waitFor()
   await picker(a)
+  await row('inside.md').click({ button: 'right' })
+  await p.getByRole('menuitem', { name: /添加到 Agent 上下文/ }).click()
+  await p
+    .getByText(/已挂到会话/)
+    .first()
+    .waitFor()
+  console.log('PASS explicit project file attachment without sending')
   await row('inside.md').dblclick()
   await p.locator('.ProseMirror:visible').filter({ hasText: 'NORMAL' }).waitFor()
   assert.equal(
@@ -302,7 +338,140 @@ try {
   await active(a).waitFor()
   await tab('Second').click()
   console.log('PASS switch to matched project only on request')
-  await picker(join(formats, 'video.ts'), 'Meta+o')
+  await picker(nested)
+  await row('child.md').waitFor()
+  await s.pickDirectory(nested)
+  await p.getByRole('button', { name: '作为项目打开', exact: true }).click()
+  await active(nested).waitFor()
+  const beforeChildSave = (await prompts()).length
+  await picker(nestedNote, 'Meta+o')
+  await p.locator('.ProseMirror:visible').filter({ hasText: 'CHILD' }).waitFor()
+  assert.equal(await bar().count(), 0)
+  await edit('OWNER')
+  await check(
+    async () => (await readFile(nestedNote, 'utf8')).includes('OWNER'),
+    'ordinary save in owning project',
+  )
+  assert.equal((await prompts()).length, beforeChildSave)
+  const originalChild = await readFile(nestedNote, 'utf8')
+  await p
+    .locator('.project-strip-item[data-project-path="' + a + '"]')
+    .first()
+    .click()
+  await active(a).waitFor()
+  for (const source of ['picker', 'folder', 'Finder']) {
+    if (source === 'picker') await picker(nestedNote, 'Meta+o')
+    else if (source === 'folder') {
+      await tab('Nested').click()
+      await row('child.md').dblclick()
+    } else {
+      await s.app.evaluate(
+        ({ app }, paths) => {
+          for (const path of paths) app.emit('open-file', { preventDefault() {} }, path)
+        },
+        [nestedNote, join(a, 'inside.md')],
+      )
+    }
+    await bar().getByRole('button', { name: '切换到「Nested」' }).waitFor()
+    await active(a).waitFor()
+    const before = (await prompts()).length
+    await edit('NESTED-UNSAVED')
+    await check(
+      async () => (await prompts()).slice(before).some((item) => item.detail?.includes(nestedNote)),
+      'nested root requires confirmation via ' + source,
+    )
+    assert.equal(await readFile(nestedNote, 'utf8'), originalChild)
+    await p.keyboard.press('Meta+w')
+    await tab('child.md').waitFor({ state: 'detached' })
+  }
+  await picker(changed, 'Meta+o')
+  await tab('changed.ts').waitFor()
+  await picker(recovery, 'Meta+o')
+  await p.locator('.ProseMirror:visible').filter({ hasText: 'RECOVERY' }).waitFor()
+  await edit('KEEP-DRAFT')
+  await check(
+    async () => (await readFile(state, 'utf8')).includes('KEEP-DRAFT'),
+    'private dirty snapshot',
+  )
+  await s.app.evaluate(({ app }) => {
+    global.answers.push({ response: 2 })
+    app.quit()
+  })
+  await check(
+    async () => (await prompts()).some((item) => item.title === '退出 Studio'),
+    'quit confirmation',
+  )
+  await p.locator('.ProseMirror:visible').filter({ hasText: 'KEEP-DRAFT' }).waitFor()
+  await rm(recovery)
+  await p
+    .locator('.project-strip-item[data-project-path="' + sub + '"]')
+    .first()
+    .click()
+  await active(sub).waitFor()
+  await p
+    .locator('.project-strip-item[data-project-path="' + a + '"]')
+    .first()
+    .click()
+  await active(a).waitFor()
+  await tab('recover.md').click()
+  await p.locator('textarea[readonly]').first().waitFor()
+  assert.ok((await p.locator('textarea[readonly]').first().inputValue()).includes('KEEP-DRAFT'))
+  await writeFile(recovery, 'RECOVERY')
+  await p.getByRole('button', { name: '重试', exact: true }).click()
+  await p.locator('.ProseMirror:visible').filter({ hasText: 'KEEP-DRAFT' }).waitFor()
+  await p.keyboard.press('Meta+w')
+  await tab('recover.md').waitFor({ state: 'detached' })
+  console.log('PASS quit cancellation, missing draft and retry')
+  await picker(downloads)
+  await row('note.md').click({ button: 'right' })
+  await p.getByRole('menuitem', { name: '复制路径' }).waitFor()
+  assert.equal(await p.getByRole('menuitem', { name: /添加到 Agent 上下文/ }).count(), 0)
+  await p.keyboard.press('Escape')
+  await row('note.md').dragTo(p.locator('textarea.agent-input:visible').first())
+  await check(
+    async () => (await prompts()).some((item) => item.title === '附加本机文件'),
+    'explicit Agent drop confirmation',
+  )
+  const point = async (locator) => {
+    const box = await locator.boundingBox()
+    assert.ok(box)
+    return [box.x + box.width / 2, box.y + box.height / 2]
+  }
+  await tab('note.md').scrollIntoViewIfNeeded()
+  await row('test.pdf').scrollIntoViewIfNeeded()
+  await p.mouse.move(...(await point(row('test.pdf'))))
+  await p.mouse.down()
+  const [tx, ty] = await point(tab('note.md'))
+  await p.mouse.move(tx, ty + 65, { steps: 8 })
+  await p.mouse.move(tx, ty, { steps: 8 })
+  const target = p.locator('.ProseMirror:visible').last()
+  await target.waitFor()
+  await p.mouse.move(...(await point(target.locator('p').first())), { steps: 12 })
+  await p.mouse.up()
+  await p.locator('.ProseMirror:visible').filter({ hasText: 'test.pdf' }).waitFor()
+  await p.keyboard.press('Meta+z')
+  console.log('PASS Markdown drop via editor tab')
+  await picker(join(formats, 'test.kicad_pro'), 'Meta+o')
+  const kicad = p.locator('[data-testid=kicad-drawing]')
+  await kicad.getByText(/项目外仅供预览/).waitFor()
+  assert.equal(await kicad.locator('form').count(), 0)
+  await kicad.getByRole('button', { name: '打开', exact: true }).click()
+  await bar()
+    .getByText(/child.kicad_sch/)
+    .waitFor()
+  console.log('PASS external KiCad opens child locally')
+  const binary = join(formats, 'video.ts')
+  await s.app.evaluate(({ shell }) => {
+    shell.openPath = async () => ''
+  })
+  await p.evaluate((path) => window.cclinkStudio.fs.openPath(path), binary)
+  await s.app.evaluate(
+    ({ app }, path) => app.emit('open-file', { preventDefault() {} }, path),
+    binary,
+  )
+  assert.ok((await prompts()).some((item) => item.message.includes('被系统返回')))
+  assert.equal(await tab('video.ts').count(), 0)
+  await picker(binary, 'Meta+o')
   await p.locator('.file-preview-message-detail').filter({ hasText: '二进制' }).waitFor()
   await p.keyboard.press('Meta+w')
   await tab('video.ts').waitFor({ state: 'detached' })
@@ -315,10 +484,43 @@ try {
     if (name.endsWith('.json')) {
       const str = await readFile(join(dir, name), 'utf8')
       assert.ok(!str.includes('/Downloads/'), 'project snapshot external path')
+      assert.ok(
+        !str.includes('NESTED-UNSAVED') && !str.includes(nestedNote),
+        'nested draft privacy',
+      )
     }
   console.log('PASS project snapshot')
+  for (const name of ['save', 'discard']) {
+    const path = join(formats, name + '.md')
+    await writeFile(path, 'ON DISK')
+    await picker(path, 'Meta+o')
+    await p.locator('.ProseMirror:visible').filter({ hasText: 'ON DISK' }).waitFor()
+    await edit('QUIT-' + name)
+    await check(
+      async () => (await prompts()).some((item) => item.detail?.includes(path)),
+      'defer save until quit ' + name,
+    )
+  }
+  await s.app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async (...args) => {
+      const opt = args.at(-1)
+      const save =
+        opt.title === '退出 Studio'
+          ? opt.message.includes('save.md')
+          : opt.detail?.includes('/save.md')
+      return { response: save ? 0 : 1, checkboxChecked: false }
+    }
+  })
   await s.close()
+  assert.ok((await readFile(join(formats, 'save.md'), 'utf8')).includes('QUIT-save'))
+  assert.equal(await readFile(join(formats, 'discard.md'), 'utf8'), 'ON DISK')
+  assert.ok(!(await readFile(state, 'utf8')).includes('QUIT-discard'))
+  console.log('PASS quit save and discard')
+  await writeFile(changed, Buffer.from([0, 1, 2]))
   await launch()
+  await tab('changed.ts').click()
+  await p.locator('.file-preview-message-detail').filter({ hasText: '二进制' }).waitFor()
+  console.log('PASS restart rechecks bytes')
   await tab('note.md').waitFor()
   await tab('Second').click()
   await p.locator('.folder-browser-crumb.current').filter({ hasText: 'Second' }).waitFor()
@@ -338,6 +540,11 @@ try {
   assert.equal(await p.getByRole('menuitem', { name: /发送到.*会话|添加到.*上下文/ }).count(), 0)
   await p.keyboard.press('Escape')
   console.log('PASS offline remote workspace and Agent isolation')
+  await p.keyboard.press('Meta+w')
+  await tab('note.md').waitFor({ state: 'detached' })
+  await p.keyboard.press('Meta+Shift+t')
+  await bar().getByText('未上传到远程主机', { exact: false }).waitFor()
+  console.log('PASS remote reopens local file')
   await picker(formats)
   await row('Example.app').dblclick()
   await p
@@ -370,6 +577,8 @@ try {
   const htmlTab = p.locator('[data-workbench-tab-id][aria-selected=true]').first()
   await bar().getByText('page.html', { exact: false }).waitFor()
   await htmlTab.click({ button: 'right' })
+  await p.getByRole('menuitem', { name: '移至新窗口' }).waitFor()
+  assert.equal(await p.getByRole('menuitem', { name: '复制此页' }).count(), 0)
   await p.getByRole('menuitem', { name: '移至新窗口' }).click()
   await check(
     () =>

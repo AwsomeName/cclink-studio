@@ -89,3 +89,70 @@ it.each(['cclink', 'codexhost', null] as const)(
     })
   },
 )
+
+it('isolates nested project drafts even when a draft arrives before its tab', async () => {
+  const service = await load()
+  const child = join(project, 'child')
+  await mkdir(child)
+  const path = join(child, 'note.md')
+  await writeFile(path, 'original')
+  await service.setSection(child, 'tabs', { tabs: [], activeTabId: null })
+  await service.setSection(project, 'editorDrafts', {
+    files: { [path]: { dirty: true, currentContent: 'nested draft' } },
+  })
+  const disk = await readFile(join(project, '.cclink-studio', 'state', 'unowned.json'), 'utf8')
+  expect(disk).not.toContain('nested draft')
+  expect(disk).not.toContain(path)
+  expect(await readFile(stateFile, 'utf8')).toContain('nested draft')
+})
+
+it('keeps a missing file draft through recovery and subsequent edits', async () => {
+  const service = await load()
+  const tab = { id: 'b', type: 'editor', filePath: note, localExternal: true }
+  await service.setSection(project, 'tabs', { tabs: [tab], activeTabId: 'b' })
+  await service.setSection(project, 'editorDrafts', {
+    files: { [note]: { dirty: true, currentContent: 'keep this draft' } },
+  })
+  await rm(note)
+  const restarted = await load()
+  const snap = await restarted.getSnapshot(project)
+  expect(snap.sections.tabs).toMatchObject({ tabs: [{ localOpenError: expect.any(String) }] })
+  const drafts = snap.sections.editorDrafts as { files: Record<string, unknown> }
+  expect(drafts.files[note]).toMatchObject({ currentContent: 'keep this draft' })
+  await restarted.setSection(project, 'editorDrafts', {
+    files: {
+      ...drafts.files,
+      [join(project, 'second.md')]: { dirty: true, currentContent: 'another edit' },
+    },
+  })
+  expect((await (await load()).getSnapshot(project)).sections.editorDrafts).toMatchObject({
+    files: { [note]: { currentContent: 'keep this draft' } },
+  })
+})
+
+it('rechecks the sample and clears persisted errors on a safe return', async () => {
+  const service = await load()
+  const initial = { id: 'doc', type: 'editor', filePath: note, localExternal: true }
+  const save = (tab: unknown) =>
+    service.setSection(project, 'tabs', { tabs: [tab], activeTabId: 'doc' })
+  const loadTab = async () =>
+    ((await service.getSnapshot(project)).sections.tabs as { tabs: Record<string, unknown>[] })
+      .tabs[0]
+  await save(initial)
+  await writeFile(note, Buffer.from([0, 65]))
+  const binary = await loadTab()
+  expect(binary).toMatchObject({
+    type: 'file-preview',
+    localPreviewReason: expect.stringContaining('二进制'),
+  })
+  await save(binary)
+  await rm(note)
+  const missing = await loadTab()
+  expect(missing.localOpenError).toBeTruthy()
+  await save(missing)
+  await writeFile(note, 'returned')
+  const restored = await loadTab()
+  expect(restored).toMatchObject(initial)
+  expect(restored.localOpenError).toBeUndefined()
+  expect(restored.localPreviewReason).toBeUndefined()
+})

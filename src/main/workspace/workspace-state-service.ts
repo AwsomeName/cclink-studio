@@ -869,13 +869,20 @@ export class WorkspaceStateService {
         getWorkspaceId(snapshot.workspaceKey, snapshot.ownerKey ?? null)
       ],
       this.checkLocalPath,
+      this.listRegisteredWorkspacePaths(),
     )
   }
 
   private async partitionSection(current: WorkspaceStateSnapshot, section: string, value: unknown) {
     const id = getWorkspaceId(current.workspaceKey, current.ownerKey ?? null)
     const previous = this.state.localExternalTabs?.[id] ?? {}
-    const split = splitLocalSection(section, value, current.workspaceKey, previous)
+    const split = splitLocalSection(
+      section,
+      value,
+      current.workspaceKey,
+      previous,
+      this.listRegisteredWorkspacePaths(),
+    )
     if (!split) return value
     if (!isDeepStrictEqual(previous, split.local)) {
       this.assertCentralStateAvailable()

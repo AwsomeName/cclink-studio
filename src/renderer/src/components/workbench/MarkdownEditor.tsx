@@ -1,3 +1,5 @@
+import { droppedLocalFile } from '../../features/local-browse/local-file-drag'
+import { fileFormat } from '@shared/file-types'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useEditor } from '@tiptap/react'
 import { macKeyboard } from '@shared/keybindings'
@@ -361,8 +363,10 @@ function MarkdownEditorSession({
           return true
         },
         handleDrop: (view, event) => {
-          const files = imageFiles(event.dataTransfer)
-          if (!files.length || !view.editable) return false
+          if (!view.editable) return false
+          const path = droppedLocalFile(event.dataTransfer)
+          const files = path ? [path] : imageFiles(event.dataTransfer)
+          if (!files.length) return false
           event.preventDefault()
           const hit = view.posAtCoords({ left: event.clientX, top: event.clientY })
           if (hit) {
@@ -374,7 +378,8 @@ function MarkdownEditorSession({
                 : TextSelection.near(doc.resolve(hit.pos))
             view.dispatch(tr.setSelection(selection))
           }
-          queueImages(files)
+          if (path && fileFormat(path) !== 'image') view.dispatch(view.state.tr.insertText(path))
+          else queueImages(files)
           return true
         },
         handleDOMEvents: {

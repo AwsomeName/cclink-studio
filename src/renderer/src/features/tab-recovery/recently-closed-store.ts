@@ -4,6 +4,7 @@ import { persistWorkspaceSection } from '../../utils/workspace-state'
 import { droppedDrafts, releaseUnusedDrafts } from './deferred-draft-cleanup'
 import {
   appendClosedBatch,
+  isLocalFileBatch,
   normalizeRecentlyClosedSection,
   removeClosedEntries,
   serializeRecentlyClosed,
@@ -12,7 +13,7 @@ import {
 } from './recently-closed-model'
 
 interface RecentlyClosedState {
-  /** 当前记录所属项目；只保存本地项目的记录。 */
+  /** 当前记录所属项目；远程和未归档仅保存本机外部标签。 */
   workspaceKey: string | null
   /** 最新的批次在前。 */
   batches: ClosedTabBatch[]
@@ -20,14 +21,13 @@ interface RecentlyClosedState {
   unseen: boolean
   hydrate: (value: unknown, workspaceKey: string | null) => void
   /** 返回是否已记录；未记录时调用方负责释放这些 Tab 的登录环境。 */
-  record: (batch: ClosedTabBatch, workspaceKey: string) => boolean
+  record: (batch: ClosedTabBatch, workspaceKey: string | null) => boolean
   remove: (batchId: string, entryIds?: string[]) => void
   clear: () => void
   markSeen: () => void
 }
 
 function persist(workspaceKey: string | null, batches: ClosedTabBatch[]): void {
-  if (!workspaceKey) return
   persistWorkspaceSection(RECENTLY_CLOSED_SECTION, serializeRecentlyClosed(batches), workspaceKey)
 }
 
@@ -81,10 +81,11 @@ export const useRecentlyClosedStore = create<RecentlyClosedState>((set, get) => 
   },
 }))
 
-/** 项目恢复时调用：只有本地项目保留最近关闭记录。 */
+/** Non-project surfaces must never import ordinary local project descriptors. */
 export function hydrateRecentlyClosedTabs(value: unknown, workspaceRef: WorkspaceRef): void {
-  const local = workspaceRef.kind === 'local'
-  useRecentlyClosedStore
-    .getState()
-    .hydrate(local ? value : null, local ? workspaceRefKey(workspaceRef) : null)
+  const filtered =
+    workspaceRef.kind === 'local'
+      ? value
+      : serializeRecentlyClosed(normalizeRecentlyClosedSection(value).filter(isLocalFileBatch))
+  useRecentlyClosedStore.getState().hydrate(filtered, workspaceRefKey(workspaceRef))
 }

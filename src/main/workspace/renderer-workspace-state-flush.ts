@@ -13,6 +13,7 @@ import {
 const RENDERER_FLUSH_TIMEOUT_MS = 5_000
 
 export type RendererWorkspaceFlushOutcome =
+  | 'cancelled'
   | 'flushed'
   | 'agent_conversations_too_large'
   | 'failed'
@@ -21,7 +22,10 @@ export type RendererWorkspaceFlushOutcome =
 
 /** 协调 renderer 队列与主进程退出生命周期，避免窗口销毁时丢掉最新快照。 */
 export class RendererWorkspaceStateFlushCoordinator {
-  private readonly pending = new Map<string, (outcome: RendererWorkspaceFlushOutcome) => void>()
+  private readonly pending = new Map<
+    string,
+    (outcome: RendererWorkspaceFlushOutcome | 'asking' | 'continue') => void
+  >()
   private readonly installReadiness = new Map<
     string,
     (value: WorkspaceStateFlushAcknowledgement | null) => void
@@ -53,11 +57,12 @@ export class RendererWorkspaceStateFlushCoordinator {
           this.personalSpaceDirty = acknowledgement.personalSpaceDirty
         this.installReadiness.get(acknowledgement.requestId)?.(acknowledgement)
         this.pending.get(acknowledgement.requestId)?.(
-          acknowledgement.success
-            ? 'flushed'
-            : acknowledgement.failureCode === 'agent_conversations_too_large'
-              ? 'agent_conversations_too_large'
-              : 'failed',
+          acknowledgement.closeDecision ??
+            (acknowledgement.success
+              ? 'flushed'
+              : acknowledgement.failureCode === 'agent_conversations_too_large'
+                ? 'agent_conversations_too_large'
+                : 'failed'),
         )
       },
     )
@@ -68,12 +73,12 @@ export class RendererWorkspaceStateFlushCoordinator {
     this.mainWindow.on('close', this.handleWindowClose)
   }
 
-  requestFlush(): Promise<RendererWorkspaceFlushOutcome> {
+  requestFlush(quitting = false): Promise<RendererWorkspaceFlushOutcome> {
     if (this.mainWindow.isDestroyed() || this.mainWindow.webContents.isDestroyed()) {
       return Promise.resolve('unavailable')
     }
 
-    const requestId = randomUUID()
+    const requestId = (quitting ? 'quit:' : '') + randomUUID()
     return new Promise<RendererWorkspaceFlushOutcome>((resolve) => {
       let settled = false
       const finish = (outcome: RendererWorkspaceFlushOutcome): void => {
@@ -83,11 +88,18 @@ export class RendererWorkspaceStateFlushCoordinator {
         this.pending.delete(requestId)
         resolve(outcome)
       }
-      const timeout = setTimeout(
-        () => finish('timeout'),
-        this.options.timeoutMs ?? RENDERER_FLUSH_TIMEOUT_MS,
-      )
-      this.pending.set(requestId, finish)
+      const startTimer = () =>
+        setTimeout(() => finish('timeout'), this.options.timeoutMs ?? RENDERER_FLUSH_TIMEOUT_MS)
+      let timeout = startTimer()
+      this.pending.set(requestId, (outcome) => {
+        if (outcome === 'asking' || outcome === 'continue') {
+          clearTimeout(timeout)
+          if (outcome === 'continue') timeout = startTimer()
+          else if (!this.mainWindow.isVisible()) this.mainWindow.show()
+          return
+        }
+        finish(outcome)
+      })
       this.mainWindow.webContents.send(workspaceStateIpcEvents.flushRequest, requestId)
     })
   }
@@ -158,7 +170,8 @@ export class RendererWorkspaceStateFlushCoordinator {
   private async flushBeforeClose(): Promise<void> {
     try {
       for (;;) {
-        const outcome = await this.requestFlush()
+        const outcome = await this.requestFlush(true)
+        if (outcome === 'cancelled') return
         if (this.mainWindow.isDestroyed()) return
         if (outcome === 'flushed') break
         if (this.options.hideOnClose && !this.mainWindow.isVisible()) this.mainWindow.show()

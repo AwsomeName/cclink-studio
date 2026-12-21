@@ -412,3 +412,35 @@ it('keeps the closed login reference for retry if its identity cannot be verifie
   expect(useRecentlyClosedStore.getState().batches).toHaveLength(0)
   expect(cancelDraft).not.toHaveBeenCalled()
 })
+
+it.each(['global', 'remote'] as const)(
+  'reopens only local external entries in %s',
+  async (kind) => {
+    const { workspaceRefKey, remoteWorkspaceRef } = await import('@shared/workspace-ref')
+    const ref =
+      kind === 'global'
+        ? { kind: 'global' as const }
+        : remoteWorkspaceRef(
+            { workspaceId: 'ws', endpointId: 'host', path: '/remote' },
+            'codexhost',
+          )
+    useWorkspaceStore.getState().commitActiveWorkspace(ref)
+    useRecentlyClosedStore.getState().hydrate(null, workspaceRefKey(ref))
+    const tab: Tab = {
+      id: 'folder',
+      type: 'folder-browser',
+      title: 'docs',
+      icon: 'F',
+      folderBrowser: { path: '/docs' },
+      workspaceRef: ref,
+    }
+    useTabStore.setState({ tabs: [tab], activeTabId: tab.id })
+    expect(await closeTabWithDraftPolicy(tab.id)).toBe(true)
+    expect(await reopenLastClosedTabs()).toEqual({ restored: 1, missing: 0 })
+    expect(useTabStore.getState().getActiveTab()).toMatchObject({
+      type: 'folder-browser',
+      folderBrowser: { path: '/docs' },
+      workspaceRef: ref,
+    })
+  },
+)

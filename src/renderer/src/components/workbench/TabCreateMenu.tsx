@@ -14,6 +14,7 @@ import {
   IconTerminal,
 } from '../common/Icons'
 import { useCommandShortcutLabel } from '../../features/shortcuts/use-command-shortcut-label'
+import { workspaceRefKey } from '@shared/workspace-ref'
 import { useRecentlyClosedStore } from '../../features/tab-recovery/recently-closed-store'
 import { useCommandStore, type Command } from '../../stores/command-store'
 import { useTabStore } from '../../stores/tab-store'
@@ -83,7 +84,7 @@ export function TabCreateMenu({
   const storeWorkspaceKey = useRecentlyClosedStore((state) => state.workspaceKey)
   const unseen = useRecentlyClosedStore((state) => state.unseen)
 
-  const visibleBatches = storeWorkspaceKey && activeWorkspaceRef.kind === 'local' ? batches : []
+  const visibleBatches = storeWorkspaceKey === workspaceRefKey(activeWorkspaceRef) ? batches : []
   const workspaceHistory = useTabStore((state) => state.tabScope === undefined)
   const showUnseenDot = workspaceHistory && unseen && visibleBatches.length > 0
 

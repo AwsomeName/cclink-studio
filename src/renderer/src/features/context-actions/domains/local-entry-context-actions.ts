@@ -1,3 +1,4 @@
+import { attachLocalEntry } from './tab-conversation-actions'
 import { isMacPackagePath, packageOpenError } from '@shared/local-open'
 import { useToastStore } from '../../../components/common/Toast'
 import type { Command } from '../../../stores/command-store'
@@ -83,6 +84,15 @@ export function createLocalEntryContextCommands(): Command[] {
       action: (context) => window.cclinkStudio.fs.revealLocalPath(requireLocalEntry(context).path),
     },
     {
+      id: 'localEntry.attach',
+      label: '添加到 Agent 上下文',
+      contextOnly: true,
+      category: '文件',
+      visible: (context) =>
+        isFile(context) && canOpen(context) && !!localEntry(context)?.inCurrentProject,
+      action: (context) => attachLocalEntry(requireLocalEntry(context).path),
+    },
+    {
       id: 'localEntry.copyPath',
       label: '复制路径',
       contextOnly: true,
@@ -130,6 +140,13 @@ export const localEntryMenuContributions: MenuContribution[] = [
     order: 10,
     commandId: 'localEntry.reveal',
     icon: '↗',
+  },
+  {
+    id: 'local-entry.attach',
+    targetKinds: ['local-entry'],
+    group: '30-send',
+    order: 10,
+    commandId: 'localEntry.attach',
   },
   {
     id: 'local-entry.copy-path',

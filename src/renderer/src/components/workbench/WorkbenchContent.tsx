@@ -1,3 +1,6 @@
+import { closeTabWithDraftPolicy } from '../../utils/close-tab'
+import { openLocalFile } from '../../features/local-browse/open-local-path'
+import { useEditorStore } from '../../stores/editor-store'
 import { useCommandShortcutLabel } from '../../features/shortcuts/use-command-shortcut-label'
 import {
   ApplicationConfirmation,
@@ -344,6 +347,7 @@ export function WorkbenchContent({
               <div className="folder-browser-empty" role="alert">
                 <strong>无法打开「{activeTab.title}」</strong>
                 <p>{activeTab.localOpenError}</p>
+                <RecoveredDraft path={activeTab.filePath} />
                 <div className="folder-browser-actions">
                   <button
                     type="button"
@@ -355,10 +359,18 @@ export function WorkbenchContent({
                   >
                     在 Finder 中显示所在目录
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => useTabStore.getState().closeTab(activeTab.id)}
-                  >
+                  <button type="button" onClick={() => void openLocalFile(activeTab.filePath!)}>
+                    重试
+                  </button>
+                  {/ACCESS_DENIED|EACCES|EPERM/.test(activeTab.localOpenError) && (
+                    <button
+                      type="button"
+                      onClick={() => void window.cclinkStudio.fs.openFilePrivacySettings()}
+                    >
+                      打开系统设置
+                    </button>
+                  )}
+                  <button type="button" onClick={() => void closeTabWithDraftPolicy(activeTab.id)}>
                     关闭标签
                   </button>
                 </div>
@@ -1294,5 +1306,16 @@ function TerminalMeta({ label, value }: { label: string; value: string }): React
       <span>{label}</span>
       <strong>{value}</strong>
     </div>
+  )
+}
+
+function RecoveredDraft({ path }: { path: string }) {
+  const file = useEditorStore((state) => state.files[path])
+  if (!file?.dirty) return null
+  return (
+    <label>
+      未保存的草稿已保留，可选中复制
+      <textarea readOnly rows={8} value={file.currentContent} />
+    </label>
   )
 }

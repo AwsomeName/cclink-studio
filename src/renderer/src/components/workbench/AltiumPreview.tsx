@@ -1,3 +1,4 @@
+import { openLocalFile } from '../../features/local-browse/open-local-path'
 import {
   useCallback,
   useEffect,
@@ -80,7 +81,6 @@ export function AltiumPreview({
   remoteRender,
   openDocument,
 }: Props): React.ReactElement {
-  const openTab = useTabStore((state) => state.openTab)
   if (result.kind === 'altium-project') {
     return (
       <div className="file-preview altium-preview" data-testid="altium-project">
@@ -107,12 +107,7 @@ export function AltiumPreview({
                 onClick={() => {
                   if (!entry.path) return
                   if (remoteRender) return openDocument?.(entry.path)
-                  openTab({
-                    type: 'file-preview',
-                    icon: '▧',
-                    title: entry.path.split('/').pop() ?? entry.name,
-                    filePath: entry.path,
-                  })
+                  void openLocalFile(entry.path)
                 }}
               >
                 查看图纸

@@ -9,14 +9,16 @@ import {
   isMacPackagePath,
   packageOpenError,
   localOpenAnchor,
+  isCurrentProjectFile,
   type LocalFileInfo,
 } from '@shared/local-open'
+import { useEditorStore } from '../../stores/editor-store'
 import { useFsStore } from '../../stores/fs-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 import { findLocalTab, localFileDraft } from './local-file-draft'
 import { workspaceRefKey } from '@shared/workspace-ref'
-import { isWorkspaceFile } from '@shared/tab-workspace'
+
 import { folderTitle, useTabStore } from '../../stores/tab-store'
 
 /**
@@ -78,22 +80,28 @@ export async function openLocalFile(
   const failures: OpenFailure[] = []
   const previous = target.ref
   const current = previous.kind === 'local' ? previous.path : null
-  const existingOnly = new Set<LocalFileInfo>()
+  const unchecked = new Set<LocalFileInfo>()
   const checkExisting = useTabStore.getState().tabs.some((tab) => tab.filePath && !tab.remoteFile)
   for (const path of paths) {
     try {
-      // Check aliases without sampling open documents. Validate new files before changing project.
-      if (checkExisting) {
+      // Resolve identities before switching. Only sample new files in the destination.
+      if (checkExisting || switchToMatchedWorkspace) {
         const info = await window.cclinkStudio.fs.resolveLocalFile(path, 'identity')
         if (!isWorkspaceTargetCurrent(target)) return
-        const stays =
-          !switchToMatchedWorkspace || !info.workspacePath || info.workspacePath === current
-        if (
-          stays &&
-          findLocalTab(useTabStore.getState().tabs, workspaceRefKey(previous), info.path)
-        ) {
-          files.set(info.path.normalize('NFC'), info)
-          existingOnly.add(info)
+        const existing = findLocalTab(
+          useTabStore.getState().tabs,
+          workspaceRefKey(previous),
+          info.path,
+        )
+        const switches =
+          switchToMatchedWorkspace && info.workspacePath && info.workspacePath !== current
+        if (switches || (existing && !existing.localOpenError)) {
+          const verified = switches
+            ? await window.cclinkStudio.fs.resolveLocalFile(path, 'availability')
+            : info
+          if (!isWorkspaceTargetCurrent(target)) return
+          files.set(verified.path.normalize('NFC'), verified)
+          unchecked.add(verified)
           continue
         }
       }
@@ -119,13 +127,12 @@ export async function openLocalFile(
     const opened: string[] = []
     for (const info of files.values()) {
       const { path } = info
-      const inside =
-        root && isWorkspaceFile(path, root) && (!info.workspacePath || info.workspacePath === root)
+      const inside = isCurrentProjectFile(path, root, info.workspacePath)
       let checked = info
       const lookup = () => findLocalTab(useTabStore.getState().tabs, workspaceRefKey(ref), path)
       let existing = lookup()
       // A mixed Finder selection may have changed workspace, or the tab closed during the picker.
-      if (!existing && existingOnly.has(info)) {
+      if ((!existing || existing.localOpenError) && unchecked.has(info)) {
         try {
           checked = await window.cclinkStudio.fs.resolveLocalFile(path)
           if (checked.path !== path || checked.workspacePath !== info.workspacePath)
@@ -137,6 +144,29 @@ export async function openLocalFile(
         }
         if (!isWorkspaceTargetCurrent(destination)) return
         existing = lookup()
+      }
+      if (existing?.localOpenError) {
+        if (checked.reason && useEditorStore.getState().files[path]?.dirty) {
+          failures.push({ path, error: Error(checked.reason) })
+          opened.push(existing.id)
+          continue
+        }
+        const draft = localFileDraft(checked, inside ? root : null)
+        useTabStore.setState((state) => ({
+          tabs: state.tabs.map((tab) =>
+            tab.id === existing?.id
+              ? {
+                  ...tab,
+                  localOpenError: undefined,
+                  localOriginalType: undefined,
+                  localPreviewReason: undefined,
+                  initialUrl: undefined,
+                  ...draft,
+                  matchedLocalRoot: checked.workspacePath ?? undefined,
+                }
+              : tab,
+          ),
+        }))
       }
       if (existing) {
         opened.push(existing.id)

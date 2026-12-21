@@ -73,7 +73,7 @@ export function registerFsIpc(
     let hasFiles = false
     for (const path of batch) {
       // Failures are reported once, during normal dispatch after hydration.
-      const info = await fs.inspectLocalFile(path).catch(() => null)
+      const info = await fs.inspectLocalFile(path, 'availability').catch(() => null)
       if (!info) continue
       hasFiles = true
       if (info.workspacePath) return { workspacePath: info.workspacePath, hasFiles }
@@ -81,7 +81,7 @@ export function registerFsIpc(
     return { workspacePath: null, hasFiles }
   })
   handle(fsIpc.workbenchReadyForExternalOpen, () => externalOpenQueue.takeReadyBatches())
-  handle(fsIpc.resolveLocalFile, (_event, path, mode?: 'identity') =>
+  handle(fsIpc.resolveLocalFile, (_event, path, mode?: 'identity' | 'availability') =>
     fs.inspectLocalFile(path, mode),
   )
   handle(fsIpc.releaseExternalWrite, (event, path) =>

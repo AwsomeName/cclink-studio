@@ -1,3 +1,4 @@
+import { hasLocalFileDrag } from '../../features/local-browse/local-file-drag'
 import { create } from 'zustand'
 import { useUIStore } from '../../stores/ui-store'
 import {
@@ -537,6 +538,14 @@ export function TabBar({
           event.stopPropagation()
           if (tab.pinned || tab.type === 'workspace-home') return
           closeFromStrip(tab.id)
+        }}
+        onDragEnter={(event) => {
+          if (
+            tab.type === 'editor' &&
+            activeTabId !== tab.id &&
+            hasLocalFileDrag(event.dataTransfer)
+          )
+            onActivate(tab.id)
         }}
         onPointerDown={(event) => handlePointerDown(event, tab)}
         onPointerMove={handlePointerMove}

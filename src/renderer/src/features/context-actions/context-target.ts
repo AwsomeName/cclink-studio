@@ -29,6 +29,7 @@ export type ContextTarget =
       /** ADR 0082: an entry listed in a folder tab; any local path, not a project file. */
       kind: 'local-entry'
       linkTarget?: string
+      inCurrentProject?: boolean
       workspaceKey: string | null
       tabId: string
       path: string

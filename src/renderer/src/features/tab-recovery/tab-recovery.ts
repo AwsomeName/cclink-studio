@@ -16,6 +16,7 @@ import { openDefaultBrowserTab } from '../web-resources/open-default-browser-tab
 import { draftHasOpenTab, referencedDrafts, releaseUnusedDrafts } from './deferred-draft-cleanup'
 import {
   captureClosedTabEntry,
+  isLocalFileBatch,
   closedEntryKind,
   describeClosedEntries,
   type ClosedTabBatch,
@@ -106,7 +107,7 @@ export function recordClosedTabs(capture: TabCloseCapture, requestedCount: numbe
       },
     ])
   }
-  if (!capture.workspaceKey || closed.length === 0) return false
+  if (closed.length === 0) return false
   const batch: ClosedTabBatch = {
     id: nextBatchId(),
     reason: capture.reason,
@@ -252,6 +253,7 @@ async function openEntry(entry: ClosedTabEntry, context: RestoreContext): Promis
     !tabMatchesWorkspace(
       {
         ...entry.snapshot,
+        workspaceRef: context.workspaceRef,
         type: entry.tabType,
         localExternal: entry.localExternal ?? entry.snapshot?.localExternal,
         filePath: entry.filePath ?? entry.snapshot?.filePath,
@@ -298,7 +300,7 @@ export async function restoreClosedBatch(
   if (
     useTabStore.getState().tabScope !== undefined ||
     !batch ||
-    workspaceRef.kind !== 'local' ||
+    (workspaceRef.kind !== 'local' && !isLocalFileBatch(batch)) ||
     workspaceRefKey(workspaceRef) !== store.workspaceKey
   ) {
     return { restored: 0, missing: 0 }

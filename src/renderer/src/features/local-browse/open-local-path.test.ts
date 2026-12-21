@@ -110,3 +110,45 @@ it.each(['cclink', 'codexhost'] as const)(
     expect(useTabStore.getState().tabs[0]).toBe(dirty)
   },
 )
+
+it('never duplicates a local preview into an ordinary browser descriptor', async () => {
+  useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/a' })
+  vi.stubGlobal('window', {
+    cclinkStudio: { fs: { resolveLocalFile: vi.fn(async (path: string) => info(path)) } },
+  })
+  await openLocalFile('/tmp/sample.html')
+  const tab = useTabStore.getState().getActiveTab()!
+  expect(tab.localExternal).toBe(true)
+  useTabStore.getState().duplicateTab(tab.id)
+  expect(useTabStore.getState().tabs).toEqual([tab])
+})
+
+it('retries an unavailable tab in place and keeps it external', async () => {
+  useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/a' })
+  const path = '/tmp/gone.md'
+  const resolveLocalFile = vi.fn(async () => info(path))
+  vi.stubGlobal('window', { cclinkStudio: { fs: { resolveLocalFile } } })
+  await openLocalFile(path)
+  const tab = useTabStore.getState().getActiveTab()!
+  useTabStore.setState({ tabs: [{ ...tab, type: 'file-preview', localOpenError: 'missing' }] })
+  expect(await openLocalFile(path)).toBe(tab.id)
+  expect(useTabStore.getState().tabs).toHaveLength(1)
+  expect(useTabStore.getState().getActiveTab()).toMatchObject({
+    type: 'editor',
+    localOpenError: undefined,
+    localExternal: true,
+  })
+})
+
+it('navigates with one stack for context menu and double click and preserves view mode', async () => {
+  useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/a' })
+  const store = useTabStore.getState()
+  store.openTab({ type: 'folder-browser', folderBrowser: { path: '/a' }, title: 'a', icon: 'F' })
+  const id = store.getActiveTab()!.id
+  store.setFolderView(id, { filter: 'child', icons: true })
+  const { openLocalEntry } = await import('../context-actions/domains/local-entry-context-actions')
+  await openLocalEntry({ tabId: id, path: '/a/child', fileType: 'directory' })
+  expect(store.getActiveTab()?.folderView).toMatchObject({ back: ['/a'], filter: '', icons: true })
+  store.setFolderBrowser(id, { path: '/a' }, 'back')
+  expect(store.getActiveTab()?.folderView).toMatchObject({ back: [], forward: ['/a/child'] })
+})

@@ -1,8 +1,16 @@
+import { inspectLocalContent, checkLocalAvailability } from '../fs/inspect-local-file'
+import { fileFormat } from '../../shared/file-types'
+import {
+  getTabTypeForFile,
+  isCurrentProjectFile,
+  localFallback,
+  registeredFileRoot,
+} from '../../shared/local-open'
 import { isAbsolute } from 'node:path'
 import { stat } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { WorkspaceStateSnapshot } from '../../shared/ipc/workspace-state'
-import { isWorkspaceFile, tabMatchesWorkspace } from '../../shared/tab-workspace'
+import { tabMatchesWorkspace } from '../../shared/tab-workspace'
 
 type Fields = Record<string, unknown>
 export interface LocalExternalTabs {
@@ -23,10 +31,17 @@ export function splitLocalSection(
   value: unknown,
   key: string | null,
   previous: LocalExternalTabs,
+  roots: string[],
 ): { value: unknown; local: LocalExternalTabs } | undefined {
   if (!object(value)) return
   const local = { ...previous }
-  const outside = (path: string) => isAbsolute(path) && (!key || !isWorkspaceFile(path, key))
+  const externalFiles = new Set(previous.tabs?.items.map(({ tab }) => tab.filePath))
+  const outside = (path: string) => {
+    if (!isAbsolute(path)) return false
+    return (
+      externalFiles.has(path) || !isCurrentProjectFile(path, key, registeredFileRoot(path, roots))
+    )
+  }
   if (section === 'tabs' && Array.isArray(value.tabs)) {
     const items = value.tabs.flatMap((tab, index) => (external(tab) ? [{ index, tab }] : []))
     delete local.tabs
@@ -99,6 +114,7 @@ export async function mergeLocalSections(
   snapshot: WorkspaceStateSnapshot,
   local: LocalExternalTabs | undefined,
   check: (path: string) => Promise<string>,
+  roots: string[],
 ): Promise<WorkspaceStateSnapshot> {
   const sections = { ...snapshot.sections }
   const base = object(sections.tabs) ? sections.tabs : {}
@@ -125,8 +141,38 @@ export async function mergeLocalSections(
         if (!folder) {
           if (!(await stat(resolved)).isFile()) throw Error('文件已移动或删除')
           if (resolved !== path) throw Error('文件的真实路径已变化，请重新打开')
+          const dirty = local?.editorDrafts?.files?.[path]
+          const workspacePath = registeredFileRoot(path, roots)
+          const format = fileFormat(path)
+          const original = tab.localOriginalType ?? tab.type
+          const type =
+            (tab.localOpenError || tab.localPreviewReason) && original === 'file-preview'
+              ? format === 'html'
+                ? 'browser'
+                : getTabTypeForFile(path)
+              : original
+          let reason: string | undefined
+          if (object(dirty) && dirty.dirty) await checkLocalAvailability(path)
+          else {
+            const info = await inspectLocalContent(path, async (candidate) => {
+              if ((await check(candidate)) !== path) throw Error('文件的真实路径已变化，请重新打开')
+              return candidate
+            })
+            reason = localFallback({ path, workspacePath, ...info }, true)
+          }
+          restored = {
+            ...tab,
+            type: reason ? 'file-preview' : type,
+            localPreviewReason: reason,
+            matchedLocalRoot: workspacePath ?? undefined,
+            localOpenError: undefined,
+            localOriginalType: reason ? type : undefined,
+          }
+          if (type === 'browser' && !reason) {
+            restored.initialUrl = pathToFileURL(path).href
+            browsers.add(String(tab.id))
+          } else delete restored.initialUrl
           files.add(path)
-          if (tab.type === 'browser') browsers.add(String(tab.id))
         }
       } catch (error) {
         // FolderBrowserTab rechecks on entry and provides parent navigation and retry.
@@ -135,6 +181,7 @@ export async function mergeLocalSections(
             ...tab,
             type: 'file-preview',
             initialUrl: undefined,
+            localOriginalType: tab.localOriginalType ?? (tab.localOpenError ? undefined : tab.type),
             localOpenError: error instanceof Error ? error.message : '文件已不可用',
           }
       }
@@ -163,7 +210,19 @@ export async function mergeLocalSections(
       if (!object(entries)) continue
       drafts[field] = {
         ...(object(drafts[field]) ? drafts[field] : {}),
-        ...Object.fromEntries(Object.entries(entries).filter(([path]) => files.has(path))),
+        ...Object.fromEntries(
+          Object.entries(entries).filter(
+            ([path, draft]) =>
+              files.has(path) ||
+              (field === 'files' &&
+                object(draft) &&
+                draft.dirty === true &&
+                tabs.some(
+                  (tab) =>
+                    object(tab) && tab.localExternal && tab.filePath === path && tab.localOpenError,
+                )),
+          ),
+        ),
       }
     }
     sections.editorDrafts = drafts

@@ -1,3 +1,4 @@
+import { readAuthorizedFile } from './authorized-file'
 import { isMacPackagePath, packageOpenError } from '../../shared/local-open'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -29,4 +30,14 @@ export function localPreviewReason(path: string, sample: Buffer) {
     return '此格式暂不支持内置预览。'
   if (isBinarySample(sample)) return '检测到二进制内容，已停止文本加载。'
   return undefined
+}
+
+export async function inspectLocalContent(
+  path: string,
+  validate: (path: string) => Promise<string>,
+) {
+  await checkLocalAvailability(path)
+  const sampleSize = ['text', 'markdown', 'html'].includes(fileFormat(path)) ? 8192 : 0
+  const { buffer, fileStat } = await readAuthorizedFile(validate, path, Infinity, sampleSize)
+  return { size: Number(fileStat.size), reason: localPreviewReason(path, buffer) }
 }

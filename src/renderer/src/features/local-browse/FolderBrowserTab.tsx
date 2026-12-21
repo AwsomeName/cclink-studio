@@ -1,5 +1,6 @@
+import { beginLocalFileDrag } from './local-file-drag'
 import { isMacPackagePath, packageOpenError } from '@shared/local-open'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FsBrowseDirectoryResult, FsDirEntry } from '@shared/ipc/fs'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import type { Tab } from '../../types'
@@ -99,11 +100,10 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [reload, setReload] = useState(0)
-  const [icons, setIcons] = useState(false)
-  const [filter, setFilter] = useState('')
+  const { back = [], forward = [], icons = false, filter = '' } = tab.folderView ?? {}
+  const setView = useTabStore((state) => state.setFolderView)
   const [selected, setSelected] = useState<string | null>(null)
   const [home, setHome] = useState<string | null>(null)
-  const history = useRef<{ back: string[]; forward: string[] }>({ back: [], forward: [] })
   const listRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -131,28 +131,15 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
     }
   }, [path, showHidden, reload])
 
-  const go = useCallback(
-    (next: string, mode: 'push' | 'back' | 'forward' = 'push') => {
-      if (next === path) return
-      const stacks = history.current
-      if (mode === 'push') {
-        stacks.back.push(path)
-        stacks.forward = []
-      } else if (mode === 'back') stacks.forward.push(path)
-      else stacks.back.push(path)
-      setFilter('')
-      setSelected(null)
-      setFolderBrowser(tab.id, { path: next, showHidden })
-    },
-    [path, showHidden, setFolderBrowser, tab.id],
-  )
-
+  useEffect(() => setSelected(null), [path])
+  const go = (next: string, direction?: 'back' | 'forward') =>
+    setFolderBrowser(tab.id, { path: next, showHidden }, direction)
   const goBack = () => {
-    const previous = history.current.back.pop()
-    if (previous) go(previous, 'back')
+    const next = back.at(-1)
+    if (next) go(next, 'back')
   }
   const goForward = () => {
-    const next = history.current.forward.pop()
+    const next = forward.at(-1)
     if (next) go(next, 'forward')
   }
   const parent = parentOf(path)
@@ -184,6 +171,7 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
     name: entry.name,
     fileType: entry.type,
     linkTarget: entry.symbolicLink?.target,
+    inCurrentProject: entry.inCurrentProject,
   })
 
   const onListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -252,7 +240,7 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
               className="page-bar-button"
               title="后退"
               aria-label="后退"
-              disabled={history.current.back.length === 0}
+              disabled={back.length === 0}
               onClick={goBack}
             >
               <IconArrowLeft size={14} />
@@ -262,7 +250,7 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
               className="page-bar-button"
               title="前进"
               aria-label="前进"
-              disabled={history.current.forward.length === 0}
+              disabled={forward.length === 0}
               onClick={goForward}
             >
               <IconArrowRight size={14} />
@@ -276,14 +264,14 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
               placeholder="过滤此文件夹"
               aria-label="过滤此文件夹"
               value={filter}
-              onChange={(event) => setFilter(event.target.value)}
+              onChange={(event) => setView(tab.id, { filter: event.target.value })}
             />
             <button
               type="button"
               className="page-bar-button"
               title={icons ? '切换到列表视图' : '切换到图标视图'}
               aria-label={icons ? '切换到列表视图' : '切换到图标视图'}
-              onClick={() => setIcons((value) => !value)}
+              onClick={() => setView(tab.id, { icons: !icons })}
             >
               {icons ? (
                 <IconList size={14} />
@@ -452,6 +440,14 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
                 entry.symbolicLink?.error ? ' broken' : ''
               }`}
               title={entry.symbolicLink?.error ?? entry.path}
+              draggable={
+                entry.type === 'file' &&
+                !entry.symbolicLink?.error &&
+                !isMacPackagePath(entry.symbolicLink?.target ?? entry.path)
+              }
+              onDragStart={(event) =>
+                beginLocalFileDrag(event.dataTransfer, entry.symbolicLink?.target ?? entry.path)
+              }
               onClick={() => setSelected(entry.path)}
               onDoubleClick={() => open(entry)}
               onContextMenu={(event) => {

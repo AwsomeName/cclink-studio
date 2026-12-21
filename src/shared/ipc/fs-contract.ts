@@ -53,6 +53,8 @@ export const fsIpcContracts = {
   resolveLocalFile: bindIpcParser(fsIpc.resolveLocalFile, (args) => {
     if (args.length === 1) return ipcArgs(fsPathSchema.parse(args[0]))
     requireArgs(args, 2, fsIpc.resolveLocalFile.channel)
+    if (args[1] === 'availability')
+      return ipcArgs(fsPathSchema.parse(args[0]), 'availability' as const)
     if (args[1] !== 'identity') throw Error('本机文件检查模式无效')
     return ipcArgs(fsPathSchema.parse(args[0]), 'identity' as const)
   }),

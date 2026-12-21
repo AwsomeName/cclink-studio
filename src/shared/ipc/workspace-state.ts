@@ -101,6 +101,7 @@ export interface WorkspaceStateFlushAcknowledgement {
   updateInstallImpacts?: UpdateInstallImpact[]
   /** Close flush: an unsaved tab holds a file My Space would sync, so quitting skips the upload. */
   personalSpaceDirty?: boolean
+  closeDecision?: 'asking' | 'cancelled' | 'continue'
 }
 
 export function parseWorkspaceStateFlushRequest(value: unknown): string | null {
@@ -132,6 +133,15 @@ export function parseWorkspaceStateFlushAcknowledgement(
     typeof acknowledgement.personalSpaceDirty !== 'boolean'
   )
     return null
+  const decision = acknowledgement.closeDecision
+  if (
+    decision !== undefined &&
+    (!requestId.startsWith('quit:') ||
+      !['asking', 'cancelled', 'continue'].includes(decision) ||
+      acknowledgement.success)
+  )
+    return null
+  if (decision) return { requestId, success: false, closeDecision: decision }
   const dirty =
     acknowledgement.personalSpaceDirty !== undefined
       ? { personalSpaceDirty: acknowledgement.personalSpaceDirty }

@@ -203,14 +203,18 @@ describe('ADR 0082 machine browsing', () => {
     ).rejects.toThrow(MACHINE_BROWSE_PROTECTED)
   })
 
-  it('confirms a "once" answer again on the next save even within the picker TTL', async () => {
-    const note = join(outside, 'note.md')
+  it.each(['outside', 'nested'])('rechecks once (%s)', async (kind) => {
+    const child = join(workspace, 'child')
+    await mkdir(child)
+    const note = join(kind === 'outside' ? outside : child, 'note.md')
+    await writeFile(note, 'original')
     let now = 1_000
     const confirm = vi.fn(async () => 'once' as const)
     const files = new FileService({
       getActiveWorkspace: () => workspace,
       machineBrowse: { protectedRoots: [studioData] },
       confirmExternalWrite: confirm,
+      listRegisteredWorkspaces: () => [workspace, child],
       now: () => now,
     })
     const save = () =>
@@ -219,6 +223,7 @@ describe('ADR 0082 machine browsing', () => {
       )
     await save()
     expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm).toHaveBeenCalledWith(7, note)
     now += 1
     await save()
     expect(confirm).toHaveBeenCalledTimes(2)

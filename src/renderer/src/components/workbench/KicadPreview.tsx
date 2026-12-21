@@ -1,10 +1,10 @@
+import { openLocalFile } from '../../features/local-browse/open-local-path'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   KicadDrawingPreview,
   KicadExportResult,
   KicadPreview as KicadPreviewResult,
 } from '@shared/kicad-preview'
-import { useTabStore } from '../../stores/tab-store'
 import { ExternalToolCard } from '../external-tools/ExternalToolCard'
 import { DrawingStatusBar, DrawingToolbar } from './DrawingToolbar'
 import { loadZoomSensitivity, saveZoomSensitivity, wheelZoomFactor } from './altium-zoom'
@@ -12,6 +12,7 @@ import './altium-preview.css'
 import './kicad-preview.css'
 
 interface KicadPreviewProps {
+  external?: boolean
   result: KicadPreviewResult
 }
 
@@ -21,8 +22,7 @@ interface KicadPreviewProps {
  * Nothing here sends the user to the KiCad application (ADR 0054); schematics open in
  * Studio's own editor and this view is their fallback.
  */
-export function KicadPreview({ result }: KicadPreviewProps): React.ReactElement {
-  const openTab = useTabStore((state) => state.openTab)
+export function KicadPreview({ result, external }: KicadPreviewProps): React.ReactElement {
   if (result.kind === 'kicad-project') {
     return (
       <div className="file-preview altium-preview" data-testid="kicad-drawing">
@@ -33,7 +33,11 @@ export function KicadPreview({ result }: KicadPreviewProps): React.ReactElement 
           badgeTypeLabel="KiCad 工程"
         />
         <div className="altium-project-documents">
-          <p>原理图和电路板都在 Studio 中查看和编辑；KiCad 只在后台做检查、导出和保存校验。</p>
+          <p>
+            {external
+              ? '项目外仅供预览。请将所在文件夹作为项目打开后编辑或导出。'
+              : '原理图和电路板都在 Studio 中查看和编辑。KiCad 只在后台做检查、导出和保存校验。'}
+          </p>
           {result.documents.length === 0 && (
             <p>工程目录里还没有原理图或电路板。可以让 Agent 画原理图，画好后会在 Studio 中打开。</p>
           )}
@@ -41,48 +45,31 @@ export function KicadPreview({ result }: KicadPreviewProps): React.ReactElement 
             <div className="altium-project-document" key={entry.path}>
               <div>
                 <strong>{entry.name}</strong>
-                <span>{entry.documentKind === 'pcb' ? '电路板 · 可编辑' : '原理图 · 可编辑'}</span>
+                <span>
+                  {entry.documentKind === 'pcb' ? '电路板' : '原理图'} ·{' '}
+                  {external ? '只读' : '可编辑'}
+                </span>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  openTab({
-                    type: 'file-preview',
-                    icon: entry.documentKind === 'pcb' ? '▧' : '⌁',
-                    title: entry.name,
-                    filePath: entry.path,
-                  })
-                }
-              >
+              <button type="button" onClick={() => void openLocalFile(entry.path)}>
                 打开
               </button>
             </div>
           ))}
-          <NewSchematicForm
-            projectPath={result.path}
-            hasSchematic={result.documents.some((entry) => entry.documentKind === 'schematic')}
-            onCreated={(path) =>
-              openTab({
-                type: 'file-preview',
-                icon: '⌁',
-                title: path.slice(path.lastIndexOf('/') + 1),
-                filePath: path,
-              })
-            }
-          />
-          <NewSchematicForm
-            kind="board"
-            projectPath={result.path}
-            hasSchematic={result.documents.some((entry) => entry.documentKind === 'pcb')}
-            onCreated={(path) =>
-              openTab({
-                type: 'file-preview',
-                icon: '▧',
-                title: path.slice(path.lastIndexOf('/') + 1),
-                filePath: path,
-              })
-            }
-          />
+          {!external && (
+            <NewSchematicForm
+              projectPath={result.path}
+              hasSchematic={result.documents.some((entry) => entry.documentKind === 'schematic')}
+              onCreated={(path) => void openLocalFile(path)}
+            />
+          )}
+          {!external && (
+            <NewSchematicForm
+              kind="board"
+              projectPath={result.path}
+              hasSchematic={result.documents.some((entry) => entry.documentKind === 'pcb')}
+              onCreated={(path) => void openLocalFile(path)}
+            />
+          )}
           <div className="kicad-engine-card">
             <p>后台引擎</p>
             <ExternalToolCard toolId="kicad" />
@@ -91,7 +78,16 @@ export function KicadPreview({ result }: KicadPreviewProps): React.ReactElement 
       </div>
     )
   }
-  return <KicadDrawing key={result.path} initial={result} />
+  return (
+    <>
+      {external && (
+        <div className="file-preview-notice">
+          项目外仅供预览。请将所在文件夹作为项目打开后编辑或导出。
+        </div>
+      )}
+      <KicadDrawing key={result.path} initial={result} external={external} />
+    </>
+  )
 }
 
 type ExportState =
@@ -100,7 +96,13 @@ type ExportState =
   | { status: 'done'; result: KicadExportResult }
   | { status: 'error'; message: string }
 
-function KicadDrawing({ initial }: { initial: KicadDrawingPreview }): React.ReactElement {
+function KicadDrawing({
+  initial,
+  external,
+}: {
+  initial: KicadDrawingPreview
+  external?: boolean
+}): React.ReactElement {
   const [drawing, setDrawing] = useState(initial)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -256,7 +258,7 @@ function KicadDrawing({ initial }: { initial: KicadDrawingPreview }): React.Reac
               }
         }
         primaryAction={
-          isPcb && !drawing.missingKicad
+          !external && isPcb && !drawing.missingKicad
             ? {
                 label: exporting.status === 'running' ? '正在导出…' : '导出生产文件',
                 title:

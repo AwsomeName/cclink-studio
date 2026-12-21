@@ -299,3 +299,22 @@ function createWindow() {
     },
   }
 }
+
+it('does not time out while a user decides about a dirty external file and respects cancel', async () => {
+  const window = createWindow()
+  const coordinator = new RendererWorkspaceStateFlushCoordinator(
+    window.value as never,
+    {} as never,
+    { timeoutMs: 10 },
+  )
+  coordinator.requestCloseAfterFlush()
+  const requestId = window.lastRequestId()
+  expect(requestId).toMatch(/^quit:/)
+  ipcRegistration.listener?.({}, { requestId, success: false, closeDecision: 'asking' })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  ipcRegistration.listener?.({}, { requestId, success: false, closeDecision: 'cancelled' })
+  await Promise.resolve()
+  expect(dialog.showMessageBox).not.toHaveBeenCalled()
+  expect(window.close).not.toHaveBeenCalled()
+  coordinator.dispose()
+})
