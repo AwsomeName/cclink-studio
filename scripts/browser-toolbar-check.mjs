@@ -80,7 +80,16 @@ export async function checkBrowserToolbar({
     .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))
   assert(
     JSON.stringify(creationLabels) ===
-      JSON.stringify(['网页', 'Markdown', '终端', '远程桌面', '重新打开关闭的标签', '最近关闭…']),
+      JSON.stringify([
+        '网页',
+        'Markdown',
+        '终端',
+        '远程桌面',
+        '打开文件…',
+        '打开文件夹…',
+        '重新打开关闭的标签',
+        '最近关闭…',
+      ]),
     `creation strip has unexpected actions: ${JSON.stringify(creationLabels)}`,
   )
 

@@ -1375,8 +1375,18 @@ describe('CodexHostSessionService', () => {
     const lines = [
       { type: 'hello', version: 1, cursor: { epoch: 'e1', sequence: 3 }, reset: true },
       { type: 'changed', cursor: { epoch: 'e1', sequence: 4 }, threadId: 'th1', method: 'x' },
-      { type: 'changed', cursor: { epoch: 'e1', sequence: 5 }, threadId: 'other', method: 'turn/completed' },
-      { type: 'changed', cursor: { epoch: 'e1', sequence: 6 }, threadId: 'th1', method: 'turn/completed' },
+      {
+        type: 'changed',
+        cursor: { epoch: 'e1', sequence: 5 },
+        threadId: 'other',
+        method: 'turn/completed',
+      },
+      {
+        type: 'changed',
+        cursor: { epoch: 'e1', sequence: 6 },
+        threadId: 'th1',
+        method: 'turn/completed',
+      },
     ]
     client.openEvents.mockResolvedValueOnce(
       new ReadableStream({

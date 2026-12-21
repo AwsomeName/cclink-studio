@@ -870,7 +870,8 @@ async function main() {
             }
           }
           const sibling = await window.cclinkStudio.fs.readFile(`${workspaceB}/b-only-canary.txt`)
-          const outsideReadDenied = await deny(() => window.cclinkStudio.fs.readFile(outsideFile))
+          // ADR 0082 permits machine browsing in the trusted workbench, not arbitrary writes.
+          const outside = await window.cclinkStudio.fs.readFile(outsideFile)
           const siblingWriteDenied = await deny(() =>
             window.cclinkStudio.fs.writeFile(`${workspaceB}/b-only-canary.txt`, 'wrong workspace'),
           )
@@ -915,7 +916,7 @@ async function main() {
             truncated: limited.truncated,
             siblingContent: sibling.content,
             siblingWriteDenied,
-            outsideReadDenied,
+            outsideContent: outside.content,
             symlinkDenied,
             newOutsideDenied,
             previousContent: previous.content,
@@ -933,7 +934,7 @@ async function main() {
       assert(
         result.siblingContent === 'workspace-b' &&
           result.siblingWriteDenied &&
-          result.outsideReadDenied &&
+          result.outsideContent === 'outside' &&
           result.symlinkDenied &&
           result.newOutsideDenied &&
           result.previousContent === 'workspace-a-2' &&
@@ -950,7 +951,7 @@ async function main() {
           !result.currentNames.includes('a-only-canary.txt'),
         'workspace B search mixed workspace A results',
       )
-      return 'deep search, registered reads, active-only writes, outside denial and generation-bound switch verified'
+      return 'deep search, machine reads, active-only writes, link denial and generation-bound switch verified'
     } finally {
       const restored = await page.evaluate(async (path) => {
         const { useFsStore } = await import('/src/stores/fs-store.ts')
@@ -969,10 +970,10 @@ async function main() {
     'workspace upload reaches a real Browser View without widening file access',
     async () => {
       const uploadFixture = join(rootDir, '.cclink-studio-browser-upload-canary.txt')
-      const outsideFixture = join(smokeFixtureRoot, 'browser-upload-outside-canary.txt')
+      const protectedFixture = join(runDir, 'user-data', 'browser-upload-protected-canary.txt')
       const uploadUrl = `${webFixtureOrigin}/file-upload`
       await writeFile(uploadFixture, 'workspace upload canary', 'utf8')
-      await writeFile(outsideFixture, 'outside upload canary', 'utf8')
+      await writeFile(protectedFixture, 'protected upload canary', 'utf8')
       let tabId = null
       try {
         tabId = await page.evaluate(async (initialUrl) => {
@@ -1001,16 +1002,20 @@ async function main() {
           (expected) => document.querySelector('#uploaded-name')?.textContent === expected,
           basename(uploadFixture),
         )
-        const outsideDenied = await page.evaluate(async (path) => {
+        assert(
+          await browserViewPage.evaluate(() => typeof window.cclinkStudio?.fs === 'undefined'),
+          'upload page gained access to the workbench file API',
+        )
+        const protectedDenied = await page.evaluate(async (path) => {
           try {
             await window.cclinkStudio.fs.readFile(path)
             return false
-          } catch {
-            return true
+          } catch (error) {
+            return String(error).includes('PROTECTED_PATH')
           }
-        }, outsideFixture)
-        assert(outsideDenied, 'Browser upload fixture widened renderer access outside workspace')
-        return 'workspace file selected in real WebContentsView; outside workspace remained denied'
+        }, protectedFixture)
+        assert(protectedDenied, 'workbench must reject reads of Studio data after upload')
+        return 'workspace upload verified in a real WebContentsView without file API or Studio data access'
       } finally {
         if (tabId) {
           await page.evaluate(async (id) => {
@@ -1018,7 +1023,7 @@ async function main() {
             useTabStore.getState().closeTab(id)
           }, tabId)
         }
-        await Promise.all([rm(uploadFixture, { force: true }), rm(outsideFixture, { force: true })])
+        await Promise.all([rm(uploadFixture, { force: true }), rm(protectedFixture, { force: true })])
       }
     },
   )
