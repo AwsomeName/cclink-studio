@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { lstat, readFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import { homedir, networkInterfaces } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import type {
@@ -180,22 +180,37 @@ async function savedRoutes(): Promise<RouteStates> {
   }
 }
 
+// The npm script inserts --node/--host-runtime/--web-runtime right after `web`, so the
+// native launcher no longer sees `pair` (or `--pair`) as the subcommand and rejects it
+// ("Unknown web option"). Call the verified native launcher with `web pair` first and
+// the same runtime paths the npm script would supply.
+export function pairArguments(launcher: Launcher, route: AccessRoute): string[] {
+  return [
+    'web',
+    'pair',
+    '--node',
+    launcher.node,
+    '--host-runtime',
+    launcher.runtime,
+    '--web-runtime',
+    join(dirname(launcher.runtime), 'web-server.mjs'),
+    ...(route === 'lan' ? ['--lan'] : ['--relay', OFFICIAL]),
+    '--non-interactive',
+    '--json',
+  ]
+}
+
 export async function pairWeb(launcher: Launcher, route: AccessRoute, signal: AbortSignal) {
   const env = launchEnvironment(launcher.node)
   delete env.CODEXHOST_WEB_SERVICE
-  const args = route === 'lan' ? ['--lan'] : ['--relay', OFFICIAL]
-  const { stdout } = await exec(
-    launcher.node,
-    [launcher.cli, 'web', 'pair', ...args, '--non-interactive', '--json'],
-    {
-      cwd: homedir(),
-      env,
-      timeout: 90000,
-      signal,
-      maxBuffer: 16384,
-      shell: false,
-    },
-  )
+  const { stdout } = await exec(launcher.binary, pairArguments(launcher, route), {
+    cwd: homedir(),
+    env,
+    timeout: 90000,
+    signal,
+    maxBuffer: 16384,
+    shell: false,
+  })
   const parsed = parseCodexHostConnection({ kind: 'paste', text: stdout })
   if (!parsed.ok || !parsed.fromPairJson) throw new Error()
   return parsed
@@ -314,11 +329,21 @@ export class CodexHostAccess {
       if (
         !valid() ||
         after.conflict ||
-        !after.web ||
         after.launcher?.runtime !== launcher.runtime ||
         after.launcher.version !== launcher.version
       )
         return uncertain
+      if (!after.web) {
+        // Nothing started: keep the known routes so the user can retry instead of a dead end.
+        const idle = project(null, await this.ops.saved())
+        if (!valid()) return uncertain
+        return {
+          ...idle,
+          message:
+            (input.route === 'lan' ? '局域网' : '官方加密中转') +
+            '未能开启：CodexHost 没有启动 Web 服务。请重试，或在本机 CodexHost 的「连接设备」检查。',
+        }
+      }
       const observed = await this.ops.read(launcher, signal)
       const next = project(observed, await this.ops.saved())
       if (!valid()) return uncertain

@@ -1,5 +1,10 @@
 import { expect, it, vi } from 'vitest'
-import { CodexHostAccess, accessEndpoints, type readWebAccess } from './codexhost-access'
+import {
+  CodexHostAccess,
+  accessEndpoints,
+  pairArguments,
+  type readWebAccess,
+} from './codexhost-access'
 import { computeSlotsContracts } from '../../shared/ipc/compute-slots-contract'
 import { parseCodexHostConnection } from './codexhost-connection-input'
 import type { AccessAction, RouteStates } from '../../shared/codexhost-access'
@@ -120,6 +125,39 @@ it('rechecks a failed command once without rerunning it or leaking its output', 
   expect(JSON.stringify(value)).not.toContain(secret)
   expect(pair).toHaveBeenCalledOnce()
   expect(read).toHaveBeenCalledOnce()
+})
+it('calls the native launcher with `web pair` before the runtime paths', () => {
+  const real = {
+    ...launcher,
+    runtime: '/pkg/app/host-runtime.mjs',
+  }
+  expect(pairArguments(real, 'relay')).toEqual([
+    'web',
+    'pair',
+    '--node',
+    '/node',
+    '--host-runtime',
+    '/pkg/app/host-runtime.mjs',
+    '--web-runtime',
+    '/pkg/app/web-server.mjs',
+    '--relay',
+    'relay.chost.dev',
+    '--non-interactive',
+    '--json',
+  ])
+  expect(pairArguments(real, 'lan')).toContain('--lan')
+  expect(pairArguments(real, 'lan')).not.toContain('--relay')
+})
+it('keeps routes and the retry button when pairing started nothing', async () => {
+  const { run, inspect, pair, read } = mock()
+  inspect.mockResolvedValue({ launcher, web: undefined, conflict: false })
+  pair.mockRejectedValueOnce(new Error(secret))
+  const value = await run(enable)
+  expect(value.state).toBe('idle')
+  expect(value.routes).toEqual({ lan: 'off', relay: 'off' })
+  expect(value.message).toContain('官方加密中转未能开启')
+  expect(JSON.stringify(value)).not.toContain(secret)
+  expect(read).not.toHaveBeenCalled()
 })
 it('blocks another operation, and a late reply cannot write after disposal', async () => {
   const { run, store, write, read } = mock()
