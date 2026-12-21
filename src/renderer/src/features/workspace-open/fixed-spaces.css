@@ -496,9 +496,18 @@
 .diary-sync-repo input {
   width: 180px;
 }
+/* 文字列占满选项剩余宽度，否则会按标题宽度收缩，地址框只剩几个字宽。 */
+.diary-sync-choice .diary-option > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .diary-sync-choice .diary-option input[aria-label='Git 项目地址'] {
+  box-sizing: border-box;
   margin-top: 6px;
-  width: min(420px, 100%);
+  width: 100%;
+  padding: 6px 8px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
 }
 .diary-sync-choice .diary-link {
   background: none;
