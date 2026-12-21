@@ -136,7 +136,9 @@ export function DiaryRepositoryForm({
         if (!target) throw Error('未能获取新仓库地址')
         setCreated(target)
         setAddress(target)
-        await connect({ url: target, diaryPreview: { ref: 'refs/heads/main', target: '' } })
+        const empty = await window.cclinkStudio.git.previewDiaryRepository({ url: target })
+        if (empty.target) throw Error('新仓库已有内容，请重新检查仓库。')
+        await connect({ url: target, diaryPreview: { ref: empty.ref, target: '' } })
       } else {
         if (!syncLocation(url).address) throw Error('请输入不含凭证的 HTTPS 或 SSH 仓库地址。')
         if (url === current) throw Error('请填写不同的仓库地址。')

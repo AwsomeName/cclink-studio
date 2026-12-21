@@ -109,6 +109,7 @@ export interface GitRepositorySnapshot {
 
 /** My Space: what is still waiting to go up, as this computer's main process sees it. */
 export interface PersonalSpaceSyncStatus {
+  originIssue?: import('./git-transfer').SyncOriginIssue
   snapshot?: GitTransferSnapshot
   directories?: { diary: string; plan: string }
   /** No usable repository for an existing binding. Zero counts are not evidence of success. */

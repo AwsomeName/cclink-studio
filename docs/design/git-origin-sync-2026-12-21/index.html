@@ -1,0 +1,679 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>同步位置 · CCLink Studio 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --bg: #191c21;
+      --line: #353a42;
+      --sub: #a4adba;
+      --fg: #ecf0f6;
+      --blue: #82baff;
+      --green: #69dbac;
+      --amber: #efbd76;
+    }
+    body {
+      margin: 0;
+      background: #101216;
+      color: var(--fg);
+      font:
+        14px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    button,
+    select {
+      cursor: pointer;
+      font: inherit;
+      color: inherit;
+      background: #282d35;
+      border: 1px solid #414956;
+      border-radius: 6px;
+      padding: 6px 13px;
+    }
+    button:hover,
+    select:hover {
+      background: #363e48;
+    }
+    button:focus-visible,
+    select:focus-visible,
+    summary:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 3px;
+    }
+    .primary {
+      background: #166bc3;
+      border-color: #3283d9;
+      color: white;
+    }
+    .primary:hover {
+      background: #217bda;
+    }
+    .link {
+      color: var(--blue);
+      background: none;
+      border: 0;
+      padding: 5px 8px;
+    }
+    header,
+    nav,
+    footer,
+    .row,
+    .actions,
+    .tag,
+    .tabs,
+    .demo,
+    .termhead,
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      justify-content: space-between;
+      padding: 15px 0 21px;
+    }
+    .wrap {
+      max-width: 1250px;
+      margin: 0 auto;
+      padding: 1.8vw 3vw;
+    }
+    header b {
+      font-size: 16px;
+      letter-spacing: 0.3px;
+    }
+    .tag {
+      font-size: 12px;
+      border: 1px solid #38516e;
+      color: #a8ceff;
+      border-radius: 5px;
+      background: #192638;
+      padding: 1px 7px;
+    }
+    header,
+    .muted,
+    .demo,
+    .termhead,
+    small,
+    dt {
+      color: var(--sub);
+    }
+    b,
+    strong {
+      color: var(--fg);
+      font-weight: 550;
+    }
+    .demo,
+    small {
+      font-size: 13px;
+    }
+    nav {
+      background: #20232a;
+      padding: 0 19px;
+      gap: 20px;
+      border-bottom: 1px solid var(--line);
+    }
+    .tabs {
+      gap: 0;
+    }
+    .tabs button {
+      background: none;
+      border: none;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--sub);
+      padding: 14px 18px;
+      border-radius: 0;
+      border-bottom: 2px solid transparent;
+    }
+    .tabs button:hover {
+      background: #282d35;
+    }
+    .tabs button[aria-pressed='true'] {
+      background: var(--bg);
+      border-color: #55a5ff;
+      color: #fff;
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      vertical-align: middle;
+      flex-shrink: 0;
+    }
+    .shell {
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      overflow: hidden;
+      background: var(--bg);
+      box-shadow: 0 18px 40px #0003;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 1.47fr 1fr;
+      min-height: 510px;
+    }
+    main {
+      padding: 32px clamp(20px, 3vw, 45px) 30px;
+      min-width: 0;
+    }
+    aside {
+      background: #14171c;
+      border-left: 1px solid var(--line);
+      min-width: 0;
+    }
+    .termhead {
+      padding: 16px 22px;
+      border-bottom: 1px solid #2b3038;
+      font-size: 13px;
+    }
+    .spacer {
+      flex: 1;
+    }
+    h1 {
+      font-size: 22px;
+      letter-spacing: 0.03em;
+      margin: 0;
+    }
+    h2 {
+      font-size: 15px;
+      margin: 0 0 4px;
+    }
+    p {
+      margin: 5px 0 0;
+    }
+    .status {
+      gap: 6px;
+      font-size: 13px;
+      color: var(--green);
+    }
+    .warn {
+      color: var(--amber);
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    dl {
+      display: grid;
+      grid-template-columns: 100px 1fr;
+      gap: 14px 8px;
+      margin: 22px 0 21px;
+      padding: 20px 0;
+      border-block: 1px solid var(--line);
+    }
+    dt,
+    dd {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+    code,
+    pre {
+      font:
+        13px/1.72 'SF Mono',
+        Menlo,
+        Consolas,
+        monospace;
+    }
+    code {
+      background: #242931;
+      border: 1px solid #343a44;
+      border-radius: 4px;
+      padding: 2px 6px;
+      overflow-wrap: anywhere;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      color: #c7d1df;
+      margin: 5px 0 20px;
+    }
+    .terminal {
+      padding: 23px;
+    }
+    .cmd {
+      color: var(--green);
+      font:
+        13px/1.65 Menlo,
+        monospace;
+    }
+    .cmd:before {
+      content: '❯ ';
+      color: var(--blue);
+    }
+    .note {
+      background: #1d2b2a;
+      border-left: 3px solid #58b999;
+      padding: 13px 16px;
+      border-radius: 3px;
+      color: #bbd9d1;
+      margin: 18px 0;
+      font-size: 13px;
+    }
+    .note.warn {
+      background: #302920;
+      border-color: #dfa24b;
+      color: #e5c99e;
+    }
+    .actions {
+      margin-top: 22px;
+    }
+    details {
+      margin: 18px 0 0;
+      font-size: 13px;
+      color: var(--sub);
+    }
+    summary {
+      cursor: pointer;
+      color: #bcc6d3;
+    }
+    footer {
+      background: #096abe;
+      font-size: 12px;
+      padding: 4px 15px;
+      gap: 18px;
+    }
+    footer button {
+      padding: 0;
+      background: none;
+      border: 0;
+    }
+    .caption {
+      font-size: 13px;
+      margin: 18px 2px;
+      color: var(--sub);
+    }
+    dialog {
+      background: #20252c;
+      color: var(--fg);
+      border: 1px solid #454e59;
+      padding: 25px;
+      border-radius: 10px;
+      max-width: min(92vw, 510px);
+      box-shadow: 0 24px 100px #0008;
+    }
+    dialog::backdrop {
+      background: #05070bb5;
+    }
+    dialog h2 {
+      font-size: 18px;
+    }
+    dialog .actions {
+      justify-content: flex-end;
+    }
+    @media (max-width: 920px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+      aside {
+        border-left: none;
+        border-top: 1px solid var(--line);
+      }
+      .wrap {
+        padding: 12px;
+      }
+      .brand {
+        display: none;
+      }
+      .tabs button {
+        padding: 14px 10px;
+      }
+      nav {
+        padding: 0 5px;
+      }
+    }
+    @media (max-width: 530px) {
+      dl {
+        grid-template-columns: 1fr;
+        gap: 4px;
+      }
+      dd {
+        margin-bottom: 8px;
+      }
+      .tabs button {
+        font-size: 13px;
+        padding: 12px 7px;
+        gap: 4px;
+      }
+      main {
+        padding: 20px 16px;
+      }
+      .demo {
+        gap: 5px;
+      }
+      select {
+        max-width: 190px;
+      }
+      .termhead {
+        padding: 12px 16px;
+      }
+    }
+  </style>
+  <div class="wrap">
+    <header>
+      <div class="row"><b>Git 同步</b><span class="tag">交互原型</span></div>
+      <div class="demo">
+        <label for="scene">模拟情景</label>
+        <select id="scene">
+          <option value="legacy">旧空间 · 缺少 origin</option>
+          <option value="ok">已完成同步</option>
+          <option value="mismatch">origin 指向其他仓库</option>
+          <option value="push">推送地址不同</option>
+          <option value="removed">迁移后删除 origin</option>
+          <option value="offline">断网 · 等待核验</option>
+        </select>
+        <button class="link" id="reset">重置当前情景</button>
+      </div>
+    </header>
+    <div class="shell">
+      <nav>
+        <b class="brand">CCLink Studio</b>
+        <div class="tabs" id="tabs"></div>
+      </nav>
+      <div class="layout">
+        <main id="view" aria-live="polite"></main>
+        <aside>
+          <div class="termhead">
+            <b>〉_ &nbsp; 终端</b><span class="spacer"></span>模拟输出 · 只读
+          </div>
+          <div class="terminal" id="terminal"></div>
+        </aside>
+      </div>
+      <footer>
+        <span id="branch"></span><span id="foot"></span><span class="spacer"></span>本地工作空间
+      </footer>
+    </div>
+    <p class="caption" id="hint"></p>
+  </div>
+  <dialog id="confirm" aria-labelledby="title"></dialog>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const examples = [
+      [
+        '我的空间',
+        'journal',
+        '日记、计划和已选共享文件',
+        'M3 11 12 3l9 8M5 10v11h14V10M10 21v-7h4v7',
+      ],
+      [
+        '我的公司',
+        'company',
+        '公司共享记录、原件和项目文件',
+        'M4 21V3h12v18M16 9h5v12H2M8 7h1m3 0h1M8 11h1m3 0h1M8 15h1m3 0h1',
+      ],
+      ['设计项目', 'design', '项目文件和共享设置', 'M2 6h8l2 2h10v12H2zM2 6V4h7l2 2'],
+    ]
+    let active = 0
+    const init = (mode) => ({ mode, scene: mode, alt: false, message: '' })
+    const states = examples.map(() => init('legacy'))
+    const state = () => states[active]
+    const url = (alt) =>
+      'https://github.com/example/' + examples[active][1] + (alt ? '-copy' : '') + '.git'
+    const icon = (d) =>
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+      d +
+      '"/></svg>'
+    const btn = (id, title, style = '') =>
+      '<button class="' + style + '" data-action="' + id + '">' + title + '</button>'
+    const field = (name, value) => '<dt>' + name + '</dt><dd>' + value + '</dd>'
+    const cmd = (name, value) => '<div class="cmd">' + name + '</div><pre>' + value + '</pre>'
+    const status = (name, warn) =>
+      '<span class="status ' + (warn ? 'warn' : '') + '"><i class="dot"></i>' + name + '</span>'
+    function render() {
+      const s = state(),
+        m = s.mode,
+        ok = m === 'ok',
+        old = m === 'legacy',
+        removed = m === 'removed',
+        split = m === 'push',
+        conflict = m === 'mismatch',
+        offline = m === 'offline',
+        missing = removed || old
+      const addr = url(s.alt),
+        gitUrl = conflict ? url(true) : addr,
+        pushUrl = split && !s.fixed ? url(true) : gitUrl
+      if (split && s.fixed) s.log = '等待重新检查两处地址与上游。'
+      const label = ok ? '已同步' : old ? '待升级' : offline ? '待核验' : '同步暂停'
+      $('scene').value = s.scene
+      $('tabs').innerHTML = examples
+        .map(
+          ([name, , , d], i) =>
+            '<button aria-pressed="' +
+            (i === active) +
+            '" data-tab="' +
+            i +
+            '">' +
+            icon(d) +
+            name +
+            '</button>',
+        )
+        .join('')
+      const [title, body, actions] = {
+        legacy: [
+          '下次同步将自动补齐 Git 配置',
+          '已在此空间启用同步。核对原仓库后，Studio 会添加 origin，并让 main 跟踪 origin/main。',
+          btn('sync', '立即同步', 'primary'),
+        ],
+        ok: [
+          '本地和远端提交一致',
+          s.message || '已核对远端 main、本地 HEAD 和 origin/main。',
+          btn('sync', '立即同步', 'primary'),
+        ],
+        mismatch: [
+          '同步位置发生变化',
+          '当前 origin 与上次授权的仓库不同。Studio 已停止收发，你可以继续在本机编辑。',
+          btn('restore', '恢复原地址…', 'primary') +
+            btn('adopt', '使用当前地址…') +
+            btn('later', '稍后处理', 'link'),
+        ],
+        push: [
+          s.fixed ? '推送地址已修改，等待核对' : '拉取和推送指向不同仓库',
+          s.fixed
+            ? '核对后继续本轮同步。'
+            : '请先在 Git 中检查并修正推送地址。Studio 会保留现有配置，检查通过前不会上传或接收。',
+          btn('check', '重新检查', 'primary') + btn('later', '稍后处理', 'link'),
+        ],
+        removed: [
+          '找不到已绑定的 origin',
+          '此空间曾使用标准 Git 远端。Studio 已暂停同步，只有你确认后才会重新添加。',
+          btn('restore', '恢复原地址…', 'primary') + btn('later', '稍后处理', 'link'),
+        ],
+        offline: [
+          '暂时无法连接仓库',
+          '本地文件已保留。上次记录不能说明远端现在的状态，网络恢复后请重新核验。',
+          btn('retry', '重新核验', 'primary'),
+        ],
+      }[m]
+      $('view').innerHTML =
+        '<div class="row"><h1>同步位置</h1><span class="spacer"></span>' +
+        status(label, !ok) +
+        '</div>' +
+        '<dl>' +
+        (conflict || missing ? field(old ? '原同步地址' : '上次授权', addr) : '') +
+        field(
+          split ? '拉取地址' : 'Git 远端',
+          missing ? '未配置 origin' : '<code>origin</code> &nbsp;' + gitUrl,
+        ) +
+        (split ? field('推送地址', pushUrl) : '') +
+        field(
+          '分支',
+          '<code>main</code> &nbsp; ' +
+            (missing ? '未设置上游' : '→ &nbsp;<code>origin/main</code>'),
+        ) +
+        field(
+          '最近核验',
+          ok
+            ? '今天 18:24 &nbsp; · &nbsp; <code>b97355c</code>'
+            : '今天 17:00 &nbsp; · &nbsp; <code>031c57e</code> &nbsp; 上次授权仓库',
+        ) +
+        field('同步范围', examples[active][2]) +
+        '</dl>' +
+        '<div class="note ' +
+        (ok ? '' : 'warn') +
+        '"><h2>' +
+        title +
+        '</h2>' +
+        body +
+        '</div>' +
+        (!ok && s.message ? '<p role="status">' + s.message + '</p>' : '') +
+        '<div class="actions">' +
+        actions +
+        '</div>' +
+        '<details><summary>本次检查记录</summary><p>' +
+        (s.log ||
+          (ok
+            ? '远端已回读，3 个提交标识一致。'
+            : old
+              ? '等待现有同步触发。尚未写入 Git 配置。'
+              : offline
+                ? '远端回读失败，本轮结果未确认。'
+                : '本地配置与授权不符，未向新位置发送请求。')) +
+        '</p></details>'
+      $('terminal').innerHTML =
+        cmd(
+          'git remote -v',
+          missing
+            ? '<span class="muted">（无输出）</span>'
+            : 'origin  ' + gitUrl + ' (fetch)\norigin  ' + pushUrl + ' (push)',
+        ) +
+        cmd(
+          'git branch -vv',
+          '* main  b97355c ' +
+            (missing ? '' : '[origin/main' + (ok ? '' : ': ahead 1') + '] ') +
+            '更新共享内容',
+        ) +
+        cmd('git rev-parse --short HEAD', 'b97355c') +
+        (missing ? '' : cmd('git rev-parse --short @{u}', ok ? 'b97355c' : '031c57e')) +
+        cmd('git rev-parse --short FETCH_HEAD', '031c57e') +
+        '<small>' +
+        (ok
+          ? '推送后 FETCH_HEAD 仍可停留在上次拉取的提交。'
+          : missing
+            ? '此仓库没有上游，不能用 FETCH_HEAD 判断是否已上传。'
+            : '上游是本地记录，可能落后于实际远端。') +
+        '</small>'
+      $('branch').innerHTML =
+        icon('M6 3v12m0 0a3 3 0 1 0 .01 0M6 13c9 0 12-1 12-5m0 0a3 3 0 1 0-.01 0') + ' main'
+      $('foot').textContent = '↻ ' + label + (ok ? ' · 18:24' : '')
+      $('hint').innerHTML =
+        '仅模拟，不连接 Git 或修改文件。' +
+        (old
+          ? '点击「立即同步」对照升级前后的终端输出。'
+          : ok
+            ? '切换到「origin 指向其他仓库」体验暂停和恢复。'
+            : '') +
+        (split ? btn('fix', '模拟已在 Git 修正推送地址', 'link') : '') +
+        (offline ? btn('online', '模拟网络恢复', 'link') : '')
+    }
+    function finish(message) {
+      Object.assign(state(), {
+        mode: 'ok',
+        message,
+        log: message + ' 本地 HEAD、origin/main 和远端 main 均为 b97355c。',
+      })
+      render()
+    }
+    function choose(adopt) {
+      const target = url(adopt),
+        dialog = $('confirm')
+      dialog.innerHTML =
+        '<h2 id="title">' +
+        (adopt ? '使用当前 Git 地址？' : '恢复上次授权的地址？') +
+        '</h2>' +
+        '<dl>' +
+        field('目标仓库', target) +
+        field('核对结果', '可访问的私有仓库，历史同源') +
+        field('目标分支', 'main → origin/main') +
+        field(
+          '配置变化',
+          adopt
+            ? '保留当前 origin，更新 Studio 授权位置。'
+            : state().mode === 'removed'
+              ? '重新添加 origin 并设置上游。'
+              : '将当前 origin 改回上次授权的地址。',
+        ) +
+        field('同步范围', examples[active][2]) +
+        '</dl><p>将向上述仓库上传 1 个提交，并恢复自动双向同步。另一处仓库的内容保持不变。</p>' +
+        '<div class="actions">' +
+        btn('cancel', '取消') +
+        btn(adopt ? 'use' : 'back', '确认并同步', 'primary') +
+        '</div>'
+      dialog.showModal()
+    }
+    $('scene').onchange = () => {
+      states[active] = init($('scene').value)
+      render()
+    }
+    $('reset').onclick = () => {
+      states[active] = init(state().scene)
+      render()
+    }
+    document.addEventListener('click', (e) => {
+      const button = e.target.closest('button')
+      if (!button) return
+      if (button.dataset.tab != null) {
+        active = Number(button.dataset.tab)
+        render()
+        return
+      }
+      const s = state(),
+        action = button.dataset.action
+      switch (action) {
+        case 'sync':
+          return finish(
+            s.mode === 'legacy'
+              ? '已添加 origin，设置 main 的上游，并核验上传的 1 个提交。'
+              : '已重新核验，无需收发。',
+          )
+        case 'restore':
+        case 'adopt':
+          return choose(action === 'adopt')
+        case 'later':
+          s.message = '已保留本地文件和现有配置。下次进入仍会暂停。'
+          break
+        case 'cancel':
+          $('confirm').close()
+          s.message = '已取消，配置未修改。'
+          break
+        case 'back':
+        case 'use':
+          $('confirm').close()
+          s.alt = action === 'use'
+          return finish(
+            s.alt
+              ? '已核验当前仓库并更新授权，上传 1 个提交。'
+              : '已恢复原地址并核验上传的 1 个提交。',
+          )
+        case 'fix':
+          s.fixed = true
+          s.message = '已模拟外部修改。请点「重新检查」。'
+          break
+        case 'check':
+          if (s.fixed) return finish('推送和拉取地址一致，已恢复同步并核验上传的 1 个提交。')
+          s.message = '地址仍不一致，继续暂停。'
+          break
+        case 'online':
+          s.online = true
+          s.message = '网络已恢复，请点「重新核验」。'
+          break
+        case 'retry':
+          if (s.online) return finish('回读确认上次推送已成功，已更新本地跟踪引用，无需再次上传。')
+          s.message = '仍然离线，没有更新最近核验时间。'
+          break
+        default:
+          return
+      }
+      render()
+    })
+    render()
+  </script>
+</html>

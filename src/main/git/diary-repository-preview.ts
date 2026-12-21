@@ -14,6 +14,7 @@ import { findForbiddenCclinkStudioPaths } from './cclink-studio-path-policy'
 export async function previewDiaryTree(
   input: DiaryPreviewInput,
   context: TransferContext,
+  binding?: { branch: string; upstream?: string },
 ): Promise<DiaryRepositoryPreview> {
   const { flags, validateUrl } = await prepareTransfer({ ...input, action: 'diary-sync' }, context)
   const url = await validateUrl(input.url)
@@ -23,7 +24,7 @@ export async function previewDiaryTree(
     const git = async (args: string[]) =>
       (await context.runner.run(root, [...flags, ...args], context.authentication)).stdout
     await git(['init', '--bare', '--initial-branch=main'])
-    const tip = await diaryRemoteTip(git, url, 'main')
+    const tip = await diaryRemoteTip(git, url, binding?.branch ?? 'main', binding?.upstream)
     if (!tip.target) return { ...tip, fileCount: 0, diaryCount: 0, examples: [] }
     await git(['fetch', '--depth=1', '--no-tags', '--no-recurse-submodules', '--', url, tip.ref])
     if ((await git(['rev-parse', 'FETCH_HEAD'])).trim() !== tip.target)

@@ -61,6 +61,18 @@ describe('我的空间 · 页面和底栏', () => {
     expect(diarySyncView({ status, error: '未能同步' }, false).kind).toBe('failed')
     expect(diarySyncView({ status, busy: true }, true).kind).toBe('busy')
   })
+  it('地址变动优先于上次成功，禁止未核对直接同步', () => {
+    const paused = diarySyncView(
+      {
+        status: {
+          ...status,
+          originIssue: { kind: 'changed', current: '/other', message: '请核对地址' },
+        },
+      },
+      false,
+    )
+    expect(paused).toMatchObject({ kind: 'origin', action: '', detail: '请核对地址', tone: 'warn' })
+  })
   it('地址摘要区分服务和路径，拒绝展示带凭证的 URL', () => {
     expect(syncLocation('https://github.com/example/space.git')).toMatchObject({
       service: 'GitHub',

@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,10 +18,17 @@ import { GitWorkspaceService } from './git-workspace-service'
 
 const BACKUP = 'https://github.com/me/library-backup.git'
 let root = ''
+const git = (...args: string[]) =>
+  execFileSync('git', args, {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+  }).trim()
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'cclink-adopt-backup-')))
   // A folder Studio's manual Git backup turned into a repository.
-  await mkdir(join(root, '.git', 'info'), { recursive: true })
+  git('init', '--quiet', '--initial-branch=main')
+  git('remote', 'add', 'cclink-backup', BACKUP)
   transferRepository.mockReset()
   transferRepository.mockResolvedValue({ workspacePath: root, remoteUrl: BACKUP })
 })
@@ -60,6 +68,37 @@ describe('改为自动同步（沿用原仓库） for manual-backup repositories
     expect(await readFile(join(root, '.git', 'info', 'exclude'), 'utf8')).toContain(
       'CCLink Studio project sync',
     )
+  })
+
+  it('blocks both automatic destinations after an interrupted project switch', async () => {
+    const svc = service(BACKUP)
+    await sync(svc, { adoptBackup: true })
+    const next = 'https://github.com/me/new-library.git'
+    transferRepository.mockImplementationOnce(async (_input, ctx) => {
+      await ctx.beforeSyncWrite?.(next)
+      throw Error('interrupted')
+    })
+    await expect(sync(svc, { url: next, trigger: 'manual' })).rejects.toThrow('interrupted')
+    expect(await svc.getProjectSyncState(root)).toMatchObject({
+      remoteUrl: BACKUP,
+      pendingRemoteUrl: next,
+    })
+    await expect(
+      svc.transfer({ action: 'project-sync', workspacePath: root, trigger: 'hourly' }),
+    ).rejects.toThrow('待核对')
+    await expect(sync(svc, { url: next, trigger: 'account-resume' })).rejects.toThrow('待核对')
+    expect(transferRepository).toHaveBeenCalledTimes(2)
+    transferRepository.mockResolvedValueOnce({ workspacePath: root, remoteUrl: next })
+    await sync(svc, { url: next, trigger: 'manual' })
+    expect((await svc.getProjectSyncState(root))?.remoteUrl).toBe(next)
+    expect((await svc.getProjectSyncState(root))?.pendingRemoteUrl).toBeUndefined()
+  })
+
+  it('does not adopt an externally redirected backup', async () => {
+    git('remote', 'set-url', 'cclink-backup', 'https://github.com/me/other.git')
+    await expect(sync(service(BACKUP), { adoptBackup: true })).rejects.toThrow('上游')
+    expect(transferRepository).not.toHaveBeenCalled()
+    expect(git('remote')).toBe('cclink-backup')
   })
 
   it('refuses without the explicit takeover, with another address, or without a backup', async () => {

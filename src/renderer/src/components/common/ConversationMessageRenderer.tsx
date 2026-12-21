@@ -1,6 +1,7 @@
 import { memo, useState } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { SyncRepositoryReply } from '../../features/project-sync/SyncRepositoryReply'
 import { ReminderFromReply } from '../../features/reminders/ReminderForm'
 import { TtsButton } from '../../features/local-tts/TtsButton'
 import type { AgentMessage, ContentBlock } from '../../types'
@@ -105,6 +106,10 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
     }
   }
 
+  const replyText =
+    !detached && !message.isStreaming && message.role === 'assistant'
+      ? message.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n')
+      : undefined
   return (
     <div
       className={`agent-message ${message.role} ${message.isStreaming ? 'streaming' : ''}${isUserImageMessage ? ' has-images' : ''}`}
@@ -218,9 +223,16 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
           />
         ))}
         {!isUserImageMessage && imageList}
-        {!detached && !message.isStreaming && message.role === 'assistant' && (
+        {replyText && workspaceKey && /git|仓库|同步|origin|https:\/\//i.test(replyText) && (
+          <SyncRepositoryReply
+            text={replyText}
+            workspace={workspaceKey}
+            conversation={conversationId}
+          />
+        )}
+        {replyText !== undefined && (
           <ReminderFromReply
-            text={message.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n')}
+            text={replyText}
             workspace={workspaceKey}
             conversation={conversationId}
           />

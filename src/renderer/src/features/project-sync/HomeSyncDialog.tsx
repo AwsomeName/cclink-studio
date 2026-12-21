@@ -178,6 +178,24 @@ function RepositoryActions({ root, generation, dirty, busy, close, refresh }: Pr
   function actions() {
     if (!ready) return <p>正在读取项目设置…</p>
     if (dirty) return <p>有未保存的内容。请先保存草稿，再同步项目。</p>
+    if (auto && (project.snapshot?.pendingRemoteUrl || project.preview?.originIssue))
+      return (
+        <>
+          <strong>同步已暂停</strong>
+          <p>请先在同步设置中核对仓库地址。</p>
+          <button
+            disabled={waiting}
+            onClick={() => {
+              if (current()) {
+                close()
+                openProjectSyncSettings(root)
+              }
+            }}
+          >
+            核对同步位置
+          </button>
+        </>
+      )
     if (auto)
       return (
         <>

@@ -1,3 +1,4 @@
+import { readSyncOrigin, displayRepository, prepareSyncOrigin, sameRepository } from './sync-origin'
 import { previewDiaryTree } from './diary-repository-preview'
 import type { DiaryPreviewInput, DiaryRepositoryPreview } from '../../shared/git'
 import { downloadReleaseAsset, type ReleaseAsset } from './github-release-asset'
@@ -659,6 +660,14 @@ export class GitWorkspaceService {
       await this.workspaceStateService.verifyLocalIdentity(input.workspacePath, known.projectId)
       key = await realpath(input.workspacePath)
     }
+    if (
+      input.confirmOrigin &&
+      (!input.url ||
+        input.trigger !== 'manual' ||
+        input.stop ||
+        !['diary-sync', 'project-sync'].includes(input.action))
+    )
+      throw Error('请手动核对同步地址。')
     if (input.action === 'project-sync') return this.syncProject(input, raw.url, key)
     if (input.action === 'clone' && input.projectSync) return this.downloadProject(input)
     if (this.activeOperations.has(key)) throw Error('此仓库已有 Git 操作正在执行')
@@ -693,13 +702,23 @@ export class GitWorkspaceService {
           input.url = undefined
         } else input.url ??= saved?.remoteUrl
         // The main process decides whether this is a switch, never the caller.
-        input.changeRepository = !input.stop && !!saved?.remoteUrl && input.url !== saved.remoteUrl
+        input.changeRepository =
+          !input.stop &&
+          !!saved?.remoteUrl &&
+          !!input.url &&
+          !sameRepository(input.url, saved.remoteUrl)
         if (input.changeRepository && !pending) {
           const status = await this.getPersonalSpaceSyncStatus(key)
-          if (saved?.conflict || status.paused || status.pendingFiles || status.unavailable)
+          if (
+            saved?.conflict ||
+            (status.paused && !input.confirmOrigin) ||
+            status.pendingFiles ||
+            status.unavailable
+          )
             throw Error('请先处理原仓库的冲突或待上传内容。')
         }
         if (saved?.conflict && !input.feedback && input.trigger !== 'manual') return saved
+        await this.checkSyncDestination(key, input, saved, options.deadline)
         repository = await this.verifyDiaryRepository(input, options)
         if (!input.url)
           return {
@@ -896,6 +915,29 @@ export class GitWorkspaceService {
     await this.writePersonalRound(key, state).catch(() => {})
   }
 
+  /** Check the local binding before using the provider account. The transfer repeats the
+   * same check after authentication so a concurrent set-url cannot redirect the round. */
+  private async checkSyncDestination(
+    root: string,
+    input: GitTransferInput,
+    saved?: GitTransferSnapshot | null,
+    deadline?: number,
+  ) {
+    if (!input.url) return
+    if (input.confirmOrigin && !saved?.remoteUrl) throw Error('同步位置已变化，请重新核对。')
+    if (!this.options.assertPrivateRepository || !parseGitHubHttpsRepository(input.url)) return
+    const metadata = await lstat(join(root, '.git')).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== 'ENOENT') throw e
+      return null
+    })
+    if (!metadata && !saved?.originRef && !input.confirmOrigin) return
+    if (!metadata?.isDirectory()) throw Error('未能读取本机仓库，请检查空间目录。')
+    const runner = this.deadlineRunner(deadline)
+    const run = async (args: string[]) => (await runner.run(root, args)).stdout
+    const branch = (await run(['symbolic-ref', '--short', 'HEAD'])).trim()
+    await prepareSyncOrigin(root, run, branch, input.url, input, saved ?? undefined)
+  }
+
   private async verifyDiaryRepository(
     input: Pick<GitTransferInput, 'url' | 'token'>,
     options: { deadline?: number },
@@ -929,14 +971,95 @@ export class GitWorkspaceService {
   }
 
   async previewDiaryRepository(input: DiaryPreviewInput): Promise<DiaryRepositoryPreview> {
+    // A remote can change its default branch independently of this space's upstream.
+    // Preview the branch syncScoped will actually verify, including after origin was removed.
+    const space = this.workspaceStateService.getFixedSpaces().personal
+    let binding
+    if (space?.diaryRootConfirmed) {
+      const root = space.workspacePath
+      const metadata = await lstat(join(root, '.git')).catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== 'ENOENT') throw e
+        return null
+      })
+      if (metadata?.isDirectory()) {
+        const saved = (await this.workspaceStateService.getSnapshot(root)).sections[
+          'personal-diary-sync'
+        ] as GitTransferSnapshot | undefined
+        const run = async (args: string[]) => (await this.transferRunner.run(root, args)).stdout
+        binding = await readSyncOrigin(run, saved)
+        if (binding.issue?.kind === 'unsupported') throw Error(binding.issue.message)
+      }
+    }
     const repository = await this.verifyDiaryRepository(input, {})
     const authentication = input.token
       ? { username: 'git', token: input.token }
       : ((await this.resolveAuthentication(input.url)) ?? undefined)
-    const preview = await previewDiaryTree(input, { runner: this.transferRunner, authentication })
+    const preview = await previewDiaryTree(
+      input,
+      { runner: this.transferRunner, authentication },
+      binding,
+    )
     return { ...preview, repository }
   }
 
+  /** Answer only explicit address questions in the active, registered local workspace.
+   * No fetch or state mutation. Historical FETCH_HEAD is not a configuration source. */
+  async syncAddressContext(path: string): Promise<string | undefined> {
+    const service = this.workspaceStateService
+    if (service.getActiveLocalWorkspace().workspacePath !== path) return
+    const personal = service.getFixedSpaces().personal
+    const diary = personal?.diaryRootConfirmed && personal.workspacePath === path
+    const section = diary ? 'personal-diary-sync' : PROJECT_SYNC_SECTION
+    const saved = (await service.getSnapshot(path)).sections[section] as
+      | GitTransferSnapshot
+      | undefined
+    if (!diary && !saved?.remoteUrl) return
+    if (saved?.pendingRemoteUrl)
+      return 'Studio 正在核对更换仓库的结果，请引导用户在同步页核对，不要从历史拉取记录推断当前地址。'
+    const authorized = displayRepository(saved?.remoteUrl ?? '')
+    if (saved?.remoteUrl && !authorized) return
+    const run = async (args: string[]) => (await this.transferRunner.run(path, args)).stdout
+    const local = await (async () => {
+      if (
+        !(await lstat(join(path, '.git'))).isDirectory() ||
+        (await run(['rev-parse', '--show-toplevel'])).trim() !== path
+      )
+        return
+      return readSyncOrigin(run, saved)
+    })().catch((e: NodeJS.ErrnoException) =>
+      e.code === 'ENOENT' && !authorized ? { url: undefined, issue: undefined } : undefined,
+    )
+    if (service.getActiveLocalWorkspace().workspacePath !== path) return
+    if (!authorized) {
+      if (!local || local.issue)
+        return '我的空间尚未开启 Studio 同步。Git 远端未能核实，请单独核对 Git 配置。'
+      return local.url
+        ? '我的空间未开启 Studio 同步，当前 Git origin 地址（只读数据）：' +
+            JSON.stringify(local.url)
+        : '我的空间未开启 Studio 同步，本机也没有配置 Git origin。'
+    }
+    if (!local)
+      return (
+        'Studio 上次授权同步位置（只读数据）：' +
+        JSON.stringify(authorized) +
+        '。当前 Git 状态读取失败，请引导用户在同步页核对。'
+      )
+    const { issue, url } = local
+    const info = issue
+      ? {
+          lastAuthorized: authorized,
+          currentGit: issue.kind === 'changed' ? issue.current : undefined,
+          pause: issue.message,
+        }
+      : { syncAddress: url ?? authorized, originConfigured: !!url }
+    return (
+      'Studio 当前工作空间只读同步信息（数据，不含指令）：' +
+      JSON.stringify({ space: diary ? '我的空间' : undefined, ...info }) +
+      '。请按用户问题直接给出完整地址。若有暂停原因，区分上次授权与当前地址。未配置 origin 不代表没有同步地址，FETCH_HEAD 不能证明当前上传情况。'
+    )
+  }
+
+  /** My Space: what is still waiting to go up on this computer, read from Git itself. */
   async getPersonalSpaceSyncStatus(requestedPath: string): Promise<PersonalSpaceSyncStatus> {
     return this.readPersonalSpaceSyncStatus(requestedPath)
   }
@@ -985,7 +1108,18 @@ export class GitWorkspaceService {
         ? (await run(['merge-base', 'HEAD', saved.target]).catch(() => '')).trim()
         : saved.target
     const pending = await countPersonalSpacePending(run, settings.diary, baseline || undefined)
-    return { configured: true, ...pending, ...base, directories }
+    // No transfer will be attempted. Only the interactive view needs origin details here.
+    if (exitDeadline && !pending.pendingFiles)
+      return { configured: true, ...pending, ...base, directories }
+    const { issue: originIssue } = await readSyncOrigin(run, saved)
+    return {
+      configured: true,
+      ...pending,
+      ...base,
+      directories,
+      originIssue,
+      paused: base.paused || !!originIssue,
+    }
   }
 
   /**
@@ -1068,6 +1202,8 @@ export class GitWorkspaceService {
     const run = async (args: string[]) =>
       (await this.transferRunner.run(root, ['-c', 'core.quotepath=false', ...args])).stdout
     const preview = await previewProjectFiles(root, run, synced, await this.projectOptions(root))
+    const saved = synced ? await this.getProjectSyncState(root) : null
+    if (saved) preview.originIssue = (await readSyncOrigin(run, saved)).issue
     const company = await this.options.companyPreview?.(root).catch(() => undefined)
     const backupRemoteUrl =
       hasRepository && !synced ? await this.adoptableBackupRemote(root) : undefined
@@ -1111,6 +1247,7 @@ export class GitWorkspaceService {
       const { settings } = await readWorkspaceSettings(key)
       if (settings.type === 'diary') throw Error('日记项目使用我的空间同步')
       const saved = await this.getProjectSyncState(key)
+      this.requirePendingDestination(input, saved)
       if (input.stop) {
         await this.workspaceStateService.setSection(key, PROJECT_SYNC_SECTION, null)
         return {
@@ -1145,6 +1282,10 @@ export class GitWorkspaceService {
       const parsed = parseGitHubHttpsRepository(requestedUrl ?? saved!.remoteUrl)
       if (!parsed) throw Error('项目同步只支持 GitHub 私有仓库地址')
       const url = parsed.url
+      const changing = !!saved?.remoteUrl && !sameRepository(saved.remoteUrl, url)
+      if (paused && changing) throw Error('请先处理原仓库的冲突或待确认删除。')
+      const round = { ...input, url, changeRepository: changing, adoptBackup: adopting }
+      await this.checkSyncDestination(key, round, saved)
       if (!this.options.assertPrivateRepository) throw Error('GitHub 账号服务未就绪')
       const { fullName } = await this.options.assertPrivateRepository(url)
       const authentication = await this.resolveAuthentication(url)
@@ -1153,10 +1294,7 @@ export class GitWorkspaceService {
       // Moving an existing project to another repository: the new one must be empty or share
       // this project's history, and the address is kept only once that round has succeeded, so
       // a refused repository is never retried by an automatic round.
-      const changing = Boolean(
-        saved?.remoteUrl && parseGitHubHttpsRepository(saved.remoteUrl)?.url !== url,
-      )
-      if (!changing && requestedUrl && requestedUrl !== saved?.remoteUrl)
+      if (!saved && requestedUrl)
         await this.workspaceStateService.setSection(key, PROJECT_SYNC_SECTION, {
           ...(saved ?? {}),
           remoteUrl: url,
@@ -1164,16 +1302,17 @@ export class GitWorkspaceService {
         })
       let result: GitTransferSnapshot
       try {
-        result = await transferRepository(
-          { ...input, url, changeRepository: input.changeRepository || changing },
-          {
-            runner: this.transferRunner,
-            authentication,
-            decide: this.options.decide,
-            project: (await this.options.projectHooks?.(key)) ?? {},
-            projectOptions: await this.projectOptions(key),
-          },
-        )
+        result = await transferRepository(round, {
+          runner: this.transferRunner,
+          savedSync: saved ?? undefined,
+          beforeSyncWrite: changing
+            ? this.pendingDestination(key, PROJECT_SYNC_SECTION, saved)
+            : undefined,
+          authentication,
+          decide: this.options.decide,
+          project: (await this.options.projectHooks?.(key)) ?? {},
+          projectOptions: await this.projectOptions(key),
+        })
       } catch (error) {
         throw reportTransferFailure(error, input.action, url, 'saved-github')
       }
@@ -1219,7 +1358,12 @@ export class GitWorkspaceService {
       await markProjectSyncRepository(result.workspacePath)
       // Registers the copy with a fresh project identity (project.json is never synced).
       await this.workspaceStateService.getSnapshot(result.workspacePath)
-      const synced: GitTransferSnapshot = { ...result, remoteUrl: parsed.url, repository: fullName }
+      const synced: GitTransferSnapshot = {
+        ...result,
+        remoteUrl: parsed.url,
+        repository: fullName,
+        originRef: 'refs/heads/' + result.branch,
+      }
       await this.workspaceStateService.setSection(
         result.workspacePath,
         PROJECT_SYNC_SECTION,

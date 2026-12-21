@@ -1,3 +1,4 @@
+import { CopyRepository, SyncRepositoryReview } from './SyncRepository'
 import { isWorkspaceBriefPath } from '@shared/workspace-brief'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -15,6 +16,7 @@ import {
 } from '../workspace-open/DiarySyncChoice'
 import {
   adoptBackupSync,
+  verifyProjectLocation,
   loadProjectSyncPreview,
   projectSyncLabel,
   runProjectSync,
@@ -174,12 +176,19 @@ function ScopePreview({ preview }: { preview: ProjectSyncPreview }): React.React
   )
 }
 
-function usePreview(path: string): { preview?: ProjectSyncPreview; error: string } {
+function usePreview(path: string | null): { preview?: ProjectSyncPreview; error: string } {
   const preview = useProjectSync(path).preview
   const [error, setError] = useState('')
   useEffect(() => {
     setError('')
-    loadProjectSyncPreview(path).catch((e) => setError(e instanceof Error ? e.message : String(e)))
+    if (!path) return
+    let active = true
+    loadProjectSyncPreview(path).catch((e) => {
+      if (active) setError(e instanceof Error ? e.message : String(e))
+    })
+    return () => {
+      active = false
+    }
   }, [path])
   return { preview: preview?.workspacePath === path ? preview : undefined, error }
 }
@@ -226,9 +235,16 @@ export function AdoptBackupOffer({
   )
 }
 
-function SetupView({ path }: { path: string }): React.ReactElement {
+function SetupView({
+  path,
+  preview,
+  previewError,
+}: {
+  path: string
+  preview?: ProjectSyncPreview
+  previewError: string
+}): React.ReactElement {
   const name = useWorkspaceStore((s) => s.settingsSnapshot?.settings.name) ?? ''
-  const { preview, error: previewError } = usePreview(path)
   const state = useProjectSync(path)
   // The home choice (“下一步：看会上传什么”) carries its pick here so it is not chosen twice.
   const [choice, setChoice] = useState<DiarySyncChoiceValue>(() => {
@@ -476,10 +492,17 @@ function openGitHubSettings(): void {
   })
 }
 
-function StatusView({ path }: { path: string }): React.ReactElement {
+function StatusView({
+  path,
+  preview,
+  previewError,
+}: {
+  path: string
+  preview?: ProjectSyncPreview
+  previewError: string
+}): React.ReactElement {
   const state = useProjectSync(path)
   const snap = state.snapshot!
-  const { preview } = usePreview(path)
   const { prefs } = useGitRemoteState(path)
   const [stopping, setStopping] = useState(false)
   const [error, setError] = useState('')
@@ -487,6 +510,43 @@ function StatusView({ path }: { path: string }): React.ReactElement {
   const account = ['AUTHENTICATION_FAILED', 'ACCOUNT_NOT_CONFIGURED'].includes(
     state.errorCode ?? '',
   )
+  const pending = snap.pendingRemoteUrl
+  if (pending)
+    return (
+      <>
+        <h3>更换结果待核对</h3>
+        <p>同步中断，新仓库可能已收到部分内容。确认前已暂停自动同步。</p>
+        <p>上次同步位置　{snap.remoteUrl}</p>
+        <p>待核对仓库　{pending}</p>
+        {state.error && <p role="alert">{state.error}</p>}
+        <button
+          className="primary"
+          disabled={state.busy}
+          onClick={() => void runProjectSync(path, true, { url: pending })}
+        >
+          核对并继续同步
+        </button>
+      </>
+    )
+  if (preview?.originIssue)
+    return (
+      <>
+        <h3>同步已暂停</h3>
+        <p>{preview.originIssue.message}</p>
+        <SyncRepositoryReview
+          key={JSON.stringify([snap.remoteUrl, preview.originIssue])}
+          issue={preview.originIssue}
+          previous={snap.remoteUrl}
+          blocked={!!(snap.conflict || snap.conflictFiles?.length || snap.pendingDeletions?.length)}
+          busy={!!state.busy}
+          onRefresh={() => void loadProjectSyncPreview(path).catch((e) => setError(String(e)))}
+          onConfirm={async (input) => {
+            await runProjectSync(path, true, input)
+          }}
+        />
+        {(error || state.error) && <p role="alert">{error || state.error}</p>}
+      </>
+    )
   const repo = snap.repository ?? parseGitHubHttpsRepository(snap.remoteUrl)?.name
   return (
     <>
@@ -516,7 +576,14 @@ function StatusView({ path }: { path: string }): React.ReactElement {
       )}
       <dl className="project-sync-kv">
         <dt>仓库</dt>
-        <dd>github.com/{repo}（私有）</dd>
+        <dd>
+          github.com/{repo}（私有）
+          <CopyRepository
+            key={snap.remoteUrl}
+            address={snap.remoteUrl}
+            verify={() => verifyProjectLocation(path, snap.remoteUrl)}
+          />
+        </dd>
         <dt>上次</dt>
         <dd>
           {snap.checkedAt
@@ -531,7 +598,13 @@ function StatusView({ path }: { path: string }): React.ReactElement {
       </dl>
       <ChangeRepository path={path} />
       <h4>同步范围</h4>
-      {preview ? <ScopePreview preview={preview} /> : <p>正在列出文件…</p>}
+      {previewError ? (
+        <p role="alert">{previewError}</p>
+      ) : preview ? (
+        <ScopePreview preview={preview} />
+      ) : (
+        <p>正在列出文件…</p>
+      )}
       <ProjectSyncOptionsPanel path={path} />
       {error && <p role="alert">{error}</p>}
       <footer>
@@ -571,13 +644,15 @@ function StatusView({ path }: { path: string }): React.ReactElement {
  */
 export function ProjectSyncSettings({ path }: { path: string | null }): React.ReactElement {
   const state = useProjectSync(path)
+  const { preview, error: previewError } = usePreview(state.loaded ? path : null)
   const view = useMemo(() => {
     const s = state.snapshot
     if (!s?.remoteUrl) return 'setup'
+    if (s.pendingRemoteUrl || preview?.originIssue) return 'status'
     if (s.pendingDeletions?.length) return 'deletions'
     if (s.conflict || s.conflictFiles?.length) return 'conflict'
     return 'status'
-  }, [state.snapshot])
+  }, [state.snapshot, preview?.originIssue])
   const generation = useWorkspaceStore((s) => s.generation)
   const focus = useProjectSyncFocus((s) => (s.generation === generation ? s.request : 0))
   const ref = useRef<HTMLElement>(null)
@@ -598,13 +673,13 @@ export function ProjectSyncSettings({ path }: { path: string | null }): React.Re
           <p role="status">正在读取同步状态…</p>
         </>
       ) : view === 'setup' ? (
-        <SetupView path={path} />
+        <SetupView path={path} preview={preview} previewError={previewError} />
       ) : view === 'deletions' ? (
         <DeletionsView path={path} />
       ) : view === 'conflict' ? (
         <ConflictView path={path} />
       ) : (
-        <StatusView path={path} />
+        <StatusView path={path} preview={preview} previewError={previewError} />
       )}
       {path && state.loaded && <SyncHistory path={path} />}
     </section>

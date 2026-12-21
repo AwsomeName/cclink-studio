@@ -130,6 +130,7 @@ export interface AgentBridgeOptions {
   modelName?: string
   /** 旧调用方的工作区回退；正常发送优先使用会话自身 workspaceRef。 */
   getWorkspacePath?: () => string
+  syncAddressContext?: (path: string) => Promise<string | undefined>
   /** 获取当前设置快照，用于构建 Agent 资源事实包。 */
   getSettingsSnapshot?: () => AppSettings
   /** agent-device 语义层是否可用（透传给后端，用于工具上下文 prompt） */
@@ -185,6 +186,7 @@ export class AgentBridge {
   /** 主进程观察并验证过的 Claude session 缓存；持久信任由 runtimeStateStore 提供。 */
   private readonly trustedClaudeSessions = new Map<string, TrustedAgentSessionRecord>()
   private readonly deps: {
+    syncAddressContext?: AgentBridgeOptions['syncAddressContext']
     openCode?: AgentBridgeOptions['openCode']
     playwrightBridge: PlaywrightBridge | null
     toolHost: McpToolHost
@@ -236,6 +238,7 @@ export class AgentBridge {
     this.permissionManager = permissionManager
     this.roleRegistry = options?.roleRegistry ?? new BuiltinAgentRoleRegistry()
     this.deps = {
+      syncAddressContext: options?.syncAddressContext,
       openCode: options?.openCode,
       playwrightBridge,
       toolHost,
@@ -531,18 +534,6 @@ export class AgentBridge {
       )
       const ownerSession = desk?.session ?? context?.ownerSession
       if (desk) ownerNotes = await this.ownerIdentity!.notes(desk.session, message, conversationId)
-      const studioContext =
-        workTask?.contextText ??
-        (desk && ownerNotes
-          ? [
-              ownerNotes.text,
-              '名下交办进展使用 owner_affair_list/read 查询；讨论修订时按交办引用读取最新版本，用 owner_affair_propose_revision 生成交办页确认卡，用户采纳后才生效。',
-              '主聊天可通过 owner_memory_propose 提议长期习惯，用户确认后生效。可用 owner_memory_search 查找其他记忆。',
-              ...(desk.files.readRoots.length
-                ? ['名下可只读查阅的交办目录：', ...desk.files.readRoots]
-                : []),
-            ].join('\n')
-          : ownerNotes?.text)
       const sendPlan = this.resolveSendPlan(conversationId, context)
       const noTools =
         context?.disableBuiltinTools &&
@@ -573,6 +564,35 @@ export class AgentBridge {
         sendPlan.workspaceKey,
         runId,
       )
+      const syncAddress =
+        context?.interactiveLocalMessage &&
+        context.workspaceRef?.kind === 'local' &&
+        ordinaryAgentChat(conversationId) &&
+        !workTask &&
+        !ownerSession &&
+        !context.automaticRuntime &&
+        !context.disableBuiltinTools &&
+        !context.articlePublishingPolicy &&
+        !context.imageResearchPolicy &&
+        !browserTask &&
+        this.runtime.getScope(conversationId).kind === 'all' &&
+        !context.resources?.length &&
+        asksForSyncAddress(message)
+          ? await this.deps.syncAddressContext?.(context.workspaceRef.path).catch(() => undefined)
+          : undefined
+      const studioContext =
+        workTask?.contextText ??
+        (desk && ownerNotes
+          ? [
+              ownerNotes.text,
+              '名下交办进展使用 owner_affair_list/read 查询；讨论修订时按交办引用读取最新版本，用 owner_affair_propose_revision 生成交办页确认卡，用户采纳后才生效。',
+              '主聊天可通过 owner_memory_propose 提议长期习惯，用户确认后生效。可用 owner_memory_search 查找其他记忆。',
+              ...(desk.files.readRoots.length
+                ? ['名下可只读查阅的交办目录：', ...desk.files.readRoots]
+                : []),
+            ].join('\n')
+          : (ownerNotes?.text ?? syncAddress))
+      preparation?.controller.signal.throwIfAborted()
       // Use the same mode for the grant, executor and every approval, even after async preparation.
       const grant =
         workTask || desk || ownerSession ? undefined : retainMachineAccess(conversationId, context)
@@ -2612,4 +2632,13 @@ export function resolveCompatibleClaudeSessionId(
     return null
   }
   return normalizedSessionId
+}
+
+export function asksForSyncAddress(message: string) {
+  const value = message.trim()
+  return (
+    value.length <= 240 &&
+    /git|仓库|同步|远程|远端|origin/i.test(value) &&
+    /地址|网址|链接|url|同步到哪|remote -v|remote get-url/i.test(value)
+  )
 }

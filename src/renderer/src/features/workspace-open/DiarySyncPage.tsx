@@ -1,4 +1,4 @@
-import { CopyRepository } from '../project-sync/SyncRepository'
+import { CopyRepository, SyncRepositoryReview } from '../project-sync/SyncRepository'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import { useState, useEffect } from 'react'
 import type { GitTransferSnapshot } from '@shared/git'
@@ -163,7 +163,7 @@ function SyncContent({ path }: { path: string }) {
   const repo = snap?.remoteUrl ? syncLocation(snap.remoteUrl) : undefined
   const view = diarySyncView(state, !!dirty)
   const { kind } = view
-  const paused = ['auth', 'conflict', 'verify'].includes(kind)
+  const paused = ['auth', 'conflict', 'verify', 'origin'].includes(kind)
   const retry = () => {
     void syncDiarySpace(path, true, {
       ...(snap?.pendingRemoteUrl ? { url: snap.pendingRemoteUrl } : {}),
@@ -244,6 +244,23 @@ function SyncContent({ path }: { path: string }) {
             </button>
           )}
         </div>
+        {kind === 'origin' && status?.originIssue && snap && (
+          <>
+            <SyncRepositoryReview
+              key={JSON.stringify([snap.remoteUrl, status.originIssue])}
+              issue={status.originIssue}
+              previous={snap.remoteUrl}
+              personal
+              blocked={!!status.pendingFiles || !!snap.conflict}
+              busy={!!dirty || !!state.busy}
+              onRefresh={() => void refreshDiarySyncStatus(path)}
+              onConfirm={async (decision) => {
+                await syncDiarySpace(path, true, decision)
+              }}
+            />
+            {(dirty || state.error) && <p role="alert">{dirty ? '请先保存编辑。' : state.error}</p>}
+          </>
+        )}
         {kind === 'conflict' && snap && (
           <ConflictReview path={path} key={snap.head + snap.target} snapshot={snap} />
         )}
@@ -280,7 +297,7 @@ function SyncContent({ path }: { path: string }) {
       {status?.recoveredAt && Date.now() - Date.parse(status.recoveredAt) < 86400000 && (
         <p>已在 {syncTime(status.recoveredAt)} 清理中断的同步，收发结果见当前状态。</p>
       )}
-      {repo && !snap?.pendingRemoteUrl && (
+      {repo && !status?.originIssue && !snap?.pendingRemoteUrl && (
         <div className="ds-row">
           <IconCloud size={17} />
           <b>同步位置</b>

@@ -35,7 +35,14 @@ export async function refreshDiarySyncStatus(path: string): Promise<void> {
 
 type Options = Pick<
   GitTransferInput,
-  'diaryPreview' | 'stop' | 'url' | 'feedback' | 'token' | 'sshKeyPath' | 'trigger'
+  | 'confirmOrigin'
+  | 'diaryPreview'
+  | 'stop'
+  | 'url'
+  | 'feedback'
+  | 'token'
+  | 'sshKeyPath'
+  | 'trigger'
 >
 export async function syncDiarySpace(
   path: string,
@@ -96,6 +103,7 @@ export async function syncDiarySpace(
     const current = useSync.getState()[path]?.status?.snapshot
     const rejected = !!(
       error &&
+      !options.confirmOrigin &&
       options.url &&
       !current?.pendingRemoteUrl &&
       current?.remoteUrl &&
@@ -227,6 +235,7 @@ export async function verifyDiaryLocation(path: string, address: string) {
     !state.busy &&
     !state.readError &&
     !state.status?.unavailable &&
+    !state.status?.originIssue &&
     !state.status?.snapshot?.pendingRemoteUrl &&
     state.status?.snapshot?.remoteUrl === address
   )

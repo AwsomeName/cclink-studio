@@ -56,7 +56,8 @@ export function diarySyncView(s: DiarySyncState, dirty: boolean) {
       s.error || '内容目前保存在这台电脑上。连接仓库后可双向同步。',
       '设置同步',
     )
-
+  if (status.originIssue)
+    return view('origin', '同步已暂停', status.originIssue.message, '', 'warn')
   if (snapshot?.conflict)
     return view(
       'conflict',

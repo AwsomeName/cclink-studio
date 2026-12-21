@@ -45,6 +45,8 @@ try {
   await click('检查仓库')
   await click('确认连接并双向同步')
   await state('已同步')
+  assert.equal(git(workspace, 'remote', 'get-url', 'origin'), remote)
+  assert.equal(git(workspace, 'rev-parse', '@{u}'), git(remote, 'rev-parse', 'main'))
   // Intercept the copy inside this isolated renderer. Never replace the user's clipboard.
   await p.evaluate(() =>
     Object.defineProperty(navigator.clipboard, 'writeText', {
@@ -73,8 +75,18 @@ try {
   await writeFile(join(peer, file), '周会下午三点\n')
   git(peer, 'commit', '-am', 'peer')
   git(peer, 'push')
-  await click('立即同步')
+  // A repository decision and a content decision can be pending at the same time.
+  // After restoring the reviewed address the conflict must be actionable.
+  git(workspace, 'remote', 'set-url', 'origin', join(s.home, 'moved.git'))
+  if (await panel.getByText('复制地址', { exact: true }).isVisible()) await click('复制地址')
+  await state('同步已暂停')
+  await click('恢复原地址…')
+  await click('检查仓库')
+  await click('确认并同步')
   await state('两份内容需要你决定')
+  assert.equal(git(workspace, 'remote', 'get-url', 'origin'), remote)
+  assert.equal(git(workspace, 'rev-parse', '@{u}'), git(remote, 'rev-parse', 'main'))
+  assert.notEqual(git(workspace, 'rev-parse', 'HEAD'), git(remote, 'rev-parse', 'main'))
   assert.match(await panel.locator('.ds-intro').innerText(), /待上传 2 项/)
   await shot('conflict')
   assert.equal(await readFile(join(workspace, file), 'utf8'), '周会下午两点\n')
@@ -130,6 +142,32 @@ try {
   await panel.locator('dialog').waitFor({ state: 'detached', timeout: 30000 })
   await state('已同步')
   assert.equal(git(replacement, 'show', 'main:' + file), '改到下午四点')
+  assert.equal(git(workspace, 'remote', 'get-url', 'origin'), replacement)
+  // A hosting service's new default must not redirect the reviewed upstream.
+  git(replacement, 'branch', 'archive', 'main')
+  git(replacement, 'symbolic-ref', 'HEAD', 'refs/heads/archive')
+  await p.evaluate(() => {
+    window.testCopied = 'unchanged'
+  })
+  git(workspace, 'remote', 'set-url', 'origin', remote)
+  // Reading a stale address must recheck the live configuration even without a watch event.
+  if (await panel.getByText('复制地址', { exact: true }).isVisible()) await click('复制地址')
+  await state('同步已暂停')
+  assert.equal(await p.evaluate(() => window.testCopied), 'unchanged')
+  assert.doesNotMatch(await panel.innerText(), /同步遇到冲突/)
+  await shot('origin-paused')
+  await click('使用当前地址…')
+  await click('取消')
+  assert.equal(git(workspace, 'remote', 'get-url', 'origin'), remote)
+  await click('恢复原地址…')
+  await click('检查仓库')
+  await panel.getByText(/已检查 main 分支/).waitFor()
+  await click('确认并同步')
+  await state('已同步')
+  assert.equal(git(workspace, 'remote', 'get-url', 'origin'), replacement)
+  assert.equal(git(workspace, 'rev-parse', '--abbrev-ref', '@{u}'), 'origin/main')
+  assert.equal(git(workspace, 'rev-parse', '@{u}'), git(replacement, 'rev-parse', 'main'))
+  console.log('PASS origin and upstream, copy, cancel and confirmed restore')
   console.log(
     'PASS My Space sync page: offline retry, history, entry points, failed and successful switch',
   )

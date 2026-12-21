@@ -1,0 +1,1770 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>CCLink Studio · 日常同步交互原型</title>
+    <style>
+      :root {
+        --bg0: #141519;
+        --bg1: #181a20;
+        --bg2: #1e2128;
+        --bg3: #252932;
+        --bgH: #2a2f3a;
+        --bd: #2b303b;
+        --bd2: #383f4e;
+        --t1: #e6eaf2;
+        --t2: #9aa3b2;
+        --t3: #6b7384;
+        --blue: #4c8bf5;
+        --blueBg: rgba(76, 139, 245, 0.14);
+        --ok: #3fb950;
+        --okBg: rgba(63, 185, 80, 0.12);
+        --warn: #e5a93c;
+        --warnBg: rgba(229, 169, 60, 0.12);
+        --warnBd: rgba(229, 169, 60, 0.36);
+        --mono: 'SF Mono', Menlo, Consolas, monospace;
+        --sans:
+          -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+          sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html,
+      body {
+        height: 100%;
+        background: var(--bg0);
+        color: var(--t1);
+        font: 12.5px/1.5 var(--sans);
+        overflow: hidden;
+        -webkit-font-smoothing: antialiased;
+      }
+      button,
+      input,
+      textarea {
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: none;
+        outline: none;
+      }
+      button {
+        cursor: pointer;
+      }
+      .app {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+      }
+      .top {
+        height: 36px;
+        background: var(--bg0);
+        border-bottom: 1px solid var(--bd);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 12px;
+        user-select: none;
+        gap: 12px;
+      }
+      .tl,
+      .tr {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .dots {
+        display: flex;
+        gap: 6px;
+        margin-right: 6px;
+      }
+      .dots i {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        display: block;
+        background: #333842;
+      }
+      .ws-wrap {
+        position: relative;
+      }
+      .ws-btn {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 9px;
+        border-radius: 6px;
+        background: var(--bg2);
+        border: 1px solid var(--bd);
+        font-weight: 500;
+        font-size: 12px;
+      }
+      .ws-btn:hover {
+        background: var(--bg3);
+        border-color: var(--bd2);
+      }
+      .ws-menu {
+        position: absolute;
+        top: 32px;
+        left: 0;
+        width: 236px;
+        background: var(--bg2);
+        border: 1px solid var(--bd2);
+        border-radius: 8px;
+        padding: 4px;
+        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+        z-index: 30;
+        display: none;
+      }
+      .ws-menu.open {
+        display: block;
+      }
+      .ws-item {
+        width: 100%;
+        text-align: left;
+        padding: 7px 9px;
+        border-radius: 6px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .ws-item:hover,
+      .ws-item.on {
+        background: var(--bgH);
+      }
+      .ws-sub {
+        font-size: 11px;
+        color: var(--t3);
+      }
+      .crumb {
+        color: var(--t3);
+        font-size: 12px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .crumb b {
+        color: var(--t2);
+        font-weight: 500;
+      }
+      .icon-btn {
+        padding: 4px 8px;
+        border-radius: 5px;
+        color: var(--t2);
+        font-size: 11.5px;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+      .icon-btn:hover,
+      .icon-btn.on {
+        background: var(--bg3);
+        color: var(--t1);
+      }
+      .main {
+        flex: 1;
+        display: flex;
+        min-height: 0;
+      }
+      .act {
+        width: 44px;
+        background: var(--bg0);
+        border-right: 1px solid var(--bd);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 8px 0;
+        gap: 6px;
+      }
+      .act-btn {
+        width: 32px;
+        height: 32px;
+        border-radius: 7px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--t3);
+        position: relative;
+      }
+      .act-btn:hover {
+        color: var(--t1);
+        background: var(--bg2);
+      }
+      .act-btn.on {
+        color: var(--t1);
+        background: var(--bg3);
+      }
+      .act-btn.on::before {
+        content: '';
+        position: absolute;
+        left: -6px;
+        top: 7px;
+        bottom: 7px;
+        width: 2px;
+        background: var(--blue);
+        border-radius: 2px;
+      }
+      .badge-dot {
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        border: 1.5px solid var(--bg0);
+      }
+      .side {
+        width: 300px;
+        background: var(--bg1);
+        border-right: 1px solid var(--bd);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      .side-hd {
+        height: 34px;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--bd);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11.5px;
+        color: var(--t2);
+        font-weight: 600;
+        letter-spacing: 0.2px;
+      }
+      .side-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 10px;
+      }
+      .file-item {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 8px;
+        border-radius: 6px;
+        color: var(--t2);
+        text-align: left;
+        margin-bottom: 2px;
+      }
+      .file-item:hover {
+        background: var(--bg2);
+        color: var(--t1);
+      }
+      .file-item.on {
+        background: var(--bg3);
+        color: var(--t1);
+      }
+      .f-left {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+      }
+      .f-name {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .f-tag {
+        font-size: 10.5px;
+        color: var(--warn);
+        flex-shrink: 0;
+      }
+      .sec {
+        background: var(--bg2);
+        border: 1px solid var(--bd);
+        border-radius: 8px;
+        padding: 10px;
+        margin-bottom: 9px;
+      }
+      .sec-hd {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 7px;
+      }
+      .sec-title {
+        font-size: 11.5px;
+        color: var(--t2);
+        font-weight: 600;
+      }
+      .st-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-weight: 600;
+        font-size: 13px;
+        margin-bottom: 4px;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+      .dot.ok {
+        background: var(--ok);
+      }
+      .dot.warn {
+        background: var(--warn);
+      }
+      .muted {
+        color: var(--t3);
+        font-size: 11.5px;
+        line-height: 1.45;
+      }
+      .btn {
+        padding: 5px 10px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        transition: 0.12s;
+      }
+      .btn-pri {
+        background: var(--blue);
+        color: #fff;
+      }
+      .btn-pri:hover:not(:disabled) {
+        filter: brightness(1.08);
+      }
+      .btn-sec {
+        background: var(--bg3);
+        color: var(--t1);
+        border: 1px solid var(--bd2);
+      }
+      .btn-sec:hover:not(:disabled) {
+        background: var(--bgH);
+      }
+      .btn-warn {
+        background: var(--warnBg);
+        color: var(--warn);
+        border: 1px solid var(--warnBd);
+      }
+      .btn-warn:hover {
+        background: rgba(229, 169, 60, 0.2);
+      }
+      .btn-link {
+        color: var(--blue);
+        font-size: 11.5px;
+        padding: 2px 4px;
+        border-radius: 4px;
+      }
+      .btn-link:hover {
+        background: var(--blueBg);
+      }
+      .btn:disabled {
+        opacity: 0.42;
+        cursor: not-allowed;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .url-box {
+        background: var(--bg0);
+        border: 1px solid var(--bd);
+        border-radius: 6px;
+        padding: 7px 8px;
+        font: 11.5px/1.45 var(--mono);
+        color: var(--t1);
+        overflow-wrap: anywhere;
+        margin-bottom: 7px;
+      }
+      .guard {
+        background: var(--warnBg);
+        border: 1px solid var(--warnBd);
+        border-radius: 7px;
+        padding: 9px;
+        margin-top: 6px;
+      }
+      .guard-t {
+        color: var(--warn);
+        font-weight: 600;
+        font-size: 12px;
+        margin-bottom: 4px;
+      }
+      .diff-k {
+        font-size: 10.5px;
+        color: var(--t3);
+        margin-top: 6px;
+      }
+      .diff-v {
+        font: 11px/1.4 var(--mono);
+        color: var(--t1);
+        background: rgba(0, 0, 0, 0.28);
+        padding: 4px 6px;
+        border-radius: 4px;
+        overflow-wrap: anywhere;
+        margin-top: 2px;
+      }
+      .diff-v.new {
+        color: #ffd27d;
+        border: 1px solid rgba(229, 169, 60, 0.3);
+      }
+      .scope-list {
+        margin-top: 6px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .scope-item {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 11.5px;
+        color: var(--t2);
+        padding: 3px 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+      }
+      .scope-item:last-child {
+        border: none;
+      }
+      .pill {
+        font-size: 10.5px;
+        padding: 1px 6px;
+        border-radius: 10px;
+      }
+      .pill.ok {
+        background: var(--okBg);
+        color: var(--ok);
+      }
+      .pill.warn {
+        background: var(--warnBg);
+        color: var(--warn);
+      }
+      .log-item {
+        padding: 5px 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+        font-size: 11.5px;
+      }
+      .log-item:last-child {
+        border: none;
+      }
+      .log-time {
+        font: 10.5px var(--mono);
+        color: var(--t3);
+        margin-right: 6px;
+      }
+      .inp {
+        width: 100%;
+        background: var(--bg0);
+        border: 1px solid var(--bd2);
+        border-radius: 6px;
+        padding: 6px 8px;
+        font: 11.5px var(--mono);
+        color: var(--t1);
+      }
+      .inp:focus {
+        border-color: var(--blue);
+      }
+      .center {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        background: var(--bg2);
+      }
+      .tabs {
+        height: 34px;
+        background: var(--bg1);
+        border-bottom: 1px solid var(--bd);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 10px 0 0;
+      }
+      .tab-list {
+        display: flex;
+        height: 100%;
+        overflow-x: auto;
+      }
+      .tab {
+        height: 100%;
+        padding: 0 12px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: var(--t3);
+        border-right: 1px solid var(--bd);
+        background: var(--bg1);
+      }
+      .tab.on {
+        background: var(--bg2);
+        color: var(--t1);
+        box-shadow: inset 0 2px 0 var(--blue);
+      }
+      .save-hint {
+        font-size: 11px;
+        color: var(--t3);
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        white-space: nowrap;
+      }
+      .editor-wrap {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        padding: 18px 26px 12px;
+      }
+      .ed-meta {
+        font-size: 11.5px;
+        color: var(--t3);
+        margin-bottom: 10px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .ed-area {
+        flex: 1;
+        width: 100%;
+        resize: none;
+        font: 14px/1.75 var(--sans);
+        color: var(--t1);
+        background: transparent;
+        border: none;
+        overflow-y: auto;
+      }
+      .term {
+        height: 142px;
+        background: #121418;
+        border-top: 1px solid var(--bd);
+        display: none;
+        flex-direction: column;
+      }
+      .term.open {
+        display: flex;
+      }
+      .term-hd {
+        height: 26px;
+        padding: 0 10px;
+        border-bottom: 1px solid var(--bd);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11px;
+        color: var(--t2);
+      }
+      .term-out {
+        flex: 1;
+        overflow-y: auto;
+        padding: 7px 10px;
+        font: 11.5px/1.5 var(--mono);
+        color: #c7d0df;
+        white-space: pre-wrap;
+      }
+      .term-in {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-top: 1px solid #20242c;
+        font: 11.5px var(--mono);
+      }
+      .term-in span {
+        color: var(--ok);
+      }
+      .term-in input {
+        flex: 1;
+        font: 11.5px var(--mono);
+      }
+      .chat {
+        width: 320px;
+        background: var(--bg1);
+        border-left: 1px solid var(--bd);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      .chat.hide {
+        display: none;
+      }
+      .chat-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .msg {
+        max-width: 94%;
+        padding: 8px 10px;
+        border-radius: 8px;
+        font-size: 12.5px;
+        line-height: 1.55;
+      }
+      .msg.u {
+        align-self: flex-end;
+        background: var(--blueBg);
+        border: 1px solid rgba(76, 139, 245, 0.28);
+        color: var(--t1);
+      }
+      .msg.a {
+        align-self: flex-start;
+        background: var(--bg2);
+        border: 1px solid var(--bd);
+        color: var(--t1);
+      }
+      .msg-card {
+        margin-top: 8px;
+        background: var(--bg0);
+        border: 1px solid var(--bd2);
+        border-radius: 6px;
+        padding: 8px;
+      }
+      .msg-card .url {
+        font: 11.5px/1.4 var(--mono);
+        color: #c8dcff;
+        overflow-wrap: anywhere;
+        margin-bottom: 7px;
+      }
+      .chips {
+        padding: 6px 10px 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+      .chip {
+        font-size: 11.5px;
+        padding: 4px 8px;
+        border-radius: 12px;
+        background: var(--bg2);
+        border: 1px solid var(--bd);
+        color: var(--t2);
+      }
+      .chip:hover {
+        border-color: var(--blue);
+        color: var(--t1);
+        background: var(--blueBg);
+      }
+      .chat-foot {
+        padding: 8px 10px 10px;
+        display: flex;
+        gap: 6px;
+      }
+      .chat-inp {
+        flex: 1;
+        background: var(--bg2);
+        border: 1px solid var(--bd2);
+        border-radius: 7px;
+        padding: 7px 9px;
+        font-size: 12px;
+      }
+      .chat-inp:focus {
+        border-color: var(--blue);
+      }
+      .status {
+        height: 26px;
+        background: var(--bg0);
+        border-top: 1px solid var(--bd);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 10px;
+        font-size: 11.5px;
+        color: var(--t2);
+        user-select: none;
+      }
+      .st-l,
+      .st-r {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .st-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 2px 8px;
+        border-radius: 4px;
+        font-size: 11.5px;
+      }
+      .st-pill:hover {
+        background: var(--bg2);
+      }
+      .st-pill.warn {
+        color: var(--warn);
+        background: var(--warnBg);
+      }
+      .st-pill.ok {
+        color: var(--t2);
+      }
+      .toast {
+        position: fixed;
+        bottom: 38px;
+        left: 50%;
+        transform: translateX(-50%) translateY(8px);
+        background: #252a34;
+        border: 1px solid var(--bd2);
+        color: var(--t1);
+        padding: 6px 12px;
+        border-radius: 7px;
+        font-size: 12px;
+        opacity: 0;
+        pointer-events: none;
+        transition: 0.18s;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        z-index: 50;
+      }
+      .toast.show {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+      }
+      ::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #2d3340;
+        border-radius: 3px;
+      }
+      dialog {
+        border-radius: 10px;
+        color: var(--t1);
+        background: var(--bg2);
+        border: 1px solid var(--bd2);
+        padding: 22px;
+        max-width: min(420px, 95vw);
+        font-size: 14px;
+      }
+      dialog::backdrop {
+        background: #0009;
+      }
+      dialog .url-box {
+        margin: 16px 0;
+      }
+      dialog .row {
+        justify-content: flex-end;
+        margin-top: 16px;
+      }
+      :root {
+        --t3: #959fb2;
+        --blue: #2477cb;
+        --bg2: #1e2025;
+        --bg1: #191b20;
+      }
+      .brand {
+        font-size: 13px;
+        padding-right: 6px;
+      }
+      .chat {
+        width: clamp(335px, 31vw, 475px);
+      }
+      .chat-body {
+        padding: 18px 14px;
+      }
+      .msg {
+        font-size: 14px;
+      }
+      .msg-card .url {
+        font-size: 13px;
+      }
+      .btn-link {
+        color: #7bbaff;
+      }
+      .top {
+        height: 44px;
+      }
+      .status {
+        height: 28px;
+      }
+      .tabs {
+        height: 38px;
+      }
+      .tab {
+        white-space: nowrap;
+      }
+      .tab-list {
+        min-width: 0;
+      }
+      .ed-area {
+        font-size: 16px;
+        line-height: 1.9;
+      }
+      .ed-meta {
+        margin-bottom: 20px;
+      }
+      .editor-wrap {
+        padding: 22px 30px;
+      }
+      .ed-area:focus {
+        outline: none;
+      }
+      .save-hint {
+        margin-left: 8px;
+      }
+      .chat-inp {
+        min-width: 0;
+      }
+      button:focus-visible {
+        outline: 2px solid #74b6f5;
+      }
+      @media (max-width: 1100px) {
+        .side {
+          width: 235px;
+        }
+        .editor-wrap {
+          padding: 16px;
+        }
+        .ed-area {
+          font-size: 14px;
+        }
+        .crumb {
+          display: none;
+        }
+        .save-hint {
+          display: none;
+        }
+      }
+      @media (max-width: 890px) {
+        .main {
+          flex-wrap: wrap;
+          overflow: auto;
+        }
+        .act,
+        .side,
+        .center {
+          height: 55vh;
+        }
+        .chat {
+          height: calc(45vh - 72px);
+          width: 100%;
+          min-height: 300px;
+        }
+        .chat-body {
+          min-height: 150px;
+        }
+        .st-r,
+        .brand {
+          display: none;
+        }
+      }
+      @media (max-width: 600px) {
+        .side {
+          width: calc(100% - 44px);
+          height: auto;
+          max-height: 340px;
+        }
+        .act {
+          height: 140px;
+        }
+        .center {
+          min-width: 100%;
+          height: 350px;
+        }
+        .chat {
+          height: 400px;
+        }
+        .tl,
+        .tr {
+          gap: 1px;
+        }
+        .top {
+          padding: 0 6px;
+        }
+        .st-l {
+          gap: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <dialog id="review">
+      <form method="dialog">
+        <b>确认同步到这个仓库？</b>
+        <div class="url-box" id="target"></div>
+        <p>
+          确认后，<span id="scope"></span>会与这个仓库双向同步。本地和仓库中的修改都可能传到另一端。
+        </p>
+        <p class="muted">模拟检查通过 · 私有仓库，历史同源</p>
+        <div class="row">
+          <button class="btn btn-sec" value="no" autofocus>取消</button
+          ><button class="btn btn-pri" value="yes">确认并同步</button>
+        </div>
+      </form>
+    </dialog>
+    <div class="app">
+      <header class="top">
+        <div class="tl">
+          <b class="brand">CCLink Studio</b>
+          <div class="ws-wrap">
+            <button class="ws-btn" id="wsBtn"></button>
+            <div class="ws-menu" id="wsMenu"></div>
+          </div>
+          <div class="crumb" id="crumb"></div>
+        </div>
+        <div class="tr">
+          <button class="icon-btn" id="termToggle">终端</button>
+          <button class="icon-btn on" id="chatToggle">空间助手</button>
+        </div>
+      </header>
+
+      <div class="main">
+        <nav class="act">
+          <button class="act-btn on" id="actFiles" title="文件">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+            >
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            </svg>
+          </button>
+          <button class="act-btn" id="actSync" title="同步">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+            >
+              <path
+                d="M21 12a9 9 0 0 0-15.5-6.3L3 8m0-5v5h5M3 12a9 9 0 0 0 15.5 6.3L21 16m0 5v-5h-5"
+              />
+            </svg>
+            <span class="badge-dot" id="syncDot" style="display: none"></span>
+          </button>
+        </nav>
+
+        <aside class="side">
+          <div class="side-hd" id="sideHd"></div>
+          <div class="side-body" id="sideBody"></div>
+        </aside>
+
+        <section class="center">
+          <div class="tabs">
+            <div class="tab-list" id="tabList"></div>
+            <div class="save-hint" id="saveHint"></div>
+          </div>
+          <div class="editor-wrap">
+            <div class="ed-meta" id="edMeta"></div>
+            <textarea class="ed-area" id="editor" spellcheck="false"></textarea>
+          </div>
+          <div class="term" id="termBox">
+            <div class="term-hd">
+              <span id="termTitle">终端</span>
+              <button class="btn-link" id="termClose">关闭</button>
+            </div>
+            <div class="term-out" id="termOut"></div>
+            <div class="term-in">
+              <span id="termPrompt"></span>
+              <input id="termInp" placeholder="试试输入 git remote -v 或 git status" />
+            </div>
+          </div>
+        </section>
+
+        <aside class="chat" id="chatPane">
+          <div class="side-hd">
+            <span>空间助手</span>
+            <span class="ws-sub" id="chatSpaceTag"></span>
+          </div>
+          <div class="chat-body" id="chatBody"></div>
+          <div class="chips" id="chatChips"></div>
+          <div class="chat-foot">
+            <input class="chat-inp" id="chatInp" placeholder="询问当前空间的同步情况…" />
+            <button class="btn btn-pri" id="chatSend">发送</button>
+          </div>
+        </aside>
+      </div>
+
+      <footer class="status">
+        <div class="st-l">
+          <button class="st-pill" id="stSync"></button>
+          <button class="btn-link" id="stQuickSync" style="display: none">立即同步</button>
+        </div>
+        <div class="st-r">
+          <span id="stWords"></span>
+          <span>离线原型 · 所有操作均为模拟，刷新后重置</span>
+        </div>
+      </footer>
+    </div>
+    <div class="toast" id="toast"></div>
+
+    <script>
+      const S = {
+        wsId: 'space',
+        side: 'files',
+        chatOpen: true,
+        termOpen: false,
+        wsMenu: false,
+        manageOpen: false,
+
+        ws: {
+          space: {
+            id: 'space',
+            name: '我的空间',
+            path: '~/Spaces/my-space',
+            remoteUrl: 'https://github.com/example/my-space.git',
+            detectedUrl: 'https://github.com/example/my-space.git',
+            lastSynced: '18:12',
+            activeFile: 'f1',
+            files: [
+              {
+                id: 'f1',
+                name: '2026-12-21-周一随记.md',
+                dirty: false,
+                savedAt: '18:12',
+                content:
+                  '# 12月21日 周一随记\n\n## 今日完成\n- 整理完年底阅读清单，删掉 4 本不再想读的书。\n- 核对下周家庭出行的车次与酒店信息。\n\n## 下周关注\n- 周二上午把 Q4 个人计划收尾，确认明年一季度主题。\n- 保持每天睡前 15 分钟写几行复盘，不追求长篇大论。',
+              },
+              {
+                id: 'f2',
+                name: 'Q4-个人计划.md',
+                dirty: false,
+                savedAt: '17:40',
+                content:
+                  '# 2026 Q4 个人计划\n\n1. 跑步累计 120 公里（已完成 108 公里）\n2. 整理常用笔记模板，保持目录不超过三层\n3. 年底前把旧照片按年份归档完毕',
+              },
+              {
+                id: 'f3',
+                name: '阅读摘录.md',
+                dirty: false,
+                savedAt: '昨日',
+                content: '# 阅读摘录\n\n> 好的工具在顺手时应当隐身，只在需要确认风险时清楚开口。',
+              },
+            ],
+            logs: [
+              { t: '18:12', msg: '已上传 1 个文件至远端仓库' },
+              { t: '17:40', msg: '已上传 2 个文件至远端仓库' },
+              { t: '昨日', msg: '检查完成，本地与远端一致' },
+            ],
+            msgs: [{ r: 'a', text: '今天的日记已保存在本机。' }],
+            term: ['已打开「我的空间」目录，可直接使用标准 Git 命令（试试 git remote -v）。'],
+          },
+          company: {
+            id: 'company',
+            name: '我的公司',
+            path: '~/Work/xingchen-docs',
+            remoteUrl: 'https://github.com/example/company-docs.git',
+            detectedUrl: 'https://github.com/example/company-handbook-v2.git',
+            lastSynced: '16:05',
+            activeFile: 'c1',
+            files: [
+              {
+                id: 'c1',
+                name: '团队周会纪要.md',
+                dirty: true,
+                savedAt: '18:19',
+                content:
+                  '# 第 51 周团队周会纪要\n\n## 结论\n- 新版交付节奏提前到周三下午评审。\n- 知识库仓库地址已由运维迁移至 company-handbook-v2，各成员确认后再继续推送。\n\n## 待办\n- 林默：补齐接口变更说明并确认同步目标',
+              },
+              {
+                id: 'c2',
+                name: '产品节奏表.md',
+                dirty: false,
+                savedAt: '16:05',
+                content:
+                  '# 2027 Q1 产品节奏\n\n- 1月：桌面端稳定性与同步体验收敛\n- 2月：搜索召回优化与模板整理',
+              },
+            ],
+            logs: [
+              { t: '18:20', msg: '仓库地址变化，暂停同步' },
+              { t: '18:19', msg: '本地保存 团队周会纪要.md（仅本机）' },
+              { t: '16:05', msg: '已上传 1 个文件至远端仓库' },
+            ],
+            msgs: [
+              {
+                r: 'a',
+                text: '当前在「我的公司」。注意：检测到本目录的 Git 远端地址发生了变化，已暂停上传以免传错仓库；你在本地继续编辑和保存不受影响。',
+              },
+            ],
+            term: ['已打开「我的公司」目录。可输入 git remote -v 查看Git 当前地址。'],
+          },
+        },
+      }
+
+      S.ws.project = {
+        id: 'project',
+        name: '设计项目',
+        path: '~/Projects/design',
+        remoteUrl: 'https://github.com/example/design.git',
+        detectedUrl: 'https://github.com/example/design.git',
+        lastSynced: '17:52',
+        activeFile: 'p1',
+        files: [
+          {
+            id: 'p1',
+            name: '访谈提纲.md',
+            dirty: true,
+            savedAt: '18:17',
+            content:
+              '# 访谈提纲\n\n1. 最近一次换电脑工作是什么时候？\n2. 当时怎么确认上一台电脑的内容已经同步？',
+          },
+        ],
+        logs: [{ t: '17:52', msg: '收到 1 项改动' }],
+        msgs: [],
+        term: [],
+      }
+      const $ = (id) => document.getElementById(id)
+      const esc = (s) =>
+        String(s).replace(
+          /[&<>"']/g,
+          (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m],
+        )
+      const nowHM = () => {
+        const d = new Date()
+        return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
+      }
+      const curWs = () => S.ws[S.wsId]
+      const curFile = () => {
+        const w = curWs()
+        return w.files.find((f) => f.id === w.activeFile) || w.files[0]
+      }
+      const isChanged = (w) => w.remoteUrl.trim() !== w.detectedUrl.trim()
+      const dirtyFiles = (w) => w.files.filter((f) => f.dirty)
+
+      let toastT
+      function toast(msg) {
+        const el = $('toast')
+        el.textContent = msg
+        el.classList.add('show')
+        clearTimeout(toastT)
+        toastT = setTimeout(() => el.classList.remove('show'), 2200)
+      }
+      async function copyText(txt) {
+        try {
+          await navigator.clipboard.writeText(txt)
+          toast('已复制 Git 地址')
+        } catch {
+          toast('请选中地址手动复制')
+        }
+      }
+      const validUrl = (url) =>
+        /^https:\/\/github[.]com\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+$/.test(url)
+      function review(w, url) {
+        if (!validUrl(url)) {
+          toast('演示中请使用不含凭证的 GitHub HTTPS 仓库地址')
+          return
+        }
+        if (w.syncing) {
+          toast('请等待本轮同步结束')
+          return
+        }
+        const dialog = $('review'),
+          prev = w.detectedUrl
+        $('target').textContent = url
+        $('scope').textContent =
+          w.id === 'space'
+            ? '日记、计划和共享设置'
+            : w.id === 'company'
+              ? '公司共享记录、原件和项目文件'
+              : '项目文件和共享设置'
+        dialog.returnValue = ''
+        dialog.onclose = () => {
+          if (dialog.returnValue !== 'yes' || prev !== w.detectedUrl || w !== curWs()) return
+          w.detectedUrl = w.remoteUrl = url
+          S.manageOpen = false
+          w.logs.unshift({ t: nowHM(), msg: '已确认同步位置，正在重新核对内容' })
+          w.lastSynced = '尚未核对'
+          triggerSync()
+        }
+        dialog.showModal()
+      }
+      function renderTop() {
+        const w = curWs(),
+          f = curFile()
+        $('wsBtn').innerHTML =
+          `<span>${esc(w.name)}</span><span style="color:var(--t3);font-size:10px">▾</span>`
+        $('wsMenu').className = 'ws-menu' + (S.wsMenu ? ' open' : '')
+        $('wsMenu').innerHTML = Object.values(S.ws)
+          .map((item) => {
+            const ch = isChanged(item),
+              dc = dirtyFiles(item).length
+            const sub = item.syncing
+              ? '核对中'
+              : ch
+                ? '地址变更 · 已暂停'
+                : dc
+                  ? `${dc} 项待上传`
+                  : `已同步 ${item.lastSynced}`
+            return `<button class="ws-item ${item.id === w.id ? 'on' : ''}" data-ws="${item.id}">
+      <div><div>${esc(item.name)}</div><div class="ws-sub">${esc(item.path)}</div></div>
+      <span class="pill ${ch || dc ? 'warn' : 'ok'}">${sub}</span>
+    </button>`
+          })
+          .join('')
+        $('crumb').innerHTML = `<span>/</span><b>${esc(f.name)}</b>`
+        $('termToggle').className = 'icon-btn' + (S.termOpen ? ' on' : '')
+        $('chatToggle').className = 'icon-btn' + (S.chatOpen ? ' on' : '')
+      }
+
+      function renderSide() {
+        const w = curWs(),
+          ch = isChanged(w),
+          dc = dirtyFiles(w).length
+        $('actFiles').className = 'act-btn' + (S.side === 'files' ? ' on' : '')
+        $('actSync').className = 'act-btn' + (S.side === 'sync' ? ' on' : '')
+        const dot = $('syncDot')
+        if (ch || dc) {
+          dot.style.display = 'block'
+          dot.style.background = 'var(--warn)'
+        } else {
+          dot.style.display = 'none'
+        }
+
+        if (S.side === 'files') {
+          $('sideHd').innerHTML =
+            `<span>${esc(w.name)} · 文件</span><button class="btn-link" id="newNoteBtn">+ 新建</button>`
+          $('sideBody').innerHTML =
+            w.files
+              .map(
+                (f) => `
+      <button class="file-item ${f.id === w.activeFile ? 'on' : ''}" data-fid="${f.id}">
+        <span class="f-left">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+          <span class="f-name">${esc(f.name)}</span>
+        </span>
+        ${f.dirty ? '<span class="f-tag">仅本机</span>' : ''}
+      </button>`,
+              )
+              .join('') + `<div class="muted" style="padding:10px 8px 0"></div>`
+        } else {
+          $('sideHd').innerHTML =
+            `<span>同步 · ${esc(w.name)}</span><span class="ws-sub">${ch ? '待确认' : dc ? `${dc} 项待上传` : '正常'}</span>`
+          let stHtml = ''
+          if (ch) {
+            stHtml = `<div class="st-row"><span class="dot warn"></span>同步已暂停</div>
+        <div class="muted" style="margin-bottom:8px">仓库地址已变化。确认前，新改动只保存在本机。</div>
+        `
+          } else if (w.syncing) {
+            stHtml = `<div class="st-row"><span class="dot warn"></span>正在同步…</div>
+        <div class="muted" style="margin-bottom:8px">正在核对本机和仓库的内容。</div>
+        <button class="btn btn-pri" disabled style="width:100%">同步中…</button>`
+          } else if (dc) {
+            stHtml = `<div class="st-row"><span class="dot warn"></span>本地已保存，${dc} 项待上传</div>
+        <div class="muted" style="margin-bottom:8px">改动当前仅保存在本机，点击下方按钮上传至远端仓库。</div>
+        <button class="btn btn-pri" id="doSyncBtn" style="width:100%">立即同步（上传 ${dc} 项）</button>`
+          } else {
+            stHtml = `<div class="st-row"><span class="dot ok"></span>已同步</div>
+        <div class="muted" style="margin-bottom:8px">上次同步 · ${esc(w.lastSynced)}。本机没有待上传内容。</div>
+        <button class="btn btn-sec" id="doSyncBtn" style="width:100%">立即同步</button>`
+          }
+
+          const locBody = ch
+            ? `
+      <div class="guard">
+        <div class="guard-t">要同步到哪个仓库？</div>
+
+        <div class="diff-k">原同步位置</div>
+        <div class="diff-v">${esc(w.remoteUrl)}</div>
+        <div class="diff-k">Git 当前地址</div>
+        <div class="diff-v new">${esc(w.detectedUrl)}</div>
+        <div class="row" style="margin-top:9px">
+          <button class="btn btn-warn" id="useNewUrl" style="flex:1">使用新地址…</button>
+          <button class="btn btn-sec" id="keepOldUrl" style="flex:1">恢复原地址…</button>
+        </div>
+      </div>`
+            : S.manageOpen
+              ? `
+      <div class="muted" style="margin-bottom:6px">输入新仓库地址。确认前仍保留原有位置。</div>
+      <input class="inp" id="urlEditInp" value="${esc(w.remoteUrl)}">
+      <div class="row" style="margin-top:7px">
+        <button class="btn btn-pri" id="applyUrlBtn">核对新地址…</button>
+        <button class="btn btn-sec" id="cancelUrlBtn">取消</button>
+      </div>`
+              : `
+      <div class="url-box">${esc(w.remoteUrl).replace('github.com/', 'github.com/<wbr>')}</div>
+      <div class="row" style="justify-content:space-between">
+        <span class="muted">GitHub</span>
+        <button class="btn btn-sec" id="copyUrlBtn" style="padding:3px 8px;font-size:11.5px">复制地址</button>
+      </div>`
+
+          $('sideBody').innerHTML = `
+      <div class="sec"><div class="sec-hd"><span class="sec-title">状态</span></div>${stHtml}</div>
+      <div class="sec">
+        <div class="sec-hd"><span class="sec-title">同步范围</span><span class="muted">共 ${w.files.length} 个文件</span></div>
+        <div class="scope-list">${w.files
+          .map(
+            (f) => `
+          <div class="scope-item">
+            <span class="f-name" style="max-width:165px">${esc(f.name)}</span>
+            <span class="pill ${f.dirty || ch ? 'warn' : 'ok'}">${f.dirty ? '仅本机' : ch ? '上次已同步' : '已同步'}</span>
+          </div>`,
+          )
+          .join('')}
+        </div>
+      </div>
+      <div class="sec">
+        <div class="sec-hd">
+          <span class="sec-title">同步位置</span>
+          ${ch ? '<span class="pill warn">待确认</span>' : `<button class="btn-link" id="toggleManage">${S.manageOpen ? '收起' : '管理'}</button>`}
+        </div>
+        ${locBody}
+      </div>
+      <div class="sec">
+        <div class="sec-hd"><span class="sec-title">最近记录</span></div>
+        ${w.logs
+          .slice(0, 5)
+          .map(
+            (l) =>
+              `<div class="log-item"><span class="log-time">${esc(l.t)}</span><span>${esc(l.msg)}</span></div>`,
+          )
+          .join('')}
+      </div>`
+        }
+      }
+
+      function renderEditor(syncTextarea = true) {
+        const w = curWs(),
+          f = curFile()
+        $('tabList').innerHTML = w.files
+          .map(
+            (item) => `
+    <button class="tab ${item.id === f.id ? 'on' : ''}" data-fid="${item.id}">
+      <span>${esc(item.name)}</span>
+      ${item.dirty ? '<span class="dot warn" style="width:6px;height:6px"></span>' : ''}
+    </button>`,
+          )
+          .join('')
+        $('saveHint').innerHTML = f.dirty
+          ? `<span class="dot warn" style="width:6px;height:6px"></span><span>已保存在本机（${esc(f.savedAt)}）· 未上传</span>`
+          : `<span class="dot ok" style="width:6px;height:6px"></span><span>本机已保存</span>`
+        $('edMeta').innerHTML = `<span>${esc(w.path)}/${esc(f.name)}</span>`
+        if (syncTextarea) $('editor').value = f.content
+        $('stWords').textContent = `${f.content.replace(/\s/g, '').length} 字`
+      }
+
+      function renderStatus() {
+        const w = curWs(),
+          ch = isChanged(w),
+          dc = dirtyFiles(w).length
+        const st = $('stSync'),
+          q = $('stQuickSync')
+        if (ch) {
+          st.className = 'st-pill warn'
+          st.innerHTML = `<span class="dot warn"></span><span>同步暂停 · 核对仓库地址</span>`
+          q.style.display = 'none'
+        } else if (w.syncing) {
+          st.className = 'st-pill ok'
+          st.innerHTML = `<span class="dot warn"></span><span>正在同步…</span>`
+          q.style.display = 'none'
+        } else if (dc) {
+          st.className = 'st-pill warn'
+          st.innerHTML = `<span class="dot warn"></span><span>本机已保存 · ${dc} 项待上传</span>`
+          q.style.display = 'inline'
+        } else {
+          st.className = 'st-pill ok'
+          st.innerHTML = `<span class="dot ok"></span><span>已同步 · ${esc(w.lastSynced)}</span>`
+          q.style.display = 'none'
+        }
+      }
+
+      function renderChat() {
+        const w = curWs(),
+          ch = isChanged(w)
+        $('chatPane').className = 'chat' + (S.chatOpen ? '' : ' hide')
+        $('chatSpaceTag').textContent = w.name
+        $('chatBody').innerHTML = w.msgs
+          .map((m) => {
+            let card = ''
+            if (m.card === 'url' && (m.url !== w.remoteUrl || ch)) {
+              card = '<div class="muted">历史地址 · 请重新查询当前仓库。</div>'
+            } else if (m.card === 'url') {
+              card = `<div class="msg-card">
+        <div class="url">${esc(m.url)}</div>
+        <div class="row">
+          <button class="btn btn-pri" data-copy="${esc(m.url)}" style="padding:3px 9px;font-size:11.5px">复制地址</button>
+          <button class="btn btn-sec" data-gosync="1" style="padding:3px 9px;font-size:11.5px">查看同步位置</button>
+        </div>
+      </div>`
+            } else if (m.card === 'changed' && (!ch || w.detectedUrl !== m.newUrl)) {
+              card = '<div class="muted">这是之前的提醒，位置已变更。</div>'
+            } else if (m.card === 'changed') {
+              card = `<div class="msg-card" style="border-color:var(--warnBd)">
+        <div class="diff-k" style="margin-top:0">原同步地址</div>
+        <div class="diff-v">${esc(m.oldUrl)}</div>
+        <div class="diff-k">Git 当前地址</div>
+        <div class="diff-v new">${esc(m.newUrl)}</div>
+        <div class="row" style="margin-top:8px">
+          <button class="btn btn-warn" data-gosync="1" style="padding:3px 9px;font-size:11.5px">核对同步位置</button>
+
+        </div>
+      </div>`
+            }
+            return `<div class="msg ${m.r}"><div>${esc(m.text)}</div>${card}</div>`
+          })
+          .join('')
+        if (!w.msgs.length)
+          $('chatBody').textContent = '可以问我这个项目的 Git 地址或待上传的文件。'
+        $('chatBody').scrollTop = $('chatBody').scrollHeight
+
+        const chips = ch
+          ? ['查看 Git 地址', '为什么暂停上传了？', '现在本地改动会丢吗？']
+          : ['查看 Git 地址', '有哪些改动还没上传？', '上次什么时候同步的？']
+        $('chatChips').innerHTML = chips
+          .filter(
+            (x) =>
+              x !== '查看 Git 地址' ||
+              !w.msgs.some((m) => m.card === 'url' && m.url === w.remoteUrl && !ch),
+          )
+          .map((c) => `<button class="chip" data-ask="${esc(c)}">${esc(c)}</button>`)
+          .join('')
+      }
+
+      function renderTerm() {
+        const w = curWs()
+        $('termBox').className = 'term' + (S.termOpen ? ' open' : '')
+        $('termTitle').textContent = `终端 — ${w.path}`
+        $('termPrompt').textContent = `${w.name} $`
+        $('termOut').textContent = w.term.join('\n')
+        $('termOut').scrollTop = $('termOut').scrollHeight
+      }
+
+      function renderAll(syncTextarea = true) {
+        renderTop()
+        renderSide()
+        renderEditor(syncTextarea)
+        renderStatus()
+        renderChat()
+        renderTerm()
+      }
+
+      function triggerSync() {
+        const w = curWs()
+        if (isChanged(w) || w.syncing) return
+        const dc = dirtyFiles(w).length
+        const sent = new Map(w.files.map((f) => [f, f.content]))
+        w.syncing = true
+        S.manageOpen = false
+        renderAll(false)
+        setTimeout(() => {
+          const t = nowHM()
+          if (isChanged(w)) {
+            w.syncing = false
+            renderAll(false)
+            return
+          }
+          w.files.forEach((f) => {
+            if (sent.get(f) === f.content) f.dirty = false
+          })
+          w.lastSynced = t
+          w.logs.unshift({
+            t,
+            msg: dc ? `已上传 ${dc} 个文件至远端仓库` : '手动检查完成，与远端一致',
+          })
+          w.syncing = false
+          renderAll(false)
+          if (w === curWs()) toast(dc ? `已上传 ${dc} 个文件至远端仓库` : '已完成本轮核对')
+        }, 750)
+      }
+
+      function answerChat(q) {
+        const w = curWs(),
+          ch = isChanged(w),
+          df = dirtyFiles(w)
+        w.msgs.push({ r: 'u', text: q })
+        const low = q.toLowerCase()
+        if (w.syncing && !/git|地址|remote/.test(low))
+          w.msgs.push({ r: 'a', text: '正在核对仓库，完成后可以在底栏查看结果。' })
+        else if (
+          low.includes('git') ||
+          low.includes('地址') ||
+          low.includes('仓库') ||
+          low.includes('remote')
+        ) {
+          if (ch) {
+            w.msgs.push({
+              r: 'a',
+              text: `「${w.name}」的 Git 地址和上次同步的位置不同，已暂停同步。`,
+              card: 'changed',
+              oldUrl: w.remoteUrl,
+              newUrl: w.detectedUrl,
+            })
+          } else {
+            w.msgs.push({
+              r: 'a',
+              text: `「${w.name}」的 Git 仓库`,
+              card: 'url',
+              url: w.remoteUrl,
+            })
+          }
+        } else if (
+          low.includes('未上传') ||
+          low.includes('没上传') ||
+          low.includes('改动') ||
+          low.includes('待上传')
+        ) {
+          if (df.length) {
+            w.msgs.push({
+              r: 'a',
+              text: `当前有 ${df.length} 个文件仅保存在本机：${df.map((f) => f.name).join('、')}。${ch ? '因远端地址有变化，确认目标后才能上传。' : '你可以点击底栏或同步页的「立即同步」上传至远端。'}`,
+            })
+          } else {
+            w.msgs.push({
+              r: 'a',
+              text: `当前没有待上传改动，上次同步时间是 ${w.lastSynced}。`,
+            })
+          }
+        } else if (low.includes('丢') || low.includes('本地') || low.includes('离线')) {
+          w.msgs.push({
+            r: 'a',
+            text: '同步暂停时仍可在本机编辑和保存。恢复同步前，新改动仅保存在这台电脑上。',
+          })
+        } else if (
+          low.includes('暂停') ||
+          low.includes('状态') ||
+          low.includes('正常') ||
+          low.includes('同步')
+        ) {
+          if (ch) {
+            w.msgs.push({
+              r: 'a',
+              text: `「${w.name}」目前处于暂停上传状态，因为检测到仓库地址与此前同步目标不一致。请先核对并确认目标地址：`,
+              card: 'changed',
+              oldUrl: w.remoteUrl,
+              newUrl: w.detectedUrl,
+            })
+          } else {
+            w.msgs.push({
+              r: 'a',
+              text: `「${w.name}」同步正常。${df.length ? `当前有 ${df.length} 项本地已保存待上传，上次同步在 ${w.lastSynced}。` : `上次同步在 ${w.lastSynced}，暂无待上传文件。`}`,
+            })
+          }
+        } else {
+          w.msgs.push({
+            r: 'a',
+            text: `我已读取「${w.name}」的当前文件（${curFile().name}）与同步状态。如需查看本空间的 Git 地址、待上传改动或排查同步暂停，直接告诉我即可。`,
+          })
+        }
+        renderChat()
+      }
+
+      function runTermCmd(raw) {
+        const cmd = raw.trim()
+        if (!cmd) return
+        const w = curWs()
+        w.term.push(`${w.name} $ ${cmd}`)
+        if (
+          cmd.startsWith('git remote set-url origin ') &&
+          !validUrl(cmd.slice('git remote set-url origin '.length).trim())
+        ) {
+          w.term.pop()
+          toast('原型只接受不含凭证的 GitHub HTTPS 示例地址')
+          return
+        }
+        if (cmd === 'git remote get-url origin') {
+          w.term.push(w.detectedUrl)
+        } else if (cmd === 'git remote -v') {
+          w.term.push(`origin\t${w.detectedUrl} (fetch)`)
+          w.term.push(`origin\t${w.detectedUrl} (push)`)
+        } else if (cmd === 'git status') {
+          const df = dirtyFiles(w)
+          w.term.push(
+            df.length
+              ? `本地已修改（未上传）：\n  ` + df.map((f) => f.name).join('\n  ')
+              : '工作区干净，无待上传文件',
+          )
+        } else if (cmd.startsWith('git remote set-url origin ')) {
+          const next = cmd.slice('git remote set-url origin '.length).trim()
+          if (next) {
+            w.detectedUrl = next
+            if (isChanged(w)) {
+              w.logs.unshift({ t: nowHM(), msg: '仓库地址变化，暂停同步' })
+              toast('仓库地址变化，暂停同步')
+            }
+            w.term.push(`已更新本地仓库 origin 为 ${next}`)
+            renderAll(false)
+            return
+          }
+        } else if (cmd === 'clear') {
+          w.term = []
+        } else if (cmd === 'help') {
+          w.term.push(
+            '可用命令：git remote -v | git status | git remote set-url origin <新地址> | clear',
+          )
+        } else {
+          w.term.push(`未内置命令 "${cmd}"，输入 help 查看支持命令。`)
+        }
+        renderTerm()
+      }
+
+      $('wsBtn').onclick = (e) => {
+        e.stopPropagation()
+        S.wsMenu = !S.wsMenu
+        renderTop()
+      }
+      document.addEventListener('click', () => {
+        if (S.wsMenu) {
+          S.wsMenu = false
+          renderTop()
+        }
+      })
+      $('wsMenu').onclick = (e) => {
+        const b = e.target.closest('[data-ws]')
+        if (!b) return
+        const prev = curWs()
+        prev.draft = $('chatInp').value
+        prev.cmdDraft = $('termInp').value
+        S.wsId = b.dataset.ws
+        $('chatInp').value = curWs().draft || ''
+        $('termInp').value = curWs().cmdDraft || ''
+        $('toast').classList.remove('show')
+        S.wsMenu = false
+        S.manageOpen = false
+        renderAll(true)
+      }
+      $('actFiles').onclick = () => {
+        S.side = 'files'
+        renderSide()
+      }
+      $('actSync').onclick = () => {
+        S.side = 'sync'
+        renderSide()
+      }
+      $('stSync').onclick = () => {
+        S.side = 'sync'
+        renderSide()
+      }
+      $('stQuickSync').onclick = triggerSync
+      $('chatToggle').onclick = () => {
+        S.chatOpen = !S.chatOpen
+        renderTop()
+        renderChat()
+      }
+      $('termToggle').onclick = () => {
+        S.termOpen = !S.termOpen
+        renderTop()
+        renderTerm()
+        if (S.termOpen) $('termInp').focus()
+      }
+      $('termClose').onclick = () => {
+        S.termOpen = false
+        renderTop()
+        renderTerm()
+      }
+
+      $('editor').addEventListener('input', (e) => {
+        const w = curWs(),
+          f = curFile()
+        f.content = e.target.value
+        if (!f.dirty) {
+          f.dirty = true
+          w.logs.unshift({ t: nowHM(), msg: `本地保存 ${f.name}（仅本机）` })
+        }
+        f.savedAt = nowHM()
+        renderEditor(false)
+        renderSide()
+        renderStatus()
+        renderTop()
+      })
+
+      $('tabList').onclick = (e) => {
+        const b = e.target.closest('[data-fid]')
+        if (!b) return
+        curWs().activeFile = b.dataset.fid
+        renderAll(true)
+      }
+
+      $('sideHd').onclick = (e) => {
+        if (e.target.id === 'newNoteBtn') {
+          const w = curWs()
+          const id = 'n' + Date.now()
+          const name = `随手记-${w.files.length + 1}.md`
+          w.files.unshift({
+            id,
+            name,
+            dirty: true,
+            savedAt: nowHM(),
+            content: `# ${name.replace('.md', '')}\n\n`,
+          })
+          w.activeFile = id
+          w.logs.unshift({ t: nowHM(), msg: `新建并本地保存 ${name}（仅本机）` })
+          renderAll(true)
+          $('editor').focus()
+        }
+      }
+
+      $('sideBody').onclick = (e) => {
+        const w = curWs()
+        const fBtn = e.target.closest('[data-fid]')
+        if (fBtn) {
+          w.activeFile = fBtn.dataset.fid
+          renderAll(true)
+          return
+        }
+        const id = e.target.id
+        if (id === 'doSyncBtn') triggerSync()
+        else if (id === 'copyUrlBtn') copyText(w.remoteUrl)
+        else if (id === 'toggleManage') {
+          S.manageOpen = !S.manageOpen
+          renderSide()
+        } else if (id === 'cancelUrlBtn') {
+          S.manageOpen = false
+          renderSide()
+        } else if (id === 'applyUrlBtn') {
+          const v = ($('urlEditInp').value || '').trim()
+          if (!v) {
+            toast('请输入有效的 Git 地址')
+            return
+          }
+          if (v === w.remoteUrl) {
+            S.manageOpen = false
+            renderSide()
+            return
+          }
+          review(w, v)
+        } else if (id === 'useNewUrl') review(w, w.detectedUrl)
+        else if (id === 'keepOldUrl') review(w, w.remoteUrl)
+      }
+
+      $('chatBody').onclick = (e) => {
+        const cp = e.target.closest('[data-copy]')
+        if (cp) {
+          copyText(cp.dataset.copy)
+          return
+        }
+        if (e.target.closest('[data-gosync]')) {
+          S.side = 'sync'
+          renderSide()
+          $('sideBody').scrollTop = 0
+        }
+      }
+      $('chatChips').onclick = (e) => {
+        const c = e.target.closest('[data-ask]')
+        if (c) answerChat(c.dataset.ask)
+      }
+      function sendChat() {
+        const v = $('chatInp').value.trim()
+        if (!v) return
+        $('chatInp').value = ''
+        answerChat(v)
+      }
+      $('chatSend').onclick = sendChat
+      $('chatInp').onkeydown = (e) => {
+        if (e.key === 'Enter') sendChat()
+      }
+      $('termInp').onkeydown = (e) => {
+        if (e.key === 'Enter') {
+          const v = $('termInp').value
+          $('termInp').value = ''
+          runTermCmd(v)
+        }
+      }
+
+      S.ws.space.msgs = []
+      S.ws.company.msgs = []
+      answerChat('我们这个空间的 Git 地址是？')
+      renderAll(true)
+    </script>
+  </body>
+</html>

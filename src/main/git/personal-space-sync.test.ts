@@ -63,6 +63,7 @@ async function computer(home: string, name: string) {
   )
   const sections: Record<string, unknown> = {}
   const store = {
+    getActiveLocalWorkspace: () => ({ workspacePath: root }),
     listLocalWorkspaces: () => [{ workspacePath: root, projectId: 'p-' + name }],
     verifyLocalIdentity: async () => undefined,
     getFixedSpaces: () => ({ personal: { workspacePath: root, diaryRootConfirmed: true } }),
@@ -99,6 +100,143 @@ const sync = (mac: Awaited<ReturnType<typeof computer>>, extra: Record<string, u
   } as Parameters<GitWorkspaceService['transfer']>[0])
 
 describe('My Space on two Macs', { timeout: 60_000 }, () => {
+  it('restores the approved origin even when the content still needs a decision', async () => {
+    const { mini, pro, remote } = await twoMacs()
+    const file = '日记/恢复.md'
+    await mini.write(file, 'base\n')
+    await sync(mini, { url: remote })
+    await sync(pro, { url: remote })
+    await pro.write(file, 'remote change\n')
+    await sync(pro)
+    await mini.write(file, 'local change\n')
+    const bad = join(state.home, 'not-the-repo.git')
+    await git(mini.root, ['remote', 'set-url', 'origin', bad])
+    const paused = await sync(mini, {
+      trigger: 'manual',
+      url: remote,
+      confirmOrigin: { previous: remote, current: bad },
+    })
+    expect(paused.conflict).toBeTruthy()
+    expect((await mini.service.getPersonalSpaceSyncStatus(mini.root)).originIssue).toBeUndefined()
+    expect(await git(mini.root, ['remote', 'get-url', 'origin'])).toBe(remote)
+    expect(await readFile(join(mini.root, file), 'utf8')).toBe('local change\n')
+    expect(await git(remote, ['show', 'main:' + file])).toBe('remote change')
+    await sync(mini, {
+      trigger: 'manual',
+      feedback: '采用另一份的写法',
+      expectedHead: paused.head,
+      expectedTarget: paused.target,
+    })
+    expect(await readFile(join(mini.root, file), 'utf8')).toBe('remote change\n')
+    expect(await git(mini.root, ['rev-parse', '@{u}'])).toBe(
+      await git(remote, ['rev-parse', 'main']),
+    )
+  })
+
+  it('detects per-worktree push destinations before even verifying a saved account', async () => {
+    const { mini } = await twoMacs()
+    const run = (...args: string[]) => git(mini.root, args)
+    const url = 'https://github.com/example/diary.git'
+    const push = 'https://github.com/example/other.git'
+    await run('init', '--initial-branch=main')
+    await run('remote', 'add', 'origin', url)
+    await run('config', 'extensions.worktreeConfig', 'true')
+    await run('config', '--worktree', 'remote.origin.pushurl', push)
+    expect(await run('remote', 'get-url', '--push', 'origin')).toBe(push)
+    mini.sections['personal-diary-sync'] = { branch: 'main', remoteUrl: url }
+    const assertPrivateRepository = vi.fn(async () => {
+      throw Error('unexpected account access')
+    })
+    const service = new GitWorkspaceService(mini.store, { assertPrivateRepository })
+    await expect(sync({ ...mini, service }, { trigger: 'hourly' })).rejects.toThrow('上游')
+    expect(assertPrivateRepository).not.toHaveBeenCalled()
+  })
+
+  it('pauses before accessing a saved account if the registered origin changed', async () => {
+    const { mini } = await twoMacs()
+    const authorized = 'https://github.com/example/diary.git'
+    const other = 'https://github.com/example/other.git'
+    await git(mini.root, ['init', '--initial-branch=main'])
+    await git(mini.root, ['remote', 'add', 'origin', other])
+    mini.sections['personal-diary-sync'] = { branch: 'main', remoteUrl: authorized }
+    const assertPrivateRepository = vi.fn(async () => {
+      throw Error('unexpected account access')
+    })
+    const service = new GitWorkspaceService(mini.store, { assertPrivateRepository })
+    await expect(sync({ ...mini, service }, { trigger: 'hourly' })).rejects.toThrow('地址')
+    expect(assertPrivateRepository).not.toHaveBeenCalled()
+    expect(await git(mini.root, ['remote', 'get-url', 'origin'])).toBe(other)
+  })
+
+  it('upgrades a saved address only on sync and never silently restores a changed or removed origin', async () => {
+    const { mini, remote, remoteCommits } = await twoMacs()
+    expect(await mini.service.syncAddressContext(mini.root)).toContain('没有配置 Git origin')
+    await mini.write('日记/一.md', 'first')
+    await sync(mini, { url: remote })
+    const run = (...args: string[]) => git(mini.root, args)
+    const status = () => mini.service.getPersonalSpaceSyncStatus(mini.root)
+    const address = () => mini.service.syncAddressContext(mini.root)
+    const assertTracking = async () => {
+      expect(await run('remote', 'get-url', 'origin')).toBe(remote)
+      expect(await run('rev-parse', '@{u}')).toBe(await git(remote, ['rev-parse', 'main']))
+      expect(await run('rev-parse', 'HEAD')).toBe(await run('rev-parse', '@{u}'))
+    }
+    await assertTracking()
+    await run('remote', 'remove', 'origin')
+    delete (mini.sections['personal-diary-sync'] as { originRef?: string }).originRef
+    expect((await status()).paused).toBe(false)
+    expect(await address()).toContain(remote)
+    expect(await run('remote')).toBe('')
+    await sync(mini)
+    await assertTracking()
+    const other = join(state.home, 'other.git')
+    await git(state.home, ['init', '--bare', '--initial-branch=main', other])
+    await run('remote', 'set-url', 'origin', other)
+    await mini.write('日记/一.md', 'local only')
+    expect((await status()).originIssue).toMatchObject({ kind: 'changed', current: other })
+    expect(await address()).toContain(other)
+    await expect(sync(mini)).rejects.toThrow('地址')
+    expect(await remoteCommits()).toBe(1)
+    expect(await git(other, ['branch'])).toBe('')
+    const restore = {
+      trigger: 'manual',
+      url: remote,
+      confirmOrigin: { previous: remote, current: other },
+    }
+    await run('remote', 'remove', 'origin')
+    await expect(sync(mini, restore)).rejects.toThrow('变化')
+    await expect(sync(mini)).rejects.toThrow('移除')
+    expect((await status()).originIssue?.kind).toBe('removed')
+    await sync(mini, { ...restore, confirmOrigin: { previous: remote, current: '' } })
+    await assertTracking()
+    await run('remote', 'set-url', '--push', 'origin', other)
+    expect((await status()).originIssue?.kind).toBe('unsupported')
+    await expect(sync(mini)).rejects.toThrow('上游')
+    expect(await git(other, ['branch'])).toBe('')
+  })
+
+  it('previews and restores the verified upstream when the remote default branch changes', async () => {
+    const { mini, remote } = await twoMacs()
+    await mini.write('日记/一.md', 'before')
+    await sync(mini, { url: remote })
+    await git(remote, ['branch', 'archive', 'main'])
+    await git(remote, ['symbolic-ref', 'HEAD', 'refs/heads/archive'])
+    await mini.write('日记/一.md', 'after')
+    await sync(mini)
+    await git(mini.root, ['remote', 'remove', 'origin'])
+    const { ref, target } = await mini.service.previewDiaryRepository({ url: remote })
+    expect(ref).toBe('refs/heads/main')
+    expect(target).toBe(await git(remote, ['rev-parse', 'main']))
+    await sync(mini, {
+      url: remote,
+      trigger: 'manual',
+      confirmOrigin: { previous: remote, current: '' },
+      diaryPreview: { ref, target },
+    })
+    expect(await git(mini.root, ['rev-parse', '@{u}'])).toBe(target)
+    expect(await git(remote, ['rev-parse', 'archive'])).not.toBe(target)
+  })
+
   it('previews without binding, requires the reviewed tip, and disconnects without deleting content', async () => {
     const { remote, mini, pro, remoteCommits } = await twoMacs()
     const file = '日记/2026/12/1221_周一.md'
@@ -328,7 +466,11 @@ describe('My Space on two Macs', { timeout: 60_000 }, () => {
     const before = await remoteCommits()
     await sync(mini, { trigger: 'workspace-enter' })
     expect(await remoteCommits()).toBe(before + 1)
-    expect(await git(mini.root, ['worktree', 'list'])).not.toContain('studio-sync-')
+    const worktrees = (await git(mini.root, ['worktree', 'list', '--porcelain', '-z']))
+      .split('\0')
+      .filter((entry) => entry.startsWith('worktree '))
+    expect(worktrees).toEqual(['worktree ' + mini.root])
+    await expect(readdir(join(leftover, 'review'))).rejects.toMatchObject({ code: 'ENOENT' })
     const status = await mini.service.getPersonalSpaceSyncStatus(mini.root)
     expect(status.recoveredAt).toBeTruthy()
     expect(mini.sections[PERSONAL_SYNC_ROUND_SECTION]).not.toHaveProperty('round')

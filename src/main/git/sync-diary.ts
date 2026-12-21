@@ -1,3 +1,4 @@
+import { prepareSyncOrigin } from './sync-origin'
 import { inspectDiaryConflicts, applyDiaryFeedback } from './diary-conflict'
 import { mkdtemp, lstat, realpath, rm } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
@@ -139,8 +140,10 @@ export async function syncScoped(
   }
   let marked = false
   const beforeWrite = async () => {
+    await origin.check()
     if (!marked && ctx.beforeSyncWrite) {
       await ctx.beforeSyncWrite(url)
+      await origin.check()
       marked = true
     }
   }
@@ -150,6 +153,7 @@ export async function syncScoped(
   })
   if (metadata && !metadata.isDirectory()) throw Error(`请选择独立的${scope.noun}文件夹`)
   if (!metadata) {
+    if (ctx.savedSync?.originRef) throw Error('未能读取本机仓库，请检查空间目录。')
     if (await value(['rev-parse', '--show-toplevel'], dirname(root)).catch(() => ''))
       throw Error(`${scope.noun}文件夹位于另一个 Git 仓库内`)
     await git(['init', '--initial-branch=main'])
@@ -157,8 +161,10 @@ export async function syncScoped(
   if ((await realpath(await value(['rev-parse', '--show-toplevel']))) !== root)
     throw Error(`${scope.noun}文件夹发生变化`)
   const branch = await value(['symbolic-ref', '--short', 'HEAD'])
-  const configured = await value(['config', '--get', 'branch.' + branch + '.merge']).catch(() => '')
-  const { ref, target } = await diaryRemoteTip(git, url, branch, configured)
+  const origin = await prepareSyncOrigin(root, git, branch, url, input, ctx.savedSync)
+  // Follow the configured upstream branch if present, otherwise the remote default.
+  url = origin.url
+  const { ref, target } = await diaryRemoteTip(git, url, branch, origin.upstream)
   if (
     target &&
     ctx.savedSync?.head &&
@@ -243,6 +249,7 @@ export async function syncScoped(
     workspacePath: root,
     remoteUrl: url,
     branch,
+    originRef: ctx.savedSync?.originRef,
     head,
     target: target || head,
     checkedAt: new Date().toISOString(),
@@ -253,6 +260,16 @@ export async function syncScoped(
     ...(scope.prepare ? { skipped: skipped.slice(0, 200) } : {}),
     ...extra,
   })
+  const pausedSnapshot = async (conflict?: string, extra?: Partial<GitTransferSnapshot>) => {
+    const result = snapshot(conflict, extra)
+    if (input.confirmOrigin && !input.changeRepository && target) {
+      if ((await value(['ls-remote', '--', url, ref])).split('\t')[0] !== target)
+        throw Error('仓库在核对期间发生了变化，请重新检查。')
+      await origin.recordUpstream(ref, target, head)
+      result.originRef = ref
+    }
+    return result
+  }
   const ancestor = async (a: string, b: string) =>
     Boolean(
       await value(['merge-base', a, b])
@@ -316,7 +333,7 @@ export async function syncScoped(
       if (deleted.length > scope.deletionLimit) {
         if (input.changeRepository) throw Error('新仓库包含大量删除，请先核对仓库。')
         if (!input.deletions || !decided)
-          return snapshot(undefined, { pendingDeletions: deleted.slice(0, 500) })
+          return pausedSnapshot(undefined, { pendingDeletions: deleted.slice(0, 500) })
         if (input.deletions === 'restore') {
           const atHead = new Set(listed(await git(['ls-tree', '-r', '--name-only', '-z', head])))
           restore = deleted.filter((p) => atHead.has(p))
@@ -371,7 +388,7 @@ export async function syncScoped(
           if (input.changeRepository)
             throw Error('新仓库有冲突，未切换。请先在原仓库处理差异或使用空仓库。')
           if (!ctx.diary)
-            return snapshot(
+            return pausedSnapshot(
               summary.slice(0, 24000) || undefined,
               conflictFiles && { conflictFiles },
             )
@@ -387,7 +404,7 @@ export async function syncScoped(
             remaining -= item.local.length + item.remote.length
             return item
           })
-          return snapshot(summary.slice(0, 24000), {
+          return pausedSnapshot(summary.slice(0, 24000), {
             diaryConflicts,
             diaryConflictCount: texts.length,
           })
@@ -457,5 +474,6 @@ export async function syncScoped(
     (await staged())
   )
     throw Error('同步期间内容发生变化，请继续同步')
-  return { ...snapshot(), target: head, received, sent }
+  await origin.recordUpstream(ref, head, head)
+  return { ...snapshot(), originRef: ref, target: head, received, sent }
 }

@@ -125,6 +125,7 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
           apiBaseUrl: settings.apiBaseUrl,
           apiKey: settings.apiKey,
           modelName: settings.modelName,
+          syncAddressContext: async (path) => runtime.gitWorkspaceService?.syncAddressContext(path),
           getWorkspacePath: () =>
             runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath ?? '',
           onRunStatus: (run) => {

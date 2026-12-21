@@ -82,6 +82,7 @@ function createBridge(
   },
   runtimeStateStore?: AgentRuntimeStateStore,
   cancelToolSession: ReturnType<typeof vi.fn> = vi.fn(),
+  syncAddressContext?: (path: string) => Promise<string | undefined>,
 ): {
   bridge: AgentBridge
   send: ReturnType<typeof vi.fn>
@@ -104,6 +105,7 @@ function createBridge(
       null,
       {
         apiKey: 'test-key',
+        syncAddressContext,
         claudeConfigDir,
         sessionCompatibilityFingerprint: 'runtime-fingerprint',
         ...(runtimeStateStore ? { runtimeStateStore } : {}),
@@ -115,6 +117,36 @@ function createBridge(
 
 describe('AgentBridge run lifecycle', () => {
   beforeEach(() => queryMock.mockReset())
+
+  it('supplies the verified sync address only for an explicit interactive local question', async () => {
+    const workspace = await realpath(claudeConfigDir)
+    const resolve = vi.fn(async () => 'https://github.com/example/diary.git')
+    const { bridge } = createBridge({ cancelForRun: vi.fn() }, undefined, undefined, resolve)
+    queryMock.mockReturnValue({
+      close: vi.fn(),
+      getContextUsage: async () => null,
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'result', subtype: 'success', is_error: false, session_id: 'q', result: 'ok' }
+      },
+    })
+    try {
+      const context = {
+        workspaceRef: { kind: 'local' as const, path: workspace },
+        interactiveLocalMessage: true as const,
+      }
+      await bridge.sendMessage('我们这个空间的git地址是？', 'agent-123-ask', context)
+      expect(resolve).toHaveBeenCalledWith(workspace)
+      await vi.waitFor(() => expect(queryMock).toHaveBeenCalled())
+      const prompt = queryMock.mock.calls[0][0].prompt
+      expect((await prompt[Symbol.asyncIterator]().next()).value.message.content).toContain(
+        'https://github.com/example/diary.git',
+      )
+      await bridge.sendMessage('看看今天的日记', 'agent-124-notes', context)
+      expect(resolve).toHaveBeenCalledTimes(1)
+    } finally {
+      await bridge.destroy()
+    }
+  })
 
   it('projects the suggestion separately from the completed local run and transcript', async () => {
     const workspace = await realpath(claudeConfigDir)

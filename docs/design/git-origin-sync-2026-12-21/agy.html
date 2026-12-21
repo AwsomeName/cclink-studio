@@ -1,0 +1,1525 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Studio 同步位置 · Git Origin 迁移交互原型</title>
+    <style>
+      :root {
+        --canvas: #161618;
+        --panel: #1e1e1e;
+        --surface: #252526;
+        --surface-2: #2a2d2e;
+        --inset: #181818;
+        --border: #323236;
+        --border-subtle: #2a2a2e;
+        --text: #d4d4d4;
+        --text-strong: #f0f0f0;
+        --muted: #8c8c94;
+        --accent: #007acc;
+        --accent-hover: #148ce0;
+        --accent-soft: rgba(0, 122, 204, 0.14);
+        --accent-border: rgba(55, 148, 255, 0.36);
+        --ok: #3fb950;
+        --ok-bg: rgba(63, 185, 80, 0.12);
+        --ok-border: rgba(63, 185, 80, 0.3);
+        --warn: #d29922;
+        --warn-bg: rgba(210, 153, 34, 0.11);
+        --warn-border: rgba(210, 153, 34, 0.36);
+        --err: #f14c4c;
+        --err-bg: rgba(241, 76, 76, 0.11);
+        --err-border: rgba(241, 76, 76, 0.34);
+        --info: #4fc1ff;
+        --info-bg: rgba(79, 193, 255, 0.1);
+        --info-border: rgba(79, 193, 255, 0.28);
+        --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+        --sans:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+          'Microsoft YaHei', sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--canvas);
+        color: var(--text);
+        font-family: var(--sans);
+        font-size: 12.5px;
+        line-height: 1.5;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 20px 16px 36px;
+        -webkit-font-smoothing: antialiased;
+      }
+      button,
+      input {
+        font-family: inherit;
+        font-size: inherit;
+        color: inherit;
+      }
+
+      /* 评审控制台：明确与产品区分离 */
+      .review-bar {
+        width: 100%;
+        max-width: 600px;
+        margin-bottom: 18px;
+        padding: 10px 12px;
+        background: #1a1a1d;
+        border: 1px dashed #3a3a42;
+        border-radius: 8px;
+      }
+      .review-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+      .review-label {
+        font-size: 11px;
+        letter-spacing: 0.03em;
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .review-label::before {
+        content: '';
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #6e6e78;
+      }
+      .review-controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+      }
+      .chip {
+        background: #232327;
+        border: 1px solid #35353c;
+        color: #b8b8c0;
+        border-radius: 5px;
+        padding: 4px 9px;
+        font-size: 11.5px;
+        cursor: pointer;
+        transition:
+          background 0.12s,
+          border-color 0.12s,
+          color 0.12s;
+      }
+      .chip:hover {
+        background: #2c2c32;
+        color: var(--text-strong);
+      }
+      .chip.active {
+        background: var(--accent-soft);
+        border-color: var(--accent-border);
+        color: #82c8ff;
+        font-weight: 500;
+      }
+      .chip.offline {
+        background: var(--err-bg);
+        border-color: var(--err-border);
+        color: #ff8e8e;
+      }
+      .review-right {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+
+      /* 产品主区：Studio 同步位置面板 */
+      .product-panel {
+        width: 100%;
+        max-width: 600px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+        overflow: hidden;
+      }
+
+      /* 空间切换（共享同一同步组件） */
+      .scope-tabs {
+        display: flex;
+        background: #1b1b1c;
+        border-bottom: 1px solid var(--border-subtle);
+        padding: 0 8px;
+        gap: 2px;
+      }
+      .scope-tab {
+        position: relative;
+        background: transparent;
+        border: none;
+        padding: 9px 12px;
+        font-size: 12px;
+        color: var(--muted);
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        transition: color 0.12s;
+      }
+      .scope-tab:hover {
+        color: var(--text);
+      }
+      .scope-tab.active {
+        color: var(--text-strong);
+        font-weight: 500;
+      }
+      .scope-tab.active::after {
+        content: '';
+        position: absolute;
+        left: 10px;
+        right: 10px;
+        bottom: 0;
+        height: 2px;
+        background: var(--accent);
+        border-radius: 2px 2px 0 0;
+      }
+      .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        flex: 0 0 auto;
+      }
+      .dot-normal {
+        background: var(--ok);
+      }
+      .dot-legacy {
+        background: var(--info);
+      }
+      .dot-conflict,
+      .dot-origin_removed {
+        background: var(--warn);
+      }
+      .dot-network_fail {
+        background: var(--err);
+      }
+
+      .panel-body {
+        padding: 14px 16px 15px;
+      }
+
+      /* 顶部标题与状态 */
+      .head-row {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 12px;
+      }
+      .title-wrap {
+        min-width: 0;
+      }
+      .title-line {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        flex-wrap: wrap;
+      }
+      .space-name {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--text-strong);
+      }
+      .tag {
+        font-size: 11px;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: var(--surface);
+        border: 1px solid var(--border-subtle);
+        color: var(--muted);
+      }
+      .branch-tag {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: #b4b4bc;
+        background: var(--inset);
+        border: 1px solid var(--border-subtle);
+        padding: 1px 6px;
+        border-radius: 4px;
+      }
+      .path-line {
+        margin-top: 3px;
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .head-right {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex: 0 0 auto;
+      }
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 8px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        font-weight: 500;
+        border: 1px solid transparent;
+        white-space: nowrap;
+      }
+      .status-normal {
+        background: var(--ok-bg);
+        border-color: var(--ok-border);
+        color: #7ee787;
+      }
+      .status-legacy {
+        background: var(--info-bg);
+        border-color: var(--info-border);
+        color: #79d2ff;
+      }
+      .status-conflict,
+      .status-origin_removed {
+        background: var(--warn-bg);
+        border-color: var(--warn-border);
+        color: #e3b341;
+      }
+      .status-network_fail {
+        background: var(--err-bg);
+        border-color: var(--err-border);
+        color: #ff8e8e;
+      }
+      .status-syncing {
+        background: var(--accent-soft);
+        border-color: var(--accent-border);
+        color: #82c8ff;
+      }
+
+      /* 自动同步紧凑开关 */
+      .toggle-wrap {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11.5px;
+        color: var(--muted);
+        cursor: pointer;
+        user-select: none;
+      }
+      .switch {
+        width: 28px;
+        height: 16px;
+        border-radius: 999px;
+        background: #3a3a40;
+        border: 1px solid #4a4a52;
+        position: relative;
+        padding: 0;
+        cursor: pointer;
+        transition:
+          background 0.15s,
+          border-color 0.15s;
+      }
+      .switch::after {
+        content: '';
+        position: absolute;
+        top: 1px;
+        left: 1px;
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: #d4d4d4;
+        transition: transform 0.15s;
+      }
+      .switch[aria-checked='true'] {
+        background: var(--accent);
+        border-color: var(--accent);
+      }
+      .switch[aria-checked='true']::after {
+        transform: translateX(12px);
+        background: #fff;
+      }
+
+      /* 单一远端地址块 */
+      .field-card {
+        background: var(--surface);
+        border: 1px solid var(--border-subtle);
+        border-radius: 6px;
+        padding: 10px 12px;
+      }
+      .field-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 5px;
+      }
+      .field-label {
+        font-size: 11.5px;
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .subtle-badge {
+        font-size: 10.5px;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: var(--info-bg);
+        color: #79d2ff;
+        border: 1px solid var(--info-border);
+      }
+      .url-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .url-text {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--text-strong);
+        word-break: break-all;
+      }
+      .url-actions {
+        display: flex;
+        gap: 4px;
+        flex: 0 0 auto;
+      }
+
+      /* 行内提示条 / 决策卡 */
+      .notice {
+        margin-top: 10px;
+        border-radius: 6px;
+        padding: 9px 11px;
+        font-size: 12px;
+        border: 1px solid transparent;
+      }
+      .notice-info {
+        background: var(--info-bg);
+        border-color: var(--info-border);
+        color: #bfe7ff;
+      }
+      .notice-warn {
+        background: var(--warn-bg);
+        border-color: var(--warn-border);
+        color: #f0d38c;
+      }
+      .notice-err {
+        background: var(--err-bg);
+        border-color: var(--err-border);
+        color: #ffb3b3;
+      }
+      .notice-title {
+        font-weight: 600;
+        color: var(--text-strong);
+        margin-bottom: 3px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .notice-desc {
+        color: #c7c7cf;
+        font-size: 12px;
+      }
+      .err-log {
+        margin-top: 6px;
+        padding: 6px 8px;
+        background: rgba(0, 0, 0, 0.28);
+        border-radius: 4px;
+        font-family: var(--mono);
+        font-size: 11px;
+        color: #ff9c9c;
+        word-break: break-word;
+      }
+
+      /* 冲突选择卡片 */
+      .conflict-box {
+        background: var(--surface);
+        border: 1px solid var(--warn-border);
+        border-radius: 6px;
+        padding: 11px 12px;
+      }
+      .conflict-head {
+        font-weight: 600;
+        color: #f3c862;
+        margin-bottom: 4px;
+        font-size: 12.5px;
+      }
+      .conflict-sub {
+        color: #bdbdc6;
+        font-size: 12px;
+        margin-bottom: 10px;
+      }
+      .choice-list {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+      .choice-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        padding: 8px 10px;
+        border-radius: 5px;
+        background: var(--inset);
+        border: 1px solid var(--border);
+        cursor: pointer;
+        text-align: left;
+        transition:
+          border-color 0.12s,
+          background 0.12s;
+      }
+      .choice-item:hover {
+        border-color: #4b4b55;
+      }
+      .choice-item.selected {
+        border-color: var(--accent);
+        background: rgba(0, 122, 204, 0.1);
+      }
+      .radio-dot {
+        width: 14px;
+        height: 14px;
+        margin-top: 2px;
+        border-radius: 50%;
+        border: 1.5px solid #6b6b76;
+        flex: 0 0 auto;
+        display: grid;
+        place-items: center;
+      }
+      .choice-item.selected .radio-dot {
+        border-color: #3794ff;
+      }
+      .choice-item.selected .radio-dot::after {
+        content: '';
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #3794ff;
+      }
+      .choice-main {
+        min-width: 0;
+        flex: 1;
+      }
+      .choice-title {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 500;
+        color: var(--text-strong);
+        font-size: 12px;
+      }
+      .choice-url {
+        font-family: var(--mono);
+        font-size: 11.5px;
+        color: #b4d4f7;
+        margin-top: 2px;
+        word-break: break-all;
+      }
+      .choice-note {
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 2px;
+      }
+      .conflict-actions,
+      .inline-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 10px;
+        flex-wrap: wrap;
+      }
+
+      /* 行内编辑地址 */
+      .editor-box {
+        margin-top: 8px;
+        padding: 10px 11px;
+        background: var(--inset);
+        border: 1px solid var(--accent-border);
+        border-radius: 6px;
+      }
+      .editor-input {
+        width: 100%;
+        background: #121214;
+        border: 1px solid #3c3c44;
+        border-radius: 4px;
+        padding: 6px 8px;
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--text-strong);
+        outline: none;
+      }
+      .editor-input:focus {
+        border-color: var(--accent);
+      }
+      .editor-err {
+        color: #ff8e8e;
+        font-size: 11.5px;
+        margin-top: 5px;
+      }
+
+      /* 按钮体系 */
+      .btn {
+        border-radius: 4px;
+        padding: 5px 10px;
+        font-size: 12px;
+        cursor: pointer;
+        border: 1px solid transparent;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        transition:
+          background 0.12s,
+          border-color 0.12s,
+          opacity 0.12s;
+        white-space: nowrap;
+      }
+      .btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+      .btn-primary {
+        background: var(--accent);
+        color: #fff;
+        border-color: var(--accent);
+      }
+      .btn-primary:hover:not(:disabled) {
+        background: var(--accent-hover);
+      }
+      .btn-secondary {
+        background: #2d2d32;
+        color: var(--text-strong);
+        border-color: #3e3e46;
+      }
+      .btn-secondary:hover:not(:disabled) {
+        background: #37373e;
+      }
+      .btn-ghost {
+        background: transparent;
+        color: var(--muted);
+        border-color: transparent;
+        padding: 3px 7px;
+        font-size: 11.5px;
+      }
+      .btn-ghost:hover:not(:disabled) {
+        background: #313136;
+        color: var(--text-strong);
+      }
+
+      /* 底部状态与主操作栏 */
+      .footer-row {
+        margin-top: 12px;
+        padding-top: 11px;
+        border-top: 1px solid var(--border-subtle);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .meta-text {
+        font-size: 11.5px;
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .footer-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      /* 可展开 Git 详情 */
+      .details-drawer {
+        margin-top: 10px;
+        background: var(--inset);
+        border: 1px solid var(--border-subtle);
+        border-radius: 6px;
+        padding: 10px 12px;
+      }
+      .kv-grid {
+        display: grid;
+        grid-template-columns: 112px 1fr;
+        gap: 5px 10px;
+        font-size: 11.5px;
+      }
+      .kv-k {
+        color: var(--muted);
+      }
+      .kv-v {
+        font-family: var(--mono);
+        color: #d0d0d8;
+        word-break: break-all;
+      }
+      .kv-v.dim {
+        color: #8c8c96;
+        font-family: var(--sans);
+      }
+      .cmd-bar {
+        margin-top: 9px;
+        padding-top: 8px;
+        border-top: 1px solid #26262a;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .cmd-code {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: #9cdcfe;
+        overflow-x: auto;
+        white-space: nowrap;
+      }
+
+      .spinner {
+        width: 11px;
+        height: 11px;
+        border: 1.6px solid rgba(255, 255, 255, 0.25);
+        border-top-color: currentColor;
+        border-radius: 50%;
+        animation: spin 0.7s linear infinite;
+        display: inline-block;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      .toast {
+        position: fixed;
+        bottom: 18px;
+        left: 50%;
+        transform: translateX(-50%) translateY(8px);
+        background: #2b2b30;
+        border: 1px solid #44444e;
+        color: var(--text-strong);
+        padding: 6px 12px;
+        border-radius: 6px;
+        font-size: 12px;
+        opacity: 0;
+        pointer-events: none;
+        transition:
+          opacity 0.16s,
+          transform 0.16s;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+      }
+      .toast.show {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+      }
+      dialog {
+        background: var(--surface);
+        color: var(--text-strong);
+        border: 1px solid #454550;
+        border-radius: 8px;
+        max-width: min(430px, 92vw);
+        padding: 22px;
+      }
+      dialog::backdrop {
+        background: #0009;
+      }
+      dialog strong {
+        font-size: 16px;
+      }
+      dialog code {
+        display: block;
+        margin-top: 14px;
+        color: #83caff;
+        overflow-wrap: anywhere;
+      }
+      dialog p {
+        line-height: 1.8;
+      }
+      button:focus-visible {
+        outline: 2px solid var(--info);
+        outline-offset: 3px;
+      }
+      .review-bar,
+      .product-panel {
+        max-width: 680px;
+      }
+      .head-row,
+      .scope-tabs,
+      .review-top,
+      .footer-row,
+      .field-head,
+      .review-right,
+      .inline-actions,
+      .title-line {
+        flex-wrap: wrap;
+      }
+      .url-text,
+      .kv-v,
+      .choice-url,
+      .path-line {
+        overflow-wrap: anywhere;
+        white-space: normal;
+        min-width: 0;
+      }
+      @media (max-width: 530px) {
+        body {
+          padding: 12px 8px;
+        }
+        .kv-grid {
+          grid-template-columns: 1fr;
+        }
+        .scope-tab {
+          flex: none;
+        }
+        .head-row,
+        .footer-row {
+          gap: 10px;
+        }
+        .choice-title {
+          flex-wrap: wrap;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="review-bar" aria-label="原型评审控制台">
+      <div class="review-top">
+        <div class="review-label">交互原型 · 仅模拟，不连接仓库</div>
+        <div class="review-right">
+          <button class="chip" id="netToggle" type="button"></button>
+          <button class="chip" id="resetBtn" type="button">重置演示</button>
+        </div>
+      </div>
+      <div class="review-controls" id="scenarioBar"></div>
+    </div>
+
+    <dialog id="review">
+      <form method="dialog">
+        <strong></strong><code></code>
+        <p></p>
+        <div class="inline-actions">
+          <button class="btn btn-secondary" value="no" autofocus>取消</button
+          ><button class="btn btn-primary" value="yes">确认并同步</button>
+        </div>
+      </form>
+    </dialog>
+    <main class="product-panel" id="app"></main>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script>
+      ;(() => {
+        const SCENARIOS = [
+          { id: 'normal', label: '已同步' },
+          { id: 'legacy', label: '旧空间首次同步' },
+          { id: 'conflict', label: '地址冲突' },
+          { id: 'origin_removed', label: '已移除 origin' },
+          { id: 'network_fail', label: '网络失败' },
+        ]
+
+        function createInitialSpaces() {
+          return [
+            {
+              id: 'personal',
+              tabLabel: '我的空间',
+              title: '我的空间',
+              typeLabel: '个人空间',
+              path: '~/Studio/my-space',
+              branch: 'main',
+              defaultUrl: 'https://github.com/example/my-space.git',
+              altUrl: 'https://github.com/example/my-space-copy.git',
+              mode: 'legacy',
+              originUrl: null,
+              legacyUrl: 'https://github.com/example/my-space.git',
+              lastKnownUrl: 'https://github.com/example/my-space.git',
+              upstream: null,
+              trackingRef: null,
+              headCommit: 'a3f9c12',
+              remoteCommit: null,
+              lastVerifiedAt: null,
+              lastLegacySyncAt: '昨天 21:40',
+              lastError: null,
+              conflictChoice: null,
+              conflictCancelled: false,
+              syncing: false,
+              syncStep: '',
+              editingUrl: false,
+              editDraft: '',
+              editErr: '',
+              detailsOpen: false,
+            },
+            {
+              id: 'company',
+              tabLabel: '我的公司',
+              title: '我的公司 · 北辰研发',
+              typeLabel: '企业空间',
+              path: '~/Studio/beichen-org',
+              branch: 'main',
+              defaultUrl: 'https://github.com/example/company-kb.git',
+              altUrl: 'https://github.com/example/company-fork.git',
+              mode: 'normal',
+              originUrl: 'https://github.com/example/company-kb.git',
+              legacyUrl: null,
+              lastKnownUrl: 'https://github.com/example/company-kb.git',
+              upstream: 'origin/main',
+              trackingRef: 'refs/remotes/origin/main',
+              headCommit: 'e72b804',
+              remoteCommit: 'e72b804',
+              lastVerifiedAt: '今天 17:52',
+              lastLegacySyncAt: null,
+              lastError: null,
+              conflictChoice: null,
+              conflictCancelled: false,
+              syncing: false,
+              syncStep: '',
+              editingUrl: false,
+              editDraft: '',
+              editErr: '',
+              detailsOpen: false,
+            },
+            {
+              id: 'local',
+              tabLabel: '本地项目 · journal',
+              title: 'journal',
+              typeLabel: '已开启同步的本地项目',
+              path: '~/Projects/journal',
+              branch: 'main',
+              defaultUrl: 'https://github.com/example/journal.git',
+              altUrl: 'https://github.com/example/journal-copy.git',
+              mode: 'conflict',
+              originUrl: 'https://github.com/example/journal-copy.git',
+              legacyUrl: 'https://github.com/example/journal.git',
+              lastKnownUrl: 'https://github.com/example/journal.git',
+              upstream: 'origin/main',
+              trackingRef: 'refs/remotes/origin/main',
+              headCommit: '4c10d9f',
+              remoteCommit: '4c10d9f',
+              lastVerifiedAt: '昨天 16:05',
+              lastLegacySyncAt: '昨天 16:05',
+              lastError: null,
+              conflictChoice: null,
+              conflictCancelled: false,
+              syncing: false,
+              syncStep: '',
+              editingUrl: false,
+              editDraft: '',
+              editErr: '',
+              detailsOpen: false,
+            },
+          ]
+        }
+
+        let spaces = createInitialSpaces()
+        let activeId = 'personal'
+        // 网络开关对每个示例独立生效。
+        let toastTimer = null
+
+        const esc = (s) =>
+          String(s ?? '').replace(
+            /[&<>"']/g,
+            (c) =>
+              ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;',
+              })[c],
+          )
+
+        function nowLabel() {
+          const d = new Date()
+          const hh = String(d.getHours()).padStart(2, '0')
+          const mm = String(d.getMinutes()).padStart(2, '0')
+          return `今天 ${hh}:${mm}`
+        }
+
+        function hideToast() {
+          clearTimeout(toastTimer)
+          const toast = document.getElementById('toast')
+          toast.classList.remove('show')
+          toast.textContent = ''
+        }
+        function showToast(msg) {
+          const el = document.getElementById('toast')
+          el.textContent = msg
+          el.classList.add('show')
+          clearTimeout(toastTimer)
+          toastTimer = setTimeout(() => el.classList.remove('show'), 2200)
+        }
+
+        function copyText(text, label) {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard
+              .writeText(text)
+              .then(() => showToast(`已复制${label}`))
+              .catch(() => fallbackCopy(text, label))
+          } else {
+            fallbackCopy(text, label)
+          }
+        }
+        function fallbackCopy(text, label) {
+          const ta = document.createElement('textarea')
+          ta.value = text
+          ta.style.position = 'fixed'
+          ta.style.opacity = '0'
+          document.body.appendChild(ta)
+          ta.select()
+          try {
+            document.execCommand('copy')
+            showToast(`已复制${label}`)
+          } catch {
+            showToast('当前环境不支持剪贴板写入')
+          }
+          ta.remove()
+        }
+
+        function getActive() {
+          return spaces.find((s) => s.id === activeId)
+        }
+
+        function applyScenario(space, mode) {
+          space.lastVerifiedAt = null
+          space.generation = (space.generation || 0) + 1
+          space.detailsOpen = false
+          space.mode = mode
+          space.syncing = false
+          space.syncStep = ''
+          space.editingUrl = false
+          space.editErr = ''
+          space.conflictCancelled = false
+          space.lastError = null
+
+          if (mode === 'normal') {
+            space.offline = false
+            space.originUrl = space.defaultUrl
+            space.legacyUrl = null
+            space.lastKnownUrl = space.defaultUrl
+            space.upstream = `origin/${space.branch}`
+            space.trackingRef = `refs/remotes/origin/${space.branch}`
+            space.remoteCommit = space.headCommit
+            space.lastVerifiedAt = '今天 17:52'
+          } else if (mode === 'legacy') {
+            space.offline = false
+            space.originUrl = null
+            space.legacyUrl = space.defaultUrl
+            space.lastKnownUrl = space.defaultUrl
+            space.upstream = null
+            space.trackingRef = null
+            space.remoteCommit = null
+            space.lastVerifiedAt = null
+            space.lastLegacySyncAt = '昨天 21:40'
+          } else if (mode === 'conflict') {
+            space.offline = false
+            space.originUrl = space.altUrl
+            space.legacyUrl = space.defaultUrl
+            space.lastKnownUrl = space.defaultUrl
+            space.upstream = `origin/${space.branch}`
+            space.trackingRef = `refs/remotes/origin/${space.branch}`
+            space.remoteCommit = space.headCommit
+            space.conflictChoice = null
+          } else if (mode === 'origin_removed') {
+            space.offline = false
+            space.originUrl = null
+            space.legacyUrl = null
+            space.lastKnownUrl = space.defaultUrl
+            space.upstream = null
+            space.trackingRef = null
+            space.remoteCommit = null
+          } else if (mode === 'network_fail') {
+            space.offline = true
+            space.originUrl = space.defaultUrl
+            space.legacyUrl = null
+            space.lastKnownUrl = space.defaultUrl
+            space.upstream = `origin/${space.branch}`
+            space.trackingRef = `refs/remotes/origin/${space.branch}`
+            space.remoteCommit = space.headCommit
+            space.lastVerifiedAt = '今天 14:20'
+            space.lastError = `fatal: unable to access '${space.defaultUrl}/': Could not resolve host (${nowLabel()})`
+          }
+        }
+
+        function runVerifiedSync(space, opts = {}) {
+          if (space.syncing) return
+          const targetUrl = opts.url || space.originUrl || space.legacyUrl
+          if (!targetUrl) return
+
+          const wasLegacy = space.mode === 'legacy' && !opts.url
+          const generation = space.generation
+          if (opts.url && !opts.confirmed) {
+            if (space.offline) {
+              space.lastError = '无法核对所选仓库，原配置未修改。请恢复网络后重试。'
+              render()
+              return
+            }
+            const d = document.getElementById('review')
+            d.querySelector('code').textContent = targetUrl
+            d.querySelector('p').textContent =
+              '已模拟核对私有仓库和共同历史。确认后，' +
+              {
+                personal: '日记、计划及共享文件',
+                company: '公司共享记录、原件及项目文件',
+                local: '项目共享文件',
+              }[space.id] +
+              '将与该仓库的 ' +
+              space.branch +
+              ' 分支双向同步。'
+            d.querySelector('strong').textContent =
+              targetUrl === space.originUrl
+                ? '保留当前 Git 地址并授权同步？'
+                : space.originUrl
+                  ? '更新 Git 地址并同步？'
+                  : '添加 Git 地址并同步？'
+            d.onclose = () => {
+              if (d.returnValue === 'yes') runVerifiedSync(space, { ...opts, confirmed: true })
+            }
+            d.returnValue = ''
+            d.showModal()
+            return
+          }
+          space.lastError = null
+          space.syncing = true
+          space.editingUrl = false
+          space.editErr = ''
+          space.syncStep = '正在核对仓库与分支…'
+          render()
+
+          setTimeout(() => {
+            if (!space.syncing || !spaces.includes(space) || generation !== space.generation) return
+            space.syncStep = `正在核对 ${space.branch} 的提交…`
+            render()
+          }, 380)
+
+          setTimeout(() => {
+            if (!space.syncing || !spaces.includes(space) || generation !== space.generation) return
+            space.syncing = false
+            space.syncStep = ''
+
+            if (space.offline) {
+              if (space.mode === 'normal') space.mode = 'network_fail'
+              space.lastError = '连接失败，原配置和本地内容均已保留。请恢复网络后重试。'
+              if (space === getActive()) showToast('无法连接远端，核验未通过')
+              render()
+              return
+            }
+
+            space.mode = 'normal'
+            space.originUrl = targetUrl
+            space.legacyUrl = null
+            space.lastKnownUrl = targetUrl
+            space.upstream = `origin/${space.branch}`
+            space.trackingRef = `refs/remotes/origin/${space.branch}`
+            space.remoteCommit = space.headCommit
+            space.lastVerifiedAt = `刚刚 (${nowLabel().slice(3)})`
+            space.lastError = null
+            space.conflictCancelled = false
+            if (space === getActive())
+              showToast(wasLegacy ? '已自动补齐 origin 并完成核验' : '远端核验通过，已同步')
+            render()
+          }, 860)
+        }
+
+        function statusBadge(space) {
+          if (space.lastError && space.mode === 'legacy')
+            return '<span class="status-pill status-network_fail">同步未完成</span>'
+          if (space.syncing) {
+            return `<span class="status-pill status-syncing"><span class="spinner"></span>核验中</span>`
+          }
+          const map = {
+            normal: ['status-normal', '● 已同步'],
+            legacy: ['status-legacy', '● 已设置同步'],
+            conflict: ['status-conflict', '▲ 地址冲突 · 已暂停'],
+            origin_removed: ['status-origin_removed', '● 同步暂停'],
+            network_fail: ['status-network_fail', '✕ 同步失败 · 未核验'],
+          }
+          const [cls, text] = map[space.mode]
+          return `<span class="status-pill ${cls}">${text}</span>`
+        }
+
+        function renderMainContent(space) {
+          // 1. 冲突态：明确决策卡，绝不静默覆盖
+          if (space.mode === 'conflict') {
+            if (space.conflictCancelled) {
+              return `
+          <div class="conflict-box">
+            <div class="conflict-head">已取消处理 · 自动同步保持暂停</div>
+            <div class="conflict-sub">未修改你的本地 Git <code style="font-family:var(--mono)">origin</code>，也未覆盖 Studio 旧同步记录。需要恢复同步时可重新选择远端。</div>
+            <div class="inline-actions">
+              <button class="btn btn-primary" data-action="reopen-conflict">重新选择远端</button>
+            </div>
+          </div>
+        `
+            }
+            return `
+        <div class="conflict-box">
+          <div class="conflict-head">要继续同步到哪个仓库？</div>
+          <div class="conflict-sub">Git 里的地址和上次同步的地址不同。确认前，Studio 会保留本地内容并暂停收发。</div>
+          <div class="choice-list">
+            <button type="button" class="choice-item ${space.conflictChoice === 'origin' ? 'selected' : ''}" data-action="pick-conflict" data-choice="origin">
+              <span class="radio-dot"></span>
+              <span class="choice-main">
+                <span class="choice-title">保留当前 Git origin <span class="tag">不修改 Git 地址</span></span>
+                <div class="choice-url">${esc(space.originUrl)}</div>
+                <div class="choice-note">今后的内容将同步到这个仓库</div>
+              </span>
+            </button>
+            <button type="button" class="choice-item ${space.conflictChoice === 'legacy' ? 'selected' : ''}" data-action="pick-conflict" data-choice="legacy">
+              <span class="radio-dot"></span>
+              <span class="choice-main">
+                <span class="choice-title">改用原同步地址 <span class="tag">将更新 origin</span></span>
+                <div class="choice-url">${esc(space.legacyUrl)}</div>
+                <div class="choice-note">将 Git 地址恢复到上次授权的仓库</div>
+              </span>
+            </button>
+          </div>
+          <div class="conflict-actions">
+            <button class="btn btn-primary" data-action="confirm-conflict" ${!space.conflictChoice || space.syncing ? 'disabled' : ''}>核对所选仓库…</button>
+            <button class="btn btn-secondary" data-action="cancel-conflict" ${space.syncing ? 'disabled' : ''}>取消</button>
+          </div>
+        </div>
+      `
+          }
+
+          // 2. 已移除 origin：尊重用户手动删除，不静默写回
+          if (space.mode === 'origin_removed') {
+            return `
+        <div class="field-card">
+          <div class="notice-title">Git 远端 origin 已被移除</div>
+          <div class="notice-desc">检测到该仓库的 <code style="font-family:var(--mono)">origin</code> 已在外部被删除。自动同步已暂停，Studio 不会擅自写回。</div>
+          <div class="inline-actions">
+            <button class="btn btn-primary" data-action="restore-origin" ${space.syncing ? 'disabled' : ''}>恢复上次地址…</button>
+            <button class="btn btn-secondary" data-action="open-editor" ${space.syncing ? 'disabled' : ''}>配置新地址</button>
+          </div>
+          ${space.lastKnownUrl ? `<div class="path-line" style="margin-top:7px">上次地址：${esc(space.lastKnownUrl)}</div>` : ''}
+          ${space.editingUrl ? renderEditor(space) : ''}
+        </div>
+      `
+          }
+
+          // 3. 正常 / 旧空间首次同步 / 网络失败：统一单一地址行，绝不重复地址
+          const effectiveUrl = space.originUrl || space.legacyUrl
+          const isLegacy = space.mode === 'legacy'
+
+          return `
+      <div class="field-card">
+        <div class="field-head">
+          <span class="field-label">
+            同步地址
+          </span>
+          <div class="url-actions">
+            <button class="btn btn-ghost" data-action="copy-url">复制</button>
+            <button class="btn btn-ghost" data-action="open-editor" ${space.syncing ? 'disabled' : ''}>更改</button>
+          </div>
+        </div>
+        <div class="url-row">
+          <span class="url-text">${esc(effectiveUrl)}</span>
+        </div>
+        ${space.editingUrl ? renderEditor(space) : ''}
+      </div>
+
+      ${
+        isLegacy
+          ? `
+        <div class="notice notice-info">
+          无需重新设置。下次同步时，Studio 会自动把这个地址设为 Git 的 origin。
+        </div>
+      `
+          : ''
+      }
+
+      ${
+        space.mode === 'network_fail'
+          ? `
+        <div class="notice notice-err">
+          <div class="notice-title">
+            <span>本次同步未完成，当前状态未核验</span>
+          </div>
+          <div class="notice-desc">无法访问远端仓库，已保留本地改动。请检查网络或仓库地址后重试。</div>
+
+        </div>
+      `
+          : ''
+      }
+    `
+        }
+
+        function renderEditor(space) {
+          return `
+      <div class="editor-box">
+        <div class="field-label" style="margin-bottom:6px">${space.id === 'personal' ? '输入 Git 仓库地址' : '输入 GitHub 私有仓库的 HTTPS 地址'}</div>
+        <input class="editor-input" id="urlInput" type="text" value="${esc(space.editDraft)}" placeholder="https://github.com/org/repo.git" autocomplete="off">
+        ${space.editErr ? `<div class="editor-err">${esc(space.editErr)}</div>` : ''}
+        <div class="inline-actions" style="margin-top:8px">
+          <button class="btn btn-primary" data-action="save-url">核对地址…</button>
+          <button class="btn btn-secondary" data-action="cancel-editor">取消</button>
+        </div>
+      </div>
+    `
+        }
+
+        function renderFooterMeta(space) {
+          if (space.syncing) return `<span class="spinner"></span> ${esc(space.syncStep)}`
+          if (space.mode === 'normal') {
+            return `上次核验 · ${esc(space.lastVerifiedAt)}`
+          }
+          if (space.mode === 'legacy') {
+            return `上次同步 · ${esc(space.lastLegacySyncAt)}`
+          }
+          if (space.mode === 'conflict') {
+            return space.conflictCancelled
+              ? '已暂停同步 · 等待解决地址冲突'
+              : '请先选择要同步的仓库'
+          }
+          if (space.mode === 'origin_removed') {
+            return '继续在本地编辑，恢复前不会收发内容'
+          }
+          return `上次已核验：${esc(space.lastVerifiedAt || '暂无')} · 本次核验失败`
+        }
+
+        function renderPrimaryCta(space) {
+          if (space.mode === 'conflict' || space.mode === 'origin_removed') return ''
+          if (space.editingUrl) return ''
+          const label = space.syncing
+            ? '核验中...'
+            : space.mode === 'legacy'
+              ? '立即同步'
+              : space.mode === 'network_fail'
+                ? '重试同步'
+                : '立即同步'
+          return `<button class="btn btn-primary" data-action="sync-now" ${space.syncing ? 'disabled' : ''}>${label}</button>`
+        }
+
+        function renderGitDetails(space) {
+          if (!space.detailsOpen) return ''
+          const originVal = space.originUrl
+            ? esc(space.originUrl)
+            : space.mode === 'legacy'
+              ? `<span class="dim">下次同步时自动绑定到上面的地址</span>`
+              : `<span class="dim">未配置（已被移除）</span>`
+
+          const upstreamVal = space.upstream
+            ? `${esc(space.branch)} → ${esc(space.upstream)}`
+            : `<span class="dim">${space.mode === 'legacy' ? '下次同步时自动设置' : '已解除跟踪'}</span>`
+
+          const refVal = space.trackingRef
+            ? `${esc(space.trackingRef)} (${esc(space.remoteCommit || space.headCommit)})`
+            : `<span class="dim">尚未拉取跟踪引用</span>`
+
+          const stateLabel = {
+            normal: '已核对本地、上游及远端分支',
+            legacy: '旧版 Studio 直接使用上面的地址同步',
+            conflict: '冲突暂停（origin 与旧记录不一致）',
+            origin_removed: '已断开（迁移后 origin 被外部移除）',
+            network_fail: '核验未通过（远端不可达）',
+          }[space.mode]
+
+          return `
+      <div class="details-drawer">
+        <div class="kv-grid">
+          <div class="kv-k">remote.origin.url</div>
+          <div class="kv-v">${originVal}</div>
+          <div class="kv-k">分支与上游</div>
+          <div class="kv-v">${upstreamVal}</div>
+          <div class="kv-k">跟踪引用</div>
+          <div class="kv-v">${refVal}</div>
+          <div class="kv-k">同步机制</div>
+          <div class="kv-v dim">${esc(stateLabel)}</div>
+        </div>
+        <div class="cmd-bar"><code class="cmd-code">$ git remote -v &nbsp; · &nbsp; git branch -vv</code></div>
+      </div>
+    `
+        }
+
+        function renderReviewBar() {
+          const active = getActive()
+          const bar = document.getElementById('scenarioBar')
+          bar.innerHTML = SCENARIOS.map(
+            (sc) => `
+      <button type="button" class="chip ${active.mode === sc.id ? 'active' : ''}" data-scenario="${sc.id}">${sc.label}</button>
+    `,
+          ).join('')
+
+          const netBtn = document.getElementById('netToggle')
+          netBtn.textContent = active.offline ? '已断网 · 点击恢复' : '网络正常 · 模拟断网'
+          netBtn.classList.toggle('offline', !!active.offline)
+        }
+
+        function render() {
+          renderReviewBar()
+          const space = getActive()
+          const app = document.getElementById('app')
+          app.innerHTML = `
+      <div class="scope-tabs" role="tablist" aria-label="同步空间切换">
+        ${spaces
+          .map(
+            (s) => `
+          <button type="button" role="tab" aria-selected="${s.id === activeId}" class="scope-tab ${s.id === activeId ? 'active' : ''}" data-scope="${s.id}">
+            <span class="dot dot-${s.mode}"></span>
+            <span>${esc(s.tabLabel)}</span>
+          </button>
+        `,
+          )
+          .join('')}
+      </div>
+
+      <div class="panel-body">
+        <div class="head-row">
+          <div class="title-wrap">
+            <div class="title-line">
+              <span class="space-name">${esc(space.title)}</span>
+              <span class="tag">${esc(space.typeLabel)}</span>
+              <span class="branch-tag">⎇ ${esc(space.branch)}</span>
+            </div>
+            <div class="path-line">${esc(space.path)}</div>
+          </div>
+
+          <div class="head-right">
+            ${statusBadge(space)}
+
+          </div>
+        </div>
+
+        ${renderMainContent(space)}
+        ${space.lastError && space.mode !== 'network_fail' ? `<div class="notice notice-err">${esc(space.lastError)}</div>` : ''}
+
+        <div class="footer-row">
+          <div class="meta-text">${renderFooterMeta(space)}</div>
+          <div class="footer-actions">
+            <button type="button" class="btn btn-ghost" data-action="toggle-details">
+              Git 详情 ${space.detailsOpen ? '▴' : '▾'}
+            </button>
+            ${renderPrimaryCta(space)}
+          </div>
+        </div>
+
+        ${renderGitDetails(space)}
+      </div>
+    `
+
+          if (space.syncing)
+            app
+              .querySelectorAll('.field-card button,.conflict-box button')
+              .forEach((b) => (b.disabled = true))
+          if (space.editingUrl) {
+            const inp = document.getElementById('urlInput')
+            if (inp) {
+              inp.oninput = () => (space.editDraft = inp.value)
+              inp.focus()
+              inp.setSelectionRange(inp.value.length, inp.value.length)
+            }
+          }
+        }
+
+        // 评审区事件
+        document.getElementById('scenarioBar').addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-scenario]')
+          if (!btn) return
+          const space = getActive()
+          hideToast()
+          applyScenario(space, btn.dataset.scenario)
+          render()
+        })
+
+        document.getElementById('netToggle').addEventListener('click', () => {
+          const space = getActive()
+          space.offline = !space.offline
+          showToast(space.offline ? '已切换为模拟网络故障' : '已恢复模拟网络，可重试同步')
+          render()
+        })
+
+        document.getElementById('resetBtn').addEventListener('click', () => {
+          spaces = createInitialSpaces()
+          activeId = 'personal'
+          showToast('已重置全部演示空间')
+          render()
+        })
+
+        // 产品区事件委托
+        document.getElementById('app').addEventListener('click', (e) => {
+          const scopeBtn = e.target.closest('[data-scope]')
+          if (scopeBtn) {
+            hideToast()
+            activeId = scopeBtn.dataset.scope
+            render()
+            return
+          }
+
+          const actBtn = e.target.closest('[data-action]')
+          if (!actBtn) return
+          const action = actBtn.dataset.action
+          const space = getActive()
+
+          if (action === 'copy-url') {
+            copyText(space.originUrl || space.legacyUrl || '', '远端地址')
+          } else if (action === 'toggle-details') {
+            space.detailsOpen = !space.detailsOpen
+            render()
+          } else if (action === 'sync-now') {
+            runVerifiedSync(space)
+          } else if (action === 'open-editor') {
+            space.editingUrl = true
+            space.editDraft = space.originUrl || space.legacyUrl || space.lastKnownUrl || ''
+            space.editErr = ''
+            render()
+          } else if (action === 'cancel-editor') {
+            space.editingUrl = false
+            space.editErr = ''
+            render()
+          } else if (action === 'save-url') {
+            const inp = document.getElementById('urlInput')
+            const val = (inp ? inp.value : space.editDraft).trim()
+            space.editDraft = val
+            const gitHub = /^https:\/\/github\.com\/[\w-]+\/[\w.-]+$/i.test(val)
+            const personal =
+              /^(https:\/\/[\w.-]+\/|git@[\w.-]+:|ssh:\/\/(git@)?[\w.-]+\/)[\w./-]+$/.test(val)
+            if (!(space.id === 'personal' ? personal : gitHub)) {
+              space.editErr =
+                space.id === 'personal'
+                  ? '请填写不含凭证的 HTTPS 或 SSH 地址'
+                  : '仅支持 GitHub 私有仓库的 HTTPS 地址'
+              render()
+              return
+            }
+            runVerifiedSync(space, {
+              url: val,
+              setUrl: Boolean(space.originUrl),
+              addOrigin: !space.originUrl,
+            })
+          } else if (action === 'pick-conflict') {
+            space.conflictChoice = actBtn.dataset.choice
+            render()
+          } else if (action === 'cancel-conflict') {
+            space.conflictChoice = null
+            space.conflictCancelled = true
+            showToast('已取消，未修改 Git origin')
+            render()
+          } else if (action === 'reopen-conflict') {
+            space.conflictCancelled = false
+            render()
+          } else if (action === 'confirm-conflict') {
+            const useLegacy = space.conflictChoice === 'legacy'
+            const chosenUrl = useLegacy ? space.legacyUrl : space.originUrl
+            runVerifiedSync(space, { url: chosenUrl, setUrl: useLegacy })
+          } else if (action === 'restore-origin') {
+            runVerifiedSync(space, { url: space.lastKnownUrl, addOrigin: true })
+          }
+        })
+
+        document.getElementById('app').addEventListener('keydown', (e) => {
+          if (e.target && e.target.id === 'urlInput') {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              const btn = document.querySelector('[data-action="save-url"]')
+              if (btn) btn.click()
+            } else if (e.key === 'Escape') {
+              const btn = document.querySelector('[data-action="cancel-editor"]')
+              if (btn) btn.click()
+            }
+          }
+        })
+
+        render()
+      })()
+    </script>
+  </body>
+</html>

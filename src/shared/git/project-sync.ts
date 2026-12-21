@@ -48,6 +48,7 @@ export interface ProjectSyncConflictFile {
 
 /** “第一次会上传什么” — computed by Git with the exact rules a round uses. */
 export interface ProjectSyncPreview {
+  originIssue?: import('./git-transfer').SyncOriginIssue
   workspacePath: string
   files: number
   bytes: number

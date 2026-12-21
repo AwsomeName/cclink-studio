@@ -47,7 +47,12 @@ export function useProjectSync(path: string | null): ProjectSyncState {
 export function isProjectSyncPaused(state: ProjectSyncState): boolean {
   const s = state.snapshot
   return Boolean(
-    state.error || s?.conflict || s?.conflictFiles?.length || s?.pendingDeletions?.length,
+    s?.pendingRemoteUrl ||
+    state.preview?.originIssue ||
+    state.error ||
+    s?.conflict ||
+    s?.conflictFiles?.length ||
+    s?.pendingDeletions?.length,
   )
 }
 
@@ -181,9 +186,30 @@ export async function loadProjectSyncPreview(path: string): Promise<ProjectSyncP
   return preview
 }
 
+export async function verifyProjectLocation(path: string, address: string) {
+  await loadProjectSync(path)
+  const preview = await loadProjectSyncPreview(path)
+  const s = useStore.getState()[path]
+  return (
+    currentLocalRoot() === path &&
+    !s?.busy &&
+    !s?.snapshot?.pendingRemoteUrl &&
+    !preview.gitManaged &&
+    !preview.originIssue &&
+    s?.snapshot?.remoteUrl === address
+  )
+}
+
 type RoundOptions = Pick<
   GitTransferInput,
-  'url' | 'feedback' | 'resolutions' | 'deletions' | 'adoptBackup' | 'trigger' | 'changeRepository'
+  | 'confirmOrigin'
+  | 'url'
+  | 'feedback'
+  | 'resolutions'
+  | 'deletions'
+  | 'adoptBackup'
+  | 'trigger'
+  | 'changeRepository'
 >
 
 /** One round. Automatic rounds stay quiet while a decision is waiting for the user. */
@@ -208,6 +234,7 @@ export async function runProjectSync(
   const old = useStore.getState()[path] ?? empty
   if (old.busy) return false
   const s = old.snapshot
+  if (s?.pendingRemoteUrl && (!manual || options.url !== s.pendingRemoteUrl)) return false
   if (!manual && (s?.conflict || s?.conflictFiles?.length || s?.pendingDeletions?.length))
     return false
   if (!options.url && !s?.remoteUrl) return false
@@ -236,12 +263,18 @@ export async function runProjectSync(
       const error = Object.assign(Error(result.error.message), { code: result.error.code })
       throw error
     }
-    patch(path, { busy: false, snapshot: result.snapshot, pending: false })
+    patch(path, {
+      busy: false,
+      snapshot: result.snapshot,
+      pending: false,
+      preview: old.preview ? { ...old.preview, originIssue: undefined } : undefined,
+    })
     if (result.snapshot.received && currentLocalRoot() === path)
       void useFsStore.getState().refreshWorkspace()
     return true
   } catch (e) {
     await loadProjectSync(path)
+    if (s?.remoteUrl) await loadProjectSyncPreview(path).catch(() => {})
     patch(path, {
       busy: false,
       error: e instanceof Error ? e.message : String(e),

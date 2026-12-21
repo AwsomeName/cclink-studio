@@ -152,6 +152,7 @@ import { registerWorkbenchTabModelIpc } from '../workbench/workbench-tab-model-i
 import { BrowserBookmarkModel } from '../workbench/browser-bookmark-model'
 import { CompanyAccountsService } from '../company-accounts/company-accounts-service'
 import { GitExecutor } from '../git-backup/git-executor'
+import { readSyncOrigin } from '../git/sync-origin'
 import { remoteDiaryNames } from '../git/git-fast-forward'
 import { DiaryChangeTracker } from '../workspace/diary-change-tracker'
 import { registerCompanyAccountsIpc } from '../company-accounts/company-accounts-ipc'
@@ -311,7 +312,12 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
         | undefined
       if (saved?.pendingRemoteUrl) throw Error('同步位置变更待核对，请先打开同步页。')
       if (!saved?.remoteUrl) return []
-      return remoteDiaryNames(draftSyncRunner, root, folder, saved.remoteUrl)
+      const origin = await readSyncOrigin(
+        async (args) => (await draftSyncRunner.run(root, args)).stdout,
+        saved,
+      )
+      if (origin.issue) throw Error(origin.issue.message)
+      return remoteDiaryNames(draftSyncRunner, root, folder, origin.url ?? saved.remoteUrl)
     },
     // The editor module is created later with the window; look it up at call time.
     editorSessionState: async (filePath) =>

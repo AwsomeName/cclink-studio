@@ -90,6 +90,8 @@ describe('project sync with real Git (ADR 0026)', { timeout: 60_000 }, () => {
     await truncate(join(first, '视频/演示 [最终].mov'), 50 * 1024 * 1024 + 1)
 
     const result = await sync(first)
+    expect(await git(first, ['remote', 'get-url', 'origin'])).toBe(remote)
+    expect(await git(first, ['rev-parse', '@{u}'])).toBe(result.head)
     expect(result.skipped).toEqual(
       expect.arrayContaining([
         { path: '.env', reason: 'sensitive' },
@@ -374,6 +376,8 @@ describe('project sync with real Git (ADR 0026)', { timeout: 60_000 }, () => {
     const empty = join(state.home, 'empty.git')
     await git(state.home, ['init', '--bare', '--initial-branch=main', empty])
     await sync(first, { url: empty, changeRepository: true })
+    expect(await git(first, ['remote', 'get-url', 'origin'])).toBe(empty)
+    expect(await git(first, ['rev-parse', '@{u}'])).toBe(await git(empty, ['rev-parse', 'main']))
     expect(await git(empty, ['ls-tree', '-r', '--name-only', 'main'])).toContain('稿件.md')
     expect(remote).toBeTruthy()
   })

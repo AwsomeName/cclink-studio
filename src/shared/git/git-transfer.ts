@@ -43,6 +43,11 @@ export const gitTransferInputSchema = z
      * project's history, so two projects are never merged together.
      */
     changeRepository: z.boolean().optional(),
+    /** A manual decision bound to both addresses the user just reviewed. */
+    confirmOrigin: z
+      .object({ previous: bounded, current: z.union([bounded, z.literal('')]) })
+      .strict()
+      .optional(),
     /** What started this round; recorded in the sync history only. */
     trigger: gitSyncTriggerSchema.optional(),
     /** Project sync: stop syncing this project on this computer (files and history stay). */
@@ -92,8 +97,13 @@ export interface DiaryRepositoryPreview {
   fileCount: number
   examples: string[]
 }
+export type SyncOriginIssue =
+  | { kind: 'changed'; current: string; message: string }
+  | { kind: 'removed' | 'unsupported'; message: string }
 
 export interface GitTransferSnapshot {
+  /** The last verified upstream ref. Its presence distinguishes a removed remote from a legacy sync. */
+  originRef?: string
   workspacePath: string
   remoteUrl: string
   branch: string
