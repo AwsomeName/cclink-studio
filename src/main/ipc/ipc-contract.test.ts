@@ -852,15 +852,7 @@ describe('IPC invoke contracts', () => {
     }
   })
 
-  it('records every production event with producer, consumer and disposer evidence', () => {
-    expect(ipcEventFlowInventory.length).toBeGreaterThan(0)
-    expect(new Set(ipcEventFlowInventory.map((entry) => entry.channel)).size).toBe(
-      ipcEventFlowInventory.length,
-    )
-    const declaredEvents = collectDeclaredIpcEvents(resolve(process.cwd(), 'src/shared'))
-    expect([...declaredEvents.values()].sort()).toEqual(
-      ipcEventFlowInventory.map((entry) => entry.channel).sort(),
-    )
+  it('rejects unregistered production event references and invalid disposers', () => {
     const inventoriedReferences = new Set(
       ipcEventFlowInventory.map((entry) => `${entry.definitionName}.${entry.key}`),
     )
@@ -922,6 +914,20 @@ describe('IPC invoke contracts', () => {
         ['onEvent'],
       ),
     ).toBe(false)
+  })
+
+  it('records every production event with producer, consumer and disposer evidence', ({
+    onTestFinished,
+  }) => {
+    onTestFinished(() => eventSources.clear())
+    expect(ipcEventFlowInventory.length).toBeGreaterThan(0)
+    expect(new Set(ipcEventFlowInventory.map((entry) => entry.channel)).size).toBe(
+      ipcEventFlowInventory.length,
+    )
+    const declaredEvents = collectDeclaredIpcEvents(resolve(process.cwd(), 'src/shared'))
+    expect([...declaredEvents.values()].sort()).toEqual(
+      ipcEventFlowInventory.map((entry) => entry.channel).sort(),
+    )
     expect(ipcEventFlowInventory.some((event) => event.payloadBoundary === 'no-payload')).toBe(true)
     expect(ipcEventFlowInventory.map((event) => event.payloadBoundary)).not.toContain(
       'typed-preload-forwarding',
@@ -1045,16 +1051,24 @@ interface EventBoundaryReference {
   constructorName: string | null
 }
 
+// Many events share a bridge or consumer. Parse each evidence file once per inventory check.
+const eventSources = new Map<string, ts.SourceFile>()
+function eventSource(projectFile: string) {
+  const existing = eventSources.get(projectFile)
+  if (existing) return existing
+  const source = readFileSync(resolve(process.cwd(), projectFile), 'utf8')
+  const file = ts.createSourceFile(projectFile, source, ts.ScriptTarget.Latest, true)
+  eventSources.set(projectFile, file)
+  return file
+}
+
 function expectBoundaryReference(
   projectFiles: readonly string[],
   reference: string,
   kinds: readonly EventBoundaryKind[],
 ): void {
   const matches = projectFiles.flatMap((projectFile) =>
-    collectEventBoundaryReferences(
-      projectFile,
-      readFileSync(resolve(process.cwd(), projectFile), 'utf8'),
-    ).filter(
+    collectEventBoundaryReferences(eventSource(projectFile)).filter(
       (boundary) => boundary.channelExpression === reference && kinds.includes(boundary.kind),
     ),
   )
@@ -1067,9 +1081,7 @@ function expectAstEvidence(
   reference: string,
 ): void {
   for (const projectFile of projectFiles) {
-    const identifiers = new Set(
-      collectAstIdentifiers(projectFile, readFileSync(resolve(process.cwd(), projectFile), 'utf8')),
-    )
+    const identifiers = collectAstIdentifiers(eventSource(projectFile))
     expect(
       evidenceTerms.some((term) => identifiers.has(term)),
       `${reference} renderer API AST evidence in ${projectFile}`,
@@ -1082,9 +1094,8 @@ function expectDisposerEvidence(
   reference: string,
 ): void {
   for (const projectFile of event.disposerFiles) {
+    const sourceFile = eventSource(projectFile)
     if (projectFile === 'src/main/ipc/trusted-renderer-guard.ts') {
-      const source = readFileSync(resolve(process.cwd(), projectFile), 'utf8')
-      const sourceFile = ts.createSourceFile(projectFile, source, ts.ScriptTarget.Latest, true)
       expect(
         hasScopedListenerDisposer(sourceFile),
         `${reference} scoped listener disposer in ${projectFile}`,
@@ -1092,18 +1103,12 @@ function expectDisposerEvidence(
       continue
     }
     if (event.bridgeFiles.includes(projectFile)) {
-      const source = readFileSync(resolve(process.cwd(), projectFile), 'utf8')
       expect(
-        hasExactRendererDisposer(
-          ts.createSourceFile(projectFile, source, ts.ScriptTarget.Latest, true),
-          reference,
-        ),
+        hasExactRendererDisposer(sourceFile, reference),
         `${reference} exact renderer disposer in ${projectFile}`,
       ).toBe(true)
       continue
     }
-    const source = readFileSync(resolve(process.cwd(), projectFile), 'utf8')
-    const sourceFile = ts.createSourceFile(projectFile, source, ts.ScriptTarget.Latest, true)
     const evidenceTerms = event.disposerEvidenceTerms?.[projectFile] ?? []
     expect(
       evidenceTerms,
@@ -1117,7 +1122,7 @@ function expectDisposerEvidence(
 }
 
 function hasExactRendererDisposer(sourceFile: ts.SourceFile, channelExpression: string): boolean {
-  const ownedBoundary = collectEventBoundaryReferences(sourceFile.fileName, sourceFile.text).some(
+  const ownedBoundary = collectEventBoundaryReferences(sourceFile).some(
     (boundary) =>
       boundary.kind === 'owned-subscription' && boundary.channelExpression === channelExpression,
   )
@@ -1326,9 +1331,8 @@ function hasExactCall(
   return matched
 }
 
-function collectAstIdentifiers(projectFile: string, source: string): string[] {
+function collectAstIdentifiers(sourceFile: ts.SourceFile) {
   const identifiers = new Set<string>()
-  const sourceFile = ts.createSourceFile(projectFile, source, ts.ScriptTarget.Latest, true)
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node)) identifiers.add(node.text)
     if (
@@ -1340,7 +1344,7 @@ function collectAstIdentifiers(projectFile: string, source: string): string[] {
     ts.forEachChild(node, visit)
   }
   visit(sourceFile)
-  return [...identifiers]
+  return identifiers
 }
 
 function collectUninventoriedEventReferences(inventoried: ReadonlySet<string>): string[] {
@@ -1367,7 +1371,8 @@ function collectEventReferenceViolations(
   source: string,
   inventoried: ReadonlySet<string>,
 ): string[] {
-  return collectEventBoundaryReferences(projectFile, source).flatMap((boundary) => {
+  const file = ts.createSourceFile(projectFile, source, ts.ScriptTarget.Latest, true)
+  return collectEventBoundaryReferences(file).flatMap((boundary) => {
     if (/ipcRenderer\.removeAllListeners$/u.test(boundary.expressionText)) {
       return [`${projectFile}:${boundary.expressionText}:forbidden-bulk-dispose`]
     }
@@ -1381,12 +1386,8 @@ function collectEventReferenceViolations(
   })
 }
 
-function collectEventBoundaryReferences(
-  projectFile: string,
-  source: string,
-): EventBoundaryReference[] {
+function collectEventBoundaryReferences(sourceFile: ts.SourceFile): EventBoundaryReference[] {
   const references: EventBoundaryReference[] = []
-  const sourceFile = ts.createSourceFile(projectFile, source, ts.ScriptTarget.Latest, true)
   const visit = (node: ts.Node): void => {
     if (!ts.isCallExpression(node) || node.arguments.length === 0) {
       ts.forEachChild(node, visit)
