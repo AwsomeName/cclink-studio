@@ -66,7 +66,7 @@ try {
     PATH: `${bin}:${process.env.PATH}`,
     HOME: root,
   }
-  s = await makeHome(root, 'account')
+  s = await makeHome(root, 'account', { browserAutomationMode: 'legacy-cdp' })
   const history = join(s.home, 'CCLink Studio', '我的空间')
   const now = new Date()
   const mm = String(now.getMonth() + 1).padStart(2, '0')
@@ -87,6 +87,13 @@ try {
     if (process.argv[2]) await page.screenshot({ path: join(process.argv[2], name + '.png') })
   }
   const checkPortrait = async (page, expected) => {
+    const trigger = await page.locator('.cclink-account-trigger').boundingBox()
+    const menu = await page.locator('.cclink-account-dialog[data-menu=true]').boundingBox()
+    assert.ok(menu.y >= trigger.y + trigger.height && menu.x >= 0, '账号菜单应在顶栏下方且完整可见')
+    assert.ok(
+      Math.abs(menu.x + menu.width - trigger.x - trigger.width) < 1,
+      '账号菜单应与入口右对齐',
+    )
     const label = await page.locator('.cclink-account-heading p').boundingBox()
     const close = await page.locator('.cclink-account-close').boundingBox()
     assert.ok(label.x + label.width + 6 <= close.x, 'account details overlap close button')
@@ -160,6 +167,34 @@ try {
   assert.ok(avatarRequests.some((r) => r.path === '/portrait.svg'))
   await shot('account')
   assert.equal(await dialog.getByText(/13800000001/).count(), 0)
+  for (const width of [400, 740, 1390]) {
+    await s.app.evaluate(
+      ({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 800),
+      width,
+    )
+    await p.waitForFunction((w) => innerWidth === w, width)
+    const menu = await dialog.boundingBox()
+    const trigger = await p.locator('.cclink-account-trigger').boundingBox()
+    assert.ok(menu.x >= 0 && menu.x + menu.width <= width, `账号菜单超出窗口 ${width}`)
+    assert.ok(
+      Math.abs(menu.x - Math.max(10, trigger.x + trigger.width - menu.width)) < 1,
+      `账号菜单未跟随入口或避让左边界 ${width}`,
+    )
+  }
+  await p.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  if (process.argv[2]) {
+    const bar = await p.locator('.app-topbar-right').boundingBox()
+    await p.screenshot({
+      path: join(process.argv[2], 'topbar.png'),
+      clip: { ...bar, height: bar.height + 46 },
+    })
+  }
+  await p.keyboard.press('Tab')
+  assert.ok(
+    await p.locator('[data-bot-list-button]').evaluate((el) => el === document.activeElement),
+  )
+  await account(s).click()
   await dialog.getByText('远程设备与主机').click()
   await p.getByText('连接 CCLink 远程服务', { exact: true }).waitFor()
   await account(s).click()

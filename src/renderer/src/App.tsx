@@ -507,6 +507,46 @@ function MainLayout(): React.ReactElement {
           }
         />
         <div className="app-topbar-right">
+          {activeWorkspaceRef.kind === 'local' && (
+            <WechatEntry entryRef={wechatEntry} status={wechatStatus} />
+          )}
+          <button
+            type="button"
+            className={`app-topbar-settings ${appPage === 'settings' ? 'active' : ''}`}
+            title="Studio 设置"
+            aria-label="Studio 设置"
+            aria-expanded={appPage === 'settings'}
+            aria-controls="studio-settings-page"
+            onContextMenu={(event) => {
+              event.preventDefault()
+              useContextMenuStore.getState().show({
+                target: { kind: 'activity', activityId: 'settings' },
+                x: event.clientX,
+                y: event.clientY,
+                focusReturn: event.currentTarget,
+              })
+            }}
+            onKeyDown={(event) => {
+              if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
+              event.preventDefault()
+              useContextMenuStore
+                .getState()
+                .show(
+                  buildKeyboardContextMenuInput(
+                    { kind: 'activity', activityId: 'settings' },
+                    event.currentTarget,
+                  ),
+                )
+            }}
+            onClick={() => {
+              if (appPage === 'settings') useAppPageStore.getState().showWorkbench()
+              else void executeCommand('settings.open', { source: 'toolbar' })
+            }}
+          >
+            <IconStudioSettings size={14} />
+            <span className="app-topbar-settings-label">设置</span>
+          </button>
+          <CclinkAccountEntry />
           <BotTopbarActions reveal={revealChatLayout} />
           <div className="app-topbar-agent-actions" role="group" aria-label="会话操作">
             <button
@@ -552,46 +592,6 @@ function MainLayout(): React.ReactElement {
               <IconPlus size={14} />
             </button>
           </div>
-          {activeWorkspaceRef.kind === 'local' && (
-            <WechatEntry entryRef={wechatEntry} status={wechatStatus} />
-          )}
-          <button
-            type="button"
-            className={`app-topbar-settings ${appPage === 'settings' ? 'active' : ''}`}
-            title="Studio 设置"
-            aria-label="Studio 设置"
-            aria-expanded={appPage === 'settings'}
-            aria-controls="studio-settings-page"
-            onContextMenu={(event) => {
-              event.preventDefault()
-              useContextMenuStore.getState().show({
-                target: { kind: 'activity', activityId: 'settings' },
-                x: event.clientX,
-                y: event.clientY,
-                focusReturn: event.currentTarget,
-              })
-            }}
-            onKeyDown={(event) => {
-              if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
-              event.preventDefault()
-              useContextMenuStore
-                .getState()
-                .show(
-                  buildKeyboardContextMenuInput(
-                    { kind: 'activity', activityId: 'settings' },
-                    event.currentTarget,
-                  ),
-                )
-            }}
-            onClick={() => {
-              if (appPage === 'settings') useAppPageStore.getState().showWorkbench()
-              else void executeCommand('settings.open', { source: 'toolbar' })
-            }}
-          >
-            <IconStudioSettings size={14} />
-            <span className="app-topbar-settings-label">设置</span>
-          </button>
-          <CclinkAccountEntry />
         </div>
       </div>
 

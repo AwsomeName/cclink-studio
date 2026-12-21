@@ -43,7 +43,7 @@ try {
     '.app-topbar-bot-actions + .app-topbar-agent-actions',
     '[data-bot-list-button] + [aria-label="Bot 面板"] + .app-topbar-bot-new',
     '.app-topbar-conversation-list + .app-topbar-conversation-current + .app-topbar-new',
-    '.app-topbar-agent-actions ~ .app-topbar-settings + .cclink-account-trigger',
+    '.wx-entry + .app-topbar-settings + .cclink-account-trigger + .app-topbar-bot-actions',
   ]) {
     assert(await toolbar.locator(selector).isVisible(), '顶栏分组或按钮顺序错误 ' + selector)
   }
@@ -70,7 +70,10 @@ try {
       '顶栏按钮遮挡或超出窗口 ' + width,
     )
   }
-  step('Bot 和对话按列表、面板、新建排列，紧凑窗口下保持独立点击区域')
+  await toolbar.locator('.cclink-account-trigger').focus()
+  await page.keyboard.press('Tab')
+  assert(await topList.evaluate((el) => el === document.activeElement), '账号后应聚焦 Bot 列表')
+  step('微信、设置、账号在 Bot 和对话之前，键盘顺序一致，紧凑窗口下保持独立点击区域')
   await topList.click()
   await list.waitFor()
   assert((await topList.getAttribute('aria-pressed')) === 'true', '顶栏 Bot 列表未按下')

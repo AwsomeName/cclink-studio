@@ -5,6 +5,7 @@
   white-space: nowrap;
 }
 .cclink-account-trigger {
+  anchor-name: --cclink-account;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -129,8 +130,12 @@
   right: 12px;
 }
 .cclink-account-dialog[data-menu='true'] {
-  margin: calc(var(--titlebar-height) + 5px) 10px auto auto;
-  width: min(276px, 95vw);
+  --menu-width: min(276px, 100vw - 20px);
+  position-anchor: --cclink-account;
+  inset: calc(var(--titlebar-height) + 5px) auto auto;
+  right: clamp(10px, anchor(right, 10px), 100vw - var(--menu-width) - 10px);
+  margin: 0;
+  width: var(--menu-width);
   border-radius: 10px;
   box-shadow: var(--shadow-elevated);
 }

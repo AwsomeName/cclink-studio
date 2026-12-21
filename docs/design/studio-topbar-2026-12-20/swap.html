@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Studio 顶栏 · 位置对比</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #0e1014;
+      color: #edf1f6;
+      font:
+        13px -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    main {
+      width: min(644px, calc(100% - 24px));
+      margin: 12vh auto;
+    }
+    nav,
+    header,
+    section,
+    button,
+    footer,
+    aside,
+    article,
+    div {
+      display: flex;
+      align-items: center;
+    }
+    nav {
+      justify-content: space-between;
+      margin-bottom: 16px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    strong {
+      font-size: 15px;
+    }
+    button {
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      gap: 5px;
+      height: 30px;
+      padding: 0 8px;
+      color: #adb7c6;
+      font:
+        500 12px -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      cursor: pointer;
+      white-space: nowrap;
+      justify-content: center;
+    }
+    button:hover,
+    button[aria-expanded='true'] {
+      background: #ffffff0f;
+      color: white;
+    }
+    button:focus-visible {
+      outline: 2px solid #76bbff;
+    }
+    nav div {
+      border-radius: 8px;
+      background: #20242b;
+      padding: 3px;
+    }
+    nav button {
+      height: 26px;
+      padding: 0 13px;
+    }
+    nav [aria-pressed='true'] {
+      background: #3a424f;
+      color: white;
+    }
+    #preview {
+      container-type: inline-size;
+      box-shadow:
+        0 0 0 1px #ffffff19,
+        0 12px 30px #0004;
+      border-radius: 9px;
+      overflow: hidden;
+    }
+    header {
+      height: 50px;
+      padding: 0 12px;
+      justify-content: space-between;
+      background: linear-gradient(#1f232a, #191c22);
+      border-bottom: 1px solid #ffffff0d;
+    }
+    section {
+      gap: 2px;
+    }
+    #actions {
+      gap: 8px;
+    }
+    #actions div {
+      height: 30px;
+      padding: 2px;
+      gap: 5px;
+      background: #07090d85;
+      border: 1px solid #ffffff0a;
+      border-radius: 9px;
+    }
+    svg {
+      color: #8996a9;
+    }
+    #actions button {
+      width: 26px;
+      height: 24px;
+      padding: 0;
+    }
+    #actions .panel {
+      position: relative;
+      width: auto;
+      padding: 0 8px 0 7px;
+    }
+    .panel::before,
+    .panel::after,
+    #account::before {
+      content: '';
+      width: 1px;
+      height: 13px;
+      background: #ffffff10;
+      position: absolute;
+      left: -4px;
+    }
+    .panel::after {
+      left: auto;
+      right: -4px;
+    }
+    #actions [aria-pressed='true'] {
+      background: linear-gradient(#5498f538, #3872cc26);
+      border-color: #72b2ff29;
+      color: white;
+    }
+    #actions [aria-pressed='true'] svg {
+      color: #76bbff;
+    }
+    #wx svg {
+      color: #35c174;
+      width: 15px;
+      height: 15px;
+    }
+    #account {
+      position: relative;
+      margin-left: 15px;
+      gap: 6px;
+      padding-left: 5px;
+      color: #dee3ec;
+      background: linear-gradient(#ffffff0f, #ffffff0a);
+      border-color: #ffffff0a;
+      border-radius: 8px;
+      font-weight: 600;
+    }
+    #account::before {
+      left: -10px;
+      height: 15px;
+    }
+    #account b {
+      display: grid;
+      place-items: center;
+      width: 22px;
+      height: 22px;
+      background: linear-gradient(145deg, #274e84, #183257);
+      border-radius: 6px;
+      box-shadow: inset 0 0 0 1px #7cb8ff29;
+      color: #bddcff;
+      font-size: 10px;
+    }
+    #account em {
+      color: #adb7c6;
+      font:
+        500 11.5px Menlo,
+        monospace;
+    }
+    footer {
+      height: 46px;
+      background: #1e1e1e;
+      align-items: flex-start;
+    }
+    aside {
+      height: 37px;
+      flex: 1;
+      justify-content: flex-end;
+      padding-right: 12px;
+      gap: 22px;
+      background: #2d2d2d;
+    }
+    aside svg {
+      color: #999;
+    }
+    article {
+      height: 100%;
+      width: 55%;
+      background: #12151a;
+      padding: 0 12px 0 18px;
+      gap: 8px;
+      border-left: 1px solid #ffffff0a;
+    }
+    article::before {
+      content: '';
+      height: 14px;
+      width: 3px;
+      border-radius: 3px;
+      background: #60a9ff;
+      box-shadow: 0 0 10px #60a9ff55;
+    }
+    article span {
+      margin-left: auto;
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid #ffffff0a;
+      background: #ffffff0d;
+      border-radius: 20px;
+      padding: 4px 10px;
+      color: #a9b6c2;
+    }
+    article span::before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    article svg:last-child {
+      width: 26px;
+      height: 26px;
+      padding: 5px;
+      background: #ffffff08;
+      border: 1px solid #ffffff0a;
+      border-radius: 7px;
+    }
+    p {
+      line-height: 1.7;
+      color: #a8b3c3;
+      margin: 18px 0;
+      font-size: 12px;
+    }
+    @container (max-width:600px) {
+      #utilities button:not(#account) {
+        width: 30px;
+        padding: 0;
+      }
+      #utilities button:not(#account) span {
+        display: none;
+      }
+    }
+    @container (max-width:530px) {
+      #account span,
+      aside svg,
+      article span {
+        display: none;
+      }
+      article {
+        width: 65%;
+      }
+    }
+    @container (max-width:420px) {
+      .panel span,
+      .panel::before,
+      .panel::after,
+      #account::before,
+      #account svg,
+      article svg:last-child {
+        display: none;
+      }
+      #actions .panel {
+        width: 26px;
+        padding: 0;
+      }
+      #actions div {
+        gap: 1px;
+      }
+      #actions {
+        gap: 2px;
+      }
+      #account {
+        margin: 0;
+        padding: 2px;
+      }
+      header {
+        padding: 0 4px;
+      }
+      article {
+        width: 72%;
+        padding-left: 10px;
+      }
+    }
+  </style>
+  <main>
+    <nav>
+      <strong>工作台右上角</strong>
+      <div role="group" aria-label="顶栏顺序">
+        <button id="before" aria-pressed="false">当前</button
+        ><button id="after" aria-pressed="true">对调后</button>
+      </div>
+    </nav>
+    <div id="preview" style="display: block">
+      <header>
+        <section id="utilities" aria-label="全局入口">
+          <button id="wx" aria-label="微信">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path
+                fill-rule="evenodd"
+                d="M9.5 3C4.8 3 1 6.2 1 10c0 2.1 1.1 4 3.1 5.3L3.3 18l3.2-1.5c.7.2 1.4.4 2.1.4a7 7 0 0 1-.3-2C8.3 11 12 8 16.3 8h1.3C16.6 5.1 13.4 3 9.5 3ZM5.6 8a1.1 1.1 0 1 0 2.2 0 1.1 1.1 0 1 0-2.2 0Zm5.6 0a1.1 1.1 0 1 0 2.2 0 1.1 1.1 0 1 0-2.2 0Z"
+              />
+              <path
+                fill-rule="evenodd"
+                d="M23 15c0-3.2-3-5.8-6.7-5.8S9.6 11.8 9.6 15s3 5.8 6.7 5.8c.8 0 1.6-.1 2.3-.4l2.7 1.3-.7-2.3C22.1 18.3 23 16.8 23 15Zm-10-1.5a1 1 0 1 0 2 0 1 1 0 1 0-2 0Zm4.6 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0Z"
+              /></svg
+            ><span>微信</span>
+          </button>
+          <button aria-label="设置">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path
+                d="M2 3.5H8.5M11.5 3.5H14M2 8H4.5M7.5 8H14M2 12.5H8.5M11.5 12.5H14"
+                stroke="currentColor"
+                stroke-width="1.25"
+                stroke-linecap="round"
+              ></path>
+              <circle cx="10" cy="3.5" r="1.5" stroke="currentColor" stroke-width="1.25"></circle>
+              <circle cx="6" cy="8" r="1.5" stroke="currentColor" stroke-width="1.25"></circle>
+              <circle
+                cx="10"
+                cy="12.5"
+                r="1.5"
+                stroke="currentColor"
+                stroke-width="1.25"
+              ></circle></svg
+            ><span>设置</span>
+          </button>
+          <button id="account" aria-label="CCLink 账号">
+            <b>CC</b><span>CCLink <em>· 1024</em></span
+            ><svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+              <path
+                d="M3 6l5 5 5-5"
+                stroke="currentColor"
+                stroke-width="1.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              ></path>
+            </svg>
+          </button>
+        </section>
+        <section id="actions" aria-label="项目操作">
+          <div>
+            <button aria-label="Bot 列表">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                <rect
+                  x="2.5"
+                  y="3"
+                  width="11"
+                  height="10"
+                  rx="1.4"
+                  stroke="currentColor"
+                  stroke-width="1.2"
+                ></rect>
+                <path d="M6 3v10" stroke="currentColor" stroke-width="1.2"></path>
+              </svg></button
+            ><button class="panel" aria-label="Bot" aria-pressed="false">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="M3.5 5.5h9a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1ZM8 5.5V3M6 8.5v1M10 8.5v1M1 8.5v2M15 8.5v2"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                  stroke-linejoin="round"
+                  stroke-linecap="round"
+                ></path></svg
+              ><span>Bot</span></button
+            ><button aria-label="新建 Bot">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="M8 3v10M3 8h10"
+                  stroke="currentColor"
+                  stroke-width="1.2"
+                  stroke-linecap="round"
+                ></path>
+              </svg>
+            </button>
+          </div>
+          <div>
+            <button aria-label="项目会话列表">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="M6 4h8M6 8h8M6 12h8M2 4h.3M2 8h.3M2 12h.3"
+                  stroke="currentColor"
+                  stroke-width="1.4"
+                  stroke-linecap="round"
+                ></path>
+              </svg></button
+            ><button class="panel" aria-label="对话" aria-pressed="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM5.5 6h5M5.5 8.5h3"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                  stroke-linejoin="round"
+                  stroke-linecap="round"
+                ></path></svg
+              ><span>对话</span></button
+            ><button aria-label="新建项目会话">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="M8 3v10M3 8h10"
+                  stroke="currentColor"
+                  stroke-width="1.2"
+                  stroke-linecap="round"
+                ></path>
+              </svg>
+            </button>
+          </div>
+        </section>
+      </header>
+      <footer>
+        <aside>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+            <path
+              d="M8 3v10M3 8h10"
+              stroke="currentColor"
+              stroke-width="1.2"
+              stroke-linecap="round"
+            ></path></svg
+          ><svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+            <rect
+              x="2.5"
+              y="3"
+              width="11"
+              height="10"
+              rx="1.4"
+              stroke="currentColor"
+              stroke-width="1.2"
+            ></rect>
+            <path d="M10 3v10" stroke="currentColor" stroke-width="1.2"></path>
+          </svg>
+        </aside>
+        <article>
+          <b id="title">新会话</b
+          ><svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+            <path
+              d="m3 10 7.8-7.8 2.1 2.1L5 12l-3 .7z"
+              stroke="currentColor"
+              stroke-width="1.3"
+              stroke-linejoin="round"
+            ></path></svg
+          ><span>空闲</span
+          ><svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <rect
+              x="4"
+              y="3.5"
+              width="9"
+              height="11"
+              rx="1.2"
+              stroke="currentColor"
+              stroke-width="1.1"
+            ></rect>
+            <path
+              d="M6.2 3.5v-1A1.2 1.2 0 0 1 7.4 1.3h2.2a1.2 1.2 0 0 1 1.2 1.2v1"
+              stroke="currentColor"
+              stroke-width="1.1"
+              stroke-linecap="round"
+            ></path>
+            <path
+              d="M6.5 7h4M6.5 9.5h4M6.5 12h2.5"
+              stroke="currentColor"
+              stroke-width="1"
+              stroke-linecap="round"
+              opacity="0.72"
+            ></path>
+            <path
+              d="M3 5.5H2.5A1.2 1.2 0 0 0 1.3 6.7v5.8"
+              stroke="currentColor"
+              stroke-width="1.1"
+              stroke-linecap="round"
+            ></path>
+          </svg>
+        </article>
+      </footer>
+    </div>
+    <p aria-live="polite">
+      点击「当前」和「对调后」比较位置。可试点顶栏入口，所有操作仅在原型内演示。
+    </p>
+  </main>
+  <script>
+    const get = (id) => document.getElementById(id)
+    const header = document.querySelector('header')
+    const note = document.querySelector('p')
+    for (const id of ['before', 'after']) {
+      get(id).onclick = () => {
+        header.prepend(get(id === 'after' ? 'utilities' : 'actions'))
+        for (const choice of document.querySelectorAll('nav button'))
+          choice.setAttribute('aria-pressed', choice.id === id)
+        note.textContent =
+          id === 'after'
+            ? '对调后，Bot 和对话靠右，紧邻下方会话面板。'
+            : '当前布局中，微信、设置和账号靠右。'
+      }
+    }
+    for (const button of header.querySelectorAll('button')) {
+      const name = button.ariaLabel
+      button.title = name
+      button.onclick = () => {
+        note.textContent = '已点选「' + name + '」。这里只预览入口位置，不会执行实际操作。'
+        if (button.matches('.panel') || name.startsWith('新建')) {
+          const bot = name.includes('Bot')
+          for (const panel of header.querySelectorAll('.panel'))
+            panel.setAttribute('aria-pressed', panel.ariaLabel === (bot ? 'Bot' : '对话'))
+          get('title').textContent = bot ? 'Bot' : '新会话'
+        }
+      }
+    }
+  </script>
+</html>
