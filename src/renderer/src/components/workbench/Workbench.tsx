@@ -3,7 +3,15 @@ import { belongsToWorkspace } from '../../stores/tab-store'
 import { isMarkdownPath } from '../../utils/content-presentation'
 import { ContentPresentationBar } from './ContentPresentationBar'
 import { useAnyFloatingSurfaceOpen } from '../common/floating-surface-registry'
-import { useLayoutEffect, useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
+import {
+  useMemo,
+  useLayoutEffect,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+} from 'react'
 import { useAgentStore, useBrowserStore, useTabStore, useWorkspaceStore } from '../../stores'
 import { showTabMenu as handleShowTabMenu } from './show-tab-menu'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -362,6 +370,8 @@ export function Workbench({
   const createTab = useCallback(
     async (
       commandId:
+        | 'file.openLocal'
+        | 'folder.browseLocal'
         | 'browser.newTab'
         | 'editor.newMarkdown'
         | 'workbench.newTab'
@@ -380,17 +390,23 @@ export function Workbench({
     },
     [executeCommand, showToast],
   )
+  const createHandlers = useMemo(
+    () => ({
+      onOpenLocalFile: () => void createTab('file.openLocal'),
+      onBrowseLocalFolder: () => void createTab('folder.browseLocal'),
+      onNewDocument: () => void createTab('editor.newMarkdown'),
+      onNewBrowser: () => void createTab('browser.newTab'),
+      onNewDesktop: () => void createTab('desktop.newTab'),
+      onNewTerminal: () => void createTab('terminal.newTab'),
+    }),
+    [createTab],
+  )
   useEffect(() => {
     useFoldedTabStrip.setState({
       folded: foldStrip,
-      handlers: {
-        onNewDocument: () => void createTab('editor.newMarkdown'),
-        onNewBrowser: () => void createTab('browser.newTab'),
-        onNewDesktop: () => void createTab('desktop.newTab'),
-        onNewTerminal: () => void createTab('terminal.newTab'),
-      },
+      handlers: createHandlers,
     })
-  }, [foldStrip, createTab])
+  }, [foldStrip, createHandlers])
   useEffect(() => () => useFoldedTabStrip.setState({ folded: false }), [])
 
   const handleAddressFocusHandled = useCallback(
@@ -587,22 +603,7 @@ export function Workbench({
           onDetachDragStart={handleDetachDragStart}
           onDetachDragCancel={handleDetachDragCancel}
           onDetach={handleDetachTab}
-          onNewDocument={() => {
-            ensureGroupFocused()
-            void createTab('editor.newMarkdown')
-          }}
-          onNewBrowser={() => {
-            ensureGroupFocused()
-            void createTab('browser.newTab')
-          }}
-          onNewDesktop={() => {
-            ensureGroupFocused()
-            void createTab('desktop.newTab')
-          }}
-          onNewTerminal={() => {
-            ensureGroupFocused()
-            void createTab('terminal.newTab')
-          }}
+          {...createHandlers}
           onFocusGroup={ensureGroupFocused}
           onShowMenu={(tabId, x, y, focusReturn) =>
             void handleShowTabMenu(tabId, x, y, focusReturn)

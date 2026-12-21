@@ -4,6 +4,7 @@ import { fsIpc } from './fs'
 import {
   fsDocumentPathPairSchema,
   fsDocumentTargetPathSchema,
+  fsBrowseDirectorySchema,
   fsCopyEntrySchema,
   fsBeginFileRelocationSchema,
   fsCommitFileRelocationSchema,
@@ -43,6 +44,14 @@ function bindPathPair<Result>(definition: IpcInvokeDefinition<[string, string], 
 export const fsIpcContracts = {
   getHomePath: bindNoArgsIpc(fsIpc.getHomePath),
   readDir: bindPath(fsIpc.readDir),
+  browseDirectory: bindIpcParser(fsIpc.browseDirectory, (args) => {
+    requireArgs(args, 1, fsIpc.browseDirectory.channel)
+    return ipcArgs(fsBrowseDirectorySchema.parse(args[0]))
+  }),
+  resolveLocalFile: bindPath(fsIpc.resolveLocalFile),
+  releaseExternalWrite: bindPath(fsIpc.releaseExternalWrite),
+  revealLocalPath: bindPath(fsIpc.revealLocalPath),
+  openFilePrivacySettings: bindNoArgsIpc(fsIpc.openFilePrivacySettings),
   authorizeLinkedDirectory: bindPath(fsIpc.authorizeLinkedDirectory),
   searchWorkspace: bindIpcParser(fsIpc.searchWorkspace, (args) => {
     requireArgs(args, 1, fsIpc.searchWorkspace.channel)

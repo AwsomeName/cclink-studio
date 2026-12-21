@@ -1,3 +1,9 @@
+import { machineBrowseGuard } from '../fs/machine-browse'
+import {
+  mergeLocalSections,
+  splitLocalSection,
+  type LocalExternalTabs,
+} from './local-external-tabs'
 import { workspaceDirectoryIdentity } from './workspace-output'
 import { fixedSpaceRefs, isFixedSpacePath, type FixedSpaceRole } from '../../shared/fixed-spaces'
 import { bodyChars, ConversationText, decodePart } from './conversation-json-file'
@@ -111,6 +117,8 @@ interface WorkspaceStateIndexEntry extends WorkspaceStateLocalWorkspaceSummary {
 }
 
 interface WorkspaceStateFile {
+  /** Keyed by the same owner + workspace ID as the central index. */
+  localExternalTabs?: Record<string, LocalExternalTabs>
   version: number
   fixedSpaces?: FixedSpaces
   /** 全局/非本地状态，以及只读项目的 fallback。 */
@@ -667,6 +675,7 @@ function migrateWorkspaceStateFile(raw: unknown): WorkspaceStateFile {
   }
   return {
     version,
+    ...(isPlainObject(file.localExternalTabs) ? { localExternalTabs: file.localExternalTabs } : {}),
     ...(file.fixedSpaces ? { fixedSpaces: file.fixedSpaces } : {}),
     workspaces: typeof file.workspaces === 'object' && file.workspaces ? file.workspaces : {},
     localWorkspaces:
@@ -848,6 +857,33 @@ export class WorkspaceStateService {
   private readonly activeWorkspaceListeners = new Set<
     (previous: string | null, closed: boolean) => void
   >()
+
+  private readonly checkLocalPath = machineBrowseGuard([app.getPath('userData')])
+
+  private restoreLocalTabs(snapshot: WorkspaceStateSnapshot) {
+    return mergeLocalSections(
+      snapshot,
+      this.state.localExternalTabs?.[snapshot.workspaceId],
+      this.checkLocalPath,
+    )
+  }
+
+  private async partitionSection(current: WorkspaceStateSnapshot, section: string, value: unknown) {
+    const id = current.workspaceId
+    const previous = this.state.localExternalTabs?.[id] ?? {}
+    const split = splitLocalSection(section, value, current.workspaceKey, previous)
+    if (!split) return value
+    if (!isDeepStrictEqual(previous, split.local)) {
+      this.assertCentralStateAvailable()
+      const partition = (this.state.localExternalTabs ??= {})
+      if (Object.keys(split.local).length) partition[id] = split.local
+      else delete partition[id]
+      await this.saveState()
+    } else if (Object.keys(previous).length) {
+      await this.saveQueue.catch(() => this.saveState())
+    }
+    return split.value
+  }
 
   private activeHub?: ReturnType<typeof imageInventory> & Pick<HubOverview, 'issues'>
   private activeImage?: AbortController
@@ -2204,7 +2240,9 @@ export class WorkspaceStateService {
               this.recordCentralEmbeddedMigrationFailures([workspaceId])
             }
           }
-          const indexSnapshot = this.getCentralSnapshot(workspaceKey, ownerKey)
+          const indexSnapshot = await this.restoreLocalTabs(
+            this.getCentralSnapshot(workspaceKey, ownerKey),
+          )
           if (indexOnly) return indexSnapshot
           const assembled = await this.assembleConversationSection(
             indexSnapshot.sections.agentConversations,
@@ -2236,7 +2274,8 @@ export class WorkspaceStateService {
               diagnoseSelection,
               true,
             )
-            if (indexOnly) return local.snapshot
+            const projected = await this.restoreLocalTabs(local.snapshot)
+            if (indexOnly) return projected
             const convDir =
               local.storage === 'project'
                 ? this.getProjectConversationsDirPath(workspacePath, ownerKey)
@@ -2277,7 +2316,7 @@ export class WorkspaceStateService {
                 ? { workspaceKey: workspacePath, ownerKey, source: traceSource }
                 : undefined,
             )
-            const snapshot = withAssembledConversations(local.snapshot, assembled)
+            const snapshot = withAssembledConversations(projected, assembled)
             if (reuse && assembled)
               snapshot.conversationFiles = { versions: reuse.versions, reused: reuse.reused }
             if (diagnoseSelection) {
@@ -2391,7 +2430,11 @@ export class WorkspaceStateService {
               )
             }
             const current = this.getCentralSnapshot(workspaceKey, ownerKey)
-            const protectedValue = this.protectSectionValue(current, section, value)
+            const protectedValue = this.protectSectionValue(
+              current,
+              section,
+              await this.partitionSection(current, section, value),
+            )
             if (isDeepStrictEqual(current.sections[section], protectedValue)) {
               // Failed writes leave a newer snapshot in memory. An identical retry must
               // wait for the central file to be durable before acknowledging a draft.
@@ -2428,7 +2471,11 @@ export class WorkspaceStateService {
         }
         const local = await this.getLocalIndexSnapshot(workspacePath, ownerKey, workspaceKey, false)
         const current = local.snapshot
-        const protectedValue = this.protectSectionValue(current, section, value)
+        const protectedValue = this.protectSectionValue(
+          current,
+          section,
+          await this.partitionSection(current, section, value),
+        )
         if (isDeepStrictEqual(current.sections[section], protectedValue)) {
           if (section === 'editorDrafts' && local.storage === 'fallback')
             await this.saveQueue.catch(() => this.saveState())

@@ -55,6 +55,8 @@ interface TabBarProps {
   onNewDocument: () => void
   onNewBrowser: () => void
   onNewDesktop: () => void
+  onOpenLocalFile: () => void
+  onBrowseLocalFolder: () => void
   onNewTerminal: () => void
   onShowMenu: (tabId: string, x: number, y: number, focusReturn: HTMLElement) => void
   conversationDropActive: boolean
@@ -93,6 +95,8 @@ export function TabBar({
   onNewDocument,
   onNewBrowser,
   onNewDesktop,
+  onOpenLocalFile,
+  onBrowseLocalFolder,
   onNewTerminal,
   onShowMenu,
   conversationDropActive,
@@ -711,6 +715,8 @@ export function TabBar({
               <TabCreateMenu
                 onNewBrowser={onNewBrowser}
                 onNewDocument={onNewDocument}
+                onOpenLocalFile={onOpenLocalFile}
+                onBrowseLocalFolder={onBrowseLocalFolder}
                 onNewTerminal={onNewTerminal}
                 onNewDesktop={onNewDesktop}
                 activeTabType={activeTab?.type}

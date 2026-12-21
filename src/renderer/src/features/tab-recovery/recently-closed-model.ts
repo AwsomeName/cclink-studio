@@ -30,6 +30,7 @@ export interface ClosedTabEntry {
   /** 浏览器 Tab 关闭时停留的网址。 */
   url?: string
   filePath?: string
+  localExternal?: true
   browserProfile?: string | null
   webResourceRef?: { accountId: string }
   webResourceDraftRef?: { draftId: string }
@@ -76,6 +77,7 @@ const TAB_TYPES = new Set<TabType>([
   'preview',
   'file-preview',
   'remote-desktop',
+  'folder-browser',
   'android',
   'model',
   'product-shape',
@@ -175,6 +177,7 @@ export function captureClosedTabEntry(
     title,
     icon: tab.icon,
     ...(url ? { url } : {}),
+    ...(tab.localExternal ? { localExternal: true } : {}),
     ...(tab.filePath ? { filePath: tab.filePath } : {}),
     ...(tabType === 'browser' ? { browserProfile: tab.browserProfile ?? null } : {}),
     ...(tab.webResourceRef ? { webResourceRef: { accountId: tab.webResourceRef.accountId } } : {}),
@@ -252,6 +255,7 @@ function normalizeEntry(value: unknown): ClosedTabEntry | null {
     title: raw.title,
     icon: raw.icon,
     ...(typeof raw.url === 'string' ? { url: raw.url } : {}),
+    ...(raw.localExternal === true ? { localExternal: true } : {}),
     ...(typeof raw.filePath === 'string' ? { filePath: raw.filePath } : {}),
     ...(raw.tabType === 'browser'
       ? { browserProfile: typeof raw.browserProfile === 'string' ? raw.browserProfile : null }

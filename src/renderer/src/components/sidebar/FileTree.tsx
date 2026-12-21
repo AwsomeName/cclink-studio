@@ -73,7 +73,7 @@ export function fileTabDraft(node: FileTreeNode, workspacePath: string | null): 
     }
   }
   if (format === 'html') return buildHtmlBrowserTabDraft(node.path, node.name)
-  if (isWorkTaskPath(node.name) || isLongtermPath(node.name)) {
+  if (workspacePath && (isWorkTaskPath(node.name) || isLongtermPath(node.name))) {
     return {
       type: 'work-task',
       title: workTaskTitleFromPath(node.path),

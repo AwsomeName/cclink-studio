@@ -26,6 +26,15 @@ export type ContextTarget =
       tabType: string
     }
   | {
+      /** ADR 0082: an entry listed in a folder tab; any local path, not a project file. */
+      kind: 'local-entry'
+      workspaceKey: string | null
+      tabId: string
+      path: string
+      name: string
+      fileType: 'file' | 'directory'
+    }
+  | {
       kind: 'project'
       workspaceKey: string
       path: string
@@ -197,6 +206,7 @@ export const CONTEXT_TARGET_KINDS = [
   'owner-affair',
   'file',
   'tab',
+  'local-entry',
   'project',
   'remote-workspace',
   'activity',

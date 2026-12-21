@@ -55,6 +55,7 @@ export type TabType =
   | 'preview'
   | 'file-preview'
   | 'remote-desktop'
+  | 'folder-browser'
   | 'android'
   | 'model'
   | 'product-shape'
@@ -217,6 +218,14 @@ export interface Tab {
   ownerDraft?: { text: string; ownerId: string; home: WorkspaceHome | null }
   /** 关联的文件路径（编辑器 Tab 使用） */
   filePath?: string
+  /**
+   * ADR 0082: `filePath` is a local file outside the project, opened from 打开文件 / 文件夹标签.
+   * The Tab still belongs to the current project; only the file is outside it.
+   */
+  localExternal?: true
+  localOpenError?: string
+  /** ADR 0082: 文件夹标签浏览的本机目录与显示选项。 */
+  folderBrowser?: { path: string; showHidden?: boolean }
   /** CCLink 远程文件；内容事实和有边界的修改由 RemoteProvider 处理。 */
   /** Runtime availability of a preview alongside a remote text buffer. */
   remoteTextPreview?: boolean

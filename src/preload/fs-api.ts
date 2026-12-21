@@ -5,6 +5,11 @@ import { invokeIpcContract } from './ipc-contract-client'
 export const fsApi: FsApiContract = {
   getHomePath: () => invokeIpcContract(fsIpc.getHomePath),
   readDir: (dirPath) => invokeIpcContract(fsIpc.readDir, dirPath),
+  browseDirectory: (input) => invokeIpcContract(fsIpc.browseDirectory, input),
+  resolveLocalFile: (path) => invokeIpcContract(fsIpc.resolveLocalFile, path),
+  releaseExternalWrite: (path) => invokeIpcContract(fsIpc.releaseExternalWrite, path),
+  revealLocalPath: (path) => invokeIpcContract(fsIpc.revealLocalPath, path),
+  openFilePrivacySettings: () => invokeIpcContract(fsIpc.openFilePrivacySettings),
   authorizeLinkedDirectory: (dirPath) => invokeIpcContract(fsIpc.authorizeLinkedDirectory, dirPath),
   searchWorkspace: (input) => invokeIpcContract(fsIpc.searchWorkspace, input),
   beginFileRelocation: (input) => invokeIpcContract(fsIpc.beginFileRelocation, input),

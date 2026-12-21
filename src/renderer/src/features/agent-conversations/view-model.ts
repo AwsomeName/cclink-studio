@@ -945,7 +945,7 @@ function formatDateTime(timestamp: number): string {
 /** What a Tab mounts as, or null when the Tab has nothing an Agent can use. */
 export function tabResourceCandidate(tab: Tab): AgentResourceCandidate | null {
   // Research tabs are not resources of the underlying project, even after returning to it.
-  if (tab.tabScope !== undefined) return null
+  if (tab.tabScope !== undefined || tab.localExternal || tab.type === 'folder-browser') return null
   switch (tab.type) {
     case 'editor':
       return createResourceCandidate({

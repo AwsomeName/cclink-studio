@@ -51,6 +51,7 @@ import { isInteractiveTerminalRuntime } from '../../utils/terminal-tab'
 import { ErrorBoundary } from '../common/ErrorBoundary'
 import { PanelErrorFallback } from '../common/ErrorFallback'
 import { DataSourceQueryTab } from '../data-sources/DataSourceQueryTab'
+import { FolderBrowserTab } from '../../features/local-browse/FolderBrowserTab'
 import { WebResourceDetailTab } from '../../features/web-resources/WebResourceDetailTab'
 import { WebAffairTab } from '../../features/web-affairs/WebAffairTab'
 import { WebAffairDraftTab } from '../../features/web-affairs/WebAffairDraftTab'
@@ -339,14 +340,40 @@ export function WorkbenchContent({
             {activeTab.type === 'preview' && activeTab.filePath && (
               <WeChatPreview key={activeTab.filePath} filePath={activeTab.filePath} />
             )}
-            {activeTab.type === 'file-preview' && activeTab.filePath && (
-              <FilePreview
-                key={activeTab.filePath}
-                filePath={activeTab.filePath}
-                tabId={activeTab.id}
-                workspaceKey={workspaceRefKey(activeTab.workspaceRef ?? activeWorkspaceRef)}
-              />
+            {activeTab.localOpenError && activeTab.filePath && (
+              <div className="folder-browser-empty" role="alert">
+                <strong>无法打开「{activeTab.title}」</strong>
+                <p>{activeTab.localOpenError}</p>
+                <div className="folder-browser-actions">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void window.cclinkStudio.fs.revealLocalPath(
+                        activeTab.filePath!.slice(0, activeTab.filePath!.lastIndexOf('/')) || '/',
+                      )
+                    }
+                  >
+                    在 Finder 中显示所在目录
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => useTabStore.getState().closeTab(activeTab.id)}
+                  >
+                    关闭标签
+                  </button>
+                </div>
+              </div>
             )}
+            {activeTab.type === 'file-preview' &&
+              activeTab.filePath &&
+              !activeTab.localOpenError && (
+                <FilePreview
+                  key={activeTab.filePath}
+                  filePath={activeTab.filePath}
+                  tabId={activeTab.id}
+                  workspaceKey={workspaceRefKey(activeTab.workspaceRef ?? activeWorkspaceRef)}
+                />
+              )}
             {activeTab.type === 'product-shape' && <ProductShapeView key={activeTab.id} />}
             {activeTab.type === 'work-task' && <WorkTaskView key={activeTab.id} tab={activeTab} />}
             {activeTab.type === 'owner' && <OwnerTabView key={activeTab.id} tab={activeTab} />}
@@ -409,6 +436,9 @@ export function WorkbenchContent({
               <TerminalRecordView tab={activeTab} />
             )}
             {activeTab.type === 'data-source-query' && <DataSourceQueryTab tab={activeTab} />}
+            {activeTab.type === 'folder-browser' && (
+              <FolderBrowserTab key={activeTab.id} tab={activeTab} />
+            )}
             {activeTab.type === 'scheduled-task' && (
               <ScheduledTaskTab key={activeTab.id} tab={activeTab} />
             )}

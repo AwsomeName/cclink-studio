@@ -6334,6 +6334,12 @@ body.is-resizing-panels .main-area > div {
   white-space: nowrap;
 }
 
+.tab-create-menu-label small {
+  display: block;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
 .tab-create-menu-shortcut {
   flex: 0 0 auto;
   font-family: inherit;

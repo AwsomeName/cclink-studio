@@ -1,0 +1,163 @@
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const electronMock = vi.hoisted(() => ({ home: '', showItemInFolder: vi.fn() }))
+
+vi.mock('electron', () => ({
+  app: { getPath: () => electronMock.home },
+  shell: { trashItem: vi.fn(async () => {}), showItemInFolder: electronMock.showItemInFolder },
+}))
+
+import { FileService, MACHINE_BROWSE_PROTECTED } from './file-service'
+
+let root = ''
+let workspace = ''
+let outside = ''
+let studioData = ''
+
+beforeEach(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), 'cclink-machine-browse-')))
+  electronMock.home = root
+  electronMock.showItemInFolder.mockClear()
+  workspace = join(root, 'workspace')
+  outside = join(root, 'outside')
+  studioData = join(root, 'studio-data')
+  await Promise.all([mkdir(workspace), mkdir(join(outside, 'nested'), { recursive: true })])
+  await mkdir(studioData)
+  await writeFile(join(outside, 'note.md'), '# note')
+  await writeFile(join(outside, '.hidden'), 'h')
+  await writeFile(join(studioData, 'session.json'), '{"refresh":"secret"}')
+})
+
+afterEach(async () => {
+  if (root) await rm(root, { recursive: true, force: true })
+})
+
+function service(confirm?: () => Promise<'once' | 'session' | false>) {
+  return new FileService({
+    getActiveWorkspace: () => workspace,
+    machineBrowse: { protectedRoots: [studioData] },
+    confirmExternalWrite: confirm,
+  })
+}
+
+describe('ADR 0082 machine browsing', () => {
+  it('lets the workbench renderer list and read outside every project', async () => {
+    const files = service()
+    const listed = await files.withAccess({ rendererId: 7 }, () =>
+      files.browseDirectory(outside, { showHidden: false }),
+    )
+    expect(listed.entries.map((entry) => entry.name)).toEqual(['nested', 'note.md'])
+    expect(listed.parent).toBe(root)
+    expect(listed.entries[1]).toMatchObject({ type: 'file', size: 6 })
+    const hidden = await files.withAccess({ rendererId: 7 }, () =>
+      files.browseDirectory(outside, { showHidden: true }),
+    )
+    expect(hidden.entries.map((entry) => entry.name)).toContain('.hidden')
+    await expect(
+      files.withAccess({ rendererId: 7 }, () => files.readFile(join(outside, 'note.md'))),
+    ).resolves.toMatchObject({ content: '# note' })
+  })
+
+  it('keeps the old boundary when machine browsing is not configured', async () => {
+    const files = new FileService({ getActiveWorkspace: () => workspace })
+    await expect(
+      files.withAccess({ rendererId: 7 }, () => files.readFile(join(outside, 'note.md'))),
+    ).rejects.toThrow('OUTSIDE_WORKSPACE')
+  })
+
+  it('does not widen Agent, Bot or main-process contexts', async () => {
+    const files = service()
+    const note = join(outside, 'note.md')
+    await expect(files.readFile(note)).rejects.toThrow('OUTSIDE_WORKSPACE')
+    await expect(
+      files.withAccess({ trustedWorkspace: { kind: 'local', rootPath: workspace } }, () =>
+        files.readFile(note),
+      ),
+    ).rejects.toThrow('OUTSIDE_WORKSPACE')
+  })
+
+  it("never lists or reads Studio's own data, also through a symbolic link", async () => {
+    const files = service()
+    const link = join(outside, 'data-link')
+    await symlink(studioData, link)
+    for (const path of [studioData, join(studioData, 'session.json'), join(link, 'session.json')]) {
+      await expect(files.withAccess({ rendererId: 7 }, () => files.readFile(path))).rejects.toThrow(
+        MACHINE_BROWSE_PROTECTED,
+      )
+    }
+    await expect(
+      files.withAccess({ rendererId: 7 }, () => files.browseDirectory(link, { showHidden: true })),
+    ).rejects.toThrow(MACHINE_BROWSE_PROTECTED)
+    await files.withAccess({ rendererId: 7 }, () => files.revealLocalPath(studioData))
+    expect(electronMock.showItemInFolder).toHaveBeenCalledWith(studioData)
+  })
+
+  it('asks before a save outside projects and remembers a session answer per file', async () => {
+    const note = join(outside, 'note.md')
+    const confirm = vi.fn(async () => 'session' as const)
+    const files = service(confirm)
+    await expect(
+      files.withAccess({ rendererId: 7 }, () => files.writeFile(note, 'plain write')),
+    ).rejects.toThrow('OUTSIDE_WORKSPACE')
+    expect(confirm).not.toHaveBeenCalled()
+
+    const save = (content: string) =>
+      files.withAccess({ rendererId: 7, externalSave: true }, () =>
+        files.saveTextDocument({ filePath: note, content, force: true }),
+      )
+    await save('# first')
+    await save('# second')
+    expect(confirm).toHaveBeenCalledTimes(1)
+    await expect(readFile(note, 'utf-8')).resolves.toBe('# second')
+
+    files.releaseRendererCapabilities(7)
+    await save('# third')
+    expect(confirm).toHaveBeenCalledTimes(2)
+  })
+
+  it('writes nothing when the user cancels, and never writes Studio data', async () => {
+    const note = join(outside, 'note.md')
+    const files = service(async () => false)
+    await expect(
+      files.withAccess({ rendererId: 7, externalSave: true }, () =>
+        files.saveTextDocument({ filePath: note, content: 'x', force: true }),
+      ),
+    ).rejects.toThrow('USER_CANCELLED')
+    await expect(readFile(note, 'utf-8')).resolves.toBe('# note')
+
+    const allowAll = service(async () => 'session')
+    await expect(
+      allowAll.withAccess({ rendererId: 7, externalSave: true }, () =>
+        allowAll.saveTextDocument({
+          filePath: join(studioData, 'session.json'),
+          content: '{}',
+          force: true,
+        }),
+      ),
+    ).rejects.toThrow(MACHINE_BROWSE_PROTECTED)
+  })
+
+  it('confirms a "once" answer again on the next save after the grant expires', async () => {
+    const note = join(outside, 'note.md')
+    let now = 1_000
+    const confirm = vi.fn(async () => 'once' as const)
+    const files = new FileService({
+      getActiveWorkspace: () => workspace,
+      machineBrowse: { protectedRoots: [studioData] },
+      confirmExternalWrite: confirm,
+      now: () => now,
+    })
+    const save = () =>
+      files.withAccess({ rendererId: 7, externalSave: true }, () =>
+        files.saveTextDocument({ filePath: note, content: 'y', force: true }),
+      )
+    await save()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    now += 3 * 60 * 1000
+    await save()
+    expect(confirm).toHaveBeenCalledTimes(2)
+  })
+})

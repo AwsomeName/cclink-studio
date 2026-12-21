@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { BrowserWindow, dialog, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { FileService } from './file-service'
 import { SettingsService } from '../settings/settings-service'
 import { randomUUID } from 'crypto'
@@ -8,6 +8,9 @@ import type { IpcInvokeContract } from '../../shared/ipc/contract'
 import { fsIpcContracts as fsIpc } from '../../shared/ipc/fs-contract'
 import { fsIpcEvents, type FsWatchDirEvent } from '../../shared/ipc/fs'
 import type { FsRenderOptions } from '../../shared/ipc/fs'
+
+const FILE_PRIVACY_SETTINGS_URL =
+  'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders'
 
 /**
  * 注册文件系统相关的 IPC 处理器
@@ -20,6 +23,7 @@ export function registerFsIpc(
   const handle = <Args extends unknown[], Result>(
     contract: IpcInvokeContract<Args, Result>,
     handler: (event: IpcMainInvokeEvent, ...args: Args) => Result | Promise<Result>,
+    externalSave?: true,
   ): void =>
     registerTrustedIpcContract(contract, trustedRendererGuard, (event, ...args) => {
       const generation = trustedRendererGuard.workspaceActivation?.().generation
@@ -27,7 +31,7 @@ export function registerFsIpc(
         if (generation !== trustedRendererGuard.workspaceActivation?.().generation)
           throw Error('工作空间已变化，请重新确认文件操作')
       }
-      return fs.withAccess({ rendererId: event.sender.id, assertCurrent }, () =>
+      return fs.withAccess({ rendererId: event.sender.id, assertCurrent, externalSave }, () =>
         handler(event, ...args),
       )
     })
@@ -55,6 +59,18 @@ export function registerFsIpc(
     return fs.readDir(dirPath, {
       showHiddenFiles: settingsService.getAll().showHiddenFiles,
     })
+  })
+
+  handle(fsIpc.browseDirectory, async (_event, input) =>
+    fs.browseDirectory(input.path, { showHidden: input.showHidden }),
+  )
+  handle(fsIpc.resolveLocalFile, (_event, path) => fs.resolveLocalFile(path))
+  handle(fsIpc.releaseExternalWrite, (event, path) =>
+    fs.releaseExternalWrite(event.sender.id, path),
+  )
+  handle(fsIpc.revealLocalPath, async (_event, path) => fs.revealLocalPath(path))
+  handle(fsIpc.openFilePrivacySettings, async () => {
+    if (process.platform === 'darwin') await shell.openExternal(FILE_PRIVACY_SETTINGS_URL)
   })
 
   handle(fsIpc.authorizeLinkedDirectory, async (event, dirPath) =>
@@ -106,15 +122,20 @@ export function registerFsIpc(
   })
 
   // 写入文件
-  handle(fsIpc.writeFile, async (_event, filePath, content) => {
-    await fs.writeFile(filePath, content)
-  })
+  // ADR 0082: user-started saves may target a file outside projects after the user confirms.
+  handle(
+    fsIpc.writeFile,
+    async (_event, filePath, content) => {
+      await fs.writeFile(filePath, content)
+    },
+    true,
+  )
 
   handle(fsIpc.createFile, async (_event, filePath) => {
     await fs.createFile(filePath)
   })
 
-  handle(fsIpc.saveTextDocument, async (_event, input) => fs.saveTextDocument(input))
+  handle(fsIpc.saveTextDocument, async (_event, input) => fs.saveTextDocument(input), true)
 
   handle(fsIpc.importDocumentAsset, async (_event, documentPath, sourcePath) => {
     return fs.importDocumentAsset(documentPath, sourcePath)

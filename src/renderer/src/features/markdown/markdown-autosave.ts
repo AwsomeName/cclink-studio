@@ -9,6 +9,7 @@ let flushActiveController: (() => Promise<void>) | null = null
 
 function canAutoSave(path: string, file: EditorFileState): boolean {
   return (
+    !useTabStore.getState().tabs.some((tab) => tab.localExternal && tab.filePath === path) &&
     !path.startsWith('virtual:') &&
     isMarkdownDocumentPath(path) &&
     file.dirty &&

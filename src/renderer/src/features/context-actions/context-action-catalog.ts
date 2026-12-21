@@ -18,6 +18,10 @@ import {
 import { createTtsCommands, ttsMenuContributions } from '../local-tts/tts-commands'
 import { createFileContextCommands, fileMenuContributions } from './domains/file-context-actions'
 import {
+  createLocalEntryContextCommands,
+  localEntryMenuContributions,
+} from './domains/local-entry-context-actions'
+import {
   createProjectContextCommands,
   projectMenuContributions,
 } from './domains/project-context-actions'
@@ -82,6 +86,7 @@ export const contextActionCommands = [
   ...createTabConversationCommands(),
   ...createEditorGroupCommands(),
   ...createFileContextCommands(),
+  ...createLocalEntryContextCommands(),
   ...createProjectContextCommands(),
   ...createSelectionContextCommands(),
   ...createThreadContextCommands(),
@@ -107,6 +112,7 @@ export const contextActionContributions = [
   ...tabConversationContributions,
   ...editorGroupMenuContributions,
   ...fileMenuContributions,
+  ...localEntryMenuContributions,
   ...projectMenuContributions,
   ...selectionMenuContributions,
   ...threadMenuContributions,

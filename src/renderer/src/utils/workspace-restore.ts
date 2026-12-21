@@ -85,7 +85,22 @@ export function prepareWorkspaceRestore(
     },
     tabs,
   )
-  const drafts = scopeWorkspaceEditorDraftSnapshot(sections.editorDrafts ?? { files: {} }, ref)
+  const externalPaths = new Set<string>()
+  if (object(tabs) && Array.isArray(tabs.tabs)) {
+    for (const tab of tabs.tabs)
+      if (
+        object(tab) &&
+        tab.localExternal === true &&
+        !tab.localOpenError &&
+        typeof tab.filePath === 'string'
+      )
+        externalPaths.add(tab.filePath)
+  }
+  const drafts = scopeWorkspaceEditorDraftSnapshot(
+    sections.editorDrafts ?? { files: {} },
+    ref,
+    externalPaths,
+  )
   const tree = scopeFileTree(sections.fileTree, ref)
   const selection = object(sections.agentConversations)
     ? sections.agentConversations.activeConversationId

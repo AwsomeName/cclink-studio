@@ -1,3 +1,5 @@
+import { machineBrowseGuard, MACHINE_BROWSE_PROTECTED } from './machine-browse'
+export { MACHINE_BROWSE_PROTECTED } from './machine-browse'
 import { renderSharedPreview } from './preview-results'
 import { PreviewSizeLimitError } from './office-preview'
 import { openZip, openZipEntryStream } from './zip-reader'
@@ -26,7 +28,7 @@ import {
 import { constants as fsConstants, createWriteStream, watch } from 'fs'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { join, resolve, extname, dirname, parse, sep, basename, relative, isAbsolute } from 'path'
-import { tmpdir } from 'os'
+import { homedir, tmpdir } from 'os'
 import { pipeline } from 'stream/promises'
 import { shell } from 'electron'
 import { createHash, randomUUID } from 'crypto'
@@ -38,6 +40,8 @@ import {
   isImageFileExtension,
 } from '../../shared/file-types'
 import type {
+  FsBrowseDirectoryResult,
+  FsDirEntry,
   FsDocumentAssetResult,
   FsBeginFileRelocationInput,
   FsCommitFileRelocationInput,
@@ -90,6 +94,7 @@ const SEARCH_IGNORED_DIRECTORIES = new Set([
   'coverage',
 ])
 const DEFAULT_SEARCH_RESULT_LIMIT = 200
+const BROWSE_DIRECTORY_LIMIT = 5000
 
 export interface FileAccessContext {
   /** Same activation throughout a foreground mutation, including queued saves. */
@@ -98,6 +103,11 @@ export interface FileAccessContext {
   spaceEdit?: { path: string; active: () => boolean }
   ownerDeskFiles?: import('../owner/owner-identity-context').OwnerDeskFiles
   rendererId?: number
+  /**
+   * ADR 0082: this IPC call is a text save the user started, so a target outside every project may
+   * be written after the main process asks the user. Set only by the fs save handlers.
+   */
+  externalSave?: true
   trustedWorkspace?: {
     kind: 'local' | 'remote' | 'global'
     rootPath?: string
@@ -121,6 +131,13 @@ export interface FileServiceOptions {
   linkedDirectoryGrantsPath?: string
   /** Runs KiCad's own `kicad-cli` for KiCad previews and manufacturing export. */
   kicad?: KicadCli
+  /**
+   * ADR 0082: the trusted workbench renderer may list and read any local path except these roots
+   * (Studio's own data). Absent: the renderer stays inside projects and picker grants.
+   */
+  machineBrowse?: { protectedRoots: string[] }
+  /** ADR 0082: asks the user before a save writes outside every project. */
+  confirmExternalWrite?: (rendererId: number, path: string) => Promise<'once' | 'session' | false>
 }
 
 export interface AuthorizedFileSnapshot {
@@ -164,8 +181,17 @@ export class FileService {
   private readonly pendingLinkApprovals = new Set<string>()
   private readonly textSaveQueues = new Map<string, Promise<void>>()
   private readonly kicad: KicadCli
+  private readonly assertMachineBrowsable?: ReturnType<typeof machineBrowseGuard>
+  private readonly confirmExternalWrite?: FileServiceOptions['confirmExternalWrite']
+  private readonly saveCapabilities = new WeakMap<FileAccessContext, PickerCapability>()
+  /** Files the user allowed to be saved outside projects until the file tab closes. */
+  private readonly externalWriteGrants = new Map<number, Set<string>>()
+  private readonly pendingExternalWrites = new Map<string, Promise<'once' | 'session' | false>>()
 
   constructor(options: FileServiceOptions) {
+    if (options.machineBrowse)
+      this.assertMachineBrowsable = machineBrowseGuard(options.machineBrowse.protectedRoots)
+    this.confirmExternalWrite = options.confirmExternalWrite
     this.assertWorkspaceOrigin = options.assertWorkspaceOrigin
     this.getActiveWorkspace = options.getActiveWorkspace
     this.listRegisteredWorkspaces = options.listRegisteredWorkspaces ?? (() => [])
@@ -182,7 +208,7 @@ export class FileService {
   }
 
   withAccess<T>(context: FileAccessContext, operation: () => T): T {
-    return this.accessContexts.run(context, operation)
+    return this.accessContexts.run({ ...context }, operation)
   }
 
   getCurrentAccessRoot(): string | null {
@@ -238,6 +264,9 @@ export class FileService {
 
   releaseRendererCapabilities(rendererId: number): void {
     this.pickerCapabilities.delete(rendererId)
+    this.externalWriteGrants.delete(rendererId)
+    for (const key of this.pendingExternalWrites.keys())
+      if (key.startsWith(rendererId + ':')) this.pendingExternalWrites.delete(key)
     this.activatedWorkspacePaths.delete(rendererId)
   }
 
@@ -358,12 +387,35 @@ export class FileService {
         : this.findPickerCapability(context?.rendererId, resolved, intent)
     const fullAccess = this.hasFullAgentAccess()
     if (fullAccess && !trustedRoot && !isAbsolute(targetPath)) throw Error('请提供本机绝对路径')
+    const rendererId = context?.rendererId
+    // Neither a native picker grant nor a registered parent project exempts userData.
+    const interactive =
+      this.assertMachineBrowsable &&
+      rendererId !== undefined &&
+      !context?.trustedWorkspace &&
+      !context?.ownerDeskFiles &&
+      !context?.spaceEdit
+    const checked = interactive ? await this.assertMachineBrowsable!(resolved) : undefined
+    if (
+      checked &&
+      isAbsolute(targetPath) &&
+      !(trustedRoot && isPathWithin(trustedRoot, resolved)) &&
+      !pickerCapability &&
+      (intent !== 'write' || context?.externalSave)
+    ) {
+      if (intent === 'write' && context && rendererId !== undefined) {
+        context.assertCurrent?.()
+        await this.authorizeExternalSave(context, rendererId, checked)
+        context.assertCurrent?.()
+      }
+      return canonicalResult ? checked : resolved
+    }
     if (!trustedRoot && !pickerCapability && !fullAccess) {
       throw new Error('OUTSIDE_WORKSPACE: 当前操作没有可信本地工作空间或文件选择器授权')
     }
     const canonical = context?.ownerDeskFiles
       ? await resolveProjectedSymlinkTarget(resolved)
-      : await canonicalizeExistingOrParent(resolved)
+      : (checked ?? (await canonicalizeExistingOrParent(resolved)))
     if (intent === 'write') context?.assertCurrent?.()
     const boundary = context?.trustedWorkspace?.writeBoundary
     if (boundary && intent === 'write') {
@@ -411,6 +463,59 @@ export class FileService {
     if (intent === 'write') context?.assertCurrent?.()
     if (pickerCapability) pickerCapability.remainingUses -= 1
     return canonicalResult ? canonical : resolved
+  }
+
+  async resolveLocalFile(path: string): Promise<string> {
+    if (!isAbsolute(path)) throw Error('请提供本机绝对路径')
+    const canonical = await this.validatePath(path, 'read', true)
+    if (!(await stat(canonical)).isFile()) throw Error('文件不是普通文件')
+    return canonical
+  }
+
+  releaseExternalWrite(rendererId: number, path: string): void {
+    this.externalWriteGrants.get(rendererId)?.delete(path)
+    this.pendingExternalWrites.delete(`${rendererId}:${path}`)
+  }
+
+  /** Scope file-write to one save IPC, including all rechecks in the text save queue. */
+  private async authorizeExternalSave(
+    context: FileAccessContext,
+    rendererId: number,
+    canonical: string,
+  ) {
+    const grant = this.saveCapabilities.get(context)
+    if (grant) {
+      if (grant.expiresAt <= this.now() || grant.remainingUses-- <= 0 || grant.path !== canonical)
+        throw Error('LINK_CHANGED: 保存目标已变化')
+      return
+    }
+    const key = `${rendererId}:${canonical}`
+    if (!this.externalWriteGrants.get(rendererId)?.has(canonical)) {
+      if (!this.confirmExternalWrite || this.pendingExternalWrites.has(key))
+        throw Error('USER_CANCELLED: 此文件尚未确认保存')
+      if (!(await stat(canonical)).isFile()) throw Error('请选择已存在的普通文件')
+      const pending = this.confirmExternalWrite(rendererId, canonical)
+      this.pendingExternalWrites.set(key, pending)
+      try {
+        const answer = await pending
+        context.assertCurrent?.()
+        if (!answer || this.pendingExternalWrites.get(key) !== pending)
+          throw Error('USER_CANCELLED: 已取消保存到项目外的文件')
+        if (answer === 'session') {
+          const grants = this.externalWriteGrants.get(rendererId) ?? new Set<string>()
+          grants.add(canonical)
+          this.externalWriteGrants.set(rendererId, grants)
+        }
+      } finally {
+        if (this.pendingExternalWrites.get(key) === pending) this.pendingExternalWrites.delete(key)
+      }
+    }
+    this.saveCapabilities.set(context, {
+      kind: 'file-write',
+      path: canonical,
+      expiresAt: this.now() + FILE_PICKER_CAPABILITY_TTL_MS,
+      remainingUses: FILE_PICKER_CAPABILITY_MAX_USES,
+    })
   }
 
   /**
@@ -1375,7 +1480,9 @@ export class FileService {
       // Task files (ADR 0035) start with YAML properties; the Markdown asset pipeline would put
       // its metadata comment in front of them and create an asset manifest beside the task.
       const prepared =
-        isMarkdownDocumentPath(safe) && !/\.(?:work|longterm)\.md$/i.test(safe)
+        !(callerContext && this.saveCapabilities.has(callerContext)) &&
+        isMarkdownDocumentPath(safe) &&
+        !/\.(?:work|longterm)\.md$/i.test(safe)
           ? await this.markdownDocuments.prepareSave(safe, input.content)
           : null
       const content = prepared?.content ?? input.content
@@ -1772,6 +1879,44 @@ export class FileService {
       },
     )
     shell.showItemInFolder(targetPath)
+  }
+
+  /**
+   * ADR 0082: one folder of the local disk for the workbench's folder tab, with size and date.
+   * Access follows validatePath (projects, picker grants or machine browsing).
+   */
+  async browseDirectory(
+    dirPath: string,
+    options: { showHidden: boolean },
+  ): Promise<FsBrowseDirectoryResult> {
+    if (!isAbsolute(dirPath)) throw new Error('请提供本机绝对路径')
+    const path = resolve(dirPath)
+    const listed = await this.readDir(path, { showHiddenFiles: options.showHidden })
+    const truncated = listed.length > BROWSE_DIRECTORY_LIMIT
+    const entries = await Promise.all(
+      listed.slice(0, BROWSE_DIRECTORY_LIMIT).map(async (entry): Promise<FsDirEntry> => {
+        const info = await stat(entry.path).catch(() => null)
+        return {
+          ...entry,
+          size: info && entry.type === 'file' ? info.size : 0,
+          modifiedAt: info ? info.mtimeMs : 0,
+        }
+      }),
+    )
+    const parent = dirname(path)
+    return { path, parent: parent === path ? null : parent, home: homedir(), entries, truncated }
+  }
+
+  /** Shows a local path in Finder. It reveals, never reads, so Studio's own data may be shown. */
+  async revealLocalPath(targetPath: string): Promise<void> {
+    if (!isAbsolute(targetPath)) throw new Error('请提供本机绝对路径')
+    let safe = resolve(targetPath)
+    try {
+      safe = await this.validatePath(safe)
+    } catch (error) {
+      if ((error as Error).message !== MACHINE_BROWSE_PROTECTED) throw error
+    }
+    shell.showItemInFolder(safe)
   }
 
   async openPath(targetPath: string): Promise<void> {

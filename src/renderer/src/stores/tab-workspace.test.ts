@@ -31,6 +31,7 @@ const allTypes = {
   preview: 1,
   'file-preview': 1,
   'remote-desktop': 1,
+  'folder-browser': 1,
   android: 1,
   model: 1,
   'product-shape': 1,

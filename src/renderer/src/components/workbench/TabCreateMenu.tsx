@@ -5,6 +5,7 @@ import type { TabType } from '../../types'
 import { FloatingSurface } from '../common/FloatingSurface'
 import {
   IconFile,
+  IconFolder,
   IconGlobe,
   IconHistory,
   IconMonitor,
@@ -24,6 +25,8 @@ export interface TabCreateHandlers {
   onNewDocument: () => void
   onNewBrowser: () => void
   onNewDesktop: () => void
+  onOpenLocalFile: () => void
+  onBrowseLocalFolder: () => void
   onNewTerminal: () => void
 }
 
@@ -35,6 +38,7 @@ export interface TabCreateMenuProps extends TabCreateHandlers {
 interface CreateMenuItem {
   id: string
   label: string
+  subtitle?: string
   icon: React.ReactElement
   shortcut: string | null
   enabled: boolean
@@ -57,6 +61,8 @@ export function TabCreateMenu({
   onNewDocument,
   onNewBrowser,
   onNewDesktop,
+  onOpenLocalFile,
+  onBrowseLocalFolder,
   onNewTerminal,
   activeTabType,
   onFocusGroup,
@@ -158,6 +164,26 @@ export function TabCreateMenu({
     },
   ]
 
+  const localItems: CreateMenuItem[] = [
+    {
+      id: 'file.openLocal',
+      label: '打开文件…',
+      subtitle: '本机',
+      icon: <IconFile size={15} />,
+      shortcut: useCommandShortcutLabel('file.openLocal'),
+      ...resolveCommandAvailability(commands, 'file.openLocal'),
+      action: () => runCreateAction(onOpenLocalFile),
+    },
+    {
+      id: 'folder.browseLocal',
+      label: '打开文件夹…',
+      subtitle: '本机',
+      icon: <IconFolder size={15} />,
+      shortcut: useCommandShortcutLabel('folder.browseLocal'),
+      ...resolveCommandAvailability(commands, 'folder.browseLocal'),
+      action: () => runCreateAction(onBrowseLocalFolder),
+    },
+  ]
   const secondaryItems: CreateMenuItem[] = [
     {
       id: 'reopen',
@@ -190,7 +216,9 @@ export function TabCreateMenu({
     },
   ]
 
-  const firstEnabledId = [...primaryItems, ...secondaryItems].find((item) => item.enabled)?.id
+  const firstEnabledId = [...primaryItems, ...localItems, ...secondaryItems].find(
+    (item) => item.enabled,
+  )?.id
 
   const renderMenuItem = (item: CreateMenuItem): React.ReactElement => {
     const title = !item.enabled
@@ -218,7 +246,10 @@ export function TabCreateMenu({
           }}
         >
           {item.icon}
-          <span className="tab-create-menu-label">{item.label}</span>
+          <span className="tab-create-menu-label">
+            {item.label}
+            {item.subtitle && <small>{item.subtitle}</small>}
+          </span>
           {item.shortcut && <kbd className="tab-create-menu-shortcut">{item.shortcut}</kbd>}
         </button>
       </span>
@@ -310,6 +341,8 @@ export function TabCreateMenu({
           }}
         >
           {primaryItems.map(renderMenuItem)}
+          <div className="tab-create-menu-divider" role="separator" />
+          {localItems.map(renderMenuItem)}
           <div className="tab-create-menu-divider" role="separator" />
           {secondaryItems.map(renderMenuItem)}
         </div>

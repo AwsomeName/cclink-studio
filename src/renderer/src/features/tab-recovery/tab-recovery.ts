@@ -167,6 +167,7 @@ async function openBrowserEntry(
     title: entry.title,
     icon: entry.icon,
     initialUrl: entry.url,
+    localExternal: entry.localExternal,
     filePath: entry.filePath,
     workspaceRef: context.workspaceRef,
   }
@@ -251,6 +252,7 @@ async function openEntry(entry: ClosedTabEntry, context: RestoreContext): Promis
       {
         ...entry.snapshot,
         type: entry.tabType,
+        localExternal: entry.localExternal ?? entry.snapshot?.localExternal,
         filePath: entry.filePath ?? entry.snapshot?.filePath,
       },
       key,
@@ -270,6 +272,7 @@ async function openEntry(entry: ClosedTabEntry, context: RestoreContext): Promis
     type: entry.tabType,
     title: entry.title,
     icon: entry.icon,
+    localExternal: entry.localExternal,
     filePath: entry.filePath,
     workspaceRef: context.workspaceRef,
   })

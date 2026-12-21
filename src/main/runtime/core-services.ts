@@ -417,6 +417,24 @@ export async function bootstrapMainProcessServices(
       runtime.workspaceStateService?.listRegisteredWorkspacePaths() ?? [],
     relocationJournalPath: join(app.getPath('userData'), 'file-relocation-journal.json'),
     linkedDirectoryGrantsPath: join(app.getPath('userData'), 'linked-directory-grants.json'),
+    // ADR 0082: the workbench browses the whole local disk, except Studio's own data.
+    machineBrowse: { protectedRoots: [app.getPath('userData')] },
+    confirmExternalWrite: async (_rendererId, path) => {
+      const window = runtime.mainWindow
+      if (!window || window.isDestroyed()) return false
+      const result = await dialog.showMessageBox(window, {
+        type: 'question',
+        message: '保存到项目外的文件？',
+        detail: `${path}\n\n这个文件不在当前项目内，保存会直接改写它。`,
+        buttons: ['保存', '取消'],
+        defaultId: 0,
+        cancelId: 1,
+        checkboxLabel: '本次打开期间不再询问此文件',
+        checkboxChecked: false,
+      })
+      if (result.response !== 0) return false
+      return result.checkboxChecked ? 'session' : 'once'
+    },
   })
 
   runtime.personalApp = new PersonalAppRuntime(

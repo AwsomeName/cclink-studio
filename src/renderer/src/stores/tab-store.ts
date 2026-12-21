@@ -204,6 +204,15 @@ function getDataSourceQueryKey(query: Tab['dataSourceQuery']): string | null {
   ].join(':')
 }
 
+/** 文件夹标签标题：目录名，磁盘根显示为卷名占位。 */
+export function folderTitle(path: string): string {
+  const name = path
+    .replace(/[\\/]+$/, '')
+    .split(/[\\/]/)
+    .at(-1)
+  return name || '磁盘'
+}
+
 function normalizePersistedTab(tab: Tab): Tab {
   const { browserSaveError: _error, ...persisted } = tab
   return {
@@ -360,6 +369,10 @@ interface OpenTabOptions {
   title: string
   icon: string
   filePath?: string
+  /** ADR 0082: `filePath` is a local file outside the project. */
+  localExternal?: true
+  /** ADR 0082: 文件夹标签浏览的本机目录。 */
+  folderBrowser?: Tab['folderBrowser']
   remoteFile?: Tab['remoteFile']
   /** 复制编辑器 Tab 时的种子内容（仅激活创建时消费一次） */
   initialContent?: string
@@ -462,6 +475,8 @@ interface TabState {
   setEditorPresentation: (id: string, mode: 'markdown' | 'source') => void
   setDesktopTarget: (id: string, title: string, target: NonNullable<Tab['desktopTarget']>) => void
   setDesktopView: (id: string, view: NonNullable<Tab['desktopView']>) => void
+  /** ADR 0082: 文件夹标签进入另一个本机目录或切换隐藏文件；标题跟随目录名。 */
+  setFolderBrowser: (id: string, folderBrowser: NonNullable<Tab['folderBrowser']>) => void
   setDesktopDisplay: (id: string, display: NonNullable<Tab['desktopDisplay']>) => void
   /** 改远程桌面标签的简称 / 颜色；传 null 恢复自动。 */
   setDesktopIdentity: (id: string, identity: Tab['desktopIdentity'] | null) => void
@@ -581,6 +596,8 @@ export const useTabStore = create<TabState>((set, get) => ({
     title,
     icon,
     filePath,
+    localExternal,
+    folderBrowser,
     remoteFile,
     initialContent,
     initialUrl,
@@ -619,6 +636,8 @@ export const useTabStore = create<TabState>((set, get) => ({
           type,
           workspaceRef: resolvedWorkspaceRef,
           filePath,
+          localExternal,
+          folderBrowser,
           hardwareGerber,
           remoteFile,
           terminal,
@@ -700,6 +719,13 @@ export const useTabStore = create<TabState>((set, get) => ({
         }
       }
 
+      // 同一本机目录只保留一个文件夹标签。
+      if (type === 'folder-browser' && folderBrowser) {
+        const existing = scoped.find(
+          (tab) => tab.type === 'folder-browser' && tab.folderBrowser?.path === folderBrowser.path,
+        )
+        if (existing) return { activeTabId: existing.id }
+      }
       // forceNew 跳过允许多开的 Tab 去重
       if (type === 'workspace-frontend') {
         if (!frontendId) return state
@@ -910,6 +936,8 @@ export const useTabStore = create<TabState>((set, get) => ({
         workspaceRef: resolvedWorkspaceRef,
         ...(tabScope !== undefined && (type === 'browser' || hubPath) ? { tabScope, hubPath } : {}),
         filePath,
+        ...(localExternal && filePath ? { localExternal } : {}),
+        ...(type === 'folder-browser' && folderBrowser ? { folderBrowser } : {}),
         remoteFile,
         initialContent,
         initialUrl,
@@ -1111,6 +1139,15 @@ export const useTabStore = create<TabState>((set, get) => ({
               : tab,
       ),
     })),
+  setFolderBrowser: (id, folderBrowser) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.id === id && tab.type === 'folder-browser'
+          ? { ...tab, folderBrowser, title: folderTitle(folderBrowser.path) }
+          : tab,
+      ),
+    })),
+
   setDesktopView: (id, view) =>
     set((state) => ({
       tabs: state.tabs.map((tab) =>
@@ -1474,7 +1511,20 @@ export const useTabStore = create<TabState>((set, get) => ({
   },
 }))
 
-useTabStore.subscribe((state) => {
+useTabStore.subscribe((state, previous) => {
+  if (state.tabs !== previous.tabs && typeof window !== 'undefined') {
+    for (const tab of previous.tabs) {
+      if (
+        !tab.localExternal ||
+        !tab.filePath ||
+        state.tabs.some(
+          (next) => next.id === tab.id && next.filePath === tab.filePath && next.localExternal,
+        )
+      )
+        continue
+      void window.cclinkStudio?.fs?.releaseExternalWrite?.(tab.filePath).catch(console.error)
+    }
+  }
   saveStoredTabs(state)
 })
 

@@ -307,6 +307,21 @@ export interface FsMarkdownTrashInput {
   includeAssets: boolean
 }
 
+export interface FsBrowseDirectoryInput {
+  path: string
+  showHidden: boolean
+}
+
+/** ADR 0082: a folder of the local disk, listed for the workbench folder tab. */
+export interface FsBrowseDirectoryResult {
+  path: string
+  parent: string | null
+  home: string
+  entries: FsDirEntry[]
+  /** More entries exist than were listed. */
+  truncated: boolean
+}
+
 export interface FsScopedPathInput {
   workspacePath: string
   targetPath: string
@@ -327,6 +342,12 @@ export interface FsCopyEntryResult {
 export interface FsApiContract {
   getHomePath: () => Promise<string>
   readDir: (dirPath: string) => Promise<FsDirEntry[]>
+  browseDirectory: (input: FsBrowseDirectoryInput) => Promise<FsBrowseDirectoryResult>
+  resolveLocalFile: (path: string) => Promise<string>
+  releaseExternalWrite: (path: string) => Promise<void>
+  revealLocalPath: (path: string) => Promise<void>
+  /** macOS「隐私与安全性 › 文件与文件夹」；其他平台无操作。 */
+  openFilePrivacySettings: () => Promise<void>
   authorizeLinkedDirectory: (dirPath: string) => Promise<boolean>
   searchWorkspace: (input: FsSearchWorkspaceInput) => Promise<FsSearchWorkspaceResult>
   beginFileRelocation: (input: FsBeginFileRelocationInput) => Promise<void>
@@ -365,6 +386,13 @@ export interface FsApiContract {
 export const fsIpc = {
   getHomePath: defineIpcCall<[], string>('fs:getHomePath'),
   readDir: defineIpcCall<[string], FsDirEntry[]>('fs:readDir'),
+  browseDirectory: defineIpcCall<[FsBrowseDirectoryInput], FsBrowseDirectoryResult>(
+    'fs:browseDirectory',
+  ),
+  resolveLocalFile: defineIpcCall<[string], string>('fs:resolveLocalFile'),
+  releaseExternalWrite: defineIpcCall<[string], void>('fs:releaseExternalWrite'),
+  revealLocalPath: defineIpcCall<[string], void>('fs:revealLocalPath'),
+  openFilePrivacySettings: defineIpcCall<[], void>('fs:openFilePrivacySettings'),
   authorizeLinkedDirectory: defineIpcCall<[string], boolean>(
     'fs:authorizeLinkedDirectory',
     'workspace',

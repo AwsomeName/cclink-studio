@@ -48,7 +48,7 @@ export async function renameWorkbenchTab(
   const title = requestedTitle?.trim()
   if (!title) return false
   const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
-  if (!tab) return false
+  if (!tab || tab.localExternal || tab.type === 'folder-browser') return false
 
   if (tab.filePath) {
     return useFsStore.getState().confirmRename(tab.filePath, title)
@@ -152,6 +152,7 @@ export function createTabContextCommands(): Command[] {
               ...(mode === 'html'
                 ? buildHtmlBrowserTabDraft(tab.filePath, tab.title)
                 : buildHtmlTextTabDraft(tab.filePath, tab.title)),
+              localExternal: tab.localExternal,
               workspaceRef: tab.workspaceRef,
             })
             if (preview && useBrowserStore.getState().tabs[preview.id])
@@ -403,6 +404,10 @@ export const tabMenuContributions: MenuContribution[] = [
   },
   {
     id: 'tab.rename',
+    when: (context) => {
+      const tab = currentTabs().find((item) => item.id === tabIdFromContext(context))
+      return !tab?.localExternal && tab?.type !== 'folder-browser'
+    },
     targetKinds: ['tab'],
     group: '20-edit',
     order: 10,

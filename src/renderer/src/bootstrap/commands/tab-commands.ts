@@ -1,3 +1,7 @@
+import {
+  pickAndOpenLocalFiles,
+  pickAndBrowseLocalFolder,
+} from '../../features/local-browse/open-local-path'
 import { useCommandStore } from '../../stores/command-store'
 import {
   cycleTab,
@@ -49,6 +53,20 @@ export function createTabCommands(standard = false, terminalFirst = false): Comm
           .executeCommand(commandId, context ?? { source: 'toolbar' })
         if (!result.ok) throw new Error(result.message)
       },
+    },
+    {
+      id: 'file.openLocal',
+      label: '打开文件…',
+      category: '本机',
+      ...macShortcut('global', { code: 'KeyO', modifiers: ['primary'] }),
+      action: pickAndOpenLocalFiles,
+    },
+    {
+      id: 'folder.browseLocal',
+      label: '打开文件夹…',
+      category: '本机',
+      ...macShortcut('global', { code: 'KeyO', modifiers: ['primary', 'shift'] }),
+      action: pickAndBrowseLocalFolder,
     },
     {
       id: 'editor.newMarkdown',

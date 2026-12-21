@@ -61,6 +61,8 @@ export function parseShortcutCaptureInputEvent(value: unknown): ShortcutCaptureI
 export const menuCommandIds = [
   'workbench.newTab',
   'editor.newMarkdown',
+  'file.openLocal',
+  'folder.browseLocal',
   'editor.selectAll',
   'terminal.newTab',
   'workbench.closeTab',

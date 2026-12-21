@@ -155,6 +155,14 @@ export const fsMarkdownTrashSchema = z
   })
   .strict()
 
+/** ADR 0082: one folder of the local disk for the workbench folder tab. */
+export const fsBrowseDirectorySchema = z
+  .object({
+    path: fsPathSchema,
+    showHidden: z.boolean(),
+  })
+  .strict()
+
 export const fsScopedPathSchema = z
   .object({
     workspacePath: fsPathSchema,

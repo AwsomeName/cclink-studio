@@ -163,6 +163,7 @@ export function scopeWorkspaceBrowserSnapshot(
 export function scopeWorkspaceEditorDraftSnapshot(
   value: unknown,
   workspaceRef: WorkspaceRef,
+  externalPaths: ReadonlySet<string> = new Set(),
 ): unknown {
   if (!value || typeof value !== 'object') return { files: {} }
   const parsed = value as {
@@ -176,16 +177,15 @@ export function scopeWorkspaceEditorDraftSnapshot(
     return value
   }
   // 远程第一阶段只读，不应把本地编辑器草稿写入远程工作区快照。
-  if (workspaceRef.kind !== 'local') return { ...parsed, files: {}, markdownViewStates: {} }
+  const allowed = (fileKey: string) =>
+    externalPaths.has(fileKey) ||
+    (workspaceRef.kind === 'local' &&
+      (fileKey.startsWith('virtual:') || isWorkspaceFile(fileKey, workspaceRef.path)))
   const files = Object.fromEntries(
-    Object.entries(parsed.files ?? {}).filter(
-      ([fileKey]) => fileKey.startsWith('virtual:') || isWorkspaceFile(fileKey, workspaceRef.path),
-    ),
+    Object.entries(parsed.files ?? {}).filter(([fileKey]) => allowed(fileKey)),
   )
   const markdownViewStates = Object.fromEntries(
-    Object.entries(parsed.markdownViewStates ?? {}).filter(
-      ([fileKey]) => fileKey.startsWith('virtual:') || isWorkspaceFile(fileKey, workspaceRef.path),
-    ),
+    Object.entries(parsed.markdownViewStates ?? {}).filter(([fileKey]) => allowed(fileKey)),
   )
   return { ...parsed, files, markdownViewStates }
 }

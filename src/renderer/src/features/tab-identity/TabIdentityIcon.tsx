@@ -8,6 +8,7 @@ import {
   IconDatabase,
   IconDollar,
   IconFile,
+  IconFolder,
   IconGlobe,
   IconHistory,
   IconHome,
@@ -47,6 +48,8 @@ export function TabTypeIcon({ tab }: { tab: Tab }): React.ReactElement {
       return <IconSettings size={16} />
     case 'remote-desktop':
       return <IconMonitor size={16} />
+    case 'folder-browser':
+      return <IconFolder size={16} />
     case 'android':
       return <IconMobile size={16} />
     case 'model':

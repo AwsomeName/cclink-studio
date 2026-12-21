@@ -19,6 +19,18 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined
 }
 
+/** ADR 0082: a local file outside the project, opened on purpose; it never names a remote file. */
+function isLocalExternalFile(tab: Record<string, unknown>): boolean {
+  return (
+    tab.localExternal === true &&
+    typeof tab.filePath === 'string' &&
+    /^(\/|[a-z]:[\\/])/i.test(tab.filePath) &&
+    !tab.filePath.includes('\0') &&
+    tab.remoteFile === undefined &&
+    tab.type !== 'remote-file'
+  )
+}
+
 /** Missing top-level bindings are allowed only for migration of older workspace snapshots. */
 export function tabMatchesWorkspace(
   value: object,
@@ -34,6 +46,18 @@ export function tabMatchesWorkspace(
         ? sameWorkspaceIdentity(ref as WorkspaceRef, expected)
         : workspaceRefKey(ref as WorkspaceRef) === key))
   if (!matches(tab.workspaceRef)) return false
+  if (tab.localExternal === true && !isLocalExternalFile(tab)) return false
+  if (tab.type === 'folder-browser') {
+    const path = record(tab.folderBrowser)?.path
+    if (
+      typeof path !== 'string' ||
+      !path.startsWith('/') ||
+      path.includes('\0') ||
+      tab.filePath !== undefined ||
+      tab.remoteFile !== undefined
+    )
+      return false
+  }
   for (const item of [tab.conversation, tab.terminal, tab.terminalRecord]) {
     const nested = record(item)
     if (
@@ -59,11 +83,16 @@ export function tabMatchesWorkspace(
         resolveRemoteWorkspaceFilePath({ path: ref.path }, remote.path) === remote.path &&
         (tab.filePath === undefined || tab.filePath === remote.path)
       )
-    return !tab.filePath && tab.type !== 'remote-file'
+    return (!tab.filePath || isLocalExternalFile(tab)) && tab.type !== 'remote-file'
   }
   if (remote || tab.type === 'remote-file' || tab.type === 'remote-conversation') return false
   if (key === null) return true
-  if (typeof tab.filePath === 'string' && !isWorkspaceFile(tab.filePath, key)) return false
+  if (
+    typeof tab.filePath === 'string' &&
+    !isWorkspaceFile(tab.filePath, key) &&
+    !isLocalExternalFile(tab)
+  )
+    return false
   const gerber = record(tab.hardwareGerber)
   return (
     !gerber ||

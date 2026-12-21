@@ -401,7 +401,8 @@ interface FsState {
     settings?: AppSettings | null,
   ) => Promise<string | null>
   /** 弹出文件夹选择对话框选择工作区，成功后持久化 */
-  openWorkspacePicker: () => Promise<boolean>
+  /** `defaultPath` starts the system picker at a folder, e.g. 文件夹标签「作为项目打开」. */
+  openWorkspacePicker: (options?: { defaultPath?: string; title?: string }) => Promise<boolean>
   /** 切换到最近打开过的工作区路径 */
   openRecentWorkspace: (path: string) => Promise<boolean>
   /** 切换到未归档，回到隐藏系统工作空间 */
@@ -739,7 +740,7 @@ export const useFsStore = create<FsState>((set, get) => ({
     }
   },
 
-  openWorkspacePicker: async () => {
+  openWorkspacePicker: async (options) => {
     if (get().picking || get().loading || get().switchingPath) return false
     const generation = beginWorkspaceRuntimeTransition()
     let restoredPath: string | null = null
@@ -750,7 +751,8 @@ export const useFsStore = create<FsState>((set, get) => ({
     try {
       const result = await window.cclinkStudio.dialog.showOpenDialog({
         selectDirectory: true,
-        title: '选择项目文件夹',
+        title: options?.title ?? '选择项目文件夹',
+        ...(options?.defaultPath ? { defaultPath: options.defaultPath } : {}),
       })
       if (result.canceled || result.filePaths.length === 0) return false
       const path = await resolveWorkspaceCandidate(result.filePaths[0]!)

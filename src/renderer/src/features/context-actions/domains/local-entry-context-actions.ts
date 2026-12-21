@@ -1,0 +1,130 @@
+import { useToastStore } from '../../../components/common/Toast'
+import type { Command } from '../../../stores/command-store'
+import { useFsStore } from '../../../stores/fs-store'
+import { useTabStore } from '../../../stores/tab-store'
+import { openLocalFile } from '../../local-browse/open-local-path'
+import type { CommandContext, ContextTarget } from '../context-target'
+import type { MenuContribution } from '../menu-contribution-registry'
+
+/** ADR 0082: actions on an entry of a folder tab. No file operations in the first version. */
+
+type LocalEntryTarget = Extract<ContextTarget, { kind: 'local-entry' }>
+
+function localEntry(context?: CommandContext): LocalEntryTarget | null {
+  return context?.target?.kind === 'local-entry' ? context.target : null
+}
+
+function requireLocalEntry(context?: CommandContext): LocalEntryTarget {
+  const target = localEntry(context)
+  if (!target) throw new Error('文件目标已失效')
+  return target
+}
+
+const isDirectory = (context: CommandContext) => localEntry(context)?.fileType === 'directory'
+const isFile = (context: CommandContext) => localEntry(context)?.fileType === 'file'
+
+/** Opens an entry the way a double click does: folders in the same tab, files in their own. */
+export function openLocalEntry(target: Pick<LocalEntryTarget, 'tabId' | 'path' | 'fileType'>) {
+  if (target.fileType === 'file') {
+    return openLocalFile(target.path)
+  }
+  const tabs = useTabStore.getState()
+  const tab = tabs.tabs.find((item) => item.id === target.tabId)
+  if (tab?.type !== 'folder-browser') throw new Error('文件夹标签已关闭')
+  tabs.setFolderBrowser(tab.id, { ...tab.folderBrowser, path: target.path })
+}
+
+export function createLocalEntryContextCommands(): Command[] {
+  return [
+    {
+      id: 'localEntry.open',
+      label: '打开',
+      contextOnly: true,
+      category: '文件',
+      action: (context) => openLocalEntry(requireLocalEntry(context)),
+    },
+    {
+      id: 'localEntry.openWithSystem',
+      label: '用系统应用打开',
+      contextOnly: true,
+      category: '文件',
+      visible: isFile,
+      action: (context) => window.cclinkStudio.fs.openPath(requireLocalEntry(context).path),
+    },
+    {
+      id: 'localEntry.openAsProject',
+      label: '作为项目打开…',
+      contextOnly: true,
+      category: '文件',
+      visible: isDirectory,
+      action: (context) =>
+        useFsStore.getState().openWorkspacePicker({
+          defaultPath: requireLocalEntry(context).path,
+          title: '作为项目打开',
+        }),
+    },
+    {
+      id: 'localEntry.reveal',
+      label: '在 Finder 中显示',
+      contextOnly: true,
+      category: '文件',
+      action: (context) => window.cclinkStudio.fs.revealLocalPath(requireLocalEntry(context).path),
+    },
+    {
+      id: 'localEntry.copyPath',
+      label: '复制路径',
+      contextOnly: true,
+      category: '文件',
+      action: async (context) => {
+        try {
+          await navigator.clipboard.writeText(requireLocalEntry(context).path)
+          useToastStore.getState().show('已复制路径', 'success')
+        } catch (error) {
+          useToastStore.getState().show(`复制失败: ${String(error)}`, 'error')
+        }
+      },
+    },
+  ]
+}
+
+export const localEntryMenuContributions: MenuContribution[] = [
+  {
+    id: 'local-entry.open',
+    targetKinds: ['local-entry'],
+    group: '10-open',
+    order: 10,
+    commandId: 'localEntry.open',
+  },
+  {
+    id: 'local-entry.open-with-system',
+    targetKinds: ['local-entry'],
+    group: '10-open',
+    order: 20,
+    commandId: 'localEntry.openWithSystem',
+    icon: '↗',
+  },
+  {
+    id: 'local-entry.open-as-project',
+    targetKinds: ['local-entry'],
+    group: '10-open',
+    order: 30,
+    commandId: 'localEntry.openAsProject',
+    icon: '📁',
+  },
+  {
+    id: 'local-entry.reveal',
+    targetKinds: ['local-entry'],
+    group: '40-copy',
+    order: 10,
+    commandId: 'localEntry.reveal',
+    icon: '↗',
+  },
+  {
+    id: 'local-entry.copy-path',
+    targetKinds: ['local-entry'],
+    group: '40-copy',
+    order: 20,
+    commandId: 'localEntry.copyPath',
+    icon: '📎',
+  },
+]
