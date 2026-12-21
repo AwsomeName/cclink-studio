@@ -75,6 +75,8 @@ type InputFacts = Pick<
   directSending?: boolean
   cancellingUpload?: boolean
   reviewConversationId?: string
+  /** Only a local composer can mount a path. Other destinations require image confirmation. */
+  localAttachmentConversationId?: string
   followUp?: {
     target: FollowUpTarget
     unavailable: Parameters<typeof followUpButtons>[1]
@@ -422,15 +424,15 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
         event.preventDefault()
         const attach = async () => {
           if (fileFormat(path) !== 'image') {
-            if (session.runtime !== 'local' || !session.editTitle?.id)
+            if (!input.localAttachmentConversationId)
               throw Error('此会话仅支持拖入图片，请通过附件入口上传其他文件')
-            return attachLocalEntry(path, session.editTitle.id)
+            return attachLocalEntry(path, input.localAttachmentConversationId)
           }
           if (imageDisabledReason || !images)
             throw Error(imageDisabledReason || '当前会话不支持图片')
           const info = await window.cclinkStudio.fs.resolveLocalFile(path, 'availability')
           if (info.size > MAX_AGENT_SOURCE_IMAGE_BYTES) throw Error('图片超过附件大小限制')
-          if (session.runtime !== 'local') {
+          if (!input.localAttachmentConversationId) {
             const { response } = await window.cclinkStudio.dialog.showMessageBox({
               type: 'question',
               title: '附加本机图片',
@@ -453,8 +455,8 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
       const files = Array.from(event.dataTransfer.files)
       if (!files.length) return
       event.preventDefault()
-      const images = files.filter((file) => file.type.startsWith('image/'))
-      if (images.length) addImages(images)
+      const droppedImages = files.filter((file) => file.type.startsWith('image/'))
+      if (droppedImages.length) addImages(droppedImages)
     },
   }
   return (

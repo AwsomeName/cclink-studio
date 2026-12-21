@@ -1297,6 +1297,7 @@ export function LocalAgentPanelController({
         cost: lastCost,
         input: {
           reviewConversationId: activeConversationId,
+          localAttachmentConversationId: activeConversationId,
           suggestionSource:
             settings.promptSuggestions !== false &&
             !reading &&

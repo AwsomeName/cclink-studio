@@ -13,6 +13,8 @@ import {
   resetRendererDiagnosticsForTest,
 } from '../../features/diagnostics/renderer-diagnostic-log'
 import * as attachments from '../../features/agent-conversations/image-attachments'
+import { beginLocalFileDrag } from '../../features/local-browse/local-file-drag'
+import * as tabActions from '../../features/context-actions/domains/tab-conversation-actions'
 import {
   cancelImageImport,
   startImageImport,
@@ -138,6 +140,44 @@ describe('mounted project conversation', () => {
     host.remove()
     Reflect.deleteProperty(window, 'cclinkStudio')
     vi.unstubAllGlobals()
+  })
+  it('mounts dropped paths only for an explicit local target and confirms remote images first', async () => {
+    const attach = vi.spyOn(tabActions, 'attachLocalEntry').mockResolvedValue(undefined)
+    const showMessageBox = vi.fn().mockResolvedValue({ response: 1 })
+    const renderFile = vi.fn()
+    Object.assign(window.cclinkStudio, {
+      fs: { resolveLocalFile: async (path: string) => ({ path, size: 10 }), renderFile },
+      dialog: { showMessageBox },
+    })
+    const data = session()
+    data.editTitle = { id: 'remote-title', save: vi.fn() }
+    const drop = async (path: string) => {
+      await React.act(async () => root.render(<ProjectConversation session={data} />))
+      const entries = new Map<string, string>()
+      const transfer = {
+        setData: (key: string, value: string) => entries.set(key, value),
+        getData: (key: string) => entries.get(key),
+      } as unknown as DataTransfer
+      beginLocalFileDrag(transfer, path)
+      const event = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'dataTransfer', { value: transfer })
+      await React.act(async () => {
+        host.querySelector('textarea')!.dispatchEvent(event)
+      })
+      expect(event.defaultPrevented).toBe(true)
+    }
+    await drop('/project/notes.md')
+    expect(attach).not.toHaveBeenCalled()
+    expect(useToastStore.getState().message).toContain('仅支持拖入图片')
+    useToastStore.getState().dismiss()
+    await drop('/project/image.png')
+    expect(showMessageBox).toHaveBeenCalledOnce()
+    expect(renderFile).not.toHaveBeenCalled()
+    data.runtime = 'local'
+    data.editTitle = undefined
+    data.input.localAttachmentConversationId = 'local-target'
+    await drop('/project/notes.md')
+    expect(attach).toHaveBeenCalledWith('/project/notes.md', 'local-target')
   })
   it('disables queue editing while a new selection is mounted in an otherwise empty draft', async () => {
     const data = session()
