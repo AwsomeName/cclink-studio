@@ -1,0 +1,1880 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>主机重启后远程仍可用 · Studio 交互原型</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #1e1e1e;
+        --card: #252526;
+        --card-sub: #29292b;
+        --line: #3b3b3e;
+        --muted: #a8abb2;
+        --txt: #e4e5e7;
+        --blue: #72b9f5;
+        --green: #63d9b1;
+        --amber: #edbc7a;
+        --red: #ff9984;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--txt);
+        background: var(--bg);
+        font:
+          13px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+      }
+      body,
+      button,
+      select,
+      input {
+        -webkit-font-smoothing: antialiased;
+      }
+      #app {
+        height: 100dvh;
+        display: grid;
+        grid-template-rows: auto 44px 42px minmax(0, 1fr) 23px;
+      }
+      svg {
+        flex: none;
+        vertical-align: middle;
+        display: inline-block;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+        border-radius: 5px;
+        border: 1px solid #49494c;
+        background: #353537;
+        min-height: 28px;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 4px 10px;
+        white-space: nowrap;
+        line-height: 1.4;
+        font-weight: 500;
+        font-size: 12.5px;
+      }
+      button:hover {
+        background: #444447;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--blue);
+        outline-offset: 2px;
+      }
+      button:disabled {
+        opacity: 0.42;
+        pointer-events: none;
+      }
+      button.primary {
+        background: #0876c6;
+        color: #fff;
+        border-color: #1782ce;
+      }
+      button.primary:hover {
+        background: #1289df;
+      }
+      button.amber-btn {
+        background: #5b411d;
+        color: #ffe2b3;
+        border-color: #825e2c;
+      }
+      button.amber-btn:hover {
+        background: #715125;
+      }
+      button.subtle {
+        background: transparent;
+        border-color: var(--line);
+        color: #d6d7dc;
+      }
+      button.link,
+      button.icon {
+        background: transparent;
+        border-color: transparent;
+        padding: 3px 6px;
+        color: var(--blue);
+      }
+      button.icon {
+        color: var(--muted);
+        padding: 5px;
+      }
+      button:is(.subtle, .icon, .link):hover {
+        background: #353539;
+        color: #fff;
+      }
+      button.danger {
+        background: #993f35;
+        color: #fff;
+        border-color: #ac5147;
+      }
+      strong,
+      h1,
+      h2,
+      h3 {
+        font-weight: 600;
+        color: #ebebed;
+        margin: 0;
+      }
+      h1 {
+        font-size: 20px;
+        letter-spacing: 0.2px;
+      }
+      h2 {
+        font-size: 15px;
+      }
+      h3 {
+        font-size: 13.5px;
+      }
+      small,
+      .muted,
+      p {
+        color: var(--muted);
+        font-size: 12px;
+        margin: 0;
+      }
+      p {
+        margin-top: 3px;
+        line-height: 1.6;
+      }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11.5px;
+        background: #1a1c1f;
+        border: 1px solid #35373c;
+        border-radius: 4px;
+        padding: 1px 6px;
+        color: #c5cdd8;
+        overflow-wrap: anywhere;
+      }
+      .blue {
+        color: var(--blue);
+      }
+      .green {
+        color: var(--green);
+      }
+      .amber {
+        color: var(--amber);
+      }
+      .red {
+        color: var(--red);
+      }
+      .row,
+      .spread,
+      .tools,
+      .inline,
+      .title,
+      .tab,
+      .nav,
+      .demo,
+      .workspace,
+      .settings,
+      .status {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .row,
+      .spread,
+      .tools,
+      .inline {
+        flex-wrap: wrap;
+      }
+      .spread {
+        justify-content: space-between;
+      }
+      .grow {
+        flex: 1;
+        min-width: 0;
+      }
+      .tools {
+        gap: 7px;
+      }
+      .demo {
+        gap: 10px;
+        background: #111316;
+        padding: 6px 16px;
+        min-height: 40px;
+        font-size: 12px;
+        border-bottom: 1px solid #303339;
+        flex-wrap: wrap;
+        color: #c0cad7;
+      }
+      .demo select {
+        padding: 2px 7px;
+        font-size: 12px;
+        background: #20252a;
+        min-height: 26px;
+        border-color: #363a41;
+        max-width: 280px;
+      }
+      .demo button {
+        min-height: 25px;
+        font-size: 12px;
+        padding: 2px 9px;
+      }
+      .switch {
+        display: flex;
+        padding: 2px;
+        border: 1px solid #3b424e;
+        border-radius: 6px;
+        background: #1b2026;
+      }
+      .switch button {
+        background: none;
+        border: 0;
+        color: #b4bcca;
+        border-radius: 4px;
+        gap: 5px;
+      }
+      .switch button:hover {
+        background: #2c353f;
+      }
+      .switch button.chosen {
+        background: #254968;
+        color: #c5e4ff;
+      }
+      .demo strong {
+        font-size: 12px;
+        color: #afc7e3;
+      }
+      .vr {
+        height: 16px;
+        width: 1px;
+        background: var(--line);
+        flex: none;
+      }
+      .workspace,
+      .settings,
+      .status {
+        padding: 0 16px;
+        gap: 14px;
+        white-space: nowrap;
+        overflow: hidden;
+        border-bottom: 1px solid var(--line);
+      }
+      .workspace {
+        background: #1c1f24;
+        color: #b5b9c1;
+        font-size: 12px;
+      }
+      .tab {
+        height: 28px;
+        border-radius: 6px;
+        gap: 8px;
+        padding: 0 10px;
+        background: #14171b;
+      }
+      .tab.active {
+        background: #33363b;
+        color: #fff;
+        box-shadow: inset 0 -2px #087ac1;
+      }
+      .settings {
+        background: #202020;
+        gap: 12px;
+        font-size: 12px;
+      }
+      .settings .back {
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        padding: 2px 10px;
+        color: #bababc;
+      }
+      .shell {
+        min-height: 0;
+        display: grid;
+        grid-template-columns: 192px minmax(0, 1fr);
+      }
+      aside,
+      main {
+        overflow: auto;
+        scrollbar-width: thin;
+        scrollbar-color: #464649 transparent;
+      }
+      aside {
+        padding: 14px 9px;
+        background: #212121;
+        border-right: 1px solid #343435;
+        color: #a9aaae;
+      }
+      .search {
+        background: #343436;
+        display: flex;
+        border-radius: 5px;
+        padding: 7px 9px;
+        align-items: center;
+        gap: 8px;
+        color: #989ba0;
+        margin: 0 6px 14px;
+        font-size: 12px;
+      }
+      .nav {
+        padding: 6px 12px;
+        gap: 9px;
+        border-radius: 4px;
+        margin: 2px 0;
+        font-size: 12.5px;
+      }
+      .nav.sel {
+        color: #66b9fb;
+        background: #193048;
+      }
+      .group {
+        font-size: 11px;
+        color: #8f9298;
+        margin: 14px 12px 5px;
+      }
+      .status {
+        background: #007acc;
+        color: #fff;
+        padding: 0 12px;
+        font-size: 11.5px;
+        gap: 16px;
+        border: 0;
+      }
+      .wrap {
+        max-width: 946px;
+        padding: 20px 28px 36px;
+        margin: 0 auto;
+        min-width: 0;
+      }
+      .heading {
+        margin-bottom: 16px;
+      }
+      .title {
+        gap: 8px;
+        margin: 18px 0 9px;
+      }
+      .title.first {
+        margin-top: 0;
+      }
+      .tag {
+        background: #303032;
+        border: 1px solid #414144;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        border-radius: 5px;
+        padding: 1px 7px;
+        font-size: 11px;
+        color: #bfc0c5;
+        white-space: nowrap;
+      }
+      .tag.rec {
+        color: #8ccaff;
+        background: #1b3449;
+        border-color: #264967;
+      }
+      .tag.ok {
+        color: #8ee6c6;
+        background: #19362f;
+        border-color: #265448;
+      }
+      .tag.warn {
+        color: #f4cf96;
+        background: #382c1d;
+        border-color: #5b462a;
+      }
+      .tag.bad {
+        color: #ffb4a7;
+        background: #422723;
+        border-color: #693b34;
+      }
+      .card,
+      details.lan-card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        margin-bottom: 10px;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .pad {
+        padding: 14px 16px;
+      }
+      .local {
+        padding: 10px 16px;
+        background: var(--card-sub);
+        border-bottom: 1px solid var(--line);
+        border-radius: 7px 7px 0 0;
+      }
+      .subrow {
+        padding: 11px 16px;
+        border-bottom: 1px solid var(--line);
+        background: #26272a;
+      }
+      .subrow.standalone {
+        border-bottom: 0;
+        border-top: 1px solid var(--line);
+        border-radius: 0 0 7px 7px;
+      }
+      .local button,
+      .subrow button,
+      .compact button {
+        font-size: 12px;
+        min-height: 26px;
+        padding: 3px 9px;
+      }
+      mark {
+        display: inline-flex;
+        background: #203849;
+        color: #8acbff;
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+      }
+      mark.mint {
+        background: #1e3a35;
+        color: #73d3be;
+      }
+      .identity {
+        display: flex;
+        gap: 11px;
+        align-items: center;
+        flex: 1;
+        min-width: 210px;
+      }
+      .dot {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        background: currentColor;
+        border-radius: 50%;
+        flex: none;
+      }
+      .state {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .endpoint-row {
+        padding-top: 11px;
+        margin-top: 11px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .route-col {
+        min-width: 145px;
+      }
+      .addr-col {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        flex-wrap: wrap;
+        min-width: 200px;
+      }
+      .duo {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+      .duo > div {
+        min-width: 0;
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+      .duo > div + div {
+        border-left: 1px solid var(--line);
+      }
+      details.lan-card {
+        margin-top: 14px;
+        background: #232325;
+      }
+      details.lan-card > summary {
+        cursor: pointer;
+        list-style: none;
+        padding: 12px 16px;
+      }
+      details.lan-card > summary::-webkit-details-marker {
+        display: none;
+      }
+      details.lan-card[open] > summary {
+        border-bottom: 1px solid var(--line);
+      }
+      details.lan-card[open] .chev {
+        transform: rotate(90deg);
+      }
+      .info,
+      .warn,
+      .success,
+      .error,
+      .confirm-box {
+        border-radius: 6px;
+        padding: 10px 13px;
+        font-size: 12px;
+        line-height: 1.65;
+        margin-top: 10px;
+      }
+      .info {
+        background: #203142;
+        color: #b7d9fc;
+        border: 1px solid #2e4a66;
+      }
+      .warn {
+        background: #342a1e;
+        color: #f3ce95;
+        border: 1px solid #59442a;
+      }
+      .success {
+        background: #1c352f;
+        color: #9be6cd;
+        border: 1px solid #2b5449;
+      }
+      .error {
+        background: #402824;
+        color: #ffb4a7;
+        border: 1px solid #693b34;
+      }
+      .confirm-box {
+        background: #1f252d;
+        border: 1px solid #3c5d7e;
+        color: #dce4ee;
+      }
+      .confirm-box h4 {
+        margin: 0 0 6px;
+        font-size: 12.5px;
+        color: #9ad1ff;
+      }
+      .confirm-box ul {
+        margin: 4px 0 10px;
+        padding-left: 18px;
+      }
+      .confirm-box li {
+        margin: 3px 0;
+        color: #cfd6df;
+      }
+      .confirm-box .check {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin: 8px 0 10px;
+        padding: 8px 10px;
+        border: 1px solid #44474e;
+        border-radius: 5px;
+        background: #262930;
+        cursor: pointer;
+        color: #e4e6eb;
+      }
+      .confirm-box input[type='checkbox'] {
+        width: 14px;
+        height: 14px;
+        min-height: auto;
+        margin: 3px 0 0;
+        accent-color: #1088dd;
+        flex: none;
+      }
+      .reboot-banner {
+        border-radius: 7px;
+        padding: 12px 15px;
+        margin-bottom: 14px;
+        border: 1px solid #6c522c;
+        background: #2d251a;
+      }
+      .reboot-banner.done {
+        border-color: #2f5c4e;
+        background: #1a2d27;
+      }
+      .reboot-banner strong {
+        font-size: 13px;
+      }
+      .reboot-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        margin-top: 9px;
+      }
+      .reboot-cell {
+        background: #1c1e22;
+        border: 1px solid #383b42;
+        border-radius: 5px;
+        padding: 8px 10px;
+      }
+      .reboot-cell strong {
+        display: block;
+        font-size: 12px;
+        margin-bottom: 3px;
+      }
+      .nudge {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: 6px;
+        background: #30281d;
+        border: 1px solid #5a462b;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        color: #f3d5a5;
+        font-size: 12px;
+      }
+      .pair-device {
+        padding: 11px 13px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #27282b;
+        margin-top: 10px;
+      }
+      .host-item {
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+        margin-top: 12px;
+      }
+      .toast {
+        position: fixed;
+        bottom: 36px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: #2e363f;
+        color: #ebf4ff;
+        padding: 9px 15px;
+        border-radius: 7px;
+        border: 1px solid #4c5d6e;
+        box-shadow: 0 4px 22px #0007;
+        z-index: 10;
+        max-width: 90vw;
+        font-size: 12.5px;
+      }
+      .toast:empty {
+        display: none;
+      }
+      .spin {
+        display: inline-block;
+        width: 11px;
+        height: 11px;
+        border: 2px solid #72b9f544;
+        border-top-color: var(--blue);
+        border-radius: 50%;
+        animation: sp 0.8s linear infinite;
+      }
+      @keyframes sp {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      dialog {
+        width: min(500px, 92vw);
+        margin: auto;
+        padding: 0;
+        background: #252527;
+        border: 1px solid #505054;
+        color: var(--txt);
+        border-radius: 10px;
+        box-shadow: 0 22px 70px #0009;
+      }
+      dialog::backdrop {
+        background: #05070aa6;
+      }
+      dialog header,
+      dialog footer {
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--line);
+      }
+      dialog footer {
+        border-top: 1px solid var(--line);
+        border-bottom: 0;
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+      dialog .body {
+        padding: 16px 18px;
+      }
+      @media (max-width: 1020px) {
+        .shell {
+          grid-template-columns: 164px minmax(0, 1fr);
+        }
+        .duo,
+        .reboot-grid {
+          grid-template-columns: 1fr;
+        }
+        .duo > div + div {
+          border-left: 0;
+          border-top: 1px solid var(--line);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg xmlns="http://www.w3.org/2000/svg" style="display: none">
+      <symbol id="iMonitor" viewBox="0 0 16 16">
+        <rect x="1.5" y="2.5" width="13" height="9" rx="1.5" stroke="currentColor" stroke-width="1.2" />
+        <path d="M5.5 14h5M8 11.5V14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+      </symbol>
+      <symbol id="iLink" viewBox="0 0 16 16">
+        <path
+          d="M6.5 9.5l3-3M9 11l1.5-1.5a3 3 0 0 0-4.24-4.24L5 6.5M7 5L5.5 6.5a3 3 0 0 0 4.24 4.24L11 8.5"
+          stroke="currentColor"
+          stroke-width="1.15"
+          stroke-linecap="round"
+        />
+      </symbol>
+      <symbol id="iCloud" viewBox="0 0 16 16">
+        <path
+          d="M4.5 11.5a3 3 0 0 1-.27-5.98A4.5 4.5 0 0 1 12 6.5a2.5 2.5 0 0 1 .5 4.95V11.5H4.5z"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linejoin="round"
+        />
+      </symbol>
+      <symbol id="iFolder" viewBox="0 0 16 16">
+        <path
+          d="M1.5 3.5A1 1 0 0 1 2.5 2.5h3l1.5 1.5h6.5a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-8.5z"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linejoin="round"
+        />
+      </symbol>
+      <symbol id="iRefresh" viewBox="0 0 16 16">
+        <path
+          d="M13.5 8A5.5 5.5 0 1 1 8 2.5M13.5 2.5v3h-3"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </symbol>
+      <symbol id="iPower" viewBox="0 0 16 16">
+        <path
+          d="M8 2.2v5M4.5 4.3a5 5 0 1 0 7 0"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linecap="round"
+        />
+      </symbol>
+      <symbol id="iSettings" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2" />
+        <path
+          d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+        />
+      </symbol>
+      <symbol id="iSearch" viewBox="0 0 16 16">
+        <circle cx="6.5" cy="6.5" r="4" stroke="currentColor" stroke-width="1.2" />
+        <path d="M9.5 9.5L14 14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+      </symbol>
+      <symbol id="iChevronRight" viewBox="0 0 16 16">
+        <path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
+      </symbol>
+      <symbol id="iClipboard" viewBox="0 0 16 16">
+        <rect x="4" y="3.5" width="9" height="11" rx="1.2" stroke="currentColor" stroke-width="1.1" />
+        <path d="M6.2 3.5v-1A1.2 1.2 0 0 1 7.4 1.3h2.2a1.2 1.2 0 0 1 1.2 1.2v1" stroke="currentColor" stroke-width="1.1" />
+      </symbol>
+      <symbol id="iPanelLeft" viewBox="0 0 16 16">
+        <rect x="2.5" y="3" width="11" height="10" rx="1.4" stroke="currentColor" stroke-width="1.2" />
+        <path d="M6 3v10" stroke="currentColor" stroke-width="1.2" />
+      </symbol>
+      <symbol id="iGlobe" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.2" />
+        <ellipse cx="8" cy="8" rx="2.5" ry="6" stroke="currentColor" stroke-width="1" />
+      </symbol>
+      <symbol id="iBots" viewBox="0 0 16 16">
+        <path
+          d="M3.5 5.5h9a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1ZM8 5.5V3M6 8.5v1M10 8.5v1"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+        />
+      </symbol>
+      <symbol id="iDatabase" viewBox="0 0 16 16">
+        <ellipse cx="8" cy="3.5" rx="5" ry="2" stroke="currentColor" stroke-width="1.1" />
+        <path d="M3 3.5v4c0 1.1 2.2 2 5 2s5-.9 5-2v-4M3 7.5v4c0 1.1 2.2 2 5 2s5-.9 5-2v-4" stroke="currentColor" stroke-width="1.1" />
+      </symbol>
+      <symbol id="iClock" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.2" />
+        <path d="M8 4.5v3.8l2.7 1.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+      </symbol>
+      <symbol id="iClose" viewBox="0 0 16 16">
+        <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+      </symbol>
+    </svg>
+
+    <div id="app">
+      <div class="demo" id="demo"></div>
+      <div class="workspace" id="work"></div>
+      <div class="settings" id="settings"></div>
+      <div class="shell">
+        <aside id="nav"></aside>
+        <main><div class="wrap" id="panel"></div></main>
+      </div>
+      <div class="status" id="foot"></div>
+    </div>
+    <dialog id="modal"></dialog>
+    <div id="notice" class="toast" role="status"></div>
+
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const ico = (n, s = 14) =>
+        `<svg width="${s}" height="${s}" aria-hidden="true" fill="none"><use href="#i${n}"/></svg>`
+      const stDot = (t, c = 'muted') => `<span class="state ${c}"><i class="dot"></i>${t}</span>`
+      const tag = (t, c = '') => `<span class="tag ${c}">${t}</span>`
+
+      const SCENES = [
+        '1. 标准流程：关闭 → 开启 → 复核成功',
+        '2. 异常：开启 CodexHost 自启失败',
+        '3. 异常：自启状态未知 / 超时（需重新检测）',
+        '4. 异常：CLI 版本过旧不支持 autostart',
+        '5. 异常：未找到 CodexHost CLI',
+        '6. 异常：npx 临时缓存安装（禁止写登录项）',
+        '7. 异常：Linux 无 systemd user service',
+        '8. Studio 配对与 CCLink（提示开启 Studio 自启）',
+      ]
+
+      let state
+      let toastTimer
+
+      function toast(msg) {
+        clearTimeout(toastTimer)
+        $('notice').textContent = msg
+        toastTimer = setTimeout(() => ($('notice').textContent = ''), 4200)
+      }
+
+      function createInitialState(scene = 0) {
+        const s = {
+          scene,
+          side: 0, // 0 = Mac A (被控端), 1 = Mac B (控制端)
+          macA: {
+            name: '书房 Mac mini',
+            platform: 'macos', // 'macos' | 'linux'
+            cliInstall: 'global', // 'global' | 'missing' | 'old' | 'npx'
+            cliVersion: '0.35.1',
+            desktopManaged: false,
+            hostRunning: true,
+            webRunning: true,
+            routes: {
+              lan: { enabled: false, saved: false, url: 'http://192.168.1.40:4400' },
+              relay: { enabled: true, saved: true, url: 'https://mac-a.r.chost.dev' },
+            },
+            autostart: 'off', // 'off' | 'on' | 'checking' | 'enabling' | 'disabling' | 'unknown' | 'unsupported-version' | 'cli-missing' | 'ephemeral' | 'linux-no-systemd'
+            autostartActualAfterRecheck: 'off',
+            autostartFailNext: false,
+            autostartError: '',
+            autostartVerifiedNote: '',
+            confirmPanel: null, // null | 'ch-on' | 'ch-off' | 'lan-enable' | 'relay-enable' | 'studio-on-pair' | 'studio-off-pair' | 'studio-on-cc' | 'studio-off-cc'
+            lanRestartChecked: false,
+            nudgeChDismissed: false,
+            // Studio-dependent channels on Mac A
+            studioRunning: true,
+            studioAutostart: 'off', // 'off' | 'on' | 'updating'
+            cclinkHosting: true,
+            cclinkOnline: true,
+            lanOpen: false,
+            lanSharedRemembered: true,
+            lanShareOnline: true,
+            lanAiGranted: true,
+            // Reboot simulation state
+            bootState: 'running', // 'running' | 'login-screen' | 'logged-in'
+            rebootSummary: null,
+          },
+          macB: {
+            name: '随身 MacBook Pro',
+            chKnown: true,
+            chCheckedOnline: true,
+            chInterruptedTask: false,
+            chActiveTask: true, // 有进行中任务，用来演示重启中断
+            ccOnline: true,
+            lanOpen: false,
+            lanOnline: true,
+            lanAiGranted: true,
+            lanAiNotice: '',
+          },
+        }
+
+        if (scene === 1) {
+          s.macA.autostartFailNext = true
+        } else if (scene === 2) {
+          s.macA.autostart = 'unknown'
+          s.macA.autostartActualAfterRecheck = 'off'
+          s.macA.autostartError = '读取自启状态超时（5s），或输出无法解析。未更改系统登录项。'
+        } else if (scene === 3) {
+          s.macA.cliInstall = 'old'
+          s.macA.cliVersion = '0.29.4（示例旧版）'
+          s.macA.autostart = 'unsupported-version'
+        } else if (scene === 4) {
+          s.macA.cliInstall = 'missing'
+          s.macA.cliVersion = ''
+          s.macA.hostRunning = false
+          s.macA.webRunning = false
+          s.macA.routes.relay.enabled = false
+          s.macA.autostart = 'cli-missing'
+        } else if (scene === 5) {
+          s.macA.cliInstall = 'npx'
+          s.macA.cliVersion = '0.35.1'
+          s.macA.autostart = 'ephemeral'
+        } else if (scene === 6) {
+          s.macA.platform = 'linux'
+          s.macA.name = '实验室 Ubuntu 主机'
+          s.macA.autostart = 'linux-no-systemd'
+        } else if (scene === 7) {
+          s.macA.autostart = 'on'
+          s.macA.studioAutostart = 'off'
+          s.macA.lanOpen = true
+          s.macB.lanOpen = true
+        }
+        return s
+      }
+
+      function renderShell() {
+        $('work').innerHTML =
+          `${ico('PanelLeft')}<div class="tab">我的空间</div><span>cclink-studio</span><div class="grow"></div><div class="tab active">${ico('Settings', 13)} 设置</div><span>CCLink</span>`
+        $('settings').innerHTML =
+          `${ico('Settings', 14)}<strong>Studio 设置</strong><small>全局设置，对所有项目生效</small><div class="grow"></div><span class="back">返回工作台</span>`
+        $('nav').innerHTML =
+          `<div class="search">${ico('Search')}搜索设置</div>` +
+          [
+            ['group', '资源管理'],
+            ['Globe', '网站与账号'],
+            ['Bots', '角色'],
+            ['Database', '数据源连接'],
+            ['Cloud', '远程设备与主机', true],
+            ['group', '通用'],
+            ['Settings', '外观与启动'],
+            ['Clock', '通知与提醒'],
+            ['group', 'AI 与服务'],
+            ['Monitor', '运行时额度'],
+          ]
+            .map(([i, t, sel]) =>
+              i === 'group'
+                ? `<div class="group">${t}</div>`
+                : `<div class="nav ${sel ? 'sel' : ''}">${ico(i)}${t}</div>`,
+            )
+            .join('')
+        $('foot').innerHTML =
+          `AI 就绪<div class="grow"></div>本地模拟原型 · 不会执行 codexhost 命令或改动系统登录项<div class="grow"></div>CCLink Studio`
+      }
+
+      function renderDemoBar() {
+        const a = state.macA
+        const bootBtn =
+          a.bootState === 'login-screen'
+            ? `<button type="button" class="primary" data-act="sim-login">${ico('Power', 13)} 模拟用户登录被控端</button>`
+            : `<button type="button" class="amber-btn" data-act="sim-reboot">${ico('Power', 13)} 模拟重启被控端</button>`
+
+        const bootTag =
+          a.bootState === 'login-screen'
+            ? tag('被控端停在登录界面（未登录）', 'warn')
+            : a.bootState === 'logged-in'
+              ? tag('已重启并登录', 'ok')
+              : ''
+
+        $('demo').innerHTML =
+          `<strong>重启恢复原型</strong>` +
+          `<div class="switch">` +
+          `<button type="button" data-act="side-0" class="${state.side === 0 ? 'chosen' : ''}">${ico('Monitor', 13)} Mac A · 被控端</button>` +
+          `<button type="button" data-act="side-1" class="${state.side === 1 ? 'chosen' : ''}">${ico('Monitor', 13)} Mac B · 控制端</button>` +
+          `</div>` +
+          `<i class="vr"></i>` +
+          bootBtn +
+          bootTag +
+          `<div class="grow"></div>` +
+          `<select id="scene" aria-label="切换演示场景">${SCENES.map((s, i) => `<option value="${i}" ${i === state.scene ? 'selected' : ''}>${s}</option>`).join('')}</select>` +
+          `<button type="button" class="subtle" data-act="reset">${ico('Refresh', 13)} 重置</button>`
+      }
+
+      function renderRebootBanner() {
+        const a = state.macA
+        if (a.bootState === 'running') return ''
+        if (a.bootState === 'login-screen') {
+          return `<div class="reboot-banner">
+            <div class="spread">
+              <div>
+                <strong class="amber">阶段 1/2：${a.name} 刚完成重启，目前停在系统登录界面（尚未输入密码登录）</strong>
+                <p>无论是否开启登录自启，在用户解锁登录桌面之前，用户级 LaunchAgent / Studio 都<strong>不会</strong>启动。现在可切到「Mac B · 控制端」查看所有通道均显示离线，再点右侧「模拟用户登录」。</p>
+              </div>
+              <div class="tools">
+                ${state.side === 0 ? `<button type="button" class="subtle" data-act="side-1">切到 Mac B 看控制端</button>` : `<button type="button" class="subtle" data-act="side-0">切回 Mac A</button>`}
+                <button type="button" class="primary" data-act="sim-login">${ico('Power', 13)} 模拟用户登录</button>
+              </div>
+            </div>
+          </div>`
+        }
+        const sum = a.rebootSummary
+        return `<div class="reboot-banner done">
+          <div class="spread">
+            <div>
+              <strong class="green">阶段 2/2：用户已登录 ${a.name} 桌面（未手动打开 Studio / Codex / 终端）</strong>
+              <p>以下是系统按重启前的自启配置自动结算的真实结果。可切到「Mac B · 控制端」点击「检查全部连接 / 重新连接」核对两端表现。</p>
+            </div>
+            <div class="tools">
+              ${state.side === 0 ? `<button type="button" class="primary" data-act="side-1">切到 Mac B 验证重连</button>` : `<button type="button" class="subtle" data-act="side-0">切回 Mac A 调整开关</button>`}
+              <button type="button" class="subtle" data-act="sim-reboot">再次模拟重启</button>
+            </div>
+          </div>
+          <div class="reboot-grid">
+            <div class="reboot-cell">
+              <strong>CodexHost 登录链接</strong>
+              <p class="${sum.chUp ? 'green' : 'amber'}">${sum.chText}</p>
+            </div>
+            <div class="reboot-cell">
+              <strong>局域网目录共享（Studio 配对）</strong>
+              <p class="${sum.lanUp ? 'green' : 'amber'}">${sum.lanText}</p>
+            </div>
+            <div class="reboot-cell">
+              <strong>CCLink 远程托管（Studio 内置）</strong>
+              <p class="${sum.ccUp ? 'green' : 'amber'}">${sum.ccText}</p>
+            </div>
+          </div>
+        </div>`
+      }
+
+      function codexhostAutostartBadge(a) {
+        switch (a.autostart) {
+          case 'checking':
+            return `<span class="state blue"><span class="spin"></span>检测中…</span>`
+          case 'enabling':
+            return `<span class="state blue"><span class="spin"></span>正在开启并复核…</span>`
+          case 'disabling':
+            return `<span class="state blue"><span class="spin"></span>正在关闭并复核…</span>`
+          case 'on':
+            return tag('已开启 · 登录后', 'ok')
+          case 'off':
+            return tag('已关闭')
+          case 'unknown':
+            return tag('状态未知', 'warn')
+          case 'unsupported-version':
+            return tag('CLI 版本不支持', 'bad')
+          case 'cli-missing':
+            return tag('未安装 CLI', 'bad')
+          case 'ephemeral':
+            return tag('npx 临时安装不可用', 'warn')
+          case 'linux-no-systemd':
+            return tag('缺少 systemd', 'bad')
+          default:
+            return tag('未知', 'warn')
+        }
+      }
+
+      function codexhostAutostartDesc(a) {
+        const hasRoute = a.routes.lan.enabled || a.routes.relay.enabled || a.routes.lan.saved || a.routes.relay.saved
+        switch (a.autostart) {
+          case 'checking':
+            return '正在调用已核验的本机 CLI 执行只读 codexhost autostart status…'
+          case 'enabling':
+            return '正在执行 codexhost autostart on，完成后自动回读 status 复核…'
+          case 'disabling':
+            return '正在执行 codexhost autostart off，完成后自动回读 status 复核…'
+          case 'on':
+            return hasRoute
+              ? '当前用户登录系统后自动启动 Host 与 Web（不开浏览器），并恢复已保存的远程入口；开机停在锁屏/FileVault 界面时尚未启动。'
+              : '已开启登录后自启（Host + Web），但尚未开启下方任何远程入口，其他电脑仍无法连接。'
+          case 'off':
+            return '重启登录后不会自动启动 CodexHost，其他电脑将暂时连不上，直到你手动启动。由 CodexHost 自己管理登录项，Studio 不写 LaunchAgent。'
+          case 'unknown':
+            return a.autostartError || '无法核实当前自启状态。为避免误写系统登录项，请先点「重新检测」。'
+          case 'unsupported-version':
+            return `当前本机 CodexHost ${a.cliVersion} 不支持 autostart 子命令。请升级全局 @codexhost/cli 后重新检测。`
+          case 'cli-missing':
+            return '未在本机受信任的 npm 全局目录找到 @codexhost/cli。安装后点「重新检测」。'
+          case 'ephemeral':
+            return '检测到当前服务来自 npx 临时缓存，路径随时可能失效，已拦截写入系统登录项。请先全局安装 @codexhost/cli。'
+          case 'linux-no-systemd':
+            return 'Linux 登录自启需要可用的 systemd --user 服务环境；当前未检测到 systemd 用户会话，无法由 Studio 开启（linger 由用户自行管理）。'
+          default:
+            return ''
+        }
+      }
+
+      function renderCodexHostConfirm(a) {
+        if (a.confirmPanel === 'ch-on') {
+          const savedDesc = [
+            a.routes.relay.saved ? '官方加密中转' : '',
+            a.routes.lan.saved ? '可信局域网' : '',
+          ]
+            .filter(Boolean)
+            .join('、')
+          return `<div class="confirm-box" role="region" aria-label="确认开启 CodexHost 登录后自启">
+            <h4>确认开启 CodexHost 登录后自启</h4>
+            <ul>
+              <li><strong>修改的系统项</strong>：由本机已核验的全局 CodexHost CLI（v${a.cliVersion}）调用 <code>codexhost autostart on</code> 写入当前用户登录项（macOS LaunchAgent），Studio 不另建守护进程。</li>
+              <li><strong>生效时机</strong>：仅在<strong>当前用户登录系统后</strong>自动启动 Host 和 Web（不打开浏览器）；开机停在 FileVault 解锁页、登录界面或休眠断网期间不会启动。</li>
+              <li><strong>恢复范围</strong>：登录后会自动恢复已保存的远程入口（当前已保存：${savedDesc || '暂无，仅本机回环'}）；重启前进行中的 AI 任务会中断且<strong>不会自动续跑</strong>。</li>
+              <li><strong>核验方式</strong>：执行后主进程会立即回读 <code>codexhost autostart status</code> 确认真实结果。</li>
+            </ul>
+            <div class="tools">
+              <button type="button" class="subtle" data-act="cancel-confirm">取消</button>
+              <button type="button" class="primary" data-act="confirm-ch-on">确认开启并复核</button>
+            </div>
+          </div>`
+        }
+        if (a.confirmPanel === 'ch-off') {
+          return `<div class="confirm-box" role="region" aria-label="确认关闭 CodexHost 登录后自启">
+            <h4>确认关闭 CodexHost 登录后自启</h4>
+            <ul>
+              <li><strong>本次变更</strong>：调用本机 CodexHost CLI 执行 <code>codexhost autostart off</code> 移除当前用户登录自启项，并回读 <code>status</code> 复核。</li>
+              <li><strong>不影响当前连接</strong>：当前运行中的 Host、Web 服务和已连接的远程设备<strong>不会</strong>立刻断开。</li>
+              <li><strong>下次重启影响</strong>：本机下次重启登录后不会自动启动 CodexHost，其他电脑将暂时无法通过登录链接连接，直到你手动启动。</li>
+            </ul>
+            <div class="tools">
+              <button type="button" class="subtle" data-act="cancel-confirm">取消</button>
+              <button type="button" class="danger" data-act="confirm-ch-off">确认关闭并复核</button>
+            </div>
+          </div>`
+        }
+        return ''
+      }
+
+      function renderRouteConfirm(a) {
+        if (a.confirmPanel !== 'lan-enable' && a.confirmPanel !== 'relay-enable') return ''
+        const isLan = a.confirmPanel === 'lan-enable'
+        return `<div class="confirm-box" role="region" aria-label="确认开启远程访问">
+          <h4>确认开启${isLan ? '可信局域网' : '官方加密中转'} · CodexHost</h4>
+          <ul>
+            <li>登录链接含长期有效的整机令牌，仅交给可信设备；退出 Studio 不会关闭远程访问。</li>
+            ${isLan ? '<li class="amber">局域网开放所有网络接口监听，HTTP 明文传输，仅适合可信内网；DHCP 变更 IP 后旧地址会失效。</li>' : '<li>允许跨网络连接本机，HTTPS 加密中转。</li>'}
+          </ul>
+          ${
+            isLan
+              ? `<label class="check"><input type="checkbox" id="lanRestartAck" ${a.lanRestartChecked ? 'checked' : ''} /><span>我同意必要时重启 CodexHost Web 服务，已有连接可能短暂中断。</span></label>`
+              : ''
+          }
+          <div class="tools">
+            <button type="button" class="subtle" data-act="cancel-confirm">取消</button>
+            <button type="button" class="primary" data-act="confirm-route" ${isLan && !a.lanRestartChecked ? 'disabled' : ''}>确认开启${isLan ? '可信局域网' : '官方加密中转'}</button>
+          </div>
+        </div>`
+      }
+
+      function renderStudioAutostartBlock(context) {
+        // context: 'pair' | 'cc' — BOTH project the EXACT same state.macA.studioAutostart
+        const a = state.macA
+        const on = a.studioAutostart === 'on'
+        const busy = a.studioAutostart === 'updating'
+        const confirmOnKey = context === 'pair' ? 'studio-on-pair' : 'studio-on-cc'
+        const confirmOffKey = context === 'pair' ? 'studio-off-pair' : 'studio-off-cc'
+
+        let confirmHtml = ''
+        if (a.confirmPanel === confirmOnKey) {
+          confirmHtml = `<div class="confirm-box" role="region" aria-label="确认开启 Studio 登录时自动打开">
+            <h4>确认开启「Studio 登录时自动打开」</h4>
+            <ul>
+              <li><strong>同一全局设置</strong>：写入当前用户的系统登录项（与「设置 → 通用」、局域网目录共享、CCLink 内置托管共用同一状态，无重复开关）。</li>
+              <li><strong>生效时机</strong>：仅在<strong>当前用户登录桌面后</strong>自动打开 CCLink Studio 窗口；停在登录界面或休眠期间不会启动。</li>
+              <li><strong>重启恢复范围</strong>：Studio 打开后将自动恢复「已记住的局域网目录只读共享」与「已开启的 CCLink 内置托管」；<strong>局域网 AI 访问权限仍会随重启失效</strong>，需对方重新申请并由你确认。</li>
+              <li><strong>不影响 CodexHost</strong>：CodexHost 登录链接仍由上方 CodexHost 自启独立负责。</li>
+            </ul>
+            <div class="tools">
+              <button type="button" class="subtle" data-act="cancel-confirm">取消</button>
+              <button type="button" class="primary" data-act="confirm-studio-on">确认开启并复核</button>
+            </div>
+          </div>`
+        } else if (a.confirmPanel === confirmOffKey) {
+          confirmHtml = `<div class="confirm-box" role="region" aria-label="确认关闭 Studio 登录时自动打开">
+            <h4>确认关闭「Studio 登录时自动打开」</h4>
+            <ul>
+              <li><strong>本次变更</strong>：从当前用户的系统登录项移除 CCLink Studio，并回读系统状态复核。</li>
+              <li><strong>下次重启影响</strong>：本机重启登录后 Studio 不会自动打开，「局域网目录共享」和「CCLink 内置托管」会保持离线，直到你手动打开 Studio。</li>
+              <li><strong>当前会话不受影响</strong>：本次运行中的共享和托管不会立刻停止。</li>
+            </ul>
+            <div class="tools">
+              <button type="button" class="subtle" data-act="cancel-confirm">取消</button>
+              <button type="button" class="danger" data-act="confirm-studio-off">确认关闭并复核</button>
+            </div>
+          </div>`
+        }
+
+        const promptText =
+          context === 'pair'
+            ? on
+              ? '已开启（与通用设置、CCLink 托管共用）。重启登录后 Studio 自动打开并恢复已记住的目录只读共享；AI 访问仍需重新授权。'
+              : '局域网目录共享依赖被控机 Studio 运行（仅开 CodexHost 自启无效）。若希望重启登录后继续共享，请开启 Studio 登录时自动打开。'
+            : on
+              ? '已开启（与通用设置、目录共享共用）。重启登录后 Studio 自动打开并拉起已开启的 CCLink 内置托管。'
+              : 'CCLink 内置托管随 Studio 启停；若希望重启登录后自动重新上线，请开启 Studio 登录时自动打开。'
+
+        return `<div class="${on ? 'info' : 'warn'}" style="margin-top:10px">
+          <div class="spread">
+            <div class="grow">
+              <div class="row" style="gap:7px">
+                <strong>Studio 登录时自动打开</strong>
+                ${busy ? '<span class="state blue"><span class="spin"></span>正在更新系统登录项…</span>' : on ? tag('已开启 · 登录后', 'ok') : tag('已关闭', 'warn')}
+                ${tag('与通用设置同步')}
+              </div>
+              <p style="margin-top:4px;color:inherit;opacity:.92">${promptText}</p>
+            </div>
+            <div class="tools">
+              ${
+                on
+                  ? `<button type="button" class="subtle" data-act="open-${confirmOffKey}" ${busy ? 'disabled' : ''}>关闭 Studio 自启</button>`
+                  : `<button type="button" class="primary" data-act="open-${confirmOnKey}" ${busy ? 'disabled' : ''}>开启 Studio 登录自启</button>`
+              }
+            </div>
+          </div>
+          ${confirmHtml}
+        </div>`
+      }
+
+      function renderMacA() {
+        const a = state.macA
+        const isBusy = ['checking', 'enabling', 'disabling'].includes(a.autostart)
+        const canToggle = a.autostart === 'on' || a.autostart === 'off'
+        const hasRoute = a.routes.lan.enabled || a.routes.relay.enabled || a.routes.lan.saved || a.routes.relay.saved
+        const showChNudge =
+          hasRoute &&
+          a.autostart === 'off' &&
+          !a.nudgeChDismissed &&
+          a.confirmPanel !== 'ch-on'
+
+        const autostartBtn =
+          a.autostart === 'on'
+            ? `<button type="button" class="subtle" data-act="open-ch-off" ${isBusy ? 'disabled' : ''}>关闭自启</button>`
+            : a.autostart === 'off'
+              ? `<button type="button" class="primary" data-act="open-ch-on" ${isBusy ? 'disabled' : ''}>开启登录后自启</button>`
+              : `<button type="button" class="subtle" disabled>${a.autostart === 'unknown' ? '请先重新检测' : '当前不可开启'}</button>`
+
+        const localCard = `<div class="card">
+          <div class="local">
+            <div class="spread">
+              <div class="row" style="gap:7px">
+                <strong>${a.name}</strong>
+                ${a.cliInstall === 'missing' ? tag('未安装 CodexHost', 'bad') : tag('CodexHost ' + a.cliVersion, a.cliInstall === 'old' ? 'bad' : '')}
+                ${a.cliInstall !== 'missing' ? tag(a.hostRunning ? 'Host 运行中' : 'Host 未运行', a.hostRunning ? 'ok' : '') : ''}
+                ${a.cliInstall !== 'missing' ? tag(a.webRunning ? 'Web 运行中' : 'Web 未运行', a.webRunning ? 'ok' : '') : ''}
+              </div>
+              <div class="tools">
+                <button type="button" class="subtle" data-act="recheck-all" ${isBusy ? 'disabled' : ''}>${ico('Refresh', 13)} 重新检测</button>
+              </div>
+            </div>
+            <p style="margin-top:4px">${a.platform === 'linux' ? 'Linux 环境 · CodexHost 独立于 Studio 运行，退出 Studio 不会关闭 Host/Web。' : '本机 CodexHost 独立于 Studio 运行。退出 Studio 不会关闭远程服务，也不会修改默认打开方式。'}</p>
+          </div>
+
+          <div class="subrow">
+            <div class="spread">
+              <div class="grow">
+                <div class="row" style="gap:7px">
+                  <strong>重启后自动启动（CodexHost）</strong>
+                  ${codexhostAutostartBadge(a)}
+                  ${a.autostartVerifiedNote ? `<small class="green">${a.autostartVerifiedNote}</small>` : ''}
+                </div>
+                <p style="margin-top:3px">${codexhostAutostartDesc(a)}</p>
+              </div>
+              <div class="tools">
+                <button type="button" class="subtle" data-act="recheck-autostart" ${isBusy ? 'disabled' : ''}>${ico('Refresh', 13)} 重新检测</button>
+                ${autostartBtn}
+              </div>
+            </div>
+            ${a.autostartError && a.autostart !== 'unknown' ? `<div class="error" role="alert">${a.autostartError}</div>` : ''}
+            ${renderCodexHostConfirm(a)}
+          </div>
+
+          <div class="pad">
+            <div class="spread">
+              <div class="identity">
+                <mark class="mint">${ico('Monitor', 18)}</mark>
+                <div>
+                  <h3>允许其他电脑连接本机</h3>
+                  <p>CodexHost 负责监听与令牌。开启后复制登录链接，在另一台 Mac 添加本机。</p>
+                </div>
+              </div>
+              <div class="tools">
+                <button type="button" class="subtle" data-act="refresh-access">${ico('Refresh', 13)} 刷新状态</button>
+              </div>
+            </div>
+
+            ${['lan', 'relay']
+              .map((key) => {
+                const r = a.routes[key]
+                const label = key === 'lan' ? '可信局域网' : '官方加密中转'
+                const sub = key === 'lan' ? '同一网络 · HTTP 明文' : '跨网络 · HTTPS'
+                const disabledByCli = a.cliInstall === 'missing' || a.bootState === 'login-screen'
+                return `<div class="endpoint-row">
+                  <div class="route-col">
+                    <strong>${label}</strong>
+                    <div class="muted" style="font-size:11.5px">${sub}</div>
+                  </div>
+                  ${r.enabled ? stDot('已开启', 'green') : r.saved ? stDot('已保存 · 未运行', 'amber') : stDot('未开启', 'muted')}
+                  <div class="addr-col">
+                    ${
+                      r.enabled
+                        ? `<code>${r.url}</code><button type="button" class="primary" data-act="copy-${key}">${ico('Clipboard', 13)} 复制登录链接</button>`
+                        : `<button type="button" class="primary" data-act="open-${key}-enable" ${disabledByCli ? 'disabled' : ''}>开启${label}</button>`
+                    }
+                  </div>
+                </div>`
+              })
+              .join('')}
+
+            ${renderRouteConfirm(a)}
+
+            ${
+              showChNudge
+                ? `<div class="nudge" role="status">
+                    <span>已开启远程访问，但 <strong>CodexHost 登录后自启仍为关闭</strong>：本机重启登录后其他电脑将暂时无法连接。</span>
+                    <div class="tools">
+                      <button type="button" class="subtle" data-act="dismiss-ch-nudge">暂不提醒</button>
+                      <button type="button" class="primary" data-act="open-ch-on">开启登录后自启</button>
+                    </div>
+                  </div>`
+                : ''
+            }
+          </div>
+        </div>`
+
+        const cclinkCard = `<div class="card">
+          <div class="local spread">
+            <div class="row"><span>CCLink 账号</span>${stDot('已连接', 'green')}</div>
+            <small>CCLink 主机分「Studio 内置托管」与「外部自行管理 chatcc-agent」</small>
+          </div>
+          <div class="duo">
+            <div>
+              <h3>我连接其他电脑</h3>
+              <p>生成 CCLink 配对码，交给另一台电脑输入。</p>
+              <div class="tools"><button type="button" class="subtle" disabled>＋ 添加 CCLink 主机（略）</button></div>
+            </div>
+            <div>
+              <div class="spread">
+                <h3>允许远程访问本机（Studio 内置托管）</h3>
+                ${a.cclinkHosting ? stDot(a.cclinkOnline ? '在线 · 已配对' : '未运行（Studio 未打开）', a.cclinkOnline ? 'green' : 'amber') : stDot('未开启', 'muted')}
+              </div>
+              <p>退出 Studio 即停止托管。若本机另行运行外部 <code>chatcc-agent</code>，Studio 仅提示冲突，不接管其开机项。</p>
+              ${a.cclinkHosting ? renderStudioAutostartBlock('cc') : ''}
+            </div>
+          </div>
+        </div>`
+
+        const lanCard = `<details class="lan-card" id="lanDetails" ${a.lanOpen ? 'open' : ''}>
+          <summary>
+            <div class="spread">
+              <div class="row">
+                ${ico('ChevronRight', 13).replace('<svg', '<svg class="chev"')}
+                ${ico('Folder', 16)}
+                <strong>局域网目录共享</strong>
+                <small>Studio 电脑配对 · 6 位数字码</small>
+              </div>
+              ${a.lanShareOnline ? stDot('已共享 · 1 台记住设备', 'green') : stDot('未监听（需运行 Studio）', 'amber')}
+            </div>
+          </summary>
+          <div class="pad">
+            <p>${a.name} · 同一可信局域网内由 Studio 直接提供只读目录共享，不走云端。</p>
+            <div class="pair-device">
+              <div class="spread">
+                <div>
+                  <strong>随身 MacBook Pro（Mac B）</strong>
+                  ${tag('已记住', 'ok')}
+                  ${a.lanAiGranted ? tag('本次 AI 已授权', 'warn') : tag('AI 未授权')}
+                  <p>对方可只读访问 <code>~/Projects/studio-demo</code> · ${a.lanShareOnline ? 'Studio 正在监听' : 'Studio 未启动，已离线'}</p>
+                </div>
+                <div class="tools">
+                  <button type="button" class="subtle" data-act="toggle-lan-ai">${a.lanAiGranted ? '模拟撤销 AI' : '模拟允许本次 AI'}</button>
+                </div>
+              </div>
+              ${renderStudioAutostartBlock('pair')}
+            </div>
+          </div>
+        </details>`
+
+        return (
+          `<div class="title first"><span class="blue">${ico('Monitor', 17)}</span><h2>CodexHost 远程连接</h2>${tag('免登录', 'rec')}<small>浏览文件 · 远程 AI 对话</small></div>` +
+          localCard +
+          `<div class="title"><span class="blue">${ico('Cloud', 17)}</span><h2>CCLink 远程服务</h2><small>读写文件 · 远程 AI 对话 · 终端</small></div>` +
+          cclinkCard +
+          lanCard
+        )
+      }
+
+      function renderMacB() {
+        const a = state.macA
+        const b = state.macB
+
+        const chStateTag = b.chCheckedOnline
+          ? stDot('在线', 'green')
+          : a.bootState === 'login-screen'
+            ? stDot('离线 · 对方可能正在重启或未登录', 'amber')
+            : stDot('离线 · 不可达', 'amber')
+
+        const chCard = `<div class="card pad">
+          <div class="spread">
+            <div class="identity">
+              <mark>${ico('Link', 18)}</mark>
+              <div>
+                <h3>我连接的其他电脑（CodexHost）</h3>
+                <p>通过登录链接连接被控机的 CodexHost，不依赖对方打开 Studio。</p>
+              </div>
+            </div>
+            <button type="button" class="subtle" data-act="probe-all">${ico('Refresh', 13)} 检查连接</button>
+          </div>
+          <div class="host-item">
+            <div class="spread">
+              <div>
+                <div class="row" style="gap:8px">
+                  <strong>${a.name}</strong>
+                  ${chStateTag}
+                  ${b.chActiveTask && b.chCheckedOnline ? tag('进行中任务：修复构图对齐', 'rec') : ''}
+                  ${b.chInterruptedTask ? tag('重启前任务已中断 · 结果未知', 'warn') : ''}
+                </div>
+                <p>${a.routes.relay.url} · CodexHost ${a.cliVersion || '0.35.1'}</p>
+              </div>
+              <div class="tools">
+                <button type="button" class="subtle" data-act="probe-ch">${ico('Refresh', 13)} 检查连接</button>
+                <button type="button" class="primary" data-act="open-ch-project" ${!b.chCheckedOnline ? 'disabled' : ''}>${ico('Folder', 13)} 打开远程项目</button>
+              </div>
+            </div>
+            ${
+              !b.chCheckedOnline
+                ? `<div class="warn">主机记录已保留，但当前无法连接 ${a.name}。${
+                    a.bootState === 'login-screen'
+                      ? '对方可能正在重启或仍停在系统登录界面（即使开了自启也需先登录系统）。'
+                      : a.autostart !== 'on'
+                        ? '对方虽已登录系统，但未开启 CodexHost 登录后自启，需在被控机手动启动 CodexHost。'
+                        : '请点击「检查连接」重新探测对方服务是否已恢复。'
+                  }</div>`
+                : ''
+            }
+            ${
+              b.chInterruptedTask
+                ? `<div class="info"><strong>关于重启前进行中的任务</strong>：主机重启会中断运行中的 AI 任务，CodexHost 不会自动续跑。状态已标记为「结果未知（outcome unknown）」，请打开会话核对结果后再决定是否继续。</div>`
+                : ''
+            }
+          </div>
+        </div>`
+
+        const ccCard = `<div class="card pad">
+          <div class="spread">
+            <div>
+              <h3>CCLink 远程主机</h3>
+              <p>若对方采用 Studio 内置托管，需对方重启登录后自动或手动打开 Studio 才会恢复在线。</p>
+            </div>
+            <button type="button" class="subtle" data-act="probe-cc">${ico('Refresh', 13)} 刷新状态</button>
+          </div>
+          <div class="host-item spread">
+            <div>
+              <div class="row" style="gap:8px">
+                <strong>${a.name}</strong>
+                ${b.ccOnline ? stDot('在线', 'green') : stDot('离线', 'amber')}
+              </div>
+              <p>${b.ccOnline ? '可读写项目文件、运行 AI 与终端。' : a.bootState === 'login-screen' ? '对方未登录系统，Studio 尚未启动。' : '对方 Studio 未运行（未开启 Studio 登录自启），托管 Agent 处于离线状态。'}</p>
+            </div>
+            <button type="button" class="primary" data-act="open-cc-project" ${!b.ccOnline ? 'disabled' : ''}>打开远程项目</button>
+          </div>
+        </div>`
+
+        const lanCard = `<details class="lan-card" id="lanDetailsB" ${b.lanOpen ? 'open' : ''}>
+          <summary>
+            <div class="spread">
+              <div class="row">
+                ${ico('ChevronRight', 13).replace('<svg', '<svg class="chev"')}
+                ${ico('Folder', 16)}
+                <strong>局域网目录共享</strong>
+                <small>Studio 电脑配对 · 6 位数字码</small>
+              </div>
+              ${b.lanOnline ? stDot('在线 · 已记住', 'green') : stDot('未连接', 'amber')}
+            </div>
+          </summary>
+          <div class="pad">
+            <div class="pair-device">
+              <div class="spread">
+                <div>
+                  <div class="row" style="gap:7px">
+                    <strong>${a.name}</strong>
+                    ${b.lanOnline ? stDot('在线', 'green') : stDot('未连接', 'amber')}
+                    ${tag('已记住')}
+                    ${b.lanOnline ? (b.lanAiGranted ? tag('本次 AI 已授权', 'ok') : tag('AI 需重新授权', 'warn')) : ''}
+                  </div>
+                  <p>可浏览共享目录 <code>studio-demo</code>（只读）</p>
+                </div>
+                <div class="tools">
+                  ${!b.lanOnline ? `<button type="button" class="subtle" data-act="reconnect-lan">${ico('Refresh', 13)} 重新连接</button>` : ''}
+                  <button type="button" class="primary" data-act="open-lan-project" ${!b.lanOnline ? 'disabled' : ''}>浏览项目</button>
+                  ${b.lanOnline && !b.lanAiGranted ? `<button type="button" class="subtle" data-act="reask-ai">重新申请 AI 访问</button>` : ''}
+                </div>
+              </div>
+              ${b.lanAiNotice ? `<div class="warn">${b.lanAiNotice}</div>` : ''}
+            </div>
+          </div>
+        </details>`
+
+        return (
+          `<div class="title first"><span class="blue">${ico('Monitor', 17)}</span><h2>从 ${b.name} 连接 ${a.name}</h2>${tag('控制端视角', 'rec')}</div>` +
+          chCard +
+          `<div class="title"><span class="blue">${ico('Cloud', 17)}</span><h2>CCLink 远程服务</h2></div>` +
+          ccCard +
+          lanCard
+        )
+      }
+
+      function render() {
+        renderDemoBar()
+        const curName = state.side === 0 ? state.macA.name + '（被控端）' : state.macB.name + '（控制端）'
+        $('panel').innerHTML =
+          `<div class="spread heading">
+            <div>
+              <h1>远程设备与主机</h1>
+              <p>当前查看：<strong>${curName}</strong> · 演示重启后三条远程通道的恢复逻辑与同卡确认交互。</p>
+            </div>
+            <div class="tools">
+              <button type="button" class="subtle" data-act="${state.side === 0 ? 'recheck-all' : 'probe-all'}">${ico('Refresh', 13)} ${state.side === 0 ? '重新检测本机' : '检查全部连接'}</button>
+            </div>
+          </div>` +
+          renderRebootBanner() +
+          (state.side === 0 ? renderMacA() : renderMacB())
+
+        const dA = $('lanDetails')
+        if (dA) dA.ontoggle = () => (state.macA.lanOpen = dA.open)
+        const dB = $('lanDetailsB')
+        if (dB) dB.ontoggle = () => (state.macB.lanOpen = dB.open)
+      }
+
+      function showModal(title, html) {
+        const d = $('modal')
+        d.innerHTML = `<header class="spread"><h3>${title}</h3><button type="button" class="icon" data-act="close-modal" aria-label="关闭">${ico('Close', 14)}</button></header><div class="body">${html}</div><footer><button type="button" class="primary" data-act="close-modal">返回设置</button></footer>`
+        if (!d.open) d.showModal()
+      }
+
+      function simulateReboot() {
+        const a = state.macA
+        const b = state.macB
+        a.confirmPanel = null
+        a.bootState = 'login-screen'
+        a.rebootSummary = null
+        // While at login screen, NOTHING is up yet
+        a.hostRunning = false
+        a.webRunning = false
+        a.routes.lan.enabled = false
+        a.routes.relay.enabled = false
+        a.studioRunning = false
+        a.cclinkOnline = false
+        a.lanShareOnline = false
+        a.lanAiGranted = false
+
+        // Controller sees everything offline & active task interrupted
+        b.chCheckedOnline = false
+        if (b.chActiveTask) {
+          b.chActiveTask = false
+          b.chInterruptedTask = true
+        }
+        b.ccOnline = false
+        b.lanOnline = false
+        b.lanAiGranted = false
+        b.lanAiNotice = '被控机重启，连接已断开；即使稍后恢复目录共享，AI 访问也需重新申请。'
+        render()
+        toast('已模拟重启 Mac A：目前停在系统登录界面，所有远程通道均离线。')
+      }
+
+      function simulateUserLogin() {
+        const a = state.macA
+        const b = state.macB
+        a.bootState = 'logged-in'
+
+        // 1. CodexHost channel depends ONLY on CodexHost autostart
+        const chUp = a.autostart === 'on' && a.cliInstall === 'global'
+        if (chUp) {
+          a.hostRunning = true
+          a.webRunning = true
+          if (a.routes.relay.saved) a.routes.relay.enabled = true
+          if (a.routes.lan.saved) a.routes.lan.enabled = true
+        }
+        const chHasSaved = a.routes.relay.saved || a.routes.lan.saved
+
+        // 2. Studio-dependent channels depend ONLY on Studio login autostart
+        const studioUp = a.studioAutostart === 'on'
+        a.studioRunning = studioUp
+        const lanUp = studioUp && a.lanSharedRemembered
+        a.lanShareOnline = lanUp
+        a.lanAiGranted = false // AI always resets after reboot!
+
+        const ccUp = studioUp && a.cclinkHosting
+        a.cclinkOnline = ccUp
+
+        a.rebootSummary = {
+          chUp: chUp && chHasSaved,
+          chText: !chUp
+            ? '未恢复：CodexHost 未开启登录后自启，Host+Web 未启动。'
+            : chHasSaved
+              ? '已自动恢复：Host+Web 在登录后自动启动并恢复已保存入口（不依赖 Studio）。'
+              : 'Host+Web 已启动，但未保存远程入口，其他电脑仍无法连接。',
+          lanUp,
+          lanText: lanUp
+            ? '目录只读共享已恢复（Studio 自动打开）；AI 访问已失效需重授。'
+            : '仍离线：未开启「Studio 登录时自动打开」，Studio 未启动。',
+          ccUp,
+          ccText: ccUp
+            ? '已自动上线：Studio 自动打开并拉起托管 Agent。'
+            : a.cclinkHosting
+              ? '仍离线：未开启「Studio 登录时自动打开」，托管未拉起。'
+              : '未开启托管。',
+        }
+
+        // Mac B needs explicit probe/reconnect (matches real app)
+        b.chCheckedOnline = false
+        b.ccOnline = false
+        b.lanOnline = false
+        b.lanAiGranted = false
+        b.lanOpen = true
+        b.lanAiNotice = lanUp
+          ? '对方已恢复 Studio 目录共享，可点「重新连接」浏览；AI 访问已随重启失效，需重新申请。'
+          : '对方尚未开启 Studio 登录自启，重新连接会失败，直到对方手动打开 Studio。'
+
+        render()
+        toast('已模拟用户登录 Mac A：请切到 Mac B 点击「检查连接 / 重新连接」核对结果。')
+      }
+
+      document.addEventListener('change', (e) => {
+        if (e.target.id === 'scene') {
+          state = createInitialState(+e.target.value)
+          render()
+          toast('已切换场景：' + SCENES[state.scene])
+        } else if (e.target.id === 'lanRestartAck') {
+          state.macA.lanRestartChecked = e.target.checked
+          render()
+        }
+      })
+
+      document.addEventListener('click', (e) => {
+        const el = e.target.closest('[data-act]')
+        if (!el) return
+        const act = el.dataset.act
+        const a = state.macA
+        const b = state.macB
+
+        if (act === 'side-0') {
+          state.side = 0
+          return render()
+        }
+        if (act === 'side-1') {
+          state.side = 1
+          return render()
+        }
+        if (act === 'reset') {
+          state = createInitialState(state.scene)
+          render()
+          return toast('已重置当前场景')
+        }
+        if (act === 'close-modal') {
+          return $('modal').close()
+        }
+        if (act === 'sim-reboot') return simulateReboot()
+        if (act === 'sim-login') return simulateUserLogin()
+
+        if (act === 'cancel-confirm') {
+          a.confirmPanel = null
+          a.lanRestartChecked = false
+          render()
+          return toast('已取消，未修改任何系统登录项或服务。')
+        }
+        if (act === 'dismiss-ch-nudge') {
+          a.nudgeChDismissed = true
+          return render()
+        }
+        if (act === 'open-ch-on') {
+          a.confirmPanel = 'ch-on'
+          a.autostartError = ''
+          return render()
+        }
+        if (act === 'open-ch-off') {
+          a.confirmPanel = 'ch-off'
+          a.autostartError = ''
+          return render()
+        }
+        if (act === 'open-lan-enable') {
+          a.confirmPanel = 'lan-enable'
+          a.lanRestartChecked = false
+          return render()
+        }
+        if (act === 'open-relay-enable') {
+          a.confirmPanel = 'relay-enable'
+          return render()
+        }
+        if (act === 'confirm-route') {
+          const isLan = a.confirmPanel === 'lan-enable'
+          if (isLan && !a.lanRestartChecked) return
+          const key = isLan ? 'lan' : 'relay'
+          a.routes[key].enabled = true
+          a.routes[key].saved = true
+          a.hostRunning = true
+          a.webRunning = true
+          a.confirmPanel = null
+          a.nudgeChDismissed = false
+          render()
+          return toast(`已开启${isLan ? '可信局域网' : '官方加密中转'}。${a.autostart === 'off' ? '已提示可按需开启登录后自启。' : ''}`)
+        }
+        if (act === 'confirm-ch-on') {
+          a.confirmPanel = null
+          a.autostart = 'enabling'
+          a.autostartError = ''
+          a.autostartVerifiedNote = ''
+          render()
+          setTimeout(() => {
+            if (a.autostartFailNext) {
+              a.autostart = 'off'
+              a.autostartError =
+                '开启失败（错误类别：exec-nonzero · LaunchAgents 写入被拒绝）。已执行 autostart status 复核，当前仍为「已关闭」，正在运行的远程服务未受影响。'
+              render()
+              return toast('模拟开启失败：已复核仍为关闭状态')
+            }
+            a.autostart = 'on'
+            a.autostartVerifiedNote = '已通过 autostart status 复核'
+            render()
+            toast('CodexHost 登录后自启已开启并复核成功。')
+          }, 550)
+          return
+        }
+        if (act === 'confirm-ch-off') {
+          a.confirmPanel = null
+          a.autostart = 'disabling'
+          a.autostartError = ''
+          a.autostartVerifiedNote = ''
+          render()
+          setTimeout(() => {
+            a.autostart = 'off'
+            a.autostartVerifiedNote = '已通过 autostart status 复核（当前连接未中断）'
+            render()
+            toast('CodexHost 登录后自启已关闭并复核；运行中的远程连接不受影响。')
+          }, 450)
+          return
+        }
+        if (act === 'recheck-autostart' || act === 'recheck-all') {
+          if (['unsupported-version', 'cli-missing', 'ephemeral', 'linux-no-systemd'].includes(a.autostart)) {
+            return toast('已重新检测：当前环境限制仍存在，未修改系统项。')
+          }
+          const prev = a.autostart
+          a.autostart = 'checking'
+          a.autostartError = ''
+          render()
+          setTimeout(() => {
+            a.autostart = prev === 'unknown' ? a.autostartActualAfterRecheck : prev === 'on' ? 'on' : 'off'
+            a.autostartVerifiedNote = '刚刚已通过只读 status 复核'
+            render()
+            toast('重新检测完成：已核实真实自启状态为「' + (a.autostart === 'on' ? '已开启' : '已关闭') + '」。')
+          }, 450)
+          return
+        }
+        if (act === 'refresh-access') {
+          return toast('已刷新 CodexHost 远程入口状态。')
+        }
+        if (act === 'copy-lan' || act === 'copy-relay') {
+          return toast('已复制演示登录链接（不包含真实令牌）。')
+        }
+        if (act.startsWith('open-studio-')) {
+          a.confirmPanel = act.slice('open-'.length)
+          return render()
+        }
+        if (act === 'confirm-studio-on') {
+          a.confirmPanel = null
+          a.studioAutostart = 'updating'
+          render()
+          setTimeout(() => {
+            a.studioAutostart = 'on'
+            render()
+            toast('已开启「Studio 登录时自动打开」并复核系统登录项（与通用设置、CCLink 托管同步）。')
+          }, 450)
+          return
+        }
+        if (act === 'confirm-studio-off') {
+          a.confirmPanel = null
+          a.studioAutostart = 'updating'
+          render()
+          setTimeout(() => {
+            a.studioAutostart = 'off'
+            render()
+            toast('已关闭「Studio 登录时自动打开」并复核系统登录项。')
+          }, 400)
+          return
+        }
+        if (act === 'toggle-lan-ai') {
+          a.lanAiGranted = !a.lanAiGranted
+          b.lanAiGranted = a.lanAiGranted && b.lanOnline
+          render()
+          return toast(a.lanAiGranted ? '已允许本次 AI 访问' : '已关闭 AI 访问')
+        }
+
+        // Controller (Mac B) actions
+        if (act === 'probe-ch' || act === 'probe-all') {
+          const chUp = a.hostRunning && a.webRunning && (a.routes.relay.enabled || a.routes.lan.enabled)
+          b.chCheckedOnline = chUp
+          if (act === 'probe-all') {
+            b.ccOnline = a.cclinkOnline
+          }
+          render()
+          return toast(
+            chUp
+              ? '探测成功：Mac A 的 CodexHost 已在线，可以打开远程项目。'
+              : '探测结果：Mac A 的 CodexHost 仍离线。',
+          )
+        }
+        if (act === 'probe-cc') {
+          b.ccOnline = a.cclinkOnline
+          render()
+          return toast(b.ccOnline ? 'CCLink 主机在线' : 'CCLink 主机仍离线（被控端 Studio 未运行）')
+        }
+        if (act === 'reconnect-lan') {
+          if (!a.lanShareOnline) {
+            b.lanAiNotice =
+              a.bootState === 'login-screen'
+                ? '重连失败：Mac A 尚未登录系统。'
+                : '重连失败：Mac A 的 Studio 未运行（未开启「Studio 登录时自动打开」）。'
+            render()
+            return toast('局域网目录共享重连失败：对方 Studio 未运行')
+          }
+          b.lanOnline = true
+          b.lanAiGranted = false
+          b.lanAiNotice = '目录只读共享已重新连接。重启前的 AI 授权已自动失效，如需运行 AI 请重新申请。'
+          render()
+          return toast('目录共享已恢复；AI 权限需重新申请')
+        }
+        if (act === 'reask-ai') {
+          b.lanAiNotice = '已向 Mac A 发送新的 AI 访问申请，等待对方在设置中确认。'
+          render()
+          return toast('已发送新的 AI 访问申请（演示）')
+        }
+        if (act === 'open-ch-project') {
+          return showModal(
+            '已打开远程项目 · studio-demo / README.md',
+            `<div class="success">通过 CodexHost 登录链接成功读取 ${a.name} 的示例项目（未依赖对方打开 Studio）。</div>` +
+              (b.chInterruptedTask
+                ? `<div class="warn">提示：重启前进行中的会话任务已中断且未自动续跑，当前显示历史记录与「结果未知」标记。</div>`
+                : ''),
+          )
+        }
+        if (act === 'open-cc-project') {
+          return showModal(
+            '已打开 CCLink 远程项目 · studio-demo',
+            `<div class="success">通过 Studio 内置托管的 CCLink Agent 连接成功。</div>`,
+          )
+        }
+        if (act === 'open-lan-project') {
+          return showModal(
+            '浏览局域网共享目录 · studio-demo（只读）',
+            `<div class="success">已恢复只读浏览 ${a.name} 的共享目录。</div>` +
+              `<div class="warn">当前 AI 访问未授权：重启断开后需要重新申请并由 ${a.name} 确认。</div>`,
+          )
+        }
+      })
+
+      renderShell()
+      state = createInitialState(0)
+      render()
+    </script>
+  </body>
+</html>
