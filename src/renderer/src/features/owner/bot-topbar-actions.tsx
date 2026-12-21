@@ -29,7 +29,15 @@ export function showBotList(toggle: boolean): void {
  * 顶栏右侧 Bot 快捷入口（ADR 0048 §4 修订，2026-12-12）。
  * 「Bot 列表」只是左栏「工作 → Bot」的快捷键，不另建列表；「新建 Bot」只建在当前项目。
  */
-export function BotTopbarActions({ reveal }: { reveal: () => void }): React.ReactElement {
+export function BotTopbarActions({
+  reveal,
+  visible,
+  collapse,
+}: {
+  reveal: () => void
+  visible: boolean
+  collapse: () => void
+}): React.ReactElement {
   const onWorkbench = useAppPageStore((s) => s.page === 'workbench')
   const listOn = useUIStore((s) => s.sidebarVisible && s.activePanel === 'bots') && onWorkbench
   const { total, blocked } = useProjectBlockers()
@@ -42,11 +50,12 @@ export function BotTopbarActions({ reveal }: { reveal: () => void }): React.Reac
     (s) => s.tabs.find((t) => t.id === s.activeTabId)?.ownerAffair?.affairId,
   )
   const displayedExcerpt = blocked.some((a) => a.id === viewed && !a.ownerId && !a.research)
-  const visible =
-    useUIStore((s) => s.agentPanelMode === 'right' && s.agentContentMode === 'chat') &&
-    (active?.startsWith('owner-desk-') || displayedExcerpt) &&
+  // 旧交办的待决卡片叠在普通对话上，只影响角标，不改变当前会话。
+  const excerptVisible =
+    useUIStore((s) => s.agentPanelMode !== 'hidden' && s.agentContentMode === 'chat') &&
+    displayedExcerpt &&
     onWorkbench
-  const badgeCount = topbarPendingCount(total, !!visible, countEnabled)
+  const badgeCount = topbarPendingCount(total, visible || excerptVisible, countEnabled)
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef),
     spaces = useFixedSpacesStore((s) => s.spaces)
   const locations = useProfileLocations()
@@ -71,15 +80,13 @@ export function BotTopbarActions({ reveal }: { reveal: () => void }): React.Reac
       </button>
       <button
         type="button"
+        data-bot-panel-button
         className="app-topbar-icon app-topbar-panel"
         aria-label="Bot 面板"
-        aria-pressed={!!visible}
+        aria-pressed={visible}
         title="Bot 面板"
         onClick={() => {
-          if (visible) {
-            useUIStore.getState().setAgentPanelMode('hidden', 'user')
-            return
-          }
+          if (visible) return collapse()
           const id =
             blocked.find((a) => a.ownerId)?.ownerId ??
             bots.find((p) => 'owner-desk-' + p.id === active)?.id ??

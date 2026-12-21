@@ -1,6 +1,7 @@
 import { createDeskDrafts } from './use-desk-draft'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
+import { ensureProjectConversation } from '../agent-conversations/project-conversations'
 import { buildAgentSendPayload } from '../agent-conversations/payload'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 vi.mock('../workspace-open/workspace-open-controller', () => ({ openWorkspaceRef: vi.fn() }))
@@ -9,6 +10,7 @@ import { remoteWorkspaceRef } from '@shared/workspace-ref'
 import { ownerDeskConversation, parseOwnerConversation } from '@shared/owner/profile'
 import {
   affairTitle,
+  cancelPendingDeskSelection,
   discussAffair,
   finishNewAffair,
   followAffairDesk,
@@ -204,6 +206,50 @@ describe('opening a Bot shows it in the Agent panel', () => {
     expect(tab?.workbenchLayout).toBe('standard')
     expect(useUIStore.getState().agentPanelMode).toBe('right')
     expect(useUIStore.getState().agentContentMode).toBe('chat')
+  })
+
+  it('returns to the selected ordinary conversation across desks and workspace saves', async () => {
+    const workspace = { kind: 'local', path: '/biology' } as const
+    useWorkspaceStore.setState({ activeWorkspaceRef: workspace })
+    const agent = useAgentStore.getState()
+    const runtime = createConversationRuntimeForWorkspace(workspace)
+    const first = agent.createConversation({ runtime })
+    const second = agent.createConversation({ runtime })
+    agent.switchConversation(first)
+    agent.setInput('继续这里', first)
+    await openOwnerDesk('one')
+    await openOwnerDesk('two')
+    const snapshot = buildAgentConversationWorkspaceSnapshot(
+      useAgentStore.getState(),
+      workspace.path,
+    )
+    expect(snapshot.activeConversationId).toBe(ownerDeskConversation('two'))
+    expect(ensureProjectConversation(workspace)).toBe(first)
+    expect(useAgentStore.getState()).toMatchObject({
+      activeConversationId: first,
+      input: '继续这里',
+    })
+
+    await openOwnerDesk('one')
+    agent.closeConversation(first)
+    expect(ensureProjectConversation(workspace)).toBe(second)
+    expect(useAgentStore.getState().activeConversationId).toBe(second)
+  })
+
+  it('creates one ordinary chat when the project has only a Bot and ignores late desk opens', async () => {
+    const workspace = { kind: 'local', path: '/biology' } as const
+    useWorkspaceStore.setState({ activeWorkspaceRef: workspace })
+    await openOwnerDesk('one')
+    expect(cancelPendingDeskSelection()).toBe(false)
+    const opening = openOwnerDesk('two')
+    expect(cancelPendingDeskSelection()).toBe(true)
+    expect(cancelPendingDeskSelection()).toBe(false)
+    const id = ensureProjectConversation(workspace)
+    expect(await opening).toBeUndefined()
+    expect(id).not.toMatch(/^owner-/)
+    expect(useAgentStore.getState().activeConversationId).toBe(id)
+    expect(ensureProjectConversation(workspace)).toBe(id)
+    expect(useAgentStore.getState().conversations[id].runtime.workspaceRef).toEqual(workspace)
   })
 
   it('shares an in-flight cold desk binding between rapid requests for the same Bot', async () => {

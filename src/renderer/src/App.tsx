@@ -1,11 +1,21 @@
 import { attachRight, useReviewPanels } from './features/work-task/custom/mode-library'
 import { useWorkspaceMemory } from './features/workspace-open/use-workspace-memory'
 import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
-import { runNewConversationCommand } from './features/agent-conversations/project-conversations'
+import {
+  ensureProjectConversation,
+  runNewConversationCommand,
+} from './features/agent-conversations/project-conversations'
 import { useStore } from 'zustand'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { workspaceRefKey } from '../../shared/workspace-ref'
-import { useCommandStore, useFsStore, useTabStore, useUIStore, useWorkspaceStore } from './stores'
+import {
+  useAgentStore,
+  useCommandStore,
+  useFsStore,
+  useTabStore,
+  useUIStore,
+  useWorkspaceStore,
+} from './stores'
 import { useThemeStore } from './stores/theme-store'
 import { openWorkspaceSettings } from './features/workspace-open/WorkspaceSettingsForm'
 import { currentSidebarPanel, isProjectNavPanel } from './stores/ui-store'
@@ -63,6 +73,7 @@ import { OwnerBackground } from './features/owner/owner-panel'
 import './features/owner/owner-desk-surface'
 import { CclinkAccountEntry } from './features/cclink-remote/CclinkAccountEntry'
 import { BotTopbarActions, showBotList } from './features/owner/bot-topbar-actions'
+import { cancelPendingDeskSelection } from './features/owner/owner-workbench'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
 import { HubAgent } from './features/project-hub/HubAgent'
 import {
@@ -279,7 +290,11 @@ function MainLayout(): React.ReactElement {
   const workbenchCovered = appPage === 'settings' || inWechat
   const agentPanelVisible = !workbenchCovered && agentPanelMode !== 'hidden'
   const listVisible = agentPanelVisible && agentContentMode === 'list'
-  const chatVisible = agentPanelVisible && agentContentMode === 'chat'
+  const deskSelected = useAgentStore((s) => s.activeConversationId.startsWith('owner-desk-'))
+  const botSelected = activeWorkspaceRef.kind === 'local' && !hubWorkspace && deskSelected
+  const chatPanelVisible = agentPanelVisible && agentContentMode === 'chat'
+  const botVisible = chatPanelVisible && botSelected
+  const chatVisible = chatPanelVisible && !botSelected
   // 中间入口背后有打开的 Tab（如「专注 Agent 对话」）时，开关键照样能收起、回到工作台。
   const agentCollapsible = !agentInCenter || tabs.some((tab) => tab.tabScope === undefined)
   const otherConversationsWaiting = useOtherConversationsWaiting()
@@ -293,6 +308,12 @@ function MainLayout(): React.ReactElement {
     const { activeTabId, setTabLayout } = useTabStore.getState()
     if (activeTabId && useUIStore.getState().agentPanelMode === 'hidden')
       setTabLayout(activeTabId, 'focus')
+  }
+  function collapseChatPanel(): void {
+    // Bot 还在打开时，点「对话」表示留在原会话。
+    if (cancelPendingDeskSelection() && chatVisible) return
+    useUIStore.getState().toggleAgentChat(agentCollapsible)
+    syncCollapsedTabLayout()
   }
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const reviewOwner = useReviewPanels((s) => s.owner)
@@ -465,16 +486,19 @@ function MainLayout(): React.ReactElement {
           )
             return
           useAppPageStore.getState().showWorkbench()
-          // 返回工作台会直接露出原面板。此时再次 toggle 会把用户刚点的面板收起。
+          // 切回工作台时原面板已经恢复。只拦截同一入口，换面板仍交给按钮处理。
           if (
             workbenchCovered &&
             agentPanelMode !== 'hidden' &&
             button.matches(
               agentContentMode === 'list'
                 ? '.app-topbar-conversation-list'
-                : '.app-topbar-conversation-current',
+                : botSelected
+                  ? '[data-bot-panel-button]'
+                  : '.app-topbar-conversation-current',
             )
           ) {
+            cancelPendingDeskSelection()
             e.stopPropagation()
             return
           }
@@ -572,7 +596,11 @@ function MainLayout(): React.ReactElement {
             <span className="app-topbar-settings-label">设置</span>
           </button>
           <CclinkAccountEntry />
-          <BotTopbarActions reveal={revealChatLayout} />
+          <BotTopbarActions
+            reveal={revealChatLayout}
+            visible={botVisible}
+            collapse={collapseChatPanel}
+          />
           <div className="app-topbar-agent-actions" role="group" aria-label="会话操作">
             <button
               type="button"
@@ -582,6 +610,7 @@ function MainLayout(): React.ReactElement {
                 listVisible ? (agentCollapsible ? '收起项目会话列表' : '返回会话') : '项目会话列表'
               }
               onClick={() => {
+                cancelPendingDeskSelection()
                 revealChatLayout()
                 useUIStore.getState().toggleAgentSessions(agentCollapsible)
                 syncCollapsedTabLayout()
@@ -599,9 +628,11 @@ function MainLayout(): React.ReactElement {
               title={chatVisible && agentCollapsible ? '收起对话面板' : '当前对话'}
               aria-label={chatVisible && agentCollapsible ? '收起对话面板' : '当前对话'}
               onClick={() => {
+                if (chatVisible) return collapseChatPanel()
+                cancelPendingDeskSelection()
                 revealChatLayout()
-                useUIStore.getState().toggleAgentChat(agentCollapsible)
-                syncCollapsedTabLayout()
+                if (botSelected) ensureProjectConversation(activeWorkspaceRef)
+                useUIStore.getState().showAgentChat()
               }}
             >
               <IconConversation size={14} />
@@ -612,7 +643,10 @@ function MainLayout(): React.ReactElement {
               className="app-topbar-icon app-topbar-new"
               title="新建项目会话"
               aria-label="新建项目会话"
-              onClick={() => void runNewConversationCommand(activeWorkspaceRef, revealChatLayout)}
+              onClick={() => {
+                cancelPendingDeskSelection()
+                void runNewConversationCommand(activeWorkspaceRef, revealChatLayout)
+              }}
             >
               <IconPlus size={14} />
             </button>

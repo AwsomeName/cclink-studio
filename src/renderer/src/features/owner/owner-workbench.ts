@@ -21,6 +21,8 @@ import type { Affair } from './affair'
 import { focusConversationComposer } from '../markdown/markdown-navigation'
 import { projectConversationGroups } from '../agent-conversations/local-session-sidebar'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
+import { rememberWorkspaceActiveConversation } from '../agent-conversations/conversation-workspace-state'
+import { selectedProjectConversation } from '../agent-conversations/project-conversations'
 
 export type OwnerHomeView = 'list' | 'new' | 'settings' | 'new-owner'
 
@@ -220,7 +222,14 @@ export function newAffairFor(ownerId: string | null): void {
   openOwnerHome('new')
 }
 
-let deskRequest = 0
+let deskRequest: symbol | null = null
+
+export function cancelPendingDeskSelection(): boolean {
+  const pending = deskRequest !== null
+  deskRequest = null
+  return pending
+}
+
 // Two tabs can request the same cold desk before its first runtime lookup returns.
 const bindings = new Map<string, Promise<void>>()
 
@@ -267,7 +276,8 @@ export async function followAffairDesk(affairId: string, ownerId: string) {
 }
 
 async function selectDesk(ownerId: string, current?: () => boolean): Promise<string | undefined> {
-  const request = ++deskRequest
+  const request = Symbol()
+  deskRequest = request
   const stale = () => request !== deskRequest || (current && !current())
   try {
     const path = await window.cclinkStudio.ownerProfiles.deskPath(ownerId)
@@ -292,12 +302,18 @@ async function selectDesk(ownerId: string, current?: () => boolean): Promise<str
     const id = ownerDeskConversation(ownerId)
     await bindDesk(id, path, (p?.name ?? 'Bot') + ' · 主聊天')
     if (stale() || !isActive()) return
-    useAgentStore.getState().switchConversation(id)
+    // 进入 Bot 前立即记住本项目的选择，不能依赖延迟写入的会话快照。
+    const agent = useAgentStore.getState()
+    const previous = selectedProjectConversation(agent, { kind: 'local', path })
+    if (previous) rememberWorkspaceActiveConversation(path, previous.id)
+    agent.switchConversation(id)
     if (current && useUIStore.getState().agentPanelMode === 'center')
       useUIStore.getState().setAgentPanelMode('right', 'user')
     revealCurrentChat()
     return id
   } catch (e) {
     if (!stale()) useToastStore.getState().show(e instanceof Error ? e.message : String(e), 'error')
+  } finally {
+    if (deskRequest === request) deskRequest = null
   }
 }

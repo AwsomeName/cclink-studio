@@ -7,7 +7,7 @@ import { useMemo } from 'react'
 import { sameWorkspaceIdentity, workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
-import { conversationWorkspaceKey } from './conversation-workspace-state'
+import { conversationWorkspaceKey, lastOrdinaryConversation } from './conversation-workspace-state'
 import { createConversationRuntimeForWorkspace } from './view-model'
 
 type AgentState = ReturnType<typeof useAgentStore.getState>
@@ -152,7 +152,11 @@ export function ensureProjectConversation(
 ) {
   const state = useAgentStore.getState()
   const selected = selectedProjectConversation(state, workspace, hubSource)
-  if (selected) return selected.id
+  if (selected && !isOwnerConversationId(selected.id)) return selected.id
+  if (!hubSource && isOwnerConversationId(state.activeConversationId)) {
+    const previous = lastOrdinaryConversation(workspace)
+    if (previous && selectProjectConversation(workspace, undefined, previous)) return previous
+  }
   const { current } = projectConversationGroups(
     state.conversationOrder,
     state.conversations,

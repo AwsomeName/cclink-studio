@@ -3,7 +3,7 @@ import { hubRepo } from '@shared/project-hub'
 import { reviewSchema, remoteGrantSchema } from '@shared/agent-handoff'
 import { handoffOrderSchema } from '@shared/agent-handoff'
 import { compactOwnerDispatchText } from '@shared/owner/dispatch-record'
-import { parseOwnerConversation } from '@shared/owner/profile'
+import { isOwnerConversationId, parseOwnerConversation } from '@shared/owner/profile'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import {
@@ -46,7 +46,7 @@ export interface AgentConversationWorkspaceSnapshot {
 }
 
 const GLOBAL_WORKSPACE_ACTIVE_SLOT = '__global__'
-const activeConversationByWorkspace = new Map<string, string>()
+const activeConversationByWorkspace = new Map<string, { active: string; ordinary?: string }>()
 
 function workspaceActiveSlot(workspaceKey: string | null): string {
   return workspaceKey ?? GLOBAL_WORKSPACE_ACTIVE_SLOT
@@ -56,7 +56,18 @@ export function rememberWorkspaceActiveConversation(
   workspaceKey: string | null,
   conversationId: string,
 ): void {
-  activeConversationByWorkspace.set(workspaceActiveSlot(workspaceKey), conversationId)
+  const slot = workspaceActiveSlot(workspaceKey)
+  activeConversationByWorkspace.set(slot, {
+    active: conversationId,
+    ordinary: isOwnerConversationId(conversationId)
+      ? activeConversationByWorkspace.get(slot)?.ordinary
+      : conversationId,
+  })
+}
+
+export function lastOrdinaryConversation(workspace: WorkspaceRef) {
+  return activeConversationByWorkspace.get(workspaceActiveSlot(workspaceRefKey(workspace)))
+    ?.ordinary
 }
 
 export function resetAgentWorkspaceActiveConversationMemoryForTests(): void {
@@ -603,7 +614,7 @@ export function buildAgentConversationWorkspaceSnapshot(
   }
   const rememberedActiveConversationId = activeConversationByWorkspace.get(
     workspaceActiveSlot(workspaceKey),
-  )
+  )?.active
   const rememberedCandidate =
     rememberedActiveConversationId && inWorkspace.has(rememberedActiveConversationId)
       ? state.conversations[rememberedActiveConversationId]
