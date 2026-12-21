@@ -35,6 +35,49 @@ afterEach(() => {
 })
 
 describe('project session dock', () => {
+  it('keeps concurrent runs in start order through alternating deltas, then releases finished rows', () => {
+    const store = useAgentStore.getState()
+    const runtime = { ...base.runtime, workspaceRef: workspace }
+    const second = store.createConversation({ runtime })
+    const first = store.createConversation({ runtime })
+    const order = () => {
+      const { conversations, pendingConfirmations } = useAgentStore.getState()
+      return sortedSessionRows(
+        [first, second].map((id) => ({
+          ...conversations[id],
+          badge: conversationActivityBadge(conversations[id], pendingConfirmations),
+        })),
+      ).map((row) => row.id)
+    }
+    let now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => ++now)
+    for (const id of [first, second]) {
+      store.startStreamingMessage('message-' + id, id, store.beginRun(id))
+    }
+    expect(order()).toEqual([second, first])
+    for (const id of [first, second, first]) {
+      store.appendStreamDelta('text', id)
+      expect(order()).toEqual([second, first])
+    }
+    store.finishStreamingMessage(second)
+    expect(order()).toEqual([first, second])
+  })
+
+  it.each(['待确认', '运行中'] as const)(
+    'keeps %s stable without run times even if input order changes',
+    (badge) => {
+      const rows = [
+        { id: 'a', badge, createdAt: 1, updatedAt: 10 },
+        { id: 'b', badge, createdAt: 2, updatedAt: 20 },
+        { id: 'c', badge, createdAt: 2, updatedAt: 30 },
+      ]
+      const order = sortedSessionRows(rows).map((row) => row.id)
+      expect(order.at(-1)).toBe('a')
+      rows[0].updatedAt = 40
+      expect(sortedSessionRows(rows.reverse()).map((row) => row.id)).toEqual(order)
+    },
+  )
+
   it('pins confirmation before running, then sorts all other statuses together by activity', () => {
     const rows = [
       session('done', 20, { runStatus: 'completed', lastRunEventAt: 20 }),

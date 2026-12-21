@@ -172,47 +172,46 @@ try {
   const wait = named('续航')
   await wait.click({ button: 'right' })
   await opt('归档会话').waitFor()
-  await session.app.evaluate(
-    ({ BrowserWindow }, { workspaceKey, completed, running, waiting }) => {
-      const contents = BrowserWindow.getAllWindows()[0].webContents
-      const now = Date.now()
-      for (const conversationId of [completed, running]) {
-        const record = {
-          conversationId,
-          workspaceKey,
-          runId: 'run-' + conversationId,
-          startedAt: now,
-          updatedAt: now,
-          completedAt: null,
-          status: 'running',
-        }
-        contents.send('agent:runStatus', record)
-        if (conversationId === completed)
-          contents.send('agent:runStatus', {
-            ...record,
-            status: 'succeeded',
-            updatedAt: now + 1,
-            completedAt: now + 1,
-          })
-      }
-      contents.send('agent:requestConfirmation', {
-        id: 'test-request',
-        conversationId: waiting,
-        toolName: 'edit',
-        riskLevel: 'write',
-        summary: [{ label: '操作', value: '验收用确认' }],
-      })
-    },
-    {
-      workspaceKey: project,
-      completed: await active.getAttribute('data-conversation-id'),
-      running: await run.getAttribute('data-conversation-id'),
-      waiting: await wait.getAttribute('data-conversation-id'),
-    },
-  )
+  const now = Date.now()
+  const record = (conversationId, startedAt) => ({
+    conversationId,
+    workspaceKey: project,
+    runId: 'run-' + conversationId,
+    startedAt,
+    updatedAt: startedAt,
+    completedAt: null,
+    status: 'running',
+  })
+  const first = record(await active.getAttribute('data-conversation-id'), now - 1000)
+  const second = record(await run.getAttribute('data-conversation-id'), now)
+  const waiting = await wait.getAttribute('data-conversation-id')
+  const sendStatus = (event) =>
+    session.app.evaluate(({ BrowserWindow }, data) => {
+      BrowserWindow.getAllWindows()[0].webContents.send('agent:runStatus', data)
+    }, event)
+  const order = () => rows.evaluateAll((els) => els.map((el) => el.dataset.conversationId))
+  const runningOrder = [second.conversationId, first.conversationId]
+  await sendStatus(first)
+  await sendStatus(second)
+  await run.locator('..').locator('.dock-stop').waitFor()
+  assert.deepEqual((await order()).slice(0, 2), runningOrder)
+  await sendStatus({ ...first, updatedAt: Date.now() })
+  await session.app.evaluate(({ BrowserWindow }, conversationId) => {
+    BrowserWindow.getAllWindows()[0].webContents.send('agent:requestConfirmation', {
+      id: 'test-request',
+      conversationId,
+      toolName: 'edit',
+      riskLevel: 'write',
+      summary: [{ label: '操作', value: '验收用确认' }],
+    })
+  }, waiting)
   await menu.waitFor({ state: 'detached' })
   await dock.locator('.dock-badge.waiting').filter({ hasText: '3' }).waitFor()
-  await run.locator('..').locator('.dock-stop').waitFor()
+  assert.deepEqual((await order()).slice(0, 3), [waiting, ...runningOrder])
+  const completedAt = Date.now()
+  await sendStatus({ ...first, status: 'succeeded', updatedAt: completedAt, completedAt })
+  await active.locator('.dock-track.completed').waitFor()
+  console.log('PASS session dock: concurrent runs keep start order across updates')
   await page.mouse.move(450, 180)
   await shot('busy-160')
   for (const busy of [run, wait]) {

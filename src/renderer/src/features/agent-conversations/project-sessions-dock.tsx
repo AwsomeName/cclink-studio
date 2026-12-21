@@ -51,12 +51,24 @@ type Badge = ReturnType<typeof conversationActivityBadge>
 const statusClass = { 待确认: 'waiting', 运行中: 'running', 新完成: 'completed' }
 const priority = (badge: Badge) => (badge === '待确认' ? 0 : badge === '运行中' ? 1 : 2)
 
-export function sortedSessionRows<T extends Pick<DockSession, 'badge' | 'updatedAt'>>(
-  rows: T[],
-): T[] {
-  return [...rows].sort(
-    (a, b) => priority(a.badge) - priority(b.badge) || b.updatedAt - a.updatedAt,
-  )
+type SessionSortFields = Pick<
+  DockSession,
+  'id' | 'badge' | 'createdAt' | 'lastRunStartedAt' | 'updatedAt'
+>
+
+export function sortedSessionRows<T extends SessionSortFields>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => {
+    const group = priority(a.badge) - priority(b.badge)
+    if (group) return group
+    // Streaming updates change updatedAt on every delta. Remote rows may lack a run start.
+    if (a.badge === '运行中' || a.badge === '待确认') {
+      return (
+        (b.lastRunStartedAt ?? b.createdAt) - (a.lastRunStartedAt ?? a.createdAt) ||
+        a.id.localeCompare(b.id)
+      )
+    }
+    return b.updatedAt - a.updatedAt
+  })
 }
 
 /** One dock row, whichever store the session lives in. */
@@ -64,6 +76,8 @@ export interface DockSession {
   id: string
   title: string
   badge: Badge
+  createdAt: number
+  lastRunStartedAt?: number
   updatedAt: number
   active: boolean
   matches: (query: string) => boolean
@@ -430,6 +444,8 @@ function LocalDockContent({
       id: conversation.id,
       title: conversation.title,
       badge: conversation.archivedAt ? null : conversationActivityBadge(conversation, pending),
+      createdAt: conversation.createdAt,
+      lastRunStartedAt: conversation.lastRunStartedAt,
       updatedAt: conversation.updatedAt,
       active: conversation.id === activeId,
       matches: (query) => matchesConversationSearch(conversation, query),
@@ -467,6 +483,7 @@ function CclinkDockContent({ workspace, ...frame }: DockFrame & { workspace: Rem
   const { rows, loading, error } = useRemoteSessionRows(workspace)
   const sessions = rows.map(({ session, ...row }) => ({
     ...row,
+    createdAt: session.createdAt,
     detail: session.messageCount + ' 条',
     actions: sessionRowActions(
       remoteThreadTargetFor(workspace, session.id),
@@ -492,6 +509,7 @@ function CodexHostDockContent({
   const sessions = rows.map((row) => ({
     ...row,
     title: row.session.title,
+    createdAt: row.session.createdAt,
     updatedAt: row.session.updatedAt,
     archived: !!row.session.archivedAt,
   }))
