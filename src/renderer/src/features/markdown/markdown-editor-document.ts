@@ -233,8 +233,11 @@ export function liftParagraphOnlyImages(document: JSONContent, allowRows = false
     if (!lifted.content.every((item) => item.type === 'image' || isBlankText(item))) return [lifted]
     const images = lifted.content.filter((item) => item.type === 'image')
     if (!images.length) return [lifted]
-    if (!allowRows || images.length === 1 || TABLE_CELL_TYPES.has(document.type ?? ''))
-      return images
+    if (!allowRows || TABLE_CELL_TYPES.has(document.type ?? '')) return images
+    // trim() also considers NBSP and ideographic spaces blank. Markdown keeps them
+    // as text, so keep the paragraph and let inlineParagraphImages preserve both.
+    if (lifted.content.some((item) => item.text && /[^ \t\r\n]/.test(item.text))) return [lifted]
+    if (images.length === 1) return images
 
     const rows: JSONContent[] = []
     let line: JSONContent[] = []

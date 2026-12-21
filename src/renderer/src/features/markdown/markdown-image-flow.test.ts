@@ -2,7 +2,7 @@ import { Editor } from '@tiptap/core'
 import { history } from '@tiptap/pm/history'
 import { NodeSelection } from '@tiptap/pm/state'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { markdownDocumentExtensions } from './markdown-document-view'
+import { loadMarkdownDocument, markdownDocumentExtensions } from './markdown-document-view'
 import { parseMarkdownEditorDocument } from './markdown-editor-document'
 import { inspectMarkdownEditorBeforeSave } from './markdown-save-guard'
 import {
@@ -58,6 +58,23 @@ afterEach(() => {
 })
 
 describe('Markdown image flow', () => {
+  it.each(['\u00a0', '\u3000'])(
+    'keeps a space beside a resized image through save and reopen (%j)',
+    (space) => {
+      const tag = '<img src="notes.assets/image-1.png" alt="image-1.png" width="441">'
+      const source = ['正文', space + tag, '## 计划', tag + space].join('\n\n')
+      expect(loadMarkdownDocument(editor, source)).toEqual([])
+      expect(editor.state.doc.nodeAt(imagePosition(0))?.type.name).toBe('inlineImage')
+      editor.view.dispatch(editor.state.tr.insertText('新增', 1))
+      const save = inspectMarkdownEditorBeforeSave(editor, source)
+      expect(save.diagnostics).toEqual([])
+      expect(save.markdown).toBe('新增' + source)
+      expect(save.reparsedMarkdown).toBe(save.markdown)
+      expect(loadMarkdownDocument(editor, save.markdown)).toEqual([])
+      expect(editor.state.doc.nodeAt(imagePosition(1))?.attrs.width).toBe(441)
+    },
+  )
+
   it('tracks queued paste events together across earlier edits without moving the live caret', () => {
     load('前段\n\n末段')
     editor.commands.setTextSelection(5)
