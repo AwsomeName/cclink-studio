@@ -156,3 +156,119 @@ it('rechecks the sample and clears persisted errors on a safe return', async () 
   expect(restored.localOpenError).toBeUndefined()
   expect(restored.localPreviewReason).toBeUndefined()
 })
+
+it('rebinds a parent tab after registering its child, even when a private draft arrives first', async () => {
+  const service = await load()
+  const child = join(project, 'Nested')
+  const path = join(child, 'child.md')
+  await mkdir(child)
+  await writeFile(path, 'disk')
+  const tab = { id: 'doc', type: 'editor', filePath: path }
+  const other = { id: 'other', type: 'editor', filePath: note, localExternal: true }
+  const tabs = { tabs: [other, tab], activeTabId: tab.id }
+  await service.setSection(project, 'tabs', tabs)
+  await service.setSection(project, 'editorDrafts', {
+    files: { [path]: { dirty: true, currentContent: 'old' } },
+    markdownViewStates: { [path]: { scrollTop: 10 } },
+  })
+  await service.setSection(project, 'recentlyClosedTabs', {
+    batches: [{ id: 'recent', entries: [{ tabType: 'editor', filePath: path }] }],
+  })
+  await service.setSection(child, 'tabs', { tabs: [], activeTabId: null })
+  const restored = (await service.getSnapshot(project)).sections
+  expect(restored.tabs).toMatchObject({
+    tabs: [other, { ...tab, localExternal: true, matchedLocalRoot: child }],
+    activeTabId: 'doc',
+  })
+  expect(restored.editorDrafts).toMatchObject({
+    files: { [path]: { currentContent: 'old' } },
+    markdownViewStates: { [path]: { scrollTop: 10 } },
+  })
+  expect(restored.recentlyClosedTabs).toMatchObject({
+    batches: [{ entries: [{ localExternal: true, filePath: path }] }],
+  })
+  await service.setSection(project, 'editorDrafts', {
+    files: { [path]: { dirty: true, currentContent: 'new private' } },
+  })
+  await service.setSection(project, 'tabs', tabs)
+  const next = (await (await load()).getSnapshot(project)).sections
+  expect(next.tabs).toMatchObject(restored.tabs as object)
+  expect(next.editorDrafts).toMatchObject({ files: { [path]: { currentContent: 'new private' } } })
+  expect(
+    await readFile(join(project, '.cclink-studio', 'state', 'unowned.json'), 'utf8'),
+  ).not.toContain(path)
+})
+
+it('recovers an already split legacy draft and refuses to follow a replacement link', async () => {
+  const service = await load()
+  const child = join(project, 'Nested')
+  const path = join(child, 'legacy.md')
+  await mkdir(child)
+  await writeFile(path, 'disk')
+  const tab = { id: 'legacy', type: 'editor', filePath: path }
+  await service.setSection(project, 'tabs', { tabs: [tab], activeTabId: 'legacy' })
+  const primary = join(project, '.cclink-studio', 'state', 'unowned.json')
+  const old = await readFile(primary, 'utf8')
+  await service.setSection(child, 'tabs', { tabs: [], activeTabId: null })
+  await service.setSection(project, 'editorDrafts', {
+    files: { [path]: { dirty: true, currentContent: 'unsaved' } },
+  })
+  // Before the fix, the tab was left in the project while the draft went to userData.
+  await writeFile(primary, old)
+  const restart = await load()
+  const restored = (await restart.getSnapshot(project)).sections
+  expect(restored.tabs).toMatchObject({
+    tabs: [{ ...tab, localExternal: true }],
+    activeTabId: tab.id,
+  })
+  expect(restored.editorDrafts).toMatchObject({ files: { [path]: { currentContent: 'unsaved' } } })
+  await rm(path)
+  await symlink(stateFile, path)
+  const denied = (await restart.getSnapshot(project)).sections
+  expect(denied.tabs).toMatchObject({
+    tabs: [{ localOpenError: expect.stringContaining('PROTECTED') }],
+  })
+  expect(denied.editorDrafts).toMatchObject({ files: { [path]: { currentContent: 'unsaved' } } })
+})
+
+it('repartitions HTML and special formats without promoting an arbitrary outside tab', async () => {
+  const service = await load()
+  const child = join(project, 'nested')
+  await mkdir(child)
+  const page = join(child, 'view.html'),
+    board = join(child, 'board.gtl'),
+    work = join(child, 'run.work.md')
+  for (const path of [page, board, work]) await writeFile(path, 'example')
+  const tabs = [
+    { id: 'view', type: 'browser', filePath: page },
+    { id: 'source', type: 'editor', filePath: page },
+    { id: 'work', type: 'work-task', filePath: work },
+    {
+      id: 'board',
+      type: 'hardware-gerber',
+      filePath: board,
+      hardwareGerber: { workspacePath: project, packagePath: board },
+    },
+    { id: 'invalid', type: 'editor', filePath: note },
+  ]
+  await service.setSection(project, 'tabs', { tabs, activeTabId: 'source' })
+  await service.setSection(project, 'browserTabs', { tabs: { view: { url: 'file://' + page } } })
+  await service.setSection(child, 'tabs', { tabs: [], activeTabId: null })
+  await service.setSection(project, 'layout', {})
+  const snap = (await (await load()).getSnapshot(project)).sections
+  expect(snap.tabs).toMatchObject({
+    activeTabId: 'source',
+    tabs: [
+      { id: 'view', type: 'browser', localExternal: true },
+      { id: 'source', type: 'editor', localExternal: true },
+      { id: 'work', type: 'editor', localExternal: true },
+      { id: 'board', type: 'file-preview', localPreviewReason: expect.stringContaining('多图层') },
+      tabs[4],
+    ],
+  })
+  expect((snap.tabs as { tabs: Record<string, unknown>[] }).tabs[4].localExternal).toBeUndefined()
+  expect(snap.browserTabs).toMatchObject({ tabs: { view: { url: 'file://' + page } } })
+  expect(
+    await readFile(join(project, '.cclink-studio', 'state', 'unowned.json'), 'utf8'),
+  ).not.toContain(child)
+})

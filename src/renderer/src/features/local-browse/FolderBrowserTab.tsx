@@ -15,6 +15,7 @@ import {
   IconRefresh,
 } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
+import { useCommandStore } from '../../stores/command-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useFsStore } from '../../stores/fs-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -182,7 +183,7 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
     }
     const index = entries.findIndex((entry) => entry.path === selected)
     if (
-      event.key === 'ArrowDown' ||
+      (!event.metaKey && event.key === 'ArrowDown') ||
       event.key === 'ArrowUp' ||
       (icons && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'))
     ) {
@@ -215,6 +216,20 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
     }
     const entry = entries[index]
     if (!entry) return
+    if (
+      event.metaKey &&
+      event.altKey &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      event.code === 'KeyC'
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      void useCommandStore
+        .getState()
+        .executeCommand('localEntry.copyPath', { source: 'shortcut', target: entryTarget(entry) })
+      return
+    }
     if (event.key === 'Enter' || (event.metaKey && event.key === 'ArrowDown')) {
       event.preventDefault()
       open(entry)

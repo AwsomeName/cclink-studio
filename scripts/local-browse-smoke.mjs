@@ -338,6 +338,10 @@ try {
   await active(a).waitFor()
   await tab('Second').click()
   console.log('PASS switch to matched project only on request')
+  // The child is still part of A until the user registers Nested.
+  await picker(nestedNote, 'Meta+o')
+  await p.locator('.ProseMirror:visible').filter({ hasText: 'CHILD' }).waitFor()
+  assert.equal(await bar().count(), 0)
   await picker(nested)
   await row('child.md').waitFor()
   await s.pickDirectory(nested)
@@ -359,7 +363,13 @@ try {
     .first()
     .click()
   await active(a).waitFor()
-  for (const source of ['picker', 'folder', 'Finder']) {
+  await tab('child.md').click()
+  await bar().getByRole('button', { name: '切换到「Nested」' }).waitFor()
+  await tab('child.md').click({ button: 'right' })
+  await p.getByRole('menu', { name: '上下文菜单' }).waitFor()
+  assert.equal(await p.getByRole('menuitem', { name: /发送到当前会话|重命名文件/ }).count(), 0)
+  await p.keyboard.press('Escape')
+  for (const source of ['Finder', 'folder', 'picker']) {
     if (source === 'picker') await picker(nestedNote, 'Meta+o')
     else if (source === 'folder') {
       await tab('Nested').click()
@@ -381,6 +391,45 @@ try {
       'nested root requires confirmation via ' + source,
     )
     assert.equal(await readFile(nestedNote, 'utf8'), originalChild)
+    if (source === 'Finder') {
+      await check(
+        async () => (await readFile(state, 'utf8')).includes('NESTED-UNSAVED'),
+        'new child private draft',
+      )
+      for (const path of [nested, a]) {
+        await p
+          .locator('.project-strip-item[data-project-path="' + path + '"]')
+          .first()
+          .click()
+        await active(path).waitFor()
+      }
+      await tab('child.md').click()
+      await p.locator('.ProseMirror:visible').filter({ hasText: 'NESTED-UNSAVED' }).waitFor()
+      await picker(nestedNote, 'Meta+o')
+      await check(
+        async () =>
+          (await p.locator('[data-workbench-tab-id]').filter({ hasText: 'child.md' }).count()) ===
+          1,
+        'nested tab deduplication',
+      )
+      await p.locator('.ProseMirror:visible').filter({ hasText: 'NESTED-UNSAVED' }).waitFor()
+      // Simulate interruption in this isolated profile after the dirty snapshot has landed.
+      // A normal quit would explicitly ask the user to save or discard the draft.
+      const closed = s.app.waitForEvent('close')
+      await s.app.evaluate(({ app }) => {
+        setTimeout(() => app.exit(0), 100)
+      })
+      await closed
+      await launch()
+      await active(a).waitFor()
+      await tab('child.md').click()
+      await p.locator('.ProseMirror:visible').filter({ hasText: 'NESTED-UNSAVED' }).waitFor()
+      await bar().getByRole('button', { name: '切换到「Nested」' }).waitFor()
+      assert.equal(await readFile(nestedNote, 'utf8'), originalChild)
+      console.log(
+        'PASS register child after opening, cancel save, switch and restart with draft intact',
+      )
+    }
     await p.keyboard.press('Meta+w')
     await tab('child.md').waitFor({ state: 'detached' })
   }
@@ -423,10 +472,26 @@ try {
   await tab('recover.md').waitFor({ state: 'detached' })
   console.log('PASS quit cancellation, missing draft and retry')
   await picker(downloads)
+  await row('note.md').click()
+  await p.evaluate(() => {
+    window.copiedPaths = []
+    navigator.clipboard.writeText = async (text) => {
+      window.copiedPaths.push(text)
+    }
+  })
+  await p.keyboard.press('Meta+Alt+c')
+  await check(
+    async () => (await p.evaluate(() => window.copiedPaths[0])) === file,
+    'copy selected path via shortcut',
+  )
   await row('note.md').click({ button: 'right' })
   await p.getByRole('menuitem', { name: '复制路径' }).waitFor()
   assert.equal(await p.getByRole('menuitem', { name: /添加到 Agent 上下文/ }).count(), 0)
-  await p.keyboard.press('Escape')
+  await p.getByRole('menuitem', { name: '复制路径' }).click()
+  assert.deepEqual(await p.evaluate(() => window.copiedPaths), [file, file])
+  await p.evaluate(() => {
+    delete navigator.clipboard.writeText
+  })
   await row('note.md').dragTo(p.locator('textarea.agent-input:visible').first())
   await check(
     async () => (await prompts()).some((item) => item.title === '附加本机文件'),
@@ -525,6 +590,38 @@ try {
   await tab('Second').click()
   await p.locator('.folder-browser-crumb.current').filter({ hasText: 'Second' }).waitFor()
   console.log('PASS restart')
+  const center = async () => {
+    await p.keyboard.press('Meta+Shift+j')
+    await p.locator('[data-agent-panel-variant="center"]:visible').first().waitFor()
+  }
+  await center()
+  await picker(downloads)
+  await row('note.md').waitFor()
+  await center()
+  await picker(file, 'Meta+o')
+  await bar().waitFor()
+  await p.locator('.ProseMirror:visible').filter({ hasText: 'THIRD' }).waitFor()
+  console.log('PASS open file and folder over center chat')
+  const copy = join(a, 'copied.md')
+  await s.app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+  }, copy)
+  await tab('note.md').click({ button: 'right' })
+  await p.getByRole('menuitem', { name: /另存为/ }).click()
+  await tab('copied.md').waitFor()
+  assert.equal(await bar().count(), 0)
+  await picker(copy, 'Meta+o')
+  await p.locator('.ProseMirror:visible').filter({ hasText: 'THIRD' }).waitFor()
+  const beforeCopySave = (await prompts()).length
+  await edit('COPIED')
+  await check(
+    async () => (await readFile(copy, 'utf8')).includes('COPIED'),
+    'ordinary save after external Save As',
+  )
+  assert.equal((await prompts()).length, beforeCopySave)
+  assert.equal((await readFile(file, 'utf8')).includes('COPIED'), false)
+  await picker(file, 'Meta+o')
+  await bar().waitFor()
   await p.locator('.project-strip-remote-item .project-strip-item').first().click()
   await p.locator('.project-strip-remote-item .project-strip-item.active').first().waitFor()
   await picker(file, 'Meta+o')

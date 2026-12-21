@@ -2,11 +2,22 @@ import { workspaceRefKey } from '@shared/workspace-ref'
 import { useToastStore } from '../components/common/Toast'
 import { useTabStore } from '../stores/tab-store'
 import { isDetachedFromMain, useWorkbenchWindowStore } from '../stores/workbench-window-store'
+import { useUIStore } from '../stores/ui-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
 
+/** Preserve the user's explicit layout preference when leaving center chat. */
+export function revealTabFromConversation(): void {
+  const { agentPanelMode, agentPanelModeSource, setAgentPanelMode } = useUIStore.getState()
+  if (agentPanelMode === 'center') setAgentPanelMode('right', agentPanelModeSource)
+}
+
 /** Show a page wherever it lives: activate its tab here, or focus the window it was moved to. */
-export async function activateOrFocusTab(tabId: string): Promise<void> {
+export async function activateOrFocusTab(
+  tabId: string,
+  beforeActivate?: () => void,
+): Promise<void> {
   if (!isDetachedFromMain(useWorkbenchWindowStore.getState().placements[tabId])) {
+    beforeActivate?.()
     useTabStore.getState().activateTab(tabId)
     return
   }

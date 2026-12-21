@@ -38,6 +38,17 @@ export function isCurrentProjectFile(
   return !!active && (!owner || owner === active) && isWorkspaceFile(path, active)
 }
 
+export function localFileOwnership(
+  info: Pick<LocalFileInfo, 'path' | 'workspacePath'>,
+  active: string | null,
+) {
+  const external = !isCurrentProjectFile(info.path, active, info.workspacePath)
+  return {
+    localExternal: external ? (true as const) : undefined,
+    matchedLocalRoot: external ? (info.workspacePath ?? undefined) : undefined,
+  }
+}
+
 export interface LocalFileInfo {
   path: string
   workspacePath: string | null

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useAppPageStore } from '../../stores/app-page-store'
@@ -10,7 +10,8 @@ import './fixed-spaces.css'
 
 /** First use before any folder exists: shown over the workbench until the user confirms. */
 export function PersonalFirstUseOverlay(): React.ReactElement | null {
-  const [busy, setBusy] = useState(false)
+  const busy = useFixedSpacesStore((state) => state.firstUseBusy)
+  const setBusy = (firstUseBusy: boolean) => useFixedSpacesStore.setState({ firstUseBusy })
   const open = useFixedSpacesStore((state) => state.firstUse)
   const close = (): void => useFixedSpacesStore.setState({ firstUse: false })
   const appPage = useAppPageStore((s) => s.page)

@@ -94,6 +94,7 @@ export function createLocalEntryContextCommands(): Command[] {
     },
     {
       id: 'localEntry.copyPath',
+      shortcut: '⌥⌘C',
       label: '复制路径',
       contextOnly: true,
       category: '文件',

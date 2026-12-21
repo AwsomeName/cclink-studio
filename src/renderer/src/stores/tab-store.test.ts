@@ -874,7 +874,9 @@ describe('useTabStore', () => {
       useTabStore.getState().openTab({ type: 'editor', title: '未命名.md', icon: '📄' })
       const editorTab = useTabStore.getState().tabs.find((t) => t.type === 'editor')!
 
-      useTabStore.getState().updateTabFilePath(editorTab.id, '/docs/saved.md')
+      useTabStore
+        .getState()
+        .updateTabFilePath(editorTab.id, '/docs/saved.md', { localExternal: true })
       expect(useTabStore.getState().tabs.find((t) => t.id === editorTab.id)!.filePath).toBe(
         '/docs/saved.md',
       )

@@ -505,7 +505,11 @@ interface TabState {
   /** 使用主进程 session 事实源校准 Terminal Tab 的可见投影。 */
   reconcileTerminalSession: (session: TerminalSessionSnapshot) => void
   /** 更新 Tab 关联的文件路径（Save-As 后回填） */
-  updateTabFilePath: (id: string, filePath: string) => void
+  updateTabFilePath: (
+    id: string,
+    filePath: string,
+    ownership: Pick<Tab, 'localExternal' | 'matchedLocalRoot'>,
+  ) => void
   /** 新任务首次保存后，将草稿 Tab 绑定到持久化任务。 */
   updateTabScheduledTask: (id: string, scheduledTask: NonNullable<Tab['scheduledTask']>) => void
   /** 新事务草稿和持久事务共用同一 Tab；创建成功后原地绑定事务。 */
@@ -1312,15 +1316,15 @@ export const useTabStore = create<TabState>((set, get) => ({
       }),
     })),
 
-  updateTabFilePath: (id, filePath) =>
+  updateTabFilePath: (id, filePath, ownership) =>
     set((state) => ({
       tabs: state.tabs.map((t) =>
         t.id === id &&
         tabMatchesWorkspace(
-          { ...t, filePath },
+          { ...t, filePath, ...ownership },
           workspaceRefKey(t.workspaceRef ?? workspaceRefFromKey(null)),
         )
-          ? { ...t, filePath }
+          ? { ...t, filePath, ...ownership }
           : t,
       ),
     })),

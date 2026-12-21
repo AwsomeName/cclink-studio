@@ -2,6 +2,7 @@ import { diaryYearFolder, diaryMonthFolder, diaryEntryName } from './diary-entry
 import { machineBrowseGuard } from '../fs/machine-browse'
 import {
   mergeLocalSections,
+  repartitionNested,
   splitLocalSection,
   type LocalExternalTabs,
 } from './local-external-tabs'
@@ -876,24 +877,26 @@ export class WorkspaceStateService {
   private async partitionSection(current: WorkspaceStateSnapshot, section: string, value: unknown) {
     const id = getWorkspaceId(current.workspaceKey, current.ownerKey ?? null)
     const previous = this.state.localExternalTabs?.[id] ?? {}
+    const roots = this.listRegisteredWorkspacePaths()
+    const migrated = repartitionNested(current, previous, roots)
     const split = splitLocalSection(
       section,
       value,
       current.workspaceKey,
-      previous,
-      this.listRegisteredWorkspacePaths(),
+      migrated?.local ?? previous,
+      roots,
     )
-    if (!split) return value
-    if (!isDeepStrictEqual(previous, split.local)) {
+    const next = split?.local ?? migrated?.local
+    if (next && !isDeepStrictEqual(previous, next)) {
       this.assertCentralStateAvailable()
       const partition = (this.state.localExternalTabs ??= {})
-      if (Object.keys(split.local).length) partition[id] = split.local
+      if (Object.keys(next).length) partition[id] = next
       else delete partition[id]
       await this.saveState()
-    } else if (Object.keys(previous).length) {
+    } else if (next && Object.keys(previous).length) {
       await this.saveQueue.catch(() => this.saveState())
     }
-    return split.value
+    return { snapshot: migrated?.snapshot ?? current, value: split ? split.value : value }
   }
 
   private activeHub?: ReturnType<typeof imageInventory> & Pick<HubOverview, 'issues'>
@@ -2461,7 +2464,7 @@ export class WorkspaceStateService {
             const protectedValue = this.protectSectionValue(
               current,
               section,
-              await this.partitionSection(current, section, value),
+              (await this.partitionSection(current, section, value)).value,
             )
             if (isDeepStrictEqual(current.sections[section], protectedValue)) {
               // Failed writes leave a newer snapshot in memory. An identical retry must
@@ -2498,13 +2501,16 @@ export class WorkspaceStateService {
           )
         }
         const local = await this.getLocalIndexSnapshot(workspacePath, ownerKey, workspaceKey, false)
-        const current = local.snapshot
-        const protectedValue = this.protectSectionValue(
-          current,
+        const { snapshot: current, value: partitioned } = await this.partitionSection(
+          local.snapshot,
           section,
-          await this.partitionSection(current, section, value),
+          value,
         )
-        if (isDeepStrictEqual(current.sections[section], protectedValue)) {
+        const protectedValue = this.protectSectionValue(current, section, partitioned)
+        if (
+          current === local.snapshot &&
+          isDeepStrictEqual(current.sections[section], protectedValue)
+        ) {
           if (section === 'editorDrafts' && local.storage === 'fallback')
             await this.saveQueue.catch(() => this.saveState())
           return current

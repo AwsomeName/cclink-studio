@@ -20,7 +20,13 @@ export const useFixedSpacesStore = create<{
   setup: { section: CompanySection; generation: number; error?: string } | null
   /** My Space is not set up yet: the first-use wizard is shown; nothing exists on disk. */
   firstUse: boolean
-}>(() => ({ spaces: null, setup: null, firstUse: false }))
+  firstUseBusy: boolean
+}>(() => ({ spaces: null, setup: null, firstUse: false, firstUseBusy: false }))
+
+export function dismissIdleFirstUse() {
+  const { firstUse, firstUseBusy } = useFixedSpacesStore.getState()
+  if (firstUse && !firstUseBusy) useFixedSpacesStore.setState({ firstUse: false })
+}
 
 export async function refreshFixedSpaces(): Promise<FixedSpaces> {
   const spaces = await window.cclinkStudio.workspaceState.getFixedSpaces()

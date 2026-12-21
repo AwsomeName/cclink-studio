@@ -4,13 +4,14 @@ import {
   getTabTypeForFile,
   isCurrentProjectFile,
   localFallback,
+  localFileOwnership,
   registeredFileRoot,
 } from '../../shared/local-open'
 import { isAbsolute } from 'node:path'
 import { stat } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { WorkspaceStateSnapshot } from '../../shared/ipc/workspace-state'
-import { tabMatchesWorkspace } from '../../shared/tab-workspace'
+import { isWorkspaceFile, tabMatchesWorkspace } from '../../shared/tab-workspace'
 
 type Fields = Record<string, unknown>
 export interface LocalExternalTabs {
@@ -25,6 +26,37 @@ const external = (tab: unknown) =>
   object(tab) &&
   (tab.localExternal === true || tab.type === 'folder-browser' || tab.tabType === 'folder-browser')
 
+// A document opened in a parent can acquire a new owner when its folder becomes a project.
+// Never turn arbitrary paths supplied by a project snapshot into machine-browse tabs.
+function nestedFile(value: unknown, key: string | null, roots: string[]) {
+  if (!object(value) || !key || external(value)) return value
+  const type = value.type ?? value.tabType
+  if (
+    typeof type !== 'string' ||
+    !['editor', 'file-preview', 'browser', 'model', 'work-task', 'hardware-gerber'].includes(type)
+  )
+    return value
+  const path = value.filePath ?? (object(value.snapshot) ? value.snapshot.filePath : undefined)
+  if (typeof path !== 'string' || !isWorkspaceFile(path, key) || !tabMatchesWorkspace(value, key))
+    return value
+  const workspacePath = registeredFileRoot(path, roots)
+  if (!workspacePath || workspacePath === key) return value
+  const ownership = localFileOwnership({ path, workspacePath }, key)
+  const special = type === 'work-task' || type === 'hardware-gerber'
+  if (value.tabType)
+    return {
+      ...value,
+      filePath: path,
+      ...ownership,
+      ...(special ? { tabType: getTabTypeForFile(path), snapshot: undefined } : {}),
+    }
+  return {
+    ...value,
+    ...ownership,
+    ...(special ? { type: getTabTypeForFile(path), hardwareGerber: undefined } : {}),
+  }
+}
+
 /** Split before project persistence, even when tab, browser and draft deltas arrive out of order. */
 export function splitLocalSection(
   section: string,
@@ -32,25 +64,34 @@ export function splitLocalSection(
   key: string | null,
   previous: LocalExternalTabs,
   roots: string[],
+  migrating = false,
 ): { value: unknown; local: LocalExternalTabs } | undefined {
   if (!object(value)) return
   const local = { ...previous }
   const externalFiles = new Set(previous.tabs?.items.map(({ tab }) => tab.filePath))
   const outside = (path: string) => {
     if (!isAbsolute(path)) return false
+    if (migrating && (!key || !isWorkspaceFile(path, key))) return false
     return (
       externalFiles.has(path) || !isCurrentProjectFile(path, key, registeredFileRoot(path, roots))
     )
   }
   if (section === 'tabs' && Array.isArray(value.tabs)) {
-    const items = value.tabs.flatMap((tab, index) => (external(tab) ? [{ index, tab }] : []))
+    const all = value.tabs.map((tab) => nestedFile(tab, key, roots))
+    const items = all.flatMap((tab, index) =>
+      object(tab) && external(tab) ? [{ index, tab }] : [],
+    )
     delete local.tabs
     if (items.length) {
-      const tabs = value.tabs.filter((tab) => !external(tab))
+      const tabs = all.filter((tab) => !external(tab))
       const active = value.activeTabId
       const selected = items.some(({ tab }) => tab.id === active)
       local.tabs = { items, ...(selected ? { activeTabId: value.activeTabId as string } : {}) }
-      value = { ...value, tabs, activeTabId: selected ? (tabs[0]?.id ?? null) : value.activeTabId }
+      value = {
+        ...value,
+        tabs,
+        activeTabId: selected ? (tabs.find(object)?.id ?? null) : value.activeTabId,
+      }
     }
   } else if (section === 'browserTabs' && object(value.tabs)) {
     const tabs = { ...value.tabs }
@@ -100,13 +141,75 @@ export function splitLocalSection(
     const privateBatch = (batch: unknown) =>
       object(batch) && Array.isArray(batch.entries) && batch.entries.some(external)
     delete local.recentlyClosedTabs
-    const batches = value.batches.filter(privateBatch)
+    const all = value.batches.map((batch) =>
+      object(batch) && Array.isArray(batch.entries)
+        ? { ...batch, entries: batch.entries.map((entry) => nestedFile(entry, key, roots)) }
+        : batch,
+    )
+    const batches = all.filter(privateBatch)
     if (batches.length) {
       local.recentlyClosedTabs = batches
-      value = { ...value, batches: value.batches.filter((batch) => !privateBatch(batch)) }
+      value = { ...value, batches: all.filter((batch) => !privateBatch(batch)) }
     }
   } else return
   return { value, local }
+}
+
+/** Reconcile old project sections before projection and before the next section write.
+ * Newer private deltas win, including drafts saved before the tabs delta arrived. */
+export function repartitionNested(
+  snapshot: WorkspaceStateSnapshot,
+  previous: LocalExternalTabs,
+  roots: string[],
+) {
+  const key = snapshot.workspaceKey
+  if (!key || !roots.some((root) => isWorkspaceFile(root, key))) return
+  const sections = { ...snapshot.sections }
+  let local = previous
+  let changed = false
+  for (const name of ['tabs', 'editorDrafts', 'browserTabs', 'recentlyClosedTabs'] as const) {
+    const section = sections[name]
+    if (!object(section)) continue
+    let value = section
+    if (name === 'tabs' && Array.isArray(section.tabs)) {
+      const tabs = section.tabs.filter((tab) => !external(tab))
+      if (!tabs.some((tab) => nestedFile(tab, key, roots) !== tab)) continue
+      for (const { index, tab } of previous.tabs?.items ?? []) {
+        const duplicate = tabs.findIndex((t) => object(t) && t.id === tab.id)
+        if (duplicate >= 0) tabs.splice(duplicate, 1)
+        tabs.splice(index, 0, tab)
+      }
+      value = { ...section, tabs, activeTabId: previous.tabs?.activeTabId ?? section.activeTabId }
+    }
+    if (name === 'recentlyClosedTabs' && Array.isArray(section.batches))
+      value = {
+        ...section,
+        batches: section.batches.filter(
+          (b) => !object(b) || !Array.isArray(b.entries) || !b.entries.some(external),
+        ),
+      }
+    const split = splitLocalSection(name, value, key, local, roots, true)
+    if (!split?.local[name]) continue
+    changed = true
+    sections[name] = split.value
+    local = split.local
+    if (name === 'editorDrafts' && local.editorDrafts)
+      for (const field of ['files', 'markdownViewStates'])
+        local.editorDrafts[field] = {
+          ...local.editorDrafts[field],
+          ...previous.editorDrafts?.[field],
+        }
+    if (name === 'browserTabs')
+      local.browserTabs = { ...local.browserTabs, ...previous.browserTabs }
+    if (name === 'recentlyClosedTabs') {
+      const prior = previous.recentlyClosedTabs ?? []
+      local.recentlyClosedTabs = [
+        ...prior,
+        ...(local.recentlyClosedTabs ?? []).filter((b) => !prior.some((p) => p.id === b.id)),
+      ]
+    }
+  }
+  if (changed) return { snapshot: { ...snapshot, sections }, local }
 }
 
 /** Projection only. Never mutate the snapshot used by subsequent project writes. */
@@ -116,6 +219,11 @@ export async function mergeLocalSections(
   check: (path: string) => Promise<string>,
   roots: string[],
 ): Promise<WorkspaceStateSnapshot> {
+  const migrated = repartitionNested(snapshot, local ?? {}, roots)
+  if (migrated) {
+    snapshot = migrated.snapshot
+    local = migrated.local
+  }
   const sections = { ...snapshot.sections }
   const base = object(sections.tabs) ? sections.tabs : {}
   const tabs: unknown[] = Array.isArray(base.tabs) ? base.tabs.filter((tab) => !external(tab)) : []
@@ -164,7 +272,7 @@ export async function mergeLocalSections(
             ...tab,
             type: reason ? 'file-preview' : type,
             localPreviewReason: reason,
-            matchedLocalRoot: workspacePath ?? undefined,
+            ...localFileOwnership({ path, workspacePath }, snapshot.workspaceKey),
             localOpenError: undefined,
             localOriginalType: reason ? type : undefined,
           }

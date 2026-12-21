@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useToastStore } from '../components/common/Toast'
 import { useEditorStore, type EditorFileState } from '../stores/editor-store'
+import { useWorkspaceStore } from '../stores/workspace-store'
 import { useFsStore } from '../stores/fs-store'
 import { useTabStore } from '../stores/tab-store'
 import { saveEditorAs } from './save-editor-as'
@@ -49,6 +50,11 @@ beforeEach(() => {
     cclinkStudio: {
       dialog: { showSaveDialog },
       fs: {
+        resolveLocalFile: vi.fn(async (path: string) => ({
+          path,
+          size: 12,
+          workspacePath: path.startsWith('/p/') ? '/p' : null,
+        })),
         saveMarkdownDocumentAs,
         saveTextDocument,
         readTextDocument: async (path: string) => snapshot(path, disk[path]),
@@ -56,6 +62,7 @@ beforeEach(() => {
     },
   })
   useToastStore.setState({ show: vi.fn() })
+  useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/p' })
   useFsStore.setState({ workspacePath: '/p', tree: [], selectedPath: null, lastSelectedPath: null })
   useEditorStore.setState({ files: { '/p/a.md': file('edited', true) }, pendingUpdates: [] })
   useTabStore.setState({ tabs: [editorTab('a', '/p/a.md')], activeTabId: 'a' })
@@ -196,6 +203,28 @@ describe('saveEditorAs', () => {
     })
   })
 
+  it('binds the copy to its canonical nested owner instead of the parent project', async () => {
+    const outside = '/Downloads/a.md'
+    useEditorStore.setState({ files: { [outside]: file('draft', true) } })
+    useTabStore.setState({
+      tabs: [{ ...editorTab('a', outside), localExternal: true }],
+      activeTabId: 'a',
+    })
+    pick('/link/new.md')
+    vi.mocked(window.cclinkStudio.fs.resolveLocalFile).mockResolvedValueOnce({
+      path: '/p/child/new.md',
+      workspacePath: '/p/child',
+      size: 5,
+    })
+    expect(await saveEditorAs({ tabId: 'a', filePath: outside })).toBe(true)
+    expect(tab('a')).toMatchObject({
+      filePath: '/p/child/new.md',
+      localExternal: true,
+      matchedLocalRoot: '/p/child',
+    })
+    expect(useEditorStore.getState().files['/p/child/new.md'].currentContent).toBe('draft')
+  })
+
   it('stays on the project file when the copy goes outside the project', async () => {
     pick('/Downloads/b.md')
     expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(true)
@@ -207,10 +236,15 @@ describe('saveEditorAs', () => {
   it('brings an outside file into the project after its grant expired', async () => {
     const outside = '/Downloads/a.md'
     useEditorStore.setState({ files: { [outside]: file('![x](a.assets/x.png)', true) } })
-    useTabStore.setState({ tabs: [editorTab('a', outside)], activeTabId: 'a' })
+    useTabStore.setState({
+      tabs: [{ ...editorTab('a', outside), localExternal: true, matchedLocalRoot: '/Downloads' }],
+      activeTabId: 'a',
+    })
     saveMarkdownDocumentAs.mockRejectedValueOnce(new Error('OUTSIDE_WORKSPACE: 没有授权'))
     pick('/p/b.md')
     expect(await saveEditorAs({ tabId: 'a', filePath: outside })).toBe(true)
+    expect(tab('a')?.localExternal).toBeUndefined()
+    expect(tab('a')?.matchedLocalRoot).toBeUndefined()
     expect(disk['/p/b.md']).toBe('![x](a.assets/x.png)')
     expect(tab('a')?.filePath).toBe('/p/b.md')
     expect(useToastStore.getState().show).toHaveBeenCalledWith(

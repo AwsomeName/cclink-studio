@@ -4,12 +4,14 @@ import {
   isWorkspaceTargetCurrent,
 } from '../../stores/workspace-store'
 import { useToastStore, type ToastAction } from '../../components/common/Toast'
-import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
+import { dismissIdleFirstUse } from '../workspace-open/fixed-spaces-store'
+import { activateOrFocusTab, revealTabFromConversation } from '../../utils/activate-or-focus-tab'
 import {
   isMacPackagePath,
   packageOpenError,
   localOpenAnchor,
   isCurrentProjectFile,
+  localFileOwnership,
   type LocalFileInfo,
 } from '@shared/local-open'
 import { useEditorStore } from '../../stores/editor-store'
@@ -26,6 +28,13 @@ import { folderTitle, useTabStore } from '../../stores/tab-store'
  * Tab drafts as the file tree; only a file outside the active project is marked `localExternal`.
  */
 
+function revealLocalTab() {
+  useAppPageStore.getState().showWorkbench()
+  useTabStore.getState().selectScope(undefined)
+  revealTabFromConversation()
+  dismissIdleFirstUse()
+}
+
 function fileName(path: string) {
   return path.split(/[\\/]/).at(-1) || path
 }
@@ -37,36 +46,66 @@ function reportError(error: unknown) {
 type OpenFailure = { path: string; error: unknown }
 
 function showFailures(failures: OpenFailure[], switchToMatchedWorkspace: boolean) {
-  const { path, error } =
-    failures.find((item) => String(item.error).includes('ACCESS_DENIED:')) ?? failures[0]!
+  const destination = captureActiveWorkspaceTarget()
+  const denied: OpenFailure[] = []
+  const others: OpenFailure[] = []
+  for (const item of failures) {
+    const group = String(item.error).includes('ACCESS_DENIED:') ? denied : others
+    group.push(item)
+  }
   const describe = ({ path, error }: OpenFailure) => {
     const reason = (error instanceof Error ? error.message : String(error))
       .replace(/^.*?Error: /, '')
       .replace(/^(ACCESS_DENIED|PROTECTED_PATH): /, '')
     return `「${fileName(path)}」${reason}`
   }
-  const denied = String(error).includes('ACCESS_DENIED:')
-  const actions: ToastAction[] = denied
-    ? [
-        {
-          label: '打开系统设置',
-          run: () => void window.cclinkStudio.fs.openFilePrivacySettings().catch(reportError),
+  const actions: ToastAction[] = []
+  const retry = () => {
+    if (!isWorkspaceTargetCurrent(destination)) return reportError('项目已切换，请重新打开文件')
+    void openLocalFile(
+      denied.map((item) => item.path),
+      { switchToMatchedWorkspace },
+    )
+  }
+  // The shared toast has two action slots. Group permission failures and page through
+  // other paths so each Finder action always points to the named file.
+  if (denied.length && !others.length) {
+    actions.push(
+      {
+        label: '打开系统设置',
+        run: () => void window.cclinkStudio.fs.openFilePrivacySettings().catch(reportError),
+      },
+      { label: '重试', run: retry },
+    )
+  } else {
+    if (denied.length)
+      actions.push({
+        label: '处理权限问题',
+        run: () => {
+          if (!isWorkspaceTargetCurrent(destination))
+            return reportError('项目已切换，请重新打开文件')
+          showFailures(denied, switchToMatchedWorkspace)
         },
-        {
-          label: '重试',
-          run: () =>
-            void openLocalFile(
-              failures.map((item) => item.path),
-              { switchToMatchedWorkspace },
-            ),
-        },
-      ]
-    : [
-        {
-          label: '在 Finder 中显示',
-          run: () => void window.cclinkStudio.fs.revealLocalPath(path).catch(reportError),
-        },
-      ]
+      })
+    const path = others[0]!.path
+    if (others.length > 1 && denied.length)
+      actions.push({
+        label: '查看其他文件',
+        run: () => showFailures(others, switchToMatchedWorkspace),
+      })
+    else {
+      actions.push({
+        label: '在 Finder 中显示',
+        detail: path,
+        run: () => void window.cclinkStudio.fs.revealLocalPath(path).catch(reportError),
+      })
+      if (others.length > 1)
+        actions.push({
+          label: '下一个文件',
+          run: () => showFailures(others.slice(1), switchToMatchedWorkspace),
+        })
+    }
+  }
   useToastStore.getState().show(failures.map(describe).join(' · '), 'error', { actions })
 }
 
@@ -119,15 +158,12 @@ export async function openLocalFile(
     const ref = useWorkspaceStore.getState().activeWorkspaceRef
     const root = ref.kind === 'local' ? ref.path : null
     if (switched && root !== anchor) throw Error('目标项目已变化，请重新打开')
-    if (files.size) {
-      useAppPageStore.getState().showWorkbench()
-      useTabStore.getState().selectScope(undefined)
-    }
     const destination = captureActiveWorkspaceTarget()
     const opened: string[] = []
     for (const info of files.values()) {
       const { path } = info
       const inside = isCurrentProjectFile(path, root, info.workspacePath)
+      const ownership = localFileOwnership(info, root)
       let checked = info
       const lookup = () => findLocalTab(useTabStore.getState().tabs, workspaceRefKey(ref), path)
       let existing = lookup()
@@ -145,24 +181,39 @@ export async function openLocalFile(
         if (!isWorkspaceTargetCurrent(destination)) return
         existing = lookup()
       }
-      if (existing?.localOpenError) {
+      if (
+        existing &&
+        (existing.localOpenError ||
+          existing.localExternal !== ownership.localExternal ||
+          existing.matchedLocalRoot !== ownership.matchedLocalRoot)
+      ) {
         if (checked.reason && useEditorStore.getState().files[path]?.dirty) {
           failures.push({ path, error: Error(checked.reason) })
           opened.push(existing.id)
           continue
         }
-        const draft = localFileDraft(checked, inside ? root : null)
+        // Preserve the editor (including HTML source), its identity and any pending changes.
+        const replace =
+          existing.localOpenError ||
+          existing.type === 'work-task' ||
+          existing.type === 'hardware-gerber'
+        const draft = replace
+          ? {
+              localOpenError: undefined,
+              localOriginalType: undefined,
+              localPreviewReason: undefined,
+              initialUrl: undefined,
+              hardwareGerber: undefined,
+              ...localFileDraft(checked, inside ? root : null),
+            }
+          : {}
         useTabStore.setState((state) => ({
           tabs: state.tabs.map((tab) =>
             tab.id === existing?.id
               ? {
                   ...tab,
-                  localOpenError: undefined,
-                  localOriginalType: undefined,
-                  localPreviewReason: undefined,
-                  initialUrl: undefined,
                   ...draft,
-                  matchedLocalRoot: checked.workspacePath ?? undefined,
+                  ...ownership,
                 }
               : tab,
           ),
@@ -173,17 +224,16 @@ export async function openLocalFile(
         continue
       }
       const draft = localFileDraft(checked, inside ? root : null)
+      useTabStore.getState().selectScope(undefined)
       useTabStore.getState().openTab({
         ...draft,
-        ...(inside && root
-          ? { workspaceRef: { kind: 'local', path: root } }
-          : { localExternal: true, matchedLocalRoot: info.workspacePath ?? undefined }),
+        ...(inside && root ? { workspaceRef: { kind: 'local', path: root } } : ownership),
       })
       const id = useTabStore.getState().activeTabId
       if (id) opened.push(id)
     }
     const first = opened[0]
-    if (first) await activateOrFocusTab(first)
+    if (first) await activateOrFocusTab(first, revealLocalTab)
     if (!isWorkspaceTargetCurrent(destination)) return
     if (failures.length && (!switched || !first)) showFailures(failures, switchToMatchedWorkspace)
     if (switched && first) {
@@ -253,6 +303,7 @@ export function listenForExternalOpen() {
 
 export function openFolderBrowser(path: string): void {
   if (isMacPackagePath(path)) return reportError(packageOpenError)
+  revealLocalTab()
   useTabStore.getState().openTab({
     type: 'folder-browser',
     title: folderTitle(path),

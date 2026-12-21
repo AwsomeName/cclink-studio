@@ -3,6 +3,8 @@ import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkbenchWindowStore } from '../../stores/workbench-window-store'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
+import { useToastStore } from '../../components/common/Toast'
 import { openLocalFile } from './open-local-path'
 import { localOpenAnchor } from '@shared/local-open'
 import { findLocalTab, localFileDraft } from './local-file-draft'
@@ -151,4 +153,78 @@ it('navigates with one stack for context menu and double click and preserves vie
   expect(store.getActiveTab()?.folderView).toMatchObject({ back: ['/a'], filter: '', icons: true })
   store.setFolderBrowser(id, { path: '/a' }, 'back')
   expect(store.getActiveTab()?.folderView).toMatchObject({ back: [], forward: ['/a/child'] })
+})
+
+it.each([false, true])(
+  'refreshes the owner of an existing dirty tab without reloading it (Finder %s)',
+  async (switchToMatchedWorkspace) => {
+    useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/a' })
+    const path = '/a/nested/doc.md'
+    let owner = '/a'
+    const resolveLocalFile = vi.fn(async (file: string) => info(file, file === path ? owner : '/a'))
+    vi.stubGlobal('window', { cclinkStudio: { fs: { resolveLocalFile } } })
+    const id = await openLocalFile(path)
+    useTabStore.getState().updateTabDirty(id!, true)
+    owner = '/a/nested'
+    resolveLocalFile.mockClear()
+    expect(await openLocalFile([path, '/a/stay.md'], { switchToMatchedWorkspace })).toBe(id)
+    expect(useTabStore.getState().getActiveTab()).toMatchObject({
+      id,
+      dirty: true,
+      localExternal: true,
+      matchedLocalRoot: owner,
+    })
+    expect(resolveLocalFile).not.toHaveBeenCalledWith(path)
+    owner = '/a'
+    expect(await openLocalFile(path)).toBe(id)
+    expect(useTabStore.getState().getActiveTab()).toMatchObject({
+      id,
+      dirty: true,
+      localExternal: undefined,
+      matchedLocalRoot: undefined,
+    })
+  },
+)
+
+it('targets the right Finder path and retries only the denied file in a mixed failure', async () => {
+  useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/a' })
+  const revealLocalPath = vi.fn(async () => {})
+  let permission = false
+  const resolveLocalFile = vi.fn(async (path: string) => {
+    if (path.endsWith('.icloud')) throw Error('仅在 iCloud 云端')
+    if (!permission) throw Error('ACCESS_DENIED: 拒绝')
+    return info(path, '/a')
+  })
+  vi.stubGlobal('window', { cclinkStudio: { fs: { resolveLocalFile, revealLocalPath } } })
+  const action = (label: string) =>
+    useToastStore
+      .getState()
+      .actions.find((a) => a.label === label)!
+      .run()
+  await openLocalFile(['/a/private.md', '/a/cloud.icloud'], { switchToMatchedWorkspace: true })
+  action('在 Finder 中显示')
+  expect(revealLocalPath).toHaveBeenCalledExactlyOnceWith('/a/cloud.icloud')
+  action('处理权限问题')
+  expect(useToastStore.getState().actions.map((a) => a.label)).toEqual(['打开系统设置', '重试'])
+  resolveLocalFile.mockClear()
+  permission = true
+  action('重试')
+  await vi.waitFor(() =>
+    expect(useTabStore.getState().getActiveTab()?.filePath).toBe('/a/private.md'),
+  )
+  expect(resolveLocalFile.mock.calls.every(([path]) => path === '/a/private.md')).toBe(true)
+  useToastStore.getState().dismiss()
+})
+
+it('does not dismiss first-use setup during an active operation', async () => {
+  useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'global' })
+  vi.stubGlobal('window', {
+    cclinkStudio: { fs: { resolveLocalFile: vi.fn(async (path: string) => info(path)) } },
+  })
+  useFixedSpacesStore.setState({ firstUse: true, firstUseBusy: true })
+  await openLocalFile('/tmp/test.md')
+  expect(useFixedSpacesStore.getState().firstUse).toBe(true)
+  useFixedSpacesStore.setState({ firstUseBusy: false })
+  await openLocalFile('/tmp/test.md')
+  expect(useFixedSpacesStore.getState().firstUse).toBe(false)
 })
