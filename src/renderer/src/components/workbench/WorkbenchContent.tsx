@@ -344,7 +344,7 @@ export function WorkbenchContent({
               <WeChatPreview key={activeTab.filePath} filePath={activeTab.filePath} />
             )}
             {activeTab.localOpenError && activeTab.filePath && (
-              <div className="folder-browser-empty" role="alert">
+              <div className="folder-browser-empty local-file-recovery" role="alert">
                 <strong>无法打开「{activeTab.title}」</strong>
                 <p>{activeTab.localOpenError}</p>
                 <RecoveredDraft path={activeTab.filePath} />

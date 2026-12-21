@@ -272,3 +272,31 @@ it('repartitions HTML and special formats without promoting an arbitrary outside
     await readFile(join(project, '.cclink-studio', 'state', 'unowned.json'), 'utf8'),
   ).not.toContain(child)
 })
+
+it('checks parked project and private drafts by owner and canonical spelling across a restart', async () => {
+  const service = await load()
+  const inside = join(project, 'é.md')
+  await writeFile(inside, 'old')
+  await service.setSection(
+    project,
+    'editorDrafts',
+    {
+      files: {
+        [inside.normalize('NFD')]: { dirty: true, currentContent: 'inside' },
+        [note]: { dirty: true, currentContent: 'outside' },
+      },
+    },
+    'local:one',
+  )
+  const restored = await load()
+  for (const path of [inside, note]) {
+    expect(await restored.hasInactiveEditorDraft(path, 'local:two')).toBe(false)
+    expect(await restored.hasInactiveEditorDraft(path, 'local:one')).toBe(true)
+  }
+  await restored.setActiveLocalWorkspace(project)
+  expect(await restored.hasInactiveEditorDraft(note, 'local:one')).toBe(false)
+  await restored.setSection(project, 'editorDrafts', { files: {} }, 'local:one')
+  await restored.setActiveLocalWorkspace(null)
+  expect(await restored.hasInactiveEditorDraft(inside, 'local:one')).toBe(false)
+  expect(await restored.hasInactiveEditorDraft(note, 'local:one')).toBe(false)
+})

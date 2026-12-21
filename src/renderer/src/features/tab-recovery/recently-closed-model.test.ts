@@ -119,3 +119,28 @@ describe('recently closed model', () => {
     expect(describeClosedEntries([terminal, entry('a')])).toBe('2 个 Tab（1 个网页、1 个其他 Tab）')
   })
 })
+
+it.each(['editor', 'browser'] as const)(
+  'records the original HTML %s instead of the unavailable placeholder',
+  (original) => {
+    const captured = captureClosedTabEntry(
+      {
+        id: 'html',
+        title: 'page.html',
+        icon: '',
+        filePath: '/external/page.html',
+        localExternal: true,
+        type: 'file-preview',
+        localOriginalType: original,
+        localOpenError: 'missing',
+      },
+      0,
+      undefined,
+    )
+    expect(captured).toMatchObject({
+      tabType: original,
+      localExternal: true,
+      filePath: '/external/page.html',
+    })
+  },
+)

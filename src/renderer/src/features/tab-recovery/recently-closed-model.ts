@@ -154,7 +154,11 @@ export function captureClosedTabEntry(
 ): ClosedTabEntry | null {
   if (tab.workspaceRef?.kind !== 'local' && !tab.localExternal && tab.type !== 'folder-browser')
     return null
-  const tabType = tab.type
+  // An unavailable HTML file is rendered by a placeholder, but history owns the original view.
+  const tabType =
+    tab.localExternal && (tab.localOriginalType === 'browser' || tab.localOriginalType === 'editor')
+      ? tab.localOriginalType
+      : tab.type
   if (isSnapshotType(tabType)) {
     const snapshot = captureSnapshot(tab)
     if (!isRestorableSnapshot(tabType, snapshot)) return null

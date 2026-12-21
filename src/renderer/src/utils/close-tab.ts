@@ -4,16 +4,12 @@ import { useCustomNavigation } from '../features/personal-app/custom-navigation'
 import { protectManagedDrafts } from '../features/personal-app/protect-managed-drafts'
 import type { Tab } from '../types'
 import { useToastStore } from '../components/common/Toast'
-import { editorKeyForPath, useEditorStore } from '../stores/editor-store'
+import { useEditorStore } from '../stores/editor-store'
 import { useTabStore } from '../stores/tab-store'
 import { resolveConversationTab } from './conversation-tab'
-import { resolveDraftSavePath } from './draft-save-location'
+import { saveEditorAs } from './save-editor-as'
 import { recordTerminalLifecycleEvent } from './terminal-lifecycle'
-import {
-  hasPendingEditorChanges,
-  pendingEditorChanges,
-  runEditorSaveGuard,
-} from '../features/editor-save-guard'
+import { hasPendingEditorChanges, pendingEditorChanges } from '../features/editor-save-guard'
 import { clearRemoteFileDraft, getRemoteFileDraft } from './remote-file-draft-registry'
 import { confirmAgentRoleDraftExit } from '../features/agent-roles/agent-role-draft-policy'
 import { clearAgentRoleDraftController } from '../features/agent-roles/agent-role-draft-registry'
@@ -52,53 +48,6 @@ async function showSaveError(error: unknown): Promise<void> {
 // return after A → B → A; never resolve the confirmation against that copy.
 type ClosingTab = Tab & { current: () => boolean; finish: () => boolean }
 
-async function saveVirtualDraftAsFile(tab: ClosingTab, fileKey: string): Promise<boolean> {
-  const editorStore = useEditorStore.getState()
-  const draft = editorStore.files[fileKey]
-  if (!draft) return false
-  const result = await window.cclinkStudio.dialog.showSaveDialog({
-    title: '保存草稿',
-    editorSaveAs: true,
-    defaultPath: resolveDraftSavePath(getDefaultDraftName(tab)),
-    filters: [{ name: 'Markdown', extensions: ['md'] }],
-  })
-  if (!tab.current() || result.canceled || !result.filePath) return false
-
-  try {
-    await runEditorSaveGuard(fileKey)
-    const current = useEditorStore.getState().files[fileKey]
-    if (!tab.current() || !current || current.sessionId !== draft.sessionId) return false
-    const targetKey = editorKeyForPath(result.filePath)
-    const target = useEditorStore.getState().files[targetKey]
-    if (target?.dirty || target?.saving || hasPendingEditorChanges(targetKey))
-      throw new Error('目标文件有未保存的修改，请先保存它或换个文件名')
-    const saved = await window.cclinkStudio.fs.saveTextDocument({
-      filePath: result.filePath,
-      content: current.currentContent,
-      saveAsId: result.saveAsId,
-      expectedHash: result.markdownTargetHash,
-    })
-    if (saved.status !== 'saved') throw Error('另存为的目标已变化，请重新选择')
-    const latest = useEditorStore.getState().files[fileKey]
-    if (
-      !tab.current() ||
-      !latest ||
-      latest.sessionId !== draft.sessionId ||
-      !useTabStore.getState().tabs.some((item) => item.id === tab.id && !item.filePath)
-    )
-      return false
-    if (latest.currentContent !== current.currentContent || hasPendingEditorChanges(fileKey)) {
-      useToastStore.getState().show('已保存较早版本，草稿仍有新修改，请再次保存', 'info')
-      return false
-    }
-    editorStore.closeFile(fileKey)
-    return true
-  } catch (error) {
-    await showSaveError(error)
-    return false
-  }
-}
-
 async function closeVirtualDraft(tab: ClosingTab, fileKey: string): Promise<boolean> {
   const editorStore = useEditorStore.getState()
   const file = editorStore.files[fileKey]
@@ -121,7 +70,10 @@ async function closeVirtualDraft(tab: ClosingTab, fileKey: string): Promise<bool
 
   if (!tab.current() || useEditorStore.getState().files[fileKey] !== file) return false
   if (response === 0) {
-    const saved = await saveVirtualDraftAsFile(tab, fileKey)
+    const saved = await saveEditorAs({
+      tabId: tab.id,
+      closingDraft: { current: tab.current, name: getDefaultDraftName(tab) },
+    })
     if (!saved) return false
     return tab.finish()
   }

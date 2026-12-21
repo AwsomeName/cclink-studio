@@ -11,11 +11,8 @@ import { useFsStore } from '../../../stores/fs-store'
 import { belongsToWorkspace, useTabStore } from '../../../stores/tab-store'
 import { resolveConversationTab } from '../../../utils/conversation-tab'
 import { closeTabsWithDraftPolicy } from '../../../utils/close-tab'
-import {
-  buildHtmlBrowserTabDraft,
-  buildHtmlTextTabDraft,
-  isHtmlFilePath,
-} from '../../../utils/html-files'
+import { openLocalFile, refreshLocalHtmlPreview } from '../../local-browse/open-local-path'
+import { isHtmlFilePath } from '../../../utils/html-files'
 import type { CommandContext } from '../context-target'
 import {
   desktopIdentity,
@@ -135,29 +132,11 @@ export function createTabContextCommands(): Command[] {
                 throw new Error('请先处理未保存内容或文件冲突，再预览网页')
             }
             if (!stillCurrent()) throw new Error('文件所属项目已切换')
-            const preview =
-              mode === 'html'
-                ? useTabStore
-                    .getState()
-                    .tabs.find(
-                      (item) =>
-                        item.type === 'browser' &&
-                        item.filePath === tab.filePath &&
-                        item.workspaceRef &&
-                        tab.workspaceRef &&
-                        workspaceRefKey(item.workspaceRef) === workspaceRefKey(tab.workspaceRef),
-                    )
-                : undefined
-            useTabStore.getState().openTab({
-              ...(mode === 'html'
-                ? buildHtmlBrowserTabDraft(tab.filePath, tab.title)
-                : buildHtmlTextTabDraft(tab.filePath, tab.title)),
-              localExternal: tab.localExternal,
-              matchedLocalRoot: tab.matchedLocalRoot,
-              workspaceRef: tab.workspaceRef,
+            if (mode === 'html') await refreshLocalHtmlPreview(tab.filePath)
+            if (!stillCurrent()) return
+            await openLocalFile(tab.filePath, {
+              restoreHtmlView: mode === 'html' ? 'browser' : 'editor',
             })
-            if (preview && useBrowserStore.getState().tabs[preview.id])
-              await window.cclinkStudio.browser.reload(preview.id)
           } else if (mode !== 'html' && mode !== 'preview')
             useTabStore.getState().setEditorPresentation(tab.id, mode)
         },

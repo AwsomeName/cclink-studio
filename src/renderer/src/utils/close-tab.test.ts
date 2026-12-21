@@ -713,14 +713,14 @@ it('keeps a virtual draft if more text was typed during save and close', async (
   Object.assign(window.cclinkStudio.dialog, {
     showSaveDialog: async () => ({ canceled: false, filePath: '/p/d.md' }),
   })
-  const saveTextDocument = vi.fn(async () => {
+  const saveMarkdownDocumentAs = vi.fn(async () => {
     useEditorStore.getState().updateContent(key, '初稿+补充')
     return { status: 'saved' }
   })
-  Object.assign(window.cclinkStudio, { fs: { saveTextDocument } })
+  Object.assign(window.cclinkStudio, { fs: { saveMarkdownDocumentAs } })
   expect(await closeTabWithDraftPolicy('d')).toBe(false)
-  expect(saveTextDocument).toHaveBeenCalledWith(
-    expect.objectContaining({ filePath: '/p/d.md', content: '初稿' }),
+  expect(saveMarkdownDocumentAs).toHaveBeenCalledWith(
+    expect.objectContaining({ targetPath: '/p/d.md', content: '初稿' }),
   )
   expect(useEditorStore.getState().files[key]).toMatchObject({
     currentContent: '初稿+补充',

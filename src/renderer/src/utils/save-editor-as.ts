@@ -1,4 +1,5 @@
 import { workspaceRefKey } from '@shared/workspace-ref'
+import { refreshLocalHtmlPreview } from '../features/local-browse/open-local-path'
 import { activateOrFocusTab } from './activate-or-focus-tab'
 import type { FsTextDocumentSnapshot } from '@shared/ipc/fs'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
@@ -20,6 +21,7 @@ interface SaveEditorAsInput {
   tabId: string
   /** 未命名草稿没有路径 */
   filePath?: string
+  closingDraft?: { current: () => boolean; name: string }
 }
 
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
@@ -57,8 +59,13 @@ async function writeCopy(
       return { ...saved, assetsSkipped: /\.assets\//.test(content) }
     }
   }
-  // 系统保存窗口已经确认过替换
-  const result = await fs.saveTextDocument({ filePath: targetPath, content, force: true, saveAsId })
+  // 写盘前仍需核对用户在选择器中看到的版本。
+  const result = await fs.saveTextDocument({
+    filePath: targetPath,
+    content,
+    expectedHash,
+    saveAsId,
+  })
   if (result.status !== 'saved') throw new Error('另存为时发生文件冲突')
   return { snapshot: result.snapshot, copiedAssets: 0 }
 }
@@ -96,7 +103,11 @@ function continueEditing(
  * 从项目内存到项目外时，保留原项目的编辑现场。
  * 返回是否已保存；取消和失败都返回 false，失败会提示。
  */
-export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Promise<boolean> {
+export async function saveEditorAs({
+  tabId,
+  filePath,
+  closingDraft,
+}: SaveEditorAsInput): Promise<boolean> {
   const toast = useToastStore.getState().show
   const workspace = captureActiveWorkspaceTarget()
   let targetLock: number | undefined
@@ -111,13 +122,16 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
     if (opened?.error && !opened.savedContent && !opened.currentContent)
       throw new Error('文件没有成功载入，无法另存为')
 
+    if (closingDraft && (!opened || !closingDraft.current())) return false
     const result = await window.cclinkStudio.dialog.showSaveDialog({
-      title: '另存为',
+      title: closingDraft ? '保存草稿' : '另存为',
       editorSaveAs: true,
-      defaultPath: filePath ?? resolveDraftSavePath('未命名.md'),
+      defaultPath: filePath ?? resolveDraftSavePath(closingDraft?.name ?? '未命名.md'),
       filters: dialogFilters(filePath),
     })
-    if (result.canceled || !result.filePath) return false
+    if (result.canceled || !result.filePath || (closingDraft && !closingDraft.current()))
+      return false
+    if (closingDraft) await runEditorSaveGuard(fileKey)
     // The native picker returns the canonical target (also for a missing leaf).
     // Keep the exact disk spelling for the IPC and the existing editor spelling for the lock.
     const targetPath = result.filePath
@@ -134,6 +148,7 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
     const source = useEditorStore.getState().files[fileKey]
     if (
       !isWorkspaceTargetCurrent(workspace) ||
+      (closingDraft && !closingDraft.current()) ||
       source?.sessionId !== opened?.sessionId ||
       (opened && !source)
     )
@@ -141,11 +156,12 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
 
     if (filePath && targetKey === filePath) {
       const status = await useEditorStore.getState().saveFile(filePath, {
-        force: !isMarkdownDocumentPath(filePath) && result.markdownTargetHash === undefined,
+        force: false,
         confirmedHash: result.markdownTargetHash,
       })
       if (status === 'conflict') throw new Error('磁盘文件已变化，请重新确认')
       if (status !== 'saved') throw new Error('文件在保存期间已移动，请在新位置重新保存')
+      if (isWorkspaceTargetCurrent(workspace)) await refreshLocalHtmlPreview(targetPath)
       toast('已保存', 'success')
       return true
     }
@@ -177,7 +193,24 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
     const name = baseName(targetPath)
     const assets = saved.copiedAssets > 0 ? `，并复制了 ${saved.copiedAssets} 个资源` : ''
 
-    if (!isWorkspaceTargetCurrent(workspace)) return true
+    if (!isWorkspaceTargetCurrent(workspace)) return !closingDraft
+    if (closingDraft) {
+      const latest = useEditorStore.getState().files[fileKey]
+      if (
+        !closingDraft.current() ||
+        !latest ||
+        latest.sessionId !== source?.sessionId ||
+        !useTabStore.getState().tabs.some((tab) => tab.id === tabId && !tab.filePath)
+      )
+        return false
+      if (latest.currentContent !== content || hasPendingEditorChanges(fileKey)) {
+        toast('已保存较早版本，草稿仍有新修改，请再次保存', 'info')
+        return false
+      }
+      useEditorStore.getState().closeFile(fileKey)
+      return true
+    }
+    await refreshLocalHtmlPreview(targetPath)
     // Recheck ownership after creation. A newly registered child can own a path below the current root.
     const info = await window.cclinkStudio.fs
       .resolveLocalFile(targetPath, 'identity')

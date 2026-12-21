@@ -730,7 +730,7 @@ async function mergeLegacyAssets(source: string, target: string): Promise<Legacy
   const rewrites = new Map<string, string>()
   const hashes = new Map<string, string>()
   for (const file of await listAssetEntries(source, true)) {
-    if (basename(file.relativePath) === MANIFEST_FILE_NAME) {
+    if (file.relativePath === MANIFEST_FILE_NAME) {
       // Manifests are rebuilt, not migrated. One Studio did not write is the user's: leave it.
       const hash = await sha256File(file.absolutePath)
       if (await readManifest(file.absolutePath)) hashes.set(file.relativePath, hash)
@@ -756,6 +756,8 @@ async function mergeLegacyAssets(source: string, target: string): Promise<Legacy
       targetPath = join(dir, `${name}-${index}${ext}`)
     }
     rewrites.set(file.relativePath, normalizeRelativePath(relative(target, targetPath)))
+    // A nested manifest is an ordinary attachment, but its original may still belong to another app.
+    if (basename(file.relativePath) === MANIFEST_FILE_NAME) continue
     // Hash the copy, not the source: the source may have changed while it was being copied.
     hashes.set(file.relativePath, await sha256File(targetPath))
   }
@@ -843,7 +845,11 @@ async function listAssetEntries(
         await visit(absolutePath)
         continue
       }
-      if (!entry.isFile() || (!includeManifest && entry.name === MANIFEST_FILE_NAME)) continue
+      if (
+        !entry.isFile() ||
+        (!includeManifest && directory === assetDir && entry.name === MANIFEST_FILE_NAME)
+      )
+        continue
       const fileStat = await stat(absolutePath)
       result.push({
         absolutePath,

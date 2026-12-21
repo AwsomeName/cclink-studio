@@ -11,11 +11,8 @@ import { useFsStore } from '../../../stores/fs-store'
 import { useTabStore } from '../../../stores/tab-store'
 import type { Command } from '../../../stores/command-store'
 import { useToastStore } from '../../../components/common/Toast'
-import {
-  buildHtmlBrowserTabDraft,
-  buildHtmlTextTabDraft,
-  isHtmlFileExtension,
-} from '../../../utils/html-files'
+import { openLocalFile } from '../../local-browse/open-local-path'
+import { isHtmlFileExtension } from '../../../utils/html-files'
 import type { CommandContext, ContextTarget } from '../context-target'
 import { confirmDiaryPathChange } from '../../workspace-open/diary-files'
 import type { MenuContribution } from '../menu-contribution-registry'
@@ -280,9 +277,9 @@ export function createFileContextCommands(): Command[] {
       contextOnly: true,
       category: '文件',
       visible: (context) => isHtml(fileTarget(context)),
-      action: (context) => {
+      action: async (context) => {
         const target = requireFileTarget(context)
-        useTabStore.getState().openTab(buildHtmlBrowserTabDraft(target.path, target.name))
+        await openLocalFile(target.path, { restoreHtmlView: 'browser' })
       },
     },
     {
@@ -291,9 +288,9 @@ export function createFileContextCommands(): Command[] {
       contextOnly: true,
       category: '文件',
       visible: (context) => isHtml(fileTarget(context)),
-      action: (context) => {
+      action: async (context) => {
         const target = requireFileTarget(context)
-        useTabStore.getState().openTab(buildHtmlTextTabDraft(target.path, target.name))
+        await openLocalFile(target.path, { restoreHtmlView: 'editor' })
       },
     },
     {

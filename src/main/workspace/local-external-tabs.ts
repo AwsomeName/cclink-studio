@@ -22,6 +22,14 @@ export interface LocalExternalTabs {
 }
 
 const object = (v: unknown): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v)
+export function hasDirtyLocalFile(section: unknown, canonicalPath: string): boolean {
+  if (!object(section) || !object(section.files)) return false
+  const key = canonicalPath.normalize('NFC')
+  return Object.entries(section.files).some(
+    ([path, file]) => path.normalize('NFC') === key && object(file) && file.dirty === true,
+  )
+}
+
 const external = (tab: unknown) =>
   object(tab) &&
   (tab.localExternal === true || tab.type === 'folder-browser' || tab.tabType === 'folder-browser')

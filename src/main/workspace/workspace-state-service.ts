@@ -1,6 +1,7 @@
 import { diaryYearFolder, diaryMonthFolder, diaryEntryName } from './diary-entry-path'
 import { machineBrowseGuard } from '../fs/machine-browse'
 import {
+  hasDirtyLocalFile,
   mergeLocalSections,
   repartitionNested,
   splitLocalSection,
@@ -69,7 +70,11 @@ import { constants, watchFile, unwatchFile } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { isDeepStrictEqual } from 'node:util'
 import { anyRemoteWorkspaceRefSchema } from '../../shared/ipc/remote-workspace-ref-schema'
-import { sameWorkspaceIdentity, type RemoteWorkspaceRef } from '../../shared/workspace-ref'
+import {
+  sameWorkspaceIdentity,
+  workspaceRefKey,
+  type RemoteWorkspaceRef,
+} from '../../shared/workspace-ref'
 import type {
   DiaryImportPreview,
   DiaryImportResult,
@@ -862,6 +867,48 @@ export class WorkspaceStateService {
   >()
 
   private readonly checkLocalPath = machineBrowseGuard([app.getPath('userData')])
+
+  /** The live renderer guards its own buffers. Check parked drafts without activating
+   * a project, creating project state, or projecting another workspace's content. */
+  async hasInactiveEditorDraft(path: string, ownerKey: string | null): Promise<boolean> {
+    this.assertCentralStateAvailable()
+    const active = workspaceRefKey(this.activeLocalWorkspace.ref)
+    const privateDraft = (key: string | null) =>
+      key !== active &&
+      hasDirtyLocalFile(
+        this.state.localExternalTabs?.[getWorkspaceId(key, ownerKey)]?.editorDrafts,
+        path,
+      )
+    if (privateDraft(null)) return true
+    for (const snapshot of Object.values(this.state.workspaces)) {
+      if ((snapshot.ownerKey ?? null) !== ownerKey || snapshot.workspaceKey === active) continue
+      if (
+        privateDraft(snapshot.workspaceKey) ||
+        hasDirtyLocalFile(snapshot.sections.editorDrafts, path)
+      )
+        return true
+    }
+    for (const row of Object.values(this.state.localWorkspaces)) {
+      const root = row.workspacePath
+      if ((row.ownerKey ?? null) !== ownerKey || root === active) continue
+      if (privateDraft(root)) return true
+      // Project sections can only own paths within their root. External drafts live above.
+      if (
+        row.storage !== 'project' ||
+        !row.projectId ||
+        !path.normalize('NFC').startsWith(root.normalize('NFC').replace(/\/+$/, '') + '/')
+      )
+        continue
+      const stored = await this.readProjectSnapshotWithSource(
+        root,
+        ownerKey,
+        { workspacePath: root, projectId: row.projectId, writable: false },
+        false,
+      )
+      if (hasDirtyLocalFile(stored?.snapshot.sections.editorDrafts, path)) return true
+    }
+    return false
+  }
 
   private restoreLocalTabs(snapshot: WorkspaceStateSnapshot) {
     return mergeLocalSections(

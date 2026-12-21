@@ -1,3 +1,4 @@
+import { useBrowserStore } from '../../stores/browser-store'
 import { isHtmlFilePath } from '../../utils/html-files'
 import {
   useWorkspaceStore,
@@ -115,6 +116,22 @@ export function showLocalOpenFailures(
     }
   }
   useToastStore.getState().show(failures.map(describe).join(' · '), 'error', { actions })
+}
+
+// Invalidate only after a successful write. Opening via Finder remains a pure focus operation.
+export async function refreshLocalHtmlPreview(path: string) {
+  if (!isHtmlFilePath(path)) return
+  const key = workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
+  const preview = findLocalTab(useTabStore.getState().tabs, key, path, undefined, {
+    requiredType: 'browser',
+  })
+  if (preview?.type !== 'browser' || !useBrowserStore.getState().tabs[preview.id]) return
+  try {
+    await window.cclinkStudio.browser.reload(preview.id)
+  } catch (error) {
+    console.warn('[HTML] 刷新预览失败', error)
+    reportError('文件已保存，网页预览刷新失败，请手动刷新')
+  }
 }
 
 export async function openLocalFile(

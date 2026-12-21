@@ -389,3 +389,38 @@ it.each(['work', 'longterm'])(
     expect(useEditorStore.getState().files[path]).toBeUndefined()
   },
 )
+
+it('uses the selected HTML version and refreshes the existing preview only after success', async () => {
+  const path = '/p/first.html'
+  const dest = '/p/second.html'
+  const preview = {
+    ...editorTab('preview', dest),
+    type: 'browser' as const,
+    workspaceRef: { kind: 'local' as const, path: '/p' },
+  }
+  useTabStore.setState({ tabs: [editorTab('a', path), preview] })
+  useEditorStore.setState({ files: { [path]: file('new', true) } })
+  const { useBrowserStore } = await import('../stores/browser-store')
+  useBrowserStore.getState().ensureTab('preview', 'file://' + dest)
+  const reload = vi.fn(async () => {})
+  Object.assign(window.cclinkStudio, { browser: { reload } })
+  const hash = 'a'.repeat(64)
+  showSaveDialog.mockResolvedValue({
+    canceled: false,
+    filePath: dest,
+    markdownTargetHash: hash,
+    saveAsId: 'picked',
+  })
+  saveTextDocument.mockResolvedValueOnce({ status: 'conflict' })
+  expect(await saveEditorAs({ tabId: 'a', filePath: path })).toBe(false)
+  expect(reload).not.toHaveBeenCalled()
+  expect(await saveEditorAs({ tabId: 'a', filePath: path })).toBe(true)
+  expect(saveTextDocument).toHaveBeenCalledWith({
+    filePath: dest,
+    content: 'new',
+    expectedHash: hash,
+    saveAsId: 'picked',
+  })
+  expect(reload).toHaveBeenCalledExactlyOnceWith('preview')
+  useBrowserStore.setState({ tabs: {} })
+})

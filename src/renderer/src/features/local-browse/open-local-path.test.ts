@@ -318,3 +318,38 @@ it('restores the HTML sibling requested by history and only revokes a closed edi
   useTabStore.getState().closeTab(source!)
   expect(releaseExternalWrite).toHaveBeenCalledExactlyOnceWith(path)
 })
+
+it('recovers the original unavailable HTML source alongside a working preview', async () => {
+  const ref = { kind: 'local' as const, path: '/a' }
+  useWorkspaceStore.getState().commitActiveWorkspace(ref)
+  const filePath = '/tmp/sample.html'
+  vi.stubGlobal('window', {
+    cclinkStudio: { fs: { resolveLocalFile: vi.fn(async () => info(filePath)) } },
+  })
+  const preview = await openLocalFile(filePath)
+  useTabStore.setState((state) => ({
+    tabs: [
+      ...state.tabs,
+      {
+        id: 'source',
+        title: 'sample.html',
+        icon: '',
+        type: 'file-preview',
+        filePath,
+        workspaceRef: ref,
+        dirty: true,
+        localExternal: true,
+        localOriginalType: 'editor',
+        localOpenError: 'missing',
+      },
+    ],
+  }))
+  expect(await openLocalFile(filePath, { restoreHtmlView: 'editor' })).toBe('source')
+  expect(useTabStore.getState().getActiveTab()).toMatchObject({
+    type: 'editor',
+    dirty: true,
+    localOpenError: undefined,
+  })
+  expect(await openLocalFile(filePath, { switchToMatchedWorkspace: true })).toBe(preview)
+  expect(useTabStore.getState().tabs).toHaveLength(2)
+})

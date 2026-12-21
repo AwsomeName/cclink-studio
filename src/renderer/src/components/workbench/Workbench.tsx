@@ -677,7 +677,7 @@ export function Workbench({
 
         {current?.localExternal && current.filePath && (
           <LocalFileBar
-            key={current.id}
+            key={`local-file:${current.id}`}
             path={current.filePath}
             matched={current.matchedLocalRoot}
             editable={current.type === 'editor'}

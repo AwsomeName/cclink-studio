@@ -120,7 +120,7 @@ export interface FileAccessContext {
    */
   externalSave?: string
   /** Exact canonical destination of one editor Save As operation. */
-  editorSaveTarget?: { path: string; selectedPath: string }
+  editorSaveTarget?: { path: string; selectedPath: string; expectedHash?: string | null }
   trustedWorkspace?: {
     kind: 'local' | 'remote' | 'global'
     rootPath?: string
@@ -149,6 +149,7 @@ export interface FileServiceOptions {
    * (Studio's own data). Absent: the renderer stays inside projects and picker grants.
    */
   machineBrowse?: { protectedRoots: string[] }
+  hasInactiveEditorDraft?: (path: string) => Promise<boolean>
   /** ADR 0082: asks the user before a save writes outside every project. */
   confirmExternalWrite?: (rendererId: number, path: string) => Promise<'once' | 'session' | false>
 }
@@ -165,6 +166,7 @@ export interface AuthorizedFileSnapshot {
 interface PickerCapability {
   saveAsId?: string
   selectedPath?: string
+  expectedHash?: string | null
   path: string
   kind: 'workspace' | 'file-read' | 'file-write'
   expiresAt: number
@@ -197,6 +199,7 @@ export class FileService {
   private readonly textSaveQueues = new Map<string, Promise<void>>()
   private readonly kicad: KicadCli
   private readonly assertMachineBrowsable?: ReturnType<typeof machineBrowseGuard>
+  private readonly hasInactiveEditorDraft?: FileServiceOptions['hasInactiveEditorDraft']
   private readonly confirmExternalWrite?: FileServiceOptions['confirmExternalWrite']
   private readonly saveCapabilities = new WeakMap<FileAccessContext, PickerCapability>()
   /** Files the user allowed to be saved outside projects until the file tab closes. */
@@ -206,6 +209,7 @@ export class FileService {
   constructor(options: FileServiceOptions) {
     if (options.machineBrowse)
       this.assertMachineBrowsable = machineBrowseGuard(options.machineBrowse.protectedRoots)
+    this.hasInactiveEditorDraft = options.hasInactiveEditorDraft
     this.confirmExternalWrite = options.confirmExternalWrite
     this.assertWorkspaceOrigin = options.assertWorkspaceOrigin
     this.getActiveWorkspace = options.getActiveWorkspace
@@ -428,8 +432,6 @@ export class FileService {
         ? this.findKnownWorkspaceRoot(rendererId, checked, true)
         : null
     const nested = !!nestedOwner && nestedOwner !== activeRoot
-    if (nested && !context?.externalSave)
-      throw Error('OUTSIDE_WORKSPACE: 该文件属于另一个项目，请在所属项目内操作')
     if (intent === 'write' && context?.editorSaveTarget) {
       const { path, selectedPath } = context.editorSaveTarget
       if (checked !== path || resolved !== checked)
@@ -443,6 +445,8 @@ export class FileService {
       context.assertCurrent?.()
       return checked
     }
+    if (nested && !context?.externalSave)
+      throw Error('OUTSIDE_WORKSPACE: 该文件属于另一个项目，请在所属项目内操作')
     if (
       checked &&
       isAbsolute(targetPath) &&
@@ -1518,6 +1522,10 @@ export class FileService {
   ): Promise<FsSaveTextDocumentResult> {
     assertNotAltiumText(input.filePath)
     const callerContext = this.accessContexts.getStore()
+    // The picker observed this version. Neither a force flag nor a stale caller can replace it.
+    const selected = callerContext?.editorSaveTarget
+    if (selected?.expectedHash !== undefined)
+      input = { ...input, force: false, expectedHash: selected.expectedHash }
     const initialSafe = await this.validatePath(input.filePath, 'write')
     const initialDiskPath = await this.authorizedWriteTarget(initialSafe)
     const queueKey = saveTargetQueueKey(initialDiskPath)
@@ -1778,7 +1786,11 @@ export class FileService {
     const filePath = await this.assertMachineBrowsable(path)
     const markdownTargetHash = await this.withAccess(
       { rendererId, editorSaveTarget: { path: filePath, selectedPath: path } },
-      () => this.selectedTargetHash(filePath),
+      async () => {
+        const target = await this.validatePath(filePath, 'write')
+        await this.assertNoParkedDraft(target)
+        return (await readTextDocumentIfExists(target))?.hash ?? null
+      },
     )
     const saveAsId = randomUUID()
     this.getLivePickerCapabilities(rendererId).push({
@@ -1786,13 +1798,23 @@ export class FileService {
       path: filePath,
       saveAsId,
       selectedPath: path,
+      expectedHash: markdownTargetHash,
       remainingUses: 1,
       expiresAt: this.now() + FILE_PICKER_CAPABILITY_TTL_MS,
     })
     return { filePath, saveAsId, markdownTargetHash }
   }
 
-  private withEditorSaveAs<T>(saveAsId: string | undefined, path: string, operation: () => T): T {
+  private async assertNoParkedDraft(path: string) {
+    if (await this.hasInactiveEditorDraft?.(path))
+      throw Error('目标文件在另一个工作空间有未保存的修改，请先保存它或换个文件名')
+  }
+
+  private async withEditorSaveAs<T>(
+    saveAsId: string | undefined,
+    path: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
     if (!saveAsId) return operation()
     const context = this.accessContexts.getStore()
     if (
@@ -1807,8 +1829,17 @@ export class FileService {
     const index = grants.findIndex((item) => item.saveAsId === saveAsId && item.path === path)
     if (index < 0) throw Error('另存为目标或授权已变化，请重新选择')
     const [selection] = grants.splice(index, 1)
+    await this.assertNoParkedDraft(path)
+    context.assertCurrent?.()
     return this.withAccess(
-      { ...context, editorSaveTarget: { path, selectedPath: selection!.selectedPath ?? path } },
+      {
+        ...context,
+        editorSaveTarget: {
+          path,
+          selectedPath: selection!.selectedPath ?? path,
+          expectedHash: selection!.expectedHash,
+        },
+      },
       operation,
     )
   }
@@ -1838,8 +1869,13 @@ export class FileService {
     const targetPath = await this.validatePath(input.targetPath, 'write')
     if (!isMarkdownDocumentPath(targetPath)) throw new Error('目标必须是 Markdown 文件')
     const original = await readTextDocumentIfExists(targetPath)
+    const selected = this.accessContexts.getStore()?.editorSaveTarget
     const expectedHash =
-      input.expectedHash === undefined ? (original?.hash ?? null) : input.expectedHash
+      selected?.expectedHash !== undefined
+        ? selected.expectedHash
+        : input.expectedHash === undefined
+          ? (original?.hash ?? null)
+          : input.expectedHash
     if ((original?.hash ?? null) !== expectedHash) throw new Error('另存为的目标已变化，请重新选择')
     return this.markdownDocuments.saveAs({
       sourcePath,

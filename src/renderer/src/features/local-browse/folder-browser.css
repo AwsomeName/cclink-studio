@@ -242,3 +242,31 @@
 .folder-browser-icons .folder-browser-empty {
   grid-column: 1 / -1;
 }
+
+.workbench-content .local-file-recovery {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  box-sizing: border-box;
+  justify-content: safe center;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.local-file-recovery > * {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.local-file-recovery label {
+  width: min(100%, 560px);
+}
+.local-file-recovery textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  max-height: 28vh;
+  margin-top: 6px;
+}
+.local-file-recovery .folder-browser-actions {
+  flex-wrap: wrap;
+  justify-content: center;
+}

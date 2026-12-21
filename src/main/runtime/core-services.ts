@@ -430,6 +430,11 @@ export async function bootstrapMainProcessServices(
     linkedDirectoryGrantsPath: join(app.getPath('userData'), 'linked-directory-grants.json'),
     // ADR 0082: the workbench browses the whole local disk, except Studio's own data.
     machineBrowse: { protectedRoots: [app.getPath('userData')] },
+    hasInactiveEditorDraft: async (path) => {
+      const identity = await runtime.localIdentityService?.ensureIdentity()
+      if (!identity || !runtime.workspaceStateService) throw Error('无法核验本机用户的草稿')
+      return runtime.workspaceStateService.hasInactiveEditorDraft(path, 'local:' + identity.localId)
+    },
     confirmExternalWrite: async (_rendererId, path) => {
       const window = runtime.mainWindow
       if (!window || window.isDestroyed()) return false

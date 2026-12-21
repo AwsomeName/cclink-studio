@@ -412,3 +412,84 @@ it.each([true, false])(
     }
   },
 )
+
+it.each(['txt', 'html', 'md'])(
+  'pins the chosen %s version including a missing destination',
+  async (ext) => {
+    const fs = service()
+    for (const present of [true, false]) {
+      const filePath = join(outside, (present ? 'old.' : 'new.') + ext)
+      if (present) await writeFile(filePath, 'OLD')
+      const { saveAsId, markdownTargetHash } = await fs.captureEditorSaveTarget(7, filePath)
+      if (present) expect(markdownTargetHash).toBeTruthy()
+      else expect(markdownTargetHash).toBeNull()
+      await writeFile(filePath, 'NEWER')
+      const save = () =>
+        fs.withAccess({ rendererId: 7 }, () =>
+          fs.saveTextDocument({ saveAsId, filePath, content: 'COPY', force: true }),
+        )
+      await expect(save()).resolves.toMatchObject({ status: 'conflict' })
+      await expect(save()).rejects.toThrow('授权')
+      expect(await readFile(filePath, 'utf8')).toBe('NEWER')
+    }
+  },
+)
+
+it('rechecks a parked draft when the picker grant is redeemed', async () => {
+  const hasInactiveEditorDraft = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
+  const fs = new FileService({
+    getActiveWorkspace: () => workspace,
+    machineBrowse: { protectedRoots: [studioData] },
+    hasInactiveEditorDraft,
+  })
+  const filePath = join(outside, 'note.md')
+  const { saveAsId } = await fs.captureEditorSaveTarget(7, filePath)
+  await expect(
+    fs.withAccess({ rendererId: 7 }, () =>
+      fs.saveMarkdownDocumentAs({ targetPath: filePath, content: 'COPY', saveAsId }),
+    ),
+  ).rejects.toThrow('未保存')
+  expect(await readFile(filePath, 'utf8')).toBe('# note')
+})
+
+it('allows exactly one selected destination in a registered child without granting normal access', async () => {
+  const child = join(workspace, 'nested')
+  await mkdir(child)
+  const fs = new FileService({
+    getActiveWorkspace: () => workspace,
+    listRegisteredWorkspaces: () => [workspace, child],
+    machineBrowse: { protectedRoots: [studioData] },
+  })
+  const targetPath = join(child, 'new.md')
+  const { saveAsId } = await fs.captureEditorSaveTarget(7, targetPath)
+  await fs.withAccess({ rendererId: 7 }, () =>
+    fs.saveMarkdownDocumentAs({ targetPath, saveAsId, content: 'copy' }),
+  )
+  await expect(
+    fs.withAccess({ rendererId: 7 }, () => fs.writeFile(targetPath, 'ordinary')),
+  ).rejects.toThrow('OUTSIDE_WORKSPACE')
+  expect(await readFile(targetPath, 'utf8')).toBe('copy')
+})
+
+it.each(['note.assets', '.assets/note'])(
+  'copies a nested manifest.json in %s as an ordinary attachment',
+  async (dir) => {
+    const files = service()
+    const path = join(outside, dir, 'data')
+    await mkdir(path, { recursive: true })
+    await writeFile(join(path, 'manifest.json'), 'user data')
+    const targetPath = join(workspace, 'clone.md')
+    await files.withAccess({ rendererId: 7 }, () =>
+      files.saveMarkdownDocumentAs({
+        sourcePath: join(outside, 'note.md'),
+        targetPath,
+        content: '[data](' + dir + '/data/manifest.json)',
+      }),
+    )
+    expect(await readFile(targetPath, 'utf8')).toContain('clone.assets/data/manifest.json')
+    expect(await readFile(join(workspace, 'clone.assets', 'data', 'manifest.json'), 'utf8')).toBe(
+      'user data',
+    )
+    expect(await readFile(join(path, 'manifest.json'), 'utf8')).toBe('user data')
+  },
+)
