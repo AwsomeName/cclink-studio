@@ -44,6 +44,26 @@ try {
   await nav.getByText('暂无其他计划').waitFor()
   assert.equal(await plans.locator('.diary-plan-modes').count(), 0)
   assert.equal(await sidebar.locator('.activity-calendar[open]').count(), 0)
+  const dock = sidebar.locator('#project-sessions')
+  const heading = dock.locator('.dock-heading')
+  const collapsed = (await heading.getAttribute('aria-expanded')) === 'false'
+  if (collapsed) await heading.click()
+  const resize = sidebar.getByRole('separator', { name: '调整会话分区高度' })
+  await resize.waitFor()
+  // Start on the visible top border, not the center of the invisible resize target.
+  for (const delta of [-32, 32]) {
+    const { x, y, width, height } = await dock.boundingBox()
+    const left = x + Math.round(width * 0.7)
+    await page.mouse.move(left, y)
+    await page.mouse.down()
+    await page.mouse.move(left, y + delta, { steps: 4 })
+    await page.mouse.up()
+    const after = await dock.boundingBox()
+    assert.equal(after.height, height - delta, '拖动项目会话上边线调整高度')
+    assert.equal(after.y, y + delta, '分隔线跟随鼠标')
+  }
+  if (collapsed) await heading.click()
+  console.log('PASS resizing project sessions on the plan sidebar border')
   await plans.getByRole('button', { name: '空白计划' }).click()
   const editor = plans.locator('.tiptap[contenteditable=true]')
   await editor.click()

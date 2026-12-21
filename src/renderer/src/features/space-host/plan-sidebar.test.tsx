@@ -2,7 +2,48 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { DiaryPlanSidebar, PlanSidebarProvider, PlanSidebarSlot } from './plan-sidebar'
+import {
+  DiaryPlanSidebar,
+  PlanSidebarProvider,
+  PlanSidebarSlot,
+  useHasPlanSidebar,
+} from './plan-sidebar'
+
+it('only makes a populated plan slot in the active workspace resizable', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  function Probe({ workspace }: { workspace: string }) {
+    return useHasPlanSidebar(workspace) ? <hr /> : null
+  }
+  const render = async (workspace: string, populated: boolean) => {
+    await act(async () => {
+      root.render(
+        <PlanSidebarProvider>
+          <PlanSidebarSlot workspace="/a" />
+          <Probe workspace={workspace} />
+          {populated && (
+            <DiaryPlanSidebar workspace="/a">
+              <nav />
+            </DiaryPlanSidebar>
+          )}
+        </PlanSidebarProvider>,
+      )
+    })
+    return Boolean(host.querySelector('hr'))
+  }
+  try {
+    expect(await render('/a', false)).toBe(false)
+    expect(await render('/a', true)).toBe(true)
+    expect(await render('/b', true)).toBe(false)
+    expect(await render('/a', true)).toBe(true)
+    expect(await render('/a', false)).toBe(false)
+  } finally {
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
 
 it('only portals into the matching visible workspace and cleans up on hide and switch', () => {
   vi.stubGlobal('React', React)

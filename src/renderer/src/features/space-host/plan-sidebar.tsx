@@ -1,4 +1,11 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 import { createPortal } from 'react-dom'
 
 // Only the reviewed renderer can mount a portal. Guest code has its own local layout.
@@ -17,6 +24,26 @@ export function PlanSidebarProvider({ children }: { children: ReactNode }) {
 
 export function usePlanSidebarTarget() {
   return useContext(PlanTarget)
+}
+
+// An isolated plan page keeps its navigation inside the guest and leaves the slot empty.
+export function useHasPlanSidebar(workspace: string | undefined) {
+  const target = usePlanSidebarTarget()
+  const slot = target && target.workspace === workspace ? target.node : null
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      if (!slot) return () => {}
+      const observer = new MutationObserver(notify)
+      observer.observe(slot, { childList: true })
+      return () => observer.disconnect()
+    },
+    [slot],
+  )
+  return useSyncExternalStore(
+    subscribe,
+    () => Boolean(slot?.childElementCount),
+    () => false,
+  )
 }
 
 export function PlanSidebarSlot({ workspace }: { workspace: string }) {

@@ -64,7 +64,11 @@ import { CclinkAccountEntry } from './features/cclink-remote/CclinkAccountEntry'
 import { BotTopbarActions, showBotList } from './features/owner/bot-topbar-actions'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
 import { HubAgent } from './features/project-hub/HubAgent'
-import { PlanSidebarProvider, usePlanSidebarTarget } from './features/space-host/plan-sidebar'
+import {
+  PlanSidebarProvider,
+  useHasPlanSidebar,
+  usePlanSidebarTarget,
+} from './features/space-host/plan-sidebar'
 import { HubProvider, useHub } from './features/project-hub/hub-context'
 import { HubTools, HubSidebarContent } from './features/project-hub/ProjectHub'
 import {
@@ -109,6 +113,8 @@ function WorkspaceSidebar({
   const hubSource = inHub ? source : undefined
   const subPanel = !isProjectNavPanel(panel)
   const hasPanel = inHub || subPanel
+  // Plan navigation shares the sidebar height from inside the activity bar.
+  const hasPlanSidebar = useHasPlanSidebar(workspace.kind === 'local' ? workspace.path : undefined)
   const settingsActive = inHub ? sourcesPath === path : projectSettingsActive
   return (
     <>
@@ -146,7 +152,7 @@ function WorkspaceSidebar({
           key={JSON.stringify([workspaceRefKey(workspace), hubSource])}
           workspace={workspace}
           hubSource={hubSource}
-          hasPanel={hasPanel}
+          hasPanel={hasPanel || hasPlanSidebar}
           defaultExpanded={!diary || hasPanel}
           revealChatLayout={revealChatLayout}
         />

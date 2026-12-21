@@ -339,7 +339,7 @@ export function ProjectSessionsDock({
             if (e.button !== 0 || !section.current || !section.current.parentElement) return
             e.preventDefault()
             const actual = section.current.offsetHeight
-            const upper = section.current.parentElement.querySelector('.activity-panel')
+            const upper = e.currentTarget.previousElementSibling
             drag.current = {
               y: e.clientY,
               height: actual,
