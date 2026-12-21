@@ -96,6 +96,8 @@ export function TabCreateMenu({
 
   const browserAvailability = resolveCommandAvailability(commands, 'browser.newTab')
   const markdownAvailability = resolveCommandAvailability(commands, 'editor.newMarkdown')
+  // The registered terminal command depends on the current device probe.
+  useWorkspaceStore((state) => state.remoteStatus)
   const terminalAvailability = resolveCommandAvailability(commands, 'terminal.newTab')
   const desktopAvailability = resolveCommandAvailability(commands, 'desktop.newTab')
   const reopenAvailability = resolveCommandAvailability(commands, 'workbench.reopenClosedTab')

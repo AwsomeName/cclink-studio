@@ -1,4 +1,5 @@
 export { WorkspaceCreationForm } from './WorkspaceCreationForm'
+import { workspaceRefLabel } from '@shared/workspace-ref'
 import { ProjectAppControls } from '../personal-app/ProjectAppControls'
 import { useProjectSyncPath } from '../project-sync/ProjectSyncCard'
 import { ProjectSyncSettings } from '../project-sync/ProjectSyncSettings'
@@ -81,7 +82,20 @@ export function WorkspaceSettingsForm(): React.ReactElement {
     setError('')
     setNotice('')
   }, [snapshot])
-  if (ref.kind !== 'local') return <p>当前项目设置仅支持本地目录；远程文件、会话与终端仍可使用。</p>
+  const syncSection = (ref.kind === 'remote' ||
+    (ref.kind === 'local' && syncPath === ref.path)) && (
+    <section className="workspace-settings-group" aria-label="Git 同步设置">
+      <ProjectSyncSettings path={syncPath} />
+    </section>
+  )
+  if (ref.kind === 'global') return <p>请先打开项目。</p>
+  if (ref.kind === 'remote')
+    return (
+      <section className="workspace-settings-form" aria-label="当前项目设置">
+        <h2>项目设置 · {workspaceRefLabel(ref)}</h2>
+        {syncSection}
+      </section>
+    )
   const isPersonal = ref.path === personalPath
   if (!draft || !snapshot) return <p role="status">正在读取项目设置…</p>
   const save = async (): Promise<void> => {
@@ -283,11 +297,7 @@ export function WorkspaceSettingsForm(): React.ReactElement {
           </button>
         </div>
       </section>
-      {syncPath === ref.path && (
-        <section className="workspace-settings-group" aria-label="Git 同步设置">
-          <ProjectSyncSettings path={ref.path} />
-        </section>
-      )}
+      {syncSection}
       <section className="workspace-settings-group" aria-label="提醒计划">
         <ReminderPanel key={ref.path} project={ref.path} />
       </section>

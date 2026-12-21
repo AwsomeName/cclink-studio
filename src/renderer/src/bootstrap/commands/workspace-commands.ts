@@ -11,6 +11,10 @@ import { openPersonalSpace } from '../../features/workspace-open/fixed-spaces-st
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 
+function hasWorkspace() {
+  return useWorkspaceStore.getState().activeWorkspaceRef.kind !== 'global'
+}
+
 export function createWorkspaceCommands(): Command[] {
   return [
     ...(['production', 'longterm'] as const).map((panel) => ({
@@ -54,7 +58,7 @@ export function createWorkspaceCommands(): Command[] {
       id: 'workspace.settings',
       label: '项目设置',
       category: '工作空间',
-      enabled: () => useWorkspaceStore.getState().activeWorkspaceRef.kind === 'local',
+      enabled: hasWorkspace,
       action: () => {
         showWorkspaceHome(useWorkspaceStore.getState().activeWorkspaceRef, 'user', 'workspace')
       },
@@ -62,10 +66,10 @@ export function createWorkspaceCommands(): Command[] {
     {
       id: 'workspace.progress',
       label: '打开项目进度',
+      enabled: hasWorkspace,
       category: '工作空间',
       action: () => {
         const ref = useWorkspaceStore.getState().activeWorkspaceRef
-        if (ref.kind !== 'local') return
         showWorkspaceHome(ref, 'user', 'progress')
       },
     },

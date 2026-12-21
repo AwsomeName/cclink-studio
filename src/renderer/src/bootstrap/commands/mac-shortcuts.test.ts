@@ -13,6 +13,7 @@ import {
 } from '../../features/shortcuts/keybinding-resolver'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
+import { setWorkspaceStateRef } from '../../utils/workspace-state'
 import { createTabCommands } from './tab-commands'
 import { createAgentCommands } from './agent-commands'
 import { createMarkdownCommands } from './markdown-commands'
@@ -22,7 +23,7 @@ import { createWindowCommands } from './window-commands'
 import { createViewCommands } from './view-commands'
 import { createBrowserCommands } from './browser-commands'
 import { createSettingsCommands } from './settings-commands'
-import { newTerminal } from './terminal-navigation'
+import { newTerminal, terminalAvailability } from './terminal-navigation'
 
 function registry(standard = true) {
   vi.stubGlobal('navigator', { platform: 'MacIntel' })
@@ -101,20 +102,74 @@ it('reserves system keys and preserves explicit overrides without rewriting them
 it('does not open a local terminal on a disconnected or unsupported remote workspace', async () => {
   const previous = useWorkspaceStore.getState()
   const tabs = useTabStore.getState().tabs
+  const remote = { endpointId: 'host-1', workspaceId: 'ws-1', path: '/remote/repo' }
+  const ref = remoteWorkspaceRef(remote, 'cclink')
+  const online = {
+    ref,
+    state: 'online',
+    compatibility: 'compatible',
+    capabilities: { shell: { pty: true } },
+  }
   const getStatus = vi
     .fn()
-    .mockResolvedValueOnce({ state: 'offline' })
-    .mockResolvedValueOnce({ state: 'online', capabilities: { shell: { pty: false } } })
+    .mockResolvedValueOnce({ ...online, state: 'offline' })
+    .mockResolvedValueOnce({ ...online, capabilities: { shell: { pty: false } } })
+    .mockResolvedValueOnce({ ...online, compatibility: 'upgrade-required' })
+    .mockResolvedValueOnce({ ...online, ref: { ...ref, endpointId: 'other-host' } })
+    .mockRejectedValueOnce(new Error('disconnected'))
   vi.stubGlobal('window', { cclinkStudio: { remote: { getStatus } } })
   try {
-    const remote = { endpointId: 'host-1', workspaceId: 'ws-1', path: '/remote/repo' }
     useWorkspaceStore.setState({ activeWorkspaceRef: remoteWorkspaceRef(remote, 'codexhost') })
     await expect(newTerminal()).rejects.toThrow('CodexHost')
-    useWorkspaceStore.setState({ activeWorkspaceRef: remoteWorkspaceRef(remote, 'cclink') })
-    await expect(newTerminal()).rejects.toThrow('未在线')
-    await expect(newTerminal()).rejects.toThrow('PTY')
+    expect(getStatus).not.toHaveBeenCalled()
+    useWorkspaceStore.setState({ activeWorkspaceRef: ref })
+    for (const message of ['未在线', 'PTY', '版本不兼容', '无法确认', '无法确认']) {
+      await expect(newTerminal()).rejects.toThrow(message)
+      expect(terminalAvailability()).toMatchObject({
+        enabled: false,
+        reason: expect.stringContaining(message),
+      })
+    }
     expect(useTabStore.getState().tabs).toBe(tabs)
   } finally {
+    useWorkspaceStore.setState(previous)
+  }
+})
+
+it('opens a PTY only for the confirmed remote project, discarding a probe after switching', async () => {
+  const previous = useWorkspaceStore.getState()
+  const tabs = useTabStore.getState()
+  const ref = remoteWorkspaceRef({ endpointId: 'host-1', workspaceId: 'ws-1', path: '/repo' })
+  const getStatus = vi.fn().mockResolvedValue({
+    ref,
+    state: 'online',
+    compatibility: 'compatible',
+    capabilities: { shell: { pty: true } },
+  })
+  const recordLifecycleEvent = vi.fn().mockResolvedValue({ success: true })
+  vi.stubGlobal('window', {
+    cclinkStudio: { remote: { getStatus }, terminal: { recordLifecycleEvent } },
+  })
+  try {
+    useTabStore.setState(useTabStore.getInitialState(), true)
+    previous.commitActiveWorkspace(ref)
+    const pending = newTerminal()
+    previous.commitActiveWorkspace({ kind: 'local', path: ref.path })
+    await expect(pending).rejects.toThrow('已切换项目')
+    expect(useTabStore.getState().tabs).toHaveLength(0)
+    previous.commitActiveWorkspace(ref)
+    await newTerminal()
+    expect(terminalAvailability()).toBe(true)
+    expect(useTabStore.getState().tabs).toHaveLength(1)
+    expect(useTabStore.getState().getActiveTab()?.terminal?.runtime).toMatchObject({
+      location: 'remote',
+      workspaceRef: ref,
+      cwd: ref.path,
+      endpointId: ref.endpointId,
+    })
+  } finally {
+    useTabStore.setState(tabs, true)
+    setWorkspaceStateRef(previous.activeWorkspaceRef)
     useWorkspaceStore.setState(previous)
   }
 })

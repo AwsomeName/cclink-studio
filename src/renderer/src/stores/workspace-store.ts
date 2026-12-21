@@ -1,3 +1,5 @@
+import type { RemoteStatus } from '@shared/remote-protocol'
+import { sameRemoteWorkspace } from '@shared/remote-file-path'
 import { create } from 'zustand'
 import type { WorkspaceSettingsSnapshot } from '@shared/workspace-settings'
 import type { WorkspaceRef } from '../../../shared/workspace-ref'
@@ -18,12 +20,44 @@ interface WorkspaceState {
   activeWorkspaceRef: WorkspaceRef
   settingsSnapshot: WorkspaceSettingsSnapshot | null
   refreshSettings: () => Promise<void>
+  remoteStatus: Pick<RemoteStatus, 'state' | 'capabilities' | 'compatibility'> | null | undefined
+  refreshRemoteStatus: () => Promise<void>
+  homeRevision: number
+  homeDrafting: boolean
+  refreshing: boolean
   generation: number
   commitActiveWorkspace: (ref: WorkspaceRef) => void
 }
 
+let statusRequest = 0
+
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   activeWorkspaceRef: globalWorkspaceRef(),
+  remoteStatus: undefined,
+  refreshRemoteStatus: async () => {
+    const { activeWorkspaceRef: ref, generation } = get()
+    if (ref.kind !== 'remote') return
+    const request = ++statusRequest
+    set({ remoteStatus: undefined })
+    try {
+      const status = await window.cclinkStudio.remote.getStatus(ref)
+      if (get().generation === generation && request === statusRequest)
+        set({
+          remoteStatus: sameRemoteWorkspace(status.ref, ref)
+            ? {
+                state: status.state,
+                capabilities: status.capabilities,
+                compatibility: status.compatibility,
+              }
+            : null,
+        })
+    } catch {
+      if (get().generation === generation && request === statusRequest) set({ remoteStatus: null })
+    }
+  },
+  homeRevision: 0,
+  homeDrafting: false,
+  refreshing: false,
   generation: 0,
   settingsSnapshot: null,
   refreshSettings: async () => {
@@ -50,7 +84,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     setWorkspaceStateRef(ref)
     set((state) => ({
       activeWorkspaceRef: ref,
+      remoteStatus: undefined,
       generation: state.generation + 1,
+      homeRevision: 0,
+      homeDrafting: false,
+      refreshing: false,
       settingsSnapshot: null,
     }))
     void get().refreshSettings()

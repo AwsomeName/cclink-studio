@@ -1,3 +1,4 @@
+import { useTerminalReason } from './project-tools'
 import { useEffect, useRef, useState } from 'react'
 import { studioHomeFile } from '@shared/studio-home'
 import type { LocalWorkspaceRef, RemoteWorkspaceRef } from '@shared/workspace-ref'
@@ -212,6 +213,7 @@ export function HomeActions({
   onLegacy,
 }: Pick<Props, 'workspace' | 'electronics' | 'onLegacy'>) {
   const local = workspace.kind === 'local'
+  const terminalReason = useTerminalReason()
   const [notice, setNotice] = useState('')
   const execute = (id: string) =>
     void useCommandStore
@@ -226,10 +228,8 @@ export function HomeActions({
           <button onClick={() => useUIStore.getState().showPanel('production')}>生产检查</button>
         )}
         <button onClick={() => execute('agent.newConversation')}>新建会话</button>
-        {(local || workspace.transport === 'cclink') && (
-          <button onClick={() => execute('terminal.newTab')}>终端</button>
-        )}
-        {local && <button onClick={() => execute('workspace.progress')}>项目进度</button>}
+        {!terminalReason && <button onClick={() => execute('terminal.newTab')}>终端</button>}
+        <button onClick={() => execute('workspace.progress')}>项目进度</button>
         <button onClick={onLegacy}>{local ? '项目记忆与原说明' : '原项目说明'}</button>
         <button onClick={() => showWorkspaceHome(workspace, 'user', 'workspace')}>项目设置</button>
       </footer>

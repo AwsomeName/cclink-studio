@@ -1,3 +1,4 @@
+import { useTerminalReason } from './project-tools'
 import { WorkspaceMemory } from './WorkspaceMemory'
 import { useMemory } from './use-workspace-memory'
 import logo from '../../../../../resources/icon.png'
@@ -107,6 +108,7 @@ export function WorkspaceBriefHome({
   electronics: boolean
   settingsError?: string
 }) {
+  const terminalReason = useTerminalReason()
   const memoryPaths = useMemory((s) => (s.root === workspace.path ? s.data?.paths : undefined))
   const key = workspaceRefKey(workspace)!
   const [snapshot, setSnapshot] = useState<WorkspaceBriefSnapshot | null>(null)
@@ -592,12 +594,12 @@ export function WorkspaceBriefHome({
             <button onClick={() => useUIStore.getState().showPanel('production')}>生产检查</button>
           )}
           <button onClick={() => execute('agent.newConversation')}>新建会话</button>
-          {(local || workspace.transport === 'cclink') && (
+          {!terminalReason && (
             <button onClick={() => execute('terminal.newTab')}>
               {local ? '终端' : '远程终端'}
             </button>
           )}
-          {local && <button onClick={() => execute('workspace.progress')}>项目进度</button>}
+          <button onClick={() => execute('workspace.progress')}>项目进度</button>
           {memory && !filled && <button onClick={edit}>写说明</button>}
         </nav>
       )}

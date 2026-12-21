@@ -1,0 +1,755 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>远程项目 · 侧栏与同步</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --line: #36383a;
+      --muted: #a3a7ac;
+      --blue: #60bbff;
+      --green: #51d1b2;
+      --gold: #edbd6b;
+    }
+    body {
+      margin: 0;
+      background: #1f1f1f;
+      color: #ddd;
+      font:
+        13px/1.65 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    button,
+    select,
+    input {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+      background: transparent;
+      border: none;
+      border-radius: 5px;
+      padding: 6px 10px;
+    }
+    button:hover,
+    button.selected {
+      background: #323538;
+      color: white;
+    }
+    button:focus-visible,
+    select:focus-visible,
+    input:focus-visible {
+      outline: 2px solid var(--blue);
+    }
+    select,
+    input:not([type='checkbox']) {
+      background: #24272a;
+      border: 1px solid #484d52;
+      padding: 4px 9px;
+      max-width: 100%;
+    }
+    input:not([type='checkbox']) {
+      width: 100%;
+      cursor: text;
+    }
+    header,
+    .row,
+    footer,
+    .top,
+    .demo,
+    nav,
+    .actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .demo {
+      padding: 8px 14px;
+      background: #141719;
+      border-bottom: 1px solid var(--line);
+    }
+    .demo strong {
+      color: var(--green);
+      font-size: 12px;
+      letter-spacing: 1px;
+    }
+    .grow {
+      flex: 1;
+    }
+    .top {
+      background: #202327;
+      padding: 5px 12px;
+      border-bottom: 1px solid #141618;
+      color: var(--muted);
+    }
+    .tab {
+      padding: 4px 14px;
+      box-shadow: inset 0 -2px #1499fc;
+      background: #30343a;
+      color: #eee;
+      border-radius: 5px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 274px minmax(0, 1fr);
+      flex: 1;
+      min-height: 0;
+    }
+    aside {
+      background: #181818;
+      border-right: 1px solid #111;
+      overflow: auto;
+    }
+    nav {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 3px;
+      padding: 5px;
+      border-bottom: 1px solid var(--line);
+    }
+    nav button {
+      display: grid;
+      place-items: center;
+      padding: 6px 0 3px;
+      color: #b0b3b6;
+      font-size: 12px;
+      gap: 2px;
+      position: relative;
+    }
+    nav button.selected:before {
+      content: '';
+      position: absolute;
+      left: 0;
+      height: 22px;
+      width: 3px;
+      background: #199be7;
+      border-radius: 4px;
+    }
+    nav button.selected {
+      background: #27353f;
+    }
+    nav button[data-do='同步']:after {
+      content: '';
+      position: absolute;
+      right: 7px;
+      top: 5px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--gold);
+    }
+    nav button.done[data-do='同步']:after {
+      background: var(--green);
+    }
+    svg {
+      width: 18px;
+      height: 18px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.65;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+    }
+    #sessions {
+      padding: 10px;
+    }
+    #sessions button {
+      display: block;
+      margin-top: 6px;
+      text-align: left;
+      width: 100%;
+    }
+    article {
+      overflow: auto;
+      min-width: 0;
+    }
+    header {
+      border-bottom: 1px solid var(--line);
+      padding: 8px 14px;
+      color: var(--muted);
+    }
+    header button,
+    .outline,
+    .actions button {
+      border: 1px solid #474a4e;
+      padding: 4px 10px;
+      color: #eee;
+    }
+    section {
+      max-width: 860px;
+      margin: auto;
+      padding: clamp(16px, 3.5vw, 44px);
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0 0 10px;
+    }
+    h1 {
+      font-size: 25px;
+      color: #efefef;
+    }
+    h2 {
+      font-size: 19px;
+    }
+    h3 {
+      font-size: 15px;
+    }
+    small,
+    .muted {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .blue,
+    .link {
+      color: var(--blue);
+    }
+    .good {
+      color: var(--green);
+    }
+    .warn {
+      color: var(--gold);
+    }
+    .tag {
+      font-size: 12px;
+      background: #1b433a;
+      color: var(--green);
+      padding: 3px 8px;
+      vertical-align: middle;
+      border-radius: 4px;
+    }
+    .box {
+      border: 1px solid #414141;
+      border-radius: 9px;
+      background: #262626;
+      padding: 18px;
+      margin: 18px 0;
+    }
+    .line {
+      display: flex;
+      gap: 15px;
+      padding: 10px 0;
+      align-items: baseline;
+      border-bottom: 1px solid var(--line);
+    }
+    .line span:first-child {
+      color: var(--muted);
+      min-width: 72px;
+    }
+    .line span:last-child {
+      overflow-wrap: anywhere;
+    }
+    .mark {
+      border-left: 2px solid #098dff;
+      background: #252c33;
+      padding: 10px 14px;
+      margin: 14px 0;
+    }
+    .actions {
+      margin-top: 18px;
+      justify-content: flex-end;
+    }
+    button.primary {
+      background: #0875c1;
+      border: 1px solid #1986cc;
+      color: white;
+    }
+    button.primary:hover {
+      background: #1288d8;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    footer {
+      background: #007acb;
+      color: #fff;
+      padding: 0 8px;
+      gap: 0;
+      font-size: 12px;
+    }
+    footer button {
+      padding: 3px 9px;
+      border-radius: 0;
+    }
+    footer button:hover {
+      background: #ffffff20;
+    }
+    dialog {
+      background: #252628;
+      color: #eee;
+      border: 1px solid #47494c;
+      box-shadow: 0 20px 60px #0008;
+      border-radius: 10px;
+      padding: 22px;
+      width: min(462px, 94vw);
+      max-height: 88dvh;
+      overflow: auto;
+    }
+    dialog::backdrop {
+      background: #090a0c73;
+    }
+    dialog .row {
+      margin-bottom: 10px;
+    }
+    dialog .row h2 {
+      margin: 0;
+    }
+    dialog h3 {
+      margin-top: 14px;
+    }
+    dialog p {
+      color: #c5c9cd;
+    }
+    details {
+      margin: 10px 0;
+    }
+    summary {
+      cursor: pointer;
+    }
+    pre {
+      white-space: pre-wrap;
+      background: #191b1c;
+      padding: 10px;
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+    #notice {
+      font-size: 12px;
+      color: var(--green);
+      padding-left: 12px;
+    }
+    @media (max-width: 700px) {
+      main {
+        display: flex;
+        flex-direction: column;
+      }
+      aside {
+        flex: none;
+      }
+      #sessions,
+      .top,
+      .extra {
+        display: none;
+      }
+      nav {
+        grid-template-columns: repeat(6, 1fr);
+      }
+      nav button {
+        display: flex;
+        justify-content: center;
+        padding: 6px 0;
+      }
+      nav svg {
+        width: 14px;
+      }
+      nav button[data-do='同步']:after {
+        right: 1px;
+      }
+      header {
+        padding: 6px;
+      }
+      header button {
+        font-size: 12px;
+        padding: 4px 7px;
+      }
+      .demo {
+        gap: 5px;
+      }
+      .demo select {
+        flex: 1;
+        min-width: 0;
+      }
+    }
+  </style>
+  <div class="demo">
+    <strong>交互原型</strong><span class="extra muted" id="scope"></span
+    ><span class="grow extra"></span>
+    <select id="scene" aria-label="演示场景">
+      <optgroup label="拟议能力 · 设备支持 Git">
+        <option value="up">未设置上游</option>
+        <option value="empty">未初始化 Git</option>
+        <option value="pull">上游有更新</option>
+        <option value="conflict">存在冲突</option>
+      </optgroup>
+      <optgroup label="现有能力下的入口方案">
+        <option value="pty">CCLink · 有远程终端</option>
+        <option value="host">CodexHost · 只读文件</option>
+        <option value="offline">设备离线</option>
+      </optgroup>
+    </select>
+    <button data-do="重置">重置</button>
+  </div>
+  <div class="top">
+    ▥　⌂　 ⁝　 <span class="tab">▣　cloud-app　</span><small id="source"></small>
+  </div>
+  <main>
+    <aside>
+      <nav aria-label="远程项目工具"></nav>
+      <div id="sessions"></div>
+    </aside>
+    <article>
+      <header></header>
+      <section></section>
+    </article>
+  </main>
+  <footer></footer>
+  <dialog aria-labelledby="title"></dialog>
+  <script>
+    const $ = (q) => document.querySelector(q),
+      modal = $('dialog'),
+      scene = $('#scene')
+    const icons = {
+      首页: 'M3 10 12 3l9 7M5 9v12h14V9M10 21v-7h4v7',
+      文件: 'M3 5h7l2 3h9v12H3ZM3 11h18',
+      进度: 'M3 20h18M5 16v-5m7 5V4m7 12V8',
+      刷新: 'M20 10a8 8 0 1 0 0 5M20 4v6h-6',
+      同步: 'M3 8h17l-5-5M21 16H4l5 5',
+      设置: 'M4 6h5m4 0h7M4 18h8m4 0h4M4 12h1m4 0h11M9 4h4v4H9ZM5 10h4v4H5Zm7 6h4v4h-4Z',
+      交办: 'M4 4h11v6m-11 3v7h11v-4M8 12h13m-4-4 4 4-4 4',
+      Bot: 'M3 7h18v13H3ZM12 7V3M8 12v2m8-2v2',
+      会话: 'M3 4h18v13H9l-6 4ZM7 9h10M7 13h6',
+      终端: 'M2 4h20v16H2ZM6 9l3 3-3 3m6 0h5',
+      浏览器: 'M2 4h20v16H2ZM2 9h20M6 6.5h.5M10 6.5h.5',
+      更多: 'M4 11h2v2H4Zm7 0h2v2h-2Zm7 0h2v2h-2Z',
+    }
+    const btn = (label, action = label, cls = '') =>
+      `<button class="${cls}" data-do="${action}">${label}</button>`
+    const primary = (label, action = label) => btn(label, action, 'primary')
+    const line = (a, b) => `<div class="line"><span>${a}</span><span>${b}</span></div>`
+    const hint = (t) => `<div class="mark">${t}</div>`
+    const labels = {
+      up: '未设置上游',
+      empty: '未初始化 Git',
+      link: '未关联仓库',
+      first: '等待首次提交',
+      push: '待推送 1',
+      pull: '待拉取 1',
+      conflict: '存在冲突',
+      clean: '已同步',
+      host: 'Git 状态未知',
+      pty: 'Git 状态未知',
+      offline: '设备离线',
+    }
+    let state, page, source, historyItems, refreshed, notice
+    const limited = () => ['pty', 'host', 'offline'].includes(state)
+    const device = () => source + ' · Studio Mac'
+    const origin = 'example/cloud-app'
+    const path = '~/Projects/cloud-app'
+    const branch = () => (['empty', 'link', 'first'].includes(state) ? '尚无提交' : 'main')
+    function reset() {
+      state = scene.value
+      source = state === 'host' ? 'CodexHost' : 'CCLink'
+      historyItems = []
+      page = '首页'
+      refreshed = false
+      notice = ''
+      modal.close()
+      render()
+    }
+    function render() {
+      $('#scope').textContent = limited()
+        ? '现有连接能力 · 模拟数据'
+        : '模拟设备已支持远程 Git · 不执行真实操作'
+      $('#source').textContent = device()
+      $('nav').innerHTML = Object.entries(icons)
+        .map(([k, d]) =>
+          btn(
+            `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>${k}`,
+            k,
+            k === page ? 'selected' : k === '同步' && state === 'clean' ? 'done' : '',
+          ),
+        )
+        .join('')
+      $('#sessions').innerHTML =
+        page === '文件'
+          ? '<b>⌄　cloud-app</b>' +
+            ['STUDIO_HOME.md', 'README.md', ...(refreshed ? ['notes.md'] : [])]
+              .map((f) => btn('▧　' + f, f))
+              .join('')
+          : '<b>⌄ 项目会话　<small>1</small></b><p class="muted">全部　　待关注</p>' +
+            btn('▤　评估一下本项目', '会话', 'selected')
+      $('header').innerHTML =
+        `<span class="grow">${page}　<small>cloud-app</small></span>${btn('刷新项目', '刷新')}${btn('Git 同步', '同步')}${btn('设置')}`
+      const plan =
+        line('已完成', '整理项目目录与说明') +
+        line('进行中', '验证设备重连与配置同步') +
+        line('下一步', refreshed ? '复核新补充的设备清单' : '补充设备清单')
+      const home = `<h1>云端服务 <span class="tag">维护</span></h1><p class="muted">cloud-app　·　STUDIO_HOME.md</p><p>为客户端提供设备配对、配置同步和消息转发。</p><div class="box"><div class="row"><h3 class="grow">开发计划</h3>${btn('查看进度 ›', '进度', 'link')}</div>${plan}</div>`
+      const files = ['STUDIO_HOME.md', 'README.md', ...(refreshed ? ['notes.md'] : [])]
+        .map((f) => btn(f, f, 'outline'))
+        .join(' ')
+      const content = {
+        首页: home,
+        进度: '<h2>开发计划</h2><p class="muted">来自远程项目的 STUDIO_HOME.md</p>' + plan,
+        文件: '<h2>项目文件</h2><p>' + path + '</p>' + files,
+        会话:
+          '<h2>评估一下本项目</h2><p>当前项目的远程会话</p>' +
+          btn('准备 Git 检查消息', '草稿', 'outline'),
+        'STUDIO_HOME.md': home,
+        'notes.md': '<h2>设备清单</h2>新增一台测试设备。',
+        'README.md':
+          '<h2>cloud-app</h2>云端服务说明' +
+          (state === 'clean' && scene.value !== 'empty' ? '<p>新增设备配对说明</p>' : ''),
+      }
+      $('section').innerHTML =
+        `<p class="muted">${device()}　/　${path}</p>` +
+        (state === 'offline' ? hint('设备离线，以下为上次读取的内容。') : '') +
+        (notice ? hint(notice) : '') +
+        content[page] +
+        `<div class="line"><span>Git 同步</span><span class="${state === 'clean' ? 'good' : 'warn'}">${labels[state]}</span>${btn('查看详情 ›', '同步', 'link')}</div>`
+      $('footer').innerHTML =
+        btn('◎　' + device(), '设置') +
+        btn(
+          '⑂　' + (limited() || state === 'empty' ? '' : branch() + ' · ') + labels[state],
+          '同步',
+        ) +
+        '<span class="grow"></span><small class="extra" style="color:white">远程项目　</small>'
+    }
+    function show(title, body, actions = '') {
+      modal.innerHTML = `<div class="row"><h2 id="title" class="grow">${title}</h2><button aria-label="关闭" data-do="关闭">✕</button></div><p class="muted">${device()}　/　cloud-app</p>${body}<div class="actions">${actions}</div>`
+      if (!modal.open) modal.showModal()
+      modal.querySelector('button').focus()
+    }
+    function settings() {
+      show(
+        '项目设置',
+        line('设备', device()) +
+          line('项目目录', path) +
+          line('连接', state === 'offline' ? '离线' : '在线') +
+          line('远程终端', state === 'offline' ? '待连接' : state === 'host' ? '不支持' : '可用') +
+          line('Git 同步', labels[state]) +
+          line('同步记录', historyItems.join(' · ') || '暂无记录'),
+        primary('Git 同步', '同步'),
+      )
+    }
+    function sync() {
+      let body = `<h3 class="${state === 'clean' ? 'good' : 'warn'}">${labels[state]}</h3>`,
+        action = ''
+      body += line('工作目录', path)
+      if (!limited() && state !== 'empty')
+        body +=
+          line('分支', 'main') +
+          line('仓库', state === 'link' ? '未关联' : origin) +
+          line('上游', ['link', 'up', 'first', 'push'].includes(state) ? '未设置' : 'origin/main')
+      switch (state) {
+        case 'offline':
+          body += hint('连接中断。恢复后仅重新检查状态，不会重发操作。')
+          action = primary('模拟恢复连接', '恢复')
+          break
+        case 'pty':
+        case 'host':
+          body +=
+            hint('当前连接没有提供 Git 状态查询和写入能力。') +
+            '<p>可请此项目的远程 Agent 只读检查仓库和上游。消息由你确认后发送。</p>'
+          action =
+            btn('准备检查消息', '草稿', 'outline') +
+            (state === 'pty' ? primary('打开远程终端', '终端') : '')
+          break
+        case 'empty':
+          body += hint('此目录尚未建仓。初始化只在远程电脑创建 Git 仓库。')
+          action = primary('初始化 Git…', '初始化')
+          break
+        case 'up':
+          body += hint('已找到 origin。为 main 选择跟踪分支后才能比较更新。')
+          action = primary('设置上游…', '上游')
+          break
+        case 'link':
+          body += hint('可以关联已有的空私有仓库。不会上传文件。')
+          action = primary('关联仓库…', '关联')
+          break
+        case 'first':
+          action = primary('选择首次提交的文件…', '提交')
+          break
+        case 'push':
+          body += hint('待推送 · 更新项目说明　c80e255')
+          action = primary('核对推送…', '推送')
+          break
+        case 'pull':
+          body +=
+            hint('工作区干净，可快进。') +
+            '<details><summary>README.md　+1</summary><pre class="good">+ 新增设备配对说明</pre></details>'
+          action = primary('拉取 1 个更新…', '拉取')
+          break
+        case 'conflict':
+          body += hint('README.md 存在冲突。请在远程电脑处理后重新检查。')
+          action = btn('打开远程终端', '终端') + primary('重新检查', '重查')
+          break
+        case 'clean':
+          body += hint('远程电脑与 origin/main 指向同一提交。')
+          action = primary('重新检查', '重查')
+      }
+      if (historyItems.length) body += line('最近操作', historyItems.at(-1))
+      show('Git 同步', body, btn('设置与记录', '设置', 'link') + action)
+    }
+    function confirmStep(title, body, label, next, record) {
+      show(title, body, btn('取消', '同步') + primary(label, '确认'))
+      modal.querySelector('[data-do="确认"]').onclick = (e) => {
+        e.stopPropagation()
+        state = next
+        historyItems.push(record)
+        render()
+        sync()
+      }
+    }
+    function run(k) {
+      switch (k) {
+        case '关闭':
+          modal.close()
+          break
+        case '重置':
+          reset()
+          break
+        case '同步':
+          sync()
+          break
+        case '设置':
+          settings()
+          break
+        case '刷新':
+          if (state === 'offline') return sync()
+          refreshed = true
+          notice = '已重新读取远程首页和文件树。没有拉取或推送。'
+          render()
+          break
+        case '恢复':
+          state = 'pty'
+          render()
+          sync()
+          break
+        case '重查':
+          historyItems.push('已重新检查，' + labels[state])
+          sync()
+          break
+        case '初始化':
+          confirmStep(
+            '初始化 Git',
+            line('目录', path) + hint('在此目录建立 main 分支，不提交、不推送。'),
+            '确认初始化',
+            'link',
+            '已初始化 Git',
+          )
+          break
+        case '关联':
+          confirmStep(
+            '关联仓库',
+            '<label>远程电脑可访问的空私有仓库<select><option>example/cloud-app</option></select></label>' +
+              hint('仅添加 origin，不提交或推送。'),
+            '确认关联',
+            'first',
+            '已关联空私有仓库',
+          )
+          break
+        case '上游':
+          confirmStep(
+            '设置上游',
+            line('当前分支', 'main') +
+              '<p><label>跟踪分支　<select><option>origin/main</option></select></label></p>' +
+              hint('已核对同源，origin/main 领先 1 个提交。保存只改变跟踪关系，不拉取、不推送。'),
+            '保存上游',
+            'pull',
+            '已设置上游 origin/main',
+          )
+          break
+        case '提交':
+          confirmStep(
+            '首次提交',
+            '<label><input type="checkbox" id="file"> README.md　+1</label><pre class="good">+ 云端服务说明</pre>' +
+              line('提交说明', '更新项目说明') +
+              hint('只提交勾选文件到远程电脑。下一步单独确认推送。'),
+            '确认提交',
+            'push',
+            '已提交 README.md',
+          )
+          const confirm = modal.querySelector('[data-do="确认"]')
+          confirm.disabled = true
+          $('#file').onchange = (e) => (confirm.disabled = !e.target.checked)
+          break
+        case '推送':
+          confirmStep(
+            '推送并设置上游',
+            line('目标', origin + ' · main') +
+              line('提交', 'c80e255 · 更新项目说明') +
+              hint('将 README.md 上传到空私有仓库。成功后跟踪 origin/main。'),
+            '确认推送',
+            'clean',
+            '已核对两端提交 c80e255',
+          )
+          break
+        case '拉取':
+          confirmStep(
+            '确认快进拉取',
+            line('来源', 'origin/main · 1 个提交') +
+              line('文件', 'README.md　+1') +
+              '<pre class="good">+ 新增设备配对说明</pre>' +
+              hint('仅更新远程电脑的项目文件，不上传。'),
+            '确认拉取',
+            'clean',
+            '快进完成，已核对两端提交 51a79bb',
+          )
+          break
+        case '草稿':
+          show(
+            '只读检查 · 会话草稿',
+            hint(
+              '请只读检查当前项目是否已建 Git 仓库，列出分支、上游和变更数量。不要修改文件或配置，不要联网，不要输出凭证。',
+            ) + '<p>原型仅预览，不会发送消息。回复不会更改同步状态。</p>',
+            btn('返回同步', '同步'),
+          )
+          break
+        case '终端':
+          if (state === 'offline') return sync()
+          show(
+            '远程终端',
+            state === 'host'
+              ? hint('当前连接不提供终端。可使用远程会话。')
+              : '<pre>Studio Mac  ~/Projects/cloud-app  % ▏</pre><p>演示终端，未执行命令。</p>',
+            btn('准备检查消息', '草稿'),
+          )
+          break
+        case '交办':
+        case 'Bot':
+          show(
+            k,
+            hint('远程项目暂不支持运行本地 Bot 或新建交办。可以在本项目会话中安排工作。'),
+            btn('项目会话', '会话'),
+          )
+          break
+        case '浏览器':
+          show('浏览器', hint('在本机打开浏览器，保留当前远程项目。原型不访问网站。'))
+          break
+        case '更多':
+          show(
+            '更多工具',
+            line('终端记录', '按远程终端能力提供') +
+              line('本机工具', '网站与账号、数据源') +
+              line('仅本地项目', '定时调度、应用、后台、工作模式') +
+              hint('远程项目不使用本机目录启动服务或任务。'),
+            btn('项目设置', '设置'),
+          )
+          break
+        default:
+          modal.close()
+          page = k
+          notice = ''
+          render()
+      }
+    }
+    document.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-do]')
+      if (button) run(button.dataset.do)
+    })
+    scene.onchange = reset
+    reset()
+  </script>
+</html>

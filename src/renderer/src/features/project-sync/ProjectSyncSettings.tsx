@@ -29,6 +29,8 @@ import { ChangeRepository, ProjectSyncOptionsPanel } from './ProjectSyncOptions'
 import { useGitRemoteState } from './git-remote-updates'
 import '../workspace-open/fixed-spaces.css'
 import './project-sync.css'
+import { GitAccess } from './GitAccess'
+import { ProjectSyncButton } from './ProjectSyncButton'
 
 export function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(1) + ' GB'
@@ -567,7 +569,7 @@ function StatusView({ path }: { path: string }): React.ReactElement {
  * 项目设置页里的“同步”区，与我的空间的同步页同一形态：未设置时直接给出设置表单，
  * 设置后显示同步位置、暂停原因或待你决定的内容。没有弹窗，状态栏和首页卡片都跳到这里。
  */
-export function ProjectSyncSettings({ path }: { path: string }): React.ReactElement {
+export function ProjectSyncSettings({ path }: { path: string | null }): React.ReactElement {
   const state = useProjectSync(path)
   const view = useMemo(() => {
     const s = state.snapshot
@@ -576,14 +578,21 @@ export function ProjectSyncSettings({ path }: { path: string }): React.ReactElem
     if (s.conflict || s.conflictFiles?.length) return 'conflict'
     return 'status'
   }, [state.snapshot])
-  const focus = useProjectSyncFocus((s) => s.request)
+  const generation = useWorkspaceStore((s) => s.generation)
+  const focus = useProjectSyncFocus((s) => (s.generation === generation ? s.request : 0))
   const ref = useRef<HTMLElement>(null)
   useEffect(() => {
     if (focus) ref.current?.scrollIntoView({ block: 'start' })
   }, [focus])
   return (
     <section ref={ref} id="project-sync" className="project-sync-panel" aria-label="项目同步">
-      {!state.loaded ? (
+      <ProjectSyncButton>打开 Git 同步</ProjectSyncButton>
+      {!path ? (
+        <>
+          <h3>Git 同步</h3>
+          <GitAccess key={generation} />
+        </>
+      ) : !state.loaded ? (
         <>
           <h3>Git 同步</h3>
           <p role="status">正在读取同步状态…</p>
@@ -597,7 +606,7 @@ export function ProjectSyncSettings({ path }: { path: string }): React.ReactElem
       ) : (
         <StatusView path={path} />
       )}
-      {state.loaded && <SyncHistory path={path} />}
+      {path && state.loaded && <SyncHistory path={path} />}
     </section>
   )
 }

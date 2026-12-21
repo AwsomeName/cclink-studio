@@ -83,7 +83,7 @@ async function prepare(directory, origin, integration, scenario) {
   await cp(new URL('./smoke-view-host.cjs', import.meta.url), join(directory, 'index.cjs'))
   await cp(new URL('./smoke-view-offline.cjs', import.meta.url), join(directory, 'offline.cjs'))
   if (scenario) {
-    assert(['remote-queue', 'background', 'login'].includes(scenario))
+    assert(['remote-queue', 'background', 'login', 'project-tools'].includes(scenario))
     await cp(
       new URL('./smoke-' + scenario + '-fixture.cjs', import.meta.url),
       join(directory, 'scenario.cjs'),

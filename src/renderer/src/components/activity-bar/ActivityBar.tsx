@@ -1,8 +1,11 @@
+import { ProjectSyncButton } from '../../features/project-sync/ProjectSyncButton'
+import { runProjectCommand, useTerminalReason } from '../../features/workspace-open/project-tools'
+import { useProjectTools } from '../../features/project-sync/use-project-tools'
 import { isRegisteredSite } from '@shared/registered-application'
+import { isFixedSpacePath } from '@shared/fixed-spaces'
 import { useProjectBlockers } from '../../features/owner/owner-signals'
 import { useDetectRegisteredSite } from '../../features/personal-app/RegisteredApplication'
 import { openHosting } from '../../features/personal-app/hosting-navigation'
-import { isFixedSpacePath } from '@shared/fixed-spaces'
 import { toggleBrowserPanel } from '../../features/browser/toggle-browser-panel'
 import { useCustomNavigation } from '../../features/personal-app/custom-navigation'
 import type { SpacePage } from '@shared/personal-space'
@@ -30,6 +33,9 @@ import {
   IconChevronRight,
   IconHome,
   IconRefresh,
+  IconSync,
+  IconSettings,
+  IconConversation,
   IconPencil,
   IconClipboard,
   IconCube,
@@ -206,10 +212,44 @@ function HandoffIndicator() {
   ) : null
 }
 
+function ProjectActions({ settingsActive }: { settingsActive: boolean }) {
+  const { target, refresh, pending, label } = useProjectTools()
+  const switching = useFsStore((s) => !!s.switchingPath || s.loading || s.picking)
+  return (
+    <>
+      <ActivityButton
+        Icon={IconRefresh}
+        label="刷新"
+        title="重新读取项目，不拉取或推送"
+        disabled={pending || switching}
+        onClick={() => void refresh()}
+      />
+      <ProjectSyncButton
+        className="activity-bar-icon"
+        aria-label="同步"
+        title={'Git 同步 · ' + label}
+        disabled={switching}
+      >
+        <IconSync size={18} />
+        <span className="activity-bar-label">同步</span>
+      </ProjectSyncButton>
+      <ActivityButton
+        Icon={IconSettings}
+        label="设置"
+        title="项目设置"
+        active={settingsActive}
+        disabled={switching}
+        onClick={() => showWorkspaceHome(target.ref, 'user', 'workspace')}
+      />
+    </>
+  )
+}
+
 function ProjectActivities(): React.ReactElement {
   const workspaceType = useWorkspaceStore(
     (state) => state.settingsSnapshot?.settings.type ?? 'general',
   )
+  const terminalReason = useTerminalReason()
   const diaryPage = useDiaryNavigation((state) => state.page)
   const activeRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const personalPath = useFixedSpacesStore((state) => state.spaces?.personal?.workspacePath)
@@ -329,7 +369,13 @@ function ProjectActivities(): React.ReactElement {
       )
         tabs.activateTab(last.tab)
     }
-    if (id === 'files') void useFsStore.getState().refreshWorkspace()
+    // RemoteFileTree reads its own root on mount.
+    if (
+      id === 'files' &&
+      activeRef.kind === 'local' &&
+      activeRef.path === useFsStore.getState().workspacePath
+    )
+      void useFsStore.getState().refreshWorkspace()
   }
 
   useDetectRegisteredSite()
@@ -337,13 +383,14 @@ function ProjectActivities(): React.ReactElement {
   const homeSelected = nav && activeTab?.type === 'workspace-home' && !activeTab.settingsSection
   const fixed = useFixedSpacesStore((s) => s.spaces)
   const hosting = activeRef.kind === 'local' && !isFixedSpacePath(fixed, activeRef.path)
+  const projectTools = activeRef.kind === 'remote' || (hosting && workspaceType !== 'diary')
   // Keep the original sidebar sizing for existing custom spaces.
   const standard = useWorkspaceStore(isStandardProject) && hosting
   let gridClass = 'activity-grid'
   if (custom) gridClass += ' project-grid custom-project-grid'
-  else if (activeRef.kind === 'local') {
+  else if (activeRef.kind !== 'global') {
     gridClass += ' project-grid standard-project-grid'
-    if (!standard) gridClass += ' space-grid'
+    if (!standard && activeRef.kind === 'local') gridClass += ' space-grid'
   }
   const entries = hosting && (
     <>
@@ -384,7 +431,8 @@ function ProjectActivities(): React.ReactElement {
   )
   const progressSelected = nav && activeTab?.type === 'workspace-progress'
   const moreTools = TOOL_ENTRIES.filter(
-    (item) => workspaceType !== 'diary' || item.id !== 'scheduled-tasks',
+    (item) =>
+      (workspaceType !== 'diary' && activeRef.kind !== 'remote') || item.id !== 'scheduled-tasks',
   )
   const renderItem = ({ id, Icon, label, hint }: ActivityBarItem) => (
     <ActivityButton
@@ -484,20 +532,20 @@ function ProjectActivities(): React.ReactElement {
                   handleClick('workspace-home')
                 }}
               >
-                {standard || custom ? (
-                  <ActivityHomeIcon size={18} />
-                ) : (
-                  <ActivityProjectsIcon size={18} />
-                )}
+                {projectTools ? <ActivityHomeIcon size={18} /> : <ActivityProjectsIcon size={18} />}
                 首页
               </button>
-              {entries}
-              {activeRef.kind === 'local' && (
+              {projectTools ? renderItem(FILE_ENTRY) : entries}
+              {activeRef.kind !== 'global' && (
                 <button
                   className={`activity-bar-icon ${progressSelected ? 'active' : ''}`}
                   aria-label="进度"
                   aria-current={progressSelected ? 'page' : undefined}
-                  title="进度：项目日志里每件事的目标、进展和计划"
+                  title={
+                    activeRef.kind === 'remote'
+                      ? '从项目首页查看研发进度'
+                      : '进度：项目日志里每件事的目标、进展和计划'
+                  }
                   onClick={() => {
                     showWorkspaceHome(activeRef, 'user', 'progress')
                   }}
@@ -508,9 +556,33 @@ function ProjectActivities(): React.ReactElement {
               )}
             </>
           )}
+          {projectTools && (
+            <ProjectActions
+              settingsActive={
+                activeTab?.type === 'settings' && activeTab.settingsSection === 'workspace'
+              }
+            />
+          )}
           {COMMON_ENTRIES.map(renderItem)}
-          {workspaceType !== 'diary' && renderItem(FILE_ENTRY)}
+          {projectTools && (
+            <>
+              <ActivityButton
+                Icon={IconConversation}
+                label="会话"
+                onClick={() => void runProjectCommand('agent.showConversations')}
+              />
+              <ActivityButton
+                Icon={ActivityTerminalIcon}
+                label="终端"
+                title={terminalReason ?? '新建项目终端'}
+                disabled={!!terminalReason}
+                onClick={() => void runProjectCommand('terminal.newTab')}
+              />
+            </>
+          )}
+          {!projectTools && workspaceType !== 'diary' && renderItem(FILE_ENTRY)}
           {renderItem({ id: 'browser', Icon: ActivityBrowserIcon, label: '浏览器' })}
+          {projectTools && entries}
           {workspaceType === 'diary' && isPersonal && renderDiaryPage({ id: '个性化' })}
           {activeRef.kind === 'local' && (
             <ProjectModeGrid
@@ -523,6 +595,9 @@ function ProjectActivities(): React.ReactElement {
           )}
           <ActivityMore active={moreTools.some((item) => item.id === activePanel)}>
             {moreTools.map(renderItem)}
+            {activeRef.kind === 'remote' && (
+              <p className="remote-tools-note">应用、后台、工作模式和定时调度需要本地项目。</p>
+            )}
           </ActivityMore>
         </ActivityGrid>
         {workspaceType === 'company' && (

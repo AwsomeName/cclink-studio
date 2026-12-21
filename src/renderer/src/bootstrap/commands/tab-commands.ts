@@ -95,7 +95,8 @@ export function createTabCommands(standard = false, terminalFirst = false): Comm
             label: '切换最近终端',
             category: 'Terminal',
             ...macShortcut('global', { code: 'Backquote', modifiers: ['control'] }),
-            enabled: terminalAvailability,
+            enabled: () =>
+              useTabStore.getState().getActiveTab()?.type === 'terminal' || terminalAvailability(),
             action: focusRecentTerminal,
           },
         ]

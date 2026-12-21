@@ -1,5 +1,7 @@
 import { isAutomaticInstallPhase } from '@shared/update'
 import { useImageDownloadNotifications } from '../../features/browser/image-download-notifications'
+import { useProjectTools } from '../../features/project-sync/use-project-tools'
+import { ProjectSyncButton } from '../../features/project-sync/ProjectSyncButton'
 import { useGitStore } from '../../stores/git-store'
 import {
   DiarySyncStatus,
@@ -15,7 +17,7 @@ import {
   useProjectSync,
   useProjectSyncSchedule,
 } from '../../features/project-sync/project-sync-view-state'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { TtsStatusPlayer } from '../../features/local-tts/TtsStatusPlayer'
 import { VoiceInputStatusItem } from '../../features/voice-input/VoiceInput'
 import {
@@ -25,6 +27,7 @@ import {
   useUpdateStore,
   useWorkspaceStore,
   useGitBackupStore,
+  useCclinkStore,
 } from '../../stores'
 import {
   IconChevronDown,
@@ -63,7 +66,21 @@ export function StatusBar(): React.ReactElement {
   )
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const projectSettings = useWorkspaceStore((s) => s.settingsSnapshot)
-  const workspacePath = useFsStore((s) => s.workspacePath)
+  const { root: workspacePath, refresh } = useProjectTools()
+  // A confirmed sync may outlive its sidebar, settings or home popover.
+  const result = useGitStore((s) =>
+    workspacePath && s.workspacePath === workspacePath ? s.syncResult : null,
+  )
+  const previous = useRef(result)
+  useEffect(() => {
+    if (result !== previous.current && result?.success) void refresh()
+    previous.current = result
+  }, [result])
+  const realtime = useCclinkStore((s) => s.realtime.state)
+  const generation = useWorkspaceStore((s) => s.generation)
+  useEffect(() => {
+    void useWorkspaceStore.getState().refreshRemoteStatus()
+  }, [generation, realtime])
   const switchingPath = useFsStore((s) => s.switchingPath)
   const updateSnapshot = useUpdateStore((state) => state.snapshot)
   const openUpdatePanel = useUpdateStore((state) => state.openPanel)
@@ -79,7 +96,9 @@ export function StatusBar(): React.ReactElement {
   const showToast = useToastStore((s) => s.show)
   const gitBusy = useGitBackupStore((s) => s.busy)
   const gitError = useGitBackupStore((s) => s.error)
-  const showGitDialog = useGitBackupStore((s) => s.dialogOpen)
+  const showGitDialog = useGitBackupStore(
+    (s) => !!workspacePath && s.workspacePath === workspacePath && s.dialogOpen,
+  )
   const repositoryInput = useGitBackupStore((s) => s.repositoryInput)
   const loadGitWorkspace = useGitBackupStore((s) => s.loadWorkspace)
   const submitFirstGitBackup = useGitBackupStore((s) => s.submitFirstBackup)
@@ -150,7 +169,8 @@ export function StatusBar(): React.ReactElement {
 
   const handleFirstGitBackup = async (): Promise<void> => {
     const result = await submitFirstGitBackup()
-    if (result) showToast(result.message, result.success ? 'success' : 'error')
+    if (result && useWorkspaceStore.getState().generation === generation)
+      showToast(result.message, result.success ? 'success' : 'error')
   }
 
   return (
@@ -198,7 +218,15 @@ export function StatusBar(): React.ReactElement {
           </span>
 
           {projectSettings?.settings.type === 'diary' && <AiStatusBarItem />}
-          {diaryPath ? (
+          {activeWorkspaceRef.kind === 'remote' ? (
+            <ProjectSyncButton
+              className="status-bar-item"
+              placement="top-start"
+              title="当前设备未提供 Git 接口，查看可用操作"
+            >
+              Git · 暂不支持
+            </ProjectSyncButton>
+          ) : diaryPath ? (
             <DiarySyncStatus
               workspacePath={diaryPath}
               onOpenGit={() => {
@@ -306,7 +334,7 @@ export function StatusBar(): React.ReactElement {
         </div>
       </div>
 
-      <GitOperationDialog />
+      {workspacePath && <GitOperationDialog key={workspacePath} />}
 
       {showGitDialog && (
         <div className="git-backup-dialog-overlay" onMouseDown={closeGitDialog}>

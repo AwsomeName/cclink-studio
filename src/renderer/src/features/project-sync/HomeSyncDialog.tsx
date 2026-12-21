@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react'
+import { GitAccess } from './GitAccess'
+import { useProjectTools } from './use-project-tools'
+import { currentLocalRoot, runProjectCommand } from '../workspace-open/project-tools'
 import { IconClose } from '../../components/common/Icons'
 import {
   formatGitUpstream,
@@ -35,7 +38,53 @@ interface Props {
   refresh: () => Promise<void>
 }
 
-export function HomeSyncDialog({ root, generation, dirty, busy, close, refresh }: Props) {
+export function HomeSyncDialog({
+  close,
+  dirty,
+  busy,
+  reread,
+}: {
+  close: () => void
+  dirty?: boolean
+  busy?: boolean
+  reread?: () => void | Promise<void>
+}) {
+  const { target, root, unsaved, pending, refresh } = useProjectTools(reread, dirty, busy)
+  return (
+    <section className="home-sync-panel" role="dialog" aria-label="Git 同步">
+      <header>
+        <strong>Git 同步</strong>
+        <button aria-label="关闭同步面板" onClick={close}>
+          <IconClose size={14} />
+        </button>
+      </header>
+      {root ? (
+        <RepositoryActions
+          root={root}
+          generation={target.generation}
+          dirty={unsaved}
+          busy={pending}
+          close={close}
+          refresh={refresh}
+        />
+      ) : (
+        <GitAccess close={close} />
+      )}
+      <footer>
+        <button
+          onClick={() => {
+            close()
+            if (isWorkspaceTargetCurrent(target)) openProjectSyncSettings(target.ref)
+          }}
+        >
+          同步设置与记录
+        </button>
+      </footer>
+    </section>
+  )
+}
+
+function RepositoryActions({ root, generation, dirty, busy, close, refresh }: Props) {
   const git = useGitStore((s) => (s.workspacePath === root ? s.snapshot : null))
   const loading = useGitStore((s) => s.loading)
   const error = useGitStore((s) => (s.workspacePath === root ? s.error : null))
@@ -49,6 +98,7 @@ export function HomeSyncDialog({ root, generation, dirty, busy, close, refresh }
   const [failure, setFailure] = useState('')
   const current = () =>
     isWorkspaceTargetCurrent({ ref: { kind: 'local', path: root }, generation }) &&
+    currentLocalRoot() === root &&
     useGitStore.getState().workspacePath === root
   const active = useGitStore((s) => s.workspacePath === root)
   const ready = active && (project.loaded || diary)
@@ -197,7 +247,22 @@ export function HomeSyncDialog({ root, generation, dirty, busy, close, refresh }
               )}
             </>
           ) : (
-            <p>当前分支未设置上游，请在终端关联远端分支后重新检查。</p>
+            <>
+              <p>当前分支未设置上游，请在终端关联远端分支后重新检查。</p>
+              <button
+                onClick={() => {
+                  if (
+                    currentLocalRoot() !== root ||
+                    useWorkspaceStore.getState().generation !== generation
+                  )
+                    return
+                  close()
+                  void runProjectCommand('terminal.newTab')
+                }}
+              >
+                打开项目终端
+              </button>
+            </>
           )}
           {!!git.changeCount && (
             <button disabled={waiting} onClick={() => dialog('commit')}>
@@ -248,13 +313,7 @@ export function HomeSyncDialog({ root, generation, dirty, busy, close, refresh }
     )
   }
   return (
-    <section className="home-sync-panel" role="dialog" aria-label="Git 同步">
-      <header>
-        <strong>Git 同步</strong>
-        <button aria-label="关闭同步面板" onClick={close}>
-          <IconClose size={14} />
-        </button>
-      </header>
+    <>
       {git?.availability === 'available' && (
         <>
           <div>
@@ -286,16 +345,6 @@ export function HomeSyncDialog({ root, generation, dirty, busy, close, refresh }
       )}
       {problem && <p role="alert">{problem}</p>}
       {actions()}
-      <footer>
-        <button
-          onClick={() => {
-            close()
-            openProjectSyncSettings(root)
-          }}
-        >
-          同步设置与记录
-        </button>
-      </footer>
-    </section>
+    </>
   )
 }

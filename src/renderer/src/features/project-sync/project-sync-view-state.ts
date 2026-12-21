@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react'
+import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { currentLocalRoot } from '../workspace-open/project-tools'
 import { create } from 'zustand'
 import {
   PROJECT_SYNC_SECTION,
@@ -235,7 +237,7 @@ export async function runProjectSync(
       throw error
     }
     patch(path, { busy: false, snapshot: result.snapshot, pending: false })
-    if (result.snapshot.received && useFsStore.getState().workspacePath === path)
+    if (result.snapshot.received && currentLocalRoot() === path)
       void useFsStore.getState().refreshWorkspace()
     return true
   } catch (e) {
@@ -373,10 +375,18 @@ export function useProjectSyncSchedule(path: string | null): void {
  * 同步在项目设置页里（与我的空间一致）。首页卡片和状态栏打开设置页并滚动到“同步”区；
  * request 每次递增，让已经打开的设置页也会滚动过去。
  */
-export const useProjectSyncFocus = create<{ request: number }>(() => ({ request: 0 }))
-export function openProjectSyncSettings(path: string): void {
-  const ref = useWorkspaceStore.getState().activeWorkspaceRef
-  if (ref.kind !== 'local' || ref.path !== path) return
+export const useProjectSyncFocus = create<{ request: number; generation?: number }>(() => ({
+  request: 0,
+}))
+export function openProjectSyncSettings(path: string | WorkspaceRef): void {
+  const { activeWorkspaceRef: ref, generation } = useWorkspaceStore.getState()
+  if (
+    ref.kind === 'global' ||
+    (typeof path === 'string'
+      ? ref.kind !== 'local' || ref.path !== path
+      : workspaceRefKey(ref) !== workspaceRefKey(path))
+  )
+    return
   showWorkspaceHome(ref, 'user', 'workspace')
-  useProjectSyncFocus.setState((s) => ({ request: s.request + 1 }))
+  useProjectSyncFocus.setState((s) => ({ request: s.request + 1, generation }))
 }

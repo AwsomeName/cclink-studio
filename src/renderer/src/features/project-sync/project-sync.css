@@ -78,6 +78,15 @@
   gap: 8px;
   scroll-margin-top: 16px;
 }
+.project-sync-panel > button {
+  align-self: flex-start;
+}
+.project-sync-panel > pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  margin: 0;
+}
 .project-sync-panel h3 {
   margin: 0;
 }

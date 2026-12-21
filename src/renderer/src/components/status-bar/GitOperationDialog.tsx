@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import {
+  isWorkspaceTargetCurrent,
+  captureActiveWorkspaceTarget,
+} from '../../stores/workspace-store'
 import { useGitStore } from '../../stores/git-store'
 import { IconBranch, IconClose, IconRefresh } from '../common/Icons'
 import { useEscapeDismiss } from '../common/dismissable-layer'
@@ -87,7 +91,9 @@ export function GitOperationDialog(): React.ReactElement | null {
     if (stale || operation) return
     setNotice(null)
     const resolvedMessage = message.trim() || createDefaultCommitMessage(snapshot, selectedPaths)
+    const target = captureActiveWorkspaceTarget()
     const result = await commit(resolvedMessage, selectedPaths)
+    if (!isWorkspaceTargetCurrent(target)) return
     if (!result) {
       setNotice({
         tone: 'error',
@@ -113,6 +119,7 @@ export function GitOperationDialog(): React.ReactElement | null {
     }
 
     const pushResult = await push()
+    if (!isWorkspaceTargetCurrent(target)) return
     if (!pushResult?.success) {
       setNotice({
         tone: 'error',
@@ -128,7 +135,9 @@ export function GitOperationDialog(): React.ReactElement | null {
   const runPush = async (): Promise<void> => {
     if (stale || operation) return
     setNotice(null)
+    const target = captureActiveWorkspaceTarget()
     const result = await push()
+    if (!isWorkspaceTargetCurrent(target)) return
     if (!result?.success) {
       setNotice({
         tone: 'error',

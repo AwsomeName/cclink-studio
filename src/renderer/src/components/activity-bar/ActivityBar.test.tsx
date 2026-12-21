@@ -162,13 +162,18 @@ describe('ActivityBar', () => {
         Array.from(container.querySelectorAll('.activity-grid button'), (b) => b.textContent)
       expect(labels()).toEqual([
         '首页',
-        '应用',
-        '后台',
+        '文件',
         '进度',
+        '刷新',
+        '同步',
+        '设置',
         '交办',
         'Bot',
-        '文件',
+        '会话',
+        '终端',
         '浏览器',
+        '应用',
+        '后台',
         '写作',
         '文章发布',
         '视频创作',
@@ -258,13 +263,18 @@ describe('ActivityBar', () => {
       ),
     ).toEqual([
       '项目首页',
-      '应用',
-      '后台',
+      '文件',
       '进度',
+      '刷新',
+      '同步',
+      '设置',
       '交办',
       'Bot',
-      '文件',
+      '会话',
+      '终端',
       '浏览器',
+      '应用',
+      '后台',
       '写作',
       '文章发布',
       '视频创作',
@@ -316,9 +326,9 @@ describe('ActivityBar', () => {
       '.project-mode-heading button',
     )
     click(hide)
-    expect(container.querySelectorAll('.project-grid button')).toHaveLength(10)
+    expect(container.querySelectorAll('.project-grid button')).toHaveLength(15)
     click(show)
-    expect(container.querySelectorAll('.project-grid button')).toHaveLength(14)
+    expect(container.querySelectorAll('.project-grid button')).toHaveLength(19)
     expect(button('模式').querySelector('[role=status]')).toBeNull()
     expect(button('文章发布').getAttribute('aria-pressed')).toBe('true')
   })

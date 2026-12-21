@@ -7,7 +7,8 @@ import { inspectWorkspaceWork } from '../../running-work/workspace-work'
 import { askProjectClose } from '../../running-work/ProjectCloseDialog'
 import { useAgentStore } from '../../../stores/agent-store'
 import { getRunningProjectCounts } from '../../agent-conversations/project-activity'
-import { openWorkspaceSettings } from '../../workspace-open/WorkspaceSettingsForm'
+import { showWorkspaceHome } from '../../workspace-open/workspace-home-navigation'
+import { openWorkspaceRef } from '../../workspace-open/workspace-open-controller'
 import {
   useFixedSpacesStore,
   openBoundCompany,
@@ -119,9 +120,24 @@ export function createProjectContextCommands(): Command[] {
       contextOnly: true,
       category: '项目',
       action: async (context) => {
+        const target = context?.target
+        if (target?.kind === 'remote-workspace') {
+          const ref = useOpenProjectsStore
+            .getState()
+            .openRemoteWorkspaceRefs.find(
+              (candidate) => workspaceRefKey(candidate) === target.workspaceKey,
+            )
+          if (!ref) throw Error('远程项目已关闭')
+          const active = useWorkspaceStore.getState().activeWorkspaceRef
+          const current =
+            workspaceRefKey(active) === target.workspaceKey ? active : await openWorkspaceRef(ref)
+          showWorkspaceHome(current, 'user', 'workspace')
+          return
+        }
         const path = projectPath(context)
         if (!path) throw Error('项目目标已失效')
-        if (await activateProject(path)) openWorkspaceSettings()
+        if (await activateProject(path))
+          showWorkspaceHome({ kind: 'local', path }, 'user', 'workspace')
       },
     },
     {
@@ -196,7 +212,7 @@ export function createProjectContextCommands(): Command[] {
 export const projectMenuContributions: MenuContribution[] = [
   {
     id: 'project.settings',
-    targetKinds: ['project'],
+    targetKinds: ['project', 'remote-workspace'],
     group: '10-open',
     order: 20,
     commandId: 'project.settings',

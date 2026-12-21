@@ -87,13 +87,18 @@ try {
   await entry('模式').waitFor()
   assert.deepEqual(await bar.locator('.activity-grid button').allInnerTexts(), [
     '首页',
-    '应用',
-    '后台',
+    '文件',
     '进度',
+    '刷新',
+    '同步',
+    '设置',
     '交办',
     'Bot',
-    '文件',
+    '会话',
+    '终端',
     '浏览器',
+    '应用',
+    '后台',
     '写作',
     '文章发布',
     '视频创作',
@@ -173,8 +178,8 @@ try {
     await checkOriginalTab('拖动至 ' + width + 'px')
     const columns = Math.floor((width - 8) / 56)
     const rows = await sidebarGridRows(grid.locator('button'))
-    const expected = Array.from({ length: Math.ceil(14 / columns) }, (_, i) =>
-      Math.min(columns, 14 - i * columns),
+    const expected = Array.from({ length: Math.ceil(19 / columns) }, (_, i) =>
+      Math.min(columns, 19 - i * columns),
     )
     assert.deepEqual(rows, expected, width + 'px')
     assert.equal((await bar.boundingBox()).height, Math.min(211, expected.length * 50 + 11))
@@ -237,7 +242,7 @@ try {
   await entry('模式').click()
   const popup = page.locator('.activity-popup')
   await popup.getByText('全部隐藏', { exact: true }).click()
-  assert.equal(await grid.locator('button').count(), 10)
+  assert.equal(await grid.locator('button').count(), 15)
   assert.equal(await entry('模式').getAttribute('aria-pressed'), 'true')
   await popup.getByText('全部显示', { exact: true }).click()
   await page.keyboard.press('Escape')

@@ -69,7 +69,7 @@ async function openTarget(workspace: Ref, target: string) {
 }
 
 // WorkspaceHome keys this subtree by workspace and generation. Reloads within it can also race.
-export function StudioHome(props: Props) {
+export function StudioHome({ progress, ...props }: Props & { progress?: boolean }) {
   const { revision, drafting } = useHomeRefresh()
   const { workspace } = props
   const key = workspace.kind === 'remote' ? draftKey(workspace) : ''
@@ -220,6 +220,17 @@ export function StudioHome(props: Props) {
     if (file) await useEditorStore.getState().checkExternalChange(path)
     await reload()
   }
+  if (progress && (source == null || (!v2 && !doc?.stages.length)))
+    return (
+      <main className="studio-home">
+        {retry}
+        {!failed && (
+          <p>{source === undefined ? '正在读取项目进度…' : '项目首页尚未登记开发计划。'}</p>
+        )}
+        {source != null && <button onClick={() => open(studioHomeFile)}>查看原文</button>}
+        <button onClick={() => void reload()}>刷新进度</button>
+      </main>
+    )
   if (v2 && !legacy && !drafting && !remoteDraft) {
     return (
       <main className="studio-home ph-host">
@@ -229,6 +240,7 @@ export function StudioHome(props: Props) {
           <ProjectHome
             key={v2.home.meta.project}
             doc={v2.home}
+            initial={progress ? '研发进度' : undefined}
             raw={source ?? ''}
             open={open}
             origin={workspace.path}

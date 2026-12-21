@@ -1,3 +1,4 @@
+import { refreshProjectTree } from '../../workspace-open/project-tools'
 import { toggleBrowserPanel } from '../../browser/toggle-browser-panel'
 import { workspaceRefLabel } from '@shared/workspace-ref'
 import { APP_EDITION_LABEL } from '../../../app-metadata'
@@ -98,8 +99,7 @@ function getStatusValue(itemId: string): { value: string; label: string } | null
   }
   if (itemId === 'workspace') {
     const ref = useWorkspaceStore.getState().activeWorkspaceRef
-    const path = useFsStore.getState().workspacePath
-    return { value: path ?? workspaceRefLabel(ref), label: '工作区信息' }
+    return { value: ref.kind === 'global' ? workspaceRefLabel(ref) : ref.path, label: '工作区信息' }
   }
   if (itemId === 'browser-url') {
     const tab = useTabStore.getState().getActiveTab()
@@ -151,7 +151,8 @@ async function createForSidebar(panelId: string): Promise<void> {
   const workspaceRef = useWorkspaceStore.getState().activeWorkspaceRef
   if (panelId === 'files') {
     const workspacePath = useFsStore.getState().workspacePath
-    if (!workspacePath) throw new Error('当前没有本地工作区')
+    if (workspaceRef.kind !== 'local' || workspacePath !== workspaceRef.path)
+      throw new Error('请在当前项目文件树中创建文件')
     useFsStore.getState().startEditing('new-file', workspacePath)
     return
   }
@@ -268,14 +269,10 @@ export function createShellContextCommands(): Command[] {
       category: '侧栏',
       visible: (context) => sidebarTarget(context)?.panelId === 'files',
       enabled: () => ({
-        enabled: Boolean(useFsStore.getState().workspacePath),
-        reason: '当前没有本地工作区',
+        enabled: useWorkspaceStore.getState().activeWorkspaceRef.kind !== 'global',
+        reason: '请先打开项目',
       }),
-      action: async () => {
-        const path = useFsStore.getState().workspacePath
-        if (!path) throw new Error('当前没有本地工作区')
-        await useFsStore.getState().refreshDir(path)
-      },
+      action: () => refreshProjectTree(useWorkspaceStore.getState().activeWorkspaceRef),
     },
     {
       id: 'sidebar.hide',

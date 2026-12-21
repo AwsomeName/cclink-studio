@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useActiveLocalRoot } from '../workspace-open/project-tools'
 import { parseGitHubHttpsRepository } from '@shared/git'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
@@ -21,17 +22,13 @@ import './project-sync.css'
 
 /** The local project that may use project sync: not My Space, not a diary, not remote. */
 export function useProjectSyncPath(): string | null {
-  const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const root = useActiveLocalRoot()
   const settings = useWorkspaceStore((s) => s.settingsSnapshot)
   const spaces = useFixedSpacesStore((s) => s.spaces)
-  if (
-    ref.kind !== 'local' ||
-    ref.path === spaces?.personal?.workspacePath ||
-    ref.path === spaces?.hub?.workspacePath
-  )
+  if (!root || root === spaces?.personal?.workspacePath || root === spaces?.hub?.workspacePath)
     return null
-  if (settings?.workspacePath !== ref.path || settings.settings.type === 'diary') return null
-  return ref.path
+  if (settings?.workspacePath !== root || settings.settings.type === 'diary') return null
+  return root
 }
 
 function describeLast(received?: number, sent?: number): string {

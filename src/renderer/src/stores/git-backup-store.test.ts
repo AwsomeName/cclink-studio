@@ -144,6 +144,29 @@ describe('git-backup-store', () => {
     })
   })
 
+  it('keeps a newly opened backup dialog when an earlier backup of the same path finishes', async () => {
+    let finish!: (value: GitBackupRunResult) => void
+    backup.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    const store = useGitBackupStore.getState()
+    await store.requestBackup(workspacePath)
+    store.setRepositoryInput('old-repo')
+    const pending = store.submitFirstBackup()
+    await store.loadWorkspace(null)
+    await store.requestBackup(workspacePath)
+    store.setRepositoryInput('new-repo')
+    finish({ success: true, status: 'backed-up', message: 'done' })
+    expect(await pending).toBeNull()
+    expect(useGitBackupStore.getState()).toMatchObject({
+      dialogOpen: true,
+      repositoryInput: 'new-repo',
+    })
+  })
+
   it('does not let a completed backup overwrite the next workspace state', async () => {
     let finishBackup: ((result: GitBackupRunResult) => void) | undefined
     backup.mockImplementation(

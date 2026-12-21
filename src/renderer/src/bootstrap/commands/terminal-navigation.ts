@@ -1,3 +1,4 @@
+import { terminalReason } from '../../features/workspace-open/project-tools'
 import { isTerminalFinalStatus, type TerminalRuntimeRef } from '@shared/terminal'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
@@ -16,27 +17,24 @@ export function focusedTabs(): Tab[] {
 }
 
 export function terminalAvailability() {
-  const ref = useWorkspaceStore.getState().activeWorkspaceRef
-  return ref.kind === 'remote' && ref.transport === 'codexhost'
-    ? { enabled: false, reason: 'CodexHost 不提供终端，请在会话里让 AI 执行命令' }
-    : true
+  const reason = terminalReason(useWorkspaceStore.getState())
+  return reason ? { enabled: false, reason } : true
 }
 
 async function ensureTerminalAvailable() {
-  const { activeWorkspaceRef: ref, generation } = useWorkspaceStore.getState()
+  const { activeWorkspaceRef: ref, generation, refreshRemoteStatus } = useWorkspaceStore.getState()
   if (ref.kind !== 'remote') return ref
-  if (ref.transport !== 'cclink') throw new Error('CodexHost 不提供终端')
   const id = useTabStore.getState().activeTabId
-  const status = await window.cclinkStudio.remote.getStatus(ref)
+  if (ref.transport === 'cclink') await refreshRemoteStatus()
   const current = useWorkspaceStore.getState()
   if (
     current.generation !== generation ||
-    workspaceRefKey(ref) !== workspaceRefKey(current.activeWorkspaceRef) ||
+    ref !== current.activeWorkspaceRef ||
     useTabStore.getState().activeTabId !== id
   )
     throw new Error('已切换项目或标签，请重试')
-  if (status.state !== 'online') throw new Error('远程设备未在线，请先恢复连接')
-  if (!status.capabilities.shell.pty) throw new Error('当前 Agent 未声明远程 Workspace PTY 能力')
+  const reason = terminalReason(current)
+  if (reason) throw new Error(reason)
   return ref
 }
 

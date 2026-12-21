@@ -52,6 +52,7 @@ export interface GitOperationNotice {
 
 let loadGeneration = 0
 let diffGeneration = 0
+let workspaceGeneration = 0
 
 export const useGitStore = create<GitState>((set, get) => ({
   workspacePath: null,
@@ -75,6 +76,7 @@ export const useGitStore = create<GitState>((set, get) => ({
 
   loadWorkspace: async (workspacePath) => {
     const generation = ++loadGeneration
+    if (get().workspacePath !== workspacePath) workspaceGeneration++
     if (!workspacePath) {
       diffGeneration += 1
       set({
@@ -87,6 +89,7 @@ export const useGitStore = create<GitState>((set, get) => ({
         diffLoading: false,
         operation: null,
         operationError: null,
+        syncResult: null,
         ...emptyOperationDialogState(),
       })
       return
@@ -219,6 +222,7 @@ export const useGitStore = create<GitState>((set, get) => ({
   setOperationNotice: (operationNotice) => set({ operationNotice }),
 
   commit: async (message, pathsToStage) => {
+    const generation = workspaceGeneration
     const { workspacePath, snapshot, operation } = get()
     if (!workspacePath || !snapshot || snapshot.availability !== 'available' || operation) {
       return null
@@ -231,7 +235,7 @@ export const useGitStore = create<GitState>((set, get) => ({
         message,
         pathsToStage,
       })
-      if (get().workspacePath !== workspacePath) return result
+      if (generation !== workspaceGeneration || get().workspacePath !== workspacePath) return null
       loadGeneration += 1
       diffGeneration += 1
       set({
@@ -245,12 +249,14 @@ export const useGitStore = create<GitState>((set, get) => ({
       return result
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Git 提交失败'
-      if (get().workspacePath === workspacePath) set({ operation: null, operationError: message })
+      if (generation === workspaceGeneration && get().workspacePath === workspacePath)
+        set({ operation: null, operationError: message })
       return null
     }
   },
 
   sync: async (commit) => {
+    const generation = workspaceGeneration
     const { workspacePath, snapshot, operation } = get()
     if (!workspacePath || !snapshot || operation) return
     set({ operation: 'sync', operationError: null, syncResult: null })
@@ -260,11 +266,11 @@ export const useGitStore = create<GitState>((set, get) => ({
         expectedRevision: snapshot.revision,
         commit,
       })
-      if (get().workspacePath !== workspacePath) return
+      if (generation !== workspaceGeneration || get().workspacePath !== workspacePath) return
       loadGeneration += 1
       set({ snapshot: result.snapshot, loading: false, syncResult: result, operation: null })
     } catch (error) {
-      if (get().workspacePath === workspacePath)
+      if (generation === workspaceGeneration && get().workspacePath === workspacePath)
         set({
           operation: null,
           operationError: error instanceof Error ? error.message : '同步失败',
@@ -273,6 +279,7 @@ export const useGitStore = create<GitState>((set, get) => ({
   },
 
   push: async () => {
+    const generation = workspaceGeneration
     const { workspacePath, snapshot, operation } = get()
     if (
       !workspacePath ||
@@ -289,7 +296,7 @@ export const useGitStore = create<GitState>((set, get) => ({
         workspacePath,
         expectedHeadOid: snapshot.headOid,
       })
-      if (get().workspacePath !== workspacePath) return result
+      if (generation !== workspaceGeneration || get().workspacePath !== workspacePath) return null
       loadGeneration += 1
       set({
         snapshot: result.snapshot,
@@ -299,7 +306,8 @@ export const useGitStore = create<GitState>((set, get) => ({
       return result
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Git Push 失败'
-      if (get().workspacePath === workspacePath) set({ operation: null, operationError: message })
+      if (generation === workspaceGeneration && get().workspacePath === workspacePath)
+        set({ operation: null, operationError: message })
       return null
     }
   },

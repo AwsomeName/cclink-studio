@@ -4,6 +4,7 @@ import {
   useRegisteredSite,
 } from '../../features/personal-app/RegisteredApplication'
 import { WorkspaceSettingsForm } from '../../features/workspace-open/WorkspaceSettingsForm'
+import { StudioHome } from '../../features/workspace-open/StudioHome'
 import { ProjectProgressView } from '../../features/workspace-open/ProjectProgressView'
 import { OwnerTabView } from '../../features/owner/owner-panel'
 import { RemoteDesktopTab } from '../../features/remote-desktop/RemoteDesktopTab'
@@ -286,7 +287,21 @@ export function WorkbenchContent({
               </main>
             )}
             {activeTab.type === 'workspace-progress' &&
-              activeTab.workspaceRef?.kind === 'local' && (
+              activeTab.workspaceRef?.kind === 'remote' &&
+              activeWorkspaceRef.kind === 'remote' &&
+              workspaceRefKey(activeWorkspaceRef) === workspaceRefKey(activeTab.workspaceRef) && (
+                <StudioHome
+                  key={workspaceGeneration}
+                  workspace={activeWorkspaceRef}
+                  name={workspaceRefLabel(activeWorkspaceRef)}
+                  electronics={false}
+                  progress
+                />
+              )}
+            {activeTab.type === 'workspace-progress' &&
+              activeTab.workspaceRef?.kind === 'local' &&
+              activeWorkspaceRef.kind === 'local' &&
+              activeTab.workspaceRef.path === activeWorkspaceRef.path && (
                 <main className="workspace-home project-progress-home">
                   <ProjectProgressView
                     key={activeTab.id}

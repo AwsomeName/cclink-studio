@@ -1,4 +1,9 @@
 import {
+  runProjectCommand,
+  useActiveLocalRoot,
+  useTerminalReason,
+} from '../../features/workspace-open/project-tools'
+import {
   attachLeft,
   ReviewEntries,
   useReviewPanels,
@@ -12,7 +17,6 @@ import {
   useBrowserStore,
   useCommandStore,
   useWorkspaceStore,
-  useCclinkStore,
 } from '../../stores'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import {
@@ -139,11 +143,10 @@ export function Sidebar(): React.ReactElement {
   const reviewOwner = useReviewPanels((s) => s.owner)
   const activePanel = useUIStore((s) => s.activePanel)
   const sidebarWidth = useUIStore((s) => s.sidebarWidth)
-  const workspacePath = useFsStore((s) => s.workspacePath)
+  const workspacePath = useActiveLocalRoot()
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const openTab = useTabStore((s) => s.openTab)
-  const showToast = useToastStore((s) => s.show)
-  const cclinkRealtimeState = useCclinkStore((s) => s.realtime.state)
+  const terminalReason = useTerminalReason()
   const sidebarTitle = getSidebarTitle(activePanel, activeWorkspaceRef, workspacePath)
   const showContextMenu = useContextMenuStore((s) => s.show)
   const sidebarTarget = {
@@ -151,47 +154,6 @@ export function Sidebar(): React.ReactElement {
     workspaceKey: workspaceRefKey(activeWorkspaceRef),
     panelId: activePanel,
   }
-  const [remoteTerminalAvailable, setRemoteTerminalAvailable] = useState<boolean | null>(null)
-
-  useEffect(() => {
-    if (activeWorkspaceRef.kind !== 'remote') {
-      setRemoteTerminalAvailable(true)
-      return
-    }
-    let cancelled = false
-    setRemoteTerminalAvailable(null)
-    void window.cclinkStudio.remote
-      .getStatus(activeWorkspaceRef)
-      .then((status) => {
-        if (!cancelled)
-          setRemoteTerminalAvailable(status.state === 'online' && status.capabilities.shell.pty)
-      })
-      .catch(() => {
-        if (!cancelled) setRemoteTerminalAvailable(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [activeWorkspaceRef, cclinkRealtimeState])
-
-  const openNewTerminal = useCallback((): void => {
-    if (activeWorkspaceRef.kind === 'remote' && remoteTerminalAvailable !== true) {
-      showToast(
-        activeWorkspaceRef.transport === 'codexhost'
-          ? 'CodexHost 不提供终端'
-          : '当前 Agent 未声明远程 Workspace PTY 能力',
-        'error',
-      )
-      return
-    }
-    void useCommandStore
-      .getState()
-      .executeCommand('terminal.newTab', { source: 'toolbar' })
-      .then((result) => {
-        if (!result.ok) showToast(result.message ?? '无法新建终端', 'error')
-      })
-  }, [activeWorkspaceRef, remoteTerminalAvailable, showToast])
-
   const openNewScheduledTask = useCallback((): void => {
     if (!workspacePath || activeWorkspaceRef.kind !== 'local') return
     openTab(createScheduledTaskTab(workspacePath))
@@ -303,15 +265,9 @@ export function Sidebar(): React.ReactElement {
             <button
               className="sidebar-header-action"
               type="button"
-              onClick={openNewTerminal}
-              disabled={activeWorkspaceRef.kind === 'remote' && remoteTerminalAvailable !== true}
-              title={
-                activeWorkspaceRef.kind === 'remote' && remoteTerminalAvailable !== true
-                  ? activeWorkspaceRef.transport === 'codexhost'
-                    ? 'CodexHost 不提供终端'
-                    : '当前 Agent 未提供远程 Workspace PTY'
-                  : '新建 Terminal'
-              }
+              onClick={() => void runProjectCommand('terminal.newTab')}
+              disabled={!!terminalReason}
+              title={terminalReason ?? '新建 Terminal'}
               aria-label="新建 Terminal"
             >
               <IconPlus size={14} />
@@ -356,7 +312,7 @@ function ProjectSidebarContent({
 }: {
   activePanel: ActivityPanel
 }): React.ReactElement {
-  const workspacePath = useFsStore((s) => s.workspacePath)
+  const workspacePath = useActiveLocalRoot()
   const closeWorkspace = useFsStore((s) => s.closeWorkspace)
   const recentWorkspacePaths = useFsStore((s) => s.recentWorkspacePaths)
   const loading = useFsStore((s) => s.loading)

@@ -1,0 +1,118 @@
+import { useCustomNavigation } from '../personal-app/custom-navigation'
+import { useSyncExternalStore } from 'react'
+import { workspaceRefKey } from '@shared/workspace-ref'
+import { useToastStore } from '../../components/common/Toast'
+import { useGitStore } from '../../stores/git-store'
+import { useFsStore } from '../../stores/fs-store'
+import { useTabStore } from '../../stores/tab-store'
+import { useEditorStore } from '../../stores/editor-store'
+import { isWorkspaceTargetCurrent, useWorkspaceStore } from '../../stores/workspace-store'
+import { briefDrafts, subscribeBriefDraft } from '../workspace-open/workspace-brief-draft'
+import { useGitRemoteState } from './git-remote-updates'
+import { homeGitStatus } from './home-git-status'
+import { projectSyncLabel, useProjectSync } from './project-sync-view-state'
+import {
+  useActiveLocalRoot,
+  currentLocalRoot,
+  refreshProjectTree,
+} from '../workspace-open/project-tools'
+
+export function useProjectTools(reread?: () => void | Promise<void>, dirty = false, busy = false) {
+  const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const generation = useWorkspaceStore((s) => s.generation)
+  const refreshing = useWorkspaceStore((s) => s.refreshing)
+  const drafting = useWorkspaceStore((s) => s.homeDrafting)
+  const target = { ref, generation }
+  const root = useActiveLocalRoot()
+  const custom = useCustomNavigation((s) =>
+    s.current?.root === root && s.current.generation === generation ? s.current : undefined,
+  )
+  const git = useGitStore((s) => (root && s.workspacePath === root ? s.snapshot : null))
+  const operation = useGitStore((s) => (root && s.workspacePath === root ? s.operation : null))
+  const error = useGitStore((s) => (root && s.workspacePath === root ? s.error : null))
+  const project = useProjectSync(root)
+  const remote = useGitRemoteState(root)
+  const key = workspaceRefKey(ref)
+  const briefDirty = useSyncExternalStore(
+    subscribeBriefDraft,
+    () => !!key && !!briefDrafts.get(key)?.dirty,
+  )
+  const tabsDirty = useTabStore((s) =>
+    s.tabs.some((t) => t.dirty && (!t.workspaceRef || workspaceRefKey(t.workspaceRef) === key)),
+  )
+  const filesDirty = useEditorStore(
+    (s) =>
+      !!root &&
+      Object.entries(s.files).some(([path, file]) => file.dirty && path.startsWith(root + '/')),
+  )
+  const unsaved =
+    dirty || !!custom?.state.dirty || drafting || briefDirty || tabsDirty || filesDirty
+  const pending =
+    busy ||
+    !!custom?.busy ||
+    refreshing ||
+    !!operation ||
+    !!git?.syncPhase ||
+    !!project.busy ||
+    remote.pulling
+  async function refresh() {
+    const current = () => isWorkspaceTargetCurrent(target)
+    if (!current() || ref.kind === 'global' || useWorkspaceStore.getState().refreshing) return
+    const toast = useToastStore.getState().show
+    useWorkspaceStore.setState({ refreshing: true })
+    try {
+      if (ref.kind === 'remote') {
+        await Promise.all([
+          refreshProjectTree(ref),
+          useWorkspaceStore.getState().refreshRemoteStatus(),
+        ])
+      } else {
+        const fs = useFsStore.getState()
+        if (!root || currentLocalRoot() !== root || fs.switchingPath)
+          throw Error('项目正在切换，请稍后再试')
+        const store = useGitStore.getState()
+        const tab = useTabStore.getState().getActiveTab()
+        await Promise.all([
+          refreshProjectTree(ref),
+          store.workspacePath === root ? store.refresh() : store.loadWorkspace(root),
+          tab?.settingsSection === 'workspace'
+            ? undefined
+            : useWorkspaceStore.getState().refreshSettings(),
+          reread ? reread() : custom?.serviceAction('refresh'),
+        ])
+      }
+      if (!current()) return
+      useWorkspaceStore.setState((s) => ({ homeRevision: s.homeRevision + 1 }))
+      if (ref.kind === 'remote') {
+        toast('已请求刷新远程项目，未拉取或推送', 'info')
+        return
+      }
+      const failure =
+        useGitStore.getState().error || useWorkspaceStore.getState().settingsSnapshot?.error
+      if (failure) throw Error(failure)
+      toast(unsaved ? '已刷新本地项目，保留未保存的内容' : '已刷新本地项目', 'success')
+    } catch (e) {
+      if (current()) toast(String(e), 'error')
+    } finally {
+      if (current()) useWorkspaceStore.setState({ refreshing: false })
+    }
+  }
+  const label = refreshing
+    ? '正在刷新…'
+    : !root
+      ? ref.kind === 'remote'
+        ? '设备未提供 Git 接口'
+        : '正在切换项目…'
+      : operation || remote.pulling
+        ? '同步中…'
+        : remote.checking
+          ? '检查中…'
+          : project.snapshot?.remoteUrl
+            ? projectSyncLabel(project)
+            : error
+              ? 'Git 读取失败'
+              : remote.error
+                ? '检查失败'
+                : homeGitStatus(git)
+  return { target, root, git, unsaved, pending, refresh, label }
+}

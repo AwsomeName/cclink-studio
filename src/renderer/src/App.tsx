@@ -158,7 +158,7 @@ function WorkspaceSidebar({
           revealChatLayout={revealChatLayout}
         />
       )}
-      {(inHub || workspace.kind === 'local') && (
+      {(inHub || workspace.kind !== 'global') && (
         <footer className="project-sidebar-footer">
           <button
             type="button"

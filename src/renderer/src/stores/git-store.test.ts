@@ -78,6 +78,33 @@ describe('git-store', () => {
     })
   })
 
+  it('drops a pending commit even when returning from remote to the same local path', async () => {
+    let finish!: (value: unknown) => void
+    commit.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    getSnapshot
+      .mockResolvedValueOnce(snapshot(firstWorkspace, 'main'))
+      .mockResolvedValueOnce(snapshot(firstWorkspace, 'new-branch'))
+    const store = useGitStore.getState()
+    await store.loadWorkspace(firstWorkspace)
+    store.openOperationDialog('commit')
+    const pending = store.commit('update', ['README.md'])
+    await store.loadWorkspace(null)
+    expect(useGitStore.getState()).toMatchObject({
+      operationDialogOpen: false,
+      syncResult: null,
+      snapshot: null,
+    })
+    await store.loadWorkspace(firstWorkspace)
+    finish({ snapshot: snapshot(firstWorkspace, 'stale') })
+    expect(await pending).toBeNull()
+    expect(useGitStore.getState().snapshot?.branch).toBe('new-branch')
+  })
+
   it('loads a bounded diff for the active workspace', async () => {
     getSnapshot.mockResolvedValue(snapshot(firstWorkspace, 'main'))
     getDiff.mockResolvedValue({

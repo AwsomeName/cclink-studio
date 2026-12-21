@@ -22,6 +22,7 @@ interface GitBackupState {
 }
 
 let loadGeneration = 0
+let workspaceGeneration = 0
 
 export const useGitBackupStore = create<GitBackupState>((set, get) => ({
   workspacePath: null,
@@ -35,6 +36,7 @@ export const useGitBackupStore = create<GitBackupState>((set, get) => ({
 
   loadWorkspace: async (workspacePath) => {
     const generation = ++loadGeneration
+    if (get().workspacePath !== workspacePath) workspaceGeneration++
     if (!workspacePath) {
       set({
         workspacePath: null,
@@ -87,7 +89,10 @@ export const useGitBackupStore = create<GitBackupState>((set, get) => ({
 
   requestBackup: async (workspacePath) => {
     if (get().workspacePath !== workspacePath || !get().projectStatus) {
-      await get().loadWorkspace(workspacePath)
+      const loading = get().loadWorkspace(workspacePath)
+      const generation = workspaceGeneration
+      await loading
+      if (generation !== workspaceGeneration) return null
     }
     const state = get()
     if (state.workspacePath !== workspacePath || !state.projectStatus) return null
@@ -123,6 +128,8 @@ async function performBackup(
   repositoryInput?: string,
 ): Promise<GitBackupRunResult | null> {
   const workspacePath = get().workspacePath
+  const generation = workspaceGeneration
+  const current = () => generation === workspaceGeneration && get().workspacePath === workspacePath
   if (!workspacePath || get().busy) return null
   set({ busy: true, error: null })
   try {
@@ -130,26 +137,26 @@ async function performBackup(
       workspacePath,
       repositoryInput,
     })
-    if (get().workspacePath !== workspacePath) return result
+    if (!current()) return null
     if (!result.success) {
       set({ error: result.message })
       return result
     }
     const projectStatus = await window.cclinkStudio.gitBackup.getProjectStatus(workspacePath)
-    if (get().workspacePath === workspacePath) {
-      set({
-        projectStatus,
-        dialogOpen: false,
-        repositoryInput: '',
-        error: projectStatus.error ?? null,
-      })
-    }
+    if (!current()) return null
+    set({
+      projectStatus,
+      dialogOpen: false,
+      repositoryInput: '',
+      error: projectStatus.error ?? null,
+    })
     return result
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error)
-    if (get().workspacePath === workspacePath) set({ error: message })
+    if (!current()) return null
+    set({ error: message })
     return { success: false, status: 'failed', message, errorCode: 'UNKNOWN' }
   } finally {
-    if (get().workspacePath === workspacePath) set({ busy: false })
+    if (current()) set({ busy: false })
   }
 }

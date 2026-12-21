@@ -8,7 +8,7 @@ export const useCustomNavigation = create<{
     busy: boolean
     generation: number
     serviceAction: (
-      action: 'startService' | 'stopService' | 'denyService' | 'grantService',
+      action: 'refresh' | 'startService' | 'stopService' | 'denyService' | 'grantService',
     ) => Promise<void>
     state: CustomStatus
     go: (page: string) => void

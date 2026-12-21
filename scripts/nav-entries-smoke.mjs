@@ -54,10 +54,10 @@ const checkSections = async (remote = false) => {
   assert.equal(await button('工作模式').count(), 0)
   assert.equal(await page.locator('.activity-grid .activity-more').count(), 1)
 }
-const checkMore = async (personal = false) => {
+const checkMore = async (limited = false) => {
   await button('更多').click()
   const entries = await page.locator('.activity-popup button').allTextContents()
-  assert.deepEqual(entries, ['终端记录', '网站与账号', ...(personal ? [] : ['定时调度']), '数据源'])
+  assert.deepEqual(entries, ['终端记录', '网站与账号', ...(limited ? [] : ['定时调度']), '数据源'])
   await page.keyboard.press('Escape')
 }
 const resizeSidebar = async (width) => {
@@ -81,13 +81,18 @@ const checkGrid = async () => {
   const buttons = page.locator('.activity-grid[aria-label="项目功能"] button')
   assert.deepEqual(await buttons.allInnerTexts(), [
     '首页',
-    '应用',
-    '后台',
+    '文件',
     '进度',
+    '刷新',
+    '同步',
+    '设置',
     '交办',
     'Bot',
-    '文件',
+    '会话',
+    '终端',
     '浏览器',
+    '应用',
+    '后台',
     '写作',
     '文章发布',
     '视频创作',
@@ -95,7 +100,7 @@ const checkGrid = async () => {
     '模式',
     '更多',
   ])
-  assert.deepEqual(await sidebarGridRows(buttons), [4, 4, 4, 2])
+  assert.deepEqual(await sidebarGridRows(buttons), [4, 4, 4, 4, 3])
   assert(
     await button('浏览器').evaluate((n) => {
       const label = n.querySelector('span'),
@@ -399,7 +404,7 @@ try {
   await dock.getByRole('button', { name: '新建项目会话' }).click()
   await page.locator('.agent-workspace[data-agent-navigation="chat"]').waitFor()
   await button('Bot').waitFor()
-  await checkMore()
+  await checkMore(true)
   await shot('远程项目')
   console.log('nav-entries smoke passed')
 } catch (error) {
