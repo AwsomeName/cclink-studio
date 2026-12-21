@@ -1,3 +1,4 @@
+import { terminalToolSummary, isTerminalRead } from './terminal-tool-summary'
 import {
   PromptSuggestionLine,
   SUGGESTION_INSTRUCTION,
@@ -267,6 +268,7 @@ export class LocalCodexBackend implements IAgentBackend {
     this.context = {
       conversationId: options.conversationId,
       agentRunId: options.runId,
+      terminalMounts: options.terminalMounts,
       permissionMode: options.permissionMode,
       agentGoal: operation === 'message' ? options.agentGoal : undefined,
       workspaceKey,
@@ -1042,7 +1044,9 @@ export class LocalCodexBackend implements IAgentBackend {
         const workspaceOutput =
           workspaceTool && Array.isArray(result.content) ? text(record(result.content[0]).text) : ''
         const failed =
-          denial || item.status === 'declined' || (workspaceTool && result.isError === true)
+          denial ||
+          item.status === 'declined' ||
+          ((workspaceTool || isTerminalRead(name)) && result.isError === true)
         this.emit({
           type: 'tool',
           action: message.method === 'item/started' ? 'start' : 'update',
@@ -1054,10 +1058,12 @@ export class LocalCodexBackend implements IAgentBackend {
             input: item.arguments ?? { command: item.command, changes: item.changes },
             output:
               denial ??
-              (workspaceOutput ||
-                (item.status === 'declined'
-                  ? '命令审批 · RUNTIME_DECLINED 运行时未批准，未提供具体理由'
-                  : (item.result ?? item.aggregatedOutput ?? item.error))),
+              (isTerminalRead(name) && item.result
+                ? terminalToolSummary(item.result)
+                : workspaceOutput ||
+                  (item.status === 'declined'
+                    ? '命令审批 · RUNTIME_DECLINED 运行时未批准，未提供具体理由'
+                    : (item.result ?? item.aggregatedOutput ?? item.error))),
           }),
         })
         break

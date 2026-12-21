@@ -199,6 +199,14 @@ async function bootstrapTerminalServices(runtime: CclinkStudioRuntimeState): Pro
         runtime.cclinkRemoteService.getRequestRouter(),
       )
     : undefined
+  if (remoteTerminalExecutionAdapter && runtime.cclinkRemoteService) {
+    runtime.terminalSessionRegistry.mounts.remoteTarget = (id) =>
+      remoteTerminalExecutionAdapter.readTarget(id)
+    const remote = runtime.cclinkRemoteService
+    runtime.terminalSessionRegistry.mounts.remoteRevoke = (key, id) =>
+      remote.revokeTerminalRead(key, id)
+    remote.terminalMounts = runtime.terminalSessionRegistry.mounts
+  }
   runtime.terminalExecutionAdapter = new CompositeTerminalExecutionAdapter({
     local: localTerminalExecutionAdapter,
     remote: remoteTerminalExecutionAdapter,

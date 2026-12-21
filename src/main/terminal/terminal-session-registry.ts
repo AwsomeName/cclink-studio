@@ -1,3 +1,4 @@
+import { TerminalMounts } from './terminal-mounts'
 import type {
   TerminalRuntimeRef,
   TerminalStatus,
@@ -18,6 +19,7 @@ export interface RegisterTerminalSessionInput {
 }
 
 export class TerminalSessionRegistry {
+  readonly mounts = new TerminalMounts(this)
   private readonly sessions = new Map<string, TerminalSessionState>()
 
   register(input: RegisterTerminalSessionInput): TerminalSessionState {
@@ -54,10 +56,12 @@ export class TerminalSessionRegistry {
   }
 
   remove(sessionId: string): boolean {
+    this.mounts.close(sessionId)
     return this.sessions.delete(sessionId)
   }
 
   clear(): void {
+    this.mounts.dispose()
     this.sessions.clear()
   }
 }

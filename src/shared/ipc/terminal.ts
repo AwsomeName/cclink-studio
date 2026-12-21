@@ -65,6 +65,7 @@ export type TerminalSessionOutputKind = 'stdout' | 'stderr' | 'system' | 'error'
 
 export interface TerminalSessionOutputLine {
   id: string
+  truncated?: boolean
   kind: TerminalSessionOutputKind
   text: string
   timestamp: number
@@ -178,7 +179,13 @@ export interface TerminalPtySize {
   rows: number
 }
 
+export type TerminalAccessInput =
+  | { action: 'mount'; label?: string; sessionId: string; tabId: string; conversationId: string }
+  | { action: 'revoke'; mount: string }
+  | { action: 'clear'; sessionId: string }
+
 export interface TerminalPtyStartInput {
+  tabId?: string
   terminalSessionId: string
   runtime: TerminalRuntimeRef
   size?: TerminalPtySize
@@ -231,6 +238,7 @@ export interface TerminalApiContract {
   resolveCommandConfirmation(id: string, approved: boolean): Promise<{ success: boolean }>
   recordLifecycleEvent(input: TerminalLifecycleAuditInput): Promise<TerminalOperationResult>
   submitCommand(input: TerminalSubmitCommandInput): Promise<TerminalSubmitCommandResult>
+  access(input: TerminalAccessInput): Promise<string>
   startPty(input: TerminalPtyStartInput): Promise<TerminalPtyStartResult>
   writePty(input: TerminalPtyWriteInput): Promise<TerminalOperationResult>
   resizePty(input: TerminalPtyResizeInput): Promise<TerminalOperationResult>
@@ -243,6 +251,7 @@ export interface TerminalApiContract {
 }
 
 export const terminalIpc = {
+  access: defineIpcCall<[input: TerminalAccessInput], string>('terminal:access'),
   resolveCommandConfirmation: defineIpcCall<
     [id: string, approved: boolean],
     TerminalOperationResult

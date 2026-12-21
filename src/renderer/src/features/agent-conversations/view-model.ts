@@ -988,7 +988,7 @@ export function tabResourceCandidate(tab: Tab): AgentResourceCandidate | null {
         id: `terminal:${tab.id}`,
         kind: 'terminal',
         label: tab.title || 'Terminal',
-        detail: '命令会话',
+        detail: '只读 · 按需将近期输出发给当前模型，可能包含敏感信息',
         source: 'open-tab',
         ref: { type: 'terminal', tabId: tab.id },
       })

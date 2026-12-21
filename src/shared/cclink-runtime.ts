@@ -1,5 +1,9 @@
-import { remoteWorkspaceRef } from './workspace-ref'
+import { remoteWorkspaceRef, workspaceRefKey, type RemoteWorkspaceRef } from './workspace-ref'
 import type { RemoteError } from './remote-error'
+
+export function remoteAgentComposerKey(ref: RemoteWorkspaceRef, sessionId: string | null): string {
+  return JSON.stringify([workspaceRefKey(ref), ref.path, sessionId])
+}
 
 export interface CclinkRemoteSession {
   /** Local projection only, never trusted from the remote Agent. */
@@ -147,7 +151,35 @@ export interface CclinkSessionDeleteMessage extends CclinkRuntimeEnvelope<'sessi
   session_id: string
 }
 
+export interface CclinkTerminalReadCheck extends CclinkRuntimeEnvelope<'terminal_read_check'> {
+  request_id: string
+  session_id: string
+  workspace_id: string
+  workspace_path: string
+  ref: string
+  call_id: string
+}
+export interface CclinkTerminalReadRevoke extends CclinkRuntimeEnvelope<'terminal_read_revoke'> {
+  session_id: string
+  target_request_id: string
+  ref: string
+}
+export interface CclinkTerminalReadRevokeAck extends CclinkRuntimeEnvelope<'terminal_read_revoke_ack'> {
+  session_id: string
+  target_request_id: string
+  ref: string
+  status: 'inactive' | 'revoked'
+}
+export interface CclinkTerminalReadDecision extends CclinkRuntimeEnvelope<'terminal_read_decision'> {
+  request_id: string
+  session_id: string
+  ref: string
+  call_id: string
+  approved: boolean
+  after_seq: number
+}
 export interface CclinkUserTextMessage extends CclinkRuntimeEnvelope<'user_text'> {
+  terminal_mounts?: Array<{ ref: string; terminal_id: string; after_seq: number; label?: string }>
   agent_id: string
   session_id: string
   workspace_id: string
@@ -515,6 +547,10 @@ export type CclinkRuntimeMessage =
   | CclinkSessionCreateMessage
   | CclinkSessionResponseMessage
   | CclinkSessionSyncResponseMessage
+  | CclinkTerminalReadCheck
+  | CclinkTerminalReadDecision
+  | CclinkTerminalReadRevoke
+  | CclinkTerminalReadRevokeAck
   | CclinkUserTextMessage
   | CclinkCancelGenerationMessage
   | CclinkCancelGenerationAckMessage

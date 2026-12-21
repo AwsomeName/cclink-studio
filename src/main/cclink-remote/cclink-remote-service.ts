@@ -1,10 +1,16 @@
-import { remoteSessionRef, sessionMatchesRemoteWorkspace } from '../../shared/cclink-runtime'
+import {
+  remoteAgentComposerKey,
+  remoteSessionRef,
+  sessionMatchesRemoteWorkspace,
+} from '../../shared/cclink-runtime'
 import { createHash, randomUUID } from 'node:crypto'
 import { posix, win32 } from 'node:path'
 import type {
   CclinkCancelGenerationAckMessage,
   CclinkFileReadResponseMessage,
   CclinkAgentToolMessage,
+  CclinkTerminalReadCheck,
+  CclinkTerminalReadRevokeAck,
   CclinkCapabilityProbeResponseMessage,
   CclinkFileCreateRequestMessage,
   CclinkFileDeleteRequestMessage,
@@ -63,7 +69,7 @@ import type {
 } from '../../shared/remote-protocol'
 import { sanitizeDiagnosticText } from '../../shared/diagnostics'
 import { REMOTE_ERROR_CODE, type RemoteError } from '../../shared/remote-error'
-import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
+import { workspaceRefKey, type RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import type { TransientImageAttachment } from '../../shared/image-attachment'
 import { callCclinkCloud, CclinkCloudError, isTerminalAuthError } from './cloud-function-client'
 import { CclinkAuthService } from './auth-service'
@@ -82,8 +88,10 @@ import type { RemoteToolAuthorizationPlan } from '../agent-core/tools/agent-tool
 type RemoteToolAuthorizationHost = Pick<
   McpToolHost,
   'planRemoteToolAuthorization' | 'getPermissionMode'
->
+> &
+  Partial<Pick<McpToolHost, 'authorizeClassifiedTool'>>
 interface ActiveAgentRequest {
+  terminals?: { ref: RemoteWorkspaceRef; keys: string[]; generation: number; calls: Set<string> }
   requestId: string
   /** Only a turn started by this Studio instance has a verified permission snapshot. */
   permissionMode?: import('../../shared/settings-constants').PermissionMode
@@ -151,6 +159,7 @@ export class CclinkRemoteService implements RemoteProvider {
       this.openWorkspaceOperations.size > 0
     )
   }
+  terminalMounts?: import('../terminal/terminal-mounts').TerminalMounts
   readonly transport = 'cclink' as const
   private readonly requestRouter = new CclinkRequestRouter()
   private timTransport: TimTransport | null = null
@@ -694,12 +703,42 @@ export class CclinkRemoteService implements RemoteProvider {
     return [...(this.messages.get(sessionId) ?? [])]
   }
 
+  async revokeTerminalRead(key: string, sessionId: string): Promise<void> {
+    const active = this.activeAgentRequests.get(sessionId)
+    const scope = active?.terminals
+    if (!active || !scope) return
+    const index = scope.keys.indexOf(key)
+    if (index < 0) return
+    const ref = 't' + (index + 1)
+    const message = {
+      ...createCclinkEnvelope('terminal_read_revoke'),
+      session_id: sessionId,
+      target_request_id: active.requestId,
+      ref,
+    }
+    const ack = (await this.requestRouter.request(
+      scope.ref.endpointId,
+      message,
+      ['terminal_read_revoke_ack'],
+      5000,
+    )) as CclinkTerminalReadRevokeAck
+    if (
+      ack.session_id !== sessionId ||
+      ack.target_request_id !== active.requestId ||
+      ack.ref !== ref ||
+      !['revoked', 'inactive'].includes(ack.status) ||
+      scope.generation !== this.connectionGeneration
+    )
+      throw Error('远端撤销回执不匹配')
+  }
+
   async sendAgentMessage(
     ref: RemoteWorkspaceRef,
     sessionId: string,
     content: string,
     images: TransientImageAttachment[] = [],
     imageUploadId?: string,
+    terminalKeys?: string[],
   ): Promise<{ success: boolean; error?: string }> {
     let uploadController: AbortController | null = null
     let ownsSubmissionLock = false
@@ -732,6 +771,11 @@ export class CclinkRemoteService implements RemoteProvider {
       }
       await this.requireOnline()
       await this.requireCapability(ref, 'agent.stream')
+      if (
+        terminalKeys?.length &&
+        (!(await this.getStatus(ref)).capabilities.shell.terminalRead || !permissionMode)
+      )
+        throw Error('请升级远程 Agent 或移除终端挂载')
       const normalized = content.trim()
       if (!normalized && images.length === 0) return { success: true }
       if (Buffer.byteLength(normalized, 'utf8') > 8 * 1024) {
@@ -792,7 +836,13 @@ export class CclinkRemoteService implements RemoteProvider {
       }
       if (generation !== this.connectionGeneration) throw new Error('远程连接已关闭，消息未发送')
       const requestId = randomUUID()
+      const terminal_mounts = terminalKeys?.map((key, i) => {
+        const target = this.terminalMounts?.remote(key, sessionId, ref)
+        if (!target) throw Error('远程终端已失效或正在重连，请核对后重新挂载')
+        return { ...target, ref: 't' + (i + 1) }
+      })
       const message = {
+        ...(terminal_mounts?.length ? { terminal_mounts } : {}),
         ...createCclinkEnvelope('user_text', { request_id: requestId, trace_id: requestId }),
         agent_id: ref.endpointId,
         session_id: sessionId,
@@ -811,7 +861,13 @@ export class CclinkRemoteService implements RemoteProvider {
         this.recordSessionProtocolEvent(ref.endpointId, message, 'outbound')
         // A late delivery receipt may update history, but cannot restore a revoked grant.
         if (generation === this.connectionGeneration)
-          this.activeAgentRequests.set(sessionId, { requestId, permissionMode })
+          this.activeAgentRequests.set(sessionId, {
+            requestId,
+            permissionMode,
+            ...(terminalKeys?.length
+              ? { terminals: { keys: terminalKeys, ref, generation, calls: new Set<string>() } }
+              : {}),
+          })
         this.stoppedAgentSessionsWithoutRequest.delete(sessionId)
         const userMessage: CclinkRemoteMessage = {
           type: 'user',
@@ -1448,6 +1504,11 @@ export class CclinkRemoteService implements RemoteProvider {
         },
         shell: {
           pty: online && has('shell.terminal_workspace_pty', 'terminal_workspace_pty'),
+          ...(online &&
+          has('shell.terminal_read_output_v1', 'terminal_read_output_v1') &&
+          has('shell.terminal_workspace_pty', 'terminal_workspace_pty')
+            ? { terminalRead: true }
+            : {}),
         },
         agent: { session: sessionStreaming, stream: sessionStreaming, imageInput },
       },
@@ -2340,6 +2401,65 @@ export class CclinkRemoteService implements RemoteProvider {
     this.recordSessionProtocolEvent(serverId, message, 'inbound')
     if (this.shouldIgnoreStoppedAgentEvent(message)) return
     switch (message.cc_type) {
+      case 'terminal_read_check': {
+        if (!incomingSessionId) return
+        const active = this.activeAgentRequests.get(incomingSessionId)
+        const scope = active?.terminals
+        const check = message as CclinkTerminalReadCheck
+        const { ref, call_id } = check
+        if (
+          !active ||
+          !scope ||
+          scope.generation !== this.connectionGeneration ||
+          check.workspace_id !== scope.ref.workspaceId ||
+          check.workspace_path !== scope.ref.path ||
+          active.requestId !== message.request_id ||
+          typeof ref !== 'string' ||
+          !/^t([1-9]|1[0-9]|20)$/.test(ref) ||
+          typeof call_id !== 'string' ||
+          !/^[a-f0-9-]{36}$/.test(call_id) ||
+          scope.calls.has(call_id) ||
+          scope.calls.size >= 64
+        )
+          return
+        scope.calls.add(call_id)
+        const key = scope.keys[Number(ref.slice(1)) - 1]
+        const resolve = () => this.terminalMounts?.remote(key, incomingSessionId, scope.ref)
+        const start = resolve()
+        const mode = active.permissionMode
+        const allowed =
+          start && mode && this.authorizationHost?.authorizeClassifiedTool
+            ? await this.authorizationHost.authorizeClassifiedTool({
+                toolName: 'terminal_read_output',
+                riskLevel: 'read',
+                params: { ref, label: start.label },
+                reason: '读取当前挂载的远程终端输出',
+                context: {
+                  permissionMode: mode,
+                  conversationId: remoteAgentComposerKey(scope.ref, incomingSessionId),
+                  agentRunId: active.requestId,
+                  trustedWorkspace: { kind: 'remote', workspaceKey: workspaceRefKey(scope.ref)! },
+                },
+              })
+            : null
+        if (
+          this.activeAgentRequests.get(incomingSessionId) !== active ||
+          scope.generation !== this.connectionGeneration
+        )
+          return
+        const latest = resolve()
+        const decision = {
+          ...createCclinkEnvelope('terminal_read_decision', { request_id: active.requestId }),
+          session_id: incomingSessionId,
+          ref,
+          call_id,
+          approved:
+            !!latest && latest.terminal_id === start?.terminal_id && allowed?.behavior === 'allow',
+          after_seq: latest?.after_seq ?? 0,
+        }
+        await this.requestRouter.send(serverId, decision).catch(() => undefined)
+        return
+      }
       case 'session_sync_response':
         if (message.request_id && this.pendingSessionSyncs.has(message.request_id)) return
         this.applySessionSync(serverId, message as CclinkSessionSyncResponseMessage)

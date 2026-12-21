@@ -387,6 +387,24 @@ describe('CclinkRemoteService runtime protocol', () => {
     )
   })
 
+  it.each([
+    [true, true, true],
+    [true, false, false],
+    [false, true, false],
+  ])('negotiates terminal read separately from PTY (%s, %s)', async (pty, read, expected) => {
+    const { service } = createService()
+    installOnlineServer(service)
+    vi.spyOn(service.getRequestRouter(), 'request').mockResolvedValue({
+      ...createCclinkEnvelope('capability_probe_response'),
+      capabilities: {
+        shell: { terminal_workspace_pty: pty, terminal_read_output_v1: read },
+        session: { streaming: true },
+      },
+    })
+    const status = await service.getStatus(remoteRef)
+    expect(Boolean(status.capabilities.shell.terminalRead)).toBe(expected)
+  })
+
   it('ignores a delayed probe from before the Agent went offline', async () => {
     const { service } = createService()
     installOnlineServer(service)

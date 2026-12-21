@@ -121,6 +121,7 @@ export interface AgentMountedResource {
     endLine?: number
     startColumn?: number
     endColumn?: number
+    terminalMount?: string
     selectedText?: string
     sourceSnapshot?: string
     snapshotHash?: string

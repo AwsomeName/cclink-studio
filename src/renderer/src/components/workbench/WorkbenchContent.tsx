@@ -902,11 +902,13 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
     const resizeObserver = new ResizeObserver(resizeToContainer)
     resizeObserver.observe(containerRef.current)
     requestAnimationFrame(() => {
+      if (disposed) return
       resizeToContainer()
       if (terminalEndedRef.current) return
       useTabStore.getState().updateTabTerminal(tab.id, { ...terminal, status: 'starting' })
       void window.cclinkStudio.terminal
         .startPty({
+          tabId: tab.id,
           terminalSessionId: terminal.sessionId!,
           runtime: terminal.runtime,
           size: { columns: xterm.cols, rows: xterm.rows },

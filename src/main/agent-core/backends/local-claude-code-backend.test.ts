@@ -1914,6 +1914,62 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     },
   )
 
+  it.each(['own-login', 'studio-api-key'] as const)(
+    'binds a terminal in %s and only emits a summary',
+    async (credentialMode) => {
+      const { backend, createToolSession } = createBackendFixture(
+        undefined,
+        '/workspace',
+        undefined,
+        { credentialMode },
+      )
+      const events = vi.fn()
+      backend.onEvent(events)
+      const terminalMounts = [{ ref: 't1', tabId: 'tab', key: 'mount-key' }]
+      const output = JSON.stringify({ lines: 3, label: 'A', readAt: 1, output: 'PTY-CANARY' })
+      queryMock.mockReturnValueOnce(
+        createMockQuery([
+          {
+            type: 'assistant',
+            message: {
+              content: [
+                {
+                  type: 'tool_use',
+                  name: 'mcp__cclink_studio__terminal_read_output',
+                  id: 'read',
+                  input: { ref: 't1' },
+                },
+              ],
+            },
+          },
+          {
+            type: 'user',
+            message: {
+              content: [
+                {
+                  type: 'tool_result',
+                  tool_use_id: 'read',
+                  content: [{ type: 'text', text: output }],
+                },
+              ],
+            },
+            tool_use_result: output,
+          },
+          { type: 'result', is_error: false, result: 'done' },
+        ]),
+      )
+      await backend.sendMessage('报错了', {
+        interactiveLocalMessage: true,
+        conversationId: 'chat',
+        runId: 'run',
+        terminalMounts,
+      })
+      expect(createToolSession).toHaveBeenCalledWith(expect.objectContaining({ terminalMounts }))
+      await vi.waitFor(() => expect(JSON.stringify(events.mock.calls)).toContain('读取 A · 3 行'))
+      expect(JSON.stringify(events.mock.calls)).not.toContain('PTY-CANARY')
+    },
+  )
+
   it('uses CLI user MCP only on own-login and masks raw external call events', async () => {
     const { backend, authorizeSdkTool } = createBackendFixture(undefined, '/workspace', undefined, {
       credentialMode: 'own-login',

@@ -181,6 +181,7 @@ const resourceRefSchema = z
     endLine: z.number().int().min(0).max(10_000_000).optional(),
     startColumn: z.number().int().min(0).max(10_000_000).optional(),
     endColumn: z.number().int().min(0).max(10_000_000).optional(),
+    terminalMount: z.string().uuid().optional(),
     selectedText: boundedTextSchema(MAX_MESSAGE_LENGTH).optional(),
     sourceSnapshot: boundedTextSchema(MAX_MESSAGE_LENGTH).optional(),
     snapshotHash: z

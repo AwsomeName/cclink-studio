@@ -53,6 +53,7 @@ export interface CclinkApiContract {
     content: string
     images?: TransientImageAttachment[]
     imageUploadId?: string
+    terminalMounts?: string[]
   }): Promise<{ success: boolean; error?: string }>
   cancelAgentImageUpload(input: { uploadId: string }): Promise<{ success: boolean }>
   stopAgentRun(input: {
@@ -391,6 +392,7 @@ export const cclinkIpc = {
         content: string
         images?: TransientImageAttachment[]
         imageUploadId?: string
+        terminalMounts?: string[]
       },
     ],
     { success: boolean; error?: string }

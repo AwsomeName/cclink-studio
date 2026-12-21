@@ -22,7 +22,7 @@ export interface RemoteCapabilitySet {
     rename: boolean
     delete: boolean
   }
-  shell: { pty: boolean }
+  shell: { pty: boolean; terminalRead?: boolean }
   agent: { session: boolean; stream: boolean; imageInput?: boolean }
 }
 

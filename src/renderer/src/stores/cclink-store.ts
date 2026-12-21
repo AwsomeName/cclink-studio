@@ -76,6 +76,7 @@ export interface CclinkState
     content: string,
     images?: TransientImageAttachment[],
     imageUploadId?: string,
+    terminalMounts?: string[],
   ): Promise<boolean>
   deleteSession(ref: RemoteWorkspaceRef, sessionId: string): Promise<boolean>
   stopTrackingAgentRun(ref: RemoteWorkspaceRef, sessionId: string): Promise<boolean>
@@ -164,6 +165,7 @@ function resetRemoteSessions() {
     serversStale: false,
     sessions: [],
     messages: {},
+    remoteTerminalMounts: {},
     remoteAgentDrafts: {},
     remoteAgentImages: {},
     remoteMessageQueues: {},
@@ -479,7 +481,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     }
   },
 
-  sendAgentMessage: async (ref, sessionId, content, images, imageUploadId) => {
+  sendAgentMessage: async (ref, sessionId, content, images, imageUploadId, terminalMounts) => {
     set({ error: null })
     try {
       const result = await window.cclinkStudio.cclink.sendAgentMessage({
@@ -487,6 +489,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
         sessionId,
         content,
         ...(images?.length ? { images } : {}),
+        ...(terminalMounts?.length ? { terminalMounts } : {}),
         ...(imageUploadId ? { imageUploadId } : {}),
       })
       if (!result.success) {

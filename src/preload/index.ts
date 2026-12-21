@@ -449,6 +449,7 @@ const terminalApi: TerminalApiContract = {
     invokeIpcContract(terminalIpc.resolveCommandConfirmation, id, approved),
   recordLifecycleEvent: (input) => invokeIpcContract(terminalIpc.recordLifecycleEvent, input),
   submitCommand: (input) => invokeIpcContract(terminalIpc.submitCommand, input),
+  access: (input) => invokeIpcContract(terminalIpc.access, input),
   startPty: (input) => invokeIpcContract(terminalIpc.startPty, input),
   writePty: (input) => invokeIpcContract(terminalIpc.writePty, input),
   resizePty: (input) => invokeIpcContract(terminalIpc.resizePty, input),

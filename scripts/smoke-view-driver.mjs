@@ -61,11 +61,15 @@ async function prepare(directory, origin, integration, scenario) {
     transform(source, id) {
       if (id !== join(process.cwd(), 'src/main/index.ts')) return
       assert.equal(source.split(marker).length, 2)
+      const live = integration === 'agent' && scenario === 'terminal-live'
       return (
         "import {registerViewDebugger} from './browser/browser-debugger-access'\n" +
+        (live ? "import {useLinkedModel} from '../../scripts/terminal-live-model.mjs'\n" : '') +
         source.replace(
           marker,
-          marker + '; globalThis.startSmokeHost(runtime,registerViewDebugger);',
+          marker +
+            (live ? '; await useLinkedModel(runtime)' : '') +
+            '; globalThis.startSmokeHost(runtime,registerViewDebugger);',
         )
       )
     },
@@ -82,9 +86,16 @@ async function prepare(directory, origin, integration, scenario) {
   )
   await cp(new URL('./smoke-view-host.cjs', import.meta.url), join(directory, 'index.cjs'))
   await cp(new URL('./smoke-view-offline.cjs', import.meta.url), join(directory, 'offline.cjs'))
-  if (scenario) {
+  if (scenario && scenario !== 'terminal-live') {
     assert(
-      ['remote-queue', 'background', 'login', 'project-tools', 'active-check'].includes(scenario),
+      [
+        'remote-queue',
+        'background',
+        'login',
+        'project-tools',
+        'terminal-output',
+        'active-check',
+      ].includes(scenario),
     )
     await cp(
       new URL('./smoke-' + scenario + '-fixture.cjs', import.meta.url),
@@ -148,7 +159,9 @@ export function createDevelopmentSmoke(
         ...runtime,
         runDir,
         kicad,
-        terminal: /\/(?:conversation-command|update-terminal)-smoke\.mjs$/.test(url),
+        terminal: /\/(?:conversation-command|terminal-output|update-terminal)-smoke\.mjs$/.test(
+          url,
+        ),
         logFile: join(runDir, 'cclink-studio-dev.log'),
       },
       integration,

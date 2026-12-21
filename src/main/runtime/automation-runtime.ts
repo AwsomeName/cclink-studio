@@ -1,3 +1,4 @@
+import { terminalReadModule } from '../terminal/terminal-mounts'
 import { EdaToolModule } from '../mcp/modules/eda'
 import { edaIpcEvents } from '../../shared/ipc/eda'
 import { workspaceCommandModule } from '../agent-core/tools/workspace-command'
@@ -60,6 +61,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
     runtime.toolHost = new McpToolHost(runtime.permissionManager)
     runtime.toolHost.registerModule(ownerCodexCommand)
     runtime.toolHost.registerModule(workspaceCommandModule)
+    runtime.toolHost.registerModule(terminalReadModule(runtime))
     runtime.cclinkRemoteService?.setToolAuthorizationHost(runtime.toolHost)
   } catch (error) {
     runtime.toolHost = null

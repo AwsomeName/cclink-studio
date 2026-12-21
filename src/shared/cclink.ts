@@ -105,6 +105,10 @@ export type CclinkMessageType =
   | 'file_mutation_abort_request'
   | 'file_mutation_abort_response'
   | 'terminal_pty_open'
+  | 'terminal_read_check'
+  | 'terminal_read_decision'
+  | 'terminal_read_revoke'
+  | 'terminal_read_revoke_ack'
   | 'terminal_pty_open_response'
   | 'terminal_pty_input'
   | 'terminal_pty_output'
@@ -302,6 +306,10 @@ const MESSAGE_TYPES = new Set<CclinkMessageType>([
   'file_mutation_abort_request',
   'file_mutation_abort_response',
   'terminal_pty_open',
+  'terminal_read_check',
+  'terminal_read_decision',
+  'terminal_read_revoke',
+  'terminal_read_revoke_ack',
   'terminal_pty_open_response',
   'terminal_pty_input',
   'terminal_pty_output',

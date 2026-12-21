@@ -57,6 +57,28 @@ export function registerTerminalIpc(
     handler: (event: IpcMainInvokeEvent, ...args: Args) => Result | Promise<Result>,
   ): void => registerTrustedIpcContract(contract, trustedRendererGuard, handler)
 
+  handle(terminalIpc.access, async (event, input) => {
+    if (!terminalSessionRegistry) throw Error('终端服务不可用')
+    const { mounts } = terminalSessionRegistry
+    if (input.action === 'revoke') {
+      await mounts.revoke(input.mount)
+      return ''
+    }
+    const session = terminalSessionRegistry.get(input.sessionId)
+    if (
+      !session ||
+      !captureForegroundWorkspace(trustedRendererGuard, event)(session.runtime.workspaceRef)
+    ) {
+      if (input.action === 'clear') mounts.close(input.sessionId)
+      throw Error('终端与工作空间不匹配')
+    }
+    if (input.action === 'clear') {
+      mounts.clear(input.sessionId, terminalSessionStore?.outputBoundary(input.sessionId))
+      return ''
+    }
+    return mounts.mount(input.sessionId, input.tabId, input.conversationId, input.label)
+  })
+
   handle(terminalIpc.resolveCommandConfirmation, (_event, id, approved) => {
     if (!terminalConfirmationService) {
       return { success: false, error: 'Terminal 确认服务未就绪' }
@@ -72,6 +94,8 @@ export function registerTerminalIpc(
     if (!normalized) {
       return { success: false, error: 'Terminal 生命周期审计事件无效' }
     }
+    if (input.kind === 'closed' || input.kind === 'terminated')
+      terminalSessionRegistry?.mounts.close(input.terminalSessionId)
     const registryResult = await syncTerminalSessionRegistry(
       input,
       terminalSessionRegistry,
@@ -169,12 +193,16 @@ export function registerTerminalIpc(
       status: startingSession?.status ?? 'idle',
       attachable: persisted?.attachable ?? false,
     })
+    // A second view may have attached, or the PTY may have exited, while storage was pending.
+    const live = terminalSessionRegistry.get(input.terminalSessionId)
     if (
       !current(input.runtime.workspaceRef) ||
-      terminalSessionRegistry.get(input.terminalSessionId)?.runtime !== startingSession?.runtime
+      !live ||
+      live.runtime !== startingSession?.runtime ||
+      isTerminalFinalStatus(live.status)
     )
       return { success: false, error: '工作空间或 Terminal 已变化，请重试' }
-    if (startingSession?.status === 'idle')
+    if (live.status === 'idle')
       terminalSessionRegistry.transition(input.terminalSessionId, 'starting')
 
     try {
@@ -187,6 +215,11 @@ export function registerTerminalIpc(
           ? { resume: { processId: persisted.processId } }
           : {}),
       })
+      if (
+        input.tabId &&
+        terminalSessionRegistry.get(input.terminalSessionId)?.runtime === startingSession?.runtime
+      )
+        terminalSessionRegistry.mounts.attach(input.terminalSessionId, input.tabId)
       return { success: true, processId: result.processId }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -278,6 +311,7 @@ export function registerTerminalIpc(
     if (!terminalSessionId || typeof terminalSessionId !== 'string') {
       return { success: false, error: 'terminalSessionId 不能为空' }
     }
+    terminalSessionRegistry?.mounts.close(terminalSessionId)
     await terminalAuditStore.clearSession(terminalSessionId)
     await terminalSessionStore?.clearSession(terminalSessionId)
     return { success: true }
@@ -285,6 +319,7 @@ export function registerTerminalIpc(
 
   handle(terminalIpc.clearAuditEvents, async () => {
     if (!terminalAuditStore) return { success: false, error: 'Terminal 审计存储未就绪' }
+    terminalSessionRegistry?.mounts.dispose()
     await terminalAuditStore.clearAll()
     await terminalSessionStore?.clearAll()
     return { success: true }

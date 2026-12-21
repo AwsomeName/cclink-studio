@@ -1,3 +1,4 @@
+import { useToastStore } from '../components/common/Toast'
 import { create } from 'zustand'
 import type { TerminalCommandConfirmationRequest } from '../types'
 import {
@@ -99,10 +100,14 @@ export const useTerminalStore = create<TerminalState>((set) => ({
     if (line) useTerminalStore.getState().appendOutputLine({ sessionId: event.sessionId, ...line })
   },
 
-  clearOutput: (sessionId) =>
+  clearOutput: (sessionId) => {
+    void window.cclinkStudio.terminal.access({ action: 'clear', sessionId }).catch(() => {
+      useToastStore.getState().show('终端读取范围未能同步清空，请移除会话中的终端挂载', 'error')
+    })
     set((state) => {
       const next = { ...state.outputBySessionId }
       delete next[sessionId]
       return { outputBySessionId: next }
-    }),
+    })
+  },
 }))

@@ -31,6 +31,8 @@ export function summarizeToolConfirmation(
   /** ADR 0060: paths anywhere on this Mac are in scope, so the reader must see which one. */
   machineAccess = false,
 ): ToolConfirmationSummaryRow[] {
+  if (toolName === 'terminal_read_output')
+    return [{ label: '终端', value: String(params.label ?? params.ref ?? '').slice(0, 128) }]
   const summarizePath = (value: string, root?: string): string =>
     machineAccess && isAbsolute(value) && projectPath(value, root).startsWith('…')
       ? value

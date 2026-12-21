@@ -2658,6 +2658,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           (resource.ref.workspaceKey ?? null) !== conversationWorkspaceKey(conversation)
         )
           return conversation
+        const previous = conversation.mountedResources.find((item) => item.id === resource.id)?.ref
+          ?.terminalMount
+        if (previous && previous !== resource.ref.terminalMount)
+          void window.cclinkStudio.terminal.access({ action: 'revoke', mount: previous })
         const existing = conversation.mountedResources.some((item) => item.id === resource.id)
         return {
           ...conversation,
@@ -2680,11 +2684,16 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   removeMountedResource: (resourceId, conversationId) =>
     set((state) =>
-      updateConversation(state, conversationId, (conversation) => ({
-        ...conversation,
-        mountedResources: conversation.mountedResources.filter((item) => item.id !== resourceId),
-        updatedAt: Date.now(),
-      })),
+      updateConversation(state, conversationId, (conversation) => {
+        const key = conversation.mountedResources.find((r) => r.id === resourceId)?.ref
+          .terminalMount
+        if (key) void window.cclinkStudio.terminal.access({ action: 'revoke', mount: key })
+        return {
+          ...conversation,
+          mountedResources: conversation.mountedResources.filter((item) => item.id !== resourceId),
+          updatedAt: Date.now(),
+        }
+      }),
     ),
 
   pruneBrowserMounts: (workspaceKey, isClosed) =>

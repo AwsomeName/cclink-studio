@@ -275,6 +275,7 @@ export class TerminalSessionStore {
           id: createId('terminal-output'),
           kind: line.kind,
           text: sanitizeText(line.text, 100_000),
+          ...(line.text.length > 100_000 ? { truncated: true } : {}),
           timestamp: line.timestamp,
         },
       ].slice(-MAX_OUTPUT_LINES_PER_SESSION),
@@ -284,6 +285,10 @@ export class TerminalSessionStore {
       next,
     ]
     await this.save()
+  }
+
+  outputBoundary(id: string) {
+    return this.state.sessions.find((s) => s.sessionId === id)?.outputBuffer.at(-1)?.id
   }
 
   async listSessions(): Promise<TerminalSessionRecord[]> {

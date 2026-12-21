@@ -120,11 +120,17 @@ export function MountedResourceBar({
               <span
                 key={resource.id}
                 className={`agent-resource-chip${resource.kind === 'file-range' ? ' transient' : ''}`}
+                data-kind={resource.kind}
                 title={resource.detail}
                 onClick={() => onOpen?.(resource)}
               >
                 {resourceIcon(resource.kind, false)}
                 <span className="agent-resource-chip-main">@ {resource.label}</span>
+                {resource.kind === 'terminal' && resource.ref.selectedText === undefined ? (
+                  <span className="agent-resource-range-badge">
+                    {formatCompactResourceChip(resource).rangeBadge}
+                  </span>
+                ) : null}
                 {resource.id === operatedId ? <OperatedPageTag /> : null}
                 <button
                   type="button"
@@ -350,6 +356,14 @@ function formatCompactResourceChip(resource: AgentMountedResource): {
   isTransientRange: boolean
   title: string
 } {
+  if (resource.kind === 'terminal' && resource.ref.selectedText === undefined) {
+    return {
+      name: resource.label,
+      rangeBadge: resource.ref.terminalMount ? '只读' : '请重新挂载',
+      isTransientRange: false,
+      title: resource.detail || resource.label,
+    }
+  }
   if (resource.kind === 'file-range') {
     const { startLine, endLine } = resource.ref
     if (typeof startLine === 'number' && typeof endLine === 'number') {

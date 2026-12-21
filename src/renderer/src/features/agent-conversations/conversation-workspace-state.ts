@@ -668,5 +668,10 @@ function compactOwnerDispatch(message: PersistedAgentMessage): PersistedAgentMes
 
 function stripImagePreview(resource: AgentMountedResource): AgentMountedResource {
   const { previewDataUrl: _preview, ...persisted } = resource
+  // A live PTY grant is scoped to this renderer and must not survive a restore.
+  if (persisted.ref?.terminalMount) {
+    const { terminalMount: _mount, ...ref } = persisted.ref
+    return { ...persisted, ref }
+  }
   return persisted
 }

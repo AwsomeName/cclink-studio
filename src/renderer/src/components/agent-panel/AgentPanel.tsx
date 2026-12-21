@@ -1,3 +1,4 @@
+import { studioToolPermissions } from './studio-tool-permissions'
 import {
   createProjectConversation,
   ensureProjectConversation,
@@ -80,11 +81,7 @@ import {
   getApplyAgentRoleError,
 } from '../../features/agent-roles/agent-role-actions'
 import { buildAgentConversationTimeline } from '../../features/agent-roles/AgentConversationTimeline'
-import {
-  type AgentPanelActivityModel,
-  type AgentPanelPermissionModel,
-  type AgentPanelTimelineItem,
-} from './agent-panel-view'
+import { type AgentPanelActivityModel, type AgentPanelTimelineItem } from './agent-panel-view'
 import { localAgentStatus } from './local-agent-status'
 import { RemoteAgentController } from '../../features/cclink-remote/remote-agent-controller'
 import { CodexHostAgentPanel } from '../../features/codexhost-workspace/CodexHostAgentPanel'
@@ -111,28 +108,18 @@ import {
   type BrowserDownloadActionId,
 } from '../../features/browser/browser-download-actions'
 
-type CandidatePicker =
-  | { kind: 'resource'; source: 'button' | 'input'; query: string }
-  | { kind: 'skill'; query: string; includeCommands: boolean }
-
-export const RESOURCE_BUTTON_PICKER = { kind: 'resource', source: 'button', query: '' } as const
-
-export function candidatePickerFromInput(text: string): CandidatePicker | null {
-  const match = /(?:^|\s)([@/])([^\s@/]*)$/.exec(text)
-  if (!match) return null
-  const query = match[2] ?? ''
-  return match[1] === '@'
-    ? { kind: 'resource', source: 'input', query }
-    : { kind: 'skill', query, includeCommands: /^\s*\/[^\s@/]*$/.test(text) }
-}
-
-/** Only a typed @ completion consumes part of the draft. */
-export function resourceCompletionDraft(text: string, picker: CandidatePicker | null): string {
-  return picker?.kind === 'resource' && picker.source === 'input'
-    ? stripTrailingMentionToken(text)
-    : text
-}
-
+import {
+  type CandidatePicker,
+  candidatePickerFromInput,
+  resourceCompletionDraft,
+  RESOURCE_BUTTON_PICKER,
+} from '../../features/agent-conversations/candidate-picker'
+export {
+  candidatePickerFromInput,
+  resourceCompletionDraft,
+  RESOURCE_BUTTON_PICKER,
+} from '../../features/agent-conversations/candidate-picker'
+import { mountTerminal } from '../../features/agent-conversations/mount-terminal'
 interface AgentPanelProps {
   variant?: 'center' | 'side'
 }
@@ -205,7 +192,6 @@ export function LocalAgentPanelController({
   const { permissionMode } = permission
   const setInput = useAgentStore((s) => s.setInput)
   const setContextUsage = useAgentStore((s) => s.setContextUsage)
-  const removePendingConfirmation = useAgentStore((s) => s.removePendingConfirmation)
   const addMountedResource = useAgentStore((s) => s.addMountedResource)
   const removeMountedResource = useAgentStore((s) => s.removeMountedResource)
   const addPendingImages = useAgentStore((s) => s.addPendingImages)
@@ -533,7 +519,11 @@ export function LocalAgentPanelController({
   )
   const handleMountResource = useCallback(
     (resource: AgentResourceCandidate) => {
-      addMountedResource(toMountedResource(resource), activeConversationId)
+      if (resource.kind === 'terminal') {
+        void mountTerminal(resource, activeConversationId).then((item) => {
+          if (item) addMountedResource(item, activeConversationId)
+        })
+      } else addMountedResource(toMountedResource(resource), activeConversationId)
       const nextDraft = resourceCompletionDraft(input, picker)
       if (nextDraft !== input) setInput(nextDraft, activeConversationId)
       setPicker(null)
@@ -576,24 +566,6 @@ export function LocalAgentPanelController({
     const result = await runController.abort()
     if (result.status === 'failed') showToast(result.error, 'error')
   }, [runController, showToast])
-
-  // 权限确认：允许
-  const handleConfirmApprove = useCallback(
-    async (id: string, alwaysAllow = false) => {
-      await window.cclinkStudio.agent.resolveToolConfirmation(id, true, alwaysAllow)
-      removePendingConfirmation(id)
-    },
-    [removePendingConfirmation],
-  )
-
-  // 权限确认：拒绝
-  const handleConfirmReject = useCallback(
-    async (id: string) => {
-      await window.cclinkStudio.agent.resolveToolConfirmation(id, false)
-      removePendingConfirmation(id)
-    },
-    [removePendingConfirmation],
-  )
 
   const machineAccess = useMachineAccess(
     activeConversationId,
@@ -753,12 +725,6 @@ export function LocalAgentPanelController({
         id,
       )
   }, [pinnedId, activeConversationId, activeWorkspaceRef, conversations])
-
-  const riskLabel: Record<string, string> = {
-    read: '只读',
-    write: '写入',
-    destructive: '破坏性',
-  }
 
   const dismissedBrowserTaskIds = useDismissedBrowserTaskIds()
   const activeBrowserTask = useMemo(
@@ -1130,49 +1096,7 @@ export function LocalAgentPanelController({
             },
       )
 
-  const permissionModels: AgentPanelPermissionModel[] = pendingConfirmations.map((request) => ({
-    id: request.id,
-    title:
-      request.toolName === 'workspace_command'
-        ? '等待你审批 · 命令尚未执行'
-        : request.toolName === 'workspace_process'
-          ? '等待你审批 · 本次进程操作尚未执行'
-          : 'Agent 请求执行操作',
-    rows: [
-      { label: '操作', value: request.toolName },
-      ...request.summary,
-      { label: '风险', value: riskLabel[request.riskLevel] },
-      ...(request.guard ? [{ label: '原因', value: request.guard }] : []),
-    ],
-    actions: [
-      {
-        id: 'approve',
-        label:
-          request.toolName === 'workspace_command' || request.toolName === 'workspace_process'
-            ? '放行'
-            : '允许',
-        tone: 'approve' as const,
-        onInvoke: () => void handleConfirmApprove(request.id, false),
-      },
-      ...(request.allowAlways !== false
-        ? [
-            {
-              id: 'always',
-              label: '始终允许',
-              tone: 'always' as const,
-              onInvoke: () => void handleConfirmApprove(request.id, true),
-            },
-          ]
-        : []),
-      {
-        id: 'reject',
-        label: '拒绝',
-        tone: 'reject' as const,
-        onInvoke: () => void handleConfirmReject(request.id),
-      },
-    ],
-  }))
-
+  const permissionModels = studioToolPermissions(pendingConfirmations)
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
 
   const binding = activeConversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING

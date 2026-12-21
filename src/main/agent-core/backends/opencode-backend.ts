@@ -1,3 +1,4 @@
+import { terminalToolSummary, isTerminalRead } from './terminal-tool-summary'
 import { realpath } from 'node:fs/promises'
 import type { SessionNotification, PromptRequest, PromptResponse } from '@agentclientprotocol/sdk'
 import type { AgentEventHandler, AgentSendOptions, BackendConfig, IAgentBackend } from './types'
@@ -106,6 +107,7 @@ export class OpenCodeBackend implements IAgentBackend {
     let text = ''
     const stream = (event: unknown) =>
       this.listener?.('stream', { protocol: 'studio-agent-event-v1', event })
+    const terminalCalls = new Set<string>()
     const update = ({ sessionId, update: u }: SessionNotification) => {
       if (!session || sessionId !== session.sessionId || signal.aborted) return
       if (
@@ -120,6 +122,13 @@ export class OpenCodeBackend implements IAgentBackend {
           text: u.content.text,
         })
       } else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
+        if (
+          isTerminalRead(u.name) ||
+          isTerminalRead(u.title) ||
+          (typeof u.rawOutput === 'string' &&
+            u.rawOutput.slice(0, 240).includes('terminal_read_output'))
+        )
+          terminalCalls.add(u.toolCallId)
         stream({
           type: 'tool',
           action: u.sessionUpdate === 'tool_call' ? 'start' : 'update',
@@ -129,7 +138,11 @@ export class OpenCodeBackend implements IAgentBackend {
           kind: u.kind ?? null,
           status: u.status ?? null,
           input: u.rawInput ?? null,
-          output: u.rawOutput ?? null,
+          output:
+            // ACP may put only truncation metadata in rawOutput and the MCP text in content.
+            terminalCalls.has(u.toolCallId) && (u.content?.length || u.rawOutput)
+              ? terminalToolSummary(u.content?.length ? u.content : u.rawOutput)
+              : (u.rawOutput ?? null),
         })
       }
     }
@@ -139,6 +152,7 @@ export class OpenCodeBackend implements IAgentBackend {
         agentBackend: 'opencode',
         conversationId: id,
         agentRunId: o.runId,
+        terminalMounts: o.terminalMounts,
         permissionMode: o.permissionMode,
         agentGoal: o.agentGoal,
         workspaceKey,
@@ -169,6 +183,7 @@ export class OpenCodeBackend implements IAgentBackend {
         .map((t) => t.name)
         .sort(
           (a, b) =>
+            Number(b === 'terminal_read_output') - Number(a === 'terminal_read_output') ||
             Number(/^(editor_|owner_command)/.test(b)) - Number(/^(editor_|owner_command)/.test(a)),
         )
         .slice(0, 128)

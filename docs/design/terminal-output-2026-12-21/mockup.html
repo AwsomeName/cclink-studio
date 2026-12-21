@@ -1,0 +1,893 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Terminal 输出 · CCLink Studio 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #131619;
+      color: #e0e4e8;
+      font:
+        14px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    button,
+    select,
+    textarea {
+      font: inherit;
+      color: inherit;
+      border: none;
+      background: transparent;
+    }
+    button,
+    select {
+      cursor: pointer;
+      border-radius: 5px;
+      padding: 5px 9px;
+    }
+    button:hover,
+    select:hover {
+      background: #30363d;
+      color: white;
+    }
+    button:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid #5ca9eb;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    strong {
+      font-weight: 600;
+    }
+    small,
+    .muted {
+      color: #9ba5b0;
+      font-size: 12px;
+    }
+    header,
+    .row,
+    .bar,
+    footer,
+    .tabs,
+    .chip,
+    .tools {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .sp {
+      flex: 1;
+    }
+    header {
+      padding: 0 17px;
+      background: #1c2026;
+      border-bottom: 1px solid #30353b;
+      height: 49px;
+    }
+    header b {
+      font-size: 13px;
+    }
+    header b i {
+      font: 700 11px/1 monospace;
+      background: #21588a;
+      padding: 5px;
+      border-radius: 5px;
+      color: #d0eaff;
+    }
+    header .project {
+      margin-left: 20px;
+      border-bottom: 2px solid #2197e1;
+      padding: 10px;
+      background: #292e35;
+    }
+    header em {
+      font-style: normal;
+      font-size: 12px;
+      color: #a9cfff;
+    }
+    main {
+      height: calc(100dvh - 93px);
+      display: grid;
+      grid-template-columns: minmax(0, 1.18fr) minmax(430px, 1fr);
+    }
+    section,
+    aside {
+      display: flex;
+      min-height: 0;
+      min-width: 0;
+      flex-direction: column;
+    }
+    section {
+      background: #1e1e1e;
+      border-right: 1px solid #383e43;
+    }
+    .tabs {
+      gap: 0;
+      background: #292929;
+      min-height: 42px;
+    }
+    .tabs button {
+      border-radius: 0;
+      border-right: 1px solid #393939;
+      padding: 9px 14px;
+      color: #a7acb2;
+      font-size: 13px;
+      border-top: 2px solid transparent;
+    }
+    .tabs .on {
+      background: #1e1e1e;
+      color: white;
+      border-top-color: #269cf2;
+    }
+    .bar {
+      padding: 9px 15px;
+      border-bottom: 1px solid #343638;
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+    #status {
+      color: #84c99b;
+    }
+    #screen {
+      margin: 0;
+      flex: 1;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      padding: 20px 21px;
+      font:
+        14px/1.65 'SFMono-Regular',
+        Consolas,
+        monospace;
+      color: #d6d6d6;
+    }
+    #screen span {
+      display: block;
+      min-height: 1.65em;
+    }
+    .bad {
+      color: #ff8181;
+    }
+    .good {
+      color: #87d5a4;
+    }
+    .cmd {
+      color: #a2c7ed;
+    }
+    .tools {
+      flex-wrap: wrap;
+      padding: 10px;
+      border-top: 1px solid #343638;
+      font-size: 12px;
+    }
+    .tools button,
+    footer button {
+      background: #282e34;
+      border: 1px solid #383f47;
+    }
+    aside {
+      background: #191c1f;
+    }
+    .title {
+      padding: 10px 17px;
+      background: #13161a;
+      font-size: 13px;
+      height: 42px;
+    }
+    .title strong {
+      padding-left: 10px;
+      border-left: 3px solid #5baaff;
+    }
+    #history {
+      flex: 1;
+      overflow: auto;
+      padding: 18px 20px;
+    }
+    #history p {
+      margin: 5px 0 14px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .mine {
+      background: #2c3238;
+      width: fit-content;
+      max-width: 90%;
+      padding: 8px 13px;
+      border-radius: 13px 13px 3px 13px;
+      margin: 6px 0 20px auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .who {
+      font-size: 12px;
+      color: #afc1d1;
+    }
+    .event {
+      font-size: 12px;
+      color: #95bddd;
+      margin: 8px 0 4px;
+    }
+    .warn {
+      color: #efbb77;
+    }
+    .composer {
+      position: relative;
+      margin: 12px;
+      border: 1px solid #7598b5;
+      border-radius: 10px;
+      background: #24292f;
+      padding: 7px 9px;
+    }
+    #mounts {
+      flex-wrap: wrap;
+    }
+    .chip {
+      background: #2b343c;
+      border: 1px solid #3c4b57;
+      border-radius: 5px;
+      padding: 0 4px;
+      font-size: 12px;
+      gap: 2px;
+    }
+    .chip button {
+      padding: 2px 5px;
+    }
+    .chip small {
+      color: #9bcaf4;
+    }
+    .chip.lost small {
+      color: #ffbf75;
+    }
+    .chip .remove {
+      color: #a5b6c7;
+    }
+    textarea {
+      width: 100%;
+      resize: vertical;
+      min-height: 60px;
+      padding: 10px 4px;
+      border-top: 1px solid #333c46;
+      margin-top: 6px;
+      display: block;
+    }
+    textarea:focus-visible {
+      outline: none;
+    }
+    .bottom {
+      font-size: 12px;
+      color: #bac5d1;
+      flex-wrap: wrap;
+    }
+    .primary {
+      background: #1375bf;
+      color: white;
+      border: 1px solid #2788d1;
+      padding: 4px 14px;
+    }
+    .primary:hover {
+      background: #208ada;
+    }
+    #menu {
+      position: absolute;
+      bottom: calc(100% + 6px);
+      background: #21262b;
+      box-shadow: 0 8px 30px #0007;
+      border: 1px solid #424b53;
+      border-radius: 8px;
+      width: min(365px, 98%);
+      padding: 8px;
+      z-index: 1;
+    }
+    #menu button {
+      width: 100%;
+      text-align: left;
+    }
+    #menu small {
+      display: block;
+      padding: 6px 8px;
+    }
+    #hint {
+      padding: 0 18px;
+      color: #a4b1bf;
+      font-size: 12px;
+    }
+    footer {
+      height: 44px;
+      background: #17232f;
+      padding: 0 16px;
+      font-size: 12px;
+      color: #c2d7ec;
+    }
+    footer button {
+      padding: 3px 10px;
+    }
+    dialog {
+      background: #222930;
+      color: #dae2e8;
+      border: 1px solid #4c5c6c;
+      border-radius: 9px;
+      width: min(400px, 92%);
+    }
+    dialog::backdrop {
+      background: #0008;
+    }
+    @media (max-width: 850px) {
+      main {
+        grid-template-columns: 100%;
+        height: auto;
+      }
+      section {
+        height: 48dvh;
+      }
+      aside {
+        height: max(560px, 82dvh);
+      }
+      footer {
+        height: auto;
+        flex-wrap: wrap;
+        padding: 8px;
+      }
+      .project,
+      header .muted {
+        display: none;
+      }
+      #screen {
+        font-size: 12px;
+        padding: 12px;
+      }
+      .tools {
+        gap: 4px;
+        padding: 5px;
+      }
+      .tools button {
+        padding: 4px;
+      }
+      .tabs button {
+        padding: 9px;
+      }
+      .bar {
+        padding: 5px 10px;
+      }
+    }
+
+    #channel {
+      background: #273748;
+      color: #c4e3fa;
+      font-size: 13px;
+      min-width: 0;
+    }
+    #network {
+      font-size: 12px;
+      color: #aed7fd;
+      border: 1px solid #455563;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 700px) {
+      header {
+        padding: 0 6px;
+      }
+      header b {
+        display: none;
+      }
+      header em {
+        font-size: 10px;
+      }
+      #reset {
+        font-size: 11px;
+      }
+      #channel {
+        max-width: 45vw;
+      }
+    }
+  </style>
+  <header class="row">
+    <b><i>CC</i>　CCLink Studio</b
+    ><select id="channel" aria-label="模拟通道">
+      <option value="local">本地项目</option>
+      <option value="remote">CCLink 远程 · Mac mini</option>
+      <option value="old">CCLink 远程 · 旧版 Agent</option>
+      <option value="host">CodexHost · 暂无终端</option></select
+    ><span class="project">agent　<span class="good">●</span></span
+    ><span class="sp"></span><em>交互原型 · 模拟数据</em><button id="reset">重置演示 ↻</button>
+  </header>
+  <main>
+    <section>
+      <div class="tabs" id="tabs"></div>
+      <div class="bar">
+        <span class="muted" id="folder">~/Desktop/agent</span
+        ><button id="network" hidden>模拟断线</button><span class="sp"></span
+        ><span id="status"></span><button id="restart">重启终端</button
+        ><button id="clear">清空</button>
+      </div>
+      <pre id="screen"></pre>
+      <div class="tools">
+        <span class="muted">模拟终端</span><button id="append">追加通过结果</button
+        ><button id="fail">追加报错</button><button id="end">结束进程</button
+        ><span class="sp"></span
+        ><button id="select" title="模拟选中一行后右键添加到会话">仅分享一行</button>
+      </div>
+    </section>
+    <aside>
+      <div class="title row">
+        <strong>评估一下本项目现在的情况</strong><span class="sp"></span><small>对话</small>
+      </div>
+      <div id="history" aria-live="polite"></div>
+      <div id="hint"></div>
+      <div class="composer">
+        <div id="menu" hidden></div>
+        <div class="row" id="mounts"></div>
+        <textarea
+          id="prompt"
+          rows="2"
+          aria-label="消息"
+          placeholder="输入消息，按 Enter 发送"
+        ></textarea>
+        <div class="row bottom">
+          <select id="agent" aria-label="模拟运行环境" title="切换运行环境将重置演示">
+            <option>本机 Claude</option>
+            <option>内置 Claude</option>
+            <option>本机 Codex</option>
+            <option>OpenCode</option>
+            <option hidden>CCLink Agent</option>
+            <option hidden>CodexHost</option>
+          </select>
+          <select id="mode" aria-label="模拟权限">
+            <option>完全访问</option>
+            <option>严格 · 演示审批</option>
+          </select>
+          <span class="sp"></span><button id="send" class="primary">发送 ↑</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+  <footer>
+    <strong>试一试</strong><span id="guide"></span><span class="sp"></span
+    ><button id="follow">追问「现在呢？」</button><button id="both">比较两个终端</button>
+  </footer>
+  <dialog id="approve">
+    <strong>允许读取终端输出？</strong>
+    <p id="scope"></p>
+    <p class="muted">近期输出可能含敏感信息，将发给当前模型。仅允许本次读取。</p>
+    <form method="dialog" class="row">
+      <span class="sp"></span><button value="no">拒绝</button
+      ><button value="yes" class="primary">允许一次</button>
+    </form>
+  </dialog>
+  <script>
+    const el = (id) => document.getElementById(id),
+      names = ['agent', 'web'],
+      label = (i) => 'Terminal · ' + names[i] + (isRemote() ? ' · Mac mini' : '')
+    const channel = () => el('channel').value,
+      isRemote = () => channel() === 'remote' || channel() === 'old'
+    let offline = false,
+      gap = false
+    function switchChannel() {
+      offline = false
+      gap = false
+      el('agent').selectedIndex = isRemote() ? 4 : channel() === 'host' ? 5 : 0
+      el('agent').disabled = channel() !== 'local'
+      el('mode').selectedIndex = 0
+      reset()
+    }
+    el('channel').onchange = switchChannel
+    el('network').onclick = () => {
+      offline = !offline
+      if (!offline) gap = true
+      draw()
+      el('guide').textContent = offline
+        ? '断线后追问，检查是否会读取过期内容。'
+        : '已核验原终端。模拟部分历史丢失，再追问查看提示。'
+    }
+    const fail = (i) =>
+      i === 0
+        ? [
+            '% npm test',
+            '',
+            'FAIL  test/runtime-discovery-boundary.test.js',
+            '  ● production Utility Worker discovery payload',
+            '',
+            '    thrown: "Exceeded timeout of 5000 ms for a test."',
+            '',
+            '      93 │',
+            "      94 │ describe('production Utility Worker discovery payload', () => {",
+            "    > 95 │   test('contains complete preflight and metadata', async () => {",
+            '         │   ^',
+            '',
+            '    at test (test/runtime-discovery-boundary.test.js:95:3)',
+            '',
+            'Test Suites: 3 failed, 1 skipped, 108 passed',
+            'Tests:       3 failed, 3 skipped, 1876 passed',
+            'Time:        322.731 s',
+            'npm error code 1',
+            'npm error command failed',
+            'npm error command sh -c node scripts/test-isolated.js',
+            '% ',
+          ]
+        : ['% npm run dev', 'Error: listen EADDRINUSE: address already in use :::5173', '% ']
+    function initTerm(i) {
+      return { lines: fail(i), version: 1, ended: false, last: 'fail' }
+    }
+    let terms,
+      active,
+      mounts,
+      busy = false
+    const node = (tag, text, cls = '') => {
+      const n = document.createElement(tag)
+      n.textContent = text
+      n.className = cls
+      return n
+    }
+    function btn(text, fn, cls = '') {
+      let n = node('button', text, cls)
+      n.onclick = fn
+      return n
+    }
+    function say(text, cls = '') {
+      let h = el('history')
+      h.append(node(cls ? 'div' : 'p', text, cls))
+      h.scrollTop = h.scrollHeight
+    }
+    function reset() {
+      terms = names.map((_, i) => initTerm(i))
+      active = 0
+      mounts = ['old', 'host'].includes(channel()) ? [] : [{ i: 0, v: 1 }]
+      el('menu').hidden = true
+      el('prompt').value = '你看看，报错了'
+      el('history').replaceChildren()
+      say('测试跑完后帮我看一下结果。', 'mine')
+      say('助手 · ' + el('agent').value, 'who')
+      say(
+        channel() === 'old'
+          ? '这台设备可用远程终端。升级远程 Agent 后可按需读取，当前可以手动分享一行。'
+          : channel() === 'host'
+            ? '当前 CodexHost 没有远程终端。普通对话仍可用。'
+            : isRemote()
+              ? '当前远程项目在 Mac mini 上。可以查看你挂载的远程终端。'
+              : '好的。把测试所在的 Terminal 挂到这条会话，跑完后告诉我。',
+      )
+      el('guide').textContent = '直接发送预填问题，再追加通过结果并追问。'
+      draw()
+    }
+    function draw() {
+      const host = channel() === 'host',
+        old = channel() === 'old'
+      el('network').hidden = !isRemote()
+      el('network').textContent = offline ? '重连原终端' : '模拟断线'
+      el('folder').textContent = host
+        ? 'CodexHost'
+        : (isRemote() ? 'Mac mini · ' : '') + '~/Desktop/agent'
+      for (let id of ['restart', 'clear', 'select', 'append', 'fail', 'end']) el(id).hidden = host
+      el('restart').disabled = el('clear').disabled = offline
+      el('tabs').hidden = host
+      document.querySelector('.tools').hidden = host
+      el('both').disabled = host || old
+      if (host || old)
+        el('guide').textContent = host
+          ? '切换顶部通道查看 CCLink 远程演示。'
+          : '点「仅分享一行」演示手动分享。'
+
+      let t = terms[active]
+      el('tabs').replaceChildren(
+        ...names.map((n, i) =>
+          btn(
+            '▣  ' + label(i),
+            () => {
+              active = i
+              draw()
+            },
+            i === active ? 'on' : '',
+          ),
+        ),
+      )
+      el('status').style.color = offline || host ? '#efbb77' : ''
+      el('status').textContent = host
+        ? '无远程终端'
+        : offline
+          ? '离线 · 上次画面'
+          : t.ended
+            ? '已结束'
+            : '● 运行中'
+      for (let id of ['append', 'fail', 'end']) el(id).disabled = t.ended || offline
+      el('select').disabled = !t.lines.some((l) => l.length > 3)
+      let screen = el('screen')
+      screen.replaceChildren(
+        ...t.lines.map((l) =>
+          node(
+            'span',
+            l,
+            /FAIL|error|Error|thrown|failed/.test(l)
+              ? 'bad'
+              : l.startsWith('%')
+                ? 'cmd'
+                : l.includes('PASS')
+                  ? 'good'
+                  : '',
+          ),
+        ),
+      )
+      if (host) screen.textContent = '当前 Host 未提供远程 Terminal。'
+      screen.scrollTop = screen.scrollHeight
+      let box = el('mounts')
+      box.replaceChildren(btn('@', menu))
+      box.firstChild.disabled = host || old || offline
+      for (let m of mounts) {
+        const lost = !m.text && m.v !== terms[m.i].version,
+          chip = node('div', '', 'chip' + (lost ? ' lost' : ''))
+        const open = btn(m.text ? 'Terminal 选区' : '▣ ' + label(m.i), () => {
+          if (lost) {
+            menu()
+            return
+          }
+          active = m.i
+          draw()
+        })
+        open.title =
+          m.text ||
+          (lost ? '重新挂载' : '发送消息后，Agent 可按需将近期输出发给当前模型。可能包含敏感信息。')
+        const remove = btn(
+          '×',
+          () => {
+            mounts = mounts.filter((x) => x !== m)
+            draw()
+          },
+          'remove',
+        )
+        remove.setAttribute('aria-label', '移除' + open.textContent)
+        chip.append(
+          open,
+          node(
+            'small',
+            m.text
+              ? '1 行'
+              : offline
+                ? '离线'
+                : lost
+                  ? '已失效'
+                  : terms[m.i].ended
+                    ? '只读 · 已结束'
+                    : '只读',
+          ),
+          remove,
+        )
+        box.append(chip)
+      }
+      el('hint').textContent = host
+        ? '当前通道没有远程 Terminal。'
+        : offline
+          ? '设备离线，终端画面仅供回看。恢复连接后再读。'
+          : old
+            ? '当前远程 Agent 不支持整页读取，可手动分享选区。'
+            : mounts.some((m) => !m.text && m.v !== terms[m.i].version)
+              ? '终端已重启。点已失效的标签重新挂载。'
+              : mounts.some((m) => !m.text)
+                ? '按需将近期输出发给当前模型，可能含敏感信息。移除后停止读取。'
+                : mounts.length
+                  ? '仅分享选中的文字。'
+                  : '点击 @ 挂载一个 Terminal。'
+    }
+    function menu() {
+      if (offline || ['old', 'host'].includes(channel())) return
+      let box = el('menu')
+      box.hidden = !box.hidden
+      if (box.hidden) return
+      box.replaceChildren(node('small', '当前项目 · 挂载后可按需读取近期输出'))
+      names.forEach((n, i) => {
+        let checked = mounts.some((m) => !m.text && m.i === i && m.v === terms[i].version)
+        let b = btn('▣  ' + label(i) + (checked ? '　✓ 已挂载' : '　只读'), () => {
+          mounts = mounts.filter((m) => m.i !== i || m.text)
+          mounts.push({ i, v: terms[i].version })
+          box.hidden = true
+          draw()
+          el('prompt').focus()
+        })
+        b.disabled = checked
+        box.append(b)
+      })
+    }
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.composer')) el('menu').hidden = true
+    })
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') el('menu').hidden = true
+    })
+    function append(pass) {
+      let t = terms[active]
+      t.lines.push(
+        ...(pass
+          ? [
+              '% npm test',
+              'PASS  ' + (active ? 'web.test.js' : 'test/runtime-discovery-boundary.test.js'),
+              'Tests: 1 passed, 1 total',
+              '% ',
+            ]
+          : fail(active)),
+      )
+      t.last = pass ? 'pass' : 'fail'
+      draw()
+      el('prompt').value = '现在呢？'
+      el('guide').textContent = '追问会读取最新结果。切换左侧 Tab 不会改变挂载。'
+    }
+    el('append').onclick = () => append(true)
+    el('fail').onclick = () => append(false)
+    el('restart').onclick = () => {
+      terms[active] = { lines: [], version: terms[active].version + 1, last: 'empty', ended: false }
+      draw()
+    }
+    el('clear').onclick = () => {
+      terms[active].lines = []
+      terms[active].last = 'empty'
+      draw()
+    }
+    el('end').onclick = () => {
+      terms[active].ended = true
+      draw()
+    }
+    el('select').onclick = () => {
+      let t = terms[active],
+        text = t.lines.filter((l) => /thrown|Error:|PASS/.test(l)).at(-1)
+      if (!text) return
+      mounts = mounts.filter((m) => !m.text)
+      mounts.push({ i: active, text: text.trim() })
+      el('prompt').value = '只看选区'
+      draw()
+      el('guide').textContent = '选区为固定文本。原有整页授权可用 × 单独移除。'
+    }
+    function permit(i) {
+      if (!el('mode').selectedIndex) return true
+      const d = el('approve')
+      el('scope').textContent = el('agent').value + ' 请求读取 ' + label(i) + ' 最近最多 200 行。'
+      d.returnValue = 'no'
+      return new Promise((resolve) => {
+        d.onclose = () => resolve(d.returnValue === 'yes')
+        d.showModal()
+      })
+    }
+    async function send() {
+      let p = el('prompt'),
+        q = p.value.trim()
+      if (!q || busy) return
+      if (offline) {
+        say('未发送 · 设备离线，已保留草稿。恢复后请重新发送。', 'event warn')
+        return
+      }
+      busy = true
+      el('send').disabled = true
+      el('menu').hidden = true
+      p.value = ''
+      say(q, 'mine')
+      say('助手 · ' + el('agent').value, 'who')
+      try {
+        let ms = mounts.filter((m) => !m.text),
+          sel = mounts.find((m) => m.text),
+          named = names.filter((n) => q.toLowerCase().includes(n))
+        if (!/报错|结果|现在|终端|选区|输出|失败|测试|比较|看看|agent|web|terminal/i.test(q)) {
+          say('本轮未读取终端。原型支持模拟报错分析、追问和比较。')
+          return
+        }
+        if (sel && (!ms.length || q.includes('选区'))) {
+          say('仅收到选中文字「' + sel.text + '」。没有读取其他输出。')
+          return
+        }
+        if (named.length) ms = ms.filter((m) => named.includes(names[m.i]))
+        if (channel() === 'host') {
+          say('CodexHost 当前没有远程 Terminal，无法读取。')
+          return
+        }
+        if (channel() === 'old') {
+          say('请升级远程 Agent 或手动分享选区。')
+          return
+        }
+        if (!ms.length) {
+          say('没有挂载目标终端。点输入框的 @，选择要查看的 Terminal。')
+          return
+        }
+        if (q.includes('比较') && ms.length < 2) {
+          say('请先通过 @ 挂载要比较的两个终端。')
+          return
+        }
+        if (ms.length > 1 && !/比较|都看|分别|两个|全部/.test(q) && named.length < 2) {
+          say('要看哪个终端？')
+          let row = node('div', '', 'row')
+          ms.forEach((m) =>
+            row.append(
+              btn(
+                label(m.i),
+                () => {
+                  p.value = '看看 ' + names[m.i] + ' 的结果'
+                  send()
+                },
+                'primary',
+              ),
+            ),
+          )
+          el('history').append(row)
+          el('history').scrollTop = el('history').scrollHeight
+          return
+        }
+        for (const m of ms) {
+          let i = m.i,
+            t = terms[i],
+            name = label(i)
+          if (m.v !== t.version) {
+            say('未读取 · ' + name + ' 已失效', 'event warn')
+            say('终端已重启，请通过 @ 重新挂载。')
+            continue
+          }
+          if (!(await permit(i))) {
+            say('读取被拒绝 · ' + name, 'event warn')
+            say('没有获取终端输出。你也可以只分享选中的报错。')
+            continue
+          }
+          if (gap) say('已重新连接 Mac mini · 部分历史输出已丢失，仅分析保留的内容。', 'event warn')
+          let stamp = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+          if (!t.lines.length) {
+            say('读取 ' + name + ' · ' + stamp + ' · 0 行', 'event')
+            say('暂无输出。')
+            continue
+          }
+          say(
+            '✓  读取 ' +
+              name +
+              ' · ' +
+              stamp +
+              ' · ' +
+              Math.min(200, t.lines.length) +
+              ' 行' +
+              (t.lines.length > 200 ? ' · 已截断' : '') +
+              (t.ended ? ' · 已结束' : ''),
+            'event',
+          )
+          say(
+            t.last === 'pass'
+              ? '最新一次测试通过了，1 项通过。这次只跑了 1 项，还不能确认全量测试通过。'
+              : i
+                ? 'web 服务启动失败。EADDRINUSE 表示 5173 端口已被占用。'
+                : '有 3 项测试失败。能看到的这一项在 runtime-discovery-boundary.test.js 第 95 行，超过了 Jest 的 5000 ms 时限。npm 的 code 1 是测试失败后的退出码。其余两项的原因没有出现在这段输出里。',
+          )
+        }
+        el('guide').textContent = '可切换左侧 Tab、移除挂载，或重启终端后再追问。'
+      } finally {
+        busy = false
+        el('send').disabled = false
+        p.focus()
+      }
+    }
+    el('send').onclick = send
+    el('prompt').onkeydown = (e) => {
+      if (e.isComposing) return
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault()
+        send()
+      }
+      if (e.key === '@') {
+        e.preventDefault()
+        menu()
+      }
+    }
+    el('follow').onclick = () => {
+      el('prompt').value = '现在呢？'
+      send()
+    }
+    el('both').onclick = () => {
+      el('prompt').value = '比较两个终端的结果'
+      send()
+    }
+    el('reset').onclick = () => {
+      switchChannel()
+    }
+    el('agent').onchange = reset
+    if (location.hash === '#remote') el('channel').value = 'remote'
+    switchChannel()
+  </script>
+</html>

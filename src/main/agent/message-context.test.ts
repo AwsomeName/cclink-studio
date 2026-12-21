@@ -2,6 +2,21 @@ import { describe, expect, it } from 'vitest'
 import { buildAgentMessageWithContext } from './message-context'
 
 describe('buildAgentMessageWithContext', () => {
+  it('only sends short refs to the model, never PTY keys or grants for selections', () => {
+    const ref = { type: 'terminal' as const, tabId: 'tab', terminalMount: 'mount-key' }
+    const resource = { kind: 'terminal' as const, id: 'A', label: 'A', ref }
+    const prompt = buildAgentMessageWithContext('报错了', {
+      resources: [resource],
+      terminalMounts: [{ ref: 't1', tabId: 'tab', key: 'mount-key' }],
+    })
+    expect(prompt).toContain('terminal_read_output')
+    expect(prompt).not.toContain('mount-key')
+    expect(
+      buildAgentMessageWithContext('这行', {
+        resources: [{ ...resource, ref: { ...ref, selectedText: 'line' } }],
+      }),
+    ).not.toContain('terminal_read_output')
+  })
   it('returns the original message when no resources are mounted', () => {
     expect(buildAgentMessageWithContext('继续整理')).toBe('继续整理')
     expect(buildAgentMessageWithContext('继续整理', { resources: [] })).toBe('继续整理')

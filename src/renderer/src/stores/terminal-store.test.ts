@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalCommandConfirmationRequest } from '../types'
 import { useTerminalStore } from './terminal-store'
 
@@ -26,7 +26,11 @@ function createRequest(id: string, command = 'rm -rf dist'): TerminalCommandConf
   }
 }
 
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 beforeEach(() => {
+  vi.stubGlobal('window', { cclinkStudio: { terminal: { access: vi.fn(async () => '') } } })
   useTerminalStore.getState().clearPendingConfirmations()
   useTerminalStore.getState().clearOutput('terminal-1')
 })

@@ -99,6 +99,7 @@ export interface AgentSendResource {
     endLine?: number
     startColumn?: number
     endColumn?: number
+    terminalMount?: string
     selectedText?: string
     sourceSnapshot?: string
     snapshotHash?: string

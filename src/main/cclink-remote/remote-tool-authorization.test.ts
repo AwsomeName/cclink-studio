@@ -23,7 +23,12 @@ const ref: RemoteWorkspaceRef = {
   path: '/srv/project',
 }
 
-async function setup(mode: PermissionMode = 'auto') {
+const defaultRef = ref
+async function setup(
+  mode: PermissionMode = 'auto',
+  terminal = false,
+  ref: RemoteWorkspaceRef = defaultRef,
+) {
   const permissions = new PermissionManager({ isDestroyed: () => true } as never)
   permissions.setMode(mode)
   const broker = new AgentToolAuthorizationBroker(permissions)
@@ -36,7 +41,7 @@ async function setup(mode: PermissionMode = 'auto') {
           id: 'session',
           name: '测试',
           serverId: 'agent',
-          workspaceId: 'workspace',
+          workspaceId: ref.workspaceId,
           workspacePath: ref.path,
           status: 'idle',
           createdAt: 1,
@@ -50,6 +55,7 @@ async function setup(mode: PermissionMode = 'auto') {
   } as never)
   service.setToolAuthorizationHost({
     getPermissionMode: () => permissions.getMode(),
+    authorizeClassifiedTool: (req) => broker.authorizeClassifiedTool(req),
     planRemoteToolAuthorization: (input) => broker.planRemoteTool(input),
   })
   await service.initialize()
@@ -61,7 +67,7 @@ async function setup(mode: PermissionMode = 'auto') {
     workspacePath: ref.path,
     capabilities: {
       file: { tree: true, read: true, write: true, create: true, rename: true, delete: true },
-      shell: { pty: false },
+      shell: { pty: terminal, terminalRead: terminal },
       agent: { session: true, stream: true },
     },
   })
@@ -77,7 +83,16 @@ async function setup(mode: PermissionMode = 'auto') {
     }))
   const realtime = vi.fn()
   service.onRealtimeEvent(realtime)
-  await service.sendAgentMessage(ref, 'session', '在这个工作空间完成常规开发任务')
+  const remote = vi.fn(() => ({ terminal_id: 'pty', after_seq: 0 }))
+  if (terminal) service.terminalMounts = { remote } as never
+  await service.sendAgentMessage(
+    ref,
+    'session',
+    '在这个工作空间完成常规开发任务',
+    [],
+    undefined,
+    terminal ? ['mount'] : undefined,
+  )
   expect(realtime).toHaveBeenCalledWith(
     expect.objectContaining({
       type: 'sessions',
@@ -108,7 +123,7 @@ async function setup(mode: PermissionMode = 'auto') {
     service
       .listMessages('session')
       .find((message) => message.type === 'agentTool' && message.tool.id === id)
-  return { service, permissions, request, handle, event, tool, runId }
+  return { service, permissions, request, handle, event, tool, runId, send, remote }
 }
 
 describe('remote tools use the Studio authorization broker', () => {
@@ -448,3 +463,102 @@ describe('remote tools use the Studio authorization broker', () => {
     })
   })
 })
+
+it.each(['full', 'strict'] as const)(
+  'applies %s policy to a remote terminal read',
+  async (mode) => {
+    const { handle, runId, send, permissions } = await setup(mode, true)
+    const prompt = vi.spyOn(permissions, 'requestConfirmation').mockResolvedValue(false)
+    const check = {
+      ...createCclinkEnvelope('terminal_read_check', { request_id: runId }),
+      session_id: 'session',
+      workspace_id: ref.workspaceId,
+      workspace_path: ref.path,
+      ref: 't1',
+      call_id: 'c'.repeat(36),
+    }
+    await handle(check)
+    expect(send.mock.calls.at(-1)?.[1]).toMatchObject({ approved: mode === 'full' })
+    if (mode === 'strict')
+      expect(prompt).toHaveBeenCalledWith(
+        expect.objectContaining({
+          conversationId: expect.stringContaining('session'),
+          allowAlways: false,
+        }),
+      )
+    else expect(prompt).not.toHaveBeenCalled()
+  },
+)
+
+it('checks live mount, device, request and unique read id before a remote output read', async () => {
+  const { send, remote, handle, runId } = await setup('auto', true)
+  expect(send.mock.calls[0][1]).toMatchObject({
+    terminal_mounts: [{ terminal_id: 'pty', ref: 't1', after_seq: 0 }],
+  })
+  const check = {
+    ...createCclinkEnvelope('terminal_read_check', { request_id: runId }),
+    session_id: 'session',
+    workspace_id: ref.workspaceId,
+    workspace_path: ref.path,
+    ref: 't1',
+    call_id: 'a'.repeat(36),
+  }
+  await handle(check, 'other')
+  await handle({ ...check, request_id: 'stale' })
+  expect(send).toHaveBeenCalledTimes(1)
+  await handle(check)
+  expect(send.mock.calls.at(-1)?.[1]).toMatchObject({
+    cc_type: 'terminal_read_decision',
+    approved: true,
+  })
+  await handle(check)
+  expect(send).toHaveBeenCalledTimes(2)
+  remote.mockReturnValue(undefined as never)
+  const nextCheck: typeof check = { ...check, call_id: 'b'.repeat(36) }
+  await handle(nextCheck)
+  expect(send.mock.calls.at(-1)?.[1]).toMatchObject({ approved: false })
+})
+
+// Opt in with a trusted standalone Agent checkout. No cloud account or model required.
+if (process.env.CCLINK_AGENT_TEST_ROOT) {
+  it(
+    'reads a real Agent PTY across the paired protocol and MCP stdio',
+    async () => {
+      const script = '../../../scripts/smoke-remote-terminal-output.mjs'
+      const { default: smoke } = await import(/* @vite-ignore */ script)
+      await smoke(
+        process.env.CCLINK_AGENT_TEST_ROOT,
+        async (path: string, workspaceId: string, deny = false) => {
+          const { service, request, send, handle, remote, permissions } = await setup(
+            deny ? 'strict' : 'auto',
+            true,
+            {
+              ...ref,
+              path,
+              workspaceId,
+            },
+          )
+          const prompt = vi.spyOn(permissions, 'requestConfirmation').mockResolvedValue(false)
+          return {
+            message: send.mock.calls[0][1],
+            async check(payload: Record<string, unknown>) {
+              await handle({ ...createCclinkEnvelope('terminal_read_check'), ...payload })
+              if (deny) expect(prompt).toHaveBeenCalled()
+              expect(send.mock.calls.at(-1)?.[1]).toMatchObject({ approved: !deny })
+              return send.mock.calls.at(-1)?.[1]
+            },
+            async revoke(receive: (body: CclinkProtocolMessage) => Record<string, unknown>) {
+              remote.mockReturnValue(undefined as never)
+              request.mockImplementationOnce(async (_server, message) => ({
+                ...createCclinkEnvelope('terminal_read_revoke_ack'),
+                ...receive({ ...message, request_id: 'revoke-id' }),
+              }))
+              await service.revokeTerminalRead('mount', 'session')
+            },
+          }
+        },
+      )
+    },
+    process.env.CCLINK_TERMINAL_LIVE_REMOTE === '1' ? 490000 : 25000,
+  )
+}

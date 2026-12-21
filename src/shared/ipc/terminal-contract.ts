@@ -58,6 +58,7 @@ const terminalRuntimeSchema = z
   .strict()
 const terminalPtyStartSchema = z
   .object({
+    tabId: terminalIdSchema.optional(),
     terminalSessionId: terminalIdSchema,
     runtime: terminalRuntimeSchema,
     size: terminalSizeSchema.optional().default({ columns: 80, rows: 24 }),
@@ -155,7 +156,29 @@ function parseBoundedObject<T>(args: unknown[], channel: string, schema: z.ZodTy
   return input
 }
 
+const accessSchema = z.discriminatedUnion('action', [
+  z
+    .object({
+      action: z.literal('mount'),
+      label: z.string().max(128).optional(),
+      sessionId: terminalIdSchema,
+      tabId: terminalIdSchema,
+      conversationId: terminalIdSchema,
+    })
+    .strict(),
+  z.object({ action: z.literal('revoke'), mount: z.string().uuid() }).strict(),
+  z.object({ action: z.literal('clear'), sessionId: terminalIdSchema }).strict(),
+])
+
 export const terminalIpcContracts = {
+  access: bindIpcParser(
+    terminalIpc.access,
+    (args) => {
+      requireArgs(args, 1, terminalIpc.access.channel)
+      return ipcArgs(accessSchema.parse(args[0]))
+    },
+    () => '',
+  ),
   resolveCommandConfirmation: bindIpcParser(
     terminalIpc.resolveCommandConfirmation,
     (args) => {

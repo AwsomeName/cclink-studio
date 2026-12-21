@@ -32,6 +32,7 @@ const trustedRendererGuard = {
 }
 
 function registerTerminalIpc(...args: any[]): () => void {
+  if (args[2]) args[2].mounts ??= { close: vi.fn(), dispose: vi.fn() }
   return (registerProductionTerminalIpc as (...values: any[]) => () => void)(
     args[0],
     trustedRendererGuard,
@@ -147,7 +148,7 @@ describe('registerTerminalIpc', () => {
 
     const dispose = registerTerminalIpc(null, undefined, undefined, undefined, { onEvent } as never)
 
-    expect(mockIpcMain.handle).toHaveBeenCalledTimes(12)
+    expect(mockIpcMain.handle).toHaveBeenCalledTimes(13)
     expect(onEvent).toHaveBeenCalledOnce()
     dispose()
     dispose()
@@ -572,6 +573,39 @@ describe('registerTerminalIpc', () => {
     expect(terminalSessionRegistry.register).not.toHaveBeenCalled()
     expect(terminalExecutionAdapter.start).not.toHaveBeenCalled()
   })
+
+  it.each(['running', 'exited'])(
+    'rechecks the live PTY after a concurrent change to %s',
+    async (status) => {
+      const { confirmation, audit, registry, orchestrator, execution, sessionStore } =
+        createTerminalPriorityServices()
+      let current = 'idle'
+      registry.get.mockImplementation(() => ({
+        runtime: terminalRuntime,
+        sessionId: 'terminal-1',
+        status: current,
+      }))
+      sessionStore.upsertSession.mockImplementation(async () => {
+        current = status
+      })
+      registerTerminalIpc(
+        confirmation,
+        audit,
+        registry,
+        orchestrator,
+        execution,
+        undefined,
+        sessionStore,
+      )
+      const result = await mockIpcMain.handlers.get('terminal:startPty')!(
+        {},
+        { terminalSessionId: 'terminal-1', runtime: terminalRuntime },
+      )
+      expect(registry.transition).not.toHaveBeenCalled()
+      expect(result.success).toBe(status === 'running')
+      expect(execution.start).toHaveBeenCalledTimes(status === 'running' ? 1 : 0)
+    },
+  )
 
   it('records a PTY start failure as a terminal session final state', async () => {
     let session: any = null

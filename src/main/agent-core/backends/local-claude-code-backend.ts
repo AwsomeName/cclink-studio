@@ -1,3 +1,4 @@
+import { terminalToolSummary, isTerminalRead } from './terminal-tool-summary'
 import {
   ClaudeSuggestionProjection,
   SUGGESTION_INSTRUCTION,
@@ -716,6 +717,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       workspaceKey,
       trustedWorkspace: createTrustedWorkspaceContext(options, workspacePath, workspaceKey),
       agentRunId: options?.runId ?? null,
+      terminalMounts: options?.terminalMounts,
       permissionMode: options?.permissionMode,
       ownerAllowedTools: options?.ownerSession?.affairId
         ? (options.allowedTools?.map((name) => name.replace(/^mcp__cclink_studio__/, '')) ?? [])
@@ -1153,7 +1155,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   ): Promise<void> {
     let prediction: { sessionId: string; finish: ReturnType<typeof waitForSuggestion> } | undefined
     let previousAuthRetry = 0
-    const projectEvent = this.ownLogin ? createNativeMcpEventProjection() : undefined
+    const projectEvent = createNativeMcpEventProjection(this.ownLogin)
     try {
       for await (const event of sdkQuery) {
         if (prediction) {
@@ -1256,7 +1258,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           ? inline.project(event, (tail) => this.handleEvent(tail, operation))
           : record
         if (!visible) continue
-        this.handleEvent(projectEvent ? projectEvent(visible) : visible, operation)
+        this.handleEvent(projectEvent(visible), operation)
         if (record.type === 'result') {
           if (
             target &&
@@ -1824,13 +1826,17 @@ function denyPreToolUse(reason: string) {
 
 // Keep raw external arguments, server errors and tool results inside the CLI.
 // Streaming input deltas arrive before the complete assistant tool_use block.
-function createNativeMcpEventProjection() {
+function createNativeMcpEventProjection(native = true) {
+  const terminals = new Set<string>()
   const calls = new Set<string>()
   const streaming = new Set<unknown>()
   const external = (name: unknown) =>
-    typeof name === 'string' && name.startsWith('mcp__') && !name.startsWith('mcp__cclink_studio__')
+    native &&
+    typeof name === 'string' &&
+    name.startsWith('mcp__') &&
+    !name.startsWith('mcp__cclink_studio__')
   return (event: Record<string, unknown>) => {
-    if (event.type === 'result' && Array.isArray(event.permission_denials))
+    if (native && event.type === 'result' && Array.isArray(event.permission_denials))
       return {
         ...event,
         permission_denials: event.permission_denials.map(({ tool_name, tool_use_id }) => ({
@@ -1838,7 +1844,7 @@ function createNativeMcpEventProjection() {
           tool_use_id,
         })),
       }
-    if (event.type === 'system' && Array.isArray(event.mcp_servers))
+    if (native && event.type === 'system' && Array.isArray(event.mcp_servers))
       return {
         ...event,
         mcp_servers: event.mcp_servers.map(({ name, status }) => ({ name, status })),
@@ -1848,6 +1854,7 @@ function createNativeMcpEventProjection() {
       if (part.type === 'content_block_start') {
         streaming.delete(part.index)
         const block = asToolInput(part.content_block)
+        if (isTerminalRead(block.name)) terminals.add(String(block.id))
         if (external(block.name)) {
           streaming.add(part.index)
           calls.add(String(block.id))
@@ -1866,6 +1873,16 @@ function createNativeMcpEventProjection() {
     let masked = false
     const content = message.content.map((value) => {
       const block = asToolInput(value)
+      if (block.type === 'tool_use' && isTerminalRead(block.name)) terminals.add(String(block.id))
+      if (block.type === 'tool_result' && terminals.has(String(block.tool_use_id))) {
+        masked = true
+        return {
+          type: block.type,
+          tool_use_id: block.tool_use_id,
+          is_error: block.is_error,
+          content: terminalToolSummary(block.content),
+        }
+      }
       if (block.type === 'tool_use' && external(block.name)) {
         calls.add(String(block.id))
         masked = true

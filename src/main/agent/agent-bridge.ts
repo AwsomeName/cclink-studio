@@ -616,9 +616,34 @@ export class AgentBridge {
       if (context?.ownerSession?.affairId) this.permissionManager.reviews?.forget(conversationId)
       for (const original of context?.reviewUserMessages ?? [])
         this.permissionManager.reviews?.remember(conversationId, original)
+      const terminalMounts =
+        this.runtime.getScope(conversationId).kind === 'all' &&
+        context?.interactiveLocalMessage &&
+        ordinaryAgentChat(conversationId) &&
+        !ownerSession &&
+        !workTask &&
+        !context.automaticRuntime &&
+        !context.allowedTools &&
+        !context.disableBuiltinTools &&
+        !context.ownerExecutionId &&
+        !context.articlePublishingPolicy &&
+        !context.imageResearchPolicy
+          ? context.resources
+              ?.slice(0, 20)
+              .flatMap((r, i) =>
+                r.kind === 'terminal' &&
+                r.ref.type === 'terminal' &&
+                r.ref.terminalMount &&
+                r.ref.tabId &&
+                r.ref.selectedText === undefined
+                  ? [{ ref: 't' + (i + 1), tabId: r.ref.tabId, key: r.ref.terminalMount }]
+                  : [],
+              )
+          : undefined
       await this.runtime.sendMessage(
         buildAgentMessageWithContext(studioContext ? `${studioContext}\n${message}` : message, {
           resources: context?.resources,
+          terminalMounts,
           reviewContext:
             context?.interactiveLocalMessage &&
             ordinaryAgentChat(conversationId) &&
@@ -640,6 +665,7 @@ export class AgentBridge {
         conversationId,
         {
           ...sendPlan.options,
+          ...(terminalMounts?.length ? { terminalMounts } : {}),
           permissionMode: startedRun.permissionMode,
           ...(context?.interactiveLocalMessage && !context.automaticRuntime
             ? { interactiveLocalMessage: true }

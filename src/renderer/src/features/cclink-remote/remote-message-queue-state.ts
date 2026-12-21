@@ -11,12 +11,8 @@ import { imageImportBlockReason, moveImageImport } from '../agent-conversations/
 import type { StateCreator } from 'zustand'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import type { CclinkRealtimeEvent, CclinkImageUploadProgress } from '@shared/ipc/cclink'
-import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
-import {
-  sameWorkspaceIdentity,
-  workspaceRefKey,
-  type RemoteWorkspaceRef,
-} from '@shared/workspace-ref'
+import { remoteAgentComposerKey, sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
+import { sameWorkspaceIdentity, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { CclinkState } from '../../stores/cclink-store'
 import {
   captureActiveWorkspaceTarget,
@@ -24,6 +20,7 @@ import {
 } from '../../stores/workspace-store'
 
 export interface RemoteQueuedMessage {
+  terminalMounts?: string[]
   id: string
   content: string
   pendingImages: TransientImageAttachment[]
@@ -50,11 +47,10 @@ export function pendingRemotePause(queue?: RemoteMessageQueue) {
   return queue && (queue.items.length || editingLastQueuedMessage(queue)) ? queue.pauseReason : null
 }
 
-export function remoteAgentComposerKey(ref: RemoteWorkspaceRef, sessionId: string | null): string {
-  return JSON.stringify([workspaceRefKey(ref), ref.path, sessionId])
-}
+export { remoteAgentComposerKey }
 
 export interface RemoteMessageQueueSlice {
+  remoteTerminalMounts: Record<string, import('../../types').AgentMountedResource[]>
   remoteMessageQueues: Record<string, RemoteMessageQueue>
   submitRemoteAgentDraft(
     ref: RemoteWorkspaceRef,
@@ -139,6 +135,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
   [],
   RemoteMessageQueueSlice
 > = (set, get) => ({
+  remoteTerminalMounts: {},
   remoteMessageQueues: {},
   enqueueRemoteAgentDraft: (ref, sessionId) => get().submitRemoteAgentDraft(ref, sessionId, true),
   submitRemoteAgentDraft: (ref, sessionId, forceQueue = false) => {
@@ -188,7 +185,13 @@ export const createRemoteMessageQueueSlice: StateCreator<
     const images = { ...state.remoteAgentImages }
     delete drafts[key]
     delete images[key]
-    const item = queueMessage(content, pendingImages)
+    const keys = state.remoteTerminalMounts[key]?.flatMap((r) =>
+      r.ref.terminalMount ? [r.ref.terminalMount] : [],
+    )
+    const item = {
+      ...queueMessage(content, pendingImages),
+      ...(keys?.length ? { terminalMounts: keys } : {}),
+    }
     set({
       error: null,
       remoteAgentDrafts: drafts,
@@ -359,6 +362,11 @@ export const createRemoteMessageQueueSlice: StateCreator<
           const queues = { ...state.remoteMessageQueues }
           queues[newKey] = { ...queues[key], sessionId }
           delete queues[key]
+          const terminals = { ...state.remoteTerminalMounts }
+          if (terminals[key]) {
+            terminals[newKey] = terminals[key]
+            delete terminals[key]
+          }
           const drafts = { ...state.remoteAgentDrafts }
           const images = { ...state.remoteAgentImages }
           if (drafts[key] !== undefined) {
@@ -371,6 +379,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
           }
           return {
             remoteMessageQueues: queues,
+            remoteTerminalMounts: terminals,
             remoteAgentDrafts: drafts,
             remoteAgentImages: images,
             sessions: projectHere
@@ -415,6 +424,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
         item.content,
         item.pendingImages,
         item.pendingImages.length ? item.id : undefined,
+        ...(item.terminalMounts ? [item.terminalMounts] : []),
       )
       if (!ownsDispatch()) return
       if (!sent) {

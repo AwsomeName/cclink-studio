@@ -245,6 +245,19 @@ export class CclinkTerminalExecutionAdapter implements TerminalExecutionAdapter 
     }
   }
 
+  readTarget(sessionId: string) {
+    const session = this.sessions.get(sessionId)
+    if (
+      !session ||
+      !this.realtimeOnline ||
+      session.hostOffline ||
+      session.attachPromise ||
+      session.attachRetryTimer
+    )
+      return
+    return { terminalId: session.terminalId, seq: session.lastTerminalSeq }
+  }
+
   async terminate(sessionId: string): Promise<void> {
     const session = this.sessions.get(sessionId)
     if (!session) return
