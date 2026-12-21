@@ -6,7 +6,9 @@ import {
   useEditorStore,
   beginEditorFileRelocation,
   endEditorFileRelocation,
+  editorKeyForPath,
 } from '../stores/editor-store'
+import { localFileDraft } from '../features/local-browse/local-file-draft'
 import { localFileOwnership } from '@shared/local-open'
 import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from '../stores/workspace-store'
 import { useTabStore } from '../stores/tab-store'
@@ -33,12 +35,14 @@ async function writeCopy(
   content: string,
   externalSource: boolean,
   expectedHash?: string | null,
+  saveAsId?: string,
 ): Promise<{ snapshot: FsTextDocumentSnapshot; copiedAssets: number; assetsSkipped?: boolean }> {
   const fs = window.cclinkStudio.fs
   if (!filePath || isMarkdownDocumentPath(filePath)) {
-    if (!filePath) return fs.saveMarkdownDocumentAs({ targetPath, content, expectedHash })
+    if (!filePath) return fs.saveMarkdownDocumentAs({ targetPath, content, expectedHash, saveAsId })
     try {
       return await fs.saveMarkdownDocumentAs({
+        saveAsId,
         sourcePath: filePath,
         targetPath,
         content,
@@ -47,12 +51,12 @@ async function writeCopy(
     } catch (error) {
       // 项目外原文件的授权已过期：正文还在编辑器里，仍然让用户存下来，只是读不到它旁边的图片
       if (!externalSource || !String(error).includes('OUTSIDE_WORKSPACE')) throw error
-      const saved = await fs.saveMarkdownDocumentAs({ targetPath, content, expectedHash })
+      const saved = await fs.saveMarkdownDocumentAs({ targetPath, content, expectedHash, saveAsId })
       return { ...saved, assetsSkipped: /\.assets\//.test(content) }
     }
   }
   // 系统保存窗口已经确认过替换
-  const result = await fs.saveTextDocument({ filePath: targetPath, content, force: true })
+  const result = await fs.saveTextDocument({ filePath: targetPath, content, force: true, saveAsId })
   if (result.status !== 'saved') throw new Error('另存为时发生文件冲突')
   return { snapshot: result.snapshot, copiedAssets: 0 }
 }
@@ -107,19 +111,23 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
 
     const result = await window.cclinkStudio.dialog.showSaveDialog({
       title: '另存为',
+      editorSaveAs: true,
       defaultPath: filePath ?? resolveDraftSavePath('未命名.md'),
       filters: dialogFilters(filePath),
     })
     if (result.canceled || !result.filePath) return false
+    // The native picker returns the canonical target (also for a missing leaf).
+    // Keep the exact disk spelling for the IPC and the existing editor spelling for the lock.
     const targetPath = result.filePath
+    const targetKey = editorKeyForPath(targetPath)
     // A slow asset copy must not overwrite a later autosave of the destination. Reuse the
     // editor's path lock so new saves wait and check the committed version before writing.
-    if (targetPath !== filePath) {
-      if (useEditorStore.getState().files[targetPath]?.dirty)
+    if (targetKey !== filePath) {
+      if (useEditorStore.getState().files[targetKey]?.dirty)
         throw new Error(
           '“' + baseName(targetPath) + '”正打开着且有未保存的修改，请先保存它或换个文件名',
         )
-      targetLock = await beginEditorFileRelocation(targetPath)
+      targetLock = await beginEditorFileRelocation(targetKey)
     }
     const source = useEditorStore.getState().files[fileKey]
     if (
@@ -129,7 +137,7 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
     )
       throw new Error('原文档已切换，请重新另存为')
 
-    if (targetPath === filePath) {
+    if (filePath && targetKey === filePath) {
       const status = await useEditorStore.getState().saveFile(filePath, {
         force: !isMarkdownDocumentPath(filePath) && result.markdownTargetHash === undefined,
         confirmedHash: result.markdownTargetHash,
@@ -139,8 +147,13 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
       toast('已保存', 'success')
       return true
     }
-    const destination = useEditorStore.getState().files[targetPath]
-    if (destination?.dirty || destination?.saving || hasPendingEditorChanges(targetPath))
+    const destination = useEditorStore.getState().files[targetKey]
+    if (
+      destination?.dirty ||
+      destination?.saving ||
+      destination?.externalContent !== undefined ||
+      hasPendingEditorChanges(targetKey)
+    )
       throw new Error(`“${baseName(targetPath)}”正打开着且有未保存的修改，请先保存它或换个文件名`)
 
     const content = source?.currentContent ?? ''
@@ -152,12 +165,13 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
       content,
       externalSource,
       result.markdownTargetHash,
+      result.saveAsId,
     )
     const name = baseName(targetPath)
     const assets = saved.copiedAssets > 0 ? `，并复制了 ${saved.copiedAssets} 个资源` : ''
 
     if (!isWorkspaceTargetCurrent(workspace)) return true
-    // Resolve only after creation. A newly registered child can own a path below the current root.
+    // Recheck ownership after creation. A newly registered child can own a path below the current root.
     const info = await window.cclinkStudio.fs
       .resolveLocalFile(targetPath, 'identity')
       .catch(() => null)
@@ -172,9 +186,10 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
     )
     const tabs = useTabStore.getState().tabs
     const current = useEditorStore.getState().files[fileKey]
-    const ownsTab =
-      current?.sessionId === source?.sessionId &&
-      tabs.some((tab) => tab.id === tabId && tab.type === 'editor' && tab.filePath === filePath)
+    const sourceTab = tabs.find(
+      (tab) => tab.id === tabId && tab.type === 'editor' && tab.filePath === filePath,
+    )
+    const ownsTab = current?.sessionId === source?.sessionId && !!sourceTab
     const external = ownership.localExternal
     if (!ownsTab || (external && filePath && !externalSource)) {
       toast(
@@ -185,18 +200,19 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
     }
     // The target can become editable while the main process is copying assets. Never close
     // that editor or move the source over it after a new edit, save, or paste.
-    const latest = useEditorStore.getState().files[info.path]
+    const latestKey = editorKeyForPath(info.path)
+    const latest = useEditorStore.getState().files[latestKey]
     if (
       latest?.dirty ||
       latest?.saving ||
       latest?.externalContent !== undefined ||
-      hasPendingEditorChanges(info.path) ||
+      hasPendingEditorChanges(latestKey) ||
       (latest && latest.sessionId !== destination?.sessionId)
     ) {
       if (latest?.dirty && latest.versionHash) {
         await useEditorStore
           .getState()
-          .checkExternalChange(info.path)
+          .checkExternalChange(latestKey)
           .catch((error: unknown) => console.warn('[SaveAs] 目标版本复查失败，已保留草稿', error))
       }
       toast(
@@ -207,12 +223,33 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
     }
     // 目标文件原来的标签页显示的是被替换前的内容
     for (const tab of tabs)
-      if (tab.id !== tabId && tab.type === 'editor' && tab.filePath === info.path)
+      if (
+        tab.id !== tabId &&
+        tab.type === 'editor' &&
+        tab.filePath?.normalize('NFC') === info.path.normalize('NFC')
+      )
         useTabStore.getState().closeTab(tab.id)
-    useEditorStore.getState().closeFile(info.path)
+    useEditorStore.getState().closeFile(latestKey)
     continueEditing(fileKey, info.path, content, { ...saved.snapshot, path: info.path })
-    useTabStore.getState().updateTabFilePath(tabId, info.path, ownership)
-    useTabStore.getState().updateTabTitle(tabId, baseName(info.path))
+    const draft =
+      !external && workspace.ref.kind === 'local' ? localFileDraft(info, workspace.ref.path) : null
+    const promote =
+      draft?.type === 'work-task' &&
+      sourceTab.editorPresentation !== 'source' &&
+      !useEditorStore.getState().files[info.path]?.dirty &&
+      !hasPendingEditorChanges(fileKey) &&
+      !hasPendingEditorChanges(info.path)
+    useTabStore
+      .getState()
+      .updateTabFilePath(
+        tabId,
+        info.path,
+        ownership,
+        promote
+          ? { type: draft.type, title: draft.title, icon: draft.icon, dirty: false }
+          : { type: sourceTab.type, title: baseName(info.path), icon: sourceTab.icon },
+      )
+    if (promote) useEditorStore.getState().closeFile(info.path)
     if (external) toast(`已保存到“${name}”。项目外首次保存需确认`, 'info')
     else if (saved.assetsSkipped)
       toast(`已另存为“${name}”，但原文件旁的图片没有一起复制，请手动移动`, 'info')

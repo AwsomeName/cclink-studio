@@ -307,3 +307,50 @@ it('queues target saves during copying and releases them into conflict protectio
   expect(saveTextDocument).not.toHaveBeenCalled()
   expect(useEditorStore.getState().files[target].currentContent).toBe('a later edit')
 })
+
+it('checks the open editor under the NFC equivalent picker spelling before any write', async () => {
+  useEditorStore.setState((state) => ({
+    files: { ...state.files, ['/p/é.md'.normalize('NFD')]: file('keep', true) },
+  }))
+  pick('/p/é.md')
+  expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(false)
+  expect(saveMarkdownDocumentAs).not.toHaveBeenCalled()
+})
+
+it.each(['work', 'longterm'])(
+  'promotes an external %s document to the project view on Save As',
+  async (kind) => {
+    const path = '/Downloads/task.' + kind + '.md'
+    const dest = '/p/copy.' + kind + '.md'
+    useEditorStore.setState({ files: { [path]: file('task', true) } })
+    useTabStore.setState({ tabs: [{ ...editorTab('a', path), localExternal: true }] })
+    pick(dest)
+    expect(await saveEditorAs({ tabId: 'a', filePath: path })).toBe(true)
+    expect(tab('a')).toMatchObject({
+      filePath: dest,
+      type: 'work-task',
+      icon: '◎',
+      localExternal: undefined,
+    })
+    expect(disk[dest]).toBe('task')
+    expect(useEditorStore.getState().files[dest]).toBeUndefined()
+  },
+)
+
+it('keeps a live editor when text changes while a project task is being saved', async () => {
+  const path = '/Downloads/task.work.md'
+  const dest = '/p/copy.work.md'
+  useEditorStore.setState({ files: { [path]: file('task', true) } })
+  useTabStore.setState({ tabs: [{ ...editorTab('a', path), localExternal: true }] })
+  pick(dest)
+  saveMarkdownDocumentAs.mockImplementationOnce(async ({ targetPath, content }) => {
+    useEditorStore.getState().updateContent(path, 'newer')
+    return { filePath: targetPath, copiedAssets: 0, snapshot: snapshot(targetPath, content) }
+  })
+  expect(await saveEditorAs({ tabId: 'a', filePath: path })).toBe(true)
+  expect(tab('a')).toMatchObject({ filePath: dest, type: 'editor' })
+  expect(useEditorStore.getState().files[dest]).toMatchObject({
+    dirty: true,
+    currentContent: 'newer',
+  })
+})

@@ -4,7 +4,11 @@ import { useToastStore } from '../../../components/common/Toast'
 import type { Command } from '../../../stores/command-store'
 import { useFsStore } from '../../../stores/fs-store'
 import { useTabStore } from '../../../stores/tab-store'
-import { openLocalFile } from '../../local-browse/open-local-path'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+} from '../../../stores/workspace-store'
+import { openLocalFile, showLocalOpenFailures } from '../../local-browse/open-local-path'
 import type { CommandContext, ContextTarget } from '../context-target'
 import type { MenuContribution } from '../menu-contribution-registry'
 
@@ -33,10 +37,32 @@ const isFile = (context: CommandContext) => localEntry(context)?.fileType === 'f
 
 /** Opens an entry the way a double click does: folders in the same tab, files in their own. */
 export async function openLocalEntry(
-  target: Pick<LocalEntryTarget, 'tabId' | 'path' | 'fileType' | 'linkTarget'>,
+  target: Pick<LocalEntryTarget, 'tabId' | 'path' | 'fileType' | 'linkTarget' | 'unresolvedLink'>,
 ) {
   if (isPackage(target)) throw new Error(packageOpenError)
-  if (target.fileType === 'file') {
+  let type = target.fileType
+  if (target.unresolvedLink) {
+    // A failed listing cannot tell whether the target is a directory or a file.
+    const workspace = captureActiveWorkspaceTarget()
+    const current = () =>
+      isWorkspaceTargetCurrent(workspace) &&
+      useTabStore.getState().tabs.some((tab) => tab.id === target.tabId)
+    try {
+      type = (await window.cclinkStudio.fs.stat(target.path)).type
+      if (!current()) return
+    } catch (failure) {
+      if (!current()) return
+      const error = /EACCES|EPERM/.test(String(failure))
+        ? Error('ACCESS_DENIED: macOS 未允许 CCLink Studio 读取链接目标')
+        : failure
+      showLocalOpenFailures(
+        [{ path: target.path, error, retry: () => void openLocalEntry(target) }],
+        false,
+      )
+      return
+    }
+  }
+  if (type === 'file') {
     await openLocalFile(target.path)
     return
   }
@@ -69,7 +95,8 @@ export function createLocalEntryContextCommands(): Command[] {
       label: '作为项目打开…',
       contextOnly: true,
       category: '文件',
-      visible: (context) => isDirectory(context) && canOpen(context),
+      visible: (context) =>
+        isDirectory(context) && !localEntry(context)?.unresolvedLink && canOpen(context),
       action: (context) =>
         useFsStore.getState().openWorkspacePicker({
           defaultPath: requireLocalEntry(context).path,

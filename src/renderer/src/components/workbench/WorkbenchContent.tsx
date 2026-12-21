@@ -359,7 +359,12 @@ export function WorkbenchContent({
                   >
                     在 Finder 中显示所在目录
                   </button>
-                  <button type="button" onClick={() => void openLocalFile(activeTab.filePath!)}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void openLocalFile(activeTab.filePath!, { retryTabId: activeTab.id })
+                    }
+                  >
                     重试
                   </button>
                   {/ACCESS_DENIED|EACCES|EPERM/.test(activeTab.localOpenError) && (

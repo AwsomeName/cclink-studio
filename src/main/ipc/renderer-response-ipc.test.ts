@@ -53,7 +53,11 @@ describe('renderer response IPC boundaries', () => {
 
   it('registers an exact renderer-bound capability after native file selection', async () => {
     const sender = { id: 42 }
-    const sink = { registerPickerSelection: vi.fn(), captureMarkdownSaveTarget: vi.fn() }
+    const sink = {
+      captureEditorSaveTarget: vi.fn(),
+      registerPickerSelection: vi.fn(),
+      captureMarkdownSaveTarget: vi.fn(),
+    }
     mocks.dialog.showOpenDialog.mockResolvedValue({
       canceled: false,
       filePaths: ['/outside/canary.apk'],
@@ -71,7 +75,11 @@ describe('renderer response IPC boundaries', () => {
 
   it('does not issue an old picker grant after switching away and back', async () => {
     const sender = { id: 42 }
-    const sink = { registerPickerSelection: vi.fn(), captureMarkdownSaveTarget: vi.fn() }
+    const sink = {
+      captureEditorSaveTarget: vi.fn(),
+      registerPickerSelection: vi.fn(),
+      captureMarkdownSaveTarget: vi.fn(),
+    }
     let generation = 1
     const guard = {
       ...createGuard(sender),
@@ -91,6 +99,7 @@ describe('renderer response IPC boundaries', () => {
   it('binds the selected Markdown target version to the picker result', async () => {
     const sender = { id: 42 }
     const sink = {
+      captureEditorSaveTarget: vi.fn(),
       registerPickerSelection: vi.fn(),
       captureMarkdownSaveTarget: vi.fn().mockResolvedValue(null),
     }

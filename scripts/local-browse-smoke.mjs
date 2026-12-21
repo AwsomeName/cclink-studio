@@ -83,6 +83,173 @@ const edit = async (text) => {
   await delay(200)
   await p.keyboard.press('Meta+s')
 }
+const finderOpen = (path) =>
+  s.app.evaluate(({ app }, filePath) => {
+    app.emit('open-file', { preventDefault() {} }, filePath)
+  }, path)
+
+async function verifyEditorRecovery() {
+  const dir = join(s.home, 'Recovery')
+  const shortcut = join(s.home, 'Shortcut')
+  await mkdir(dir)
+  await symlink(dir, shortcut)
+  const target = join(dir, 'target.md')
+  const peer = join(dir, 'peer.md')
+  const source = join(dir, 'source.md')
+  await writeFile(target, 'ORIGINAL')
+  await writeFile(source, 'COPY')
+  const saveAs = async (name, filePath) => {
+    await s.app.evaluate(({ dialog }, dest) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: dest })
+    }, filePath)
+    await tab(name).click({ button: 'right' })
+    await p.getByRole('menuitem', { name: /另存为/ }).click()
+  }
+  const editor = (text) => p.locator('.ProseMirror:visible').filter({ hasText: text })
+  const expectCancel = async (path, text) => {
+    const before = (await prompts()).length
+    const disk = await readFile(path, 'utf8')
+    await edit(text)
+    await check(
+      async () => (await prompts()).slice(before).some((item) => item.detail?.includes(path)),
+      'external confirmation ' + text,
+    )
+    assert.equal(await readFile(path, 'utf8'), disk)
+  }
+  await picker(target, 'Meta+o')
+  await editor('ORIGINAL').waitFor()
+  await expectCancel(target, 'UNSAVED')
+  await picker(source, 'Meta+o')
+  await editor('COPY').waitFor()
+  for (const dest of [target, join(shortcut, 'target.md')]) {
+    await saveAs('source.md', dest)
+    const warning = p.getByText(/target.md.*正打开着且有未保存的修改/).first()
+    await warning.waitFor()
+    assert.equal(await readFile(target, 'utf8'), 'ORIGINAL')
+    await tab('target.md').click()
+    await editor('UNSAVED').waitFor()
+    await expectCancel(target, dest === target ? 'REJECTED' : 'ALIAS')
+    await tab('source.md').click()
+  }
+  await saveAs('source.md', peer)
+  await tab('peer.md').waitFor()
+  await p.keyboard.press('Meta+w')
+  await tab('peer.md').waitFor({ state: 'detached' })
+  await picker(peer, 'Meta+o')
+  await editor('COPY').waitFor()
+  await expectCancel(peer, 'REOPENED')
+  await p.keyboard.press('Meta+w')
+  await tab('peer.md').waitFor({ state: 'detached' })
+  await tab('target.md').click()
+  await p.keyboard.press('Meta+w')
+  await tab('target.md').waitFor({ state: 'detached' })
+  console.log('PASS direct and alias conflict before write, no leaked Save As approval')
+
+  const task = join(dir, 'external.work.md')
+  const inside = join(a, 'copied-task.work.md')
+  await writeFile(task, 'INVALID TASK')
+  await picker(task, 'Meta+o')
+  await editor('INVALID TASK').waitFor()
+  await saveAs('external.work.md', inside)
+  await p
+    .getByText(/任务文件格式有误/)
+    .first()
+    .waitFor()
+  await tab('copied.md').click()
+  await editor('COPIED').waitFor()
+  await finderOpen(inside)
+  await p
+    .getByText(/任务文件格式有误/)
+    .first()
+    .waitFor()
+  await check(
+    async () =>
+      (await p.locator('[data-workbench-tab-id]').filter({ hasText: 'copied-task' }).count()) === 1,
+    'project task view after external Save As',
+  )
+
+  const html = join(dir, 'draft.html')
+  const original = '<h1>original</h1>'
+  const draft = 'HTML-KEEP' + original
+  await writeFile(html, original)
+  await picker(html, 'Meta+o')
+  const previewId = await tab('draft.html').getAttribute('data-workbench-tab-id')
+  await tab('draft.html').click({ button: 'right' })
+  await p.getByRole('menuitem', { name: '以源码打开' }).click()
+  const area = p.getByLabel('HTML 源码', { exact: true })
+  await area.waitFor()
+  const preview = p.locator('[data-workbench-tab-id="' + previewId + '"]')
+  await preview.click()
+  await p.keyboard.press('Meta+w')
+  await preview.waitFor({ state: 'detached' })
+  await tab('draft.html').click()
+  await area.waitFor()
+  await area.fill(draft)
+  const before = (await prompts()).length
+  await p.keyboard.press('Meta+s')
+  await check(
+    async () => (await prompts()).slice(before).some((item) => item.detail?.includes(html)),
+    'cancel HTML save',
+  )
+  const switchTo = async (path) => {
+    await p
+      .locator('.project-strip-item[data-project-path="' + path + '"]')
+      .first()
+      .click()
+    await active(path).waitFor()
+  }
+  for (const via of ['retry', 'Finder']) {
+    await switchTo(sub)
+    await rm(html)
+    await switchTo(a)
+    await tab('draft.html').click()
+    const recovered = p.locator('textarea[readonly]:visible').first()
+    await recovered.waitFor()
+    assert.equal(await recovered.inputValue(), draft)
+    await writeFile(html, original)
+    if (via === 'retry') await p.getByRole('button', { name: '重试', exact: true }).click()
+    else await finderOpen(html)
+    await area.waitFor()
+    assert.equal(await area.inputValue(), draft)
+    const count = (await prompts()).length
+    await s.app.evaluate(() => global.answers.push({ response: 2 }))
+    await p.keyboard.press('Meta+w')
+    await check(
+      async () =>
+        (await prompts()).slice(count).some((item) => item.message.includes('draft.html')),
+      via + ' restores HTML source and prompts before close',
+    )
+    assert.equal(await area.inputValue(), draft)
+    assert.equal(await readFile(html, 'utf8'), original)
+  }
+  await p.keyboard.press('Meta+w')
+  await tab('draft.html').waitFor({ state: 'detached' })
+}
+
+async function verifyLinkRetry() {
+  const folder = join(s.home, 'Links')
+  const child = join(folder, 'Child')
+  await mkdir(child, { recursive: true })
+  await writeFile(join(child, 'first.md'), 'KEYBOARD')
+  await writeFile(join(blocked, 'restricted.md'), 'RETRY')
+  await symlink(join(blocked, 'restricted.md'), join(folder, 'restricted-link.md'))
+  await chmod(blocked, 0)
+  await picker(child)
+  await row('first.md').waitFor()
+  await p.keyboard.press('ArrowDown')
+  await grid().locator('[aria-selected=true]').waitFor()
+  await p.keyboard.press('Meta+ArrowUp')
+  await row('restricted-link.md').dblclick()
+  await p.getByRole('button', { name: '打开系统设置' }).waitFor()
+  await chmod(blocked, 0o700)
+  await p.getByRole('button', { name: '重试', exact: true }).click()
+  await p.locator('.ProseMirror:visible').filter({ hasText: 'RETRY' }).waitFor()
+  console.log('PASS initial keyboard focus, EACCES link and retry')
+  await p.keyboard.press('Meta+w')
+  await tab('Links').click()
+  await p.keyboard.press('Meta+w')
+}
+
 try {
   await Promise.all([a, sub, blocked].map((x) => mkdir(x, { recursive: true })))
   await writeFile(file, 'MEETING')
@@ -108,6 +275,7 @@ try {
   await mkdir(join(formats, 'Example.app'))
   await symlink(join(formats, 'Example.app'), join(formats, 'package-link'))
   await writeFile(join(a, 'inside.md'), 'NORMAL')
+  await symlink(join(a, 'inside.md'), join(a, 'inside-link.md'))
   await writeFile(
     join(downloads, 'image.png'),
     Buffer.from(
@@ -190,6 +358,8 @@ try {
   await p.getByRole('button', { name: '重试', exact: true }).click()
   await grid().waitFor()
   console.log('PASS real EACCES with retry')
+  await verifyLinkRetry()
+  await tab('denied').click()
   await p.getByLabel('后退', { exact: true }).click()
   await row('protected').dblclick()
   await p.getByText('这是 Studio 自己的数据目录', { exact: false }).waitFor()
@@ -291,6 +461,10 @@ try {
   const tree = p.locator('.file-tree-name').getByText('inside.md', { exact: true })
   if (!(await tree.isVisible()))
     await p.getByRole('button', { name: '文件', exact: true }).first().click()
+  await p.locator('.file-tree-name').getByText('inside-link.md', { exact: true }).dblclick()
+  await p.locator('.ProseMirror:visible').filter({ hasText: 'NORMAL' }).waitFor()
+  assert.equal(await tab('inside-link.md').count(), 0)
+  console.log('PASS project tree follows internal file alias into existing tab')
   await tree.click()
   await p.locator('.ProseMirror:visible').filter({ hasText: 'NORMAL' }).waitFor()
   await picker(a)
@@ -620,6 +794,7 @@ try {
   )
   assert.equal((await prompts()).length, beforeCopySave)
   assert.equal((await readFile(file, 'utf8')).includes('COPIED'), false)
+  await verifyEditorRecovery()
   await picker(file, 'Meta+o')
   await bar().waitFor()
   await p.locator('.project-strip-remote-item .project-strip-item').first().click()

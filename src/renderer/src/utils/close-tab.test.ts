@@ -713,12 +713,15 @@ it('keeps a virtual draft if more text was typed during save and close', async (
   Object.assign(window.cclinkStudio.dialog, {
     showSaveDialog: async () => ({ canceled: false, filePath: '/p/d.md' }),
   })
-  const writeFile = vi.fn(async () => {
+  const saveTextDocument = vi.fn(async () => {
     useEditorStore.getState().updateContent(key, '初稿+补充')
+    return { status: 'saved' }
   })
-  Object.assign(window.cclinkStudio, { fs: { writeFile } })
+  Object.assign(window.cclinkStudio, { fs: { saveTextDocument } })
   expect(await closeTabWithDraftPolicy('d')).toBe(false)
-  expect(writeFile).toHaveBeenCalledWith('/p/d.md', '初稿')
+  expect(saveTextDocument).toHaveBeenCalledWith(
+    expect.objectContaining({ filePath: '/p/d.md', content: '初稿' }),
+  )
   expect(useEditorStore.getState().files[key]).toMatchObject({
     currentContent: '初稿+补充',
     dirty: true,
@@ -829,4 +832,32 @@ it('defers discarding external edits until the last quit decision and retains mi
   expect(useEditorStore.getState().files[paths[0]].currentContent).toBe('old')
   expect(useEditorStore.getState().files[paths[1]].currentContent).toBe('dirty')
   expect(useTabStore.getState().tabs).toHaveLength(2)
+})
+
+it('does not discard the source draft when closing a missing HTML preview', async () => {
+  const filePath = '/private/draft.html'
+  const base = {
+    title: 'draft.html',
+    filePath,
+    icon: '',
+    localExternal: true as const,
+    type: 'file-preview' as const,
+    localOpenError: 'missing',
+  }
+  useTabStore.setState({
+    tabs: [
+      { ...base, id: 'preview', localOriginalType: 'browser' },
+      { ...base, id: 'source', localOriginalType: 'editor' },
+    ],
+    activeTabId: 'preview',
+  })
+  useEditorStore.setState({
+    files: {
+      [filePath]: { savedContent: 'old', currentContent: 'keep', dirty: true, loading: false },
+    },
+  })
+  expect(dirtyExternalEditors().map((tab) => tab.id)).toEqual(['source'])
+  expect(await closeTabWithDraftPolicy('preview')).toBe(true)
+  expect(useEditorStore.getState().files[filePath].currentContent).toBe('keep')
+  expect(dirtyExternalEditors().map((tab) => tab.id)).toEqual(['source'])
 })

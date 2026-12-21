@@ -15,6 +15,7 @@ export interface OpenDialogOptions {
 }
 
 export interface SaveDialogOptions {
+  editorSaveAs?: boolean
   title?: string
   defaultPath?: string
   filters?: DialogFileFilter[]
@@ -36,6 +37,7 @@ export interface OpenDialogResult {
 }
 
 export interface SaveDialogResult {
+  saveAsId?: string
   markdownTargetHash?: string | null
   canceled: boolean
   filePath: string

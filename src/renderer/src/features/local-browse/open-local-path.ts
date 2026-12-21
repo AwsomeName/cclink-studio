@@ -43,9 +43,13 @@ function reportError(error: unknown) {
   useToastStore.getState().show(error instanceof Error ? error.message : String(error), 'error')
 }
 
-type OpenFailure = { path: string; error: unknown }
+type OpenFailure = { path: string; error: unknown; retry?: () => void }
 
-function showFailures(failures: OpenFailure[], switchToMatchedWorkspace: boolean) {
+export function showLocalOpenFailures(
+  failures: OpenFailure[],
+  switchToMatchedWorkspace: boolean,
+  retryTabId?: string,
+) {
   const destination = captureActiveWorkspaceTarget()
   const denied: OpenFailure[] = []
   const others: OpenFailure[] = []
@@ -62,9 +66,10 @@ function showFailures(failures: OpenFailure[], switchToMatchedWorkspace: boolean
   const actions: ToastAction[] = []
   const retry = () => {
     if (!isWorkspaceTargetCurrent(destination)) return reportError('项目已切换，请重新打开文件')
+    if (denied.length === 1 && denied[0]?.retry) return denied[0].retry()
     void openLocalFile(
       denied.map((item) => item.path),
-      { switchToMatchedWorkspace },
+      { switchToMatchedWorkspace, retryTabId },
     )
   }
   // The shared toast has two action slots. Group permission failures and page through
@@ -84,14 +89,14 @@ function showFailures(failures: OpenFailure[], switchToMatchedWorkspace: boolean
         run: () => {
           if (!isWorkspaceTargetCurrent(destination))
             return reportError('项目已切换，请重新打开文件')
-          showFailures(denied, switchToMatchedWorkspace)
+          showLocalOpenFailures(denied, switchToMatchedWorkspace, retryTabId)
         },
       })
     const path = others[0]!.path
     if (others.length > 1 && denied.length)
       actions.push({
         label: '查看其他文件',
-        run: () => showFailures(others, switchToMatchedWorkspace),
+        run: () => showLocalOpenFailures(others, switchToMatchedWorkspace),
       })
     else {
       actions.push({
@@ -102,7 +107,7 @@ function showFailures(failures: OpenFailure[], switchToMatchedWorkspace: boolean
       if (others.length > 1)
         actions.push({
           label: '下一个文件',
-          run: () => showFailures(others.slice(1), switchToMatchedWorkspace),
+          run: () => showLocalOpenFailures(others.slice(1), switchToMatchedWorkspace),
         })
     }
   }
@@ -111,7 +116,11 @@ function showFailures(failures: OpenFailure[], switchToMatchedWorkspace: boolean
 
 export async function openLocalFile(
   requested: string | readonly string[],
-  { switchToMatchedWorkspace = false, workspaceOnly = false } = {},
+  {
+    switchToMatchedWorkspace = false,
+    workspaceOnly = false,
+    retryTabId,
+  }: { switchToMatchedWorkspace?: boolean; workspaceOnly?: boolean; retryTabId?: string } = {},
 ): Promise<string | undefined> {
   const target = captureActiveWorkspaceTarget()
   const paths = typeof requested === 'string' ? [requested] : requested
@@ -136,6 +145,8 @@ export async function openLocalFile(
           useTabStore.getState().tabs,
           workspaceRefKey(previous),
           info.path,
+          undefined,
+          retryTabId,
         )
         const switches =
           switchToMatchedWorkspace && info.workspacePath && info.workspacePath !== current
@@ -172,7 +183,8 @@ export async function openLocalFile(
       const inside = isCurrentProjectFile(path, root, info.workspacePath)
       const ownership = localFileOwnership(info, root)
       let checked = info
-      const lookup = () => findLocalTab(useTabStore.getState().tabs, workspaceRefKey(ref), path)
+      const lookup = () =>
+        findLocalTab(useTabStore.getState().tabs, workspaceRefKey(ref), path, undefined, retryTabId)
       let existing = lookup()
       // A mixed Finder selection may have changed workspace, or the tab closed during the picker.
       if ((!existing || existing.localOpenError) && unchecked.has(info)) {
@@ -187,6 +199,11 @@ export async function openLocalFile(
         }
         if (!isWorkspaceTargetCurrent(destination)) return
         existing = lookup()
+      }
+      // A retry belongs to this view, even when the same HTML file also has a preview.
+      if (retryTabId && !existing) {
+        failures.push({ path, error: Error('原标签或文件路径已变化，请重新打开') })
+        continue
       }
       if (
         existing &&
@@ -211,7 +228,7 @@ export async function openLocalFile(
               localPreviewReason: undefined,
               initialUrl: undefined,
               hardwareGerber: undefined,
-              ...localFileDraft(checked, inside ? root : null),
+              ...localFileDraft(checked, inside ? root : null, existing.localOriginalType),
             }
           : {}
         useTabStore.setState((state) => ({
@@ -249,7 +266,7 @@ export async function openLocalFile(
             .map(({ path, error }) => path + ' · ' + String(error).replace(/^.*?Error: /, ''))
             .join(' · '),
         )
-      else showFailures(failures, switchToMatchedWorkspace)
+      else showLocalOpenFailures(failures, switchToMatchedWorkspace, retryTabId)
     }
     if (switched && first) {
       const label =
@@ -280,7 +297,8 @@ export async function openLocalFile(
                 ? [
                     {
                       label: `查看 ${failures.length} 个未打开的文件`,
-                      run: () => showFailures(failures, switchToMatchedWorkspace),
+                      run: () =>
+                        showLocalOpenFailures(failures, switchToMatchedWorkspace, retryTabId),
                     },
                   ]
                 : []),

@@ -3,7 +3,7 @@ import { useCustomNavigation } from '../features/personal-app/custom-navigation'
 import { protectManagedDrafts } from '../features/personal-app/protect-managed-drafts'
 import type { Tab } from '../types'
 import { useToastStore } from '../components/common/Toast'
-import { useEditorStore } from '../stores/editor-store'
+import { editorKeyForPath, useEditorStore } from '../stores/editor-store'
 import { useTabStore } from '../stores/tab-store'
 import { resolveConversationTab } from './conversation-tab'
 import { resolveDraftSavePath } from './draft-save-location'
@@ -24,6 +24,11 @@ import type { TabCloseReason } from '../features/tab-recovery/recently-closed-mo
 interface CloseOptions {
   /** 该 Tab 会记入“最近关闭”：保留未保存登录环境，直到记录被恢复或清空。 */
   retainDraft?: boolean
+}
+
+function ownsEditorDraft(tab: Tab): boolean {
+  // A missing HTML preview shares a path with its source, never its close decision.
+  return tab.type === 'editor' || (!!tab.localOpenError && tab.localOriginalType !== 'browser')
 }
 
 function getEditorFileKey(tab: Tab): string {
@@ -57,6 +62,7 @@ async function saveVirtualDraftAsFile(tab: ClosingTab, fileKey: string): Promise
   if (!draft) return false
   const result = await window.cclinkStudio.dialog.showSaveDialog({
     title: '保存草稿',
+    editorSaveAs: true,
     defaultPath: resolveDraftSavePath(getDefaultDraftName(tab)),
     filters: [{ name: 'Markdown', extensions: ['md'] }],
   })
@@ -66,10 +72,17 @@ async function saveVirtualDraftAsFile(tab: ClosingTab, fileKey: string): Promise
     await runEditorSaveGuard(fileKey)
     const current = useEditorStore.getState().files[fileKey]
     if (!tab.current() || !current || current.sessionId !== draft.sessionId) return false
-    const target = useEditorStore.getState().files[result.filePath]
-    if (target?.dirty || target?.saving || hasPendingEditorChanges(result.filePath))
+    const targetKey = editorKeyForPath(result.filePath)
+    const target = useEditorStore.getState().files[targetKey]
+    if (target?.dirty || target?.saving || hasPendingEditorChanges(targetKey))
       throw new Error('目标文件有未保存的修改，请先保存它或换个文件名')
-    await window.cclinkStudio.fs.writeFile(result.filePath, current.currentContent)
+    const saved = await window.cclinkStudio.fs.saveTextDocument({
+      filePath: result.filePath,
+      content: current.currentContent,
+      saveAsId: result.saveAsId,
+      expectedHash: result.markdownTargetHash,
+    })
+    if (saved.status !== 'saved') throw Error('另存为的目标已变化，请重新选择')
     const latest = useEditorStore.getState().files[fileKey]
     if (
       !tab.current() ||
@@ -135,7 +148,7 @@ export function dirtyExternalEditors() {
       (tab) =>
         tab.localExternal &&
         tab.filePath &&
-        (tab.type === 'editor' || tab.localOpenError) &&
+        ownsEditorDraft(tab) &&
         (useEditorStore.getState().files[tab.filePath]?.dirty ||
           hasPendingEditorChanges(tab.filePath)),
     )
@@ -544,7 +557,7 @@ async function closeOneTab(tabId: string, options: CloseOptions): Promise<boolea
     return tab.finish()
   }
 
-  if (tab.type !== 'editor' && !tab.localOpenError) {
+  if (!ownsEditorDraft(tab)) {
     return tab.finish()
   }
 

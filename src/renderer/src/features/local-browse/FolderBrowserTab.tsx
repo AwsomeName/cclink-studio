@@ -1,5 +1,5 @@
 import { beginLocalFileDrag } from './local-file-drag'
-import { isMacPackagePath, packageOpenError } from '@shared/local-open'
+import { isMacPackagePath } from '@shared/local-open'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FsBrowseDirectoryResult, FsDirEntry } from '@shared/ipc/fs'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -133,6 +133,14 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
   }, [path, showHidden, reload])
 
   useEffect(() => setSelected(null), [path])
+  useEffect(() => {
+    if (
+      !loading &&
+      document.activeElement === document.body &&
+      useTabStore.getState().activeTabId === tab.id
+    )
+      listRef.current?.focus({ preventScroll: true })
+  }, [loading, path, tab.id])
   const go = (next: string, direction?: 'back' | 'forward') =>
     setFolderBrowser(tab.id, { path: next, showHidden }, direction)
   const goBack = () => {
@@ -151,19 +159,6 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
     return query ? all.filter((entry) => entry.name.toLocaleLowerCase().includes(query)) : all
   }, [result, filter])
 
-  const open = (entry: FsDirEntry) => {
-    if (entry.symbolicLink?.error) {
-      showToast(entry.symbolicLink.error, 'error')
-      return
-    }
-    if (isMacPackagePath(entry.path) || isMacPackagePath(entry.symbolicLink?.target ?? '')) {
-      showToast(packageOpenError, 'error')
-      return
-    }
-    if (entry.type === 'directory') go(entry.path)
-    else void openLocalEntry({ tabId: tab.id, path: entry.path, fileType: 'file' })
-  }
-
   const entryTarget = (entry: FsDirEntry) => ({
     kind: 'local-entry' as const,
     workspaceKey,
@@ -172,8 +167,15 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
     name: entry.name,
     fileType: entry.type,
     linkTarget: entry.symbolicLink?.target,
+    unresolvedLink: !!entry.symbolicLink?.error,
     inCurrentProject: entry.inCurrentProject,
   })
+
+  const open = (entry: FsDirEntry) => {
+    void openLocalEntry(entryTarget(entry)).catch((error: unknown) =>
+      showToast(readableError(error), 'error'),
+    )
+  }
 
   const onListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey && event.key === 'ArrowUp') {

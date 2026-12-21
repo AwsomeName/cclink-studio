@@ -228,3 +228,66 @@ it('does not dismiss first-use setup during an active operation', async () => {
   await openLocalFile('/tmp/test.md')
   expect(useFixedSpacesStore.getState().firstUse).toBe(false)
 })
+
+it.each([false, true])(
+  'recovers a missing HTML source without replacing it with a browser (Finder %s)',
+  async (finder) => {
+    useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/a' })
+    const path = '/tmp/page.html'
+    vi.stubGlobal('window', {
+      cclinkStudio: { fs: { resolveLocalFile: vi.fn(async () => info(path)) } },
+    })
+    await openLocalFile(path)
+    const tab = useTabStore.getState().getActiveTab()!
+    const missing: Tab = {
+      ...tab,
+      type: 'file-preview',
+      localOpenError: 'missing',
+      localOriginalType: 'editor',
+      dirty: true,
+      initialUrl: undefined,
+    }
+    useTabStore.setState({
+      tabs: finder
+        ? [missing]
+        : [{ ...missing, id: 'preview', localOriginalType: 'browser', dirty: false }, missing],
+    })
+    expect(
+      await openLocalFile(
+        path,
+        finder ? { switchToMatchedWorkspace: true } : { retryTabId: tab.id },
+      ),
+    ).toBe(tab.id)
+    expect(useTabStore.getState().getActiveTab()).toMatchObject({
+      type: 'editor',
+      dirty: true,
+      localOpenError: undefined,
+      initialUrl: undefined,
+    })
+    if (!finder) {
+      expect(await openLocalFile(path, { switchToMatchedWorkspace: true })).toBe('preview')
+      expect(useTabStore.getState().getActiveTab()?.type).toBe('browser')
+      expect(useTabStore.getState().tabs.find((t) => t.id === tab.id)?.type).toBe('editor')
+    }
+  },
+)
+
+it('rechecks a denied link as a directory on retry in its original folder tab', async () => {
+  useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/a' })
+  const store = useTabStore.getState()
+  store.openTab({ type: 'folder-browser', folderBrowser: { path: '/a' }, title: 'a', icon: 'F' })
+  const tabId = store.getActiveTab()!.id
+  const stat = vi
+    .fn()
+    .mockRejectedValueOnce(Error('EPERM'))
+    .mockResolvedValue({ type: 'directory' })
+  vi.stubGlobal('window', { cclinkStudio: { fs: { stat } } })
+  const { openLocalEntry } = await import('../context-actions/domains/local-entry-context-actions')
+  await openLocalEntry({ tabId, path: '/a/link', fileType: 'directory', unresolvedLink: true })
+  expect(useToastStore.getState().actions.map((a) => a.label)).toEqual(['打开系统设置', '重试'])
+  useToastStore
+    .getState()
+    .actions.find((a) => a.label === '重试')!
+    .run()
+  await vi.waitFor(() => expect(store.getActiveTab()?.folderBrowser?.path).toBe('/a/link'))
+})

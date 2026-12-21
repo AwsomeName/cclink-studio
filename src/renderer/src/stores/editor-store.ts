@@ -394,7 +394,18 @@ function findEditorFileSession(
 }
 
 function isPathWithinPrefix(path: string, prefix: string): boolean {
-  return path === prefix || path.startsWith(prefix + '/')
+  const file = path.normalize('NFC')
+  const root = prefix.normalize('NFC')
+  return file === root || file.startsWith(root + '/')
+}
+
+export function editorKeyForPath(path: string): string {
+  const key = path.normalize('NFC')
+  return (
+    Object.keys(useEditorStore.getState().files).find(
+      (candidate) => candidate.normalize('NFC') === key,
+    ) ?? path
+  )
 }
 
 function findEditorFileRelocationLock(filePath: string): EditorFileRelocationLock | undefined {
@@ -702,7 +713,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         if (fsApi.saveTextDocument) {
           const external = useTabStore
             .getState()
-            .tabs.find((tab) => tab.localExternal && tab.filePath === filePath && !tab.remoteFile)
+            .tabs.find(
+              (tab) =>
+                tab.localExternal &&
+                tab.filePath === filePath &&
+                !tab.remoteFile &&
+                (tab.type === 'editor' || tab.localOriginalType === 'editor'),
+            )
           const result = await fsApi.saveTextDocument({
             ...(external && { externalTabId: external.id }),
             filePath,

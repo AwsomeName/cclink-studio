@@ -229,3 +229,98 @@ describe('ADR 0082 machine browsing', () => {
     expect(confirm).toHaveBeenCalledTimes(2)
   })
 })
+
+it('isolates picker writes from ordinary saves, including cancellation and a fresh tab', async () => {
+  const confirm = vi.fn(async () => false as const)
+  const fs = service(confirm)
+  const filePath = join(outside, 'note.md')
+  const alias = join(root, 'shortcut')
+  await symlink(outside, alias)
+  const selected = await fs.captureEditorSaveTarget(7, join(alias, 'note.md'))
+  expect(selected.filePath).toBe(filePath)
+  const save = (externalSave: string) =>
+    fs.withAccess({ rendererId: 7, externalSave }, () =>
+      fs.saveTextDocument({ filePath, content: 'ordinary' }),
+    )
+  await expect(save('first')).rejects.toThrow('USER_CANCELLED')
+  await expect(
+    fs.withAccess({ rendererId: 7 }, () => fs.writeFile(filePath, 'wrong')),
+  ).rejects.toThrow('OUTSIDE_WORKSPACE')
+  expect(await readFile(filePath, 'utf8')).toBe('# note')
+  const copy = (rendererId: number) =>
+    fs.withAccess({ rendererId }, () =>
+      fs.saveMarkdownDocumentAs({
+        saveAsId: selected.saveAsId,
+        targetPath: filePath,
+        content: 'copy',
+        expectedHash: selected.markdownTargetHash,
+      }),
+    )
+  await expect(copy(9)).rejects.toThrow('授权')
+  await copy(7)
+  await expect(copy(7)).rejects.toThrow('授权')
+  fs.releaseExternalWrite(7, filePath)
+  fs.registerPickerSelection(7, [filePath], 'file-write')
+  await expect(save('next')).rejects.toThrow('USER_CANCELLED')
+  expect(confirm).toHaveBeenCalledTimes(2)
+  expect(await readFile(filePath, 'utf8')).toBe('copy')
+  expect((await fs.captureEditorSaveTarget(7, join(alias, 'new.md'))).filePath).toBe(
+    join(outside, 'new.md'),
+  )
+  await expect(fs.captureEditorSaveTarget(7, join(studioData, 'new.md'))).rejects.toThrow(
+    MACHINE_BROWSE_PROTECTED,
+  )
+})
+
+it('only lets the local workbench follow file aliases in the same project from its tree', async () => {
+  const nested = join(workspace, 'child')
+  await mkdir(nested)
+  const fs = new FileService({
+    getActiveWorkspace: () => workspace,
+    listRegisteredWorkspaces: () => [workspace, nested],
+    machineBrowse: { protectedRoots: [studioData] },
+  })
+  for (const [name, dir] of [
+    ['internal', workspace],
+    ['other', outside],
+    ['nested', nested],
+  ] as const) {
+    const target = join(dir, 'source.md')
+    await writeFile(target, 'doc')
+    await symlink(target, join(workspace, name))
+  }
+  const entries = await fs.withAccess({ rendererId: 7 }, () => fs.readDir(workspace))
+  const link = (name: string) => entries.find((entry) => entry.name === name)?.symbolicLink
+  expect(link('internal')).toEqual({ target: join(workspace, 'source.md') })
+  expect(link('other')?.error).toBeTruthy()
+  expect(link('nested')?.error).toBeTruthy()
+  const agent = await fs.withAccess(
+    { trustedWorkspace: { kind: 'local', rootPath: workspace } },
+    () => fs.readDir(workspace),
+  )
+  expect(agent.find((entry) => entry.name === 'internal')?.symbolicLink?.error).toBeTruthy()
+})
+
+it('rejects a changed canonical picker target and an expired workspace selection', async () => {
+  const fs = service()
+  const path = join(outside, 'planned.md')
+  const { saveAsId } = await fs.captureEditorSaveTarget(7, path)
+  const save = () =>
+    fs.withAccess({ rendererId: 7 }, () =>
+      fs.saveTextDocument({ saveAsId, filePath: path, content: 'unexpected' }),
+    )
+  await symlink(join(outside, 'note.md'), path)
+  await expect(save()).rejects.toThrow('LINK_CHANGED')
+  expect(await readFile(path, 'utf8')).toBe('# note')
+  const other = await fs.captureEditorSaveTarget(7, join(outside, 'other.md'))
+  fs.invalidatePickerWrites()
+  await expect(
+    fs.withAccess({ rendererId: 7 }, () =>
+      fs.saveTextDocument({
+        saveAsId: other.saveAsId,
+        filePath: other.filePath,
+        content: 'unexpected',
+      }),
+    ),
+  ).rejects.toThrow('授权')
+})

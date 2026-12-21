@@ -16,6 +16,14 @@ export type {
 } from '../../shared/ipc/dialog'
 
 interface DialogFileCapabilitySink {
+  captureEditorSaveTarget(
+    rendererId: number,
+    path: string,
+  ): Promise<{
+    filePath: string
+    saveAsId: string
+    markdownTargetHash?: string | null
+  }>
   captureMarkdownSaveTarget(rendererId: number, path: string): Promise<string | null | undefined>
   registerPickerSelection(
     rendererId: number,
@@ -88,6 +96,11 @@ export function registerDialogIpc(
       let markdownTargetHash: string | null | undefined
       if (!result.canceled && result.filePath) {
         const sink = getFileCapabilitySink()
+        if (options?.editorSaveAs) {
+          if (!sink) throw Error('文件服务不可用')
+          const selection = await sink.captureEditorSaveTarget(event.sender.id, result.filePath)
+          return current() ? { canceled: false, ...selection } : { canceled: true, filePath: '' }
+        }
         sink?.registerPickerSelection(event.sender.id, [result.filePath], 'file-write')
         markdownTargetHash = await sink?.captureMarkdownSaveTarget(event.sender.id, result.filePath)
       }

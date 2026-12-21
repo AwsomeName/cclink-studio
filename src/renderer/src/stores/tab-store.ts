@@ -509,6 +509,7 @@ interface TabState {
     id: string,
     filePath: string,
     ownership: Pick<Tab, 'localExternal' | 'matchedLocalRoot'>,
+    view?: Pick<Tab, 'title' | 'icon' | 'type' | 'dirty'>,
   ) => void
   /** 新任务首次保存后，将草稿 Tab 绑定到持久化任务。 */
   updateTabScheduledTask: (id: string, scheduledTask: NonNullable<Tab['scheduledTask']>) => void
@@ -1316,7 +1317,7 @@ export const useTabStore = create<TabState>((set, get) => ({
       }),
     })),
 
-  updateTabFilePath: (id, filePath, ownership) =>
+  updateTabFilePath: (id, filePath, ownership, view) =>
     set((state) => ({
       tabs: state.tabs.map((t) =>
         t.id === id &&
@@ -1324,7 +1325,7 @@ export const useTabStore = create<TabState>((set, get) => ({
           { ...t, filePath, ...ownership },
           workspaceRefKey(t.workspaceRef ?? workspaceRefFromKey(null)),
         )
-          ? { ...t, filePath, ...ownership }
+          ? { ...t, filePath, ...ownership, ...view }
           : t,
       ),
     })),

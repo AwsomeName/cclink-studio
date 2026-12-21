@@ -31,6 +31,7 @@ export const openDialogOptionsSchema = z
 
 export const saveDialogOptionsSchema = z
   .object({
+    editorSaveAs: z.boolean().optional(),
     title: boundedText(512).optional(),
     defaultPath: boundedText(32_768).optional(),
     filters: dialogFiltersSchema,

@@ -271,6 +271,7 @@ export interface FsExtractZipResult {
 }
 
 export interface FsSaveTextDocumentInput {
+  saveAsId?: string
   /** Explicit external editor session. Never authorizes a write by itself. */
   externalTabId?: string
   filePath: string
@@ -288,6 +289,7 @@ export interface FsSaveDocumentAssetInput {
 }
 
 export interface FsMarkdownSaveAsInput {
+  saveAsId?: string
   /** Picker snapshot. null requires exclusive creation. */
   expectedHash?: string | null
   sourcePath?: string

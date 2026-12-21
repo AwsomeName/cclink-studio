@@ -60,6 +60,8 @@ import type {
   FsExtractZipResult,
   FsRenderOptions,
   FsRenderResult,
+  FsSaveTextDocumentInput,
+  FsMarkdownSaveAsInput,
   FsSaveTextDocumentResult,
   FsSearchWorkspaceInput,
   FsSearchWorkspaceResult,
@@ -117,6 +119,8 @@ export interface FileAccessContext {
    * interactive text save handler can request a native confirmation.
    */
   externalSave?: string
+  /** Exact canonical destination of one editor Save As operation. */
+  editorSaveTarget?: string
   trustedWorkspace?: {
     kind: 'local' | 'remote' | 'global'
     rootPath?: string
@@ -159,6 +163,7 @@ export interface AuthorizedFileSnapshot {
 }
 
 interface PickerCapability {
+  saveAsId?: string
   path: string
   kind: 'workspace' | 'file-read' | 'file-write'
   expiresAt: number
@@ -239,7 +244,8 @@ export class FileService {
     for (const selectedPath of paths) {
       const path = resolve(selectedPath)
       const previous = existing.find(
-        (capability) => capability.path === path && capability.kind === kind,
+        (capability) =>
+          !capability.saveAsId && capability.path === path && capability.kind === kind,
       )
       if (previous) {
         previous.expiresAt = expiresAt
@@ -423,11 +429,17 @@ export class FileService {
     const nested = !!nestedOwner && nestedOwner !== activeRoot
     if (nested && !context?.externalSave)
       throw Error('OUTSIDE_WORKSPACE: 该文件属于另一个项目，请在所属项目内操作')
+    if (intent === 'write' && context?.editorSaveTarget) {
+      if (checked !== context.editorSaveTarget || resolved !== checked)
+        throw Error('LINK_CHANGED: 另存为目标已变化，请重新选择')
+      context.assertCurrent?.()
+      return checked
+    }
     if (
       checked &&
       isAbsolute(targetPath) &&
       (!(trustedRoot && isPathWithin(trustedRoot, resolved)) || nested) &&
-      !pickerCapability &&
+      (!pickerCapability || context?.externalSave) &&
       (intent !== 'write' || context?.externalSave)
     ) {
       if (intent === 'write' && context && rendererId !== undefined) {
@@ -771,6 +783,7 @@ export class FileService {
     if (rendererId === undefined) return null
     return (
       this.getLivePickerCapabilities(rendererId).find((capability) => {
+        if (capability.saveAsId) return false
         if (capability.kind === 'workspace') {
           return intent === 'workspace-browse' && isPathWithin(capability.path, targetPath)
         }
@@ -956,6 +969,24 @@ export class FileService {
     return canonical
   }
 
+  private canOpenTreeFileLink(target: string, root: string | null): boolean {
+    const context = this.accessContexts.getStore()
+    if (
+      !root ||
+      !this.assertMachineBrowsable ||
+      context?.rendererId === undefined ||
+      context.trustedWorkspace ||
+      context.ownerDeskFiles ||
+      context.spaceEdit
+    )
+      return false
+    return isCurrentProjectFile(
+      target,
+      root,
+      this.findKnownWorkspaceRoot(context.rendererId, target, true),
+    )
+  }
+
   /** 读取目录内容（options.showHiddenFiles 为真时不过滤 . 开头的隐藏文件） */
   async readDir(
     dirPath: string,
@@ -999,7 +1030,8 @@ export class FileService {
                   path,
                   type: 'file',
                   symbolicLink:
-                    options?.folderTab && targetStat.isFile()
+                    targetStat.isFile() &&
+                    (options?.folderTab || this.canOpenTreeFileLink(target, root))
                       ? { target }
                       : { target, error: '暂不支持直接打开文件符号链接' },
                 }
@@ -1015,7 +1047,7 @@ export class FileService {
                     error:
                       code === 'ENOENT'
                         ? '链接目标不存在'
-                        : code === 'EACCES'
+                        : code === 'EACCES' || code === 'EPERM'
                           ? '没有权限访问链接目标'
                           : '链接循环或目标不可访问',
                   },
@@ -1465,12 +1497,13 @@ export class FileService {
    * exist yet. Leaving it out skips the check, so never use `undefined` to mean "new file".
    */
   onStudioSave?: (path: string, previous: string | null, hash: string) => void
-  async saveTextDocument(input: {
-    filePath: string
-    content: string
-    expectedHash?: string | null
-    force?: boolean
-  }): Promise<FsSaveTextDocumentResult> {
+  async saveTextDocument(input: FsSaveTextDocumentInput): Promise<FsSaveTextDocumentResult> {
+    return this.withEditorSaveAs(input.saveAsId, input.filePath, () => this.saveTextSnapshot(input))
+  }
+
+  private async saveTextSnapshot(
+    input: FsSaveTextDocumentInput,
+  ): Promise<FsSaveTextDocumentResult> {
     assertNotAltiumText(input.filePath)
     const callerContext = this.accessContexts.getStore()
     const initialSafe = await this.validatePath(input.filePath, 'write')
@@ -1724,21 +1757,66 @@ export class FileService {
     return this.markdownDocuments.inspect(safe)
   }
 
-  async captureMarkdownSaveTarget(rendererId: number, path: string) {
-    if (!isMarkdownDocumentPath(path)) return undefined
-    return this.withAccess({ rendererId }, async () => {
-      const target = await this.validatePath(path, 'write')
-      return (await readTextDocumentIfExists(target))?.hash ?? null
+  /** The dialog returns the identity used for editor locks, including new files under links.
+   * Unlike export pickers this selection can only be redeemed by its own Save As IPC. */
+  async captureEditorSaveTarget(rendererId: number, path: string) {
+    if (!this.assertMachineBrowsable) throw Error('本机文件服务不可用')
+    const filePath = await this.assertMachineBrowsable(path)
+    const markdownTargetHash = await this.withAccess(
+      { rendererId, editorSaveTarget: filePath },
+      () => this.selectedTargetHash(filePath),
+    )
+    const saveAsId = randomUUID()
+    this.getLivePickerCapabilities(rendererId).push({
+      kind: 'file-write',
+      path: filePath,
+      saveAsId,
+      remainingUses: 1,
+      expiresAt: this.now() + FILE_PICKER_CAPABILITY_TTL_MS,
     })
+    return { filePath, saveAsId, markdownTargetHash }
   }
 
-  async saveMarkdownDocumentAs(input: {
-    expectedHash?: string | null
-    sourcePath?: string
-    targetPath: string
-    content: string
-  }) {
+  private withEditorSaveAs<T>(saveAsId: string | undefined, path: string, operation: () => T): T {
+    if (!saveAsId) return operation()
+    const context = this.accessContexts.getStore()
+    if (
+      context?.rendererId === undefined ||
+      context.externalSave ||
+      context.trustedWorkspace ||
+      context.ownerDeskFiles ||
+      context.spaceEdit
+    )
+      throw Error('无效的另存为请求')
+    const grants = this.getLivePickerCapabilities(context.rendererId)
+    const index = grants.findIndex((item) => item.saveAsId === saveAsId && item.path === path)
+    if (index < 0) throw Error('另存为目标或授权已变化，请重新选择')
+    grants.splice(index, 1)
+    return this.withAccess({ ...context, editorSaveTarget: path }, operation)
+  }
+
+  async captureMarkdownSaveTarget(rendererId: number, path: string) {
+    if (!isMarkdownDocumentPath(path)) return undefined
+    return this.withAccess({ rendererId }, () => this.selectedTargetHash(path))
+  }
+
+  private async selectedTargetHash(path: string) {
+    const target = await this.validatePath(path, 'write')
+    return isMarkdownDocumentPath(target)
+      ? ((await readTextDocumentIfExists(target))?.hash ?? null)
+      : undefined
+  }
+
+  async saveMarkdownDocumentAs(input: FsMarkdownSaveAsInput) {
+    // Resolve the optional asset source before consuming the one-shot destination.
+    // An inaccessible source can still be retried as a text-only copy.
     const sourcePath = input.sourcePath ? await this.validatePath(input.sourcePath) : undefined
+    return this.withEditorSaveAs(input.saveAsId, input.targetPath, () =>
+      this.writeMarkdownCopy(input, sourcePath),
+    )
+  }
+
+  private async writeMarkdownCopy(input: FsMarkdownSaveAsInput, sourcePath?: string) {
     const targetPath = await this.validatePath(input.targetPath, 'write')
     if (!isMarkdownDocumentPath(targetPath)) throw new Error('目标必须是 Markdown 文件')
     const original = await readTextDocumentIfExists(targetPath)

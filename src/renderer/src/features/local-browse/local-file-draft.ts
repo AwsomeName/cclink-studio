@@ -4,7 +4,7 @@ import { workTaskTitleFromPath } from '../work-task/work-task-actions'
 import { getFileIcon } from '../../components/sidebar/file-tree-icons'
 import { getTabTypeForFile } from '../../utils/model-files'
 import { fileExtension, fileFormat } from '@shared/file-types'
-import { buildHtmlBrowserTabDraft } from '../../utils/html-files'
+import { buildHtmlBrowserTabDraft, buildHtmlTextTabDraft } from '../../utils/html-files'
 import { localFallback, type LocalFileInfo } from '@shared/local-open'
 import type { Tab } from '../../types'
 import type { FileTreeNode } from '../../stores/fs-store'
@@ -39,10 +39,17 @@ export function fileTabDraft(node: FileTreeNode, workspacePath: string | null): 
   }
 }
 
-export function localFileDraft(info: LocalFileInfo, root: string | null) {
+export function localFileDraft(
+  info: LocalFileInfo,
+  root: string | null,
+  originalType?: Tab['type'],
+) {
   const { path } = info
   const name = path.split(/[\\/]/).at(-1) || path
-  const draft = fileTabDraft({ name, path, type: 'file' }, root)
+  const draft =
+    originalType === 'editor' && fileFormat(path) === 'html'
+      ? buildHtmlTextTabDraft(path, name)
+      : fileTabDraft({ name, path, type: 'file' }, root)
   const reason = localFallback(info, !root)
   return reason
     ? {
@@ -53,7 +60,13 @@ export function localFileDraft(info: LocalFileInfo, root: string | null) {
     : draft
 }
 
-export function findLocalTab(tabs: Tab[], key: string | null, path: string, type?: Tab['type']) {
+export function findLocalTab(
+  tabs: Tab[],
+  key: string | null,
+  path: string,
+  type?: Tab['type'],
+  retryTabId?: string,
+) {
   const matches = tabs.filter(
     (tab) =>
       !tab.remoteFile &&
@@ -61,6 +74,7 @@ export function findLocalTab(tabs: Tab[], key: string | null, path: string, type
       tab.filePath?.normalize('NFC') === path.normalize('NFC') &&
       belongsToWorkspace(tab, key),
   )
+  if (retryTabId) return matches.find((tab) => tab.id === retryTabId)
   const preferred = type ?? (fileFormat(path) === 'html' ? 'browser' : undefined)
-  return matches.find((tab) => tab.type === preferred) ?? matches[0]
+  return matches.find((tab) => (tab.localOriginalType ?? tab.type) === preferred) ?? matches[0]
 }
