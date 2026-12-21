@@ -28,6 +28,21 @@ export type CodexHostPreviewConnectionInput =
   | { draftId: string; origin?: string }
 
 /** The board's only IPC surface. Reads never probe; probing happens only on explicit refresh. */
+export type StartupTarget = 'studio' | 'codexhost'
+export type StartupRequest = { target: StartupTarget } & (
+  | { action: 'inspect' }
+  | {
+      action: 'enable' | 'disable'
+      confirmed: true
+      routes: 'none' | 'lan' | 'relay' | 'both' | 'blocked'
+    }
+)
+export interface StartupStatus {
+  state: 'on' | 'off' | 'unsupported' | 'unknown'
+  routes: 'none' | 'lan' | 'relay' | 'both' | 'blocked'
+  message?: string
+}
+
 export const computeSlotsIpc = {
   getBoard: defineIpcCall<[], ComputeSlotResult<ComputeSlotBoard>>('compute-slots:get-board'),
   refresh: defineIpcCall<[ComputeSlotRefreshInput], ComputeSlotResult<ComputeSlotBoard>>(
@@ -62,6 +77,9 @@ export const computeSlotsIpc = {
   >('compute-slots:update-codexhost-connection'),
   removeNode: defineIpcCall<[{ nodeId: string }], ComputeSlotResult<ComputeSlotBoard>>(
     'compute-slots:remove-node',
+  ),
+  loginStartup: defineIpcCall<[StartupRequest], ComputeSlotResult<StartupStatus>>(
+    'compute-slots:login-startup',
   ),
   localAccess: defineIpcCall<[AccessAction], ComputeSlotResult<AccessStatus>>(
     'compute-slots:local-access',
@@ -109,6 +127,7 @@ export interface ComputeSlotsApiContract {
     connection: { draftId: string }
   }): Promise<ComputeSlotResult<CodexHostSaveOutcome>>
   removeNode(input: { nodeId: string }): Promise<ComputeSlotResult<ComputeSlotBoard>>
+  loginStartup(input: StartupRequest): Promise<ComputeSlotResult<StartupStatus>>
   localAccess(input: AccessAction): Promise<ComputeSlotResult<AccessStatus>>
   localDesktop(action: DesktopAction): Promise<ComputeSlotResult<LocalDesktopStatus>>
   discoverLocalCodexHost(): Promise<ComputeSlotResult<LocalCodexHostCandidate | null>>

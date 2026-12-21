@@ -26,18 +26,38 @@ assert.ok(ip, 'A private IPv4 interface is required')
 const secret = randomBytes(32).toString('base64url')
 const local = randomBytes(24).toString('base64url')
 const project = '/demo/access-fixture'
-const marker = 'remote-workspace-verified'
+let marker = 'remote-workspace-verified'
+let epoch = 'first'
+let restarting = false
+let rejectedWhileStarting = 0
+let events
+let treeReads = 0
+
 const json = (res, value) =>
   res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value))
 let readmeReads = 0
 const peer = createServer(async (req, res) => {
   if (req.headers.authorization !== 'Bearer ' + secret) return res.writeHead(401).end()
+  if (restarting) {
+    rejectedWhileStarting++
+    return res.writeHead(503).end()
+  }
+  if (req.url.startsWith('/api/ch/v1/events')) {
+    events = res
+    res.writeHead(200, { 'content-type': 'application/x-ndjson' })
+    res.write(
+      JSON.stringify({ type: 'hello', reset: epoch !== 'first', cursor: { epoch, sequence: 1 } }) +
+        '\n',
+    )
+    return
+  }
   if (req.url === '/api/peer/v1/manifest')
     return json(res, {
       version: '0.35.1',
       hostname: 'Demo-Air',
       platform: 'darwin',
       nodeId: 'test-machine-air',
+      epoch,
       capabilities: { workspaceFiles: 1 },
       projects: [{ id: 'project1', path: project, name: 'access-fixture', threadIds: [] }],
     })
@@ -62,7 +82,7 @@ const peer = createServer(async (req, res) => {
         offset,
         bytes: marker.length,
         absolutePath: project + '/README.md',
-        version: '1',
+        version: epoch,
         eof: offset + length === marker.length,
       }
       const form = new FormData()
@@ -74,6 +94,7 @@ const peer = createServer(async (req, res) => {
         .writeHead(200, Object.fromEntries(response.headers))
         .end(Buffer.from(await response.arrayBuffer()))
     }
+    if (method === 'workspaceFiles/list') treeReads++
     if (method === 'workspaceFiles/read') readmeReads++
     const value =
       method === 'workspaceFiles/list'
@@ -82,7 +103,7 @@ const peer = createServer(async (req, res) => {
             absolutePath: project + '/README.md',
             bytes: marker.length,
             ...(method === 'workspaceFiles/read' ? { text: marker } : {}),
-            version: '1',
+            version: epoch,
             eof: true,
           }
     return json(res, { result: { ok: true, value } })
@@ -208,7 +229,8 @@ async function launch(name) {
   if (await p.locator('.fixed-space-overlay').isVisible())
     await button(p, '关闭首次使用').first().click()
   await button(p, 'Studio 设置').click()
-  await p.locator('.settings-nav-item', { hasText: '远程设备与主机' }).click()
+  await p.locator('.settings-nav-item', { hasText: 'CodexHost' }).click()
+  if (name === 'host') await button(p, '允许访问本机').click()
   return { p, app }
 }
 try {
@@ -233,7 +255,11 @@ try {
     await writeFile(join(dir, 'package.json'), JSON.stringify({ name: n, version: '0.35.1' }))
   for (const file of ['desktop-controller.mjs', 'web-server.mjs', 'host-runtime.mjs'])
     await writeFile(join(payload, 'app', file), '')
-  await writeFile(join(payload, 'bin/codexhost'), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
+  await writeFile(
+    join(payload, 'bin/codexhost'),
+    '#!/bin/sh\nexec "' + process.execPath + '" "' + join(cli, 'bin/codexhost.js') + '" "$@"\n',
+    { mode: 0o700 },
+  )
   await writeFile(join(prefix, 'bin/node'), '#!/bin/sh\nexec "' + process.execPath + '" "$@"\n', {
     mode: 0o700,
   })
@@ -253,9 +279,16 @@ try {
   await writeFile(
     join(cli, 'bin/codexhost.js'),
     `
- const lan=process.argv[4]==='--lan'
+ if(process.argv[2]==='autostart'){
+  const fs=require('fs'), item=require('os').homedir()+'/.mock-login-item'
+  if(process.argv[3]==='status')console.log(fs.existsSync(item)?fs.readFileSync(item,'utf8'):'off')
+  else fs.writeFileSync(item,process.argv[3])
+  process.exit(0)
+ }
+ const runtimeArgs=${JSON.stringify(['--node', join(prefix, 'bin/node'), '--host-runtime', join(payload, 'app/host-runtime.mjs'), '--web-runtime', join(payload, 'app/web-server.mjs')])}
+ const lan=process.argv[10]==='--lan'
  const flags=lan?['--lan']:['--relay','relay.chost.dev']
- if(process.argv.slice(2).join(' ')!==['web','pair',...flags,'--non-interactive','--json'].join(' '))process.exit(2)
+ if(process.argv.slice(2).join(' ')!==['web','pair',...runtimeArgs,...flags,'--non-interactive','--json'].join(' '))process.exit(2)
  const ready=${JSON.stringify(ready)}
  require('fs').writeFileSync(require('os').homedir()+'/.codexhost/web-service-ready.json',JSON.stringify(ready),{mode:0o600})
  ${
@@ -271,6 +304,14 @@ try {
   await mkdir(join(home, '.codexhost', 'web'), { mode: 0o700 })
   await writeFile(settings, JSON.stringify({ host: '0.0.0.0' }), { mode: 0o600 })
   const a = await launch('host')
+  const startup = a.p.locator('.rd-startup')
+  await button(startup, '开启自启').click()
+  await button(startup, '取消').click()
+  await button(startup, '开启自启').click()
+  await button(startup, '确认开启').click()
+  await button(startup, '关闭自启').click()
+  await button(startup, '确认关闭').click()
+  await button(startup, '开启自启').waitFor()
   const bad = await a.p.evaluate(() =>
     window.cclinkStudio.computeSlots.localAccess({ action: 'enable', route: 'lan' }),
   )
@@ -336,6 +377,31 @@ try {
   assert.ok(readmeReads > 0)
   assert.ok(!(await b.p.content()).includes(secret))
   console.log('PASS other Studio verifies identity, saves host, opens project and reads README')
+  const beforeRestart = { treeReads, readmeReads }
+  assert.ok(events, 'opening a project must also open its event stream')
+  restarting = true
+  events.end()
+  const deadline = Date.now() + 30000
+  while (!rejectedWhileStarting && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.ok(rejectedWhileStarting, 'the controller should retry the saved address')
+  epoch = 'second'
+  marker = 'remote-workspace-after-restart'
+  restarting = false
+  await b.p.getByText(marker, { exact: false }).first().waitFor({ timeout: 45000 })
+  assert.ok(readmeReads > beforeRestart.readmeReads && treeReads > beforeRestart.treeReads)
+  console.log(
+    'PASS host restart: reconnect original project, reread tree and open README after epoch change',
+  )
+  const beforeReset = { treeReads, readmeReads }
+  epoch = 'third'
+  marker = 'remote-workspace-after-stream-reset'
+  events.write(
+    JSON.stringify({ type: 'hello', reset: true, cursor: { epoch, sequence: 1 } }) + '\n',
+  )
+  await b.p.getByText(marker, { exact: false }).first().waitFor()
+  assert.ok(treeReads > beforeReset.treeReads && readmeReads > beforeReset.readmeReads)
+  console.log('PASS epoch change on an open stream refreshes both directory and README')
   await a.p.bringToFront()
   await openRelay.click()
   await enable.click()
@@ -403,6 +469,7 @@ try {
   throw e
 } finally {
   releaseRelay()
+  events?.end()
   for (const app of apps.reverse()) await app.close().catch(() => {})
   peer.close()
   web.close()

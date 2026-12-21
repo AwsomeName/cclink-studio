@@ -112,6 +112,24 @@ export const computeSlotsContracts = {
     computeSlotsIpc.removeNode,
     z.tuple([z.object({ nodeId: nodeIdSchema }).strict()]),
   ),
+  loginStartup: bind(
+    computeSlotsIpc.loginStartup,
+    z.tuple([
+      z.union([
+        z
+          .object({ target: z.enum(['studio', 'codexhost']), action: z.literal('inspect') })
+          .strict(),
+        z
+          .object({
+            target: z.enum(['studio', 'codexhost']),
+            action: z.enum(['enable', 'disable']),
+            confirmed: z.literal(true),
+            routes: z.enum(['none', 'lan', 'relay', 'both', 'blocked']),
+          })
+          .strict(),
+      ]),
+    ]),
+  ),
   localAccess: bind(
     computeSlotsIpc.localAccess,
     z.tuple([

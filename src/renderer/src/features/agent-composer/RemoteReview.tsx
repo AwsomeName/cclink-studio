@@ -34,7 +34,7 @@ export function RemoteReview({
         return
       }
       setMachines(result.value)
-      setNote(result.value.length ? '' : '请先在设置 → 远程设备与主机中配对 CodexHost。')
+      setNote(result.value.length ? '' : '请先在「设置 → CodexHost」添加主机。')
     } catch {
       setNote('CodexHost 暂不可用')
     } finally {

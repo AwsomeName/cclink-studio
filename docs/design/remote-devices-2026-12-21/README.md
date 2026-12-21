@@ -1,5 +1,7 @@
 # 远程设备与主机 · 整页交互与开发版验收
 
+> 本文保留原合并面板的验收记录。当前入口与重启流程见[CCLink 与 CodexHost 分拆方案](../remote-settings-split-2026-12-21/README.md)。
+
 [操作原型](index.html) · [设置首页](preview.png) · [开启访问](enable.png) · [核对主机](verify.png)
 
 agy 根据去除身份信息的原页面布局和功能说明完成整页设计，Codex 制作交互原型。已确认并接入 Studio 开发版。保留[上一版双机概念稿](../codexhost-remote-access-2026-12-20/README.md)。

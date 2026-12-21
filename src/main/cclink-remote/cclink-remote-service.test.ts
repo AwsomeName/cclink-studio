@@ -387,6 +387,70 @@ describe('CclinkRemoteService runtime protocol', () => {
     )
   })
 
+  it('ignores a delayed probe from before the Agent went offline', async () => {
+    const { service } = createService()
+    installOnlineServer(service)
+    const internal = service as unknown as {
+      serverPresenceChanged(id: string, online: boolean): void
+    }
+    const old = {
+      ...createCclinkEnvelope('capability_probe_response'),
+      capabilities: { shell: { terminal_workspace_pty: true } },
+    }
+    let finish!: () => void
+    const request = vi
+      .spyOn(service.getRequestRouter(), 'request')
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(old)
+          }),
+      )
+      .mockResolvedValueOnce({
+        ...createCclinkEnvelope('capability_probe_response'),
+        capabilities: { shell: { terminal_workspace_pty: false } },
+      })
+    const pending = service.getStatus(remoteRef)
+    internal.serverPresenceChanged(remoteRef.endpointId, false)
+    internal.serverPresenceChanged(remoteRef.endpointId, true)
+    await service.getStatus(remoteRef)
+    finish()
+    expect((await pending).state).toBe('offline')
+    expect((await service.getStatus(remoteRef)).capabilities.shell.pty).toBe(false)
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports controller loss even when cached Agent presence is online', async () => {
+    const { service } = createService()
+    installOnlineServer(service)
+    const internal = service as unknown as { updateStatus(s: { state: 'offline' }): void }
+    internal.updateStatus({ state: 'offline' })
+    expect((await service.getStatus(remoteRef)).state).toBe('offline')
+  })
+
+  it('drops cached capabilities after an Agent restart, even inside the cache interval', async () => {
+    const { service } = createService()
+    installOnlineServer(service)
+    const internal = service as unknown as {
+      serverPresenceChanged(id: string, online: boolean): void
+    }
+    const request = vi
+      .spyOn(service.getRequestRouter(), 'request')
+      .mockResolvedValueOnce({
+        ...createCclinkEnvelope('capability_probe_response'),
+        capabilities: { shell: { terminal_workspace_pty: true } },
+      })
+      .mockResolvedValueOnce({
+        ...createCclinkEnvelope('capability_probe_response'),
+        capabilities: { shell: { terminal_workspace_pty: false } },
+      })
+    expect((await service.getStatus(remoteRef)).capabilities.shell.pty).toBe(true)
+    internal.serverPresenceChanged(remoteRef.endpointId, false)
+    internal.serverPresenceChanged(remoteRef.endpointId, true)
+    expect((await service.getStatus(remoteRef)).capabilities.shell.pty).toBe(false)
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
   it('refreshes a pending PTY probe promptly even when the model runtime is ready', async () => {
     vi.useFakeTimers()
     try {

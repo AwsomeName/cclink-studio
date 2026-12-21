@@ -120,7 +120,14 @@ export type CodexHostWorkspaceFileResult =
 const MAX_MANIFEST_PROJECTS = 500
 const MAX_PROJECT_THREAD_IDS = 2000
 
+export class CodexHostIdentityError extends CodexHostError {
+  constructor() {
+    super('incompatible', '主机身份与原记录不符，已阻止连接。请核对原电脑的登录链接。')
+  }
+}
+
 export interface CodexHostClientOptions {
+  remoteNodeId?: string
   origin: string
   token: string
   timeoutMs?: number
@@ -292,37 +299,36 @@ export class CodexHostClient {
     return Buffer.from(await response.arrayBuffer())
   }
 
-  /** Identity of the computer behind this address (`/api/peer/v1/manifest`). */
-  async manifest(options: CodexHostRequestOptions = {}): Promise<CodexHostManifest> {
+  private async verifiedManifest(options: CodexHostRequestOptions) {
     const body = record(await this.request('GET', '/api/peer/v1/manifest', undefined, options))
+    if (this.options.remoteNodeId && this.options.remoteNodeId !== text(body['nodeId']))
+      throw new CodexHostIdentityError()
     const version = text(body['version'])
     const hostname = text(body['hostname'])
     if (!version || !hostname) {
       throw new CodexHostError('incompatible', 'CodexHost 未返回版本或主机名，可能版本过旧')
     }
-    return {
+    const identity = {
       version,
       hostname,
       platform: text(body['platform']) ?? 'unknown',
       ...(text(body['nodeId']) ? { nodeId: text(body['nodeId']) } : {}),
     }
+    return { body, identity }
+  }
+
+  /** Identity of the computer behind this address (`/api/peer/v1/manifest`). */
+  async manifest(options: CodexHostRequestOptions = {}): Promise<CodexHostManifest> {
+    return (await this.verifiedManifest(options)).identity
   }
 
   /** Manifest with the project list and capabilities, for opening remote workspaces. */
   async manifestDetails(options: CodexHostRequestOptions = {}): Promise<CodexHostManifestDetails> {
-    const body = record(await this.request('GET', '/api/peer/v1/manifest', undefined, options))
-    const version = text(body['version'])
-    const hostname = text(body['hostname'])
-    if (!version || !hostname) {
-      throw new CodexHostError('incompatible', 'CodexHost 未返回版本或主机名，可能版本过旧')
-    }
+    const { body, identity } = await this.verifiedManifest(options)
     const capabilities = record(body['capabilities'])
     const projects = Array.isArray(body['projects']) ? body['projects'] : []
     return {
-      version,
-      hostname,
-      platform: text(body['platform']) ?? 'unknown',
-      ...(text(body['nodeId']) ? { nodeId: text(body['nodeId']) } : {}),
+      ...identity,
       ...(text(body['homeDir']) ? { homeDir: text(body['homeDir']) } : {}),
       ...(text(body['epoch']) ? { epoch: text(body['epoch']) } : {}),
       officePreview: capabilities.officePreview === 1,
@@ -468,6 +474,7 @@ export class CodexHostClient {
     cursor: CodexHostEventCursor | undefined,
     signal: AbortSignal,
   ): Promise<ReadableStream<Uint8Array>> {
+    if (this.options.remoteNodeId) await this.manifest({ signal })
     const query = cursor
       ? `?epoch=${encodeURIComponent(cursor.epoch)}&after=${cursor.sequence}`
       : ''
@@ -490,6 +497,12 @@ export class CodexHostClient {
     if (response.status === 401 || response.status === 403) {
       await response.body?.cancel().catch(() => {})
       throw new CodexHostError('auth', '访问令牌无效或已被重新生成')
+    }
+    if (response.status === 429) {
+      await response.body?.cancel().catch(() => {})
+      throw new CodexHostError('rate-limited', '服务暂时限流', {
+        retryAfterSec: retryAfterOf(response),
+      })
     }
     if (!response.ok || !response.body) {
       await response.body?.cancel().catch(() => {})

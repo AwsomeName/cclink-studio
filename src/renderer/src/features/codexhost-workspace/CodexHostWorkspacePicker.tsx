@@ -106,11 +106,15 @@ export function CodexHostWorkspacePicker({
     onOpened()
   }, [cancelPendingOpen, onOpened])
 
-  const goToRemoteDevices = useCallback(() => {
-    cancelPendingOpen()
-    onOpened()
-    useAppPageStore.getState().openSettings('remote-devices')
-  }, [cancelPendingOpen, onOpened])
+  const goToRemoteDevices = useCallback(
+    (machineId?: string) => {
+      cancelPendingOpen()
+      onOpened()
+      const target = machineId ?? selectedMachineId
+      useAppPageStore.getState().openSettings(target ? 'codexhost:' + target : 'codexhost')
+    },
+    [cancelPendingOpen, onOpened, selectedMachineId],
+  )
 
   const selectMachine = useCallback(
     (machineId: string) => {
@@ -309,7 +313,7 @@ export function CodexHostWorkspacePicker({
             setSelectedMachineId(null)
             setOpenError(null)
           }}
-          onOpenRemoteDevices={goToRemoteDevices}
+          onOpenRemoteDevices={() => goToRemoteDevices()}
           onClose={handleClose}
         />
       </div>

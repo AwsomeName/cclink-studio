@@ -6,6 +6,7 @@ import { DownloadLocationSettings } from './DownloadLocationSettings'
 import { NetworkProxySettings } from './NetworkProxySettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { DataSourcesPanel } from '../data-sources/DataSourcesPanel'
+import { LoginStartupRow } from './LoginStartupRow'
 import { RemoteDevicesSection } from './RemoteDevicesSection'
 import { WebResourcesSidebar } from '../../features/web-resources/WebResourcesSidebar'
 import { AgentRolesSidebar } from '../../features/agent-roles/AgentRolesSidebar'
@@ -42,6 +43,7 @@ import {
   IconClock,
   IconLink,
   IconMonitor,
+  IconFolder,
   IconPaintbrush,
   IconRobot,
   IconSearch,
@@ -74,7 +76,9 @@ import {
 type SettingsSectionId =
   | 'diagnostics'
   | 'data-connections'
-  | 'remote-devices'
+  | 'cclink'
+  | 'codexhost'
+  | 'studio-pairing'
   | 'web-accounts'
   | 'personal-wechat'
   | 'roles'
@@ -110,7 +114,9 @@ const SETTINGS_SECTIONS: Array<{
   { id: 'personal-wechat', label: '个人微信', group: '资源管理', icon: IconConversation },
   { id: 'roles', label: '角色', group: '资源管理', icon: IconRobot },
   { id: 'data-connections', label: '数据源连接', group: '资源管理', icon: IconDatabase },
-  { id: 'remote-devices', label: '远程设备与主机', group: '资源管理', icon: IconCloud },
+  { id: 'cclink', label: 'CCLink', group: '资源管理', icon: IconCloud },
+  { id: 'codexhost', label: 'CodexHost', group: '资源管理', icon: IconMonitor },
+  { id: 'studio-pairing', label: '局域网目录共享', group: '资源管理', icon: IconFolder },
   { id: 'appearance', label: '外观', group: '通用', icon: IconPaintbrush },
   { id: 'editor', label: '编辑器', group: '通用', icon: IconFile },
   { id: 'shortcuts', label: '快捷键', group: '通用', icon: IconKeyboard },
@@ -180,10 +186,32 @@ const SETTINGS_SEARCH_INDEX: Array<{
     ],
   },
   {
-    sectionId: 'remote-devices',
-    label: '远程设备与主机',
+    sectionId: 'cclink',
+    label: 'CCLink',
+    description: '账号连接、生成配对码、允许访问本机、托管 Agent 和登录后自启。',
+    keywords: [
+      '手机',
+      '添加 CCLink 主机',
+      '远程设备',
+      '配对码',
+      '重启',
+      '托管',
+      '解绑',
+      'agent',
+      'cclink',
+    ],
+  },
+  {
+    sectionId: 'studio-pairing',
+    label: '局域网目录共享',
+    description: '使用六位数字码配对 Studio，管理共享目录和 AI 访问请求。',
+    keywords: ['局域网目录共享', '六位码', '目录共享'],
+  },
+  {
+    sectionId: 'codexhost',
+    label: 'CodexHost',
     description:
-      '管理 CodexHost 主机，识别本机、查看连接地址、重命名和检查连接。添加 CCLink 主机、生成配对码，允许电脑或手机远程使用这台电脑。',
+      '管理 CodexHost 主机，识别本机、查看连接地址、重命名和检查连接。登录链接、允许访问本机和登录后自启。',
     keywords: [
       'codexhost',
       'remote',
@@ -202,7 +230,6 @@ const SETTINGS_SEARCH_INDEX: Array<{
       '可信局域网',
       '官方加密中转',
       '复制登录链接',
-      '局域网目录共享',
       '本机',
       '远程',
       '主机',
@@ -210,8 +237,6 @@ const SETTINGS_SEARCH_INDEX: Array<{
       '多机',
       '配对',
       '添加主机',
-      '添加 CCLink 主机',
-      '生成配对码',
       '主机管理',
       '重命名主机',
       '主机改名',
@@ -224,11 +249,6 @@ const SETTINGS_SEARCH_INDEX: Array<{
       '登录链接',
       '远程工作空间',
       '远程访问这台电脑',
-      '手机',
-      '配对码',
-      'agent',
-      'cclink',
-      '设备',
     ],
   },
   {
@@ -433,6 +453,9 @@ const SETTINGS_SEARCH_INDEX: Array<{
 ]
 
 function normalizeSection(section?: string): SettingsSectionId {
+  if (section?.startsWith('codexhost:')) return 'codexhost'
+  if (section?.startsWith('cclink:')) return 'cclink'
+  if (section === 'remote-devices') return 'cclink'
   if (section === 'connections:opencode' || section === 'connections:claude' || section === 'agent')
     return 'agent-models'
   if (section === 'connections:web-search') return 'search-service'
@@ -986,7 +1009,9 @@ export function SettingsPage({
           'agent-models',
           'search-service',
           'data-connections',
-          'remote-devices',
+          'cclink',
+          'codexhost',
+          'studio-pairing',
           'web-accounts',
           'personal-wechat',
           'roles',
@@ -1035,11 +1060,18 @@ export function SettingsPage({
             <DataSourcesPanel configuration />
           </section>
         )}
-        {activeSection === 'remote-devices' && (
-          <RemoteDevicesSection onOpenQuota={() => navigateSettings('compute-slots')} />
+        {(activeSection === 'cclink' ||
+          activeSection === 'codexhost' ||
+          activeSection === 'studio-pairing') && (
+          <RemoteDevicesSection
+            key={activeSection}
+            service={activeSection}
+            onOpenQuota={() => navigateSettings('compute-slots')}
+          />
         )}
         {activeSection === 'diagnostics' && <DiagnosticsSettings navigate={navigateSettings} />}
         {activeSection === 'appearance' && <PersonalizationSettings />}
+        {activeSection === 'appearance' && <LoginStartupRow target="studio" />}
         {activeSection === 'appearance' && (
           <section className="settings-section">
             <h3>界面</h3>

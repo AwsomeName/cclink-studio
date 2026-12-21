@@ -446,7 +446,7 @@ export class StudioPairing {
     })
     if (op === 'status') return d.enabled
     if (op === 'ai' && !d.enabled)
-      throw new CodexHostError('not-ready', '请在「远程设备与主机」单独申请 AI 访问。')
+      throw new CodexHostError('not-ready', '请在「局域网目录共享」单独申请 AI 访问。')
     return link.call({ op, body })
   }
   async subscribe(id: string, send: (event?: unknown) => void) {

@@ -19,7 +19,7 @@ export interface CodexHostMachineStepProps {
   onClose: () => void
   onSelectMachine: (machineId: string) => void
   onRetryMachine: (machineId: string) => void
-  onOpenRemoteDevices: () => void
+  onOpenRemoteDevices: (machineId?: string) => void
 }
 
 export function CodexHostMachineStep({
@@ -75,7 +75,11 @@ export function CodexHostMachineStep({
             <span>
               在另一台 Mac 的 Studio 开启 CodexHost 远程访问，复制登录链接后在这里添加主机。
             </span>
-            <button type="button" className="chs-picker-primary-btn" onClick={onOpenRemoteDevices}>
+            <button
+              type="button"
+              className="chs-picker-primary-btn"
+              onClick={() => onOpenRemoteDevices()}
+            >
               ＋ 添加电脑
             </button>
           </div>
@@ -152,7 +156,7 @@ export function CodexHostMachineStep({
                           <button
                             type="button"
                             className="chs-picker-primary-btn compact"
-                            onClick={onOpenRemoteDevices}
+                            onClick={() => onOpenRemoteDevices(item.id)}
                           >
                             更新连接
                           </button>
@@ -190,12 +194,16 @@ export function CodexHostMachineStep({
             <button
               type="button"
               className="chs-picker-secondary-btn compact"
-              onClick={onOpenRemoteDevices}
+              onClick={() => onOpenRemoteDevices()}
             >
               ＋ 添加电脑
             </button>
-            <button type="button" className="chs-picker-link-btn" onClick={onOpenRemoteDevices}>
-              管理远程设备与主机 ↗
+            <button
+              type="button"
+              className="chs-picker-link-btn"
+              onClick={() => onOpenRemoteDevices()}
+            >
+              管理 CodexHost ↗
             </button>
           </div>
         </>

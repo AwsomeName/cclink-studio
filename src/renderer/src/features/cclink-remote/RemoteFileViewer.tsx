@@ -6,6 +6,7 @@ import { remoteDocumentReference } from '@shared/remote-file-path'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { KicadDocumentPreview } from '../eda/kicad-document-preview'
 import { fileFormat } from '@shared/file-types'
+import { useRemoteRecovery } from './remote-recovery'
 import { openRemoteFile, refreshRemoteTree } from './remote-file-navigation'
 import { openAs, OpenAsSelect } from '../../components/workbench/ContentPresentationBar'
 import { contentPresentation } from '../../utils/content-presentation'
@@ -153,6 +154,9 @@ function RemoteDocumentTab({
   const createSession = useCclinkStore((state) => state.createSession)
   const updateTabDirty = useTabStore((state) => state.updateTabDirty)
   const dirty = content !== null && savedContent !== null && content !== savedContent
+  useRemoteRecovery(ref, () => {
+    if (!dirty && !conflict && !saving.current && !pendingMutation) setRevision((v) => v + 1)
+  })
   const writable =
     !conflict &&
     status?.state === 'online' &&

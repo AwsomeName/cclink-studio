@@ -63,7 +63,8 @@ describe('account login and remote device registration', () => {
     expect(auth.getIdentity()).toBeNull()
     const restored = start()
     expect(await restored.restoreSession()).toMatchObject({ loggedIn: true, accountOnly: true })
-    await expect(restored.ensureIdentity()).rejects.toThrow('远程设备')
+    await expect(restored.ensureIdentity()).rejects.toThrow('连接 CCLink 远程服务')
+    expect(restored.getIdentity()).toBeNull()
     expect(await readdir(root)).toEqual(['cclink-session.json'])
     expect(requests.map((r) => r.type)).toEqual(['desktopLoginByPhone', 'desktopRefresh'])
     for (const request of requests) {

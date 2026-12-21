@@ -148,7 +148,7 @@ export function accessEndpoints(access: Access): AccessEndpoint[] {
 // Web restores all saved listeners on cold start. Describe them before consent,
 // and re-read the file at execution time. Never edit CodexHost's own settings.
 const blocked: RouteStates = { lan: 'blocked', relay: 'blocked' }
-async function savedRoutes(): Promise<RouteStates> {
+export async function savedRoutes(): Promise<RouteStates> {
   const root = join(homedir(), '.codexhost'),
     dir = join(root, 'web'),
     file = join(dir, 'service.json')

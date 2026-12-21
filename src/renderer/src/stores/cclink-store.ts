@@ -32,6 +32,8 @@ export interface CclinkState
   session: AuthSession
   realtime: CclinkRealtimeStatus
   servers: CclinkServer[]
+  serversCheckedAt: number | null
+  serversStale: boolean
   sessions: CclinkRemoteSession[]
   messages: Record<string, CclinkRemoteMessage[]>
   remoteAgentDrafts: Record<string, string>
@@ -48,7 +50,7 @@ export interface CclinkState
   sendCode(phone: string): Promise<{ success: boolean; error?: string }>
   login(phone: string, code: string, mode?: 'account'): Promise<boolean>
   logout(): Promise<void>
-  refreshServers(): Promise<CclinkServer[] | null>
+  refreshServers(background?: boolean): Promise<CclinkServer[] | null>
   loadSessions(ref: RemoteWorkspaceRef): Promise<void>
   createSession(
     ref: RemoteWorkspaceRef,
@@ -81,6 +83,7 @@ let sessionsRequestGeneration = 0
 let sessionSelectionGeneration = 0
 let sessionRequestGeneration = 0
 let serverListRequest = 0
+let refreshingServers = false
 const messageReads = new Map<string, symbol>()
 
 // A late response may arrive while a different account or project is on screen.
@@ -147,6 +150,8 @@ function resetRemoteSessions() {
   ++sessionSelectionGeneration
   return {
     servers: [],
+    serversCheckedAt: null,
+    serversStale: false,
     sessions: [],
     messages: {},
     remoteAgentDrafts: {},
@@ -188,6 +193,8 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
   session: { loggedIn: false, user: null },
   realtime: { state: 'idle' },
   servers: [],
+  serversCheckedAt: null,
+  serversStale: false,
   sessions: [],
   messages: {},
   remoteAgentDrafts: {},
@@ -309,18 +316,27 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     })
   },
 
-  refreshServers: async () => {
+  refreshServers: async (background = false) => {
+    if (background && refreshingServers) return null
+    refreshingServers = true
     const request = ++serverListRequest
     const session = get().session
     const current = () => request === serverListRequest && get().session === session
     try {
       const servers = await window.cclinkStudio.cclink.listServers()
       if (!current()) return null
-      set({ servers, error: null })
+      set({
+        servers,
+        serversCheckedAt: Date.now(),
+        serversStale: false,
+        ...(!background ? { error: null } : {}),
+      })
       return servers
     } catch {
-      if (current()) set({ servers: [], error: '未能刷新已配对设备，请检查远程连接后重试。' })
+      if (current()) set({ serversStale: true })
       return null
+    } finally {
+      if (request === serverListRequest) refreshingServers = false
     }
   },
 

@@ -134,7 +134,7 @@ export class CclinkAuthService {
   }
 
   async ensureIdentity(): Promise<CclinkIdentity> {
-    if (this.accountOnly) throw new Error('请先在远程设备与主机中连接 CCLink 远程服务')
+    if (this.accountOnly) throw new Error('请先在「设置 → CCLink」连接 CCLink 远程服务')
     if (this.identity && this.accessToken && Date.now() < this.accessTokenExpiresAt)
       return this.identity
     await this.refreshDesktopAuth(true)

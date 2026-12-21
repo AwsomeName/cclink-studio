@@ -112,6 +112,8 @@ interface CodexHostSessionState {
   views: Record<string, CodexHostSessionView>
   viewErrors: Record<string, string>
   links: Record<string, CodexHostLinkState>
+  fileRevisions: Record<string, number>
+  retries: Record<string, { at: number; limited: boolean } | undefined>
   loadWorkspace(ref: RemoteWorkspaceRef): Promise<void>
   /** Older sessions of that computer, one page at a time. */
   loadMore(ref: RemoteWorkspaceRef): Promise<void>
@@ -614,6 +616,8 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   views: {},
   viewErrors: {},
   links: {},
+  fileRevisions: {},
+  retries: {},
   async loadWorkspace(ref) {
     const key = workspaceRefKey(ref)!
     workspaceRefs.set(key, ref)
@@ -904,8 +908,22 @@ export function startCodexHostSessionSync(): void {
     const store = useCodexHostSessionStore.getState()
     useCodexHostSessionStore.setState((state) => ({
       links: { ...state.links, [event.machineId]: event.link },
+      fileRevisions: event.refreshFiles
+        ? {
+            ...state.fileRevisions,
+            [event.machineId]: (state.fileRevisions[event.machineId] ?? 0) + 1,
+          }
+        : state.fileRevisions,
+      retries: {
+        ...state.retries,
+        [event.machineId]: event.retryAt
+          ? { at: event.retryAt, limited: !!event.rateLimited }
+          : event.link === 'offline' || event.link === 'reconnecting'
+            ? state.retries[event.machineId]
+            : undefined,
+      },
     }))
-    if (event.link !== 'online')
+    if (event.link !== 'online' && event.link !== store.links[event.machineId])
       for (const [id, box] of Object.entries(store.outboxes)) {
         if (
           store.views[id]?.session.machineId === event.machineId &&
@@ -913,6 +931,7 @@ export function startCodexHostSessionSync(): void {
         )
           store.updateOutbox(id, (b) => ({ ...b, pauseReason: '连接中断，请重新连接后继续' }))
       }
+    if (event.link !== 'online') return
     const shown = new Set(
       Object.values(store.workspaces)
         .map((entry) => entry.selectedSessionId)
@@ -941,19 +960,36 @@ export function startCodexHostSessionSync(): void {
     if (event.sessionIds !== 'all' && event.sessionIds.length === 0) return
     for (const [key, ref] of workspaceRefs) {
       if (ref.endpointId === event.machineId && store.workspaces[key]) {
-        void window.cclinkStudio.codexHostWorkspace.listSessions({ ref }).then((result) => {
-          if (!result.success) return
-          setWorkspaceData(key, result.value)
-          if (event.link === 'online')
-            void useCodexHostSessionStore
-              .getState()
-              .refreshActivities(ref, event.sessionIds === 'all')
-        })
+        const current = listTicket(key)
+        void window.cclinkStudio.codexHostWorkspace
+          .listSessions({ ref })
+          .then((result) => {
+            const latest = useCodexHostSessionStore.getState()
+            if (
+              !current() ||
+              !result.success ||
+              latest.links[event.machineId] !== 'online' ||
+              result.value.sessions.some((s) => !belongsToRef(s, ref))
+            )
+              return
+            setWorkspaceData(key, result.value)
+            void latest.refreshActivities(ref, event.sessionIds === 'all')
+          })
+          .catch(() => {
+            /* Keep the prior projection until the next refresh. */
+          })
       }
     }
   })
   const syncWatch = (refs: RemoteWorkspaceRef[]): void => {
     const open = refs.filter((ref) => ref.transport === 'codexhost')
+    const keys = new Set(open.map(workspaceRefKey))
+    for (const key of workspaceRefs.keys()) {
+      if (!keys.has(key)) {
+        workspaceRefs.delete(key)
+        listTicket(key)
+      }
+    }
     const machineIds = [...new Set(open.map((ref) => ref.endpointId))]
     void window.cclinkStudio.codexHostWorkspace.watch({ machineIds, refs: open })
   }

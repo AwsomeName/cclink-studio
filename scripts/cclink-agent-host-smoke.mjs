@@ -22,7 +22,8 @@ async function openPanel() {
   const wizard = page.getByRole('dialog', { name: '设置我的空间' })
   if (await wizard.isVisible().catch(() => false)) await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
-  await page.locator('.settings-nav-item', { hasText: '远程设备与主机' }).click()
+  await page.locator('.settings-nav-item', { hasText: 'CCLink' }).click()
+  await page.getByRole('button', { name: '允许访问本机', exact: true }).click()
   await page
     .getByRole('switch', { name: '允许电脑或手机远程使用这台电脑' })
     .scrollIntoViewIfNeeded()
@@ -66,6 +67,7 @@ try {
   page = await openPanel()
   const again = page.locator('.rd-agent')
   await again.getByText(/等待配对/).waitFor({ timeout: 60_000 })
+  page.once('dialog', (dialog) => dialog.accept())
   await again.getByRole('switch').click()
   await again.getByText('未开启').waitFor()
   await session.close()

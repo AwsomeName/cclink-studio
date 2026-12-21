@@ -15,7 +15,7 @@ export type CodexHostWorkspaceResult<T> =
   | { success: false; error: CodexHostWorkspaceError }
 
 export interface CodexHostMachine {
-  /** Connection id from 设置 → 远程设备与主机; becomes `RemoteWorkspaceRef.endpointId`. */
+  /** Connection id from 设置 → CodexHost; becomes `RemoteWorkspaceRef.endpointId`. */
   id: string
   name: string
   originKind: CodexHostOriginKind

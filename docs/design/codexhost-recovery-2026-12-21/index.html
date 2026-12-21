@@ -1,0 +1,1677 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>CCLink Studio — 远程设备与主机恢复原型</title>
+    <style>
+      :root {
+        --bg: #1e1e1e;
+        --bg2: #252526;
+        --bg3: #2d2d2d;
+        --bg0: #181818;
+        --hover: #2a2d2e;
+        --bd: #3a3a3d;
+        --bd2: #4a4a4f;
+        --tx: #d4d4d4;
+        --tx2: #9da0a6;
+        --tx3: #6e7178;
+        --acc: #3794ff;
+        --accBg: rgba(55, 148, 255, 0.14);
+        --ok: #4ec9b0;
+        --okBg: rgba(78, 201, 176, 0.13);
+        --warn: #e5c07b;
+        --warnBg: rgba(229, 192, 123, 0.14);
+        --err: #f14c4c;
+        --errBg: rgba(241, 76, 76, 0.14);
+        --purp: #c586c0;
+        --purpBg: rgba(197, 134, 192, 0.14);
+        --r: 5px;
+        font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        background: var(--bg0);
+        color: var(--tx);
+        font-size: 12px;
+        line-height: 1.45;
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        background: var(--bg3);
+        border: 1px solid var(--bd);
+        border-radius: 4px;
+        padding: 4px 9px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        white-space: nowrap;
+        transition: 0.12s;
+      }
+      button:hover:not(:disabled) {
+        background: #38383c;
+        border-color: var(--bd2);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      button.pri {
+        background: #0e639c;
+        border-color: #1177bb;
+        color: #fff;
+      }
+      button.pri:hover:not(:disabled) {
+        background: #1177bb;
+      }
+      button.warn {
+        background: rgba(229, 192, 123, 0.18);
+        border-color: rgba(229, 192, 123, 0.45);
+        color: var(--warn);
+      }
+      button.err {
+        background: rgba(241, 76, 76, 0.18);
+        border-color: rgba(241, 76, 76, 0.5);
+        color: #ff7b7b;
+      }
+      button.ghost {
+        background: transparent;
+        border-color: transparent;
+        color: var(--tx2);
+        padding: 3px 6px;
+      }
+      button.ghost:hover:not(:disabled) {
+        background: var(--hover);
+        color: var(--tx);
+      }
+      .mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 11px;
+      }
+
+      /* Top Prototype Scenario Strip */
+      .simbar {
+        background: #141416;
+        border-bottom: 1px solid #2c2c30;
+        padding: 6px 12px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .simbar .tag {
+        font-size: 11px;
+        color: var(--acc);
+        background: var(--accBg);
+        border: 1px solid rgba(55, 148, 255, 0.35);
+        padding: 2px 6px;
+        border-radius: 3px;
+        font-weight: 600;
+      }
+      .simbar .sep {
+        width: 1px;
+        height: 16px;
+        background: var(--bd);
+        margin: 0 2px;
+      }
+      .sc-btn {
+        padding: 3px 8px;
+        font-size: 11px;
+        background: #202024;
+        border-color: #323238;
+        color: var(--tx2);
+      }
+      .sc-btn.act {
+        background: var(--accBg);
+        border-color: var(--acc);
+        color: #fff;
+      }
+      .sc-btn.hero {
+        background: #164a72;
+        border-color: var(--acc);
+        color: #fff;
+        font-weight: 600;
+      }
+
+      /* Studio Shell */
+      .shell {
+        flex: 1;
+        display: flex;
+        min-height: 0;
+      }
+      .actbar {
+        width: 42px;
+        background: var(--bg0);
+        border-right: 1px solid var(--bd);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 8px 0;
+        gap: 6px;
+      }
+      .act-ic {
+        width: 30px;
+        height: 30px;
+        border-radius: 4px;
+        display: grid;
+        place-items: center;
+        color: var(--tx3);
+        font-size: 14px;
+        position: relative;
+        cursor: pointer;
+      }
+      .act-ic.act {
+        color: #fff;
+        background: var(--hover);
+      }
+      .act-ic.act::before {
+        content: '';
+        position: absolute;
+        left: -6px;
+        top: 5px;
+        bottom: 5px;
+        width: 2px;
+        background: var(--acc);
+      }
+      .sidenav {
+        width: 172px;
+        background: var(--bg2);
+        border-right: 1px solid var(--bd);
+        padding: 10px 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .sidenav h4 {
+        font-size: 11px;
+        color: var(--tx3);
+        padding: 4px 8px 6px;
+        font-weight: 600;
+        letter-spacing: 0.4px;
+      }
+      .nav-it {
+        padding: 6px 8px;
+        border-radius: 4px;
+        color: var(--tx2);
+        cursor: pointer;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .nav-it.act {
+        background: #37373d;
+        color: #fff;
+        font-weight: 500;
+      }
+      .nav-foot {
+        margin-top: auto;
+        padding: 8px;
+        border-top: 1px solid var(--bd);
+        font-size: 11px;
+        color: var(--tx2);
+      }
+
+      /* Center Settings Pane */
+      .main {
+        flex: 1;
+        background: var(--bg);
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .topbar {
+        padding: 10px 18px;
+        border-bottom: 1px solid var(--bd);
+        background: var(--bg);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .topbar h1 {
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .topbar .sub {
+        font-size: 11px;
+        color: var(--tx2);
+        margin-top: 1px;
+      }
+      .scroll {
+        flex: 1;
+        overflow-y: auto;
+        padding: 14px 18px 28px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      /* Banners & Reboot Timeline */
+      .banner {
+        padding: 8px 12px;
+        border-radius: var(--r);
+        border: 1px solid;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .banner.warn {
+        background: var(--warnBg);
+        border-color: rgba(229, 192, 123, 0.4);
+        color: #f3d9a4;
+      }
+      .banner.err {
+        background: var(--errBg);
+        border-color: rgba(241, 76, 76, 0.45);
+        color: #ffb3b3;
+      }
+      .banner.info {
+        background: var(--accBg);
+        border-color: rgba(55, 148, 255, 0.4);
+        color: #cde4ff;
+      }
+      .banner.ok {
+        background: var(--okBg);
+        border-color: rgba(78, 201, 176, 0.4);
+        color: #b7f0e3;
+      }
+
+      .timeline {
+        background: var(--bg2);
+        border: 1px solid rgba(55, 148, 255, 0.4);
+        border-radius: var(--r);
+        padding: 10px 12px;
+      }
+      .tl-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+      .tl-steps {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 6px;
+      }
+      .tl-step {
+        padding: 6px 7px;
+        border-radius: 4px;
+        background: var(--bg3);
+        border: 1px solid var(--bd);
+        cursor: pointer;
+        font-size: 11px;
+        color: var(--tx2);
+      }
+      .tl-step.done {
+        border-color: rgba(78, 201, 176, 0.45);
+        color: var(--ok);
+      }
+      .tl-step.now {
+        border-color: var(--acc);
+        background: var(--accBg);
+        color: #fff;
+        font-weight: 600;
+      }
+      .tl-step b {
+        display: block;
+        font-size: 11px;
+        margin-bottom: 2px;
+      }
+
+      /* Section & Cards */
+      .sec {
+        border: 1px solid var(--bd);
+        border-radius: 6px;
+        background: var(--bg2);
+        overflow: hidden;
+      }
+      .sec-hd {
+        padding: 9px 12px;
+        background: #2a2a2d;
+        border-bottom: 1px solid var(--bd);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .sec-hd h2 {
+        font-size: 13px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .sec-bd {
+        padding: 11px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .pill {
+        font-size: 10px;
+        padding: 1px 6px;
+        border-radius: 10px;
+        border: 1px solid var(--bd);
+        color: var(--tx2);
+        background: var(--bg3);
+      }
+      .pill.ok {
+        color: var(--ok);
+        border-color: rgba(78, 201, 176, 0.45);
+        background: var(--okBg);
+      }
+      .pill.warn {
+        color: var(--warn);
+        border-color: rgba(229, 192, 123, 0.45);
+        background: var(--warnBg);
+      }
+      .pill.err {
+        color: #ff8080;
+        border-color: rgba(241, 76, 76, 0.45);
+        background: var(--errBg);
+      }
+      .pill.acc {
+        color: #7cc0ff;
+        border-color: rgba(55, 148, 255, 0.45);
+        background: var(--accBg);
+      }
+      .pill.purp {
+        color: var(--purp);
+        border-color: rgba(197, 134, 192, 0.45);
+        background: var(--purpBg);
+      }
+
+      /* Local Share 2-col */
+      .grid2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+      .subcard {
+        background: var(--bg);
+        border: 1px solid var(--bd);
+        border-radius: var(--r);
+        padding: 9px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .urlbox {
+        background: #161618;
+        border: 1px solid var(--bd);
+        border-radius: 4px;
+        padding: 4px 7px;
+        color: var(--tx2);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      /* Toggle */
+      .sw {
+        width: 32px;
+        height: 17px;
+        border-radius: 10px;
+        background: #444;
+        position: relative;
+        cursor: pointer;
+        border: none;
+        padding: 0;
+        flex-shrink: 0;
+      }
+      .sw.on {
+        background: #0e639c;
+      }
+      .sw::after {
+        content: '';
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        background: #fff;
+        transition: 0.15s;
+      }
+      .sw.on::after {
+        left: 17px;
+      }
+
+      /* Host Card */
+      .host-card {
+        background: var(--bg);
+        border: 1px solid var(--bd);
+        border-radius: var(--r);
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .host-card.focus {
+        border-color: rgba(55, 148, 255, 0.55);
+      }
+      .host-card.st-err {
+        border-color: rgba(241, 76, 76, 0.55);
+      }
+      .host-card.st-warn {
+        border-color: rgba(229, 192, 123, 0.5);
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        display: inline-block;
+        flex-shrink: 0;
+      }
+      .dot.ok {
+        background: var(--ok);
+      }
+      .dot.warn {
+        background: var(--warn);
+      }
+      .dot.err {
+        background: var(--err);
+      }
+      .dot.acc {
+        background: var(--acc);
+      }
+      .dot.dim {
+        background: var(--tx3);
+      }
+      .meta-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 6px 10px;
+        font-size: 11px;
+        color: var(--tx2);
+        background: #19191b;
+        border: 1px solid #2b2b2f;
+        border-radius: 4px;
+        padding: 6px 8px;
+      }
+      .meta-grid span {
+        display: block;
+        color: var(--tx3);
+        font-size: 10px;
+      }
+      .meta-grid b {
+        color: var(--tx);
+        font-weight: 500;
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .state-strip {
+        padding: 6px 9px;
+        border-radius: 4px;
+        font-size: 11px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .diag-box {
+        background: #141416;
+        border: 1px solid var(--bd);
+        border-radius: 4px;
+        padding: 8px;
+        font-size: 11px;
+        color: var(--tx2);
+      }
+      .diag-log {
+        max-height: 110px;
+        overflow-y: auto;
+        margin-top: 5px;
+        border-top: 1px solid #2a2a2e;
+        padding-top: 5px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      /* Right Linked Workspace Dock */
+      .dock {
+        width: 305px;
+        background: var(--bg2);
+        border-left: 1px solid var(--bd);
+        display: flex;
+        flex-direction: column;
+      }
+      .dock-hd {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--bd);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .dock-bd {
+        flex: 1;
+        overflow-y: auto;
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+      .ws-card {
+        background: var(--bg);
+        border: 1px solid var(--bd);
+        border-radius: var(--r);
+        padding: 8px 9px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .msg {
+        padding: 6px 8px;
+        border-radius: 4px;
+        font-size: 11px;
+        background: #26262a;
+        border-left: 2px solid var(--bd2);
+      }
+      .msg.q {
+        border-left-color: var(--warn);
+        background: rgba(229, 192, 123, 0.09);
+      }
+      .msg.sys {
+        border-left-color: var(--acc);
+        background: rgba(55, 148, 255, 0.09);
+      }
+      .msg.err {
+        border-left-color: var(--err);
+        background: rgba(241, 76, 76, 0.09);
+      }
+      .dock-in {
+        padding: 8px 10px;
+        border-top: 1px solid var(--bd);
+        display: flex;
+        gap: 6px;
+        background: var(--bg0);
+      }
+      .dock-in input {
+        flex: 1;
+        background: var(--bg3);
+        border: 1px solid var(--bd);
+        border-radius: 4px;
+        padding: 5px 7px;
+        font-size: 11px;
+      }
+
+      /* Statusbar */
+      .statusbar {
+        height: 22px;
+        background: #007acc;
+        color: #fff;
+        font-size: 11px;
+        padding: 0 10px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .statusbar.off {
+        background: #6e3d1e;
+      }
+
+      /* Modal */
+      .mask {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.62);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        z-index: 20;
+      }
+      .mask.open {
+        display: flex;
+      }
+      .modal {
+        width: 480px;
+        max-width: 92vw;
+        background: var(--bg2);
+        border: 1px solid var(--bd2);
+        border-radius: 6px;
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+        overflow: hidden;
+      }
+      .m-hd {
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--bd);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-weight: 600;
+        font-size: 13px;
+      }
+      .m-bd {
+        padding: 12px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        max-height: 70vh;
+        overflow-y: auto;
+      }
+      .m-ft {
+        padding: 9px 14px;
+        border-top: 1px solid var(--bd);
+        display: flex;
+        justify-content: flex-end;
+        gap: 7px;
+        background: var(--bg0);
+      }
+      .inp {
+        width: 100%;
+        background: var(--bg);
+        border: 1px solid var(--bd);
+        border-radius: 4px;
+        padding: 6px 8px;
+        color: var(--tx);
+      }
+      .preset-row {
+        display: flex;
+        gap: 5px;
+        flex-wrap: wrap;
+      }
+      .toast {
+        position: fixed;
+        right: 16px;
+        bottom: 32px;
+        background: #2c2c32;
+        border: 1px solid var(--acc);
+        color: #fff;
+        padding: 7px 12px;
+        border-radius: 4px;
+        font-size: 12px;
+        display: none;
+        z-index: 30;
+      }
+      .toast.show {
+        display: block;
+      }
+
+      :root {
+        --tx3: #989ca3;
+        --bg2: #252526;
+        --tx: #dedee1;
+        --tx2: #acafb6;
+      }
+      body {
+        font-size: 13px;
+        line-height: 1.6;
+      }
+      button {
+        font-size: 12px;
+        min-height: 28px;
+        padding: 4px 10px;
+      }
+      button.pri {
+        background: #0875be;
+      }
+      button:focus-visible,
+      input:focus-visible {
+        outline: 2px solid #64b6ff;
+      }
+      .simbar {
+        padding: 10px 16px;
+        gap: 7px;
+        background: #171b21;
+      }
+      .sc-btn {
+        font-size: 12px;
+      }
+      .sc-btn.hero {
+        margin-left: auto;
+        background: #0e639c;
+      }
+      .sidenav {
+        width: 192px;
+        background: #1e1e1e;
+        padding: 18px 10px;
+      }
+      .sidenav h4 {
+        padding: 16px 10px 5px;
+      }
+      .nav-it {
+        padding: 7px 10px;
+        cursor: default;
+      }
+      .nav-it.act {
+        color: #66b6ff;
+        background: #1e3042;
+      }
+      .sidenav b {
+        padding-left: 10px;
+      }
+      .topbar {
+        padding: 18px 24px 14px;
+      }
+      .topbar h1 {
+        font-size: 19px;
+      }
+      .topbar .sub {
+        font-size: 12px;
+      }
+      .scroll {
+        padding: 18px 24px 32px;
+        display: block;
+      }
+      .scroll > * {
+        margin: 0 auto 15px;
+        max-width: 1100px;
+      }
+      .dock {
+        width: clamp(298px, 24vw, 390px);
+        background: #1c1c1e;
+      }
+      .dock-hd {
+        padding: 15px;
+      }
+      .dock-bd {
+        padding: 16px;
+        gap: 14px;
+      }
+      .dock-in input {
+        min-width: 0;
+        font-size: 12px;
+      }
+      .host-card,
+      .ws-card {
+        padding: 14px 16px;
+        gap: 8px;
+        background: #29292b;
+        border-radius: 7px;
+      }
+      .host-card {
+        margin-bottom: 9px;
+      }
+      .host-card.st-warn {
+        background: #2d2b28;
+      }
+      .pill,
+      .msg,
+      .tl-step,
+      .tl-step b,
+      .diag-box,
+      .mono {
+        font-size: 12px;
+      }
+      .pill {
+        padding: 1px 8px;
+      }
+      .tl-step {
+        display: block;
+        text-align: left;
+        white-space: normal;
+        padding: 7px 10px;
+      }
+      .tl-step b {
+        font-size: 13px;
+      }
+      .timeline {
+        padding: 12px 14px;
+        background: #20252c;
+        border-color: #34475c;
+      }
+      .tl-step.now {
+        background: #1f3951;
+      }
+      .tl-head {
+        color: #bbdcff;
+      }
+      .muted,
+      small {
+        color: var(--tx2);
+        font-size: 12px;
+      }
+      .name {
+        font-size: 14px;
+        overflow-wrap: anywhere;
+      }
+      .row {
+        flex-wrap: wrap;
+      }
+      .stack {
+        display: grid;
+        gap: 8px;
+      }
+      .row > div:first-child {
+        min-width: 0;
+      }
+      .hint {
+        font-size: 12px;
+        color: #e5c07b;
+      }
+      .hint.err {
+        color: #ff9696;
+      }
+      .hint.acc {
+        color: #94c9ff;
+      }
+      .msg {
+        padding: 10px 12px;
+        overflow-wrap: anywhere;
+      }
+      .diag-box {
+        padding: 12px;
+        line-height: 1.9;
+      }
+      .m-bd,
+      .dock-bd,
+      .m-hd {
+        overflow-wrap: anywhere;
+      }
+      .m-bd {
+        padding: 18px;
+      }
+      .m-hd {
+        font-size: 15px;
+      }
+      .ico {
+        display: inline-flex;
+        align-items: center;
+        color: #81bfff;
+        vertical-align: middle;
+      }
+      .link {
+        color: #71baff;
+        background: transparent;
+        border-color: transparent;
+        padding: 2px 4px;
+      }
+      hr {
+        border: 0;
+        border-top: 1px solid var(--bd);
+        margin: 3px 0;
+      }
+      details {
+        padding: 12px 14px;
+        border: 1px solid var(--bd);
+        border-radius: 6px;
+        background: #252526;
+      }
+      summary {
+        cursor: pointer;
+      }
+      details[open] summary {
+        margin-bottom: 12px;
+      }
+      @media (max-width: 1190px) {
+        .sidenav {
+          display: none;
+        }
+        .scroll {
+          padding: 14px;
+        }
+        .topbar {
+          padding: 14px;
+        }
+      }
+      @media (max-width: 950px) {
+        .shell {
+          display: block;
+          overflow: auto;
+        }
+        .scroll {
+          overflow: visible;
+        }
+        .dock {
+          width: 100%;
+        }
+        .topbar {
+          flex-wrap: wrap;
+        }
+        .grid2 {
+          grid-template-columns: 1fr;
+        }
+        .tl-steps {
+          grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+        }
+        .statusbar {
+          height: auto;
+          flex-wrap: wrap;
+        }
+        .tl-head {
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+        .simbar {
+          padding: 6px;
+          max-height: 25vh;
+          overflow: auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="simbar">
+      <span class="tag">交互原型 · 模拟数据</span>
+      <button class="sc-btn" data-sc="reboot" onclick="applyScenario('reboot')">远端重启</button>
+      <button class="sc-btn" data-sc="ip" onclick="applyScenario('ip')">地址变化</button>
+      <button class="sc-btn" data-sc="stopped" onclick="applyScenario('stopped')">
+        服务未启动
+      </button>
+      <button class="sc-btn" data-sc="auth" onclick="applyScenario('auth')">令牌失效</button>
+      <button class="sc-btn" data-sc="mismatch" onclick="applyScenario('mismatch')">
+        身份不同
+      </button>
+      <button class="sc-btn" data-sc="partial" onclick="applyScenario('partial')">部分恢复</button>
+      <button class="sc-btn" data-sc="localnet" onclick="applyScenario('localnet')">
+        本机断网
+      </button>
+      <button class="sc-btn" data-sc="normal" onclick="applyScenario('normal')">日常管理</button>
+      <button class="sc-btn hero" id="btn-reboot-play" onclick="playRebootDemo()">
+        ▶ 播放重启过程
+      </button>
+    </div>
+    <div class="shell">
+      <div class="sidenav">
+        <b>⚙　Studio 设置</b>
+        <h4>资源管理</h4>
+        <div class="nav-it">网站与账号</div>
+        <div class="nav-it">个人微信</div>
+        <div class="nav-it">角色</div>
+        <div class="nav-it">数据源连接</div>
+        <div class="nav-it act">远程设备与主机 <span id="nav-badge" class="pill acc"></span></div>
+        <h4>通用</h4>
+        <div class="nav-it">外观</div>
+        <div class="nav-it">编辑器</div>
+        <div class="nav-it">快捷键</div>
+        <div class="nav-it">通知与提醒</div>
+        <h4>AI 与服务</h4>
+        <div class="nav-it">Agent 与模型</div>
+        <button class="ghost" onclick="openQuotaModal()">运行时额度 ↗</button>
+        <div class="nav-foot">CCLink Studio<br />本地工作区可用</div>
+      </div>
+      <div class="main">
+        <div class="topbar">
+          <div>
+            <h1>远程设备与主机</h1>
+            <div class="sub">连接其他电脑，或让另一台电脑打开本机项目。</div>
+          </div>
+          <div style="display: flex; gap: 7px">
+            <button onclick="checkAllHosts()">↻ 检查全部连接</button>
+            <button onclick="openQuotaModal()">◔ 查看运行时额度</button>
+          </div>
+        </div>
+
+        <div class="scroll" id="center-scroll"></div>
+      </div>
+
+      <aside class="dock">
+        <div class="dock-hd">
+          <div>
+            <div style="font-weight: 600">工作台预览</div>
+            <div style="font-size: 10px; color: var(--tx3)">模拟切回项目后的状态</div>
+          </div>
+          <span class="pill" id="dock-host-pill">MacStudio</span>
+        </div>
+        <div class="dock-bd" id="dock-body"></div>
+        <div class="dock-in">
+          <input id="ws-input" placeholder="向远端 Agent 发送消息..." />
+          <button class="pri" id="ws-send" onclick="sendMockMsg()">发送</button>
+        </div>
+      </aside>
+    </div>
+
+    <div class="statusbar" id="statusbar">
+      <div id="sb-left">CCLink Studio · 本地工作区就绪 · CodexHost 已连接 3/3</div>
+      <div id="sb-right">CodexHost　·　文件只读</div>
+    </div>
+
+    <div class="mask" id="modal-mask" onclick="if (event.target === this) closeModal()">
+      <div role="dialog" aria-modal="true" class="modal" id="modal-box"></div>
+    </div>
+    <div role="status" class="toast" id="toast"></div>
+
+    <script>
+      const esc = (s) =>
+        String(s ?? '').replace(
+          /[&<>"']/g,
+          (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+        )
+      let timer = null,
+        toastT = null
+
+      const S = { hosts: [], scenario: 'reboot', diagOpen: {}, localShare: false }
+      const $ = (id) => document.getElementById(id),
+        host = (id) => S.hosts.find((x) => x.id === id)
+      const icon =
+        '<span class="ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M12 18v3m-4 0h8"/></svg></span>'
+      function baseHosts() {
+        return [
+          {
+            id: 'h1',
+            name: '研发室 Mac Studio',
+            source: '可信局域网',
+            state: 'online',
+            addr: '192.168.10.88:39120',
+            hostName: 'mac-studio.local',
+            version: '0.37.1',
+            machineId: 'm_studio_01',
+            remoteNodeId: 'node_8f3a9c12',
+            epoch: 4,
+            quota: '82%',
+            lastSeen: '刚刚',
+            backoff: null,
+            offlineSec: 0,
+            projects: [
+              { path: '/Users/dev/cclink-studio', ok: true, note: '已打开 · 只读文件视图' },
+              { path: '/Volumes/SSD/ml-pipeline', ok: true, note: '已打开 · 共用同一连接流' },
+            ],
+            logs: [],
+          },
+          {
+            id: 'h2',
+            name: '北京构建机',
+            source: '可信局域网',
+            state: 'online',
+            addr: '10.20.4.15:39120',
+            hostName: 'bj-builder-02',
+            version: '0.35.1',
+            machineId: 'm_bj_02',
+            remoteNodeId: null,
+            epoch: 2,
+            quota: '64%',
+            lastSeen: '2 分钟前',
+            backoff: null,
+            offlineSec: 0,
+            projects: [{ path: '/srv/repos/core-api', ok: true, note: '未打开（按需探测）' }],
+            logs: [],
+          },
+          {
+            id: 'h3',
+            name: '深圳测试机',
+            source: '官方加密中转',
+            state: 'online',
+            addr: 'lab.example.test',
+            hostName: 'DESKTOP-SZ11',
+            version: '0.37.1',
+            machineId: 'm_sz_03',
+            remoteNodeId: 'node_44b2e701',
+            epoch: 7,
+            quota: '91%',
+            lastSeen: '刚刚',
+            backoff: null,
+            offlineSec: 0,
+            projects: [{ path: 'D:/work/edge-runner', ok: true, note: '未打开' }],
+            logs: [],
+          },
+        ]
+      }
+
+      function stopTimer() {
+        if (timer) {
+          clearInterval(timer)
+          timer = null
+        }
+        S.autoPlaying = false
+      }
+
+      function statusMeta(st) {
+        const m = {
+          online: { lbl: '在线', cls: 'ok', card: '' },
+          reconnecting: { lbl: '自动重连中', cls: 'warn', card: 'st-warn' },
+          offline_retry: { lbl: '离线 · 持续重试', cls: 'warn', card: 'st-warn' },
+          offline_idle: { lbl: '上次检查离线', cls: 'dim', card: '' },
+          syncing_epoch: { lbl: '正在同步', cls: 'acc', card: 'focus' },
+          partial: { lbl: '部分恢复', cls: 'warn', card: 'st-warn' },
+          auth_failed: { lbl: '授权被拒绝', cls: 'err', card: 'st-err' },
+          identity_mismatch: { lbl: '身份不匹配 · 已阻断', cls: 'err', card: 'st-err' },
+          local_offline: { lbl: '本机断网 · 暂停探测', cls: 'purp', card: '' },
+        }
+        return m[st] || m.online
+      }
+
+      function openModal(title, body, foot) {
+        stopTimer()
+        render()
+        document.getElementById('modal-box').innerHTML =
+          `<div class="m-hd"><span>${title}</span><button class="ghost" onclick="closeModal()">✕</button></div>
+     <div class="m-bd">${body}</div><div class="m-ft">${foot}</div>`
+        document.getElementById('modal-mask').classList.add('open')
+      }
+      function closeModal() {
+        document.getElementById('modal-mask').classList.remove('open')
+      }
+
+      function openRenameModal(id) {
+        const h = S.hosts.find((x) => x.id === id)
+        if (!h) return
+        openModal(
+          '重命名主机',
+          `<p>只修改这台电脑上的备注名。</p><input maxlength="36" aria-label="备注名" class="inp" id="ren-inp" value="${esc(h.name)}" />`,
+          `<button onclick="closeModal()">取消</button><button class="pri" onclick="doRename('${id}')">保存</button>`,
+        )
+      }
+      function doRename(id) {
+        const h = S.hosts.find((x) => x.id === id)
+        const v = document.getElementById('ren-inp').value.trim()
+        if (h && v) {
+          h.name = v
+          render()
+          toast('已更新备注名')
+        }
+        closeModal()
+      }
+
+      function toast(msg) {
+        const el = document.getElementById('toast')
+        el.textContent = msg
+        el.classList.add('show')
+        clearTimeout(toastT)
+        toastT = setTimeout(() => el.classList.remove('show'), 2800)
+      }
+
+      const steps = [
+        ['使用中', '2 个项目'],
+        ['自动重连', '断开 7 秒'],
+        ['离线只读', '断开 24 秒'],
+        ['重新连上', '核对项目'],
+        ['恢复完成', '核对消息'],
+      ]
+      const labels = {
+        reconnecting: '连接中断，4 秒后自动重试。已打开的项目会留在原处。',
+        offline_retry: '原地址暂时没有响应，6 秒后自动重试。',
+        auth_failed: '已停止重试。请从原电脑复制新的登录链接。',
+        identity_mismatch: '原地址返回另一台主机的身份。已停止连接，原项目和授权不变。',
+        syncing_epoch: '主机身份已确认，正在刷新文件树、会话和审批。',
+        partial: '2 个项目中有 1 个目录无法访问，其他项目可继续使用。',
+        offline_idle: '未打开项目，不在后台重试。',
+        local_offline: '待本机恢复联网。',
+      }
+      const usable = (h) => h && ['online', 'partial'].includes(h.state)
+      function applyScenario(sc) {
+        stopTimer()
+        closeModal()
+        Object.assign(S, {
+          scenario: sc,
+          hosts: baseHosts(),
+          diagOpen: {},
+          localShare: false,
+          lan: true,
+          relay: true,
+          active: 'h1',
+          project: 0,
+          step: 1,
+          localNet: sc !== 'localnet',
+          queue: sc !== 'normal',
+          messages: [],
+          paused: false,
+          resumed: false,
+          recovered: false,
+          action: '',
+          mounted: false,
+        })
+        $('ws-input').value = ''
+        $('center-scroll').scrollTop = 0
+        const [h, j, k] = S.hosts
+        h.open = true
+        j.lastSeen = '12 分钟前'
+        k.lastSeen = '3 分钟前'
+        h.state =
+          {
+            ip: 'offline_retry',
+            stopped: 'offline_retry',
+            auth: 'auth_failed',
+            mismatch: 'identity_mismatch',
+            partial: 'partial',
+          }[sc] || 'online'
+        if (sc === 'reboot') return setRebootStep(1)
+        if (sc === 'ip') j.state = 'offline_idle'
+        if (sc === 'partial') {
+          h.projects[1].ok = false
+          S.recovered = true
+          S.diagOpen.h1 = true
+        }
+        if (sc === 'localnet') S.hosts.forEach((x) => (x.state = 'local_offline'))
+        render()
+      }
+      function setRebootStep(i) {
+        S.step = i
+        S.queue = true
+        S.messages = []
+        S.recovered = i === 4
+        S.action = ''
+        S.resumed = false
+        let h = host('h1')
+        h.state = ['online', 'reconnecting', 'offline_retry', 'syncing_epoch', 'online'][i]
+        h.epoch = i >= 3 ? 5 : 4
+        if (i === 4) stopTimer()
+        render()
+      }
+      function playRebootDemo() {
+        if (S.autoPlaying) {
+          stopTimer()
+          S.paused = true
+          render()
+          return
+        }
+        if (S.scenario !== 'reboot' || S.step === 4) applyScenario('reboot')
+        S.autoPlaying = true
+        setRebootStep(S.paused ? S.step : 0)
+        S.paused = false
+        timer = setInterval(() => setRebootStep(S.step + 1), 2300)
+      }
+      function jump(i) {
+        stopTimer()
+        S.paused = false
+        setRebootStep(i)
+      }
+      function render() {
+        document
+          .querySelectorAll('[data-sc]')
+          .forEach((b) => b.classList.toggle('act', b.dataset.sc === S.scenario))
+        $('btn-reboot-play').textContent = S.autoPlaying ? 'Ⅱ 暂停演示' : '▶ 播放重启过程'
+        $('nav-badge').textContent = S.hosts.length
+        $('sb-left').textContent = S.localNet
+          ? '本地工作区可用　 ·　已保存 ' + S.hosts.length + ' 台 CodexHost 主机'
+          : '本机断网　 ·　本地工作区仍可用'
+        $('statusbar').className = 'statusbar' + (S.localNet ? '' : ' off')
+        $('center-scroll').innerHTML = `
+ ${
+   S.scenario === 'reboot'
+     ? `<div class="timeline"><div class="tl-head"><b>演示 · 远端电脑重启</b><button class="link" onclick="jump((S.step+1)%5)">${S.step === 4 ? '从头开始 ↺' : '下一步 →'}</button></div>
+ <div class="tl-steps">${steps.map(([title, sub], i) => `<button class="tl-step ${S.step === i ? 'now' : S.step > i ? 'done' : ''}" onclick="jump(${i})"><b>${i + 1}　${title}</b>${sub}</button>`).join('')}</div></div>`
+     : ''
+ }
+ ${!S.localNet ? `<div class="banner warn">本机网络已断开，跨机连接暂停。<button onclick="recoverLocalNet()">模拟恢复联网</button></div>` : ''}
+ <div class="row"><div><b class="name">${icon}　CodexHost 远程连接</b>　<span class="pill">免登录</span><div class="muted">我连接的其他电脑 · ${S.hosts.length} 台</div></div>
+ <button onclick="edit('')" ${S.localNet ? '' : 'disabled'}>＋ 添加主机</button></div>
+ <div>${S.hosts.map(renderHostCard).join('') || '还没有连接其他电脑。在另一台电脑上开启远程访问，复制登录链接后添加。'}</div>
+ <details ${S.localShare || !S.hosts.length ? 'open' : ''} ontoggle="if(this.isConnected)S.localShare=this.open"><summary><b>允许其他电脑连接本机</b>　　 <small>可信局域网${S.lan ? '已开启' : '未开启'}　·　官方加密中转${S.relay ? '已开启' : '未开启'}</small></summary>
+ <div class="stack"><div class="row">本机 MacBook Pro　<small>CodexHost 0.37.1</small><button onclick="toast('已刷新本机演示状态')">刷新状态</button><button onclick="localInfo()">管理远程访问</button></div>
+ ${['lan', 'relay'].map((k) => `<div class="row">${k === 'lan' ? '可信局域网 · HTTP' : '官方加密中转 · HTTPS'}<span class="mono">${S[k] ? (k === 'lan' ? '192.168.10.24:39120' : 'studio.example.test') : '未开启'}</span><button onclick="${S[k] ? `toast('演示链接已复制到模拟剪贴板')` : `enable('${k}')`}">${S[k] ? '复制登录链接' : '开启入口'}</button></div>`).join('')}
+ <small>两种链接共用整机授权。仅在可信内网使用 HTTP。退出 Studio 不会关闭入口。</small></div></details>
+ <div class="row muted"><span>CCLink 远程服务　·　未登录</span><span>局域网目录共享　·　已关闭</span></div>`
+        renderDock()
+      }
+      function info(h) {
+        if (h.busy) return '正在检查原地址…'
+        if (h.state === 'offline_retry' && S.scenario === 'stopped')
+          return '原地址拒绝连接，6 秒后自动重试。请在远端核对访问入口。'
+        if (h.state === 'online' && h.id === 'h1' && (S.recovered || S.resumed))
+          return '两个项目已恢复。' + (S.queue ? '仍有 1 条消息待处理。' : '')
+        return labels[h.state] || ''
+      }
+      function renderHostCard(h) {
+        const id = h.id,
+          m = statusMeta(h.state),
+          can = usable(h),
+          connected = h.open && can
+        const action = (s, fn, c = '') =>
+          `<button class="${c}" onclick="${fn}('${id}')">${s}</button>`
+        const retry = ['offline_retry', 'reconnecting'].includes(h.state)
+        const blocked = ['auth_failed', 'identity_mismatch'].includes(h.state)
+        const main = h.busy
+          ? action('取消检查', 'cancelCheck')
+          : blocked
+            ? action(h.state === 'auth_failed' ? '更新连接' : '核对主机', 'edit', 'pri')
+            : can
+              ? action('打开远程项目', 'projects', 'pri')
+              : h.state === 'partial'
+                ? ''
+                : h.state === 'local_offline' || h.state === 'syncing_epoch'
+                  ? ''
+                  : action(retry ? '立即重试' : '检查连接', 'probeHost', 'pri')
+        return `<section class="host-card ${m.card}" id="card-${id}">
+ <div class="row"><div class="actions"><b class="name">${esc(h.name)}</b><span class="pill ${m.cls}">${can && !h.open ? '上次检查在线' : m.lbl}</span></div>
+ <div class="actions">${main}${retry ? action('排查连接', 'help') : ''}${action(S.diagOpen[id] ? '收起 ▴' : '管理 ▾', 'toggleDiag')}</div></div>
+ <div class="muted">${h.source}　·　<span class="mono">${h.addr}</span>　·　${h.open ? '已打开 ' + h.projects.length + ' 个项目' : '按需检查'}　·　最近成功 ${connected || h.state === 'syncing_epoch' ? '刚刚' : h.open ? '18:17' : h.lastSeen}</div>
+ ${info(h) ? `<div class="hint ${can && h.state !== 'partial' ? 'acc' : m.cls}">${info(h)} ${h.state === 'partial' ? action('查看异常项目', 'projects', 'link') : ''}${retry && S.scenario === 'ip' ? action('地址变了？更新连接', 'edit', 'link') : ''}</div>` : ''}
+ ${
+   S.diagOpen[id]
+     ? `<hr><div class="actions">${can && !h.busy ? action('检查连接', 'probeHost') : ''}${action('重命名', 'openRenameModal')}${!blocked && S.localNet ? action('更新连接', 'edit') : ''}${action('移除', 'removeHost', 'err')}</div>
+ <div class="muted">${h.hostName}　·　CodexHost ${h.version}　·　${h.remoteNodeId ? '主机标识末位 ' + h.remoteNodeId.slice(-4) : '旧记录未保存主机标识，仅允许原地址更新'}</div>
+ ${h.open ? h.projects.map((p, i) => `<div class="row"><span class="mono">${p.path}</span>${!p.ok ? `<button onclick="repair()">目录不可用 · 重新检查</button>` : can ? `<button class="link" onclick="selectProject('${id}',${i})">查看项目 ↗</button>` : '等待连接'}</div>`).join('') : ''}
+ <div class="diag-box">连接诊断　·　${{ online: '连接成功', offline_retry: S.scenario === 'stopped' ? '连接被拒绝 · ECONNREFUSED' : '连接超时 · ETIMEDOUT', auth_failed: '认证失败 · HTTP 401', identity_mismatch: '标识不符 · 已停止尝试', partial: '连接成功 · 1 个目录未找到', syncing_epoch: '服务已重新启动 · 正在回读' }[h.state] || m.lbl}${h.logs.length ? '<br>' + h.logs.slice(-2).join('<br>') : ''}</div>`
+     : ''
+ }</section>`
+      }
+      function toggleDiag(id) {
+        S.diagOpen[id] = !S.diagOpen[id]
+        render()
+      }
+
+      const cancel = '<button onclick="closeModal()">取消</button>'
+      function renderDock() {
+        const h = host(S.active),
+          p = h?.projects[S.project],
+          live = usable(h) && p?.ok,
+          first = h?.id === 'h1' && !S.project
+        $('dock-host-pill').textContent = live ? '项目可用' : h ? '只读' : '未选择'
+        $('dock-host-pill').className = 'pill ' + (live ? 'ok' : 'warn')
+        $('ws-input').disabled = $('ws-send').disabled = !live
+        $('ws-input').placeholder = live ? '输入演示消息' : '恢复后可发送'
+        $('dock-body').innerHTML = !h
+          ? '请选择一个远程项目'
+          : `<div><div class="muted">${esc(h.name)}　 /　远程项目</div><b class="name">${p.path.split('/').pop()}</b></div>
+ ${
+   !live
+     ? `<div class="stack msg q"><b>${p.ok ? statusMeta(h.state).lbl : '原目录不可用'}</b>${p.ok ? info(h) : '请检查外接盘或目录位置。'}
+ <div class="actions">${!p.ok ? '<button onclick="repair()">重新检查</button>' : ['reconnecting', 'offline_retry'].includes(h.state) ? `<button onclick="probeHost('${h.id}')">立即重试</button>` : ''}<button onclick="focusHost('${h.id}')">管理主机 ↗</button></div></div>`
+     : ''
+ }
+ <div class="ws-card"><div class="row"><b>README.md</b><small>${live ? '已刷新 · 只读' : '断开前的内容'}</small></div><hr>
+ <b>${first ? '请求重试策略' : '项目说明'}</b><div class="muted">${first ? '请求失败后最多重试三次。' : '远程工作空间 · 示例文件'}</div></div>
+ <div class="row"><b>${first ? '会话 · 调整重试间隔' : '会话 · 查看项目'}</b><small>${live ? '已同步' : '待核对'}</small></div>
+ ${
+   first
+     ? `<div class="msg">已补充退避测试，接下来准备运行测试。</div>
+ <div class="msg ${live ? 'sys' : 'q'}">${!live ? '断开前有 1 项审批。等待远端确认，暂不可操作。' : S.resumed ? '上一轮已在断网期间完成。原审批已处理。' : S.recovered ? '上一轮已中断，旧审批已失效。请先检查已完成的修改。' : '等待审批 · 运行 pnpm test'}</div>
+ ${
+   S.queue
+     ? `<div class="ws-card"><small>${S.scenario === 'reboot' && S.step === 0 ? '排队中' : '已暂停'} · 1 条未发送</small><div>把重试间隔也写成配置项</div>
+ ${live && (S.recovered || S.resumed) ? `<div class="actions"><button class="pri" onclick="confirmQueue()">检查并发送</button><button onclick="discard()">丢弃</button></div>` : ''}</div>`
+     : ''
+ }`
+     : ''
+ }
+ ${S.messages
+   .filter((x) => x.h === h && x.p === p)
+   .map((x) => `<div class="msg sys">你　${esc(x.v)}</div>`)
+   .join('')}`
+      }
+      function focusHost(id) {
+        S.diagOpen[id] = true
+        render()
+        $('card-' + id).scrollIntoView({ block: 'nearest' })
+      }
+      function sendMockMsg() {
+        const v = $('ws-input').value.trim()
+        if (!v) return
+        const h = host(S.active)
+        S.messages.push({ v, h, p: h.projects[S.project] })
+        $('ws-input').value = ''
+        renderDock()
+        toast('已模拟发送')
+      }
+      function confirmQueue() {
+        openModal(
+          '核对未发送消息',
+          '<p>将在原会话中发送一次，开始新一轮。</p><div class="msg">把重试间隔也写成配置项</div>',
+          cancel + '<button class="pri" onclick="finishQueue(true)">确认发送</button>',
+        )
+      }
+      function discard() {
+        openModal(
+          '丢弃这条未发送消息？',
+          '只移除本地队列中的这一条消息。',
+          cancel + '<button class="err" onclick="finishQueue(false)">确认丢弃</button>',
+        )
+      }
+      function finishQueue(send) {
+        S.queue = false
+        if (send)
+          S.messages.push({ v: '把重试间隔也写成配置项', h: host('h1'), p: host('h1').projects[0] })
+        closeModal()
+        render()
+      }
+      function projects(id) {
+        const h = host(id)
+        openModal(
+          '打开远程项目 · ' + esc(h.name),
+          h.projects
+            .map(
+              (p, i) =>
+                `<div class="row"><div class="mono">${p.path}</div>${p.ok ? `<button onclick="selectProject('${id}',${i})">${h.open ? '返回项目' : '打开'}</button>` : '<button onclick="repair()">目录不可用 · 重新检查</button>'}</div>`,
+            )
+            .join(''),
+          cancel,
+        )
+      }
+      function selectProject(id, i) {
+        if (S.active !== id || S.project !== i) {
+          let old = host(S.active)
+          if (old) old.projects[S.project].draft = $('ws-input').value
+          $('ws-input').value = host(id).projects[i].draft || ''
+        }
+        S.active = id
+        S.project = i
+        host(id).open = true
+        closeModal()
+        render()
+        $('dock-body').scrollIntoView({ block: 'nearest' })
+      }
+      function repair() {
+        openModal(
+          '检查原项目目录',
+          '<p>主机在线，但找不到 /Volumes/SSD/ml-pipeline。请在远端核对外接盘挂载状态。其他项目不受影响。</p>',
+          cancel +
+            '<button onclick="closeModal();toast(\'原路径仍不可用\')">再次检查</button><button class="pri" onclick="mounted()">模拟挂载后复查</button>',
+        )
+      }
+      function mounted() {
+        let h = host('h1')
+        h.projects[1].ok = true
+        h.state = 'online'
+        closeModal()
+        render()
+        toast('原目录可用，文件树已刷新')
+      }
+      function probeHost(id) {
+        const h = host(id)
+        if (
+          !h ||
+          h.busy ||
+          !S.localNet ||
+          ['auth_failed', 'identity_mismatch', 'syncing_epoch'].includes(h.state)
+        )
+          return
+        h.busy = setTimeout(() => {
+          if (host(id) !== h) return
+          h.busy = null
+          if (usable(h)) h.lastSeen = '刚刚'
+          h.logs.push(usable(h) ? '主机检查通过' : '本次未接通，已保留原配置')
+          render()
+          toast(h.name + (usable(h) ? ' · 主机可达' : ' · 原入口暂不可用'))
+        }, 1100)
+        render()
+      }
+      function cancelCheck(id) {
+        const h = host(id)
+        clearTimeout(h.busy)
+        h.busy = null
+        render()
+        toast('已取消本次检查')
+      }
+      function checkAllHosts() {
+        if (!S.localNet) return toast('请先恢复本机网络')
+        S.hosts.forEach((h) => probeHost(h.id))
+        toast('正在检查可用连接，跳过已阻断的主机')
+      }
+      function recoverLocalNet() {
+        S.localNet = true
+        S.resumed = true
+        S.hosts.forEach((h) => {
+          h.state = 'online'
+          if (h.open) h.lastSeen = '刚刚'
+        })
+        render()
+        toast('已复查打开的项目，排队消息保持暂停')
+      }
+      function help(id) {
+        openModal(
+          '排查连接 · ' + esc(host(id).name),
+          `<p>1　确认另一台电脑已开机并联网。局域网连接需要在同一可信网络内。</p>
+ <p>2　在另一台电脑打开 Studio 设置 → 远程设备与主机 → 允许其他电脑连接本机，刷新状态，检查原入口是否运行。</p>
+ <p>3　如果入口未运行，在那台电脑上确认开启。地址没变会自动重连。地址变化时，复制新的登录链接，在这里更新。</p>`,
+          cancel +
+            `<button onclick="edit('${id}')">更新连接</button><button class="pri" onclick="${S.scenario === 'stopped' ? 'remoteSide()' : 'restored()'}">${S.scenario === 'stopped' ? '模拟前往远端电脑 ↗' : '模拟原入口恢复'}</button>`,
+        )
+      }
+
+      function remoteSide(stage = 0) {
+        openModal(
+          '远端电脑 · ' + esc(host('h1').name),
+          `<small>演示切换到被连接的电脑，需要在那台电脑上操作。</small><b>允许其他电脑连接本机</b>
+ <div class="ws-card"><div class="row">可信局域网 <span class="pill ${stage === 2 ? 'ok' : 'warn'}">${stage === 2 ? '已开启' : '已保存设置 · 入口未运行'}</span></div>
+ <small>${stage === 2 ? '原地址 192.168.10.88:39120 已可用，无需更换链接。' : '开机后入口仍未运行。只在可信网络开启，HTTP 会明文传输。'}</small></div>
+ <div class="row">官方加密中转 <small>未开启</small></div>
+ ${stage === 1 ? `<label><input type="checkbox" onchange="$('allowRemote').disabled=!this.checked"> 同意必要时重启 Web 服务，已有连接可能中断。持有链接的设备拥有整机权限。</label>` : ''}`,
+          stage === 2
+            ? '<button class="pri" onclick="restored()">返回控制端查看恢复</button>'
+            : cancel +
+                (stage === 1
+                  ? '<button id="allowRemote" disabled class="pri" onclick="remoteSide(2)">确认开启</button>'
+                  : '<button class="pri" onclick="remoteSide(1)">开启可信局域网</button>'),
+        )
+      }
+      function restored() {
+        closeModal()
+        const h = host('h1')
+        if (!h) return
+        if (S.scenario === 'reboot') {
+          jump(3)
+          S.autoPlaying = true
+          timer = setInterval(() => setRebootStep(4), 1500)
+          return
+        }
+        h.state = 'syncing_epoch'
+        render()
+        setTimeout(() => {
+          if (host('h1') !== h) return
+          h.state = 'online'
+          S.recovered = true
+          render()
+        }, 1300)
+      }
+      function edit(id, choice = '', tested = false) {
+        const h = host(id),
+          same = choice === 'same',
+          changed = choice === 'changed',
+          other = choice === 'other'
+        const conflict =
+          h && (other || (changed && !h.remoteNodeId) || (same && h.state === 'identity_mismatch'))
+        const addr = same
+          ? h.addr
+          : changed
+            ? '192.168.10.96:39120'
+            : other
+              ? '192.168.10.71:39120'
+              : '192.168.10.52:39120'
+        const duplicate = S.hosts.find((x) => x !== h && (x.addr === addr || (!h && x.id === 'h4')))
+        const pick = (k, n) =>
+          `<button class="${choice === k ? 'pri' : ''}" onclick="edit('${id}','${k}')">${n}</button>`
+        openModal(
+          h ? '更新连接 · ' + esc(h.name) : '添加 CodexHost 主机',
+          `
+ ${h ? `<div>原地址　${h.addr} <br>主机标识　${h.remoteNodeId ? '…' + h.remoteNodeId.slice(-4) : '旧记录未保存，不可换址'}</div>` : ''}
+ <p>从另一台电脑复制登录链接。链接可控制整台电脑，只使用可信来源。</p>
+ <small>模拟粘贴，请勿输入真实凭据</small><div class="actions">${h ? pick('same', '原地址新授权') + pick('changed', '新地址') + pick('other', '另一台电脑') : pick('new', '粘贴演示链接')}</div>
+ ${choice ? `<div class="msg">${addr}　·　授权已隐藏</div>` : ''}
+ ${tested ? `<div class="msg ${conflict ? 'err' : 'sys'}">${conflict ? (!h.remoteNodeId && changed ? '原记录缺少主机标识，不能更换地址。' : '主机标识不符，返回 …f11e。原连接未修改。') : duplicate ? '此地址已添加为 ' + esc(duplicate.name) : h ? (h.remoteNodeId ? '身份一致 · …' + h.remoteNodeId.slice(-4) : '旧记录仅允许原址更新') + '。将保留备注、项目和会话。' : '设计室 Mac mini · …ac52 · CodexHost 0.37.1'} </div>` : ''}`,
+          cancel +
+            (tested
+              ? conflict
+                ? ''
+                : duplicate
+                  ? `<button onclick="closeModal();focusHost('${duplicate.id}')">查看已有主机</button>`
+                  : `<button class="pri" onclick="saveHost('${id}','${addr}')">${h ? '保存更新' : '确认添加'}</button>`
+              : `<button class="pri" ${choice ? '' : 'disabled'} onclick="edit('${id}','${choice}',true)">测试连接</button>`),
+        )
+      }
+      function saveHost(id, addr) {
+        closeModal()
+        if (id) {
+          const h = host(id)
+          clearTimeout(h.busy)
+          h.busy = null
+          h.addr = addr
+          h.lastSeen = '刚刚'
+          h.source = addr.startsWith('192.') ? '可信局域网' : h.source
+          if (id === 'h1' && !usable(h)) return restored()
+          h.state = h.state === 'partial' ? 'partial' : 'online'
+        } else
+          S.hosts.push({
+            ...baseHosts()[0],
+            id: 'h4',
+            addr,
+            name: '设计室 Mac mini',
+            hostName: 'mini.local',
+            remoteNodeId: 'node_ac52',
+            projects: [{ path: '/design', ok: true }],
+          })
+        render()
+        toast(id ? '已保存连接' : '主机已添加')
+      }
+      function removeHost(id) {
+        const h = host(id)
+        openModal(
+          '移除「' + esc(h.name) + '」？',
+          `<p>${h.open ? '将断开 ' + h.projects.length + ' 个已打开的项目。请先处理未发消息和草稿。' : ''}移除本机连接记录不会删除远端数据，也不会撤销其他设备的权限。</p>`,
+          cancel + `<button class="err" onclick="removeConfirmed('${id}')">确认移除</button>`,
+        )
+      }
+      function removeConfirmed(id) {
+        closeModal()
+        S.hosts = S.hosts.filter((h) => h.id !== id)
+        if (id === 'h1') {
+          S.scenario = 'normal'
+          S.queue = false
+        }
+        if (S.active === id) {
+          S.active = null
+          $('ws-input').value = ''
+        }
+        render()
+      }
+      function openQuotaModal() {
+        openModal(
+          '运行时额度 · 上次快照',
+          S.hosts
+            .map((h) => `<div class="row">${esc(h.name)}<b>剩余 ${h.quota}</b></div>`)
+            .join('') + '<small>额度快照只供参考，不能证明主机在线。</small>',
+          cancel,
+        )
+      }
+      function localInfo() {
+        openModal(
+          '管理远程访问',
+          '在本机 CodexHost → 设置 → 连接设备中管理入口。轮换令牌会让两种入口的旧链接同时失效。',
+          cancel +
+            '<button onclick="S.lan=false;closeModal();render()">模拟在本机关闭局域网</button>',
+        )
+      }
+      function enable(k) {
+        openModal(
+          '开启可信局域网',
+          '仅在可信内网开启。HTTP 明文传输可能暴露整机授权。<label><input type="checkbox" onchange="$(\'enable\').disabled=!this.checked"> 同意必要时重启 Web 服务，已有连接可能中断。</label>',
+          cancel +
+            '<button class="pri" id="enable" disabled onclick="S.lan=true;closeModal();render()">确认开启</button>',
+        )
+      }
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeModal()
+      })
+      applyScenario('reboot')
+    </script>
+  </body>
+</html>

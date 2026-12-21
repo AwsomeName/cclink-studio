@@ -39,6 +39,7 @@ export type CodexHostLinkState =
   | 'online'
   | 'reconnecting'
   | 'offline'
+  | 'identity-mismatch'
   | 'auth-failed'
 
 export type CodexHostSessionOrigin = 'codex-desktop' | 'codexhost' | 'studio' | 'other'
@@ -173,6 +174,11 @@ export interface CodexHostSessionView {
 export interface CodexHostSessionChangedEvent {
   machineId: string
   link: CodexHostLinkState
+  /** The provider invalidated its file scopes after a reset or a reconnect. */
+  refreshFiles?: boolean
+  /** Only present during a scheduled backoff. */
+  retryAt?: number
+  rateLimited?: boolean
   /** Sessions whose CodexHost state changed; `all` after a reconnect with reset. */
   sessionIds: string[] | 'all'
 }
@@ -188,6 +194,7 @@ export function parseCodexHostSessionChangedEvent(
     'online',
     'reconnecting',
     'offline',
+    'identity-mismatch',
     'auth-failed',
   ]
   if (typeof event['machineId'] !== 'string') return null
@@ -200,6 +207,11 @@ export function parseCodexHostSessionChangedEvent(
     machineId: event['machineId'],
     link: event['link'] as CodexHostLinkState,
     sessionIds: ids as string[] | 'all',
+    ...(typeof event['retryAt'] === 'number' && Number.isFinite(event['retryAt'])
+      ? { retryAt: event['retryAt'] }
+      : {}),
+    ...(event['link'] === 'online' && event['refreshFiles'] === true ? { refreshFiles: true } : {}),
+    ...(event['rateLimited'] === true ? { rateLimited: true } : {}),
   }
 }
 

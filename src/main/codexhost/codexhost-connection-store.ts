@@ -134,7 +134,7 @@ export class CodexHostConnectionStore {
   /** Remember the device id once the machine has answered (older records lack it). */
   setRemoteNodeId(id: string, remoteNodeId: string): void {
     const current = this.get(id)
-    if (!current || current.remoteNodeId === remoteNodeId) return
+    if (!current || current.remoteNodeId) return
     this.update(id, (connection) => ({ ...connection, remoteNodeId }))
   }
 
@@ -151,6 +151,14 @@ export class CodexHostConnectionStore {
       throw new Error('访问令牌格式无效')
     }
     const { origin } = parseCodexHostOrigin(input.origin)
+    const current = this.get(id)
+    if (
+      !current ||
+      (current.remoteNodeId
+        ? current.remoteNodeId !== input.remoteNodeId
+        : current.origin !== origin)
+    )
+      throw new Error('主机身份不匹配，未修改原连接')
     if (this.load().some((connection) => connection.id !== id && connection.origin === origin)) {
       throw new Error('这个地址已经属于看板上的另一台机器')
     }

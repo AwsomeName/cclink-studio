@@ -156,6 +156,7 @@ export class CclinkRemoteService implements RemoteProvider {
   private timTransport: TimTransport | null = null
   private timStatusUnsubscribe: (() => void) | null = null
   private status: CclinkRealtimeStatus = { state: 'idle' }
+  private readonly presenceListeners = new Set<(id: string, online: boolean) => void>()
   private readonly statusListeners = new Set<StatusListener>()
   private readonly realtimeListeners = new Set<RealtimeListener>()
   private readonly imageUploadListeners = new Set<ImageUploadListener>()
@@ -168,6 +169,8 @@ export class CclinkRemoteService implements RemoteProvider {
   private messages = new Map<string, CclinkRemoteMessage[]>()
   private historyRecoveryError: Error | null = null
   private streams = new Map<string, StreamBuffer>()
+  // One token per uninterrupted period of Agent presence. Late replies cannot refill the cache.
+  private readonly probeLifetimes = new Map<string, symbol>()
   private capabilityProbes = new Map<string, CapabilityProbeResult & { expiresAt: number }>()
   private capabilityProbeFailures = new Map<string, CapabilityProbeResult & { expiresAt: number }>()
   private readonly openWorkspaceOperations = new Map<string, { cancelled: boolean }>()
@@ -261,6 +264,22 @@ export class CclinkRemoteService implements RemoteProvider {
       }),
     )
     if (stateChanged) await this.saveState()
+  }
+
+  onServerPresence(listener: (id: string, online: boolean) => void): () => void {
+    this.presenceListeners.add(listener)
+    return () => this.presenceListeners.delete(listener)
+  }
+
+  private serverPresenceChanged(id: string, online: boolean) {
+    if (!online) {
+      this.probeLifetimes.delete(id)
+      this.capabilityProbes.delete(id)
+      this.capabilityProbeFailures.delete(id)
+      for (const [key, pending] of this.liveToolApprovals)
+        if (pending.serverId === id) this.liveToolApprovals.delete(key)
+    }
+    for (const listener of this.presenceListeners) listener(id, online)
   }
 
   onStatus(listener: StatusListener): () => void {
@@ -426,6 +445,7 @@ export class CclinkRemoteService implements RemoteProvider {
     // A list refresh already in flight may still carry this host; let only newer ones apply.
     this.serverListGeneration += 1
     this.servers.delete(serverId)
+    this.serverPresenceChanged(serverId, false)
   }
 
   private async refreshServerList(request: number): Promise<CclinkServer[]> {
@@ -471,7 +491,12 @@ export class CclinkRemoteService implements RemoteProvider {
         workspaces: current?.workspaces ?? [],
       })
     }
+    const previous = this.servers
     this.servers = next
+    for (const id of new Set([...previous.keys(), ...next.keys()])) {
+      const online = next.get(id)?.status === 'online'
+      if (online !== (previous.get(id)?.status === 'online')) this.serverPresenceChanged(id, online)
+    }
     this.serverListUnavailable = false
     if (this.status.state === 'online') await this.refreshOnlineMetadata()
     checkCurrent()
@@ -1307,9 +1332,18 @@ export class CclinkRemoteService implements RemoteProvider {
   }
 
   async getStatus(ref: RemoteWorkspaceRef): Promise<RemoteStatus> {
-    const server = this.servers.get(ref.endpointId)
-    const online = server?.status === 'online' && this.status.state === 'online'
-    const probeResult = online ? await this.getLiveCapabilityProbe(ref.endpointId) : null
+    const id = ref.endpointId
+    const canProbe = this.servers.get(id)?.status === 'online' && this.status.state === 'online'
+    const lifetime = canProbe ? (this.probeLifetimes.get(id) ?? Symbol()) : undefined
+    if (lifetime) this.probeLifetimes.set(id, lifetime)
+    const result = lifetime ? await this.getLiveCapabilityProbe(id, lifetime) : null
+    const server = this.servers.get(id)
+    const online =
+      canProbe &&
+      this.probeLifetimes.get(id) === lifetime &&
+      server?.status === 'online' &&
+      this.status.state === 'online'
+    const probeResult = online ? result : null
     const probe = probeResult?.response ?? null
     const protocolVersion = valueAsString(
       probe?.protocolVersion ??
@@ -1380,7 +1414,11 @@ export class CclinkRemoteService implements RemoteProvider {
         : undefined
     return {
       ref,
-      state: online ? 'online' : (server?.status ?? 'unknown'),
+      state: online
+        ? 'online'
+        : this.status.state !== 'online' || server?.status === 'online'
+          ? 'offline'
+          : (server?.status ?? 'unknown'),
       endpointName: server?.name,
       agentVersion,
       protocolVersion,
@@ -2007,6 +2045,7 @@ export class CclinkRemoteService implements RemoteProvider {
     await this.saveState()
     await this.disconnect()
     this.servers.clear()
+    this.presenceListeners.clear()
     this.statusListeners.clear()
     this.realtimeListeners.clear()
     this.imageUploadListeners.clear()
@@ -2016,11 +2055,16 @@ export class CclinkRemoteService implements RemoteProvider {
     this.pendingSessionSyncs.clear()
     this.sessionControls.clear()
     this.deletedSessionIds.clear()
+  }
+
+  private clearProbes(): void {
+    this.probeLifetimes.clear()
     this.capabilityProbes.clear()
     this.capabilityProbeFailures.clear()
   }
 
   async disconnect(): Promise<void> {
+    this.clearProbes()
     this.connectionGeneration++
     // Explicit logout ends ownership. A transport reconnect alone does not call disconnect().
     this.activeAgentRequests.clear()
@@ -2121,7 +2165,10 @@ export class CclinkRemoteService implements RemoteProvider {
     if (!available) throw new Error(`远程 Agent 未通过实时能力检查：${capability}`)
   }
 
-  private async getLiveCapabilityProbe(serverId: string): Promise<CapabilityProbeResult> {
+  private async getLiveCapabilityProbe(
+    serverId: string,
+    lifetime: symbol,
+  ): Promise<CapabilityProbeResult> {
     const cached = this.capabilityProbes.get(serverId)
     if (cached && cached.expiresAt > Date.now()) {
       return { response: cached.response }
@@ -2140,6 +2187,7 @@ export class CclinkRemoteService implements RemoteProvider {
         ['capability_probe_response'],
         3_000,
       )) as CclinkCapabilityProbeResponseMessage
+      if (this.probeLifetimes.get(serverId) !== lifetime) return { response: null }
       const response = boundedCapabilityProbeResponse(received)
       const capabilitySignals = collectCapabilitySignals(response)
       const incomplete =
@@ -2193,6 +2241,7 @@ export class CclinkRemoteService implements RemoteProvider {
       this.capabilityProbeFailures.delete(serverId)
       return result
     } catch (error) {
+      if (this.probeLifetimes.get(serverId) !== lifetime) return { response: null }
       const normalized = capabilityProbeError(error, serverId)
       const result = { response: cached?.response ?? null, error: normalized }
       this.capabilityProbeFailures.set(serverId, {
@@ -3429,6 +3478,7 @@ export class CclinkRemoteService implements RemoteProvider {
 
   private updateStatus(status: CclinkRealtimeStatus): void {
     if (this.status.state === 'online' && status.state !== 'online') {
+      this.clearProbes()
       this.pairingRequest = null
       this.pairingGeneration++
       this.serverListGeneration++

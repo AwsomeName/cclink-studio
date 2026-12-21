@@ -5,7 +5,12 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CodexHostSessionChangedEvent } from '../../shared/codexhost-session'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
-import { CodexHostError, CodexHostTooLargeError, type CodexHostClient } from './codexhost-client'
+import {
+  CodexHostIdentityError,
+  CodexHostError,
+  CodexHostTooLargeError,
+  type CodexHostClient,
+} from './codexhost-client'
 import type { CodexHostConnection } from './codexhost-connection-store'
 import { CodexHostSessionService, harnessRoute } from './codexhost-session-service'
 import { CodexHostSessionStore } from './codexhost-session-store'
@@ -1033,6 +1038,119 @@ describe('CodexHostSessionService', () => {
       ['huge', true],
       ['t1', undefined],
     ])
+  })
+
+  it('releases the old connection when a watched host is removed, without entering connecting again', async () => {
+    let saved = true
+    const removedEvents: CodexHostSessionChangedEvent[] = []
+    const isolated = new CodexHostSessionService({
+      store,
+      connections: { list: () => [], get: () => (saved ? connection : null) },
+      emit: (event) => removedEvents.push(event),
+      createClient: () => client as unknown as CodexHostClient,
+    })
+    try {
+      isolated.watch([MACHINE])
+      saved = false
+      removedEvents.length = 0
+      isolated.credentialsChanged(MACHINE)
+      expect(removedEvents.map((event) => event.link)).toEqual(['idle'])
+      expect(client.openEvents).toHaveBeenCalledTimes(1)
+    } finally {
+      isolated.dispose()
+    }
+  })
+
+  it('requests a file refresh when the service changes epoch without losing its event stream', async () => {
+    let send!: (epoch: string) => void
+    client.openEvents.mockResolvedValueOnce(
+      new ReadableStream({
+        start(c) {
+          send = (epoch) =>
+            c.enqueue(
+              new TextEncoder().encode(
+                JSON.stringify({ type: 'hello', cursor: { epoch, sequence: 1 } }) + '\n',
+              ),
+            )
+        },
+      }),
+    )
+    service.watch([MACHINE])
+    send('first')
+    await vi.waitFor(() => expect(events.at(-1)?.link).toBe('online'))
+    const previous = events.length
+    send('second')
+    await vi.waitFor(() => expect(events.length).toBeGreaterThan(previous))
+    expect(events.at(-1)).toMatchObject({ link: 'online', sessionIds: 'all', refreshFiles: true })
+  })
+
+  it('ignores a late hello from an old stream after replacing credentials', async () => {
+    let resolve!: (value: ReadableStream<Uint8Array>) => void
+    client.openEvents
+      .mockImplementationOnce(
+        () =>
+          new Promise((r) => {
+            resolve = r
+          }),
+      )
+      .mockRejectedValueOnce(new CodexHostError('auth', 'expired'))
+    service.watch([MACHINE])
+    service.credentialsChanged(MACHINE)
+    await vi.waitFor(() => expect(events.at(-1)?.link).toBe('auth-failed'))
+    const cancel = vi.fn()
+    resolve(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(
+            new TextEncoder().encode('{"type":"hello","cursor":{"epoch":"old","sequence":1}}\n'),
+          )
+        },
+        cancel,
+      }),
+    )
+    await new Promise((r) => setTimeout(r, 0))
+    expect(events.at(-1)?.link).toBe('auth-failed')
+    expect(cancel).toHaveBeenCalled()
+  })
+
+  it('does not reconnect a different host at the saved address', async () => {
+    vi.useFakeTimers()
+    try {
+      client.openEvents.mockRejectedValue(new CodexHostIdentityError())
+      service.watch([MACHINE])
+      await vi.advanceTimersByTimeAsync(30000)
+      expect(() => service.retryConnection(MACHINE)).toThrow('身份')
+      await vi.advanceTimersByTimeAsync(30000)
+      expect(service.linkDiagnostics(MACHINE).state).toBe('identity-mismatch')
+      expect(client.openEvents).toHaveBeenCalledTimes(1)
+    } finally {
+      service.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('manual reconnect respects Retry-After', async () => {
+    vi.useFakeTimers()
+    try {
+      client.openEvents.mockRejectedValue(
+        new CodexHostError('rate-limited', 'later', { retryAfterSec: 45 }),
+      )
+      service.watch([MACHINE])
+      await vi.advanceTimersByTimeAsync(16000)
+      expect(events.at(-1)).toMatchObject({
+        link: 'offline',
+        retryAt: Date.now() + 29000,
+        rateLimited: true,
+      })
+      expect(() => service.retryConnection(MACHINE)).toThrow('限流')
+      await vi.advanceTimersByTimeAsync(28000)
+      expect(client.openEvents).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(client.openEvents).toHaveBeenCalledTimes(2)
+    } finally {
+      service.dispose()
+      vi.useRealTimers()
+    }
   })
 
   it('replays from the final event cursor across reconnecting, offline and online', async () => {

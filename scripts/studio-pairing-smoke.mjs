@@ -53,8 +53,7 @@ async function launch(name) {
   const overlay = page.locator('.fixed-space-overlay')
   if (await overlay.isVisible()) await button(overlay, '关闭首次使用').first().click()
   await button(page, 'Studio 设置').click()
-  await page.locator('.settings-nav-item', { hasText: '远程设备与主机' }).click()
-  await page.locator('summary', { hasText: '局域网目录共享' }).click()
+  await page.locator('.settings-nav-item', { hasText: '局域网目录共享' }).click()
   await button(page, '显示配对码').waitFor()
   return page
 }

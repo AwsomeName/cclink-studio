@@ -94,6 +94,7 @@ export interface CodexHostConnections {
 
 export interface CodexHostRemoteProviderOptions {
   connections: CodexHostConnections
+  checkAccess?: (machineId: string) => void
   createClient?: (connection: CodexHostConnection) => CodexHostClient
   /** Most recently active Studio session Thread of a workspace (ADR 0045 §4, first choice). */
   studioScopeThread?: (ref: RemoteWorkspaceRef) => string | undefined
@@ -136,9 +137,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
   private readonly now: () => number
 
   constructor(private readonly options: CodexHostRemoteProviderOptions) {
-    this.createClient =
-      options.createClient ??
-      ((connection) => new CodexHostClient({ origin: connection.origin, token: connection.token }))
+    this.createClient = options.createClient ?? ((connection) => new CodexHostClient(connection))
     this.now = options.now ?? Date.now
   }
 
@@ -209,7 +208,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       return {
         ok: false,
         code: 'NOT_CONFIGURED',
-        message: '这台电脑的连接已移除，请到「设置 → 远程设备与主机」重新添加',
+        message: '这台电脑的连接已移除，请到「设置 → CodexHost」重新添加',
       }
     }
     const cleanName = stripLocalSuffix(connection.name)
@@ -882,12 +881,13 @@ export class CodexHostRemoteProvider implements RemoteProvider {
   }
 
   private connection(machineId: string): CodexHostConnection {
+    this.options.checkAccess?.(machineId)
     const connection = this.options.connections.get(machineId)
     if (!connection) {
       throw failure(
         'account',
         REMOTE_ERROR_CODE.NOT_CONFIGURED,
-        '这台电脑的连接已移除，请到「设置 → 远程设备与主机」重新添加',
+        '这台电脑的连接已移除，请到「设置 → CodexHost」重新添加',
       )
     }
     return connection
@@ -897,9 +897,13 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     connection: CodexHostConnection,
     fresh: boolean,
   ): Promise<CodexHostManifestDetails> {
+    this.options.checkAccess?.(connection.id)
     const cached = this.manifests.get(connection.id)
     if (!fresh && cached && this.now() - cached.at < MANIFEST_TTL_MS) return cached.value
     const value = await this.createClient(connection).manifestDetails()
+    const current = this.connection(connection.id)
+    if (current.origin !== connection.origin || current.token !== connection.token)
+      throw new CodexHostError('cancelled', '主机连接已更新，请重新检查')
     if (cached && cached.value.epoch !== value.epoch) {
       this.reset(connection.id)
     }

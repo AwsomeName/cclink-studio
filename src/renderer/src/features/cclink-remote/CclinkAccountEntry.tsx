@@ -198,10 +198,10 @@ function AccountDialog({
               type="button"
               onClick={() => {
                 close()
-                useAppPageStore.getState().openSettings('remote-devices')
+                useAppPageStore.getState().openSettings('cclink')
               }}
             >
-              远程设备与主机
+              CCLink
             </button>
             <button type="button" onClick={() => setConfirm(true)}>
               退出本机账号

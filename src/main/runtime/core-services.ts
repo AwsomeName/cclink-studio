@@ -663,6 +663,7 @@ export async function bootstrapMainProcessServices(
       authorize: (input) =>
         runtime.toolHost?.authorizeRemoteTurn(input) ?? Promise.resolve({ behavior: 'confirm' }),
       networkOnline: () => net.isOnline(),
+      invalidateFileAccess: (id) => runtime.codexHostRemoteProvider?.reset(id),
       ...workspaceConnections,
       store: new CodexHostSessionStore(app.getPath('userData')),
       userDataPath: app.getPath('userData'),
@@ -675,6 +676,7 @@ export async function bootstrapMainProcessServices(
     runtime.codexHostSessionService = codexHostSessions
     runtime.codexHostRemoteProvider = new CodexHostRemoteProvider({
       ...workspaceConnections,
+      checkAccess: (id) => codexHostSessions.checkAccess(id),
       studioScopeThread: (ref) => codexHostSessions.studioScopeThread(ref),
       convertStep: (bytes, fileName) =>
         convertRemoteStep(runtime.cadConversionService, bytes, fileName),
@@ -701,6 +703,7 @@ export async function bootstrapMainProcessServices(
       () => runtime.computeSlotService,
       runtime.trustedRendererGuard,
       runtime.mainWindow,
+      (id) => codexHostSessions.retryConnection(id),
     )
   } catch (error) {
     runtime.computeSlotService = null

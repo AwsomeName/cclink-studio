@@ -21,7 +21,7 @@ const PHASE_LABEL: Record<CclinkAgentHostPhase, string> = {
 
 type Action = 'enable' | 'disable' | 'pair' | 'update' | 'restart' | 'reset'
 
-/** 设置 → 远程设备与主机 → 允许远程访问这台电脑（ADR 0059）。 */
+/** 设置 → CCLink → 允许远程访问这台电脑（ADR 0059）。 */
 export function CclinkAgentHostPanel(): React.ReactElement | null {
   const api = window.cclinkStudio.cclinkAgentHost
   const status = useAgentHostStatus()
@@ -75,7 +75,8 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
     }
   }
 
-  if (!status?.supported) return null
+  if (!status) return <p role="status">正在检查本机托管状态…</p>
+  if (!status.supported) return <p>当前系统暂不支持 Studio 托管。外部 Agent 请在原安装环境管理。</p>
   const canPair = status.enabled && !['installing', 'conflict', 'failed'].includes(status.phase)
 
   return (
@@ -91,7 +92,9 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
           disabled={busy !== null && busy !== 'enable'}
           onChange={(next) => {
             if (next) setConfirming(true)
-            else {
+            else if (
+              window.confirm('停止托管会中断这台电脑上的远程任务和终端，保留配对关系。确认停止？')
+            ) {
               setPairing(false)
               setSetupCode('')
               void run('disable', api.disable)
@@ -99,6 +102,9 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
           }}
         />
       </div>
+      {status.phase === 'conflict' && (
+        <p>外部 Agent 由原安装环境管理，Studio 不会接管它的启动或配对。</p>
+      )}
       {status.detail && <p>{status.detail}</p>}
       <p>输入另一台 Studio 或手机生成的码。退出 Studio 停止托管。</p>
       <div className="rd-row">
@@ -195,7 +201,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
       {(status.enabled || status.version) && (
         <details>
           <summary>管理 Agent</summary>
-          {status.enabled && (
+          {status.enabled && status.phase !== 'conflict' && (
             <div className="settings-row">
               <div className="settings-label">
                 <span>CCLink Agent {status.version ?? ''}</span>
@@ -225,7 +231,10 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
                   className="settings-secondary-btn"
                   disabled={busy !== null}
                   title="会中断正在运行的远程任务和终端"
-                  onClick={() => void run('restart', api.restart)}
+                  onClick={() => {
+                    if (window.confirm('重启 Agent 会中断正在运行的远程任务和终端。确认重启？'))
+                      void run('restart', api.restart)
+                  }}
                 >
                   {busy === 'restart'
                     ? '正在重启…'
@@ -250,7 +259,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
             <div className="settings-input-group">
               <button
                 className="settings-secondary-btn"
-                disabled={busy !== null || resetting}
+                disabled={busy !== null || resetting || status.phase === 'conflict'}
                 onClick={() => {
                   setResetUnderstood(false)
                   setResetting(true)
@@ -260,7 +269,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
               </button>
             </div>
           </div>
-          {resetting && (
+          {resetting && status.phase !== 'conflict' && (
             <div className="settings-row" role="alertdialog" aria-label="确认重置本机配对">
               <div className="settings-label">
                 <span>重置后无法恢复</span>

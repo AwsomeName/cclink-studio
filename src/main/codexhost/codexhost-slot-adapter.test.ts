@@ -154,6 +154,22 @@ describe('CodexHostSlotAdapter add / update', () => {
   const paste = (text: string) => ({ connection: { kind: 'paste' as const, text } })
   const LAN_LINK = `http://192.168.1.20:4400/#token=${TOKEN}`
 
+  it('拒绝探测写回不同身份，不查询另一台机器的额度', async () => {
+    const fetchImpl = manifest('Study-Mac', 'node-2')
+    const { adapter, store } = await adapterWith(fetchImpl)
+    const { id } = store.add({
+      name: 'Mac',
+      token: TOKEN,
+      origin: 'http://192.168.1.20:4400',
+      remoteNodeId: 'node-1',
+    })
+    const node = await adapter.probeNode('codexhost:' + id, {
+      signal: new AbortController().signal,
+    })
+    expect(node?.status).toBe('incompatible')
+    expect(store.get(id)?.remoteNodeId).toBe('node-1')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
   it('测试连接只读，保存复用已核验的 manifest', async () => {
     const fetchImpl = manifest('Study-Mac', 'node-1')
     const { adapter, store } = await adapterWith(fetchImpl)

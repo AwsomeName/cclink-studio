@@ -209,10 +209,10 @@ try {
     )
   }
   await assertReadOnly(quota)
-  const manage = page.locator('.settings-nav').getByRole('button', { name: '远程设备与主机' })
+  const manage = page.locator('.settings-nav').getByRole('button', { name: 'CodexHost' })
   await manage.click()
-  await page.getByRole('heading', { name: '远程设备与主机', exact: true }).waitFor()
-  await page.locator('.cs-hosts h3', { hasText: 'CodexHost 远程连接' }).waitFor()
+  await page.getByRole('heading', { name: 'CodexHost', exact: true }).waitFor()
+  assert.equal(await page.locator('.rd-agent').count(), 0)
   await page.locator('.cs-hosts', { hasText: '还没有添加其他电脑' }).waitFor()
   assert.ok(
     await page
@@ -221,22 +221,24 @@ try {
       .isVisible(),
   )
   assert.ok(
-    await page.locator('.settings-nav').getByRole('button', { name: '远程设备与主机' }).isVisible(),
+    await page.locator('.settings-nav').getByRole('button', { name: 'CodexHost' }).isVisible(),
   )
-  assert.ok((await page.locator('.cs-hosts .rd-local').innerText()).includes(hostname()))
-  pass('运行时额度 has no host actions; settings navigation opens 远程设备与主机')
+  await page.getByRole('button', { name: '允许访问本机', exact: true }).click()
+  await page.locator('.rd-local').getByText(hostname(), { exact: false }).first().waitFor()
+  await page.getByRole('button', { name: '我连接的主机', exact: true }).click()
+  pass('运行时额度 has no host actions; settings navigation opens CodexHost')
 
   const search = page.getByPlaceholder('搜索设置')
   for (const [query, section] of [
-    ['远程主机', '远程设备与主机'],
-    ['添加电脑', '远程设备与主机'],
-    ['CodexHost', '远程设备与主机'],
-    ['添加远程主机', '远程设备与主机'],
-    ['远程连接', '远程设备与主机'],
-    ['接入', '远程设备与主机'],
-    ['重命名主机', '远程设备与主机'],
-    ['查看 IP', '远程设备与主机'],
-    ['检查连接', '远程设备与主机'],
+    ['远程主机', 'CodexHost'],
+    ['添加电脑', 'CodexHost'],
+    ['CodexHost', 'CodexHost'],
+    ['添加远程主机', 'CodexHost'],
+    ['远程连接', 'CodexHost'],
+    ['接入', 'CodexHost'],
+    ['重命名主机', 'CodexHost'],
+    ['查看 IP', 'CodexHost'],
+    ['检查连接', 'CodexHost'],
     ['额度', '运行时额度'],
   ]) {
     await search.fill(query)
@@ -245,9 +247,7 @@ try {
     assert.match(await first.innerText(), new RegExp(section), `search “${query}”`)
   }
   await search.fill('')
-  pass(
-    'settings search: 远程主机 / 添加电脑 / CodexHost lead to 远程设备与主机, 额度 to 运行时额度',
-  )
+  pass('settings search: 远程主机 / 添加电脑 / CodexHost lead to CodexHost, 额度 to 运行时额度')
 
   const dialog = page.locator('.cs-connect-dialog')
   const paste = async (value) => {
@@ -462,7 +462,12 @@ try {
   await card.waitFor()
   await card.getByText('远程', { exact: true }).waitFor()
   assert.ok((await card.innerText()).includes(lanIp + ':' + studyPort))
-  await card.getByRole('button', { name: '检查连接' }).click()
+  async function manageCard(locator) {
+    const show = locator.getByRole('button', { name: '管理', exact: true })
+    if (await show.isVisible()) await show.click()
+  }
+  await manageCard(card)
+  await card.getByRole('button', { name: /^(原址重试|检查连接)$/ }).click()
   await card.getByText('在线', { exact: true }).waitFor()
   await card.getByRole('button', { name: '重命名' }).click()
   const rename = card.getByRole('textbox', { name: '主机名称' })
@@ -506,6 +511,7 @@ try {
   assert.equal(await page.locator('.cs-hosts .cs-node', { hasText: 'Fake-Study-Mac' }).count(), 1)
   pass('“更新为新地址与令牌” replaces the address in place, still one card')
 
+  await manageCard(card)
   await card.getByRole('button', { name: '更新连接' }).click()
   await dialog.waitFor()
   const beforeUpdate = await readFile(connectionsFile, 'utf8')
@@ -569,6 +575,7 @@ try {
   await assertReadOnly(quota)
   await page.screenshot({ path: join(evidence, '6b-quota.png') })
   await manage.click()
+  await manageCard(here)
   await here.getByRole('button', { name: '移除' }).click()
   await page
     .getByRole('dialog', { name: '移除 本机 CodexHost' })
@@ -585,6 +592,7 @@ try {
   pass(
     'three host cards distinguish local from remote; local import requires confirmation and returns after removal',
   )
+  await manageCard(officeCard)
   await officeCard.getByRole('button', { name: '移除' }).click()
   await page
     .getByRole('dialog', { name: '移除 Fake-Office-Linux' })
@@ -621,6 +629,7 @@ try {
   assert.equal(JSON.parse(await readFile(connectionsFile, 'utf8')).connections.length, 1)
   pass('failed attempts saved nothing')
 
+  await manageCard(card)
   await card.getByRole('button', { name: '移除' }).click()
   const remove = page.locator('.cs-dialog', { hasText: '移除不会让令牌失效' })
   await remove.waitFor()
@@ -636,10 +645,10 @@ try {
   await page.getByRole('button', { name: /CodexHost 远程/ }).click()
   await page.getByText('还没有添加 CodexHost 电脑').waitFor()
   await page.getByRole('button', { name: '＋ 添加电脑' }).first().click()
-  await page.getByRole('heading', { name: '远程设备与主机', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'CodexHost', exact: true }).waitFor()
   await page.getByRole('button', { name: '＋ 添加主机' }).waitFor()
   await page.screenshot({ path: join(evidence, '10-picker-to-hosts.png') })
-  pass('with no computer, the CodexHost workspace picker’s “＋ 添加电脑” opens 远程设备与主机')
+  pass('with no computer, the CodexHost workspace picker’s “＋ 添加电脑” opens CodexHost')
 } catch (error) {
   const page = await app?.firstWindow().catch(() => null)
   if (page) {

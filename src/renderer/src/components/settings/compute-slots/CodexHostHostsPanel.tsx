@@ -1,4 +1,7 @@
-import { IconMonitor, IconLink } from '../../common/Icons'
+import { useOpenProjectsStore } from '../../../stores/open-projects-store'
+import { useCodexHostSessionStore } from '../../../features/codexhost-workspace/codexhost-session-store'
+import { LoginStartupRow } from '../LoginStartupRow'
+import { IconLink } from '../../common/Icons'
 import { useAppPageStore } from '../../../stores/app-page-store'
 import { useWorkspaceOpenStore } from '../../../features/workspace-open/workspace-open-store'
 import { LocalCodexHostAccess } from './LocalCodexHostAccess'
@@ -18,18 +21,15 @@ import '../../../features/runtime-quota/runtime-quota.css'
 import './compute-slots.css'
 
 /**
- * 设置 → 资源管理 → 远程设备与主机 → CodexHost 主机: where computers are paired, updated and
+ * 设置 → 资源管理 → CodexHost → CodexHost 主机: where computers are paired, updated and
  * removed. The read-only quota board uses the same store.
  */
 export function CodexHostHostsPanel({
   onOpenQuota,
-  addDialog,
+  incoming = false,
 }: {
   onOpenQuota: () => void
-  addDialog?: {
-    open: boolean
-    change: (tab: 'codexhost' | 'cclink' | null) => void
-  }
+  incoming?: boolean
 }): React.ReactElement {
   const api = window.cclinkStudio.computeSlots
   const board = useRuntimeQuotaStore((s) => s.board)
@@ -38,13 +38,7 @@ export function CodexHostHostsPanel({
   const candidate = useRuntimeQuotaStore((s) => s.candidate)
   const run = useRuntimeQuotaStore((s) => s.run)
   const store = useRuntimeQuotaStore.getState
-  const [localDialog, setLocalDialog] = useState<CodexHostDialogMode | null>(null)
-  const connecting: CodexHostDialogMode | null = addDialog?.open ? { kind: 'add' } : localDialog
-  function setConnecting(mode: CodexHostDialogMode | null): void {
-    if (addDialog && (mode?.kind === 'add' || addDialog.open)) {
-      addDialog.change(mode ? 'codexhost' : null)
-    } else setLocalDialog(mode)
-  }
+  const [connecting, setConnecting] = useState<CodexHostDialogMode | null>(null)
   const [removing, setRemoving] = useState<ComputeSlotNode | null>(null)
   const [completed, setCompleted] = useState<string | null>(null)
   const [desktopCheck, setDesktopCheck] = useState(0)
@@ -64,57 +58,54 @@ export function CodexHostHostsPanel({
 
   return (
     <div className="compute-slots cs-hosts">
-      <div className="cs-header">
-        <div>
-          <h2>远程设备与主机</h2>
-          <span className="cs-muted cs-small">连接其他电脑，或让另一台电脑打开本机项目。</span>
-        </div>
-        <div className="cs-actions">
-          <button
-            disabled={refreshing}
-            onClick={() => {
-              void store().refreshNodes(hosts.map((node) => node.nodeId))
-              void store().discoverLocal()
-            }}
-          >
-            {refreshing ? '正在检查…' : '检查全部连接'}
-          </button>
-          <button onClick={onOpenQuota}>查看运行时额度 ↗</button>
-        </div>
-      </div>
-      <div className="rd-title">
-        <IconMonitor size={17} />
-        <h3>CodexHost 远程连接</h3>
-        <span className="cs-badge">免登录</span>
-        <span>浏览文件 · 远程 AI 对话</span>
-      </div>
-      <div className="rd-card">
-        <LocalCodexDesktop computer={local?.endpointSummary} refresh={desktopCheck} />
-        <LocalCodexHostAccess
-          onReady={() => {
-            setDesktopCheck((i) => i + 1)
-            void store().discoverLocal()
-          }}
-        />
-      </div>
-      <div className="rd-card rd-access rd-row">
-        <span className="rd-mark">
-          <IconLink size={19} />
-        </span>
-        <div className="rd-grow">
-          <strong>我连接的其他电脑</strong>
-          <div className="cs-muted cs-small">
-            {board && otherComputers === 0 ? '还没有添加其他电脑。' : ''}
-            在这里粘贴另一台电脑生成的登录链接。
+      {incoming ? (
+        <>
+          <div className="rd-card">
+            <LocalCodexDesktop computer={local?.endpointSummary} refresh={desktopCheck} />
+            <LocalCodexHostAccess
+              onReady={() => {
+                setDesktopCheck((i) => i + 1)
+                void store().discoverLocal()
+              }}
+            />
           </div>
-        </div>
-        <button onClick={() => setConnecting({ kind: 'add' })}>＋ 添加主机</button>
-      </div>
-      {completed && (
-        <div role="status" className="cs-pair-success">
-          {completed} <button onClick={onOpenQuota}>查看运行时额度 ↗</button>
-          <button onClick={() => setCompleted(null)}>知道了</button>
-        </div>
+          <h3>重启后恢复访问</h3>
+          <LoginStartupRow target="codexhost" refresh={desktopCheck} />
+        </>
+      ) : (
+        <>
+          <div className="rd-card rd-access rd-row cs-header">
+            <span className="rd-mark">
+              <IconLink size={19} />
+            </span>
+            <div className="rd-grow">
+              <strong>我连接的其他电脑</strong>
+              <div className="cs-muted cs-small">
+                {board && otherComputers === 0 ? '还没有添加其他电脑。' : ''}
+                在这里粘贴另一台电脑生成的登录链接。
+              </div>
+            </div>
+            <button
+              disabled={refreshing}
+              onClick={() => {
+                void store().refreshNodes(hosts.map((node) => node.nodeId))
+                void store().discoverLocal()
+              }}
+            >
+              {refreshing ? '正在检查…' : '检查全部连接'}
+            </button>
+            <button onClick={onOpenQuota}>查看运行时额度 ↗</button>
+            <button className="cs-primary" onClick={() => setConnecting({ kind: 'add' })}>
+              ＋ 添加主机
+            </button>
+          </div>
+          {completed && (
+            <div role="status" className="cs-pair-success">
+              {completed} <button onClick={onOpenQuota}>查看运行时额度 ↗</button>
+              <button onClick={() => setCompleted(null)}>知道了</button>
+            </div>
+          )}
+        </>
       )}
       {offer && (
         <p className="cs-banner">
@@ -132,38 +123,39 @@ export function CodexHostHostsPanel({
         </p>
       )}
       {!board && !error && <p className="cs-muted">正在读取…</p>}
-      {hosts.map((node) => (
-        <CodexHostCard
-          key={node.nodeId}
-          node={node}
-          busy={busy.has(node.nodeId) || node.status === 'probing'}
-          detectedHere={candidate?.existingNodeId === node.nodeId}
-          onCheck={() => void store().refreshNodes([node.nodeId])}
-          onCancel={() => store().cancel(node.nodeId)}
-          onRename={async (name) => {
-            const ok = await run('rename:' + node.nodeId, () =>
-              api.renameNode({ nodeId: node.nodeId, name }),
-            )
-            if (ok) setCompleted(null)
-            return ok
-          }}
-          onImport={() => setImporting(true)}
-          onUpdate={() =>
-            setConnecting({
-              kind: 'update',
-              nodeId: node.nodeId,
-              name: node.name,
-              host: node.endpointSummary.split(' · ')[0],
-            })
-          }
-          onRemove={() => setRemoving(node)}
-        />
-      ))}
+      {hosts
+        .filter((node) => !incoming || node.thisMachine)
+        .map((node) => (
+          <CodexHostCard
+            key={node.nodeId}
+            node={node}
+            busy={busy.has(node.nodeId) || node.status === 'probing'}
+            detectedHere={candidate?.existingNodeId === node.nodeId}
+            onCheck={() => void store().refreshNodes([node.nodeId])}
+            onCancel={() => store().cancel(node.nodeId)}
+            onRename={async (name) => {
+              const ok = await run('rename:' + node.nodeId, () =>
+                api.renameNode({ nodeId: node.nodeId, name }),
+              )
+              if (ok) setCompleted(null)
+              return ok
+            }}
+            onImport={() => setImporting(true)}
+            onUpdate={() =>
+              setConnecting({
+                kind: 'update',
+                nodeId: node.nodeId,
+                name: node.name,
+                host: node.endpointSummary.split(' · ')[0],
+              })
+            }
+            onRemove={() => setRemoving(node)}
+          />
+        ))}
 
       {connecting && (
         <CodexHostConnectionDialog
           mode={connecting}
-          onCclink={addDialog ? () => addDialog.change('cclink') : undefined}
           localCandidate={candidate}
           onUseLocalImport={() => {
             setConnecting(null)
@@ -241,19 +233,58 @@ function CodexHostCard({
   onUpdate: () => void
   onRemove: () => void
 }): React.ReactElement {
-  const status = busy ? NODE_STATUS.probing : NODE_STATUS[node.status]
-  const broken = node.status === 'auth-failed' || node.status === 'unreachable'
   const [address, ...hostname] = node.endpointSummary.split(' · ')
   const machineId = node.nodeId.startsWith('codexhost:')
     ? node.nodeId.slice('codexhost:'.length)
     : null
+  const watching = useOpenProjectsStore((s) =>
+    s.openRemoteWorkspaceRefs.some(
+      (ref) => ref.transport === 'codexhost' && ref.endpointId === machineId,
+    ),
+  )
+  const link = useCodexHostSessionStore((s) =>
+    watching && machineId ? s.links[machineId] : undefined,
+  )
+  const schedule = useCodexHostSessionStore((s) =>
+    watching && machineId ? s.retries[machineId] : undefined,
+  )
+  const live = link && link !== 'idle' ? link : undefined
+  const online = live ? live === 'online' : node.online
+  const blocked =
+    live === 'identity-mismatch' ||
+    live === 'auth-failed' ||
+    (!live && (node.status === 'auth-failed' || node.status === 'incompatible'))
+  const retry = live === 'reconnecting' || live === 'offline'
+  const status = busy
+    ? NODE_STATUS.probing
+    : live
+      ? {
+          label: {
+            online: '在线',
+            connecting: '连接中',
+            offline: '离线 · 仍在重试',
+            reconnecting: '正在重连',
+            'auth-failed': '授权被拒绝',
+            'identity-mismatch': '主机身份不符',
+          }[live],
+          tone: online ? ('ok' as const) : blocked ? ('bad' as const) : ('warn' as const),
+        }
+      : NODE_STATUS[node.status]
   const extraActions: HostCardAction[] = []
   if (node.thisMachine && node.status === 'auth-failed' && detectedHere)
     extraActions.push({ label: '重新读取本机令牌', onClick: onImport })
   if (node.capabilities.canUpdateAuth && !node.thisMachine)
-    extraActions.push({ label: '更新连接', onClick: onUpdate, primary: broken })
+    extraActions.push({ label: '更新连接', onClick: onUpdate, primary: blocked })
   return (
     <HostCard
+      transport="codexhost"
+      machineId={machineId ?? node.nodeId}
+      guidance={
+        node.thisMachine
+          ? '本机服务由「允许访问本机」管理。'
+          : '若电脑刚重启，请确认已登录系统，CodexHost 和原入口正在运行。地址变化时，复制同一台电脑的新链接更新连接。'
+      }
+      checkLabel={!online && !blocked ? '原址重试' : undefined}
       name={node.name}
       tags={[
         {
@@ -264,6 +295,7 @@ function CodexHostCard({
       status={status}
       summary={[
         `连接地址　${address}`,
+        !live && node.observedAt ? '上次成功 ' + new Date(node.observedAt).toLocaleString() : '',
         hostname.length > 0 ? `主机名　${hostname.join(' · ')}` : '',
         node.sourceVersion ? `CodexHost v${node.sourceVersion}` : '',
       ]
@@ -272,7 +304,7 @@ function CodexHostCard({
       open={
         machineId
           ? {
-              disabled: !node.online,
+              disabled: !online,
               onOpen: () => {
                 useAppPageStore.getState().showWorkbench()
                 useWorkspaceOpenStore.getState().show('codexhost', { initialMachineId: machineId })
@@ -288,7 +320,24 @@ function CodexHostCard({
       }
       extraActions={extraActions}
       remove={node.capabilities.canRemove ? { onRemove } : null}
-      detail={node.detail ? { text: node.detail, bad: !node.online } : null}
+      detail={
+        retry
+          ? {
+              text:
+                '保留原项目，等待主机恢复。无需重新添加。' +
+                (schedule
+                  ? (schedule.limited ? '主机限流，' : '') +
+                    '下次尝试 ' +
+                    new Date(schedule.at).toLocaleTimeString()
+                  : ''),
+              bad: false,
+            }
+          : live && blocked
+            ? { text: '已停止重连，请核对主机身份与登录链接。', bad: true }
+            : !live && node.detail
+              ? { text: node.detail, bad: !node.online }
+              : null
+      }
       diagnostics={node.diagnostics}
     />
   )

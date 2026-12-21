@@ -195,7 +195,7 @@ try {
     await p.locator('[data-bot-list-button]').evaluate((el) => el === document.activeElement),
   )
   await account(s).click()
-  await dialog.getByText('远程设备与主机').click()
+  await dialog.getByRole('button', { name: 'CCLink', exact: true }).click()
   await p.getByText('连接 CCLink 远程服务', { exact: true }).waitFor()
   await account(s).click()
   await p.keyboard.press('Escape')

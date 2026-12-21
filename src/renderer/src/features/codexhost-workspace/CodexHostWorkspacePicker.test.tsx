@@ -212,7 +212,7 @@ describe('CodexHostWorkspacePicker', () => {
     expect(onOpened).toHaveBeenCalledTimes(1)
     expect(useAppPageStore.getState()).toMatchObject({
       page: 'settings',
-      settingsSection: 'remote-devices',
+      settingsSection: 'codexhost:' + AUTH_ID,
     })
   })
 

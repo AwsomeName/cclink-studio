@@ -56,6 +56,7 @@ const LINK_TEXT: Record<CodexHostLinkState, string> = {
   reconnecting: '重连中',
   offline: '离线',
   'auth-failed': '令牌失效',
+  'identity-mismatch': '身份不符',
 }
 
 const TURN_TEXT: Record<CodexHostTurnView['state'], string> = {
@@ -452,16 +453,20 @@ function CodexHostController({
         machineName +
         ' 的另一个程序里执行，内容会自动更新。结束后可以在这里继续。',
     })
-  if (link === 'auth-failed')
+  if (link === 'auth-failed' || link === 'identity-mismatch')
     notices.push({
       id: 'auth',
       tone: 'error',
-      title: machineName + ' 的登录凭据已失效。',
+      title:
+        link === 'identity-mismatch'
+          ? machineName + ' 的身份已变化，已停止连接。'
+          : machineName + ' 的登录凭据已失效。',
       actions: [
         {
           id: 'update',
-          label: '前往远程设备与主机更新连接 ↗',
-          onInvoke: () => useAppPageStore.getState().openSettings('remote-devices'),
+          label: '前往 CodexHost 更新连接 ↗',
+          onInvoke: () =>
+            useAppPageStore.getState().openSettings('codexhost:' + workspaceRef.endpointId),
         },
       ],
     })
@@ -469,7 +474,16 @@ function CodexHostController({
     notices.push({
       id: 'offline',
       tone: 'warning',
-      title: machineName + ' 的 CodexHost ' + LINK_TEXT[link] + '，当前仅只读查看',
+      title:
+        machineName + ' 的 CodexHost ' + LINK_TEXT[link] + '，仍在自动重试，当前仅读取已加载内容。',
+      actions: [
+        {
+          id: 'manage',
+          label: '排查连接 ↗',
+          onInvoke: () =>
+            useAppPageStore.getState().openSettings('codexhost:' + workspaceRef.endpointId),
+        },
+      ],
     })
   if (connected && entry?.data?.chatEnabled === false)
     notices.push({

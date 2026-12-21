@@ -147,7 +147,7 @@ export class CodexHostSessionStore {
     if (session) this.upsert({ ...session, updatedAt: Date.now() })
   }
 
-  /** After the machine was removed from 设置 → 远程设备与主机: forget its sessions and chat switch. */
+  /** After the machine was removed from 设置 → CodexHost: forget its sessions and chat switch. */
   forgetMachine(machineId: string, remoteIds: string[] = []): void {
     const file = this.load()
     this.loadNotes()

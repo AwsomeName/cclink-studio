@@ -248,6 +248,11 @@ export const createRemoteMessageQueueSlice: StateCreator<
       get().remoteQuestionControls[key]?.submitting ||
       !get().session.loggedIn ||
       get().realtime.state !== 'online' ||
+      (get().serversCheckedAt !== null &&
+        !get().servers.some((server) => server.id === queue.ref.endpointId)) ||
+      get().servers.some(
+        (server) => server.id === queue.ref.endpointId && server.status !== 'online',
+      ) ||
       !sameWorkspaceIdentity(target.ref, queue.ref)
     )
       return

@@ -4,6 +4,7 @@ import type { CclinkSetupCode } from '@shared/ipc/cclink'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../../components/common/floating-surface-registry'
 import { IconClose, IconMonitor, IconChevronRight } from '../../components/common/Icons'
+import { useLocalAgentId } from './cclink-agent-host-status'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { CclinkPhoneForm } from './CclinkPhoneForm'
@@ -11,15 +12,10 @@ import './cclink-pairing.css'
 
 interface PairingProps {
   onClose: () => void
-  onCodexHost?: () => void
   onBrowse: (serverId: string) => void
 }
 
-export function CclinkPairingDialog({
-  onClose,
-  onCodexHost,
-  onBrowse,
-}: PairingProps): React.ReactElement {
+export function CclinkPairingDialog({ onClose, onBrowse }: PairingProps): React.ReactElement {
   const dialog = useRef<HTMLDialogElement>(null)
   const session = useCclinkStore((s) => s.session)
   const online = useCclinkStore((s) => s.realtime.state === 'online')
@@ -48,30 +44,11 @@ export function CclinkPairingDialog({
       }}
     >
       <div className="cc-pair-line">
-        <h3>{onCodexHost ? '添加主机' : '添加 CCLink 主机'}</h3>
+        <h3>添加 CCLink 主机</h3>
         <button type="button" aria-label="关闭" onClick={onClose}>
           <IconClose size={15} />
         </button>
       </div>
-      {onCodexHost && (
-        <div className="cc-pair-tabs" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={false}
-            disabled={loading}
-            onClick={onCodexHost}
-          >
-            CodexHost
-          </button>
-          <button type="button" role="tab" aria-selected>
-            CCLink
-          </button>
-          <button type="button" role="tab" aria-selected={false} disabled>
-            SSH / frp
-          </button>
-        </div>
-      )}
       {!initialized ? (
         <p>正在检查 CCLink 远程服务…</p>
       ) : !service?.configured ? (
@@ -138,7 +115,10 @@ export function CclinkPairingDialog({
 }
 
 function ConnectedPairing({ onBrowse, onClose }: PairingProps): React.ReactElement {
-  const servers = useCclinkStore((s) => s.servers)
+  const localId = useLocalAgentId()
+  const savedServers = useCclinkStore((s) => s.servers)
+  const stale = useCclinkStore((s) => s.serversStale)
+  const servers = stale ? [] : savedServers
   const loading = useCclinkStore((s) => s.loading)
   const [ticket, setTicket] = useState<CclinkSetupCode | null>(null)
   const [baseline, setBaseline] = useState<Set<string> | null>(null)
@@ -251,10 +231,10 @@ function ConnectedPairing({ onBrowse, onClose }: PairingProps): React.ReactEleme
         </div>
         <button
           type="button"
-          disabled={disabled || server.status !== 'online'}
+          disabled={disabled || server.id === localId || server.status !== 'online'}
           onClick={() => onBrowse(server.id)}
         >
-          打开远程项目
+          {server.id === localId ? '这台电脑' : '打开远程项目'}
         </button>
       </div>
     )
@@ -299,7 +279,7 @@ function ConnectedPairing({ onBrowse, onClose }: PairingProps): React.ReactEleme
             </button>
           </div>
           <ol>
-            <li>在另一台 Mac 打开 Studio 的「设置 → 远程设备与主机」。</li>
+            <li>在另一台 Mac 打开 Studio 的「设置 → CCLink → 允许访问本机」。</li>
             <li>开启「允许电脑或手机远程使用这台电脑」，输入完整配对码。</li>
             <li>确认授权后，回到本机检查配对结果。</li>
           </ol>

@@ -586,6 +586,59 @@ describe('remote conversation message queue', () => {
     },
   )
 
+  it('reloads once when the only host returns after an empty list without queued messages', async () => {
+    const host = {
+      id: ref.endpointId,
+      hostname: 'mac',
+      name: 'mac',
+      os: 'darwin',
+      status: 'online' as const,
+      agentVersion: '1',
+      lastSeen: 1,
+      workspaces: [],
+    }
+    const listSessions = vi.fn(async () => [session()])
+    Object.assign(api, { listSessions })
+    useCclinkStore.setState({ servers: [host], serversCheckedAt: 1 })
+    useCclinkStore.setState({ servers: [], serversCheckedAt: 2 })
+    await settle()
+    expect(listSessions).not.toHaveBeenCalled()
+    useCclinkStore.setState({ servers: [host], serversCheckedAt: 3 })
+    useCclinkStore.setState({ servers: [host], serversCheckedAt: 4 })
+    await settle()
+    expect(listSessions).toHaveBeenCalledExactlyOnceWith(ref)
+    expect(api.sendAgentMessage).not.toHaveBeenCalled()
+  })
+
+  it('pauses only the affected Agent on restart even when the controller stays online', async () => {
+    const host = {
+      id: ref.endpointId,
+      hostname: 'mac',
+      name: 'mac',
+      os: 'darwin',
+      status: 'online' as const,
+      agentVersion: '1',
+      lastSeen: 1,
+      workspaces: [],
+    }
+    useCclinkStore.setState({ servers: [host] })
+    submit('one')
+    submit('two')
+    await settle()
+    useCclinkStore.setState({ servers: [{ ...host, status: 'offline' }] })
+    expect(queue().pauseReason).toContain('中断')
+    const listSessions = vi.fn(async () => [session()])
+    Object.assign(api, { listSessions })
+    useCclinkStore.setState({ servers: [{ ...host, id: 'other' }] })
+    expect(listSessions).not.toHaveBeenCalled()
+    useCclinkStore.setState({ servers: [host] })
+    await settle()
+    expect(listSessions).toHaveBeenCalledWith(ref)
+    expect(queue().awaitingCompletion).toBe(false)
+    expect(queue().pauseReason).toContain('中断')
+    expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
+  })
+
   it.each(['list', 'event'])(
     'reconciles a missed completion on reconnect via %s, preserving manual resume',
     async (source) => {

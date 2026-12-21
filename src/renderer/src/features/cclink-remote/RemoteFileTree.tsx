@@ -4,6 +4,7 @@ import {
   remoteDirectoryReader,
   useRemoteTreeLocation,
 } from './remote-tree-location'
+import { useRemoteRecovery } from './remote-recovery'
 import { openRemoteFile, REMOTE_TREE_REFRESH } from './remote-file-navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { FileTreeHeading } from '../../components/sidebar/file-tree-heading'
@@ -93,6 +94,7 @@ export function RemoteFileTree({
     }
   }, [loadRoot, workspaceRef])
 
+  useRemoteRecovery(workspaceRef, loadRoot)
   const reveal = useRemoteTreeLocation((s) => s.request)
   useEffect(() => {
     if (!root || !reveal || !sameRemoteWorkspace(reveal.ref, workspaceRef)) return

@@ -30,7 +30,6 @@ export function CodexHostConnectionDialog(props: {
   localCandidate: LocalCodexHostCandidate | null
   onUseLocalImport: () => void
   hasRemoteHost?: boolean
-  onCclink?: () => void
   onSaved: (board: ComputeSlotBoard, nodeId: string) => void
   onClose: () => void
 }): React.ReactElement {
@@ -429,25 +428,6 @@ export function CodexHostConnectionDialog(props: {
           {title}
           <span className="cs-muted cs-small"> 令牌具有整机访问权限，项目对话需单独开启</span>
         </h3>
-        {!updating && (
-          <div className="cs-tabs" role="tablist">
-            <button type="button" role="tab" aria-selected="true">
-              CodexHost
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected="false"
-              disabled={saving || !props.onCclink}
-              onClick={props.onCclink}
-            >
-              CCLink
-            </button>
-            <button type="button" role="tab" aria-selected="false" disabled title="下一切片提供">
-              SSH / frp
-            </button>
-          </div>
-        )}
         {updating && (
           <p className="cs-muted cs-small">
             当前地址：<code>{mode.host}</code>
@@ -463,7 +443,7 @@ export function CodexHostConnectionDialog(props: {
             <aside className="cs-pair-guide">
               <h4>另一台电脑 · 被控端</h4>
               <p>
-                打开另一台 Mac 的 Studio → 设置 → 远程设备与主机，在 CodexHost
+                打开另一台 Mac 的 Studio → 设置 → CodexHost → 允许访问本机，在 CodexHost
                 里开启远程访问，点「复制登录链接」。回到这里粘贴并测试连接。
               </p>
               <details>

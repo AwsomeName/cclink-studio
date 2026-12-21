@@ -251,7 +251,7 @@ try {
         await content.locator('.agent-mcp-form').waitFor()
         check(name + '-expanded', await measure(content, ':scope > *'))
       }
-      if (section === 'remote-devices') {
+      if (section === 'codexhost') {
         await content.getByRole('button', { name: '＋ 添加主机' }).click()
         const dialog = page.locator('.cs-connect-dialog')
         const fits = await dialog.evaluate((el) => {

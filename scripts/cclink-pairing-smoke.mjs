@@ -127,7 +127,7 @@ try {
       import {createRoot} from 'react-dom/client'
       import {RemoteDevicesSection} from './components/settings/RemoteDevicesSection'
       import {WorkspaceOpenSurface} from './features/workspace-open/WorkspaceOpenSurface'
-      createRoot(document.getElementById('root')).render(<><RemoteDevicesSection onOpenQuota={()=>{}}/><WorkspaceOpenSurface anchorRef={{current:null}}/></>)
+      createRoot(document.getElementById('root')).render(<><RemoteDevicesSection service="cclink" onOpenQuota={()=>{}}/><WorkspaceOpenSurface anchorRef={{current:null}}/></>)
     `,
     },
   })
@@ -154,6 +154,7 @@ try {
   await p.waitForLoadState()
   const preloadError = await app.evaluate(() => globalThis.preloadError)
   if (preloadError) throw new Error(preloadError)
+  await p.getByRole('button', { name: '允许访问本机', exact: true }).click()
   await p.getByRole('button', { name: '输入配对码', exact: true }).click()
   await p.getByLabel('配对码', { exact: true }).fill('CC-RETRY@demo')
   await p.getByRole('button', { name: '确认配对并授权' }).click()
@@ -173,12 +174,9 @@ try {
   await p.getByRole('button', { name: '输入配对码', exact: true }).click()
   assert.equal(await p.getByLabel('配对码', { exact: true }).inputValue(), '')
   const d = p.locator('dialog.cc-pair')
-  await p.getByRole('button', { name: '＋ 添加主机', exact: true }).click()
-  await p.getByRole('tab', { name: 'CCLink' }).click()
-  await d.getByLabel('手机号').waitFor()
-  await d.getByRole('tab', { name: 'CodexHost' }).click()
-  await p.keyboard.press('Escape')
-  await p.getByRole('button', { name: '＋ 添加 CCLink 主机', exact: true }).click()
+  await p.getByRole('button', { name: '我连接的主机', exact: true }).click()
+  await p.getByRole('button', { name: '＋ 配对新主机', exact: true }).click()
+  assert.equal(await d.getByRole('tab').count(), 0)
   await d.getByLabel('手机号').fill('13800000001')
   await d.getByText('获取验证码').click()
   await d.getByText(/秒后重发/).waitFor()

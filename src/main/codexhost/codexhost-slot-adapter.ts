@@ -96,12 +96,27 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     if (!connection) return null
     const client = new CodexHostClient({
       origin: connection.origin,
+      remoteNodeId: connection.remoteNodeId,
       token: connection.token,
       fetchImpl: this.fetchImpl,
     })
     const snapshot = await probeCodexHost(client, { signal: options.signal, now: this.now })
+    if (options.signal.aborted) {
+      if (options.signal.reason?.name !== 'TimeoutError') return null
+      return failedNode(
+        describe({ ...connection, originKind: parseCodexHostOrigin(connection.origin).kind }),
+        this.source,
+        'timeout',
+        'TIMEOUT',
+        'CodexHost 额度探测超时',
+        this.now(),
+      )
+    }
+    const latest = this.store.get(connection.id)
+    if (!latest || latest.origin !== connection.origin || latest.token !== connection.token)
+      return null
     const remoteNodeId = snapshot.machine?.nodeId
-    if (remoteNodeId && connection.remoteNodeId !== remoteNodeId) {
+    if (remoteNodeId && !latest.remoteNodeId && !options.signal.aborted) {
       try {
         this.store.setRemoteNodeId(connection.id, remoteNodeId)
       } catch {

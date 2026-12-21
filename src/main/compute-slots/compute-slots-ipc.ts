@@ -1,4 +1,4 @@
-import { clipboard, type BrowserWindow } from 'electron'
+import { app, clipboard, type BrowserWindow } from 'electron'
 import type {
   CodexHostConnectionInput,
   VerifiedCodexHostManifest,
@@ -16,6 +16,7 @@ export function registerComputeSlotsIpc(
   getService: () => ComputeSlotService | null,
   guard: TrustedRendererGuard,
   mainWindow?: BrowserWindow | null,
+  retryConnection?: (machineId: string) => void,
 ): void {
   const service = getService()
   if (service && mainWindow) {
@@ -47,7 +48,11 @@ export function registerComputeSlotsIpc(
     result((service) => service.getBoard()),
   )
   registerTrustedIpcContract(computeSlotsIpc.refresh, guard, (_event, input) =>
-    result((service) => service.refresh(input.nodeId, input.scope)),
+    result((service) => {
+      if (input.nodeId?.startsWith('codexhost:'))
+        retryConnection?.(input.nodeId.slice('codexhost:'.length))
+      return service.refresh(input.nodeId, input.scope)
+    }),
   )
   registerTrustedIpcContract(computeSlotsIpc.cancel, guard, (_event, input) =>
     result(async (service) => {
@@ -212,6 +217,9 @@ export function registerComputeSlotsIpc(
   )
   registerTrustedIpcContract(computeSlotsIpc.removeNode, guard, (_event, input) =>
     result((service) => service.removeNode(input.nodeId)),
+  )
+  registerTrustedIpcContract(computeSlotsIpc.loginStartup, guard, (event, input) =>
+    result((service) => service.loginStartup.run(input, app, () => guard.isTrusted(event))),
   )
   registerTrustedIpcContract(computeSlotsIpc.localAccess, guard, (event, input) =>
     result((service) =>

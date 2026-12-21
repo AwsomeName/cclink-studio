@@ -124,6 +124,11 @@ export function RemoteAgentController({
   const selectedSessionId = useCclinkStore((state) => state.selectedSessionId)
   const loading = useCclinkStore((state) => state.loading)
   const error = useCclinkStore((state) => state.error)
+  const hostPresence = useCclinkStore(
+    (state) =>
+      state.servers.find((s) => s.id === workspaceRef.endpointId)?.status ??
+      (state.serversCheckedAt ? 'missing' : undefined),
+  )
   const realtimeState = useCclinkStore((state) => state.realtime.state)
   const connectRealtime = useCclinkStore((state) => state.connectRealtime)
   const selectSession = useCclinkStore((state) => state.selectSession)
@@ -200,6 +205,14 @@ export function RemoteAgentController({
     let cancelled = false
     setStatusError(null)
     setRemoteStatus(null)
+    if (realtimeState === 'online' && hostPresence && hostPresence !== 'online') {
+      setStatusError(
+        hostPresence === 'missing'
+          ? '请在 CCLink 设置中核对主机配对。'
+          : '等待原主机上线，恢复后将重新核对会话。',
+      )
+      return
+    }
     void (async () => {
       try {
         const connected = await connectRealtime()
@@ -221,6 +234,7 @@ export function RemoteAgentController({
     }
   }, [
     connectRealtime,
+    hostPresence,
     workspaceRef.endpointId,
     workspaceRef.path,
     workspaceRef.workspaceId,

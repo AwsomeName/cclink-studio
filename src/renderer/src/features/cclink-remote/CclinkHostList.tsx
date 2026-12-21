@@ -1,3 +1,4 @@
+import { watchCclinkHosts } from './remote-recovery'
 import { useEffect, useState } from 'react'
 import type { CclinkServer } from '@shared/cclink'
 import { HostCard } from '../../components/settings/HostCard'
@@ -6,7 +7,7 @@ import type { Tone } from '../../components/settings/compute-slots/compute-slots
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useCclinkStore } from '../../stores'
 import { useWorkspaceOpenStore } from '../workspace-open/workspace-open-store'
-import { useAgentHostStatus, useAgentHostStatusStore } from './cclink-agent-host-status'
+import { useLocalAgentId, useAgentHostStatusStore } from './cclink-agent-host-status'
 
 const STATUS: Record<CclinkServer['status'], { label: string; tone: Tone }> = {
   online: { label: '在线', tone: 'ok' },
@@ -38,13 +39,16 @@ export function duplicateNames(servers: CclinkServer[]): Set<string> {
 }
 
 /**
- * 设置 → 远程设备与主机 → CCLink: the hosts this account can control, as shared host cards.
+ * 设置 → CCLink → 我连接的主机: the hosts this account can control, as shared host cards.
  * The list and presence stay with the CCLink service; “这台电脑” comes from the local Agent's id.
  */
 export function CclinkHostList(): React.ReactElement {
+  useEffect(watchCclinkHosts, [])
+  const stale = useCclinkStore((s) => s.serversStale)
+  const lastCheck = useCclinkStore((s) => s.serversCheckedAt)
   const servers = useCclinkStore((state) => state.servers)
   const realtimeOnline = useCclinkStore((state) => state.realtime.state === 'online')
-  const agentHost = useAgentHostStatus()
+  const thisId = useLocalAgentId()
   const [checking, setChecking] = useState(false)
   const [removing, setRemoving] = useState<{ server: CclinkServer; thisMachine: boolean } | null>(
     null,
@@ -52,12 +56,9 @@ export function CclinkHostList(): React.ReactElement {
   const [removeBusy, setRemoveBusy] = useState(false)
   const [removeError, setRemoveError] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (agentHost?.version && !agentHost.agentId) void useAgentHostStatusStore.getState().identify()
-  }, [agentHost?.version, agentHost?.agentId])
-
   const check = async (): Promise<void> => {
     setChecking(true)
+    setRemoveError(null)
     try {
       await Promise.all([
         useCclinkStore.getState().refreshServers(),
@@ -74,7 +75,9 @@ export function CclinkHostList(): React.ReactElement {
     try {
       await window.cclinkStudio.cclink.unpairServer(serverId)
       setRemoving(null)
-      await useCclinkStore.getState().refreshServers()
+      const result = await useCclinkStore.getState().refreshServers()
+      if (!result || result.some((s) => s.id === serverId))
+        setRemoveError('解绑结果待核实，请刷新状态。')
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error)
       setRemoveError(text.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
@@ -83,7 +86,6 @@ export function CclinkHostList(): React.ReactElement {
     }
   }
 
-  const thisId = agentHost?.agentId ?? null
   const duplicates = duplicateNames(servers)
   const remote = servers.filter((server) => server.id !== thisId)
   const local = servers.find((server) => server.id === thisId) ?? null
@@ -97,13 +99,21 @@ export function CclinkHostList(): React.ReactElement {
         : { label: 'CCLink', className: 'cs-source-codexhost' },
     ]
     if (duplicate) tags.push({ label: `同名 · ID ${idSuffix(server.id)}`, className: '' })
-    const status = STATUS[server.status]
+    const status = stale ? { label: '待核实', tone: 'muted' as const } : STATUS[server.status]
     return (
       <HostCard
+        transport="cclink"
+        machineId={server.id}
+        guidance={
+          thisMachine
+            ? '本机托管由「允许访问本机」管理。'
+            : '主机重启后请确认已登录系统，并启动 Studio 托管或自行管理的 Agent。配对保留时无需重新发码。'
+        }
+        checkLabel="刷新状态"
         key={server.id}
         name={server.name}
         tags={tags}
-        status={seen ? { ...status, label: `${status.label} · ${seen}` } : status}
+        status={seen && !stale ? { ...status, label: `${status.label} · ${seen}` } : status}
         summary={[
           server.hostname !== server.name ? `主机名　${server.hostname}` : '',
           server.os ? `系统　${server.os}` : '',
@@ -112,7 +122,7 @@ export function CclinkHostList(): React.ReactElement {
           .filter(Boolean)
           .join('　·　')}
         open={{
-          disabled: thisMachine || server.status !== 'online' || !realtimeOnline,
+          disabled: stale || thisMachine || server.status !== 'online' || !realtimeOnline,
           title: thisMachine
             ? '这是这台电脑，本地项目请直接在工作区打开'
             : server.status !== 'online'
@@ -128,18 +138,31 @@ export function CclinkHostList(): React.ReactElement {
         busy={checking}
         onCheck={() => void check()}
         rename={{ unavailable: RENAME_UNAVAILABLE }}
-        remove={{
-          onRemove: () => {
-            setRemoveError(null)
-            setRemoving({ server, thisMachine })
-          },
-        }}
+        remove={
+          stale
+            ? { unavailable: '请先刷新主机列表' }
+            : {
+                onRemove: () => {
+                  setRemoveError(null)
+                  setRemoving({ server, thisMachine })
+                },
+              }
+        }
       />
     )
   }
 
   return (
     <div className="compute-slots cc-host-list">
+      {stale && (
+        <p className="cs-banner" role="status">
+          未能核实最新主机列表。{lastCheck && '上次核对 ' + new Date(lastCheck).toLocaleString()}{' '}
+          <button disabled={checking} onClick={() => void check()}>
+            重新检查
+          </button>
+        </p>
+      )}
+      {!removing && removeError && <p role="alert">{removeError}</p>}
       {duplicates.size > 0 && (
         <p className="cs-banner" role="status">
           发现同名主机：{[...duplicates].join('、')}。请按 ID 尾码和最后在线时间核对，
@@ -147,7 +170,7 @@ export function CclinkHostList(): React.ReactElement {
         </p>
       )}
       {remote.map((server) => card(server, false))}
-      {servers.length === 0 && <p className="cs-muted">暂无已配对主机</p>}
+      {!stale && servers.length === 0 && <p className="cs-muted">暂无已配对主机</p>}
       {local && (
         <>
           <div className="cs-muted cs-small cc-host-list-local">

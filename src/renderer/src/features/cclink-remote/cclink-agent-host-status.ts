@@ -43,6 +43,14 @@ export const useAgentHostStatusStore = create<AgentHostStatusState>((set, get) =
 let subscribers = 0
 let timer: ReturnType<typeof setInterval> | null = null
 
+export function useLocalAgentId(): string | null {
+  const host = useAgentHostStatus()
+  useEffect(() => {
+    if (host?.version && !host.agentId) void useAgentHostStatusStore.getState().identify()
+  }, [host?.version, host?.agentId])
+  return host?.agentId ?? null
+}
+
 export function useAgentHostStatus(): CclinkAgentHostStatus | null {
   useEffect(() => {
     subscribers += 1

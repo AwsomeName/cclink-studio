@@ -33,6 +33,7 @@ import type { TransientImageAttachment } from '../../shared/image-attachment'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import {
   CodexHostClient,
+  CodexHostIdentityError,
   CodexHostError,
   record,
   text,
@@ -79,6 +80,7 @@ export interface CodexHostSessionServiceOptions {
   userDataPath?: string
   emit: (event: CodexHostSessionChangedEvent) => void
   createClient?: (connection: CodexHostConnection) => CodexHostClient
+  invalidateFileAccess?: (machineId: string) => void
   networkOnline?: () => boolean
   now?: () => number
 }
@@ -88,6 +90,9 @@ interface MachineLink {
   state: CodexHostLinkState
   controller: AbortController
   cursor?: CodexHostEventCursor
+  retryNow?: () => void
+  retryAt?: number
+  rateLimited?: boolean
   offlineTimer?: ReturnType<typeof setTimeout>
   timer?: ReturnType<typeof setTimeout>
 }
@@ -159,16 +164,16 @@ export class CodexHostSessionService {
   private disposed = false
 
   constructor(private readonly options: CodexHostSessionServiceOptions) {
-    this.createClient =
-      options.createClient ??
-      ((connection) => new CodexHostClient({ origin: connection.origin, token: connection.token }))
+    this.createClient = options.createClient ?? ((connection) => new CodexHostClient(connection))
     this.now = options.now ?? Date.now
     this.directory = new CodexHostThreadDirectory({
       userDataPath: options.userDataPath,
       now: this.now,
       client: (machineId) => this.createClient(this.connection(machineId)),
       reachable: (machineId) =>
-        !['offline', 'auth-failed'].includes(this.links.get(machineId)?.state ?? 'idle'),
+        !['offline', 'identity-mismatch', 'auth-failed'].includes(
+          this.links.get(machineId)?.state ?? 'idle',
+        ),
       changed: (machineId, sessionIds) =>
         options.emit({
           machineId,
@@ -385,6 +390,11 @@ export class CodexHostSessionService {
     const link = this.links.get(machineId)
     if (!link) return
     this.stopLink(machineId, link)
+    if (!this.options.connections.get(machineId)) {
+      // Removal uses the same notification as replacement. The old project may still be open.
+      this.options.emit({ machineId, link: 'idle', sessionIds: [] })
+      return
+    }
     this.startLink(machineId)
   }
 
@@ -1447,6 +1457,7 @@ export class CodexHostSessionService {
           link &&
           current?.token === connection.token &&
           current.origin === connection.origin &&
+          link.state !== 'identity-mismatch' &&
           link.state !== 'auth-failed'
         ) {
           link.controller.abort()
@@ -1482,11 +1493,13 @@ export class CodexHostSessionService {
   }
 
   private connection(machineId: string): CodexHostConnection {
+    if (this.links.get(machineId)?.state === 'identity-mismatch')
+      throw new CodexHostSessionError('FAILED', '主机身份不符，请核对连接')
     const connection = this.options.connections.get(machineId)
     if (!connection)
       throw new CodexHostSessionError(
         'NOT_FOUND',
-        '这台电脑的连接已移除，请到「设置 → 远程设备与主机」重新添加',
+        '这台电脑的连接已移除，请到「设置 → CodexHost」重新添加',
       )
     return connection
   }
@@ -1525,6 +1538,19 @@ export class CodexHostSessionService {
 
   // ---- change notifications (§7) ----
 
+  checkAccess(machineId: string): void {
+    const link = this.links.get(machineId)
+    if (link?.state === 'identity-mismatch') throw new CodexHostIdentityError()
+    if (link?.state === 'auth-failed') throw new CodexHostError('auth', '令牌失效，请更新登录链接')
+    if (link?.rateLimited && link.retryAt && link.retryAt > Date.now())
+      throw new CodexHostError('rate-limited', '主机正在限流，请等候自动重试。')
+  }
+
+  retryConnection(machineId: string): void {
+    this.checkAccess(machineId)
+    this.links.get(machineId)?.retryNow?.()
+  }
+
   private startLink(machineId: string): void {
     const link: MachineLink = { retries: 0, state: 'idle', controller: new AbortController() }
     this.links.set(machineId, link)
@@ -1548,6 +1574,7 @@ export class CodexHostSessionService {
         this.stopLink(machineId, link)
         return
       }
+      let rateWait = 0
       const attempt = new AbortController()
       const abortAttempt = () => attempt.abort()
       link.controller.signal.addEventListener('abort', abortAttempt, { once: true })
@@ -1562,11 +1589,22 @@ export class CodexHostSessionService {
         const stream = await this.createClient(connection)
           .openEvents(link.cursor, attempt.signal)
           .finally(() => clearTimeout(connecting))
+        if (attempt.signal.aborted || this.links.get(machineId) !== link) {
+          await stream.cancel().catch(() => {})
+          attempt.signal.throwIfAborted()
+          return
+        }
         await this.consume(machineId, link, stream, attempt, () => {
           backoff = 1000
         })
       } catch (error) {
         if (this.links.get(machineId) !== link || link.controller.signal.aborted) return
+        if (error instanceof CodexHostIdentityError) {
+          this.setLinkState(machineId, link, 'identity-mismatch', 'all')
+          return
+        }
+        if (error instanceof CodexHostError && error.code === 'rate-limited')
+          rateWait = (error.detail.retryAfterSec ?? 60) * 1000
         if (
           error instanceof CodexHostError &&
           (error.code === 'auth' || error.code === 'local-token-rejected')
@@ -1580,18 +1618,26 @@ export class CodexHostSessionService {
         link.controller.signal.removeEventListener('abort', abortAttempt)
       }
       if (link.controller.signal.aborted || this.links.get(machineId) !== link) return
+      const delay = Math.max(backoff, rateWait)
+      link.retryAt = Date.now() + delay
+      link.rateLimited = rateWait > 0
       if (link.state !== 'offline' && link.state !== 'reconnecting') {
         this.setLinkState(machineId, link, 'reconnecting', [])
         link.offlineTimer = setTimeout(() => {
           if (link.state === 'reconnecting') this.setLinkState(machineId, link, 'offline', [])
         }, OFFLINE_AFTER_MS)
-      }
+      } else this.setLinkState(machineId, link, link.state, [])
       await new Promise<void>((resolve) => {
         const done = () => {
+          clearTimeout(link.timer)
+          link.retryNow = undefined
+          link.retryAt = undefined
+          link.rateLimited = false
           link.controller.signal.removeEventListener('abort', done)
           resolve()
         }
-        link.timer = setTimeout(done, backoff)
+        if (!rateWait) link.retryNow = done
+        link.timer = setTimeout(done, delay)
         link.controller.signal.addEventListener('abort', done, { once: true })
       })
       link.retries++
@@ -1607,13 +1653,15 @@ export class CodexHostSessionService {
     onOnline: () => void,
   ): Promise<void> {
     const reader = stream.getReader()
+    const cancel = () => void reader.cancel().catch(() => {})
+    attempt.signal.addEventListener('abort', cancel, { once: true })
     const decoder = new TextDecoder()
     let buffer = ''
     let idle = setTimeout(() => attempt.abort(), STREAM_IDLE_MS)
     try {
       for (;;) {
         const { value, done } = await reader.read()
-        if (done) return
+        if (done || attempt.signal.aborted || this.links.get(machineId) !== link) return
         clearTimeout(idle)
         idle = setTimeout(() => attempt.abort(), STREAM_IDLE_MS)
         buffer += decoder.decode(value, { stream: true })
@@ -1627,7 +1675,8 @@ export class CodexHostSessionService {
       }
     } finally {
       clearTimeout(idle)
-      reader.cancel().catch(() => {})
+      attempt.signal.removeEventListener('abort', cancel)
+      cancel()
     }
   }
 
@@ -1647,16 +1696,24 @@ export class CodexHostSessionService {
     const epoch = text(cursor['epoch'])
     const sequence = typeof cursor['sequence'] === 'number' ? cursor['sequence'] : undefined
     if (event['type'] === 'hello') {
-      if (link.state !== 'online' || event['reset'] === true) {
+      const reset = event['reset'] === true || (link.cursor && link.cursor.epoch !== epoch)
+      const refreshFiles = Boolean(reset || (link.state !== 'online' && link.retries > 0))
+      if (reset || link.state !== 'online') {
+        if (refreshFiles) this.options.invalidateFileAccess?.(machineId)
         for (const [id, runtime] of this.runtimes)
           if (runtime.history && this.machineOf(id) === machineId) runtime.history = undefined
       }
       onOnline()
-      const reset = event['reset'] === true || (link.cursor && link.cursor.epoch !== epoch)
       // hello's cursor is the end of a replay: keep the old one until the replay was handled.
       if ((reset || !link.cursor) && epoch && sequence !== undefined)
         link.cursor = { epoch, sequence }
-      this.setLinkState(machineId, link, 'online', reset || link.state !== 'online' ? 'all' : [])
+      this.setLinkState(
+        machineId,
+        link,
+        'online',
+        reset || link.state !== 'online' ? 'all' : [],
+        refreshFiles,
+      )
       for (const [id, runtime] of this.runtimes)
         if (runtime.automaticTurn?.machineId === machineId) this.scheduleApprovalRead(id)
       return
@@ -1679,14 +1736,25 @@ export class CodexHostSessionService {
     link: MachineLink,
     state: CodexHostLinkState,
     sessionIds: string[] | 'all',
+    refreshFiles = false,
   ): void {
     const changed = link.state !== state
     link.state = state
+    if (changed && (state === 'identity-mismatch' || state === 'auth-failed')) {
+      this.options.invalidateFileAccess?.(machineId)
+      this.permissionsChanged(machineId)
+    }
     if (changed && state === 'online') this.directory.resume(machineId)
     else if (changed) this.directory.pause(machineId)
     if (state !== 'reconnecting') clearTimeout(link.offlineTimer)
-    if (changed || sessionIds === 'all' || sessionIds.length) {
-      this.options.emit({ machineId, link: state, sessionIds })
+    if (changed || sessionIds === 'all' || sessionIds.length || link.retryAt) {
+      this.options.emit({
+        machineId,
+        link: state,
+        sessionIds,
+        ...(refreshFiles ? { refreshFiles: true } : {}),
+        ...(link.retryAt ? { retryAt: link.retryAt, rateLimited: link.rateLimited } : {}),
+      })
     }
   }
 }
@@ -1773,7 +1841,7 @@ function heldElsewhere(message: string | undefined): boolean {
 const busyElsewhere = () =>
   new CodexHostSessionError(
     'BUSY_ELSEWHERE',
-    '这个会话正在那台电脑的另一个程序里打开。请在那一端切换会话或退出，约 1 分钟后再发送。若要两端接续，可在那台 Mac 的 Studio「设置 → 远程设备与主机 → 本机 Codex」中用 CodexHost 打开。',
+    '这个会话正在那台电脑的另一个程序里打开。请在那一端切换会话或退出，约 1 分钟后再发送。若要两端接续，可在那台 Mac 的 Studio「设置 → CodexHost → 允许访问本机 → 本机 Codex」中用 CodexHost 打开。',
   )
 
 /**

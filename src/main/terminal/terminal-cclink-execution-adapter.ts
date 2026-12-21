@@ -34,6 +34,7 @@ interface RemotePtySession {
   keepaliveTimer: NodeJS.Timeout | null
   attachPromise: Promise<void> | null
   attachRetryTimer: NodeJS.Timeout | null
+  hostOffline?: boolean
   attachAttempts: number
   replayGapNotified: boolean
 }
@@ -52,6 +53,25 @@ export class CclinkTerminalExecutionAdapter implements TerminalExecutionAdapter 
     this.realtimeOnline = service.getRealtimeStatus().state === 'online'
     client.onProtocolEvent((event) => this.handleEvent(event.serverId, event.message))
     service.onStatus((status) => this.handleConnectionStatus(status.state === 'online'))
+    service.onServerPresence((serverId, online) => {
+      for (const session of this.sessions.values()) {
+        if (session.serverId !== serverId) continue
+        session.hostOffline = !online
+        if (online) this.scheduleAttach(session)
+        else {
+          this.stopKeepalive(session)
+          if (session.attachRetryTimer) clearTimeout(session.attachRetryTimer)
+          session.attachRetryTimer = null
+          this.emit({
+            kind: 'output',
+            sessionId: session.localSessionId,
+            stream: 'stderr',
+            timestamp: Date.now(),
+            data: '\r\n[主机离线，等待恢复后核对原终端]\r\n',
+          })
+        }
+      }
+    })
   }
 
   async start(input: TerminalStartInput): Promise<TerminalStartResult> {
@@ -179,6 +199,7 @@ export class CclinkTerminalExecutionAdapter implements TerminalExecutionAdapter 
 
   async write(input: TerminalWriteInput): Promise<void> {
     const session = this.requireSession(input.sessionId)
+    if (session.hostOffline) throw terminalError('TERMINAL_OFFLINE', '主机离线，输入未发送', true)
     if (input.data === '\u0003') {
       await this.operation(session, 'terminal_pty_interrupt', 'terminal_pty_interrupt_response')
       return
@@ -358,6 +379,7 @@ export class CclinkTerminalExecutionAdapter implements TerminalExecutionAdapter 
   private scheduleAttach(session: RemotePtySession): void {
     if (
       !this.realtimeOnline ||
+      session.hostOffline ||
       session.attachPromise ||
       session.attachRetryTimer ||
       session.keepaliveTimer ||
@@ -381,6 +403,7 @@ export class CclinkTerminalExecutionAdapter implements TerminalExecutionAdapter 
         ['terminal_pty_attach_response'],
         20_000,
       )) as CclinkTerminalPtyResponseMessage
+      if (retryOnFailure && session.hostOffline) return
       assertAttach(session, response)
       if (!this.sessions.has(session.localSessionId)) return
       if (response.replay_truncated) {
@@ -415,6 +438,7 @@ export class CclinkTerminalExecutionAdapter implements TerminalExecutionAdapter 
       if (!retryOnFailure) {
         throw terminalError('TERMINAL_ATTACH_FAILED', message, true)
       }
+      if (session.hostOffline) return
       session.attachAttempts += 1
       const code = terminalExecutionErrorCode(error)
       if (isTerminalAttachFinalError(code)) {

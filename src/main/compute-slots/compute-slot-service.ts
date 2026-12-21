@@ -1,3 +1,4 @@
+import { LoginStartup } from './login-startup'
 import { CodexHostAccess } from '../codexhost/codexhost-access'
 import { CodexHostDesktop } from '../codexhost/codexhost-desktop'
 import type {
@@ -49,6 +50,7 @@ interface InFlight {
  * only an explicit refresh reaches the network or starts a child process.
  */
 export class ComputeSlotService {
+  readonly loginStartup = new LoginStartup()
   readonly localAccess = new CodexHostAccess()
   readonly localDesktop = new CodexHostDesktop()
   private readonly cache = new Map<string, ComputeSlotNode>()
@@ -211,11 +213,21 @@ export class ComputeSlotService {
     const timer = setTimeout(() => controller.abort(), NODE_TIMEOUT_MS)
     try {
       const nodeId = await adapter.importLocal(ready, controller.signal)
+      await this.invalidateProbe(nodeId)
       this.emitChanged()
       return await this.refresh(nodeId)
     } finally {
       clearTimeout(timer)
     }
+  }
+
+  private async invalidateProbe(nodeId: string) {
+    const pending = this.inFlight.get(nodeId)
+    if (pending) {
+      pending.controller.abort()
+      await pending.promise
+    }
+    this.cache.delete(nodeId)
   }
 
   cancel(nodeId?: string): void {
@@ -264,7 +276,7 @@ export class ComputeSlotService {
       clearTimeout(timer)
     }
     if (result.status !== 'saved') return result
-    this.cache.delete(result.nodeId)
+    await this.invalidateProbe(result.nodeId)
     this.emitChanged()
     // First probe right after saving; failures stay on the node.
     return { status: 'saved', nodeId: result.nodeId, board: await this.refresh(result.nodeId) }
@@ -288,6 +300,7 @@ export class ComputeSlotService {
 
   async dispose(): Promise<void> {
     this.unsubscribeObserved?.()
+    this.loginStartup.dispose()
     this.localAccess.dispose()
     this.localDesktop.dispose()
     this.disposed = true

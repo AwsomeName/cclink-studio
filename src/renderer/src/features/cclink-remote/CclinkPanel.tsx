@@ -1,5 +1,6 @@
 import { CclinkPairingDialog } from './CclinkPairingDialog'
 import { CclinkPhoneForm } from './CclinkPhoneForm'
+import { useLocalAgentId } from './cclink-agent-host-status'
 import { CclinkHostList } from './CclinkHostList'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CclinkServer, CclinkTreeNode } from '@shared/cclink'
@@ -31,7 +32,11 @@ export function CclinkWorkspacePicker({
 }): React.ReactElement {
   const state = useCclinkStore()
   const [selection, setSelection] = useState<string | null>(initialServerId)
-  const selectedServer = state.servers.find((s) => s.id === selection && s.status === 'online')
+  const localId = useLocalAgentId()
+  const selectedServer =
+    selection !== localId &&
+    !state.serversStale &&
+    state.servers.find((s) => s.id === selection && s.status === 'online')
   const [confirmConnection, setConfirmConnection] = useState(false)
   const [adding, setAdding] = useState(false)
   const addHost = !configuration && (
@@ -125,7 +130,13 @@ export function CclinkWorkspacePicker({
       <div className="rd-row rd-account">
         <strong>CCLink 账号</strong>
         <span className="rd-grow">
-          {state.session.accountOnly ? '已登录，远程服务未连接' : '远程连接未启动'}
+          {state.session.accountOnly ? '已登录，远程服务未连接' : '控制端未连接，请先恢复远程服务'}
+          {!state.session.accountOnly && state.serversCheckedAt && (
+            <p>
+              上次核对 {new Date(state.serversCheckedAt).toLocaleString()} · {state.servers.length}{' '}
+              台主机，当前状态待核实。
+            </p>
+          )}
         </span>
         <button
           type="button"
@@ -189,24 +200,29 @@ export function CclinkWorkspacePicker({
           {addHost}
           {state.error && <div className="cclink-inline-notice error">{state.error}</div>}
           <div className="cclink-server-list">
-            {state.servers.map((server) => (
-              <button
-                key={server.id}
-                type="button"
-                disabled={server.status !== 'online'}
-                onClick={() => setSelection(server.id)}
-              >
-                <span className={`cclink-status-dot ${server.status}`} />
-                <span>
-                  <strong>{server.name}</strong>
-                  <small>
-                    {server.hostname} · {server.status === 'online' ? '在线' : '离线'}
-                  </small>
-                </span>
-                <IconChevronRight size={13} />
-              </button>
-            ))}
-            {!state.error && state.servers.length === 0 && (
+            {state.serversStale && <p role="status">未能刷新主机，请重新检查。</p>}
+            {!state.serversStale &&
+              state.servers.map((server) => (
+                <button
+                  key={server.id}
+                  type="button"
+                  disabled={server.id === localId || server.status !== 'online'}
+                  onClick={() => setSelection(server.id)}
+                >
+                  <span className={`cclink-status-dot ${server.status}`} />
+                  <span>
+                    <strong>
+                      {server.name}
+                      {server.id === localId && ' · 这台电脑'}
+                    </strong>
+                    <small>
+                      {server.hostname} · {server.status === 'online' ? '在线' : '离线'}
+                    </small>
+                  </span>
+                  <IconChevronRight size={13} />
+                </button>
+              ))}
+            {!state.error && !state.serversStale && state.servers.length === 0 && (
               <div className="cclink-panel-state">暂无已配对设备</div>
             )}
           </div>

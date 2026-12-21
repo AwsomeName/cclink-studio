@@ -232,7 +232,7 @@ export function StudioPairingPanel({
                         ? '请核对两边的电脑名称和核对词。'
                         : mode === 'invite'
                           ? '在另一台电脑的 Studio 里点「连接电脑」。'
-                          : '请在对方的「远程设备与主机」点「显示配对码」。'}
+                          : '请在对方的「局域网目录共享」点「显示配对码」。'}
                   </p>
                 </div>
               </div>

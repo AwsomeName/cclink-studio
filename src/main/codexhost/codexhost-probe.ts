@@ -313,6 +313,8 @@ function validResetTime(value: unknown): string | null {
 function isFatal(code: string): boolean {
   return (
     code === 'auth' ||
+    code === 'rate-limited' ||
+    code === 'local-token-rejected' ||
     code === 'unreachable' ||
     code === 'timeout' ||
     code === 'incompatible' ||

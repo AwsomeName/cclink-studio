@@ -5,6 +5,7 @@ import type { AgentConversationConfiguration, AgentSkillRef } from '@shared/agen
 import { DEFAULT_AGENT_RUNTIME_BINDING, type AgentRuntimeBinding } from '@shared/agent-runtime'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { installConversationMessageQueue } from '../features/agent-conversations/conversation-message-queue'
+import { watchOpenRemoteProjects } from '../features/cclink-remote/remote-recovery'
 import { installRemoteMessageQueue } from '../features/cclink-remote/remote-message-queue'
 
 export function collectRestorableAgentSessions(
@@ -52,8 +53,10 @@ export function useAgentConversationRestore(enabled: boolean): void {
     if (!enabled) return
     const disposeLocal = installConversationMessageQueue()
     const disposeRemote = installRemoteMessageQueue()
+    const stopRecovery = watchOpenRemoteProjects()
     return () => {
       disposeLocal()
+      stopRecovery()
       disposeRemote()
     }
   }, [enabled])

@@ -253,7 +253,7 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
       {copyFailure && <p role="alert">未能核实局域网链接，请刷新状态后重试。</p>}
       {copied && (
         <p className="rd-success" role="status">
-          已复制。请在另一台 Mac 打开「设置 → 远程设备与主机 → 添加主机」，粘贴并测试连接。
+          已复制。请在另一台 Mac 打开「设置 → CodexHost → 添加主机」，粘贴并测试连接。
         </p>
       )}
       {dialog && (
