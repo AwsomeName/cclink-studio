@@ -102,7 +102,7 @@ try {
     '更多',
   ])
   const bounds = await bar.boundingBox()
-  assert(bounds.height >= 137 && bounds.height <= 139)
+  assert.equal(bounds.height, 211)
   const dock = page.locator('.dock-heading')
   if ((await dock.getAttribute('aria-expanded')) === 'false') await dock.click()
   await entry('项目首页').click()
@@ -134,6 +134,10 @@ try {
   await page.locator('.dock-filters [aria-label="运行中 1"]').waitFor()
   const tab = () => page.locator('.tab.active').first().getAttribute('data-workbench-tab-id')
   const original = await tab()
+  async function checkOriginalTab(step) {
+    const active = page.locator('.tab.active').first()
+    assert.equal(await tab(), original, step + ' 后中栏变为 ' + (await active.innerText()))
+  }
   await entry('文件').click()
   await checkPanelControls()
   assert.deepEqual(await bar.boundingBox(), bounds)
@@ -160,15 +164,29 @@ try {
   })
   assert(visibleFiles >= 8, `完整文件行数 ${visibleFiles}`)
   await shot('02-文件和会话')
+  await checkOriginalTab('打开文件侧栏')
   const grid = bar.locator('.activity-grid[aria-label="项目功能"]')
-  for (const width of [500, 360, 359, 316, 315, 272, 271, 250, 228, 227, 184, 183, 160]) {
+  for (const width of [
+    500, 456, 455, 400, 399, 344, 343, 320, 288, 287, 268, 250, 232, 231, 200, 176, 175, 160,
+  ]) {
     await resizeSidebar(width)
-    const columns = Math.min(14, Math.floor((width - 8) / 44))
+    await checkOriginalTab('拖动至 ' + width + 'px')
+    const columns = Math.floor((width - 8) / 56)
     const rows = await sidebarGridRows(grid.locator('button'))
     const expected = Array.from({ length: Math.ceil(14 / columns) }, (_, i) =>
       Math.min(columns, 14 - i * columns),
     )
     assert.deepEqual(rows, expected, width + 'px')
+    assert.equal((await bar.boundingBox()).height, Math.min(211, expected.length * 50 + 11))
+    assert.deepEqual(
+      await grid
+        .locator('.activity-bar-label')
+        .evaluateAll((labels) =>
+          labels.filter((l) => l.scrollWidth > l.clientWidth).map((l) => l.textContent),
+        ),
+      [],
+      width + 'px 标签截断',
+    )
     assert.equal(await entry('文件').getAttribute('aria-pressed'), 'true')
     await checkPanelControls()
   }
@@ -181,6 +199,7 @@ try {
     assert(await element.evaluate((el) => el.scrollWidth <= el.clientWidth), '160px 侧栏横向溢出')
   }
   await resizeSidebar(bounds.width)
+  await checkOriginalTab('恢复原宽度')
   await entry('文件').click()
   assert.equal(await close.count(), 0)
   assert.equal(await dock.getAttribute('aria-expanded'), 'true')
@@ -189,6 +208,42 @@ try {
   await checkPanelControls()
   await close.click()
   assert.equal(await tab(), original)
+  const divider = page.getByRole('separator', { name: '侧栏宽度', exact: true })
+  await divider.dblclick()
+  await page.waitForFunction(() => document.querySelector('#workspace-sidebar').clientWidth === 400)
+  await entry('结构设计').click()
+  await page.locator('.work-task-sidebar[aria-label="结构设计"]').waitFor()
+  const checkActive = () =>
+    page.waitForFunction(() => {
+      const grid = document.querySelector('.standard-project-grid')
+      const box = grid.getBoundingClientRect()
+      const selected = grid.querySelector('.active')?.getBoundingClientRect()
+      return selected && selected.top >= box.top && selected.bottom <= box.bottom
+    })
+  for (const width of [400, 399, 268, 160]) {
+    await resizeSidebar(width)
+    await checkActive()
+    await checkPanelControls()
+    const selected = entry('结构设计')
+    assert.equal(await selected.evaluate((b) => getComputedStyle(b, '::before').content), 'none')
+    assert(
+      await page
+        .locator('.work-task-sidebar .sidebar-header-title')
+        .first()
+        .evaluate((e) => e.scrollWidth <= e.clientWidth),
+    )
+    await bar.screenshot({ path: join(shots, 'grid-' + width + '.png'), scale: 'css' })
+  }
+  await entry('模式').click()
+  const popup = page.locator('.activity-popup')
+  await popup.getByText('全部隐藏', { exact: true }).click()
+  assert.equal(await grid.locator('button').count(), 10)
+  assert.equal(await entry('模式').getAttribute('aria-pressed'), 'true')
+  await popup.getByText('全部显示', { exact: true }).click()
+  await page.keyboard.press('Escape')
+  await checkActive()
+  await resizeSidebar(bounds.width)
+  await close.click()
   await entry('模式').click()
   await page
     .locator('.activity-popup')
@@ -226,6 +281,38 @@ try {
     await close.click()
   }
   await firstUse(s)
+  const checkSpaceModes = async (space) => {
+    const tiles = grid.locator('button')
+    assert.deepEqual((await tiles.allInnerTexts()).slice(-6), [
+      '写作',
+      '文章发布',
+      '视频创作',
+      '结构设计',
+      '模式',
+      '更多',
+    ])
+    assert.equal(await bar.locator('.activity-tools-row').count(), 0)
+    await entry('结构设计').click()
+    await page.locator('.work-task-sidebar[aria-label="结构设计"]').waitFor()
+    for (const width of [400, 399, 250, 160]) {
+      await resizeSidebar(width)
+      await checkActive()
+      const rows = await sidebarGridRows(tiles)
+      assert.equal(rows[0], Math.floor((width - 8) / 56), space + width)
+      if (width === 400 || width === 160)
+        await grid.screenshot({ path: join(shots, space + '-' + width + '.png'), scale: 'css' })
+    }
+    await entry('模式').click()
+    const show = popup.getByRole('checkbox', { name: '在顶部显示结构设计' })
+    await show.uncheck()
+    assert.equal(await entry('结构设计').count(), 0)
+    assert.equal(await entry('模式').getAttribute('aria-pressed'), 'true')
+    await show.check()
+    await page.keyboard.press('Escape')
+    await checkActive()
+    await close.click()
+    await resizeSidebar(400)
+  }
   for (const name of [
     '今天',
     '主页',
@@ -246,9 +333,11 @@ try {
     '更多',
   ])
     assert(await entry(name).isVisible(), name)
+  await checkSpaceModes('personal')
   await entry('文件').click()
   await checkPanelControls()
   await close.click()
+  await bar.locator('.activity-calendar[open] .diary-calendar').waitFor()
   await shot('04-我的空间')
   await s.pickDirectory(s.home)
   await chooser.click()
@@ -257,6 +346,8 @@ try {
   await page.getByLabel('新项目名称', { exact: true }).fill('公司示例')
   await page.getByRole('button', { name: '选择父目录', exact: true }).click()
   await page.getByRole('button', { name: '仅在本机创建', exact: true }).click()
+  await bar.locator('.company-grid').waitFor()
+  await checkSpaceModes('company')
   for (const name of ['业务项目', '推广', '客户与售后', '公司账目']) {
     await entry(name).click()
     await page.waitForFunction(

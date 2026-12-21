@@ -50,6 +50,9 @@ const checkSections = async (remote = false) => {
   assert.equal(await page.locator('.project-sessions-dock').count(), 1)
   await button('浏览器').waitFor()
   assert.equal(await page.locator('.activity-bar .activity-mode').count(), remote ? 0 : 1)
+  assert.equal(await page.locator('.activity-tools-row').count(), 0)
+  assert.equal(await button('工作模式').count(), 0)
+  assert.equal(await page.locator('.activity-grid .activity-more').count(), 1)
 }
 const checkMore = async (personal = false) => {
   await button('更多').click()
@@ -73,7 +76,7 @@ const resizeSidebar = async (width) => {
     width,
   )
 }
-const checkGrid = async ({ company = false } = {}) => {
+const checkGrid = async () => {
   await resizeSidebar(250)
   const buttons = page.locator('.activity-grid[aria-label="项目功能"] button')
   assert.deepEqual(await buttons.allInnerTexts(), [
@@ -85,10 +88,14 @@ const checkGrid = async ({ company = false } = {}) => {
     'Bot',
     '文件',
     '浏览器',
-    ...(company ? [] : ['写作', '文章发布', '视频创作', '结构设计', '模式', '更多']),
+    '写作',
+    '文章发布',
+    '视频创作',
+    '结构设计',
+    '模式',
+    '更多',
   ])
-  assert.deepEqual(await sidebarGridRows(buttons), company ? [5, 3] : [5, 5, 4])
-  if (company) await button('工作模式').waitFor()
+  assert.deepEqual(await sidebarGridRows(buttons), [4, 4, 4, 2])
   assert(
     await button('浏览器').evaluate((n) => {
       const label = n.querySelector('span'),
@@ -284,7 +291,7 @@ try {
       .locator('.activity-grid')
       .first()
       .evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(' ').length),
-    3,
+    2,
   )
   // Only the sidebar: the terminal prompt beside it names the local account.
   await shot('窄侧栏', page.locator('#workspace-sidebar'))
@@ -350,7 +357,7 @@ try {
     .getByRole('button', { name: '业务项目', exact: true })
     .waitFor()
   await checkSections()
-  await checkGrid({ company: true })
+  await checkGrid()
   await checkMore()
   await shot('公司')
   // A restored offline CodexHost project exercises remote navigation without a live account.

@@ -21,12 +21,8 @@ export async function sidebarEntry(page, name) {
   const trigger = bar.locator(mode ? '.activity-mode' : '.activity-more')
   if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
   const popup = page.locator('.activity-popup')
-  // The popup is hidden until it is positioned; checking earlier would toggle 更多工作模式 by mistake.
   await popup.getByRole('button').first().waitFor()
-  const entry = popup.getByRole('button', { name, exact: true })
-  if (mode && !(await entry.isVisible()) && (await popup.locator('summary').count()))
-    await popup.locator('summary').click()
-  return entry
+  return popup.getByRole('button', { name, exact: true })
 }
 
 export async function openPanelCommand(page, label) {

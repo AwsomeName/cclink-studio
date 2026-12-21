@@ -74,6 +74,7 @@ import {
 import { WechatInbox, WechatEntry } from './features/wechat-inbox/WechatInbox'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
 import { useAppPageStore } from './stores/app-page-store'
+import { isStandardProject } from './stores/workspace-store'
 import { ProjectStrip } from './components/project-strip/ProjectStrip'
 import { useAnyFloatingSurfaceOpen } from './components/common/floating-surface-registry'
 import { clampPanelWidth } from './utils/panel-layout'
@@ -173,6 +174,7 @@ function WorkspaceSidebar({
 /** 主布局。 */
 function MainLayout(): React.ReactElement {
   const planTarget = usePlanSidebarTarget()
+  const standardProject = useWorkspaceStore(isStandardProject)
   useReminderNavigation()
   const appPage = useAppPageStore((s) => s.page)
   const inHub = appPage === 'project-hub'
@@ -652,14 +654,10 @@ function MainLayout(): React.ReactElement {
           {sidebarContentVisible && (
             <ResizeHandle
               area="sidebar"
-              onReset={
-                planTarget
-                  ? () => {
-                      if (planTarget.node.childElementCount)
-                        void executeCommand('sidebar.resetWidth', { source: 'toolbar' })
-                    }
-                  : undefined
-              }
+              onReset={() => {
+                if ((!inHub && standardProject) || planTarget?.node.childElementCount)
+                  void executeCommand('sidebar.resetWidth', { source: 'toolbar' })
+              }}
               side="left"
               onResize={previewPanelResize}
               onResizeStart={() => beginPanelResize('sidebar')}

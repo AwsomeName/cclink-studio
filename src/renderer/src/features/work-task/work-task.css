@@ -1115,44 +1115,6 @@
   white-space: nowrap;
 }
 
-.activity-bar-badge.activity-bar-badge-waiting {
-  background: var(--status-warning, #d29922);
-}
-
-/* 工作模式里被右键收起的做法。 */
-.activity-more-modes {
-  width: 100%;
-}
-
-.activity-more-modes summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  cursor: pointer;
-  color: var(--text-secondary);
-  font-size: 12px;
-  list-style: none;
-}
-
-.activity-more-modes summary::-webkit-details-marker {
-  display: none;
-}
-
-.activity-more-modes summary::before {
-  content: '▸';
-  font-size: 10px;
-}
-
-.activity-more-modes[open] summary::before {
-  content: '▾';
-}
-
-.activity-more-modes summary:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
 /* 项目首页「进行中的工作」 */
 .ongoing-work h2 {
   display: flex;

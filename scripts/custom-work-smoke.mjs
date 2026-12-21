@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { makeHome } from './diary-acceptance-lib.mjs'
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
+import { sidebarEntry, sidebarGridRows } from './sidebar-entry-lib.mjs'
 
 const root = await mkdtemp(join(tmpdir(), 'studio-review-'))
 console.log('Review smoke:', root)
@@ -120,15 +120,22 @@ try {
   assert.equal(await main().locator('pre').innerText(), report)
   console.log('PASS: creation, undo/restore, choice, report, second version')
   const tile = (name) => button(name, page.locator('.project-grid'))
+  const rows = () => sidebarGridRows(page.locator('.standard-project-grid button'))
+  await page.getByRole('separator', { name: '侧栏宽度', exact: true }).dblclick()
+  await page.waitForFunction(() => document.querySelector('#workspace-sidebar').clientWidth === 400)
+  assert.deepEqual(await rows(), [7, 7, 1])
   await tile('供应商比选').click({ button: 'right' })
   await page.getByRole('menuitem', { name: /隐藏工作模式入口/ }).click()
   await tile('供应商比选').waitFor({ state: 'detached' })
+  assert.deepEqual(await rows(), [7, 7])
   await tile('模式').click()
   await page.getByRole('checkbox', { name: '在顶部显示视频创作' }).uncheck()
   await page.keyboard.press('Escape')
   await s.close()
   await launch()
   await tile('模式').waitFor()
+  await page.waitForFunction(() => document.querySelector('#workspace-sidebar').clientWidth === 400)
+  assert.deepEqual(await rows(), [7, 6])
   assert.equal(await tile('供应商比选').count(), 0)
   assert.equal(await tile('视频创作').count(), 0)
   await page.locator('.activity-mode').click()

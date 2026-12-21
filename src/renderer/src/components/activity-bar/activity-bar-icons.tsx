@@ -41,6 +41,40 @@ export function ActivityPersonalizationIcon(props: ActivityIconProps): ReactElem
   )
 }
 
+export function ActivityHomeIcon(props: ActivityIconProps): ReactElement {
+  return ActivityIcon(
+    props,
+    <>
+      <path d="M3.5 10.75 12 4l8.5 6.75" />
+      <path d="M5.75 9.25V19a1.25 1.25 0 0 0 1.25 1.25h10A1.25 1.25 0 0 0 18.25 19V9.25" />
+      <path d="M9.75 20.25v-5.25a1 1 0 0 1 1-1h2.5a1 1 0 0 1 1 1v5.25" />
+    </>,
+  )
+}
+
+export function ActivityServicesIcon(props: ActivityIconProps): ReactElement {
+  return ActivityIcon(
+    props,
+    <>
+      <rect height="6.2" rx="1.6" width="17" x="3.5" y="4.2" />
+      <rect height="6.2" rx="1.6" width="17" x="3.5" y="13.6" />
+      <path d="M7.2 7.3h.01M7.2 16.7h.01" strokeWidth="2.3" />
+      <path d="M11 7.3h6M11 16.7h6" />
+    </>,
+  )
+}
+
+export function ActivityStructureIcon(props: ActivityIconProps): ReactElement {
+  return ActivityIcon(
+    props,
+    <>
+      <path d="M12 3.2 19.8 7.6v8.8L12 20.8 4.2 16.4V7.6L12 3.2Z" />
+      <path d="M4.2 7.6 12 12l7.8-4.4M12 12v8.8" />
+      <path d="M12 5.5 15.7 7.6 12 9.7 8.3 7.6 12 5.5Z" strokeWidth="1.25" />
+    </>,
+  )
+}
+
 export function ActivityProjectsIcon(props: ActivityIconProps): ReactElement {
   return ActivityIcon(
     props,

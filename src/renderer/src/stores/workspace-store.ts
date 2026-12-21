@@ -57,6 +57,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 }))
 
+/** Ordinary projects share the same navigation, including after a Git clone. */
+export function isStandardProject({ activeWorkspaceRef: ref, settingsSnapshot }: WorkspaceState) {
+  if (ref.kind !== 'local') return false
+  const snapshot = settingsSnapshot?.workspacePath === ref.path ? settingsSnapshot : null
+  const type = snapshot?.settings.type ?? 'general'
+  return !snapshot?.customSpace && (type === 'general' || type === 'electronics')
+}
+
 export function captureActiveWorkspaceTarget(): WorkspaceTarget {
   const state = useWorkspaceStore.getState()
   return { ref: state.activeWorkspaceRef, generation: state.generation }

@@ -143,25 +143,44 @@ describe('shell context commands', () => {
     expect(useUIStore.getState()).toMatchObject({ activePanel, sidebarVisible: true })
   })
 
-  it('resets and hides only the layout region named by the target', async () => {
-    useUIStore.setState({ sidebarWidth: 420, agentPanelWidth: 520, sidebarVisible: true })
-    const commands = createShellContextCommands()
-    const reset = commands.find((item) => item.id === 'layout.resetSize')!
-    const hide = commands.find((item) => item.id === 'layout.hideRegion')!
-    const context = {
-      source: 'context-menu' as const,
-      target: { kind: 'layout' as const, workspaceKey: null, area: 'sidebar' as const },
-    }
+  it.each([
+    ['general', false, 400],
+    ['electronics', false, 400],
+    ['general', true, 250],
+    ['company', false, 250],
+    ['diary', false, 250],
+  ] as const)(
+    'resets sidebar for %s (custom homepage %s) without touching the Agent width',
+    async (type, customSpace, expected) => {
+      useWorkspaceStore.setState({
+        settingsSnapshot: {
+          workspacePath: '/workspace/activity-test',
+          settings: { version: 1, name: '测试', type },
+          customSpace,
+          revision: null,
+          status: 'saved',
+        },
+      })
+      useAppPageStore.getState().showWorkbench()
+      useUIStore.setState({ sidebarWidth: 420, agentPanelWidth: 520, sidebarVisible: true })
+      const commands = createShellContextCommands()
+      const reset = commands.find((item) => item.id === 'layout.resetSize')!
+      const hide = commands.find((item) => item.id === 'layout.hideRegion')!
+      const context = {
+        source: 'context-menu' as const,
+        target: { kind: 'layout' as const, workspaceKey: null, area: 'sidebar' as const },
+      }
 
-    await reset.action(context)
-    await hide.action(context)
+      await reset.action(context)
+      await hide.action(context)
 
-    expect(useUIStore.getState()).toMatchObject({
-      sidebarWidth: 250,
-      agentPanelWidth: 520,
-      sidebarVisible: false,
-    })
-  })
+      expect(useUIStore.getState()).toMatchObject({
+        sidebarWidth: expected,
+        agentPanelWidth: 520,
+        sidebarVisible: false,
+      })
+    },
+  )
 })
 
 it('toggles the browser panel while preserving an open page', async () => {

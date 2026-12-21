@@ -105,6 +105,8 @@ async function launch() {
     CODEX_HOME: real ? process.env.CODEX_HOME || join(homedir(), '.codex') : join(root, 'codex'),
     CCLINK_STUDIO_PACKAGED_SMOKE: '1',
   })
+  // The custom app status text is hidden when the center pane is 800px or narrower.
+  await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1620, 1020))
   page.setDefaultTimeout(7500)
   page.on('pageerror', (e) => console.log('renderer', e.message.slice(0, 160)))
   await page.waitForSelector('.project-strip')
@@ -115,7 +117,7 @@ try {
   await cp(process.env.DIARY_BUILD, build, { recursive: true })
   await symlink(join(process.cwd(), 'node_modules'), join(root, 'node_modules'), 'dir')
   process.env.DIARY_BUILD = build
-  s = await makeHome(root, 'test')
+  s = await makeHome(root, 'test', { browserAutomationMode: 'legacy-cdp' })
   await launch()
   await create('研究组')
   const space = join(s.home, 'CCLink Studio', '自定义空间', '研究组')
@@ -209,7 +211,22 @@ try {
   const fixture = join(root, 'fixtures', 'team.git')
   await mkdir(join(fixture, '应用'), { recursive: true })
   git(fixture, 'init', '--initial-branch=main')
-  await writeFile(join(fixture, '应用/App.tsx'), code.replace('研究组', '来自仓库'))
+  // Enough business pages to push the active mode below the fold at three columns.
+  const pages = Array.from({ length: 24 }, (_, i) => ({
+    id: 'custom:page-' + i,
+    label: '页面' + i,
+  }))
+  await writeFile(
+    join(fixture, '应用/App.tsx'),
+    code
+      .replace('研究组', '来自仓库')
+      .replace(
+        "{ id: 'custom:home', label: '首页' }",
+        [{ id: 'custom:home', label: '发版测试' }, ...pages]
+          .map((p) => JSON.stringify(p))
+          .join(','),
+      ),
+  )
   git(fixture, 'add', '应用')
   git(fixture, 'commit', '-m', 'fixture')
   const download = async (name) => {
@@ -241,10 +258,75 @@ try {
   await page.locator('.space-agent').waitFor()
   await until(body, '来自仓库')
   console.log('PASS real Git clone, history, import approval, branch change invalidates preview')
+  const grid = page.locator('.activity-bar .project-grid')
+  const entry = (name) => grid.getByRole('button', { name, exact: true })
+  await entry('发版测试').waitFor()
+  assert.deepEqual(await grid.locator('.project-mode-button').allInnerTexts(), [
+    '写作',
+    '文章发布',
+    '视频创作',
+    '结构设计',
+  ])
+  assert.equal(await page.locator('.activity-tools-row').count(), 0)
+  await entry('文件').click()
+  await page.locator('.activity-panel[data-panel="files"]').waitFor()
+  await entry('结构设计').click()
+  await page.locator('.work-task-sidebar[aria-label="结构设计"]').waitFor()
+  const sidebar = page.locator('#workspace-sidebar')
+  const initial = (await sidebar.boundingBox()).width
+  for (const width of [160, 268, initial]) {
+    const handle = await page
+      .getByRole('separator', { name: '侧栏宽度', exact: true })
+      .boundingBox()
+    const x = handle.x + handle.width / 2,
+      y = handle.y + handle.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + width - (await sidebar.boundingBox()).width, y, { steps: 8 })
+    await page.mouse.up()
+    assert.equal((await sidebar.boundingBox()).width, width)
+    assert.equal(
+      await grid.evaluate((g) => getComputedStyle(g).gridTemplateColumns.split(' ').length),
+      width === 160 ? 3 : 4,
+    )
+    await page.waitForFunction(() => {
+      const bar = document.querySelector('.activity-bar').getBoundingClientRect()
+      const tile = document.querySelector('.custom-project-grid .project-mode-button.active')
+      const rect = tile?.getBoundingClientRect()
+      return rect && rect.top >= bar.top && rect.bottom <= bar.bottom
+    })
+    if (width === 160)
+      assert(await page.locator('.activity-bar').evaluate((bar) => bar.scrollTop > 0))
+    assert(
+      await grid
+        .locator('.project-mode-button .activity-bar-label')
+        .evaluateAll((labels) => labels.every((label) => label.scrollWidth <= label.clientWidth)),
+    )
+    if (process.env.CUSTOM_GRID_SHOT && width === 268)
+      await grid.screenshot({ path: process.env.CUSTOM_GRID_SHOT, scale: 'css' })
+  }
+  await entry('写作').click()
+  await page.locator('.work-task-sidebar[aria-label="写作"]').waitFor()
+  await entry('模式').click()
+  const popup = page.locator('.activity-popup')
+  await popup.getByRole('checkbox', { name: '在顶部显示写作' }).uncheck()
+  await entry('写作').waitFor({ state: 'detached' })
+  assert.equal(await entry('模式').getAttribute('aria-pressed'), 'true')
+  await popup.getByRole('button', { name: '写作', exact: true }).click()
+  assert.equal(await entry('写作').count(), 0)
+  await entry('模式').click()
+  await popup.getByRole('button', { name: '全部显示' }).click()
+  await page.keyboard.press('Escape')
+  await entry('写作').click()
+  await entry('发版测试').click()
+  await until(body, '来自仓库')
+  console.log('PASS Git workspace keeps custom navigation and configurable project modes')
   git(join(root, 'fixtures'), 'init', '--bare', '--initial-branch=main', 'blank.git')
   await download('blank')
   await page.getByText('空仓库', { exact: false }).first().waitFor()
   await click('添加空白页面模板')
+  await page.locator('.space-agent').waitFor()
+  await entry('首页').click()
   await until(body, 'blank')
   console.log('PASS empty Git import, explicit template')
   await writeFile(join(space, '..', 'blank', '应用/App.tsx'), 'export default function App( {')

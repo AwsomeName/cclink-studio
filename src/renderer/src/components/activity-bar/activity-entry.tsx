@@ -53,6 +53,7 @@ export function EntryMenu({
         anchorRef={anchor}
         alignToParent={alignToGrid}
         placement={alignToGrid ? 'bottom-end' : 'bottom-start'}
+        viewportPadding={alignToGrid ? 6 : undefined}
         open={open}
         onRequestClose={close}
         initialFocusRef={list}

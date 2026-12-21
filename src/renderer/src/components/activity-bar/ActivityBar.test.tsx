@@ -5,6 +5,8 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import * as ownerSignals from '../../features/owner/owner-signals'
 import { showBotList } from '../../features/owner/bot-topbar-actions'
 import { ActivityBar } from './ActivityBar'
+import { useCustomNavigation } from '../../features/personal-app/custom-navigation'
+import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { resume } from '../../features/work-task/custom/mode-library'
 import { useToastStore } from '../common/Toast'
 import { useUIStore, useWorkspaceStore, useTabStore } from '../../stores'
@@ -68,6 +70,131 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 describe('ActivityBar', () => {
+  it.each([
+    ['diary', true],
+    ['diary', false],
+    ['company', true],
+    ['company', false],
+  ] as const)('uses the same mode grid for %s (bound space: %s)', async (type, bound) => {
+    const { settingsSnapshot } = useWorkspaceStore.getState()
+    const { spaces } = useFixedSpacesStore.getState()
+    const space = { workspacePath: '/project', projectId: 'project' }
+    try {
+      useFixedSpacesStore.setState({
+        spaces: {
+          version: 1,
+          personal: bound && type === 'diary' ? space : null,
+          company: bound && type === 'company' ? space : null,
+          legacyDefaultPath: '',
+        },
+      })
+      useWorkspaceStore.setState({
+        settingsSnapshot: {
+          workspacePath: '/project',
+          customSpace: false,
+          revision: null,
+          status: 'saved',
+          settings: { name: '空间', type, version: 1 },
+        },
+      })
+      await act(async () => root.render(<ActivityBar />))
+      const grid = container.querySelector('.space-grid')!
+      expect(container.querySelector('.activity-tools-row')).toBeNull()
+      expect(button('工作模式')).toBeNull()
+      for (const name of ['写作', '文章发布', '视频创作', '结构设计', '模式', '更多'])
+        expect(button(name).parentElement).toBe(grid)
+      expect(
+        container.querySelector(type === 'diary' ? '.activity-calendar' : '.company-grid'),
+      ).not.toBeNull()
+      click(button('文章发布'))
+      click(button('模式'))
+      click(checkbox('文章发布'))
+      expect(grid.querySelector('[aria-label="文章发布"]')).toBeNull()
+      expect(button('模式').getAttribute('aria-pressed')).toBe('true')
+      expect(button('模式').querySelector('[role=status]')).not.toBeNull()
+      click(checkbox('文章发布'))
+      expect(button('文章发布').getAttribute('aria-pressed')).toBe('true')
+    } finally {
+      act(() => {
+        useWorkspaceStore.setState({ settingsSnapshot })
+        useFixedSpacesStore.setState({ spaces })
+      })
+    }
+  })
+
+  it('keeps project modes in the grid when a Git project activates its custom homepage', async () => {
+    const { settingsSnapshot } = useWorkspaceStore.getState()
+    const { current } = useCustomNavigation.getState()
+    try {
+      await act(async () => root.render(<ActivityBar />))
+      act(() => {
+        useWorkspaceStore.setState({
+          settingsSnapshot: {
+            workspacePath: '/project',
+            customSpace: true,
+            revision: null,
+            status: 'saved',
+            settings: { name: '项目', type: 'general', version: 1 },
+          },
+        })
+        useCustomNavigation.setState({
+          current: {
+            root: '/project',
+            instance: 'app',
+            generation: 1,
+            busy: false,
+            go: vi.fn(),
+            serviceAction: async () => {},
+            state: {
+              mode: 'live',
+              origin: 'https://fixture.invalid/team.git',
+              layout: {
+                version: 1,
+                calendar: false,
+                home: 'custom:release',
+                pages: [{ id: 'custom:release', label: '发版测试' }],
+              },
+            },
+          },
+        })
+      })
+      const labels = () =>
+        Array.from(container.querySelectorAll('.activity-grid button'), (b) => b.textContent)
+      expect(labels()).toEqual([
+        '应用',
+        '后台',
+        '发版测试',
+        '个性化',
+        '交办',
+        'Bot',
+        '文件',
+        '浏览器',
+        '写作',
+        '文章发布',
+        '视频创作',
+        '结构设计',
+        '模式',
+        '更多',
+      ])
+      expect(container.querySelector('.activity-tools-row')).toBeNull()
+      click(button('写作'))
+      click(button('模式'))
+      click(checkbox('写作'))
+      expect(labels()).not.toContain('写作')
+      expect(button('模式').getAttribute('aria-pressed')).toBe('true')
+      click(popupButton('写作'))
+      expect(useUIStore.getState().activePanel).toBe('writing')
+      act(() => useWorkspaceStore.setState({ settingsSnapshot }))
+      expect(labels()).not.toContain('写作')
+      expect(labels()).toContain('文章发布')
+    } finally {
+      act(() => {
+        useWorkspaceStore.setState({ settingsSnapshot })
+        useCustomNavigation.setState({ current })
+      })
+    }
+  })
+
   it('ignores a late custom mode result after the user has selected writing', async () => {
     await act(async () => root.render(<ActivityBar />))
     vi.spyOn(window.cclinkStudio.workTask, 'list').mockResolvedValueOnce({
@@ -217,6 +344,36 @@ describe('ActivityBar', () => {
       act(() => useUIStore.setState(previous))
     }
   })
+  it.each([
+    ['workspace-apps', '应用'],
+    ['workspace-services', '后台'],
+    ['workspace-frontend', '应用'],
+  ] as const)(
+    'keeps a single scroll target when leaving %s for a work mode',
+    async (type, label) => {
+      const previous = useTabStore.getState()
+      useTabStore.setState({
+        tabs: [{ id: 'project-page', type, title: label, icon: '' }],
+        activeTabId: 'project-page',
+      })
+      try {
+        await act(async () => root.render(<ActivityBar />))
+        const selected = () =>
+          [...container.querySelectorAll('.standard-project-grid button.active')].map(
+            (e) => e.textContent,
+          )
+        expect(selected()).toEqual([label])
+        click(button('结构设计'))
+        expect(selected()).toEqual(['结构设计'])
+        click(button('模式'))
+        click(checkbox('结构设计'))
+        expect(selected()).toEqual(['模式'])
+      } finally {
+        act(() => useTabStore.setState({ tabs: previous.tabs, activeTabId: previous.activeTabId }))
+      }
+    },
+  )
+
   it.each(['files', 'workspace-home'] as const)(
     'renders progress selection with %s open',
     async (activePanel) => {

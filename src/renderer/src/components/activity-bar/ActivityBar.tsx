@@ -1,5 +1,4 @@
 import { useProjectBlockers } from '../../features/owner/owner-signals'
-import { ReviewEntries, useReviewPanels } from '../../features/work-task/custom/mode-library'
 import {
   useRegisteredSite,
   visitProjectPage,
@@ -49,6 +48,7 @@ import {
   IconSend,
 } from '../common/Icons'
 import { isProjectNavPanel } from '../../stores/ui-store'
+import { isStandardProject } from '../../stores/workspace-store'
 import type { ActivityPanel } from '../../types'
 import {
   ActivityAffairsIcon,
@@ -56,6 +56,9 @@ import {
   ActivityBrowserIcon,
   ActivityDataSourcesIcon,
   ActivityFilesIcon,
+  ActivityHomeIcon,
+  ActivityServicesIcon,
+  ActivityStructureIcon,
   ActivityPersonalizationIcon,
   ActivityProductionIcon,
   ActivityProjectsIcon,
@@ -67,20 +70,13 @@ import {
 } from './activity-bar-icons'
 import { DiaryCalendar } from '../../features/workspace-open/DiaryCalendar'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
-import {
-  countWorkByMode,
-  DEFAULT_WORK_MODES,
-  type WorkModeCount,
-  type WorkModeCounts,
-  type WorkModeEntry,
-} from '../../features/work-task/work-modes'
+import { countWorkByMode, type WorkModeCounts } from '../../features/work-task/work-modes'
 import type { WorkTaskMode } from '@shared/work-task/work-task-file'
 interface ActivityBarItem {
   id: ActivityPanel
   Icon: React.ComponentType<{ size?: number }>
   label: string
   hint?: string
-  badge?: React.ReactNode
 }
 const FILE_ENTRY: ActivityBarItem = { id: 'files', Icon: ActivityFilesIcon, label: '文件' }
 const COMMON_ENTRIES: ActivityBarItem[] = [
@@ -103,7 +99,7 @@ const WORK_MODE_ICONS: Record<WorkTaskMode, React.ComponentType<{ size?: number 
   writing: IconPencil,
   publishing: ActivityArticlePublishingIcon,
   'ai-video': ActivityVideoCreationIcon,
-  'part-edit': IconCube,
+  'part-edit': ActivityStructureIcon,
   'board-check': ActivityProductionIcon,
 }
 
@@ -140,8 +136,52 @@ export function ActivityGrid({
   className?: string
   label?: string
 }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const grid = ref.current
+    if (!grid?.classList.contains('project-grid')) return
+    // Custom homepages scroll the whole activity bar. Spaces with a calendar or
+    // company shortcuts scroll only their grid.
+    const viewport = grid.classList.contains('custom-project-grid')
+      ? grid.closest<HTMLElement>('.activity-bar')
+      : grid
+    if (!viewport) return
+    // Follow the selected tile on reflow without scrolling the whole sidebar or
+    // fighting manual scrolling. An open menu keeps its trigger in view.
+    const reveal = () => {
+      if (viewport.scrollHeight <= viewport.clientHeight || !viewport.clientHeight) return
+      const tile = grid.querySelector('[aria-expanded="true"]') ?? grid.querySelector('.active')
+      if (!tile) return
+      const box = viewport.getBoundingClientRect()
+      const item = tile.getBoundingClientRect()
+      if (item.top < box.top) viewport.scrollTop += item.top - box.top
+      else if (item.bottom > box.bottom) viewport.scrollTop += item.bottom - box.bottom
+    }
+    const resize = new ResizeObserver(reveal)
+    resize.observe(grid)
+    if (viewport !== grid) resize.observe(viewport)
+    const changes = new MutationObserver((records) => {
+      // Updating a count or a waiting dot must not undo a user's scroll.
+      if (
+        records.some(
+          ({ target, type }) =>
+            target === grid || (type === 'attributes' && target.parentElement === grid),
+        )
+      )
+        reveal()
+    })
+    changes.observe(grid, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ['class', 'aria-expanded'],
+    })
+    return () => {
+      resize.disconnect()
+      changes.disconnect()
+    }
+  }, [className])
   return (
-    <div className={className} role="group" aria-label={label}>
+    <div ref={ref} className={className} role="group" aria-label={label}>
       {children}
     </div>
   )
@@ -296,27 +336,28 @@ function ProjectActivities(): React.ReactElement {
 
   useDetectRegisteredSite()
   const site = useRegisteredSite()
-  const homeSelected =
-    isProjectNavPanel(activePanel) &&
-    activeTab?.type === 'workspace-home' &&
-    !activeTab.settingsSection
+  const nav = isProjectNavPanel(activePanel)
+  const homeSelected = nav && activeTab?.type === 'workspace-home' && !activeTab.settingsSection
   const companyPath = useFixedSpacesStore((s) => s.spaces?.company?.workspacePath)
   const hosting = activeRef.kind === 'local' && !isPersonal && activeRef.path !== companyPath
-  const projectGrid = hosting && !custom && workspaceType !== 'diary' && workspaceType !== 'company'
-  const gridClass = !hosting
-    ? 'activity-grid'
-    : custom || workspaceType === 'diary'
-      ? 'activity-grid hosting-grid'
-      : 'activity-grid project-grid'
+  // A custom homepage changes the page shortcuts, not the project's work modes.
+  const standard = useWorkspaceStore(isStandardProject) && hosting
+  let gridClass = 'activity-grid'
+  if (custom) gridClass += ' project-grid custom-project-grid'
+  else if (activeRef.kind === 'local') {
+    gridClass += ' project-grid standard-project-grid'
+    if (!standard) gridClass += ' space-grid'
+  }
   const entries = hosting && (
     <>
       <button
         type="button"
         className={
           'activity-bar-icon ' +
+          (nav &&
           (activeTab?.type === 'workspace-apps' ||
-          activeTab?.type === 'workspace-frontend' ||
-          (activeTab?.id === site?.tabId && !!site?.tabId)
+            activeTab?.type === 'workspace-frontend' ||
+            (activeTab?.id === site?.tabId && !!site?.tabId))
             ? 'active'
             : '')
         }
@@ -330,13 +371,13 @@ function ProjectActivities(): React.ReactElement {
       <button
         type="button"
         className={
-          'activity-bar-icon ' + (activeTab?.type === 'workspace-services' ? 'active' : '')
+          'activity-bar-icon ' + (nav && activeTab?.type === 'workspace-services' ? 'active' : '')
         }
         aria-label="后台"
         title="后台管理"
         onClick={() => openHosting(activeRef.path, 'services')}
       >
-        <IconCube size={18} />
+        {standard ? <ActivityServicesIcon size={18} /> : <IconCube size={18} />}
         后台
         {customNav?.root === activeRef.path && customNav?.state.service?.running && (
           <span className="hosting-running" aria-label="本项目清单服务运行中" />
@@ -344,40 +385,11 @@ function ProjectActivities(): React.ReactElement {
       </button>
     </>
   )
-  const progressSelected =
-    isProjectNavPanel(activePanel) && activeTab?.type === 'workspace-progress'
+  const progressSelected = nav && activeTab?.type === 'workspace-progress'
   const moreTools = TOOL_ENTRIES.filter(
     (item) => workspaceType !== 'diary' || item.id !== 'scheduled-tasks',
   )
-  const hiddenWorkModes = useUIStore((s) => s.hiddenWorkModes)
-  const allModes = DEFAULT_WORK_MODES
-  const visibleModes = allModes.filter((entry) => !hiddenWorkModes.includes(entry.panel))
-  const moreModes = allModes.filter((entry) => hiddenWorkModes.includes(entry.panel))
-  const sumCounts = (entries: readonly WorkModeEntry[]) =>
-    entries.reduce(
-      (sum, entry) => {
-        const count = workCounts?.[entry.mode]
-        return { open: sum.open + (count?.open ?? 0), waiting: sum.waiting + (count?.waiting ?? 0) }
-      },
-      { open: 0, waiting: 0 },
-    )
-  const moreCount = sumCounts(moreModes)
-  const countBadge = (count: WorkModeCount | undefined, label: string): React.ReactNode =>
-    count &&
-    count.open > 0 && (
-      <span
-        className={`activity-bar-badge${count.waiting > 0 ? ' activity-bar-badge-waiting' : ''}`}
-        role="status"
-        aria-label={
-          count.waiting > 0
-            ? `${label}：${count.open} 件未完成，${count.waiting} 件等你确认`
-            : `${label}：${count.open} 件未完成`
-        }
-      >
-        {count.open > 99 ? '99+' : count.open}
-      </span>
-    )
-  const renderItem = ({ id, Icon, label, hint, badge }: ActivityBarItem) => (
+  const renderItem = ({ id, Icon, label, hint }: ActivityBarItem) => (
     <ActivityButton
       Icon={Icon}
       label={label}
@@ -388,7 +400,6 @@ function ProjectActivities(): React.ReactElement {
       title={hint ?? label}
       contextId={id}
     >
-      {badge}
       {id === 'handoffs' && <HandoffIndicator />}
       {id === 'scheduled-tasks' && scheduledRunCount > 0 && (
         <span
@@ -427,7 +438,7 @@ function ProjectActivities(): React.ReactElement {
     const label = caption ?? (page === 'Git' ? '同步' : page)
     const selected =
       page === '个性化'
-        ? activeTab?.type === 'settings' && activeTab.settingsSection === 'personalization'
+        ? nav && activeTab?.type === 'settings' && activeTab.settingsSection === 'personalization'
         : isProjectNavPanel(activePanel) &&
           activeTab?.type === 'workspace-home' &&
           !activeTab.settingsSection &&
@@ -454,26 +465,6 @@ function ProjectActivities(): React.ReactElement {
       </button>
     )
   }
-  const renderWorkMode = ({ panel, mode, label, hint }: WorkModeEntry) =>
-    renderItem({
-      id: panel,
-      Icon: WORK_MODE_ICONS[mode],
-      label,
-      hint,
-      badge: countBadge(workCounts?.[mode], label),
-    })
-  const mode = allModes.find((entry) => entry.panel === activePanel)
-  const ModeIcon = mode ? WORK_MODE_ICONS[mode.mode] : IconList
-  const reviewName = useReviewPanels((s) => s.name)
-  const modeLabel =
-    mode?.label ?? (activePanel === 'custom-work' ? (reviewName ?? '自定义工作') : '工作模式')
-  const totals = sumCounts(allModes)
-  const moreMenu = (
-    <ActivityMore active={moreTools.some((item) => item.id === activePanel)}>
-      {moreTools.map(renderItem)}
-    </ActivityMore>
-  )
-  const nav = isProjectNavPanel(activePanel)
   const showPlans =
     workspaceType === 'diary' && diaryPage === '计划' && homeSelected && sidebarVisible
   return (
@@ -490,7 +481,7 @@ function ProjectActivities(): React.ReactElement {
                 aria-label="项目首页"
                 onClick={() => visitProjectPage(site, 'home')}
               >
-                <IconHome size={18} />
+                {standard ? <ActivityHomeIcon size={18} /> : <IconHome size={18} />}
                 首页
               </button>
               {entries}
@@ -561,7 +552,7 @@ function ProjectActivities(): React.ReactElement {
                   handleClick('workspace-home')
                 }}
               >
-                <ActivityProjectsIcon size={18} />
+                {standard ? <ActivityHomeIcon size={18} /> : <ActivityProjectsIcon size={18} />}
                 首页
               </button>
               {entries}
@@ -620,7 +611,7 @@ function ProjectActivities(): React.ReactElement {
               </button>
             </>
           )}
-          {projectGrid && activeRef.kind === 'local' && (
+          {activeRef.kind === 'local' && (
             <ProjectModeGrid
               key={activeRef.path}
               root={activeRef.path}
@@ -629,46 +620,10 @@ function ProjectActivities(): React.ReactElement {
               onSelect={handleClick}
             />
           )}
-          {(projectGrid || activeRef.kind === 'remote') && moreMenu}
+          <ActivityMore active={moreTools.some((item) => item.id === activePanel)}>
+            {moreTools.map(renderItem)}
+          </ActivityMore>
         </ActivityGrid>
-        {!projectGrid && activeRef.kind !== 'remote' && (
-          <div className="activity-tools-row">
-            {activeRef.kind === 'local' && (
-              <EntryMenu
-                label={modeLabel}
-                active={!!mode || activePanel === 'custom-work'}
-                className="activity-mode"
-                trigger={
-                  <>
-                    <ModeIcon size={16} />
-                    <span className="activity-mode-label">{modeLabel}</span>
-                    {totals.open > 0 && (
-                      <span className={totals.waiting ? 'mode-count waiting' : 'mode-count'}>
-                        {totals.waiting ? `${totals.waiting} 待确认` : totals.open}
-                      </span>
-                    )}
-                    <span className="activity-caret" aria-hidden="true">
-                      <IconChevronDown size={12} />
-                    </span>
-                  </>
-                }
-              >
-                {visibleModes.map(renderWorkMode)}
-                <ReviewEntries root={activeRef.path} />
-                {moreModes.length > 0 && (
-                  <details className="activity-more-modes">
-                    <summary aria-label="更多工作模式" title="右键做法可以放回">
-                      <span className="activity-bar-label">更多工作模式</span>
-                      {countBadge(moreCount, '更多工作模式')}
-                    </summary>
-                    {moreModes.map(renderWorkMode)}
-                  </details>
-                )}
-              </EntryMenu>
-            )}
-            {moreMenu}
-          </div>
-        )}
         {workspaceType === 'company' && (
           <div className="activity-grid company-grid" role="group" aria-label="公司经营">
             {(
@@ -681,12 +636,13 @@ function ProjectActivities(): React.ReactElement {
             ).map(([section, label, Icon]) => {
               const current = activeTab?.companyWorkspace?.section
               const selected =
-                activeTab?.type === 'company-accounts'
+                nav &&
+                (activeTab?.type === 'company-accounts'
                   ? section === 'finance'
                   : activeTab?.type === 'article-publishing'
                     ? section === 'promote'
                     : activeTab?.type === 'company-workspace' &&
-                      (current === 'operations' ? 'promote' : current) === section
+                      (current === 'operations' ? 'promote' : current) === section)
               return (
                 <button
                   key={section}

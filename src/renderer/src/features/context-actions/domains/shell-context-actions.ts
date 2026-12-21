@@ -10,9 +10,10 @@ import { useFsStore } from '../../../stores/fs-store'
 import { useGitBackupStore } from '../../../stores/git-backup-store'
 import { useGitStore } from '../../../stores/git-store'
 import { useTabStore } from '../../../stores/tab-store'
-import { isHideableMode, useUIStore } from '../../../stores/ui-store'
+import { isHideableMode, UI_DEFAULTS, useUIStore } from '../../../stores/ui-store'
+import { useAppPageStore } from '../../../stores/app-page-store'
 import { useUpdateStore } from '../../../stores/update-store'
-import { useWorkspaceStore } from '../../../stores/workspace-store'
+import { isStandardProject, useWorkspaceStore } from '../../../stores/workspace-store'
 import type { ActivityPanel } from '../../../types'
 import { recordTerminalLifecycleEvent } from '../../../utils/terminal-lifecycle'
 import { buildTerminalTabDraft } from '../../../utils/terminal-tab'
@@ -26,6 +27,13 @@ type ActivityTarget = Extract<ContextTarget, { kind: 'activity' }>
 type SidebarTarget = Extract<ContextTarget, { kind: 'sidebar' }>
 type StatusTarget = Extract<ContextTarget, { kind: 'status-item' }>
 type LayoutTarget = Extract<ContextTarget, { kind: 'layout' }>
+
+function resetSidebarWidth() {
+  const standard =
+    useAppPageStore.getState().page === 'workbench' &&
+    isStandardProject(useWorkspaceStore.getState())
+  useUIStore.getState().setSidebarWidth(standard ? 400 : UI_DEFAULTS.sidebarWidth)
+}
 
 const ACTIVITY_LABELS: Record<string, string> = {
   'workspace-home': '项目首页',
@@ -293,7 +301,7 @@ export function createShellContextCommands(): Command[] {
       label: '重置侧栏宽度',
       contextOnly: true,
       category: '布局',
-      action: () => useUIStore.getState().setSidebarWidth(250),
+      action: resetSidebarWidth,
     },
     {
       id: 'status.copyValue',
@@ -337,7 +345,7 @@ export function createShellContextCommands(): Command[] {
         layoutTarget(context)?.area === 'agent' ? '重置 Agent 面板宽度' : '重置侧栏宽度',
       action: (context) => {
         const area = layoutTarget(context)?.area
-        if (area === 'sidebar') useUIStore.getState().setSidebarWidth(250)
+        if (area === 'sidebar') resetSidebarWidth()
         else if (area === 'agent') useUIStore.getState().setAgentPanelWidth(350)
         else throw new Error('布局目标已失效')
       },

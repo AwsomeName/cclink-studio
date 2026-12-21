@@ -1,0 +1,1980 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CCLink Studio · 左栏工作模式方案 B</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --bg: #1e1e1e;
+      --line: #343537;
+      --muted: #96999e;
+      --side: 400px;
+      --accent: #2b9eef;
+      --right: 350px;
+      --amber: #e5a93c;
+    }
+    body {
+      margin: 0;
+      color: #d3d4d5;
+      background: var(--bg);
+      font:
+        12px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+      overflow: hidden;
+    }
+    button,
+    input,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+      border: none;
+      background: none;
+      padding: 0;
+    }
+    button {
+      cursor: pointer;
+      display: inline-flex;
+      justify-content: center;
+      align-items: center;
+      gap: 5px;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+    button:hover {
+      background: #ffffff0f;
+      color: #fff;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible {
+      outline: 1px solid var(--accent);
+      outline-offset: -1px;
+    }
+    svg {
+      display: block;
+      flex: none;
+    }
+    .ico {
+      width: 26px;
+      height: 26px;
+      color: #aaaeb4;
+    }
+    small,
+    .muted {
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .flex,
+    .bar,
+    .toolbar,
+    .session,
+    .tree,
+    .sect,
+    .tab,
+    .bubblehead,
+    .status,
+    .top,
+    .tools,
+    .dock,
+    .heading {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .truncate {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    #app {
+      display: grid;
+      height: 100dvh;
+      grid-template-rows: 50px minmax(0, 1fr) 26px;
+    }
+    .top {
+      background: linear-gradient(#21242a, #1b1f24);
+      padding: 0 12px 0 4px;
+      border-bottom: 1px solid #2a2f35;
+      gap: 10px;
+    }
+    .dock {
+      background: #14181d;
+      padding: 2px 4px;
+      gap: 2px;
+      border-radius: 9px;
+      height: 31px;
+    }
+    .dock button,
+    .top > button {
+      height: 26px;
+      padding: 0 7px;
+      color: #b7bbc0;
+    }
+    .dock .current {
+      background: #2e3237;
+      color: white;
+      font-weight: 600;
+      position: relative;
+    }
+    .dock .current:after {
+      content: '';
+      position: absolute;
+      height: 2px;
+      bottom: -1px;
+      background: var(--accent);
+      left: 9px;
+      right: 9px;
+    }
+    .top .chosen {
+      color: #e2efff;
+      background: #1e2b3e;
+      box-shadow: inset 0 0 0 1px #334358;
+    }
+    .top .chosen svg {
+      color: #71baf9;
+    }
+    .top .account {
+      background: #ffffff08;
+      border: 1px solid #ffffff0e;
+      padding: 0 10px;
+      border-radius: 7px;
+    }
+    #workspace {
+      display: grid;
+      grid-template-columns: var(--side) minmax(0, 1fr) var(--right);
+      min-height: 0;
+      position: relative;
+    }
+    #workspace.nochat {
+      --right: 0px;
+    }
+    #workspace.nochat #right {
+      display: none;
+    }
+    #workspace.noside {
+      grid-template-columns: 0 minmax(0, 1fr) var(--right);
+    }
+    #workspace.noside aside,
+    #workspace.noside #drag {
+      visibility: hidden;
+    }
+    aside {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+      background: #252526;
+      box-shadow: inset -1px 0 #333;
+    }
+    #drag {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: calc(var(--side) - 3px);
+      width: 6px;
+      cursor: col-resize;
+      z-index: 8;
+      touch-action: none;
+    }
+    #drag:hover,
+    #drag:focus-visible,
+    #drag.dragging {
+      background: linear-gradient(
+        90deg,
+        transparent 2px,
+        #007acc 2px,
+        #007acc 4px,
+        transparent 4px
+      );
+    }
+    #left {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 80px;
+      overflow: auto;
+    }
+    .heading {
+      height: 41px;
+      flex-shrink: 0;
+      padding: 0 8px 0 14px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+      gap: 0;
+    }
+    .toolbar {
+      padding: 5px 9px 5px 12px;
+      gap: 2px;
+      border-bottom: 1px solid var(--line);
+    }
+    .toolbar button,
+    .tools button {
+      height: 24px;
+      min-width: 21px;
+      padding: 0 5px;
+      font-size: 11px;
+    }
+    .tools {
+      gap: 1px;
+    }
+    .toolbar .picked {
+      background: #424244;
+      color: #fff;
+    }
+    .tree,
+    .session {
+      height: 29px;
+      padding: 0 10px;
+      width: 100%;
+      border-radius: 0;
+      justify-content: flex-start;
+      text-align: left;
+      gap: 6px;
+    }
+    .tree {
+      padding-left: 18px;
+    }
+    .tree.folder {
+      padding-left: 7px;
+      height: 28px;
+      color: #c5c7ca;
+    }
+    .tree.selected {
+      background: #29384b;
+      color: white;
+    }
+    .tree small {
+      font-size: 10px;
+    }
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #7c838c;
+      flex: none;
+    }
+    .running {
+      background: #529bd8;
+    }
+    .wait {
+      background: var(--amber);
+    }
+    .done {
+      background: #65af8e;
+    }
+    #sessions {
+      border-top: 1px solid #3b3b3c;
+      background: #1a1a1b;
+      height: min(26vh, 227px);
+      flex: none;
+      overflow: auto;
+    }
+    #sessions.fold {
+      height: 32px;
+    }
+    .sect {
+      height: 32px;
+      padding: 0 6px 0 9px;
+      gap: 0;
+    }
+    .sect .ico {
+      width: 23px;
+    }
+    .sessFilter {
+      display: flex;
+      gap: 12px;
+      padding: 0 11px;
+      height: 26px;
+      border-bottom: 1px solid var(--line);
+    }
+    .sessFilter button {
+      border-radius: 0;
+      color: #989899;
+    }
+    .sessFilter .sel {
+      color: #fff;
+      border-bottom: 2px solid #0085d0;
+    }
+    .session {
+      width: calc(100% - 12px);
+      margin: 2px 6px;
+      padding: 0 7px;
+      color: #bbb;
+      border-radius: 4px;
+      height: 28px;
+    }
+    .session.selected {
+      box-shadow: inset 2px 0 0 #1797e6;
+      color: white;
+      background: #292b2d;
+    }
+    .session svg {
+      opacity: 0.74;
+    }
+    .projectSettings {
+      padding: 0 12px;
+      height: 42px;
+      border-top: 1px solid #3a3a3b;
+      justify-content: flex-start;
+      flex: none;
+    }
+    #center,
+    #right {
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #right {
+      background: #191d21;
+      border-left: 2px solid #3a3b3c;
+    }
+    #tabs {
+      height: 37px;
+      background: #2b2b2b;
+      display: flex;
+      flex: none;
+    }
+    #tabstrip {
+      min-width: 0;
+      flex: 1;
+      overflow: auto;
+      display: flex;
+      scrollbar-width: none;
+    }
+    .tab {
+      flex: none;
+      padding: 0 9px 0 12px;
+      color: #aaa;
+      gap: 7px;
+      border-radius: 0;
+      border-right: 1px solid #242424;
+      max-width: 213px;
+      position: relative;
+      cursor: pointer;
+    }
+    .tab:hover {
+      background: #2f3032;
+    }
+    .tab.sel {
+      background: var(--bg);
+      color: #fff;
+      box-shadow: inset 0 2px 0 #008bd5;
+    }
+    .tab .ico {
+      margin-left: 6px;
+      width: 17px;
+      height: 18px;
+      opacity: 0.65;
+    }
+    .bar {
+      height: 39px;
+      flex: none;
+      padding: 0 12px;
+      gap: 8px;
+      border-bottom: 1px solid var(--line);
+      color: #c9c9ca;
+    }
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border: 1px solid #44474a;
+      border-radius: 4px;
+      font-size: 11px;
+      padding: 2px 7px;
+      color: #c5c9cd;
+    }
+    .bar .path {
+      font-size: 11px;
+      color: #a5a8aa;
+    }
+    .format {
+      height: 34px;
+      border-bottom: 1px solid #303132;
+      padding: 0 11px;
+      gap: 3px;
+      color: #b5b7bb;
+    }
+    .format button {
+      min-width: 24px;
+      height: 23px;
+      padding: 0 5px;
+    }
+    .sep {
+      width: 1px;
+      height: 14px;
+      background: #414346;
+      margin: 0 5px;
+    }
+    #canvas {
+      flex: 1;
+      overflow: auto;
+    }
+    .article {
+      max-width: 845px;
+      padding: clamp(25px, 3vw, 46px) clamp(18px, 4.1vw, 70px) 68px;
+      margin: auto;
+      color: #cecfd1;
+      user-select: text;
+      font-size: 15px;
+      line-height: 1.9;
+      overflow-wrap: anywhere;
+    }
+    .article h1,
+    .article h2 {
+      color: #f0f0f2;
+      line-height: 1.45;
+    }
+    .article h1 {
+      font-size: clamp(22px, 2vw, 30px);
+      margin: 0 0 15px;
+      font-weight: 650;
+      letter-spacing: 0.3px;
+    }
+    .article h2 {
+      font-size: 19px;
+      margin: 25px 0 8px;
+    }
+    .article p {
+      margin: 8px 0 14px;
+    }
+    .article strong {
+      color: #e6e6e6;
+    }
+    .article figure {
+      margin: 19px 0 22px;
+      display: block;
+    }
+    .article figure svg {
+      width: 100%;
+      height: auto;
+      border-radius: 5px;
+    }
+    .article figcaption {
+      text-align: center;
+      color: #92989f;
+      font-size: 11px;
+      margin-top: 6px;
+      letter-spacing: 0.3px;
+    }
+    .article section {
+      border: 1px solid #393d41;
+      border-radius: 5px;
+      margin: 10px 0;
+      padding: 13px 16px;
+      font-size: 13px;
+    }
+    .article blockquote {
+      border-left: 3px solid #4579a2;
+      background: #24282c;
+      margin: 16px 0;
+      padding: 10px 16px;
+      font-size: 14px;
+    }
+    [contenteditable] {
+      outline: none;
+      cursor: text;
+    }
+    .article .kicker {
+      font-size: 11px;
+      letter-spacing: 1px;
+      color: #79b6e3;
+      margin-bottom: 12px;
+    }
+    #right .bar {
+      height: 40px;
+      gap: 5px;
+    }
+    #history {
+      flex: 1;
+      overflow: auto;
+      padding: 18px 15px 12px;
+      font-size: 13px;
+      line-height: 1.75;
+      color: #d0d3d9;
+      user-select: text;
+    }
+    #history p {
+      margin: 9px 0 13px;
+    }
+    .bubble {
+      background: #26313e;
+      margin: 4px 0 20px 17px;
+      border-radius: 10px 10px 2px 10px;
+      padding: 11px 13px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .bubblehead {
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .bubblehead svg {
+      color: #72b9ef;
+    }
+    #history .excerpt {
+      background: #20252a;
+      border-left: 2px solid #477da4;
+      padding: 9px 12px;
+      color: #c8d1da;
+    }
+    .textAction {
+      color: #78baf1;
+      padding: 4px 0;
+    }
+    .source {
+      font-size: 11px;
+      color: #a1c4e1;
+      max-width: 100%;
+      padding: 3px 6px;
+      background: #24303b;
+      border-radius: 4px;
+    }
+    #composer {
+      margin: 9px 10px 11px;
+      border-radius: 10px;
+      border: 1px solid #414953;
+      background: #1f242a;
+    }
+    #composer:focus-within {
+      border-color: #477ca6;
+    }
+    #composer textarea {
+      width: 100%;
+      resize: none;
+      display: block;
+      outline: 0;
+      padding: 10px 12px;
+      min-height: 89px;
+      line-height: 1.65;
+      font-size: 13px;
+    }
+    #composer .bar {
+      height: 35px;
+      border-color: #343a41;
+      padding: 0 8px;
+    }
+    .bottomline {
+      padding: 7px 9px;
+      gap: 5px;
+      color: #a5abb3;
+    }
+    .send {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      background: #91c9ef;
+      color: #1c2d3c;
+    }
+    .send:hover {
+      background: #b6e1ff;
+      color: #152c42;
+    }
+    .status {
+      background: #007acc;
+      color: white;
+      gap: 13px;
+      font-size: 11px;
+      padding: 0 12px;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .status button {
+      height: 24px;
+      padding: 0 3px;
+    }
+    .status select {
+      cursor: pointer;
+      outline: 0;
+      appearance: none;
+      text-align: center;
+      border-radius: 3px;
+      background: #ffffff19;
+      color: white;
+      padding: 1px 6px;
+    }
+    .status option {
+      color: #eee;
+      background: #272727;
+    }
+    #hint {
+      position: fixed;
+      bottom: 43px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #303438;
+      color: white;
+      box-shadow: 0 5px 24px #0006;
+      border: 1px solid #464d53;
+      border-radius: 6px;
+      padding: 10px 18px;
+      z-index: 11000;
+    }
+    #hint:empty {
+      display: none;
+    }
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: #ffffff24 transparent;
+    }
+    @media (max-width: 1200px) {
+      :root {
+        --right: 302px;
+      }
+      .wide {
+        display: none !important;
+      }
+      .article {
+        font-size: 14px;
+        padding: 28px;
+      }
+      .status {
+        gap: 7px;
+      }
+    }
+    @media (max-width: 940px) {
+      :root {
+        --right: 0px;
+      }
+      #right {
+        display: none;
+      }
+      #workspace.chat #right {
+        display: flex;
+        position: absolute;
+        inset: 0 0 0 auto;
+        width: min(330px, 100%);
+        box-shadow: -3px 0 20px #0008;
+        z-index: 9;
+      }
+      .optional {
+        display: none !important;
+      }
+      .top {
+        gap: 3px;
+      }
+      .top .dock {
+        gap: 0;
+      }
+      .article {
+        padding: 20px;
+      }
+    }
+    @media (max-width: 670px) {
+      .narrow-hide {
+        display: none !important;
+      }
+      .top {
+        padding: 0 5px;
+      }
+      .status {
+        padding: 0 5px;
+      }
+      .dock button {
+        padding: 0 5px;
+      }
+      #workspace:not(.noside) aside {
+        position: relative;
+        z-index: 2;
+      }
+      #workspace:not(.noside) #center {
+        min-width: 280px;
+      }
+      .article {
+        font-size: 13px;
+      }
+      #app {
+        overflow: hidden;
+      }
+    }
+    @media (max-height: 700px) {
+      #sessions {
+        height: 140px;
+      }
+      .projectSettings {
+        height: 30px;
+      }
+    }
+  </style>
+  <body>
+    <div id="app">
+      <header class="top"></header>
+      <div id="workspace">
+        <aside>
+          <script>
+            const icons = {
+              Conversation:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM5.5 6h5M5.5 8.5h3" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"></path></svg>',
+              Bots: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M3.5 5.5h9a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1ZM8 5.5V3M6 8.5v1M10 8.5v1M1 8.5v2M15 8.5v2" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"></path></svg>',
+              Home: '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M3.5 10.75 12 4l8.5 6.75"></path><path d="M5.75 9.25V19a1.25 1.25 0 0 0 1.25 1.25h10A1.25 1.25 0 0 0 18.25 19V9.25"></path><path d="M9.75 20.25v-5.25a1 1 0 0 1 1-1h2.5a1 1 0 0 1 1 1v5.25"></path></g></svg>',
+              Backend:
+                '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="6.2" rx="1.6" width="17" x="3.5" y="4.2"></rect><rect height="6.2" rx="1.6" width="17" x="3.5" y="13.6"></rect><path d="M7.2 7.3h.01M7.2 16.7h.01" stroke-width="2.3"></path><path d="M11 7.3h6M11 16.7h6"></path></g></svg>',
+              Structure:
+                '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M12 3.2 19.8 7.6v8.8L12 20.8 4.2 16.4V7.6L12 3.2Z"></path><path d="M4.2 7.6 12 12l7.8-4.4M12 12v8.8"></path><path d="M12 5.5 15.7 7.6 12 9.7 8.3 7.6 12 5.5Z" stroke-width="1.25"></path></g></svg>',
+              List: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M6 4h8M6 8h8M6 12h8M2 4h.3M2 8h.3M2 12h.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path></svg>',
+              Pencil:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="m3 10 7.8-7.8 2.1 2.1L5 12l-3 .7z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"></path></svg>',
+              Paperclip:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="m6 10 5-5q2-2 3 0 .5 1-1 2.5l-6 6q-3 2-5-1-1-2 1-4l6-6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"></path></svg>',
+              Files:
+                '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M3 6.5a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11Z"></path><path d="M8 10v6M8 12.5h4M12 12.5v3M12 15.5h3"></path><path d="M8 10h.01M8 16h.01M15 15.5h.01" stroke-width="2.4"></path></g></svg>',
+              Cube: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M8 1.75 13.75 5v6L8 14.25 2.25 11V5z" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round"></path><path d="M2.5 5.1 8 8.25l5.5-3.15M8 8.25v5.8" stroke="currentColor" stroke-width="1.15"></path></svg>',
+              Search:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><circle cx="6.5" cy="6.5" r="4" stroke="currentColor" stroke-width="1.2"></circle><path d="M9.5 9.5L14 14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path></svg>',
+              Globe:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.2"></circle><ellipse cx="8" cy="8" rx="2.5" ry="6" stroke="currentColor" stroke-width="1.0"></ellipse><path d="M2.5 8h11M3 5.5h10M3 10.5h10" stroke="currentColor" stroke-width="0.8" opacity="0.6"></path></svg>',
+              Database:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><ellipse cx="8" cy="3.5" rx="5" ry="2" stroke="currentColor" stroke-width="1.15"></ellipse><path d="M3 3.5v4c0 1.1 2.2 2 5 2s5-.9 5-2v-4" stroke="currentColor" stroke-width="1.15"></path><path d="M3 7.5v4c0 1.1 2.2 2 5 2s5-.9 5-2v-4" stroke="currentColor" stroke-width="1.15"></path><path d="M3 7.5c0 1.1 2.2 2 5 2s5-.9 5-2" stroke="currentColor" stroke-width="1.15"></path></svg>',
+              Clock:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.2"></circle><path d="M8 4.5v3.8l2.7 1.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+              Settings:
+                '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M9.7 3.2h4.6l.5 2a7.8 7.8 0 0 1 1.5.9l2-.6 2.3 4-1.5 1.4a7.4 7.4 0 0 1 0 2.2l1.5 1.4-2.3 4-2-.6a7.8 7.8 0 0 1-1.5.9l-.5 2H9.7l-.5-2a7.8 7.8 0 0 1-1.5-.9l-2 .6-2.3-4 1.5-1.4a7.4 7.4 0 0 1 0-2.2L3.4 9.5l2.3-4 2 .6a7.8 7.8 0 0 1 1.5-.9l.5-2Z"></path><circle cx="12" cy="12" r="3"></circle></g></svg>',
+              PanelLeft:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3" width="11" height="10" rx="1.4" stroke="currentColor" stroke-width="1.2"></rect><path d="M6 3v10" stroke="currentColor" stroke-width="1.2"></path></svg>',
+              PanelRight:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="3" width="11" height="10" rx="1.4" stroke="currentColor" stroke-width="1.2"></rect><path d="M10 3v10" stroke="currentColor" stroke-width="1.2"></path></svg>',
+              User: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="5.2" r="2.7" stroke="currentColor" stroke-width="1.1"></circle><path d="M3.2 14c.5-2.8 2.3-4.2 4.8-4.2s4.3 1.4 4.8 4.2" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"></path></svg>',
+              Folder:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M1.5 3.5A1 1 0 0 1 2.5 2.5h3l1.5 1.5h6.5a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-8.5z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"></path></svg>',
+              File: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M4 1.5h5.5L13 5v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"></path></svg>',
+              ChevronRight:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+              ChevronDown:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M3 6l5 5 5-5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+              Refresh:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M13.5 8A5.5 5.5 0 1 1 8 2.5M13.5 2.5v3h-3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+              Send: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M8 2v12M4 6l4-4 4 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+              Mic: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25" stroke="currentColor" stroke-width="1.3"></rect><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.25M5.75 14.25h4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"></path></svg>',
+              Building:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M3.5 14V2.5h9V14M2 14h12M6 5h1M9 5h1M6 7.5h1M9 7.5h1M7 14v-3h2v3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+              Download:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M8 2v8M4.8 7L8 10.2 11.2 7M2.5 12.5v1h11v-1" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+              History:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.1"></circle><path d="M8 4.5V8l2.5 1.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+              Terminal:
+                '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="16" rx="2" width="19" x="2.5" y="4"></rect><path d="M2.5 8h19M6.5 11.5 9 14l-2.5 2.5M11.5 16.5h5"></path></g></svg>',
+              Close:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path></svg>',
+              Plus: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path></svg>',
+              Tool: '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M13.5 4.5l-2 2-2-2 2-2a3.5 3.5 0 0 0-4 4.5L3 9.5a1.5 1.5 0 0 0 2 2L9.5 7a3.5 3.5 0 0 0 4-2.5z" stroke="currentColor" stroke-width="1.0" stroke-linejoin="round"></path></svg>',
+              Check:
+                '<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.5l3 3 6-7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
+              Apps: '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="6" rx="1.4" width="7" x="3" y="4"></rect><rect height="6" rx="1.4" width="7" x="14" y="4"></rect><rect height="6" rx="1.4" width="7" x="3" y="14"></rect><rect height="6" rx="1.4" width="7" x="14" y="14"></rect></g></svg>',
+              Roles:
+                '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M3 4.5c2.4-.8 4.8-.8 7 0v6c0 2.4-1.4 4.3-3.5 5.4C4.4 14.8 3 12.9 3 10.5v-6Z"></path><path d="M5 8h.01M8 8h.01M5.1 11.4c.9.6 1.8.6 2.7 0"></path><path d="M11.5 6.5c3-.8 5.8-.8 8.5 0v7c0 3-1.7 5.2-4.25 6.4-2.55-1.2-4.25-3.4-4.25-6.4v-7Z"></path><path d="M14 11h.01M17.5 11h.01M13.9 15c1.2-.9 2.5-.9 3.7 0"></path></g></svg>',
+              Browser:
+                '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="16" rx="2" width="19" x="2.5" y="4"></rect><path d="M2.5 8.5h19M6 6.25h.01M9 6.25h.01"></path><circle cx="12" cy="14" r="3.4"></circle><path d="M8.6 14h6.8M12 10.6c1 1 1.5 2.1 1.5 3.4s-.5 2.4-1.5 3.4M12 10.6c-1 1-1.5 2.1-1.5 3.4s.5 2.4 1.5 3.4"></path></g></svg>',
+              Affairs:
+                '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><circle cx="5" cy="6" r="2"></circle><circle cx="5" cy="18" r="2"></circle><circle cx="13" cy="12" r="2"></circle><path d="M7 6h2a4 4 0 0 1 4 4M7 18h2a4 4 0 0 0 4-4M15 12h2.5"></path><path d="m17.5 12 1.8 1.8 3.2-4"></path></g></svg>',
+              ArticlePublishing:
+                '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M5 3.5h10l4 4v13H5v-17Z"></path><path d="M15 3.5v4h4M8 11h8M8 14h6"></path><path d="m11 18 2 2 4-4"></path></g></svg>',
+              VideoCreation:
+                '<svg aria-hidden="true" fill="none" focusable="false" height="18" viewBox="0 0 24 24" width="18"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="14" rx="2" width="18" x="3" y="6"></rect><path d="M3 10h18M7 3l2 3m4-3 2 3m4-3 2 3"></path><path d="m10 13 4 2.5-4 2.5v-5Z"></path></g></svg>',
+            }
+            const $ = (id) => document.getElementById(id)
+            const icon = (n, s = 15) =>
+              icons[Object.hasOwn(icons, n) ? n : 'List'].replace(
+                /(width|height)="18"/g,
+                '$1="' + s + '"',
+              )
+            const navIcon = {
+              首页: 'Home',
+              应用: 'Apps',
+              后台: 'Backend',
+              进度: 'History',
+              交办: 'Affairs',
+              Bot: 'Roles',
+              文件: 'Files',
+              浏览器: 'Browser',
+              写作: 'Pencil',
+              文章发布: 'ArticlePublishing',
+              视频创作: 'VideoCreation',
+              结构设计: 'Structure',
+              模式: 'List',
+              更多: 'Tool',
+              终端记录: 'Terminal',
+              网站与账号: 'Globe',
+              定时调度: 'Clock',
+              数据源: 'Database',
+            }
+            window.modeIcon = (n) => icon(Object.hasOwn(navIcon, n) ? navIcon[n] : 'List', 18)
+          </script>
+          <style>
+            #modeTop {
+              flex: none;
+              background: transparent;
+              color: #aeb2b8;
+              padding: 6px 6px 8px;
+              border-bottom: 1px solid #35373a;
+              overflow-y: auto;
+              overscroll-behavior: contain;
+              max-height: min(211px, 40%);
+              font:
+                11px/1.2 -apple-system,
+                BlinkMacSystemFont,
+                'PingFang SC',
+                'Segoe UI',
+                sans-serif;
+              user-select: none;
+              box-sizing: border-box;
+            }
+            #modeTop * {
+              box-sizing: border-box;
+            }
+            #modeTop .mt-grid {
+              display: grid;
+              grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+              column-gap: 4px;
+              row-gap: 4px;
+            }
+            #modeTop .mt-btn {
+              position: relative;
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              justify-content: center;
+              gap: 4px;
+              height: 46px;
+              min-width: 52px;
+              padding: 0 2px;
+              border: 0;
+              border-radius: 6px;
+              background: transparent;
+              color: #aeb2b8;
+              cursor: pointer;
+              font: inherit;
+              transition:
+                background-color 0.12s ease,
+                color 0.12s ease,
+                box-shadow 0.12s ease;
+            }
+            #modeTop .mt-btn:hover {
+              background: rgba(255, 255, 255, 0.06);
+              color: #e4e7eb;
+            }
+            #modeTop .mt-btn:hover .mt-ico {
+              color: #d6dce4;
+            }
+            #modeTop .mt-btn.active {
+              background: #253443;
+              color: #f3f8ff;
+              font-weight: 500;
+              box-shadow: inset 0 0 0 1px rgba(86, 168, 240, 0.44);
+            }
+            #modeTop .mt-btn.active .mt-ico {
+              color: #7cc4ff;
+            }
+            #modeTop .mt-btn.active:hover {
+              background: #2a3c4d;
+              box-shadow: inset 0 0 0 1px rgba(104, 182, 248, 0.56);
+            }
+            #modeTop .mt-btn[aria-expanded='true'] {
+              background: #33373c;
+              color: #f0f2f5;
+              box-shadow: inset 0 0 0 1px #4b5058;
+            }
+            #modeTop .mt-btn[aria-expanded='true'] .mt-ico {
+              color: #dce2ea;
+            }
+            #modeTop .mt-btn.active[aria-expanded='true'] {
+              background: #2a3c4d;
+              color: #f3f8ff;
+              box-shadow: inset 0 0 0 1px rgba(104, 182, 248, 0.6);
+            }
+            #modeTop .mt-btn.active[aria-expanded='true'] .mt-ico {
+              color: #87caff;
+            }
+            #modeTop .mt-ico {
+              width: 18px;
+              height: 18px;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              flex: none;
+              color: #9ea4ac;
+              transition: color 0.12s ease;
+            }
+            #modeTop .mt-ico svg {
+              width: 18px;
+              height: 18px;
+              display: block;
+            }
+            #modeTop .mt-lbl {
+              max-width: 100%;
+              overflow: hidden;
+              text-overflow: ellipsis;
+              white-space: nowrap;
+              letter-spacing: normal;
+              line-height: 14px;
+            }
+            #modeTop .mt-dot,
+            #modeTopPop .mt-dot {
+              width: 6px;
+              height: 6px;
+              border-radius: 50%;
+              background: #e5a93c;
+              flex: none;
+            }
+            #modeTop .mt-btn .mt-dot {
+              position: absolute;
+              top: 5px;
+              right: 6px;
+              box-shadow: 0 0 0 1.5px #252526;
+            }
+            #modeTop .mt-btn.active .mt-dot {
+              box-shadow: 0 0 0 1.5px #253443;
+            }
+            #modeTopPop {
+              position: fixed;
+              z-index: 9999;
+              width: min(238px, 96vw);
+              min-width: 196px;
+              max-width: 240px;
+              max-height: calc(100vh - 16px);
+              overflow: auto;
+              background: #252628;
+              color: #ccc;
+              border: 1px solid #47494b;
+              border-radius: 7px;
+              padding: 7px 8px 8px;
+              box-shadow: 0 9px 26px #0007;
+              font:
+                12px/1.3 -apple-system,
+                BlinkMacSystemFont,
+                'PingFang SC',
+                'Segoe UI',
+                sans-serif;
+              display: none;
+            }
+            #modeTopPop * {
+              box-sizing: border-box;
+            }
+            #modeTopPop.open {
+              display: block;
+            }
+            #modeTopPop .mt-act,
+            #modeTopPop .mt-caption {
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              padding: 3px 4px 4px;
+              gap: 0;
+            }
+            #modeTopPop .mt-act {
+              margin-bottom: 4px;
+            }
+            #modeTopPop .mt-act b {
+              flex: 1;
+              font-size: 13px;
+              color: #eee;
+            }
+            #modeTopPop .mt-act button {
+              background: transparent;
+              color: #75b9f5;
+              border: 0;
+              border-radius: 3px;
+              font: 11px/1.1 inherit;
+              padding: 4px;
+              cursor: pointer;
+            }
+            #modeTopPop .mt-act button:hover {
+              background: #404040;
+              color: #fff;
+            }
+            #modeTopPop .mt-caption {
+              font-size: 11px;
+              color: #9b9ea3;
+              padding: 4px 4px 6px;
+              border-bottom: 1px solid #383b40;
+            }
+            #modeTopPop .mt-list {
+              display: flex;
+              flex-direction: column;
+              gap: 2px;
+              max-height: 220px;
+              overflow: auto;
+            }
+            #modeTopPop .mt-row {
+              display: flex;
+              align-items: center;
+              gap: 6px;
+              height: 34px;
+              padding: 0 14px 0 5px;
+              border-radius: 3px;
+            }
+            #modeTopPop .mt-row:hover {
+              background: #333;
+            }
+            #modeTopPop .mt-row input {
+              margin: 0;
+              width: 14px;
+              height: 14px;
+              accent-color: #278ed6;
+              cursor: pointer;
+            }
+            #modeTopPop .mt-open {
+              flex: 1;
+              display: flex;
+              align-items: center;
+              justify-content: flex-start;
+              height: 100%;
+              gap: 9px;
+              background: none;
+              border: 0;
+              color: inherit;
+              text-align: left;
+              cursor: pointer;
+              padding: 2px 0;
+              font: inherit;
+              font-weight: 400;
+              min-width: 0;
+            }
+            #modeTopPop .mt-open span {
+              overflow: hidden;
+              text-overflow: ellipsis;
+              white-space: nowrap;
+            }
+            #modeTopPop .mt-open.active {
+              color: #87c7ff;
+              font-weight: 600;
+            }
+            #modeTopPop .mt-open:hover {
+              background: none;
+              color: white;
+            }
+            #modeTopPop .mt-open svg,
+            #modeTopPop .mt-tool svg {
+              width: 15px;
+              height: 15px;
+            }
+            #modeTopPop .mt-add {
+              display: flex;
+              gap: 6px;
+              margin-top: 4px;
+              padding-top: 8px;
+              border-top: 1px solid #404040;
+            }
+            #modeTopPop .mt-add input {
+              flex: 1;
+              min-width: 0;
+              height: 28px;
+              background: #1e1e1e;
+              color: #eee;
+              border: 1px solid #484848;
+              border-radius: 3px;
+              padding: 3px 6px;
+              font: 12px/1.2 inherit;
+              outline: none;
+            }
+            #modeTopPop .mt-add input:focus {
+              border-color: #3794ff;
+            }
+            #modeTopPop .mt-add button {
+              background: #1265a0;
+              color: white;
+              border: 0;
+              border-radius: 3px;
+              padding: 0 11px;
+              font: 11px/1.1 inherit;
+              cursor: pointer;
+            }
+            #modeTopPop .mt-add button:hover {
+              background: #1777bc;
+            }
+            #modeTopPop .mt-tool {
+              display: flex;
+              align-items: center;
+              justify-content: flex-start;
+              gap: 8px;
+              width: 100%;
+              height: 31px;
+              background: none;
+              border: 0;
+              color: #ccc;
+              padding: 5px 7px;
+              border-radius: 3px;
+              cursor: pointer;
+              text-align: left;
+              font: 12px/1.2 inherit;
+            }
+            #modeTopPop .mt-tool:hover {
+              background: #333;
+              color: #fff;
+            }
+            #left .toolbar > button {
+              flex: 1;
+              border: 1px solid #404142;
+              border-radius: 14px;
+              padding: 0 3px;
+            }
+            #left .toolbar .picked {
+              color: #69abf1;
+              border-color: #327dba;
+              background: #223549;
+            }
+            #left .toolbar {
+              padding: 6px 7px 8px;
+              gap: 4px;
+              border: none;
+            }
+            #left .heading {
+              border: none;
+              padding-left: 11px;
+            }
+            #left .tree {
+              font-size: 12px;
+            }
+            #left .tree.folder {
+              font-weight: 500;
+              font-size: 12px;
+            }
+            #left .tree:not(.folder) {
+              padding-left: 23px;
+            }
+            #left {
+              container-type: inline-size;
+            }
+            @container (max-width: 204px) {
+              #left .heading small {
+                display: none;
+              }
+              #left .heading .ico {
+                width: 23px;
+              }
+              #left .toolbar > button {
+                padding-inline: 0;
+              }
+            }
+          </style>
+          <nav id="modeTop" aria-label="工作模式导航"><div class="mt-grid"></div></nav>
+          <div id="modeTopPop" role="dialog" aria-label="导航设置" aria-hidden="true"></div>
+          <script>
+            ;(() => {
+              const KEY = 'demo.modeTop.gridB.v1'
+              const FIXED = ['首页', '应用', '后台', '进度', '交办', 'Bot', '文件', '浏览器']
+              const BUILTIN = ['写作', '文章发布', '视频创作', '结构设计']
+              const TOOLS = ['终端记录', '网站与账号', '定时调度', '数据源']
+              const PENDING = new Set(['交办', '文章发布'])
+              const root = document.getElementById('modeTop')
+              const grid = root.querySelector('.mt-grid')
+              const pop = document.getElementById('modeTopPop')
+              let active = '结构设计',
+                popType = null,
+                memState = null
+
+              const load = () => {
+                if (memState) return memState
+                try {
+                  const d = JSON.parse(localStorage.getItem(KEY) || '{}')
+                  memState = {
+                    hidden: Array.isArray(d.hidden)
+                      ? d.hidden.filter((x) => typeof x === 'string')
+                      : [],
+                    custom: Array.isArray(d.custom)
+                      ? d.custom.filter((x) => typeof x === 'string')
+                      : [],
+                  }
+                } catch {
+                  memState = { hidden: [], custom: [] }
+                }
+                return memState
+              }
+              const save = () => {
+                try {
+                  localStorage.setItem(KEY, JSON.stringify(memState))
+                } catch {}
+              }
+              const allModes = () => [...BUILTIN, ...load().custom]
+              const isHidden = (n) => load().hidden.includes(n)
+              const iconOf = (n) => {
+                if (typeof window.modeIcon === 'function') {
+                  const s = window.modeIcon(n)
+                  if (s) return s
+                }
+                return '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="12" height="12" rx="2"/></svg>'
+              }
+              const openItem = (n) => {
+                active = n
+                render()
+                if (typeof window.onModeOpen === 'function') window.onModeOpen(n)
+              }
+              const mkBtn = (name, opts = {}) => {
+                const b = document.createElement('button')
+                b.type = 'button'
+                b.className = 'mt-btn' + (opts.active ? ' active' : '')
+                b.title = (opts.title || name) + (opts.dot ? ' · 有待确认事项' : '')
+                b.setAttribute('aria-label', name)
+                b.setAttribute('aria-pressed', String(!!opts.active))
+                b.dataset.name = name
+                const ic = document.createElement('span')
+                ic.className = 'mt-ico'
+                ic.innerHTML = iconOf(name)
+                const lb = document.createElement('span')
+                lb.className = 'mt-lbl'
+                lb.textContent = name
+                b.append(ic, lb)
+                if (opts.dot) {
+                  const d = document.createElement('span')
+                  d.className = 'mt-dot'
+                  b.append(d)
+                }
+                return b
+              }
+              const render = () => {
+                const st = load(),
+                  modes = allModes()
+                const hiddenActive = modes.includes(active) && isHidden(active)
+                const hiddenPending = modes.some((m) => isHidden(m) && PENDING.has(m))
+                grid.textContent = ''
+                FIXED.forEach((n) => {
+                  const b = mkBtn(n, { active: active === n, dot: PENDING.has(n) })
+                  b.onclick = () => {
+                    closePop()
+                    openItem(n)
+                  }
+                  grid.append(b)
+                })
+                modes
+                  .filter((m) => !isHidden(m))
+                  .forEach((m) => {
+                    const b = mkBtn(m, {
+                      active: active === m,
+                      dot: PENDING.has(m),
+                      title: m + '（右键隐藏）',
+                    })
+                    b.onclick = () => {
+                      closePop()
+                      openItem(m)
+                    }
+                    b.oncontextmenu = (e) => {
+                      e.preventDefault()
+                      if (!st.hidden.includes(m)) st.hidden.push(m)
+                      closePop()
+                      save()
+                      render()
+                      window.notify('已从顶部隐藏「' + m + '」，可在「模式」里恢复')
+                    }
+                    grid.append(b)
+                  })
+                const bm = mkBtn('模式', {
+                  active: hiddenActive,
+                  dot: hiddenPending,
+                  title: '管理工作模式',
+                })
+                bm.onclick = (e) => {
+                  e.stopPropagation()
+                  togglePop('modes', bm)
+                }
+                const bmore = mkBtn('更多', { active: TOOLS.includes(active), title: '更多工具' })
+                bmore.onclick = (e) => {
+                  e.stopPropagation()
+                  togglePop('more', bmore)
+                }
+                grid.append(bm, bmore)
+                bm.setAttribute('aria-expanded', String(popType === 'modes'))
+                bmore.setAttribute('aria-expanded', String(popType === 'more'))
+                if (popType) placePop(popType === 'more' ? bmore : bm)
+                if (active)
+                  requestAnimationFrame(() => {
+                    const el = grid.querySelector('.active')
+                    if (el && !popType) el.scrollIntoView({ block: 'nearest' })
+                  })
+              }
+              const placePop = (anchor) => {
+                const r = anchor.getBoundingClientRect()
+                pop.classList.add('open')
+                pop.setAttribute('aria-hidden', 'false')
+                const pw = pop.offsetWidth,
+                  ph = pop.offsetHeight,
+                  vw = innerWidth,
+                  vh = innerHeight
+                let left = Math.min(
+                  Math.max(6, root.getBoundingClientRect().right - pw - 6),
+                  vw - pw - 6,
+                )
+                let top = root.getBoundingClientRect().bottom + 2
+                if (top + ph > vh - 6) top = Math.max(6, r.top - ph - 4)
+                anchor.setAttribute('aria-expanded', 'true')
+                pop.style.left = left + 'px'
+                pop.style.top = top + 'px'
+              }
+              const closePop = () => {
+                grid
+                  .querySelectorAll('[aria-expanded]')
+                  .forEach((b) => b.setAttribute('aria-expanded', 'false'))
+                popType = null
+                pop.classList.remove('open')
+                pop.setAttribute('aria-hidden', 'true')
+              }
+              const togglePop = (type, anchor) => {
+                if (popType === type) {
+                  closePop()
+                  return
+                }
+                closePop()
+                popType = type
+                if (type === 'modes') renderModesPop()
+                else renderMorePop()
+                placePop(anchor)
+              }
+              const renderModesPop = () => {
+                const st = load(),
+                  modes = allModes()
+                pop.textContent = ''
+                const act = document.createElement('div')
+                act.className = 'mt-act'
+                const bMin = document.createElement('button')
+                bMin.type = 'button'
+                bMin.textContent = '全部隐藏'
+                bMin.onclick = () => {
+                  st.hidden = [...modes]
+                  save()
+                  render()
+                  renderModesPop()
+                }
+                const bRes = document.createElement('button')
+                bRes.type = 'button'
+                bRes.textContent = '全部显示'
+                bRes.onclick = () => {
+                  st.hidden = []
+                  save()
+                  render()
+                  renderModesPop()
+                }
+                act.innerHTML = '<b>工作模式</b>'
+                act.append(bMin, bRes)
+                const note = document.createElement('div')
+                note.className = 'mt-caption'
+                note.innerHTML = '<span>点击名称打开</span><span>顶部显示</span>'
+                const list = document.createElement('div')
+                list.className = 'mt-list'
+                modes.forEach((m) => {
+                  const row = document.createElement('div')
+                  row.className = 'mt-row'
+                  const cb = document.createElement('input')
+                  cb.type = 'checkbox'
+                  cb.checked = !isHidden(m)
+                  cb.onchange = () => {
+                    st.hidden = cb.checked
+                      ? st.hidden.filter((x) => x !== m)
+                      : [...new Set([...st.hidden, m])]
+                    save()
+                    render()
+                  }
+                  const ob = document.createElement('button')
+                  ob.type = 'button'
+                  ob.className = 'mt-open' + (active === m ? ' active' : '')
+                  const sp = document.createElement('span')
+                  sp.textContent = m
+                  ob.append(sp)
+                  if (PENDING.has(m)) {
+                    const d = document.createElement('span')
+                    d.className = 'mt-dot'
+                    ob.append(d)
+                  }
+                  ob.onclick = () => {
+                    closePop()
+                    openItem(m)
+                  }
+                  cb.setAttribute('aria-label', '在顶部显示' + m)
+                  ob.title = '打开' + m
+                  ob.prepend(document.createRange().createContextualFragment(iconOf(m)))
+                  row.append(ob, cb)
+                  list.append(row)
+                })
+                const add = document.createElement('div')
+                add.className = 'mt-add'
+                const inp = document.createElement('input')
+                inp.type = 'text'
+                inp.placeholder = '新建工作模式'
+                inp.setAttribute('aria-label', '新建工作模式')
+                inp.maxLength = 12
+                const submit = () => {
+                  const v = inp.value.trim()
+                  if (
+                    !v ||
+                    FIXED.includes(v) ||
+                    TOOLS.includes(v) ||
+                    allModes().includes(v) ||
+                    v === '模式' ||
+                    v === '更多'
+                  ) {
+                    inp.setCustomValidity(!v ? '请填写模式名称' : '此名称已被使用')
+                    inp.reportValidity()
+                    return
+                  }
+                  st.custom.push(v)
+                  save()
+                  inp.value = ''
+                  render()
+                  renderModesPop()
+                }
+                inp.oninput = () => inp.setCustomValidity('')
+                inp.onkeydown = (e) => {
+                  if (e.key === 'Enter' && !e.isComposing) {
+                    e.preventDefault()
+                    submit()
+                  }
+                }
+                const bAdd = document.createElement('button')
+                bAdd.type = 'button'
+                bAdd.textContent = '添加'
+                bAdd.onclick = submit
+                add.append(inp, bAdd)
+                pop.append(act, note, list, add)
+                if (popType === 'modes') placePop(grid.querySelector('[data-name="模式"]'))
+              }
+              const renderMorePop = () => {
+                pop.textContent = ''
+                TOOLS.forEach((t) => {
+                  const b = document.createElement('button')
+                  b.type = 'button'
+                  b.className = 'mt-tool'
+                  b.textContent = t
+                  b.prepend(document.createRange().createContextualFragment(iconOf(t)))
+                  b.onclick = () => {
+                    closePop()
+                    if (typeof window.onModeOpen === 'function') window.onModeOpen(t)
+                  }
+                  pop.append(b)
+                })
+              }
+              document.addEventListener('pointerdown', (e) => {
+                if (popType && !pop.contains(e.target) && !root.contains(e.target)) closePop()
+              })
+              document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && popType) {
+                  let anchor = grid.querySelector('[aria-expanded=true]')
+                  closePop()
+                  anchor?.focus()
+                }
+              })
+              window.addEventListener('resize', closePop)
+              new ResizeObserver(() => {
+                if (!popType && root.clientHeight && root.scrollHeight > root.clientHeight) {
+                  const selected = grid.querySelector('.active')
+                  if (!selected) return
+                  const area = root.getBoundingClientRect()
+                  const item = selected.getBoundingClientRect()
+                  if (item.bottom > area.bottom) root.scrollTop += item.bottom - area.bottom + 8
+                  if (item.top < area.top) root.scrollTop -= area.top - item.top + 6
+                }
+              }).observe(root)
+              root.addEventListener('scroll', () => {
+                if (popType) placePop(grid.querySelector('[aria-expanded=true]'))
+              })
+              window.setTopActive = (name) => {
+                if (typeof name === 'string' && name) {
+                  active = name
+                  render()
+                }
+              }
+              render()
+            })()
+          </script>
+
+          <section id="left"></section>
+          <section id="sessions"></section>
+          <button class="projectSettings" data-demo>项目设置</button>
+        </aside>
+        <div
+          id="drag"
+          role="separator"
+          aria-label="拖动调整左栏宽度"
+          aria-orientation="vertical"
+          aria-valuemin="160"
+          aria-valuemax="500"
+          aria-valuenow="400"
+          tabindex="0"
+          title="拖动调整宽度，双击恢复 400px"
+        ></div>
+        <main id="center">
+          <div id="tabs"></div>
+          <div id="sub"></div>
+          <div id="canvas"></div>
+        </main>
+        <section id="right"></section>
+      </div>
+      <footer class="status"></footer>
+    </div>
+    <div id="hint" role="status"></div>
+    <script>
+      const esc = (s) =>
+        String(s)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+      const btn = (ic, label, attr = 'data-demo') =>
+        `<button class="ico" title="${label}" aria-label="${label}" ${attr}>${icon(ic, 14)}</button>`
+      const diagram = `<svg viewBox="0 0 720 238" role="img" aria-label="轻量眼镜结构示意，前框与镜片、光机和镜腿模组" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M0 20V0H20" stroke="#779bb5" opacity=".11" fill="none"/></pattern>
+<linearGradient id="lens" x2=".8" y2="1"><stop stop-color="#77dcf3" stop-opacity=".36"/><stop offset=".44" stop-color="#70abda" stop-opacity=".08"/><stop offset="1" stop-color="#5daafa" stop-opacity=".29"/></linearGradient>
+<linearGradient id="frame" x2=".1" y2="1"><stop stop-color="#82aace"/><stop offset=".19" stop-color="#374f65"/><stop offset=".62" stop-color="#1b2834"/><stop offset="1" stop-color="#506e88"/></linearGradient>
+<path id="rim" fill-rule="evenodd" d="M0 0Q-9 2 -6 20L4 69Q9 89 39 91L104 91Q130 88 137 69L152 23Q158 4 138 1Q63 -7 0 0ZM11 9Q4 10 5 19L14 65Q17 80 40 82L101 82Q122 81 128 65L140 23Q143 12 132 11Q65 4 11 9Z"/>
+<path id="glass" d="M11 9Q4 10 5 19L14 65Q17 80 40 82L101 82Q122 81 128 65L140 23Q143 12 132 11Q65 4 11 9Z"/>
+<g id="optics"><use href="#glass" fill="url(#lens)" stroke="#7eafd1"/><path d="M26 66 64 12M38 66 75 12M45 66 82 12" opacity=".19" stroke="#acd9ef" fill="none"/><use href="#rim" stroke="#385776" stroke-width="3" fill="#17202c" transform="translate(3 -3)"/><use href="#rim" fill="url(#frame)" stroke="#acd1e9" stroke-width="1.3"/></g></defs>
+<rect width="720" height="238" fill="#152431"/><rect width="720" height="238" fill="url(#grid)"/>
+<g fill="none" stroke="#64a6d4" stroke-width=".9" stroke-dasharray="4 5" opacity=".48"><path d="M77 81 568 158M213 51 636 116M142 190 375 33M436 221 671 61"/></g>
+<g stroke="#90b9d8" stroke-linejoin="round" stroke-width="1.25">
+<path fill="url(#frame)" d="M151 91 281 25Q291 20 317 24L391 40Q404 42 394 48L318 35Q299 31 286 37L154 109Z"/>
+<path fill="#294259" d="M151 90 230 49 250 51 243 67 160 112 151 109Z"/>
+<path fill="#182e40" d="M164 94 243 53 240 63 164 105Z"/>
+<path fill="url(#frame)" d="M480 139 579 71Q591 59 615 60L679 70Q695 75 684 80L616 71Q600 70 593 78L486 158Z"/>
+<path fill="#2d516a" d="M477 140 556 86 578 88 576 100 497 157 482 160Z"/>
+<path fill="#1e3547" d="M489 144 574 90 572 99 490 155Z"/>
+<path stroke="#71bdea" d="M506 139 549 111M507 142 550 114"/>
+<path fill="#539acb" d="M466 131 485 129 499 137 494 158 474 160 459 150Z"/>
+</g>
+<g transform="translate(156 88) matrix(.94 .15 .10 .88 0 0)">
+<use href="#optics"/><use href="#optics" transform="translate(334 0) scale(-1 1)"/>
+<path d="M146 12Q166 -1 188 12L184 23Q167 12 150 23Z" fill="url(#frame)" stroke="#a8cce4"/>
+<path d="M148 37Q139 66 147 68Q158 64 158 48ZM186 37Q195 66 187 68Q176 64 176 48Z" fill="#86bdce" opacity=".63" stroke="#a8daed"/>
+<rect x="-12" y="3" width="27" height="17" rx="4" fill="#293e50" stroke="#a6c9df"/>
+<circle cx="0" cy="11" r="5" fill="#0b1a29" stroke="#91bfdb"/><circle cx="1" cy="10" r="1.8" fill="#5fbde7"/>
+<rect x="316" y="1" width="25" height="19" rx="4" fill="#293e50" stroke="#a6c9df"/>
+<path d="M321 10 262 52 239 34 321 6" fill="#4cbbff" opacity=".23"/>
+<path d="M323 9 256 43 253 51" fill="none" stroke="#54c6fc" stroke-dasharray="4 2"/>
+</g>
+<g fill="none" stroke="#87bddf" stroke-width="1"><path d="M46 55H138L188 85M449 34H505L541 119M74 180H126L205 145"/><g fill="#72cdfb"><circle cx="188" cy="85" r="2.7"/><circle cx="541" cy="119" r="2.7"/><circle cx="205" cy="145" r="2.7"/></g></g>
+<g fill="#c4deef" font-family="PingFang SC,sans-serif" font-size="13"><text x="46" y="45">光机模组</text><text x="449" y="24">镜腿电池</text><text x="46" y="170">前框与镜片</text></g>
+<g fill="#7393ac" font-family="monospace" font-size="10" letter-spacing="1.6"><text x="26" y="218">FIG. 01</text><text x="566" y="218">AR-03 / REV. B</text></g></svg>`
+      const text = {
+        写作: [
+          ['一副眼镜的 34 克', '进行中', '轻量眼镜设计手记'],
+          ['镜片怎么选', '草稿', '从透光率读懂光波导'],
+          ['样机试戴记录', '草稿', '第二轮试戴访谈'],
+          ['首发文案', '已完成', '产品首发文案'],
+        ],
+        文章发布: [
+          ['设计手记 · 第一期', '待确认', '发布前核对'],
+          ['试戴招募', '草稿', '试戴招募计划'],
+        ],
+        视频创作: [
+          ['从样机到日常', '进行中', '开场分镜'],
+          ['光波导演示', '草稿', '光学原理短片'],
+        ],
+        结构设计: [
+          ['镜腿总成 Rev. B', '进行中', '镜腿模组装配'],
+          ['鼻托支架', '草稿', '鼻托结构评审'],
+          ['铰链干涉校验', '已完成', '开合角装配检查'],
+        ],
+        交办: [
+          ['衍射光波导选型', '待确认', '光学调研'],
+          ['镜腿温升调研', '进行中', '散热调研'],
+        ],
+        文件: [
+          ['试戴记录.md', '文档', '第二轮试戴记录'],
+          ['光学规格.md', '文档', '光机规格说明'],
+          ['镜腿总成.step', '模型', '结构说明'],
+        ],
+        Bot: [
+          ['光学调研', '空闲', '光学调研'],
+          ['散热调研', '忙碌', '散热调研'],
+        ],
+        首页: [['轻量眼镜', '项目', '项目首页']],
+        进度: [['样机验证', '进行中', '项目进度']],
+        浏览器: [['参考资料', '本地', '资料预览']],
+        应用: [['设计资料库', '本地', '项目应用']],
+        后台: [['本地服务', '已停止', '后台管理']],
+        终端记录: [['本地终端', '已结束', '终端记录']],
+        网站与账号: [['发布账号', '离线', '网站与账号']],
+        定时调度: [['每日项目摘要', '暂停', '定时调度']],
+        数据源: [['样机记录', '只读', '数据源']],
+      }
+      const pages = new Map(Object.entries(text))
+      const built = ['写作', '文章发布', '视频创作', '结构设计']
+      const isMode = (m) => built.includes(m) || !Object.hasOwn(text, m)
+      const info = {
+        写作: [
+          '帮我把开头改得具体一些，解释为什么镜腿的重量也会影响佩戴感。',
+          '我把开头改成了试戴时的一个细节，并把两版样机放在一起比较。',
+          '总重相同，电池往后挪一点，鼻梁上的压力就会不同。',
+          '试戴记录.md',
+        ],
+        文章发布: [
+          '检查一下首发稿，还有什么要确认？',
+          '标题、正文和封面已放入预览。发布前还需要确认目标账号和图片说明。',
+          '当前仅预览，未提交到任何平台。',
+          '一副眼镜的 34 克.md',
+        ],
+        视频创作: [
+          '开场先拍细节，暂时不露全貌。',
+          '前三个镜头依次拍电子秤、镜腿连接处和镜片反光。',
+          '第 4 秒再切到整机。',
+          '开场分镜.md',
+        ],
+        结构设计: [
+          '对比两版电池位置。',
+          'B 版把电池向后移动了 8 mm。整机重量基本不变，重心向耳侧移动。',
+          '还需要验证折叠干涉和左右配重。',
+          '镜腿总成.step',
+        ],
+        交办: [
+          '请把样机测试和供应商规格分开列。',
+          '当前方案先核对规格，再收集同一波段的实测结果。',
+          '等待你确认取证范围。',
+          '调研方案.md',
+        ],
+      }
+      let mode = '结构设计',
+        index = 0,
+        tabs = [
+          ['结构设计', 0],
+          ['写作', 0],
+          ['文章发布', 0],
+        ],
+        timer,
+        fold = false
+      const last = new Map(),
+        draft = new Map(),
+        edited = new Map(),
+        messages = new Map(),
+        filters = new Map()
+      const key = () => JSON.stringify([mode, index])
+      const item = () => pages.get(mode)[index]
+      const statusDot = (s) =>
+        `<i class="dot ${s === '待确认' ? 'wait' : s === '进行中' ? 'running' : s === '已完成' ? 'done' : ''}"></i>`
+      const toast = $('hint')
+      window.notify = (t) => {
+        toast.textContent = t
+        clearTimeout(timer)
+        timer = setTimeout(() => (toast.textContent = ''), 2600)
+      }
+      document.querySelector('.top').innerHTML =
+        `${btn('PanelLeft', '切换左栏', 'id="flip"')}<div class="dock"><span class="flex optional">${btn('Home', '我的空间')}${btn('Building', '我的公司')}${btn('Apps', '项目列表')}<i class="sep"></i></span><button class="current" data-open="首页">轻量眼镜</button>${btn('Plus', '添加项目')}${btn('ChevronDown', '切换项目')}</div><div class="grow"></div>
+<div class="dock">${btn('PanelRight', '切换右栏', 'id="flipR"')}<button data-open="Bot">${icon('Bots')} Bot</button>${btn('Plus', '新建 Bot')}</div>
+<div class="dock">${btn('List', '会话列表', 'id="chatList"')}<button class="chosen" id="openChat">${icon('Conversation')}对话</button>${btn('Plus', '新建对话', 'data-chat="新会话"')}</div><span class="grow wide"></span>
+<button class="optional" data-demo><span style="color:#2bd587">${icon('Conversation')}</span>微信</button>
+<button class="narrow-hide" data-demo>${icon('Settings')}设置</button>
+<button class="account narrow-hide" data-demo>${icon('User')} CCLink 登录 / 注册</button>`
+      document.querySelector('.projectSettings').insertAdjacentHTML('afterbegin', icon('Settings'))
+      document.querySelector('.status').innerHTML =
+        `<span class="flex optional">${icon('List', 13)}后台工作</span><span class="flex narrow-hide">${icon('Refresh', 13)}尚未选择同步</span><span class="grow"></span>
+<label class="flex">左栏 <select id="size" aria-label="左栏宽度">${[160, 200, 268, 320, 400].map((v) => `<option value="${v}">${v} px ▾</option>`).join('')}</select></label>
+<button id="restore" title="将导航恢复为默认设置，包括移除新增的示例模式">${icon('Refresh', 12)}重置原型</button>
+<span class="grow"></span><span class="optional">框架日志　　检查更新</span><span class="narrow-hide">CCLink Studio · 交互原型</span>`
+      const DEFAULT_SIDE = 400
+      const STORAGE_KEY = 'demo.modeTop.gridB.v1'
+      let width = DEFAULT_SIDE
+      function resize(n) {
+        const max = Math.min(500, innerWidth - 36)
+        width = Math.max(160, Math.min(Math.round(n), max))
+        document.documentElement.style.setProperty('--side', width + 'px')
+        $('size').querySelector('option[data-drag]')?.remove()
+        if (![...$('size').options].some((o) => +o.value === width)) {
+          let op = new Option(width + ' px ▾', width)
+          op.dataset.drag = '1'
+          $('size').add(op)
+        }
+        $('size').value = String(width)
+        $('drag').setAttribute('aria-valuenow', width)
+      }
+      resize(DEFAULT_SIDE)
+      $('size').onchange = (e) => {
+        resize(+e.target.value)
+        $('workspace').classList.remove('noside')
+      }
+      $('drag').onpointerdown = (e) => {
+        e.currentTarget.setPointerCapture(e.pointerId)
+        e.currentTarget.classList.add('dragging')
+      }
+      $('drag').onpointermove = (e) => {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.clientX)
+      }
+      $('drag').onlostpointercapture = (e) => e.currentTarget.classList.remove('dragging')
+      $('drag').ondblclick = () => resize(DEFAULT_SIDE)
+      $('drag').onkeydown = (e) => {
+        if (['ArrowLeft', 'ArrowRight'].includes(e.key))
+          resize(width + (e.key === 'ArrowRight' ? 10 : -10))
+      }
+      $('restore').onclick = () => {
+        try {
+          localStorage.removeItem(STORAGE_KEY)
+        } catch {}
+        location.reload()
+      }
+      $('flip').onclick = () => $('workspace').classList.toggle('noside')
+      $('flipR').onclick = () =>
+        $('workspace').classList.toggle(innerWidth <= 940 ? 'chat' : 'nochat')
+      $('openChat').onclick = () => {
+        $('workspace').classList.remove('nochat')
+        $('workspace').classList.add('chat')
+        $('input').focus()
+      }
+      $('chatList').onclick = () => $('sessions').classList.toggle('fold')
+      const sessionNames = ['综合讨论', '镜片透过率对比', '样机佩戴反馈', '发布前检查']
+      let ses = 0,
+        sf = 0
+      function sessions() {
+        $('sessions').innerHTML =
+          `<div class="sect"><button class="truncate" id="foldSes">${icon($('sessions').classList.contains('fold') ? 'ChevronRight' : 'ChevronDown', 12)}<b>项目会话</b><small>4</small></button><span class="grow"></span>${btn('Search', '搜索会话')}${btn('Download', '导入会话')}${btn('Plus', '新建会话', 'data-chat="新会话"')}</div>
+ <div class="sessFilter">${['全部', '待关注', '已归档 0'].map((f, i) => `<button class="${sf === i ? 'sel' : ''}" data-sf="${i}" style="${i === 2 ? 'margin-left:auto' : ''}">${f}</button>`).join('')}</div><div style="height:4px"></div>
+ ${sessionNames.map((n, i) => (sf === 2 || (sf === 1 && i !== 3) ? '' : `<button class="session ${ses === i ? 'selected' : ''}" data-chat="${n}">${icon('Conversation', 13)}<span class="grow truncate">${n}</span><small>${['刚刚', '12 分', '昨天', '昨天'][i]}</small></button>`)).join('')}${sf === 2 ? '<center class="muted">暂无已归档会话</center>' : ''}`
+        $('foldSes').onclick = () => {
+          $('sessions').classList.toggle('fold')
+          sessions()
+        }
+      }
+      sessions()
+      function left() {
+        const work = isMode(mode),
+          list = pages.get(mode),
+          filter = filters.get(mode) || 0
+        const items = list
+          .map(([n, s], i) =>
+            (filter === 1 && s !== '待确认') || (filter === 0 && s === '已完成')
+              ? ''
+              : `<button class="tree ${index === i ? 'selected' : ''}" title="${esc(n)}" data-item="${i}">${statusDot(s)}<span class="grow truncate">${esc(n)}</span><small>${s}</small></button>`,
+          )
+          .join('')
+        $('left').innerHTML =
+          `<div class="heading"><span class="flex grow truncate" style="gap:6px"><b class="truncate">${esc(mode)}</b>${work ? '<small>单次</small>' : ''}</span>${work ? btn('Plus', '新建工作', 'id="addJob"') : ''}${btn('Refresh', '刷新', 'id="refresh"')}${btn('ChevronDown', '展开或折叠', 'id="fold"')}</div>
+ ${work ? `<div class="toolbar">${['未完成', '等你确认', '全部'].map((f, i) => `<button data-filter="${i}" class="${i === filter ? 'picked' : ''}">${f}</button>`).join('')}</div>` : ''}
+ <button class="tree folder" id="folder">${icon(fold ? 'ChevronRight' : 'ChevronDown', 12)}<span class="grow truncate">${work ? '轻量眼镜' : mode === '交办' ? '本项目交办' : '当前项目'}</span><small>${list.length}</small></button>
+ ${fold ? '' : items || '<center class="muted" style="padding:15px">该筛选下没有工作</center>'}`
+        $('fold').onclick = $('folder').onclick = () => {
+          fold = !fold
+          left()
+        }
+        $('refresh').onclick = () => {
+          filters.delete(mode)
+          fold = false
+          left()
+          notify('已刷新示例列表')
+        }
+        if (work)
+          $('addJob').onclick = () => {
+            list.push(['未命名工作 ' + (list.length + 1), '草稿', '工作草稿'])
+            filters.delete(mode)
+            openPage(mode, list.length - 1)
+          }
+      }
+      function renderTabs() {
+        $('tabs').innerHTML =
+          `<button class="ico" style="width:37px;height:37px" data-open="首页" title="项目首页">${icon('Home')}</button><div id="tabstrip">${tabs.map(([m, i], j) => `<div role="tab" tabindex="0" class="tab ${mode === m && index === i ? 'sel' : ''}" data-tab="${j}" aria-selected="${mode === m && index === i}" title="${esc(m)}">${icon(Object.hasOwn(navIcon, m) ? navIcon[m] : 'List', 14)}<span class="truncate">${esc(pages.get(m)[i][0])}</span>${btn('Close', '关闭标签', 'data-close="' + j + '"')}</div>`).join('')}</div><div class="tools">${btn('Plus', '新建标签', 'data-open="文件"')}${btn('PanelRight', '切换对话', 'id="toggleRight"')}</div>`
+        $('tabstrip').querySelector('.sel')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+        $('toggleRight').onclick = $('flipR').onclick
+      }
+      const figure = `<figure contenteditable="false">${diagram}<figcaption>图 1　样机 B 的配重布局</figcaption></figure>`
+      function body() {
+        const [title, state, desc] = item()
+        const head = `<h1>${esc(title)}</h1>`
+        if (mode === '写作' && index === 0)
+          return (
+            head +
+            `<p>把两副眼镜放上电子秤，读数都是 34 克。戴上十分钟，第一副在鼻梁上压出两道红印，第二副却几乎让人忘了它的存在。</p>
+ <h2>重量去哪儿了？</h2>
+ <p>拆开镜腿，我们只移动了一处零件。电池沿着镜腿向后退了 8 毫米，靠近耳朵。前框没变轻，鼻梁承担的重量却少了。</p>
+ ${figure}
+ <h2>先试戴，再看秤</h2><p>第二轮测试里，我们把样机编号贴在镜腿内侧，让每位体验者先读十分钟书，再低头系鞋带。记录表上只留了三个问题。</p>
+ <p>鼻梁有没有压痕？耳后是否发热？低头时，镜框会不会往下滑？</p>`
+          )
+        if (mode === '文章发布' && index === 0)
+          return `<div class="kicker">文章发布　/　待确认</div><h1>一副眼镜的 34 克</h1><section>目标平台　微信公众号<br>发布账号　轻量眼镜实验室（示例）<br>原稿文件　一副眼镜的 34 克.md</section><h2>正文预览</h2><p>把两副眼镜放上电子秤，读数都是 34 克。戴上十分钟，第一副在鼻梁上压出两道红印，第二副却几乎让人忘了它的存在。</p>${figure}<small>本地预览，不会提交发布。</small>`
+        if (mode === '结构设计') {
+          if (index === 0)
+            return (
+              head +
+              '<p>Rev. B 保持整机 34 g 目标重量不变，将镜腿电池模组整体向耳侧后移 8 mm，降低鼻梁静压并优化长时间佩戴的纵倾平衡。</p>' +
+              figure +
+              '<h2>装配检查</h2><section>电池后移　8 mm<br>镜腿开合角　95°<br>铰链预留间隙　0.35 mm<br>前框 / 镜腿质量比　46 : 54</section>' +
+              '<h2>待确认结构项</h2><p>核对折合状态下镜腿电池仓与前框内沿的最小避让间隙，并复核左右镜腿实测配重偏差不超过 0.4 g。</p>'
+            )
+          return (
+            head +
+            `<p>${desc}　·　轻量眼镜 AR-03</p>` +
+            figure +
+            '<h2>装配检查</h2><section>电池后移　8 mm<br>镜腿开合角　95°<br>铰链预留间隙　0.35 mm</section>'
+          )
+        }
+        if (mode === '视频创作')
+          return (
+            head +
+            '<p>分镜脚本　·　16 : 9　·　00:15</p>' +
+            figure +
+            [
+              '微距拍摄电子秤，读数稳定在 34 克。',
+              '沿镜腿轨迹移动镜头，在转轴处停留。',
+              '切至户外，人物戴上眼镜。',
+            ]
+              .map(
+                (s, i) =>
+                  `<section><small>00:${String(i * 5).padStart(2, '0')}　镜头 0${i + 1}</small><br>${s}</section>`,
+              )
+              .join('')
+          )
+        if (mode === '交办')
+          return (
+            head +
+            `<section>负责人　${desc} Bot<br>状态　${state}</section><h2>调研方案</h2><p>${index ? '比较镜腿的表面温升和佩戴时间。' : '核对两家供应商的规格书和样机测试记录，比较可见光透过率、入眼亮度和量产成本。'}</p><h2>验收清单</h2><section>□　列出测试条件与样机编号<br>□　标注原始资料及缺失项</section>`
+          )
+        if (mode === '首页')
+          return (
+            head +
+            '<p>第二轮样机验证　·　设计、测试与发布</p>' +
+            figure +
+            '<h2>继续工作</h2><button class="textAction" data-open="写作">写作　/　一副眼镜的 34 克 ↗</button>'
+          )
+        if (mode === '写作' || mode === '文件')
+          return (
+            head +
+            `<h2>${desc}</h2><p>两款样机都采用相同的前框和光机。下一轮记录左右镜腿的温度、佩戴时长和鼻梁压痕，便于对比。</p>`
+          )
+        if (isMode(mode)) return head + '<h2>工作目标</h2><p>在这里写下本次工作的目标和材料。</p>'
+        return (
+          head +
+          `<p>${desc}　·　轻量眼镜</p><section>当前状态　${state}<br>工作区　轻量眼镜</section><small>此处仅演示项目内的导航切换。</small>`
+        )
+      }
+      function canvas() {
+        const [n, s, d] = item(),
+          editable = isMode(mode) && !['文章发布', '结构设计'].includes(mode)
+        $('sub').innerHTML =
+          `<div class="bar">${icon(Object.hasOwn(navIcon, mode) ? navIcon[mode] : 'List', 14)}<b class="truncate">${esc(mode)}</b><span class="muted">/</span><span class="path grow truncate">${esc(d)}</span>${statusDot(s)}<small>${s}</small><span class="sep"></span><button class="tag" id="focusChat">在右栏讨论 ↗</button></div>
+ ${editable ? `<div class="flex format"><button data-cmd="formatBlock" data-value="p">正文　⌄</button><span class="sep"></span><button data-cmd="bold"><b>B</b></button><button data-cmd="italic"><i>I</i></button><button data-cmd="strikeThrough"><s>S</s></button><span class="sep"></span><button data-cmd="formatBlock" data-value="h2">H₂</button><button data-cmd="insertUnorderedList">${icon('List', 15)}</button><button data-cmd="formatBlock" data-value="blockquote">❞</button><span class="grow"></span><small id="count"></small></div>` : ''}`
+        $('focusChat').onclick = $('openChat').onclick
+        $('canvas').innerHTML =
+          `<article class="article" id="doc" contenteditable="${editable}" spellcheck="false">${edited.get(key()) ?? body()}</article>`
+        $('canvas').scrollTop = 0
+        if (editable) {
+          const count = () =>
+            ($('count').textContent = $('doc').innerText.replace(/\s/g, '').length + ' 字')
+          count()
+          $('doc').oninput = () => {
+            edited.set(key(), $('doc').innerHTML)
+            count()
+          }
+          $('doc').onpaste = (e) => {
+            e.preventDefault()
+            document.execCommand('insertText', false, e.clipboardData.getData('text/plain'))
+          }
+          $('doc').ondrop = (e) => e.preventDefault()
+          document.querySelectorAll('[data-cmd]').forEach(
+            (b) =>
+              (b.onmousedown = (e) => {
+                e.preventDefault()
+                $('doc').focus()
+                document.execCommand(b.dataset.cmd, false, b.dataset.value || null)
+              }),
+          )
+        }
+      }
+      function right() {
+        const [n, s, d] = item()
+        let [q, r, quote, file] =
+          Object.hasOwn(info, mode) && !index
+            ? info[mode]
+            : [
+                '先梳理一下这件工作的目标。',
+                '已打开「' + n + '」，可以从这个项目的已有材料开始。',
+                '当前工作区为轻量眼镜。',
+                n,
+              ]
+        const thread = key() + '/' + ses
+        $('right').innerHTML =
+          `<div class="bar">${icon('Conversation', 15)}<b class="grow truncate">${esc(sessionNames[ses] || '新会话')}</b>${btn('Plus', '新建对话', 'data-chat="新会话"')}${btn('Close', '收起对话', 'id="closeR"')}</div>
+ <div id="history">${
+   ses === 0
+     ? `<div class="bubble">${esc(q)}</div><div class="bubblehead">${icon('Bots', 18)} ${mode === '交办' ? esc(d) : 'Codex'}<span class="grow"></span><small>刚刚</small></div>
+ <p>${esc(r)}</p><div class="excerpt">${esc(quote)}</div>
+ ${mode === '写作' && !index ? '<p>结构图放在第二段后面，读到“向后退了 8 毫米”时，就能对照电池的位置。</p>' : '<p></p>'}
+ <button id="source" class="source">${icon('File', 13)}<span class="truncate">${esc(file)}</span></button>`
+     : `<p>当前会话 · ${esc(sessionNames[ses] || '新会话')}</p>`
+ }
+ ${(messages.get(thread) || []).map((m) => `<div class="bubble">${esc(m)}</div><small>已添加至本地演示</small>`).join('')}</div>
+ <div id="composer"><div class="bar">@ <span class="source flex truncate">${icon('File', 12)}<span class="truncate">${esc(n)}</span></span></div>
+ <textarea id="input" placeholder="继续讨论，或输入新的要求…" aria-label="对话草稿"></textarea>
+ <div class="flex bottomline">${btn('Paperclip', '添加附件')}<small>本机 Codex ⌄</small><span class="grow"></span><small>自动 ⌄</small>${btn('Mic', '语音输入')}<button class="send" id="send" title="模拟发送，不调用真实服务">${icon('Send', 16)}</button></div></div>`
+        $('input').value = draft.get(thread) || ''
+        $('input').oninput = (e) => draft.set(thread, e.target.value)
+        $('send').onclick = () => {
+          const v = $('input').value.trim()
+          if (!v) return
+          messages.set(thread, [...(messages.get(thread) || []), v])
+          draft.delete(thread)
+          right()
+          $('history').scrollTop = $('history').scrollHeight
+        }
+        $('closeR').onclick = () => {
+          $('workspace').classList.remove('chat')
+          $('workspace').classList.add('nochat')
+        }
+        if ($('source'))
+          $('source').onclick = () => {
+            const files = pages.get('文件') || []
+            const fi = files.findIndex(([fn]) => fn === file)
+            openPage('文件', fi >= 0 ? fi : 0)
+          }
+      }
+      function openPage(m, i = last.get(m) ?? 0) {
+        if (!pages.has(m)) pages.set(m, [[m + ' · 第一次工作', '草稿', '自定义工作模式']])
+        mode = m
+        index = i
+        fold = false
+        last.set(m, i)
+        if (!tabs.some(([nm, ni]) => nm === m && ni === i)) tabs.push([m, i])
+        if (filters.get(m) === 1 && item()[1] !== '待确认') filters.delete(m)
+        if (item()[1] === '已完成') filters.set(m, 2)
+        ses = 0
+        window.setTopActive(m)
+        left()
+        renderTabs()
+        canvas()
+        sessions()
+        right()
+      }
+      window.onModeOpen = (m) => openPage(m)
+      document.addEventListener('click', (e) => {
+        const el = e.target.closest('button,[data-tab]')
+        if (!el) return
+        const data = el.dataset
+        if ('open' in data) openPage(data.open)
+        if ('item' in data) openPage(mode, +data.item)
+        if ('tab' in data) openPage(...tabs[+data.tab])
+        if ('close' in data) {
+          const [removed] = tabs.splice(+data.close, 1)
+          if (removed[0] === mode && removed[1] === index)
+            openPage(...(tabs[Math.min(+data.close, tabs.length - 1)] || ['首页', 0]))
+          else renderTabs()
+        }
+        if ('demo' in data) notify('该工具仅用于展示工作台布局')
+        if ('filter' in data) {
+          filters.set(mode, +data.filter)
+          fold = false
+          left()
+        }
+        if ('sf' in data) {
+          sf = +data.sf
+          sessions()
+        }
+        if ('chat' in data) {
+          ses = sessionNames.indexOf(data.chat)
+          sessions()
+          right()
+          $('openChat').click()
+        }
+      })
+      document.addEventListener('keydown', (e) => {
+        if (e.target.matches('[data-tab]') && e.key === 'Enter') e.target.click()
+      })
+      openPage('结构设计', 0)
+    </script>
+  </body>
+</html>
