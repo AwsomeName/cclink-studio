@@ -1,3 +1,5 @@
+import { workspaceRefKey } from '@shared/workspace-ref'
+import { activateOrFocusTab } from './activate-or-focus-tab'
 import type { FsTextDocumentSnapshot } from '@shared/ipc/fs'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { useToastStore } from '../components/common/Toast'
@@ -8,7 +10,7 @@ import {
   endEditorFileRelocation,
   editorKeyForPath,
 } from '../stores/editor-store'
-import { localFileDraft } from '../features/local-browse/local-file-draft'
+import { findLocalTab, localFileDraft } from '../features/local-browse/local-file-draft'
 import { localFileOwnership } from '@shared/local-open'
 import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from '../stores/workspace-store'
 import { useTabStore } from '../stores/tab-store'
@@ -147,8 +149,13 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
       toast('已保存', 'success')
       return true
     }
+    const findTask = (path: string) =>
+      findLocalTab(useTabStore.getState().tabs, workspaceRefKey(workspace.ref), path, undefined, {
+        requiredType: 'work-task',
+      })
     const destination = useEditorStore.getState().files[targetKey]
     if (
+      findTask(targetPath)?.dirty ||
       destination?.dirty ||
       destination?.saving ||
       destination?.externalContent !== undefined ||
@@ -201,8 +208,10 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
     // The target can become editable while the main process is copying assets. Never close
     // that editor or move the source over it after a new edit, save, or paste.
     const latestKey = editorKeyForPath(info.path)
+    const task = findTask(info.path)
     const latest = useEditorStore.getState().files[latestKey]
     if (
+      task?.dirty ||
       latest?.dirty ||
       latest?.saving ||
       latest?.externalContent !== undefined ||
@@ -221,6 +230,24 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
       )
       return true
     }
+    const draft =
+      !external && workspace.ref.kind === 'local' ? localFileDraft(info, workspace.ref.path) : null
+    if (task && draft?.type === 'work-task') {
+      // Reuse the task in its existing window. A later source edit still belongs to the original.
+      if (
+        sourceTab.editorPresentation === 'source' ||
+        current?.currentContent !== content ||
+        hasPendingEditorChanges(fileKey)
+      ) {
+        toast('已写入任务副本，保留原文件的编辑现场', 'info')
+        return true
+      }
+      useTabStore.getState().closeTab(tabId)
+      useEditorStore.getState().closeFile(fileKey)
+      await activateOrFocusTab(task.id)
+      toast('已另存为“' + name + '”' + assets, 'success')
+      return true
+    }
     // 目标文件原来的标签页显示的是被替换前的内容
     for (const tab of tabs)
       if (
@@ -231,8 +258,6 @@ export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Prom
         useTabStore.getState().closeTab(tab.id)
     useEditorStore.getState().closeFile(latestKey)
     continueEditing(fileKey, info.path, content, { ...saved.snapshot, path: info.path })
-    const draft =
-      !external && workspace.ref.kind === 'local' ? localFileDraft(info, workspace.ref.path) : null
     const promote =
       draft?.type === 'work-task' &&
       sourceTab.editorPresentation !== 'source' &&

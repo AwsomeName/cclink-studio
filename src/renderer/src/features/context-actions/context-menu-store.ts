@@ -103,6 +103,14 @@ export const useContextMenuStore = create<ContextMenuState>((set, get) => ({
     })
     if (reason !== 'execute' && (!rowAnchor || reason === 'escape') && focusReturn?.isConnected) {
       requestAnimationFrame(() => {
+        // Escape may be followed immediately by a click or a keyboard action in the editor.
+        const doc = focusReturn.ownerDocument
+        if (
+          doc?.activeElement &&
+          doc.activeElement !== doc.body &&
+          doc.activeElement !== doc.documentElement
+        )
+          return
         if (
           !get().open &&
           get().menuId === menuId &&

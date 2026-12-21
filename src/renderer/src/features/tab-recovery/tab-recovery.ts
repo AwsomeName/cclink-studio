@@ -263,7 +263,13 @@ async function openEntry(entry: ClosedTabEntry, context: RestoreContext): Promis
   )
     return null
   // Reapply canonical matching and format checks. A closed preview may have changed on disk.
-  if (entry.localExternal && entry.filePath) return (await openLocalFile(entry.filePath)) ?? null
+  if (entry.localExternal && entry.filePath)
+    return (
+      (await openLocalFile(entry.filePath, {
+        restoreHtmlView:
+          entry.tabType === 'editor' || entry.tabType === 'browser' ? entry.tabType : undefined,
+      })) ?? null
+    )
   if (entry.snapshot) {
     if (entry.snapshot.filePath && !(await fileExists(entry.snapshot.filePath))) return null
     if (!isCurrent()) return null

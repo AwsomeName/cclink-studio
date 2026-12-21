@@ -65,7 +65,7 @@ export function findLocalTab(
   key: string | null,
   path: string,
   type?: Tab['type'],
-  retryTabId?: string,
+  options?: { retryTabId?: string; requiredType?: Tab['type'] },
 ) {
   const matches = tabs.filter(
     (tab) =>
@@ -74,7 +74,9 @@ export function findLocalTab(
       tab.filePath?.normalize('NFC') === path.normalize('NFC') &&
       belongsToWorkspace(tab, key),
   )
-  if (retryTabId) return matches.find((tab) => tab.id === retryTabId)
+  if (options?.retryTabId) return matches.find((tab) => tab.id === options.retryTabId)
+  if (options?.requiredType)
+    return matches.find((tab) => (tab.localOriginalType ?? tab.type) === options.requiredType)
   const preferred = type ?? (fileFormat(path) === 'html' ? 'browser' : undefined)
   return matches.find((tab) => (tab.localOriginalType ?? tab.type) === preferred) ?? matches[0]
 }

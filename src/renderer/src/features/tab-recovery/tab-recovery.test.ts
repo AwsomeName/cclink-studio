@@ -444,3 +444,29 @@ it.each(['global', 'remote'] as const)(
     })
   },
 )
+
+it.each([true, false])(
+  'reopens external HTML source with preview present=%s',
+  async (keepPreview) => {
+    useWorkspaceStore.getState().commitActiveWorkspace(WORKSPACE)
+    const filePath = '/outside/site.html'
+    const source: Tab = { ...fileTab('source', filePath), localExternal: true }
+    const preview: Tab = {
+      ...browserTab('preview', 'file:///outside/site.html'),
+      filePath,
+      localExternal: true,
+    }
+    useTabStore.setState({
+      tabs: keepPreview ? [home, preview, source] : [home, source],
+      activeTabId: source.id,
+    })
+    const resolveLocalFile = vi.fn(async () => ({ path: filePath, workspacePath: null, size: 4 }))
+    Object.assign(window.cclinkStudio.fs, { resolveLocalFile })
+    await closeTabWithDraftPolicy(source.id)
+    expect((await reopenLastClosedTabs()).restored).toBe(1)
+    expect(resolveLocalFile).toHaveBeenCalledWith(filePath)
+    const tabs = useTabStore.getState()
+    expect(tabs.getActiveTab()).toMatchObject({ type: 'editor', filePath, localExternal: true })
+    expect(tabs.tabs.filter((t) => t.filePath === filePath)).toHaveLength(keepPreview ? 2 : 1)
+  },
+)

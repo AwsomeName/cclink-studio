@@ -87,3 +87,36 @@ describe('tab context menu browser preview', () => {
     expect(focus).toHaveBeenCalledOnce()
   })
 })
+
+it('does not pull focus from an editor that took over after Escape', () => {
+  let frame: FrameRequestCallback | undefined
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    frame = callback
+    return 1
+  })
+  const body = {}
+  const ownerDocument = { body, activeElement: body }
+  const focus = vi.fn()
+  const store = useContextMenuStore.getState()
+  const openAndDismiss = () => {
+    store.show({
+      target: { kind: 'tab', workspaceKey: '/a', tabId: 'original', tabType: 'editor' },
+      x: 1,
+      y: 2,
+      focusReturn: { isConnected: true, ownerDocument, focus } as unknown as HTMLElement,
+    })
+    store.hide('escape')
+  }
+  try {
+    openAndDismiss()
+    ownerDocument.activeElement = { contentEditable: 'true' }
+    frame!(0)
+    expect(focus).not.toHaveBeenCalled()
+    openAndDismiss()
+    ownerDocument.activeElement = body
+    frame!(1)
+    expect(focus).toHaveBeenCalledOnce()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

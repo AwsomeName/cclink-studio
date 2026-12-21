@@ -1,3 +1,4 @@
+import { ownsEditorDraft } from '../utils/owns-editor-draft'
 import {
   discardTaskEdits,
   readTaskEdits,
@@ -1567,9 +1568,14 @@ useTabStore.subscribe((state, previous) => {
     for (const tab of previous.tabs) {
       if (
         !tab.localExternal ||
+        !ownsEditorDraft(tab) ||
         !tab.filePath ||
         state.tabs.some(
-          (next) => next.id === tab.id && next.filePath === tab.filePath && next.localExternal,
+          (next) =>
+            next.id === tab.id &&
+            next.filePath === tab.filePath &&
+            next.localExternal &&
+            ownsEditorDraft(next),
         )
       )
         continue

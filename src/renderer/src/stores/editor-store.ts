@@ -1,3 +1,4 @@
+import { ownsEditorDraft } from '../utils/owns-editor-draft'
 import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from './workspace-store'
 /**
  * 编辑器 Store
@@ -718,7 +719,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
                 tab.localExternal &&
                 tab.filePath === filePath &&
                 !tab.remoteFile &&
-                (tab.type === 'editor' || tab.localOriginalType === 'editor'),
+                ownsEditorDraft(tab),
             )
           const result = await fsApi.saveTextDocument({
             ...(external && { externalTabId: external.id }),

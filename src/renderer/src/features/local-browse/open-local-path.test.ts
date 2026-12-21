@@ -291,3 +291,30 @@ it('rechecks a denied link as a directory on retry in its original folder tab', 
     .run()
   await vi.waitFor(() => expect(store.getActiveTab()?.folderBrowser?.path).toBe('/a/link'))
 })
+
+it('restores the HTML sibling requested by history and only revokes a closed editor grant', async () => {
+  useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/a' })
+  const path = '/tmp/pair.html'
+  const resolveLocalFile = vi.fn(async () => info(path))
+  const releaseExternalWrite = vi.fn(async () => {})
+  vi.stubGlobal('window', { cclinkStudio: { fs: { resolveLocalFile, releaseExternalWrite } } })
+  const preview = await openLocalFile(path)
+  resolveLocalFile.mockClear()
+  const source = await openLocalFile(path, { restoreHtmlView: 'editor' })
+  expect(resolveLocalFile).toHaveBeenCalledWith(path)
+  expect(source).not.toEqual(preview)
+  expect(useTabStore.getState().getActiveTab()).toMatchObject({
+    type: 'editor',
+    localExternal: true,
+  })
+  expect(await openLocalFile(path, { switchToMatchedWorkspace: true })).toBe(preview)
+  useTabStore.getState().closeTab(preview!)
+  expect(releaseExternalWrite).not.toHaveBeenCalled()
+  expect(await openLocalFile(path, { switchToMatchedWorkspace: true })).toBe(source)
+  const restored = await openLocalFile(path, { restoreHtmlView: 'browser' })
+  expect(restored).not.toEqual(source)
+  expect(await openLocalFile(path, { restoreHtmlView: 'editor' })).toBe(source)
+  expect(useTabStore.getState().tabs).toHaveLength(2)
+  useTabStore.getState().closeTab(source!)
+  expect(releaseExternalWrite).toHaveBeenCalledExactlyOnceWith(path)
+})

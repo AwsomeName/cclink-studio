@@ -120,7 +120,7 @@ export interface FileAccessContext {
    */
   externalSave?: string
   /** Exact canonical destination of one editor Save As operation. */
-  editorSaveTarget?: string
+  editorSaveTarget?: { path: string; selectedPath: string }
   trustedWorkspace?: {
     kind: 'local' | 'remote' | 'global'
     rootPath?: string
@@ -164,6 +164,7 @@ export interface AuthorizedFileSnapshot {
 
 interface PickerCapability {
   saveAsId?: string
+  selectedPath?: string
   path: string
   kind: 'workspace' | 'file-read' | 'file-write'
   expiresAt: number
@@ -430,7 +431,14 @@ export class FileService {
     if (nested && !context?.externalSave)
       throw Error('OUTSIDE_WORKSPACE: 该文件属于另一个项目，请在所属项目内操作')
     if (intent === 'write' && context?.editorSaveTarget) {
-      if (checked !== context.editorSaveTarget || resolved !== checked)
+      const { path, selectedPath } = context.editorSaveTarget
+      if (checked !== path || resolved !== checked)
+        throw Error('LINK_CHANGED: 另存为目标已变化，请重新选择')
+      await this.assertWritableLeaf(selectedPath)
+      if (
+        selectedPath !== checked &&
+        (await this.assertMachineBrowsable!(selectedPath)) !== checked
+      )
         throw Error('LINK_CHANGED: 另存为目标已变化，请重新选择')
       context.assertCurrent?.()
       return checked
@@ -959,6 +967,11 @@ export class FileService {
 
   private async authorizedWriteTarget(path: string): Promise<string> {
     const canonical = await this.validatePath(path, 'write', true)
+    await this.assertWritableLeaf(path)
+    return canonical
+  }
+
+  private async assertWritableLeaf(path: string): Promise<void> {
     try {
       if ((await lstat(path)).isSymbolicLink()) {
         throw new Error('LINK_NOT_FILE: 不支持直接写入文件符号链接')
@@ -966,7 +979,6 @@ export class FileService {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
-    return canonical
   }
 
   private canOpenTreeFileLink(target: string, root: string | null): boolean {
@@ -1761,9 +1773,11 @@ export class FileService {
    * Unlike export pickers this selection can only be redeemed by its own Save As IPC. */
   async captureEditorSaveTarget(rendererId: number, path: string) {
     if (!this.assertMachineBrowsable) throw Error('本机文件服务不可用')
+    // Preserve the picker's spelling. Canonicalizing a leaf link would authorize its referent.
+    await this.assertWritableLeaf(path)
     const filePath = await this.assertMachineBrowsable(path)
     const markdownTargetHash = await this.withAccess(
-      { rendererId, editorSaveTarget: filePath },
+      { rendererId, editorSaveTarget: { path: filePath, selectedPath: path } },
       () => this.selectedTargetHash(filePath),
     )
     const saveAsId = randomUUID()
@@ -1771,6 +1785,7 @@ export class FileService {
       kind: 'file-write',
       path: filePath,
       saveAsId,
+      selectedPath: path,
       remainingUses: 1,
       expiresAt: this.now() + FILE_PICKER_CAPABILITY_TTL_MS,
     })
@@ -1791,8 +1806,11 @@ export class FileService {
     const grants = this.getLivePickerCapabilities(context.rendererId)
     const index = grants.findIndex((item) => item.saveAsId === saveAsId && item.path === path)
     if (index < 0) throw Error('另存为目标或授权已变化，请重新选择')
-    grants.splice(index, 1)
-    return this.withAccess({ ...context, editorSaveTarget: path }, operation)
+    const [selection] = grants.splice(index, 1)
+    return this.withAccess(
+      { ...context, editorSaveTarget: { path, selectedPath: selection!.selectedPath ?? path } },
+      operation,
+    )
   }
 
   async captureMarkdownSaveTarget(rendererId: number, path: string) {

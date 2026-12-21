@@ -1,3 +1,4 @@
+import { ownsEditorDraft } from './owns-editor-draft'
 import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from '../stores/workspace-store'
 import { useCustomNavigation } from '../features/personal-app/custom-navigation'
 import { protectManagedDrafts } from '../features/personal-app/protect-managed-drafts'
@@ -24,11 +25,6 @@ import type { TabCloseReason } from '../features/tab-recovery/recently-closed-mo
 interface CloseOptions {
   /** 该 Tab 会记入“最近关闭”：保留未保存登录环境，直到记录被恢复或清空。 */
   retainDraft?: boolean
-}
-
-function ownsEditorDraft(tab: Tab): boolean {
-  // A missing HTML preview shares a path with its source, never its close decision.
-  return tab.type === 'editor' || (!!tab.localOpenError && tab.localOriginalType !== 'browser')
 }
 
 function getEditorFileKey(tab: Tab): string {

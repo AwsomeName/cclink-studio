@@ -278,42 +278,48 @@ export class MarkdownDocumentService {
 
     const targetAssetDir = markdownAssetDirectoryPath(targetPath)
     if (await pathExists(targetAssetDir)) throw new Error('EEXIST: 目标资源目录已存在')
-    const sourcePrepared = sourcePath ? await this.prepareSave(sourcePath, input.content) : null
-    const sourceAssetDir = sourcePrepared?.assetCount ? sourcePrepared.assetDir : null
-    let copiedAssets = 0
-    const rollback: Array<() => Promise<void>> = []
-    try {
-      if (sourceAssetDir) {
-        copiedAssets = await copyAssetDirectory(sourceAssetDir, targetAssetDir, rollback)
-      }
+    const saveCopy = async (
+      sourcePrepared: PreparedMarkdownSave | null,
+    ): Promise<FsMarkdownSaveAsResult> => {
+      const sourceAssetDir = sourcePrepared?.assetCount ? sourcePrepared.assetDir : null
+      let copiedAssets = 0
+      const rollback: Array<() => Promise<void>> = []
+      try {
+        if (sourceAssetDir) {
+          copiedAssets = await copyAssetDirectory(sourceAssetDir, targetAssetDir, rollback)
+        }
 
-      const sourceContent = sourcePrepared?.content ?? input.content
-      const metadata = parseCclinkMarkdownMetadata(sourceContent)
-      let content = stripCclinkMarkdownMetadata(sourceContent)
-      // Loose relative images and links still need rebasing when no companion folder exists.
-      if (sourcePath) {
-        content = rewriteDocumentReferences(
-          content,
-          sourcePath,
-          targetPath,
-          sourceAssetDir,
-          targetAssetDir,
-        )
-      }
-      if (copiedAssets > 0 || metadata) content = withCclinkMarkdownMetadata(content, targetPath)
-      const snapshot = await input.save(targetPath, content)
-      return {
-        filePath: targetPath,
-        ...(copiedAssets > 0 ? { assetDir: targetAssetDir } : {}),
-        copiedAssets,
-        snapshot,
-      }
-    } catch (error) {
-      // Never recursively remove a published directory. A different writer may now own entries.
-      for (const undo of rollback.reverse()) await undo().catch(() => {})
+        const sourceContent = sourcePrepared?.content ?? input.content
+        const metadata = parseCclinkMarkdownMetadata(sourceContent)
+        let content = stripCclinkMarkdownMetadata(sourceContent)
+        // Loose relative images and links still need rebasing when no companion folder exists.
+        if (sourcePath) {
+          content = rewriteDocumentReferences(
+            content,
+            sourcePath,
+            targetPath,
+            sourceAssetDir ? markdownAssetDirectoryPath(sourcePath) : null,
+            targetAssetDir,
+          )
+        }
+        if (copiedAssets > 0 || metadata) content = withCclinkMarkdownMetadata(content, targetPath)
+        const snapshot = await input.save(targetPath, content)
+        return {
+          filePath: targetPath,
+          ...(copiedAssets > 0 ? { assetDir: targetAssetDir } : {}),
+          copiedAssets,
+          snapshot,
+        }
+      } catch (error) {
+        // Never recursively remove a published directory. A different writer may now own entries.
+        for (const undo of rollback.reverse()) await undo().catch(() => {})
 
-      throw error
+        throw error
+      }
     }
+    return sourcePath
+      ? this.withPreparedCopy(sourcePath, targetPath, input.content, saveCopy)
+      : saveCopy(null)
   }
 
   async relocate(input: {
@@ -447,17 +453,28 @@ export class MarkdownDocumentService {
     targetPath: string,
     rawContent: string,
   ): Promise<FsMarkdownExportResult> {
+    return this.withPreparedCopy(documentPath, targetPath, rawContent, (prepared) =>
+      this.exportPrepared(documentPath, targetPath, prepared),
+    )
+  }
+
+  private async withPreparedCopy<T>(
+    documentPath: string,
+    targetPath: string,
+    rawContent: string,
+    consume: (prepared: PreparedMarkdownSave) => Promise<T>,
+  ): Promise<T> {
     // Prepare manifests and migrate old layouts only inside a private snapshot.
-    const root = await mkdtemp(join(tmpdir(), 'studio-md-zip-'))
+    const root = await mkdtemp(join(tmpdir(), 'studio-md-copy-'))
     try {
       const staged = join(root, basename(documentPath))
       for (const directory of [markdownAssetDirectoryPath, legacyMarkdownAssetDirectoryPath]) {
         const source = directory(documentPath)
-        if (isPathWithin(source, targetPath)) throw new Error('压缩包不能写入源资源目录')
+        if (isPathWithin(source, targetPath)) throw new Error('副本不能写入源资源目录')
         if (await isDirectory(source)) await copyAssetDirectory(source, directory(staged))
       }
       const prepared = await this.prepareSave(staged, rawContent)
-      return await this.exportPrepared(documentPath, targetPath, prepared)
+      return await consume(prepared)
     } finally {
       await rm(root, { recursive: true, force: true })
     }

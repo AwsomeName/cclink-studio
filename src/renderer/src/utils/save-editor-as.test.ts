@@ -354,3 +354,38 @@ it('keeps a live editor when text changes while a project task is being saved', 
     currentContent: 'newer',
   })
 })
+
+it.each(['work', 'longterm'])(
+  'reuses an already open %s task across NFC spellings and retains edits made in flight',
+  async (kind) => {
+    const path = '/Downloads/draft.md'
+    const dest = '/p/é.' + kind + '.md'
+    const task = {
+      ...editorTab('existing', dest.normalize('NFD')),
+      type: 'work-task' as const,
+      workspaceRef: { kind: 'local' as const, path: '/p' },
+    }
+    const source = { ...editorTab('a', path), localExternal: true as const }
+    useEditorStore.setState({ files: { [path]: file('task', true) } })
+    useTabStore.setState({ tabs: [source, { ...task, dirty: true }] })
+    pick(dest)
+    expect(await saveEditorAs({ tabId: 'a', filePath: path })).toBe(false)
+    expect(saveMarkdownDocumentAs).not.toHaveBeenCalled()
+    useTabStore.setState({ tabs: [source, task] })
+    saveMarkdownDocumentAs.mockImplementationOnce(async ({ targetPath, content }) => {
+      useEditorStore.getState().updateContent(path, 'newer')
+      return { filePath: targetPath, copiedAssets: 0, snapshot: snapshot(targetPath, content) }
+    })
+    expect(await saveEditorAs({ tabId: 'a', filePath: path })).toBe(true)
+    expect(tab('a')?.filePath).toBe(path)
+    expect(useEditorStore.getState().files[path]).toMatchObject({
+      dirty: true,
+      currentContent: 'newer',
+    })
+    expect(await saveEditorAs({ tabId: 'a', filePath: path })).toBe(true)
+    expect(disk[dest]).toBe('newer')
+    expect(useTabStore.getState().tabs.map((t) => t.id)).toEqual(['existing'])
+    expect(useTabStore.getState().activeTabId).toBe('existing')
+    expect(useEditorStore.getState().files[path]).toBeUndefined()
+  },
+)

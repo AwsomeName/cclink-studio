@@ -1,4 +1,13 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -324,3 +333,82 @@ it('rejects a changed canonical picker target and an expired workspace selection
     ),
   ).rejects.toThrow('授权')
 })
+
+it.each(['note.md', 'missing.md'])(
+  'rejects a picker leaf linking to %s before resolving it',
+  async (name) => {
+    const fs = service()
+    const link = join(workspace, 'picked.md')
+    await symlink(join(outside, name), link)
+    await expect(fs.captureEditorSaveTarget(7, link)).rejects.toThrow('LINK_NOT_FILE')
+    expect(await readFile(join(outside, 'note.md'), 'utf8')).toBe('# note')
+    await expect(readFile(join(outside, 'missing.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+  },
+)
+
+it('rechecks the original picker parent before writing a canonical destination', async () => {
+  const fs = service()
+  const parent = join(root, 'alias')
+  await symlink(outside, parent)
+  const { filePath, saveAsId } = await fs.captureEditorSaveTarget(7, join(parent, 'note.md'))
+  await rm(parent)
+  await symlink(workspace, parent)
+  await expect(
+    fs.withAccess({ rendererId: 7 }, () =>
+      fs.saveTextDocument({ filePath, saveAsId, content: 'wrong' }),
+    ),
+  ).rejects.toThrow('LINK_CHANGED')
+  expect(await readFile(filePath, 'utf8')).toBe('# note')
+  await expect(readFile(join(workspace, 'note.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it.each([true, false])(
+  'leaves the source manifest and legacy layout untouched when copying Markdown (with images %s)',
+  async (images) => {
+    const fs = service()
+    const sourcePath = join(outside, 'note.md')
+    const assets = join(outside, 'note.assets')
+    const legacy = join(outside, '.assets', 'note')
+    await mkdir(assets)
+    await writeFile(join(assets, 'manifest.json'), 'private original')
+    if (images) {
+      await mkdir(legacy, { recursive: true })
+      await writeFile(join(assets, 'new.png'), 'new')
+      await writeFile(join(legacy, 'old.png'), 'old')
+    }
+    const content = images ? '![new](note.assets/new.png) ![old](.assets/note/old.png)' : 'plain'
+    const copy = (targetPath: string) =>
+      fs.withAccess({ rendererId: 7 }, () =>
+        fs.saveMarkdownDocumentAs({ sourcePath, targetPath, content }),
+      )
+    const checkSource = async () => {
+      expect(await readFile(sourcePath, 'utf8')).toBe('# note')
+      expect(await readFile(join(assets, 'manifest.json'), 'utf8')).toBe('private original')
+      expect((await readdir(assets)).sort()).toEqual(
+        images ? ['manifest.json', 'new.png'] : ['manifest.json'],
+      )
+      if (images) {
+        expect(await readFile(join(assets, 'new.png'), 'utf8')).toBe('new')
+        expect(await readFile(join(legacy, 'old.png'), 'utf8')).toBe('old')
+      }
+    }
+    const failure = vi
+      .spyOn(fs, 'saveTextDocument')
+      .mockRejectedValueOnce(new Error('destination failed'))
+    await expect(copy(join(workspace, 'failed.md'))).rejects.toThrow('destination failed')
+    failure.mockRestore()
+    await expect(readdir(join(workspace, 'failed.assets'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    await checkSource()
+    const target = join(workspace, 'copy.md')
+    await copy(target)
+    await checkSource()
+    if (images) {
+      for (const name of ['old', 'new']) {
+        expect(await readFile(join(workspace, 'copy.assets', name + '.png'), 'utf8')).toBe(name)
+        expect(await readFile(target, 'utf8')).toContain('copy.assets/' + name + '.png')
+      }
+    }
+  },
+)
