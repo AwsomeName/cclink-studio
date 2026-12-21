@@ -120,20 +120,6 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
           ...backendOptions,
           claudeConfigDir: join(app.getPath('userData'), 'agent-runtime', 'claude-api'),
           openCode: runtime.runtimeComponentManager?.openCode,
-          confirmOpenCode: async (model) => {
-            const { dialog } = await import('electron')
-            const result = await dialog.showMessageBox({
-              type: 'question',
-              title: model.startsWith('内置 Claude Code') ? '内置 Claude Code' : '本机 OpenCode',
-              message: '允许本次会话使用以下模型连接？',
-              detail:
-                model + ' · 会话和相关工具结果将发给所选服务商，可能产生费用。重启后需重新确认。',
-              buttons: ['取消', '允许本次使用 API'],
-              defaultId: 0,
-              cancelId: 0,
-            })
-            return result.response === 1
-          },
           acpWorkspaceRoot: join(app.getPath('userData'), 'acp-workspaces'),
           apiFormat: settings.apiFormat,
           apiBaseUrl: settings.apiBaseUrl,

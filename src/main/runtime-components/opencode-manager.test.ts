@@ -56,7 +56,7 @@ describe('OpenCode', () => {
       'studio_*': 'allow',
     })
   })
-  it('discards consent returned after cancellation and asks again next time', async () => {
+  it('opens without a consent dialog and releases a cancelled acquire', async () => {
     const root = await mkdtemp(join(tmpdir(), 'opencode-test-'))
     const active = vi.spyOn(installer, 'activeRelease').mockResolvedValue(installer.macReleases[0])
     const verify = vi.spyOn(installer, 'verifyBinary').mockResolvedValue(undefined)
@@ -65,18 +65,12 @@ describe('OpenCode', () => {
       vi.stubGlobal('fetch', async () => models())
       await manager.action({ action: 'verify', key: 'fixture-key' })
       const controller = new AbortController()
-      const confirm = vi
-        .fn(async () => true)
-        .mockImplementationOnce(async () => {
-          controller.abort()
-          return true
-        })
+      controller.abort()
       await expect(
-        manager.acquire('test', 'workspace', confirm, undefined, controller.signal),
+        manager.acquire('test', 'workspace', undefined, controller.signal),
       ).rejects.toThrow()
-      const lease = await manager.acquire('test', 'workspace', confirm)
+      const lease = await manager.acquire('test', 'workspace')
       lease.release()
-      expect(confirm).toHaveBeenCalledTimes(2)
       expect((await manager.action({ action: 'status' })).active).toBe(false)
     } finally {
       active.mockRestore()
@@ -130,8 +124,7 @@ it.skipIf(!archives || !releases.length)(
       const signal = new AbortController().signal
       await installOpenCode(root, releases[1], signal, () => {})
       await manager.action({ action: 'verify', key: 'fixture' })
-      const confirm = vi.fn(async () => true)
-      const acquire = () => manager.acquire('agent-default', 'project', confirm)
+      const acquire = () => manager.acquire('agent-default', 'project')
       const first = await acquire()
       const session = await openCodeSession(first, signal)
       const previous = session.sessionId
@@ -148,9 +141,8 @@ it.skipIf(!archives || !releases.length)(
         { timeout: 120000 },
       )
       const afterRestart = new OpenCodeManager(root, credentials)
-      const next = await afterRestart.acquire('agent-default', 'project', confirm)
+      const next = await afterRestart.acquire('agent-default', 'project')
       expect(next.version).toBe(releases[0].version)
-      expect(confirm).toHaveBeenCalledTimes(2)
       const resumed = await openCodeSession(next, signal, {
         url: 'http://127.0.0.1:1/v1',
         mcp: 'http://127.0.0.1:1/mcp',

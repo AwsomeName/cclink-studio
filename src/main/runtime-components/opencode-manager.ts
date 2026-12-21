@@ -34,7 +34,7 @@ export async function verifiedModels(key: string) {
   return models
 }
 
-import { type ModelSelection, providerDomains, providerNames } from '../../shared/model-connections'
+import { type ModelSelection, providerNames } from '../../shared/model-connections'
 export interface OpenCodeLease {
   provider?: ModelSelection['provider']
   label?: string
@@ -219,7 +219,6 @@ export class OpenCodeManager {
   async acquire(
     id: string,
     workspace: string,
-    confirm: (model: string) => Promise<boolean>,
     selection?: ModelSelection,
     signal?: AbortSignal,
   ): Promise<OpenCodeLease> {
@@ -243,21 +242,9 @@ export class OpenCodeManager {
       const grant = createHash('sha256')
         .update(JSON.stringify([workspace, model, effort, key, selection]))
         .digest('hex')
-      if (this.grants.get(id) !== grant) {
-        const desc = lease
-          ? providerNames[provider] +
-            ' · ' +
-            lease.item.label +
-            ' · ' +
-            model +
-            ' · ' +
-            providerDomains[provider] +
-            (provider === 'opencode-go' ? '（Go 超限可能使用余额）' : '')
-          : model
-        if (!(await confirm(desc))) throw Error('未授权本次会话使用模型服务')
-        signal?.throwIfAborted()
-        this.grants.set(id, grant)
-      }
+      // Choosing the connection is the consent. The grant only pins the key and model so a
+      // change during the run is refused instead of silently switching services.
+      this.grants.set(id, grant)
       const home = join(
         this.root,
         'sessions',

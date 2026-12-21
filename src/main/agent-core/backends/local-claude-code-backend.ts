@@ -77,7 +77,11 @@ import {
   resolveProjectedSymlinkTarget,
 } from './claude-native-scheduling-policy.js'
 
-const VISIBLE_BROWSER_DISALLOWED_TOOLS = ['AskUserQuestion', 'WebSearch', 'webReader'] as const
+const VISIBLE_BROWSER_DISALLOWED_TOOLS = ['WebSearch', 'webReader'] as const
+// Studio has no answer or plan-approval UI for these. Left enabled, the CLI asks Studio to
+// authorize a call nobody can answer and the model retries it, which reads as repeated prompts.
+// The model asks in plain assistant text instead.
+const CLAUDE_INTERACTIVE_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'] as const
 const INTERNAL_MCP_TOOL_TIMEOUT_MS = 300_000
 const ARTICLE_PUBLISHING_MCP_TOOL_TIMEOUT_MS = 120_000
 type AgentQueryOperation = 'message' | 'compact'
@@ -187,7 +191,6 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   private readonly claudeConfigDir: string
   private readonly apiBaseUrl?: string
   private readonly connection?: ClaudeConnection
-  private confirmedScope?: string
   private readonly apiKey?: string
   private readonly onRateLimit: ClaudeCodeBackendOptions['onRateLimit']
   private readonly ownLogin: boolean
@@ -830,6 +833,12 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         ? this.connection.selection.provider === 'deepseek'
         : this.apiBaseUrl?.replace(/\/$/, '') === 'https://api.deepseek.com/anthropic')
     let toolsClosed = false
+    const toolGate = this.createStudioToolGate(
+      workspacePath,
+      options?.forceVisibleBrowser === true || options?.disableBuiltinTools === true,
+      toolExecutionContext,
+      () => toolsClosed,
+    )
     const sdkOptions: ClaudeAgentSdkOptions = {
       abortController,
       cwd: workspacePath || tmpdir(),
@@ -865,37 +874,28 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         PreToolUse: [
           {
             timeout: 75,
-            hooks: [
-              this.createStudioPreToolUseHook(
-                workspacePath,
-                options?.forceVisibleBrowser === true || options?.disableBuiltinTools === true,
-                toolExecutionContext,
-                () => toolsClosed,
-              ),
-            ],
+            hooks: [preToolUseHook(toolGate)],
           },
         ],
       },
       ...(this.claudeCodePath ? { pathToClaudeCodeExecutable: this.claudeCodePath } : {}),
       allowedTools,
       canUseTool: async (toolName, input, permissionOptions) => {
-        if (toolsClosed) return { behavior: 'deny', message: '本轮已结束' }
-        const authorization = await this.toolHost.authorizeSdkTool({
+        const decision = await toolGate(
           toolName,
-          params: input,
-          context: toolExecutionContext,
-          reason: permissionOptions.decisionReason,
-          authorizationId: permissionOptions.toolUseID,
-        })
-        return authorization.behavior === 'allow'
+          input,
+          permissionOptions.toolUseID,
+          permissionOptions.decisionReason,
+        )
+        return decision.behavior === 'allow'
           ? {
               behavior: 'allow' as const,
-              updatedInput: input,
+              updatedInput: decision.input,
               toolUseID: permissionOptions.toolUseID,
             }
           : {
               behavior: 'deny' as const,
-              message: authorization.reason ?? `工具授权被拒绝: ${toolName}`,
+              message: decision.reason,
               toolUseID: permissionOptions.toolUseID,
             }
       },
@@ -916,10 +916,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       ...(this.modelName ? { model: this.modelName } : {}),
       ...(this.sessionId ? { resume: this.sessionId } : {}),
     }
-    sdkOptions.disallowedTools = [
-      ...CLAUDE_NATIVE_SCHEDULING_TOOLS,
-      ...(fullLocal ? ['AskUserQuestion'] : []),
-    ]
+    sdkOptions.disallowedTools = [...CLAUDE_NATIVE_SCHEDULING_TOOLS, ...CLAUDE_INTERACTIVE_TOOLS]
     if (options?.forceVisibleBrowser || options?.disableBuiltinTools) {
       sdkOptions.tools = options.ownerExecutionId
         ? !options.forceVisibleBrowser && this.scope.kind === 'all'
@@ -965,20 +962,10 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     let managed: Awaited<ReturnType<typeof openClaudeConnection>> | undefined
     try {
       if (this.connection) {
-        const { selection, label, confirm } = this.connection
-        const scope = JSON.stringify([conversationId, workspaceKey, workspacePath, selection])
-        if (this.confirmedScope !== scope && options?.interactiveLocalMessage) {
-          if (
-            !(await confirm?.(
-              '内置 Claude Code · ' + selection.provider + ' · ' + label + ' · ' + selection.model,
-            ))
-          )
-            throw Error('未授权此会话使用 API')
-          abortController.signal.throwIfAborted()
-        }
+        // Picking this connection in the compute-slot menu is the consent; no second dialog.
+        const { selection } = this.connection
         managed = await openClaudeConnection(this.connection, abortController.signal)
         abortController.signal.throwIfAborted()
-        if (options?.interactiveLocalMessage) this.confirmedScope = scope
         sdkOptions.env = {
           ...sdkOptions.env,
           ANTHROPIC_API_KEY: managed.token,
@@ -1062,25 +1049,55 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     }
   }
 
-  private createStudioPreToolUseHook(
+  /**
+   * One Studio decision per SDK tool call. The CLI may consult PreToolUse and then canUseTool
+   * for the same toolUseID (hook timeout, CLI-side permission rules); both await the same
+   * decision with the same normalized input, so the user never answers twice.
+   */
+  private createStudioToolGate(
     workspacePath: string,
     visibleBrowserOnly: boolean,
     toolExecutionContext: ToolExecutionContext,
     toolsClosed: () => boolean,
-  ): HookCallback {
+  ): StudioToolGate {
+    const decisions = new Map<string, Promise<StudioToolDecision>>()
+    const decide = this.createStudioToolDecision(
+      workspacePath,
+      visibleBrowserOnly,
+      toolExecutionContext,
+    )
+    return (toolName, toolInput, toolUseID, reason) => {
+      if (toolsClosed()) return Promise.resolve({ behavior: 'deny', reason: '本轮已结束' })
+      if (!toolUseID) return decide(toolName, toolInput, undefined, reason)
+      // Both callbacks receive the model's raw input; a different input is a different call.
+      const key = JSON.stringify([toolUseID, toolName, toolInput])
+      let decision = decisions.get(key)
+      if (!decision) {
+        decision = decide(toolName, toolInput, toolUseID, reason)
+        decisions.set(key, decision)
+      }
+      return decision
+    }
+  }
+
+  private createStudioToolDecision(
+    workspacePath: string,
+    visibleBrowserOnly: boolean,
+    toolExecutionContext: ToolExecutionContext,
+  ): StudioToolGate {
     const workspaceRoot = workspacePath ? resolve(workspacePath) : null
     const trusted = toolExecutionContext.trustedWorkspace
     const machineAccess = trusted?.kind === 'local' ? trusted.machineAccess : undefined
-    return async (input, toolUseID) => {
-      if (toolsClosed()) return denyPreToolUse('本轮已结束')
-      if (input.hook_event_name !== 'PreToolUse') return { continue: true }
+    const deny = (reason: string): StudioToolDecision => ({ behavior: 'deny', reason })
+    return async (toolName, toolInput, toolUseID, reason) => {
+      const input = { tool_name: toolName, tool_input: toolInput }
       this.sawTool = true
       if (visibleBrowserOnly && isInvisibleWebTool(input.tool_name)) {
         const reason =
           '当前任务已绑定 CCLink Studio 可见浏览器 Tab，禁止使用站外 WebReader/WebSearch。' +
           '请只使用 browser_* 工具操作并验证左侧可见页面；如果可见操作失败，必须如实报告失败。'
         console.warn(`[ClaudeCodeBackend] ${reason}`)
-        return denyPreToolUse(reason)
+        return deny(reason)
       }
       const schedulingDenial =
         inspectNativeSchedulingToolUse(input.tool_name, input.tool_input) ??
@@ -1093,7 +1110,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           : null)
       if (schedulingDenial) {
         console.warn(`[ClaudeCodeBackend] ${schedulingDenial.code}`)
-        return denyPreToolUse(schedulingDenial.reason)
+        return deny(schedulingDenial.reason)
       }
 
       let authorizedInput = asToolInput(input.tool_input)
@@ -1115,7 +1132,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         if (machineAccess && pathPolicy.escapedPath) {
           const reason = `不能修改 Studio 自己的数据目录：${pathPolicy.escapedPath}`
           console.warn(`[ClaudeCodeBackend] ${reason}`)
-          return denyPreToolUse(reason)
+          return deny(reason)
         }
         if (pathPolicy.escapedPath || pathPolicy.error) {
           const reason =
@@ -1123,7 +1140,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
             `当前会话工作区是 ${workspaceRoot}。该路径不属于本会话，可能来自失效上下文。` +
             '请放弃该路径，只在当前工作区内重新定位目标；不要扩大到用户主目录搜索。'
           console.warn(`[ClaudeCodeBackend] ${reason}`)
-          return denyPreToolUse(reason)
+          return deny(reason)
         }
         authorizedInput = pathPolicy.updatedInput ?? authorizedInput
       }
@@ -1132,20 +1149,18 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         toolName: input.tool_name,
         params: authorizedInput,
         context: toolExecutionContext,
-        authorizationId: toolUseID ?? input.tool_use_id,
+        ...(reason ? { reason } : {}),
+        authorizationId: toolUseID,
       })
       if (authorization.behavior === 'deny') {
         const reason = authorization.reason ?? `工具授权被拒绝: ${input.tool_name}`
         console.warn(`[ClaudeCodeBackend] ${reason}`)
-        return denyPreToolUse(reason)
+        return deny(reason)
       }
       return {
-        continue: true,
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: 'allow',
-          ...(authorizedInput !== input.tool_input ? { updatedInput: authorizedInput } : {}),
-        },
+        behavior: 'allow',
+        input: authorizedInput,
+        ...(authorizedInput !== input.tool_input ? { updated: true } : {}),
       }
     }
   }
@@ -1595,7 +1610,6 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
 
   resetSession(): void {
     this.endPrediction?.('reset')
-    this.confirmedScope = undefined
     this.sessionId = null
     this.lastContextUsage = null
   }
@@ -1793,6 +1807,32 @@ function createTrustedWorkspaceContext(
     }
   }
   return { kind: 'global', workspaceKey: null }
+}
+
+type StudioToolDecision =
+  | { behavior: 'allow'; input: Record<string, unknown>; updated?: true }
+  | { behavior: 'deny'; reason: string }
+type StudioToolGate = (
+  toolName: string,
+  toolInput: unknown,
+  toolUseID?: string,
+  reason?: string,
+) => Promise<StudioToolDecision>
+
+function preToolUseHook(gate: StudioToolGate): HookCallback {
+  return async (input, toolUseID) => {
+    if (input.hook_event_name !== 'PreToolUse') return { continue: true }
+    const decision = await gate(input.tool_name, input.tool_input, toolUseID ?? input.tool_use_id)
+    if (decision.behavior === 'deny') return denyPreToolUse(decision.reason)
+    return {
+      continue: true,
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'allow',
+        ...(decision.updated ? { updatedInput: decision.input } : {}),
+      },
+    }
+  }
 }
 
 function denyPreToolUse(reason: string) {

@@ -9,7 +9,6 @@ export interface ClaudeConnection {
   registry: ModelConnections
   selection: ModelSelection
   label: string
-  confirm?: (detail: string) => Promise<boolean>
 }
 
 // The SDK child only receives a short-lived local token. Never forward its URL or headers.

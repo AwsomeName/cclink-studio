@@ -150,7 +150,6 @@ export type BackendConfig =
       selection?: import('../../../shared/model-connections').ModelSelection
       createUsageObserver?: import('../../../shared/model-usage').CreateModelUsageObserver
       manager?: import('../../runtime-components/opencode-manager').OpenCodeManager
-      confirm?: (model: string) => Promise<boolean>
     }
   | {
       type: 'local-codex'

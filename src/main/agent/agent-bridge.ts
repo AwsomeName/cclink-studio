@@ -120,7 +120,6 @@ export interface AgentBridgeOptions {
   /** Parent folder for text-only ACP runtimes' own empty workspaces (ADR 0030). */
   acpWorkspaceRoot?: string
   openCode?: import('../runtime-components/opencode-manager').OpenCodeManager
-  confirmOpenCode?: (model: string) => Promise<boolean>
   /** API 格式（当前本地 Agent 路径使用 Anthropic-compatible 配置） */
   apiFormat?: 'anthropic' | 'openai'
   /** API 基础地址（Anthropic 格式时注入为 ANTHROPIC_BASE_URL） */
@@ -187,7 +186,6 @@ export class AgentBridge {
   private readonly trustedClaudeSessions = new Map<string, TrustedAgentSessionRecord>()
   private readonly deps: {
     openCode?: AgentBridgeOptions['openCode']
-    confirmOpenCode?: AgentBridgeOptions['confirmOpenCode']
     playwrightBridge: PlaywrightBridge | null
     toolHost: McpToolHost
     mcpClientMgr: McpClientManager
@@ -239,7 +237,6 @@ export class AgentBridge {
     this.roleRegistry = options?.roleRegistry ?? new BuiltinAgentRoleRegistry()
     this.deps = {
       openCode: options?.openCode,
-      confirmOpenCode: options?.confirmOpenCode,
       playwrightBridge,
       toolHost,
       mcpClientMgr,
@@ -2343,7 +2340,6 @@ export class AgentBridge {
               createUsageObserver: this.deps.usageLedgerService?.startModelRun,
               manager: this.deps.openCode,
               selection: binding.selection,
-              confirm: this.deps.confirmOpenCode,
             }
           : binding.kind === 'acp' && binding.implementationId === 'agy'
             ? {
@@ -2487,7 +2483,6 @@ export class AgentBridge {
             registry,
             selection,
             label: item.label,
-            confirm: this.deps.confirmOpenCode,
           },
         },
       }

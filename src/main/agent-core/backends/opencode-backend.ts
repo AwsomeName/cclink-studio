@@ -92,12 +92,12 @@ export class OpenCodeBackend implements IAgentBackend {
     return this.pending
   }
   private async turn(message: string, o: AgentSendOptions, id: string, signal: AbortSignal) {
-    const { manager, confirm } = this.config
-    if (!manager || !confirm) throw Error('OpenCode 服务未就绪')
+    const { manager } = this.config
+    if (!manager) throw Error('OpenCode 服务未就绪')
     const cwd = await realpath(backendWorkspacePath(o))
     const workspaceKey = o.resourceContext?.workspace.key ?? cwd
     signal.throwIfAborted()
-    const lease = await manager.acquire(id, workspaceKey, confirm, this.config.selection, signal)
+    const lease = await manager.acquire(id, workspaceKey, this.config.selection, signal)
     let token: string | undefined
     let endpoint: Awaited<ReturnType<typeof openResponsesEndpoint>> | undefined
     let session: Awaited<ReturnType<typeof openCodeSession>> | undefined

@@ -240,8 +240,7 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     queryMock.mockImplementation(() => createMockQuery())
   })
 
-  it('limits interactive API confirmation to the current workspace and session', async () => {
-    const confirm = vi.fn(async () => true)
+  it('opens the selected model connection without a per-session consent dialog', async () => {
     const endpoint = vi.spyOn(claudeConnection, 'openClaudeConnection').mockResolvedValue({
       url: 'http://127.0.0.1:1',
       token: randomUUID(),
@@ -252,7 +251,6 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       connection: {
         registry: {} as never,
         label: '测试',
-        confirm,
         selection: {
           id: 'agent:connection:fixture',
           provider: 'deepseek',
@@ -272,13 +270,10 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     }
     try {
       await send('/workspace')
-      await send('/workspace')
-      expect(confirm).toHaveBeenCalledTimes(1)
       backend.resetSession()
-      await send('/workspace')
       await send('/another')
-      expect(confirm).toHaveBeenCalledTimes(3)
-      expect(endpoint).toHaveBeenCalledTimes(4)
+      expect(endpoint).toHaveBeenCalledTimes(2)
+      expect(getLastQueryParams().options.env).toMatchObject({ ANTHROPIC_MODEL: 'deepseek-flash' })
     } finally {
       endpoint.mockRestore()
     }
@@ -843,6 +838,9 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       'CronList',
       'ScheduleWakeup',
       'RemoteTrigger',
+      'AskUserQuestion',
+      'EnterPlanMode',
+      'ExitPlanMode',
     ])
     expect(params.options.skills).toBeUndefined()
     expect(params.options.settings).toMatchObject({ skillOverrides: { loop: 'off' } })
@@ -1837,6 +1835,8 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       'ScheduleWakeup',
       'RemoteTrigger',
       'AskUserQuestion',
+      'EnterPlanMode',
+      'ExitPlanMode',
       'WebSearch',
       'webReader',
     ])
@@ -2170,7 +2170,39 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
         permissionDecisionReason: 'external MCP denied by broker',
       },
     })
-    expect(authorizeSdkTool).toHaveBeenCalledTimes(2)
+    // Same toolUseID: one Studio decision, never a second prompt.
+    expect(authorizeSdkTool).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers a timed-out PreToolUse and the later canUseTool with one decision and the normalized input', async () => {
+    const { backend, authorizeSdkTool } = createBackendFixture(undefined, '/workspace')
+    let approve!: (value: { behavior: 'allow' }) => void
+    authorizeSdkTool.mockImplementation(
+      () => new Promise((resolve) => (approve = resolve as typeof approve)),
+    )
+    await backend.sendMessage('改一个文件', {
+      conversationId: 'conv-gate',
+      workspacePath: '/workspace',
+    })
+    const options = getLastQueryParams().options
+    const hook = options.hooks.PreToolUse[0].hooks[0]
+    const raw = { file_path: 'notes/a.md', content: 'x' }
+    const fromHook = hook(
+      { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: raw, tool_use_id: 'w-1' },
+      'w-1',
+      { signal: new AbortController().signal },
+    )
+    const fromCallback = options.canUseTool('Write', raw, {
+      signal: new AbortController().signal,
+      toolUseID: 'w-1',
+    })
+    await vi.waitFor(() => expect(authorizeSdkTool).toHaveBeenCalledTimes(1))
+    approve({ behavior: 'allow' })
+    const [hookResult, callbackResult] = await Promise.all([fromHook, fromCallback])
+    expect(authorizeSdkTool).toHaveBeenCalledTimes(1)
+    const normalized = authorizeSdkTool.mock.calls[0][0].params
+    expect(hookResult).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } })
+    expect(callbackResult).toMatchObject({ behavior: 'allow', updatedInput: normalized })
   })
 
   it('binds MCP tool sessions to the current conversation', async () => {
@@ -2392,6 +2424,9 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       'CronList',
       'ScheduleWakeup',
       'RemoteTrigger',
+      'AskUserQuestion',
+      'EnterPlanMode',
+      'ExitPlanMode',
     ])
     expect(params.options.skills).toBeUndefined()
     expect(params.options.settings).toMatchObject({ skillOverrides: { loop: 'off' } })
