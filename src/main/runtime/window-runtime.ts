@@ -1,3 +1,4 @@
+import { workspaceRefKey } from '../../shared/workspace-ref'
 import { app, screen } from 'electron'
 import { BrowserManager, MAIN_BROWSER_HOST_ID } from '../browser/browser-manager'
 import { BrowserTaskRuntime } from '../browser/browser-task-runtime'
@@ -307,6 +308,11 @@ function bootstrapBrowserWindowCapability(runtime: CclinkStudioRuntimeState): vo
   runtime.browserManager.onViewDestroyed((tabId) =>
     runtime.browserAuthProcessService?.cancelForTab(tabId),
   )
+  const unsubscribe = runtime.workspaceStateService?.onActiveWorkspaceChanged(() => {
+    const active = runtime.workspaceStateService?.getActivation()
+    if (active) runtime.browserManager?.commitWorkspace(workspaceRefKey(active.ref))
+  })
+  if (unsubscribe) trustedRendererGuard.ipcRegistrations?.onDispose(unsubscribe)
   registerBrowserIpc(
     runtime.browserManager,
     trustedRendererGuard,
@@ -314,6 +320,7 @@ function bootstrapBrowserWindowCapability(runtime: CclinkStudioRuntimeState): vo
     runtime.browserTaskRuntime,
     runtime.browserDownloadStore,
     () => runtime.playwrightBridge,
+    runtime.workspaceStateService,
   )
 }
 

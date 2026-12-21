@@ -31,6 +31,8 @@ export function ContextMenuHost(): React.ReactElement | null {
   const choosingContributionId = useContextMenuStore((state) => state.choosingContributionId)
   const setChoosing = useContextMenuStore((state) => state.setChoosing)
   const inputValue = useContextMenuStore((state) => state.inputValue)
+  const generationAtOpen = useContextMenuStore((state) => state.generationAtOpen)
+  const generation = useWorkspaceStore((state) => state.generation)
   const workspaceKeyAtOpen = useContextMenuStore((state) => state.workspaceKeyAtOpen)
   const hide = useContextMenuStore((state) => state.hide)
   const beginInlineEdit = useContextMenuStore((state) => state.beginInlineEdit)
@@ -161,13 +163,14 @@ export function ContextMenuHost(): React.ReactElement | null {
     if (!open) return
     const currentWorkspaceKey = workspaceRefKey(activeWorkspaceRef)
     if (
+      generation !== generationAtOpen ||
       currentWorkspaceKey !== workspaceKeyAtOpen ||
       (target && !targetMatchesWorkspace(target, currentWorkspaceKey))
     ) {
       hide('workspace-switch')
       return
     }
-  }, [activeWorkspaceRef, hide, open, target, workspaceKeyAtOpen])
+  }, [activeWorkspaceRef, hide, open, target, workspaceKeyAtOpen, generation, generationAtOpen])
 
   useLayoutEffect(() => {
     if (!editingContributionId || !inputRef.current) return
@@ -196,6 +199,7 @@ export function ContextMenuHost(): React.ReactElement | null {
     hide('execute')
     const result = await executeCommand(item.commandId, {
       ...context,
+      generation: generationAtOpen,
       inputValue: value,
     })
     if (result.ok) rowAnchor?.onExecuted(item.commandId)

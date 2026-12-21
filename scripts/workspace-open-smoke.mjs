@@ -10,7 +10,7 @@ const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-open-')))
 console.log('Workspace smoke:', root)
 let session
 try {
-  session = await makeHome(root, 'home')
+  session = await makeHome(root, 'home', { browserAutomationMode: 'legacy-cdp' })
   const home = session.home
   const parent = join(home, 'projects')
   const original = join(parent, 'AI 眼镜')

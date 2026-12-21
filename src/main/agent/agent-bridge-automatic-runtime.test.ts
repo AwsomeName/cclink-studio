@@ -91,12 +91,10 @@ const context = {
 }
 
 describe('main-owned automatic Agent tasks', () => {
-  it('uses the legacy directory only for a task without a workspace reference', async () => {
+  it('does not give an unbound task the foreground project', async () => {
     await bridge.sendMessage('legacy', 'legacy', { automaticRuntime: true })
-    expect(select).toHaveBeenLastCalledWith(
-      expect.objectContaining({ workspacePath: '/current-project' }),
-    )
-    expect(fixture.sends.at(-1)?.options?.workspacePath).toBe('/current-project')
+    expect(select).toHaveBeenLastCalledWith(expect.objectContaining({ workspacePath: undefined }))
+    expect(fixture.sends.at(-1)?.options?.workspacePath).toBeUndefined()
     await bridge.sendMessage('global', 'global', {
       automaticRuntime: true,
       workspaceRef: { kind: 'global' },

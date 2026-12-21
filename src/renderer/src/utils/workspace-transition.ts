@@ -6,11 +6,11 @@ import { briefDrafts, protectBriefDraft } from '../features/workspace-open/works
 import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import type { BrowserViewBinding } from '@shared/ipc/browser'
 import type { WorkspaceRef } from '../../../shared/workspace-ref'
-import { workspaceRefKey } from '../../../shared/workspace-ref'
+import { workspaceRefKey, sameWorkspaceIdentity } from '../../../shared/workspace-ref'
 import { readWorkspaceForSwitch, useAgentStore } from '../stores/agent-store'
 import { useBrowserTaskStore } from '../stores/browser-task-store'
 import { useTabStore } from '../stores/tab-store'
-import { useWorkspaceStore } from '../stores/workspace-store'
+import { captureActiveWorkspaceTarget, useWorkspaceStore } from '../stores/workspace-store'
 import {
   flushPendingWorkspaceSectionWrites,
   getWorkspaceStateKey,
@@ -72,10 +72,13 @@ export interface WorkspaceRuntimeResourceOwnership {
 }
 
 let workspaceTransitionGeneration = 0
+// Preparation can be superseded. Once sent, a commit must finish projecting
+// before any new preparation samples the outgoing workspace.
+let committing: Promise<void> | undefined
 const OPTIONAL_RUNTIME_RECONCILIATION_TIMEOUT_MS = 1_500
 
 async function waitForOptionalRuntime<T>(
-  label: 'Browser' | 'Browser rollback' | 'Terminal',
+  label: 'Browser' | 'Terminal',
   operation: Promise<T>,
 ): Promise<T | null> {
   let timeout: ReturnType<typeof setTimeout> | null = null
@@ -163,7 +166,12 @@ function getIncomingBrowserViews(
   return tabs.flatMap((tab) => {
     if (!tab || typeof tab !== 'object') return []
     if (!tabMatchesWorkspace(tab, workspaceKey)) return []
-    const candidate = tab as { id?: unknown; type?: unknown; browserProfile?: unknown }
+    const candidate = tab as {
+      id?: unknown
+      type?: unknown
+      browserProfile?: unknown
+      webResourceRef?: { accountId?: string }
+    }
     if (candidate.type !== 'browser' || typeof candidate.id !== 'string') return []
     if (
       candidate.browserProfile !== undefined &&
@@ -176,6 +184,7 @@ function getIncomingBrowserViews(
       {
         tabId: candidate.id,
         profileId: candidate.browserProfile ?? null,
+        accountId: candidate.webResourceRef?.accountId ?? null,
       },
     ]
   })
@@ -184,12 +193,14 @@ function getIncomingBrowserViews(
 async function bindBrowserRuntimeToWorkspace(
   workspaceKey: string | null,
   snapshot: WorkspaceStateSnapshot | null,
+  generation: number,
 ): Promise<void> {
   const reconcileViews = window.cclinkStudio?.browser?.reconcileViews
   if (!reconcileViews) return
 
   try {
     await reconcileViews({
+      generation,
       workspaceKey,
       views: getIncomingBrowserViews(snapshot, workspaceKey),
       activeTabId: null,
@@ -204,22 +215,18 @@ export async function prepareWorkspaceRuntimeTransition(
   options: { persistCurrent?: boolean; generation?: number } = {},
 ): Promise<WorkspaceRuntimeTransition> {
   const generation = options.generation ?? beginWorkspaceRuntimeTransition()
+  if (committing) await committing
+  if (!isWorkspaceRuntimeTransitionCurrent(generation)) throw Error('工作空间已发生变化，请重试')
   const key = workspaceRefKey(ref)
   const currentKey = getWorkspaceStateKey()
   const currentRef = useWorkspaceStore.getState().activeWorkspaceRef
   const outgoingOwnership = collectWorkspaceRuntimeResourceOwnership(currentKey)
-  if (isWorkspaceRuntimeTransitionCurrent(generation)) cancelActivePanelResize()
+  cancelActivePanelResize()
 
-  if (key !== currentKey) {
-    const role = useTabStore.getState().tabs.find((t) => t.type === 'agent-role' && t.dirty)
-    if (role && !(await confirmAgentRoleDraftExit(role.id)))
-      throw new Error('已取消切换，保留角色草稿')
-  }
   if (options.persistCurrent !== false && key !== currentKey) {
     // Markdown 滚动位置在组件内防抖；项目切换前必须先采样 DOM，
     // 再由统一 WorkspaceState 所有者持久化出站快照。
     traceSwitchSyncStep('采样 Markdown 视图状态', () => flushMountedMarkdownViewStates())
-    await protectBriefDraft(currentKey)
     await protectEditorDraftsBeforeSwitch('切换前')
     // Optional view snapshots may degrade; editor content is guarded separately above.
     if (!isWorkspaceRuntimeTransitionCurrent(generation))
@@ -272,169 +279,179 @@ export async function applyWorkspaceRuntimeTransition(
   if (outgoing?.kind === 'local' && transition.key !== getWorkspaceStateKey())
     await protectManagedDrafts(useTabStore.getState().tabs, outgoing.path)
   if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
-  const [, terminalSessions] = await traceSwitchStep(
-    '同步浏览器与终端',
-    () =>
-      Promise.all([
-        waitForOptionalRuntime(
-          'Browser',
-          bindBrowserRuntimeToWorkspace(transition.key, transition.snapshot),
-        ),
-        waitForOptionalRuntime('Terminal', readTerminalRuntimeStatuses()),
-      ]),
-    // 两项各自已有 1.5 秒兜底。
+  const terminalSessions = await traceSwitchStep(
+    '同步终端',
+    () => waitForOptionalRuntime('Terminal', readTerminalRuntimeStatuses()),
     { timeoutMs: null },
   )
   if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
-  const activeLocalPath = transition.ref.kind === 'local' ? transition.ref.path : null
-  let activeResult: Awaited<
-    ReturnType<typeof window.cclinkStudio.workspaceState.setActiveLocalWorkspace>
-  >
-  try {
-    activeResult = await traceSwitchStep('主进程提交当前项目', () =>
-      transition.ref.kind === 'remote'
-        ? window.cclinkStudio.workspaceState.setActiveLocalWorkspace(null, 'remote')
-        : window.cclinkStudio.workspaceState.setActiveLocalWorkspace(activeLocalPath),
-    )
-  } catch (error) {
-    if (error instanceof WorkspaceSwitchStepTimeoutError) {
-      // 主进程稍后仍可能完成提交；排队一次恢复原项目，保证主进程最终与界面一致。
-      const previous = useWorkspaceStore.getState().activeWorkspaceRef
-      void window.cclinkStudio.workspaceState
-        .setActiveLocalWorkspace(
-          previous.kind === 'local' ? previous.path : null,
-          previous.kind === 'remote' ? 'remote' : 'selection',
-        )
-        .catch(() => undefined)
-    }
-    throw error
-  }
-  if (!activeResult.success || !isWorkspaceRuntimeTransitionCurrent(transition.generation)) {
-    console.warn('[WorkspaceTransition] 主进程工作空间提交失败:', activeResult.error)
-    return false
-  }
-  // Include edits made while the target workspace and its optional runtimes were loading.
+  const discards: Array<{ discard: () => void; current: () => boolean }> = []
+  const defer = (discard: () => void, current: () => boolean) => discards.push({ discard, current })
   if (transition.key !== getWorkspaceStateKey()) {
-    try {
-      const outgoingKey = getWorkspaceStateKey()
-      const space = useCustomNavigation.getState().current
-      if (space) {
-        const { dirty } = await window.cclinkStudio.personalApp.workspace({
-          action: 'check',
-          instance: space.instance,
-          workspacePath: space.root,
+    const outgoingKey = getWorkspaceStateKey()
+    const space = useCustomNavigation.getState().current
+    if (space) {
+      const { dirty } = await window.cclinkStudio.personalApp.workspace({
+        action: 'check',
+        instance: space.instance,
+        workspacePath: space.root,
+      })
+      if (dirty) {
+        const { response } = await window.cclinkStudio.dialog.showMessageBox({
+          type: 'question',
+          title: '未保存的空间表单',
+          message: '切换工作空间会丢失当前表单中尚未保存的内容。',
+          buttons: ['返回编辑', '放弃并切换'],
+          defaultId: 0,
+          cancelId: 0,
         })
-        if (dirty) {
-          const { response } = await window.cclinkStudio.dialog.showMessageBox({
-            type: 'question',
-            title: '未保存的空间表单',
-            message: '切换工作空间会丢失当前表单中尚未保存的内容。',
-            buttons: ['返回编辑', '放弃并切换'],
-            defaultId: 0,
-            cancelId: 0,
-          })
-          if (response !== 1) throw Error('已取消切换，保留空间表单')
-        }
+        if (response !== 1) throw Error('已取消切换，保留空间表单')
       }
-      await protectBriefDraft(outgoingKey)
-      if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
-      await protectEditorDraftsBeforeSwitch('提交前')
-      const target = { workspaceKey: transition.key, ownerKey: getWorkspaceStateOwnerKey() }
-      // A late Agent open must survive the incoming snapshot and its immediate write-back.
-      while (
-        transition.backgroundRevision !== undefined &&
-        transition.backgroundRevision !==
-          backgroundTabRevision(target.workspaceKey, target.ownerKey) &&
-        transition.ref.kind === 'local'
-      ) {
-        transition.backgroundRevision = backgroundTabRevision(target.workspaceKey, target.ownerKey)
-        await flushPendingWorkbenchTabWrites(target)
-        const { tabs, activeTabId } = await window.cclinkStudio.workbenchTabs.getProjection(target)
-        if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
-        if (transition.snapshot) transition.snapshot.sections.tabs = { tabs, activeTabId }
-      }
-      if (useTabStore.getState().tabs.some((tab) => tab.type === 'agent-role' && tab.dirty))
-        throw new Error('角色草稿有新的修改，已取消切换')
-      if (outgoingKey && briefDrafts.get(outgoingKey)?.dirty)
-        throw Error('项目说明有新的修改，已取消切换')
-    } catch (error) {
-      const previous = useWorkspaceStore.getState().activeWorkspaceRef
-      if (isWorkspaceRuntimeTransitionCurrent(transition.generation)) {
-        const rollback = await window.cclinkStudio.workspaceState.setActiveLocalWorkspace(
-          previous.kind === 'local' ? previous.path : null,
-          previous.kind === 'remote' ? 'remote' : 'selection',
-        )
-        if (!rollback.success)
-          console.warn('[WorkspaceTransition] 恢复原工作空间选择失败:', rollback.error)
-        // The incoming reconciliation may already have hidden the outgoing browser views.
-        // Restore their ownership/activation along with the workspace selection on abort.
-        if (isWorkspaceRuntimeTransitionCurrent(transition.generation)) {
-          const tabs = useTabStore.getState()
-          const browserTabs = tabs.tabs.filter(
-            (tab) =>
-              tab.type === 'browser' &&
-              tab.workspaceRef &&
-              workspaceRefKey(tab.workspaceRef) === workspaceRefKey(previous),
-          )
-          const reconcile = window.cclinkStudio.browser?.reconcileViews
-          if (reconcile)
-            await waitForOptionalRuntime(
-              'Browser rollback',
-              reconcile({
-                workspaceKey: workspaceRefKey(previous),
-                views: browserTabs.map((tab) => ({
-                  tabId: tab.id,
-                  profileId: tab.browserProfile ?? null,
-                })),
-                activeTabId: browserTabs.some((tab) => tab.id === tabs.activeTabId)
-                  ? tabs.activeTabId
-                  : null,
-              }).catch((reason: unknown) => {
-                console.warn('[WorkspaceTransition] 恢复原浏览器绑定失败:', reason)
-              }),
-            )
-        }
-      }
-      throw error
     }
+    const role = useTabStore.getState().tabs.find((t) => t.type === 'agent-role' && t.dirty)
+    if (role && !(await confirmAgentRoleDraftExit(role.id, defer)))
+      throw new Error('已取消切换，保留角色草稿')
+    const brief = outgoingKey ? briefDrafts.get(outgoingKey) : undefined
+    await protectBriefDraft(outgoingKey, defer)
     if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
-  }
-  // 等待期间用户可能又开始拖拽；最终提交前同步释放，不能让 Browser 继续处于 resize 隐藏态。
-  cancelActivePanelResize()
-  // 同工作空间重开时，内存布局可能比读取的磁盘快照更新；保持用户最新布局，避免迟到写回旧宽度。
-  const restoreLayout = transition.key !== getWorkspaceStateKey()
-  if (options.commitProjection) traceSwitchSyncStep('应用文件树', options.commitProjection)
-  traceSwitchSyncStep('切换当前项目', () =>
-    useWorkspaceStore.getState().commitActiveWorkspace(transition.ref),
-  )
+    const target = { workspaceKey: transition.key, ownerKey: getWorkspaceStateOwnerKey() }
+    // A late Agent open must survive the incoming snapshot and its immediate write-back.
+    while (
+      transition.backgroundRevision !== undefined &&
+      transition.backgroundRevision !==
+        backgroundTabRevision(target.workspaceKey, target.ownerKey) &&
+      transition.ref.kind === 'local'
+    ) {
+      transition.backgroundRevision = backgroundTabRevision(target.workspaceKey, target.ownerKey)
+      await flushPendingWorkbenchTabWrites(target)
+      const { tabs, activeTabId } = await window.cclinkStudio.workbenchTabs.getProjection(target)
+      if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
+      if (transition.snapshot) transition.snapshot.sections.tabs = { tabs, activeTabId }
+    }
+    await protectEditorDraftsBeforeSwitch('提交前')
+    if (discards.some((action) => !action.current())) throw Error('草稿有新的修改，已取消切换')
+    if (
+      useTabStore
+        .getState()
+        .tabs.some((tab) => tab.type === 'agent-role' && tab.dirty && tab !== role)
+    )
+      throw new Error('角色草稿有新的修改，已取消切换')
+    if (
+      outgoingKey &&
+      briefDrafts.get(outgoingKey)?.dirty &&
+      briefDrafts.get(outgoingKey) !== brief
+    )
+      throw Error('项目说明有新的修改，已取消切换')
 
-  if (options.hydrate !== false) {
-    hydrateRuntimeSections(transition.snapshot, transition.ref, {
-      restoreLayout,
-      restoreDrafts: restoreLayout,
-    })
-    if (terminalSessions) {
-      traceSwitchSyncStep('恢复终端状态', () =>
-        applyTerminalRuntimeStatuses(terminalSessions, transition.key),
+    if (useCustomNavigation.getState().current !== space) throw Error('空间表单已变化，请重试')
+  }
+  if (!isWorkspaceRuntimeTransitionCurrent(transition.generation) || committing) return false
+  const expected = captureActiveWorkspaceTarget()
+  const requestId = crypto.randomUUID()
+  const { ref } = transition
+  const api = window.cclinkStudio.workspaceState
+  let release!: () => void
+  committing = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const root = typeof document !== 'undefined' ? document.body : null
+  const inert = root?.inert
+  useWorkspaceStore.setState({ committing: true })
+  if (root) root.inert = true
+  try {
+    let result
+    try {
+      result = await traceSwitchStep('主进程提交当前项目', () =>
+        api.setActiveLocalWorkspace(
+          ref.kind === 'local' ? ref.path : null,
+          ref.kind === 'remote' ? 'remote' : 'selection',
+          { requestId, expected, ...(ref.kind === 'remote' ? { remote: ref } : {}) },
+        ),
+      )
+    } catch (error) {
+      // Settle, never send a compensating activation. The query also fences
+      // a delayed main-process validation that has not yet committed.
+      const actual = await traceSwitchStep('核对项目提交结果', () => api.getActivation(requestId))
+      if (actual.requestId !== requestId || !sameWorkspaceIdentity(actual.ref, ref)) throw error
+      result = {
+        success: true,
+        activeWorkspace: {
+          generation: actual.generation,
+          workspacePath: actual.ref.kind === 'local' ? actual.ref.path : null,
+        },
+      }
+    }
+    if (!result.success || !result.activeWorkspace) {
+      console.warn('[WorkspaceTransition] 主进程工作空间提交失败:', result.error)
+      return false
+    }
+    const { generation } = result.activeWorkspace
+    for (const action of discards) {
+      try {
+        if (action.current()) action.discard()
+      } catch {
+        console.warn('[WorkspaceTransition] 原项目草稿清理失败，保留草稿')
+      }
+    }
+    if (result.preferencePending)
+      useToastStore.getState().show('项目已切换，启动偏好仍在后台保存', 'warning')
+    // A later intent may cancel its own preparation, never this committed projection.
+    // 等待期间用户可能又开始拖拽；最终提交前同步释放，不能让 Browser 继续处于 resize 隐藏态。
+    cancelActivePanelResize()
+    // 同工作空间重开时，内存布局可能比读取的磁盘快照更新；保持用户最新布局，避免迟到写回旧宽度。
+    const restoreLayout = transition.key !== getWorkspaceStateKey()
+    // The tree setter publishes synchronously. A failing subscriber must not
+    // prevent the workspace and its remaining views from following the receipt.
+    let projectionFailed = false
+    try {
+      if (options.commitProjection) traceSwitchSyncStep('应用文件树', options.commitProjection)
+    } catch (error) {
+      projectionFailed = true
+      console.warn('[WorkspaceTransition] 文件树更新异常', error)
+    }
+    traceSwitchSyncStep('切换当前项目', () =>
+      useWorkspaceStore.getState().commitActiveWorkspace(transition.ref, generation),
+    )
+
+    void waitForOptionalRuntime(
+      'Browser',
+      bindBrowserRuntimeToWorkspace(transition.key, transition.snapshot, generation),
+    )
+    if (options.hydrate !== false) {
+      hydrateRuntimeSections(transition.snapshot, transition.ref, {
+        restoreLayout,
+        restoreDrafts: restoreLayout,
+      })
+      if (terminalSessions) {
+        traceSwitchSyncStep('恢复终端状态', () =>
+          applyTerminalRuntimeStatuses(terminalSessions, transition.key),
+        )
+      }
+      void traceSwitchStep(
+        '核对 Agent 运行状态',
+        () => reconcileAgentRuntimeStatuses(transition.key),
+        {
+          timeoutMs: null,
+        },
       )
     }
-    void traceSwitchStep(
-      '核对 Agent 运行状态',
-      () => reconcileAgentRuntimeStatuses(transition.key),
-      {
-        timeoutMs: null,
-      },
-    )
-  }
 
-  if (options.flush !== false) {
-    void traceSwitchStep(
-      '保存目标项目现场',
-      () => persistRuntimeSections(transition.key, transition.ref, { skipDrafts: true }),
-      {
-        timeoutMs: null,
-      },
-    )
+    if (projectionFailed) {
+      useToastStore.getState().show('项目已切换，文件树更新异常，请刷新目录', 'warning')
+    } else if (options.flush !== false) {
+      void traceSwitchStep(
+        '保存目标项目现场',
+        () => persistRuntimeSections(transition.key, transition.ref, { skipDrafts: true }),
+        {
+          timeoutMs: null,
+        },
+      )
+    }
+    return true
+  } finally {
+    if (root) root.inert = inert ?? false
+    useWorkspaceStore.setState({ committing: false })
+    committing = undefined
+    release()
   }
-  return true
 }

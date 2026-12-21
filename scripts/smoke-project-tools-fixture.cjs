@@ -1,7 +1,16 @@
 // Only installed in the isolated Electron smoke. Git remains the real local service.
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- Electron loads this fixture as CommonJS.
 const { ipcMain } = require('electron')
-module.exports = () => {
+module.exports = (runtime) => {
+  // This isolated fixture represents the same confirmed device as the remote status stub.
+  const service = runtime.cclinkRemoteService
+  if (service)
+    service.canActivateWorkspace = (ref) =>
+      ref.transport === 'cclink' &&
+      ref.endpointId === 'smoke-agent' &&
+      ref.workspaceId === 'smoke-project' &&
+      online &&
+      compatible
   let online = true,
     compatible = true,
     filesOnly = false,

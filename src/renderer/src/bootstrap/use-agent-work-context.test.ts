@@ -94,7 +94,10 @@ beforeEach(() => {
           updatedAt: 1,
           sections: targetSections,
         })),
-        setActiveLocalWorkspace: vi.fn(async () => ({ success: true })),
+        setActiveLocalWorkspace: vi.fn(async (workspacePath: string | null) => ({
+          success: true,
+          activeWorkspace: { workspacePath, generation: 2 },
+        })),
         setSection: vi.fn(async () => ({ success: true })),
       },
       browser: { reconcileViews: vi.fn(async () => {}) },

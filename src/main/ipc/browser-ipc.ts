@@ -1,3 +1,4 @@
+import { workspaceRefKey } from '../../shared/workspace-ref'
 import { readImageForClipboard } from '../browser/browser-image-file'
 import { dialog, type IpcMainInvokeEvent } from 'electron'
 import type { BrowserManager } from '../browser/browser-manager'
@@ -32,6 +33,7 @@ export function registerBrowserIpc(
   taskRuntime?: BrowserTaskRuntime,
   downloadStore?: BrowserDownloadStore,
   getPlaywrightBridge?: () => PlaywrightBridge | null | undefined,
+  workspace?: import('../workspace/workspace-state-service').WorkspaceStateService | null,
 ): void {
   const handle = <Args extends unknown[], Result>(
     contract: IpcInvokeContract<Args, Result>,
@@ -55,11 +57,21 @@ export function registerBrowserIpc(
     },
   )
 
+  function currentProjection(options?: { generation?: number; workspaceKey?: string | null }) {
+    if (!workspace) return true
+    const active = workspace.getActivation()
+    return (
+      options?.generation === active.generation &&
+      workspaceRefKey(active.ref) === options.workspaceKey
+    )
+  }
   // ─── 视图生命周期 ───
   // opts.restore：从快照重建时传入，恢复 viewMode/zoom
   handle(browserIpcContracts.createView, async (_event, ...args) => {
     const [tabId, initialUrl, opts] = args
-    await browserManager.createView(tabId, initialUrl, opts)
+    if (!currentProjection(opts)) return
+    if (!workspace) return browserManager.createView(tabId, initialUrl, opts)
+    await browserManager.createView(tabId, initialUrl, opts, () => currentProjection(opts))
   })
 
   handle(browserIpcContracts.destroyView, (_event, tabId) => {
@@ -80,10 +92,17 @@ export function registerBrowserIpc(
 
   /** 设置活跃视图；null = 全部隐藏 */
   handle(browserIpcContracts.setActive, (_event, tabId) => {
+    if (
+      workspace &&
+      tabId &&
+      browserManager.getViewWorkspaceKey(tabId) !== workspaceRefKey(workspace.getActivation().ref)
+    )
+      return
     browserManager.setRendererProjectionActive(tabId)
   })
 
   handle(browserIpcContracts.reconcileViews, (_event, options) => {
+    if (!currentProjection(options)) return
     browserManager.reconcileViews(options)
   })
 

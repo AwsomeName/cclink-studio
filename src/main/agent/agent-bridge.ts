@@ -498,11 +498,7 @@ export class AgentBridge {
         await this.prepareTaskRuntime(
           conversationId,
           preparation,
-          context?.workspaceRef
-            ? context.workspaceRef.kind === 'local'
-              ? context.workspaceRef.path
-              : undefined
-            : this.getWorkspacePath?.(),
+          context?.workspaceRef?.kind === 'local' ? context.workspaceRef.path : undefined,
           context?.sessionId === null,
         )
       }
@@ -560,10 +556,6 @@ export class AgentBridge {
         await this.syncVisibleBrowserPage(sendPlan.browserTabId, sendPlan.workspaceKey)
       }
       const settings = this.deps.getSettingsSnapshot?.() ?? DEFAULT_SETTINGS
-      const legacyPath =
-        !context?.workspaceRef && !settings.lastWorkspacePath.trim()
-          ? this.getWorkspacePath?.()
-          : undefined
       const resourceContext = await buildAgentResourceContext({
         message,
         scope: this.runtime.getScope(conversationId),
@@ -571,7 +563,7 @@ export class AgentBridge {
         context,
         browserManager: noTools ? undefined : this.deps.browserManager,
         playwrightBridge: noTools ? undefined : this.deps.playwrightBridge,
-        settings: legacyPath ? { ...settings, lastWorkspacePath: legacyPath } : settings,
+        settings,
       })
       // Desk identity has already resolved the bound project. Keep its physical path in
       // the tool context while preserving the workspace key used for browser/session routing.
@@ -902,11 +894,7 @@ export class AgentBridge {
       throw new Error('当前 Agent 会话与已启用的运行时不兼容，请发送新消息开始新会话')
     }
     const workspacePath =
-      payload.workspaceRef?.kind === 'local'
-        ? payload.workspaceRef.path
-        : payload.workspaceRef
-          ? undefined
-          : this.getWorkspacePath?.() || undefined
+      payload.workspaceRef?.kind === 'local' ? payload.workspaceRef.path : undefined
     const workspaceKey = payload.workspaceRef ? workspaceRefKey(payload.workspaceRef) : null
     const runId = payload.runId?.trim() || `compact-${randomUUID()}`
     this.conversationWorkspaceKeys.set(conversationId, workspaceKey)

@@ -365,11 +365,17 @@ export interface FsApiContract {
 export const fsIpc = {
   getHomePath: defineIpcCall<[], string>('fs:getHomePath'),
   readDir: defineIpcCall<[string], FsDirEntry[]>('fs:readDir'),
-  authorizeLinkedDirectory: defineIpcCall<[string], boolean>('fs:authorizeLinkedDirectory'),
+  authorizeLinkedDirectory: defineIpcCall<[string], boolean>(
+    'fs:authorizeLinkedDirectory',
+    'workspace',
+  ),
   searchWorkspace: defineIpcCall<[FsSearchWorkspaceInput], FsSearchWorkspaceResult>(
     'fs:searchWorkspace',
   ),
-  beginFileRelocation: defineIpcCall<[FsBeginFileRelocationInput], void>('fs:beginFileRelocation'),
+  beginFileRelocation: defineIpcCall<[FsBeginFileRelocationInput], void>(
+    'fs:beginFileRelocation',
+    'workspace',
+  ),
   markFileRelocationCommitted: defineIpcCall<[FsCommitFileRelocationInput], void>(
     'fs:markFileRelocationCommitted',
   ),
@@ -382,43 +388,54 @@ export const fsIpc = {
   renderFile: defineIpcCall<[string, FsRenderOptions?], FsRenderResult>('fs:renderFile'),
   exportKicadManufacturing: defineIpcCall<[string], KicadExportResult>(
     'fs:exportKicadManufacturing',
+    'workspace',
   ),
-  writeFile: defineIpcCall<[string, string], void>('fs:writeFile'),
-  createFile: defineIpcCall<[string], void>('fs:createFile'),
+  writeFile: defineIpcCall<[string, string], void>('fs:writeFile', 'workspace'),
+  createFile: defineIpcCall<[string], void>('fs:createFile', 'workspace'),
   saveTextDocument: defineIpcCall<[FsSaveTextDocumentInput], FsSaveTextDocumentResult>(
     'fs:saveTextDocument',
+    'workspace',
   ),
   importDocumentAsset: defineIpcCall<[string, string], FsDocumentAssetResult>(
     'fs:importDocumentAsset',
+    'workspace',
   ),
   saveDocumentAsset: defineIpcCall<[FsSaveDocumentAssetInput], FsDocumentAssetResult>(
     'fs:saveDocumentAsset',
+    'workspace',
   ),
   inspectMarkdownDocument: defineIpcCall<[string], FsMarkdownDocumentInspection>(
     'fs:inspectMarkdownDocument',
   ),
   saveMarkdownDocumentAs: defineIpcCall<[FsMarkdownSaveAsInput], FsMarkdownSaveAsResult>(
     'fs:saveMarkdownDocumentAs',
+    'workspace',
   ),
   relocateMarkdownDocument: defineIpcCall<[FsPathPairInput], FsMarkdownRelocateResult>(
     'fs:relocateMarkdownDocument',
+    'workspace',
   ),
   exportMarkdownDocumentZip: defineIpcCall<[FsDocumentTargetPathInput], FsMarkdownExportResult>(
     'fs:exportMarkdownDocumentZip',
+    'workspace',
   ),
   trashMarkdownDocument: defineIpcCall<[FsMarkdownTrashInput], FsTrashMarkdownDocumentResult>(
     'fs:trashMarkdownDocument',
+    'workspace',
   ),
-  trashPath: defineIpcCall<[FsScopedPathInput], { trashedPath: string }>('fs:trashPath'),
+  trashPath: defineIpcCall<[FsScopedPathInput], { trashedPath: string }>(
+    'fs:trashPath',
+    'workspace',
+  ),
   revealPath: defineIpcCall<[FsScopedPathInput], void>('fs:revealPath'),
   stat: defineIpcCall<[string], FsFileStat>('fs:stat'),
   isDirectory: defineIpcCall<[string], boolean>('fs:isDirectory'),
-  mkdir: defineIpcCall<[string], void>('fs:mkdir'),
-  rename: defineIpcCall<[string, string], void>('fs:rename'),
-  move: defineIpcCall<[string, string], void>('fs:move'),
-  copyEntry: defineIpcCall<[FsCopyEntryInput], FsCopyEntryResult>('fs:copyEntry'),
-  delete: defineIpcCall<[string], void>('fs:delete'),
-  extractZip: defineIpcCall<[string], FsExtractZipResult>('fs:extractZip'),
+  mkdir: defineIpcCall<[string], void>('fs:mkdir', 'workspace'),
+  rename: defineIpcCall<[string, string], void>('fs:rename', 'workspace'),
+  move: defineIpcCall<[string, string], void>('fs:move', 'workspace'),
+  copyEntry: defineIpcCall<[FsCopyEntryInput], FsCopyEntryResult>('fs:copyEntry', 'workspace'),
+  delete: defineIpcCall<[string], void>('fs:delete', 'workspace'),
+  extractZip: defineIpcCall<[string], FsExtractZipResult>('fs:extractZip', 'workspace'),
   openPath: defineIpcCall<[string], void>('fs:openPath'),
   watchDirStart: defineIpcCall<[string], string>('fs:watchDirStart'),
   watchDirStop: defineIpcCall<[string], boolean>('fs:watchDirStop'),

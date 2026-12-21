@@ -234,6 +234,7 @@ export class StaleContextTargetError extends Error {}
 export type CommandSource = 'palette' | 'shortcut' | 'toolbar' | 'context-menu'
 
 export interface CommandContext {
+  generation?: number
   source: CommandSource
   target?: ContextTarget
   inputValue?: string

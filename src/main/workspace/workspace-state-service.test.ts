@@ -283,6 +283,38 @@ describe('WorkspaceStateService', () => {
     })
   })
 
+  it('fences a timed out request and refuses a previous activation of the same root', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    await service.setActiveLocalWorkspace(workspaceA)
+    const request = { expected: service.getActivation(), requestId: crypto.randomUUID() }
+    const leave = vi.fn()
+    service.onActiveWorkspaceChanged(leave)
+    const pending = service.setActiveLocalWorkspace(workspaceB, false, request, () => false)
+    await expect(pending).rejects.toThrow('失效')
+    expect(service.getActivation()).toEqual(request.expected)
+    expect(leave).not.toHaveBeenCalled()
+    const remote = {
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'host',
+      workspaceId: '/x',
+      path: '/x',
+    } as const
+    await service.setActiveLocalWorkspace(null, true, { ...request, remote }, () => true)
+    expect(service.getActivation()).toMatchObject({ ref: remote, requestId: request.requestId })
+    expect(service.getActiveLocalWorkspace().workspacePath).toBeNull()
+    expect(() =>
+      service.assertActivation({ ...service.getActivation(), ref: { ...remote, path: '/other' } }),
+    ).toThrow('已变化')
+    await service.setActiveLocalWorkspace(workspaceA)
+    await expect(
+      service.setActiveLocalWorkspace(workspaceB, false, request, () => true),
+    ).rejects.toThrow('已变化')
+    expect(leave).toHaveBeenCalledTimes(2)
+    expect(service.getActiveLocalWorkspace().workspacePath).toBe(workspaceA)
+  })
+
   it('distinguishes switching to a local or remote project from a project closure', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()

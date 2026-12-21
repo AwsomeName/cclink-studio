@@ -117,6 +117,70 @@ describe('registerWorkspaceStateIpc', () => {
     expect(service.saveWorkspaceSettings).toHaveBeenCalledOnce()
   })
 
+  it('settles only the timed-out sender request and fences its late directory validation', async () => {
+    let release!: () => void
+    const wait = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const sender = { id: 1 }
+    const service = {
+      ...createService(),
+      getActivation: () => activationRequest.expected,
+      setActiveLocalWorkspace: vi.fn(async (_path, _remote, _request, current) => {
+        await wait
+        if (!current()) throw Error('expired')
+        return { generation: 2, workspacePath: '/b' }
+      }),
+    }
+    const files = {
+      canActivateWorkspace: vi.fn(() => true),
+      consumeWorkspaceActivation: vi.fn(() => true),
+    }
+    registerWorkspaceStateIpc(
+      service as never,
+      createGuard(sender) as never,
+      undefined,
+      files as never,
+    )
+    const pending = mockIpcMain.handlers.get('workspaceState:setActiveLocalWorkspace')!(
+      { sender },
+      '/b',
+      'selection',
+      activationRequest,
+    )
+    expect(
+      mockIpcMain.handlers.get('workspaceState:getActivation')!(
+        { sender },
+        activationRequest.requestId,
+      ),
+    ).toEqual(activationRequest.expected)
+    release()
+    await expect(pending).resolves.toMatchObject({ success: false, error: 'expired' })
+    expect(files.consumeWorkspaceActivation).not.toHaveBeenCalled()
+    expect(service.setActiveLocalWorkspace).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the committed selection and retries only the startup preference', async () => {
+    const service = createService()
+    const settings = {
+      set: vi.fn().mockRejectedValueOnce(Error('disk full')).mockResolvedValue({}),
+    }
+    registerWorkspaceStateIpc(service as never, createGuard('trusted') as never, settings as never)
+    const result = await mockIpcMain.handlers.get('workspaceState:setActiveLocalWorkspace')!(
+      { sender: 'trusted' },
+      '/private/tmp/project',
+      'selection',
+      activationRequest,
+    )
+    expect(result).toMatchObject({
+      success: true,
+      preferencePending: true,
+      activeWorkspace: { generation: 2 },
+    })
+    await vi.waitFor(() => expect(settings.set).toHaveBeenCalledTimes(2))
+    expect(service.setActiveLocalWorkspace).toHaveBeenCalledOnce()
+  })
+
   it('does not overwrite remembered intent when startup falls back to global', async () => {
     const service = createService()
     const settings = { set: vi.fn(), getAll: () => ({ defaultWorkspacePath: '' }) }
@@ -125,6 +189,7 @@ describe('registerWorkspaceStateIpc', () => {
       { sender: 'trusted' },
       null,
       'restore',
+      activationRequest,
     )
     expect(settings.set).not.toHaveBeenCalled()
   })
@@ -339,7 +404,9 @@ describe('registerWorkspaceStateIpc', () => {
     await expect(
       mockIpcMain.handlers.get('workspaceState:setActiveLocalWorkspace')?.(
         { sender: 'trusted' },
-        '/tmp/project',
+        '/private/tmp/project',
+        'selection',
+        activationRequest,
       ),
     ).resolves.toEqual({
       success: true,
@@ -475,6 +542,11 @@ function createService() {
     setSection: vi.fn(async () => ({ sections: {} })),
     clear: vi.fn(async () => undefined),
     resolveLocalWorkspace: vi.fn(async () => ({ valid: true })),
+    assertActivation: vi.fn(),
+    getActiveLocalWorkspace: vi.fn(() => ({
+      workspacePath: '/private/tmp/project',
+      generation: 2,
+    })),
     setActiveLocalWorkspace: vi.fn(async () => ({
       workspacePath: '/private/tmp/project',
       generation: 2,
@@ -489,6 +561,11 @@ function createService() {
     ),
     getDiagnostics: vi.fn(() => ({})),
   }
+}
+
+const activationRequest = {
+  requestId: crypto.randomUUID(),
+  expected: { ref: { kind: 'global' }, generation: 1 },
 }
 
 function createGuard(trustedSender: unknown) {

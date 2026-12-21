@@ -9,7 +9,7 @@ import {
   workspaceStateIpcEvents,
   type WorkspaceStateApiContract,
 } from '../shared/ipc/workspace-state'
-import { invokeIpcContract } from './ipc-contract-client'
+import { acceptWorkspaceReceipt, invokeIpcContract } from './ipc-contract-client'
 
 export const projectOpsApi: ProjectOpsApiContract = {
   getAccounts: (workspacePath) => invokeIpcContract(projectOpsIpc.getAccounts, workspacePath),
@@ -112,8 +112,30 @@ export const workspaceStateApi: WorkspaceStateApiContract = {
   ensureDefaultWorkspace: () => invokeIpcContract(workspaceStateIpc.ensureDefaultWorkspace),
   resolveLocalWorkspace: (workspacePath) =>
     invokeIpcContract(workspaceStateIpc.resolveLocalWorkspace, workspacePath),
-  setActiveLocalWorkspace: (workspacePath, intent) =>
-    invokeIpcContract(workspaceStateIpc.setActiveLocalWorkspace, workspacePath, intent),
+  getActivation: async (id) => {
+    const result = await invokeIpcContract(workspaceStateIpc.getActivation, id)
+    if (id && result.requestId === id) acceptWorkspaceReceipt(result.generation)
+    return result
+  },
+  setActiveLocalWorkspace: async (workspacePath, intent, request) => {
+    // Startup and packaged self-checks have no renderer projection yet.
+    if (!request) {
+      const { ref, generation } = await invokeIpcContract(
+        workspaceStateIpc.getActivation,
+        undefined,
+      )
+      request = { requestId: crypto.randomUUID(), expected: { ref, generation } }
+    }
+    const result = await invokeIpcContract(
+      workspaceStateIpc.setActiveLocalWorkspace,
+      workspacePath,
+      intent,
+      request,
+    )
+    if (result.success && result.activeWorkspace)
+      acceptWorkspaceReceipt(result.activeWorkspace.generation)
+    return result
+  },
   get: async (workspacePath, ownerKey, known) => {
     const snapshot = await invokeIpcContract(workspaceStateIpc.get, workspacePath, ownerKey, known)
     const read = snapshot.conversationRead

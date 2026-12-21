@@ -43,6 +43,31 @@ export function registerGitIpc(
             !fileService?.canActivateWorkspace(event.sender.id, input.destination))
         )
           throw Error('请通过目录选择器选择拉取的空目录')
+        // Explicit commands require the active root. An existing synchronization
+        // policy may run offscreen, but never with a new address, credential or decision.
+        const background =
+          (input.action === 'project-sync' ||
+            input.action === 'diary-sync' ||
+            input.action === 'fetch') &&
+          !!input.trigger &&
+          !['manual', 'setup'].includes(input.trigger) &&
+          Object.keys(input).every((key) =>
+            [
+              'action',
+              'workspacePath',
+              'trigger',
+              'expectedHead',
+              'expectedTarget',
+              'httpsUpstreamOnly',
+            ].includes(key),
+          )
+        if (
+          input.action !== 'clone' &&
+          input.action !== 'inspect' &&
+          !background &&
+          input.workspacePath !== trustedRendererGuard.workspaceActivation?.().workspacePath
+        )
+          throw Error('工作空间已变化，请重新确认同步目标')
         const result = await service.transfer(input)
         if (result.newCopy) {
           fileService?.registerKnownWorkspaces(event.sender.id, [result.workspacePath])

@@ -41,6 +41,7 @@ export function registerWorkspaceStateIpc(
     signal: AbortSignal,
     generate: (prompt: string) => Promise<string>,
   ) => Promise<string>,
+  canActivateRemote?: (ref: import('../../shared/workspace-ref').RemoteWorkspaceRef) => boolean,
 ): void {
   registerTrustedIpcContract(
     workspaceStateIpcContracts.backgroundWork,
@@ -60,8 +61,12 @@ export function registerWorkspaceStateIpc(
       }
     },
   )
+  trustedRendererGuard.workspaceActivation = () => workspaceStateService.getActiveLocalWorkspace()
   const memory = new WorkspaceMemory()
-  const unsubscribe = workspaceStateService.onActiveWorkspaceChanged?.(() => memory.dispose())
+  const unsubscribe = workspaceStateService.onActiveWorkspaceChanged?.(() => {
+    fileService?.invalidatePickerWrites()
+    memory.dispose()
+  })
   trustedRendererGuard.ipcRegistrations?.onDispose(() => {
     unsubscribe?.()
     memory.dispose()
@@ -567,24 +572,63 @@ export function registerWorkspaceStateIpc(
     },
   )
 
+  // Only a trusted main renderer can activate. A settlement read invalidates just
+  // its unresolved request, before any late realpath result can publish it.
+  const pending = new Map<WebContents, string>()
+  trustedRendererGuard.ipcRegistrations?.onDispose(() => pending.clear())
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.getActivation,
+    trustedRendererGuard,
+    ({ sender }, id) => {
+      if (id && pending.get(sender) === id) pending.delete(sender)
+      return workspaceStateService.getActivation()
+    },
+  )
+  let preferenceWrites = Promise.resolve()
   registerTrustedIpcContract(
     workspaceStateIpcContracts.setActiveLocalWorkspace,
     trustedRendererGuard,
-    async (_event, workspacePath, intent = 'selection') => {
-      bindCapabilityCleanup(_event.sender)
-      try {
+    async (event, workspacePath, intent = 'selection', request) => {
+      const { sender } = event
+      bindCapabilityCleanup(sender)
+      const authorizeCommit = () => {
+        if (pending.get(sender) !== request.requestId || !trustedRendererGuard.isTrusted(event))
+          return false
         if (
           workspacePath &&
           fileService &&
-          !fileService.consumeWorkspaceActivation(_event.sender.id, workspacePath)
-        ) {
-          throw new Error('工作空间授权已失效，请重新从项目选择器打开')
-        }
+          !fileService.consumeWorkspaceActivation(sender.id, workspacePath)
+        )
+          throw Error('工作空间授权已失效，请重新从项目选择器打开')
+        return true
+      }
+      try {
+        if (!!request.remote !== (intent === 'remote') || (request.remote && workspacePath))
+          throw Error('工作空间目标与切换意图不一致')
+        workspaceStateService.assertActivation(request.expected)
+        if (request.remote && !canActivateRemote?.(request.remote))
+          throw Error('远程设备或工作空间已变化，请重新选择')
+        if (
+          workspacePath &&
+          fileService &&
+          !fileService.canActivateWorkspace(sender.id, workspacePath)
+        )
+          throw Error('工作空间授权已失效，请重新从项目选择器打开')
+        pending.set(sender, request.requestId)
         const activeWorkspace = await workspaceStateService.setActiveLocalWorkspace(
           workspacePath,
           intent === 'remote',
+          request,
+          authorizeCommit,
         )
-        if (settingsService && intent !== 'restore') {
+        if (!settingsService || intent === 'restore') return { success: true, activeWorkspace }
+
+        const save = async () => {
+          if (
+            workspaceStateService.getActiveLocalWorkspace().generation !==
+            activeWorkspace.generation
+          )
+            return
           const path = activeWorkspace.workspacePath
           await settingsService.set({
             lastWorkspacePath: path ?? '',
@@ -598,9 +642,35 @@ export function registerWorkspaceStateIpc(
                   : 'unfiled',
           })
         }
-        return { success: true, activeWorkspace }
+        // A preference failure cannot undo a published selection. A newer
+        // activation always wins over delayed writes or retries.
+        const write = preferenceWrites.then(save)
+        preferenceWrites = write.catch(async () => {
+          console.warn('[WorkspaceState] 启动偏好保存失败，重试', activeWorkspace.generation)
+          await save().catch(() =>
+            console.warn('[WorkspaceState] 启动偏好重试失败', activeWorkspace.generation),
+          )
+        })
+        // Never hold the renderer and its outgoing inputs hostage to slow disk I/O.
+        let timeout: ReturnType<typeof setTimeout> | undefined
+        try {
+          const pending = await Promise.race([
+            write.then(
+              () => false,
+              () => true,
+            ),
+            new Promise<boolean>((resolve) => {
+              timeout = setTimeout(() => resolve(true), 250)
+            }),
+          ])
+          return { success: true, activeWorkspace, ...(pending ? { preferencePending: true } : {}) }
+        } finally {
+          clearTimeout(timeout)
+        }
       } catch (error) {
         return { success: false, error: error instanceof Error ? error.message : String(error) }
+      } finally {
+        if (pending.get(sender) === request.requestId) pending.delete(sender)
       }
     },
   )

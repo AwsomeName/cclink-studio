@@ -125,7 +125,10 @@ beforeEach(() => {
     cclinkStudio: {
       workspaceState: {
         get: vi.fn(async (key: string | null) => snapshot(key)),
-        setActiveLocalWorkspace: vi.fn(async () => ({ success: true })),
+        setActiveLocalWorkspace: vi.fn(async (workspacePath: string | null) => ({
+          success: true,
+          activeWorkspace: { workspacePath, generation: 2 },
+        })),
         setSection: vi.fn(async (key: string | null, section: string, value: unknown) => {
           snapshots.set(key, { ...snapshots.get(key), [section]: structuredClone(value) })
           return { success: true }
@@ -162,7 +165,8 @@ describe('workspace layout integration', () => {
     vi.mocked(window.cclinkStudio.workspaceState.setActiveLocalWorkspace).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          acknowledgeB = () => resolve({ success: true })
+          acknowledgeB = () =>
+            resolve({ success: true, activeWorkspace: { workspacePath: b.path, generation: 2 } })
         }),
     )
     const committingB = applyWorkspaceRuntimeTransition(preparedB, { flush: false })
@@ -219,7 +223,8 @@ describe('workspace layout integration', () => {
     vi.mocked(window.cclinkStudio.workspaceState.setActiveLocalWorkspace).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          acknowledgeCommit = () => resolve({ success: true })
+          acknowledgeCommit = () =>
+            resolve({ success: true, activeWorkspace: { workspacePath: a.path, generation: 2 } })
         }),
     )
     const reopening = switchTo(a)

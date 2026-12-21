@@ -1,3 +1,5 @@
+import { gitIpcContracts } from '../../shared/git'
+import { gitBackupIpcContracts } from '../../shared/ipc/workbench-contract'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockIpcMain = vi.hoisted(() => ({
@@ -42,6 +44,34 @@ describe('TrustedRendererGuard', () => {
     expect(
       guard.isTrusted({ sender: webContents, senderFrame: { url: mainFrame.url } } as never),
     ).toBe(false)
+  })
+
+  it('guards every foreground repository mutation by the window receipt and exact root', async () => {
+    const guard = {
+      assert: vi.fn(),
+      isTrusted: () => true,
+      workspaceActivation: () => ({ workspacePath: '/a', generation: 9 }),
+    }
+    const run = vi.fn()
+    const revision = 'a'.repeat(64)
+    for (const [contract, input] of [
+      [
+        gitIpcContracts.commit,
+        { workspacePath: '/a', expectedRevision: revision, message: 'test', pathsToStage: [] },
+      ],
+      [gitIpcContracts.sync, { workspacePath: '/a', expectedRevision: revision }],
+      [gitIpcContracts.push, { workspacePath: '/a', expectedHeadOid: 'b'.repeat(40) }],
+      [gitBackupIpcContracts.backup, { workspacePath: '/a' }],
+    ] as const) {
+      registerTrustedIpcContract(contract as typeof gitIpcContracts.commit, guard, run)
+      const invoke = mockIpcMain.handle.mock.calls.at(-1)![1]
+      expect(() => invoke({}, 7, input)).toThrow('已变化')
+      expect(() => invoke({}, 9, { ...input, workspacePath: '/b' })).toThrow('不一致')
+      expect(run).not.toHaveBeenCalled()
+      await invoke({}, 9, input)
+      expect(run).toHaveBeenCalledOnce()
+      run.mockClear()
+    }
   })
 
   it('rejects a trusted WebContents after navigation to another origin', () => {

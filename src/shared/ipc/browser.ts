@@ -99,6 +99,7 @@ export interface BrowserCreateViewRestoreOptions {
 }
 
 export interface BrowserCreateViewOptions {
+  generation?: number
   restore?: BrowserCreateViewRestoreOptions
   profileId?: string | null
   workspaceKey?: string | null
@@ -112,6 +113,7 @@ export interface BrowserViewBinding {
 }
 
 export interface BrowserReconcileViewsOptions {
+  generation?: number
   workspaceKey: string | null
   views: BrowserViewBinding[]
   activeTabId: string | null

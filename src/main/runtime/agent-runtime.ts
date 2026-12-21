@@ -36,7 +36,8 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
         backendType: settings.backendType,
       }
       if (experimentalCclinkAgent) {
-        const workspaceRoot = settings.lastWorkspacePath?.trim() || process.cwd()
+        const workspaceRoot =
+          runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath || process.cwd()
         const service = new CclinkAgentService({
           executablePath: process.env.CCLINK_AGENT_CLI_PATH,
           workspaceRoot,
@@ -138,7 +139,8 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
           apiBaseUrl: settings.apiBaseUrl,
           apiKey: settings.apiKey,
           modelName: settings.modelName,
-          getWorkspacePath: () => runtime.settingsService!.getAll().lastWorkspacePath,
+          getWorkspacePath: () =>
+            runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath ?? '',
           onRunStatus: (run) => {
             runtime.scheduledTaskService?.reminders?.notifications.run(run)
             if (run.status !== 'running' && run.status !== 'cancelling') {

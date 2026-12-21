@@ -96,6 +96,8 @@ export class GitExecutor {
     for (const key of Object.keys(env))
       if (key.startsWith('GIT_') || key === 'SSH_ASKPASS') delete env[key]
     env.GIT_NO_REPLACE_OBJECTS = '1'
+    // A background status refresh must not compete with a foreground merge for index.lock.
+    if (args[0] === 'status') env.GIT_OPTIONAL_LOCKS = '0'
     if (this.indexFile) env.GIT_INDEX_FILE = this.indexFile
     env.GIT_TERMINAL_PROMPT = '0'
     env.GIT_ASKPASS = process.platform === 'win32' ? 'cmd /c exit 1' : '/usr/bin/false'

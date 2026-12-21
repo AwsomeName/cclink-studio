@@ -8,7 +8,7 @@ import {
   type AgentResourceContextSnapshot,
   type AgentTaskIntentSnapshot,
 } from '../../shared/agent-resource-context'
-import { globalWorkspaceRef, localWorkspaceRef, workspaceRefKey } from '../../shared/workspace-ref'
+import { globalWorkspaceRef, workspaceRefKey } from '../../shared/workspace-ref'
 
 export interface BuildAgentResourceContextOptions {
   message: string
@@ -23,11 +23,7 @@ export interface BuildAgentResourceContextOptions {
 export async function buildAgentResourceContext(
   options: BuildAgentResourceContextOptions,
 ): Promise<AgentResourceContextSnapshot> {
-  const workspace =
-    options.context?.workspaceRef ??
-    (options.settings.lastWorkspacePath.trim().length > 0
-      ? localWorkspaceRef(options.settings.lastWorkspacePath.trim())
-      : globalWorkspaceRef())
+  const workspace = options.context?.workspaceRef ?? globalWorkspaceRef()
   const workspaceKey = workspaceRefKey(workspace)
   const visibleTabId = options.browserManager?.getActiveViewIdForWorkspace?.(workspaceKey) ?? null
   const requestedTabId = options.browserTabId

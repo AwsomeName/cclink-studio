@@ -25,6 +25,36 @@ describe('registerBrowserIpc', () => {
     mockIpcMain.on.mockClear()
   })
 
+  it('ignores old projections after returning to the same root and fences late view creation', async () => {
+    const active = { ref: { kind: 'local', path: '/a' }, generation: 7 }
+    const manager = { ...createBrowserManager(), reconcileViews: vi.fn(), createView: vi.fn() }
+    registerBrowserIpc(
+      manager as never,
+      createGuard('trusted') as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { getActivation: () => active } as never,
+    )
+    const sender = { sender: 'trusted' }
+    const views = mockIpcMain.handlers.get('browser:reconcileViews')!
+    const options = { workspaceKey: '/a', views: [], activeTabId: null }
+    views(sender, { ...options, generation: 5 })
+    views(sender, { ...options, generation: 7, workspaceKey: '/b' })
+    expect(manager.reconcileViews).not.toHaveBeenCalled()
+    views(sender, { ...options, generation: 7 })
+    expect(manager.reconcileViews).toHaveBeenCalledOnce()
+    await mockIpcMain.handlers.get('browser:createView')!(sender, 'tab', 'https://example.test/', {
+      workspaceKey: '/a',
+      generation: 7,
+    })
+    const current = manager.createView.mock.calls[0][3]
+    expect(current()).toBe(true)
+    active.generation += 2
+    expect(current()).toBe(false)
+  })
+
   it('uses passive diagnostics for an idle page and never acquires a Page', async () => {
     const summary = { tabId: 'tab', url: 'http://127.0.0.1/', collectionScope: 'native-network' }
     const manager = {

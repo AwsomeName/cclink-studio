@@ -69,6 +69,25 @@ describe('renderer response IPC boundaries', () => {
     )
   })
 
+  it('does not issue an old picker grant after switching away and back', async () => {
+    const sender = { id: 42 }
+    const sink = { registerPickerSelection: vi.fn(), captureMarkdownSaveTarget: vi.fn() }
+    let generation = 1
+    const guard = {
+      ...createGuard(sender),
+      workspaceActivation: () => ({ workspacePath: '/a', generation }),
+    }
+    mocks.dialog.showSaveDialog.mockImplementationOnce(async () => {
+      generation += 2
+      return { canceled: false, filePath: '/b/note.md' }
+    })
+    registerDialogIpc(createWindow() as never, guard as never, () => sink)
+    await expect(
+      mocks.handlers.get('dialog:showSaveDialog')!({ sender }, { title: '另存为' }),
+    ).resolves.toMatchObject({ canceled: true })
+    expect(sink.registerPickerSelection).not.toHaveBeenCalled()
+  })
+
   it('binds the selected Markdown target version to the picker result', async () => {
     const sender = { id: 42 }
     const sink = {

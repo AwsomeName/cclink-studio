@@ -5,7 +5,7 @@ import type { WorkspaceSettingsSnapshot } from '@shared/workspace-settings'
 import type { WorkspaceRef } from '../../../shared/workspace-ref'
 import {
   globalWorkspaceRef,
-  workspaceRefKey,
+  sameWorkspaceIdentity,
   workspaceRefLabel,
   workspaceRefSourceLabel,
 } from '../../../shared/workspace-ref'
@@ -17,6 +17,7 @@ export interface WorkspaceTarget {
 }
 
 interface WorkspaceState {
+  committing: boolean
   activeWorkspaceRef: WorkspaceRef
   settingsSnapshot: WorkspaceSettingsSnapshot | null
   refreshSettings: () => Promise<void>
@@ -26,12 +27,13 @@ interface WorkspaceState {
   homeDrafting: boolean
   refreshing: boolean
   generation: number
-  commitActiveWorkspace: (ref: WorkspaceRef) => void
+  commitActiveWorkspace: (ref: WorkspaceRef, confirmedGeneration?: number) => void
 }
 
 let statusRequest = 0
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
+  committing: false,
   activeWorkspaceRef: globalWorkspaceRef(),
   remoteStatus: undefined,
   refreshRemoteStatus: async () => {
@@ -80,12 +82,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
   },
 
-  commitActiveWorkspace: (ref) => {
+  commitActiveWorkspace: (ref, confirmedGeneration) => {
     setWorkspaceStateRef(ref)
     set((state) => ({
       activeWorkspaceRef: ref,
       remoteStatus: undefined,
-      generation: state.generation + 1,
+      generation: confirmedGeneration ?? state.generation + 1,
       homeRevision: 0,
       homeDrafting: false,
       refreshing: false,
@@ -111,8 +113,9 @@ export function captureActiveWorkspaceTarget(): WorkspaceTarget {
 export function isWorkspaceTargetCurrent(target: WorkspaceTarget): boolean {
   const state = useWorkspaceStore.getState()
   return (
+    !state.committing &&
     state.generation === target.generation &&
-    workspaceRefKey(state.activeWorkspaceRef) === workspaceRefKey(target.ref)
+    sameWorkspaceIdentity(state.activeWorkspaceRef, target.ref)
   )
 }
 

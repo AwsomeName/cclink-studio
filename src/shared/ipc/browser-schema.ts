@@ -64,6 +64,7 @@ const zoomFactorSchema = z.number().finite().min(0.3).max(3)
 
 export const browserCreateViewOptionsSchema = z
   .object({
+    generation: z.number().int().nonnegative().optional(),
     restore: z
       .object({
         viewMode: z.enum(['desktop', 'mobile']),
@@ -86,6 +87,7 @@ export const browserCreateViewOptionsSchema = z
 
 export const browserReconcileViewsSchema = z
   .object({
+    generation: z.number().int().nonnegative().optional(),
     workspaceKey: browserWorkspaceKeySchema,
     views: z
       .array(

@@ -202,7 +202,13 @@ export const useCommandStore = create<CommandState>((set, get) => ({
     }
     const command = get().commands.find((item) => item.id === id)
     if (!command) return fail({ ok: false, reason: 'missing-command', message: '命令不存在' })
-    const activeWorkspaceKey = workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
+    const workspace = useWorkspaceStore.getState()
+    if (
+      workspace.committing ||
+      (context.generation !== undefined && context.generation !== workspace.generation)
+    )
+      return fail({ ok: false, reason: 'stale-target', message: '工作空间已变化，请重新确认操作' })
+    const activeWorkspaceKey = workspaceRefKey(workspace.activeWorkspaceRef)
     if (context.target && !targetMatchesWorkspace(context.target, activeWorkspaceKey)) {
       return fail({ ok: false, reason: 'stale-target', message: '操作目标所属项目已切换' })
     }

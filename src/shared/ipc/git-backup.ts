@@ -125,7 +125,10 @@ export const gitBackupIpc = {
   getProjectStatus: defineIpcCall<[workspacePath: string], GitBackupProjectStatus>(
     'gitBackup:getProjectStatus',
   ),
-  backup: defineIpcCall<[input: GitBackupRunInput], GitBackupRunResult>('gitBackup:backup'),
+  backup: defineIpcCall<[input: GitBackupRunInput], GitBackupRunResult>(
+    'gitBackup:backup',
+    'local-root',
+  ),
   checkPrivateRepository: defineIpcCall<[string], { fullName: string }>(
     'gitBackup:checkPrivateRepository',
   ),

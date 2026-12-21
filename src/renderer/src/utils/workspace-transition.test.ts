@@ -22,6 +22,7 @@ import {
 } from './workspace-transition'
 import { registerMarkdownViewStateFlusher } from '../features/markdown/markdown-view-state-lifecycle'
 
+import { useCustomNavigation } from '../features/personal-app/custom-navigation'
 import { briefDrafts, setBriefDraft } from '../features/workspace-open/workspace-brief-draft'
 
 function snapshot(
@@ -222,10 +223,8 @@ describe('workspace-transition', () => {
     await expect(applyWorkspaceRuntimeTransition(transition)).rejects.toThrow('已取消切换')
     expect(getWorkspaceStateKey()).toBe(root)
     expect(briefDrafts.get(root)?.value.summary).toBe('late edit')
-    expect(window.cclinkStudio.workspaceState.setActiveLocalWorkspace).toHaveBeenLastCalledWith(
-      root,
-      'selection',
-    )
+    expect(window.cclinkStudio.workspaceState.setActiveLocalWorkspace).not.toHaveBeenCalled()
+    expect(window.cclinkStudio.browser.reconcileViews).not.toHaveBeenCalled()
   })
 
   it('checks edits made after preparation and restores activation when the final draft write fails', async () => {
@@ -247,15 +246,8 @@ describe('workspace-transition', () => {
     expect(useEditorStore.getState().files['/workspace/a/note.md'].currentContent).toBe(
       '# Late edit',
     )
-    expect(window.cclinkStudio.workspaceState.setActiveLocalWorkspace).toHaveBeenLastCalledWith(
-      '/workspace/a',
-      'selection',
-    )
-    expect(window.cclinkStudio.browser.reconcileViews).toHaveBeenLastCalledWith({
-      workspaceKey: '/workspace/a',
-      views: [{ tabId: 'browser-a', profileId: 'account-a-profile' }],
-      activeTabId: 'browser-a',
-    })
+    expect(window.cclinkStudio.workspaceState.setActiveLocalWorkspace).not.toHaveBeenCalled()
+    expect(window.cclinkStudio.browser.reconcileViews).not.toHaveBeenCalled()
     setSection.mockResolvedValue({ success: true })
   })
   it('persists the current workspace before loading and applying the next runtime snapshot', async () => {
@@ -276,7 +268,8 @@ describe('workspace-transition', () => {
     expect(useTabStore.getState().activeTabId).toBe('browser-b')
     expect(window.cclinkStudio.browser.reconcileViews).toHaveBeenCalledWith({
       workspaceKey: '/workspace/b',
-      views: [{ tabId: 'browser-b', profileId: 'v2ex' }],
+      generation: 1,
+      views: [{ tabId: 'browser-b', profileId: 'v2ex', accountId: 'account-v2ex' }],
       activeTabId: null,
     })
     expect(
@@ -590,7 +583,8 @@ describe('workspace-transition', () => {
 
     expect(window.cclinkStudio.browser.reconcileViews).toHaveBeenLastCalledWith({
       workspaceKey: '/workspace/b',
-      views: [{ tabId: 'browser-b', profileId: 'account-b-profile' }],
+      generation: 1,
+      views: [{ tabId: 'browser-b', profileId: 'account-b-profile', accountId: 'account-b' }],
       activeTabId: null,
     })
     expect(
@@ -659,7 +653,7 @@ describe('workspace-transition', () => {
     const transition = await prepareWorkspaceRuntimeTransition(localWorkspaceRef('/workspace/b'))
 
     const applying = applyWorkspaceRuntimeTransition(transition)
-    await vi.advanceTimersByTimeAsync(1_500)
+    await vi.advanceTimersByTimeAsync(3_000)
 
     await expect(applying).resolves.toBe(true)
     expect(getWorkspaceStateKey()).toBe('/workspace/b')
@@ -707,4 +701,141 @@ it('preserves a background open arriving after the target snapshot was read', as
     workspaceRef: ref,
   })
   expect(useTabStore.getState().tabs).toContainEqual(stored)
+})
+
+it.each(['rejected', 'preference', 'superseded', 'lost reply'] as const)(
+  'aligns authority, tree, renderer and browser when activation is %s',
+  async (fault) => {
+    const target = localWorkspaceRef('/workspace/b')
+    const transition = await prepareWorkspaceRuntimeTransition(target)
+    let main = '/workspace/a'
+    let tree = main
+    let browser = main
+    const api = window.cclinkStudio.workspaceState
+    vi.mocked(window.cclinkStudio.browser.reconcileViews).mockImplementation(
+      async ({ workspaceKey }) => {
+        expect(main).toBe(workspaceKey)
+        browser = workspaceKey!
+      },
+    )
+    vi.mocked(api.setActiveLocalWorkspace).mockImplementationOnce(async (path, _, request) => {
+      expect(browser).toBe(main)
+      if (fault === 'rejected') return { success: false, error: 'denied' }
+      main = path!
+      if (fault === 'superseded')
+        cancelWorkspaceRuntimeTransition(beginWorkspaceRuntimeTransition())
+      if (fault === 'lost reply') {
+        api.getActivation = vi.fn(async () => ({
+          ref: target,
+          generation: 17,
+          requestId: request!.requestId,
+        }))
+        throw Error('lost')
+      }
+      return {
+        success: true,
+        activeWorkspace: { workspacePath: path, generation: 17 },
+        preferencePending: fault === 'preference',
+      }
+    })
+    const applied = await applyWorkspaceRuntimeTransition(transition, {
+      commitProjection: () => {
+        tree = target.path
+      },
+    })
+    expect(applied).toBe(fault !== 'rejected')
+    expect(main).toBe(applied ? target.path : '/workspace/a')
+    expect([tree, getWorkspaceStateKey(), browser]).toEqual([main, main, main])
+    expect(api.setActiveLocalWorkspace).toHaveBeenCalledOnce()
+    if (applied) expect(useWorkspaceStore.getState().generation).toBe(17)
+  },
+)
+
+it('keeps managed forms and browser ownership intact when the user returns to editing', async () => {
+  const root = '/workspace/a'
+  const old = { root, instance: 'instance', generation: useWorkspaceStore.getState().generation }
+  useCustomNavigation.setState({ current: old as never })
+  try {
+    Object.assign(window.cclinkStudio, {
+      personalApp: { workspace: vi.fn(async () => ({ dirty: true })) },
+      dialog: { showMessageBox: vi.fn(async () => ({ response: 0 })) },
+    })
+    const prepared = await prepareWorkspaceRuntimeTransition(localWorkspaceRef('/workspace/b'))
+    await expect(applyWorkspaceRuntimeTransition(prepared)).rejects.toThrow('保留空间表单')
+    expect(window.cclinkStudio.workspaceState.setActiveLocalWorkspace).not.toHaveBeenCalled()
+    expect(window.cclinkStudio.browser.reconcileViews).not.toHaveBeenCalled()
+    expect(useCustomNavigation.getState().current).toBe(old)
+    expect(getWorkspaceStateKey()).toBe(root)
+  } finally {
+    useCustomNavigation.setState({ current: undefined })
+  }
+})
+
+it('defers a confirmed draft discard until the authority actually accepts the target', async () => {
+  const root = '/workspace/a'
+  setBriefDraft(root, {
+    value: { version: 1, summary: 'keep', facts: [] },
+    expectedGitMode: 'non-git',
+    revision: null,
+    tracked: false,
+    dirty: true,
+  })
+  window.confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+  const prepared = await prepareWorkspaceRuntimeTransition(localWorkspaceRef('/workspace/b'))
+  vi.mocked(window.cclinkStudio.workspaceState.setActiveLocalWorkspace).mockResolvedValueOnce({
+    success: false,
+  })
+  expect(await applyWorkspaceRuntimeTransition(prepared)).toBe(false)
+  expect(briefDrafts.get(root)?.value.summary).toBe('keep')
+})
+
+it('waits for the accepted B projection even if C is prepared and cancelled while the ACK is pending', async () => {
+  const api = window.cclinkStudio.workspaceState
+  const target = localWorkspaceRef('/workspace/b')
+  const transition = await prepareWorkspaceRuntimeTransition(target)
+  let release!: () => void
+  const wait = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  vi.mocked(api.setActiveLocalWorkspace).mockImplementationOnce(async () => {
+    await wait
+    return { success: true, activeWorkspace: { workspacePath: target.path, generation: 2 } }
+  })
+  const applied = applyWorkspaceRuntimeTransition(transition, { flush: false })
+  await vi.waitFor(() => expect(useWorkspaceStore.getState().committing).toBe(true))
+  const intent = beginWorkspaceRuntimeTransition()
+  const newer = prepareWorkspaceRuntimeTransition(localWorkspaceRef('/workspace/c'), {
+    generation: intent,
+  })
+  cancelWorkspaceRuntimeTransition(intent)
+  const cancelled = expect(newer).rejects.toThrow('工作空间已发生变化')
+  expect(getWorkspaceStateKey()).toBe('/workspace/a')
+  release()
+  expect(await applied).toBe(true)
+  await cancelled
+  expect(api.setActiveLocalWorkspace).toHaveBeenCalledOnce()
+  expect(api.get).toHaveBeenCalledOnce()
+  expect(getWorkspaceStateKey()).toBe(target.path)
+  expect(useWorkspaceStore.getState()).toMatchObject({ generation: 2, committing: false })
+})
+
+it('finishes the accepted projection without writing back a partial view if a tree listener throws', async () => {
+  const target = localWorkspaceRef('/workspace/b')
+  const transition = await prepareWorkspaceRuntimeTransition(target)
+  expect(
+    await applyWorkspaceRuntimeTransition(transition, {
+      commitProjection: () => {
+        throw Error('tree listener')
+      },
+    }),
+  ).toBe(true)
+  expect(getWorkspaceStateKey()).toBe(target.path)
+  expect(useTabStore.getState().activeTabId).toBe('browser-b')
+  expect(useWorkspaceStore.getState().committing).toBe(false)
+  expect(window.cclinkStudio.workspaceState.setSection).not.toHaveBeenCalledWith(
+    target.path,
+    expect.anything(),
+    expect.anything(),
+    expect.anything(),
+  )
 })

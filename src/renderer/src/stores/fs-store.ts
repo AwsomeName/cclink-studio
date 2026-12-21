@@ -10,7 +10,6 @@ import {
   getWorkspaceStateOwnerKey,
   persistWorkspaceSectionNow,
   persistWorkspaceSection,
-  setWorkspaceStatePath,
 } from '../utils/workspace-state'
 import {
   beginWorkspaceSwitchTrace,
@@ -445,10 +444,29 @@ interface FsState {
 type FsStateGetter = () => FsState
 type FsStateSetter = (partial: Partial<FsState> | ((state: FsState) => Partial<FsState>)) => void
 
+export function emptyWorkspaceTree(
+  restored?: { expandedPaths: string[]; selectedPath: string | null } | null,
+) {
+  return {
+    workspacePath: null,
+    tree: [],
+    expandedPaths: restored?.expandedPaths ?? [],
+    selectedPath: restored?.selectedPath ?? null,
+    lastSelectedPath: restored?.selectedPath ?? null,
+    selectionRevision: 0,
+    editingPath: null,
+    newFolderParent: null,
+    operationError: null,
+  }
+}
+
 function commitPreparedWorkspaceTree(prepared: WorkspaceTreeProjection, set: FsStateSetter): void {
   set((state) => ({
     workspacePath: prepared.path,
     tree: prepared.tree,
+    editingPath: null,
+    newFolderParent: null,
+    lastSelectedPath: prepared.selectedPath,
     expandedPaths: prepared.expandedPaths,
     selectedPath: prepared.selectedPath,
     selectionRevision: 0,
@@ -631,38 +649,30 @@ export const useFsStore = create<FsState>((set, get) => ({
         workspacePath === undefined
           ? normalizeWorkspacePath(settings.lastWorkspacePath)
           : workspacePath
-      if (!last) {
-        await window.cclinkStudio.workspaceState.setActiveLocalWorkspace(null, 'restore')
-        useWorkspaceStore.getState().commitActiveWorkspace(globalWorkspaceRef())
-        // Bootstrap restores the persisted snapshot next. Hydrating an empty snapshot here
-        // would create a new conversation and merge it into history on every cold start.
-        set({
-          workspacePath: null,
-          tree: [],
-          expandedPaths: [],
-          selectedPath: null,
-        })
-        return null
-      }
-
-      // 这里只确认并打开项目，不读取或恢复任何项目现场。
-      const ok = await get().setWorkspace(last, {
-        silent: true,
-        restoredFileTree: { expandedPaths: [], selectedPath: null },
-        persistPanelState: false,
-      })
-      if (!ok) {
-        await window.cclinkStudio.workspaceState.setActiveLocalWorkspace(null, 'restore')
-        useWorkspaceStore.getState().commitActiveWorkspace(globalWorkspaceRef())
-        setWorkspaceStatePath(null)
-        return null
-      }
+      // Read the tree as a candidate. A rejected activation must not publish it.
+      const prepared = last
+        ? await prepareWorkspaceTree(last, { expandedPaths: [], selectedPath: null }, get()).catch(
+            () => null,
+          )
+        : null
+      const path = prepared?.path ?? null
       const activeResult = await window.cclinkStudio.workspaceState.setActiveLocalWorkspace(
-        last,
+        path,
         'restore',
       )
-      if (!activeResult.success) throw new Error(activeResult.error || '主进程无法绑定工作空间')
-      useWorkspaceStore.getState().commitActiveWorkspace(localWorkspaceRef(last))
+      if (!activeResult.success || !activeResult.activeWorkspace)
+        throw new Error(activeResult.error || '主进程无法绑定工作空间')
+      if (prepared) commitPreparedWorkspaceTree(prepared, set)
+      else set(emptyWorkspaceTree())
+      useWorkspaceStore
+        .getState()
+        .commitActiveWorkspace(
+          path ? localWorkspaceRef(path) : globalWorkspaceRef(),
+          activeResult.activeWorkspace.generation,
+        )
+      // The bootstrap reads the persisted snapshot only after activation.
+      if (!prepared || !last) return null
+      saveRecentWorkspaceFallback(get().recentWorkspacePaths)
       const canonicalRecentPaths = updateRecentWorkspacePaths(get().recentWorkspacePaths, last)
       set({ recentWorkspacePaths: canonicalRecentPaths })
       await window.cclinkStudio.settings
@@ -671,7 +681,16 @@ export const useFsStore = create<FsState>((set, get) => ({
       return last
     } catch (error) {
       console.warn('[FsStore] 工作区与最近项目恢复失败:', error)
-      useWorkspaceStore.getState().commitActiveWorkspace(globalWorkspaceRef())
+      set(emptyWorkspaceTree())
+      const fallback = await window.cclinkStudio.workspaceState.setActiveLocalWorkspace(
+        null,
+        'restore',
+      )
+      if (!fallback.success || !fallback.activeWorkspace)
+        throw Error('工作空间恢复失败，请重新打开')
+      useWorkspaceStore
+        .getState()
+        .commitActiveWorkspace(globalWorkspaceRef(), fallback.activeWorkspace.generation)
       return null
     }
   },
@@ -752,7 +771,7 @@ export const useFsStore = create<FsState>((set, get) => ({
   },
 
   openRecentWorkspace: async (path) => {
-    if (!path) return false
+    if (!path || useWorkspaceStore.getState().committing) return false
     if (
       path === get().workspacePath &&
       useWorkspaceStore.getState().activeWorkspaceRef.kind === 'local'
@@ -808,18 +827,9 @@ export const useFsStore = create<FsState>((set, get) => ({
         prepareWorkspaceTree(resolvedPath, transition.snapshot?.sections.fileTree, get()),
       )
       if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
-      let remember: Promise<unknown> | undefined
       if (
         !(await applyWorkspaceRuntimeTransition(transition, {
-          commitProjection: () => {
-            commitPreparedWorkspaceTree(prepared, set)
-            // The main process has committed the workspace. Start the settings
-            // write before React lays out the restored workbench.
-            const recentWorkspacePaths = get().recentWorkspacePaths
-            remember = traceSwitchStep('保存最近项目', () =>
-              window.cclinkStudio.settings.set({ recentWorkspacePaths }),
-            ).catch(() => {})
-          },
+          commitProjection: () => commitPreparedWorkspaceTree(prepared, set),
         }))
       ) {
         console.warn('[FsStore] 打开最近项目失败：工作台运行时切换未能应用', {
@@ -833,7 +843,9 @@ export const useFsStore = create<FsState>((set, get) => ({
       )
       await Promise.all([
         traceSwitchStep('展开目标项目目录', () => finishPreparedWorkspaceTree(prepared, get, set)),
-        remember,
+        traceSwitchStep('保存最近项目', () =>
+          window.cclinkStudio.settings.set({ recentWorkspacePaths: get().recentWorkspacePaths }),
+        ).catch(() => {}),
       ])
       outcome = 'succeeded'
       return true
@@ -882,15 +894,7 @@ export const useFsStore = create<FsState>((set, get) => ({
       const restoredFileTree = normalizeFileTreeState(transition.snapshot?.sections.fileTree)
       if (
         !(await applyWorkspaceRuntimeTransition(transition, {
-          commitProjection: () =>
-            set({
-              workspacePath: null,
-              tree: [],
-              expandedPaths: restoredFileTree?.expandedPaths ?? [],
-              selectedPath: restoredFileTree?.selectedPath ?? null,
-              editingPath: null,
-              newFolderParent: null,
-            }),
+          commitProjection: () => set(emptyWorkspaceTree(restoredFileTree)),
         }))
       ) {
         return

@@ -921,6 +921,7 @@ export class BrowserManager {
       profileId?: string | null
       workspaceKey?: string | null
     },
+    current?: () => boolean,
   ): Promise<void> {
     const requestedProfileId = normalizeBrowserProfileId(opts?.profileId)
     if (requestedProfileId) {
@@ -941,6 +942,8 @@ export class BrowserManager {
         ),
       )
     }
+    // A host may have changed while proxy / URL permissions were being checked.
+    if (current && !current()) return
     let existing = this.views.get(tabId)
     if (
       existing &&
@@ -2582,6 +2585,13 @@ export class BrowserManager {
 
   getHostWorkspaceKey(windowId = MAIN_BROWSER_HOST_ID): string | null | undefined {
     return this.hosts.get(windowId)?.workspaceKey
+  }
+
+  /** At commit, invalidate only the main host. Detached pages retain their owner. */
+  commitWorkspace(workspaceKey: string | null): void {
+    this.setRendererProjectionActive(null)
+    this.projection = null
+    this.currentWorkspaceKey = workspaceKey
   }
 
   /** 让 renderer 声明当前工作区允许存在和显示的浏览器视图。 */

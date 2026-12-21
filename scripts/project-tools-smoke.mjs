@@ -1,3 +1,4 @@
+import { seedWorkspaceProfile, rememberOfflineProject } from './smoke-workspace-profile.mjs'
 // node scripts/project-tools-smoke.mjs --offline
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -29,6 +30,7 @@ try {
       recentWorkspacePaths: [path],
     }),
   )
+  await seedWorkspaceProfile(profile, path)
   const browser = await studio.launch()
   page = browser.page
   page.setDefaultTimeout(12000)
@@ -124,6 +126,7 @@ try {
       await openWorkspaceRef(ref, { confirmedRemote: true })
       if (!showWorkspaceHome(ref)) throw Error('Open workspace failed')
     }, ref)
+  await rememberOfflineProject(page, ref)
   await activate(ref)
   await page.locator('.studio-home').getByText('远程项目 1', { exact: true }).waitFor()
   assert.equal(

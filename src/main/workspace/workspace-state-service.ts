@@ -57,6 +57,8 @@ import {
 import { constants, watchFile, unwatchFile } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { isDeepStrictEqual } from 'node:util'
+import { anyRemoteWorkspaceRefSchema } from '../../shared/ipc/remote-workspace-ref-schema'
+import { sameWorkspaceIdentity, type RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import type {
   DiaryImportPreview,
   DiaryImportResult,
@@ -68,6 +70,8 @@ import type {
   WorkspaceRecoveryTraceEvent,
   WorkspaceStateDiagnostics,
   ActiveLocalWorkspaceSnapshot,
+  WorkspaceActivation,
+  WorkspaceActivationRequest,
   WorkspaceStateLocalWorkspaceSummary,
   WorkspaceStateResolveResult,
   WorkspaceDestination,
@@ -809,7 +813,8 @@ function diagnosticFileStatus(error: unknown): WorkspaceRecoveryTraceEntry['prim
 
 /** 项目现场以项目目录为事实源；userData 只保留全局状态、项目索引和只读 fallback。 */
 export class WorkspaceStateService {
-  private activeLocalWorkspace: ActiveLocalWorkspaceSnapshot = {
+  private activeLocalWorkspace: ActiveLocalWorkspaceSnapshot & WorkspaceActivation = {
+    ref: { kind: 'global' },
     workspacePath: null,
     generation: 0,
   }
@@ -1903,12 +1908,40 @@ export class WorkspaceStateService {
   }
 
   getActiveLocalWorkspace(): ActiveLocalWorkspaceSnapshot {
-    return { ...this.activeLocalWorkspace }
+    const { workspacePath, generation } = this.activeLocalWorkspace
+    return { workspacePath, generation }
+  }
+
+  getActivation(): WorkspaceActivation {
+    const { ref, generation, requestId } = this.activeLocalWorkspace
+    return { ref: { ...ref }, generation, requestId }
+  }
+
+  assertActivation(expected: WorkspaceActivation): void {
+    const { ref, generation } = this.activeLocalWorkspace
+    if (generation !== expected.generation || !sameWorkspaceIdentity(ref, expected.ref))
+      throw Error('工作空间已变化，请重新确认操作')
   }
 
   onActiveWorkspaceChanged(listener: (previous: string | null, closed: boolean) => void) {
     this.activeWorkspaceListeners.add(listener)
     return () => this.activeWorkspaceListeners.delete(listener)
+  }
+
+  /** A disconnected host can restore an existing tab group. This projection
+   * grants no access to files, sessions or transport capabilities. */
+  hasOfflineProjection(ref: RemoteWorkspaceRef): boolean {
+    const strip = this.getCentralSnapshot(null, null).sections.projectStrip as
+      | { openRemoteWorkspaceRefs?: unknown }
+      | undefined
+    const refs = strip?.openRemoteWorkspaceRefs
+    return (
+      Array.isArray(refs) &&
+      refs.some((value) => {
+        const parsed = anyRemoteWorkspaceRefSchema.safeParse(value)
+        return parsed.success && sameWorkspaceIdentity(parsed.data, ref)
+      })
+    )
   }
 
   isLocalProjectOpen(path: string): boolean {
@@ -1922,10 +1955,23 @@ export class WorkspaceStateService {
   async setActiveLocalWorkspace(
     workspacePath: string | null,
     remote = false,
+    request?: WorkspaceActivationRequest,
+    authorizeCommit?: () => boolean,
   ): Promise<ActiveLocalWorkspaceSnapshot> {
-    const canonicalPath = workspacePath ? await this.resolveLocalWorkspacePath(workspacePath) : null
+    const target = workspacePath ? await this.resolveLocalWorkspace(workspacePath) : null
+    if (target && !target.valid) throw Error(target.error || '工作空间不可用')
+    const canonicalPath = target?.workspacePath ?? null
+    // Last check and publication are synchronous. A timeout query fences an unresolved request.
+    if (request) {
+      this.assertActivation(request.expected)
+      if (canonicalPath !== workspacePath || !authorizeCommit?.()) throw Error('项目切换请求已失效')
+    }
     const previous = this.activeLocalWorkspace.workspacePath
     this.activeLocalWorkspace = {
+      ref: canonicalPath
+        ? { kind: 'local', path: canonicalPath }
+        : (request?.remote ?? { kind: 'global' }),
+      requestId: request?.requestId,
       workspacePath: canonicalPath,
       generation: this.activeLocalWorkspace.generation + 1,
     }
@@ -1936,7 +1982,11 @@ export class WorkspaceStateService {
         console.warn('[WorkspaceState] 项目切换通知失败')
       }
     }
-    this.bindBriefWatcher()
+    try {
+      this.bindBriefWatcher()
+    } catch {
+      console.warn('[WorkspaceState] 项目说明监听不可用')
+    }
     return this.getActiveLocalWorkspace()
   }
 

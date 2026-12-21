@@ -27,7 +27,7 @@ let session,
   requests = 0,
   rejectPush = false
 try {
-  session = await makeHome(root, 'desktop')
+  session = await makeHome(root, 'desktop', { browserAutomationMode: 'legacy-cdp' })
   await mkdir(shots, { recursive: true })
   await git(root, 'init', '--bare', '-b', 'main', bare)
   await git(bare, 'config', 'http.receivepack', 'true')
@@ -297,7 +297,17 @@ try {
   const beforeConflict = await head(repo)
   await open()
   await button(/一键同步/).click()
-  await pop.getByText(/合并冲突，已自动中止/).waitFor()
+  await pop
+    .getByText(/合并冲突，已自动中止/)
+    .waitFor()
+    .catch(async (error) => {
+      console.error(
+        'Conflict fixture',
+        await git(repo, 'status', '--porcelain'),
+        await git(repo, 'rev-parse', '--verify', 'MERGE_HEAD').catch(() => 'no merge head'),
+      )
+      throw error
+    })
   await pop.getByRole('listitem').filter({ hasText: '说明.md' }).waitFor()
   assert.equal(await git(repo, 'status', '--porcelain'), '')
   assert.equal(await head(repo), beforeConflict)

@@ -22,6 +22,7 @@ export class UntrustedIpcSenderError extends Error {
 }
 
 export interface TrustedRendererGuard {
+  workspaceActivation?: () => import('../../shared/ipc/workspace-state').ActiveLocalWorkspaceSnapshot
   assert(event: TrustedRendererEvent): void
   isTrusted(event: TrustedRendererEvent): boolean
   readonly ipcRegistrations?: TrustedIpcRegistrationScope
@@ -258,12 +259,28 @@ export function registerTrustedIpcContract<Args extends unknown[], Result>(
     contract.channel,
     guard,
     (event, ...args) => {
+      const receipt = contract.foreground ? args.shift() : undefined
       let parsedArgs: Args
       try {
         parsedArgs = contract.parseArgs(args)
       } catch (error) {
         if (contract.mapParseError) return contract.mapParseError(error)
         throw error
+      }
+      if (contract.foreground) {
+        const active = guard.workspaceActivation?.()
+        if (!active || receipt !== active.generation) throw Error('工作空间已变化，请重新确认操作')
+        if (contract.foreground === 'local-root') {
+          const target = parsedArgs[0]
+          const path =
+            typeof target === 'string'
+              ? target
+              : target && typeof target === 'object' && 'workspacePath' in target
+                ? target.workspacePath
+                : null
+          if (!active.workspacePath || active.workspacePath !== path)
+            throw Error('操作目标与当前本地项目不一致')
+        }
       }
       return handler(event, ...parsedArgs)
     },

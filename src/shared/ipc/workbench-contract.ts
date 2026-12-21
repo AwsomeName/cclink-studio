@@ -1,6 +1,7 @@
 import { backgroundWorkRequest } from '../background-work'
 import { fixedSpaceRoles } from '../fixed-spaces'
 import { hubAction, hubImageInput } from '../project-hub'
+import { workspaceRefSchema } from './workspace-ref-schema'
 import { anyRemoteWorkspaceRefSchema } from './remote-workspace-ref-schema'
 import { homeFileRequest } from '../studio-home'
 import { memoryRequest } from '../workspace-memory'
@@ -425,12 +426,25 @@ export const workspaceStateIpcContracts = {
   resolveLocalWorkspace: bindIpcParser(workspaceStateIpc.resolveLocalWorkspace, (args) =>
     ipcArgs(absolutePathSchema.parse(args[0])),
   ),
+  getActivation: bindIpcParser(workspaceStateIpc.getActivation, (args) =>
+    ipcArgs(z.string().uuid().optional().parse(args[0])),
+  ),
   setActiveLocalWorkspace: bindIpcParser(
     workspaceStateIpc.setActiveLocalWorkspace,
     (args) =>
       ipcArgs(
         args[0] === null ? null : absolutePathSchema.parse(args[0]),
         z.enum(['selection', 'restore', 'remote']).optional().parse(args[1]),
+        z
+          .object({
+            requestId: z.string().uuid(),
+            expected: z
+              .object({ ref: workspaceRefSchema, generation: z.number().int().nonnegative() })
+              .strict(),
+            remote: anyRemoteWorkspaceRefSchema.optional(),
+          })
+          .strict()
+          .parse(args[2]),
       ),
     async (error): Promise<ActiveLocalWorkspaceResult> => ({
       success: false,

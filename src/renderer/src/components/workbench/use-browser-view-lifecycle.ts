@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useBrowserStore } from '../../stores/browser-store'
 import { useTabStore } from '../../stores/tab-store'
 import type { Tab } from '../../types'
@@ -23,6 +24,7 @@ export function useBrowserViewLifecycle(
 ): void {
   const ensureBrowserTab = useBrowserStore((s) => s.ensureTab)
   const setBrowserTabReady = useBrowserStore((s) => s.setReady)
+  const generation = useWorkspaceStore((s) => s.generation)
   const activeWorkspaceKey = workspaceRefKey(workspaceRef)
   // A short work may show an existing browser Tab's page inside itself (browser-host-slot).
   const slot = useBrowserHostSlotStore((state) => state.slot)
@@ -90,6 +92,7 @@ export function useBrowserViewLifecycle(
         }
       }
       await window.cclinkStudio.browser.reconcileViews({
+        generation,
         workspaceKey: activeWorkspaceKey,
         views: browserViews,
         // 后台增删标签时保持用户正在输入的原生网页挂载，避免先 detach 再 attach。
@@ -124,6 +127,7 @@ export function useBrowserViewLifecycle(
         }
 
         await window.cclinkStudio.browser.createView(activeTabId, state.url, {
+          generation,
           ...(restore ? { restore } : {}),
           profileId: currentTab?.browserProfile ?? null,
           workspaceKey: activeWorkspaceKey,
@@ -131,6 +135,7 @@ export function useBrowserViewLifecycle(
         if (cancelled) return
         setBrowserTabReady(activeTabId)
         await window.cclinkStudio.browser.reconcileViews({
+          generation,
           workspaceKey: activeWorkspaceKey,
           views: browserViews,
           activeTabId: showNativeBrowserView ? activeTabId : null,
@@ -139,19 +144,23 @@ export function useBrowserViewLifecycle(
       }
 
       await window.cclinkStudio.browser.reconcileViews({
+        generation,
         workspaceKey: activeWorkspaceKey,
         views: browserViews,
         activeTabId: null,
       })
     }
 
-    void manage()
+    void manage().catch((error: unknown) => {
+      if (!cancelled) console.warn('[BrowserView] 工作空间视图恢复失败', error)
+    })
     return () => {
       cancelled = true
     }
   }, [
     activeTabId,
     activeWorkspaceKey,
+    generation,
     projectedTab?.browserSaveError,
     browserViews,
     enabled,

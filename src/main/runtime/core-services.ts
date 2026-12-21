@@ -294,15 +294,8 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
   )
   runtime.workbenchTabModel = new WorkbenchTabModel(runtime.workspaceStateService)
   runtime.browserBookmarkModel = new BrowserBookmarkModel(runtime.workspaceStateService)
-  const restoredWorkspacePath = runtime.settingsService.getAll().lastWorkspacePath.trim()
-  if (restoredWorkspacePath) {
-    try {
-      await runtime.workspaceStateService.setActiveLocalWorkspace(restoredWorkspacePath)
-    } catch {
-      await runtime.workspaceStateService.setActiveLocalWorkspace(null)
-      await runtime.settingsService.set({ lastWorkspacePath: '' })
-    }
-  }
+  // lastWorkspacePath is only a boot candidate. The renderer resolves it
+  // and prepares the tree before going through the normal activation IPC.
   console.log('[CCLink Studio] 工作台状态服务已初始化')
 
   runtime.diaryChangeTracker = new DiaryChangeTracker(
@@ -548,6 +541,16 @@ export async function bootstrapMainProcessServices(
         runtime.codexHostSessionService,
         generate,
       ),
+    (ref) => {
+      if (ref.transport === 'cclink')
+        return !!runtime.cclinkRemoteService?.canActivateWorkspace(ref)
+      const paired = runtime.codexHostRemoteProvider
+        ?.listMachines()
+        .some((m) => m.id === ref.endpointId)
+      return paired
+        ? ref.workspaceId === ref.path
+        : !!runtime.workspaceStateService?.hasOfflineProjection(ref)
+    },
   )
   registerCodexRecoveryIpc(runtime.workspaceStateService!, runtime.trustedRendererGuard, {
     canAccess: (rendererId, path) =>

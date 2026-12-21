@@ -15,19 +15,9 @@ import type { CheckProfile } from './packaged-check-profile'
 // target, or remote debugger. All inputs and outputs live in the temporary run.
 export async function seedCheck({ root, workspace, profile: userData }: CheckProfile) {
   await mkdir(workspace)
-  if (process.platform === 'win32') {
-    await writeFile(
-      join(userData, 'settings.json'),
-      JSON.stringify({
-        lastWorkspacePath: workspace,
-        recentWorkspacePaths: [workspace],
-        componentSetupPageSeenVersion: 99,
-      }),
-    )
-    return
-  }
-  assert.equal(process.platform, 'darwin')
-  const projectId = `tts-packaged-${Date.now()}`
+  const windows = process.platform === 'win32'
+  if (!windows) assert.equal(process.platform, 'darwin')
+  const projectId = `studio-packaged-${Date.now()}`
   await mkdir(join(workspace, '.cclink-studio'))
   await writeFile(
     join(workspace, '.cclink-studio/project.json'),
@@ -36,10 +26,6 @@ export async function seedCheck({ root, workspace, profile: userData }: CheckPro
       projectId,
       createdAt: Date.now(),
     }),
-  )
-  await writeFile(
-    join(workspace, '朗读安装包验收.md'),
-    '# 安装包朗读验收\n\n这是独立安装包中的真实中文语音，测试 English 和数字 2026。\n',
   )
   await writeFile(
     join(userData, 'settings.json'),
@@ -75,6 +61,11 @@ export async function seedCheck({ root, workspace, profile: userData }: CheckPro
     }),
   )
 
+  if (windows) return
+  await writeFile(
+    join(workspace, '朗读安装包验收.md'),
+    '# 安装包朗读验收\n\n这是独立安装包中的真实中文语音，测试 English 和数字 2026。\n',
+  )
   const model = join(root, 'model')
   if (existsSync(model)) {
     assert((await lstat(model)).isDirectory())
@@ -196,11 +187,13 @@ async function checkWindows(
 ) {
   const checks = ['installed application starts without login using isolated userData']
   await page.screenshot({ path: join(evidence, 'workbench.png') })
+  await page.locator('.project-strip-item.active').first().waitFor()
   const file = join(workspace, 'windows-smoke.md')
   const fileResult = await page.evaluate(
     async ({ workspace, file }) => {
-      const active = await window.cclinkStudio.workspaceState.setActiveLocalWorkspace(workspace)
-      if (!active.success) throw new Error(active.error)
+      const { ref } = await window.cclinkStudio.workspaceState.getActivation()
+      if (ref.kind !== 'local' || ref.path !== workspace)
+        throw new Error('Workspace was not restored')
       await window.cclinkStudio.fs.writeFile(file, '# Windows smoke\n\nFile round trip')
       return window.cclinkStudio.fs.readFile(file)
     },

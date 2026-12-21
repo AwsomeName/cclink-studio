@@ -1,8 +1,9 @@
 // Real Studio renderer, preload, IPC and filesystem. Synthetic Agent file events,
 // no account, external Agent or existing profile required.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, writeFile, symlink, rm, stat, realpath } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
 import electronPath from 'electron'
@@ -10,7 +11,7 @@ import { resolveConfig } from 'electron-vite'
 import { build, createServer } from 'vite'
 import { closeFirstUseDialog } from './first-use-dialog.mjs'
 
-const root = await realpath(await mkdtemp(join(homedir(), '.studio-tab-isolation-')))
+const root = await realpath(await mkdtemp(join(tmpdir(), '.studio-tab-isolation-')))
 console.log('Isolated Tab smoke', root)
 const profile = join(root, 'profile')
 const small = join(root, 'air-app')
@@ -66,6 +67,7 @@ async function open(path) {
 }
 try {
   const projects = [small, big, other]
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
   await Promise.all([...projects, profile].map((path) => mkdir(path)))
   for (const name of [
     '01_整机装配.step',
@@ -78,14 +80,32 @@ try {
   ])
     await writeFile(join(small, name), 'fixture')
   await writeFile(join(big, 'focus.txt'), 'keep focus')
+  const bare = join(root, 'origin.git')
+  git(root, 'init', '--quiet', '--bare', '-b', 'main', bare)
+  for (const cwd of [small, big]) {
+    git(cwd, 'init', '--quiet', '-b', 'main')
+    git(cwd, 'config', 'user.name', 'Isolation')
+    git(cwd, 'config', 'user.email', 'test@example.invalid')
+    await writeFile(join(cwd, '.gitignore'), '.cclink-studio/\n')
+    await writeFile(join(cwd, 'same.txt'), 'base')
+    git(cwd, 'add', '.')
+    git(cwd, 'commit', '--quiet', '-m', 'base')
+    await writeFile(join(cwd, 'same.txt'), cwd === small ? 'A' : 'B')
+  }
+  git(small, 'push', '--quiet', bare, 'main')
   await symlink(resolve('node_modules'), join(root, 'node_modules'), 'dir')
   await writeFile(
     join(root, 'package.json'),
-    JSON.stringify({ name: 'studio-switch-smoke', version: '0.0.1', main: 'out/main/index.js' }),
+    JSON.stringify({ name: 'studio-switch-smoke', version: '0.0.1', main: 'index.cjs' }),
+  )
+  await writeFile(
+    join(root, 'index.cjs'),
+    "const { app } = require('electron'); app.setPath('home', __dirname); app.setPath('documents', __dirname); require('./out/main/index.js')",
   )
   await writeFile(
     join(profile, 'settings.json'),
     JSON.stringify({
+      browserAutomationMode: 'legacy-cdp',
       startupWorkspaceTarget: 'resume',
       lastWorkspacePath: small,
       recentWorkspacePaths: projects,
@@ -126,6 +146,80 @@ try {
   await server.listen()
   await launch()
   await open(small)
+  const original = await page.evaluate(async (path) => {
+    const api = window.cclinkStudio
+    const snapshot = await api.git.getSnapshot(path)
+    const { useGitStore } = await import('/src/stores/git-store.ts')
+    await useGitStore.getState().loadWorkspace(path)
+    useGitStore.getState().openOperationDialog('commit')
+    return { revision: snapshot.revision, activation: await api.workspaceState.getActivation() }
+  }, small)
+  const disk = () => [
+    git(small, 'rev-parse', 'HEAD'),
+    git(big, 'rev-parse', 'HEAD'),
+    git(bare, 'rev-parse', 'main'),
+    ...[small, big].flatMap((path) => [
+      git(path, 'write-tree'),
+      git(path, 'diff', '--', 'same.txt'),
+    ]),
+  ]
+  const beforeSwitch = disk()
+  await open(big)
+  await page.waitForFunction(() => !document.querySelector('[aria-label="关闭 Git 窗口"]'))
+  const evidence = await page.evaluate(
+    async ({ small, big, original }) => {
+      const api = window.cclinkStudio
+      const { useFsStore } = await import('/src/stores/fs-store.ts')
+      const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
+      const rejected = await Promise.allSettled([
+        api.git.commit({
+          workspacePath: small,
+          expectedRevision: original.revision,
+          message: 'stale',
+          pathsToStage: ['same.txt'],
+        }),
+        api.fs.writeFile(small + '/same.txt', 'stale'),
+        api.fs.move(small + '/same.txt', big + '/moved.txt'),
+      ])
+      const active = await api.workspaceState.getActivation()
+      await api.fs.createFile(big + '/only-in-b.txt')
+      return {
+        targets: [
+          active.ref.path,
+          useFsStore.getState().workspacePath,
+          useWorkspaceStore.getState().activeWorkspaceRef.path,
+        ],
+        denied: rejected.map((r) => r.status),
+        aligned: active.generation === useWorkspaceStore.getState().generation,
+      }
+    },
+    { small, big, original },
+  )
+  assert.deepEqual(evidence, {
+    targets: [big, big, big],
+    denied: ['rejected', 'rejected', 'rejected'],
+    aligned: true,
+  })
+  assert.deepEqual(disk(), beforeSwitch)
+  await stat(join(big, 'only-in-b.txt'))
+  await assert.rejects(stat(join(small, 'only-in-b.txt')), { code: 'ENOENT' })
+  await open(small)
+  const stale = await page.evaluate(
+    async ({ big, original }) => {
+      const api = window.cclinkStudio.workspaceState
+      const { ref, generation } = original.activation
+      return api.setActiveLocalWorkspace(big, 'selection', {
+        expected: { ref, generation },
+        requestId: crypto.randomUUID(),
+      })
+    },
+    { big, original },
+  )
+  assert.equal(stale.success, false)
+  assert.deepEqual(disk(), beforeSwitch)
+  console.log(
+    'PASS A → B → A, stale activation, Git index/HEAD/bare ref, file write and move isolation',
+  )
   const send = async (request) =>
     app.evaluate(({ BrowserWindow }, payload) => {
       const window = BrowserWindow.getAllWindows().find((w) =>
@@ -212,7 +306,56 @@ try {
     assert.ok(tabs.some((t) => t[1] === 'readme.txt'))
     assert.ok(!tabs.some((t) => t[1] === 'leak.txt'))
     await page.getByText('01_整机装配.step', { exact: true }).first().waitFor({ state: 'visible' })
+    const projection = await page.evaluate(async () => {
+      const tab = window.switchTest.tabs().tabs.find((t) => t.type === 'browser')
+      window.switchTest.tabs().activateTab(tab.id)
+      const active = await window.cclinkStudio.workspaceState.getActivation()
+      return { id: tab.id, generation: active.generation, workspaceKey: active.ref.path }
+    })
+    // Match the native view actually attached to the main window against
+    // the active tab. A renderer selection alone doesn't prove visibility.
+    const visibleIds = () =>
+      app.evaluate(({ BrowserWindow }) => {
+        const main = BrowserWindow.getAllWindows().find((win) =>
+          win.webContents.getURL().includes('localhost'),
+        )
+        return main.contentView.children
+          .filter((view) => view.webContents && view.getVisible())
+          .map((view) => view.webContents.id)
+      })
+    let nativeId
+    let sample
+    const end = Date.now() + 10000
+    do {
+      const visible = await visibleIds()
+      const selected = await page.evaluate(async ({ id, workspaceKey }) => {
+        const browser = window.cclinkStudio.browser
+        const active = await browser.getActiveViewId(workspaceKey)
+        if (active !== id) return { active }
+        const { visibleTabId, webContentsId } = await browser.getRuntimeDiagnostics(id)
+        return { active, visibleTabId, webContentsId }
+      }, projection)
+      sample = { visible, selected, expected: projection.id }
+      if (selected.visibleTabId === projection.id && visible.includes(selected.webContentsId)) {
+        nativeId = selected.webContentsId
+        break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    } while (Date.now() < end)
+    assert(nativeId, JSON.stringify(sample))
     await open(big)
+    await page.evaluate(async ({ id, generation, workspaceKey }) => {
+      const api = window.cclinkStudio.browser
+      await api.reconcileViews({
+        generation,
+        workspaceKey,
+        views: [{ tabId: id, profileId: null }],
+        activeTabId: id,
+      })
+      if (await api.getActiveViewId(workspaceKey)) throw Error('stale page stole the new host')
+    }, projection)
+    assert.equal((await visibleIds()).includes(nativeId), false)
+    console.log('PASS native browser hides at commit and rejects previous host projection')
     assert.deepEqual(await read(), before)
     assert.equal(await page.getByText('01_整机装配.step', { exact: true }).count(), 0)
     await page.evaluate(() => window.switchTest.flush())

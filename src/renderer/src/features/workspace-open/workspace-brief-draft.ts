@@ -51,7 +51,10 @@ export function confirmEmptyBrief(draft: BriefDraft, facts: WorkspaceBrief['fact
   )
 }
 
-export async function protectBriefDraft(root: string | null) {
+export async function protectBriefDraft(
+  root: string | null,
+  defer?: (discard: () => void, current: () => boolean) => void,
+) {
   if (!root) return
   const draft = briefDrafts.get(root)
   if (!draft?.dirty) return
@@ -69,8 +72,11 @@ export async function protectBriefDraft(root: string | null) {
     })
     finishBriefSave(root, draft, snapshot)
     if (briefDrafts.get(root)?.dirty) throw Error('项目说明有新的修改，已取消切换')
-  } else if (window.confirm('放弃未保存的项目说明并切换？')) setBriefDraft(root, null)
-  else throw Error('已取消切换')
+  } else if (window.confirm('放弃未保存的项目说明并切换？')) {
+    const discard = () => setBriefDraft(root, null)
+    if (defer) defer(discard, () => briefDrafts.get(root) === draft)
+    else discard()
+  } else throw Error('已取消切换')
 }
 
 // Git stderr and filesystem errors can contain credentials or arbitrary file contents.

@@ -82,7 +82,10 @@ beforeEach(() => {
             editorDrafts: { files: {} },
           }),
         ),
-        setActiveLocalWorkspace: vi.fn(async () => ({ success: true })),
+        setActiveLocalWorkspace: vi.fn(async (workspacePath: string | null) => ({
+          success: true,
+          activeWorkspace: { workspacePath, generation: 2 },
+        })),
         setSection: vi.fn(async () => ({ success: true })),
         resolveLocalWorkspace: vi.fn(async (path: string) => ({
           valid: true,
@@ -148,7 +151,11 @@ describe('workspace-open-controller', () => {
       expect(ensureHubConversation(data)).toBeNull()
       expect(await openResearchBoard()).toBe(true)
       expect(api.resolveFixedSpace).toHaveBeenCalledWith('hub')
-      expect(api.setActiveLocalWorkspace).toHaveBeenCalledWith(path)
+      expect(api.setActiveLocalWorkspace).toHaveBeenCalledWith(
+        path,
+        'selection',
+        expect.objectContaining({ expected: expect.objectContaining({ ref: remote }) }),
+      )
       expect(useAppPageStore.getState().page).toBe('project-hub')
       const id = ensureHubConversation(data)!
       const conversation = useAgentStore.getState().conversations[id]

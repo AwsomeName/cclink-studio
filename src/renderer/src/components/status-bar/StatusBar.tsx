@@ -162,10 +162,13 @@ export function StatusBar(): React.ReactElement {
   })
 
   useEffect(() => {
-    // Keep the shared snapshot current even when project sync replaces the branch item.
+    // A return to the same directory is a new activation, even if React
+    // coalesces several switches. Drop the old confirmations synchronously.
+    useGitStore.getState().closeOperationDialog()
+    closeGitDialog()
     void useGitStore.getState().loadWorkspace(workspacePath)
     void loadGitWorkspace(workspacePath)
-  }, [loadGitWorkspace, workspacePath])
+  }, [loadGitWorkspace, workspacePath, generation, closeGitDialog])
 
   const handleFirstGitBackup = async (): Promise<void> => {
     const result = await submitFirstGitBackup()

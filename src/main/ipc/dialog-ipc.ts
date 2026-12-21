@@ -32,6 +32,12 @@ export function registerDialogIpc(
   trustedRendererGuard: TrustedRendererGuard,
   getFileCapabilitySink: () => DialogFileCapabilitySink | null = () => null,
 ): void {
+  const capture = () => {
+    const generation = trustedRendererGuard.workspaceActivation?.().generation
+    return () =>
+      !mainWindow.isDestroyed() &&
+      generation === trustedRendererGuard.workspaceActivation?.().generation
+  }
   /** 打开文件选择对话框 */
   registerTrustedIpcContract(
     dialogIpc.showOpenDialog,
@@ -40,6 +46,7 @@ export function registerDialogIpc(
       if (mainWindow.isDestroyed()) {
         return { canceled: true, filePaths: [] }
       }
+      const current = capture()
       const result = await dialog.showOpenDialog(mainWindow, {
         title: options?.title ?? (options?.selectDirectory ? '选择文件夹' : '选择文件'),
         defaultPath: options?.defaultPath,
@@ -48,6 +55,7 @@ export function registerDialogIpc(
           : ['openFile', ...(options?.multiSelections ? ['multiSelections' as const] : [])],
         filters: options?.filters,
       })
+      if (!current()) return { canceled: true, filePaths: [] }
       if (!result.canceled && result.filePaths.length > 0) {
         getFileCapabilitySink()?.registerPickerSelection(
           event.sender.id,
@@ -70,17 +78,20 @@ export function registerDialogIpc(
       if (mainWindow.isDestroyed()) {
         return { canceled: true, filePath: '' }
       }
+      const current = capture()
       const result = await dialog.showSaveDialog(mainWindow, {
         title: options?.title ?? '保存文件',
         defaultPath: options?.defaultPath,
         filters: options?.filters,
       })
+      if (!current()) return { canceled: true, filePath: '' }
       let markdownTargetHash: string | null | undefined
       if (!result.canceled && result.filePath) {
         const sink = getFileCapabilitySink()
         sink?.registerPickerSelection(event.sender.id, [result.filePath], 'file-write')
         markdownTargetHash = await sink?.captureMarkdownSaveTarget(event.sender.id, result.filePath)
       }
+      if (!current()) return { canceled: true, filePath: '' }
       return {
         canceled: result.canceled,
         filePath: result.filePath ?? '',
@@ -97,7 +108,8 @@ export function registerDialogIpc(
       if (mainWindow.isDestroyed()) {
         return { response: options.cancelId ?? 0 }
       }
-      return dialog.showMessageBox(mainWindow, {
+      const current = capture()
+      const result = await dialog.showMessageBox(mainWindow, {
         type: options.type ?? 'none',
         title: options.title,
         message: options.message,
@@ -106,6 +118,8 @@ export function registerDialogIpc(
         defaultId: options.defaultId,
         cancelId: options.cancelId,
       })
+      if (!current()) throw Error('工作空间已变化，请重新确认操作')
+      return result
     },
   )
 }

@@ -9,6 +9,7 @@ const mockIpcMain = vi.hoisted(() => ({
   fromWebContents: vi.fn(),
 }))
 const trustedRendererGuard = {
+  workspaceActivation: () => ({ generation: 3, workspacePath: '/project' }),
   assert: vi.fn(),
   isTrusted: vi.fn(() => true),
 }
@@ -68,8 +69,8 @@ describe('registerFsIpc directory watcher lifecycle', () => {
     )
     const sender = createSender()
     const handler = getHandler('fs:authorizeLinkedDirectory')
-    expect(await handler({ sender }, '/project/notes')).toBe(false)
-    expect(await handler({ sender }, '/project/notes')).toBe(true)
+    expect(await handler({ sender }, 3, '/project/notes')).toBe(false)
+    expect(await handler({ sender }, 3, '/project/notes')).toBe(true)
     expect(mockIpcMain.showMessageBox).toHaveBeenLastCalledWith(
       owner,
       expect.objectContaining({
@@ -78,7 +79,7 @@ describe('registerFsIpc directory watcher lifecycle', () => {
         defaultId: 0,
       }),
     )
-    expect(() => handler({ sender }, '/project/notes', true)).toThrow()
+    expect(() => handler({ sender }, 3, '/project/notes', true)).toThrow()
   })
 
   it('rejects an untrusted sender before reading a path', () => {
@@ -119,17 +120,17 @@ describe('registerFsIpc directory watcher lifecycle', () => {
       targetWorkspacePath: '/tmp/project',
       targetDirectory: '/tmp/project/archive',
     }
-    await expect(getHandler('fs:copyEntry')({ sender: {} }, input)).resolves.toEqual({
+    await expect(getHandler('fs:copyEntry')({ sender: {} }, 3, input)).resolves.toEqual({
       sourcePath: input.sourcePath,
       destinationPath: '/tmp/project/archive/note.md',
     })
     expect(copyEntry).toHaveBeenCalledWith(input)
 
     expect(() =>
-      getHandler('fs:copyEntry')(
-        { sender: {} },
-        { ...input, sourcePath: '/tmp/project/bad\0path' },
-      ),
+      getHandler('fs:copyEntry')({ sender: {} }, 3, {
+        ...input,
+        sourcePath: '/tmp/project/bad\0path',
+      }),
     ).toThrow()
   })
 

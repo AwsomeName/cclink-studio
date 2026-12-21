@@ -1,3 +1,4 @@
+import type { WorkspaceRef, RemoteWorkspaceRef } from '../workspace-ref'
 import type { FixedSpaceRole } from '../fixed-spaces'
 import type { BackgroundWorkRequest, BackgroundWorkResult } from '../background-work'
 import type { HomeFileRequest, HomeFileResult } from '../studio-home'
@@ -243,7 +244,20 @@ export interface ActiveLocalWorkspaceSnapshot {
   generation: number
 }
 
+export interface WorkspaceActivation {
+  ref: WorkspaceRef
+  generation: number
+  requestId?: string
+}
+
+export interface WorkspaceActivationRequest {
+  requestId: string
+  expected: Pick<WorkspaceActivation, 'ref' | 'generation'>
+  remote?: RemoteWorkspaceRef
+}
+
 export interface ActiveLocalWorkspaceResult {
+  preferencePending?: boolean
   success: boolean
   activeWorkspace?: ActiveLocalWorkspaceSnapshot
   error?: string
@@ -347,9 +361,11 @@ export interface WorkspaceStateApiContract {
   getDefaultWorkspace: () => Promise<DefaultWorkspaceResult>
   ensureDefaultWorkspace: () => Promise<DefaultWorkspaceResult>
   resolveLocalWorkspace: (workspacePath: string) => Promise<WorkspaceStateResolveResult>
+  getActivation: (settleRequestId?: string) => Promise<WorkspaceActivation>
   setActiveLocalWorkspace: (
     workspacePath: string | null,
     intent?: WorkspaceActivationIntent,
+    request?: WorkspaceActivationRequest,
   ) => Promise<ActiveLocalWorkspaceResult>
   get: (
     workspaceKey?: string | null,
@@ -445,8 +461,15 @@ export const workspaceStateIpc = {
   resolveLocalWorkspace: defineIpcCall<[workspacePath: string], WorkspaceStateResolveResult>(
     'workspaceState:resolveLocalWorkspace',
   ),
+  getActivation: defineIpcCall<[string | undefined], WorkspaceActivation>(
+    'workspaceState:getActivation',
+  ),
   setActiveLocalWorkspace: defineIpcCall<
-    [workspacePath: string | null, intent: WorkspaceActivationIntent | undefined],
+    [
+      workspacePath: string | null,
+      intent: WorkspaceActivationIntent | undefined,
+      request: WorkspaceActivationRequest,
+    ],
     ActiveLocalWorkspaceResult
   >('workspaceState:setActiveLocalWorkspace'),
   get: defineIpcCall<

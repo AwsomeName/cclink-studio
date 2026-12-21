@@ -1,5 +1,7 @@
 export interface IpcInvokeDefinition<Args extends unknown[], Result> {
   readonly channel: string
+  /** Only renderer IPC carries this precondition. In-process jobs use their own authorization. */
+  readonly foreground?: 'workspace' | 'local-root'
   readonly args?: Args
   readonly result?: Result
 }
@@ -14,8 +16,9 @@ export interface IpcInvokeContract<Args extends unknown[], Result> extends IpcIn
 
 export function defineIpcCall<Args extends unknown[], Result>(
   channel: string,
+  foreground?: 'workspace' | 'local-root',
 ): IpcInvokeDefinition<Args, Result> {
-  return { channel }
+  return foreground ? { channel, foreground } : { channel }
 }
 
 export function bindIpcParser<Args extends unknown[], Result>(

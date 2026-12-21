@@ -36,6 +36,7 @@ interface ContextMenuState {
   target: ContextTarget | null
   focusReturn: HTMLElement | null
   browserPreviewDataUrl: string | null
+  generationAtOpen: number
   workspaceKeyAtOpen: string | null
   editingContributionId: string | null
   choosingContributionId: string | null
@@ -59,6 +60,7 @@ export const useContextMenuStore = create<ContextMenuState>((set, get) => ({
   target: null,
   focusReturn: null,
   browserPreviewDataUrl: null,
+  generationAtOpen: 0,
   workspaceKeyAtOpen: null,
   editingContributionId: null,
   choosingContributionId: null,
@@ -74,6 +76,7 @@ export const useContextMenuStore = create<ContextMenuState>((set, get) => ({
       target,
       focusReturn,
       browserPreviewDataUrl,
+      generationAtOpen: useWorkspaceStore.getState().generation,
       workspaceKeyAtOpen: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
       editingContributionId: null,
       choosingContributionId: null,

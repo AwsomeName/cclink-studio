@@ -1,6 +1,6 @@
 import type { RemoteWorkspaceRef, WorkspaceRef } from '@shared/workspace-ref'
 import { useCclinkStore } from '../../stores/cclink-store'
-import { useFsStore } from '../../stores/fs-store'
+import { emptyWorkspaceTree, useFsStore } from '../../stores/fs-store'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
 import { confirmRemoteWorkspaceRef } from '../cclink-remote/remote-workspace-confirmation'
 import {
@@ -126,7 +126,9 @@ export async function openWorkspaceRef(
     stage = 'prepare'
     const transition = await prepareWorkspaceRuntimeTransition(confirmedRef, { generation })
     stage = 'apply'
-    const applied = await applyWorkspaceRuntimeTransition(transition)
+    const applied = await applyWorkspaceRuntimeTransition(transition, {
+      commitProjection: () => useFsStore.setState(emptyWorkspaceTree()),
+    })
     if (!applied) throw new Error('工作空间已发生变化，请重试')
     traceSwitchPaint()
     endWorkspaceSwitchTrace(switchId, 'succeeded')

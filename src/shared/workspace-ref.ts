@@ -78,3 +78,12 @@ export function remoteWorkspaceSubtitle(ref: RemoteWorkspaceRef): string {
     ? `CodexHost · ${ref.endpointName || '未命名电脑'}`
     : `远程 · ${ref.endpointName || 'CCLink'}`
 }
+
+/** The same remote id may be rebound to another root. Labels are presentation only. */
+export function sameWorkspaceIdentity(a: WorkspaceRef, b: WorkspaceRef): boolean {
+  return (
+    workspaceRefKey(a) === workspaceRefKey(b) &&
+    a.kind === b.kind &&
+    (a.kind !== 'remote' || (b.kind === 'remote' && a.path === b.path))
+  )
+}

@@ -92,6 +92,8 @@ const SEARCH_IGNORED_DIRECTORIES = new Set([
 const DEFAULT_SEARCH_RESULT_LIMIT = 200
 
 export interface FileAccessContext {
+  /** Same activation throughout a foreground mutation, including queued saves. */
+  assertCurrent?: () => void
   /** Internal, exact target for a compiled edit. Never populated by Agent tools or IPC. */
   spaceEdit?: { path: string; active: () => boolean }
   ownerDeskFiles?: import('../owner/owner-identity-context').OwnerDeskFiles
@@ -222,6 +224,15 @@ export class FileService {
     this.activatedWorkspacePaths.set(rendererId, known)
   }
 
+  invalidatePickerWrites(): void {
+    for (const [rendererId, grants] of this.pickerCapabilities) {
+      this.pickerCapabilities.set(
+        rendererId,
+        grants.filter((item) => item.kind !== 'file-write'),
+      )
+    }
+  }
+
   releaseRendererCapabilities(rendererId: number): void {
     this.pickerCapabilities.delete(rendererId)
     this.activatedWorkspacePaths.delete(rendererId)
@@ -298,6 +309,7 @@ export class FileService {
   ): Promise<string> {
     const resolved = resolve(targetPath)
     const context = this.accessContexts.getStore()
+    if (intent === 'write') context?.assertCurrent?.()
     if (intent === 'write' && context?.spaceEdit) {
       const target = await resolveProjectedSymlinkTarget(resolved)
       if (target !== context.spaceEdit.path || target !== resolved || !context.spaceEdit.active())
@@ -344,6 +356,7 @@ export class FileService {
     const canonical = context?.ownerDeskFiles
       ? await resolveProjectedSymlinkTarget(resolved)
       : await canonicalizeExistingOrParent(resolved)
+    if (intent === 'write') context?.assertCurrent?.()
     const boundary = context?.trustedWorkspace?.writeBoundary
     if (boundary && intent === 'write') {
       const fold = (path: string) => path.normalize('NFC').toLowerCase()
@@ -387,6 +400,7 @@ export class FileService {
         throw new Error(`OUTSIDE_WORKSPACE: 文件选择器授权不匹配: ${resolved}`)
       }
     }
+    if (intent === 'write') context?.assertCurrent?.()
     if (pickerCapability) pickerCapability.remainingUses -= 1
     return canonicalResult ? canonical : resolved
   }
@@ -1293,7 +1307,10 @@ export class FileService {
       throw new Error('仅支持解压 .zip 文件')
     }
 
-    const targetDir = await uniqueExtractDir(dirname(safe), basename(safe, extname(safe)))
+    const targetDir = await this.validatePath(
+      await uniqueExtractDir(dirname(safe), basename(safe, extname(safe))),
+      'write',
+    )
     await mkdir(targetDir, { recursive: true })
     const extracted = await extractZipToDirectory(safe, targetDir)
     return { targetDir, extracted }

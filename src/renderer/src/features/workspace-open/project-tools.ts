@@ -5,7 +5,7 @@ import type { WorkspaceRef } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFsStore } from '../../stores/fs-store'
 
-// The file tree retains its last local root while a remote project is active.
+// A tree projection alone never establishes a local workspace.
 // Neither remote provider currently declares repository operations.
 export function activeLocalRoot(ref: WorkspaceRef, treeRoot: string | null) {
   return ref.kind === 'local' && ref.path === treeRoot ? ref.path : null

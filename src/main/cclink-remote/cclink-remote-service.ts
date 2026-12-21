@@ -3339,6 +3339,10 @@ export class CclinkRemoteService implements RemoteProvider {
     }
   }
 
+  canActivateWorkspace(ref: RemoteWorkspaceRef): boolean {
+    return this.validateWorkspace(ref, ref.path) === null
+  }
+
   private validateWorkspace(ref: RemoteWorkspaceRef, path: string): RemoteFileTreeResult | null {
     if (ref.transport !== 'cclink')
       return failure('workspace', 'REMOTE_TRANSPORT_INVALID', '不支持的远程 transport', false)

@@ -6,7 +6,10 @@ import {
   getAgentRoleDraftController,
 } from './agent-role-draft-registry'
 
-export async function confirmAgentRoleDraftExit(tabId: string): Promise<boolean> {
+export async function confirmAgentRoleDraftExit(
+  tabId: string,
+  defer?: (discard: () => void, current: () => boolean) => void,
+): Promise<boolean> {
   const tab = useTabStore.getState().tabs.find((candidate) => candidate.id === tabId)
   if (!tab || tab.type !== 'agent-role' || !tab.dirty) return true
 
@@ -40,9 +43,13 @@ export async function confirmAgentRoleDraftExit(tabId: string): Promise<boolean>
     return saved
   }
   if (response === 1) {
-    controller.discard()
-    clearAgentRoleDraftController(tabId)
-    useTabStore.getState().updateTabDirty(tabId, false)
+    const discard = () => {
+      controller.discard()
+      clearAgentRoleDraftController(tabId)
+      useTabStore.getState().updateTabDirty(tabId, false)
+    }
+    if (defer) defer(discard, () => getAgentRoleDraftController(tabId) === controller)
+    else discard()
     return true
   }
   return false

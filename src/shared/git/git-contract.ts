@@ -47,15 +47,18 @@ const syncInputSchema = z
   .strict()
 
 export const gitIpc = {
-  shareWorkspaceSettings: defineIpcCall<[string], GitOperationResult>('git:shareWorkspaceSettings'),
-  transfer: defineIpcCall<[GitTransferInput], GitTransferResult>('git:transfer'),
+  shareWorkspaceSettings: defineIpcCall<[string], GitOperationResult>(
+    'git:shareWorkspaceSettings',
+    'local-root',
+  ),
+  transfer: defineIpcCall<[GitTransferInput], GitTransferResult>('git:transfer', 'workspace'),
   getSnapshot: defineIpcCall<[workspacePath: string], GitRepositorySnapshot>(
     'git:getRepositorySnapshot',
   ),
   getDiff: defineIpcCall<[input: GitDiffRequest], GitDiffResult>('git:getDiff'),
-  commit: defineIpcCall<[input: GitCommitInput], GitOperationResult>('git:commit'),
-  sync: defineIpcCall<[GitSyncInput], GitOperationResult>('git:sync'),
-  push: defineIpcCall<[input: GitPushInput], GitOperationResult>('git:push'),
+  commit: defineIpcCall<[input: GitCommitInput], GitOperationResult>('git:commit', 'local-root'),
+  sync: defineIpcCall<[GitSyncInput], GitOperationResult>('git:sync', 'local-root'),
+  push: defineIpcCall<[input: GitPushInput], GitOperationResult>('git:push', 'local-root'),
   previewProjectSync: defineIpcCall<[workspacePath: string], ProjectSyncPreview>(
     'git:previewProjectSync',
   ),
@@ -69,6 +72,7 @@ export const gitIpc = {
   getSyncPrefs: defineIpcCall<[workspacePath: string], GitSyncPrefs>('git:getSyncPrefs'),
   setSyncPrefs: defineIpcCall<[workspacePath: string, prefs: GitSyncPrefs], GitSyncPrefs>(
     'git:setSyncPrefs',
+    'local-root',
   ),
 } as const
 

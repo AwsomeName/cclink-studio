@@ -1,3 +1,4 @@
+import { seedWorkspaceProfile, rememberOfflineProject } from './smoke-workspace-profile.mjs'
 import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 import { writeFile, mkdir, realpath, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -26,21 +27,13 @@ try {
       projects: [{ id: 'sample', repo: null, state: 'unlinked', scope: '演示项目' }],
     }),
   )
-  await writeFile(
-    join(profile, 'workspace-state.json'),
-    JSON.stringify({
-      version: 2,
-      workspaces: {},
-      localWorkspaces: {},
-      fixedSpaces: {
-        version: 1,
-        personal: null,
-        company: null,
-        legacyDefaultPath: '',
-        hubDirectory: hub,
-      },
-    }),
-  )
+  await seedWorkspaceProfile(profile, path, {
+    version: 1,
+    personal: null,
+    company: null,
+    legacyDefaultPath: '',
+    hubDirectory: hub,
+  })
   await writeFile(
     join(profile, 'settings.json'),
     JSON.stringify({
@@ -123,6 +116,7 @@ try {
         await import('/src/features/workspace-open/workspace-open-controller.ts')
       await openWorkspaceRef(ref, { confirmedRemote: true })
     }, ref)
+  await rememberOfflineProject(page, remote)
   await switchTo(remote)
   await settle()
   verify('remote selected', (await ui()).workspace === 'codexhost')

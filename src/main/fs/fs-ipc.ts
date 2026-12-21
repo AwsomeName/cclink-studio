@@ -21,9 +21,16 @@ export function registerFsIpc(
     contract: IpcInvokeContract<Args, Result>,
     handler: (event: IpcMainInvokeEvent, ...args: Args) => Result | Promise<Result>,
   ): void =>
-    registerTrustedIpcContract(contract, trustedRendererGuard, (event, ...args) =>
-      fs.withAccess({ rendererId: event.sender.id }, () => handler(event, ...args)),
-    )
+    registerTrustedIpcContract(contract, trustedRendererGuard, (event, ...args) => {
+      const generation = trustedRendererGuard.workspaceActivation?.().generation
+      const assertCurrent = () => {
+        if (generation !== trustedRendererGuard.workspaceActivation?.().generation)
+          throw Error('工作空间已变化，请重新确认文件操作')
+      }
+      return fs.withAccess({ rendererId: event.sender.id, assertCurrent }, () =>
+        handler(event, ...args),
+      )
+    })
   const watchers = new Map<
     string,
     { stop: () => void; sender: WebContents; onSenderDestroyed: () => void }
