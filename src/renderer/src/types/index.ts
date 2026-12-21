@@ -223,6 +223,8 @@ export interface Tab {
    * The Tab still belongs to the current project; only the file is outside it.
    */
   localExternal?: true
+  matchedLocalRoot?: string
+  localPreviewReason?: string
   localOpenError?: string
   /** ADR 0082: 文件夹标签浏览的本机目录与显示选项。 */
   folderBrowser?: { path: string; showHidden?: boolean }

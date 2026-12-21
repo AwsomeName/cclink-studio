@@ -6,6 +6,15 @@ export const fsApi: FsApiContract = {
   getHomePath: () => invokeIpcContract(fsIpc.getHomePath),
   readDir: (dirPath) => invokeIpcContract(fsIpc.readDir, dirPath),
   browseDirectory: (input) => invokeIpcContract(fsIpc.browseDirectory, input),
+  externalOpenStartup: () => invokeIpcContract(fsIpc.externalOpenStartup),
+  workbenchReadyForExternalOpen: () => invokeIpcContract(fsIpc.workbenchReadyForExternalOpen),
+  onExternalOpenPending: (callback) => {
+    const listener = () => callback()
+    ipcRenderer.on(fsIpcEvents.externalOpenPending, listener)
+    return () => {
+      ipcRenderer.removeListener(fsIpcEvents.externalOpenPending, listener)
+    }
+  },
   resolveLocalFile: (path) => invokeIpcContract(fsIpc.resolveLocalFile, path),
   releaseExternalWrite: (path) => invokeIpcContract(fsIpc.releaseExternalWrite, path),
   revealLocalPath: (path) => invokeIpcContract(fsIpc.revealLocalPath, path),

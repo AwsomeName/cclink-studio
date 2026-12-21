@@ -1,0 +1,33 @@
+.local-file-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+}
+.local-file-bar span {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.local-file-bar button {
+  background: transparent;
+  color: var(--accent-color);
+  cursor: pointer;
+  border: 0;
+  font: inherit;
+}
+.local-file-bar button:hover {
+  text-decoration: underline;
+}
+.local-tab-badge {
+  color: var(--text-secondary);
+  font-size: 10px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  padding: 0 3px;
+}

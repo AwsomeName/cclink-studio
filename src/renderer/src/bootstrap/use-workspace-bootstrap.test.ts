@@ -58,6 +58,28 @@ function createDeps(overrides: Partial<WorkspaceBootstrapDeps> = {}): WorkspaceB
 }
 
 describe('restoreWorkspaceState', () => {
+  it('hydrates only the Finder target even when startup would select a different project', async () => {
+    const deps = createDeps({
+      externalWorkspace: '/b',
+      getSettings: vi
+        .fn()
+        .mockResolvedValue({ startupWorkspaceTarget: 'default', lastWorkspacePath: '/a' }),
+      getWorkspaceState: vi.fn().mockResolvedValue(snapshot('/b', {})),
+    })
+    await restoreWorkspaceState(deps)
+    expect(deps.ensureDefaultWorkspace).not.toHaveBeenCalled()
+    expect(deps.initWorkspace).toHaveBeenCalledOnce()
+    expect(deps.getWorkspaceState).toHaveBeenCalledExactlyOnceWith('/b')
+  })
+  it('opens external files unfiled on first use without creating a project', async () => {
+    const deps = createDeps({
+      openUnfiled: true,
+      getSettings: vi.fn().mockResolvedValue({ startupWorkspaceTarget: 'resume' }),
+    })
+    await restoreWorkspaceState(deps)
+    expect(deps.ensureDefaultWorkspace).not.toHaveBeenCalled()
+    expect(deps.getWorkspaceState).toHaveBeenCalledExactlyOnceWith(null)
+  })
   it('uses personal default when resume has no remembered root, without reclassifying unfiled', async () => {
     const deps = createDeps({
       getSettings: vi

@@ -1,3 +1,4 @@
+import type { LocalFileInfo } from '../local-open'
 import type { PresentationPreview } from './fs-schema'
 import { defineIpcCall } from './contract'
 import type { AltiumPreview, AltiumRenderOptions } from '../altium-preview'
@@ -343,7 +344,10 @@ export interface FsApiContract {
   getHomePath: () => Promise<string>
   readDir: (dirPath: string) => Promise<FsDirEntry[]>
   browseDirectory: (input: FsBrowseDirectoryInput) => Promise<FsBrowseDirectoryResult>
-  resolveLocalFile: (path: string) => Promise<string>
+  resolveLocalFile: (path: string) => Promise<LocalFileInfo>
+  externalOpenStartup: () => Promise<{ workspacePath: string | null; hasFiles: boolean }>
+  workbenchReadyForExternalOpen: () => Promise<string[][]>
+  onExternalOpenPending: (callback: () => void) => () => void
   releaseExternalWrite: (path: string) => Promise<void>
   revealLocalPath: (path: string) => Promise<void>
   /** macOS「隐私与安全性 › 文件与文件夹」；其他平台无操作。 */
@@ -389,7 +393,13 @@ export const fsIpc = {
   browseDirectory: defineIpcCall<[FsBrowseDirectoryInput], FsBrowseDirectoryResult>(
     'fs:browseDirectory',
   ),
-  resolveLocalFile: defineIpcCall<[string], string>('fs:resolveLocalFile'),
+  externalOpenStartup: defineIpcCall<[], { workspacePath: string | null; hasFiles: boolean }>(
+    'fs:externalOpenStartup',
+  ),
+  workbenchReadyForExternalOpen: defineIpcCall<[], string[][]>(
+    'fs:workbench-ready-for-external-open',
+  ),
+  resolveLocalFile: defineIpcCall<[string], LocalFileInfo>('fs:resolveLocalFile'),
   releaseExternalWrite: defineIpcCall<[string], void>('fs:releaseExternalWrite'),
   revealLocalPath: defineIpcCall<[string], void>('fs:revealLocalPath'),
   openFilePrivacySettings: defineIpcCall<[], void>('fs:openFilePrivacySettings'),
@@ -470,5 +480,6 @@ export const fsIpc = {
 } as const
 
 export const fsIpcEvents = {
+  externalOpenPending: 'fs:externalOpenPending',
   watchDirChanged: 'fs:watchDirChanged',
 } as const

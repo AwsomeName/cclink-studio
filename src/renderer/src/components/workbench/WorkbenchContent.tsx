@@ -368,6 +368,8 @@ export function WorkbenchContent({
               activeTab.filePath &&
               !activeTab.localOpenError && (
                 <FilePreview
+                  localPreviewReason={activeTab.localPreviewReason}
+                  localExternal={activeTab.localExternal}
                   key={activeTab.filePath}
                   filePath={activeTab.filePath}
                   tabId={activeTab.id}

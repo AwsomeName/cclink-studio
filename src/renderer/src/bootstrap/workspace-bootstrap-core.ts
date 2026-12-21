@@ -18,6 +18,8 @@ export interface WorkspaceBootstrapDeps extends WorkspaceRestoreSink {
   ) => void
   ownerKey?: () => string | null
   isCurrent?: () => boolean
+  externalWorkspace?: string | null
+  openUnfiled?: boolean
   getSettings: () => Promise<AppSettings | null>
   ensureDefaultWorkspace: () => Promise<DefaultWorkspaceResult>
   reportWorkspaceError?: (error: string) => void
@@ -54,7 +56,9 @@ export async function restoreWorkspaceState(
     if (!settings) throw new Error('无法读取启动设置，未创建或修改工作空间')
     let candidatePath = settings.lastWorkspacePath || null
     let startupError: string | null = null
-    if (settings.startupWorkspaceTarget === 'unfiled') candidatePath = null
+    if (deps.externalWorkspace) candidatePath = deps.externalWorkspace
+    else if (deps.openUnfiled && !candidatePath) candidatePath = null
+    else if (settings.startupWorkspaceTarget === 'unfiled') candidatePath = null
     else if (settings.startupWorkspaceTarget === 'default' || !candidatePath) {
       const result = await deps.ensureDefaultWorkspace()
       candidatePath = result.success ? result.workspacePath : null

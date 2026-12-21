@@ -1,3 +1,4 @@
+import { externalOpenQueue } from './external-open-queue'
 import { BrowserWindow, dialog, shell, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { FileService } from './file-service'
 import { SettingsService } from '../settings/settings-service'
@@ -64,7 +65,20 @@ export function registerFsIpc(
   handle(fsIpc.browseDirectory, async (_event, input) =>
     fs.browseDirectory(input.path, { showHidden: input.showHidden }),
   )
-  handle(fsIpc.resolveLocalFile, (_event, path) => fs.resolveLocalFile(path))
+  handle(fsIpc.externalOpenStartup, async () => {
+    const batch = await externalOpenQueue.startupBatch()
+    let hasFiles = false
+    for (const path of batch) {
+      // Failures are reported once, during normal dispatch after hydration.
+      const info = await fs.inspectLocalFile(path).catch(() => null)
+      if (!info) continue
+      hasFiles = true
+      if (info.workspacePath) return { workspacePath: info.workspacePath, hasFiles }
+    }
+    return { workspacePath: null, hasFiles }
+  })
+  handle(fsIpc.workbenchReadyForExternalOpen, () => externalOpenQueue.takeReadyBatches())
+  handle(fsIpc.resolveLocalFile, (_event, path) => fs.inspectLocalFile(path))
   handle(fsIpc.releaseExternalWrite, (event, path) =>
     fs.releaseExternalWrite(event.sender.id, path),
   )

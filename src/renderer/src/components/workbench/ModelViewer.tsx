@@ -5,6 +5,8 @@ import * as THREE from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { ThreeMFLoader } from 'three/examples/jsm/loaders/3MFLoader.js'
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
+import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
+import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { useTabStore } from '../../stores/tab-store'
 import { base64ToArrayBuffer, createThreeStage, parseStl } from './three-stage'
@@ -364,7 +366,31 @@ export function ModelViewer({
         let model: THREE.Object3D
         let animations: THREE.AnimationClip[] = []
 
-        if (extension === '.fbx') {
+        if (extension === '.obj') {
+          model = new OBJLoader(manager).parse(new TextDecoder().decode(arrayBuffer))
+          setConversionNotice('OBJ 几何预览，未加载外部材质和贴图。')
+        } else if (extension === '.mtl') {
+          // A standalone material library contains no geometry. Preview diffuse colours without
+          // asking the renderer to fetch user-controlled texture paths.
+          const library = new MTLLoader(manager).parse(new TextDecoder().decode(arrayBuffer), '')
+          const materials = Object.entries(library.materialsInfo)
+          if (!materials.length) throw Error('没有可预览的材质')
+          model = new THREE.Group()
+          const geometry = new THREE.SphereGeometry(0.45, 24, 16)
+          const columns = Math.ceil(Math.sqrt(Math.min(materials.length, 100)))
+          materials.slice(0, 100).forEach(([name, material], i) => {
+            const color = new THREE.Color()
+              .fromArray(material.kd ?? [0.7, 0.7, 0.7])
+              .convertSRGBToLinear()
+            const swatch = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color }))
+            swatch.name = name
+            swatch.position.set(i % columns, -Math.floor(i / columns), 0)
+            model.add(swatch)
+          })
+          setConversionNotice(
+            `材质色样（${model.children.length}/${materials.length}），未加载外部贴图。`,
+          )
+        } else if (extension === '.fbx') {
           model = new FBXLoader(manager).parse(arrayBuffer, '')
           animations = model.animations
         } else if (extension === '.glb' || extension === '.gltf') {

@@ -48,6 +48,8 @@ export const fsIpcContracts = {
     requireArgs(args, 1, fsIpc.browseDirectory.channel)
     return ipcArgs(fsBrowseDirectorySchema.parse(args[0]))
   }),
+  externalOpenStartup: bindNoArgsIpc(fsIpc.externalOpenStartup),
+  workbenchReadyForExternalOpen: bindNoArgsIpc(fsIpc.workbenchReadyForExternalOpen),
   resolveLocalFile: bindPath(fsIpc.resolveLocalFile),
   releaseExternalWrite: bindPath(fsIpc.releaseExternalWrite),
   revealLocalPath: bindPath(fsIpc.revealLocalPath),

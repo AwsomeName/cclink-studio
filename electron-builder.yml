@@ -51,6 +51,63 @@ mac:
   entitlements: resources/entitlements.mac.plist
   entitlementsInherit: resources/entitlements.mac.plist
   extendInfo:
+    CFBundleDocumentTypes:
+      - CFBundleTypeName: Markdown
+        CFBundleTypeRole: Editor
+        LSHandlerRank: Alternate
+        CFBundleTypeExtensions: [md, markdown]
+      - CFBundleTypeName: 文本 / 代码
+        CFBundleTypeRole: Editor
+        LSHandlerRank: Alternate
+        CFBundleTypeExtensions: [txt, json, jsonl, yaml, yml, toml, xml, css, js, jsx, ts, tsx, py, sh, sql, log]
+      - CFBundleTypeName: 表格文本
+        CFBundleTypeRole: Editor
+        LSHandlerRank: Alternate
+        CFBundleTypeExtensions: [csv, tsv]
+      - CFBundleTypeName: 网页文档
+        CFBundleTypeRole: Editor
+        LSHandlerRank: Alternate
+        CFBundleTypeExtensions: [html, htm]
+      - CFBundleTypeName: 图片素材
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        CFBundleTypeExtensions: [png, jpg, jpeg, webp, gif, svg, bmp, ico, avif, apng, jfif]
+      - CFBundleTypeName: 视频素材
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        CFBundleTypeExtensions: [mp4, mov, webm, m4v]
+      - CFBundleTypeName: 音频素材
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        CFBundleTypeExtensions: [mp3, wav, m4a, aac, flac, ogg, opus]
+      - CFBundleTypeName: PDF
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        CFBundleTypeExtensions: [pdf]
+      - CFBundleTypeName: Office 只读
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        CFBundleTypeExtensions: [docx, xlsx, xlsm, pptx]
+      - CFBundleTypeName: KiCad
+        CFBundleTypeRole: Editor
+        LSHandlerRank: Alternate
+        CFBundleTypeExtensions: [kicad_sch, kicad_pcb]
+      - CFBundleTypeName: KiCad Project
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        CFBundleTypeExtensions: [kicad_pro]
+      - CFBundleTypeName: Altium 电路
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        CFBundleTypeExtensions: [schdoc, pcbdoc, prjpcb]
+      - CFBundleTypeName: 3D 模型
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        CFBundleTypeExtensions: [glb, gltf, fbx, stl, 3mf, step, stp, obj, mtl]
+      - CFBundleTypeName: 硬件 / Gerber
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        CFBundleTypeExtensions: [gbr, ger, gtl, gbl, gto, gbo, gts, gbs, gtp, gbp, gp1, gp2, gm1, gko, gml, gmb, gpb, drl, xln]
     NSLocalNetworkUsageDescription: Studio 用本地网络发现和连接你明确配对的电脑，以访问授权的项目。
     NSMicrophoneUsageDescription: CCLink Studio 用麦克风做本地离线语音输入；录音只在本机内存中识别，不保存、不上传。
   extraResources:

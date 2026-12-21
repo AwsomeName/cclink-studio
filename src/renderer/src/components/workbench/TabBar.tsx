@@ -607,6 +607,11 @@ export function TabBar({
           <WorkbenchTabIcon tab={tab} live={isLiveDesktop(tab)} accountLabels={accountLabels} />
         </span>
         {(!tab.pinned || tab.type === 'work-task') && <span className="tab-title">{title}</span>}
+        {(tab.localExternal || tab.type === 'folder-browser') && workspaceRef.kind !== 'global' && (
+          <small className="local-tab-badge">
+            {workspaceRef.kind === 'remote' ? '本机' : '外部'}
+          </small>
+        )}
         {tab.type === 'remote-desktop' && <RemoteDesktopTabControls tab={tab} />}
         {task && (
           <span

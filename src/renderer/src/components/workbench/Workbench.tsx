@@ -1,3 +1,4 @@
+import { LocalFileBar } from '../../features/local-browse/LocalFileBar'
 import { isRegisteredSite } from '@shared/registered-application'
 import { belongsToWorkspace } from '../../stores/tab-store'
 import { isMarkdownPath } from '../../utils/content-presentation'
@@ -673,6 +674,14 @@ export function Workbench({
 
         {focused && isAndroidTab && <AndroidToolbar />}
 
+        {current?.localExternal && current.filePath && (
+          <LocalFileBar
+            key={current.id}
+            path={current.filePath}
+            matched={current.matchedLocalRoot}
+            remote={current.workspaceRef?.kind === 'remote'}
+          />
+        )}
         <WorkbenchContent
           activeTab={current}
           isBrowserTab={focused && isBrowserTab}

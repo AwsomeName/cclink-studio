@@ -1,0 +1,109 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useTabStore } from '../../stores/tab-store'
+import { useWorkbenchWindowStore } from '../../stores/workbench-window-store'
+import { openLocalFile } from './open-local-path'
+import { localOpenAnchor } from '@shared/local-open'
+import { findLocalTab, localFileDraft } from './local-file-draft'
+import type { Tab } from '../../types'
+
+const info = (path: string, workspacePath: string | null = null) => ({
+  path,
+  workspacePath,
+  size: 12,
+})
+it('prefers current workspace in a mixed selection, otherwise uses first match', () => {
+  const files = [info('/tmp/a'), info('/b/a', '/b'), info('/a/test', '/a')]
+  expect(localOpenAnchor(files, '/a')).toBe('/a')
+  expect(localOpenAnchor(files, null)).toBe('/b')
+  expect(localOpenAnchor(files, '/c')).toBe('/b')
+  expect(localOpenAnchor([files[0]!], '/a')).toBeNull()
+})
+it('keeps project work and Gerber semantics only in the owning project', () => {
+  for (const path of ['/a/one.work.md', '/a/one.longterm.md']) {
+    expect(localFileDraft(info(path), null).type).toBe('editor')
+    expect(localFileDraft(info(path), '/a').type).toBe('work-task')
+  }
+  for (const ext of ['obj', 'mtl', 'glb'])
+    expect(localFileDraft(info('/a/test.' + ext), null).type).toBe('model')
+  expect(localFileDraft(info('/a/one.gtl'), null)).toMatchObject({
+    type: 'file-preview',
+    localPreviewReason: expect.stringContaining('多图层'),
+  })
+  expect(localFileDraft(info('/a/one.gtl'), '/a').type).toBe('hardware-gerber')
+  expect(localFileDraft({ ...info('/a/video.ts'), reason: '二进制' }, null).type).toBe(
+    'file-preview',
+  )
+})
+it('selects the original dirty tab across canonical Unicode spellings, preferring HTML preview', () => {
+  const dirty: Tab = {
+    id: '1',
+    type: 'editor',
+    title: 'test',
+    icon: '',
+    dirty: true,
+    filePath: '/a/e\u0301.html',
+    workspaceRef: { kind: 'local', path: '/a' },
+  }
+  expect(findLocalTab([dirty], '/a', '/a/é.html', 'browser')).toBe(dirty)
+  expect(findLocalTab([dirty], '/b', '/a/é.html', 'browser')).toBeUndefined()
+  const preview: Tab = { ...dirty, id: '2', type: 'browser' }
+  expect(findLocalTab([dirty, preview], '/a', '/a/é.html', 'browser')).toBe(preview)
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  useTabStore.setState({ tabs: [], activeTabId: null })
+  useWorkbenchWindowStore.setState({ placements: {} })
+})
+it.each(['cclink', 'codexhost'] as const)(
+  'keeps external documents local under %s and refocuses the detached original',
+  async (transport) => {
+    const ref = remoteWorkspaceRef(
+      { workspaceId: 'demo', endpointId: 'machine', path: '/work' },
+      transport,
+    )
+    useWorkspaceStore.getState().commitActiveWorkspace(ref)
+    const focusTabWindow = vi.fn().mockResolvedValue({ success: true })
+    vi.stubGlobal('window', {
+      cclinkStudio: {
+        fs: {
+          resolveLocalFile: vi.fn(async (path: string) =>
+            info(path === '/alias' ? '/tmp/file.md' : path),
+          ),
+        },
+        workbenchWindow: { focusTabWindow },
+      },
+    })
+    await openLocalFile(['/tmp/file.md', '/tmp/second.pdf', '/alias'], {
+      switchToMatchedWorkspace: true,
+    })
+    const tabs = useTabStore.getState()
+    expect(tabs.tabs).toHaveLength(2)
+    const first = tabs.getActiveTab()!
+    expect(first).toMatchObject({
+      localExternal: true,
+      type: 'editor',
+      filePath: '/tmp/file.md',
+      workspaceRef: ref,
+    })
+    expect(first.remoteFile).toBeUndefined()
+    const dirty = { ...first, dirty: true }
+    useTabStore.setState({ tabs: [dirty] })
+    useWorkbenchWindowStore.getState().applyPlacement({
+      windowId: 'aux',
+      tabId: first.id,
+      workspaceKey: workspaceRefKey(ref),
+      state: 'attached',
+      active: true,
+      generation: 1,
+    })
+    await openLocalFile('/alias', { switchToMatchedWorkspace: true })
+    expect(focusTabWindow).toHaveBeenCalledExactlyOnceWith({
+      tabId: first.id,
+      workspaceKey: workspaceRefKey(ref),
+    })
+    expect(useTabStore.getState().tabs[0]).toBe(dirty)
+  },
+)

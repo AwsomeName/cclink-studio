@@ -1,3 +1,5 @@
+import { externalOpenQueue } from './fs/external-open-queue'
+import { fsIpcEvents } from '../shared/ipc/fs'
 import { app, BrowserWindow, protocol } from 'electron'
 import { initializeBrowserAutomationMode } from './playwright/browser-automation-mode'
 import { DOCUMENT_SCHEME } from '../shared/ipc/remote'
@@ -126,7 +128,8 @@ function startMainApplication(): void {
     const window = runtime.mainWindow
     if (!window || window.isDestroyed()) return
     if (window.isMinimized()) window.restore()
-    if (!window.isVisible()) window.show()
+    if (process.platform === 'darwin') app.focus({ steal: true })
+    window.show()
     window.focus()
   }
 
@@ -141,6 +144,31 @@ function startMainApplication(): void {
     auxiliaryPreloadPath: join(__dirname, '../preload/auxiliary.js'),
     rendererUrl: process.env['ELECTRON_RENDERER_URL'],
     rendererHtmlPath: join(__dirname, '../renderer/index.html'),
+  }
+
+  let rebuilding: Promise<void> | undefined
+  function ensureWindow() {
+    if (runtime.mainWindow && !runtime.mainWindow.isDestroyed()) return Promise.resolve()
+    return (rebuilding ??= rebuildRuntime(runtime).finally(() => {
+      rebuilding = undefined
+    }))
+  }
+
+  function wakeWorkbench() {
+    void startup
+      .then(async () => {
+        await ensureWindow()
+        showMainWindow()
+        // No paths on the notification channel. A trusted main frame fetches pending batches.
+        runtime.mainWindow?.webContents.send(fsIpcEvents.externalOpenPending)
+      })
+      .catch((error) => console.error('[Finder] 无法唤起工作台', error))
+  }
+  if (process.platform === 'darwin') {
+    app.on('open-file', (event, path) => {
+      event.preventDefault()
+      externalOpenQueue.enqueue(path, wakeWorkbench)
+    })
   }
 
   const startup = app.whenReady().then(async () => {
@@ -167,7 +195,7 @@ function startMainApplication(): void {
       }
       if (BrowserWindow.getAllWindows().length === 0) {
         try {
-          await rebuildRuntime(runtime)
+          await ensureWindow()
         } catch (error) {
           console.error('[CCLink Studio] 窗口重建失败:', error)
         }

@@ -371,6 +371,8 @@ interface OpenTabOptions {
   filePath?: string
   /** ADR 0082: `filePath` is a local file outside the project. */
   localExternal?: true
+  matchedLocalRoot?: string
+  localPreviewReason?: string
   /** ADR 0082: 文件夹标签浏览的本机目录。 */
   folderBrowser?: Tab['folderBrowser']
   remoteFile?: Tab['remoteFile']
@@ -597,6 +599,8 @@ export const useTabStore = create<TabState>((set, get) => ({
     icon,
     filePath,
     localExternal,
+    matchedLocalRoot,
+    localPreviewReason,
     folderBrowser,
     remoteFile,
     initialContent,
@@ -936,7 +940,8 @@ export const useTabStore = create<TabState>((set, get) => ({
         workspaceRef: resolvedWorkspaceRef,
         ...(tabScope !== undefined && (type === 'browser' || hubPath) ? { tabScope, hubPath } : {}),
         filePath,
-        ...(localExternal && filePath ? { localExternal } : {}),
+        ...(localExternal && filePath ? { localExternal, matchedLocalRoot } : {}),
+        ...(localPreviewReason ? { localPreviewReason } : {}),
         ...(type === 'folder-browser' && folderBrowser ? { folderBrowser } : {}),
         remoteFile,
         initialContent,

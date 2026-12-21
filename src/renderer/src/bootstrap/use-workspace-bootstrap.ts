@@ -1,3 +1,4 @@
+import { listenForExternalOpen } from '../features/local-browse/open-local-path'
 import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from '../stores/workspace-store'
 import { useEffect, useState } from 'react'
 import { useAppPageStore } from '../stores/app-page-store'
@@ -120,11 +121,18 @@ export function useWorkspaceBootstrap(): boolean {
         .catch((error) => {
           console.warn('[FixedSpaces] 个人空间暂不可用，保留其他入口', error)
         })
-      const result = await runWorkspaceBootstrapOnce()
+      const startup = await window.cclinkStudio.fs?.externalOpenStartup?.().catch(() => null)
+      if (cancelled) return
+      const result = await runWorkspaceBootstrapOnce(() => ({
+        ...createWorkspaceBootstrapDeps(),
+        externalWorkspace: startup?.workspacePath,
+        openUnfiled: Boolean(startup?.hasFiles && !useFixedSpacesStore.getState().spaces?.personal),
+      }))
       // A new user with nothing to restore starts at first use; nothing exists until confirmed.
       // So does an install whose old My Space binding pointed at another project's folder.
       const fixedState = useFixedSpacesStore.getState()
       if (
+        !startup?.hasFiles &&
         fixedState.spaces &&
         !fixedState.spaces.personal &&
         (!result.workspacePath || fixedState.spaces.importSuggestion)
@@ -172,6 +180,10 @@ export function useWorkspaceBootstrap(): boolean {
       cancelled = true
     }
   }, [])
+
+  useEffect(() => {
+    if (ready) return listenForExternalOpen()
+  }, [ready])
 
   return ready
 }

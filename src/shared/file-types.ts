@@ -3,6 +3,8 @@ import { isKicadFileExtension } from './kicad-preview'
 import { isMarkdownDocumentPath } from './markdown-document'
 
 export const MODEL_FILE_EXTENSIONS = [
+  '.obj',
+  '.mtl',
   '.fbx',
   '.glb',
   '.gltf',

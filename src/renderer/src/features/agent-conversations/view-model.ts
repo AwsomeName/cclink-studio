@@ -539,6 +539,8 @@ export function buildActiveContextChips({
   tabs?: Tab[]
   editorFiles?: Record<string, { dirty: boolean; loading?: boolean }>
 }): AgentContextChip[] {
+  if (activeTab?.localExternal || activeTab?.type === 'folder-browser') activeTab = undefined
+  tabs = tabs.filter((tab) => !tab.localExternal && tab.type !== 'folder-browser')
   const chips: AgentContextChip[] = [
     {
       id: 'workspace',

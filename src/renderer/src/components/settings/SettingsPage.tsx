@@ -1,3 +1,4 @@
+import { isMacPlatform } from '@shared/keybindings'
 import { WechatSettings } from '../../features/wechat-inbox/WechatSettings'
 import { OwnerSettings } from '../../features/owner/owner-settings'
 import { BrowserAutomationSettings } from './BrowserAutomationSettings'
@@ -1750,6 +1751,25 @@ export function SettingsPage({
                 </div>
               </SettingsRow>
             </div>
+            {isMacPlatform(typeof navigator === 'undefined' ? '' : navigator.platform) && (
+              <div className="settings-group">
+                <div className="settings-row">
+                  <div className="settings-label">
+                    <span>macOS 打开方式</span>
+                    <span className="settings-description">
+                      将正式版安装到「应用程序」后，可在 Finder 右键选择「打开方式 → CCLink
+                      Studio」，或把文件拖到 Dock 图标。Studio 只登记为候选应用，保留原有默认设置。
+                    </span>
+                    <span className="settings-description">
+                      1. 若要设为默认，在 Finder 选中文件，按 ⌘I 显示简介。
+                    </span>
+                    <span className="settings-description">
+                      2. 在「打开方式」中选择 CCLink Studio，点「全部更改…」并确认。
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
         )}
 

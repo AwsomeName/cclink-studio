@@ -1,3 +1,6 @@
+import { externalOpenQueue } from './external-open-queue'
+import { checkLocalAvailability, localPreviewReason } from './inspect-local-file'
+import type { LocalFileInfo } from '../../shared/local-open'
 import { machineBrowseGuard, MACHINE_BROWSE_PROTECTED } from './machine-browse'
 export { MACHINE_BROWSE_PROTECTED } from './machine-browse'
 import { renderSharedPreview } from './preview-results'
@@ -275,14 +278,21 @@ export class FileService {
    * registry, or one this renderer activated or was handed by a main-process create/import flow
    * that has not reached the registry yet. Activation and file reads share this one rule (ADR 0052).
    */
-  private findKnownWorkspaceRoot(rendererId: number, candidate: string): string | null {
+  private findKnownWorkspaceRoot(
+    rendererId: number,
+    candidate: string,
+    registeredOnly = false,
+  ): string | null {
     let found: string | null = null
     const roots = [
       ...this.listRegisteredWorkspaces().map((root) => resolve(root)),
-      ...(this.activatedWorkspacePaths.get(rendererId) ?? []),
+      ...(registeredOnly ? [] : (this.activatedWorkspacePaths.get(rendererId) ?? [])),
     ]
     for (const root of roots) {
-      if (isPathWithin(root, candidate) && (!found || root.length > found.length)) found = root
+      const matches = registeredOnly
+        ? isPathWithin(root.normalize('NFC'), candidate.normalize('NFC'))
+        : isPathWithin(root, candidate)
+      if (matches && (!found || root.length > found.length)) found = root
     }
     return found
   }
@@ -468,8 +478,39 @@ export class FileService {
   async resolveLocalFile(path: string): Promise<string> {
     if (!isAbsolute(path)) throw Error('请提供本机绝对路径')
     const canonical = await this.validatePath(path, 'read', true)
-    if (!(await stat(canonical)).isFile()) throw Error('文件不是普通文件')
+    const info = await stat(canonical)
+    if (!info.isFile()) {
+      if (/\.(app|bundle|framework|pkg)$/i.test(canonical))
+        throw Error('不能打开 macOS 应用程序包或组件包')
+      throw Error('请选择普通文件，不能打开文件夹或设备')
+    }
     return canonical
+  }
+
+  async inspectLocalFile(requested: string): Promise<LocalFileInfo> {
+    const rendererId = this.accessContexts.getStore()?.rendererId
+    if (rendererId === undefined) throw Error('仅工作台可打开本机文件')
+    try {
+      const path = await this.resolveLocalFile(requested)
+      if (externalOpenQueue.isReturning(path))
+        throw Error('文件被系统返回到 Studio，请在 Finder 的「显示简介」中更改默认应用。')
+      await checkLocalAvailability(path)
+      const sampleSize = fileFormat(path) === 'text' ? 8192 : 0
+      const { buffer, fileStat } = await this.readAuthorizedFile(path, Infinity, sampleSize)
+      return {
+        path,
+        workspacePath: this.findKnownWorkspaceRoot(rendererId, path, true),
+        size: Number(fileStat.size),
+        reason: localPreviewReason(path, buffer),
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'EPERM' || code === 'EACCES')
+        throw Error('ACCESS_DENIED: macOS 未允许 CCLink Studio 读取此文件')
+      if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP')
+        throw Error('文件不存在或符号链接已失效')
+      throw error
+    }
   }
 
   releaseExternalWrite(rendererId: number, path: string): void {
@@ -716,6 +757,7 @@ export class FileService {
   private async readAuthorizedFile(
     filePath: string,
     maxBytes = Infinity,
+    prefixBytes?: number,
   ): Promise<{
     path: string
     buffer: Buffer
@@ -742,9 +784,11 @@ export class FileService {
       if (opened.size > maxBytes)
         throw new PreviewSizeLimitError(`文件超过预览大小限制（${maxBytes / 1024 / 1024} MB）`)
       let buffer: Buffer
-      if (Number.isFinite(maxBytes)) {
+      if (prefixBytes !== undefined || Number.isFinite(maxBytes)) {
         // Bound the read even if another process grows the file after stat().
-        const data = Buffer.alloc(opened.size + 1)
+        const data = Buffer.alloc(
+          prefixBytes === undefined ? opened.size + 1 : Math.min(opened.size, prefixBytes),
+        )
         let offset = 0
         while (offset < data.length) {
           const { bytesRead } = await handle.read(data, offset, data.length - offset, offset)
@@ -1924,6 +1968,7 @@ export class FileService {
 
   async openPath(targetPath: string): Promise<void> {
     const safe = await this.validatePath(targetPath)
+    if (process.platform === 'darwin') externalOpenQueue.recordSystemOpen(await realpath(safe))
     const error = await shell.openPath(safe)
     if (error) throw new Error(error)
   }

@@ -27,6 +27,8 @@ import { cancelPendingAltiumLocateIntent } from '../../features/altium/altium-pa
 import { SpreadsheetPreview } from './SpreadsheetPreview'
 
 interface FilePreviewProps {
+  localPreviewReason?: string
+  localExternal?: boolean
   filePath: string
   tabId: string
   workspaceKey: string | null
@@ -38,6 +40,21 @@ type FilePreviewState =
   | { status: 'error'; message: string }
 
 export function FilePreview(props: FilePreviewProps): React.ReactElement {
+  if (props.localPreviewReason) {
+    return (
+      <FilePreviewSurface
+        {...props}
+        result={{
+          kind: 'unsupported',
+          reason: props.localPreviewReason,
+          path: props.filePath,
+          fileName: props.filePath,
+        }}
+        openExternal={() => void window.cclinkStudio.fs.openPath(props.filePath)}
+      />
+    )
+  }
+  if (props.localExternal) return <FilePreviewContent {...props} />
   // KiCad schematics open in Studio's own editor (ADR 0054); KiCad's picture is the fallback.
   if (props.filePath.toLowerCase().endsWith('.kicad_pcb')) {
     return (
@@ -518,9 +535,18 @@ export function FilePreviewSurface({
         <div className="file-preview-message-title">暂无内置预览器</div>
         <div className="file-preview-message-detail">{getPreviewFallbackReason(result)}</div>
         {!remote && (
-          <button type="button" onClick={openExternal}>
-            用系统应用打开
-          </button>
+          <>
+            <div className="file-preview-message-detail">{filePath}</div>
+            <button
+              type="button"
+              onClick={() => void window.cclinkStudio.fs.revealLocalPath(filePath)}
+            >
+              在 Finder 中显示
+            </button>
+            <button type="button" onClick={openExternal}>
+              用系统默认应用打开
+            </button>
+          </>
         )}
       </div>
     </div>
