@@ -4,6 +4,7 @@ import {
   inspectMarkdownRoundTrip,
   scanMarkdownBlocks,
   type MarkdownDiagnostic,
+  type MarkdownRoundTripDifference,
 } from './markdown-codec'
 
 interface MarkdownDiagnosticReportInput {
@@ -49,7 +50,10 @@ export function createMarkdownDiagnosticReport(input: MarkdownDiagnosticReportIn
     diagnostics: input.diagnostics,
     source: sourceSummary,
     serialized: serializedSummary,
-    roundTrip,
+    roundTrip: roundTrip && {
+      ...roundTrip,
+      differences: roundTrip.differences.map(summarizeDifference),
+    },
     editorDocument: summarizeEditorDocument(input.editorJson),
     error: formatError(input.error),
     privacy:
@@ -65,6 +69,43 @@ export function createMarkdownDiagnosticReport(input: MarkdownDiagnosticReportIn
     JSON.stringify(report, null, 2),
     '```',
   ].join('\n')
+}
+
+// A single lost space can make the comparison include every paragraph of a diary.
+// Keep the first mismatch and identify invisible characters without copying prose or URLs.
+function summarizeDifference({ key, label, before, after }: MarkdownRoundTripDifference) {
+  if (!Array.isArray(before) || !Array.isArray(after)) return { key, label, before, after }
+  let index = 0
+  while (
+    index < before.length &&
+    index < after.length &&
+    JSON.stringify(before[index]) === JSON.stringify(after[index])
+  )
+    index++
+  const left = before[index]
+  const right = after[index]
+  let offset = 0
+  if (key === 'textContent' && typeof left === 'string' && typeof right === 'string') {
+    while (offset < left.length && left[offset] === right[offset]) offset++
+  }
+  function summary(item: unknown, count: number) {
+    if (item === undefined) return { count, missing: true }
+    if (key === 'codeBlocks') return { count, block: item }
+    if (key !== 'textContent' || typeof item !== 'string') return { count }
+    const char = item[offset]
+    const whitespace =
+      char && /[\s\u200b]/.test(char)
+        ? 'U+' + char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')
+        : undefined
+    return { count, length: item.length, offset, whitespace }
+  }
+  return {
+    key,
+    label,
+    index,
+    before: summary(left, before.length),
+    after: summary(right, after.length),
+  }
 }
 
 function summarizeMarkdown(source: string): Record<string, unknown> {

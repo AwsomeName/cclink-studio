@@ -51,10 +51,22 @@ const lowlight = createLowlight(common)
 // Escape literal pipes while rendering each cell, before Tiptap adds column separators.
 const MarkdownTable = Table.extend({
   renderMarkdown(node, helpers) {
-    return renderTableToMarkdown(node, {
+    // Tiptap collapses all whitespace in the rendered cells. Preserve Unicode spaces
+    // and any literal marker in row order, one character per column position.
+    const spaces: string[] = []
+    const table = renderTableToMarkdown(node, {
       ...helpers,
-      renderChildren: (...args) => helpers.renderChildren(...args).replaceAll('|', '\\|'),
+      renderChildren: (...args) =>
+        helpers
+          .renderChildren(...args)
+          .replaceAll('|', '\\|')
+          .replace(/[^\S \t\r\n]|\uE000/g, (char) => {
+            spaces.push(char)
+            return '\uE000'
+          }),
     })
+    let index = 0
+    return table.replaceAll('\uE000', () => spaces[index++])
   },
 })
 

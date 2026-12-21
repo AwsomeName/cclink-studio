@@ -20,11 +20,22 @@ try {
   assert.ok(workspaceKey.startsWith(session.home + '/'))
   await page.evaluate(() => window.cclinkStudio.settings.set({ markdownAutoSave: false }))
   const metadata = '---\ntitle: "周计划"  \ntags: [A, B]\n---'
+  const image = '\u00a0<img src="周计划.assets/image-1.png" alt="image-1.png" width="441">'
+  await writeDiary(
+    workspaceKey,
+    '计划',
+    '周计划.assets/image-1.png',
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    ),
+  )
   const body =
     [
       metadata,
       '# AIR 眼镜与 Studio 工作计划',
       '确认首板接线。[^1]',
+      image,
       '| 日期 | 任务 |\n| --- | --- |\n| 周一 | 测试 |',
       '- [ ] 拍照',
       '[^1]: 断电后开始。',
@@ -45,6 +56,7 @@ try {
     .locator('.markdown-editor-wrapper .tiptap[contenteditable=true]')
     .filter({ hasText: 'AIR 眼镜' })
   await edit.waitFor()
+  await edit.locator('[data-markdown-image][data-sized="441"] img').waitFor()
   assert.equal(await edit.locator('table td').first().innerText(), '周一')
   assert.equal(await edit.locator('.markdown-footnote span').textContent(), '断电后开始。')
   assert.equal(await readFile(path, 'utf8'), body)
@@ -86,6 +98,26 @@ try {
   assert.equal(await readFile(path, 'utf8'), body)
   assert.ok(await edit.isVisible())
   assert.match(await edit.locator('td').last().innerText(), /记录/)
+  // Capture the report inside the disposable renderer, leaving the system clipboard alone.
+  const report = await alert
+    .getByRole('button', { name: '复制诊断日志' })
+    .evaluate(async (button) => {
+      const clipboard = navigator.clipboard
+      let copied
+      clipboard.writeText = async (text) => {
+        copied = text
+      }
+      try {
+        button.click()
+        return copied
+      } finally {
+        delete clipboard.writeText
+      }
+    })
+  const diagnostic = JSON.parse(report.split('```json\n')[1].split('\n```')[0])
+  assert.notEqual(diagnostic.source.hash, diagnostic.serialized.hash)
+  assert.ok(diagnostic.roundTrip.differences.some((item) => item.key === 'tableRows'))
+  assert.ok(!report.includes('确认首板接线'))
   await alert.getByRole('button', { name: /定位到第/ }).click()
   await alert.getByRole('button', { name: '重试保存' }).click()
   await alert.waitFor({ state: 'detached' })
@@ -95,7 +127,10 @@ try {
     await page.waitForTimeout(120)
     saved = await readFile(path, 'utf8')
   } while (!saved.includes('记录') && Date.now() < until)
-  assert.ok(saved.startsWith(metadata))
+  const resources =
+    '<!-- cclink-document: {"version":1,"resources":"周计划.assets/manifest.json"} -->'
+  assert.ok(saved.startsWith(resources + '\n\n' + metadata))
+  assert.ok(saved.includes('\n\n' + image + '\n\n'))
   assert.match(saved, /待复核/)
   assert.match(saved, /\[x\] 拍照/)
   assert.match(saved, /记录/)
@@ -109,10 +144,42 @@ try {
     .locator('.tiptap[contenteditable=true]')
     .filter({ hasText: 'AIR 眼镜' })
   await restored.locator('table').waitFor()
+  await restored.locator('[data-markdown-image][data-sized="441"] img').waitFor()
   assert.ok(await restored.locator('input[type=checkbox]').isChecked())
   assert.equal(await readFile(path, 'utf8'), saved)
+  // Reproduce the old parser losing NBSP on its verification pass. Quit with the
+  // failed draft pending, then reopen with the unmodified parser and save normally.
+  await restored.locator('td').last().click()
+  await restarted.keyboard.press('End')
+  await restarted.keyboard.insertText('未保存补记')
+  await restored.evaluate((element) => {
+    const parser = element.editor.markdown
+    const parse = parser.parse.bind(parser)
+    parser.parse = (text) => parse(text.replace('\u00a0<img', '<img'))
+  })
+  await restarted.keyboard.press('ControlOrMeta+s')
+  await restarted.locator('.markdown-conflict-banner').filter({ hasText: '正文内容' }).waitFor()
+  assert.equal(await readFile(path, 'utf8'), saved)
+  await session.close()
+  const recovered = await session.launch({ HOME: session.home, CFFIXED_USER_HOME: session.home })
+  await recovered.locator('.tab-title').filter({ hasText: '周计划.md' }).first().click()
+  const draft = recovered.locator('.tiptap[contenteditable=true]').filter({ hasText: '未保存补记' })
+  await draft.locator('[data-markdown-image][data-sized="441"] img').waitFor()
+  assert.equal(await readFile(path, 'utf8'), saved)
+  await draft.locator('td').last().click()
+  await recovered.keyboard.press('ControlOrMeta+s')
+  const deadline = Date.now() + 10000
+  let result
+  do {
+    await recovered.waitForTimeout(100)
+    result = await readFile(path, 'utf8')
+  } while (!result.includes('未保存补记') && Date.now() < deadline)
+  assert.ok(result.includes('未保存补记'))
+  assert.ok(result.includes('\n\n' + image + '\n\n'))
+  assert.match(result, /待复核/)
+  assert.match(result, /\[x\] 拍照/)
   console.log(
-    'PASS Agent open, manual source switch, unsaved return, blocked table loss, retry and task save, restart in body',
+    'PASS Agent open, source switch, blocked table loss with diagnostics, retry, sized image and adjacent space, recovery and save of a blocked draft after restart',
   )
 } catch (error) {
   if (session?.page && !session.page.isClosed())

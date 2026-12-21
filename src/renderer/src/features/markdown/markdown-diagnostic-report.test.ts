@@ -64,6 +64,30 @@ describe('createMarkdownDiagnosticReport', () => {
     expect(report).not.toContain('"ignored"')
   })
 
+  it.each([
+    ['\u00a0', 'U+00A0'],
+    ['\u3000', 'U+3000'],
+  ])('identifies a lost space beside an image without copying the diary (%s)', (space, code) => {
+    const tag = '<img src="private-path.png" alt="private-alt" width="441">'
+    const source = 'private-paragraph\n\n' + space + tag
+    const serialized = source.replace(space, '')
+    const report = createMarkdownDiagnosticReport({
+      stage: 'roundtrip',
+      trigger: 'open',
+      source,
+      serialized,
+      diagnostics: analyzeMarkdown(source, serialized).diagnostics,
+      dirty: true,
+      reloadGeneration: 0,
+    })
+    const data = JSON.parse(report.split('```json\n')[1].split('\n```')[0])
+    expect(data.serialized.characters).toBe(source.length - 1)
+    expect(data.roundTrip.differences).toMatchObject([
+      { key: 'textContent', index: 1, before: { offset: 0, whitespace: code } },
+    ])
+    expect(report).not.toContain('private-')
+  })
+
   it('limits mismatch previews instead of copying the whole document', () => {
     const longCode = 'x'.repeat(500)
     const report = createMarkdownDiagnosticReport({

@@ -140,12 +140,9 @@ const MarkdownSizedImageBlockSyntax = Extension.create({
   markdownTokenizer: {
     name: 'cclinkSizedImageBlock',
     level: 'block',
-    // Marked probes the remaining paragraph *after* its first character. Only a real
-    // newline can start another block, otherwise "字 <img ...>" splits mid-sentence.
-    start: (src: string) => {
-      const newline = src.search(/\n {0,3}<img\s/i)
-      return newline < 0 ? -1 : newline + 1
-    },
+    // Only claim a figure at an existing block boundary. Interrupting a paragraph at
+    // a soft newline splits inline images and inserts an extra blank line on save.
+    start: () => -1,
     tokenize(src: string) {
       const indent = /^ {0,3}/.exec(src)?.[0] ?? ''
       const image = matchMarkdownSizedImageAtStart(src.slice(indent.length))

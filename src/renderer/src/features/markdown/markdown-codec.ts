@@ -125,6 +125,33 @@ export function normalizeMarkdownSource(source: string): string {
   return source.replace(/\r\n?/g, '\n')
 }
 
+// Both Marked and markdown-it trim cell boundaries before parsing inline tokens.
+// Numeric entities survive that trim and decode back to real spaces in both parsers.
+function encodeCellEdges(cell: string): string {
+  const start = cell.length - cell.trimStart().length
+  const end = Math.max(start, cell.trimEnd().length)
+  const encode = (edge: string) =>
+    edge.replace(/[^\S \t\r\n]/g, (space) => `&#${space.charCodeAt(0)};`)
+  return encode(cell.slice(0, start)) + cell.slice(start, end) + encode(cell.slice(end))
+}
+
+// Use actual table ranges so code samples and ordinary prose are never rewritten.
+function preserveTableEdgeSpaces(source: string): string {
+  if (!source.includes('|') || !/[^\S \t\r\n]/.test(source)) return source
+  const lines = source.split('\n')
+  for (const token of markdownStructureParser.parse(source, {})) {
+    if (token.type !== 'table_open' || !token.map) continue
+    for (let i = token.map[0]; i < token.map[1]; i++) {
+      if (!/[^\S \t\r\n]/.test(lines[i])) continue
+      lines[i] = lines[i]
+        .split(/(?<!\\)\|/)
+        .map(encodeCellEdges)
+        .join('|')
+    }
+  }
+  return lines.join('\n')
+}
+
 export function scanMarkdownBlocks(source: string): MarkdownSourceBlock[] {
   const normalized = normalizeMarkdownSource(stripCclinkMarkdownMetadata(source))
   const lines = normalized.split('\n')
@@ -364,7 +391,7 @@ function criticalStructureSignature(source: string): MarkdownCriticalStructureSi
     replaceTableCellLineSeparators(normalizeMarkdownSource(stripCclinkMarkdownMetadata(source))),
   )
   const normalized = sized.source
-  const tokens = markdownStructureParser.parse(normalized, {})
+  const tokens = markdownStructureParser.parse(preserveTableEdgeSpaces(normalized), {})
   const lines = normalized.split('\n')
   const headings: number[] = []
   const codeBlocks: Array<{ language: string; content: string }> = []
@@ -439,7 +466,11 @@ function criticalStructureSignature(source: string): MarkdownCriticalStructureSi
       // their neighbours, just as it does ordinary blank lines. They must not make
       // an otherwise lossless document read-only, while whitespace inside real
       // content remains part of the critical signature.
-      if (visibleText.trim().length > 0) textContent.push(visibleText)
+      if (
+        visibleText.trim().length > 0 ||
+        (activeTableRows !== null && /[^\S \t\r\n]/.test(visibleText))
+      )
+        textContent.push(visibleText)
       inlineMarks.push(...markdownInlineMarks(token.children ?? []))
     }
 
@@ -700,7 +731,7 @@ export function prepareMarkdownEditorInput(source: string, nativeMath = false): 
   const normalized = normalizeEmptyTaskListItems(
     expandSameLineListHeadings(
       normalizeMarkdownTaskListIndentation(
-        replaceTableCellLineSeparators(normalizeMarkdownSource(source)),
+        preserveTableEdgeSpaces(replaceTableCellLineSeparators(normalizeMarkdownSource(source))),
       ),
     ),
   )
@@ -1048,7 +1079,7 @@ const BLOCK_RENDER_CACHE_LIMIT = 4000
 export function renderedBlockKey(text: string): string {
   const cached = blockRenderCache.get(text)
   if (cached !== undefined) return cached
-  const html = markdownStructureParser.render(text)
+  const html = markdownStructureParser.render(preserveTableEdgeSpaces(text))
   // Markdown ignores up to three leading spaces in a paragraph, but Tab edits them in Studio.
   const indent = html.startsWith('<p>') ? (text.match(/^[ \t]+/)?.[0] ?? '') : ''
   const key = indent + html
@@ -1184,7 +1215,7 @@ function splitTableCells(line: string): string[] {
     .trim()
     .replace(/^\|/, '')
     .replace(/(?<!\\)\|$/, '')
-  return body.split(/(?<!\\)\|/).map((cell) => cell.trim())
+  return body.split(/(?<!\\)\|/).map((cell) => encodeCellEdges(cell).trim())
 }
 
 function tableAlignment(cell: string): string {

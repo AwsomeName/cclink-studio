@@ -521,6 +521,7 @@ function MarkdownEditorSession({
               stage: 'roundtrip',
               trigger: reloadGenerationRef.current > 0 ? 'reload' : 'open',
               source: inspection.markdown,
+              serialized: inspection.reparsedMarkdown,
               diagnostics: inspection.diagnostics,
               versionHash: current?.versionHash,
               modifiedAt: current?.modifiedAt,

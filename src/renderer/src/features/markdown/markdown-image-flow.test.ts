@@ -3,6 +3,7 @@ import { history } from '@tiptap/pm/history'
 import { NodeSelection } from '@tiptap/pm/state'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadMarkdownDocument, markdownDocumentExtensions } from './markdown-document-view'
+import { inspectMarkdownRoundTrip } from './markdown-codec'
 import { parseMarkdownEditorDocument } from './markdown-editor-document'
 import { inspectMarkdownEditorBeforeSave } from './markdown-save-guard'
 import {
@@ -58,6 +59,59 @@ afterEach(() => {
 })
 
 describe('Markdown image flow', () => {
+  it.each([sized, sized.replace('alt="乙"', 'alt=""')])(
+    'preserves spaces at both cell edges when editing another column (%s)',
+    (image) => {
+      const cell = '\u00a0' + image + '\u3000'
+      const source = '| 日期 | 照片 |\n| --- | --- |\n| 早上 | ' + cell + ' |\n'
+      expect(loadMarkdownDocument(editor, source)).toEqual([])
+      expect(editor.state.doc.nodeAt(imagePosition(0))?.attrs.width).toBe(160)
+      let position = -1
+      editor.state.doc.descendants((node, pos) => {
+        if (node.text === '早上') position = pos
+      })
+      expect(position).toBeGreaterThan(0)
+      editor.view.dispatch(editor.state.tr.insertText('今天', position))
+      const save = inspectMarkdownEditorBeforeSave(editor, source)
+      expect(save.safeToSave).toBe(true)
+      expect(save.markdown).toContain('今天早上')
+      expect(save.markdown).toContain(cell)
+      expect(save.reparsedMarkdown).toBe(save.markdown)
+      expect(inspectMarkdownRoundTrip(source, source.replace(cell, image)).equivalent).toBe(false)
+    },
+  )
+
+  it.each(['\u00a0', '\u3000', '&nbsp;'])(
+    'keeps both sized images on adjacent lines after editing a recovered draft (%j)',
+    (space) => {
+      const source = '正文\n\n' + space + sized + '\n' + sized + '\n\n记录\n'
+      expect(loadMarkdownDocument(editor, source)).toEqual([])
+      expect(editor.state.doc.nodeAt(imagePosition(1))?.attrs.width).toBe(160)
+      editor.view.dispatch(editor.state.tr.insertText('新增', editor.state.doc.content.size - 1))
+      const save = inspectMarkdownEditorBeforeSave(editor, source)
+      expect(save.diagnostics).toEqual([])
+      expect(save.markdown).toBe(source.replace('记录', '记录新增'))
+      expect(save.reparsedMarkdown).toBe(save.markdown)
+      expect(loadMarkdownDocument(editor, save.markdown)).toEqual([])
+      expect(editor.state.doc.nodeAt(imagePosition(0))?.attrs.width).toBe(160)
+    },
+  )
+
+  it('edits the table while preserving spaces beside an image and literal private-use text', () => {
+    const cell = '图片\u00a0' + sized + '\u3000说明'
+    const source = '| 时间 | 记录 |\n| --- | --- |\n| 上午\uE000 | ' + cell + ' |\n'
+    expect(loadMarkdownDocument(editor, source)).toEqual([])
+    editor.state.doc.check()
+    editor.view.dispatch(editor.state.tr.insertText('新', imagePosition(0) + 2))
+    const save = inspectMarkdownEditorBeforeSave(editor, source)
+    expect(save.diagnostics).toEqual([])
+    expect(save.markdown).toContain(cell.replace('说明', '新说明'))
+    expect(save.markdown).toContain('上午\uE000')
+    expect(save.reparsedMarkdown).toBe(save.markdown)
+    expect(loadMarkdownDocument(editor, save.markdown)).toEqual([])
+    expect(editor.state.doc.nodeAt(imagePosition(0))?.attrs.width).toBe(160)
+  })
+
   it.each(['\u00a0', '\u3000'])(
     'keeps a space beside a resized image through save and reopen (%j)',
     (space) => {
