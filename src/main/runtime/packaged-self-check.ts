@@ -39,7 +39,23 @@ export async function seedCheck({ root, workspace, profile: userData }: CheckPro
     join(userData, 'workspace-state.json'),
     JSON.stringify({
       version: 2,
-      workspaces: {},
+      workspaces: {
+        global: {
+          version: 1,
+          workspaceId: 'global',
+          ownerKey: null,
+          workspaceKey: null,
+          workspacePath: null,
+          updatedAt: Date.now(),
+          sections: {
+            projectStrip: {
+              version: 3,
+              openProjectPaths: [workspace],
+              openRemoteWorkspaceRefs: [],
+            },
+          },
+        },
+      },
       // My Space only ever uses its fixed folder; leave it unset so the fixture stays an
       // ordinary project and the real fixed folder is never touched.
       fixedSpaces: {

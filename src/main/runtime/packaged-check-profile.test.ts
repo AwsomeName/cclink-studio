@@ -8,7 +8,7 @@ describe('fixed packaged self-check isolation', () => {
   let root: string
   function fixture() {
     root = realpathSync(mkdtempSync(join(tmpdir(), 'cclink-package-')))
-    const home = join(root, 'profile', 'home')
+    const home = join(root, 'home')
     return {
       HOME: home,
       USERPROFILE: home,
@@ -59,7 +59,7 @@ describe('fixed packaged self-check isolation', () => {
     const env = fixture()
     writeFileSync(join(root, 'application.log'), '')
     const result = preparePackagedCheck(true, env, root)!
-    expect(result.workspace).toBe(join(root, 'profile', 'home', 'workspace'))
+    expect(result.workspace).toBe(join(root, 'home', 'workspace'))
     expect(() => preparePackagedCheck(true, env, root)).toThrow()
   })
   it('rejects arbitrary files before creating the workspace', () => {
