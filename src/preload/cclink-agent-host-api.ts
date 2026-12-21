@@ -11,4 +11,6 @@ export const cclinkAgentHostApi: CclinkAgentHostApiContract = {
   pair: (setupCode) => invokeIpcContract(cclinkAgentHostIpc.pair, setupCode),
   checkForUpdate: () => invokeIpcContract(cclinkAgentHostIpc.checkForUpdate),
   restart: () => invokeIpcContract(cclinkAgentHostIpc.restart),
+  identify: () => invokeIpcContract(cclinkAgentHostIpc.identify),
+  resetPairing: () => invokeIpcContract(cclinkAgentHostIpc.resetPairing),
 }

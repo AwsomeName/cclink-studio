@@ -291,6 +291,8 @@ describe('CclinkAgentHostService', () => {
     await next.initialize()
     await settle(next)
     expect(next.getStatus().phase).toBe('starting')
+    // Renewal never needs the cloud ping; the only ping later is the one that learns the host id.
+    expect(run.mock.calls.some(([, args]) => args[0] === 'ping')).toBe(false)
     children[1].online()
     expect(next.getStatus().phase).toBe('online')
     children[1].end(1)
@@ -299,7 +301,9 @@ describe('CclinkAgentHostService', () => {
     await settle(next)
     children[2].online()
     expect(next.getStatus().phase).toBe('online')
-    expect(run.mock.calls.some(([, args]) => args[0] === 'ping')).toBe(false)
+    const pings = run.mock.calls.filter(([, args]) => args[0] === 'ping')
+    expect(pings.every(([, args]) => args.join(' ') === 'ping --json')).toBe(true)
+    expect(pings.length).toBeLessThanOrEqual(2)
   })
 
   it('does not credit another client joining while this code is rejected', async () => {
@@ -444,6 +448,37 @@ describe('CclinkAgentHostService', () => {
     children[0].emit('message', { type: 'cclink-studio:restart-requested' })
     await settle(service)
     expect(launched).toEqual(['/agents/1.0.0', '/agents/1.1.0'])
+  })
+
+  it("learns this computer's host id from the Agent's own ping, also while turned off", async () => {
+    const ping = run.getMockImplementation()!
+    run.mockImplementation(async (target: { packageRoot: string }, args: string[]) =>
+      args[0] === 'ping'
+        ? { code: 1, output: 'x\n' + JSON.stringify({ ok: false, agent_id: 'agent_mbp_9f3a' }) }
+        : ping(target, args),
+    )
+    const service = create()
+    expect((await service.identify()).agentId).toBeNull()
+    expect(run).not.toHaveBeenCalled()
+    await service.enable()
+    children[0].online()
+    await vi.waitFor(() => expect(service.getStatus().agentId).toBe('agent_mbp_9f3a'))
+    await service.disable()
+    expect((await service.identify()).agentId).toBe('agent_mbp_9f3a')
+  })
+
+  it('resets the local pairing only for its own Agent, then waits for a new code', async () => {
+    const service = create()
+    await service.enable()
+    running = { pid: 77, ppid: 1, command: '/usr/local/bin/chatcc --daemon' }
+    expect((await service.resetPairing()).error).toContain('自行管理')
+    expect(run.mock.calls.some(([, args]) => args[0] === 'reset')).toBe(false)
+    running = null
+    paired = 0
+    const result = await service.resetPairing()
+    expect(result).toMatchObject({ success: true, status: { phase: 'unpaired', agentId: null } })
+    expect(children[0].kill).toHaveBeenCalledWith('SIGTERM')
+    expect(run.mock.calls.find(([, args]) => args[0] === 'reset')?.[1]).toEqual(['reset', '--yes'])
   })
 })
 

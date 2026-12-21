@@ -1,6 +1,6 @@
 import { CclinkPairingDialog } from './CclinkPairingDialog'
 import { CclinkPhoneForm } from './CclinkPhoneForm'
-import { useWorkspaceOpenStore } from '../workspace-open/workspace-open-store'
+import { CclinkHostList } from './CclinkHostList'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CclinkServer, CclinkTreeNode } from '@shared/cclink'
 import { useCclinkStore } from '../../stores'
@@ -172,59 +172,103 @@ export function CclinkWorkspacePicker({
 
   return (
     <div className="cclink-server-panel">
-      <div className="cclink-account-row">
-        <div>
-          <strong>
-            {state.session.user?.nickname || state.session.user?.phone || 'CCLink 用户'}
-          </strong>
-          <span>
-            {state.realtime.state === 'online'
-              ? '实时连接在线'
-              : state.realtime.error || state.realtime.state}
-          </span>
-        </div>
-        <button type="button" onClick={() => void state.logout()}>
-          退出
-        </button>
-      </div>
-      <div className="cclink-section-heading">
-        <span>已配对设备</span>
-        <button type="button" title="刷新设备" onClick={() => void state.refreshServers()}>
-          <IconRefresh size={14} />
-        </button>
-      </div>
-      {addHost}
-      {state.error && <div className="cclink-inline-notice error">{state.error}</div>}
-      {configuration && (
-        <p>
-          浏览远程目录请使用打开项目入口。
-          <button onClick={() => useWorkspaceOpenStore.getState().showRemote()}>
-            打开远程项目…
-          </button>
-        </p>
+      <CclinkAccountRow />
+      {configuration ? (
+        <>
+          {state.error && <div className="cclink-inline-notice error">{state.error}</div>}
+          <CclinkHostList />
+        </>
+      ) : (
+        <>
+          <div className="cclink-section-heading">
+            <span>已配对设备</span>
+            <button type="button" title="刷新设备" onClick={() => void state.refreshServers()}>
+              <IconRefresh size={14} />
+            </button>
+          </div>
+          {addHost}
+          {state.error && <div className="cclink-inline-notice error">{state.error}</div>}
+          <div className="cclink-server-list">
+            {state.servers.map((server) => (
+              <button
+                key={server.id}
+                type="button"
+                disabled={server.status !== 'online'}
+                onClick={() => setSelection(server.id)}
+              >
+                <span className={`cclink-status-dot ${server.status}`} />
+                <span>
+                  <strong>{server.name}</strong>
+                  <small>
+                    {server.hostname} · {server.status === 'online' ? '在线' : '离线'}
+                  </small>
+                </span>
+                <IconChevronRight size={13} />
+              </button>
+            ))}
+            {!state.error && state.servers.length === 0 && (
+              <div className="cclink-panel-state">暂无已配对设备</div>
+            )}
+          </div>
+        </>
       )}
-      <div className="cclink-server-list">
-        {state.servers.map((server) => (
-          <button
-            key={server.id}
-            type="button"
-            disabled={configuration || server.status !== 'online'}
-            onClick={() => setSelection(server.id)}
-          >
-            <span className={`cclink-status-dot ${server.status}`} />
-            <span>
-              <strong>{server.name}</strong>
-              <small>
-                {server.hostname} · {server.status === 'online' ? '在线' : '离线'}
-              </small>
-            </span>
-            <IconChevronRight size={13} />
-          </button>
-        ))}
-        {!state.error && state.servers.length === 0 && (
-          <div className="cclink-panel-state">暂无已配对设备</div>
-        )}
+    </div>
+  )
+}
+
+/** Account label without the cloud's placeholder nickname: the phone suffix, as the top bar shows. */
+export function cclinkAccountLabel(
+  user: { nickname?: string | null; phone?: string | null } | null | undefined,
+): string {
+  const suffix = user?.phone?.match(/\d{4}$/u)?.[0]
+  if (suffix) return `CCLink · 尾号 ${suffix}`
+  const nickname = user?.nickname?.trim()
+  return nickname && nickname !== 'User' ? nickname : 'CCLink 用户'
+}
+
+function CclinkAccountRow(): React.ReactElement {
+  const user = useCclinkStore((state) => state.session.user)
+  const realtime = useCclinkStore((state) => state.realtime)
+  const [confirm, setConfirm] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const logout = async (): Promise<void> => {
+    setLeaving(true)
+    setError(null)
+    try {
+      await useCclinkStore.getState().logout()
+    } catch {
+      setError('退出失败，请重试')
+      setLeaving(false)
+    }
+  }
+  return (
+    <div className="cclink-account-row">
+      <div>
+        <strong>{cclinkAccountLabel(user)}</strong>
+        <span>
+          {confirm
+            ? '将退出这台电脑上的 CCLink 账号，并断开当前远程连接和远程终端。'
+            : realtime.state === 'online'
+              ? '实时连接在线'
+              : realtime.error || realtime.state}
+        </span>
+        {error && <span role="alert">{error}</span>}
       </div>
+      {confirm ? (
+        <span>
+          <button type="button" disabled={leaving} onClick={() => setConfirm(false)}>
+            取消
+          </button>
+          <button type="button" disabled={leaving} onClick={() => void logout()}>
+            {leaving ? '正在退出…' : '确认退出'}
+          </button>
+        </span>
+      ) : (
+        <button type="button" onClick={() => setConfirm(true)}>
+          退出本机账号…
+        </button>
+      )}
     </div>
   )
 }

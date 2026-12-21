@@ -16,4 +16,6 @@ export const cclinkAgentHostIpcContracts = {
   }),
   checkForUpdate: bindNoArgsIpc(cclinkAgentHostIpc.checkForUpdate),
   restart: bindNoArgsIpc(cclinkAgentHostIpc.restart),
+  identify: bindNoArgsIpc(cclinkAgentHostIpc.identify),
+  resetPairing: bindNoArgsIpc(cclinkAgentHostIpc.resetPairing),
 } as const

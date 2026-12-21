@@ -27,6 +27,8 @@ export interface CclinkAgentHostStatus {
   lastCheckedAt: number | null
   updateError: string | null
   pairing: boolean
+  /** 本机 Agent 在云端的主机 ID（与已配对主机列表的 ID 相同）；未下载或未读到时为 null。 */
+  agentId: string | null
 }
 
 export interface CclinkAgentHostResult {
@@ -44,6 +46,10 @@ export interface CclinkAgentHostApiContract {
   checkForUpdate(): Promise<CclinkAgentHostResult>
   /** 立即重启 Agent；有已下载的新版时同时切换。会中断正在运行的远程任务。 */
   restart(): Promise<CclinkAgentHostResult>
+  /** 让本机 Agent 报告自己的主机 ID（一次云端 ping），用于在主机列表中标出“这台电脑”。 */
+  identify(): Promise<CclinkAgentHostStatus>
+  /** 清除本机 Agent 的身份、全部配对和会话；云端旧主机记录不会因此删除。 */
+  resetPairing(): Promise<CclinkAgentHostResult>
 }
 
 export const cclinkAgentHostIpc = {
@@ -53,4 +59,6 @@ export const cclinkAgentHostIpc = {
   pair: defineIpcCall<[setupCode: string], CclinkAgentHostResult>('cclink-agent-host:pair'),
   checkForUpdate: defineIpcCall<[], CclinkAgentHostResult>('cclink-agent-host:checkForUpdate'),
   restart: defineIpcCall<[], CclinkAgentHostResult>('cclink-agent-host:restart'),
+  identify: defineIpcCall<[], CclinkAgentHostStatus>('cclink-agent-host:identify'),
+  resetPairing: defineIpcCall<[], CclinkAgentHostResult>('cclink-agent-host:resetPairing'),
 } as const

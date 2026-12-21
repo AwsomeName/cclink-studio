@@ -6,7 +6,12 @@ import type {
   CclinkAgentHostResult,
   CclinkAgentHostStatus,
 } from '../../shared/ipc/cclink-agent-host'
-import { authorizationFailure, localAuthorization, pairingReceipt } from './cclink-agent-checks'
+import {
+  agentIdentity,
+  authorizationFailure,
+  localAuthorization,
+  pairingReceipt,
+} from './cclink-agent-checks'
 import {
   placeHostComponents,
   type AgentHostComponents,
@@ -66,6 +71,11 @@ export class CclinkAgentHostService {
   private lastCheckedAt: number | null = null
   private updateError: string | null = null
   private pairing = false
+  /** This computer's Agent id in the cloud; known only after the Agent reported it. */
+  private agentId: string | null = null
+  /** Bumped when the local identity may change, so an older report cannot be applied. */
+  private identityGeneration = 0
+  private identifying: Promise<void> | null = null
   private child: ChildProcess | null = null
   private startedAt = 0
   private lastMessageAt = 0
@@ -113,7 +123,62 @@ export class CclinkAgentHostService {
       lastCheckedAt: this.lastCheckedAt,
       updateError: this.updateError,
       pairing: this.pairing,
+      agentId: this.agentId,
     }
+  }
+
+  /**
+   * Learns which paired host is this computer from the Agent's own ping report (one cloud call);
+   * Studio never reads the Agent's files. Needs a downloaded Agent, not a running one.
+   */
+  async identify(): Promise<CclinkAgentHostStatus> {
+    this.identifying ??= this.readIdentity().finally(() => {
+      this.identifying = null
+    })
+    await this.identifying
+    return this.getStatus()
+  }
+
+  private async readIdentity(): Promise<void> {
+    const version = this.state.current
+    if (!this.deps.supported || this.disposed || !version) return
+    if (!(await this.deps.store.isInstalled(version))) return
+    // A pairing or reset during the ping makes its answer stale: ask once more.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const generation = this.identityGeneration
+      const result = await this.run(await this.target(version), ['ping', '--json'])
+      if (generation !== this.identityGeneration) continue
+      this.agentId = agentIdentity(result)
+      return
+    }
+  }
+
+  /**
+   * Clears this computer's Agent identity, pairings and sessions (`reset --yes`). Every device
+   * paired to it loses access; the old host record stays in the cloud until deleted there.
+   */
+  async resetPairing(): Promise<CclinkAgentHostResult> {
+    if (!this.deps.supported) return this.result('这台电脑的系统暂不支持')
+    return this.exclusive(async () => {
+      const version = this.state.current
+      if (!version || !(await this.deps.store.isInstalled(version)))
+        return this.result('这台电脑还没有下载 CCLink Agent，无需重置')
+      const running = await this.findRunning()
+      if (running && running.pid !== this.child?.pid)
+        return this.result(
+          running.command.includes(this.deps.root)
+            ? '上一次的 Agent 还在退出，请稍后再试'
+            : '这台电脑有另一份自行管理的 CCLink Agent 在运行，Studio 不会重置它',
+        )
+      await this.stopDaemon()
+      this.identityGeneration += 1
+      this.agentId = null
+      const reset = await this.run(await this.target(version), ['reset', '--yes'])
+      this.failures = 0
+      if (this.active()) await this.start()
+      else this.setPhase('disabled')
+      return this.result(reset.code === 0 ? null : '未能重置本机配对，请稍后重试')
+    })
   }
 
   async enable(): Promise<CclinkAgentHostResult> {
@@ -178,6 +243,9 @@ export class CclinkAgentHostService {
     const after = localAuthorization(await this.run(target, ['status', '--json']))
     if (after !== 'paired') return '未能核实新配对和有效凭证，请检查本机 Agent 状态。'
     this.failures = 0
+    // First-time pairing creates the identity; a re-pair keeps it. Either way, read it again.
+    this.identityGeneration += 1
+    void this.identify()
     if (!this.child) await this.start()
     if (!this.active() || !this.child) return this.detail ?? '未能启动 Agent，请检查连接状态。'
     return null
@@ -208,7 +276,8 @@ export class CclinkAgentHostService {
     const limit = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, QUIT_WAIT_MS)
     })
-    await Promise.race([this.stopDaemon(), limit])
+    // An identity check still running would otherwise write into the host folder after quit.
+    await Promise.race([Promise.all([this.stopDaemon(), this.identifying]), limit])
     clearTimeout(timer)
   }
 
@@ -292,6 +361,7 @@ export class CclinkAgentHostService {
           } else if (/^\[Presence\] online reason=\S+\s*$/.test(line)) {
             this.failures = 0
             this.setPhase('online', missing.length ? `不可用：${missing.join('、')}` : null)
+            if (!this.agentId) void this.identify()
           }
         }
       }
@@ -527,7 +597,7 @@ function pairingError(output: string): string {
   if (/could not save its local state|PAIR_LOCAL_COMMIT_FAILED/i.test(output))
     return '云端已受理，但本机未保存配对。请在发码设备核对新增主机，不要重复提交。'
   if (/no longer exists|AGENT_IDENTITY_REPAIR_REQUIRED|Delete the old server/.test(output))
-    return '这台电脑以前的配对已在云端失效。请先在手机 App 中删除旧的这台电脑，再清除本机配对后重试。'
+    return '这台电脑以前的配对已在云端失效。请先在手机 App 中删除旧的这台电脑，再在「管理 Agent」中重置本机配对后重试。'
   // Never relay Agent output to the renderer. It can include the submitted code.
   if (/AGENT_LIMIT|最多可绑定|主机数量已达/.test(output))
     return '发码账号的主机名额已满，请核对已配对设备。'

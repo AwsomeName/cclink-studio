@@ -21,12 +21,21 @@ export function localAuthorization({ code, output }: AgentCommandResult) {
   return count > 0 ? 'paired' : 'empty'
 }
 
+/**
+ * The cloud id of this computer's Agent, as its own `ping --json` reports it (also on a rejected
+ * ping). It is the same id the paired-host list shows, so it marks “这台电脑” there.
+ */
+export function agentIdentity({ output }: AgentCommandResult): string | null {
+  const id = report(output)?.agent_id
+  return typeof id === 'string' && /^[A-Za-z0-9_.:@-]{1,128}$/u.test(id) ? id : null
+}
+
 /** ping exits with 1 for both a cloud rejection and a network failure. */
 export function authorizationFailure({ code, output }: AgentCommandResult): string | null {
   const data = code === 1 ? report(output) : null
   if (data?.ok !== false) return null
   const recovery =
-    '重置本机 Agent 会清除所有本机配对和会话。确认后可执行 chatcc reset，再点“重试”并用新码配对。'
+    '可在「管理 Agent」中重置本机配对（会清除这台电脑的全部配对和会话），再用新码配对。'
   switch (data.code) {
     case 'TOKEN_EXPIRED':
       return '本机 Agent 续期凭证已过期。' + recovery

@@ -44,4 +44,8 @@ export function registerCclinkAgentHostIpc(
     service.checkForUpdate(),
   )
   registerTrustedIpcContract(cclinkAgentHostIpcContracts.restart, guard, () => service.restart())
+  registerTrustedIpcContract(cclinkAgentHostIpcContracts.identify, guard, () => service.identify())
+  registerTrustedIpcContract(cclinkAgentHostIpcContracts.resetPairing, guard, () =>
+    service.resetPairing(),
+  )
 }

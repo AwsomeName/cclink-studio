@@ -5,7 +5,7 @@ import { LocalCodexHostAccess } from './LocalCodexHostAccess'
 import { LocalCodexDesktop } from './LocalCodexDesktop'
 import { useEffect, useState } from 'react'
 import type { ComputeSlotNode } from '@shared/compute-slots'
-import { useEscapeDismiss } from '../../common/dismissable-layer'
+import { HostCard, type HostCardAction } from '../HostCard'
 import { NODE_STATUS } from './compute-slots-view'
 import { useRuntimeQuotaStore } from '../../../features/runtime-quota/runtime-quota-store'
 import { LocalCodexHostImportDialog } from '../../../features/runtime-quota/LocalCodexHostImportDialog'
@@ -133,7 +133,7 @@ export function CodexHostHostsPanel({
       )}
       {!board && !error && <p className="cs-muted">正在读取…</p>}
       {hosts.map((node) => (
-        <HostCard
+        <CodexHostCard
           key={node.nodeId}
           node={node}
           busy={busy.has(node.nodeId) || node.status === 'probing'}
@@ -219,7 +219,8 @@ export function CodexHostHostsPanel({
   )
 }
 
-function HostCard({
+/** Maps a CodexHost node into the shared host card. */
+function CodexHostCard({
   node,
   busy,
   detectedHere,
@@ -240,125 +241,55 @@ function HostCard({
   onUpdate: () => void
   onRemove: () => void
 }): React.ReactElement {
-  const [draft, setDraft] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
-  const [showDiagnostics, setShowDiagnostics] = useState(false)
   const status = busy ? NODE_STATUS.probing : NODE_STATUS[node.status]
   const broken = node.status === 'auth-failed' || node.status === 'unreachable'
-  const name = draft?.trim()
   const [address, ...hostname] = node.endpointSummary.split(' · ')
-  useEscapeDismiss(draft !== null, () => {
-    if (!saving) setDraft(null)
-  })
-
-  async function saveName(event: React.FormEvent): Promise<void> {
-    event.preventDefault()
-    if (!name || name === node.name || saving) return
-    setSaving(true)
-    try {
-      if (await onRename(name)) setDraft(null)
-    } finally {
-      setSaving(false)
-    }
-  }
-
+  const machineId = node.nodeId.startsWith('codexhost:')
+    ? node.nodeId.slice('codexhost:'.length)
+    : null
+  const extraActions: HostCardAction[] = []
+  if (node.thisMachine && node.status === 'auth-failed' && detectedHere)
+    extraActions.push({ label: '重新读取本机令牌', onClick: onImport })
+  if (node.capabilities.canUpdateAuth && !node.thisMachine)
+    extraActions.push({ label: '更新连接', onClick: onUpdate, primary: broken })
   return (
-    <section className="cs-node cs-host" aria-label={node.name}>
-      <header className="cs-node-head">
-        <div className="cs-node-title">
-          <strong>{node.name}</strong>
-          <span className={`cs-badge cs-source-${node.thisMachine ? 'local' : 'codexhost'}`}>
-            {detectedHere ? '本机' : node.thisMachine ? '本机回环' : '远程'}
-          </span>
-          <span className={`cs-pill cs-${status.tone}`}>{status.label}</span>
-        </div>
-        {draft === null && (
-          <div className="cs-actions">
-            {node.nodeId.startsWith('codexhost:') && (
-              <button
-                className="cs-primary"
-                disabled={!node.online || busy}
-                onClick={() => {
-                  useAppPageStore.getState().showWorkbench()
-                  useWorkspaceOpenStore
-                    .getState()
-                    .show('codexhost', { initialMachineId: node.nodeId.slice('codexhost:'.length) })
-                }}
-              >
-                打开远程项目
-              </button>
-            )}
-            {node.capabilities.canRename && (
-              <button onClick={() => setDraft(node.name)}>重命名</button>
-            )}
-            {busy ? (
-              <button onClick={onCancel}>取消检查</button>
-            ) : (
-              <button onClick={onCheck}>检查连接</button>
-            )}
-            {node.thisMachine && node.status === 'auth-failed' && detectedHere && (
-              <button onClick={onImport}>重新读取本机令牌</button>
-            )}
-            {node.capabilities.canUpdateAuth && !node.thisMachine && (
-              <button className={broken ? 'cs-primary' : undefined} onClick={onUpdate}>
-                更新连接
-              </button>
-            )}
-            {node.capabilities.canRemove && <button onClick={onRemove}>移除</button>}
-          </div>
-        )}
-      </header>
-      <div className="cs-muted cs-small">
-        连接地址　{address}
-        {hostname.length > 0 && `　·　主机名　${hostname.join(' · ')}`}
-        {node.sourceVersion && `　·　CodexHost v${node.sourceVersion}`}
-      </div>
-      {draft !== null && (
-        <form className="cs-actions cs-rename" onSubmit={saveName}>
-          <input
-            aria-label="主机名称"
-            autoFocus
-            maxLength={64}
-            value={draft}
-            disabled={saving}
-            onFocus={(event) => event.currentTarget.select()}
-            onChange={(event) => setDraft(event.currentTarget.value)}
-          />
-          <button
-            className="cs-primary"
-            type="submit"
-            disabled={saving || !name || name === node.name}
-          >
-            {saving ? '保存中…' : '保存'}
-          </button>
-          <button type="button" disabled={saving} onClick={() => setDraft(null)}>
-            取消
-          </button>
-          <span className="cs-muted cs-small">只修改本机 Studio 中的显示名称。</span>
-        </form>
-      )}
-      {node.detail && (
-        <p className={`cs-node-detail cs-${node.online ? 'warn' : 'bad'}`}>{node.detail}</p>
-      )}
-      {node.diagnostics.length > 0 && (
-        <button
-          className="cs-link"
-          aria-expanded={showDiagnostics}
-          onClick={() => setShowDiagnostics(!showDiagnostics)}
-        >
-          {showDiagnostics ? '收起诊断' : '查看诊断'}
-        </button>
-      )}
-      {showDiagnostics && node.diagnostics.length > 0 && (
-        <ul className="cs-diagnostics">
-          {node.diagnostics.map((entry, index) => (
-            <li key={index}>
-              {entry.step} · {entry.errorCode ?? 'OK'}
-              {entry.detail ? ` · ${entry.detail}` : ''}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+    <HostCard
+      name={node.name}
+      tags={[
+        {
+          label: detectedHere ? '本机' : node.thisMachine ? '本机回环' : '远程',
+          className: `cs-source-${node.thisMachine ? 'local' : 'codexhost'}`,
+        },
+      ]}
+      status={status}
+      summary={[
+        `连接地址　${address}`,
+        hostname.length > 0 ? `主机名　${hostname.join(' · ')}` : '',
+        node.sourceVersion ? `CodexHost v${node.sourceVersion}` : '',
+      ]
+        .filter(Boolean)
+        .join('　·　')}
+      open={
+        machineId
+          ? {
+              disabled: !node.online,
+              onOpen: () => {
+                useAppPageStore.getState().showWorkbench()
+                useWorkspaceOpenStore.getState().show('codexhost', { initialMachineId: machineId })
+              },
+            }
+          : undefined
+      }
+      busy={busy}
+      onCheck={onCheck}
+      onCancel={onCancel}
+      rename={
+        node.capabilities.canRename ? { onRename, hint: '只修改本机 Studio 中的显示名称。' } : null
+      }
+      extraActions={extraActions}
+      remove={node.capabilities.canRemove ? { onRemove } : null}
+      detail={node.detail ? { text: node.detail, bad: !node.online } : null}
+      diagnostics={node.diagnostics}
+    />
   )
 }

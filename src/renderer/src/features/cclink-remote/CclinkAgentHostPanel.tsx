@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import type {
   CclinkAgentHostPhase,
   CclinkAgentHostResult,
   CclinkAgentHostStatus,
 } from '@shared/ipc/cclink-agent-host'
 import { Toggle } from '../../components/common/Toggle'
+import { useAgentHostStatus, useAgentHostStatusStore } from './cclink-agent-host-status'
+import { idSuffix } from './CclinkHostList'
 
 const PHASE_LABEL: Record<CclinkAgentHostPhase, string> = {
   disabled: '未开启',
@@ -17,32 +19,23 @@ const PHASE_LABEL: Record<CclinkAgentHostPhase, string> = {
   failed: '没有启动成功',
 }
 
-type Action = 'enable' | 'disable' | 'pair' | 'update' | 'restart'
+type Action = 'enable' | 'disable' | 'pair' | 'update' | 'restart' | 'reset'
 
 /** 设置 → 远程设备与主机 → 允许远程访问这台电脑（ADR 0059）。 */
 export function CclinkAgentHostPanel(): React.ReactElement | null {
   const api = window.cclinkStudio.cclinkAgentHost
-  const [status, setStatus] = useState<CclinkAgentHostStatus | null>(null)
+  const status = useAgentHostStatus()
+  const setStatus = (next: CclinkAgentHostStatus): void =>
+    useAgentHostStatusStore.getState().set(next)
   const [busy, setBusy] = useState<Action | null>(null)
   const [pairing, setPairing] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const [resetUnderstood, setResetUnderstood] = useState(false)
   const [setupCode, setSetupCode] = useState('')
   const [notice, setNotice] = useState<{ error: boolean; text: string; paired?: boolean } | null>(
     null,
   )
-
-  const refresh = useCallback(() => {
-    void api
-      .getStatus()
-      .then(setStatus)
-      .catch(() => undefined)
-  }, [api])
-
-  useEffect(() => {
-    refresh()
-    const timer = setInterval(refresh, 1_500)
-    return () => clearInterval(timer)
-  }, [refresh])
 
   const run = async (
     action: Action,
@@ -122,15 +115,6 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
             {pairing ? '收起' : '输入配对码'}
           </button>
         )}
-        {!status.enabled && !confirming && (
-          <button
-            className="settings-secondary-btn"
-            disabled={busy !== null}
-            onClick={() => setConfirming(true)}
-          >
-            开启托管
-          </button>
-        )}
         {status.enabled && ['waiting', 'conflict', 'failed'].includes(status.phase) && (
           <button
             className="settings-secondary-btn"
@@ -208,7 +192,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
         </form>
       )}
 
-      {status.enabled && (
+      {(status.enabled || status.version) && (
         <details>
           <summary>管理 Agent</summary>
           <div className="settings-row">
@@ -252,6 +236,69 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
               </button>
             </div>
           </div>
+          <div className="settings-row">
+            <div className="settings-label">
+              <span>本机配对</span>
+              <span className="settings-description">
+                {status.agentId
+                  ? `本机 Agent ID ${idSuffix(status.agentId)}，在 CCLink 主机列表中显示为「这台电脑」。`
+                  : '尚未读到本机 Agent ID。'}
+              </span>
+            </div>
+            <div className="settings-input-group">
+              <button
+                className="settings-secondary-btn"
+                disabled={busy !== null || resetting}
+                onClick={() => {
+                  setResetUnderstood(false)
+                  setResetting(true)
+                }}
+              >
+                重置本机配对…
+              </button>
+            </div>
+          </div>
+          {resetting && (
+            <div className="settings-row" role="alertdialog" aria-label="确认重置本机配对">
+              <div className="settings-label">
+                <span>重置后无法恢复</span>
+                <span className="settings-description">
+                  将清除这台电脑上 CCLink Agent
+                  的身份、全部配对和会话，所有已配对的电脑和手机都将无法再访问这台电脑，需要重新输入配对码。云端的旧主机记录不会因此删除，请在
+                  CCLink 手机 App 中删除。
+                </span>
+                <label className="settings-description">
+                  <input
+                    type="checkbox"
+                    checked={resetUnderstood}
+                    onChange={(event) => setResetUnderstood(event.target.checked)}
+                  />{' '}
+                  我已了解，所有设备都需要重新配对
+                </label>
+              </div>
+              <div className="settings-input-group">
+                <button
+                  className="settings-secondary-btn"
+                  disabled={busy === 'reset'}
+                  onClick={() => setResetting(false)}
+                >
+                  取消
+                </button>
+                <button
+                  className="settings-secondary-btn"
+                  disabled={!resetUnderstood || busy !== null}
+                  onClick={() =>
+                    void run('reset', api.resetPairing, () => {
+                      setResetting(false)
+                      return '已重置本机配对。开启远程访问后可用新码重新配对。'
+                    })
+                  }
+                >
+                  {busy === 'reset' ? '正在重置…' : '确认重置'}
+                </button>
+              </div>
+            </div>
+          )}
         </details>
       )}
       {notice && (!notice.paired || status.phase === 'online') && (
