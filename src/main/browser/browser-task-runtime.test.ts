@@ -144,6 +144,62 @@ describe('BrowserTaskRuntime', () => {
     expect(runtime.getActiveTaskForConversation('conversation-a', '/workspace-b')).toBeNull()
   })
 
+  it('does not preempt a different project with the same conversation id, tab or account', () => {
+    const { runtime } = createRuntime()
+    const correlation = {
+      workspaceKey: '/a',
+      conversationId: 'copied',
+      agentRunId: 'run',
+      agentSessionRef: null,
+      profileId: 'profile',
+      accountId: 'account',
+    }
+    const a = runtime.startTask({ tabId: 'a', goal: 'A', correlation })
+    for (const tabId of ['a', 'b']) {
+      expect(() =>
+        runtime.startTask({
+          tabId,
+          goal: 'B',
+          correlation: { ...correlation, workspaceKey: '/b' },
+        }),
+      ).toThrow('工作空间')
+      expect(runtime.getActiveTaskForTab('a')?.id).toBe(a.id)
+    }
+  })
+
+  it('requires a workspace when identical conversation and run ids have multiple owners', () => {
+    const { runtime } = createRuntime()
+    const tasks = ['/a', '/b', null].map((workspaceKey, i) =>
+      runtime.startTask({
+        tabId: String(i),
+        goal: 'inspect',
+        correlation: {
+          conversationId: 'same',
+          workspaceKey,
+          agentRunId: 'same',
+          agentSessionRef: null,
+          profileId: null,
+        },
+      }),
+    )
+    expect(() =>
+      runtime.startTask({
+        tabId: 'child',
+        goal: 'new tab',
+        sourceTaskId: tasks[0].id,
+        correlation: tasks[1].correlation,
+      }),
+    ).toThrow('工作空间')
+    expect(runtime.getActiveTaskForTab('child')).toBeNull()
+    expect(runtime.getActiveTaskForConversation('same')).toBeNull()
+    expect(runtime.getTaskForAgentRun('same', 'same')).toBeNull()
+    for (const task of tasks) {
+      const key = task.correlation!.workspaceKey
+      expect(runtime.getActiveTaskForConversation('same', key)?.id).toEqual(task.id)
+      expect(runtime.getTaskForAgentRun('same', 'same', key)?.id).toEqual(task.id)
+    }
+  })
+
   it('redacts sensitive browser action params', () => {
     expect(
       summarizeBrowserActionParams('fill', {

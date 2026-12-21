@@ -24,7 +24,7 @@ export function registerFsIpc(
   const handle = <Args extends unknown[], Result>(
     contract: IpcInvokeContract<Args, Result>,
     handler: (event: IpcMainInvokeEvent, ...args: Args) => Result | Promise<Result>,
-    externalSave?: true,
+    externalTab?: (...args: Args) => string | undefined,
   ): void =>
     registerTrustedIpcContract(contract, trustedRendererGuard, (event, ...args) => {
       const generation = trustedRendererGuard.workspaceActivation?.().generation
@@ -32,6 +32,9 @@ export function registerFsIpc(
         if (generation !== trustedRendererGuard.workspaceActivation?.().generation)
           throw Error('工作空间已变化，请重新确认文件操作')
       }
+      const tabId = externalTab?.(...args)
+      const externalSave =
+        tabId && generation !== undefined ? JSON.stringify([generation, tabId]) : undefined
       return fs.withAccess({ rendererId: event.sender.id, assertCurrent, externalSave }, () =>
         handler(event, ...args),
       )
@@ -138,20 +141,20 @@ export function registerFsIpc(
   })
 
   // 写入文件
-  // ADR 0082: user-started saves may target a file outside projects after the user confirms.
-  handle(
-    fsIpc.writeFile,
-    async (_event, filePath, content) => {
-      await fs.writeFile(filePath, content)
-    },
-    true,
-  )
+  // A stale project write must never turn into a prompt to edit an external file.
+  handle(fsIpc.writeFile, async (_event, filePath, content) => {
+    await fs.writeFile(filePath, content)
+  })
 
   handle(fsIpc.createFile, async (_event, filePath) => {
     await fs.createFile(filePath)
   })
 
-  handle(fsIpc.saveTextDocument, async (_event, input) => fs.saveTextDocument(input), true)
+  handle(
+    fsIpc.saveTextDocument,
+    async (_event, input) => fs.saveTextDocument(input),
+    (input) => input.externalTabId,
+  )
 
   handle(fsIpc.importDocumentAsset, async (_event, documentPath, sourcePath) => {
     return fs.importDocumentAsset(documentPath, sourcePath)

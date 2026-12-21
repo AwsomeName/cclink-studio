@@ -96,6 +96,7 @@ export const fsCommitFileRelocationSchema = z
 
 export const fsSaveTextDocumentSchema = z
   .object({
+    externalTabId: z.string().trim().min(1).max(512).optional(),
     filePath: fsPathSchema,
     content: fsTextContentSchema,
     expectedHash: z

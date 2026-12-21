@@ -20,6 +20,7 @@ describe('BrowserManager Session downloads', () => {
         status: 'running',
         correlation: { workspaceKey: '/task-space' },
       }),
+      getTaskOutputOrigin: vi.fn(() => 'task-origin'),
       addDownload: vi.fn(),
     }
     const electronSession = {
@@ -58,6 +59,7 @@ describe('BrowserManager Session downloads', () => {
       expect.objectContaining({
         trigger: 'agent',
         taskRunId: 'task-a',
+        taskOrigin: 'task-origin',
         workspaceKey: '/task-space',
         tabId: 'detached-tab',
         sourceUrl: 'https://example.com/file.txt',

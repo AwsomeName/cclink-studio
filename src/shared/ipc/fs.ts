@@ -270,6 +270,8 @@ export interface FsExtractZipResult {
 }
 
 export interface FsSaveTextDocumentInput {
+  /** Explicit external editor session. Never authorizes a write by itself. */
+  externalTabId?: string
   filePath: string
   content: string
   expectedHash?: string | null

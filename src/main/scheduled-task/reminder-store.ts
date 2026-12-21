@@ -377,6 +377,7 @@ export class ReminderStore {
       try {
         if (cmd.action === 'viewing') {
           this.notifications.viewing = cmd.ids
+          this.notifications.viewingWorkspace = cmd.workspaceKey
           return { ok: true, items: [], projects: [], issues: [] }
         }
         if (cmd.action === 'editing') {

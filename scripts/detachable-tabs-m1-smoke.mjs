@@ -510,7 +510,17 @@ try {
   await check(
     'return while main is in workspace B, then restore the Tab only in workspace A',
     async () => {
-      await auxiliaryPage.getByRole('button', { name: '送回主窗口' }).click()
+      // Returning the tab closes the sender. It can disappear before Playwright
+      // acknowledges the click. Still verify placement, runtime and both workspaces below.
+      try {
+        await auxiliaryPage.getByRole('button', { name: '送回主窗口' }).click()
+      } catch (error) {
+        if (
+          !auxiliaryPage.isClosed() ||
+          !String(error).includes('Target page, context or browser has been closed')
+        )
+          throw error
+      }
       if (!auxiliaryPage.isClosed()) await auxiliaryPage.waitForEvent('close', { timeout: 10000 })
       await mainPage.waitForFunction(
         async (id) => {

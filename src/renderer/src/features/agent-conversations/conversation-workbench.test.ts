@@ -99,6 +99,9 @@ describe('conversation workbench view', () => {
     expect(dataTransfer.effectAllowed).toBe('copy')
     expect(hasConversationDragData(dataTransfer)).toBe(true)
     expect(readConversationDragData(dataTransfer)).toBe('thread-1')
+    useWorkspaceStore.getState().commitActiveWorkspace(localWorkspaceRef('/other'))
+    useWorkspaceStore.getState().commitActiveWorkspace(workspaceRef)
+    expect(readConversationDragData(dataTransfer)).toBeNull()
   })
 
   it('opens a remote session in one deduplicated Workbench Tab', () => {
@@ -134,6 +137,10 @@ describe('conversation workbench view', () => {
       workspaceRef: remoteRef,
       remoteConversation: { sessionId: 'remote-1' },
     })
+    const rebound = { ...remoteRef, path: '/rebound' }
+    useWorkspaceStore.getState().commitActiveWorkspace(rebound)
+    expect(openRemoteConversationInWorkbench('remote-1', remoteRef)).toBe(false)
+    expect(openRemoteConversationInWorkbench('remote-1', rebound)).toBe(false)
   })
 
   it('writes and validates a workspace-scoped remote conversation drag payload', () => {
@@ -153,6 +160,7 @@ describe('conversation workbench view', () => {
       getData: (type: string) => payload.get(type) ?? '',
     } as unknown as DataTransfer
 
+    useWorkspaceStore.getState().commitActiveWorkspace(remoteRef)
     writeRemoteConversationDragData(dataTransfer, 'remote-1', remoteRef)
 
     expect(dataTransfer.effectAllowed).toBe('copy')
@@ -161,5 +169,7 @@ describe('conversation workbench view', () => {
       sessionId: 'remote-1',
       workspaceKey: 'cclink://agent-1/workspace-1',
     })
+    useWorkspaceStore.setState({ activeWorkspaceRef: { ...remoteRef, path: '/rebound' } })
+    expect(readRemoteConversationDragData(dataTransfer)).toBeNull()
   })
 })

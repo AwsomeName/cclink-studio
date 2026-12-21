@@ -375,6 +375,17 @@ describe('preload event payload parsers', () => {
     const sessions = { type: 'sessions' as const, serverId: 'server-1', sessions: [session] }
 
     expect(parseCclinkRealtimeEvent(conversation)).toBe(conversation)
+    const ref = {
+      kind: 'remote',
+      transport: 'cclink',
+      endpointId: session.serverId,
+      workspaceId: session.workspaceId,
+      path: session.workspacePath,
+    }
+    const scoped = { ...conversation, ref }
+    expect(parseCclinkRealtimeEvent(scoped)).toBe(scoped)
+    expect(parseCclinkRealtimeEvent({ ...scoped, serverId: 'different' })).toBeNull()
+    expect(parseCclinkRealtimeEvent({ ...scoped, ref: { ...ref, path: '' } })).toBeNull()
     expect(parseCclinkRealtimeEvent(sessions)).toBe(sessions)
     expect(parseCclinkRealtimeEvent({ ...conversation, message: {} })).toBeNull()
     expect(

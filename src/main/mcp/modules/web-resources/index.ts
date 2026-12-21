@@ -169,8 +169,10 @@ export class WebResourceToolModule implements ToolModule {
     // receives tools. Models may still defensively call web_account_open. Make that call
     // idempotent for the exact current run; cancelling it here would destroy the binding
     // and leave a resumed Attempt with an Agent but no usable BrowserTask.
+    const workspaceKey = context.trustedWorkspace.workspaceKey
     const currentTask = this.execution.browserTaskRuntime.getActiveTaskForConversation(
       context.conversationId,
+      workspaceKey,
     )
     if (
       affairId &&
@@ -200,7 +202,7 @@ export class WebResourceToolModule implements ToolModule {
     const runtime = this.execution.browserTaskRuntime
     const assertCurrent = () => {
       context.abortSignal?.throwIfAborted()
-      const task = runtime.getActiveTaskForConversation(context.conversationId!)
+      const task = runtime.getActiveTaskForConversation(context.conversationId!, workspaceKey)
       if (
         task?.id !== currentTask?.id ||
         (task &&
@@ -211,7 +213,7 @@ export class WebResourceToolModule implements ToolModule {
       )
         throw new Error('网页任务已暂停、变化或绑定特定页面，未替换目标')
       const previous = context.agentRunId
-        ? runtime.getTaskForAgentRun?.(context.conversationId!, context.agentRunId)
+        ? runtime.getTaskForAgentRun?.(context.conversationId!, context.agentRunId, workspaceKey)
         : null
       if (previous?.status === 'cancelled' || previous?.status === 'failed')
         throw new Error('本轮浏览器任务已中断，请重新发起任务')

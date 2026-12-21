@@ -46,7 +46,7 @@ export interface CclinkApiContract {
   listSessions(ref: RemoteWorkspaceRef): Promise<CclinkRemoteSession[]>
   createSession(input: { ref: RemoteWorkspaceRef; name?: string }): Promise<CclinkRemoteSession>
   setSessionArchived(input: { sessionId: string; archived: boolean }): Promise<CclinkRemoteSession>
-  listMessages(sessionId: string): Promise<CclinkRemoteMessage[]>
+  listMessages(sessionId: string, ref: RemoteWorkspaceRef): Promise<CclinkRemoteMessage[]>
   sendAgentMessage(input: {
     ref: RemoteWorkspaceRef
     sessionId: string
@@ -93,6 +93,7 @@ export interface CclinkApiContract {
 }
 
 export interface CclinkRealtimeEvent {
+  ref?: RemoteWorkspaceRef
   type: 'conversation' | 'sessions' | 'server' | 'permission'
   serverId: string
   sessionId?: string
@@ -162,6 +163,19 @@ export function parseCclinkRealtimeEvent(value: unknown): CclinkRealtimeEvent | 
     (typeof value.phase !== 'string' || !REALTIME_EVENT_PHASES.has(value.phase as never))
   ) {
     return null
+  }
+  if (value.ref !== undefined) {
+    const ref = value.ref
+    if (
+      value.type !== 'conversation' ||
+      !isEventRecord(ref) ||
+      ref.kind !== 'remote' ||
+      ref.transport !== 'cclink' ||
+      ref.endpointId !== value.serverId ||
+      !isBoundedIpcEventString(ref.workspaceId, 512) ||
+      !isBoundedIpcEventString(ref.path, 4096)
+    )
+      return null
   }
   if (value.message !== undefined && !isCclinkRemoteMessage(value.message)) return null
   if (
@@ -366,7 +380,9 @@ export const cclinkIpc = {
     [input: { sessionId: string; archived: boolean }],
     CclinkRemoteSession
   >('cclink:setSessionArchived'),
-  listMessages: defineIpcCall<[sessionId: string], CclinkRemoteMessage[]>('cclink:listMessages'),
+  listMessages: defineIpcCall<[sessionId: string, ref: RemoteWorkspaceRef], CclinkRemoteMessage[]>(
+    'cclink:listMessages',
+  ),
   sendAgentMessage: defineIpcCall<
     [
       input: {

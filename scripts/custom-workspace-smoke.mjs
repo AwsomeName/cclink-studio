@@ -1,6 +1,7 @@
 // Isolated real Electron. No GitHub writes. --codex sends test source to the installed CLI.
 import { cp, symlink, mkdtemp, mkdir, realpath, rm, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { createServer } from 'node:http'
 import { tmpdir, homedir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { makeHome } from './diary-acceptance-lib.mjs'
@@ -249,6 +250,68 @@ try {
     { code: 'ENOENT' },
   )
   assert.deepEqual(await activation(), beforeCancel)
+  // Check the native browser and PTY behind the same cancelled activation,
+  // while the original guest form is still dirty.
+  const host = createServer((_request, res) => res.end('<title>cancelled-A</title>'))
+  await new Promise((ok, fail) => host.once('error', fail).listen(0, '127.0.0.1', ok))
+  const url = 'http://127.0.0.1:' + host.address().port + '/cancelled-A'
+  const id = 'cancel-check'
+  try {
+    await page.evaluate(
+      async ({ root, generation, url, id }) => {
+        const { browser, terminal } = window.cclinkStudio
+        await browser.createView(id, undefined, { workspaceKey: root, generation, profileId: null })
+        await browser.navigate(id, url)
+        const result = await terminal.startPty({
+          terminalSessionId: id,
+          runtime: {
+            location: 'local',
+            transport: 'local',
+            backend: 'local-shell',
+            workspaceRef: { kind: 'local', path: root },
+            cwd: root,
+            shell: '/bin/sh',
+          },
+        })
+        if (!result.success) throw Error(result.error)
+        const write = await terminal.writePty({
+          terminalSessionId: id,
+          data: 'pwd -P > .cancel-pwd\r',
+        })
+        if (!write.success) throw Error(write.error)
+      },
+      { root: space, generation: beforeCancel.generation, url, id },
+    )
+    for (let n = 0; n < 80; n++) {
+      const loaded = await s.app.evaluate(
+        ({ webContents }, url) =>
+          webContents
+            .getAllWebContents()
+            .some((w) => w.getURL() === url && w.getTitle() === 'cancelled-A'),
+        url,
+      )
+      const pwd = await readFile(join(space, '.cancel-pwd'), 'utf8').catch(() => null)
+      if (loaded && pwd?.trim() === space) break
+      if (n === 79) throw Error(JSON.stringify({ loaded, pwd }))
+      await page.waitForTimeout(100)
+    }
+    assert.deepEqual(await activation(), beforeCancel)
+    assert.equal(await guest("document.querySelector('#keep-draft').value"), 'DRAFT-A')
+    await assert.rejects(
+      readFile(join(s.home, 'CCLink Studio', '自定义空间', '实验室', '.cancel-pwd')),
+      { code: 'ENOENT' },
+    )
+    console.log('PASS real browser and pwd stay in A after cancellation')
+  } finally {
+    await page
+      .evaluate(async (id) => {
+        const { browser, terminal } = window.cclinkStudio
+        await Promise.allSettled([browser.destroyView(id), terminal.terminatePty(id)])
+      }, id)
+      .catch(() => {})
+    host.closeAllConnections()
+    await new Promise((ok) => host.close(ok))
+  }
   await guest("document.querySelector('#finish').click()")
   console.log('PASS return to editing preserves live form, generation, file and Git target')
   await click('个性化设置')

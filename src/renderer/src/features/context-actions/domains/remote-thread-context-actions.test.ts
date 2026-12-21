@@ -40,8 +40,7 @@ function context(): CommandContext {
       kind: 'remote-thread',
       workspaceKey: workspaceRefKey(workspaceRef)!,
       sessionId: 'remote-1',
-      endpointId: workspaceRef.endpointId,
-      workspaceId: workspaceRef.workspaceId,
+      ref: workspaceRef,
     },
   }
 }
@@ -220,6 +219,14 @@ describe('remote thread context actions', () => {
           remoteConversation: { sessionId: 'remote-1' },
         },
         {
+          id: 'rebound-project',
+          type: 'remote-conversation',
+          title: '同编号新目录',
+          icon: '☁️',
+          workspaceRef: { ...workspaceRef, path: '/other' },
+          remoteConversation: { sessionId: 'remote-1' },
+        },
+        {
           id: 'remote-tab',
           type: 'remote-conversation',
           title: '远程会话',
@@ -237,7 +244,10 @@ describe('remote thread context actions', () => {
     await command.action(context())
 
     expect(setSessionArchived).toHaveBeenCalledWith('remote-1', true)
-    expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual(['other-project'])
+    expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual([
+      'other-project',
+      'rebound-project',
+    ])
   })
 
   it('requires a fresh confirmation when a remote session changes during the delete dialog', async () => {

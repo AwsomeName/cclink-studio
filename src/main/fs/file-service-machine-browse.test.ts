@@ -164,8 +164,8 @@ describe('ADR 0082 machine browsing', () => {
     ).rejects.toThrow('OUTSIDE_WORKSPACE')
     expect(confirm).not.toHaveBeenCalled()
 
-    const save = (content: string) =>
-      files.withAccess({ rendererId: 7, externalSave: true }, () =>
+    const save = (content: string, externalSave = 'activation-1/tab-1') =>
+      files.withAccess({ rendererId: 7, externalSave }, () =>
         files.saveTextDocument({ filePath: note, content, force: true }),
       )
     await save('# first')
@@ -176,13 +176,16 @@ describe('ADR 0082 machine browsing', () => {
     files.releaseExternalWrite(7, note)
     await save('# third')
     expect(confirm).toHaveBeenCalledTimes(2)
+    await save('# different tab', 'activation-1/tab-2')
+    await save('# switched', 'activation-2/tab-2')
+    expect(confirm).toHaveBeenCalledTimes(4)
   })
 
   it('writes nothing when the user cancels, and never writes Studio data', async () => {
     const note = join(outside, 'note.md')
     const files = service(async () => false)
     await expect(
-      files.withAccess({ rendererId: 7, externalSave: true }, () =>
+      files.withAccess({ rendererId: 7, externalSave: 'activation-1/tab-1' }, () =>
         files.saveTextDocument({ filePath: note, content: 'x', force: true }),
       ),
     ).rejects.toThrow('USER_CANCELLED')
@@ -190,7 +193,7 @@ describe('ADR 0082 machine browsing', () => {
 
     const allowAll = service(async () => 'session')
     await expect(
-      allowAll.withAccess({ rendererId: 7, externalSave: true }, () =>
+      allowAll.withAccess({ rendererId: 7, externalSave: 'activation-1/tab-1' }, () =>
         allowAll.saveTextDocument({
           filePath: join(studioData, 'session.json'),
           content: '{}',
@@ -211,7 +214,7 @@ describe('ADR 0082 machine browsing', () => {
       now: () => now,
     })
     const save = () =>
-      files.withAccess({ rendererId: 7, externalSave: true }, () =>
+      files.withAccess({ rendererId: 7, externalSave: 'activation-1/tab-1' }, () =>
         files.saveTextDocument({ filePath: note, content: 'y', force: true }),
       )
     await save()

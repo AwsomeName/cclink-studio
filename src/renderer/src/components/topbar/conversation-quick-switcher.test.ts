@@ -126,7 +126,7 @@ describe('conversation quick switcher', () => {
         {
           id: 'other-workspace',
           name: '不应出现',
-          workspaceId: 'workspace-2',
+          workspaceId: 'workspace-1',
           workspacePath: '/srv/other',
           serverId: 'agent-1',
           status: 'idle',
@@ -137,8 +137,13 @@ describe('conversation quick switcher', () => {
         },
       ],
       selectedSessionId: 'remote-1',
-      endpointId: 'agent-1',
-      workspaceId: 'workspace-1',
+      ref: {
+        kind: 'remote',
+        transport: 'cclink',
+        endpointId: 'agent-1',
+        workspaceId: 'workspace-1',
+        path: '/srv/project',
+      },
     })
 
     expect(items).toEqual([
@@ -181,8 +186,13 @@ describe('conversation quick switcher', () => {
         },
       ],
       selectedSessionId: 'older',
-      endpointId: 'agent-1',
-      workspaceId: 'workspace-1',
+      ref: {
+        kind: 'remote',
+        transport: 'cclink',
+        endpointId: 'agent-1',
+        workspaceId: 'workspace-1',
+        path: '/srv/project',
+      },
     })
 
     expect(items.map((item) => item.id)).toEqual(['newer', 'older'])

@@ -2,7 +2,10 @@ import { askAi } from './diary-ai'
 import { closeProjectView } from './close-project'
 import { openReminderWorkspace } from '../reminders/reminder-navigation'
 import { visitConversation } from '../agent-conversations/visit-conversation'
-import { startProjectConversation } from '../agent-conversations/project-conversations'
+import {
+  createProjectConversation,
+  startProjectConversation,
+} from '../agent-conversations/project-conversations'
 import { createShellContextCommands } from '../context-actions/domains/shell-context-actions'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -30,6 +33,8 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import { openResearchBoard, returnFromResearchBoard } from '../project-hub/navigation'
 import { ensureHubConversation } from '../project-hub/HubAgent'
 import { openPersonalSpace, useFixedSpacesStore } from './fixed-spaces-store'
+import { beginLocalWorkspaceOpen, cloneAndOpenWorkspace } from './local-workspace-open'
+import { useWorkspaceOpenStore } from './workspace-open-store'
 import { openWorkspaceRef, pickLocalWorkspace } from './workspace-open-controller'
 
 function snapshot(
@@ -271,6 +276,54 @@ describe('workspace-open-controller', () => {
     await expect(pending).rejects.toThrow(/切换/)
     expect(window.cclinkStudio.terminal.recordLifecycleEvent).not.toHaveBeenCalled()
     expect(useTabStore.getState().tabs.some((t) => t.type === 'terminal')).toBe(false)
+  })
+
+  it('checks the conversation again after awaiting a source lookup', async () => {
+    const api = window.cclinkStudio.workspaceState
+    const path = '/workspace/hub'
+    api.resolveFixedSpace = vi.fn(async () => ({ success: true, workspacePath: path }))
+    const fixed = {
+      ...(await api.ensurePersonalSpace()),
+      hub: { workspacePath: path, projectId: 'hub-id' },
+      hubDirectory: '/source',
+    }
+    api.getFixedSpaces = vi.fn(async () => fixed)
+    await openResearchBoard()
+    useAppPageStore.setState({ hubSource: '/source' })
+    const ref = useWorkspaceStore.getState().activeWorkspaceRef
+    const first = startProjectConversation(ref, undefined, 'first')
+    const second = startProjectConversation(ref, undefined, 'second')
+    const visiting = visitConversation(first, { workspaceKey: path })
+    useAgentStore.setState(({ conversations }) => ({
+      conversations: {
+        ...conversations,
+        [first]: { ...conversations[first], createdAt: conversations[first].createdAt + 1 },
+      },
+    }))
+    await expect(visiting).rejects.toThrow(/来源会话/)
+    expect(useAgentStore.getState().selectedHubConversationId).toBe(second)
+  })
+
+  it('returns to the original project only for a matching, live notification', async () => {
+    await openWorkspaceRef(localRef)
+    const id = createProjectConversation(localRef, undefined, undefined, 'draft A')
+    const run = {
+      conversationId: id,
+      runId: 'notice-run',
+      workspaceKey: workspaceRefKey(localRef),
+      startedAt: Date.now(),
+      updatedAt: Date.now(),
+    }
+    const store = useAgentStore.getState()
+    store.applyRuntimeRunStatus({ ...run, status: 'running', completedAt: null })
+    store.applyRuntimeRunStatus({ ...run, status: 'succeeded', completedAt: Date.now() })
+    const other = localWorkspaceRef('/workspace/other')
+    await openWorkspaceRef(other)
+    await expect(visitConversation(id, { ...run, runId: 'old' })).rejects.toThrow(/来源会话/)
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(other)
+    await visitConversation(id, run)
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(localRef)
+    expect(useTabStore.getState().getActiveTab()?.conversation?.sessionId).toBe(id)
   })
 
   it('rejects a notification for a different source without changing the selected Hub thread', async () => {
@@ -553,6 +606,69 @@ describe('workspace-open-controller', () => {
       agentPanelVisible: false,
       agentPanelModeSource: 'user',
     })
+  })
+
+  it.each([false, true])(
+    'late clone cannot replace the subsequent remote selection (sync=%s)',
+    async (projectSync) => {
+      let finish!: () => void
+      const transfer = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ success: true, snapshot: { workspacePath: '/clone' } })
+          }),
+      )
+      Object.assign(window.cclinkStudio, { git: { transfer } })
+      const pending = cloneAndOpenWorkspace({ action: 'clone', projectSync })
+      await openWorkspaceRef(remoteB, { confirmedRemote: true })
+      finish()
+      await expect(pending).rejects.toThrow('打开请求已失效')
+      expect(window.cclinkStudio.workspaceState.resolveLocalWorkspace).not.toHaveBeenCalled()
+      expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(remoteB)
+      expect(useFsStore.getState().workspacePath).toBeNull()
+    },
+  )
+
+  it('shares a single generation across resolution, activation and delayed home settings', async () => {
+    let finish!: () => void
+    const api = window.cclinkStudio.workspaceState
+    const response = new Promise((resolve) => {
+      finish = () => resolve({ workspacePath: '/created' })
+    })
+    const settings = vi.fn(() => response)
+    Object.assign(api, { getSettings: settings })
+    const request = beginLocalWorkspaceOpen()
+    const pending = request.open('/created', true)
+    await vi.waitFor(() => expect(settings).toHaveBeenCalled())
+    await openWorkspaceRef(remoteA, { confirmedRemote: true })
+    finish()
+    await expect(pending).rejects.toThrow()
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(remoteA)
+    expect(useWorkspaceStore.getState().settingsSnapshot).toBeNull()
+  })
+
+  it('invalidates pending local selection on dialog reopen, owner round trip and reselect', async () => {
+    const ui = useWorkspaceOpenStore.getState()
+    ui.show('create')
+    try {
+      const create = beginLocalWorkspaceOpen()
+      ui.close()
+      ui.show('create')
+      await expect(create.open('/created')).rejects.toThrow('打开请求已失效')
+      const generation = beginWorkspaceRuntimeTransition()
+      setWorkspaceStateOwnerKey('local:other')
+      setWorkspaceStateOwnerKey('local:owner')
+      await expect(openWorkspaceRef(localRef, { generation })).rejects.toThrow('工作空间已发生变化')
+      const stale = beginWorkspaceRuntimeTransition()
+      useFsStore.setState({ workspacePath: localRef.path })
+      await openWorkspaceRef(localRef)
+      await expect(
+        openWorkspaceRef({ kind: 'local', path: '/old' }, { generation: stale }),
+      ).rejects.toThrow('工作空间已发生变化')
+      expect(window.cclinkStudio.workspaceState.setActiveLocalWorkspace).not.toHaveBeenCalled()
+    } finally {
+      ui.close()
+    }
   })
 
   it('rejects an older remote discovery generation so only the later selection commits', async () => {

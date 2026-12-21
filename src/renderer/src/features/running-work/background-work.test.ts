@@ -156,6 +156,16 @@ describe('后台工作', () => {
     ])
   })
 
+  it('keeps the same failure visible in another project with identical conversation and run ids', () => {
+    const c = conversation('failed')
+    const at = (path: string) => ({
+      ...c,
+      runtime: { ...c.runtime, workspaceRef: { kind: 'local' as const, path } },
+    })
+    const ignored = classifyWork({ ...empty, conversations: [at('/a')] }).map((row) => row.failure!)
+    expect(classifyWork({ ...empty, conversations: [at('/b')] }, ignored)).toHaveLength(1)
+  })
+
   it('ignores only one occurrence per source, with a 200 entry limit', () => {
     const input = {
       ...empty,

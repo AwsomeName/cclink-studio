@@ -1,3 +1,4 @@
+import { workspaceDirectoryIdentity } from '../workspace/workspace-output'
 import { EventEmitter } from 'node:events'
 import type { Page } from 'playwright-core'
 import { PlaywrightBridge } from '../playwright/playwright-bridge'
@@ -35,6 +36,8 @@ vi.mock('electron', () => ({
   },
 }))
 
+import { BrowserTaskRuntime } from './browser-task-runtime'
+import { BrowserSessionDownloads } from './browser-session-downloads'
 import { BrowserDownloadStore } from './browser-download-store'
 
 let tempDir = ''
@@ -191,6 +194,7 @@ describe('BrowserDownloadStore', () => {
       const { targetPath } = store.startDownloadNow({
         ...agentDownload,
         workspaceKey: workspaceDir,
+        taskOrigin: workspaceDirectoryIdentity(workspaceDir),
       })
       await writeFile(targetPath, 'keep')
       store.completeDownload(agentDownload.id, targetPath)
@@ -210,6 +214,61 @@ describe('BrowserDownloadStore', () => {
       })
     },
   )
+  it.each(['existing', 'missing'] as const)(
+    'does not adopt a replacement between task start and Electron download (%s root)',
+    async (initial) => {
+      if (initial === 'existing') await mkdir(workspaceDir)
+      const { store } = createStore()
+      const runtime = new BrowserTaskRuntime({ isDestroyed: () => true } as never)
+      const correlation = {
+        workspaceKey: workspaceDir,
+        conversationId: 'chat',
+        agentRunId: 'run',
+        agentSessionRef: null,
+        profileId: null,
+      }
+      const task = runtime.startTask({ tabId: 'a', goal: 'test', correlation })
+      expect(() => runtime.updateCorrelation(task.id, { workspaceKey: '/other' })).toThrow(
+        '工作空间',
+      )
+      if (initial === 'existing') await rename(workspaceDir, workspaceDir + '-old')
+      await mkdir(workspaceDir)
+      const child = runtime.startTask({
+        tabId: 'child',
+        goal: 'derived',
+        correlation,
+        sourceTaskId: task.id,
+      })
+      const session = new EventEmitter()
+      const wc = { session }
+      new BrowserSessionDownloads(store, runtime).bind(wc as never, {
+        tabId: 'child',
+        workspaceKey: workspaceDir,
+      })
+      let temporary = ''
+      const item = Object.assign(new EventEmitter(), {
+        getFilename: () => 'task.txt',
+        getURL: () => 'https://example.test/task',
+        setSavePath: (path: string) => {
+          temporary = path
+        },
+        getSavePath: () => temporary,
+      })
+      session.emit('will-download', { preventDefault: vi.fn() }, item, wc)
+      await writeFile(temporary, 'original')
+      item.emit('done', {}, 'completed')
+      const id = runtime.getTask(child.id)!.downloadIds[0]!
+      await expect(store.keepDownloadToWorkspace(id)).rejects.toThrow('另存为')
+      await expect(stat(join(workspaceDir, '.cclink-studio'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      })
+      expect(await readFile(temporary, 'utf8')).toBe('original')
+      const chosen = join(tempDir, 'saved.txt')
+      await store.saveDownloadAs(id, chosen)
+      expect(await readFile(chosen, 'utf8')).toBe('original')
+    },
+  )
+
   it('keeps temporary agent downloads inside the workspace .cclink-studio folder', async () => {
     await mkdir(workspaceDir)
     const { store } = createStore()
@@ -220,6 +279,7 @@ describe('BrowserDownloadStore', () => {
       taskRunId: 'task-1',
       tabId: 'browser',
       workspaceKey: workspaceDir,
+      taskOrigin: workspaceDirectoryIdentity(workspaceDir),
       sourceUrl: 'https://example.test/file.pdf',
       suggestedFilename: 'file.pdf',
     })

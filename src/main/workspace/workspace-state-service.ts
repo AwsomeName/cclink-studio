@@ -5,6 +5,7 @@ import {
   splitLocalSection,
   type LocalExternalTabs,
 } from './local-external-tabs'
+import { preserveWorkspaceRecoveryCopy } from './workspace-recovery-copy'
 import { workspaceDirectoryIdentity } from './workspace-output'
 import { fixedSpaceRefs, isFixedSpacePath, type FixedSpaceRole } from '../../shared/fixed-spaces'
 import { bodyChars, ConversationText, decodePart } from './conversation-json-file'
@@ -52,7 +53,6 @@ import { accessDiaryDocument } from './personal-diary-files'
 import { app } from 'electron'
 import { createHash, randomUUID } from 'crypto'
 import {
-  cp,
   copyFile,
   lstat,
   mkdir,
@@ -3621,40 +3621,12 @@ export class WorkspaceStateService {
     snapshot: WorkspaceStateSnapshot,
     entry: WorkspaceStateIndexEntry,
   ) {
-    const raw = JSON.stringify({ version: 1, entry, snapshot })
-    const name = id + '-' + createHash('sha256').update(raw).digest('hex')
-    const parent = join(dirname(this.stateFilePath), 'workspace-recovery')
-    const target = join(parent, name)
-    const existing = await readFile(join(target, 'snapshot.json'), 'utf8').catch(
-      (error: unknown) => {
-        if (!isMissingFileError(error)) throw error
-      },
+    await preserveWorkspaceRecoveryCopy(
+      join(dirname(this.stateFilePath), 'workspace-recovery'),
+      id,
+      JSON.stringify({ version: 1, entry, snapshot }),
+      this.getCentralConversationsDirPath(id),
     )
-    if (existing !== undefined) {
-      if (existing !== raw) throw Error('工作空间恢复副本不完整')
-      return
-    }
-    await mkdir(parent, { recursive: true, mode: 0o700 })
-    const stage = join(parent, '.pending-' + randomUUID())
-    await mkdir(stage, { mode: 0o700 })
-    try {
-      const bodies = this.getCentralConversationsDirPath(id)
-      const info = await lstat(bodies).catch((error: unknown) => {
-        if (!isMissingFileError(error)) throw error
-      })
-      if (info) {
-        if (!info.isDirectory()) throw Error('会话目录无效')
-        await cp(bodies, join(stage, 'conversations'), {
-          recursive: true,
-          errorOnExist: true,
-          force: false,
-        })
-      }
-      await writeFile(join(stage, 'snapshot.json'), raw, { flag: 'wx', mode: 0o600 })
-      await rename(stage, target)
-    } finally {
-      await rm(stage, { recursive: true, force: true })
-    }
   }
 
   private async getLocalIndexSnapshot(

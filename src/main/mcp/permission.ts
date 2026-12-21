@@ -219,7 +219,8 @@ export class PermissionManager {
    * 通知点击后聚焦主窗口；系统不支持通知时退回提示音。
    */
   private notifyConfirmationRequested(req: PermissionConfirmationInput, command: boolean): void {
-    if (this.notifications) return this.notifications.approval(req.conversationId, command)
+    if (this.notifications)
+      return this.notifications.approval(req.conversationId, command, req.runId)
     if (Notification.isSupported()) {
       const notification = new Notification({
         title: 'CCLink Studio 工具审批',

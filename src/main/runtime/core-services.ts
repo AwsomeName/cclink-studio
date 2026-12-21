@@ -304,6 +304,7 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
   )
   const draftSyncRunner = new GitExecutor({ isolatedConfig: true, timeoutMs: 20_000 })
   runtime.scheduledTaskService = new ScheduledTaskService(runtime.workspaceStateService, {
+    lookupNotificationRun: (id, runId) => runtime.agentRuntimeStateStore?.getRun(id, runId),
     settings: () => runtime.settingsService!.getAll(),
     beforeDiaryDraft: async (root, folder) => {
       const snapshot = await runtime.workspaceStateService!.getSnapshot(root)

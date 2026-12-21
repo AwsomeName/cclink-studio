@@ -332,7 +332,14 @@ export async function resolveDownloadWorkspace(
 ): Promise<string | null> {
   if (workspace && workspaceKey && isAbsolute(workspaceKey)) {
     const bound = await workspace.resolveLocalWorkspace(workspaceKey)
-    if (bound.valid && bound.workspacePath === workspaceKey) return bound.workspacePath
+    if (bound.valid && bound.workspacePath === workspaceKey) {
+      try {
+        await workspace.assertWorkspaceOrigin(workspaceKey)
+        return bound.workspacePath
+      } catch {
+        return null
+      }
+    }
   }
   return null
 }

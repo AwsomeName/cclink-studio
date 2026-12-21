@@ -1,3 +1,4 @@
+import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import './remote-file.css'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
 import { remoteFileSource } from './remote-file-source'
@@ -334,10 +335,7 @@ function RemoteDocumentTab({
         }
       }
       let session = sessions.find(
-        (item) =>
-          item.id === selectedSessionId &&
-          item.serverId === ref.endpointId &&
-          item.workspaceId === ref.workspaceId,
+        (item) => item.id === selectedSessionId && sessionMatchesRemoteWorkspace(item, ref),
       )
       if (!session) session = await createSession(ref, `文件修改 · ${tab.title}`)
       if (lifetime.current !== owner) return false

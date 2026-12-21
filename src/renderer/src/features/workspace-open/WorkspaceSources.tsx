@@ -26,6 +26,7 @@ import {
 } from '../../utils/workspace-transition'
 import { cleanMachineDisplayName } from '../codexhost-workspace/CodexHostWorkspacePicker'
 import { typeIcons } from './WorkspaceCreationForm'
+import { beginLocalWorkspaceOpen } from './local-workspace-open'
 import { openWorkspaceRef, pickLocalWorkspace } from './workspace-open-controller'
 import { useWorkspaceOpenStore } from './workspace-open-store'
 
@@ -112,11 +113,14 @@ export function WorkspaceSources({
   const openRecent = async (ref: (typeof refs)[number]) => {
     if (workspaceRefKey(active) === workspaceRefKey(ref)) return close()
     if (ref.kind === 'local') {
-      if ((await api.inspectWorkspaceEntry(ref.path)) === null) {
+      const request = beginLocalWorkspaceOpen()
+      const entry = await api.inspectWorkspaceEntry(ref.path)
+      request.assertPending()
+      if (entry === null) {
         setRecovery({ path: ref.path })
         return
       }
-      await openWorkspaceRef(ref)
+      await request.open(ref.path)
     } else {
       const op = { generation: beginWorkspaceRuntimeTransition(), requestId: crypto.randomUUID() }
       pending.current = op
@@ -146,6 +150,7 @@ export function WorkspaceSources({
   }
   const restore = async ({ path, candidate, matched, expected }: Recovery) => {
     if (!candidate) return
+    const request = beginLocalWorkspaceOpen()
     if (
       matched &&
       (!expected ||
@@ -153,10 +158,11 @@ export function WorkspaceSources({
         (await api.inspectWorkspaceEntry(path)) !== null)
     )
       throw Error('项目位置或身份已变化，请返回重新选择。')
-    await openWorkspaceRef({ kind: 'local', path: candidate })
+    const { assertCurrent } = await request.open(candidate)
     if (matched && expected) {
       if ((await api.inspectWorkspaceEntry(candidate))?.projectId !== expected)
         throw Error('项目身份已变化，保留原记录。')
+      assertCurrent()
       useOpenProjectsStore.getState().replaceMovedWorkspace(path, candidate)
       const recentWorkspacePaths = useFsStore
         .getState()
@@ -165,6 +171,7 @@ export function WorkspaceSources({
       saveRecentWorkspaceFallback(recentWorkspacePaths)
       await window.cclinkStudio.settings.set({ recentWorkspacePaths }).catch(() => {})
     }
+    assertCurrent()
     close()
   }
   const problem = error && (

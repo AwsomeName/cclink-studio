@@ -1,9 +1,36 @@
+import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import { useAgentStore } from '../../stores/agent-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { currentTabWorkspace, useTabStore } from '../../stores/tab-store'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
-import { workspaceRefKey } from '@shared/workspace-ref'
+import { workspaceRefKey, sameWorkspaceIdentity } from '@shared/workspace-ref'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+} from '../../stores/workspace-store'
+import { belongsToProject } from './project-conversations'
+
+function dragReceipt() {
+  const { generation, ownerRevision } = captureActiveWorkspaceTarget()
+  return { generation, ownerRevision }
+}
+function currentDrag(data: DataTransfer, type: string) {
+  const raw = data.getData(type)
+  if (!raw || raw.length > 8192) return null
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown>
+    const target = captureActiveWorkspaceTarget()
+    return value &&
+      value.generation === target.generation &&
+      value.ownerRevision === target.ownerRevision &&
+      isWorkspaceTargetCurrent(target)
+      ? value
+      : null
+  } catch {
+    return null
+  }
+}
 
 export const CONVERSATION_DRAG_TYPE = 'application/x-cclink-conversation-id'
 export const REMOTE_CONVERSATION_DRAG_TYPE = 'application/x-cclink-remote-conversation'
@@ -18,12 +45,25 @@ export function writeConversationDragData(
   conversationId: string,
 ): void {
   dataTransfer.effectAllowed = 'copy'
-  dataTransfer.setData(CONVERSATION_DRAG_TYPE, conversationId)
+  const chat = useAgentStore.getState().conversations[conversationId]
+  if (!chat || !belongsToProject(chat, currentTabWorkspace())) return
+  dataTransfer.setData(
+    CONVERSATION_DRAG_TYPE,
+    JSON.stringify({ ...dragReceipt(), conversationId, createdAt: chat.createdAt }),
+  )
 }
 
 export function readConversationDragData(dataTransfer: DataTransfer): string | null {
-  const conversationId = dataTransfer.getData(CONVERSATION_DRAG_TYPE).trim()
-  return conversationId || null
+  const value = currentDrag(dataTransfer, CONVERSATION_DRAG_TYPE)
+  const id = value?.conversationId
+  if (typeof id !== 'string' || !id.trim() || id.length > 512) return null
+  const chat = useAgentStore.getState().conversations[id]
+  return chat &&
+    chat.archivedAt == null &&
+    chat.createdAt === value?.createdAt &&
+    belongsToProject(chat, currentTabWorkspace())
+    ? id
+    : null
 }
 
 export function hasConversationDragData(dataTransfer: DataTransfer): boolean {
@@ -39,31 +79,35 @@ export function writeRemoteConversationDragData(
   dataTransfer.effectAllowed = 'copy'
   dataTransfer.setData(
     REMOTE_CONVERSATION_DRAG_TYPE,
-    JSON.stringify({ sessionId, workspaceKey: workspaceRefKey(workspaceRef) }),
+    JSON.stringify({
+      ...dragReceipt(),
+      sessionId,
+      workspaceKey: workspaceRefKey(workspaceRef),
+      path: workspaceRef.path,
+    }),
   )
 }
 
 export function readRemoteConversationDragData(
   dataTransfer: DataTransfer,
 ): RemoteConversationDragData | null {
-  const raw = dataTransfer.getData(REMOTE_CONVERSATION_DRAG_TYPE)
-  if (!raw || raw.length > 2_048) return null
-  try {
-    const value = JSON.parse(raw) as Partial<RemoteConversationDragData>
-    if (
-      typeof value.sessionId !== 'string' ||
-      !value.sessionId.trim() ||
-      value.sessionId.length > 256 ||
-      typeof value.workspaceKey !== 'string' ||
-      !value.workspaceKey.trim() ||
-      value.workspaceKey.length > 1_024
-    ) {
-      return null
-    }
-    return { sessionId: value.sessionId, workspaceKey: value.workspaceKey }
-  } catch {
+  const value = currentDrag(dataTransfer, REMOTE_CONVERSATION_DRAG_TYPE)
+  const active = currentTabWorkspace()
+  if (
+    !value ||
+    active.kind !== 'remote' ||
+    value.path !== active.path ||
+    value.workspaceKey !== workspaceRefKey(active) ||
+    typeof value.sessionId !== 'string' ||
+    !value.sessionId.trim() ||
+    value.sessionId.length > 256 ||
+    typeof value.workspaceKey !== 'string' ||
+    !value.workspaceKey.trim() ||
+    value.workspaceKey.length > 1_024
+  ) {
     return null
   }
+  return { sessionId: value.sessionId, workspaceKey: value.workspaceKey }
 }
 
 export function openConversationInWorkbench(conversationId: string): boolean {
@@ -76,11 +120,7 @@ export function openConversationInWorkbench(conversationId: string): boolean {
   )
     return false
 
-  if (
-    conversation.runtime.workspaceRef &&
-    workspaceRefKey(conversation.runtime.workspaceRef) !== workspaceRefKey(currentTabWorkspace())
-  )
-    return false
+  if (!belongsToProject(conversation, currentTabWorkspace())) return false
   useTabStore.getState().openTab({
     type: 'conversation',
     title: conversation.title === '新会话' ? '新工作会话' : conversation.title,
@@ -105,10 +145,13 @@ export function openRemoteConversationInWorkbench(
       (candidate) =>
         candidate.id === sessionId &&
         candidate.status !== 'archived' &&
-        candidate.serverId === workspaceRef.endpointId &&
-        candidate.workspaceId === workspaceRef.workspaceId,
+        sessionMatchesRemoteWorkspace(candidate, workspaceRef),
     )
-  if (!session || workspaceRefKey(workspaceRef) !== workspaceRefKey(currentTabWorkspace()))
+  if (
+    !session ||
+    workspaceRef.transport !== 'cclink' ||
+    !sameWorkspaceIdentity(workspaceRef, currentTabWorkspace())
+  )
     return false
 
   useTabStore.getState().openTab({

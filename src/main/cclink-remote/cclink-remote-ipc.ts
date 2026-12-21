@@ -264,9 +264,11 @@ export function registerCclinkRemoteIpc(
     (_event, input) => service.createSession(input.ref, input.name),
   )
   registerTrustedIpcContract(
-    bindIpcParser(cclinkIpc.listMessages, (args) => z.tuple([idSchema]).parse(args)),
+    bindIpcParser(cclinkIpc.listMessages, (args) =>
+      z.tuple([idSchema, cclinkRemoteRefSchema]).parse(args),
+    ),
     guard,
-    (_event, sessionId) => service.listMessages(sessionId),
+    (_event, sessionId, ref) => service.listMessages(sessionId, ref),
   )
   registerTrustedIpcContract(
     bindIpcParser(cclinkIpc.setSessionArchived, (args) =>

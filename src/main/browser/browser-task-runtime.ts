@@ -1,3 +1,4 @@
+import { workspaceDirectoryIdentity } from '../workspace/workspace-output'
 import type { BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { browserIpcEvents } from '../../shared/ipc/browser'
@@ -13,6 +14,15 @@ import type {
   StartBrowserTaskOptions,
   UpdateBrowserTaskCorrelationOptions,
 } from './browser-task-types'
+
+function bindTaskCorrelation(
+  original: NonNullable<BrowserTaskRun['correlation']>,
+  patch: UpdateBrowserTaskCorrelationOptions,
+) {
+  const next = { ...original, ...patch }
+  if (next.workspaceKey !== original.workspaceKey) throw Error('BrowserTask 不能转移到其他工作空间')
+  return next
+}
 
 const FINAL_STATUSES = new Set<BrowserTaskStatus>(['completed', 'failed', 'cancelled'])
 
@@ -53,6 +63,9 @@ export class BrowserTaskRuntime {
   // One revocable grant per running task. Owning a page connection never grants an account lease.
   private readonly automationGrants = new Map<string, AutomationGrant>()
   private readonly tasks = new Map<string, BrowserTaskRun>()
+  // Keep physical identity in main only. Download events can arrive after a
+  // directory was replaced, including on a derived tab or a detached window.
+  private readonly outputOrigins = new WeakMap<BrowserTaskRun, string>()
   private readonly activeTaskByTab = new Map<string, string>()
   /** Single main-owned authority for both recovery and Agent account ownership. */
   private readonly accountLeaseByAccount = new Map<string, BrowserAccountLeaseOwner>()
@@ -75,8 +88,27 @@ export class BrowserTaskRuntime {
   }
 
   startTask(options: StartBrowserTaskOptions): BrowserTaskRun {
+    const root = options.correlation?.workspaceKey ?? null
     const accountId = options.correlation?.accountId
+    const source = options.sourceTaskId ? this.tasks.get(options.sourceTaskId) : undefined
+    if (
+      options.sourceTaskId &&
+      (!source?.correlation ||
+        source.status !== 'running' ||
+        source.reobservationRequired ||
+        source.correlation.affairId ||
+        (source.correlation.accountId && source.correlation.accountId !== accountId) ||
+        source.correlation.workspaceKey !== root ||
+        source.correlation.conversationId !== options.correlation?.conversationId ||
+        source.correlation.agentRunId !== options.correlation?.agentRunId ||
+        (source.correlation.accountId &&
+          source.correlation.profileId !== options.correlation?.profileId))
+    )
+      throw Error('来源任务的工作空间或账号租约发生变化，未切换操作目标')
+    const origin = source ? this.outputOrigins.get(source) : workspaceDirectoryIdentity(root)
     const existing = this.getActiveTaskForTab(options.tabId)
+    if (existing?.correlation && existing.correlation.workspaceKey !== root)
+      throw Error('此网页正在由其他工作空间操作')
     // 先校验目标页归属，再释放任何账号租约。首次工具调用也可能直接走到这里。
     if (
       existing?.correlation?.conversationId &&
@@ -95,20 +127,12 @@ export class BrowserTaskRuntime {
         throw new Error('该账号正在恢复原网页事务，请等待恢复完成或取消后重试')
       }
       const leasedTask = owner?.kind === 'task' ? this.tasks.get(owner.taskRunId) : undefined
-      if (
-        options.sourceTaskId &&
-        (!leasedTask ||
-          leasedTask.id !== options.sourceTaskId ||
-          leasedTask.status !== 'running' ||
-          leasedTask.reobservationRequired ||
-          leasedTask.correlation?.affairId ||
-          leasedTask.correlation?.conversationId !== options.correlation?.conversationId ||
-          leasedTask.correlation?.agentRunId !== options.correlation?.agentRunId ||
-          leasedTask.correlation?.workspaceKey !== options.correlation?.workspaceKey ||
-          leasedTask.correlation?.profileId !== options.correlation?.profileId)
-      )
+      // A blank draft can acquire its first account, but cannot displace an existing lease.
+      if (source && (source.correlation?.accountId ? leasedTask !== source : leasedTask))
         throw new Error('来源任务的账号租约发生变化，未切换操作目标')
       if (leasedTask && !FINAL_STATUSES.has(leasedTask.status)) {
+        if (leasedTask.correlation?.workspaceKey !== root)
+          throw Error('该账号正在由其他工作空间操作')
         if (
           leasedTask.correlation?.conversationId !== options.correlation?.conversationId &&
           !resumesSameAffairAttempt(leasedTask, options)
@@ -132,6 +156,7 @@ export class BrowserTaskRuntime {
       startedAt: Date.now(),
       downloadIds: [],
     }
+    if (origin) this.outputOrigins.set(task, origin)
     this.tasks.set(task.id, task)
     this.activeTaskByTab.set(task.tabId, task.id)
     if (accountId) this.accountLeaseByAccount.set(accountId, { kind: 'task', taskRunId: task.id })
@@ -282,7 +307,7 @@ export class BrowserTaskRuntime {
     ) {
       throw new Error('BrowserTask 与恢复租约的账号或事务代次不匹配')
     }
-    const nextCorrelation = { ...task.correlation, ...patch, accountId }
+    const nextCorrelation = bindTaskCorrelation(task.correlation, { ...patch, accountId })
     const generation = nextCorrelation.affairExecutionGeneration
     const transfersCurrentRun =
       generation === lease.executionGeneration &&
@@ -359,6 +384,12 @@ export class BrowserTaskRuntime {
     return task ? cloneTask(task) : null
   }
 
+  getTaskOutputOrigin(taskId: string, root: string | null): string | null {
+    const task = this.tasks.get(taskId)
+    if (!task || !root || task.correlation?.workspaceKey !== root) return null
+    return this.outputOrigins.get(task) ?? null
+  }
+
   getActiveTaskForTab(tabId: string): BrowserTaskRun | null {
     const taskId = this.activeTaskByTab.get(tabId)
     if (!taskId) return null
@@ -371,25 +402,40 @@ export class BrowserTaskRuntime {
     conversationId: string,
     workspaceKey?: string | null,
   ): BrowserTaskRun | null {
-    const candidates = Array.from(this.tasks.values()).reverse()
-    const task = candidates.find(
-      (candidate) =>
-        !FINAL_STATUSES.has(candidate.status) &&
-        candidate.correlation?.conversationId === conversationId &&
-        (workspaceKey === undefined || candidate.correlation.workspaceKey === workspaceKey),
+    return this.findConversationTask(
+      conversationId,
+      workspaceKey,
+      (task) => !FINAL_STATUSES.has(task.status),
     )
-    return task ? cloneTask(task) : null
   }
 
-  getTaskForAgentRun(conversationId: string, agentRunId: string): BrowserTaskRun | null {
-    const task = Array.from(this.tasks.values())
-      .reverse()
-      .find(
-        (candidate) =>
-          candidate.correlation?.conversationId === conversationId &&
-          candidate.correlation.agentRunId === agentRunId,
-      )
-    return task ? cloneTask(task) : null
+  getTaskForAgentRun(
+    conversationId: string,
+    agentRunId: string,
+    workspaceKey?: string | null,
+  ): BrowserTaskRun | null {
+    return this.findConversationTask(
+      conversationId,
+      workspaceKey,
+      (task) => task.correlation?.agentRunId === agentRunId,
+    )
+  }
+
+  private findConversationTask(
+    conversationId: string,
+    workspaceKey: string | null | undefined,
+    accept: (task: BrowserTaskRun) => boolean,
+  ) {
+    let selected: BrowserTaskRun | undefined
+    for (const task of this.tasks.values()) {
+      const ref = task.correlation
+      if (ref?.conversationId !== conversationId || !accept(task)) continue
+      if (workspaceKey !== undefined && ref.workspaceKey !== workspaceKey) continue
+      // Old callers with no workspace binding may resolve only an unambiguous owner.
+      if (selected && selected.correlation?.workspaceKey !== ref.workspaceKey) return null
+      selected = task
+    }
+    return selected ? cloneTask(selected) : null
   }
 
   assertCanRunAction(tabId: string): BrowserTaskRun | null {
@@ -437,7 +483,7 @@ export class BrowserTaskRuntime {
       c.workspaceKey !== owner.workspaceKey ||
       task.tabId !== view.tabId ||
       this.activeTaskByTab.get(task.tabId) !== taskId ||
-      this.getActiveTaskForConversation(c.conversationId)?.id !== taskId ||
+      this.getActiveTaskForConversation(c.conversationId, c.workspaceKey)?.id !== taskId ||
       (c.accountId && !this.isTaskAccountLeaseOwner(c.accountId, taskId)) ||
       (c.browserViewRuntimeGeneration !== undefined &&
         c.browserViewRuntimeGeneration !== view.browserViewRuntimeGeneration) ||
@@ -679,7 +725,7 @@ export class BrowserTaskRuntime {
   updateCorrelation(taskRunId: string, patch: UpdateBrowserTaskCorrelationOptions): BrowserTaskRun {
     const task = this.requireTask(taskRunId)
     if (!task.correlation) return cloneTask(task)
-    const nextCorrelation = { ...task.correlation, ...patch }
+    const nextCorrelation = bindTaskCorrelation(task.correlation, patch)
     const changed = Object.entries(patch).some(
       ([key, value]) => task.correlation?.[key as keyof typeof task.correlation] !== value,
     )

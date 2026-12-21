@@ -1,3 +1,4 @@
+import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import type { Command } from '../../../stores/command-store'
 import { useCclinkStore } from '../../../stores/cclink-store'
 import { useToastStore } from '../../../components/common/Toast'
@@ -10,7 +11,7 @@ import {
   isWorkspaceTargetCurrent,
   useWorkspaceStore,
 } from '../../../stores/workspace-store'
-import { workspaceRefKey } from '@shared/workspace-ref'
+import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import { openRemoteConversationInWorkbench } from '../../agent-conversations/conversation-workbench'
 import type { CommandContext } from '../context-target'
 import { inDock, sessionMenu } from './session-menu'
@@ -27,9 +28,7 @@ function currentRemoteThread(context?: CommandContext) {
       .getState()
       .sessions.find(
         (session) =>
-          session.id === target.sessionId &&
-          session.serverId === target.endpointId &&
-          session.workspaceId === target.workspaceId,
+          session.id === target.sessionId && sessionMatchesRemoteWorkspace(session, target.ref),
       ) ?? null
   )
 }
@@ -44,7 +43,7 @@ function currentRemoteWorkspace(context?: CommandContext) {
     workspaceRefKey(ref) !== target.workspaceKey
   )
     return null
-  if (ref.endpointId !== target.endpointId || ref.workspaceId !== target.workspaceId) return null
+  if (!sameWorkspaceIdentity(ref, target.ref)) return null
   return ref
 }
 

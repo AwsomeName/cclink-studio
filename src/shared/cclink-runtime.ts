@@ -1,3 +1,4 @@
+import { remoteWorkspaceRef } from './workspace-ref'
 import type { RemoteError } from './remote-error'
 
 export interface CclinkRemoteSession {
@@ -556,6 +557,15 @@ export type CclinkRuntimeMessage =
   | CclinkTerminalPtyResponseMessage
 
 /** A reassigned workspace id cannot inherit the previous path's sessions. */
+export function remoteSessionRef(session: CclinkRemoteSession) {
+  if (!session.workspacePath) return null
+  return remoteWorkspaceRef({
+    endpointId: session.serverId,
+    workspaceId: session.workspaceId,
+    path: session.workspacePath,
+  })
+}
+
 export function sessionMatchesRemoteWorkspace(
   session: CclinkRemoteSession,
   ref: import('./workspace-ref').RemoteWorkspaceRef,

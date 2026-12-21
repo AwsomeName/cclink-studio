@@ -67,7 +67,7 @@ beforeEach(() => {
         contextUsage: 0,
       },
     ],
-    messages: { 'session-1': [question] },
+    messages: { [key]: [question] },
     remoteAgentDrafts: { [key]: reply },
   })
   api = {
@@ -94,7 +94,7 @@ describe('remote question replies', () => {
     })
     expect(store().remoteMessageQueues).toEqual({})
     expect(store().remoteAgentDrafts[key]).toBeUndefined()
-    expect(store().messages['session-1'][0]).toMatchObject({ answered: true })
+    expect(store().messages[key][0]).toMatchObject({ answered: true })
     expect(store().remoteQuestionControls[key]).toMatchObject({
       replyTexts: { [remoteQuestionKey(question)]: reply },
       submitting: false,
@@ -103,7 +103,7 @@ describe('remote question replies', () => {
 
   it('rejects an old card when the same message ID now belongs to another request', async () => {
     useCclinkStore.setState({
-      messages: { 'session-1': [{ ...question, requestId: 'request-2' }] },
+      messages: { [key]: [{ ...question, requestId: 'request-2' }] },
     })
     expect(await submit()).toBe(false)
     expect(api.answerQuestion).not.toHaveBeenCalled()
@@ -124,13 +124,13 @@ describe('remote question replies', () => {
         { ...breadth, question: market.question },
       ],
     ]) {
-      useCclinkStore.setState({ messages: { 'session-1': [{ ...question, questions: fields }] } })
+      useCclinkStore.setState({ messages: { [key]: [{ ...question, questions: fields }] } })
       expect(await send()).toBe(false)
     }
     const long = '长'.repeat(4095)
     useCclinkStore.setState({
       messages: {
-        'session-1': [
+        [key]: [
           {
             ...question,
             questions: [
@@ -155,7 +155,7 @@ describe('remote question replies', () => {
     api.answerQuestion.mockReturnValueOnce(accepted.promise)
     const pending = submit()
     expect(store().remoteAgentDrafts[key]).toBe(reply)
-    expect(store().messages['session-1'][0]).toEqual(question)
+    expect(store().messages[key][0]).toEqual(question)
     expect(
       await store().answerRemoteQuestion(ref, 'session-1', remoteQuestionKey(question), {
         kind: 'answers',
@@ -172,7 +172,7 @@ describe('remote question replies', () => {
     api.answerQuestion.mockResolvedValueOnce({ success: false, error: '等待确认超时' })
     expect(await submit()).toBe(false)
     expect(store().remoteAgentDrafts[key]).toBe(reply)
-    expect(store().messages['session-1'][0]).toEqual(question)
+    expect(store().messages[key][0]).toEqual(question)
     expect(store().remoteQuestionControls[key]).toMatchObject({
       submitting: false,
       error: '等待确认超时',
@@ -223,13 +223,13 @@ describe('remote question replies', () => {
     refreshed.resolve([{ ...question, answered: true }])
     await pending
     expect(store().remoteAgentDrafts[key]).toBe('新的后续指令')
-    expect(store().messages['session-1']).toEqual([{ ...question, answered: true }, next])
+    expect(store().messages[key]).toEqual([{ ...question, answered: true }, next])
   })
 
   it.each(['resolved', 'cancelled', 'ended'] as const)(
     'never submits an %s question',
     async (status) => {
-      useCclinkStore.setState({ messages: { 'session-1': [{ ...question, status }] } })
+      useCclinkStore.setState({ messages: { [key]: [{ ...question, status }] } })
       expect(await submit()).toBe(false)
       expect(api.answerQuestion).not.toHaveBeenCalled()
       expect(store().remoteAgentDrafts[key]).toBe(reply)
@@ -237,7 +237,7 @@ describe('remote question replies', () => {
   )
 
   it('allows an expired question through the existing continuation protocol', async () => {
-    useCclinkStore.setState({ messages: { 'session-1': [{ ...question, status: 'expired' }] } })
+    useCclinkStore.setState({ messages: { [key]: [{ ...question, status: 'expired' }] } })
     expect(await submit()).toBe(true)
     expect(api.answerQuestion).toHaveBeenCalledTimes(1)
   })

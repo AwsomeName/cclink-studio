@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react'
 import type { GitHubPrivateRepositorySummary } from '@shared/ipc/git-backup'
 import { IconLock, IconChevronRight } from '../../components/common/Icons'
 import { useTabStore } from '../../stores/tab-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
-import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
+import { cloneAndOpenWorkspace } from '../workspace-open/local-workspace-open'
 import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
 import { loadProjectSync } from './project-sync-view-state'
 import './project-sync.css'
@@ -53,17 +52,15 @@ export function ProjectDownload({
     onBusy?.(true)
     setError('')
     try {
-      const result = await window.cclinkStudio.git.transfer({
+      const { ref, assertCurrent } = await cloneAndOpenWorkspace({
         action: 'clone',
         projectSync: true,
         url: chosen.cloneUrl,
         destinationParent: parent,
         destinationName: name.trim(),
       })
-      if (!result.success) throw Error(result.error.message)
-      const ref = await openWorkspaceRef({ kind: 'local', path: result.snapshot.workspacePath })
-      await useWorkspaceStore.getState().refreshSettings()
-      await loadProjectSync(result.snapshot.workspacePath)
+      await loadProjectSync(ref.path)
+      assertCurrent()
       showWorkspaceHome(ref)
       onOpened()
     } catch (e) {

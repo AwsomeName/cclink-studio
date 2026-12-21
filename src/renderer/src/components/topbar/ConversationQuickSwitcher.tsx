@@ -1,3 +1,5 @@
+import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
+import { remoteThreadTargetFor } from '../../features/cclink-remote/remote-session-rows'
 import { runNewConversationCommand } from '../../features/agent-conversations/project-conversations'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useAgentStore } from '../../stores/agent-store'
@@ -95,8 +97,7 @@ export function ConversationQuickSwitcher({
     return buildRemoteQuickSwitcherItems({
       sessions: remoteSessions,
       selectedSessionId: selectedRemoteSessionId,
-      endpointId: activeWorkspaceRef.endpointId,
-      workspaceId: activeWorkspaceRef.workspaceId,
+      ref: activeWorkspaceRef,
     })
   }, [activeWorkspaceRef, remoteSessions, selectedRemoteSessionId])
   const recentConversations: QuickSwitcherItem[] =
@@ -126,8 +127,7 @@ export function ConversationQuickSwitcher({
       const session = remoteSessions.find(
         (candidate) =>
           candidate.id === conversationId &&
-          candidate.serverId === activeWorkspaceRef.endpointId &&
-          candidate.workspaceId === activeWorkspaceRef.workspaceId,
+          sessionMatchesRemoteWorkspace(candidate, activeWorkspaceRef),
       )
       if (!session) {
         showToast('远程会话已不存在', 'error')
@@ -180,17 +180,10 @@ export function ConversationQuickSwitcher({
       const session = remoteSessions.find(
         (candidate) =>
           candidate.id === conversationId &&
-          candidate.serverId === activeWorkspaceRef.endpointId &&
-          candidate.workspaceId === activeWorkspaceRef.workspaceId,
+          sessionMatchesRemoteWorkspace(candidate, activeWorkspaceRef),
       )
       if (!session) return null
-      return {
-        kind: 'remote-thread' as const,
-        workspaceKey: workspaceKey!,
-        sessionId: session.id,
-        endpointId: activeWorkspaceRef.endpointId,
-        workspaceId: activeWorkspaceRef.workspaceId,
-      }
+      return remoteThreadTargetFor(activeWorkspaceRef, session.id)
     }
     const conversation = conversations[conversationId]
     if (!conversation) return null

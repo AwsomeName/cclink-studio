@@ -8,6 +8,7 @@ import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { openWorkspaceRef } from '../../features/workspace-open/workspace-open-controller'
+import { workspaceRefKey } from '@shared/workspace-ref'
 import { visitConversation } from '../../features/agent-conversations/visit-conversation'
 import { createScheduledTaskTab } from '../../features/scheduled-tasks/scheduled-task-view-model'
 import { runningAffairTab } from '../../features/running-work/workspace-work'
@@ -67,7 +68,20 @@ function Mark({ kind, size = 16 }: { kind: keyof typeof paths; size?: number }) 
 const folder = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path
 async function visit({ target, path }: WorkRow) {
   if ('owner' in target) return visitOwnerAffair(target.owner)
-  if ('conversation' in target) return visitConversation(target.conversation.id)
+  if ('conversation' in target) {
+    const {
+      id,
+      createdAt,
+      lastRunId,
+      runtime: { workspaceRef: ref },
+    } = target.conversation
+    return visitConversation(id, {
+      workspaceKey: ref ? workspaceRefKey(ref) : null,
+      ref,
+      createdAt,
+      runId: lastRunId,
+    })
+  }
   const ref = await openWorkspaceRef({ kind: 'local', path })
   if ('task' in target) useTabStore.getState().openTab(createScheduledTaskTab(path, target.task))
   if ('web' in target) useTabStore.getState().openTab(runningAffairTab(ref, target.web))

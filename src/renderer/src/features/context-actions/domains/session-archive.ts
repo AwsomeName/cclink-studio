@@ -1,4 +1,4 @@
-import { workspaceRefKey } from '@shared/workspace-ref'
+import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import { useToastStore } from '../../../components/common/Toast'
 import { useTabStore } from '../../../stores/tab-store'
 import { useAppPageStore } from '../../../stores/app-page-store'
@@ -15,6 +15,8 @@ export function closeSessionTabs(target: SessionTarget) {
       return tab.type === 'conversation' && tab.conversation?.sessionId === target.conversationId
     return (
       target.kind === 'remote-thread' &&
+      !!tab.workspaceRef &&
+      sameWorkspaceIdentity(tab.workspaceRef, target.ref) &&
       tab.type === 'remote-conversation' &&
       tab.remoteConversation?.sessionId === target.sessionId
     )

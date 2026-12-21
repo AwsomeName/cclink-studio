@@ -57,6 +57,17 @@ async function fixture() {
 }
 
 describe('remote session controls', () => {
+  it('does not read history through a different directory or host with the same session id', async () => {
+    const { service } = await fixture()
+    expect(() => service.listMessages('session', { ...ref, path: '/other' })).toThrow(
+      /工作空间不匹配/,
+    )
+    expect(() => service.listMessages('session', { ...ref, endpointId: 'other' })).toThrow(
+      /工作空间不匹配/,
+    )
+    expect(service.listMessages('session', ref)).toMatchObject([{ content: '保留历史' }])
+  })
+
   it('targets the restored remote turn and keeps it active after acceptance until a terminal event', async () => {
     const { service, state, request, sync } = await fixture()
     request

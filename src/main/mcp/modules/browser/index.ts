@@ -733,7 +733,10 @@ export class BrowserToolModule implements ToolModule {
   ): Promise<ToolExecutionPolicy | null> {
     const actionType = toolNameToActionType(toolName)
     const task = context?.conversationId
-      ? this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId)
+      ? this.browserTaskRuntime?.getActiveTaskForConversation(
+          context.conversationId,
+          context?.workspaceKey,
+        )
       : null
     const pagePolicy =
       task?.correlation &&
@@ -807,7 +810,10 @@ export class BrowserToolModule implements ToolModule {
 
     context?.abortSignal?.throwIfAborted()
     const previous = context?.conversationId
-      ? this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId)
+      ? this.browserTaskRuntime?.getActiveTaskForConversation(
+          context.conversationId,
+          context?.workspaceKey,
+        )
       : null
     const blankDraftId =
       useSiteLogin && actionType === 'navigate' && previous && visibleTabId === previous.tabId
@@ -841,7 +847,10 @@ export class BrowserToolModule implements ToolModule {
       )
       // Replacing a blank may yield while disposing its draft. Never restart a stopped task.
       context.abortSignal?.throwIfAborted()
-      const current = this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId!)
+      const current = this.browserTaskRuntime?.getActiveTaskForConversation(
+        context.conversationId!,
+        context?.workspaceKey,
+      )
       if (
         current?.id !== opened.id ||
         current.status !== 'running' ||
@@ -883,7 +892,10 @@ export class BrowserToolModule implements ToolModule {
         : await this.browserManager.openWorkspaceTab(workspaceKey, url, context?.abortSignal)
       context?.abortSignal?.throwIfAborted()
       const current = context?.conversationId
-        ? this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId)
+        ? this.browserTaskRuntime?.getActiveTaskForConversation(
+            context.conversationId,
+            context?.workspaceKey,
+          )
         : null
       if (
         current?.id !== previous?.id ||
@@ -1020,7 +1032,10 @@ export class BrowserToolModule implements ToolModule {
         await this.syncVisibleTab(visibleTabId, requiresPlaywrightPage(actionType))
       } catch (error) {
         const task = context?.conversationId
-          ? this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId)
+          ? this.browserTaskRuntime?.getActiveTaskForConversation(
+              context.conversationId,
+              context?.workspaceKey,
+            )
           : null
         if (task && task.id === expectedTask?.id) {
           this.browserTaskRuntime?.failTask(task.id, {
@@ -1043,7 +1058,10 @@ export class BrowserToolModule implements ToolModule {
     const tabId =
       visibleTabId ?? (hasWorkspaceContext ? null : this.playwrightBridge.getActiveTabId())
     const correlatedTask = context?.conversationId
-      ? this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId)
+      ? this.browserTaskRuntime?.getActiveTaskForConversation(
+          context.conversationId,
+          context?.workspaceKey,
+        )
       : null
     const mandatoryConfirmationReason = correlatedTask?.correlation?.accountId
       ? null
@@ -1190,8 +1208,10 @@ export class BrowserToolModule implements ToolModule {
         assertOwned()
         if (
           this.browserTaskRuntime?.assertCanRunAction(activeTask.tabId)?.id !== activeTask.id ||
-          this.browserTaskRuntime.getActiveTaskForConversation(context!.conversationId!)?.id !==
-            activeTask.id
+          this.browserTaskRuntime.getActiveTaskForConversation(
+            context!.conversationId!,
+            context?.workspaceKey,
+          )?.id !== activeTask.id
         )
           throw new Error('任务已变化，未切换网页')
         this.ensureAgentBrowserTask(targetId, toolName, context, activeTask.id)
@@ -1602,7 +1622,10 @@ export class BrowserToolModule implements ToolModule {
     const hasWorkspaceContext = context?.workspaceKey !== undefined
     const workspaceKey = context?.workspaceKey ?? null
     const task = context?.conversationId
-      ? this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId)
+      ? this.browserTaskRuntime?.getActiveTaskForConversation(
+          context.conversationId,
+          context?.workspaceKey,
+        )
       : null
 
     if (task) {
@@ -1639,7 +1662,11 @@ export class BrowserToolModule implements ToolModule {
     // 未绑定的会话不能把前台页或碰巧唯一的后台页当作操作目标。
     if (context?.conversationId && this.browserTaskRuntime) {
       const previous = context.agentRunId
-        ? this.browserTaskRuntime.getTaskForAgentRun?.(context.conversationId, context.agentRunId)
+        ? this.browserTaskRuntime.getTaskForAgentRun?.(
+            context.conversationId,
+            context.agentRunId,
+            context.workspaceKey,
+          )
         : null
       if (previous?.status === 'cancelled' || previous?.status === 'failed')
         throw new Error('本轮浏览器任务已中断，未切换到其他网页，请重新发起任务')
@@ -1690,7 +1717,10 @@ export class BrowserToolModule implements ToolModule {
       throw new Error('网站账号服务不可用，未打开网页')
     const assertCurrent = () => {
       context.abortSignal?.throwIfAborted()
-      const task = tasks.getActiveTaskForConversation(context.conversationId!)
+      const task = tasks.getActiveTaskForConversation(
+        context.conversationId!,
+        context?.workspaceKey,
+      )
       if (
         manager.getHostWorkspaceKey() !== workspaceKey ||
         task?.id !== previous?.id ||
@@ -1848,7 +1878,10 @@ export class BrowserToolModule implements ToolModule {
   ): BrowserTaskRun | undefined {
     const conversationId = context?.conversationId
     if (!conversationId || !this.browserTaskRuntime) return
-    const current = this.browserTaskRuntime.getActiveTaskForConversation(conversationId)
+    const current = this.browserTaskRuntime.getActiveTaskForConversation(
+      conversationId,
+      context?.workspaceKey,
+    )
     const task = current?.id === replacingTaskId ? null : current
     if (task && task.tabId !== tabId) throw new Error('操作目标已切换，请重新读取当前页面')
     if (task?.correlation?.accountId) return task
@@ -1886,10 +1919,7 @@ export class BrowserToolModule implements ToolModule {
       : null
     const started = this.browserTaskRuntime.startTask({
       tabId,
-      ...(inheritedAccountId &&
-        current?.correlation?.accountId === inheritedAccountId && {
-          sourceTaskId: replacingTaskId,
-        }),
+      ...(replacingTaskId && { sourceTaskId: replacingTaskId }),
       goal: browserTaskGoal(context.agentGoal, `Agent 调用 ${toolName}`),
       correlation: {
         workspaceKey: context.workspaceKey ?? null,

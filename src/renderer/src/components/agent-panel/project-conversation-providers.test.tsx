@@ -420,7 +420,7 @@ it.each([
           },
         ],
         messages: {
-          a: [
+          [remoteAgentComposerKey(workspace, 'a')]: [
             {
               type: 'userQuestion',
               id: 'q',
@@ -457,7 +457,9 @@ it.each([
         : () => useCodexHostSessionStore.getState().loadSession('a')
     const snapshot =
       transport === 'cclink'
-        ? structuredClone(useCclinkStore.getState().messages.a)
+        ? structuredClone(
+            useCclinkStore.getState().messages[remoteAgentComposerKey(workspace, 'a')],
+          )
         : ok(structuredClone(useCodexHostSessionStore.getState().views.a))
     const reply = vi.fn(async () => structuredClone(snapshot))
     if (transport === 'cclink') Object.assign(window.cclinkStudio.cclink, { listMessages: reply })
@@ -522,7 +524,7 @@ it.each([
     expectUnchanged()
     if (transport === 'cclink') {
       const state = useCclinkStore.getState()
-      const message = state.messages.a[0]
+      const message = state.messages[remoteAgentComposerKey(workspace, 'a')][0]
       if (message.type !== 'userQuestion') throw new Error('expected question')
       await act(async () =>
         state.handleRealtimeEvent({
@@ -539,7 +541,7 @@ it.each([
     // No user input between snapshots. A history-only read has no live interactions.
     if (transport === 'cclink') {
       const state = useCclinkStore.getState()
-      const snapshot = structuredClone(state.messages.a)
+      const snapshot = structuredClone(state.messages[remoteAgentComposerKey(workspace, 'a')])
       const read = vi.fn().mockResolvedValueOnce([]).mockResolvedValue(snapshot)
       Object.assign(window.cclinkStudio.cclink, { listMessages: read })
       await act(async () => state.loadMessages('a'))
@@ -609,7 +611,10 @@ it('isolates answers to identically numbered CCLink questions and disables offli
       contextUsage: 0,
       messageCount: 1,
     })),
-    messages: { a: [question], b: [{ ...question }] },
+    messages: {
+      [remoteAgentComposerKey(workspace, 'a')]: [question],
+      [remoteAgentComposerKey(workspace, 'b')]: [{ ...question }],
+    },
   })
   await show(workspace)
   expect(composerCommandTarget(host.querySelector('textarea'))).toBeUndefined()
@@ -896,7 +901,7 @@ it.each(['stop', 'tool', 'file'] as const)(
       activeSessionsRef: workspace,
       selectedSessionId: 'a',
       sessions: [session],
-      messages: { a: messages },
+      messages: { [remoteAgentComposerKey(workspace, 'a')]: messages },
       pendingPermissions: [
         { serverId: workspace.endpointId, requestId: 'file', path: '/test', operation: 'read' },
       ],

@@ -1,6 +1,6 @@
 import { WorkspaceCreationForm } from '../workspace-open/WorkspaceSettingsForm'
 import { companyLinkedWorkspaceSchema } from '@shared/company-workspace/company-workspace-schema'
-import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
+import { beginLocalWorkspaceOpen } from '../workspace-open/local-workspace-open'
 import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Tab } from '../../types'
@@ -224,6 +224,7 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
   const openLink = (link: CompanyResourceLink): void => {
     if (link.kind === 'workspace') {
       const target = companyLinkedWorkspaceSchema.parse(JSON.parse(link.target))
+      const request = beginLocalWorkspaceOpen()
       void window.cclinkStudio.workspaceState
         .listLocalWorkspaces()
         .then(() =>
@@ -232,8 +233,8 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
             target.workspaceId,
           ),
         )
-        .then(() => openWorkspaceRef({ kind: 'local', path: target.workspacePath }))
-        .then(showWorkspaceHome)
+        .then(() => request.open(target.workspacePath))
+        .then(({ ref }) => showWorkspaceHome(ref))
         .catch((e) => setError(String(e)))
     } else if (link.kind === 'file') {
       const filePath = ref.path + '/' + link.target

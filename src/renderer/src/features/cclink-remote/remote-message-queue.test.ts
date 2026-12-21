@@ -110,6 +110,45 @@ afterEach(() => {
 })
 
 describe('remote conversation message queue', () => {
+  it('isolates the same remote ids after a directory rebind, including the pending composer', async () => {
+    const next = { ...ref, path: '/new' }
+    const nextKey = remoteAgentComposerKey(next, 'session-1')
+    const draft = remoteAgentComposerKey(ref, null)
+    store().setRemoteAgentDraft(draft, 'draft A')
+    store().setRemoteAgentDraft(key, 'message A')
+    expect(store().enqueueRemoteAgentDraft(ref, 'session-1')).toBe(true)
+    useWorkspaceStore.getState().commitActiveWorkspace(next)
+    useCclinkStore.setState({
+      activeSessionsRef: next,
+      sessions: [{ ...session(), workspacePath: next.path }],
+    })
+    await settle()
+    expect(store().remoteAgentDrafts[remoteAgentComposerKey(next, null)]).toBeUndefined()
+    expect(store().remoteAgentDrafts[draft]).toBe('draft A')
+    expect(store().remoteMessageQueues[nextKey]).toBeUndefined()
+    expect(queue().items[0].content).toBe('message A')
+    expect(api.sendAgentMessage).not.toHaveBeenCalled()
+    expect(submit('wrong source')).toBe(false)
+    store().setRemoteAgentDraft(nextKey, 'message B')
+    expect(store().enqueueRemoteAgentDraft(next, 'session-1')).toBe(true)
+    await settle()
+    expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
+    expect(api.sendAgentMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ ref: next, content: 'message B' }),
+    )
+    expect(queue().items[0].content).toBe('message A')
+  })
+  it('keeps a new-session queue with its source on a mismatched reply', async () => {
+    useCclinkStore.setState({ sessions: [], selectedSessionId: null })
+    api.createSession.mockResolvedValueOnce({ ...session(), workspacePath: '/reassigned' })
+    expect(enqueue('keep', null)).toBe(true)
+    await settle()
+    expect(store().sessions).toEqual([])
+    expect(store().remoteMessageQueues[remoteAgentComposerKey(ref, null)].items[0].content).toBe(
+      'keep',
+    )
+    expect(api.sendAgentMessage).not.toHaveBeenCalled()
+  })
   it('keeps the edited draft paused after sending the last remaining row now', async () => {
     enqueue('A')
     enqueue('B')

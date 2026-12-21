@@ -2,10 +2,9 @@ import { useState, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useWorkspaceOpenStore } from '../workspace-open/workspace-open-store'
 import { IconPlus } from '../../components/common/Icons'
-import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
+import { beginLocalWorkspaceOpen } from '../workspace-open/local-workspace-open'
 import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
 import { useAppPageStore } from '../../stores/app-page-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
 import { legacyApp, openHosting } from './hosting-navigation'
 import { useCustomNavigation } from './custom-navigation'
 import './custom-space.css'
@@ -37,6 +36,7 @@ export function CustomSpaceDialog({ disabled }: { disabled: boolean }) {
     setBusy(true)
     fail('')
     try {
+      const request = beginLocalWorkspaceOpen()
       const result = await api.personalApp.workspace({
         action: 'create',
         name: name.trim(),
@@ -60,11 +60,10 @@ export function CustomSpaceDialog({ disabled }: { disabled: boolean }) {
         fail(result.error || '未创建空间')
         return
       }
-      const ref = { kind: 'local' as const, path: result.root }
+      request.assertPending()
       useCustomNavigation.setState({ first: result.root })
+      const { ref } = await request.open(result.root, true)
       useAppPageStore.getState().showWorkbench()
-      await openWorkspaceRef(ref)
-      await useWorkspaceStore.getState().refreshSettings()
       if (showWorkspaceHome(ref)) openHosting(ref.path, legacyApp)
       modal.current?.close()
       useWorkspaceOpenStore.getState().close()

@@ -19,6 +19,7 @@ import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
 import electronPath from 'electron'
 import { resolveConfig } from 'electron-vite'
+import { createServer as createHttpServer } from 'node:http'
 import { build, createServer } from 'vite'
 import { closeFirstUseDialog } from './first-use-dialog.mjs'
 
@@ -164,6 +165,48 @@ try {
   await server.listen()
   await launch()
   await open(small)
+  // Both operations begin in one renderer turn. The actual Git clone must
+  // finish on disk while only the later selection gets an activation.
+  const cloneParent = join(root, 'clones')
+  await mkdir(cloneParent)
+  await app.evaluate(({ dialog }, parent) => {
+    const original = dialog.showOpenDialog
+    dialog.showOpenDialog = async () => {
+      dialog.showOpenDialog = original
+      return { canceled: false, filePaths: [parent] }
+    }
+  }, cloneParent)
+  const cloneResult = await page.evaluate(
+    async ({ root, bare, big }) => {
+      const { cloneAndOpenWorkspace } =
+        await import('/src/features/workspace-open/local-workspace-open.ts')
+      const selection = await window.cclinkStudio.dialog.showOpenDialog({ selectDirectory: true })
+      if (selection.filePaths[0] !== root) throw Error('Git parent not selected')
+      const pending = cloneAndOpenWorkspace({
+        action: 'clone',
+        url: bare,
+        destinationParent: root,
+        destinationName: 'late-clone',
+      }).then(
+        () => 'opened',
+        (e) => e.message,
+      )
+      await window.switchTest.open({ kind: 'local', path: big })
+      const message = await pending
+      const { ref } = await window.cclinkStudio.workspaceState.getActivation()
+      return { message, main: ref.path, renderer: window.switchTest.key() }
+    },
+    { root: cloneParent, bare, big },
+  )
+  assert.match(cloneResult.message, /打开请求已失效/)
+  assert.equal(cloneResult.main, big)
+  assert.equal(cloneResult.renderer, big)
+  assert.equal(
+    git(join(cloneParent, 'late-clone'), 'rev-parse', 'HEAD'),
+    git(bare, 'rev-parse', 'main'),
+  )
+  console.log('PASS real clone completes on disk without reopening over a later project')
+  await open(small)
   const original = await page.evaluate(async (path) => {
     const api = window.cclinkStudio
     const snapshot = await api.git.getSnapshot(path)
@@ -189,7 +232,7 @@ try {
       const api = window.cclinkStudio
       const { useFsStore } = await import('/src/stores/fs-store.ts')
       const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
-      const rejected = await Promise.allSettled([
+      const operations = [
         api.git.commit({
           workspacePath: small,
           expectedRevision: original.revision,
@@ -198,7 +241,26 @@ try {
         }),
         api.fs.writeFile(small + '/same.txt', 'stale'),
         api.fs.move(small + '/same.txt', big + '/moved.txt'),
-      ])
+      ]
+      const rejected = await Promise.all(
+        operations.map(async (op, i) => {
+          const name = ['commit', 'writeFile', 'move'][i]
+          let timer
+          try {
+            return await Promise.race([
+              op.then(
+                () => 'fulfilled',
+                () => 'rejected',
+              ),
+              new Promise((_, reject) => {
+                timer = setTimeout(() => reject(Error('Stale operation timed out: ' + name)), 20000)
+              }),
+            ])
+          } finally {
+            clearTimeout(timer)
+          }
+        }),
+      )
       const active = await api.workspaceState.getActivation()
       await api.fs.createFile(big + '/only-in-b.txt')
       return {
@@ -207,7 +269,7 @@ try {
           useFsStore.getState().workspacePath,
           useWorkspaceStore.getState().activeWorkspaceRef.path,
         ],
-        denied: rejected.map((r) => r.status),
+        denied: rejected,
         aligned: active.generation === useWorkspaceStore.getState().generation,
       }
     },
@@ -443,6 +505,86 @@ try {
   await open(other)
   assert.deepEqual(await taskChat(taskC), chatC)
   console.log('PASS restored independent copies and drafts including a linked Git worktree')
+  // A manual BrowserTask has no Agent workspace binding. Its real Chromium
+  // download may be saved explicitly, but cannot silently inherit the front project.
+  await open(small)
+  const tabId = 'unbound-download'
+  const http = createHttpServer((req, res) => {
+    if (req.url === '/file') {
+      res.setHeader('Content-Disposition', 'attachment; filename="fixture.txt"')
+      res.end('isolated-output')
+    } else res.end('<title>Download fixture</title>')
+  })
+  await new Promise((ok, fail) => http.once('error', fail).listen(0, '127.0.0.1', ok))
+  const base = 'http://127.0.0.1:' + http.address().port
+  try {
+    const task = await page.evaluate(
+      async ({ tabId, base }) => {
+        const { workspaceState, browser } = window.cclinkStudio
+        const active = await workspaceState.getActivation()
+        await browser.createView(tabId, undefined, {
+          workspaceKey: active.ref.path,
+          generation: active.generation,
+        })
+        await browser.navigate(tabId, base + '/')
+        return browser.startTask(tabId, 'local download')
+      },
+      { tabId, base },
+    )
+    await page.waitForFunction(
+      async ({ tabId, base }) =>
+        (await window.cclinkStudio.browser.getCurrentURL(tabId)) === base + '/',
+      { tabId, base },
+    )
+    await app.evaluate(({ webContents }, base) => {
+      const view = webContents.getAllWebContents().find((w) => w.getURL() === base + '/')
+      view.downloadURL(base + '/file')
+    }, base)
+    await page.waitForFunction(
+      async (taskId) =>
+        (await window.cclinkStudio.browser.listDownloads()).some(
+          (d) => d.taskRunId === taskId && d.status === 'completed',
+        ),
+      task.id,
+    )
+    const record = await page.evaluate(
+      async (taskId) =>
+        (await window.cclinkStudio.browser.listDownloads()).find((d) => d.taskRunId === taskId),
+      task.id,
+    )
+    assert.equal(record.workspaceKey, null)
+    await open(big)
+    const denied = await page.evaluate(
+      (id) =>
+        window.cclinkStudio.browser.keepDownloadToWorkspace(id).then(
+          () => false,
+          (e) => e.message.includes('另存为'),
+        ),
+      record.id,
+    )
+    assert.ok(denied)
+    for (const path of [small, big])
+      await assert.rejects(stat(join(path, '.cclink-studio', 'downloads', task.id)), {
+        code: 'ENOENT',
+      })
+    const explicit = join(root, 'chosen.txt')
+    await app.evaluate(({ dialog }, filePath) => {
+      const original = dialog.showSaveDialog
+      dialog.showSaveDialog = async () => {
+        dialog.showSaveDialog = original
+        return { canceled: false, filePath }
+      }
+    }, explicit)
+    await page.evaluate((id) => window.cclinkStudio.browser.saveDownloadAs(id), record.id)
+    assert.equal(await readFile(explicit, 'utf8'), 'isolated-output')
+    console.log(
+      'PASS Chromium temporary download stays unbound after switch and saves only to chosen file',
+    )
+  } finally {
+    http.closeAllConnections()
+    await new Promise((ok) => http.close(ok))
+    await page.evaluate((id) => window.cclinkStudio.browser.destroyView(id), tabId)
+  }
   // An activation token alone is insufficient when a different physical
   // project appears behind the same directory name.
   await open(big)
@@ -515,6 +657,119 @@ try {
     await page.evaluate((id) => window.cclinkStudio.terminal.terminatePty(id), sessionId)
   }
 
+  // Only an explicitly opened external editor tab can ask for a native save.
+  // Its session grant must never authorize a delayed ordinary project write.
+  const note = join(small, 'external-note.txt')
+  await writeFile(note, 'initial')
+  await app.evaluate(({ dialog }, path) => {
+    const original = dialog.showMessageBox
+    dialog.showMessageBox = async (...args) => {
+      const options = args.at(-1)
+      if (!options.detail?.includes(path)) return original(...args)
+      dialog.showMessageBox = original
+      return { response: 0, checkboxChecked: true }
+    }
+  }, note)
+  const saved = await page.evaluate(async (path) => {
+    const { openLocalFile } = await import('/src/features/local-browse/open-local-path.ts')
+    const { useEditorStore } = await import('/src/stores/editor-store.ts')
+    await openLocalFile(path)
+    if (!window.switchTest.tabs().getActiveTab()?.localExternal) throw Error('No external editor')
+    const editor = useEditorStore.getState()
+    await editor.openFile(path)
+    editor.updateContent(path, 'approved')
+    await editor.saveFile(path)
+    return Promise.allSettled([
+      window.cclinkStudio.fs.writeFile(path, 'stale'),
+      window.cclinkStudio.fs.saveTextDocument({ filePath: path, content: 'stale', force: true }),
+    ]).then((items) => items.map((item) => item.status))
+  }, note)
+  assert.deepEqual(saved, ['rejected', 'rejected'])
+  assert.equal(await readFile(note, 'utf8'), 'approved')
+  assert.equal(await page.evaluate(() => window.switchTest.key()), big)
+  console.log('PASS explicit external tab save succeeds, unrelated writes cannot reuse its grant')
+  // Inject the post-click IPC payload, without requesting OS notification access.
+  // Use a production conversation, a real switch and the real archive action.
+  await open(small)
+  const noticeId = await page.evaluate(async (path) => {
+    const { startProjectConversation } =
+      await import('/src/features/agent-conversations/project-conversations.ts')
+    const { useAgentStore } = await import('/src/stores/agent-store.ts')
+    const { useToastStore } = await import('/src/components/common/Toast.tsx')
+    const id = startProjectConversation({ kind: 'local', path }, undefined, 'notice draft')
+    const run = {
+      conversationId: id,
+      runId: 'notice-run',
+      workspaceKey: path,
+      startedAt: Date.now(),
+      updatedAt: Date.now(),
+    }
+    useAgentStore.getState().applyRuntimeRunStatus({ ...run, status: 'running', completedAt: null })
+    useAgentStore
+      .getState()
+      .applyRuntimeRunStatus({ ...run, status: 'succeeded', completedAt: Date.now() })
+    window.switchTest.toast = useToastStore.getState
+    window.switchTest.agent = useAgentStore.getState
+    return id
+  }, small)
+  const click = (workspaceKey, runId = 'notice-run') =>
+    app.evaluate(
+      ({ BrowserWindow }, event) => {
+        BrowserWindow.getAllWindows()
+          .find((w) => w.webContents.getURL().includes('localhost'))
+          .webContents.send('scheduledTasks:reminderEvent', event)
+      },
+      { kind: 'conversation', id: noticeId, workspaceKey, runId },
+    )
+  const deniedNotice = async (path, runId) => {
+    await page.evaluate(() => window.switchTest.toast().dismiss())
+    const before = await read()
+    await click(path, runId)
+    await page.waitForFunction(() => {
+      const toast = window.switchTest.toast()
+      return toast.visible && toast.message.includes('来源会话')
+    })
+    assert.deepEqual(await read(), before)
+    assert.equal(before.workspace, big)
+  }
+  await open(big)
+  await deniedNotice(big)
+  await deniedNotice(small, 'outdated-run')
+  const noticeState = () =>
+    page.evaluate((id) => {
+      const test = window.switchTest
+      const c = test.agent().conversations[id]
+      const tab = test.tabs().getActiveTab()
+      return {
+        path: test.key(),
+        source: c?.runtime?.workspaceRef?.path,
+        run: c?.lastRunId,
+        archived: !!c?.archivedAt,
+        tab: tab?.type,
+        toast: test.toast().message,
+      }
+    }, noticeId)
+  assert.equal((await noticeState()).run, 'notice-run')
+  await page.evaluate(() => window.switchTest.toast().dismiss())
+  await click(small)
+  await page
+    .waitForFunction(
+      ({ id, path }) =>
+        window.switchTest.key() === path &&
+        window.switchTest.tabs().getActiveTab()?.conversation?.sessionId === id,
+      { id: noticeId, path: small },
+    )
+    .catch(async (error) => {
+      console.error('Notice state', await noticeState())
+      throw error
+    })
+  await page.evaluate(async (id) => window.switchTest.agent().archiveConversation(id), noticeId)
+  await open(big)
+  await deniedNotice(small)
+  assert.deepEqual(await taskChat(taskB), chatB)
+  console.log(
+    'PASS notification IPC preserves B on wrong source, stale run and archive, live notice returns to A',
+  )
   const parked = join(root, 'parked')
   await rename(big, parked)
   try {

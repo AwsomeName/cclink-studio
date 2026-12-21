@@ -1,3 +1,4 @@
+import { workspaceRefKey } from '@shared/workspace-ref'
 import { useToastStore } from '../../components/common/Toast'
 import { useWorkspaceStore, captureActiveWorkspaceTarget } from '../../stores/workspace-store'
 import { useFsStore } from '../../stores/fs-store'
@@ -73,16 +74,18 @@ export function useReminderNavigation() {
             ...(visible && panelId ? [panelId] : []),
             ...(!center && tabId && page === 'workbench' ? [tabId] : []),
           ]
-    void request({ action: 'viewing', ids }).catch(() => {})
-  }, [panelId, tabId, center, visible, page])
+    void request({ action: 'viewing', ids, workspaceKey: workspaceRefKey(ref) }).catch(() => {})
+  }, [panelId, tabId, center, visible, page, ref])
   useEffect(
     () =>
       window.cclinkStudio?.scheduledTasks?.onReminder?.((event) => {
         if (event.kind === 'changed') useReminderFocus.setState((s) => ({ version: s.version + 1 }))
         else if (event.kind === 'conversation')
-          void visit(event.id).catch((error) =>
+          void visit(event.id, event).catch((error) =>
             useToastStore.getState().show(String(error), 'error'),
           )
+        else if (event.kind === 'unavailable')
+          useToastStore.getState().show('原项目已移动或被替换，请重新核对来源', 'error')
         else if (event.kind === 'plan') manage(event)
         else manage()
       }),

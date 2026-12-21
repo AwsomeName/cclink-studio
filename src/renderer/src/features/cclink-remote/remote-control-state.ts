@@ -97,7 +97,7 @@ export const createRemoteControlSlice: StateCreator<CclinkState, [], [], RemoteC
       const state = get()
       const composerKey = remoteAgentComposerKey(ref, sessionId)
       const key = approvalKey(composerKey, message)
-      const current = state.messages[sessionId]?.find((item) => item.id === message.id)
+      const current = state.messages[composerKey]?.find((item) => item.id === message.id)
       if (
         !current ||
         !needsApproval(current) ||
@@ -124,7 +124,7 @@ export const createRemoteControlSlice: StateCreator<CclinkState, [], [], RemoteC
             get().session.user?.id === state.session.user?.id &&
             get().session.loggedIn
           )
-            await get().loadMessages(sessionId)
+            await get().loadMessages(sessionId, ref)
           return result
         },
         '远程审批发送失败',

@@ -21,6 +21,7 @@ import {
   flushPendingWorkspaceSectionWrites,
   getWorkspaceStateKey,
   getWorkspaceStateOwnerKey,
+  getWorkspaceOwnerRevision,
   setWorkspaceRestoreBlocked,
 } from './workspace-state'
 import {
@@ -81,17 +82,22 @@ export interface WorkspaceRuntimeResourceOwnership {
 }
 
 let workspaceTransitionGeneration = 0
+let transitionOwnerRevision = 0
 // Preparation can be superseded. Once sent, a commit must finish projecting
 // before any new preparation samples the outgoing workspace.
 let committing: Promise<void> | undefined
 export function beginWorkspaceRuntimeTransition(): number {
   cancelActivePanelResize()
+  transitionOwnerRevision = getWorkspaceOwnerRevision()
   workspaceTransitionGeneration += 1
   return workspaceTransitionGeneration
 }
 
 export function isWorkspaceRuntimeTransitionCurrent(generation: number): boolean {
-  return generation === workspaceTransitionGeneration
+  return (
+    generation === workspaceTransitionGeneration &&
+    transitionOwnerRevision === getWorkspaceOwnerRevision()
+  )
 }
 
 export function cancelWorkspaceRuntimeTransition(generation: number): boolean {
@@ -260,6 +266,8 @@ export async function applyWorkspaceRuntimeTransition(
   transition: WorkspaceRuntimeTransition,
   options: { hydrate?: boolean; flush?: boolean; commitProjection?: () => void } = {},
 ): Promise<boolean> {
+  if (transition.ownerKey !== undefined && transition.ownerKey !== getWorkspaceStateOwnerKey())
+    throw Error('工作空间所有者已切换')
   if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
   const outgoing = useWorkspaceStore.getState().activeWorkspaceRef
   if (outgoing?.kind === 'local' && transition.key !== getWorkspaceStateKey())

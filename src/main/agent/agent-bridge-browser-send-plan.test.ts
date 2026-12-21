@@ -395,7 +395,15 @@ describe('AgentBridge browser send plan', () => {
         getTask: () => laterUnboundTask,
         getTaskForAgentRun: () => laterUnboundTask,
         getActiveTaskForConversation: () => laterUnboundTask,
-        listTasks: () => [publishingTask, laterUnboundTask],
+        listTasks: () => [
+          publishingTask,
+          laterUnboundTask,
+          {
+            ...publishingTask,
+            id: 'different-root',
+            correlation: { ...publishingTask.correlation, workspaceKey: '/workspace/other' },
+          },
+        ],
         updateCorrelation: vi.fn(),
         failTask: vi.fn(),
       },
@@ -467,6 +475,8 @@ function createBridge(
   }
   bridge.deps = { browserManager, browserTaskRuntime, onCorrelatedBrowserTaskEnded }
   bridge.activeBrowserTaskIds = new Map()
+  bridge.conversationWorkspaceKeys = new Map()
+  bridge.runtimeStateStore = { getRun: () => null }
   bridge.sessionDiagnosticRefs = { get: () => null }
   return bridge as never
 }

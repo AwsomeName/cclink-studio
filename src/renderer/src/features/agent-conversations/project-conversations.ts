@@ -15,13 +15,13 @@ type AgentState = ReturnType<typeof useAgentStore.getState>
 export function belongsToProject(
   conversation: AgentConversationState,
   workspace: WorkspaceRef,
-  source?: string,
+  source?: string | null,
 ) {
   return (
     conversationWorkspaceKey(conversation) === workspaceRefKey(workspace) &&
     (!conversation.runtime.workspaceRef ||
       sameWorkspaceIdentity(conversation.runtime.workspaceRef, workspace)) &&
-    (conversation.hubSource ?? undefined) === source
+    (conversation.hubSource ?? null) === (source ?? null)
   )
 }
 

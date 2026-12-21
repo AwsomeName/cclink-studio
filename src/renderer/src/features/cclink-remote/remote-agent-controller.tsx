@@ -1,3 +1,4 @@
+import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CclinkRealtimeStatus } from '@shared/ipc/cclink'
 import type { CclinkRemoteSession } from '@shared/cclink'
@@ -149,11 +150,9 @@ export function RemoteAgentController({
     () =>
       sessions.filter(
         (session) =>
-          session.status !== 'archived' &&
-          session.serverId === workspaceRef.endpointId &&
-          session.workspaceId === workspaceRef.workspaceId,
+          session.status !== 'archived' && sessionMatchesRemoteWorkspace(session, workspaceRef),
       ),
-    [sessions, workspaceRef.endpointId, workspaceRef.path, workspaceRef.workspaceId],
+    [sessions, workspaceRef],
   )
   const creating = useCclinkStore((state) =>
     Boolean(state.remoteMessageQueues[remoteAgentComposerKey(workspaceRef, null)]?.dispatchId),
@@ -163,7 +162,9 @@ export function RemoteAgentController({
     : (workspaceSessions.find((session) => session.id === selectedSessionId) ??
       (creating ? null : workspaceSessions[0]) ??
       null)
-  const activeMessages = activeSession ? (messages[activeSession.id] ?? []) : []
+  const activeMessages = activeSession
+    ? (messages[remoteAgentComposerKey(workspaceRef, activeSession.id)] ?? [])
+    : []
   const activeSessionId = activeSession?.id ?? null
 
   // An unavailable pinned tab must never bind the new-session draft during a refresh.

@@ -1,3 +1,4 @@
+import { remoteAgentComposerKey } from '../features/cclink-remote/remote-message-queue-state'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CclinkRemoteSession } from '@shared/cclink'
 import { remoteWorkspaceRef } from '@shared/workspace-ref'
@@ -43,7 +44,7 @@ describe('cclink session selection ownership', () => {
     useCclinkStore.setState({
       sessions: [session('session-1')],
       messages: {
-        'session-1': [
+        [remoteAgentComposerKey(workspaceRef, 'session-1')]: [
           question,
           { type: 'agentText', id: 'text-1', timestamp: 2, content: '请选择' },
         ],
@@ -56,11 +57,14 @@ describe('cclink session selection ownership', () => {
       phase: 'message',
       message: { ...question, status: 'expired' },
     })
-    expect(useCclinkStore.getState().messages['session-1'].map((item) => item.id)).toEqual([
-      'question-1',
-      'text-1',
-    ])
-    expect(useCclinkStore.getState().messages['session-1'][0]).toMatchObject({ status: 'expired' })
+    expect(
+      useCclinkStore
+        .getState()
+        .messages[remoteAgentComposerKey(workspaceRef, 'session-1')].map((item) => item.id),
+    ).toEqual(['question-1', 'text-1'])
+    expect(
+      useCclinkStore.getState().messages[remoteAgentComposerKey(workspaceRef, 'session-1')][0],
+    ).toMatchObject({ status: 'expired' })
     expect(useCclinkStore.getState().sessions[0].status).toBe('idle')
   })
 
@@ -299,7 +303,9 @@ describe('cclink session selection ownership', () => {
 
     expect(stopTrackingAgentRun).toHaveBeenCalledWith({ ref: workspaceRef, sessionId: 'session-1' })
     expect(useCclinkStore.getState().sessions[0]?.status).toBe('idle')
-    expect(useCclinkStore.getState().messages['session-1']?.[0]).toMatchObject({
+    expect(
+      useCclinkStore.getState().messages[remoteAgentComposerKey(workspaceRef, 'session-1')]?.[0],
+    ).toMatchObject({
       type: 'system',
       id: 'tracking-stopped',
     })
@@ -322,7 +328,9 @@ describe('cclink session selection ownership', () => {
     })
 
     expect(useCclinkStore.getState().sessions[0]?.status).toBe('active')
-    expect(useCclinkStore.getState().messages['session-1']).toHaveLength(1)
+    expect(
+      useCclinkStore.getState().messages[remoteAgentComposerKey(workspaceRef, 'session-1')],
+    ).toHaveLength(1)
   })
 
   it('only releases the active projection for a lifecycle terminal event', () => {
@@ -372,9 +380,77 @@ describe('CCLink history shared by the sidebar and a pinned tab', () => {
     vi.stubGlobal('window', {
       cclinkStudio: { cclink: { listMessages }, auth: { logout: async () => {} } },
     })
-    useCclinkStore.setState({ sessions: [session('a')], messages: { a: [tool] } })
+    useCclinkStore.setState({
+      sessions: [session('a')],
+      messages: { [remoteAgentComposerKey(workspaceRef, 'a')]: [tool] },
+    })
     return (messages: unknown[]) => finish(messages)
   }
+
+  it('drops late history and clears old selection while the same remote id resolves another path', async () => {
+    const finish = pendingRead()
+    useCclinkStore.setState({ activeSessionsRef: workspaceRef, selectedSessionId: 'a' })
+    const old = store().loadMessages('a')
+    const next = { ...workspaceRef, path: '/elsewhere' }
+    window.cclinkStudio.cclink.listSessions = vi.fn(async () => [session('a')])
+    const loading = store().loadSessions(next)
+    expect(store().sessions).toEqual([])
+    expect(store().selectedSessionId).toBeNull()
+    finish([text])
+    await Promise.all([old, loading])
+    expect(store().sessions).toEqual([])
+    expect(store().messages[remoteAgentComposerKey(workspaceRef, 'a')]).not.toContainEqual(text)
+  })
+  it('keeps a late stop receipt and message out of a rebound session', async () => {
+    let finish!: () => void
+    const stopTrackingAgentRun = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ success: true })
+        }),
+    )
+    const listMessages = vi.fn().mockResolvedValue([text])
+    vi.stubGlobal('window', { cclinkStudio: { cclink: { stopTrackingAgentRun, listMessages } } })
+    const active = { ...session('a'), status: 'active' as const }
+    const next = { ...workspaceRef, path: '/other' }
+    const rebound = { ...active, workspacePath: next.path }
+    useCclinkStore.setState({ activeSessionsRef: workspaceRef, sessions: [active] })
+    const pending = store().stopTrackingAgentRun(workspaceRef, 'a')
+    useCclinkStore.setState({ activeSessionsRef: next, sessions: [rebound] })
+    finish()
+    await pending
+    expect(store().sessions).toEqual([rebound])
+    expect(listMessages).not.toHaveBeenCalled()
+    store().handleRealtimeEvent({
+      type: 'conversation',
+      serverId: workspaceRef.endpointId,
+      sessionId: 'a',
+      ref: workspaceRef,
+      phase: 'completed',
+      message: tool,
+    })
+    expect(store().sessions).toEqual([rebound])
+    expect(store().messages[remoteAgentComposerKey(next, 'a')]).toBeUndefined()
+    expect(store().messages[remoteAgentComposerKey(workspaceRef, 'a')]).toEqual([tool])
+  })
+
+  it('restores each directory’s own history after switching back to a reused id', async () => {
+    const next = { ...workspaceRef, path: '/elsewhere' }
+    const listMessages = vi.fn(async (_id: string, ref: typeof next) =>
+      ref.path === next.path ? [text] : [tool],
+    )
+    const listSessions = vi.fn(async (ref: typeof next) => [
+      { ...session('a'), workspacePath: ref.path },
+    ])
+    vi.stubGlobal('window', { cclinkStudio: { cclink: { listSessions, listMessages } } })
+    await store().loadSessions(workspaceRef)
+    await store().loadSessions(next)
+    expect(listMessages).toHaveBeenLastCalledWith('a', next)
+    expect(store().messages[remoteAgentComposerKey(next, 'a')]).toEqual([text])
+    await store().loadSessions(workspaceRef)
+    expect(store().messages[remoteAgentComposerKey(workspaceRef, 'a')]).toEqual([tool])
+    expect(store().messages[remoteAgentComposerKey(next, 'a')]).toEqual([text])
+  })
 
   it('does not reopen an approved tool after a slower initial history read', async () => {
     const finish = pendingRead()
@@ -382,7 +458,7 @@ describe('CCLink history shared by the sidebar and a pinned tab', () => {
     await store().loadMessages('a')
     finish([tool])
     await tab
-    expect(store().messages.a).toEqual([resolved])
+    expect(store().messages[remoteAgentComposerKey(workspaceRef, 'a')]).toEqual([resolved])
   })
   it('retains streaming updates that arrived while the approval was being refreshed', async () => {
     const finish = pendingRead()
@@ -396,7 +472,7 @@ describe('CCLink history shared by the sidebar and a pinned tab', () => {
     })
     finish([resolved, { ...text, content: '较早' }])
     await refresh
-    expect(store().messages.a).toEqual([resolved, text])
+    expect(store().messages[remoteAgentComposerKey(workspaceRef, 'a')]).toEqual([resolved, text])
   })
   it('does not resurrect a closed account’s history from a late read', async () => {
     const finish = pendingRead()

@@ -165,11 +165,13 @@ try {
       ).text()
       const storeUrl = queueModule.match(/from "([^"]*\/cclink-store\.ts[^"]*)"/)[1]
       const { useCclinkStore } = await import(storeUrl)
+      const { remoteAgentComposerKey } =
+        await import('/src/features/cclink-remote/remote-message-queue-state.ts')
       const s = useCclinkStore.getState(),
         id = s.selectedSessionId
       return (
         s.sessions.find((session) => session.id === id)?.status === 'idle' &&
-        (s.messages[id] ?? []).filter(
+        (s.messages[remoteAgentComposerKey(s.activeSessionsRef, id)] ?? []).filter(
           (message) => message.type === 'agentText' && /REMOTE_QUEUE_[123]/.test(message.content),
         ).length === 3 &&
         Object.values(s.remoteMessageQueues).every((queue) => !queue.items.length)
@@ -184,9 +186,11 @@ try {
     ).text()
     const storeUrl = queueModule.match(/from "([^"]*\/cclink-store\.ts[^"]*)"/)[1]
     const { useCclinkStore } = await import(storeUrl)
+    const { remoteAgentComposerKey } =
+      await import('/src/features/cclink-remote/remote-message-queue-state.ts')
     const s = useCclinkStore.getState()
     return {
-      messages: s.messages[s.selectedSessionId],
+      messages: s.messages[remoteAgentComposerKey(s.activeSessionsRef, s.selectedSessionId)],
       status: s.sessions.find((session) => session.id === s.selectedSessionId)?.status,
     }
   })

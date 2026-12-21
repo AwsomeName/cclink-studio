@@ -1,4 +1,4 @@
-import { assertWorkspaceOutput, workspaceDirectoryIdentity } from '../workspace/workspace-output'
+import { assertWorkspaceOutput } from '../workspace/workspace-output'
 import { EventEmitter, once } from 'node:events'
 import type { BrowserWindow } from 'electron'
 import { app, shell } from 'electron'
@@ -37,6 +37,8 @@ interface StartDownloadOptions {
   id: string
   trigger: 'user' | 'agent'
   taskRunId?: string
+  /** Missing or null means no verified local root at task start. */
+  taskOrigin?: string | null
   tabId: string
   workspaceKey: string | null
   sourceUrl: string
@@ -314,8 +316,7 @@ export class BrowserDownloadStore {
     let effectiveAction: DownloadTarget['action'] | 'fallback_to_system' | 'temporary' = 'temporary'
     try {
       if (options.trigger === 'agent') {
-        const origin = workspaceDirectoryIdentity(options.workspaceKey)
-        if (origin) this.origins.set(record, origin)
+        if (options.taskOrigin) this.origins.set(record, options.taskOrigin)
         const folder = join(this.tempRoot, sanitizeFilename(options.taskRunId ?? 'unassigned'))
         mkdirSync(folder, { recursive: true })
         targetPath = this.resolveInitialPathNow(options, folder)

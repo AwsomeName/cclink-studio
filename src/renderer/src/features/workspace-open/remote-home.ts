@@ -1,3 +1,4 @@
+import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import { create } from 'zustand'
 import { REMOTE_ERROR_CODE } from '@shared/remote-error'
 import { resolveRemoteWorkspaceFilePath } from '@shared/remote-file-path'
@@ -118,16 +119,9 @@ export async function sendHome(ref: RemoteWorkspaceRef, text: string, current: (
       const store = useCclinkStore.getState()
       const session =
         store.sessions.find(
-          (s) =>
-            s.id === store.selectedSessionId &&
-            s.serverId === ref.endpointId &&
-            s.workspaceId === ref.workspaceId,
+          (s) => s.id === store.selectedSessionId && sessionMatchesRemoteWorkspace(s, ref),
         ) ?? (await store.createSession(ref, '创建项目首页', { select: false }))
-      if (
-        !current() ||
-        session.serverId !== ref.endpointId ||
-        session.workspaceId !== ref.workspaceId
-      )
+      if (!current() || !sessionMatchesRemoteWorkspace(session, ref))
         throw Error('项目已切换，未提交创建。')
       sent = true
       const result = await window.cclinkStudio.remote.createFile({

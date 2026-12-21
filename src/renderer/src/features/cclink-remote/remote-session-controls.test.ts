@@ -29,7 +29,7 @@ beforeEach(() => {
   useCclinkStore.setState({
     sessions: [session],
     selectedSessionId: session.id,
-    messages: { session: [{ type: 'user', id: 'message', content: '历史', timestamp: 1 }] },
+    messages: { [key]: [{ type: 'user', id: 'message', content: '历史', timestamp: 1 }] },
     remoteAgentDrafts: { [key]: '草稿' },
   })
   vi.stubGlobal('window', { cclinkStudio: { cclink: api } })
@@ -79,14 +79,24 @@ describe('remote session control projection', () => {
           ? store().setSessionArchived(session.id, true)
           : store().deleteSession(ref, session.id)
       const other = { ...session, serverId: 'another-agent' }
+      const otherRef = { ...ref, endpointId: other.serverId }
+      const otherKey = remoteAgentComposerKey(otherRef, other.id)
+      const otherMessage = {
+        type: 'user' as const,
+        id: 'other',
+        content: '另一台设备',
+        timestamp: 2,
+      }
       useCclinkStore.setState({
         sessions: [other],
-        activeSessionsRef: { ...ref, endpointId: other.serverId },
+        messages: { ...store().messages, [otherKey]: [otherMessage] },
+        activeSessionsRef: otherRef,
       })
       expect(await pending).toBe(true)
       expect(store().sessions).toEqual([other])
       expect(store().selectedSessionId).toBe(other.id)
-      expect(store().messages.session).toHaveLength(1)
+      expect(store().messages[otherKey]).toEqual([otherMessage])
+      if (action === 'delete') expect(store().messages[key]).toBeUndefined()
     },
   )
 
@@ -95,7 +105,7 @@ describe('remote session control projection', () => {
     expect(await store().deleteSession(ref, session.id)).toBe(false)
     expect(store().sessions).toEqual([session])
     expect(store().selectedSessionId).toBe(session.id)
-    expect(store().messages.session).toHaveLength(1)
+    expect(store().messages[key]).toHaveLength(1)
     expect(store().remoteAgentDrafts[key]).toBe('草稿')
   })
   it('clears only the deleted session after confirmation from main', async () => {
@@ -107,7 +117,7 @@ describe('remote session control projection', () => {
     expect(await store().deleteSession(ref, session.id)).toBe(true)
     expect(store().sessions.map((s) => s.id)).toEqual(['other'])
     expect(store().selectedSessionId).toBe('other')
-    expect(store().messages.session).toBeUndefined()
+    expect(store().messages[key]).toBeUndefined()
     expect(store().remoteAgentDrafts).toEqual({ other: '保留' })
   })
 })

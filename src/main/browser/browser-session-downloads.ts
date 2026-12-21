@@ -48,6 +48,12 @@ export class BrowserSessionDownloads {
           id: downloadId,
           trigger: task ? 'agent' : 'user',
           taskRunId: task?.id,
+          taskOrigin: task
+            ? this.browserTaskRuntime.getTaskOutputOrigin(
+                task.id,
+                task.correlation?.workspaceKey ?? null,
+              )
+            : undefined,
           tabId: owner.tabId,
           workspaceKey: task ? (task.correlation?.workspaceKey ?? null) : owner.workspaceKey,
           sourceUrl: url,

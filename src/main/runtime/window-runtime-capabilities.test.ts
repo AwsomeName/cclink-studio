@@ -121,6 +121,7 @@ function createReadyRuntime() {
 describe('download workspace', () => {
   it('never substitutes the active project for an invalid or unbound download', async () => {
     const workspace = {
+      assertWorkspaceOrigin: vi.fn(async (_root: string) => {}),
       resolveLocalWorkspace: async (key: string) => ({
         valid: key === '/original',
         workspacePath: key,
@@ -130,6 +131,9 @@ describe('download workspace', () => {
       ),
     }
     expect(await resolveDownloadWorkspace(workspace as never, '/original')).toBe('/original')
+    expect(workspace.assertWorkspaceOrigin).toHaveBeenCalledWith('/original')
+    workspace.assertWorkspaceOrigin.mockRejectedValueOnce(Error('项目身份变化'))
+    expect(await resolveDownloadWorkspace(workspace as never, '/original')).toBeNull()
     expect(workspace.getActiveLocalWorkspace).not.toHaveBeenCalled()
     expect(await resolveDownloadWorkspace(workspace as never, 'cclink://device/id')).toBeNull()
     expect(await resolveDownloadWorkspace(workspace as never, '/missing')).toBeNull()

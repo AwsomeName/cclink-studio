@@ -116,6 +116,7 @@ interface DefinitionMigrationJournal {
 }
 
 interface ScheduledTaskServiceOptions {
+  lookupNotificationRun?: ConstructorParameters<typeof StudioNotifications>[1]
   settings?: () => AppSettings
   getLocalOwnerKey?: () => Promise<string | null>
   userDataPath?: string
@@ -205,7 +206,10 @@ export class ScheduledTaskService {
         now: this.now,
         rearm: () => this.armScheduler(),
       },
-      new StudioNotifications(options.settings ?? (() => DEFAULT_SETTINGS)),
+      new StudioNotifications(
+        options.settings ?? (() => DEFAULT_SETTINGS),
+        options.lookupNotificationRun,
+      ),
     )
   }
 

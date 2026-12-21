@@ -3,7 +3,7 @@ import type { FixedSpaces } from '@shared/ipc/workspace-state'
 import { create } from 'zustand'
 import { getWorkspaceStateOwnerKey, persistWorkspaceSection } from '../utils/workspace-state'
 import type { LocalWorkspaceRef, RemoteWorkspaceRef } from '@shared/workspace-ref'
-import { localWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
+import { localWorkspaceRef, workspaceRefKey, sameWorkspaceIdentity } from '@shared/workspace-ref'
 
 type OpenableWorkspaceRef = LocalWorkspaceRef | RemoteWorkspaceRef
 const MAX_RECENT_WORKSPACES = 12
@@ -597,15 +597,21 @@ export function resetOpenProjectsBootstrapForTests(): void {
 
 /** A pending close or a delayed window event belongs to the specific opening
  * it observed, even if the same project is closed and opened again. */
-export function captureProjectOpening(key: string) {
+export function captureProjectOpening(key: string, expected: 'open' | 'closed' = 'open') {
   const initial = useOpenProjectsStore.getState()
-  const opened = initial.openedAt[key]
+  const remote = initial.openRemoteWorkspaceRefs.find((ref) => workspaceRefKey(ref) === key)
   return () => {
     const state = useOpenProjectsStore.getState()
-    if (state.openedAt[key] !== opened || Object.hasOwn(state.closedAt, key)) return false
-    return (
-      state.openProjectPaths.includes(key) ||
-      state.openRemoteWorkspaceRefs.some((ref) => workspaceRefKey(ref) === key)
+    if (
+      state.openedAt[key] !== initial.openedAt[key] ||
+      state.closedAt[key] !== initial.closedAt[key]
     )
+      return false
+    const live = state.openRemoteWorkspaceRefs.find((ref) => workspaceRefKey(ref) === key)
+    if (expected === 'closed') return !live && !state.openProjectPaths.includes(key)
+    if (Object.hasOwn(state.closedAt, key)) return false
+    return remote
+      ? !!live && sameWorkspaceIdentity(remote, live)
+      : state.openProjectPaths.includes(key)
   }
 }

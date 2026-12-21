@@ -1169,7 +1169,12 @@ export class AgentBridge {
   }
 
   getActiveBrowserTask(conversationId: string): BrowserTaskRun | null {
-    return this.deps.browserTaskRuntime?.getActiveTaskForConversation(conversationId) ?? null
+    return (
+      this.deps.browserTaskRuntime?.getActiveTaskForConversation(
+        conversationId,
+        this.conversationWorkspaceKeys.get(conversationId),
+      ) ?? null
+    )
   }
 
   getRuntimeIdentity(conversationId: string): {
@@ -1829,7 +1834,7 @@ export class AgentBridge {
     if (!taskId || !this.deps.browserTaskRuntime) return event
     const task =
       this.deps.browserTaskRuntime.getTask?.(taskId) ??
-      this.deps.browserTaskRuntime.getActiveTaskForConversation(event.conversationId)
+      this.getActiveBrowserTask(event.conversationId)
     if (!task) return event
     if (task.status === 'failed' || task.status === 'cancelled') {
       return this.browserCompletionError(
@@ -2015,11 +2020,17 @@ export class AgentBridge {
   }
 
   private resolveActiveBrowserTaskId(conversationId: string): string | null {
-    return (
-      this.deps.browserTaskRuntime?.getActiveTaskForConversation(conversationId)?.id ??
-      this.activeBrowserTaskIds.get(conversationId) ??
-      null
-    )
+    const active = this.getActiveBrowserTask(conversationId)
+    if (active) return active.id
+    const cached = this.activeBrowserTaskIds.get(conversationId)
+    if (!cached) return null
+    const task = this.deps.browserTaskRuntime?.getTask?.(cached)
+    const owner = this.conversationWorkspaceKeys.get(conversationId)
+    return owner !== undefined &&
+      task?.correlation?.workspaceKey === owner &&
+      task.correlation.conversationId === conversationId
+      ? cached
+      : null
   }
 
   private reconcileCorrelatedBrowserTaskEnd(task: BrowserTaskRun | null, reason: string): void {
@@ -2072,12 +2083,17 @@ export class AgentBridge {
     primaryTask: BrowserTaskRun | null,
     reason: string,
   ): void {
+    const owner = primaryTask?.correlation
+      ? primaryTask.correlation.workspaceKey
+      : this.conversationWorkspaceKeys.get(conversationId)
     const candidates = [
       ...(primaryTask ? [primaryTask] : []),
       ...(agentRunId
         ? (this.deps.browserTaskRuntime?.listTasks?.() ?? []).filter(
             (task) =>
-              task.correlation?.conversationId === conversationId &&
+              owner !== undefined &&
+              task.correlation?.workspaceKey === owner &&
+              task.correlation.conversationId === conversationId &&
               task.correlation.agentRunId === agentRunId,
           )
         : []),
@@ -2101,7 +2117,11 @@ export class AgentBridge {
   private resolveBrowserTaskIdForEvent(event: AgentRuntimeEvent): string | null {
     const runtime = this.deps.browserTaskRuntime
     if (event.runId && runtime?.getTaskForAgentRun) {
-      return runtime.getTaskForAgentRun(event.conversationId, event.runId)?.id ?? null
+      const run = this.runtimeStateStore.getRun(event.conversationId, event.runId)
+      const owner = run
+        ? run.workspaceKey
+        : this.conversationWorkspaceKeys.get(event.conversationId)
+      return runtime.getTaskForAgentRun(event.conversationId, event.runId, owner)?.id ?? null
     }
     return this.resolveActiveBrowserTaskId(event.conversationId)
   }

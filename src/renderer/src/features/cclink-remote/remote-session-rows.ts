@@ -1,3 +1,4 @@
+import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import type { CclinkRemoteSession } from '@shared/cclink'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { useCclinkStore, type CclinkState } from '../../stores/cclink-store'
@@ -10,8 +11,7 @@ export function remoteThreadTargetFor(ref: RemoteWorkspaceRef, sessionId: string
     kind: 'remote-thread' as const,
     workspaceKey: workspaceRefKey(ref)!,
     sessionId,
-    endpointId: ref.endpointId,
-    workspaceId: ref.workspaceId,
+    ref,
   }
 }
 
@@ -23,7 +23,7 @@ export function remoteSessionBadge(
   if (session.status === 'archived') return null
   const queue = state.remoteMessageQueues[remoteAgentComposerKey(ref, session.id)]
   if (session.status !== 'active' && !queue?.awaitingCompletion && !queue?.dispatchId) return null
-  const messages = state.messages[session.id] ?? []
+  const messages = state.messages[remoteAgentComposerKey(ref, session.id)] ?? []
   return messages.some(needsApproval) || findReplyableRemoteQuestion(messages)
     ? ('待确认' as const)
     : ('运行中' as const)
@@ -39,7 +39,7 @@ export function useRemoteSessionRows(ref: RemoteWorkspaceRef) {
   const remoteMessageQueues = useCclinkStore((s) => s.remoteMessageQueues)
   const controls = useCclinkStore((s) => s.remoteControls)
   const rows = sessions
-    .filter((s) => s.serverId === ref.endpointId && s.workspaceId === ref.workspaceId)
+    .filter((s) => sessionMatchesRemoteWorkspace(s, ref))
     .map((session) => {
       const badge = remoteSessionBadge({ messages, remoteMessageQueues }, ref, session)
       const archived = session.status === 'archived'

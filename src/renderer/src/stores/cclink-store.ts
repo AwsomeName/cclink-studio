@@ -1,4 +1,4 @@
-import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
+import { remoteSessionRef, sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import {
   cancelImageImport,
   useImageImportJobs,
@@ -8,7 +8,7 @@ import { create } from 'zustand'
 import type { CclinkRemoteMessage, CclinkRemoteSession, CclinkServer } from '@shared/cclink'
 import type { AuthServiceStatus, AuthSession } from '@shared/ipc/auth'
 import type { CclinkRealtimeEvent, CclinkRealtimeStatus } from '@shared/ipc/cclink'
-import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { sameWorkspaceIdentity, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from './workspace-store'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import {
@@ -57,7 +57,7 @@ export interface CclinkState
   ): Promise<CclinkRemoteSession>
   setSessionArchived(sessionId: string, archived: boolean): Promise<boolean>
   selectSession(sessionId: string | null): void
-  loadMessages(sessionId: string): Promise<void>
+  loadMessages(sessionId: string, ref?: RemoteWorkspaceRef): Promise<void>
   sendAgentMessage(
     ref: RemoteWorkspaceRef,
     sessionId: string,
@@ -86,15 +86,14 @@ const messageReads = new Map<string, symbol>()
 // A late response may arrive while a different account or project is on screen.
 function sessionMutationScope(state: CclinkState, sessionId: string, ref?: RemoteWorkspaceRef) {
   const original = state.sessions.find(
-    (item) =>
-      item.id === sessionId &&
-      (!ref || (item.serverId === ref.endpointId && item.workspaceId === ref.workspaceId)),
+    (item) => item.id === sessionId && (!ref || sessionMatchesRemoteWorkspace(item, ref)),
   )
   if (!original) return null
   const matches = (item: CclinkRemoteSession) =>
     item.id === sessionId &&
     item.serverId === original.serverId &&
-    item.workspaceId === original.workspaceId
+    item.workspaceId === original.workspaceId &&
+    item.workspacePath === original.workspacePath
   const account = state.session
   const sameAccount = () => {
     const { session } = useCclinkStore.getState()
@@ -328,8 +327,18 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
   loadSessions: async (ref) => {
     const request = ++sessionRequestGeneration
     const generation = ++sessionsRequestGeneration
-    set({ activeSessionsRef: ref })
-    set({ loading: true, error: null })
+    const previous = get().activeSessionsRef
+    const changed = previous && !sameWorkspaceIdentity(previous, ref)
+    if (changed) {
+      messageReads.clear()
+      ++sessionSelectionGeneration
+    }
+    set({
+      activeSessionsRef: ref,
+      loading: true,
+      error: null,
+      ...(changed && { sessions: [], selectedSessionId: null }),
+    })
     try {
       const sessions = await window.cclinkStudio.cclink.listSessions(ref)
       if (generation !== sessionsRequestGeneration) return
@@ -359,7 +368,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
       if (
         get().session.user?.id === account &&
         isWorkspaceTargetCurrent(target) &&
-        (!activeRef || workspaceRefKey(activeRef) === workspaceRefKey(ref))
+        (!activeRef || sameWorkspaceIdentity(activeRef, ref))
       ) {
         set((state) => ({
           sessions: [session, ...state.sessions.filter((item) => item.id !== session.id)],
@@ -385,11 +394,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     const { original, matches, sameAccount } = scope
     if (archived) {
       for (const [key, queue] of Object.entries(get().remoteMessageQueues)) {
-        if (
-          queue.sessionId === sessionId &&
-          queue.ref.endpointId === original.serverId &&
-          queue.ref.workspaceId === original.workspaceId
-        )
+        if (queue.sessionId === sessionId && sessionMatchesRemoteWorkspace(original, queue.ref))
           get().pauseRemoteMessageQueue(key, '会话已归档；恢复后请确认并继续队列')
       }
     }
@@ -419,27 +424,32 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     set({ selectedSessionId })
   },
 
-  loadMessages: async (sessionId) => {
+  loadMessages: async (sessionId, expectedRef) => {
+    const scope = sessionMutationScope(get(), sessionId, expectedRef)
+    if (!scope) return
+    const ref = remoteSessionRef(scope.original)
+    if (!ref) return
+    const key = remoteAgentComposerKey(ref, sessionId)
     const read = Symbol()
-    messageReads.set(sessionId, read)
+    messageReads.set(key, read)
     const { session, messages } = get()
     const current = () =>
-      messageReads.get(sessionId) === read &&
+      messageReads.get(key) === read &&
       session.user?.id === get().session.user?.id &&
       session.loggedIn === get().session.loggedIn
     try {
-      const snapshot = await window.cclinkStudio.cclink.listMessages(sessionId)
+      const snapshot = await window.cclinkStudio.cclink.listMessages(sessionId, ref)
       if (!current()) return
       set((state) => ({
         messages: {
           ...state.messages,
-          [sessionId]: mergeHistory(snapshot, messages[sessionId], state.messages[sessionId]),
+          [key]: mergeHistory(snapshot, messages[key], state.messages[key]),
         },
       }))
     } catch (error) {
       if (current()) set({ error: message(error) })
     } finally {
-      if (messageReads.get(sessionId) === read) messageReads.delete(sessionId)
+      if (messageReads.get(key) === read) messageReads.delete(key)
     }
   },
 
@@ -481,7 +491,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
       const differentSession = get().sessions.some(
         (item) => item.id === sessionId && !matches(item),
       )
-      if (!differentSession) messageReads.delete(sessionId)
+      messageReads.delete(key)
       cancelImageImport('remote:' + key)
       set((state) => {
         const sessions = state.sessions.filter((session) => !matches(session))
@@ -490,7 +500,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
         const remoteAgentDrafts = { ...state.remoteAgentDrafts }
         const remoteAgentImages = { ...state.remoteAgentImages }
         const remoteQuestionControls = { ...state.remoteQuestionControls }
-        if (!differentSession) delete messages[sessionId]
+        delete messages[key]
         delete remoteMessageQueues[key]
         delete remoteAgentDrafts[key]
         delete remoteAgentImages[key]
@@ -516,6 +526,9 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
   },
 
   stopTrackingAgentRun: async (ref, sessionId) => {
+    const scope = sessionMutationScope(get(), sessionId, ref)
+    if (!scope) return false
+    const current = () => scope.sameAccount() && get().sessions.some(scope.matches)
     get().pauseRemoteMessageQueue(
       remoteAgentComposerKey(ref, sessionId),
       '已停止跟踪，不代表远端已取消；请确认远端状态后继续队列',
@@ -523,6 +536,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     set({ error: null })
     try {
       const result = await window.cclinkStudio.cclink.stopTrackingAgentRun({ ref, sessionId })
+      if (!current()) return false
       if (!result.success) {
         set({ error: result.error || '停止跟踪远程任务失败' })
         return false
@@ -532,18 +546,19 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
           type: 'conversation',
           serverId: ref.endpointId,
           sessionId,
+          ref,
           phase: 'untracked',
         }),
         sessions: state.sessions.map((session) =>
-          session.id === sessionId && session.status === 'active'
+          scope.matches(session) && session.status === 'active'
             ? { ...session, status: 'idle' as const }
             : session,
         ),
       }))
-      await get().loadMessages(sessionId)
+      await get().loadMessages(sessionId, ref)
       return true
     } catch (error) {
-      set({ error: message(error) })
+      if (current()) set({ error: message(error) })
       return false
     }
   },
@@ -622,16 +637,21 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     if (event.type === 'sessions') {
       const ref = get().activeSessionsRef
       if (!ref || ref.endpointId !== event.serverId || !event.sessions) return
-      const sessions = event.sessions.filter((session) => session.workspaceId === ref.workspaceId)
+      const sessions = event.sessions
       set((state) => projectSessionList(state, ref, sessions))
       return
     }
     if (event.type !== 'conversation' || !event.sessionId) return
     set((state) => {
       const sessionId = event.sessionId!
-      if (state.sessions.some((row) => row.id === sessionId && row.serverId !== event.serverId))
-        return state
-      const current = state.messages[sessionId] ?? []
+      const row = state.sessions.find(
+        (item) => item.id === sessionId && item.serverId === event.serverId,
+      )
+      const ref = event.ref ?? (row && remoteSessionRef(row))
+      const remoteMessageQueues = projectRemoteQueueEvent(state.remoteMessageQueues, event)
+      if (!ref || ref.endpointId !== event.serverId) return { remoteMessageQueues }
+      const key = remoteAgentComposerKey(ref, sessionId)
+      const current = state.messages[key] ?? []
       const nextMessages = event.message
         ? event.message.type === 'userQuestion' &&
           current.some((item) => item.id === event.message!.id)
@@ -639,10 +659,10 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
           : [...current.filter((item) => item.id !== event.message!.id), event.message]
         : current
       return {
-        remoteMessageQueues: projectRemoteQueueEvent(state.remoteMessageQueues, event),
-        messages: event.message ? { ...state.messages, [sessionId]: nextMessages } : state.messages,
+        remoteMessageQueues,
+        messages: event.message ? { ...state.messages, [key]: nextMessages } : state.messages,
         sessions: state.sessions.map((session) =>
-          session.id === sessionId
+          session.id === sessionId && sessionMatchesRemoteWorkspace(session, ref)
             ? {
                 ...session,
                 status:

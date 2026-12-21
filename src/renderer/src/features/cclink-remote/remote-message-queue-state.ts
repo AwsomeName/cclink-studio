@@ -11,7 +11,12 @@ import { imageImportBlockReason, moveImageImport } from '../agent-conversations/
 import type { StateCreator } from 'zustand'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import type { CclinkRealtimeEvent, CclinkImageUploadProgress } from '@shared/ipc/cclink'
-import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
+import {
+  sameWorkspaceIdentity,
+  workspaceRefKey,
+  type RemoteWorkspaceRef,
+} from '@shared/workspace-ref'
 import type { CclinkState } from '../../stores/cclink-store'
 import {
   captureActiveWorkspaceTarget,
@@ -46,7 +51,7 @@ export function pendingRemotePause(queue?: RemoteMessageQueue) {
 }
 
 export function remoteAgentComposerKey(ref: RemoteWorkspaceRef, sessionId: string | null): string {
-  return JSON.stringify([workspaceRefKey(ref), sessionId])
+  return JSON.stringify([workspaceRefKey(ref), ref.path, sessionId])
 }
 
 export interface RemoteMessageQueueSlice {
@@ -68,11 +73,15 @@ export function projectRemoteQueueEvent(
   event: CclinkRealtimeEvent,
 ): Record<string, RemoteMessageQueue> {
   if (event.type !== 'conversation') return queues
-  const entry = Object.entries(queues).find(
-    ([, queue]) => queue.sessionId === event.sessionId && queue.ref.endpointId === event.serverId,
+  const entries = Object.entries(queues).filter(
+    ([, queue]) =>
+      queue.sessionId === event.sessionId &&
+      queue.ref.endpointId === event.serverId &&
+      (!event.ref || sameWorkspaceIdentity(queue.ref, event.ref)),
   )
-  if (!entry) return queues
-  const [key, queue] = entry
+  // Legacy events only identify the device and session. Never guess between roots.
+  if (entries.length !== 1) return queues
+  const [key, queue] = entries[0]
   const active = event.phase === 'started' || event.phase === 'streaming'
   const terminal = ['completed', 'error', 'untracked'].includes(event.phase ?? '')
   if (!active && !terminal) return queues
@@ -146,12 +155,9 @@ export const createRemoteMessageQueueSlice: StateCreator<
     if (
       (!content && !pendingImages.length) ||
       !state.session.loggedIn ||
-      workspaceRefKey(captureActiveWorkspaceTarget().ref) !== workspaceRefKey(ref) ||
+      !sameWorkspaceIdentity(captureActiveWorkspaceTarget().ref, ref) ||
       (sessionId &&
-        (!session ||
-          session.status === 'archived' ||
-          session.serverId !== ref.endpointId ||
-          session.workspaceId !== ref.workspaceId))
+        (!session || session.status === 'archived' || !sessionMatchesRemoteWorkspace(session, ref)))
     )
       return false
     const current = state.remoteMessageQueues[key]
@@ -242,12 +248,15 @@ export const createRemoteMessageQueueSlice: StateCreator<
       get().remoteQuestionControls[key]?.submitting ||
       !get().session.loggedIn ||
       get().realtime.state !== 'online' ||
-      workspaceRefKey(target.ref) !== workspaceRefKey(queue.ref)
+      !sameWorkspaceIdentity(target.ref, queue.ref)
     )
       return
     if (
       queue.sessionId &&
-      get().sessions.find((session) => session.id === queue.sessionId)?.status !== 'idle'
+      get().sessions.find(
+        (session) =>
+          session.id === queue.sessionId && sessionMatchesRemoteWorkspace(session, queue.ref),
+      )?.status !== 'idle'
     )
       return
     const accountId = get().session.user?.id
@@ -326,6 +335,8 @@ export const createRemoteMessageQueueSlice: StateCreator<
           name: '新远程会话',
         })
         if (!ownsDispatch()) return
+        if (!sessionMatchesRemoteWorkspace(session, queue.ref))
+          throw Error('新会话来源与原工作空间不一致')
         sessionId = session.id
         const newKey = remoteAgentComposerKey(queue.ref, sessionId)
         moveImageImport('remote:' + key, {
@@ -337,6 +348,9 @@ export const createRemoteMessageQueueSlice: StateCreator<
           },
         })
         set((state) => {
+          const projectHere =
+            isWorkspaceTargetCurrent(target) &&
+            (!state.activeSessionsRef || sameWorkspaceIdentity(state.activeSessionsRef, queue.ref))
           const queues = { ...state.remoteMessageQueues }
           queues[newKey] = { ...queues[key], sessionId }
           delete queues[key]
@@ -354,9 +368,11 @@ export const createRemoteMessageQueueSlice: StateCreator<
             remoteMessageQueues: queues,
             remoteAgentDrafts: drafts,
             remoteAgentImages: images,
-            sessions: [session, ...state.sessions.filter((entry) => entry.id !== session.id)],
+            sessions: projectHere
+              ? [session, ...state.sessions.filter((entry) => entry.id !== session.id)]
+              : state.sessions,
             selectedSessionId:
-              isWorkspaceTargetCurrent(target) && state.selectedSessionId === selectedAtDispatch
+              projectHere && state.selectedSessionId === selectedAtDispatch
                 ? session.id
                 : state.selectedSessionId,
           }
@@ -382,8 +398,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
       if (
         !session ||
         session.status !== 'idle' ||
-        session.serverId !== queue.ref.endpointId ||
-        session.workspaceId !== queue.ref.workspaceId
+        !sessionMatchesRemoteWorkspace(session, queue.ref)
       ) {
         throw new Error('远程会话当前不可发送，请核对会话状态后继续队列')
       }

@@ -237,11 +237,24 @@ try {
   git(peer, 'push', 'origin', 'main')
   page = await launch()
   await page.locator('.personal-diary-home').first().waitFor()
+  await s.app.evaluate(({ app, BrowserWindow }) => {
+    app.focus({ steal: true })
+    BrowserWindow.getAllWindows()[0].focus()
+  })
+  await page.waitForFunction(() => window.cclinkStudio.window.isForeground())
   for (let i = 0; i < 100; i++) {
     if ((await readFile(join(personal, SPACE_DIARY, note), 'utf8')) === 'received\n') break
     await page.waitForTimeout(250)
   }
-  assert.equal(await readFile(join(personal, SPACE_DIARY, note), 'utf8'), 'received\n')
+  const autoReceived = await readFile(join(personal, SPACE_DIARY, note), 'utf8')
+  if (autoReceived !== 'received\n') {
+    console.log(
+      'automatic sync diagnostics',
+      await page.evaluate((p) => window.cclinkStudio.git.getPersonalSpaceSyncStatus(p), personal),
+    )
+    await sync(page, personal)
+    console.log('manual sync readback', await readFile(join(personal, SPACE_DIARY, note), 'utf8'))
+  }
   const tasks = (await inspect(page, old)).filter((t) =>
     oldTasks.some((reviewed) => t.definition.id === reviewed.definition.id),
   )
@@ -311,6 +324,7 @@ try {
     .locator('.work-cleanup')
     .getByRole('button', { name: /old-project/ })
     .waitFor()
+  assert.equal(autoReceived, 'received\n', 'foreground sync after restart')
   console.log(
     'PASS seven-day list, cleanup, search, re-close, restart, history, fixed-root protection and Git sync',
   )

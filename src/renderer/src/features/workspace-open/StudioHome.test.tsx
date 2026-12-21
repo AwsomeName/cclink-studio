@@ -106,13 +106,35 @@ it('offers both actions, keeps separate remote drafts and never uses local file 
   expect(api.createSession).not.toHaveBeenCalled()
   expect(remote.createFile).not.toHaveBeenCalled()
 })
-it('binds direct creation to the CCLink workspace, then verifies the returned file', async () => {
+const homeSession = {
+  id: 's',
+  name: '创建首页',
+  serverId: cc.endpointId,
+  workspaceId: cc.workspaceId,
+  workspacePath: cc.path,
+  status: 'idle' as const,
+  createdAt: 1,
+  updatedAt: 1,
+  messageCount: 0,
+  contextUsage: 0,
+}
+
+it('keeps the draft when the same device and project id return another directory', async () => {
   const { el, click, remote } = await mount(cc)
   vi.spyOn(useCclinkStore.getState(), 'createSession').mockResolvedValue({
-    id: 's',
-    serverId: 'device',
-    workspaceId: 'w1',
-  } as never)
+    ...homeSession,
+    workspacePath: '/elsewhere',
+  })
+  await click('用模板创建')
+  const draft = el.querySelector('textarea')!.value
+  await click('确认创建首页')
+  expect(remote.createFile).not.toHaveBeenCalled()
+  expect(el.querySelector('textarea')?.value).toBe(draft)
+})
+
+it('binds direct creation to the CCLink workspace, then verifies the returned file', async () => {
+  const { el, click, remote } = await mount(cc)
+  vi.spyOn(useCclinkStore.getState(), 'createSession').mockResolvedValue(homeSession)
   await click('用模板创建')
   const text = el.querySelector('textarea')!.value
   await click('确认创建首页')
@@ -151,11 +173,7 @@ it('retains the draft when another session creates a v2 home during editing', as
 })
 it('does not repeat a mutation after an unknown result', async () => {
   const { click, remote, button, write, el } = await mount(cc)
-  vi.spyOn(useCclinkStore.getState(), 'createSession').mockResolvedValue({
-    id: 's',
-    serverId: 'device',
-    workspaceId: 'w1',
-  } as never)
+  vi.spyOn(useCclinkStore.getState(), 'createSession').mockResolvedValue(homeSession)
   remote.createFile.mockRejectedValueOnce(Error('timeout'))
   await click('用模板创建')
   await click('确认创建首页')

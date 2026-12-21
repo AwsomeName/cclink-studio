@@ -1,4 +1,5 @@
 import type { RemoteWorkspaceRef, WorkspaceRef } from '@shared/workspace-ref'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { emptyWorkspaceTree, useFsStore } from '../../stores/fs-store'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
@@ -18,7 +19,7 @@ import {
 export interface OpenWorkspaceRefOptions {
   /** 远程引用刚由 openWorkspace 返回时无需重复确认。 */
   confirmedRemote?: boolean
-  /** 在远程发现开始前占用 generation，保证后发切换可以淘汰旧请求。 */
+  /** 在本地创建、克隆或远程发现开始前占用 generation，保证后发切换可以淘汰旧请求。 */
   generation?: number
   /** renderer 创建的远程打开请求标识，用于跨 IPC 精确取消。 */
   remoteRequestId?: string
@@ -72,15 +73,23 @@ export async function openWorkspaceRef(
 ): Promise<WorkspaceRef> {
   if (ref.kind === 'global') throw new Error('未归档工作空间不能通过打开入口激活')
 
+  const generation = options.generation ?? beginWorkspaceRuntimeTransition()
+  const checkIntent = () => {
+    if (!isWorkspaceRuntimeTransitionCurrent(generation)) throw Error('工作空间已发生变化，请重试')
+  }
+  checkIntent()
   if (ref.kind === 'local') {
-    const opened = await useFsStore.getState().openRecentWorkspace(ref.path)
+    const opened = await useFsStore.getState().openRecentWorkspace(ref.path, generation)
+    checkIntent()
     if (!opened) {
       throw new Error(useFsStore.getState().error || '本地工作空间打开失败')
     }
-    return ref
+    const active = useWorkspaceStore.getState().activeWorkspaceRef
+    if (active.kind !== 'local' || active.path !== useFsStore.getState().workspacePath)
+      throw Error('当前项目与打开目标不一致，请重新选择')
+    return active
   }
 
-  const generation = options.generation ?? beginWorkspaceRuntimeTransition()
   const startedAt = Date.now()
   const realtimeBefore = useCclinkStore.getState().realtime.state
   let stage: RemoteOpenStage = 'connect'
@@ -95,6 +104,7 @@ export async function openWorkspaceRef(
       // and an offline CodexHost workspace still opens (its tree shows why it is empty).
     } else if (!options.confirmedRemote) {
       await useCclinkStore.getState().initialize()
+      checkIntent()
       let state = useCclinkStore.getState()
       if (!state.service?.configured) {
         throw new Error(state.service?.message || 'CCLink 远程服务未配置')
@@ -103,6 +113,7 @@ export async function openWorkspaceRef(
       if (!(await state.connectRealtime())) {
         throw new Error(useCclinkStore.getState().error || 'CCLink 远程连接失败')
       }
+      checkIntent()
       state = useCclinkStore.getState()
       stage = 'confirm'
       try {
@@ -111,6 +122,7 @@ export async function openWorkspaceRef(
         // 启动后首次远程打开可能命中尚未刷新的设备在线投影。只对该可恢复失败刷新并重试一次。
         const failure = error instanceof Error ? error.message : String(error)
         if (!failure.includes('远程设备不在线')) throw error
+        checkIntent()
         stage = 'refresh-retry'
         await state.refreshServers()
         if (!isWorkspaceRuntimeTransitionCurrent(generation)) {
@@ -145,5 +157,6 @@ export async function openWorkspaceRef(
   const projects = useOpenProjectsStore.getState()
   projects.replaceRemoteProject(ref, confirmedRef)
   useOpenProjectsStore.getState().addRemoteProject(confirmedRef)
+  checkIntent()
   return confirmedRef
 }

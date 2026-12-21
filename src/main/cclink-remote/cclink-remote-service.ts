@@ -1,4 +1,4 @@
-import { sessionMatchesRemoteWorkspace } from '../../shared/cclink-runtime'
+import { remoteSessionRef, sessionMatchesRemoteWorkspace } from '../../shared/cclink-runtime'
 import { createHash, randomUUID } from 'node:crypto'
 import { posix, win32 } from 'node:path'
 import type {
@@ -663,8 +663,9 @@ export class CclinkRemoteService implements RemoteProvider {
     return this.sessions.get(sessionId) ?? session
   }
 
-  listMessages(sessionId: string): CclinkRemoteMessage[] {
+  listMessages(sessionId: string, ref?: RemoteWorkspaceRef): CclinkRemoteMessage[] {
     this.assertHistoryRecovered()
+    if (ref) this.assertSessionMatches(ref, sessionId)
     return [...(this.messages.get(sessionId) ?? [])]
   }
 
@@ -3047,6 +3048,13 @@ export class CclinkRemoteService implements RemoteProvider {
   }
 
   private emitRealtime(event: CclinkRealtimeEvent): void {
+    if (event.type === 'conversation') {
+      const session = event.sessionId && this.sessions.get(event.sessionId)
+      if (!session || session.serverId !== event.serverId) return
+      const ref = remoteSessionRef(session)
+      if (!ref) return
+      event = { ...event, ref }
+    }
     const enriched =
       event.type === 'sessions' && !event.sessions
         ? {

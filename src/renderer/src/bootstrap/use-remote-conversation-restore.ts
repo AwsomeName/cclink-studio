@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { workspaceRefKey } from '@shared/workspace-ref'
+import { sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { useCclinkStore } from '../stores/cclink-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
 
@@ -29,9 +29,7 @@ export function installRemoteConversationRestore(): () => void {
   }
 
   const unsubscribeWorkspace = useWorkspaceStore.subscribe((state, previous) => {
-    if (
-      workspaceRefKey(state.activeWorkspaceRef) !== workspaceRefKey(previous.activeWorkspaceRef)
-    ) {
+    if (!sameWorkspaceIdentity(state.activeWorkspaceRef, previous.activeWorkspaceRef)) {
       restore()
     }
   })

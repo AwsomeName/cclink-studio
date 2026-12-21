@@ -7,6 +7,7 @@ import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from './worksp
  */
 
 import { create } from 'zustand'
+import { useTabStore } from './tab-store'
 import type { EditorContentUpdate } from '@shared/ipc/editor'
 import type { FsTextDocumentSnapshot } from '@shared/ipc/fs'
 import {
@@ -699,7 +700,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
         const fsApi = window.cclinkStudio.fs
         if (fsApi.saveTextDocument) {
+          const external = useTabStore
+            .getState()
+            .tabs.find((tab) => tab.localExternal && tab.filePath === filePath && !tab.remoteFile)
           const result = await fsApi.saveTextDocument({
+            ...(external && { externalTabId: external.id }),
             filePath,
             content: file.currentContent,
             expectedHash:

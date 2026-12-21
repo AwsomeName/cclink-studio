@@ -421,7 +421,17 @@ function Plan({
               {item.enabled ? '暂停' : '启用'}
             </button>
             {item.conversation && (
-              <button type="button" onClick={() => void run(() => visit(item.conversation!))}>
+              <button
+                type="button"
+                onClick={() =>
+                  void run(() =>
+                    visit(
+                      item.conversation!,
+                      item.scope ? { workspaceKey: item.scope } : undefined,
+                    ),
+                  )
+                }
+              >
                 来源会话
               </button>
             )}

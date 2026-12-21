@@ -323,7 +323,10 @@ export class ArticlePublishingBrowserPolicy {
     if (!conversationId || !agentRunId || !this.playwrightBridge || !this.browserTaskRuntime) {
       return publishingEvidenceError('当前工具会话没有可核验的文章发布页面 Runtime')
     }
-    let task = this.browserTaskRuntime.getActiveTaskForConversation(conversationId)
+    let task = this.browserTaskRuntime.getActiveTaskForConversation(
+      conversationId,
+      context?.workspaceKey,
+    )
     if (!task || task.correlation?.agentRunId !== agentRunId) {
       return publishingEvidenceError('当前 Agent Run 没有精确绑定的活动 BrowserTask')
     }

@@ -59,9 +59,19 @@ try {
         },
       ],
     }
+    const { remoteAgentComposerKey } =
+      await import('/src/features/cclink-remote/remote-message-queue-state.ts')
+    const ref = {
+      kind: 'remote',
+      transport: 'cclink',
+      endpointId: 'agent-1',
+      workspaceId: 'questions',
+      path: '/questions',
+    }
+    const messageKey = remoteAgentComposerKey(ref, 'session-1')
     useCclinkStore.setState({
       messages: {
-        'session-1': [
+        [messageKey]: [
           question,
           { type: 'agentText', id: 'text-1', content: '请确认三个选择', timestamp: 2 },
         ],
@@ -70,7 +80,7 @@ try {
     const fixture = (window.questionSmoke = { submitted: [], patch: null, fail: null })
     fixture.changes = []
     fixture.inputs = 0
-    fixture.current = () => useCclinkStore.getState().messages['session-1'][0]
+    fixture.current = () => useCclinkStore.getState().messages[messageKey][0]
     for (const type of [
       'pointerdown',
       'pointerup',
@@ -102,6 +112,7 @@ try {
       const current = fixture.current()
       useCclinkStore.getState().handleRealtimeEvent({
         type: 'conversation',
+        ref,
         serverId: 'agent-1',
         sessionId: 'session-1',
         phase: 'message',
@@ -114,7 +125,7 @@ try {
       fixture.patch({ questions })
     }
     function Harness() {
-      const messages = useCclinkStore((state) => state.messages['session-1'])
+      const messages = useCclinkStore((state) => state.messages[messageKey])
       const [historyOnly, setHistoryOnly] = React.useState(false)
       fixture.historyOnly = setHistoryOnly
       const [control, setControl] = React.useState({ submitting: false })

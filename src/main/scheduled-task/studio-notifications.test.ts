@@ -1,3 +1,6 @@
+import { mkdtemp, mkdir, rename, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { BrowserWindow } from 'electron'
@@ -110,6 +113,58 @@ it('routes notification clicks without approving requests and only alerts for un
   service.run({ ...run, runId: 'four', status: 'failed' })
   expect(shown).toHaveBeenCalledTimes(3)
   service.dispose()
+})
+
+it('binds clicks, suppression and completion to the source run and physical project', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'notify-project-')))
+  const path = join(root, 'project')
+  const run = {
+    conversationId: 'same',
+    runId: 'one',
+    status: 'succeeded',
+    workspaceKey: path,
+  } as AgentRuntimeRunRecord
+  const service = new StudioNotifications(
+    () => DEFAULT_SETTINGS,
+    () => run,
+  )
+  const event = vi.fn()
+  service.bind(
+    {
+      isDestroyed: () => false,
+      isFocused: () => true,
+      isMinimized: () => false,
+      show: vi.fn(),
+      focus: vi.fn(),
+    } as unknown as BrowserWindow,
+    event,
+  )
+  try {
+    await mkdir(path)
+    service.viewing = ['same']
+    service.viewingWorkspace = null
+    service.run({ ...run, workspaceKey: null })
+    expect(shown).not.toHaveBeenCalled()
+    service.run(run)
+    service.approval('same', false, 'one')
+    service.message('same', 'one', 'progress')
+    expect(shown).toHaveBeenCalledTimes(3)
+    for (const [, notice] of shown.mock.calls.slice(0, 2)) notice.emit('click')
+    expect(event).toHaveBeenCalledTimes(2)
+    expect(event).toHaveBeenLastCalledWith({
+      kind: 'conversation',
+      id: 'same',
+      runId: 'one',
+      workspaceKey: path,
+    })
+    await rename(path, path + '-old')
+    await mkdir(path)
+    shown.mock.calls[2][1].emit('click')
+    expect(event).toHaveBeenLastCalledWith({ kind: 'unavailable' })
+  } finally {
+    service.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 it('distinguishes native receipt and async rejection from a show request', async () => {

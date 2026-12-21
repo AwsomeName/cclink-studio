@@ -1,3 +1,4 @@
+import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import type { AgentPanelMode } from '../../stores/ui-store'
 import type { CclinkRemoteSession } from '@shared/cclink'
 
@@ -15,15 +16,12 @@ export interface RemoteQuickSwitcherItem {
 export function buildRemoteQuickSwitcherItems(input: {
   sessions: CclinkRemoteSession[]
   selectedSessionId: string | null
-  endpointId: string
-  workspaceId: string
+  ref: import('@shared/workspace-ref').RemoteWorkspaceRef
 }): RemoteQuickSwitcherItem[] {
   const sessions = input.sessions
     .filter(
       (session) =>
-        session.status !== 'archived' &&
-        session.serverId === input.endpointId &&
-        session.workspaceId === input.workspaceId,
+        session.status !== 'archived' && sessionMatchesRemoteWorkspace(session, input.ref),
     )
     // Activity updates status and content, but must not move a tab under the pointer.
     .sort((a, b) => b.createdAt - a.createdAt)

@@ -215,7 +215,25 @@ Home 展示：
 - [CCLink](../../src/main/cclink-remote/cclink-remote-service.ts)在已知会话上核对设备和远端工作区，流缓冲区按设备、会话和消息分开。旧历史中同一会话编号有多个所有者时，保留原件并暂停读写该历史文件。
 - [CodexHost](../../src/main/codexhost/codexhost-session-key.ts)以主机、项目路径和原线程编号生成 Studio 内部会话标识。主进程按标识查回归属并校验远端返回的目录，调用 Host 时仍用原线程编号。界面草稿、队列、通知、备注与隐藏记录共用该标识。标识用于路由，授权仍由原连接和会话服务负责。
 
+### 会话跳转和后台清理
+
+[系统通知](../../src/main/scheduled-task/studio-notifications.ts)使用 Agent 运行记录里的工作空间和运行编号。是否正在查看、是否已经提醒都要区分来源。系统回传点击时核对原目录实体。缺少归属的会话通知不能使用前台项目补全来源。[会话跳转](../../src/renderer/src/features/agent-conversations/visit-conversation.ts)在异步打开前后重新读取会话，核对所有者、创建时间、运行、归档及清理状态。会话拖放还要匹配当前激活代次。
+
+[项目条](../../src/renderer/src/stores/open-projects-store.ts)提供打开和关闭记录。关闭确认、分离网页请求与[后台工作清理](../../src/renderer/src/features/running-work/work-cleanup.ts)使用这份记录判断操作是否仍属于同一次打开或关闭。清理预览后重新打开再关闭、切换本地身份、会话被替换或出现新一轮失败，都需要重新核对。
+
+CCLink 的渲染端消息历史、临时输入、图片、问题回答、工具操作和消息队列共用[会话索引](../../src/renderer/src/features/cclink-remote/remote-message-queue-state.ts)。索引包含设备和项目组成的工作空间键、远端目录、会话编号。目录变化时保留原草稿和队列，新建会话回执必须匹配原目录。只含设备与会话编号的推送匹配多份队列时，不用第一条记录推断归属。
+
+[会话恢复](../../src/renderer/src/bootstrap/use-remote-conversation-restore.ts)按完整工作空间身份触发，同设备同项目换目录也重新加载。[历史读取和实时事件](../../src/renderer/src/stores/cclink-store.ts)沿用主进程持有的会话归属。读取历史时由主进程核对工作空间，分发会话事件时由主进程附带来源。旧推送只能更新原会话的缓存和队列，不能改动当前其他目录的活动状态。停止跟踪回执、列表、快捷切换、右键操作和标签关闭也核对来源目录。主进程同步时继续拒绝已有编号的异地覆盖，未改变磁盘格式或外部 Agent 协议。
+
 ### 延迟操作和终端归属
+
+[打开请求](../../src/renderer/src/features/workspace-open/local-workspace-open.ts)在克隆、创建或解析目录之前取得切换代次，沿用同一次切换提交。界面关闭后重新打开、改选其他项目、换用户再切回都会使旧请求失效。已经完成的磁盘操作保留，迟到结果不得激活项目、覆盖新设置或跳转首页。
+
+普通文件写入只走既有项目和选择器授权。用户在另一个项目中明确打开本机外部文件时，[编辑器保存](../../src/renderer/src/stores/editor-store.ts)传递外部标签编号，主进程仍须核对激活并取得原生确认。免询问只跟随同一窗口、激活代次、标签和真实文件路径，切换、关闭或重启后重新确认。后台写入和普通文本保存不能借用这项授权。
+
+[浏览器任务](../../src/main/browser/browser-task-runtime.ts)按工作空间、会话和运行编号查找。未知工作空间与明确未绑定的任务分开处理。任务启动时记录目录实体，派生网页继承原记录。下载完成后按原实体与项目登记复核，缺少绑定或原目录被替换时保留临时文件供另存。
+
+[恢复副本](../../src/main/workspace/workspace-recovery-copy.ts)按原始快照和排序后的会话文件清单、内容摘要区分版本。复用已有副本前或新副本落盘前逐项核对，发现缺失或内容变化就停止迁移并保留原件。
 
 [工作空间目标](../../src/renderer/src/stores/workspace-store.ts)在捕获时记录完整引用、激活代次和现场所有者的变更次数。所有者换走再换回也会使原目标过期。变更次数只用于界面，激活 IPC 的预期来源只传引用与代次。远程引用还要比较路径。[文件树](../../src/renderer/src/stores/fs-store.ts)同时核对正在展示的根目录。菜单、命令面板、语音回填和命令重试沿用原目标，避免异步结束时重新选择输入框。语音无法回填时仍可复制原识别结果。
 

@@ -16,7 +16,7 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import { showWorkspaceHome } from './workspace-home-navigation'
-import { openWorkspaceRef } from './workspace-open-controller'
+import { cloneAndOpenWorkspace } from './local-workspace-open'
 import { findDailyDraft } from './diary-builtin-tasks'
 import { openTaskInstructionFile } from '../scheduled-tasks/open-task-instruction-file'
 import './workspace-settings.css'
@@ -326,7 +326,7 @@ export function WorkspaceGitAcquire({
     onBusy?.(true)
     setError('')
     try {
-      const result = await window.cclinkStudio.git.transfer({
+      const { ref } = await cloneAndOpenWorkspace({
         action: 'clone',
         url,
         destinationParent: parent,
@@ -335,9 +335,6 @@ export function WorkspaceGitAcquire({
         token: token || undefined,
         sshKeyPath: sshKeyPath || undefined,
       })
-      if (!result.success) throw Error(result.error.message)
-      const ref = await openWorkspaceRef({ kind: 'local', path: result.snapshot.workspacePath })
-      await useWorkspaceStore.getState().refreshSettings()
       useDiaryNavigation.getState().setPage('今天')
       showWorkspaceHome(ref)
       onOpened()

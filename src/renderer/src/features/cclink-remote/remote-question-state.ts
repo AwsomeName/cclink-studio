@@ -1,6 +1,7 @@
 import type { StateCreator } from 'zustand'
 import type { CclinkRemoteMessage } from '@shared/cclink'
-import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
+import { sameWorkspaceIdentity, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { CclinkState } from '../../stores/cclink-store'
 import { captureActiveWorkspaceTarget } from '../../stores/workspace-store'
 import { remoteAgentComposerKey } from './remote-message-queue-state'
@@ -74,21 +75,20 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
     if (
       !state.session.loggedIn ||
       state.realtime.state !== 'online' ||
-      workspaceRefKey(captureActiveWorkspaceTarget().ref) !== workspaceRefKey(ref) ||
+      !sameWorkspaceIdentity(captureActiveWorkspaceTarget().ref, ref) ||
       !session ||
       session.status === 'archived' ||
-      session.serverId !== ref.endpointId ||
-      session.workspaceId !== ref.workspaceId
+      !sessionMatchesRemoteWorkspace(session, ref)
     )
       return reject('当前远程会话不可回复，请检查连接和工作空间')
-    const question = state.messages[sessionId]?.find(
+    const question = state.messages[key]?.find(
       (item) => item.type === 'userQuestion' && remoteQuestionKey(item) === questionKey,
     )
     if (!question || !isRemoteQuestionReplyable(question))
       return reject('该问题已经结束或已回答，请在消息框中继续对话')
     if (
       source.kind !== 'answers' &&
-      (findReplyableRemoteQuestion(state.messages[sessionId])?.id !== question.id ||
+      (findReplyableRemoteQuestion(state.messages[key])?.id !== question.id ||
         (session.status !== 'active' && question.status !== 'expired'))
     )
       return reject('当前已不在等待该问题，请在消息框中继续对话')
@@ -208,7 +208,7 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
         })
       }
       // Refresh only from main; do not optimistically mark the question as answered.
-      await get().loadMessages(sessionId)
+      await get().loadMessages(sessionId, ref)
       finish(null)
       return true
     } catch (error) {

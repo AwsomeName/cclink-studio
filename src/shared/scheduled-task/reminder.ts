@@ -171,7 +171,13 @@ export const reminderCommand = z.discriminatedUnion('action', [
   z.object({ action: z.literal('skip'), ...ref, row: key }).strict(),
   z.object({ action: z.literal('remove'), ...ref }).strict(),
   z.object({ action: z.literal('editing'), ...ref, value: z.boolean() }).strict(),
-  z.object({ action: z.literal('viewing'), ids: z.array(z.string().max(512)).max(2) }).strict(),
+  z
+    .object({
+      action: z.literal('viewing'),
+      workspaceKey: scope.optional(),
+      ids: z.array(z.string().max(512)).max(2),
+    })
+    .strict(),
   z.object({ action: z.literal('test') }).strict(),
 ])
 export type ReminderCommand = z.infer<typeof reminderCommand>
@@ -202,7 +208,15 @@ export const reminderEvent = z.discriminatedUnion('kind', [
       conversation: key.optional(),
     })
     .strict(),
-  z.object({ kind: z.literal('conversation'), id: z.string().min(1).max(512) }).strict(),
+  z
+    .object({
+      kind: z.literal('conversation'),
+      id: z.string().min(1).max(512),
+      workspaceKey: scope.optional(),
+      runId: z.string().min(1).max(512).optional(),
+    })
+    .strict(),
+  z.object({ kind: z.literal('unavailable') }).strict(),
   z.object({ kind: z.literal('settings') }).strict(),
 ])
 export type ReminderEvent = z.infer<typeof reminderEvent>

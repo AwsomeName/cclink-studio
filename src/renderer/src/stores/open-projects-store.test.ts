@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  captureProjectOpening,
   getProjectCloseSuccessor,
   normalizeOpenProjectPaths,
   recentClosedWorkspaces,
@@ -14,6 +15,25 @@ import {
 } from '../utils/workspace-state'
 
 describe('open-projects-store', () => {
+  it('invalidates a cleanup after a second closure and a pending close after remote rebinding', () => {
+    useOpenProjectsStore.setState({ closedAt: { '/old': 1 } })
+    const old = captureProjectOpening('/old', 'closed')
+    expect(old()).toBe(true)
+    useOpenProjectsStore.setState({ closedAt: { '/old': 2 } })
+    expect(old()).toBe(false)
+    const remote = {
+      kind: 'remote' as const,
+      transport: 'cclink' as const,
+      endpointId: 'a',
+      workspaceId: 'b',
+      path: '/old',
+    }
+    useOpenProjectsStore.setState({ openRemoteWorkspaceRefs: [remote] })
+    const open = captureProjectOpening('cclink://a/b')
+    expect(open()).toBe(true)
+    useOpenProjectsStore.setState({ openRemoteWorkspaceRefs: [{ ...remote, path: '/new' }] })
+    expect(open()).toBe(false)
+  })
   beforeEach(() => {
     useOpenProjectsStore.setState(useOpenProjectsStore.getInitialState(), true)
     resetOpenProjectsBootstrapForTests()

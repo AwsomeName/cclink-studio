@@ -1,3 +1,4 @@
+import { remoteAgentComposerKey } from '../features/cclink-remote/remote-message-queue-state'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { remoteWorkspaceRef, localWorkspaceRef } from '@shared/workspace-ref'
 import type { CclinkRemoteSession } from '@shared/cclink'
@@ -43,13 +44,25 @@ function installFixture() {
 }
 
 describe('remote conversation restoration lifecycle', () => {
+  it('reloads history when the same host and workspace id point at a different directory', async () => {
+    const { listSessions } = installFixture()
+    dispose = installRemoteConversationRestore()
+    await vi.waitFor(() => expect(listSessions).toHaveBeenCalledWith(remote))
+    const next = { ...remote, path: '/new-root' }
+    useWorkspaceStore.getState().commitActiveWorkspace(next)
+    await vi.waitFor(() => expect(listSessions).toHaveBeenLastCalledWith(next))
+    expect(useCclinkStore.getState().sessions).toEqual([])
+  })
+
   it('loads saved and archived history with no navigation panel and no online connection', async () => {
     const { sessions, messages, listSessions } = installFixture()
     dispose = installRemoteConversationRestore()
 
     await vi.waitFor(() => expect(useCclinkStore.getState().sessions).toEqual(sessions))
     expect(listSessions).toHaveBeenCalledWith(remote)
-    expect(useCclinkStore.getState().messages['session-idle']).toEqual(messages)
+    expect(
+      useCclinkStore.getState().messages[remoteAgentComposerKey(remote, 'session-idle')],
+    ).toEqual(messages)
     expect(useCclinkStore.getState().activeSessionsRef).toEqual(remote)
   })
 

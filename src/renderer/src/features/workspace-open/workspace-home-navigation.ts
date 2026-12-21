@@ -1,6 +1,6 @@
 import { isHubWorkspace } from './fixed-spaces-store'
 import { useAppPageStore } from '../../stores/app-page-store'
-import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { sameWorkspaceIdentity, type WorkspaceRef } from '@shared/workspace-ref'
 import { openHosting } from '../personal-app/hosting-navigation'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore, type AgentPanelModeSource } from '../../stores/ui-store'
@@ -14,7 +14,7 @@ export function showWorkspaceHome(
 ): boolean {
   if (
     ref.kind === 'global' ||
-    workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !== workspaceRefKey(ref)
+    !sameWorkspaceIdentity(useWorkspaceStore.getState().activeWorkspaceRef, ref)
   )
     return false
   if (isHubWorkspace(ref) && (!section || section === 'workspace')) {

@@ -826,6 +826,64 @@ describe('WorkspaceStateService', () => {
     expect(centralState.workspaces[legacySnapshot.workspaceId]).toBeUndefined()
   })
 
+  it('preserves distinct message bytes under an identical index and refuses an incomplete backup before migration', async () => {
+    const id = workspaceId(workspaceA)
+    const file = join(tempDir, 'workspace-state.json')
+    const bodies = join(tempDir, 'workspace-conversations', id)
+    const backups = join(tempDir, 'workspace-recovery')
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const projectId = await service.getLocalProjectId(workspaceA)
+    const snapshot = {
+      version: 1,
+      workspaceId: id,
+      ownerKey: null,
+      workspaceKey: workspaceA,
+      workspacePath: workspaceA,
+      updatedAt: 1,
+      sections: { tabs: { activeTabId: 'recover' } },
+    }
+    const entry = {
+      ownerKey: null,
+      workspacePath: workspaceA,
+      workspaceKey: workspaceA,
+      storage: 'fallback',
+      projectId,
+      updatedAt: 1,
+    }
+    const seed = async (text: string) => {
+      await mkdir(bodies, { recursive: true })
+      await writeFile(join(bodies, 'body.json'), text)
+      await writeFile(
+        file,
+        JSON.stringify({
+          version: 2,
+          workspaces: { [id]: snapshot },
+          localWorkspaces: { [id]: entry },
+        }),
+      )
+      const restarted = new WorkspaceStateService()
+      await restarted.loadState()
+      return restarted
+    }
+    const first = await seed('first')
+    await first.getSnapshot(workspaceA)
+    await first.flush()
+    const [copy] = await readdir(backups)
+    const saved = join(backups, copy!, 'conversations', 'body.json')
+    expect(await readFile(saved, 'utf8')).toBe('first')
+    const second = await seed('other')
+    await second.getSnapshot(workspaceA)
+    await second.flush()
+    expect(await readdir(backups)).toHaveLength(2)
+    expect(await readFile(saved, 'utf8')).toBe('first')
+    await rm(saved)
+    const retry = await seed('first')
+    await expect(retry.getSnapshot(workspaceA)).rejects.toThrow('副本不完整')
+    expect(await readFile(join(bodies, 'body.json'), 'utf8')).toBe('first')
+    expect(JSON.parse(await readFile(file, 'utf8')).workspaces[id]).toEqual(snapshot)
+  })
+
   it('rejects writes and fallback adoption after replacing the directory at the same path', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()

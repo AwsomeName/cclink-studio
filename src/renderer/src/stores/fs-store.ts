@@ -404,7 +404,7 @@ interface FsState {
   /** `defaultPath` starts the system picker at a folder, e.g. 文件夹标签「作为项目打开」. */
   openWorkspacePicker: (options?: { defaultPath?: string; title?: string }) => Promise<boolean>
   /** 切换到最近打开过的工作区路径 */
-  openRecentWorkspace: (path: string) => Promise<boolean>
+  openRecentWorkspace: (path: string, generation?: number) => Promise<boolean>
   /** 切换到未归档，回到隐藏系统工作空间 */
   closeWorkspace: () => Promise<void>
   /** 刷新指定目录 */
@@ -816,13 +816,21 @@ export const useFsStore = create<FsState>((set, get) => ({
     }
   },
 
-  openRecentWorkspace: async (path) => {
+  openRecentWorkspace: async (path, requestedGeneration) => {
+    if (
+      requestedGeneration !== undefined &&
+      !isWorkspaceRuntimeTransitionCurrent(requestedGeneration)
+    )
+      return false
     if (!path || useWorkspaceStore.getState().committing) return false
     if (
       path === get().workspacePath &&
       useWorkspaceStore.getState().activeWorkspaceRef.kind === 'local'
-    )
+    ) {
+      // Explicitly staying in the current project also supersedes pending discovery.
+      if (requestedGeneration === undefined) beginWorkspaceRuntimeTransition()
       return true
+    }
     if (get().picking || get().loading || get().switchingPath) {
       set({ error: '另一个项目正在切换，请稍候' })
       return false
@@ -834,7 +842,7 @@ export const useFsStore = create<FsState>((set, get) => ({
     const switchId = beginWorkspaceSwitchTrace('切换本地项目', path)
     set({ switchingPath: path, error: null, operationError: null })
     try {
-      const generation = beginWorkspaceRuntimeTransition()
+      const generation = requestedGeneration ?? beginWorkspaceRuntimeTransition()
       const resolution = await traceSwitchStep('确认项目目录', () =>
         window.cclinkStudio.workspaceState.resolveLocalWorkspace(path),
       ).catch((error: unknown) => {

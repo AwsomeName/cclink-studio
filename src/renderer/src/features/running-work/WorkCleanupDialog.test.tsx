@@ -6,6 +6,7 @@ import { it, expect, vi } from 'vitest'
 import {
   requestWorkCleanup,
   applyCleanup,
+  previewCleanup,
   localConversations,
   listCleanupRoots,
 } from './work-cleanup'
@@ -16,6 +17,7 @@ vi.mock('../../stores/agent-store', () => ({
   useAgentStore: { getState: () => ({ conversations }) },
 }))
 vi.mock('../../stores/open-projects-store', () => ({
+  captureProjectOpening: () => () => true,
   recentClosedWorkspaces: () => ({ '/recent': Date.now() }),
   useOpenProjectsStore: { getState: () => ({ openProjectPaths: ['/open'] }) },
 }))
@@ -26,7 +28,10 @@ vi.mock('../workspace-open/fixed-spaces-store', () => ({
     }),
   },
 }))
-vi.mock('../../utils/workspace-state', () => ({ getWorkspaceStateOwnerKey: () => null }))
+vi.mock('../../utils/workspace-state', () => ({
+  getWorkspaceStateOwnerKey: () => null,
+  getWorkspaceOwnerRevision: () => 0,
+}))
 it('rechecks old roots, keeping only recent closures, outstanding work and uncertain reads', async () => {
   let enabled = true
   const paths = [
@@ -167,21 +172,24 @@ it('acknowledges only the selected failure and keeps the conversation available 
     runtime: { workspaceRef: { kind: 'local', path: '/old' } },
     runStatus: 'failed',
     lastRunId: 'first',
+    createdAt: 1,
     updatedAt: 1,
   }
   conversations.thread = c
   vi.stubGlobal('cclinkStudio', {
-    workspaceState: { backgroundWork: async () => ({ success: true }) },
+    scheduledTasks: { inspect: async () => ({ success: true, tasks: [] }) },
+    workspaceState: { backgroundWork: async () => ({ success: true, affairs: [] }) },
   })
   try {
     expect(localConversations('/old')).toHaveLength(1)
-    await applyCleanup({
-      key: 'thread',
-      title: 'thread',
-      description: '',
-      command: { action: 'check', path: '/old', closed: true, workspaceId: 'one' },
-      agent: { id: c.id, updatedAt: 1 },
-    })
+    const preview = await previewCleanup(
+      { path: '/old', workspaceId: 'one' } as Parameters<typeof previewCleanup>[0],
+      { disableOnly: false, resolve: vi.fn() },
+    )
+    c.lastRunId = 'replaced'
+    await expect(applyCleanup(preview.rows[0])).rejects.toThrow('会话已变化')
+    c.lastRunId = 'first'
+    await applyCleanup(preview.rows[0])
     expect(localConversations('/old')).toHaveLength(0)
     c.lastRunId = 'second'
     expect(localConversations('/old')).toHaveLength(1)

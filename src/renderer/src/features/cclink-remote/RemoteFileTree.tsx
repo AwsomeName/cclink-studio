@@ -1,3 +1,4 @@
+import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import {
   locateRemoteEntry,
   remoteDirectoryReader,
@@ -151,9 +152,7 @@ export function RemoteFileTree({
   const ensureMutationSession = async () => {
     const existing = sessions.find(
       (session) =>
-        session.id === selectedSessionId &&
-        session.serverId === workspaceRef.endpointId &&
-        session.workspaceId === workspaceRef.workspaceId,
+        session.id === selectedSessionId && sessionMatchesRemoteWorkspace(session, workspaceRef),
     )
     return existing ?? createSession(workspaceRef, '远程文件操作')
   }

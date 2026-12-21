@@ -107,10 +107,10 @@ export interface FileAccessContext {
   ownerDeskFiles?: import('../owner/owner-identity-context').OwnerDeskFiles
   rendererId?: number
   /**
-   * ADR 0082: this IPC call is a text save the user started, so a target outside every project may
-   * be written after the main process asks the user. Set only by the fs save handlers.
+   * ADR 0082: activation and external editor tab for a confirmed save. Only the
+   * interactive text save handler can request a native confirmation.
    */
-  externalSave?: true
+  externalSave?: string
   trustedWorkspace?: {
     kind: 'local' | 'remote' | 'global'
     rootPath?: string
@@ -188,7 +188,7 @@ export class FileService {
   private readonly confirmExternalWrite?: FileServiceOptions['confirmExternalWrite']
   private readonly saveCapabilities = new WeakMap<FileAccessContext, PickerCapability>()
   /** Files the user allowed to be saved outside projects until the file tab closes. */
-  private readonly externalWriteGrants = new Map<number, Set<string>>()
+  private readonly externalWriteGrants = new Map<number, Map<string, string>>()
   private readonly pendingExternalWrites = new Map<string, Promise<'once' | 'session' | false>>()
 
   constructor(options: FileServiceOptions) {
@@ -537,7 +537,9 @@ export class FileService {
       return
     }
     const key = `${rendererId}:${canonical}`
-    if (!this.externalWriteGrants.get(rendererId)?.has(canonical)) {
+    const session = context.externalSave
+    if (!session) throw Error('OUTSIDE_WORKSPACE: 请先打开项目外文件')
+    if (this.externalWriteGrants.get(rendererId)?.get(canonical) !== session) {
       if (!this.confirmExternalWrite || this.pendingExternalWrites.has(key))
         throw Error('USER_CANCELLED: 此文件尚未确认保存')
       if (!(await stat(canonical)).isFile()) throw Error('请选择已存在的普通文件')
@@ -549,8 +551,8 @@ export class FileService {
         if (!answer || this.pendingExternalWrites.get(key) !== pending)
           throw Error('USER_CANCELLED: 已取消保存到项目外的文件')
         if (answer === 'session') {
-          const grants = this.externalWriteGrants.get(rendererId) ?? new Set<string>()
-          grants.add(canonical)
+          const grants = this.externalWriteGrants.get(rendererId) ?? new Map<string, string>()
+          grants.set(canonical, session)
           this.externalWriteGrants.set(rendererId, grants)
         }
       } finally {

@@ -34,19 +34,21 @@ interface WorkspaceState {
 }
 
 let statusRequest = 0
+let settingsRequest = 0
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   committing: false,
   activeWorkspaceRef: globalWorkspaceRef(),
   remoteStatus: undefined,
   refreshRemoteStatus: async () => {
-    const { activeWorkspaceRef: ref, generation } = get()
+    const target = captureActiveWorkspaceTarget()
+    const { ref } = target
     if (ref.kind !== 'remote') return
     const request = ++statusRequest
     set({ remoteStatus: undefined })
     try {
       const status = await window.cclinkStudio.remote.getStatus(ref)
-      if (get().generation === generation && request === statusRequest)
+      if (isWorkspaceTargetCurrent(target) && request === statusRequest)
         set({
           remoteStatus: sameRemoteWorkspace(status.ref, ref)
             ? {
@@ -57,7 +59,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
             : null,
         })
     } catch {
-      if (get().generation === generation && request === statusRequest) set({ remoteStatus: null })
+      if (isWorkspaceTargetCurrent(target) && request === statusRequest) set({ remoteStatus: null })
     }
   },
   homeRevision: 0,
@@ -66,13 +68,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   generation: 0,
   settingsSnapshot: null,
   refreshSettings: async () => {
-    const { activeWorkspaceRef: ref, generation } = get()
+    const target = captureActiveWorkspaceTarget()
+    const { ref } = target
     if (ref.kind !== 'local') return
+    const request = ++settingsRequest
+    // A refresh starts inside commitActiveWorkspace, before the committing flag
+    // is released. Its receipt belongs to the committed identity.
+    const current = () => request === settingsRequest && matchesActiveWorkspace(target)
     try {
       const snapshot = await window.cclinkStudio.workspaceState.getSettings?.(ref.path)
-      if (snapshot && get().generation === generation) set({ settingsSnapshot: snapshot })
+      if (snapshot?.workspacePath === ref.path && current()) set({ settingsSnapshot: snapshot })
     } catch (error) {
-      if (get().generation === generation)
+      if (current())
         set({
           settingsSnapshot: {
             workspacePath: ref.path,
@@ -86,6 +93,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   commitActiveWorkspace: (ref, confirmedGeneration) => {
+    settingsRequest++
+    statusRequest++
     setWorkspaceStateRef(ref)
     set((state) => ({
       activeWorkspaceRef: ref,
@@ -118,9 +127,12 @@ export function captureActiveWorkspaceTarget(): WorkspaceTarget {
 }
 
 export function isWorkspaceTargetCurrent(target: WorkspaceTarget): boolean {
+  return !useWorkspaceStore.getState().committing && matchesActiveWorkspace(target)
+}
+
+function matchesActiveWorkspace(target: WorkspaceTarget) {
   const state = useWorkspaceStore.getState()
   return (
-    !state.committing &&
     state.generation === target.generation &&
     (target.ownerRevision === undefined || target.ownerRevision === getWorkspaceOwnerRevision()) &&
     sameWorkspaceIdentity(state.activeWorkspaceRef, target.ref)

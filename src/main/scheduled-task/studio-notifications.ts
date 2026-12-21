@@ -3,6 +3,7 @@ import type { AppSettings } from '../../shared/settings-constants'
 import type { AgentRuntimeRunRecord } from '../../shared/agent-protocol'
 import type { ReminderEvent } from '../../shared/scheduled-task/reminder'
 
+import { workspaceDirectoryIdentity } from '../workspace/workspace-output'
 const requested = '已向系统请求通知'
 
 // macOS can focus a window on a different monitor while the user is looking
@@ -43,8 +44,30 @@ export class StudioNotifications {
   private settled = new Set<string>()
   private notified = new Set<string>()
   viewing: string[] = []
+  viewingWorkspace?: string | null
   private deliver?: (event: ReminderEvent) => void
-  constructor(private settings: () => AppSettings) {}
+  constructor(
+    private settings: () => AppSettings,
+    private lookupRun?: (id: string, runId: string) => AgentRuntimeRunRecord | null | undefined,
+  ) {}
+  private conversation(id: string, runId?: string, run?: AgentRuntimeRunRecord) {
+    // Notification lookup is optional while the runtime is starting or shutting down.
+    // It must not break an approval or turn a missing source into the global workspace.
+    let record = run
+    if (!record && runId && this.lookupRun) {
+      try {
+        record = this.lookupRun(id, runId) ?? undefined
+      } catch {
+        return { kind: 'unavailable' as const }
+      }
+    }
+    return {
+      kind: 'conversation' as const,
+      id,
+      ...(runId && { runId }),
+      ...(record && { workspaceKey: record.workspaceKey }),
+    }
+  }
   bind(win: BrowserWindow, deliver: (event: ReminderEvent) => void) {
     this.window = win
     this.deliver = deliver
@@ -56,6 +79,7 @@ export class StudioNotifications {
     this.deliver = undefined
     this.window = undefined
     this.viewing = []
+    this.viewingWorkspace = undefined
     for (const n of this.live) {
       n.removeAllListeners()
       n.close()
@@ -68,13 +92,14 @@ export class StudioNotifications {
     if (ids.size > 512) ids.delete(ids.values().next().value!)
     return true
   }
-  run({ conversationId: id, runId, status }: AgentRuntimeRunRecord) {
+  run(run: AgentRuntimeRunRecord) {
+    const { conversationId: id, runId, status } = run
     if (status !== 'failed' && status !== 'succeeded') return
     if (
       /^(?:owner-|scheduled-task:|work-task:|web-affair:|article-publishing:|internal[:-])/.test(
         id,
       ) ||
-      !this.remember(this.settled, id + '/' + runId)
+      !this.remember(this.settled, JSON.stringify([run.workspaceKey, id, runId]))
     )
       return
     const success = status === 'succeeded'
@@ -82,23 +107,23 @@ export class StudioNotifications {
       success ? 'notifySuccess' : 'notifyFailure',
       success ? 'Agent 已回复' : '本轮运行失败',
       success ? '点击查看本轮结果' : '点击查看失败原因',
-      { kind: 'conversation', id },
+      this.conversation(id, runId, run),
     )
   }
-  approval(id?: string, command = false) {
+  approval(id?: string, command = false, runId?: string) {
     this.send(
       'notifyApproval',
       'CCLink Studio 工具审批',
       command ? '有一项操作等待你放行或拒绝' : '等待确认，60 秒无回应将自动拒绝',
-      id ? { kind: 'conversation', id } : { kind: 'settings' },
+      id ? this.conversation(id, runId) : { kind: 'settings' },
     )
   }
   message(id: string, runId: string, body: string, bot?: string) {
-    if (!this.remember(this.notified, id + '/' + runId)) throw Error('本轮已请求过通知')
-    return this.send('notifyMessage', bot ? 'Bot · ' + bot : 'Agent · 进展消息', body, {
-      kind: 'conversation',
-      id,
-    })
+    const target = this.conversation(id, runId)
+    if (target.kind === 'unavailable') return '运行状态不可用，未发送通知'
+    if (!this.remember(this.notified, JSON.stringify([target.workspaceKey, id, runId])))
+      throw Error('本轮已请求过通知')
+    return this.send('notifyMessage', bot ? 'Bot · ' + bot : 'Agent · 进展消息', body, target)
   }
   test(): Promise<string> {
     return new Promise((resolve) => {
@@ -133,6 +158,7 @@ export class StudioNotifications {
         target.kind === 'conversation' &&
         category !== 'notifyMessage' &&
         win.isFocused() &&
+        this.viewingWorkspace === target.workspaceKey &&
         this.viewing.includes(target.id)
       )
         return '正在查看此会话'
@@ -145,6 +171,13 @@ export class StudioNotifications {
         title: show ? title.slice(0, 120) : 'CCLink Studio',
         body: show ? body.slice(0, 240) : '你有一条新通知，点击查看。',
       })
+      const root =
+        target.kind === 'conversation'
+          ? target.workspaceKey
+          : target.kind === 'plan'
+            ? target.scope
+            : null
+      const origin = root ? workspaceDirectoryIdentity(root) : undefined
       this.live.add(n)
       const release = () => this.live.delete(n)
       n.once('close', release)
@@ -166,6 +199,10 @@ export class StudioNotifications {
         if (target.kind === 'plan') showOnClickDisplay(win)
         win.show()
         win.focus()
+        if (root && (!origin || workspaceDirectoryIdentity(root) !== origin)) {
+          this.emit({ kind: 'unavailable' })
+          return
+        }
         this.emit(target)
       })
       n.show()

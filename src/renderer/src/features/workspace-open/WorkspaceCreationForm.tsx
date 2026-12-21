@@ -18,10 +18,9 @@ import {
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
 import { useTabStore } from '../../stores/tab-store'
 import { addProjectTemplate } from '../personal-app/ProjectAppControls'
-import { useWorkspaceStore } from '../../stores/workspace-store'
 import { defaultRepositoryName } from '../project-sync/ProjectSyncSettings'
 import { deferProjectSync, setupProjectSync } from '../project-sync/project-sync-view-state'
-import { openWorkspaceRef } from './workspace-open-controller'
+import { beginLocalWorkspaceOpen } from './local-workspace-open'
 import { showWorkspaceHome } from './workspace-home-navigation'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import './workspace-picker.css'
@@ -177,6 +176,7 @@ export function WorkspaceCreationForm({
     setBusy(true)
     onBusy?.(true)
     setError('')
+    const request = beginLocalWorkspaceOpen()
     let created = ''
     try {
       let path = target.path
@@ -188,11 +188,11 @@ export function WorkspaceCreationForm({
         })
         path = created = result.workspacePath
         useOpenProjectsStore.setState({ lastCreationParent: parent })
+        request.assertPending()
         await onCreated?.(path)
       }
-      const ref = await openWorkspaceRef({ kind: 'local', path })
+      const { ref, assertCurrent } = await request.open(path, !reuse)
       if (!reuse) {
-        await useWorkspaceStore.getState().refreshSettings()
         if (withApp || privateRepo)
           await addProjectTemplate(
             path,
@@ -200,6 +200,7 @@ export function WorkspaceCreationForm({
             privateRepo ? { account, repo: repoName.trim() } : undefined,
             withApp,
           )
+        assertCurrent()
         if (type !== 'diary') {
           if (withSync) {
             void setupProjectSync(
@@ -222,6 +223,7 @@ export function WorkspaceCreationForm({
               useToastStore.getState().show('项目已创建，未能记住仅本机选择。', 'warning'),
             )
         }
+        assertCurrent()
         useDiaryNavigation.getState().setPage('今天')
         if (!withApp) showWorkspaceHome(ref)
       }

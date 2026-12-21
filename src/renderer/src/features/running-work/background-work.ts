@@ -1,3 +1,4 @@
+import { workspaceRefKey } from '@shared/workspace-ref'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import type { Affair } from '@shared/owner/affair'
 import type { ScheduledTaskSnapshot } from '@shared/scheduled-task/scheduled-task-types'
@@ -13,6 +14,7 @@ export type ProjectWork = {
 type Conversation = Pick<
   AgentConversationState,
   | 'id'
+  | 'createdAt'
   | 'title'
   | 'hubSource'
   | 'lastRunId'
@@ -56,6 +58,17 @@ export type WorkRow = {
   time: number
   failure?: string
   target: Target
+}
+export function conversationOccurrence(c: Conversation) {
+  const ref = c.runtime.workspaceRef
+  return JSON.stringify([
+    c.id,
+    ref ? workspaceRefKey(ref) : null,
+    ref?.kind === 'remote' ? ref.path : null,
+    c.hubSource,
+    c.createdAt,
+    c.lastRunId ?? c.updatedAt,
+  ])
 }
 export function rememberFailure(previous: string[], key: string) {
   return [...previous.filter((id) => id !== key), key].slice(-200)
@@ -107,7 +120,7 @@ export function classifyWork(
       title: c.title,
       path: c.hubSource ? '项目管理' : ref && ref.kind !== 'global' ? ref.path : '未归档',
       time: c.updatedAt,
-      failure: failed ? JSON.stringify([key, c.lastRunId ?? c.updatedAt]) : undefined,
+      failure: failed ? conversationOccurrence(c) : undefined,
       target: { conversation: c },
     })
   }

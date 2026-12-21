@@ -326,7 +326,7 @@ async function clickByTitle(page, title) {
 
 async function ensureActivityPanel(page, panelId, title) {
   if (panelId === 'cclink') {
-    await openResourceSettings(page, '远程设备与主机')
+    await openResourceSettings(page, 'CCLink')
     return
   }
   if (panelId === 'operations' || panelId === 'agent-roles') {
@@ -1595,6 +1595,9 @@ async function main() {
 
       await page.evaluate(async () => {
         const { useCclinkStore } = await import('/src/stores/cclink-store.ts')
+        const { remoteAgentComposerKey } =
+          await import('/src/features/cclink-remote/remote-message-queue-state.ts')
+        const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
         const sessionId = 'ui-smoke-approval-session'
         const now = Date.now() / 1000
         useCclinkStore.setState({
@@ -1613,7 +1616,7 @@ async function main() {
             },
           ],
           messages: {
-            [sessionId]: [
+            [remoteAgentComposerKey(useWorkspaceStore.getState().activeWorkspaceRef, sessionId)]: [
               { type: 'user', id: 'ui-smoke-user', content: '执行批量搜索', timestamp: now },
               ...Array.from({ length: 9 }, (_, index) => ({
                 type: 'agentTool',

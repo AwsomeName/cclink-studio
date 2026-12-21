@@ -75,8 +75,7 @@ export type ContextTarget =
       surface?: 'project-dock'
       workspaceKey: string
       sessionId: string
-      endpointId: string
-      workspaceId: string
+      ref: import('@shared/workspace-ref').RemoteWorkspaceRef
     }
   | {
       kind: 'codexhost-thread'

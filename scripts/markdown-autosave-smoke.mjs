@@ -246,10 +246,7 @@ try {
   assert((await readFile(join(workspace, 'auto.md'), 'utf8')).includes('KEEP-EXTERNAL-CONFLICT'))
   assert((await editor().innerText()).includes('KEEP-LOCAL-CONFLICT'))
   await page.screenshot({ path: join(evidence, 'conflict.png') })
-  await page
-    .locator('.markdown-conflict-banner')
-    .getByRole('button', { name: /重新载入/ })
-    .click()
+  await page.locator('.markdown-conflict-banner').getByText('重新载入', { exact: true }).click()
   pass('A5 外部冲突暂停自动保存，磁盘与编辑草稿均保留')
 
   await chmod(workspace, 0o500)
@@ -340,6 +337,19 @@ try {
   await editor().locator('img').first().waitFor()
   await editor().locator('p').filter({ hasText: 'ONLY-A' }).click()
   await page.keyboard.press('End')
+  // Exercise the same asynchronous import queue as a native paste, without
+  // reading or replacing the operator's system clipboard.
+  await editor().evaluate((element, b64) => {
+    const clipboardData = new DataTransfer()
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+    clipboardData.items.add(new File([bytes], 'pasted.png', { type: 'image/png' }))
+    element.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }),
+    )
+  }, pixel.toString('base64'))
+  await editor().locator('img').nth(1).waitFor()
+  await editor().locator('p').filter({ hasText: 'ONLY-A' }).click()
+  await page.keyboard.press('End')
   await page.keyboard.insertText('-UNSAVED-A')
   await page.getByRole('button', { name: '等待自动保存', exact: true }).waitFor()
   await requestSwitch()
@@ -349,12 +359,17 @@ try {
   assert.equal(await editor().locator('img').count(), 0)
   assert.equal(await readFile(join(otherWorkspace, imageDoc), 'utf8'), 'ONLY-B\n')
   assert.ok(!(await readdir(otherWorkspace)).includes(imageName))
+  assert.ok(
+    !(await readdir(otherWorkspace, { recursive: true })).some((path) => path.endsWith('.png')),
+  )
   await requestSwitch(workspace)
   await page.locator('.file-tree-name').getByText('auto.md', { exact: true }).waitFor()
   await openFile(imageDoc)
   await editor().locator('img').first().waitFor()
   assert.ok((await editor().innerText()).includes('UNSAVED-A'))
+  await editor().locator('img').nth(1).waitFor()
   assert.deepEqual(await readFile(join(workspace, imageName)), pixel)
+  assert.deepEqual(await readFile(join(workspace, 'illustrated.assets', 'pasted.png')), pixel)
   await waitFor(
     async () => (await readFile(join(workspace, imageDoc), 'utf8')).includes('UNSAVED-A'),
     'illustrated Markdown autosave after return',
@@ -362,7 +377,11 @@ try {
   assert.match(await readFile(join(workspace, imageDoc), 'utf8'), /diagram\.png/)
   await requestSwitch()
   await page.locator('.file-tree-name').getByText('other-workspace.md', { exact: true }).waitFor()
-  pass('A11 含图 Markdown 等待自动保存时切到同名文件，原图与编辑只保留在原项目')
+  assert.match(
+    await readFile(join(workspace, imageDoc), 'utf8'),
+    /illustrated\.assets\/pasted\.png/,
+  )
+  pass('A11 粘贴新图后 Markdown 等待自动保存时切到同名文件，原图与编辑只保留在原项目')
   await openFile('other-workspace.md')
   if (!(await page.locator('[title="定时调度"]').first().isVisible()))
     await page.getByRole('button', { name: '更多', exact: true }).first().click()

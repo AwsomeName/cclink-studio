@@ -92,7 +92,7 @@ export async function openFixedSpace(
   const generation = beginWorkspaceRuntimeTransition()
   const path = await resolveFixedPath(role, generation, section)
   if (!path || !isWorkspaceRuntimeTransitionCurrent(generation)) return null
-  await openWorkspaceRef({ kind: 'local', path })
+  await openWorkspaceRef({ kind: 'local', path }, { generation })
   const active = useWorkspaceStore.getState().activeWorkspaceRef
   return active.kind === 'local' && active.path === path ? active : null
 }
