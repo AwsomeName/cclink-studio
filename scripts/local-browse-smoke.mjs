@@ -86,6 +86,17 @@ const edit = async (text) => {
 try {
   await Promise.all([a, sub, blocked].map((x) => mkdir(x, { recursive: true })))
   await writeFile(file, 'MEETING')
+  const alias = join(downloads, 'alias.md')
+  await symlink(file, alias)
+  const other = join(sub, 'other.md')
+  await writeFile(other, 'ANOTHER PROJECT')
+  const formats = join(s.home, 'Formats')
+  await mkdir(formats)
+  for (const name of ['short.work.md', 'daily.longterm.md', 'board.gbr', 'placeholder.icloud'])
+    await writeFile(join(formats, name), 'EXTERNAL DOCUMENT')
+  await writeFile(join(formats, 'video.ts'), Buffer.from([86, 0, 2]))
+  await mkdir(join(formats, 'Example.app'))
+  await symlink(join(formats, 'Example.app'), join(formats, 'package-link'))
   await writeFile(join(a, 'inside.md'), 'NORMAL')
   await writeFile(
     join(downloads, 'image.png'),
@@ -203,10 +214,23 @@ try {
   )
   await tab('Downloads').click()
   await row('note.md').dblclick()
+  await tab('note.md').locator('.local-tab-badge').filter({ hasText: '外部' }).waitFor()
+  const bar = () => p.locator('.local-file-bar')
+  await bar().getByText('项目外首次保存需确认', { exact: false }).waitFor()
+  await bar().getByRole('button', { name: '将所在文件夹作为项目打开' }).waitFor()
+  await bar().getByRole('button', { name: '在 Finder 中显示' }).waitFor()
   await edit('CANCEL')
   await check(async () => (await prompts()).length === 1, 'save prompt')
   assert.ok((await prompts())[0].detail.includes(file))
   assert.equal(await readFile(file, 'utf8'), 'MEETING')
+  await tab('Downloads').click()
+  await row('alias.md').dblclick()
+  await p.locator('.ProseMirror:visible').filter({ hasText: 'CANCEL' }).waitFor()
+  await picker(alias, 'Meta+o')
+  await p.locator('.ProseMirror:visible').filter({ hasText: 'CANCEL' }).waitFor()
+  assert.equal(await tab('alias.md').count(), 0)
+  assert.equal(await p.locator('[data-workbench-tab-id]').filter({ hasText: 'note.md' }).count(), 1)
+  console.log('PASS file link and picker preserve dirty content')
   await s.app.evaluate(() => global.answers.push({ response: 0, checkboxChecked: true }))
   await p.keyboard.press('Meta+s')
   await check(
@@ -264,6 +288,28 @@ try {
   await tab('Second').click()
   await grid().waitFor()
   console.log('PASS project activation / switch')
+  await row('other.md').dblclick()
+  await bar().getByRole('button', { name: '切换到「Second」' }).waitFor()
+  await active(a).waitFor()
+  await bar().getByRole('button', { name: '切换到「Second」' }).click()
+  await active(sub).waitFor()
+  await p.locator('.ProseMirror:visible').filter({ hasText: 'ANOTHER PROJECT' }).waitFor()
+  assert.equal(await bar().count(), 0)
+  await p
+    .locator('.project-strip-item[data-project-path="' + a + '"]')
+    .first()
+    .click()
+  await active(a).waitFor()
+  await tab('Second').click()
+  console.log('PASS switch to matched project only on request')
+  await picker(join(formats, 'video.ts'), 'Meta+o')
+  await p.locator('.file-preview-message-detail').filter({ hasText: '二进制' }).waitFor()
+  await p.keyboard.press('Meta+w')
+  await tab('video.ts').waitFor({ state: 'detached' })
+  await p.keyboard.press('Meta+Shift+t')
+  await p.locator('.file-preview-message-detail').filter({ hasText: '二进制' }).waitFor()
+  await tab('Second').click()
+  console.log('PASS reopen binary without text decoding')
   const dir = join(a, '.cclink-studio', 'state')
   for (const name of await readdir(dir))
     if (name.endsWith('.json')) {
@@ -283,7 +329,73 @@ try {
   await p.locator('.ProseMirror:visible').filter({ hasText: 'THIRD' }).waitFor()
   await picker(downloads)
   await row('note.md').waitFor()
-  console.log('PASS offline remote workspace')
+  await p.locator('.folder-browser-local').filter({ hasText: '未上传到远程主机' }).waitFor()
+  await tab('note.md').click()
+  await bar().getByText('未上传到远程主机', { exact: false }).waitFor()
+  await tab('note.md').locator('.local-tab-badge').filter({ hasText: '本机' }).waitFor()
+  await tab('note.md').click({ button: 'right' })
+  await p.getByRole('menu', { name: '上下文菜单' }).waitFor()
+  assert.equal(await p.getByRole('menuitem', { name: /发送到.*会话|添加到.*上下文/ }).count(), 0)
+  await p.keyboard.press('Escape')
+  console.log('PASS offline remote workspace and Agent isolation')
+  await picker(formats)
+  await row('Example.app').dblclick()
+  await p
+    .getByText(/不能打开 macOS 应用程序包/)
+    .first()
+    .waitFor()
+  await row('package-link').dblclick()
+  await row('placeholder.icloud').dblclick()
+  await p
+    .getByText(/文件仅在 iCloud 云端/)
+    .first()
+    .waitFor()
+  assert.equal(await tab('placeholder.icloud').count(), 0)
+  for (const name of ['short.work.md', 'daily.longterm.md']) {
+    await row(name).dblclick()
+    await bar().getByText('以普通 Markdown 打开', { exact: false }).waitFor()
+    await p.locator('.ProseMirror:visible').filter({ hasText: 'EXTERNAL DOCUMENT' }).waitFor()
+    await tab('Formats').click()
+  }
+  for (const [name, reason] of [
+    ['board.gbr', '浏览多图层'],
+    ['video.ts', '二进制'],
+  ]) {
+    await row(name).dblclick()
+    await p.locator('.file-preview-message-detail').filter({ hasText: reason }).waitFor()
+    await tab('Formats').click()
+  }
+  console.log('PASS package, iCloud placeholder, work documents, Gerber and binary')
+  await picker(join(downloads, 'page.html'), 'Meta+o')
+  const htmlTab = p.locator('[data-workbench-tab-id][aria-selected=true]').first()
+  await bar().getByText('page.html', { exact: false }).waitFor()
+  await htmlTab.click({ button: 'right' })
+  await p.getByRole('menuitem', { name: '移至新窗口' }).click()
+  await check(
+    () =>
+      s.app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().some(
+          (w) => w.isVisible() && w.webContents.getURL().includes('auxiliary'),
+        ),
+      ),
+    'detached HTML window',
+  )
+  const focusMain = async () => {
+    const win = await s.app.browserWindow(p)
+    await win.evaluate((w) => w.focus())
+    await check(() => win.evaluate((w) => w.isFocused()), 'focus main window')
+    await win.dispose()
+  }
+  await focusMain()
+  await picker(join(downloads, 'page.html'), 'Meta+o')
+  await check(
+    () =>
+      s.app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('auxiliary'),
+      ),
+    'refocus detached HTML',
+  )
+  await focusMain()
   if (process.argv.includes('--privacy'))
     for (const name of ['Downloads', 'Desktop']) {
       await picker(join(homedir(), name))

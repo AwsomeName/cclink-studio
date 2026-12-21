@@ -3,6 +3,7 @@ import { useAgentStore } from '../../../stores/agent-store'
 import { useTabStore } from '../../../stores/tab-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import {
+  buildActiveContextChips,
   buildResourceCandidates,
   createConversationRuntimeForWorkspace,
 } from '../../../features/agent-conversations/view-model'
@@ -57,6 +58,50 @@ beforeEach(() => {
 })
 
 describe('sending a Tab to a conversation', () => {
+  it('excludes local external documents, HTML and folders from Agent menus, targets and drafts', async () => {
+    const id = conversation()
+    const store = useTabStore.getState()
+    const path = '/private/outside.md'
+    store.openTab({
+      type: 'editor',
+      filePath: path,
+      title: 'outside',
+      icon: '',
+      localExternal: true,
+    })
+    store.openTab({
+      type: 'browser',
+      filePath: '/private/page.html',
+      title: 'page',
+      icon: '',
+      localExternal: true,
+    })
+    store.openTab({
+      type: 'folder-browser',
+      folderBrowser: { path: '/private' },
+      title: 'private',
+      icon: '',
+    })
+    const { tabs } = useTabStore.getState()
+    expect(tabs).toHaveLength(3)
+    for (const tab of tabs) {
+      expect(menu(tab.id)).toEqual([])
+      await expect(run('workbench.sendTabToConversation', tab.id)).rejects.toThrow()
+    }
+    expect(mounted(id)).toEqual([])
+    const editorFiles = { [path]: { dirty: true } }
+    expect(buildResourceCandidates({ tabs, selectedPath: path, editorFiles })).toEqual([])
+    expect(openBrowserTabIds(tabs, workspace.path).size).toBe(0)
+    const chips = buildActiveContextChips({
+      activeWorkspaceRef: workspace,
+      tabs,
+      editorFiles,
+      activeTab: tabs[0],
+      scope: { kind: 'browser', instanceId: tabs[1]!.id },
+    })
+    expect(chips.map((chip) => chip.kind)).toEqual(['workspace', 'scope'])
+  })
+
   it('keeps research pages out of project menus, mentions and browser targets', async () => {
     const id = conversation()
     const store = useTabStore.getState()

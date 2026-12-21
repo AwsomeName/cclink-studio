@@ -99,7 +99,10 @@ it.each(['cclink', 'codexhost'] as const)(
       active: true,
       generation: 1,
     })
+    const resolve = vi.mocked(window.cclinkStudio.fs.resolveLocalFile)
+    resolve.mockClear()
     await openLocalFile('/alias', { switchToMatchedWorkspace: true })
+    expect(resolve).toHaveBeenCalledExactlyOnceWith('/alias', 'identity')
     expect(focusTabWindow).toHaveBeenCalledExactlyOnceWith({
       tabId: first.id,
       workspaceKey: workspaceRefKey(ref),

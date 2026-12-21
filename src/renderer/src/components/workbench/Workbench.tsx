@@ -556,12 +556,13 @@ export function Workbench({
       showToast('文件已不存在', 'error')
       return
     }
-    const open = (): void => openFileTreeNode(node, fs.workspacePath)
+    const open = () => openFileTreeNode(node, fs.workspacePath)
     const zone = dropZoneAt(event.clientX, event.clientY, resolveCurrentGroups())
-    if (zone?.kind === 'split') return openToSide(open)
-    open()
-    const opened = useTabStore.getState().activeTabId
-    if (zone?.kind === 'group' && opened) moveTab(opened, zone.side)
+    if (zone?.kind === 'split') return void openToSide(open)
+    void open().then((opened) => {
+      if (zone?.kind === 'group' && opened && useTabStore.getState().activeTabId === opened)
+        moveTab(opened, zone.side)
+    })
   }
 
   const renderGroup = (group: ResolvedGroup): React.ReactElement => {
@@ -679,6 +680,7 @@ export function Workbench({
             key={current.id}
             path={current.filePath}
             matched={current.matchedLocalRoot}
+            editable={current.type === 'editor'}
             remote={current.workspaceRef?.kind === 'remote'}
           />
         )}

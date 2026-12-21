@@ -1,3 +1,10 @@
+/** Package roots and their contents are never ordinary folders or project roots. */
+export function isMacPackagePath(path: string): boolean {
+  return /\.(app|pkg|bundle|framework)(?:[\\/]|$)/i.test(path)
+}
+
+export const packageOpenError = '不能打开 macOS 应用程序包或组件包，请在 Finder 中查看'
+
 export interface LocalFileInfo {
   path: string
   workspacePath: string | null

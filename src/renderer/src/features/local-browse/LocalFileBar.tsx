@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useToastStore } from '../../components/common/Toast'
 import { useFsStore } from '../../stores/fs-store'
 import { openLocalFile } from './open-local-path'
 import './local-file-bar.css'
@@ -7,10 +8,12 @@ export function LocalFileBar({
   path,
   matched,
   remote,
+  editable,
 }: {
   path: string
   matched?: string
   remote: boolean
+  editable: boolean
 }) {
   const [collapsed, setCollapsed] = useState(false)
   const folder = path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))) || '/'
@@ -28,6 +31,7 @@ export function LocalFileBar({
         {remote ? '本机文件 · 仅此电脑可见，未上传到远程主机 · ' : ''}
         {/\.(work|longterm)\.md$/i.test(path) ? '当前项目外，以普通 Markdown 打开 · ' : ''}
         {path}
+        {!collapsed && editable && ' · 项目外首次保存需确认'}
       </span>
       {!collapsed && (
         <>
@@ -50,7 +54,18 @@ export function LocalFileBar({
               将所在文件夹作为项目打开
             </button>
           )}
-          <button type="button" onClick={() => void window.cclinkStudio.fs.revealLocalPath(path)}>
+          <button
+            type="button"
+            onClick={() =>
+              void window.cclinkStudio.fs
+                .revealLocalPath(path)
+                .catch((error: unknown) =>
+                  useToastStore
+                    .getState()
+                    .show(error instanceof Error ? error.message : String(error), 'error'),
+                )
+            }
+          >
             在 Finder 中显示
           </button>
         </>

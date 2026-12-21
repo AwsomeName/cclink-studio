@@ -153,6 +153,7 @@ export function createTabContextCommands(): Command[] {
                 ? buildHtmlBrowserTabDraft(tab.filePath, tab.title)
                 : buildHtmlTextTabDraft(tab.filePath, tab.title)),
               localExternal: tab.localExternal,
+              matchedLocalRoot: tab.matchedLocalRoot,
               workspaceRef: tab.workspaceRef,
             })
             if (preview && useBrowserStore.getState().tabs[preview.id])

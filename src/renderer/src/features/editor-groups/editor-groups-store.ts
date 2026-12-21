@@ -193,12 +193,17 @@ export function joinGroups(): string[] {
 }
 
 /** Open whatever `open` opens in the right group (⌘-click / drag a file to the right half). */
-export function openToSide(open: () => void): void {
+export async function openToSide(open: () => Promise<string | undefined>): Promise<void> {
   const before = useTabStore.getState().activeTabId
-  open()
-  const after = useTabStore.getState().activeTabId
-  if (after && after !== before) moveTab(after, 'right')
-  else if (after) splitRight(after)
+  const after = await open()
+  if (
+    !after ||
+    useTabStore.getState().activeTabId !== after ||
+    isDetachedFromMain(useWorkbenchWindowStore.getState().placements[after])
+  )
+    return
+  if (after !== before) moveTab(after, 'right')
+  else splitRight(after)
 }
 
 export function setSnapshot(tabId: string, dataUrl: string): void {

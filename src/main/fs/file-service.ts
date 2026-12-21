@@ -1,6 +1,6 @@
 import { externalOpenQueue } from './external-open-queue'
 import { checkLocalAvailability, localPreviewReason } from './inspect-local-file'
-import type { LocalFileInfo } from '../../shared/local-open'
+import { isMacPackagePath, packageOpenError, type LocalFileInfo } from '../../shared/local-open'
 import { machineBrowseGuard, MACHINE_BROWSE_PROTECTED } from './machine-browse'
 export { MACHINE_BROWSE_PROTECTED } from './machine-browse'
 import { renderSharedPreview } from './preview-results'
@@ -476,30 +476,36 @@ export class FileService {
   }
 
   async resolveLocalFile(path: string): Promise<string> {
+    return (await this.localFileIdentity(path)).path
+  }
+
+  private async localFileIdentity(path: string) {
     if (!isAbsolute(path)) throw Error('请提供本机绝对路径')
     const canonical = await this.validatePath(path, 'read', true)
     const info = await stat(canonical)
     if (!info.isFile()) {
-      if (/\.(app|bundle|framework|pkg)$/i.test(canonical))
-        throw Error('不能打开 macOS 应用程序包或组件包')
+      if (isMacPackagePath(canonical)) throw Error(packageOpenError)
       throw Error('请选择普通文件，不能打开文件夹或设备')
     }
-    return canonical
+    return { path: canonical, size: info.size }
   }
 
-  async inspectLocalFile(requested: string): Promise<LocalFileInfo> {
+  async inspectLocalFile(requested: string, mode?: 'identity'): Promise<LocalFileInfo> {
     const rendererId = this.accessContexts.getStore()?.rendererId
     if (rendererId === undefined) throw Error('仅工作台可打开本机文件')
     try {
-      const path = await this.resolveLocalFile(requested)
+      const { path, size } = await this.localFileIdentity(requested)
       if (externalOpenQueue.isReturning(path))
         throw Error('文件被系统返回到 Studio，请在 Finder 的「显示简介」中更改默认应用。')
+      const workspacePath = this.findKnownWorkspaceRoot(rendererId, path, true)
+      // An already open document needs only a verified identity, never another content read.
+      if (mode === 'identity') return { path, size, workspacePath }
       await checkLocalAvailability(path)
-      const sampleSize = fileFormat(path) === 'text' ? 8192 : 0
+      const sampleSize = ['text', 'markdown', 'html'].includes(fileFormat(path)) ? 8192 : 0
       const { buffer, fileStat } = await this.readAuthorizedFile(path, Infinity, sampleSize)
       return {
         path,
-        workspacePath: this.findKnownWorkspaceRoot(rendererId, path, true),
+        workspacePath,
         size: Number(fileStat.size),
         reason: localPreviewReason(path, buffer),
       }
@@ -989,11 +995,16 @@ export class FileService {
   }
 
   /** 读取目录内容（options.showHiddenFiles 为真时不过滤 . 开头的隐藏文件） */
-  async readDir(dirPath: string, options?: { showHiddenFiles?: boolean }): Promise<DirEntry[]> {
+  async readDir(
+    dirPath: string,
+    options?: { showHiddenFiles?: boolean; folderTab?: boolean },
+  ): Promise<DirEntry[]> {
     const safe = await this.validatePath(dirPath, 'workspace-browse')
     const root = this.getCurrentAccessRoot()
     if (root && safe !== resolve(root)) await this.assertNoDirectoryCycle(root, safe)
     const directory = await this.validatePath(safe, 'workspace-browse', true)
+    if (options?.folderTab && (isMacPackagePath(safe) || isMacPackagePath(directory)))
+      throw Error(packageOpenError)
     const entries = await readdir(directory, { withFileTypes: true })
     const desk = this.accessContexts.getStore()?.ownerDeskFiles
 
@@ -1025,7 +1036,10 @@ export class FileService {
                   name: e.name,
                   path,
                   type: 'file',
-                  symbolicLink: { target, error: '暂不支持直接打开文件符号链接' },
+                  symbolicLink:
+                    options?.folderTab && targetStat.isFile()
+                      ? { target }
+                      : { target, error: '暂不支持直接打开文件符号链接' },
                 }
               } catch (error) {
                 const code = (error as NodeJS.ErrnoException).code
@@ -1938,7 +1952,10 @@ export class FileService {
   ): Promise<FsBrowseDirectoryResult> {
     if (!isAbsolute(dirPath)) throw new Error('请提供本机绝对路径')
     const path = resolve(dirPath)
-    const listed = await this.readDir(path, { showHiddenFiles: options.showHidden })
+    const listed = await this.readDir(path, {
+      showHiddenFiles: options.showHidden,
+      folderTab: true,
+    })
     const truncated = listed.length > BROWSE_DIRECTORY_LIMIT
     const entries = await Promise.all(
       listed.slice(0, BROWSE_DIRECTORY_LIMIT).map(async (entry): Promise<FsDirEntry> => {

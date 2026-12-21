@@ -15,7 +15,10 @@ export const fsApi: FsApiContract = {
       ipcRenderer.removeListener(fsIpcEvents.externalOpenPending, listener)
     }
   },
-  resolveLocalFile: (path) => invokeIpcContract(fsIpc.resolveLocalFile, path),
+  resolveLocalFile: (path, mode) =>
+    mode
+      ? invokeIpcContract(fsIpc.resolveLocalFile, path, mode)
+      : invokeIpcContract(fsIpc.resolveLocalFile, path),
   releaseExternalWrite: (path) => invokeIpcContract(fsIpc.releaseExternalWrite, path),
   revealLocalPath: (path) => invokeIpcContract(fsIpc.revealLocalPath, path),
   openFilePrivacySettings: () => invokeIpcContract(fsIpc.openFilePrivacySettings),

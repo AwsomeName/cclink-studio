@@ -7,6 +7,14 @@
   background: var(--bg-primary);
   color: var(--text-primary);
 }
+.folder-browser-local {
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 45%;
+}
 .folder-browser-crumbs {
   display: flex;
   align-items: center;

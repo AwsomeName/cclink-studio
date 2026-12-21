@@ -539,6 +539,7 @@ export function buildActiveContextChips({
   tabs?: Tab[]
   editorFiles?: Record<string, { dirty: boolean; loading?: boolean }>
 }): AgentContextChip[] {
+  const externalFiles = new Set(tabs.filter((tab) => tab.localExternal).map((tab) => tab.filePath))
   if (activeTab?.localExternal || activeTab?.type === 'folder-browser') activeTab = undefined
   tabs = tabs.filter((tab) => !tab.localExternal && tab.type !== 'folder-browser')
   const chips: AgentContextChip[] = [
@@ -599,7 +600,7 @@ export function buildActiveContextChips({
   }
 
   const dirtyDraftCount = Object.entries(editorFiles).filter(
-    ([key, file]) => key.startsWith('virtual:') || file.dirty,
+    ([key, file]) => !externalFiles.has(key) && (key.startsWith('virtual:') || file.dirty),
   ).length
   if (dirtyDraftCount > 0) {
     chips.push({
@@ -703,7 +704,7 @@ export function buildResourceCandidates({
     )
   }
 
-  if (selectedPath) {
+  if (selectedPath && !tabs.some((tab) => tab.localExternal && tab.filePath === selectedPath)) {
     candidates.push(
       createResourceCandidate({
         id: `file:${selectedPath}`,

@@ -1,10 +1,11 @@
+import { isMacPackagePath, packageOpenError } from '../../shared/local-open'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileFormat } from '../../shared/file-types'
 
 const runFile = promisify(execFile)
 const cloudOnly = '文件仅在 iCloud 云端，请先在 Finder 下载到本地'
-const unsupported = /\.(doc|xls|ppt|odt|ods|odp|dmg|exe|pkg|mkv|flv|avi|wmv|mpeg4?|mpg|rmvb?)$/i
+const unsupported = /\.(doc|xls|ppt|odt|ods|odp|dmg|exe|mkv|flv|avi|wmv|mpeg4?|mpg|rmvb?)$/i
 
 export function isBinarySample(bytes: Uint8Array): boolean {
   if (bytes.includes(0)) return true
@@ -15,8 +16,7 @@ export function isBinarySample(bytes: Uint8Array): boolean {
 
 export async function checkLocalAvailability(path: string) {
   if (/\.icloud$/i.test(path)) throw Error(cloudOnly)
-  if (/\.(app|bundle|framework)(?:[\\/]|$)/i.test(path))
-    throw Error('不能打开 macOS 应用程序包或组件包')
+  if (isMacPackagePath(path)) throw Error(packageOpenError)
   if (process.platform === 'darwin') {
     // Darwin sys/stat.h SF_DATALESS. Node Stats does not expose st_flags.
     const { stdout } = await runFile('/usr/bin/stat', ['-f', '%f', path])

@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { fileTabDraft } from '../components/sidebar/FileTree'
+import { fileTabDraft } from '../features/local-browse/local-file-draft'
 import { useAgentStore } from '../stores/agent-store'
 import { useAndroidStore } from '../stores/android-store'
 import { openAgentFileTab } from '../stores/tab-store'

@@ -78,7 +78,9 @@ export function registerFsIpc(
     return { workspacePath: null, hasFiles }
   })
   handle(fsIpc.workbenchReadyForExternalOpen, () => externalOpenQueue.takeReadyBatches())
-  handle(fsIpc.resolveLocalFile, (_event, path) => fs.inspectLocalFile(path))
+  handle(fsIpc.resolveLocalFile, (_event, path, mode?: 'identity') =>
+    fs.inspectLocalFile(path, mode),
+  )
   handle(fsIpc.releaseExternalWrite, (event, path) =>
     fs.releaseExternalWrite(event.sender.id, path),
   )

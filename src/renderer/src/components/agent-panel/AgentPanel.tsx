@@ -220,7 +220,14 @@ export function LocalAgentPanelController({
   const tabs = useTabStore((s) => s.tabs)
   const reading = useContext(ReadingContext)
   const selectedTabId = useTabStore((s) => s.activeTabId)
-  const activeTabId = reading || pinnedId ? null : selectedTabId
+  const activeTabId =
+    reading ||
+    pinnedId ||
+    tabs.some(
+      (tab) => tab.id === selectedTabId && (tab.localExternal || tab.type === 'folder-browser'),
+    )
+      ? null
+      : selectedTabId
   const openTab = useTabStore((s) => s.openTab)
   const settings = useSettingsStore((s) => s.settings)
   const loadSettings = useSettingsStore((s) => s.loadSettings)

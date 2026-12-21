@@ -1,10 +1,8 @@
-import type { Tab } from '../../types'
+import { openLocalFile } from '../../features/local-browse/open-local-path'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { FileTreeHeading } from './file-tree-heading'
 import { useRef, useState, useEffect, useCallback, type DragEvent } from 'react'
 import { isMacPlatform } from '@shared/keybindings'
-import { isWorkTaskPath } from '@shared/work-task/work-task-file'
-import { isLongtermPath } from '@shared/work-task/longterm-task-file'
-import { workTaskTitleFromPath } from '../../features/work-task/work-task-actions'
 import { FileTreeDisplayName } from '../../features/cad/CadScriptVersionName'
 import { useFsStore, useTabStore } from '../../stores'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
@@ -15,11 +13,7 @@ import {
 } from '../../features/context-actions/context-menu-trigger'
 import type { FileTreeNode } from '../../stores/fs-store'
 import { IconFolder, IconFile, IconPlus } from '../common/Icons'
-import { getFileIcon } from './file-tree-icons'
 import { FileTreeRow } from './file-tree-row'
-import { getTabTypeForFile } from '../../utils/model-files'
-import { fileExtension, fileFormat } from '@shared/file-types'
-import { buildHtmlBrowserTabDraft } from '../../utils/html-files'
 import { getFileTreeRefreshDirectory, isLoadedFileTreeDirectory } from './file-tree-watch'
 import { shouldClearFileTreeSelectionOnBlur } from './file-tree-selection'
 import { resolveFileTreeClipboardShortcut } from './file-tree-shortcuts'
@@ -52,41 +46,11 @@ function saveFileTreeScrollTop(scrollTop: number): void {
 }
 
 /** Open a file from the tree the way a click does (also used for drops onto the workbench). */
-export function openFileTreeNode(node: FileTreeNode, workspacePath: string | null): void {
-  if (node.type !== 'file' || node.symbolicLink?.error) return
-  useTabStore.getState().openTab({
-    ...fileTabDraft(node, workspacePath),
-    ...(workspacePath ? { workspaceRef: { kind: 'local', path: workspacePath } } : {}),
-  })
-}
-
-export function fileTabDraft(node: FileTreeNode, workspacePath: string | null): Omit<Tab, 'id'> {
-  const extension = node.extension || fileExtension(node.name)
-  const format = fileFormat(extension)
-  if (workspacePath && format === 'gerber') {
-    return {
-      type: 'hardware-gerber',
-      title: node.name,
-      icon: getFileIcon(node),
-      filePath: node.path,
-      hardwareGerber: { workspacePath, packagePath: node.path, entry: node.name },
-    }
-  }
-  if (format === 'html') return buildHtmlBrowserTabDraft(node.path, node.name)
-  if (workspacePath && (isWorkTaskPath(node.name) || isLongtermPath(node.name))) {
-    return {
-      type: 'work-task',
-      title: workTaskTitleFromPath(node.path),
-      icon: '◎',
-      filePath: node.path,
-    }
-  }
-  return {
-    type: getTabTypeForFile(extension),
-    title: node.name,
-    icon: getFileIcon(node),
-    filePath: node.path,
-  }
+export async function openFileTreeNode(node: FileTreeNode, workspacePath: string | null) {
+  if (node.type !== 'file' || node.symbolicLink?.error || !workspacePath) return
+  const ref = useWorkspaceStore.getState().activeWorkspaceRef
+  if (ref.kind !== 'local' || ref.path !== workspacePath) return
+  return openLocalFile(node.path)
 }
 
 function buildFileTarget(node: FileTreeNode, workspacePath: string | null): ContextTarget {
@@ -233,9 +197,9 @@ export function FileTree({ children }: { children?: React.ReactNode }): React.Re
     if (node.symbolicLink?.error) return
     if (node.type === 'file') {
       setSelectedPath(node.path)
-      const open = (): void => openFileTreeNode(node, workspacePath)
-      if (toSide) openToSide(open)
-      else open()
+      const open = () => openFileTreeNode(node, workspacePath)
+      if (toSide) void openToSide(open)
+      else void open()
     }
   }
 

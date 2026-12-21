@@ -70,6 +70,20 @@ afterEach(async () => {
 })
 
 describe('WorkspaceStateService', () => {
+  it('rejects package roots and their aliases before registering projects', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const pkg = join(workspaceA, 'Example.app')
+    const alias = join(workspaceA, 'alias')
+    await mkdir(pkg)
+    await symlink(pkg, alias)
+    for (const path of [pkg, alias])
+      expect(await service.resolveLocalWorkspace(path)).toMatchObject({
+        valid: false,
+        error: expect.stringContaining('应用程序包'),
+      })
+  })
+
   it('rechecks registered workspace identity, fixed roots, descendants and open state before cleanup', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()

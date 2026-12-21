@@ -61,6 +61,39 @@ describe('ADR 0082 machine browsing', () => {
     ).resolves.toMatchObject({ content: '# note' })
   })
 
+  it('resolves file links for the folder tab, never entering a package or its alias', async () => {
+    const fs = service()
+    const alias = join(outside, 'alias.ts')
+    const path = join(outside, 'binary.ts')
+    await writeFile(path, Buffer.from([1, 0, 3]))
+    await symlink(path, alias)
+    const list = (directory: string) =>
+      fs.withAccess({ rendererId: 7 }, () => fs.browseDirectory(directory, { showHidden: true }))
+    const entry = (await list(outside)).entries.find((entry) => entry.path === alias)
+    expect(entry?.symbolicLink).toEqual({ target: path })
+    const identity = await fs.withAccess({ rendererId: 7 }, () =>
+      fs.inspectLocalFile(alias, 'identity'),
+    )
+    expect(identity).toEqual({ path, size: 3, workspacePath: null })
+    expect(await fs.withAccess({ rendererId: 7 }, () => fs.inspectLocalFile(alias))).toMatchObject({
+      path,
+      reason: expect.stringContaining('二进制'),
+    })
+    for (const extension of ['app', 'PKG', 'bundle', 'framework']) {
+      const pkg = join(outside, 'Demo.' + extension)
+      const link = join(outside, 'link-' + extension)
+      await mkdir(pkg)
+      await symlink(pkg, link)
+      await expect(list(pkg)).rejects.toThrow('应用程序包')
+      await expect(list(link)).rejects.toThrow('应用程序包')
+    }
+    const installer = join(outside, 'install.pkg')
+    await writeFile(installer, 'installer')
+    await expect(
+      fs.withAccess({ rendererId: 7 }, () => fs.inspectLocalFile(installer)),
+    ).rejects.toThrow('应用程序包')
+  })
+
   it('never treats a browsable directory as a write destination', async () => {
     const files = service()
     const note = join(outside, 'note.md')

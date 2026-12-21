@@ -50,7 +50,12 @@ export const fsIpcContracts = {
   }),
   externalOpenStartup: bindNoArgsIpc(fsIpc.externalOpenStartup),
   workbenchReadyForExternalOpen: bindNoArgsIpc(fsIpc.workbenchReadyForExternalOpen),
-  resolveLocalFile: bindPath(fsIpc.resolveLocalFile),
+  resolveLocalFile: bindIpcParser(fsIpc.resolveLocalFile, (args) => {
+    if (args.length === 1) return ipcArgs(fsPathSchema.parse(args[0]))
+    requireArgs(args, 2, fsIpc.resolveLocalFile.channel)
+    if (args[1] !== 'identity') throw Error('本机文件检查模式无效')
+    return ipcArgs(fsPathSchema.parse(args[0]), 'identity' as const)
+  }),
   releaseExternalWrite: bindPath(fsIpc.releaseExternalWrite),
   revealLocalPath: bindPath(fsIpc.revealLocalPath),
   openFilePrivacySettings: bindNoArgsIpc(fsIpc.openFilePrivacySettings),

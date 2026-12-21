@@ -9,6 +9,7 @@ import { fixedSpaceRefs, isFixedSpacePath, type FixedSpaceRole } from '../../sha
 import { bodyChars, ConversationText, decodePart } from './conversation-json-file'
 import { AppChoice } from '../personal-app/personal-project'
 import { studioHomeFile } from '../../shared/studio-home'
+import { isMacPackagePath, packageOpenError } from '../../shared/local-open'
 import { imageInventory, readHubImage } from './project-hub-image'
 import { readHubOverview, readHubBinding } from './project-hub'
 import { readGithubCliBoard } from './project-hub-cli'
@@ -4484,6 +4485,8 @@ export class WorkspaceStateService {
   private async resolveLocalWorkspacePath(workspacePath: string): Promise<string> {
     if (!isAbsolute(workspacePath)) throw new Error('工作区路径必须是绝对路径')
     const resolvedPath = await realpath(workspacePath)
+    if (isMacPackagePath(workspacePath) || isMacPackagePath(resolvedPath))
+      throw Error(packageOpenError)
     if (
       resolvedPath !== workspacePath &&
       (this.roots.has(workspacePath) ||

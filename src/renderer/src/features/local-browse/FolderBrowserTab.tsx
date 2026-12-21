@@ -1,3 +1,4 @@
+import { isMacPackagePath, packageOpenError } from '@shared/local-open'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FsBrowseDirectoryResult, FsDirEntry } from '@shared/ipc/fs'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -167,6 +168,10 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
       showToast(entry.symbolicLink.error, 'error')
       return
     }
+    if (isMacPackagePath(entry.path) || isMacPackagePath(entry.symbolicLink?.target ?? '')) {
+      showToast(packageOpenError, 'error')
+      return
+    }
     if (entry.type === 'directory') go(entry.path)
     else void openLocalEntry({ tabId: tab.id, path: entry.path, fileType: 'file' })
   }
@@ -178,6 +183,7 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
     path: entry.path,
     name: entry.name,
     fileType: entry.type,
+    linkTarget: entry.symbolicLink?.target,
   })
 
   const onListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -335,6 +341,9 @@ export function FolderBrowserTab({ tab }: { tab: Tab }): React.ReactElement {
           </>
         }
       >
+        {tab.workspaceRef?.kind === 'remote' && (
+          <span className="folder-browser-local">本机文件夹 · 仅此电脑可见，未上传到远程主机</span>
+        )}
         <nav className="folder-browser-crumbs" aria-label="路径">
           {crumbs.map((crumb, index) => (
             <span key={crumb.path} className="folder-browser-crumb-wrap">

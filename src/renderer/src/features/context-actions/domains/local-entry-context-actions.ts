@@ -1,3 +1,4 @@
+import { isMacPackagePath, packageOpenError } from '@shared/local-open'
 import { useToastStore } from '../../../components/common/Toast'
 import type { Command } from '../../../stores/command-store'
 import { useFsStore } from '../../../stores/fs-store'
@@ -20,13 +21,23 @@ function requireLocalEntry(context?: CommandContext): LocalEntryTarget {
   return target
 }
 
+const isPackage = (target: Pick<LocalEntryTarget, 'path' | 'linkTarget'>) =>
+  isMacPackagePath(target.path) || isMacPackagePath(target.linkTarget ?? '')
+const canOpen = (context: CommandContext) => {
+  const target = localEntry(context)
+  return !!target && !isPackage(target)
+}
 const isDirectory = (context: CommandContext) => localEntry(context)?.fileType === 'directory'
 const isFile = (context: CommandContext) => localEntry(context)?.fileType === 'file'
 
 /** Opens an entry the way a double click does: folders in the same tab, files in their own. */
-export function openLocalEntry(target: Pick<LocalEntryTarget, 'tabId' | 'path' | 'fileType'>) {
+export async function openLocalEntry(
+  target: Pick<LocalEntryTarget, 'tabId' | 'path' | 'fileType' | 'linkTarget'>,
+) {
+  if (isPackage(target)) throw new Error(packageOpenError)
   if (target.fileType === 'file') {
-    return openLocalFile(target.path)
+    await openLocalFile(target.path)
+    return
   }
   const tabs = useTabStore.getState()
   const tab = tabs.tabs.find((item) => item.id === target.tabId)
@@ -41,6 +52,7 @@ export function createLocalEntryContextCommands(): Command[] {
       label: '打开',
       contextOnly: true,
       category: '文件',
+      visible: canOpen,
       action: (context) => openLocalEntry(requireLocalEntry(context)),
     },
     {
@@ -48,7 +60,7 @@ export function createLocalEntryContextCommands(): Command[] {
       label: '用系统应用打开',
       contextOnly: true,
       category: '文件',
-      visible: isFile,
+      visible: (context) => isFile(context) && canOpen(context),
       action: (context) => window.cclinkStudio.fs.openPath(requireLocalEntry(context).path),
     },
     {
@@ -56,7 +68,7 @@ export function createLocalEntryContextCommands(): Command[] {
       label: '作为项目打开…',
       contextOnly: true,
       category: '文件',
-      visible: isDirectory,
+      visible: (context) => isDirectory(context) && canOpen(context),
       action: (context) =>
         useFsStore.getState().openWorkspacePicker({
           defaultPath: requireLocalEntry(context).path,

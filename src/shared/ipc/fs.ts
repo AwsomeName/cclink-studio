@@ -344,7 +344,7 @@ export interface FsApiContract {
   getHomePath: () => Promise<string>
   readDir: (dirPath: string) => Promise<FsDirEntry[]>
   browseDirectory: (input: FsBrowseDirectoryInput) => Promise<FsBrowseDirectoryResult>
-  resolveLocalFile: (path: string) => Promise<LocalFileInfo>
+  resolveLocalFile: (path: string, mode?: 'identity') => Promise<LocalFileInfo>
   externalOpenStartup: () => Promise<{ workspacePath: string | null; hasFiles: boolean }>
   workbenchReadyForExternalOpen: () => Promise<string[][]>
   onExternalOpenPending: (callback: () => void) => () => void
@@ -399,7 +399,9 @@ export const fsIpc = {
   workbenchReadyForExternalOpen: defineIpcCall<[], string[][]>(
     'fs:workbench-ready-for-external-open',
   ),
-  resolveLocalFile: defineIpcCall<[string], LocalFileInfo>('fs:resolveLocalFile'),
+  resolveLocalFile: defineIpcCall<[path: string, mode?: 'identity'], LocalFileInfo>(
+    'fs:resolveLocalFile',
+  ),
   releaseExternalWrite: defineIpcCall<[string], void>('fs:releaseExternalWrite'),
   revealLocalPath: defineIpcCall<[string], void>('fs:revealLocalPath'),
   openFilePrivacySettings: defineIpcCall<[], void>('fs:openFilePrivacySettings'),

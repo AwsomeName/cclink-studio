@@ -5,7 +5,12 @@ import {
 } from '../../stores/workspace-store'
 import { useToastStore, type ToastAction } from '../../components/common/Toast'
 import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
-import { localOpenAnchor, type LocalFileInfo } from '@shared/local-open'
+import {
+  isMacPackagePath,
+  packageOpenError,
+  localOpenAnchor,
+  type LocalFileInfo,
+} from '@shared/local-open'
 import { useFsStore } from '../../stores/fs-store'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
@@ -66,13 +71,32 @@ function showFailures(failures: OpenFailure[], switchToMatchedWorkspace: boolean
 export async function openLocalFile(
   requested: string | readonly string[],
   { switchToMatchedWorkspace = false } = {},
-): Promise<void> {
+): Promise<string | undefined> {
   const target = captureActiveWorkspaceTarget()
   const paths = typeof requested === 'string' ? [requested] : requested
   const files = new Map<string, LocalFileInfo>()
   const failures: OpenFailure[] = []
+  const previous = target.ref
+  const current = previous.kind === 'local' ? previous.path : null
+  const existingOnly = new Set<LocalFileInfo>()
+  const checkExisting = useTabStore.getState().tabs.some((tab) => tab.filePath && !tab.remoteFile)
   for (const path of paths) {
     try {
+      // Check aliases without sampling open documents. Validate new files before changing project.
+      if (checkExisting) {
+        const info = await window.cclinkStudio.fs.resolveLocalFile(path, 'identity')
+        if (!isWorkspaceTargetCurrent(target)) return
+        const stays =
+          !switchToMatchedWorkspace || !info.workspacePath || info.workspacePath === current
+        if (
+          stays &&
+          findLocalTab(useTabStore.getState().tabs, workspaceRefKey(previous), info.path)
+        ) {
+          files.set(info.path.normalize('NFC'), info)
+          existingOnly.add(info)
+          continue
+        }
+      }
       const info = await window.cclinkStudio.fs.resolveLocalFile(path)
       files.set(info.path.normalize('NFC'), info)
     } catch (error) {
@@ -80,8 +104,6 @@ export async function openLocalFile(
     }
     if (!isWorkspaceTargetCurrent(target)) return
   }
-  const previous = target.ref
-  const current = previous.kind === 'local' ? previous.path : null
   const anchor = switchToMatchedWorkspace ? localOpenAnchor([...files.values()], current) : null
   const switched = anchor && anchor !== current
   try {
@@ -93,29 +115,48 @@ export async function openLocalFile(
       useAppPageStore.getState().showWorkbench()
       useTabStore.getState().selectScope(undefined)
     }
-    let first: string | undefined
+    const destination = captureActiveWorkspaceTarget()
+    const opened: string[] = []
     for (const info of files.values()) {
       const { path } = info
       const inside =
         root && isWorkspaceFile(path, root) && (!info.workspacePath || info.workspacePath === root)
-      const draft = localFileDraft(info, inside ? root : null)
-      const tabs = useTabStore.getState()
-      const existing = findLocalTab(tabs.tabs, workspaceRefKey(ref), path, draft.type)
+      let checked = info
+      const lookup = () => findLocalTab(useTabStore.getState().tabs, workspaceRefKey(ref), path)
+      let existing = lookup()
+      // A mixed Finder selection may have changed workspace, or the tab closed during the picker.
+      if (!existing && existingOnly.has(info)) {
+        try {
+          checked = await window.cclinkStudio.fs.resolveLocalFile(path)
+          if (checked.path !== path || checked.workspacePath !== info.workspacePath)
+            throw Error('文件或所属项目已变化，请重新打开')
+        } catch (error) {
+          if (!isWorkspaceTargetCurrent(destination)) return
+          failures.push({ path, error })
+          continue
+        }
+        if (!isWorkspaceTargetCurrent(destination)) return
+        existing = lookup()
+      }
       if (existing) {
-        first ??= existing.id
+        opened.push(existing.id)
         continue
       }
-      tabs.openTab({
+      const draft = localFileDraft(checked, inside ? root : null)
+      useTabStore.getState().openTab({
         ...draft,
         ...(inside && root
           ? { workspaceRef: { kind: 'local', path: root } }
           : { localExternal: true, matchedLocalRoot: info.workspacePath ?? undefined }),
       })
-      first ??= useTabStore.getState().activeTabId ?? undefined
+      const id = useTabStore.getState().activeTabId
+      if (id) opened.push(id)
     }
+    const first = opened[0]
     if (first) await activateOrFocusTab(first)
-    if (failures.length && !switched) showFailures(failures, switchToMatchedWorkspace)
-    if (switched) {
+    if (!isWorkspaceTargetCurrent(destination)) return
+    if (failures.length && (!switched || !first)) showFailures(failures, switchToMatchedWorkspace)
+    if (switched && first) {
       const label =
         previous.kind === 'remote'
           ? '返回远程项目'
@@ -125,7 +166,7 @@ export async function openLocalFile(
       useToastStore
         .getState()
         .show(
-          `已切换到「${fileName(anchor)}」并打开 ${files.size === 1 ? fileName([...files.values()][0]!.path) : files.size + ' 个文件'}`,
+          `已切换到「${fileName(anchor)}」并打开 ${opened.length === 1 ? (useTabStore.getState().tabs.find((tab) => tab.id === first)?.title ?? '文件') : opened.length + ' 个文件'}`,
           'info',
           {
             durationMs: 8000,
@@ -152,6 +193,7 @@ export async function openLocalFile(
           },
         )
     }
+    return first
   } catch (error) {
     reportError(error)
   }
@@ -180,6 +222,7 @@ export function listenForExternalOpen() {
 }
 
 export function openFolderBrowser(path: string): void {
+  if (isMacPackagePath(path)) return reportError(packageOpenError)
   useTabStore.getState().openTab({
     type: 'folder-browser',
     title: folderTitle(path),
