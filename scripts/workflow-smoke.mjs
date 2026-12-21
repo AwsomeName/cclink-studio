@@ -69,6 +69,16 @@ async function waitForContextActionFocus(page, timeout = 2_000) {
   return page.evaluate(() => document.activeElement?.getAttribute('data-context-action'))
 }
 
+// A previous Markdown tab can remain visible while the next document is loading.
+async function waitForMarkdownFixture(page, title) {
+  const editor = page.locator('.tiptap').filter({ has: page.locator('h1', { hasText: title }) })
+  await editor
+    .or(page.locator('.markdown-parse-blocked, .markdown-protected-preview'))
+    .first()
+    .waitFor({ state: 'visible', timeout: 15_000 })
+  return editor
+}
+
 async function assertMarkdownEditorFocus(page, message) {
   const activeElement = await page.evaluate(() => ({
     className: String(document.activeElement?.className ?? ''),
@@ -1067,13 +1077,12 @@ async function main() {
     const fileItem = page.locator('.file-tree-item.file', { hasText: 'roundtrip.md' }).first()
     await fileItem.waitFor({ timeout: 10_000 })
     await fileItem.evaluate((element) => element.click())
-    await page.waitForSelector('.markdown-editor-wrapper', { timeout: 15_000 })
+    const editor = await waitForMarkdownFixture(page, '计划')
     assert(
       (await page.locator('.markdown-parse-blocked').count()) === 0,
       'equivalent Markdown normalization was blocked on open',
     )
 
-    const editor = page.locator('.tiptap').first()
     assert(
       (await editor.locator('pre code').count()) === 3,
       'multiple indented and fenced code blocks were not all rendered',
@@ -1133,25 +1142,26 @@ async function main() {
 
     const roundtripTab = page.locator('.tab', { hasText: 'roundtrip.md' }).first()
     await roundtripTab.locator('.tab-close').click()
+    await editor.waitFor({ state: 'detached', timeout: 15_000 })
     await fileItem.evaluate((element) => element.click())
-    await page.waitForSelector('.markdown-editor-wrapper', { timeout: 15_000 })
+    await waitForMarkdownFixture(page, '计划')
     assert(
       (await page.locator('.markdown-parse-blocked').count()) === 0,
       'saved Markdown was blocked when reopened',
     )
     assert(
-      (await page.locator('.tiptap h1').first().textContent())?.includes('updated'),
+      (await editor.locator('h1').first().textContent())?.includes('updated'),
       'reopened Markdown did not contain the saved change',
     )
     assert(
-      (await page.locator('.tiptap pre code').count()) === 3,
+      (await editor.locator('pre code').count()) === 3,
       'reopened Markdown lost a normalized code block',
     )
     assert(
-      (await page.locator('.tiptap ol').first().getAttribute('start')) === '7' &&
-        (await page.locator('.tiptap table').count()) === 1 &&
-        (await page.locator('.tiptap a[title="说明标题"]').count()) === 1 &&
-        (await page.locator('.tiptap ul[data-type="taskList"] > li').count()) === 6,
+      (await editor.locator('ol').first().getAttribute('start')) === '7' &&
+        (await editor.locator('table').count()) === 1 &&
+        (await editor.locator('a[title="说明标题"]').count()) === 1 &&
+        (await editor.locator('ul[data-type="taskList"] > li').count()) === 6,
       'reopened Markdown lost an untouched structure',
     )
     return 'single edit preserved task nesting, list start, table alignment, link title, hard break, and code blocks'
@@ -1163,7 +1173,7 @@ async function main() {
     const fileItem = page.locator('.file-tree-item.file', { hasText: 'math.md' }).first()
     await fileItem.waitFor({ timeout: 10_000 })
     await fileItem.evaluate((element) => element.click())
-    await page.waitForSelector('.markdown-editor-wrapper', { timeout: 15_000 })
+    const editor = await waitForMarkdownFixture(page, 'Hebbian 学习')
     assert(
       (await page.locator('.markdown-parse-blocked').count()) === 0,
       'math Markdown was blocked during preflight',
@@ -1175,7 +1185,6 @@ async function main() {
       throw new Error(`math Markdown fell back to a protected preview:\n${diagnostic}`)
     }
 
-    const editor = page.locator('.tiptap').first()
     const editorText = (await editor.textContent()) ?? ''
     assert(
       editorText.includes('\\Delta w = \\eta xy') &&
@@ -1232,15 +1241,16 @@ async function main() {
 
     const mathTab = page.locator('.tab', { hasText: 'math.md' }).first()
     await mathTab.locator('.tab-close').click()
+    await editor.waitFor({ state: 'detached', timeout: 15_000 })
     await fileItem.evaluate((element) => element.click())
-    await page.waitForSelector('.markdown-editor-wrapper', { timeout: 15_000 })
+    await waitForMarkdownFixture(page, 'Hebbian 学习')
     assert(
       (await page.locator('.markdown-parse-blocked').count()) === 0 &&
         (await page.locator('.markdown-protected-preview').count()) === 0,
       'saved math Markdown was blocked when reopened',
     )
     assert(
-      ((await page.locator('.tiptap').first().textContent()) ?? '').includes(
+      ((await editor.textContent()) ?? '').includes(
         'w_{t+1} = w_t + \\eta x_t y_t',
       ),
       'reopened Markdown did not retain display math',
