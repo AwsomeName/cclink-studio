@@ -92,13 +92,13 @@ function bindAutomaticPolicy(service: CclinkRemoteService, runId: string): void 
   })
   service.setToolAuthorizationHost({
     planRemoteToolAuthorization: (input) => broker.planRemoteTool(input),
-    onPermissionModeChanged: () => () => {},
+    getPermissionMode: () => 'auto',
   })
   const state = service as unknown as {
-    activeAgentRequests: Map<string, string>
+    activeAgentRequests: Map<string, { requestId: string; permissionMode: 'auto' }>
     sessions: Map<string, CclinkRemoteSession>
   }
-  state.activeAgentRequests.set('session-1', runId)
+  state.activeAgentRequests.set('session-1', { requestId: runId, permissionMode: 'auto' })
   state.sessions.set('session-1', { ...state.sessions.get('session-1')!, status: 'active' })
 }
 

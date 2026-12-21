@@ -7,6 +7,8 @@ import { getPermissionModeOption, PERMISSION_MODE_OPTIONS } from './composer-vie
 
 export function AgentPermissionModeMenu({
   mode,
+  running,
+  activeMode,
   compact = false,
   disabled,
   disabledReason,
@@ -19,6 +21,8 @@ export function AgentPermissionModeMenu({
   machineAccess?: MachineAccessControl
   compact?: boolean
   mode?: PermissionMode
+  running?: boolean
+  activeMode?: PermissionMode
   disabled?: boolean
   disabledReason?: string
   onChange?(mode: PermissionMode): void
@@ -44,7 +48,7 @@ export function AgentPermissionModeMenu({
       >
         {compact ? null : <IconCircle size={8} filled color={selected?.color} />}
         <span className="agent-mode-btn-label">
-          {compact ? '权限：' : null}
+          {running && mode && activeMode !== mode ? '下轮 · ' : compact ? '权限：' : null}
           {machineAccess?.enabled ? '全机 · ' : null}
           {selected?.label ?? '由远端管理'}
         </span>
@@ -62,7 +66,9 @@ export function AgentPermissionModeMenu({
             执行权限由目标设备管理，当前会话不能更改远端权限。
           </div>
         ) : (
-          <div className="agent-composer-menu-title">Studio 权限 · 本地与远程共用</div>
+          <div className="agent-composer-menu-title">
+            Studio 权限 · {running ? '从下一轮生效' : '本地与远程共用'}
+          </div>
         )}
         {onChange &&
           PERMISSION_MODE_OPTIONS.map((option) => (
@@ -89,6 +95,8 @@ export function AgentPermissionModeMenu({
             </div>
             <button
               role="switch"
+              disabled={running && machineAccess.project}
+              title={running && machineAccess.project ? '请在运行结束后调整文件范围' : undefined}
               aria-checked={machineAccess.enabled}
               data-agent-action="machineAccess"
               className={machineAccess.enabled ? 'selected' : ''}

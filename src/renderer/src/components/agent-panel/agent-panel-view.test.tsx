@@ -179,6 +179,29 @@ describe('AgentPanelView product contract', () => {
     },
   )
 
+  it('allows changing next turn permissions while running and clears the hint on revert', () => {
+    const view = model('local', 'running')
+    Object.assign(view.composer.toolbar, {
+      permissionMode: 'full',
+      activePermissionMode: 'strict',
+      onPermissionModeChange: vi.fn(),
+    })
+    const render = () => renderToStaticMarkup(<AgentPanelView model={view} />)
+    const html = render()
+    expect(html).toContain('本轮仍为「严格」，下一轮使用「完全访问」')
+    expect(html).toContain('下轮 · ')
+    expect(html).toContain('请停止当前运行')
+    const waiting = model('local', 'permission')
+    Object.assign(waiting.composer.toolbar, view.composer.toolbar)
+    expect(renderToStaticMarkup(<AgentPanelView model={waiting} />)).toContain('当前请求仍需你确认')
+    const button = html.match(/<button[^>]+data-agent-action="permissionMode"[^>]*>/)?.[0]
+    expect(button).toBeDefined()
+    expect(button).not.toContain('disabled')
+    Object.assign(view.composer.toolbar, { permissionMode: 'strict' })
+    expect(render()).not.toContain('本轮仍为')
+    expect(render()).not.toContain('下轮 · ')
+  })
+
   it('retains the common toolbar when voice is disabled', () => {
     const view = model('local', 'idle')
     view.composer.voiceDisabled = true

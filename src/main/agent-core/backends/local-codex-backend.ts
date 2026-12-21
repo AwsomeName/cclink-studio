@@ -248,7 +248,7 @@ export class LocalCodexBackend implements IAgentBackend {
     const workspacePath = backendWorkspacePath(options, this.getWorkspacePath)
     const global = options.resourceContext?.workspace.ref.kind === 'global'
     this.cwd = resolve(workspacePath || tmpdir())
-    const unattendedReads = this.toolHost.allowsUnattendedNativeReads()
+    const unattendedReads = this.toolHost.allowsUnattendedNativeReads(options.permissionMode)
     const bot = isOwnerConversationId(options.conversationId)
     const brokeredCommand =
       bot &&
@@ -267,6 +267,7 @@ export class LocalCodexBackend implements IAgentBackend {
     this.context = {
       conversationId: options.conversationId,
       agentRunId: options.runId,
+      permissionMode: options.permissionMode,
       agentGoal: operation === 'message' ? options.agentGoal : undefined,
       workspaceKey,
       ownerAllowedTools: options?.ownerSession?.affairId
@@ -303,7 +304,6 @@ export class LocalCodexBackend implements IAgentBackend {
     const unrestrictedNative = fullLocal && this.nativeToolsAllowed && !machine
     const fullMachine = this.nativeToolsAllowed && (!!machine || unrestrictedNative)
     let commands: CodexWorkspaceCommands | undefined
-    let removeListener: (() => void) | undefined
     const threadTools = new CodexThreadTools()
     const server = new CodexAppServer(
       (event) => {
@@ -369,18 +369,13 @@ export class LocalCodexBackend implements IAgentBackend {
       ) {
         const root = await resolveProjectedSymlinkTarget(this.cwd)
         const profile = workspaceCommandProfile(root, [source!, ...custom])
-        let revoked = false
         commands = new CodexWorkspaceCommands(
           server,
           root,
           profile.id,
-          () => this.server === server && !!this.finish && !this.cancelled && !revoked,
+          () => this.server === server && !!this.finish && !this.cancelled,
         )
         this.context.workspaceCommands = commands
-        removeListener = this.toolHost.onPermissionModeChanged(() => {
-          revoked = true
-          commands?.stop()
-        })
         await server.start(this.cwd, profile)
       } else if (fullMachine && source) await server.start(this.cwd, commandProfile, true)
       else await server.start(this.cwd, commandProfile)
@@ -843,7 +838,6 @@ export class LocalCodexBackend implements IAgentBackend {
         /* statistics never affect the run */
       }
       this.usage = undefined
-      removeListener?.()
       commands?.stop()
       await server.stop()
       if (this.server === server) this.server = null

@@ -698,16 +698,8 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
 
   // 设置权限模式（ADR 0020：与 settings:set 一样落盘，避免两个入口状态分叉）
   handle(agentIpc.setPermissionMode, async (_event, mode) => {
-    // Native executors capture the full-access policy at startup, just like settings:set.
-    const bridge = mode !== permissionManager.getMode() ? requireAgentBridge() : null
-    if (bridge && !bridge.beginConfigurationChange())
-      throw Error('RUNTIME_SWITCH_PENDING: 请在 Agent 运行结束后切换权限')
-    try {
-      await deps.getSettingsService?.()?.set({ permissionMode: mode })
-      permissionManager.setMode(mode)
-    } finally {
-      bridge?.endConfigurationChange()
-    }
+    await deps.getSettingsService?.()?.set({ permissionMode: mode })
+    permissionManager.setMode(mode)
   })
 
   // ─── 外部 MCP Server 管理 ──────────────────────────

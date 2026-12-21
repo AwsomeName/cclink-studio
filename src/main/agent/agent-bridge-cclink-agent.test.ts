@@ -37,7 +37,7 @@ describe('AgentBridge cclink-agent capability boundary', () => {
         releaseToolSession: vi.fn(),
         cancelToolSession: vi.fn(),
       } as never,
-      { cancelForRun: vi.fn(), requestConfirmation: vi.fn() } as never,
+      { getMode: () => 'auto', cancelForRun: vi.fn(), requestConfirmation: vi.fn() } as never,
       { composeMcpConfig: () => ({ mcpServers: {} }) } as never,
       null,
       {

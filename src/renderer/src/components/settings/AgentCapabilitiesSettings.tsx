@@ -290,7 +290,7 @@ export function AgentCapabilitiesSettings({
         <div className="agent-capabilities-block-title">
           <div>
             <h3>权限策略</h3>
-            <p>决定写入、发布、删除等操作何时需要你确认。</p>
+            <p>运行中也可以切换。进行中的任务和审批沿用原权限，新选择从下一轮生效。</p>
           </div>
           <select
             className="settings-select"

@@ -67,7 +67,7 @@ beforeEach(() => {
     { isDestroyed: () => false, webContents: { send } } as never,
     null,
     { cancelToolSession: vi.fn() } as never,
-    { cancelForRun: vi.fn() } as never,
+    { getMode: () => 'auto', cancelForRun: vi.fn() } as never,
     {} as never,
     null,
     {

@@ -110,6 +110,8 @@ export interface AgentConversationState {
   backendState: AgentBackendState
   runStatus?: AgentRunStatus
   activeRunId?: string | null
+  /** Only projected from main for the matching live run. */
+  runPermission?: { runId: string; mode: import('@shared/settings-constants').PermissionMode }
   supplementSupported?: boolean
   supplementViaRestart?: boolean
   activeRunSupplementContextKey?: string

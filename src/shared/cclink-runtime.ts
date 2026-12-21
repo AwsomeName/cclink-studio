@@ -1,6 +1,8 @@
 import type { RemoteError } from './remote-error'
 
 export interface CclinkRemoteSession {
+  /** Local projection only, never trusted from the remote Agent. */
+  permissionMode?: import('./settings-constants').PermissionMode
   id: string
   name: string
   workspaceId: string

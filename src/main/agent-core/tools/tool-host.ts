@@ -105,12 +105,8 @@ export class McpToolHost {
     return this.authorizationBroker.planRemoteTool(input)
   }
 
-  onPermissionModeChanged(listener: () => void): () => void {
-    return this.permissionManager.onModeChanged?.(listener) ?? (() => {})
-  }
-
-  hasFullAccess(): boolean {
-    return this.permissionManager.getMode?.() === 'full'
+  getPermissionMode() {
+    return this.permissionManager.getMode?.()
   }
 
   hasFullLocalAccess(context: ToolExecutionContext): boolean {
@@ -118,11 +114,15 @@ export class McpToolHost {
   }
 
   /** Native Codex auto-runs trusted reads; disable that executor when Studio requires read confirmation. */
-  allowsUnattendedNativeReads(): boolean {
-    return !this.permissionManager.needsConfirmation('Codex 原生命令', {
-      readOnlyHint: true,
-      destructiveHint: false,
-    })
+  allowsUnattendedNativeReads(permissionMode?: ToolExecutionContext['permissionMode']): boolean {
+    return !this.permissionManager.needsConfirmation(
+      'Codex 原生命令',
+      {
+        readOnlyHint: true,
+        destructiveHint: false,
+      },
+      { permissionMode },
+    )
   }
 
   authorizeSdkTool(input: {
@@ -539,7 +539,7 @@ export class McpToolHost {
 
     const command = !!context.workspaceCommands && isWorkspaceCommand(toolName)
     const start = Date.now()
-    const mode = command ? this.permissionManager.getMode?.() : undefined
+    const mode = command ? (context.permissionMode ?? this.getPermissionMode()) : undefined
     const trace = () =>
       `命令审批 · ${mode} · workspaceWrite · network=false · run=${context.agentRunId ?? '-'} · ${Date.now() - start}ms · `
     let granted = ''

@@ -251,13 +251,8 @@ export function registerSettingsIpc(
       const changesAgentSettings = Object.keys(normalizedPartial).some((key) =>
         AGENT_SETTING_KEYS.has(key),
       )
-      // Native executors capture their permission policy at run start. Serialize
-      // mode changes with runs rather than displaying a policy not yet enforced.
-      if (
-        changesAgentSettings ||
-        'permissionMode' in normalizedPartial ||
-        'autoProjectAccess' in normalizedPartial
-      ) {
+      // The selected mode only applies to new turns. Runtime and file scope still require idle.
+      if (changesAgentSettings || 'autoProjectAccess' in normalizedPartial) {
         releaseAgentLock = acquireAgentConfigurationLock(getAgentBridge())
         if (!releaseAgentLock) return runtimeSwitchPendingSettingsResult()
       }
@@ -303,7 +298,7 @@ export function registerSettingsIpc(
         await applyNetworkProxy(updated)
       }
 
-      // 权限模式：校验后立即生效
+      // 权限模式只影响后续启动的轮次
       if (normalizedPartial.permissionMode) {
         const mode = normalizedPartial.permissionMode as string
         if (VALID_PERMISSION_MODES.has(mode)) {
@@ -379,7 +374,7 @@ export function registerSettingsIpc(
   registerTrustedIpcContract(settingsIpc.resetKey, trustedRendererGuard, async (_event, key) => {
     let releaseAgentLock: (() => void) | null = null
     try {
-      if (AGENT_SETTING_KEYS.has(key) || key === 'permissionMode' || key === 'autoProjectAccess') {
+      if (AGENT_SETTING_KEYS.has(key) || key === 'autoProjectAccess') {
         releaseAgentLock = acquireAgentConfigurationLock(getAgentBridge())
         if (!releaseAgentLock) return runtimeSwitchPendingSettingsResult()
       }

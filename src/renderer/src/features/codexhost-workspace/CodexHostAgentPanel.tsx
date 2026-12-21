@@ -28,7 +28,8 @@ import {
 } from '../../components/agent-panel/agent-panel-view'
 import type { AgentMessage } from '../../types'
 import { useAppPageStore } from '../../stores/app-page-store'
-import { useSettingsStore } from '../../stores/settings-store'
+import { useStudioPermission } from '../agent-composer/use-studio-permission'
+import { PERMISSION_MODE_OPTIONS } from '../agent-composer/composer-view-model'
 import { useWorkspaceStore, isWorkspaceTargetCurrent } from '../../stores/workspace-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useConversationDiagnostics } from '../../components/agent-panel/use-conversation-diagnostics'
@@ -160,7 +161,8 @@ function CodexHostController({
   const [probeRevision, setProbeRevision] = useState(0)
   const [external, setExternal] = useState<CodexHostHarnessOption[] | null>(null)
   const options: CodexHostHarnessOption[] = [NATIVE_CODEX_OPTION, ...(external ?? [])]
-  const fullAccess = useSettingsStore((state) => state.settings.permissionMode === 'full')
+  const permission = useStudioPermission()
+  const fullAccess = permission.permissionMode === 'full'
   const acknowledged = useRef(new Set<string>())
   const [probeError, setProbeError] = useState('')
   useEffect(() => {
@@ -704,6 +706,11 @@ function CodexHostController({
               : '尚未获得当前任务的停止标识',
       },
       toolbar: {
+        ...permission,
+        activePermissionMode:
+          active && view?.approval?.owned
+            ? PERMISSION_MODE_OPTIONS.find((m) => m.value === view.approval?.mode)?.value
+            : undefined,
         runtime: {
           label: currentName || 'CodexHost',
           fixedReason: '会话开始后不能更换 AI',

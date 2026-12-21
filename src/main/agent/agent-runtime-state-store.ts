@@ -84,6 +84,7 @@ export class AgentRuntimeStateStore {
   }
 
   async beginRun(input: {
+    permissionMode?: AgentRuntimeRunRecord['permissionMode']
     conversationId: string
     runId: string
     workspaceKey: string | null

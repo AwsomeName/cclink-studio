@@ -49,9 +49,8 @@ async function setup(mode: PermissionMode = 'auto') {
     save: async () => {},
   } as never)
   service.setToolAuthorizationHost({
-    hasFullAccess: () => permissions.getMode() === 'full',
+    getPermissionMode: () => permissions.getMode(),
     planRemoteToolAuthorization: (input) => broker.planRemoteTool(input),
-    onPermissionModeChanged: (listener) => permissions.onModeChanged(listener),
   })
   await service.initialize()
   vi.spyOn(service, 'connect').mockResolvedValue({ state: 'online' })
@@ -76,7 +75,17 @@ async function setup(mode: PermissionMode = 'auto') {
       approved: (message as { approved: boolean }).approved,
       status: 'accepted',
     }))
+  const realtime = vi.fn()
+  service.onRealtimeEvent(realtime)
   await service.sendAgentMessage(ref, 'session', '在这个工作空间完成常规开发任务')
+  expect(realtime).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'sessions',
+      sessions: [
+        expect.objectContaining({ id: 'session', status: 'active', permissionMode: mode }),
+      ],
+    }),
+  )
   const runId = send.mock.calls[0][1].request_id!
   const handle = (event: CclinkProtocolMessage, server = 'agent') =>
     (
@@ -132,6 +141,79 @@ describe('remote tools use the Studio authorization broker', () => {
     expect(service.listMessages('session').find((m) => m.type === 'userQuestion')).toMatchObject({
       answered: true,
     })
+  })
+
+  it('does not restore a full grant when the same request returns after logout', async () => {
+    const { service, request, handle, event, runId, tool } = await setup('full')
+    await service.disconnect()
+    await handle({
+      ...createCclinkEnvelope('session_sync_response'),
+      sessions: [
+        {
+          session_id: 'session',
+          workspace_id: ref.workspaceId,
+          workspace_path: ref.path,
+          active_turn: { request_id: runId, status: 'running' },
+        },
+      ],
+    } as CclinkProtocolMessage)
+    await handle(event())
+    expect(request).not.toHaveBeenCalled()
+    expect(tool()).toMatchObject({ tool: { requiresApproval: true } })
+  })
+
+  it.each(['disconnect', 'stop', 'shutdown'] as const)(
+    'rechecks automatic question ownership after a pending capability check: %s',
+    async (action) => {
+      const { service, request, handle, runId } = await setup('full')
+      const online = await service.getStatus(ref)
+      vi.mocked(service.getStatus).mockImplementationOnce(async () => {
+        if (action === 'disconnect') await service.disconnect()
+        if (action === 'stop') service.stopTrackingAgentRun(ref, 'session')
+        if (action === 'shutdown') service.setToolAuthorizationHost(null)
+        return online
+      })
+      await handle({
+        ...createCclinkEnvelope('user_question', { request_id: runId, trace_id: runId }),
+        session_id: 'session',
+        msg_id: 'q-msg',
+        tool_use_id: 'q-tool',
+        questions: [{ id: 'q', question: '继续吗？' }],
+      })
+      expect(request).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps full access only for a verified turn across a preference change and session sync', async () => {
+    const { handle, service, permissions, runId } = await setup('full')
+    const reply = vi.spyOn(service, 'respondPermission').mockResolvedValue({ success: true })
+    permissions.setMode('strict')
+    const sync = (request_id: string) =>
+      handle({
+        ...createCclinkEnvelope('session_sync_response'),
+        sessions: [
+          {
+            session_id: 'session',
+            workspace_id: ref.workspaceId,
+            workspace_path: ref.path,
+            active_turn: { request_id, status: 'running' },
+          },
+        ],
+      } as CclinkProtocolMessage)
+    const ask = (trace_id: string) =>
+      handle({
+        ...createCclinkEnvelope('permission_request', { request_id: 'ask', trace_id }),
+        path: ref.path,
+        operation: 'read',
+      })
+    await sync(runId)
+    await ask(runId)
+    expect(reply).toHaveBeenCalledOnce()
+    await sync('other-device-turn')
+    permissions.setMode('full')
+    await ask('other-device-turn')
+    await ask(runId)
+    expect(reply).toHaveBeenCalledOnce()
   })
 
   it('approves active remote command requests without a card in full mode', async () => {
@@ -219,15 +301,16 @@ describe('remote tools use the Studio authorization broker', () => {
     expect(request).toHaveBeenCalledOnce()
   })
 
-  it('rechecks an existing regular request after the user changes the shared mode, but retains deletes', async () => {
+  it('keeps strict approvals and subsequent calls in the active turn even after selecting full', async () => {
     const { handle, event, request, permissions, tool } = await setup('strict')
     await handle(event())
     await handle(event({ tool_use_id: 'delete', input: { command: 'rm canary' } }))
     expect(request).not.toHaveBeenCalled()
-    permissions.setMode('auto')
-    await vi.waitFor(() => expect(tool()).toMatchObject({ tool: { requiresApproval: false } }))
-    expect(tool('delete')).toMatchObject({ tool: { requiresApproval: true } })
-    expect(request).toHaveBeenCalledOnce()
+    permissions.setMode('full')
+    await handle(event({ tool_use_id: 'later' }))
+    for (const id of ['tool', 'delete', 'later'])
+      expect(tool(id)).toMatchObject({ tool: { requiresApproval: true } })
+    expect(request).not.toHaveBeenCalled()
   })
 
   it('asks for reads and writes in strict mode', async () => {
@@ -287,7 +370,7 @@ describe('remote tools use the Studio authorization broker', () => {
     },
   )
 
-  it('rechecks a stricter mode after async connection/capability work, before sending', async () => {
+  it('retains the original automatic policy through async connection work', async () => {
     const { service, handle, event, permissions, request } = await setup()
     let connected!: () => void
     vi.mocked(service.connect).mockImplementationOnce(
@@ -300,7 +383,7 @@ describe('remote tools use the Studio authorization broker', () => {
     permissions.setMode('strict')
     connected()
     await pending
-    expect(request).not.toHaveBeenCalled()
+    expect(request).toHaveBeenCalledOnce()
   })
 
   it('keeps a card on delivery failure and does not flood retries on duplicate events', async () => {

@@ -398,7 +398,8 @@ export function RemoteAgentController({
   const conversationId = activeSession?.id ?? `remote:${workspaceRef.workspaceId}`
   const timeline = activeMessages.flatMap((message): AgentPanelTimelineItem[] => {
     if (message.type === 'userQuestion') {
-      if (permissionMode === 'full' && message.answered) return []
+      if ((activeSession?.permissionMode ?? permissionMode) === 'full' && message.answered)
+        return []
       const questionKey = remoteQuestionKey(message)
       const current = questionControl?.questionKey === questionKey
       return [
@@ -643,6 +644,7 @@ export function RemoteAgentController({
             runtime: { label: 'CCLink Agent', fixedReason: '运行环境由已配对设备管理' },
 
             ...permission,
+            activePermissionMode: running ? activeSession?.permissionMode : undefined,
           },
         },
       }}

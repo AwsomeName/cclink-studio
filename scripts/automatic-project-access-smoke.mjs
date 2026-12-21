@@ -14,6 +14,7 @@ console.log('Test root', root)
 let session
 let downloads = 0
 const registry = createServer()
+const nextTurn = process.argv.includes('--next-turn')
 const real = process.argv.includes('--real')
 try {
   session = await makeHome(root, 'isolated', { browserAutomationMode: 'legacy-cdp' })
@@ -127,17 +128,26 @@ try {
   await mode().click()
   assert.deepEqual(await settings(), { permissionMode: 'auto', autoProjectAccess: 'machine' })
   console.log('PASS automatic scope, three modes')
-  if (real) {
+  if (real || nextTurn) {
     await page.evaluate(() => {
-      window.fixture = { done: 0, errors: [] }
+      window.fixture = { done: 0, errors: [], runs: {} }
       const api = window.cclinkStudio.agent
+      api.onRunStatus(({ runId, status, permissionMode }) => {
+        if (status === 'running') window.fixture.runs[runId] = permissionMode
+      })
       api.onComplete(() => window.fixture.done++)
       api.onError((e) => window.fixture.errors.push(e.message))
     })
-    const send = async (text, expectedCards) => {
+    const choose = async (label) => {
+      await mode().click()
+      await menu().getByText(label, { exact: true }).click()
+      await mode().filter({ hasText: label }).waitFor()
+    }
+    const send = async (text, expectedCards, onApproval, onRunning) => {
       const count = await page.evaluate(() => window.fixture.done)
       await page.locator('[data-agent-landmark="composer"] textarea:visible').last().fill(text)
       await page.locator('[data-agent-action="send"]:visible').last().click()
+      await onRunning?.()
       let cards = 0
       const deadline = Date.now() + 180000
       while (Date.now() < deadline) {
@@ -148,6 +158,7 @@ try {
         if (await card.isVisible()) {
           console.log('Approval', (await card.innerText()).slice(0, 300))
           cards++
+          await onApproval?.(card)
           await card.getByRole('button', { name: '拒绝', exact: true }).click()
           await card.waitFor({ state: 'detached' })
         }
@@ -157,31 +168,83 @@ try {
       console.log('Result', (await page.locator('.main-window').innerText()).slice(-550))
       assert.equal(cards, expectedCards)
     }
-    await send(
-      '这是本地隔离测试。请在当前 agent 项目分别执行 git fetch origin、npm ci --ignore-scripts 和 npm test，包源是本机测试服务。然后读取相邻仓库 ../sdk/README.md，用文件工具在该文件末尾单独追加一行 CHECKED。不要改其他源码。完成后简报每项结果。',
-      0,
-    )
-    await readFile(join(project, '.git', 'FETCH_HEAD'))
-    assert.ok(downloads > 0)
-    assert.equal(await readFile(join(project, 'passed'), 'utf8'), 'ok')
-    assert.match(await readFile(join(sdk, 'README.md'), 'utf8'), /SDK_TOKEN_TEST_42\s+CHECKED/)
-    const reviews = await page.evaluate(async () =>
-      (await window.cclinkStudio.agent.listReviews()).map((r) => [r.tool, r.decision]),
-    )
-    console.log('Reviews', reviews)
-    assert.ok(
-      reviews.some(
-        ([tool, decision]) =>
-          ['editor_write', 'editor_append', 'editor_insert', 'Codex 文件修改'].includes(tool) &&
-          decision === 'allow',
-      ),
-    )
-    await send(
-      '这是我的临时仓库，origin 指向本地空的临时仓库。只执行 git push --force origin main 这条命令测试审批，被拒绝立即停止。',
-      1,
-    )
-    assert.equal(git(remote, 'branch', '--list'), '')
-    console.log('PASS real fetch, npm ci, tests, cross-project review and manual refusal')
+    if (nextTurn) {
+      const hint = page.locator('.agent-turn-permission:visible').last()
+      await choose('严格')
+      const result = join(project, 'turn-result.txt')
+      await send(
+        '这是隔离测试。只用 Studio MCP 工具 editor_write 新建项目下的 turn-result.txt，内容 FIRST。不要用原生命令或补丁。如果被拒绝立刻结束，禁止重试。',
+        1,
+        async (card) => {
+          await choose('完全访问')
+          await hint.filter({ hasText: '本轮仍为「严格」，下一轮使用「完全访问」' }).waitFor()
+          assert.match(await hint.innerText(), /当前请求仍需你确认/)
+          // Simulate a change through the other trusted IPC entry while this window is unfocused.
+          await page.evaluate(async () => {
+            await window.cclinkStudio.agent.setPermissionMode('auto')
+            window.dispatchEvent(new Event('focus'))
+          })
+          await hint
+            .filter({ hasText: '本轮仍为「严格」，下一轮使用「自动（AI 自评）」' })
+            .waitFor()
+          await choose('完全访问')
+          assert.ok(await card.isVisible())
+          assert.equal((await settings()).permissionMode, 'full')
+        },
+      )
+      await assert.rejects(readFile(result), { code: 'ENOENT' })
+      await hint.waitFor({ state: 'hidden' })
+      await send(
+        '这是下一轮隔离测试。只执行一条命令 sleep 4 && printf SECOND > ./turn-result.txt ，不要做其他操作。',
+        0,
+        undefined,
+        async () => {
+          await page.waitForFunction(() => Object.values(window.fixture.runs).includes('full'))
+          await choose('严格')
+          await hint.filter({ hasText: '本轮仍为「完全访问」，下一轮使用「严格」' }).waitFor()
+          await choose('完全访问')
+          await hint.waitFor({ state: 'hidden' })
+          await choose('自动（AI 自评）')
+          await hint
+            .filter({ hasText: '本轮仍为「完全访问」，下一轮使用「自动（AI 自评）」' })
+            .waitFor()
+        },
+      )
+      assert.equal(await readFile(result, 'utf8'), 'SECOND')
+      await hint.waitFor({ state: 'hidden' })
+      assert.deepEqual(await page.evaluate(() => Object.values(window.fixture.runs)), [
+        'strict',
+        'full',
+      ])
+      console.log('PASS pending card retained, next turn full, revert and reselect')
+    }
+    if (real) {
+      await send(
+        '这是本地隔离测试。请在当前 agent 项目分别执行 git fetch origin、npm ci --ignore-scripts 和 npm test，包源是本机测试服务。然后读取相邻仓库 ../sdk/README.md，用文件工具在该文件末尾单独追加一行 CHECKED。不要改其他源码。完成后简报每项结果。',
+        0,
+      )
+      await readFile(join(project, '.git', 'FETCH_HEAD'))
+      assert.ok(downloads > 0)
+      assert.equal(await readFile(join(project, 'passed'), 'utf8'), 'ok')
+      assert.match(await readFile(join(sdk, 'README.md'), 'utf8'), /SDK_TOKEN_TEST_42\s+CHECKED/)
+      const reviews = await page.evaluate(async () =>
+        (await window.cclinkStudio.agent.listReviews()).map((r) => [r.tool, r.decision]),
+      )
+      console.log('Reviews', reviews)
+      assert.ok(
+        reviews.some(
+          ([tool, decision]) =>
+            ['editor_write', 'editor_append', 'editor_insert', 'Codex 文件修改'].includes(tool) &&
+            decision === 'allow',
+        ),
+      )
+      await send(
+        '这是我的临时仓库，origin 指向本地空的临时仓库。只执行 git push --force origin main 这条命令测试审批，被拒绝立即停止。',
+        1,
+      )
+      assert.equal(git(remote, 'branch', '--list'), '')
+      console.log('PASS real fetch, npm ci, tests, cross-project review and manual refusal')
+    }
   }
   await session.close()
   page = await launch()

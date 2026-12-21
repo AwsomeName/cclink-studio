@@ -1060,7 +1060,7 @@ export async function bootstrapMainProcessServices(
     ownerAffairs,
     (a) => ownerRuntime.saved(a, true),
     async (title, context) =>
-      runtime.permissionManager?.getMode() === 'full' ||
+      (context.permissionMode ?? runtime.permissionManager?.getMode()) === 'full' ||
       (await runtime.permissionManager?.requestConfirmation({
         conversationId: context.conversationId,
         runId: context.agentRunId ?? undefined,
@@ -1183,9 +1183,11 @@ export async function bootstrapMainProcessServices(
   registerOwnerSources(runtime.trustedRendererGuard, ownerSources, ownerFiles, async (req) => {
     const permissions = runtime.permissionManager
     if (!permissions) return 'denied'
-    if (permissions.getMode() === 'full') return 'approved'
+    const run = runtime.agentRuntimeStateStore?.getActiveRun(req.conversationId)
+    if ((run?.permissionMode ?? permissions.getMode()) === 'full') return 'approved'
     return permissions.requestDecision({
       conversationId: req.conversationId,
+      runId: run?.runId,
       toolName: 'owner_read_local_file',
       params: { path: req.path },
       riskLevel: 'read',
@@ -1199,9 +1201,11 @@ export async function bootstrapMainProcessServices(
     async (req) => {
       const permissions = runtime.permissionManager
       if (!permissions) return 'denied'
-      if (permissions.getMode() === 'full') return 'approved'
+      const run = runtime.agentRuntimeStateStore?.getActiveRun(req.conversationId)
+      if ((run?.permissionMode ?? permissions.getMode()) === 'full') return 'approved'
       return permissions.requestDecision({
         conversationId: req.conversationId,
+        runId: run?.runId,
         toolName: 'owner_web_more',
         params: { used: req.used, limit: req.limit, extra: OWNER_WEB_EXTRA },
         riskLevel: 'read',
@@ -1641,9 +1645,6 @@ export async function bootstrapMainProcessServices(
     runtime.scheduledTaskService?.reminders?.notifications,
   )
   runtime.permissionManager.setMode(runtime.settingsService.getAll().permissionMode)
-  runtime.permissionManager.onModeChanged(() =>
-    runtime.codexHostSessionService?.permissionsChanged(),
-  )
 
   runtime.mcpClientMgr = new McpClientManager(runtime.credentialService)
   await runtime.mcpClientMgr.loadFromConfig()
@@ -1699,9 +1700,7 @@ export async function bootstrapMainProcessServices(
         conversationId,
         workspace,
         enabled: () => runtime.settingsService!.getAll().personalSpaceFullAccess,
-        automaticProjects: () =>
-          runtime.permissionManager?.getMode() === 'auto' &&
-          runtime.settingsService!.getAll().autoProjectAccess === 'machine',
+        automaticProjects: () => runtime.settingsService!.getAll().autoProjectAccess === 'machine',
         personalPath: () =>
           runtime.workspaceStateService!.getFixedSpaces().personal?.workspacePath ?? null,
         protectedRoots: [app.getPath('userData')],

@@ -43,7 +43,7 @@ async function fixture() {
   } as never)
   await service.initialize()
   const state = service as unknown as {
-    activeAgentRequests: Map<string, string>
+    activeAgentRequests: Map<string, { requestId: string }>
     sessions: Map<string, CclinkRemoteSession>
     requireOnline(): Promise<void>
     handleProtocolMessage(serverId: string, message: CclinkProtocolMessage): Promise<void>
@@ -90,7 +90,7 @@ describe('remote session controls', () => {
 
   it('retains activity and history on a mismatched acknowledgement or timeout', async () => {
     const { service, state, request } = await fixture()
-    state.activeAgentRequests.set('session', 'turn')
+    state.activeAgentRequests.set('session', { requestId: 'turn' })
     state.sessions.set('session', { ...session, status: 'active' })
     request.mockResolvedValueOnce({
       ...createCclinkEnvelope('cancel_generation_ack'),
@@ -120,11 +120,11 @@ describe('remote session controls', () => {
     const syncing = (
       service as unknown as { syncSessions(serverId: string): Promise<unknown> }
     ).syncSessions('agent')
-    state.activeAgentRequests.set('session', 'new-turn')
+    state.activeAgentRequests.set('session', { requestId: 'new-turn' })
     state.sessions.set('session', { ...session, status: 'active' })
     resolve(sync([remote]))
     await syncing
-    expect(state.activeAgentRequests.get('session')).toBe('new-turn')
+    expect(state.activeAgentRequests.get('session')?.requestId).toBe('new-turn')
     expect(state.sessions.get('session')?.status).toBe('active')
   })
 

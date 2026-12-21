@@ -1507,3 +1507,19 @@
   white-space: normal;
   line-height: 1.45;
 }
+
+.agent-turn-permission {
+  flex: none;
+  margin: 4px 8px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--accent-color, #589add) 13%, transparent);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.agent-turn-permission span {
+  display: block;
+  color: var(--text-secondary);
+}

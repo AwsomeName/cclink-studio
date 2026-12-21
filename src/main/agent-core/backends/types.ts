@@ -99,6 +99,8 @@ export interface AgentSendOptions {
   ownerDeskFiles?: import('../../owner/owner-identity-context').OwnerDeskFiles
   /** 当前消息所属会话，用于把 MCP 工具确认等运行态回传到正确会话。 */
   conversationId?: string
+  /** Trusted host snapshot, never read from tool arguments. */
+  permissionMode?: import('../../../shared/settings-constants').PermissionMode
   /** 当前发送对应的运行实例，由 renderer 创建并贯穿事件链。 */
   runId?: string
   /** Transient multimodal images for this user turn. */

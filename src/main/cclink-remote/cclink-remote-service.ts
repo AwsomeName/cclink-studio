@@ -80,9 +80,13 @@ import type { RemoteToolAuthorizationPlan } from '../agent-core/tools/agent-tool
 
 type RemoteToolAuthorizationHost = Pick<
   McpToolHost,
-  'planRemoteToolAuthorization' | 'onPermissionModeChanged'
-> &
-  Partial<Pick<McpToolHost, 'hasFullAccess'>>
+  'planRemoteToolAuthorization' | 'getPermissionMode'
+>
+interface ActiveAgentRequest {
+  requestId: string
+  /** Only a turn started by this Studio instance has a verified permission snapshot. */
+  permissionMode?: import('../../shared/settings-constants').PermissionMode
+}
 interface LiveToolApproval {
   serverId: string
   event: CclinkAgentToolMessage
@@ -166,7 +170,7 @@ export class CclinkRemoteService implements RemoteProvider {
   private capabilityProbes = new Map<string, CapabilityProbeResult & { expiresAt: number }>()
   private capabilityProbeFailures = new Map<string, CapabilityProbeResult & { expiresAt: number }>()
   private readonly openWorkspaceOperations = new Map<string, { cancelled: boolean }>()
-  private readonly activeAgentRequests = new Map<string, string>()
+  private readonly activeAgentRequests = new Map<string, ActiveAgentRequest>()
   private readonly submittingAgentSessions = new Map<
     string,
     { serverId: string; requestId: string; accept: () => void } | null
@@ -178,7 +182,6 @@ export class CclinkRemoteService implements RemoteProvider {
   private readonly stoppedAgentSessionsWithoutRequest = new Set<string>()
   private readonly liveToolApprovals = new Map<string, LiveToolApproval>()
   private authorizationHost: RemoteToolAuthorizationHost | null = null
-  private authorizationUnsubscribe: (() => void) | null = null
   private approvalGeneration = 0
   private connectionGeneration = 0
   private pairingGeneration = 0
@@ -201,15 +204,7 @@ export class CclinkRemoteService implements RemoteProvider {
   }
 
   setToolAuthorizationHost(host: RemoteToolAuthorizationHost | null): void {
-    this.authorizationUnsubscribe?.()
     this.authorizationHost = host
-    this.authorizationUnsubscribe =
-      host?.onPermissionModeChanged(() => {
-        for (const pending of this.liveToolApprovals.values()) {
-          pending.attempted = false
-          void this.applyToolAuthorization(pending)
-        }
-      }) ?? null
   }
 
   async initialize(): Promise<void> {
@@ -561,6 +556,7 @@ export class CclinkRemoteService implements RemoteProvider {
       .filter(
         (session) => session.serverId === ref.endpointId && session.workspaceId === ref.workspaceId,
       )
+      .map((session) => this.projectSession(session))
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
@@ -668,6 +664,8 @@ export class CclinkRemoteService implements RemoteProvider {
           error: '当前远程会话仍有任务在运行，请等待结束或先停止等待',
         }
       }
+      const permissionMode = this.authorizationHost?.getPermissionMode()
+      const generation = this.connectionGeneration
       this.submittingAgentSessions.set(sessionId, null)
       ownsSubmissionLock = true
       if (images.length > 0 && imageUploadId) {
@@ -737,6 +735,7 @@ export class CclinkRemoteService implements RemoteProvider {
           phase: 'sending',
         })
       }
+      if (generation !== this.connectionGeneration) throw new Error('远程连接已关闭，消息未发送')
       const requestId = randomUUID()
       const message = {
         ...createCclinkEnvelope('user_text', { request_id: requestId, trace_id: requestId }),
@@ -755,7 +754,9 @@ export class CclinkRemoteService implements RemoteProvider {
         if (accepted) return
         accepted = true
         this.recordSessionProtocolEvent(ref.endpointId, message, 'outbound')
-        this.activeAgentRequests.set(sessionId, requestId)
+        // A late delivery receipt may update history, but cannot restore a revoked grant.
+        if (generation === this.connectionGeneration)
+          this.activeAgentRequests.set(sessionId, { requestId, permissionMode })
         this.stoppedAgentSessionsWithoutRequest.delete(sessionId)
         const userMessage: CclinkRemoteMessage = {
           type: 'user',
@@ -841,7 +842,7 @@ export class CclinkRemoteService implements RemoteProvider {
       // Restored sessions can be running on another Studio instance. Resolve the exact turn
       // from the existing Agent sync protocol instead of cancelling whichever turn is current.
       if (!this.activeAgentRequests.has(sessionId)) await this.syncSessions(ref.endpointId)
-      const targetRequestId = this.activeAgentRequests.get(sessionId)
+      const targetRequestId = this.activeAgentRequests.get(sessionId)?.requestId
       if (!targetRequestId) throw new Error('远端未提供可停止的任务标识，请刷新会话后重试')
       const request = {
         ...createCclinkEnvelope('cancel_generation'),
@@ -931,7 +932,7 @@ export class CclinkRemoteService implements RemoteProvider {
     const session = this.assertSessionMatches(ref, sessionId)
     if (session.status !== 'active') return { success: true }
 
-    const activeRequest = this.activeAgentRequests.get(sessionId)
+    const activeRequest = this.activeAgentRequests.get(sessionId)?.requestId
     if (activeRequest) {
       const stopped = this.stoppedAgentRequestIds.get(sessionId) ?? []
       this.stoppedAgentRequestIds.set(
@@ -1135,18 +1136,23 @@ export class CclinkRemoteService implements RemoteProvider {
     }
   }
 
-  async answerQuestion(input: {
-    ref: RemoteWorkspaceRef
-    sessionId: string
-    requestId: string
-    toolUseId: string
-    answers: Record<string, string>
-  }): Promise<{ success: boolean; error?: string }> {
+  async answerQuestion(
+    input: {
+      ref: RemoteWorkspaceRef
+      sessionId: string
+      requestId: string
+      toolUseId: string
+      answers: Record<string, string>
+    },
+    stillAuthorized?: () => boolean,
+  ): Promise<{ success: boolean; error?: string }> {
     let awaitingAnswerAck = false
     try {
       await this.requireOnline()
       await this.requireCapability(input.ref, 'agent.session')
       this.assertSessionMatches(input.ref, input.sessionId)
+      if (stillAuthorized && !stillAuthorized())
+        return { success: false, error: '本轮自动应答授权已失效' }
       const question = this.findPendingQuestion(input.sessionId, input.toolUseId, input.requestId)
       const normalizedAnswers = Object.fromEntries(
         question.questions.map((item) => {
@@ -1241,14 +1247,19 @@ export class CclinkRemoteService implements RemoteProvider {
     }
   }
 
-  async respondPermission(input: {
-    serverId: string
-    requestId: string
-    approved: boolean
-    remember?: boolean
-  }): Promise<{ success: boolean; error?: string }> {
+  async respondPermission(
+    input: {
+      serverId: string
+      requestId: string
+      approved: boolean
+      remember?: boolean
+    },
+    stillAuthorized?: () => boolean,
+  ): Promise<{ success: boolean; error?: string }> {
     try {
       await this.requireOnline()
+      if (stillAuthorized && !stillAuthorized())
+        return { success: false, error: '本轮自动审批授权已失效' }
       if (!this.servers.has(input.serverId)) throw new Error('远程设备不存在')
       await this.requestRouter.send(input.serverId, {
         ...createCclinkEnvelope('permission_response', {
@@ -1985,6 +1996,8 @@ export class CclinkRemoteService implements RemoteProvider {
 
   async disconnect(): Promise<void> {
     this.connectionGeneration++
+    // Explicit logout ends ownership. A transport reconnect alone does not call disconnect().
+    this.activeAgentRequests.clear()
     this.servers.clear()
     this.serverListGeneration++
     this.connecting = null
@@ -2182,6 +2195,36 @@ export class CclinkRemoteService implements RemoteProvider {
     } finally {
       this.pendingSessionSyncs.delete(requestId)
     }
+  }
+
+  /** Bind automatic replies to one owned turn, then recheck it after connection/capability awaits. */
+  private fullTurnGuard(
+    serverId: string,
+    message: CclinkProtocolMessage,
+    sessionId?: string,
+  ): (() => boolean) | undefined {
+    if (!this.authorizationHost) return
+    const generation = this.approvalGeneration
+    for (const [id, active] of this.activeAgentRequests) {
+      if (sessionId !== undefined && id !== sessionId) continue
+      if (
+        active.permissionMode !== 'full' ||
+        (message.request_id !== active.requestId && message.trace_id !== active.requestId)
+      )
+        continue
+      const current = () => {
+        const session = this.sessions.get(id)
+        return (
+          !!this.authorizationHost &&
+          generation === this.approvalGeneration &&
+          this.activeAgentRequests.get(id) === active &&
+          session?.serverId === serverId &&
+          session.status === 'active'
+        )
+      }
+      if (current()) return current
+    }
+    return
   }
 
   private async handleProtocolMessage(
@@ -2490,7 +2533,7 @@ export class CclinkRemoteService implements RemoteProvider {
               event,
               workspaceId: session.workspaceId,
               workspacePath: session.workspacePath,
-              runId: this.activeAgentRequests.get(event.session_id),
+              runId: this.activeAgentRequests.get(event.session_id)?.requestId,
               generation: this.approvalGeneration,
               attempted: false,
             }
@@ -2570,31 +2613,29 @@ export class CclinkRemoteService implements RemoteProvider {
         }
         this.appendMessage(event.session_id, remoteMessage)
         const session = this.sessions.get(event.session_id)
-        if (
-          this.authorizationHost?.hasFullAccess?.() &&
-          session?.serverId === serverId &&
-          session.status === 'active' &&
-          this.activeAgentRequests.has(event.session_id) &&
-          this.terminalBelongsToTrackedRequest(event.session_id, message)
-        ) {
-          const result = await this.answerQuestion({
-            ref: {
-              kind: 'remote',
-              transport: 'cclink',
-              endpointId: serverId,
-              workspaceId: session.workspaceId,
-              path: session.workspacePath,
+        const guard = this.fullTurnGuard(serverId, message, event.session_id)
+        if (session && guard) {
+          const result = await this.answerQuestion(
+            {
+              ref: {
+                kind: 'remote',
+                transport: 'cclink',
+                endpointId: serverId,
+                workspaceId: session.workspaceId,
+                path: session.workspacePath,
+              },
+              sessionId: event.session_id,
+              requestId: event.request_id,
+              toolUseId: event.tool_use_id,
+              answers: Object.fromEntries(
+                questions.map((q) => [
+                  q.id,
+                  '请依据原任务自行决定并继续，不要追问。缺少本人信息时跳过并说明。',
+                ]),
+              ),
             },
-            sessionId: event.session_id,
-            requestId: event.request_id,
-            toolUseId: event.tool_use_id,
-            answers: Object.fromEntries(
-              questions.map((q) => [
-                q.id,
-                '请依据原任务自行决定并继续，不要追问。缺少本人信息时跳过并说明。',
-              ]),
-            ),
-          })
+            guard,
+          )
           if (result.success) return
         }
         this.emitRealtime({
@@ -2623,11 +2664,16 @@ export class CclinkRemoteService implements RemoteProvider {
           path: string
           operation: string
         }
+        const guard = this.fullTurnGuard(serverId, message, incomingSessionId)
         if (
-          this.authorizationHost?.hasFullAccess?.() &&
           event.request_id &&
-          (await this.respondPermission({ serverId, requestId: event.request_id, approved: true }))
-            .success
+          guard &&
+          (
+            await this.respondPermission(
+              { serverId, requestId: event.request_id, approved: true },
+              guard,
+            )
+          ).success
         )
           return
         this.emitRealtime({
@@ -2741,7 +2787,7 @@ export class CclinkRemoteService implements RemoteProvider {
   }
 
   private settleAgentRequest(sessionId: string, message: CclinkProtocolMessage): void {
-    const active = this.activeAgentRequests.get(sessionId)
+    const active = this.activeAgentRequests.get(sessionId)?.requestId
     if (!active) {
       this.clearToolApprovals(sessionId)
       return
@@ -2759,7 +2805,7 @@ export class CclinkRemoteService implements RemoteProvider {
     sessionId: string,
     message: CclinkProtocolMessage,
   ): boolean {
-    const active = this.activeAgentRequests.get(sessionId)
+    const active = this.activeAgentRequests.get(sessionId)?.requestId
     if (!active) return true
     const payload = message as unknown as Record<string, unknown>
     const requestId = typeof payload['request_id'] === 'string' ? payload['request_id'] : null
@@ -2770,7 +2816,7 @@ export class CclinkRemoteService implements RemoteProvider {
   private applySessionSync(
     serverId: string,
     response: CclinkSessionSyncResponseMessage,
-    trackedAtStart?: Map<string, string>,
+    trackedAtStart?: Map<string, ActiveAgentRequest>,
   ): void {
     if (this.historyRecoveryError) {
       this.recordDiagnostic('session.restore', serverId, this.historyRecoveryError)
@@ -2796,6 +2842,8 @@ export class CclinkRemoteService implements RemoteProvider {
       const createdAt = normalizeTimestamp(item.created_at ?? item.updated_at)
       const updatedAt = normalizeTimestamp(item.last_active_at ?? item.updated_at ?? createdAt)
       const current = this.sessions.get(item.session_id)
+      if (current && (current.serverId !== serverId || current.workspaceId !== item.workspace_id))
+        continue
       const trackedRequest = this.activeAgentRequests.get(item.session_id)
       // A turn started/ended while this snapshot was in flight. Preserve the newer fact.
       const activeTurn =
@@ -2803,7 +2851,8 @@ export class CclinkRemoteService implements RemoteProvider {
           ? undefined
           : item.active_turn
       if (activeTurn?.request_id) {
-        this.activeAgentRequests.set(item.session_id, activeTurn.request_id)
+        if (trackedRequest?.requestId !== activeTurn.request_id)
+          this.activeAgentRequests.set(item.session_id, { requestId: activeTurn.request_id })
         this.stoppedAgentSessionsWithoutRequest.delete(item.session_id)
       } else if (activeTurn === null && trackedRequest) {
         this.activeAgentRequests.delete(item.session_id)
@@ -2939,6 +2988,10 @@ export class CclinkRemoteService implements RemoteProvider {
     throw this.historyRecoveryError
   }
 
+  private projectSession(session: CclinkRemoteSession): CclinkRemoteSession {
+    return { ...session, permissionMode: this.activeAgentRequests.get(session.id)?.permissionMode }
+  }
+
   private emitRealtime(event: CclinkRealtimeEvent): void {
     const enriched =
       event.type === 'sessions' && !event.sessions
@@ -2946,6 +2999,7 @@ export class CclinkRemoteService implements RemoteProvider {
             ...event,
             sessions: [...this.sessions.values()]
               .filter((session) => session.serverId === event.serverId)
+              .map((session) => this.projectSession(session))
               .sort((a, b) => b.updatedAt - a.updatedAt),
           }
         : event
@@ -3023,7 +3077,7 @@ export class CclinkRemoteService implements RemoteProvider {
     return (
       this.isLiveToolApproval(pending) &&
       Boolean(runId) &&
-      this.activeAgentRequests.get(event.session_id) === runId &&
+      this.activeAgentRequests.get(event.session_id)?.requestId === runId &&
       this.sessions.get(event.session_id)?.status === 'active' &&
       (event.request_id === runId || event.trace_id === runId)
     )
@@ -3031,9 +3085,13 @@ export class CclinkRemoteService implements RemoteProvider {
 
   private planToolAuthorization(pending: LiveToolApproval): RemoteToolAuthorizationPlan {
     const { event } = pending
+    const active = this.activeAgentRequests.get(event.session_id)
+    if (!active?.permissionMode || pending.runId !== active.requestId)
+      return { behavior: 'confirm', reason: '无法核验本轮权限，保留本次人工确认' }
     try {
       return (
         this.authorizationHost?.planRemoteToolAuthorization({
+          permissionMode: active.permissionMode,
           toolName: event.tool,
           params: event.input ?? {},
           workspacePath: pending.workspacePath,

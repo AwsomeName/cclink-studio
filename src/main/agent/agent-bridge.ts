@@ -483,6 +483,7 @@ export class AgentBridge {
         : null
     try {
       const startedRun = await this.runtimeStateStore.beginRun({
+        permissionMode: this.permissionManager.getMode(),
         conversationId,
         runId,
         workspaceKey,
@@ -583,12 +584,12 @@ export class AgentBridge {
         sendPlan.workspaceKey,
         runId,
       )
-      // Recheck after the run lock is held. Settings may have changed during IPC preparation.
+      // Use the same mode for the grant, executor and every approval, even after async preparation.
       const grant =
         workTask || desk || ownerSession ? undefined : retainMachineAccess(conversationId, context)
       const machineAccess =
         grant?.automaticProject &&
-        (settings.permissionMode !== 'auto' ||
+        (startedRun.permissionMode !== 'auto' ||
           settings.autoProjectAccess !== 'machine' ||
           !['codex', 'claude-code', 'claude-local'].includes(effectiveRuntime.kind) ||
           !!browserTask ||
@@ -630,6 +631,7 @@ export class AgentBridge {
         conversationId,
         {
           ...sendPlan.options,
+          permissionMode: startedRun.permissionMode,
           ...(context?.interactiveLocalMessage && !context.automaticRuntime
             ? { interactiveLocalMessage: true }
             : {}),
@@ -739,6 +741,7 @@ export class AgentBridge {
     const preparation = this.createRunPreparation(input.conversationId, input.runId)
     try {
       const startedRun = await this.runtimeStateStore.beginRun({
+        permissionMode: this.permissionManager.getMode(),
         conversationId: input.conversationId,
         runId: input.runId,
         workspaceKey,
@@ -747,6 +750,7 @@ export class AgentBridge {
       await this.prepareTaskRuntime(input.conversationId, preparation, input.workspacePath)
       this.finishRunPreparation(input.conversationId, preparation, true)
       await this.runtime.sendMessage(input.message, input.conversationId, {
+        permissionMode: startedRun.permissionMode,
         runId: input.runId,
         workspacePath: input.workspacePath,
         allowedTools: ['mcp__cclink_studio__editor_read', 'mcp__cclink_studio__editor_list'],
@@ -910,7 +914,13 @@ export class AgentBridge {
       ? this.createRunPreparation(conversationId, runId)
       : null
     try {
-      await this.runtimeStateStore.beginRun({ conversationId, runId, workspaceKey })
+      const startedRun = await this.runtimeStateStore.beginRun({
+        conversationId,
+        runId,
+        workspaceKey,
+        permissionMode: this.permissionManager.getMode(),
+      })
+      this.forwardRunStatus(startedRun)
       const desk = await this.ownerIdentity?.desk(conversationId, workspacePath)
       const resourceContext =
         payload.workspaceRef?.kind === 'global'
@@ -925,6 +935,7 @@ export class AgentBridge {
       this.finishRunPreparation(conversationId, preparation, true)
       this.runtime.restoreConversation(conversationId, compatibleSessionId)
       await this.runtime.compactConversation(conversationId, payload.instructions, {
+        permissionMode: startedRun.permissionMode,
         runId,
         workspacePath: desk?.files.workspace ?? workspacePath,
         ownerSession: desk?.session,
@@ -1178,17 +1189,20 @@ export class AgentBridge {
     conversationConfiguration: AgentConversationConfiguration
     profilePromptCompilerVersion: number
     fileScope?: 'machine' | 'workspace'
+    permissionMode?: AgentRuntimeRunRecord['permissionMode']
     sessionRef: string | null
     ready: boolean
     codexDiagnostic?: import('../../shared/codex-runtime').CodexRuntimeDiagnostic
     nativeSchedulingPolicy?: typeof CLAUDE_NATIVE_SCHEDULING_POLICY_STATUS
   } {
     const status = this.runtime.getStatus(conversationId)
+    const active = this.runtimeStateStore.getActiveRun(conversationId)
     const conversationConfiguration = this.getConversationConfiguration(conversationId)
     return {
       ...status,
       busy: this.isBusy(conversationId),
-      runId: status.runId ?? this.preparingRuns.get(conversationId)?.runId ?? null,
+      runId: status.runId ?? this.preparingRuns.get(conversationId)?.runId ?? active?.runId ?? null,
+      permissionMode: active?.permissionMode,
       runtimeBinding: this.getConversationRuntimeBinding(conversationId),
       sessionCompatibilityFingerprint: this.getConversationCompatibilityFingerprint(conversationId),
       conversationConfiguration,

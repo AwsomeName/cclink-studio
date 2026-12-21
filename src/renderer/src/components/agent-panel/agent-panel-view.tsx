@@ -2,6 +2,7 @@ import {
   usePromptSuggestion,
   type SuggestionSource,
 } from '../../features/agent-composer/use-prompt-suggestion'
+import { getPermissionModeOption } from '../../features/agent-composer/composer-view-model'
 import { registerMessagePanel } from '../../features/context-actions/message-panel-target'
 import { recordRendererDiagnosticLog } from '../../features/diagnostics/renderer-diagnostic-log'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
@@ -482,6 +483,7 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
               key={model.timelineKey}
               compact={compact}
               model={model.composer}
+              awaitingApproval={model.permissions.length > 0}
               mainRef={mainRef}
               followLatest={conversationScroll.followLatest}
             />
@@ -1146,15 +1148,18 @@ function QuestionCard({
 
 export function ComposerFrame({
   compact = false,
+  awaitingApproval,
   model,
   mainRef,
   followLatest,
 }: {
   followLatest(): void
   model: AgentPanelComposerModel
+  awaitingApproval: boolean
   mainRef: Ref<HTMLDivElement>
   compact?: boolean
 }): ReactElement {
+  const { activePermissionMode, permissionMode } = model.toolbar
   const composerRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const externalTextareaRef = model.textareaRef
@@ -1376,6 +1381,15 @@ export function ComposerFrame({
         }}
       />
       {model.queue ? <QueuedMessageList model={model.queue} /> : null}
+      {activePermissionMode && permissionMode && activePermissionMode !== permissionMode && (
+        <div className="agent-turn-permission" role="status">
+          本轮仍为「{getPermissionModeOption(activePermissionMode).label}」，下一轮使用「
+          {getPermissionModeOption(permissionMode).label}」。
+          <span>
+            {awaitingApproval ? '当前请求仍需你确认。' : '如需立即结束本轮权限，请停止当前运行。'}
+          </span>
+        </div>
+      )}
       <div
         ref={composerRef}
         className={`agent-composer-wrap ${height === null ? '' : 'resized'}`}

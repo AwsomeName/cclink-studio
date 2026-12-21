@@ -20,6 +20,13 @@ const setupPath = join(runDir, 'setup.cjs')
 const entryPath = join(runDir, 'remote-service-entry.ts')
 const userData = join(runDir, 'user-data')
 await mkdir(userData)
+await writeFile(
+  join(userData, 'settings.json'),
+  JSON.stringify({
+    browserAutomationMode: 'legacy-cdp',
+    componentSetupPageSeenVersion: 99,
+  }),
+)
 await symlink(join(rootDir, 'node_modules'), join(runDir, 'node_modules'), 'dir')
 await writeFile(
   entryPath,
@@ -42,7 +49,10 @@ await build({
 })
 await writeFile(
   setupPath,
-  `globalThis.toolApprovalModule = require(${JSON.stringify(bundlePath)});`,
+  `const { app } = require('electron');
+app.setPath('home', ${JSON.stringify(runDir)});
+app.setPath('documents', ${JSON.stringify(runDir)});
+globalThis.toolApprovalModule = require(${JSON.stringify(bundlePath)});`,
 )
 let app, page
 try {
@@ -97,7 +107,7 @@ try {
     const broker = new AgentToolAuthorizationBroker(permissions)
     service.setToolAuthorizationHost({
       planRemoteToolAuthorization: (input) => broker.planRemoteTool(input),
-      onPermissionModeChanged: (listener) => permissions.onModeChanged(listener),
+      getPermissionMode: () => permissions.getMode(),
     })
     const originalSettingsSet = ipcMain._invokeHandlers.get('settings:set')
     ipcMain.removeHandler('settings:set')
@@ -170,7 +180,10 @@ try {
     globalThis.toolApprovalSmoke = {
       sent,
       async requestApproval() {
-        service.activeAgentRequests.set(session.id, 'plan-request')
+        service.activeAgentRequests.set(session.id, {
+          requestId: 'plan-request',
+          permissionMode: permissions.getMode(),
+        })
         await emit({ ...event, cc_type: 'stream_start' })
         await emit({ ...event, state: 'executing', requires_approval: undefined })
         await emit(event)
@@ -205,21 +218,41 @@ try {
           final_text: 'APPROVAL_SMOKE_COMPLETED',
         })
       },
-      async regularTools() {
+      async finishPolicy() {
+        await emit({
+          ...event,
+          cc_type: 'stream_end',
+          request_id: 'policy-run',
+          exit_code: 0,
+          final_text: 'STRICT_DONE',
+        })
+      },
+      async regularTools(requestId = 'policy-run') {
         automaticAck = true
-        service.activeAgentRequests.set(session.id, 'policy-run')
+        service.activeAgentRequests.set(session.id, {
+          requestId,
+          permissionMode: permissions.getMode(),
+        })
         service.setSessionStatus(session.id, 'active')
+        service.emitRealtime({ type: 'sessions', serverId: ref.endpointId, sessionId: session.id })
         for (const [id, tool, input] of [
           ['read', 'Read', { file_path: '/approval-fixture/a.ts' }],
           ['write', 'Write', { file_path: '/approval-fixture/a.ts', content: 'export {}' }],
           ['build', 'Bash', { command: 'pnpm build', cwd: ref.path }],
         ])
-          await emit({ ...event, request_id: 'policy-run', tool_use_id: id, tool, input })
+          await emit({
+            ...event,
+            request_id: requestId,
+            tool_use_id: requestId + '-' + id,
+            msg_id: requestId + '-' + id,
+            tool,
+            input,
+          })
       },
       async deleteTool() {
         await emit({
           ...event,
-          request_id: 'policy-run',
+          request_id: 'next-run',
           tool_use_id: 'delete',
           tool: 'Bash',
           input: { command: 'rm canary' },
@@ -259,6 +292,8 @@ try {
   await app.evaluate(() => globalThis.toolApprovalSmoke.requestApproval())
   const approve = panel.getByRole('button', { name: '允许本次操作', exact: true })
   await approve.waitFor()
+  const firstUse = page.getByRole('button', { name: '关闭首次使用' })
+  if (await firstUse.isVisible()) await firstUse.click()
   assert.equal(await approve.count(), 1)
   assert.equal(await app.evaluate(() => globalThis.toolApprovalSmoke.sent.length), 0)
   await page.screenshot({ path: join(runDir, 'approval-visible.png') })
@@ -292,21 +327,34 @@ try {
     .filter({ has: page.locator('strong', { hasText: '自动（AI 自评）' }) })
     .click()
   await page.waitForFunction(
-    () =>
-      !Array.from(document.querySelectorAll('button')).some(
-        (button) => button.textContent === '允许本次操作',
-      ),
+    async () => (await window.cclinkStudio.settings.getAll()).permissionMode === 'auto',
   )
-  assert.equal(await app.evaluate(() => globalThis.toolApprovalSmoke.sent.length), 4)
-  const decisions = await app.evaluate(() =>
+  await panel.getByText(/本轮仍为「严格」，下一轮使用「自动（AI 自评）」/).waitFor()
+  assert.equal(await approve.count(), 3)
+  assert.equal(await app.evaluate(() => globalThis.toolApprovalSmoke.sent.length), 1)
+  // Resolve each retained request explicitly before the remote turn can finish.
+  for (let i = 2; i >= 0; i--) {
+    await approve.nth(i).click()
+    await approve.nth(i).waitFor({ state: 'hidden' })
+  }
+  const retained = await app.evaluate(() =>
     globalThis.toolApprovalSmoke.sent.slice(1).map((item) => item.message),
+  )
+  assert.equal(retained.length, 3)
+  assert(retained.every((item) => item.approved && item.explicit_user_decision === true))
+  await app.evaluate(() => globalThis.toolApprovalSmoke.finishPolicy())
+  await approve.first().waitFor({ state: 'hidden' })
+  await app.evaluate(() => globalThis.toolApprovalSmoke.regularTools('next-run'))
+  assert.equal(await app.evaluate(() => globalThis.toolApprovalSmoke.sent.length), 7)
+  const decisions = await app.evaluate(() =>
+    globalThis.toolApprovalSmoke.sent.slice(4).map((item) => item.message),
   )
   assert(decisions.every((item) => item.approved && item.explicit_user_decision === false))
   await page.screenshot({ path: join(runDir, 'automatic-regular-tools.png') })
   await app.evaluate(() => globalThis.toolApprovalSmoke.deleteTool())
   await approve.waitFor()
   await panel.getByText('删除类操作（rm）需要逐次确认', { exact: true }).waitFor()
-  assert.equal(await app.evaluate(() => globalThis.toolApprovalSmoke.sent.length), 4)
+  assert.equal(await app.evaluate(() => globalThis.toolApprovalSmoke.sent.length), 7)
   await page.screenshot({ path: join(runDir, 'delete-still-confirmed.png') })
   await panel.getByRole('button', { name: '拒绝', exact: true }).click()
   await approve.waitFor({ state: 'hidden' })
@@ -332,7 +380,7 @@ try {
         checks: [
           'manual ACK and replay',
           'strict mode',
-          'mode change rechecks pending tools',
+          'pending approvals stay strict until next turn',
           'continuous read/write/build',
           'delete refusal',
           'settings persisted',

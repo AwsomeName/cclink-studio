@@ -14,7 +14,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(base, { recursive: true, force: true })
 })
-function fixture() {
+function fixture(permissionMode?: PermissionMode) {
   let mode: PermissionMode = 'auto'
   const review = vi
     .fn<AiReviews['review']>()
@@ -31,6 +31,7 @@ function fixture() {
     requestConfirmation: vi.fn(async () => false),
   })
   const context = {
+    permissionMode,
     conversationId: 'agent-123-abc',
     agentRunId: 'turn',
     abortSignal: controller.signal,
@@ -176,7 +177,28 @@ it.each(['audit', 'sensitive', 'timeout', 'unavailable', 'cancelled'] as const)(
     expect(request).toHaveBeenCalledTimes(['timeout', 'unavailable'].includes(failure) ? 1 : 0)
   },
 )
-it('does not apply a late approval after a mode change', async () => {
+it('keeps the bound run mode across AI and manual decisions and subsequent calls', async () => {
+  const { shell, review, request, change } = fixture('auto')
+  review.mockImplementationOnce(async () => {
+    change()
+    return { decision: 'allow', reason: 'authorized' } as Awaited<ReturnType<AiReviews['review']>>
+  })
+  expect((await shell('git push origin main')).behavior).toBe('allow')
+  expect(review).toHaveBeenCalledTimes(1)
+  request.mockResolvedValueOnce('approved')
+  expect((await shell('git push --force')).behavior).toBe('allow')
+  expect((await shell('git status')).behavior).toBe('allow')
+  expect(request).toHaveBeenCalledTimes(1)
+})
+it('keeps a full run on full even after selecting strict', async () => {
+  const { shell, change, request, review } = fixture('full')
+  change()
+  expect((await shell('git push --force')).behavior).toBe('allow')
+  expect(request).not.toHaveBeenCalled()
+  expect(review).not.toHaveBeenCalled()
+})
+
+it('rejects stale approval without a bound run mode', async () => {
   const { shell, request, change } = fixture()
   request.mockImplementationOnce(async () => {
     change()

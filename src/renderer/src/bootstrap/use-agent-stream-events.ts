@@ -634,6 +634,22 @@ export function useAgentStreamEvents(): void {
       const { settings, loading } = useSettingsStore.getState()
       if (!loading) useAgentStore.getState().setPermissionMode(settings.permissionMode)
     }
+    // Another Studio window can save a new mode while this one still has an active turn.
+    const refreshPermission = async (): Promise<void> => {
+      const before = useSettingsStore.getState()
+      if (before.loading) return
+      try {
+        const mode = await window.cclinkStudio.agent.getPermissionMode()
+        useSettingsStore.setState((state) =>
+          state.settings === before.settings && mode !== state.settings.permissionMode
+            ? { settings: { ...state.settings, permissionMode: mode } }
+            : state,
+        )
+      } catch {
+        // Keep the last saved preference when the main process is unavailable.
+      }
+    }
+    window.addEventListener('focus', refreshPermission)
     const offSettings = useSettingsStore.subscribe(syncPermission)
     syncPermission()
     window.cclinkStudio.agent.getPermissionMode().then((mode: string) => {
@@ -652,6 +668,7 @@ export function useAgentStreamEvents(): void {
       offExternalRun()
       offConfirmation()
       offInvalidated()
+      window.removeEventListener('focus', refreshPermission)
       offSettings()
     }
   }, [])

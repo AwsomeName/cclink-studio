@@ -1452,6 +1452,10 @@ export function LocalAgentPanelController({
             roles,
             onRoleChange: (role) => void handleRoleChange(role),
             ...permission,
+            activePermissionMode:
+              activeConversation.runPermission?.runId === activeConversation.activeRunId
+                ? activeConversation.runPermission?.mode
+                : undefined,
             machineAccess,
 
             contextUsage,

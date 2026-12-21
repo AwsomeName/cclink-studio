@@ -61,7 +61,6 @@ export class PermissionManager {
   private pending: Map<string, PendingConfirmation> = new Map()
   /** 用户选择了"始终允许"的工具集合 */
   private alwaysAllowed: Set<string> = new Set()
-  private readonly modeListeners = new Set<() => void>()
 
   constructor(
     mainWindow: BrowserWindow,
@@ -71,36 +70,9 @@ export class PermissionManager {
     this.mainWindow = mainWindow
   }
 
-  /** 设置权限模式；值真实变化时撤销所有等待中的确认（按拒绝结束并通知渲染进程撤卡）。 */
+  /** ADR 0080. Changing the preference never cancels work owned by an existing turn. */
   setMode(mode: PermissionMode): void {
-    const changed = this.mode !== mode
     this.mode = mode
-    console.log(`[PermissionManager] 权限模式切换为: ${mode}`)
-    if (!changed) return
-    this.reviews?.cancel()
-    this.invalidatePendingConfirmations('权限模式已切换，等待中的确认已失效并按拒绝处理')
-    for (const listener of this.modeListeners) listener()
-  }
-
-  onModeChanged(listener: () => void): () => void {
-    this.modeListeners.add(listener)
-    return () => this.modeListeners.delete(listener)
-  }
-
-  /** 撤销等待中的确认：工具不执行、不重复执行；渲染进程收到事件后移除确认卡。 */
-  private invalidatePendingConfirmations(reason: string): void {
-    if (this.pending.size === 0) return
-    const ids: string[] = []
-    for (const [id, pending] of this.pending) {
-      clearTimeout(pending.timeout)
-      pending.resolve('mode-changed')
-      ids.push(id)
-    }
-    this.pending.clear()
-    const event: AgentConfirmationsInvalidatedEvent = { ids, reason }
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      this.mainWindow.webContents.send(agentIpcEvents.confirmationsInvalidated, event)
-    }
   }
 
   /** 获取当前权限模式 */
@@ -118,14 +90,14 @@ export class PermissionManager {
   needsConfirmation(
     toolName: string,
     _annotations: ToolAnnotations | undefined,
-    options?: { useRememberedDecision?: boolean },
+    options?: { useRememberedDecision?: boolean; permissionMode?: PermissionMode },
   ): boolean {
     // 已被"始终允许"的工具不需要确认
     if (options?.useRememberedDecision !== false && this.alwaysAllowed.has(toolName)) {
       return false
     }
 
-    switch (this.mode) {
+    switch (options?.permissionMode ?? this.mode) {
       case 'full':
       case 'auto':
         // 全部放行
@@ -328,6 +300,6 @@ export class PermissionManager {
     }
     this.pending.clear()
     this.mainWindow = null
-    this.modeListeners.clear()
+    this.reviews?.cancel()
   }
 }

@@ -705,16 +705,19 @@ describe('CodexHostSessionService', () => {
     expect(authorize).not.toHaveBeenCalled()
     expect(client.respond).not.toHaveBeenCalled()
   })
-  it.each(['revoke', 'mode', 'epoch', 'other', 'changed'])(
+  it('sends the starting mode to the reviewer after the next setting changes', async () => {
+    await startOwned()
+    fullAccess = true
+    client.snapshot.mockResolvedValue(structuredApproval())
+    await service.readSession('th1')
+    expect(authorize).toHaveBeenCalledWith(expect.objectContaining({ permissionMode: 'auto' }))
+  })
+  it.each(['revoke', 'epoch', 'other', 'changed'])(
     'discards late approval after %s',
     async (change) => {
       await startOwned()
       authorize.mockImplementationOnce(async ({ signal }) => {
         if (change === 'revoke') service.setChatEnabled(MACHINE, false)
-        if (change === 'mode') {
-          fullAccess = true
-          service.permissionsChanged()
-        }
         if (change === 'epoch') client.snapshot.mockResolvedValue(approvalSnapshot('e2'))
         if (change === 'other')
           client.snapshot.mockResolvedValue({ ...structuredApproval(), activeTurnId: 't2' })

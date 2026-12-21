@@ -76,7 +76,10 @@ function createCancellationRaceQuery(): AsyncIterable<unknown> & {
 }
 
 function createBridge(
-  permissionManager: { cancelForRun: ReturnType<typeof vi.fn> },
+  permissionManager: {
+    cancelForRun: ReturnType<typeof vi.fn>
+    getMode?: () => 'auto' | 'strict' | 'full'
+  },
   runtimeStateStore?: AgentRuntimeStateStore,
   cancelToolSession: ReturnType<typeof vi.fn> = vi.fn(),
 ): {
@@ -96,7 +99,7 @@ function createBridge(
         releaseToolSession: vi.fn(),
         cancelToolSession,
       } as never,
-      permissionManager as never,
+      { getMode: () => 'auto', ...permissionManager } as never,
       { composeMcpConfig: () => ({ mcpServers: {} }) } as never,
       null,
       {
@@ -368,6 +371,38 @@ describe('AgentBridge run lifecycle', () => {
       ).toEqual(['running', 'failed']),
     )
     await bridge.destroy()
+  })
+
+  it('keeps each conversation on its starting mode until the next run', async () => {
+    const queries = [createBlockingQuery(), createBlockingQuery(), createBlockingQuery()]
+    for (const query of queries) queryMock.mockReturnValueOnce(query)
+    let mode: 'strict' | 'full' | 'auto' = 'strict'
+    const { bridge } = createBridge({ cancelForRun: vi.fn(), getMode: () => mode })
+    const start = (id: string, runId: string) =>
+      bridge.sendMessage('hello', id, {
+        runId,
+        workspaceRef: { kind: 'global' },
+        sessionId: null,
+      })
+    try {
+      await start('conversation-1', 'run-1')
+      mode = 'full'
+      await start('conversation-2', 'run-2')
+      mode = 'auto'
+      expect(bridge.getStatus('conversation-1').permissionMode).toBe('strict')
+      expect(bridge.getStatus('conversation-2').permissionMode).toBe('full')
+      await bridge.abort('conversation-1', 'run-1')
+      queries[0].releaseDone()
+      await vi.waitFor(() =>
+        expect(bridge.getRunStatus('conversation-1', 'run-1')?.status).toBe('cancelled'),
+      )
+      await start('conversation-1', 'run-3')
+      expect(bridge.getStatus('conversation-1').permissionMode).toBe('auto')
+      expect(bridge.getStatus('conversation-2').permissionMode).toBe('full')
+    } finally {
+      for (const query of queries) query.releaseDone()
+      await bridge.destroy()
+    }
   })
 
   it('keeps an exact cancelled run occupied until the Runtime read loop exits', async () => {

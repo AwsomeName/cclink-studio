@@ -83,6 +83,8 @@ export interface ToolExecutionContext {
         workspaceKey: null
         fullLocalAccess?: true
       }
+  /** Trusted host snapshot, never read from tool arguments. */
+  permissionMode?: import('../../../shared/settings-constants').PermissionMode
   /** 当前 Agent Run，用于把首次工具调用关联到可诊断的任务。 */
   agentRunId?: string | null
   /** 当前用户目标，只在主进程的短期 MCP session 内使用。 */

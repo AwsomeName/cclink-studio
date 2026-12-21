@@ -180,6 +180,9 @@ export function buildAgentDiagnosticMarkdown(input: AgentDiagnosticReportInput):
     )}`,
     `- 流式消息：${conversation?.streamingMessageId ? '进行中' : '无'}`,
     `- 权限模式：${input.permissionMode}`,
+    ...(input.agentRuntime?.permissionMode
+      ? [`- 本轮实际权限：${input.agentRuntime.permissionMode}`]
+      : []),
     `- 最近一次运行的文件范围：${formatFileScope(input.agentRuntime?.fileScope)}`,
     `- 待确认操作：${input.pendingConfirmationCount}`,
     `- 任务状态：${input.browserTask?.status ?? '无浏览器任务'}`,

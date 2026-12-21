@@ -422,6 +422,8 @@ function updateConversation(
 
   let next = updater(current)
   if (next === current) return {}
+  if (next.runPermission && next.runPermission.runId !== next.activeRunId)
+    next = { ...next, runPermission: undefined }
   if (next.activeRunId && next.activeRunId !== next.lastRunId) {
     next = {
       ...next,
@@ -2306,6 +2308,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             backendState: 'streaming' as AgentBackendState,
             runStatus: record.status,
             activeRunId: record.runId,
+            runPermission: record.permissionMode
+              ? { runId: record.runId, mode: record.permissionMode }
+              : conversation.runPermission,
             lastRunId: record.runId,
             lastRunStartedAt: record.startedAt,
             lastRunEventAt: now,
@@ -2527,6 +2532,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
                 ? conversation.runStatus
                 : 'running',
             activeRunId: status.runId ?? conversation.activeRunId ?? null,
+            runPermission:
+              status.runId && status.permissionMode
+                ? { runId: status.runId, mode: status.permissionMode }
+                : conversation.runPermission,
             lastRunEventAt: Date.now(),
             lastRunTerminalReason: null,
             ...runtimeSession,

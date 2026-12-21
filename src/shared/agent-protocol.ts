@@ -250,6 +250,8 @@ export type AgentRuntimeRunStatus = 'running' | 'cancelling' | 'succeeded' | 'fa
 
 /** 主进程持久拥有的单轮运行事实；不包含消息正文、凭证或原生 Session ID。 */
 export interface AgentRuntimeRunRecord {
+  /** Main-process permission at run start, absent on historical records. */
+  permissionMode?: import('./settings-constants').PermissionMode
   conversationId: string
   runId: string
   status: AgentRuntimeRunStatus
@@ -313,6 +315,7 @@ export interface AgentStatus {
   profilePromptCompilerVersion?: number
   /** Files the latest run could reach (ADR 0060); absent before the first run. */
   fileScope?: 'machine' | 'workspace'
+  permissionMode?: import('./settings-constants').PermissionMode
   /** Safe, path-free facts for status UI and copied diagnostics. */
   runtimeProvenance?: import('./claude-runtime').ClaudeRuntimeProvenance | null
   /** Process-local random reference for redacted diagnostic correlation. */

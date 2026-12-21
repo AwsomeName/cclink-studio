@@ -201,7 +201,7 @@ describe('PermissionManager confirmation IPC boundary', () => {
     await expect(pending).resolves.toBe(false)
   })
 
-  it('rejects pending confirmations and broadcasts invalidation when the mode changes', async () => {
+  it('retains a pending approval across a mode change until the user responds', async () => {
     const send = vi.fn()
     const manager = new PermissionManager({
       isDestroyed: () => false,
@@ -219,10 +219,9 @@ describe('PermissionManager confirmation IPC boundary', () => {
 
     manager.setMode('strict')
 
-    await expect(pending).resolves.toBe(false)
-    const invalidation = send.mock.calls[1]?.[1] as { ids: string[]; reason: string }
-    expect(invalidation.ids).toEqual([requestPayload.id])
-    expect(invalidation.reason).toContain('权限模式已切换')
+    expect(send).toHaveBeenCalledOnce()
+    manager.resolveConfirmation(requestPayload.id, true)
+    await expect(pending).resolves.toBe(true)
   })
 
   it('does not reject pending confirmations when the mode value does not change', async () => {
@@ -313,7 +312,7 @@ describe('PermissionManager.requestDecision', () => {
     }
   })
 
-  it('withdraws only the disconnected call and revokes the remaining approval on a mode change', async () => {
+  it('withdraws only the disconnected call and keeps the live one on a mode change', async () => {
     const send = vi.fn()
     const manager = new PermissionManager({
       isDestroyed: () => false,
@@ -334,13 +333,12 @@ describe('PermissionManager.requestDecision', () => {
     await expect(first).resolves.toBe('cancelled')
     expect(send.mock.calls[2][1].ids).toEqual([firstId])
     manager.setMode('strict')
-    expect(send.mock.calls[3][1].ids).toEqual([secondId])
     manager.resolveConfirmation(secondId, true)
-    await expect(second).resolves.toBe('mode-changed')
+    await expect(second).resolves.toBe('approved')
     await expect(manager.requestCommandDecision(input, controller.signal)).resolves.toBe(
       'cancelled',
     )
-    expect(send).toHaveBeenCalledTimes(4)
+    expect(send).toHaveBeenCalledTimes(3)
   })
 
   it('reports a timeout separately and removes the card', async () => {
@@ -375,7 +373,7 @@ describe('PermissionManager.requestDecision', () => {
   })
 })
 
-it('cancels reviews only on actual mode changes or the exact cancelled run', async () => {
+it('preserves ongoing reviews across a mode change and cancels the exact stopped run', async () => {
   const reviews = new AiReviews(
     'unused',
     async () => '',
@@ -386,7 +384,7 @@ it('cancels reviews only on actual mode changes or the exact cancelled run', asy
   manager.setMode('auto')
   expect(cancel).not.toHaveBeenCalled()
   manager.setMode('strict')
-  expect(cancel).toHaveBeenCalledWith()
+  expect(cancel).not.toHaveBeenCalled()
   manager.cancelForRun('chat', 'run')
   expect(cancel).toHaveBeenCalledWith('chat', 'run')
 })

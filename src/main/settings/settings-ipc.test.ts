@@ -278,7 +278,7 @@ describe('registerSettingsIpc', () => {
     })
   })
 
-  it('does not change or reset permission mode while a native run still owns its policy', async () => {
+  it('saves the next mode while busy, keeping the lock for runtime and scope changes', async () => {
     const settingsService = createSettingsService()
     const permissionManager = createPermissionManager()
     const bridge = createAgentBridge(false)
@@ -295,13 +295,24 @@ describe('registerSettingsIpc', () => {
       await expect(
         mockIpcMain.handlers.get(channel)?.({ sender: 'trusted' }, payload),
       ).resolves.toMatchObject({
+        success: true,
+      })
+    }
+    expect(bridge.beginConfigurationChange).not.toHaveBeenCalled()
+    expect(permissionManager.setMode.mock.calls).toEqual([['strict'], ['auto']])
+    for (const payload of [
+      { autoProjectAccess: 'machine' },
+      { permissionMode: 'full', modelName: 'new-model' },
+    ]) {
+      await expect(
+        mockIpcMain.handlers.get('settings:set')?.({ sender: 'trusted' }, payload),
+      ).resolves.toMatchObject({
         success: false,
         error: expect.stringContaining('RUNTIME_SWITCH_PENDING'),
       })
     }
-    expect(settingsService.set).not.toHaveBeenCalled()
-    expect(settingsService.resetKey).not.toHaveBeenCalled()
-    expect(permissionManager.setMode).not.toHaveBeenCalled()
+    expect(settingsService.set).toHaveBeenCalledOnce()
+    expect(bridge.reconfigure).not.toHaveBeenCalled()
   })
 
   it('applies persisted app zoom changes for set and reset paths', async () => {

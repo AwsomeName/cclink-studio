@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+    />
+    <title>Studio · 运行中切换权限</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #141619;
+        color: #e4e6e8;
+        font:
+          14px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          sans-serif;
+      }
+      main {
+        max-width: 650px;
+        margin: 5vh auto;
+        padding: 0 16px;
+      }
+      header,
+      nav,
+      footer,
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      header,
+      footer,
+      small,
+      .sub {
+        color: #a7b0b9;
+        font-size: 12px;
+      }
+      header {
+        margin-bottom: 14px;
+      }
+      button {
+        cursor: pointer;
+        color: inherit;
+        font: inherit;
+        border-radius: 5px;
+        background: transparent;
+        border: 1px solid transparent;
+        padding: 5px 10px;
+      }
+      button:hover {
+        background: #30353a;
+      }
+      button:focus-visible {
+        outline: 2px solid #70baff;
+      }
+      section {
+        border: 1px solid #393d43;
+        border-radius: 9px;
+        background: #1c1f22;
+      }
+      nav {
+        justify-content: flex-start;
+        border-bottom: 1px solid #34393e;
+        padding: 8px 12px;
+      }
+      nav span {
+        margin-left: auto;
+        color: #9bc8ee;
+        font-size: 12px;
+      }
+      nav [aria-pressed='true'] {
+        background: #313942;
+      }
+      article {
+        min-height: 330px;
+        padding: 20px;
+      }
+      .msg {
+        margin: 0 0 22px auto;
+        background: #2b3238;
+        padding: 8px 12px;
+        border-radius: 10px;
+        width: fit-content;
+      }
+      .line {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        margin: 13px 0;
+      }
+      .tick {
+        color: #7bd29b;
+      }
+      .cmd {
+        font: 13px/1.6 monospace;
+        color: #c9d1da;
+      }
+      .box {
+        padding: 14px;
+        border: 1px solid #494e54;
+        border-radius: 8px;
+        background: #222529;
+        margin-top: 12px;
+      }
+      .actions {
+        margin-top: 12px;
+      }
+      .actions button,
+      footer button {
+        border-color: #42484f;
+        margin-right: 6px;
+      }
+      .primary {
+        background: #235c8c;
+      }
+      .composer {
+        position: relative;
+        margin: 10px;
+        border: 1px solid #444c54;
+        border-radius: 8px;
+        padding: 10px;
+        background: #24282d;
+      }
+      .sub {
+        padding: 4px 8px 22px;
+      }
+      .notice {
+        font-size: 13px;
+        padding: 7px 9px;
+        background: #303943;
+        color: #bfdbf9;
+        border-radius: 5px;
+        line-height: 1.7;
+      }
+      .notice span {
+        display: block;
+        color: #c9d1d9;
+        font-size: 12px;
+      }
+      .row {
+        margin-top: 5px;
+        font-size: 13px;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+      }
+      .row > button:last-child {
+        margin-left: auto;
+        background: #e5e9ee;
+        color: #20272d;
+        font-weight: 600;
+      }
+      #mode {
+        padding: 5px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      i {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex: none;
+      }
+      .auto {
+        background: #40c87c;
+      }
+      .full,
+      .strict {
+        background: #fc6863;
+      }
+      .menu {
+        position: absolute;
+        bottom: 50px;
+        left: 8px;
+        border: 1px solid #45494e;
+        background: #252729;
+        padding: 7px;
+        border-radius: 8px;
+        box-shadow: 0 9px 24px #0006;
+        width: min(310px, 95%);
+        z-index: 2;
+      }
+      .menu > small {
+        display: block;
+        padding: 5px 8px 8px;
+      }
+      .menu button {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        gap: 12px;
+        text-align: left;
+      }
+      .menu button span {
+        flex: 1;
+      }
+      .menu button small {
+        display: block;
+      }
+      .menu button[aria-checked='true'] {
+        background: #293649;
+        border-color: #34577b;
+      }
+      footer {
+        margin-top: 15px;
+        flex-wrap: wrap;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.4;
+      }
+      .menu[hidden],
+      [hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <span>CCLink Studio　/　权限切换原型</span><button id="reset">重新演示 ↺</button>
+      </header>
+      <section>
+        <nav>
+          <button id="a">项目 A</button><button id="b">项目 B</button><span id="status"></span>
+        </nav>
+        <article id="chat"></article>
+        <div class="composer">
+          <div class="notice" id="notice" role="status"></div>
+          <div class="sub" id="hint"></div>
+          <div class="row">
+            <small>本机 Codex</small
+            ><button id="mode" aria-haspopup="menu" aria-expanded="false"></button
+            ><button id="run"></button>
+          </div>
+          <div class="menu" role="menu" id="menu" hidden></div>
+        </div>
+      </section>
+      <footer><span>演示控件 · 不执行真实命令</span><button id="end">模拟本轮完成</button></footer>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const modes = {
+        auto: ['自动（AI 自评）', '风险操作由 AI 审批，高危操作由你决定'],
+        full: ['完全访问', '跨项目读写与联网，跳过常规审批'],
+        strict: ['严格', '工具操作需要本人确认'],
+      }
+      let next, turns, id
+      const label = (m) => modes[m][0]
+      function reset() {
+        next = 'full'
+        turns = [{ mode: 'full' }, { mode: 'strict', ask: true }]
+        id = 0
+        render()
+      }
+      function menu(open) {
+        $('menu').hidden = !open
+        $('mode').setAttribute('aria-expanded', String(open))
+      }
+      function render() {
+        menu(false)
+        const t = turns[id],
+          running = !!t.mode,
+          changed = running && next !== t.mode
+        $('a').setAttribute('aria-pressed', id === 0)
+        $('b').setAttribute('aria-pressed', id === 1)
+        $('status').textContent = t.ask ? '等待审批' : running ? '运行中' : '空闲'
+        $('chat').innerHTML =
+          '<div class="msg">' +
+          (id ? '更新相邻仓库的 README。' : '安装项目依赖，再跑测试。') +
+          '</div><small>助手</small>' +
+          (t.ask
+            ? '<div class="box"><strong>请求执行操作</strong><p class="cmd">' +
+              (id ? '修改 ../sdk/README.md' : 'npm ci --ignore-scripts') +
+              '</p>本轮使用严格模式，需要你确认。<div class="actions"><button id="deny">拒绝</button><button class="primary" id="allow">允许一次</button></div></div>'
+            : running
+              ? id || t.decision
+                ? '<p>' + (t.decision || '正在核对文件内容…') + '</p>'
+                : '<div class="line"><span class="tick">✓</span><span class="cmd">npm ci --ignore-scripts</span></div><div class="line"><span style="color:#81bdff">◉</span><span class="cmd">npm test</span></div>'
+              : '<p>' + t.done + '。下一轮使用' + label(next) + '。</p>')
+        if (t.ask)
+          for (const k of ['allow', 'deny'])
+            $(k).onclick = () => {
+              t.ask = false
+              t.decision = k === 'allow' ? '已允许本次操作。' : '已拒绝，未执行。'
+              render()
+            }
+        $('notice').hidden = !changed
+        $('notice').innerHTML = changed
+          ? '本轮仍为<strong>「' +
+            label(t.mode) +
+            '」</strong>，下一轮使用「' +
+            label(next) +
+            '」。<span>' +
+            (t.ask ? '当前请求仍需你确认。' : '要立即结束本轮权限，请停止当前运行。') +
+            '</span>'
+          : ''
+        $('hint').textContent = running ? '补充说明…' : '输入消息…'
+        $('mode').innerHTML =
+          '<i class="' + next + '"></i>' + (changed ? '下轮' : '权限') + ' · ' + label(next) + ' ⌃'
+        $('menu').innerHTML =
+          '<small>Studio 权限 · ' +
+          (running ? '从下一轮生效' : '本地与远程共用') +
+          '</small>' +
+          Object.entries(modes)
+            .map(
+              ([k, [n, d]]) =>
+                '<button role="menuitemradio" aria-checked="' +
+                (next === k) +
+                '" data-mode="' +
+                k +
+                '"><i class="' +
+                k +
+                '"></i><span><b>' +
+                n +
+                '</b><small>' +
+                d +
+                '</small></span>' +
+                (next === k ? '✓' : '') +
+                '</button>',
+            )
+            .join('')
+        $('menu')
+          .querySelectorAll('button')
+          .forEach(
+            (b) =>
+              (b.onclick = () => {
+                next = b.dataset.mode
+                render()
+                $('mode').focus()
+              }),
+          )
+        $('run').textContent = running ? '■ 停止' : '发送下一轮 ↑'
+        $('end').disabled = !running || t.ask
+      }
+      $('reset').onclick = reset
+      $('mode').onclick = () => menu($('menu').hidden)
+      $('a').onclick = () => {
+        id = 0
+        render()
+      }
+      $('b').onclick = () => {
+        id = 1
+        render()
+      }
+      $('end').onclick = () => {
+        turns[id] = { done: '本轮已完成' }
+        render()
+      }
+      $('run').onclick = () => {
+        turns[id] = turns[id].mode ? { done: '已停止' } : { mode: next, ask: next === 'strict' }
+        render()
+      }
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          menu(false)
+          $('mode').focus()
+        }
+      })
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('#mode,.menu')) menu(false)
+      })
+      reset()
+    </script>
+  </body>
+</html>

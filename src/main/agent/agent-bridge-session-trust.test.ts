@@ -69,7 +69,7 @@ function createBridge(
       releaseToolSession: vi.fn(),
       cancelToolSession: vi.fn(),
     } as never,
-    { requestConfirmation: vi.fn() } as never,
+    { getMode: () => 'auto', requestConfirmation: vi.fn() } as never,
     {
       composeMcpConfig: () => ({
         mcpServers: {
@@ -211,6 +211,7 @@ describe('AgentBridge main-process Claude session trust', () => {
       ).rejects.toThrow('run-1')
       await first
       expect(nativeSend).toHaveBeenCalledExactlyOnceWith(input.message, {
+        permissionMode: 'auto',
         conversationId: input.conversationId,
         runId: input.runId,
         workspacePath: input.workspacePath,

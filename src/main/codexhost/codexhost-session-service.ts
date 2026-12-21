@@ -861,7 +861,10 @@ export class CodexHostSessionService {
       approval: (projected.activeTurnId && projected.activeTurnId !== runtime.automaticTurn?.id
         ? undefined
         : runtime.approval) ?? {
-        mode: this.options.permissionMode?.() ?? '未知',
+        mode:
+          projected.activeTurnId && projected.activeTurnId === runtime.automaticTurn?.id
+            ? runtime.automaticTurn.mode
+            : '未知',
         owned: !!runtime.automaticTurn && projected.activeTurnId === runtime.automaticTurn.id,
         outcome: '尚未自动应答',
       },
@@ -1184,7 +1187,6 @@ export class CodexHostSessionService {
       !mode ||
       this.disposed ||
       runtime.generation !== generation ||
-      mode !== this.options.permissionMode?.() ||
       !this.options.store.isChatEnabled(connection.id)
     )
       return
@@ -1232,7 +1234,6 @@ export class CodexHostSessionService {
       runtime.automaticTurn === turn &&
       !runtime.elsewhere &&
       !turn.controller.signal.aborted &&
-      turn.mode === this.options.permissionMode?.() &&
       !runtime.stopping.has(turn.id) &&
       turn.machineId === session.machineId &&
       turn.workspacePath === session.workspacePath &&
@@ -1297,6 +1298,7 @@ export class CodexHostSessionService {
           operation,
           conversationId: 'codexhost-' + fingerprint([session.machineId, session.id]),
           runId: turn.id,
+          permissionMode: turn.mode,
           messages: [...turn.messages],
           signal: turn.controller.signal,
         })

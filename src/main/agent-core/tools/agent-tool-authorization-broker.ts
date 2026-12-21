@@ -24,6 +24,7 @@ import {
 import { remoteToolConfirmationReason } from './remote-tool-authorization-input.js'
 
 export interface ToolConfirmationInput {
+  permissionMode?: PermissionMode
   summary?: ToolExecutionPolicy['summary']
   conversationId?: string
   runId?: string
@@ -43,7 +44,7 @@ export interface ToolPermissionController {
   needsConfirmation(
     toolName: string,
     annotations: ToolAnnotations | undefined,
-    options?: { useRememberedDecision?: boolean },
+    options?: { useRememberedDecision?: boolean; permissionMode?: PermissionMode },
   ): boolean
   requestCommandDecision?(
     request: ToolConfirmationInput,
@@ -52,7 +53,6 @@ export interface ToolPermissionController {
   requestConfirmation(request: ToolConfirmationInput): Promise<boolean>
   /** 当前权限模式；真实控制器（PermissionManager）始终提供。缺失时按旧模式语义处理。 */
   getMode?(): PermissionMode
-  onModeChanged?(listener: () => void): () => void
   cancelForRun?(conversationId: string, runId: string): void
 }
 
@@ -64,6 +64,7 @@ export interface ToolAuthorizationResult {
 }
 
 export interface RemoteToolAuthorizationInput {
+  permissionMode?: PermissionMode
   toolName: string
   params: Record<string, unknown>
   workspacePath: string
@@ -79,6 +80,7 @@ export interface RemoteToolAuthorizationPlan {
 }
 
 export interface RemoteTurnRequest {
+  permissionMode?: PermissionMode
   operation: { workspacePath: string } & (
     | { toolName: 'Bash'; params: Record<string, unknown> }
     | ReturnType<typeof import('./codex-approval').codexPatch>
@@ -180,7 +182,7 @@ export class AgentToolAuthorizationBroker {
   constructor(private readonly permissionController: ToolPermissionController) {}
   private async confirm(
     input: ToolConfirmationInput,
-    automatic = this.currentMode() === 'auto',
+    automatic = this.currentMode(input) === 'auto',
     humanOnly = false,
     signal?: AbortSignal,
     messages?: string[],
@@ -190,7 +192,7 @@ export class AgentToolAuthorizationBroker {
     if (input.conversationId?.startsWith('internal-ai-review-'))
       return { behavior: 'deny', reason: '审核会话不可请求确认' }
     if (workspaceCommand) return this.confirmWorkspaceCommand(input, signal)
-    if (this.currentMode() === 'full') {
+    if (this.currentMode(input) === 'full') {
       return humanOnly
         ? { behavior: 'deny', reason: input.reason ?? '此操作需要本人完成，完全访问下不弹出审批' }
         : allow
@@ -219,7 +221,7 @@ export class AgentToolAuthorizationBroker {
       confirmationGranted: true,
       reason,
     })
-    const mode = this.currentMode()
+    const mode = this.currentMode(input)
     let review = ''
     if (mode === 'auto' && !manual) {
       const row = await this.permissionController.reviews?.review(
@@ -234,7 +236,7 @@ export class AgentToolAuthorizationBroker {
         },
         signal,
       )
-      if (signal?.aborted || mode !== this.currentMode())
+      if (signal?.aborted || mode !== this.currentMode(input))
         return deny('REQUEST_EXPIRED 审核已取消或权限发生变化，请重新申请')
       if (row?.decision === 'allow') return allow('AI_ALLOWED 独立审核已批准')
       const reason = sanitizeDiagnosticText(row?.reason ?? '审核服务不可用', 240)
@@ -251,7 +253,7 @@ export class AgentToolAuthorizationBroker {
     if (!summary)
       return deny(review + ' CARD_UNSAFE 操作过长或含敏感信息，请移除敏感参数或拆分后重新申请')
     if (review) summary.push({ label: '审核', value: review })
-    if (signal?.aborted || mode !== this.currentMode())
+    if (signal?.aborted || mode !== this.currentMode(input))
       return deny('REQUEST_EXPIRED 运行已停止或权限已变更')
     const decision = await this.permissionController.requestCommandDecision?.(
       {
@@ -270,7 +272,7 @@ export class AgentToolAuthorizationBroker {
       !control
     if (signal?.aborted || decision === 'cancelled')
       return deny(prefix + 'RUN_CANCELLED 运行已取消')
-    if (mode !== this.currentMode() || decision === 'mode-changed')
+    if (mode !== this.currentMode(input) || decision === 'mode-changed')
       return deny(prefix + 'MODE_CHANGED 权限模式已切换，本次操作未执行')
     if (decision === 'approved') return allow(prefix + 'USER_ALLOWED_ONCE 本人允许一次')
     if (decision === 'denied')
@@ -295,14 +297,14 @@ export class AgentToolAuthorizationBroker {
   }
 
   /** 当前权限模式；控制器未提供时按旧三模式语义处理。 */
-  private currentMode(): PermissionMode | undefined {
-    return this.permissionController.getMode?.()
+  private currentMode(source: { permissionMode?: PermissionMode }): PermissionMode | undefined {
+    return source.permissionMode ?? this.permissionController.getMode?.()
   }
 
   /** ADR 0062. Restricted task runs never inherit the interactive user's file grant. */
   hasFullLocalAccess(context: ToolExecutionContext): boolean {
     return (
-      this.currentMode() === 'full' &&
+      this.currentMode(context) === 'full' &&
       (context.agentBackend === 'codex' ||
         context.agentBackend === 'claude-code' ||
         context.agentBackend === 'opencode') &&
@@ -319,7 +321,7 @@ export class AgentToolAuthorizationBroker {
   planRemoteTool(request: RemoteToolAuthorizationInput): RemoteToolAuthorizationPlan {
     const humanExclusiveReason = humanExclusiveReasonFor(request.toolName)
     if (humanExclusiveReason) return { behavior: 'deny', reason: humanExclusiveReason }
-    if (this.currentMode() === 'full') return { behavior: 'allow' }
+    if (this.currentMode(request) === 'full') return { behavior: 'allow' }
     const guard = remoteToolConfirmationReason(request)
     if (guard) return { behavior: 'confirm', reason: guard }
     const annotations = sdkToolAnnotations(
@@ -331,6 +333,7 @@ export class AgentToolAuthorizationBroker {
       return { behavior: 'confirm', reason: '远程工具尚未登记安全分类，需要本次确认' }
     if (request.toolName === 'WebFetch') return { behavior: 'allow' }
     const plan = this.planConfirmation({
+      permissionMode: request.permissionMode,
       toolName: request.toolName,
       params: request.params,
       annotations,
@@ -346,7 +349,7 @@ export class AgentToolAuthorizationBroker {
   async authorizeRemoteTurn(input: RemoteTurnRequest): Promise<RemoteToolAuthorizationPlan> {
     const { operation, signal, messages, conversationId, runId } = input
     const { toolName, params, workspacePath } = operation
-    if (this.currentMode() === 'full') return { behavior: 'allow' }
+    if (this.currentMode(input) === 'full') return { behavior: 'allow' }
     const guard = remoteToolConfirmationReason({ toolName, params, workspacePath })
     if (guard) return { behavior: 'confirm', reason: guard }
     const deletion = deleteKillReasonFor(toolName, params)
@@ -357,14 +360,18 @@ export class AgentToolAuthorizationBroker {
           ? 'destructive'
           : 'write'
     const plan = this.planConfirmation({
+      permissionMode: input.permissionMode,
       toolName,
       params,
       annotations: sdkToolAnnotations(toolName, deletion) ?? annotationsForRiskLevel(risk),
-      executionPolicy: toolName === 'Codex 文件修改' ? this.classifiedPolicy(risk, deletion) : null,
+      executionPolicy:
+        toolName === 'Codex 文件修改'
+          ? this.classifiedPolicy(risk, deletion, undefined, input.permissionMode)
+          : null,
       useRememberedDecision: false,
     })
     if (plan.allowed) return { behavior: 'allow' }
-    if (this.currentMode() !== 'auto') return { behavior: 'confirm', reason: plan.reason }
+    if (this.currentMode(input) !== 'auto') return { behavior: 'confirm', reason: plan.reason }
     if (!messages.length || signal.aborted)
       return { behavior: 'deny', reason: '审核缺少本轮用户指令或已取消' }
     const decision = await this.confirm(
@@ -372,6 +379,7 @@ export class AgentToolAuthorizationBroker {
         toolName,
         params,
         workspaceRoot: workspacePath,
+        permissionMode: input.permissionMode,
         conversationId,
         runId,
         riskLevel: plan.riskLevel,
@@ -444,6 +452,7 @@ export class AgentToolAuthorizationBroker {
     const { context, toolName, params, annotations, executionPolicy } = request
     if (!annotations) return this.authorizeUnavailableTool(toolName)
     const plan = this.planConfirmation({
+      permissionMode: context.permissionMode,
       toolName,
       params,
       annotations,
@@ -459,7 +468,7 @@ export class AgentToolAuthorizationBroker {
       workspace?.kind === 'local' &&
       workspace.machineAccess?.automaticProject &&
       !executionPolicy?.humanOnly &&
-      this.currentMode() === 'auto'
+      this.currentMode(context) === 'auto'
     ) {
       const risk = await automaticAccessRisk(
         toolName,
@@ -467,13 +476,14 @@ export class AgentToolAuthorizationBroker {
         workspace.rootPath,
         workspace.machineAccess,
       )
-      if (context.abortSignal?.aborted || this.currentMode() !== 'auto')
+      if (context.abortSignal?.aborted || this.currentMode(context) !== 'auto')
         return { behavior: 'deny', reason: '本轮已取消或权限已变更' }
       if (risk?.decision === 'deny') return { behavior: 'deny', reason: risk.reason }
       if (risk || (!plan.allowed && toolName === 'Bash')) {
         const reason = risk?.reason ?? plan.reason
         return this.confirmWorkspaceCommand(
           {
+            permissionMode: context.permissionMode,
             conversationId: context.conversationId,
             runId: context.agentRunId ?? undefined,
             toolName,
@@ -493,6 +503,7 @@ export class AgentToolAuthorizationBroker {
     if (plan.allowed) return { behavior: 'allow' }
     const outcome = await this.confirm(
       {
+        permissionMode: request.context.permissionMode,
         conversationId: request.context.conversationId,
         runId: request.context.agentRunId ?? undefined,
         toolName: request.toolName,
@@ -588,7 +599,7 @@ export class AgentToolAuthorizationBroker {
       // deletion/script floors for commands. Confirmations a tool declares for its own
       // external effect (for example a site submission) still apply, as do the ADR 0041
       // hard floors handled above and in ownerToolPlan.
-      const mode = this.currentMode()
+      const mode = this.currentMode(context)
       const command = toolName === 'Bash' || toolName === 'owner_command'
       const fullAccess = authority.level === 'full' && !authority.memoryOnly
       const workerAuto =
@@ -608,6 +619,7 @@ export class AgentToolAuthorizationBroker {
         const tainted = !!afterExternalRead()
         const outcome = await this.confirm(
           {
+            permissionMode: context.permissionMode,
             conversationId: context.conversationId,
             runId: context.agentRunId ?? undefined,
             workspaceRoot: authority.cwd,
@@ -692,8 +704,9 @@ export class AgentToolAuthorizationBroker {
     riskLevel: ClassifiedToolAuthorizationRequest['riskLevel'],
     deleteKillReason: string | null,
     reason?: string,
+    permissionMode?: PermissionMode,
   ): ToolExecutionPolicy {
-    const mode = this.currentMode()
+    const mode = permissionMode ?? this.permissionController.getMode?.()
     return {
       riskLevel,
       requireConfirmation:
@@ -717,6 +730,7 @@ export class AgentToolAuthorizationBroker {
         riskLevel,
         deleteKillReasonFor(toolName, params),
         reason,
+        context.permissionMode,
       ),
     })
   }
@@ -728,7 +742,7 @@ export class AgentToolAuthorizationBroker {
     const cacheKey = [
       request.context.conversationId ?? '',
       request.context.agentRunId ?? '',
-      this.currentMode() ?? '',
+      this.currentMode(request.context) ?? '',
       request.toolName,
       request.authorizationId,
       request.context.nativeMcp ? 'native-mcp' : '',
@@ -790,6 +804,7 @@ export class AgentToolAuthorizationBroker {
         return { behavior: 'deny', reason: '本轮未授权此外部 MCP 工具' }
       return this.confirm(
         {
+          permissionMode: context.permissionMode,
           conversationId: context.conversationId,
           runId: context.agentRunId,
           toolName,
@@ -845,6 +860,7 @@ export class AgentToolAuthorizationBroker {
     for (const affair of affairs) {
       const outcome = await this.confirm(
         {
+          permissionMode: context.permissionMode,
           conversationId: context.conversationId,
           runId: context.agentRunId ?? undefined,
           toolName,
@@ -883,6 +899,7 @@ export class AgentToolAuthorizationBroker {
    *   不可被任务预授权（authorizationSatisfied）豁免。
    */
   private planConfirmation(input: {
+    permissionMode?: PermissionMode
     toolName: string
     params: Record<string, unknown>
     annotations: ToolAnnotations
@@ -906,6 +923,7 @@ export class AgentToolAuthorizationBroker {
       input.toolName,
       input.annotations,
       {
+        permissionMode: input.permissionMode,
         useRememberedDecision: input.useRememberedDecision,
       },
     )

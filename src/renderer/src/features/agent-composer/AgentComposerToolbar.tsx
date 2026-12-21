@@ -302,6 +302,7 @@ export interface AgentComposerToolbarProps {
   roles?: AgentRoleSummary[]
   onRoleChange?: (role: AgentRoleSummary) => void
   permissionMode?: PermissionMode
+  activePermissionMode?: PermissionMode
   permissionDisabledReason?: string
   machineAccess?: MachineAccessControl
   runtime: RuntimeOptions
@@ -346,6 +347,7 @@ export function AgentComposerToolbarView({
   roles = [],
   onRoleChange,
   permissionMode,
+  activePermissionMode,
   machineAccess,
   loading,
   contextUsage = null,
@@ -436,7 +438,9 @@ export function AgentComposerToolbarView({
       compact={compact}
       mode={permissionMode}
       machineAccess={machineAccess}
-      disabled={Boolean((loading && onPermissionModeChange) || permissionDisabledReason)}
+      running={loading || !!activePermissionMode}
+      activeMode={activePermissionMode}
+      disabled={Boolean(permissionDisabledReason)}
       disabledReason={permissionDisabledReason}
       onChange={onPermissionModeChange}
       open={openMenu === 'permission'}

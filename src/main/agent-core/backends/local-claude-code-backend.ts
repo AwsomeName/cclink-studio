@@ -737,6 +737,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       workspaceKey,
       trustedWorkspace: createTrustedWorkspaceContext(options, workspacePath, workspaceKey),
       agentRunId: options?.runId ?? null,
+      permissionMode: options?.permissionMode,
       ownerAllowedTools: options?.ownerSession?.affairId
         ? (options.allowedTools?.map((name) => name.replace(/^mcp__cclink_studio__/, '')) ?? [])
         : undefined,
