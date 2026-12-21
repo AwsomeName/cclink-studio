@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useCommandStore } from '../../stores/command-store'
 import { useContextMenuStore } from './context-menu-store'
 import { useContextActionDiagnosticsStore } from './context-action-diagnostics'
@@ -28,6 +29,35 @@ beforeEach(() => {
 })
 
 describe('context command execution', () => {
+  it('rejects a palette or menu captured before A → B → A', async () => {
+    const commands = useCommandStore.getState()
+    const action = vi.fn()
+    commands.registerCommand({ id: 'test.late', label: 'test', action })
+    commands.togglePalette()
+    useContextMenuStore.getState().show({
+      x: 0,
+      y: 0,
+      target: { kind: 'setting', settingKey: 'test', label: 'test', modified: false },
+    })
+    const palette = useCommandStore.getState().paletteTarget
+    const menu = useContextMenuStore.getState().workspaceTarget
+    const workspace = useWorkspaceStore.getState()
+    useWorkspaceStore.setState({ generation: workspace.generation + 2 })
+    try {
+      for (const [source, workspaceTarget] of [
+        ['palette', palette],
+        ['context-menu', menu],
+      ] as const) {
+        expect(
+          await commands.executeCommand('test.late', { source, workspaceTarget }),
+        ).toMatchObject({ reason: 'stale-target' })
+      }
+      expect(action).not.toHaveBeenCalled()
+    } finally {
+      commands.closePalette()
+      useWorkspaceStore.setState(workspace)
+    }
+  })
   it('passes the structured target and input through the central executor', async () => {
     const action = vi.fn()
     useCommandStore.getState().registerCommand({

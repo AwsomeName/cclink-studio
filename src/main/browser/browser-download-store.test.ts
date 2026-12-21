@@ -3,7 +3,18 @@ import type { Page } from 'playwright-core'
 import { PlaywrightBridge } from '../playwright/playwright-bridge'
 import { PlaywrightViewConnection } from '../playwright/playwright-view-connection'
 import { executePlaywrightAction } from '../playwright/playwright-actions'
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  symlink,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -46,7 +57,7 @@ function createStore(getWorkspace = (_key: string | null): string | null => work
 
 beforeEach(async () => {
   tempDir = await mkdtemp(join(tmpdir(), 'cclink-studio-download-store-'))
-  workspaceDir = join(tempDir, 'workspace')
+  workspaceDir = join(await realpath(tempDir), 'workspace')
   electronMocks.paths.userData = join(tempDir, 'user-data')
   electronMocks.paths.downloads = join(tempDir, 'downloads')
   electronMocks.openPath.mockResolvedValue('')
@@ -171,7 +182,36 @@ describe('BrowserDownloadStore', () => {
     expect(targetPath).toBe(join(electronMocks.paths.downloads, 'file.pdf'))
   })
 
+  it.each(['replacement', 'symlink'])(
+    'keeps temporary bytes for explicit save on %s',
+    async (fault) => {
+      await mkdir(workspaceDir)
+      const { store } = createStore()
+      await store.load()
+      const { targetPath } = store.startDownloadNow({
+        ...agentDownload,
+        workspaceKey: workspaceDir,
+      })
+      await writeFile(targetPath, 'keep')
+      store.completeDownload(agentDownload.id, targetPath)
+      const other = workspaceDir + '-other'
+      if (fault === 'replacement') {
+        await rename(workspaceDir, other)
+        await mkdir(workspaceDir)
+      } else {
+        await mkdir(other)
+        await symlink(other, join(workspaceDir, '.cclink-studio'))
+      }
+      await expect(store.keepDownloadToWorkspace(agentDownload.id)).rejects.toThrow('另存为')
+      expect(await readFile(targetPath, 'utf8')).toBe('keep')
+      await expect(stat(join(other, 'downloads'))).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(stat(join(workspaceDir, '.cclink-studio', 'downloads'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      })
+    },
+  )
   it('keeps temporary agent downloads inside the workspace .cclink-studio folder', async () => {
+    await mkdir(workspaceDir)
     const { store } = createStore()
     await store.load()
     const { targetPath } = await store.startDownload({

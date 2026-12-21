@@ -1,6 +1,7 @@
 import type { TerminalSubmitCommandInput, TerminalSubmitCommandResult } from '@shared/ipc/terminal'
 import type { TerminalCommandActor, TerminalTabRef } from '@shared/terminal'
 import { workspaceRefKey } from '../../../shared/workspace-ref'
+import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from '../stores/workspace-store'
 import { recordTerminalLifecycleEvent } from './terminal-lifecycle'
 
 export interface TerminalCommandSubmitResult {
@@ -29,12 +30,15 @@ export async function submitTerminalCommand(
     workspaceKey: workspaceRefKey(terminal.runtime.workspaceRef),
   }
 
+  const target = captureActiveWorkspaceTarget()
   const first = await window.cclinkStudio.terminal.submitCommand(input)
   if (!isSessionMissing(first)) {
     return { result: first, retriedAfterRegister: false }
   }
 
+  if (!isWorkspaceTargetCurrent(target)) return rejected('项目已切换，请重新确认命令')
   await recordTerminalLifecycleEvent(terminal, 'created', 'Terminal Tab 已重新登记')
+  if (!isWorkspaceTargetCurrent(target)) return rejected('项目已切换，请重新确认命令')
   return {
     result: await window.cclinkStudio.terminal.submitCommand(input),
     retriedAfterRegister: true,

@@ -1,7 +1,11 @@
+// Input to an already-bound live session must stay synchronous and ordered.
+// Launch and durable operations also revalidate the directory on disk.
+type ForegroundScope = 'workspace' | 'local-root' | 'session'
+
 export interface IpcInvokeDefinition<Args extends unknown[], Result> {
   readonly channel: string
   /** Only renderer IPC carries this precondition. In-process jobs use their own authorization. */
-  readonly foreground?: 'workspace' | 'local-root'
+  readonly foreground?: ForegroundScope
   readonly args?: Args
   readonly result?: Result
 }
@@ -16,7 +20,7 @@ export interface IpcInvokeContract<Args extends unknown[], Result> extends IpcIn
 
 export function defineIpcCall<Args extends unknown[], Result>(
   channel: string,
-  foreground?: 'workspace' | 'local-root',
+  foreground?: ForegroundScope,
 ): IpcInvokeDefinition<Args, Result> {
   return foreground ? { channel, foreground } : { channel }
 }

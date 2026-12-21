@@ -1,3 +1,4 @@
+import { sessionKey, matchesSession } from './codexhost-session-key'
 import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -164,12 +165,17 @@ export class CodexHostThreadDirectory {
     return this.snapshot(entry)
   }
 
-  get(id: string): CodexHostSessionSummary | null {
-    for (const entry of this.workspaces.values()) {
-      const row = entry.rows.get(id)
-      if (row) return row.session
-    }
-    return null
+  matches(id: string) {
+    const matches: CodexHostSessionSummary[] = []
+    for (const entry of this.workspaces.values())
+      for (const { session } of entry.rows.values())
+        if (matchesSession(session, id)) matches.push(session)
+    return matches
+  }
+
+  get(id: string) {
+    const rows = this.matches(id)
+    return rows.length === 1 ? rows[0]! : null
   }
 
   machineOf(id: string): string | null {
@@ -187,7 +193,9 @@ export class CodexHostThreadDirectory {
   }
 
   forget(id: string): void {
-    for (const entry of this.workspaces.values()) entry.rows.delete(id)
+    for (const entry of this.workspaces.values())
+      for (const [raw, { session }] of entry.rows)
+        if (sessionKey(session) === id) entry.rows.delete(raw)
     this.persist()
   }
 
@@ -197,7 +205,7 @@ export class CodexHostThreadDirectory {
     const ids: string[] = []
     for (const [key, entry] of this.workspaces) {
       if (entry.machineId !== machineId) continue
-      ids.push(...entry.rows.keys())
+      ids.push(...[...entry.rows.values()].map((row) => sessionKey(row.session)))
       this.workspaces.delete(key)
     }
     this.persist()
@@ -390,7 +398,7 @@ export class CodexHostThreadDirectory {
       if (!cwd || !text(thread['id']) || !isUserThread(thread)) return false
       return normalizeCwd(cwd) === root || entry.hostFilters === true
     })
-    await this.readHarnesses(client, threads)
+    await this.readHarnesses(entry, client, threads)
     const rows = new Map<string, Row>()
     for (const thread of threads) {
       entry.cwds.add(normalizeCwd(text(thread['cwd'])!))
@@ -414,13 +422,19 @@ export class CodexHostThreadDirectory {
 
   /** List rows of external AIs do not say which one runs them. */
   private async readHarnesses(
+    entry: WorkspaceThreads,
     client: CodexHostClient,
     threads: Record<string, unknown>[],
   ): Promise<void> {
     const threadIds = threads
       .filter((thread) => thread['modelProvider'] === 'codexhost')
       .map((thread) => text(thread['id'])!)
-      .filter((id) => !this.harnesses.has(id))
+      .filter(
+        (id) =>
+          !this.harnesses.has(
+            sessionKey({ id, machineId: entry.machineId, workspacePath: entry.path }),
+          ),
+      )
     if (!threadIds.length) return
     const owners = await client
       .call('codexhost/thread/ownership/list', { threadIds })
@@ -429,7 +443,11 @@ export class CodexHostThreadDirectory {
     for (const owner of Array.isArray(owners) ? owners.map(record) : []) {
       const id = text(owner['threadId'])
       const harness = text(owner['harnessId'])
-      if (id && harness && HARNESS_ID_PATTERN.test(harness)) this.harnesses.set(id, harness)
+      if (id && harness && HARNESS_ID_PATTERN.test(harness))
+        this.harnesses.set(
+          sessionKey({ id, machineId: entry.machineId, workspacePath: entry.path }),
+          harness,
+        )
     }
   }
 
@@ -439,7 +457,11 @@ export class CodexHostThreadDirectory {
   ): CodexHostSessionSummary {
     const id = text(thread['id'])!
     const external = thread['modelProvider'] === 'codexhost'
-    const harness = external ? (this.harnesses.get(id) ?? 'external') : 'codex'
+    const harness = external
+      ? (this.harnesses.get(
+          sessionKey({ id, machineId: entry.machineId, workspacePath: entry.path }),
+        ) ?? 'external')
+      : 'codex'
     const preview = firstLine(userRequest(text(thread['preview']) ?? ''))
     return {
       id,

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { realpath, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +15,7 @@ const AFFAIR = '8b30a1e2-1f6b-4c1a-9a51-6f3f2a0c9d11'
 function affair(execution: Record<string, unknown>, extra: Record<string, unknown> = {}) {
   return {
     id: AFFAIR,
+    workspaceRef: { kind: 'local', path: profile.path },
     attempts: [],
     articlePublishing: {
       checkpoints: [
@@ -69,7 +70,7 @@ describe('PublishingTaskFollower', () => {
     files.withAccess({ trustedWorkspace: { kind: 'local', rootPath: root } }, operation)
 
   beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), 'studio-publishing-follow-'))
+    root = await realpath(await mkdtemp(join(tmpdir(), 'studio-publishing-follow-')))
     profile.path = root
     files = new FileService({ getActiveWorkspace: () => root })
     tasks = new WorkTaskService(files)
@@ -118,13 +119,16 @@ describe('PublishingTaskFollower', () => {
         resources: [{ path: '文章.md', access: 'read' }],
       }),
     )
-    await binding.bindAffair(task, root, AFFAIR)
     let current = affair({ status: 'running', currentStepId: 'save-draft' })
     const follower = new PublishingTaskFollower({
       service: tasks,
       binding,
       getAffair: () => current,
     })
+    await expect(follower.bindAffair(task, root + '/other', AFFAIR)).rejects.toThrow('不属于')
+    await follower.bindAffair(task, root, AFFAIR)
+    await expect(follower.getAffair(task, root + '/other')).rejects.toThrow('来源')
+    expect(await follower.getAffair(task, root)).toBe(AFFAIR)
     await follower.affairChanged(AFFAIR)
     let read = await access(() => tasks.read(task.path, root))
     expect(read.document?.properties.status).toBe('running')

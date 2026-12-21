@@ -1,3 +1,4 @@
+import { workspaceRestoreBlocked } from './workspace-state'
 import type {
   WorkbenchBrowserBookmark,
   WorkbenchBrowserBookmarkSnapshot,
@@ -38,6 +39,8 @@ export function syncWorkbenchBrowserState(input: BrowserSyncInput): void {
 
 export function syncWorkbenchBrowserStateNow(input: BrowserSyncInput): Promise<void> {
   if (!window.cclinkStudio?.workbenchTabs) return Promise.resolve()
+  if (workspaceRestoreBlocked(input.workspaceKey, input.ownerKey))
+    return Promise.reject(Error('原工作台状态未恢复，暂停写回'))
   const normalized = normalize<BrowserSyncInput>(input)
   return enqueue(browserQueues, normalized, drainBrowserQueue)
 }
@@ -48,6 +51,8 @@ export function syncWorkbenchBookmarks(input: BookmarkSyncInput): void {
 
 export function syncWorkbenchBookmarksNow(input: BookmarkSyncInput): Promise<void> {
   if (!window.cclinkStudio?.workbenchTabs) return Promise.resolve()
+  if (workspaceRestoreBlocked(input.workspaceKey, input.ownerKey))
+    return Promise.reject(Error('原工作台状态未恢复，暂停写回'))
   const normalized = normalize<BookmarkSyncInput>(input)
   return enqueue(bookmarkQueues, normalized, drainBookmarkQueue)
 }

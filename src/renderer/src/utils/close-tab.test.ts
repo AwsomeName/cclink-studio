@@ -766,3 +766,26 @@ it('keeps an independent legacy application tab when the user returns to a dirty
     useCustomNavigation.setState({ current: undefined })
   }
 })
+
+it('does not apply an earlier discard decision to a restored tab with the same id', async () => {
+  const store = useWorkspaceStore.getState()
+  const a = { kind: 'local' as const, path: '/a' }
+  store.commitActiveWorkspace(a)
+  const tab = {
+    type: 'scheduled-task' as const,
+    id: 'same',
+    icon: 'T',
+    title: 'A',
+    dirty: true,
+    workspaceRef: a,
+  }
+  useTabStore.setState({ tabs: [tab], activeTabId: tab.id })
+  vi.mocked(window.cclinkStudio.dialog.showMessageBox).mockImplementationOnce(async () => {
+    store.commitActiveWorkspace({ kind: 'local', path: '/b' })
+    store.commitActiveWorkspace(a)
+    useTabStore.setState({ tabs: [{ ...tab, title: 'new' }] })
+    return { response: 0, checkboxChecked: false }
+  })
+  expect(await closeTabWithDraftPolicy(tab.id)).toBe(false)
+  expect(useTabStore.getState().tabs[0]?.title).toBe('new')
+})

@@ -40,7 +40,7 @@ function snapshot(
   return {
     version: 1,
     workspaceId: workspaceKey ?? 'global',
-    ownerKey: null,
+    ownerKey: 'local:owner-1',
     workspaceKey,
     workspacePath: workspaceKey,
     sections,
@@ -456,6 +456,52 @@ describe('fs-store workspace switching', () => {
     expect(window.cclinkStudio.fs.rename).toHaveBeenCalledWith(path, `${workspacePath}/renamed.md`)
     expect(window.cclinkStudio.fs.relocateMarkdownDocument).not.toHaveBeenCalled()
   })
+
+  it.each(['switch', 'return', 'owner', 'owner-return'])(
+    'ignores stale tree operations after %s',
+    async (change) => {
+      const root = '/project'
+      const activate = (path: string) =>
+        useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path })
+      activate(root)
+      const ready = deferred<void>()
+      const fs = window.cclinkStudio.fs
+      vi.mocked(fs.createFile).mockReturnValueOnce(ready.promise)
+      vi.mocked(fs.readDir).mockImplementationOnce(async () => {
+        await ready.promise
+        return [{ type: 'file', path: root + '/old', name: 'old', size: 1, modifiedAt: 1 }]
+      })
+      vi.mocked(fs.copyEntry).mockImplementationOnce(async () => {
+        await ready.promise
+        return { sourcePath: root + '/old', destinationPath: root + '/copy' }
+      })
+      useFsStore.setState({
+        workspacePath: root,
+        newFolderParent: root,
+        clipboardEntry: { workspacePath: root, path: root + '/old', name: 'old', fileType: 'file' },
+      })
+      const tree = useFsStore.getState()
+      const pending = [
+        tree.refreshDir(root),
+        tree.confirmNewFile('new'),
+        tree.pasteClipboardEntry(root, 'directory'),
+      ]
+      if (change.startsWith('owner')) {
+        setWorkspaceStateOwnerKey('other')
+        if (change === 'owner-return') setWorkspaceStateOwnerKey('local:owner-1')
+      } else {
+        activate('/next')
+        if (change === 'return') activate(root)
+      }
+      const path = change === 'switch' ? '/next' : root
+      useFsStore.setState({ workspacePath: path, selectedPath: path + '/keep', tree: [] })
+      ready.resolve()
+      expect(await Promise.all(pending)).toEqual([false, undefined, null])
+      expect(useFsStore.getState()).toMatchObject({ selectedPath: path + '/keep', tree: [] })
+      expect(window.cclinkStudio.workspaceState.setSection).not.toHaveBeenCalled()
+      expect(fs.readDir).toHaveBeenCalledTimes(1)
+    },
+  )
 
   it('creates a new file through the exclusive create API', async () => {
     useFsStore.setState({

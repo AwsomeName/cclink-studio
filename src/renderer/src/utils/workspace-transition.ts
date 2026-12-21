@@ -1,3 +1,9 @@
+import { prepareWorkspaceRestore, scopeFileTree, validateRestoreSource } from './workspace-restore'
+import { isDetachedFromMain, useWorkbenchWindowStore } from '../stores/workbench-window-store'
+import {
+  conversationWorkspaceKey,
+  isInitialSeedConversation,
+} from '../features/agent-conversations/conversation-workspace-state'
 import { protectManagedDrafts } from '../features/personal-app/protect-managed-drafts'
 import { useCustomNavigation } from '../features/personal-app/custom-navigation'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
@@ -15,11 +21,13 @@ import {
   flushPendingWorkspaceSectionWrites,
   getWorkspaceStateKey,
   getWorkspaceStateOwnerKey,
+  setWorkspaceRestoreBlocked,
 } from './workspace-state'
 import {
   applyTerminalRuntimeStatuses,
   hydrateRuntimeSections,
   persistRuntimeSections,
+  waitForOptionalRuntime,
   readTerminalRuntimeStatuses,
   reconcileAgentRuntimeStatuses,
 } from './workspace-runtime'
@@ -57,6 +65,7 @@ export interface WorkspaceRuntimeTransition {
   key: string | null
   snapshot: WorkspaceStateSnapshot | null
   generation: number
+  ownerKey?: string | null
   backgroundRevision?: number
   outgoingOwnership: WorkspaceRuntimeResourceOwnership
 }
@@ -75,33 +84,6 @@ let workspaceTransitionGeneration = 0
 // Preparation can be superseded. Once sent, a commit must finish projecting
 // before any new preparation samples the outgoing workspace.
 let committing: Promise<void> | undefined
-const OPTIONAL_RUNTIME_RECONCILIATION_TIMEOUT_MS = 1_500
-
-async function waitForOptionalRuntime<T>(
-  label: 'Browser' | 'Terminal',
-  operation: Promise<T>,
-): Promise<T | null> {
-  let timeout: ReturnType<typeof setTimeout> | null = null
-  let timedOut = false
-  try {
-    const result = await Promise.race([
-      operation,
-      new Promise<null>((resolve) => {
-        timeout = setTimeout(() => {
-          timedOut = true
-          resolve(null)
-        }, OPTIONAL_RUNTIME_RECONCILIATION_TIMEOUT_MS)
-      }),
-    ])
-    if (timedOut) {
-      console.warn(`[WorkspaceTransition] ${label} runtime reconciliation timed out`)
-    }
-    return result
-  } finally {
-    if (timeout) clearTimeout(timeout)
-  }
-}
-
 export function beginWorkspaceRuntimeTransition(): number {
   cancelActivePanelResize()
   workspaceTransitionGeneration += 1
@@ -267,7 +249,11 @@ export async function prepareWorkspaceRuntimeTransition(
     readWorkspaceForSwitch(key, ownerKey),
   )
 
-  return { ref, key, snapshot, generation, outgoingOwnership, backgroundRevision }
+  validateRestoreSource(snapshot, ref, ownerKey)
+  if (ownerKey !== getWorkspaceStateOwnerKey()) throw Error('工作空间所有者已切换')
+  if (snapshot.sections.fileTree)
+    snapshot.sections.fileTree = scopeFileTree(snapshot.sections.fileTree, ref)
+  return { ref, key, snapshot, generation, outgoingOwnership, backgroundRevision, ownerKey }
 }
 
 export async function applyWorkspaceRuntimeTransition(
@@ -346,7 +332,42 @@ export async function applyWorkspaceRuntimeTransition(
     if (useCustomNavigation.getState().current !== space) throw Error('空间表单已变化，请重试')
   }
   if (!isWorkspaceRuntimeTransitionCurrent(transition.generation) || committing) return false
-  const expected = captureActiveWorkspaceTarget()
+  // Check before publishing the new activation, while the outgoing view is
+  // still usable. Legacy default ids are scoped just as they are on restore.
+  if (transition.ownerKey !== undefined && transition.ownerKey !== getWorkspaceStateOwnerKey())
+    throw Error('工作空间所有者已切换')
+  const plan = prepareWorkspaceRestore(transition.snapshot, transition.ref, transition.ownerKey)
+  const placements = useWorkbenchWindowStore.getState().placements
+  const incomingIds = new Set(
+    (plan.tabs as { tabs?: Array<{ id: string }> }).tabs?.map((tab) => tab.id),
+  )
+  for (const tab of useTabStore.getState().tabs) {
+    if (!incomingIds.has(tab.id)) continue
+    if (
+      tab.tabScope !== undefined ||
+      (isDetachedFromMain(placements[tab.id]) &&
+        (!tab.workspaceRef ||
+          !sameWorkspaceIdentity(tab.workspaceRef, transition.ref) ||
+          placements[tab.id]?.workspaceKey !== transition.key))
+    )
+      throw Error('目标标签与其他窗口的页面冲突，已保留原窗口')
+  }
+  const committingConversationIds = new Set(plan.agent.conversationIdMap.values())
+  if (committingConversationIds.size) {
+    const live = useAgentStore.getState().conversations
+    for (const id of committingConversationIds) {
+      const old = live[id]
+      if (
+        old &&
+        !isInitialSeedConversation(old) &&
+        conversationWorkspaceKey(old) !== transition.key
+      )
+        throw Error('会话编号与其他工作空间冲突，已保留原记录')
+    }
+  }
+  // UI selection metadata never crosses the strict activation IPC boundary.
+  const source = captureActiveWorkspaceTarget()
+  const expected = { ref: source.ref, generation: source.generation }
   const requestId = crypto.randomUUID()
   const { ref } = transition
   const api = window.cclinkStudio.workspaceState
@@ -356,7 +377,7 @@ export async function applyWorkspaceRuntimeTransition(
   })
   const root = typeof document !== 'undefined' ? document.body : null
   const inert = root?.inert
-  useWorkspaceStore.setState({ committing: true })
+  useWorkspaceStore.setState({ committing: true, committingConversationIds })
   if (root) root.inert = true
   try {
     let result
@@ -415,13 +436,26 @@ export async function applyWorkspaceRuntimeTransition(
 
     void waitForOptionalRuntime(
       'Browser',
-      bindBrowserRuntimeToWorkspace(transition.key, transition.snapshot, generation),
+      bindBrowserRuntimeToWorkspace(
+        transition.key,
+        transition.snapshot ? { ...transition.snapshot, sections: { tabs: plan.tabs } } : null,
+        generation,
+      ),
     )
     if (options.hydrate !== false) {
-      hydrateRuntimeSections(transition.snapshot, transition.ref, {
-        restoreLayout,
-        restoreDrafts: restoreLayout,
-      })
+      const owner = transition.ownerKey ?? getWorkspaceStateOwnerKey()
+      try {
+        hydrateRuntimeSections(transition.snapshot, transition.ref, {
+          plan,
+          restoreLayout,
+          restoreDrafts: restoreLayout,
+        })
+        setWorkspaceRestoreBlocked(transition.key, owner, false)
+      } catch (error) {
+        setWorkspaceRestoreBlocked(transition.key, owner, true)
+        useToastStore.getState().show('项目已切换，原工作台状态未能恢复，已暂停写回', 'error')
+        throw error
+      }
       if (terminalSessions) {
         traceSwitchSyncStep('恢复终端状态', () =>
           applyTerminalRuntimeStatuses(terminalSessions, transition.key),
@@ -450,7 +484,7 @@ export async function applyWorkspaceRuntimeTransition(
     return true
   } finally {
     if (root) root.inert = inert ?? false
-    useWorkspaceStore.setState({ committing: false })
+    useWorkspaceStore.setState({ committing: false, committingConversationIds: undefined })
     committing = undefined
     release()
   }

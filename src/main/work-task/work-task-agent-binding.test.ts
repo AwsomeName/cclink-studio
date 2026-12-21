@@ -1,4 +1,13 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  realpath,
+  copyFile,
+  rename,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,7 +28,7 @@ describe('WorkTaskAgentBinding', () => {
     files.withAccess({ trustedWorkspace: { kind: 'local', rootPath: root } }, operation)
 
   beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), 'studio-work-binding-'))
+    root = await realpath(await mkdtemp(join(tmpdir(), 'studio-work-binding-')))
     profile.path = root
     files = new FileService({ getActiveWorkspace: () => root })
     tasks = new WorkTaskService(files, () => new Date('2026-11-30T16:20:00'))
@@ -47,6 +56,111 @@ describe('WorkTaskAgentBinding', () => {
         ],
       }),
     )
+
+  it('never completes a run in a replacement directory even with identical task and conversation ids', async () => {
+    const original = await createTask()
+    const other = join(root, 'project')
+    const path = join(other, 'copy.work.md')
+    await mkdir(other)
+    await copyFile(original.path, path)
+    await writeFile(join(other, '需求说明.md'), 'before')
+    const read = () => access(() => tasks.read(path, other))
+    await binding.bindSession(await read(), other, 'bound')
+    const prepared = await binding.prepareRun({
+      workspacePath: other,
+      conversationId: 'bound',
+      runId: 'run',
+    })
+    const old = join(root, 'old')
+    await rename(other, old)
+    await mkdir(other)
+    await copyFile(join(old, 'copy.work.md'), path)
+    const unchanged = await readFile(path, 'utf8')
+    expect(
+      workTaskDenialFor({ workTaskPolicy: prepared!.policy } as never, 'Write', {
+        path: join(other, '需求说明.md'),
+      }),
+    ).toContain('目录')
+    await expect(binding.finishRun({ runId: 'run', failed: false })).rejects.toThrow('目录')
+    const restarted = new WorkTaskAgentBinding({
+      storePath: join(root, 'userData', 'work-task-sessions.json'),
+      service: tasks,
+      files,
+    })
+    await expect(restarted.getSession(await read())).rejects.toThrow('目录')
+    expect(await readFile(path, 'utf8')).toBe(unchanged)
+  })
+
+  it('isolates duplicate work files, reverse lookups, cancellation and results across roots', async () => {
+    const a = await createTask()
+    const other = join(root, 'worktree')
+    await mkdir(other)
+    const path = join(other, 'copy.work.md')
+    await copyFile(a.path, path)
+    const b = await access(() => tasks.read(path, other))
+    await Promise.all([binding.bindSession(a, root, 'a'), binding.bindSession(b, other, 'b')])
+    await binding.bindAffair(a, root, 'publish-a')
+    expect(await binding.getAffair(b)).toBeNull()
+    await binding.bindAffair(b, other, 'publish-b')
+    await binding.bindSession(b, other, 'next')
+    expect(await binding.getSession(a)).toBe('a')
+    expect(await binding.getSession(b)).toBe('next')
+    expect(await binding.tasksForAffair('publish-b')).toEqual([
+      { root: other, taskPath: path, taskId: b.document!.properties.id },
+    ])
+    await expect(binding.bindSession(b, other, 'a')).rejects.toThrow('另一件')
+    const cancel = vi.fn(async () => {})
+    binding.setRunCanceller(cancel)
+    const run = await binding.prepareRun({
+      workspacePath: root,
+      conversationId: 'a',
+      runId: 'a-run',
+    })
+    await binding.prepareRun({ workspacePath: other, conversationId: 'next', runId: 'b-run' })
+    binding.stopTask(other, path, b.document!.properties.id)
+    expect(cancel.mock.calls).toEqual([['next', 'b-run']])
+    expect(
+      workTaskDenialFor({ workTaskPolicy: run!.policy } as never, 'Write', {
+        path: join(root, '需求说明.md'),
+      }),
+    ).toBeNull()
+    await binding.finishRun({ runId: 'a-run', failed: false })
+    expect((await access(() => tasks.read(a.path, root))).document?.properties.status).toBe(
+      'waiting',
+    )
+    expect((await access(() => tasks.read(path, other))).document?.properties.status).toBe(
+      'running',
+    )
+  })
+
+  it('keeps a v1 backup and follows only a unique rename, never a live copy', async () => {
+    const a = await createTask()
+    const file = join(root, 'userData', 'work-task-sessions.json')
+    await mkdir(join(root, 'userData'), { recursive: true })
+    const raw = JSON.stringify({
+      version: 1,
+      tasks: {
+        [a.document!.properties.id]: {
+          root,
+          taskPath: a.path,
+          current: 'a',
+          conversationIds: ['a'],
+        },
+      },
+    })
+    await writeFile(file, raw)
+    const moved = join(root, 'renamed.work.md')
+    await rename(a.path, moved)
+    const renamed = await access(() => tasks.read(moved, root))
+    expect(await binding.getSession(renamed)).toBe('a')
+    expect(await readFile(file + '.v1.bak', 'utf8')).toBe(raw)
+    await copyFile(moved, a.path)
+    expect(await binding.getSession(a)).toBeNull()
+    await binding.bindSession(a, root, 'copy')
+    const reloaded = new WorkTaskAgentBinding({ storePath: file, files, service: tasks })
+    expect(await reloaded.getSession(renamed)).toBe('a')
+    expect(await reloaded.getSession(a)).toBe('copy')
+  })
 
   it('ignores conversations that are not bound to a task', async () => {
     expect(
@@ -143,7 +257,7 @@ describe('WorkTaskAgentBinding', () => {
     const target = { file_path: join(root, '需求说明.md') }
     expect(workTaskDenialFor(context, 'Write', target)).toBeNull()
 
-    binding.stopTask(task.document!.properties.id)
+    binding.stopTask(root, task.path, task.document!.properties.id)
     expect(cancel).toHaveBeenCalledWith('conv-1', 'run-1')
     expect(workTaskDenialFor(context, 'Write', target)).toContain('已放弃')
     expect(workTaskDenialFor(context, 'Read', target)).toBeNull()
@@ -175,6 +289,10 @@ describe('WorkTaskAgentBinding', () => {
     await binding.finishRun({ runId: 'run-p1', failed: false })
     const current = await access(() => tasks.read(task.path, root))
     expect(current.document?.records.at(-1)?.text).toContain('Agent 改了 结构设计/底座')
+
+    const copy = join(root, 'other.work.md')
+    await copyFile(task.path, copy)
+    expect(await binding.readBaseline(await access(() => tasks.read(copy, root)))).toBeNull()
 
     // A second round keeps comparing against the shape from before the first run.
     await binding.prepareRun({ conversationId: 'conv-p', runId: 'run-p2', workspacePath: root })

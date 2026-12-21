@@ -42,6 +42,17 @@ beforeEach(() => {
 })
 
 describe('submitTerminalCommand', () => {
+  it('does not register or replay a command after switching away and back', async () => {
+    const { useWorkspaceStore } = await import('../stores/workspace-store')
+    vi.mocked(window.cclinkStudio.terminal.submitCommand).mockImplementationOnce(async () => {
+      useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/other' })
+      useWorkspaceStore.getState().commitActiveWorkspace(terminal.runtime.workspaceRef)
+      return { success: false, status: 'rejected', error: 'Terminal session 不存在' }
+    })
+    expect((await submitTerminalCommand(terminal, 'pwd')).result.success).toBe(false)
+    expect(window.cclinkStudio.terminal.recordLifecycleEvent).not.toHaveBeenCalled()
+    expect(window.cclinkStudio.terminal.submitCommand).toHaveBeenCalledTimes(1)
+  })
   it('submits trimmed command with workspace key', async () => {
     const result = await submitTerminalCommand(terminal, ' pwd ')
 

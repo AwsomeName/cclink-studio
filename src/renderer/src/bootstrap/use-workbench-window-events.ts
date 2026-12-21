@@ -39,6 +39,7 @@ export function resolveMainWindowActiveTabId(input: {
       preferredTab &&
       preferredPlacement?.windowId === 'main' &&
       preferredPlacement.state === 'attached' &&
+      preferredPlacement.workspaceKey === preferredWorkspaceKey &&
       preferredWorkspaceKey === input.activeWorkspaceKey
     ) {
       return preferredTab.id
@@ -88,7 +89,10 @@ export function useWorkbenchWindowEvents(): boolean {
     }
 
     const disposePlacement = window.cclinkStudio.workbenchWindow.onPlacementChanged((placement) => {
+      const tab = useTabStore.getState().tabs.find((t) => t.id === placement.tabId)
+      if (tab?.workspaceRef && workspaceRefKey(tab.workspaceRef) !== placement.workspaceKey) return
       useWorkbenchWindowStore.getState().applyPlacement(placement)
+      if (useWorkbenchWindowStore.getState().placements[placement.tabId] !== placement) return
       // 返回主窗口的 transition 可以一次性建议激活；后续 TabStore 更新必须服从
       // TabModel/用户选择，不能持续重放 placement 中可能已经过期的 native active 投影。
       reconcileSelection(placement.active ? placement.tabId : undefined)

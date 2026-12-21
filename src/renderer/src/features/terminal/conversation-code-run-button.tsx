@@ -28,8 +28,10 @@ export function ConversationCodeRunButton({
     contentIndex: context.contentIndex,
     line,
   }
-  const key = terminalCodeBlockSourceKey(source)
-  const session = useTerminalStore((state) => findCodeBlockSession(source, state.sessions))
+  const key = terminalCodeBlockSourceKey(source, context.workspaceKey)
+  const session = useTerminalStore((state) =>
+    findCodeBlockSession(source, context.workspaceKey, state.sessions),
+  )
   const waiting = useTerminalStore((state) =>
     state.pendingConfirmations.some((request) => request.terminalSessionId === session?.sessionId),
   )

@@ -1,6 +1,6 @@
 # CCLink Studio 文档索引
 
-> 当前事实源。最后更新：2026-12-20。
+> 当前事实源。最后更新：2026-12-21。
 
 ## 先读这些
 
@@ -9,6 +9,7 @@
 - `docs/architecture.md`：当前架构事实源。
 - [核心功能与核心设计备忘](project-memo.md) · [2026-12-16 核心产品与架构评估](reviews/core-product-architecture-2026-12-16.md)。按工作接续、证据核验与交付审查目录、代码和验收缺口。
 - [产品稳定化计划 · v0.3.27 起](product-stability-v0.3.27.md) · [问题清单与验收记录](ops/product-stability-v0.3.27.md)。按真实使用反馈核对数据保护、Agent、网页、远程选择、后台工作与升级恢复。
+- [工作空间切换与串仓审查](reviews/workspace-switch-2026-12-21/README.md) · [源码覆盖清单](reviews/workspace-switch-2026-12-21/coverage.md) · [项目隔离开工计划](features/workspace-switch-isolation-plan.md)。记录切换失败、后台回执、跨仓写入与同 ID 绑定风险，按三批安排整改和验收。
 - [历史 S0–S4 稳定化](stabilization.md)保留已关闭的工作包和退出证据。
 - `docs/reviews/landed-function-independent-review-correction-2026-08-31.md`：当前已落地功能独立审查
   修订后的施工事实源；新增外部 MCP 自动放行、Browser Cookie 明文返回两项 P0 和本机 MCP token

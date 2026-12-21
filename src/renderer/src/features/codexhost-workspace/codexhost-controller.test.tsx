@@ -233,7 +233,13 @@ it('lists sessions like a local project: status, archive, rename and opening one
     title: 'earlier',
     origin: 'studio',
   }
-  const base = { machineId: 'mac-list', harness: 'codex', createdAt: 1, updatedAt: 1 }
+  const base = {
+    machineId: 'mac-list',
+    workspacePath: ref.path,
+    harness: 'codex',
+    createdAt: 1,
+    updatedAt: 1,
+  }
   const other = { ...base, id: 's-other', title: 'other' }
   const archived = { ...base, id: 's-old', title: 'old', archivedAt: 5 }
   const ok = (value: unknown) => ({ success: true, value })

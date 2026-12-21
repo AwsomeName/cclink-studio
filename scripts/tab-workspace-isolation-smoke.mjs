@@ -2,7 +2,18 @@
 // no account, external Agent or existing profile required.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, writeFile, symlink, rm, stat, realpath } from 'node:fs/promises'
+import {
+  rename,
+  readFile,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  writeFile,
+  symlink,
+  rm,
+  stat,
+  realpath,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
@@ -17,6 +28,8 @@ const profile = join(root, 'profile')
 const small = join(root, 'air-app')
 const big = join(root, '我的空间')
 const other = join(root, 'air-app-copy')
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+let linked = false
 let server
 let app
 let page
@@ -35,7 +48,11 @@ async function launch() {
   page = await app.firstWindow()
   page.on('pageerror', (error) => console.error('Renderer error', error.message))
   page.on('console', (message) => {
-    if (message.text().includes('[WorkspaceSwitch] 步骤较慢')) console.log(message.text())
+    if (
+      ['warning', 'error'].includes(message.type()) &&
+      /^\[(WorkspaceSwitch|FsStore|WorkspaceTransition)\]/u.test(message.text())
+    )
+      console.log(message.text())
   })
   await page.waitForSelector('.main-window', { timeout: 45000 })
   await closeFirstUseDialog(page, 1000)
@@ -67,7 +84,6 @@ async function open(path) {
 }
 try {
   const projects = [small, big, other]
-  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
   await Promise.all([...projects, profile].map((path) => mkdir(path)))
   for (const name of [
     '01_整机装配.step',
@@ -92,6 +108,8 @@ try {
     git(cwd, 'commit', '--quiet', '-m', 'base')
     await writeFile(join(cwd, 'same.txt'), cwd === small ? 'A' : 'B')
   }
+  git(small, 'worktree', 'add', '--quiet', '--detach', other, 'HEAD')
+  linked = true
   git(small, 'push', '--quiet', bare, 'main')
   await symlink(resolve('node_modules'), join(root, 'node_modules'), 'dir')
   await writeFile(
@@ -140,7 +158,7 @@ try {
   }
   server = await createServer({
     ...config.renderer,
-    server: { host: 'localhost', port: 0 },
+    server: { host: 'localhost', port: 0, hmr: false, watch: null },
     cacheDir: join(root, 'vite'),
   })
   await server.listen()
@@ -220,6 +238,61 @@ try {
   console.log(
     'PASS A → B → A, stale activation, Git index/HEAD/bare ref, file write and move isolation',
   )
+  // Copy an actual .work.md including its frontmatter id. Use the production
+  // conversation entry without ever starting a model or a publishing run.
+  const taskA = await page.evaluate(async () => {
+    const created = await window.cclinkStudio.workTask.create({
+      title: '隔离验收',
+      mode: 'writing',
+      goal: '保留草稿',
+      resources: [{ path: 'same.txt', access: 'write' }],
+    })
+    if (!created.success) throw Error(created.error)
+    return created.data.path
+  })
+  const taskB = join(big, 'copy.work.md')
+  await copyFile(taskA, taskB)
+  const taskChat = (path, draft) =>
+    page.evaluate(
+      async ({ path, draft }) => {
+        const { showWorkTaskConversation } =
+          await import('/src/features/work-task/work-task-actions.ts')
+        const { useAgentStore } = await import('/src/stores/agent-store.ts')
+        const id = await showWorkTaskConversation(path, '隔离验收', { create: !!draft, draft })
+        if (!id) return null
+        const state = useAgentStore.getState()
+        const chat = state.conversations[id]
+        return {
+          id,
+          active: state.activeConversationId,
+          root: chat.runtime.workspaceRef.path,
+          input: chat.input,
+        }
+      },
+      { path, draft },
+    )
+  const chatA = await taskChat(taskA, 'A only')
+  assert.equal(chatA.input, 'A only')
+  assert.equal(chatA.active, chatA.id)
+  assert.equal(chatA.root, small)
+  await open(big)
+  assert.equal(await taskChat(taskB), null)
+  const chatB = await taskChat(taskB, 'B only')
+  assert.equal(chatB.input, 'B only')
+  assert.notEqual(chatB.id, chatA.id)
+  assert.equal(chatB.active, chatB.id)
+  assert.equal(chatB.root, big)
+  const taskC = join(other, 'linked.work.md')
+  await copyFile(taskA, taskC)
+  await open(other)
+  assert.equal(await taskChat(taskC), null)
+  const chatC = await taskChat(taskC, 'linked only')
+  assert.equal(chatC.root, other)
+  assert.equal(chatC.input, 'linked only')
+  assert.equal(new Set([chatA.id, chatB.id, chatC.id]).size, 3)
+  await open(small)
+  assert.deepEqual(await taskChat(taskA), chatA)
+  console.log('PASS copied work file, independent bindings and drafts')
   const send = async (request) =>
     app.evaluate(({ BrowserWindow }, payload) => {
       const window = BrowserWindow.getAllWindows().find((w) =>
@@ -364,6 +437,105 @@ try {
   await app.close()
   await launch()
   await verify()
+  assert.deepEqual(await taskChat(taskB), chatB)
+  await open(small)
+  assert.deepEqual(await taskChat(taskA), chatA)
+  await open(other)
+  assert.deepEqual(await taskChat(taskC), chatC)
+  console.log('PASS restored independent copies and drafts including a linked Git worktree')
+  // An activation token alone is insufficient when a different physical
+  // project appears behind the same directory name.
+  await open(big)
+  // A real PTY keeps its original cwd while the user changes projects. Send
+  // markers only to files in the isolated worktrees, never to a real session.
+  const sessionId = 'isolation-' + Date.now()
+  const startTerminal = (path) =>
+    page.evaluate(
+      async ({ path, sessionId }) => {
+        const runtime = {
+          location: 'local',
+          transport: 'local',
+          backend: 'local-shell',
+          workspaceRef: { kind: 'local', path },
+          cwd: path,
+          shell: '/bin/sh',
+        }
+        return window.cclinkStudio.terminal.startPty({ terminalSessionId: sessionId, runtime })
+      },
+      { path, sessionId },
+    )
+  const typeTerminal = (data) =>
+    page.evaluate(
+      ({ data, sessionId }) =>
+        window.cclinkStudio.terminal.writePty({ terminalSessionId: sessionId, data: data + '\r' }),
+      { data, sessionId },
+    )
+  const marker = async (name) => {
+    for (let i = 0; i < 100; i++) {
+      const value = await readFile(join(big, name), 'utf8').catch(() => null)
+      if (value) return value.trim()
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    throw Error('missing isolated PTY marker: ' + name)
+  }
+  const started = await startTerminal(big)
+  assert.ok(started.success, started.error)
+  try {
+    assert.ok(
+      (
+        await typeTerminal(
+          'pwd -P > .pty-start; while [ ! -e .pty-continue ]; do sleep 0.1; done; pwd -P > .pty-finished',
+        )
+      ).success,
+    )
+    assert.equal(await marker('.pty-start'), big)
+    await open(small)
+    assert.equal((await typeTerminal('pwd -P > .wrong-project')).success, false)
+    assert.equal((await startTerminal(small)).success, false)
+    await writeFile(join(big, '.pty-continue'), 'ok')
+    assert.equal(await marker('.pty-finished'), big)
+    await open(big)
+    const attached = await startTerminal(big)
+    assert.equal(attached.success, true)
+    assert.equal(attached.processId, started.processId)
+    assert.ok((await typeTerminal('pwd -P > .pty-return')).success)
+    assert.equal(await marker('.pty-return'), big)
+    for (const path of [small, big])
+      await assert.rejects(stat(join(path, '.wrong-project')), { code: 'ENOENT' })
+    const session = await page.evaluate(
+      async (id) =>
+        (await window.cclinkStudio.terminal.listSessions()).find((s) => s.sessionId === id),
+      sessionId,
+    )
+    assert.equal(session.runtime.workspaceRef.path, big)
+    console.log(
+      'PASS live PTY keeps cwd and PID, rejects input and duplicate session attach from another project',
+    )
+  } finally {
+    await page.evaluate((id) => window.cclinkStudio.terminal.terminatePty(id), sessionId)
+  }
+
+  const parked = join(root, 'parked')
+  await rename(big, parked)
+  try {
+    await mkdir(big)
+    await writeFile(join(big, 'same.txt'), 'replacement')
+    const denied = await page.evaluate(async (path) => {
+      const api = window.cclinkStudio
+      const writes = await Promise.allSettled([
+        api.fs.writeFile(path + '/same.txt', 'late'),
+        api.fs.createFile(path + '/late.txt'),
+      ])
+      return writes.map((result) => result.status)
+    }, big)
+    assert.deepEqual(denied, ['rejected', 'rejected'])
+    assert.equal(await readFile(join(big, 'same.txt'), 'utf8'), 'replacement')
+    await assert.rejects(stat(join(big, 'late.txt')), { code: 'ENOENT' })
+    console.log('PASS replaced workspace rejects writes under unchanged activation')
+  } finally {
+    await rename(big, join(root, 'replacement'))
+    await rename(parked, big)
+  }
   console.log('PASS: background file isolation, foreground focus, switching, restart')
 } finally {
   const child = app?.process()
@@ -375,6 +547,7 @@ try {
   } finally {
     clearTimeout(cleanup)
     await server?.close()
+    if (linked) git(small, 'worktree', 'remove', '--force', other)
     await rm(root, { recursive: true, force: true })
     await assert.rejects(stat(root), { code: 'ENOENT' })
   }

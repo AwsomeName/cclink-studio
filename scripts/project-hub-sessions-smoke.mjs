@@ -246,6 +246,49 @@ try {
   assert.equal(await expectHub(), hubId)
   await expectDraft('研发草稿')
   console.log('PASS: offline CodexHost → local Hub → same remote → same Hub draft')
+  // The other two fixed workspaces must also activate directly from a
+  // disconnected host, including the first-time company binding.
+  const checkActive = async (name, role) => {
+    await fixed(name).and(page.locator('[aria-current=page]')).waitFor()
+    const { spaces, ref } = await page.evaluate(async () => {
+      const api = window.cclinkStudio.workspaceState
+      return { spaces: await api.getFixedSpaces(), ref: (await api.getActivation()).ref }
+    })
+    assert.equal(ref.kind, 'local')
+    assert.equal(ref.path, spaces[role].workspacePath)
+    return spaces
+  }
+  const enterFromRemote = async (name, role) => {
+    await remote.click()
+    await activeRemote.waitFor()
+    await fixed(name).click()
+    await checkActive(name, role)
+  }
+  await enterFromRemote('我的空间', 'personal')
+  await expectDraft('个人草稿')
+  await remote.click()
+  await activeRemote.waitFor()
+  await fixed('我的公司').click()
+  await page.getByLabel(/启用一份新公司/).check()
+  await page.getByLabel('新公司名称').fill('离线隔离验证')
+  await page.getByRole('button', { name: '启用新公司', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: '连接已有公司，或开始新公司' })
+    .waitFor({ state: 'hidden' })
+  const spaces = await checkActive('我的公司', 'company')
+  assert.equal(
+    new Set([spaces.company.projectId, spaces.personal.projectId, spaces.hub.projectId]).size,
+    3,
+  )
+  await page.locator('.app-topbar-new').click()
+  await composer().fill('公司草稿')
+  await enterFromRemote('项目管理', 'hub')
+  await expectDraft('研发草稿')
+  await enterFromRemote('我的公司', 'company')
+  await expectDraft('公司草稿')
+  await enterFromRemote('我的空间', 'personal')
+  await expectDraft('个人草稿')
+  console.log('PASS: offline CodexHost to all three fixed roots with independent drafts')
 } catch (error) {
   if (session?.page && !session.page.isClosed())
     console.log((await session.page.locator('body').innerText()).slice(0, 1200))

@@ -61,7 +61,12 @@ export function registerWorkspaceStateIpc(
       }
     },
   )
-  trustedRendererGuard.workspaceActivation = () => workspaceStateService.getActiveLocalWorkspace()
+  trustedRendererGuard.assertWorkspaceOrigin =
+    workspaceStateService.assertWorkspaceOrigin?.bind(workspaceStateService)
+  trustedRendererGuard.workspaceActivation = () => {
+    const { ref, generation } = workspaceStateService.getActivation()
+    return { ref, generation, workspacePath: ref.kind === 'local' ? ref.path : null }
+  }
   const memory = new WorkspaceMemory()
   const unsubscribe = workspaceStateService.onActiveWorkspaceChanged?.(() => {
     fileService?.invalidatePickerWrites()

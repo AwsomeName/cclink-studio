@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>原型 · 切页栏「＋」打开文件夹</title>
+<style>
+  :root {
+    --bg: #1e1f22; --bg2: #26272b; --bg3: #2d2e33; --line: #3a3b40; --fg: #d6d7db; --dim: #8b8d94;
+    --accent: #3b82f6; --warn: #e2a33b; --err: #e06c6c; --sel: #2f3d58;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #111; color: var(--fg); font: 13px/1.5 -apple-system, "PingFang SC", sans-serif; }
+  .notes { max-width: 1180px; margin: 16px auto; padding: 0 16px; color: #bbb; }
+  .notes h1 { font-size: 18px; color: #fff; margin: 0 0 6px; }
+  .scenes { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+  .scenes button { background: var(--bg3); color: var(--fg); border: 1px solid var(--line); padding: 5px 12px; border-radius: 6px; cursor: pointer; }
+  .scenes button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .app { max-width: 1180px; height: 620px; margin: 0 auto 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; position: relative; }
+  .tabs { height: 38px; background: var(--bg2); display: flex; align-items: stretch; border-bottom: 1px solid var(--line); }
+  .tab { display: flex; align-items: center; gap: 6px; padding: 0 12px; color: var(--dim); border-right: 1px solid var(--line); max-width: 180px; white-space: nowrap; overflow: hidden; cursor: pointer; }
+  .tab.on { background: var(--bg); color: var(--fg); box-shadow: inset 0 2px 0 var(--accent); }
+  .tab .x { opacity: .5; margin-left: 4px; }
+  .spacer { flex: 1; }
+  .plus { width: 38px; display: flex; align-items: center; justify-content: center; font-size: 18px; color: var(--fg); cursor: pointer; }
+  .plus.on { background: var(--bg3); }
+  .menu { position: absolute; top: 40px; right: 40px; width: 270px; background: var(--bg3); border: 1px solid var(--line); border-radius: 8px; padding: 5px; box-shadow: 0 10px 30px #0008; display: none; z-index: 5; }
+  .menu.show { display: block; }
+  .mi { display: flex; align-items: center; gap: 9px; padding: 6px 9px; border-radius: 5px; cursor: pointer; }
+  .mi:hover, .mi.hl { background: var(--sel); }
+  .mi .ic { width: 18px; text-align: center; }
+  .mi .lb { flex: 1; }
+  .mi .sub { color: var(--dim); font-size: 11px; }
+  .mi kbd { color: var(--dim); font: 11px ui-monospace, monospace; }
+  .mi.new { box-shadow: inset 2px 0 0 #7ee787; }
+  .div { height: 1px; background: var(--line); margin: 5px 2px; }
+  .body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .bar { height: 36px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-bottom: 1px solid var(--line); background: var(--bg); }
+  .ib { background: none; border: 1px solid transparent; color: var(--fg); padding: 3px 7px; border-radius: 5px; cursor: pointer; font-size: 13px; }
+  .ib:hover { background: var(--bg3); }
+  .ib.txt { border-color: var(--line); font-size: 12px; }
+  .crumbs { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow: hidden; }
+  .crumb { padding: 2px 5px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+  .crumb:hover { background: var(--bg3); }
+  .crumb.out { color: #666; }
+  .crumb.root { color: #fff; font-weight: 600; }
+  .sep { color: #555; }
+  .filter { width: 150px; background: var(--bg2); border: 1px solid var(--line); color: var(--fg); border-radius: 5px; padding: 3px 7px; font-size: 12px; }
+  .list { flex: 1; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th { position: sticky; top: 0; background: var(--bg); text-align: left; font-weight: 500; color: var(--dim); font-size: 12px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+  td { padding: 5px 12px; white-space: nowrap; }
+  tr.row { cursor: default; }
+  tr.row:hover td { background: #26282d; }
+  tr.row.sel td { background: var(--sel); }
+  td.n { display: flex; gap: 8px; align-items: center; }
+  td.d { color: var(--dim); font-size: 12px; }
+  .status { height: 24px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 14px; padding: 0 12px; color: var(--dim); font-size: 12px; }
+  .center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--dim); text-align: center; }
+  .center .t { color: var(--fg); font-size: 15px; }
+  .btn { background: var(--accent); color: #fff; border: 0; padding: 7px 16px; border-radius: 6px; cursor: pointer; }
+  .btn.ghost { background: var(--bg3); color: var(--fg); border: 1px solid var(--line); }
+  .banner { margin: 10px 12px 0; padding: 8px 12px; border-radius: 6px; background: #3a2e18; border: 1px solid #6b5220; color: #f3d9a4; display: flex; align-items: center; gap: 10px; }
+  .banner .spacer { flex: 1; }
+  .ctx { position: absolute; background: var(--bg3); border: 1px solid var(--line); border-radius: 8px; padding: 5px; width: 230px; box-shadow: 0 10px 30px #0008; display: none; z-index: 6; }
+  .ctx.show { display: block; }
+  .dialog { position: absolute; inset: 0; background: #0007; display: none; align-items: center; justify-content: center; z-index: 8; }
+  .dialog.show { display: flex; }
+  .dlg { width: 460px; background: #ececec; color: #222; border-radius: 10px; padding: 16px; box-shadow: 0 20px 50px #000a; }
+  .dlg h3 { margin: 0 0 8px; font-size: 13px; }
+  .dlg .fake { background: #fff; border: 1px solid #ccc; border-radius: 6px; height: 160px; padding: 8px; font-size: 12px; color: #444; }
+  .dlg .fake div { padding: 3px 6px; border-radius: 4px; }
+  .dlg .fake .s { background: #2f6fe4; color: #fff; }
+  .dlg .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+  .dlg .acts button { padding: 5px 14px; border-radius: 6px; border: 1px solid #bbb; background: #fff; cursor: pointer; }
+  .dlg .acts .p { background: #2f6fe4; color: #fff; border-color: #2f6fe4; }
+  .toast { position: absolute; bottom: 36px; left: 50%; transform: translateX(-50%); background: #333; border: 1px solid var(--line); padding: 7px 14px; border-radius: 6px; display: none; z-index: 9; }
+  .legend { max-width: 1180px; margin: 0 auto 30px; padding: 0 16px; color: #999; font-size: 12px; }
+  .legend b { color: #ddd; }
+</style>
+</head>
+<body>
+<div class="notes">
+  <h1>切页栏「＋」→ 打开文件 / 打开文件夹（本机浏览）</h1>
+  <div>可操作原型：点右上「＋」，或直接切换场景。面包屑可一直点到磁盘根；双击文件夹进入、双击文件打开标签、右键看菜单。权限问题由你自己决定：macOS 隐私设置、项目外保存都交给你确认。产品逻辑与待决项见 <a href="./README.md" style="color:#8ab4ff">README.md</a>。</div>
+  <div class="scenes" id="scenes">
+    <button data-s="menu">① ＋ 菜单</button>
+    <button data-s="browse">② 文件夹标签</button>
+    <button data-s="denied">③ macOS 未允许</button>
+    <button data-s="save">④ 保存项目外文件</button>
+    <button data-s="studio">⑤ Studio 自身数据</button>
+    <button data-s="empty">⑥ 空文件夹</button>
+  </div>
+</div>
+
+<div class="app" id="app">
+  <div class="tabs" id="tabs">
+    <div class="tab"><span>📄</span>1221_周一.md</div>
+    <div class="tab"><span>▤</span>Terminal · 我的…</div>
+    <div class="tab"><span>🌐</span>腾讯云控制台</div>
+    <div class="tab" id="folderTab" style="display:none"><span>📁</span><span id="folderTabTitle">Downloads</span><span class="x">×</span></div>
+    <div class="tab" id="fileTab" style="display:none"><span id="fileTabIc">📕</span><span id="fileTabTitle"></span><span class="x">×</span></div>
+    <div class="spacer"></div>
+    <div class="plus" id="plus" title="新建">＋</div>
+  </div>
+
+  <div class="menu" id="menu">
+    <div class="mi"><span class="ic">🌐</span><span class="lb">网页</span><kbd>⌘T</kbd></div>
+    <div class="mi"><span class="ic">📄</span><span class="lb">Markdown</span><kbd>⌘N</kbd></div>
+    <div class="mi"><span class="ic">▤</span><span class="lb">终端</span><kbd>⌃`</kbd></div>
+    <div class="mi"><span class="ic">🖥</span><span class="lb">远程桌面</span><kbd></kbd></div>
+    <div class="div"></div>
+    <div class="mi new" id="miFile"><span class="ic">📂</span><span class="lb">打开文件…<div class="sub">本机 · 用 Studio 预览/编辑</div></span><kbd>⌘O</kbd></div>
+    <div class="mi new" id="miFolder"><span class="ic">📁</span><span class="lb">打开文件夹…<div class="sub">本机 · 在标签里浏览</div></span><kbd>⇧⌘O</kbd></div>
+    <div class="div"></div>
+    <div class="mi"><span class="ic">↺</span><span class="lb">重新打开关闭的标签</span><kbd>⇧⌘T</kbd></div>
+    <div class="mi"><span class="ic">🕘</span><span class="lb">最近关闭…</span></div>
+  </div>
+
+  <div class="body" id="body"></div>
+
+  <div class="ctx" id="ctx"></div>
+  <div class="dialog" id="dialog"><div class="dlg" id="dlg"></div></div>
+  <div class="toast" id="toast"></div>
+</div>
+
+<div class="legend">
+  <b>绿色竖条</b> = 本次新增菜单项。<b>整盘可浏览</b>：面包屑可到「💽」磁盘根，唯一固定例外是 Studio 自身数据目录。所有“打开”都走现有文件标签与统一预览，不新增预览器。
+</div>
+
+<script>
+const FS = {
+  '/Users/apple/Downloads': [
+    { n: '合同扫描件', d: 1, t: '今天 10:12' },
+    { n: 'PCB_v3_gerber', d: 1, t: '12月18日' },
+    { n: '截图', d: 1, t: '12月15日' },
+    { n: '国家信访局回执.pdf', s: '842 KB', t: '今天 11:40', k: 'PDF 文档', ic: '📕' },
+    { n: '版权登记申请表.docx', s: '96 KB', t: '昨天 18:02', k: 'Word 文档', ic: '📘' },
+    { n: 'A7Z-驱动板.kicad_pcb', s: '3.1 MB', t: '12月19日', k: 'KiCad PCB', ic: '🟩' },
+    { n: 'logo.png', s: '214 KB', t: '12月17日', k: 'PNG 图像', ic: '🖼' },
+    { n: '会议纪要.md', s: '6 KB', t: '12月16日', k: 'Markdown', ic: '📄' },
+    { n: 'sms-template.xlsx', s: '41 KB', t: '12月12日', k: 'Excel 表格', ic: '📗' },
+    { n: 'install.dmg', s: '188 MB', t: '12月10日', k: '磁盘映像', ic: '💿' },
+  ],
+  '/Users/apple/Downloads/合同扫描件': [
+    { n: '第1页.jpg', s: '1.2 MB', t: '今天 10:12', k: 'JPEG 图像', ic: '🖼' },
+    { n: '第2页.jpg', s: '1.1 MB', t: '今天 10:12', k: 'JPEG 图像', ic: '🖼' },
+  ],
+  '/Users/apple/Downloads/PCB_v3_gerber': [
+    { n: 'top.gtl', s: '420 KB', t: '12月18日', k: 'Gerber', ic: '🟧' },
+    { n: 'bottom.gbl', s: '388 KB', t: '12月18日', k: 'Gerber', ic: '🟧' },
+  ],
+  '/Users/apple/Downloads/截图': [],
+};
+const HOME = '/Users/apple';
+Object.assign(FS, {
+  '/': [{ n: 'Applications', d: 1, t: '12月20日' }, { n: 'Library', d: 1, t: '12月01日' }, { n: 'System', d: 1, t: '11月30日' }, { n: 'Users', d: 1, t: '10月02日' }, { n: 'Volumes', d: 1, t: '今天' }],
+  '/Users': [{ n: 'apple', d: 1, t: '今天' }, { n: 'Shared', d: 1, t: '10月02日' }],
+  '/Users/apple': [{ n: '.ssh', d: 1, t: '9月12日', hidden: 1 }, { n: 'Desktop', d: 1, t: '今天' }, { n: 'Documents', d: 1, t: '昨天' }, { n: 'Downloads', d: 1, t: '今天 11:40' }, { n: 'Library', d: 1, t: '今天' }, { n: 'Movies', d: 1, t: '12月03日' }],
+  '/Users/apple/Library': [{ n: 'Application Support', d: 1, t: '今天' }, { n: 'Caches', d: 1, t: '今天' }, { n: 'Mail', d: 1, t: '昨天' }],
+  '/Users/apple/Library/Application Support': [{ n: 'CCLink Studio', d: 1, t: '今天', studio: 1 }, { n: 'Code', d: 1, t: '今天' }, { n: 'Google', d: 1, t: '12月19日' }],
+});
+let root = '/Users/apple/Downloads', cwd = root, sel = null, filter = '', showHidden = false;
+const $ = (id) => document.getElementById(id);
+const body = $('body');
+
+function crumbs() {
+  const parts = cwd.split('/').filter(Boolean);
+  let html = `<span class="crumb ${cwd === '/' ? 'root' : ''}" data-go="/" title="Macintosh HD">💽</span>`, acc = '';
+  parts.forEach((p, i) => {
+    acc += '/' + p;
+    const label = acc === HOME ? '~' : p;
+    html += `<span class="sep">›</span><span class="crumb ${i === parts.length - 1 ? 'root' : ''}" data-go="${acc}" title="${acc}">${label}</span>`;
+  });
+  return html;
+}
+
+function bar(extra = '') {
+  return `<div class="bar">
+    <button class="ib" id="back" title="上级（⌘↑）">←</button>
+    <button class="ib" title="前进" style="opacity:.4">→</button>
+    <div class="crumbs">${crumbs()}</div>
+    <input class="filter" id="filter" placeholder="过滤此文件夹" value="${filter}" ${extra}>
+    <button class="ib" title="列表 / 图标视图">☰</button>
+    <button class="ib" title="刷新">⟳</button>
+    <button class="ib txt" id="finder" title="在 Finder 中显示">Finder</button>
+    <button class="ib txt" id="asProject" title="复用项目来源页的同一套激活逻辑">作为项目打开</button>
+  </div>`;
+}
+
+function renderBrowse() {
+  const entries = (FS[cwd] || []).filter((e) => (showHidden || !e.hidden) && (!filter || e.n.toLowerCase().includes(filter.toLowerCase())));
+  const rows = entries.map((e) => `<tr class="row ${sel === e.n ? 'sel' : ''}" data-n="${e.n}">
+      <td class="n"><span>${e.d ? '📁' : e.ic}</span>${e.n}</td>
+      <td class="d">${e.t}</td><td class="d">${e.d ? '—' : e.s}</td><td class="d">${e.d ? '文件夹' : e.k}</td></tr>`).join('');
+  const all = FS[cwd] || [];
+  body.innerHTML = bar() + (entries.length
+    ? `<div class="list"><table><thead><tr><th>名称</th><th>修改时间</th><th>大小</th><th>类型</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : `<div class="center"><div style="font-size:30px">📭</div><div class="t">${filter ? '没有匹配“' + filter + '”的项目' : '此文件夹是空的'}</div><div>${filter ? '清空过滤框查看全部' : '隐藏文件未显示'}</div></div>`) +
+    `<div class="status"><span>${all.length} 项${filter ? '，显示 ' + entries.length : ''}</span><span>本机 · 整盘可浏览</span><span class="spacer"></span><label style="cursor:pointer"><input type="checkbox" id="hid" ${showHidden ? 'checked' : ''}> 显示隐藏文件</label></div>`;
+  wireBrowse();
+}
+
+function wireBrowse() {
+  $('back').onclick = up;
+  $('hid').onchange = (ev) => { showHidden = ev.target.checked; renderBrowse(); };
+  const f = $('filter');
+  f.oninput = () => { filter = f.value; renderBrowse(); const g = $('filter'); g.focus(); g.setSelectionRange(filter.length, filter.length); };
+  $('finder').onclick = () => toast('在 Finder 中显示：' + cwd.replace('/Users/apple', '~'));
+  $('asProject').onclick = () => toast('走项目来源页同一套激活：' + cwd.split('/').pop() + ' 加入项目条并切换');
+  body.querySelectorAll('[data-go]').forEach((c) => c.onclick = () => { cwd = c.dataset.go; sel = null; filter = ''; renderBrowse(); });
+  body.querySelectorAll('tr.row').forEach((r) => {
+    const e = FS[cwd].find((x) => x.n === r.dataset.n);
+    r.onclick = () => { sel = e.n; renderBrowse(); };
+    r.ondblclick = () => open(e);
+    r.oncontextmenu = (ev) => { ev.preventDefault(); sel = e.n; renderBrowse(); ctx(ev, e); };
+  });
+}
+
+function up() {
+  if (cwd === '/') return;
+  cwd = cwd.split('/').slice(0, -1).join('/') || '/'; sel = null; filter = ''; renderBrowse();
+}
+
+function open(e) {
+  if (e.d) {
+    if (e.n === '截图' && scene === 'denied') { renderDenied(); return; }
+    if (e.studio) { renderStudioData(); return; }
+    if ((cwd === HOME && e.n === 'Desktop') && scene === 'denied') { renderDenied('Desktop'); return; }
+    cwd = (cwd === '/' ? '' : cwd) + '/' + e.n;
+    if (!FS[cwd]) FS[cwd] = [{ n: '（示意数据）', s: '—', t: '—', k: '—', ic: '📄' }]; sel = null; filter = ''; renderBrowse(); return;
+  }
+  $('fileTab').style.display = 'flex'; $('fileTabTitle').textContent = e.n; $('fileTabIc').textContent = e.ic;
+  if (e.n === '会议纪要.md') { renderSaveDemo(e); return; }
+  toast('开文件标签「' + e.n + '」——与文件树同一条打开链路（统一预览）');
+}
+
+function ctx(ev, e) {
+  const app = $('app').getBoundingClientRect();
+  const c = $('ctx');
+  const items = e.d
+    ? [['打开', '↵'], ['在 Finder 中显示', ''], ['复制路径', '⌥⌘C'], ['作为项目打开', '']]
+    : [['打开', '↵'], ['用系统应用打开', ''], ['在 Finder 中显示', ''], ['复制路径', '⌥⌘C'], ['拖入 Agent 面板以附加', '']];
+  c.innerHTML = items.map(([l, k]) => `<div class="mi"><span class="lb">${l}</span><kbd>${k}</kbd></div>`).join('') +
+    `<div class="div"></div><div class="mi" style="opacity:.45;cursor:default" title="首版只读，见待决 2"><span class="lb">重命名 / 移到废纸篓</span><kbd>待决</kbd></div>`;
+  c.style.left = ev.clientX - app.left + 'px'; c.style.top = ev.clientY - app.top + 'px';
+  c.classList.add('show');
+  c.querySelectorAll('.mi')[0].onclick = () => { c.classList.remove('show'); open(e); };
+}
+document.addEventListener('click', (ev) => { if (!$('ctx').contains(ev.target)) $('ctx').classList.remove('show'); });
+
+function dialog(title, selected, [no, yes], cb) {
+  $('dlg').innerHTML = `<h3>${title}</h3><div class="fake"><div>📁 Applications</div><div>📁 Desktop</div><div class="s">📁 ${selected}</div><div>📁 Documents</div><div>📁 Movies</div></div>
+    <div class="acts"><button id="dNo">${no}</button><button class="p" id="dYes">${yes}</button></div>`;
+  $('dialog').classList.add('show');
+  $('dNo').onclick = () => { $('dialog').classList.remove('show'); cb(false); };
+  $('dYes').onclick = () => { $('dialog').classList.remove('show'); cb(true); };
+}
+
+function renderDenied(name = '截图') {
+  cwd = (name === '截图' ? root : HOME) + '/' + name;
+  body.innerHTML = bar() + `<div class="center"><div style="font-size:30px">🔒</div>
+    <div class="t">macOS 未允许 Studio 读取「${name}」</div>
+    <div>这是你在系统隐私设置里的选择，不是空文件夹。<br>要浏览，请在「系统设置 › 隐私与安全性 › 文件与文件夹」里允许 CCLink Studio，然后重试。</div>
+    <div style="display:flex;gap:8px"><button class="btn" onclick="toast('打开 系统设置 › 文件与文件夹')">打开系统设置</button><button class="btn ghost" onclick="toast('重新读取')">重试</button><button class="btn ghost" onclick="cwd=cwd.split('/').slice(0,-1).join('/');renderBrowse()">返回上级</button></div></div>
+    <div class="status"><span>读取失败：EPERM（macOS 隐私权限）</span></div>`;
+  $('back').onclick = () => { cwd = cwd.split('/').slice(0, -1).join('/'); renderBrowse(); };
+}
+
+function renderStudioData() {
+  cwd = HOME + '/Library/Application Support/CCLink Studio';
+  body.innerHTML = bar() + `<div class="center"><div style="font-size:30px">🛡</div>
+    <div class="t">这是 Studio 自己的数据目录，不在这里浏览</div>
+    <div>里面有登录会话和授权记录。为防止页面读到登录凭证，<br>Studio 不在标签里列出或打开这里的内容。需要时可在 Finder 中查看。</div>
+    <div style="display:flex;gap:8px"><button class="btn ghost" onclick="toast('在 Finder 中显示 CCLink Studio 数据目录')">在 Finder 中显示</button><button class="btn ghost" id="bk">返回上级</button></div></div>
+    <div class="status"><span>唯一的固定例外（与 Agent 本机访问的受保护目录同一份清单）</span></div>`;
+  $('back').onclick = $('bk').onclick = () => { cwd = HOME + '/Library/Application Support'; renderBrowse(); };
+}
+
+function renderSaveDemo(e) {
+  document.querySelectorAll('.tab').forEach((t) => t.classList.remove('on')); $('fileTab').classList.add('on');
+  body.innerHTML = `<div class="bar"><span>📄 会议纪要.md</span><span class="sep">·</span><span style="color:var(--dim)">~/Downloads · 项目外文件</span><span class="spacer"></span><span style="color:var(--warn)">● 未保存</span><button class="ib txt" id="sv">保存 ⌘S</button></div>
+    <div style="padding:16px 28px;color:var(--fg)"><h2 style="margin:0 0 8px">会议纪要</h2><p>关于安卓板：基于 A7Z，去掉驱动板，直驱屏幕和摄像头。<span style="background:#2f3d58">（刚加的一行）</span></p></div>`;
+  $('sv').onclick = () => dialog2();
+}
+function dialog2() {
+  $('dlg').innerHTML = `<h3>保存到项目外的文件？</h3><div style="font-size:12px;color:#333;line-height:1.7">
+    <b>~/Downloads/会议纪要.md</b> 不在当前项目里。保存会直接改写这个文件。<br>
+    <label><input type="checkbox" checked> 本次打开期间不再询问此文件</label></div>
+    <div class="acts"><button id="dNo">取消</button><button class="p" id="dYes">保存</button></div>`;
+  $('dialog').classList.add('show');
+  $('dNo').onclick = () => $('dialog').classList.remove('show');
+  $('dYes').onclick = () => { $('dialog').classList.remove('show'); toast('已保存（主进程确认后单次写入授权）'); };
+}
+
+function toast(m) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 2600); }
+
+let scene = 'menu';
+function setScene(s) {
+  scene = s;
+  document.querySelectorAll('#scenes button').forEach((b) => b.classList.toggle('on', b.dataset.s === s));
+  $('menu').classList.remove('show'); $('plus').classList.remove('on'); $('fileTab').style.display = 'none';
+  root = '/Users/apple/Downloads'; cwd = root; sel = null; filter = ''; showHidden = false;
+  $('folderTabTitle').textContent = 'Downloads';
+  document.querySelectorAll('.tab').forEach((t) => t.classList.remove('on'));
+  if (s === 'menu') {
+    $('folderTab').style.display = 'none';
+    document.querySelectorAll('.tab')[0].classList.add('on');
+    body.innerHTML = `<div class="center"><div class="t">（当前是 Markdown 标签）</div><div>右上「＋」已展开，新增“打开文件… / 打开文件夹…”</div></div>`;
+    $('menu').classList.add('show'); $('plus').classList.add('on');
+    return;
+  }
+  $('folderTab').style.display = 'flex'; $('folderTab').classList.add('on');
+  if (s === 'browse') renderBrowse();
+  if (s === 'denied') { renderBrowse(); toast('双击「截图」文件夹看拒绝状态'); }
+  if (s === 'save') { renderBrowse(); open(FS[root].find((e) => e.n === '会议纪要.md')); }
+  if (s === 'studio') { cwd = HOME + '/Library/Application Support'; renderBrowse(); toast('双击「CCLink Studio」'); }
+  if (s === 'empty') { cwd = root + '/截图'; renderBrowse(); }
+}
+document.querySelectorAll('#scenes button').forEach((b) => b.onclick = () => setScene(b.dataset.s));
+$('plus').onclick = () => { const on = !$('menu').classList.contains('show'); $('menu').classList.toggle('show', on); $('plus').classList.toggle('on', on); };
+$('miFolder').onclick = () => {
+  $('menu').classList.remove('show'); $('plus').classList.remove('on');
+  dialog('系统选择器 · 选择要浏览的文件夹', 'Downloads', ['取消', '浏览此文件夹'], (ok) => { if (ok) setScene('browse'); });
+};
+$('miFile').onclick = () => {
+  $('menu').classList.remove('show'); $('plus').classList.remove('on');
+  dialog('系统选择器 · 选择文件（可多选）', 'Downloads/国家信访局回执.pdf', ['取消', '打开'], (ok) => {
+    if (!ok) return; $('fileTab').style.display = 'flex'; $('fileTabTitle').textContent = '国家信访局回执.pdf'; $('fileTabIc').textContent = '📕';
+    toast('按文件类型开成 PDF 预览标签（统一预览）');
+  });
+};
+setScene('menu');
+</script>
+</body>
+</html>

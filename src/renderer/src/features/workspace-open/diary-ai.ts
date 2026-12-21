@@ -1,3 +1,4 @@
+import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import {
   useWorkspaceStore,
   captureActiveWorkspaceTarget,
@@ -44,7 +45,9 @@ export function askAi(text: string, target = captureActiveWorkspaceTarget()): vo
     revealProjectChat(source)
   }
   useUIStore.getState().setAgentPanelMode('right', 'user')
+  const intent = captureWorkbenchIntent(ref)
   window.setTimeout(() => {
+    if (!intent.current()) return
     if (
       selectedProjectConversation(
         useAgentStore.getState(),

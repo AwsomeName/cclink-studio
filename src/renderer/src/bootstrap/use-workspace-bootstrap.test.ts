@@ -148,9 +148,16 @@ describe('restoreWorkspaceState', () => {
         snapshot('/workspace/a', {
           layout: { sidebarVisible: false },
           browserTabs: { tabs: {} },
-          tabs: { activeTabId: 'doc' },
+          tabs: {
+            tabs: [{ id: 'doc', type: 'editor', filePath: '/workspace/a/doc.md' }],
+            activeTabId: 'doc',
+          },
           editorDrafts: { files: {} },
-          agentConversations: { activeConversationId: 'agent' },
+          agentConversations: {
+            conversations: {},
+            conversationOrder: [],
+            activeConversationId: null,
+          },
         }),
       ),
     })
@@ -161,11 +168,50 @@ describe('restoreWorkspaceState', () => {
     expect(deps.resolveWorkspacePath).toHaveBeenCalledWith('/workspace/a')
     expect(deps.getWorkspaceState).toHaveBeenCalledWith('/workspace/a')
     expect(deps.hydrateLayout).toHaveBeenCalledWith({ sidebarVisible: false })
-    expect(deps.hydrateTabs).toHaveBeenCalledWith(
-      { activeTabId: 'doc' },
-      { kind: 'local', path: '/workspace/a' },
-    )
+    expect(deps.hydrateTabs).toHaveBeenCalledWith(expect.objectContaining({ activeTabId: 'doc' }), {
+      kind: 'local',
+      path: '/workspace/a',
+    })
     expect(deps.initWorkspace).toHaveBeenCalled()
+  })
+
+  it.each(['owner', 'path', 'corrupt'])(
+    'rejects a mismatched or damaged startup snapshot before any restore: %s',
+    async (fault) => {
+      const data = snapshot('/workspace/a', {})
+      if (fault === 'owner') data.ownerKey = 'other'
+      if (fault === 'path') data.workspaceKey = '/workspace/b'
+      if (fault === 'corrupt') data.sections.editorDrafts = { files: 42 }
+      const deps = createDeps({
+        getSettings: vi.fn().mockResolvedValue({ lastWorkspacePath: '/workspace/a' }),
+        getWorkspaceState: vi.fn().mockResolvedValue(data),
+        ownerKey: () => null,
+      })
+      expect((await restoreWorkspaceState(deps)).canPersistRuntime).toBe(false)
+      expect(deps.hydrateTabs).not.toHaveBeenCalled()
+      expect(deps.hydrateAgentConversations).not.toHaveBeenCalled()
+      expect(deps.beginRestore).not.toHaveBeenCalled()
+    },
+  )
+
+  it('uses only paths within the restored project for the tree and editor', async () => {
+    const deps = createDeps({
+      getSettings: vi.fn().mockResolvedValue({ lastWorkspacePath: '/a' }),
+      getWorkspaceState: vi.fn().mockResolvedValue(
+        snapshot('/a', {
+          fileTree: { selectedPath: '/a/../b', expandedPaths: ['/a/sub', '/b', '/a/../b'] },
+          editorDrafts: { files: { '/a/../b/doc': { text: 'foreign' }, '/a/doc': { text: 'ok' } } },
+        }),
+      ),
+    })
+    expect((await restoreWorkspaceState(deps)).canPersistRuntime).toBe(true)
+    expect(deps.hydrateFileTree).toHaveBeenCalledWith({
+      selectedPath: null,
+      expandedPaths: ['/a/sub'],
+    })
+    expect(deps.hydrateEditorDrafts).toHaveBeenCalledWith(
+      expect.objectContaining({ files: { '/a/doc': { text: 'ok' } } }),
+    )
   })
 
   it('records redacted conversation counts before and after workspace scoping', async () => {

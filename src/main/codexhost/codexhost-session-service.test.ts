@@ -1,3 +1,4 @@
+import { sessionKey, projectSession } from './codexhost-session-key'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -123,6 +124,41 @@ describe('CodexHostSessionService', () => {
   afterEach(() => {
     service.dispose()
     rmSync(directory, { recursive: true, force: true })
+  })
+
+  it('keeps same-named Host threads apart in storage, dispatch, events and removal', async () => {
+    const a = {
+      machineId: MACHINE,
+      workspacePath: ref.path,
+      id: 'same',
+      title: 'A',
+      harness: 'codex',
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    const b = { ...a, machineId: '0b7f6c62-55a5-4a0d-9d7e-2f5a7f0c1a22', title: 'B' }
+    const c = { ...a, workspacePath: '/other', title: 'C' }
+    for (const session of [a, b, c]) store.upsert(session)
+    const key = sessionKey(a)
+    expect(new Set([a, b, c].map(projectSession).map((row) => row.id)).size).toBe(3)
+    expect(store.get('same')).toBeNull()
+    await expect(service.readSession('same')).rejects.toThrow('归属冲突')
+    service.updateSession({ sessionId: key, annotation: 'note-a', archived: true })
+    expect(new CodexHostSessionStore(directory).get(key)?.annotation).toBe('note-a')
+    expect(store.get(sessionKey(b))?.annotation).toBeUndefined()
+    expect(
+      service.projectEvent({ machineId: b.machineId, link: 'online', sessionIds: ['same'] })
+        .sessionIds,
+    ).toEqual([sessionKey(b)])
+    client.call.mockResolvedValue({ data: [], nextCursor: null })
+    client.snapshot.mockResolvedValueOnce({ thread: { id: 'same', cwd: '/other' } })
+    await expect(service.readSession(key)).rejects.toThrow('不属于当前项目')
+    expect(client.snapshot).toHaveBeenCalledWith('same')
+    service.removeSession(key)
+    expect(store.list(MACHINE, ref.path)).toEqual([])
+    expect(store.list(MACHINE, c.workspacePath)).toEqual([c])
+    service.forgetMachine(MACHINE)
+    expect(store.list(b.machineId, b.workspacePath)).toEqual([b])
   })
 
   it('only sends a home draft into a fresh scoped read-only thread and rejects unrelated approvals even under full access', async () => {
@@ -282,6 +318,34 @@ describe('CodexHostSessionService', () => {
     })
     expect(store.get('th1')?.machineId).toBe(MACHINE)
     expect(client.chat).toHaveBeenCalledTimes(2)
+  })
+
+  it('never sends the first turn to a different project returned by the Host', async () => {
+    service.setChatEnabled(MACHINE, true)
+    client.chat.mockResolvedValueOnce({ thread: { id: 'wrong-root', cwd: '/foreign' } })
+    await expect(
+      service.createSession({ ref, harness: 'codex', text: 'private' }),
+    ).rejects.toThrow()
+    expect(client.chat).toHaveBeenCalledTimes(1)
+    expect(store.get('wrong-root')).toBeNull()
+  })
+
+  it('preserves orphaned legacy notes without assigning them to a later Host', () => {
+    store.annotate('shared', { annotation: 'orphaned note' })
+    const reopened = new CodexHostSessionStore(directory)
+    reopened.upsert({
+      id: 'shared',
+      machineId: MACHINE,
+      workspacePath: ref.path,
+      harness: 'codex',
+      title: 'new',
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    expect(new CodexHostSessionStore(directory).get('shared')?.annotation).toBeUndefined()
+    expect(
+      readFileSync(join(directory, 'codexhost', 'session-notes.json.v1.bak'), 'utf8'),
+    ).toContain('orphaned note')
   })
 
   it('renames, annotates, archives and removes a session only in Studio', async () => {

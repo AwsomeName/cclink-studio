@@ -51,7 +51,7 @@ export const CODEXHOST_ORIGIN_LABEL: Record<CodexHostSessionOrigin, string> = {
 }
 
 export interface CodexHostSessionSummary {
-  /** The CodexHost Thread id. */
+  /** Opaque Studio session id at the IPC boundary. The Host adapter retains the raw Thread id. */
   id: string
   machineId: string
   workspacePath: string

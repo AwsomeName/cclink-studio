@@ -1,3 +1,4 @@
+import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from '../stores/workspace-store'
 import { useCustomNavigation } from '../features/personal-app/custom-navigation'
 import { protectManagedDrafts } from '../features/personal-app/protect-managed-drafts'
 import type { Tab } from '../types'
@@ -46,7 +47,11 @@ async function showSaveError(error: unknown): Promise<void> {
   })
 }
 
-async function saveVirtualDraftAsFile(tab: Tab, fileKey: string): Promise<boolean> {
+// A close confirmation belongs to one instance of this tab. Its id can
+// return after A → B → A; never resolve the confirmation against that copy.
+type ClosingTab = Tab & { current: () => boolean; finish: () => boolean }
+
+async function saveVirtualDraftAsFile(tab: ClosingTab, fileKey: string): Promise<boolean> {
   const editorStore = useEditorStore.getState()
   const draft = editorStore.files[fileKey]
   if (!draft) return false
@@ -55,18 +60,19 @@ async function saveVirtualDraftAsFile(tab: Tab, fileKey: string): Promise<boolea
     defaultPath: resolveDraftSavePath(getDefaultDraftName(tab)),
     filters: [{ name: 'Markdown', extensions: ['md'] }],
   })
-  if (result.canceled || !result.filePath) return false
+  if (!tab.current() || result.canceled || !result.filePath) return false
 
   try {
     await runEditorSaveGuard(fileKey)
     const current = useEditorStore.getState().files[fileKey]
-    if (!current || current.sessionId !== draft.sessionId) return false
+    if (!tab.current() || !current || current.sessionId !== draft.sessionId) return false
     const target = useEditorStore.getState().files[result.filePath]
     if (target?.dirty || target?.saving || hasPendingEditorChanges(result.filePath))
       throw new Error('目标文件有未保存的修改，请先保存它或换个文件名')
     await window.cclinkStudio.fs.writeFile(result.filePath, current.currentContent)
     const latest = useEditorStore.getState().files[fileKey]
     if (
+      !tab.current() ||
       !latest ||
       latest.sessionId !== draft.sessionId ||
       !useTabStore.getState().tabs.some((item) => item.id === tab.id && !item.filePath)
@@ -84,15 +90,14 @@ async function saveVirtualDraftAsFile(tab: Tab, fileKey: string): Promise<boolea
   }
 }
 
-async function closeVirtualDraft(tab: Tab, fileKey: string): Promise<boolean> {
+async function closeVirtualDraft(tab: ClosingTab, fileKey: string): Promise<boolean> {
   const editorStore = useEditorStore.getState()
   const file = editorStore.files[fileKey]
   const hasContent = Boolean(file?.currentContent.trim())
 
   if (!hasContent) {
     editorStore.closeFile(fileKey)
-    useTabStore.getState().closeTab(tab.id)
-    return true
+    return tab.finish()
   }
 
   const { response } = await window.cclinkStudio.dialog.showMessageBox({
@@ -105,31 +110,30 @@ async function closeVirtualDraft(tab: Tab, fileKey: string): Promise<boolean> {
     cancelId: 1,
   })
 
+  if (!tab.current() || useEditorStore.getState().files[fileKey] !== file) return false
   if (response === 0) {
     const saved = await saveVirtualDraftAsFile(tab, fileKey)
     if (!saved) return false
-    useTabStore.getState().closeTab(tab.id)
-    return true
+    return tab.finish()
   }
 
   if (response === 1) {
-    useTabStore.getState().closeTab(tab.id)
-    return true
+    return tab.finish()
   }
 
   if (response === 2) {
     editorStore.closeFile(fileKey)
-    useTabStore.getState().closeTab(tab.id)
-    return true
+    return tab.finish()
   }
   return false
 }
 
-async function closeNamedEditorFile(tab: Tab, fileKey: string): Promise<boolean> {
+async function closeNamedEditorFile(tab: ClosingTab, fileKey: string): Promise<boolean> {
   const pending = pendingEditorChanges(fileKey)
   if (pending) {
     try {
       await pending
+      if (!tab.current()) return false
     } catch (error) {
       await showSaveError(error)
       return false
@@ -144,8 +148,7 @@ async function closeNamedEditorFile(tab: Tab, fileKey: string): Promise<boolean>
 
   if (!file?.dirty) {
     editorStore.closeFile(fileKey)
-    useTabStore.getState().closeTab(tab.id)
-    return true
+    return tab.finish()
   }
 
   const { response } = await window.cclinkStudio.dialog.showMessageBox({
@@ -158,11 +161,13 @@ async function closeNamedEditorFile(tab: Tab, fileKey: string): Promise<boolean>
     cancelId: 2,
   })
 
+  if (!tab.current() || useEditorStore.getState().files[fileKey] !== file) return false
   if (response === 0) {
     try {
       const saving = editorStore.saveFile(fileKey)
       const sessionId = useEditorStore.getState().files[fileKey]?.sessionId
       const result = await saving
+      if (!tab.current()) return false
       if (result === 'moved') {
         await showSaveError(new Error('文件在保存期间已移动，请在新位置重新保存'))
         return false
@@ -179,8 +184,7 @@ async function closeNamedEditorFile(tab: Tab, fileKey: string): Promise<boolean>
           : Object.entries(latestFiles).find(([, candidate]) => candidate.sessionId === sessionId)
       if (!latestEntry?.[1] || latestEntry[1].dirty) return false
       editorStore.closeFile(latestEntry[0])
-      useTabStore.getState().closeTab(tab.id)
-      return true
+      return tab.finish()
     } catch (error) {
       await showSaveError(error)
       return false
@@ -189,24 +193,21 @@ async function closeNamedEditorFile(tab: Tab, fileKey: string): Promise<boolean>
 
   if (response === 1) {
     editorStore.closeFile(fileKey)
-    useTabStore.getState().closeTab(tab.id)
-    return true
+    return tab.finish()
   }
   return false
 }
 
-async function closeConversationView(tab: Tab): Promise<boolean> {
+async function closeConversationView(tab: ClosingTab): Promise<boolean> {
   const conversationTarget = resolveConversationTab(tab)
   if (!conversationTarget) return false
-  useTabStore.getState().closeTab(tab.id)
-  return true
+  return tab.finish()
 }
 
-async function closeRemoteFile(tab: Tab): Promise<boolean> {
+async function closeRemoteFile(tab: ClosingTab): Promise<boolean> {
   if (!tab.dirty) {
     clearRemoteFileDraft(tab.id)
-    useTabStore.getState().closeTab(tab.id)
-    return true
+    return tab.finish()
   }
   const draft = getRemoteFileDraft(tab.id)
   if (!draft) {
@@ -223,11 +224,12 @@ async function closeRemoteFile(tab: Tab): Promise<boolean> {
     cancelId: 2,
   })
   if (response === 2) return false
+  if (!tab.current()) return false
   if (response === 0 && !(await draft.save())) return false
+  if (!tab.current()) return false
   if (response === 1) draft.discard()
   clearRemoteFileDraft(tab.id)
-  useTabStore.getState().closeTab(tab.id)
-  return true
+  return tab.finish()
 }
 
 function terminalHasActiveProcess(tab: Tab): boolean {
@@ -255,7 +257,7 @@ async function chooseLocalTerminalClose(sessionId: string): Promise<'end' | 'kee
   return response === 0 ? 'end' : response === 1 ? 'keep' : 'cancel'
 }
 
-async function closeTerminalView(tab: Tab): Promise<boolean> {
+async function closeTerminalView(tab: ClosingTab): Promise<boolean> {
   const terminal = tab.terminal
   if (
     terminal?.runtime.location === 'remote' &&
@@ -271,7 +273,7 @@ async function closeTerminalView(tab: Tab): Promise<boolean> {
       defaultId: 1,
       cancelId: 2,
     })
-    if (response === 2) return false
+    if (!tab.current() || response === 2) return false
     if (response === 0) {
       const result = await window.cclinkStudio.terminal.terminatePty(terminal.sessionId)
       if (!result.success) {
@@ -287,8 +289,7 @@ async function closeTerminalView(tab: Tab): Promise<boolean> {
         return false
       }
       await recordTerminalLifecycleEvent(terminal, 'closed', '远程 Terminal 已终止并关闭')
-      useTabStore.getState().closeTab(tab.id)
-      return true
+      return tab.finish()
     }
   }
   if (
@@ -297,6 +298,7 @@ async function closeTerminalView(tab: Tab): Promise<boolean> {
     terminalHasActiveProcess(tab)
   ) {
     const choice = await chooseLocalTerminalClose(terminal.sessionId)
+    if (!tab.current()) return false
     if (choice === 'cancel') return false
     if (choice === 'end') {
       const result = await window.cclinkStudio.terminal.terminatePty(terminal.sessionId)
@@ -313,22 +315,19 @@ async function closeTerminalView(tab: Tab): Promise<boolean> {
         return false
       }
       await recordTerminalLifecycleEvent(terminal, 'closed', 'Terminal 已结束并关闭')
-      useTabStore.getState().closeTab(tab.id)
-      return true
+      return tab.finish()
     }
   }
   const message = terminalHasActiveProcess(tab)
     ? 'Terminal 视图已关闭，进程保留'
     : 'Terminal 视图已关闭'
   await recordTerminalLifecycleEvent(terminal, 'closed', message)
-  useTabStore.getState().closeTab(tab.id)
-  return true
+  return tab.finish()
 }
 
-async function closeScheduledTaskView(tab: Tab): Promise<boolean> {
+async function closeScheduledTaskView(tab: ClosingTab): Promise<boolean> {
   if (!tab.dirty) {
-    useTabStore.getState().closeTab(tab.id)
-    return true
+    return tab.finish()
   }
   const { response } = await window.cclinkStudio.dialog.showMessageBox({
     type: 'question',
@@ -340,14 +339,12 @@ async function closeScheduledTaskView(tab: Tab): Promise<boolean> {
     cancelId: 1,
   })
   if (response !== 0) return false
-  useTabStore.getState().closeTab(tab.id)
-  return true
+  return tab.finish()
 }
 
-async function closeMediaProjectView(tab: Tab): Promise<boolean> {
+async function closeMediaProjectView(tab: ClosingTab): Promise<boolean> {
   if (!tab.dirty) {
-    useTabStore.getState().closeTab(tab.id)
-    return true
+    return tab.finish()
   }
   const draft = getMediaProjectDraft(tab.id)
   if (!draft) {
@@ -364,24 +361,23 @@ async function closeMediaProjectView(tab: Tab): Promise<boolean> {
     cancelId: 2,
   })
   if (response === 2) return false
+  if (!tab.current()) return false
   if (response === 0 && !(await draft.save())) return false
-  useTabStore.getState().closeTab(tab.id)
-  return true
+  if (!tab.current()) return false
+  return tab.finish()
 }
 
-async function closeWebResourceDraft(tab: Tab, options: CloseOptions): Promise<boolean> {
+async function closeWebResourceDraft(tab: ClosingTab, options: CloseOptions): Promise<boolean> {
   const draftId = tab.webResourceDraftRef?.draftId
   if (!draftId || !tab.workspaceRef) return false
   const sharedDraftTabs = useTabStore
     .getState()
     .tabs.filter((item) => item.id !== tab.id && item.webResourceDraftRef?.draftId === draftId)
   if (sharedDraftTabs.length > 0) {
-    useTabStore.getState().closeTab(tab.id)
-    return true
+    return tab.finish()
   }
   if (options.retainDraft) {
-    useTabStore.getState().closeTab(tab.id)
-    return true
+    return tab.finish()
   }
   try {
     const result = await window.cclinkStudio.webResources.cancelDraft({
@@ -390,8 +386,7 @@ async function closeWebResourceDraft(tab: Tab, options: CloseOptions): Promise<b
       tabId: tab.id,
     })
     if (!result.success) throw new Error(result.error.message)
-    useTabStore.getState().closeTab(tab.id)
-    return true
+    return tab.finish()
   } catch (error) {
     await showSaveError(error)
     return false
@@ -399,8 +394,30 @@ async function closeWebResourceDraft(tab: Tab, options: CloseOptions): Promise<b
 }
 
 async function closeOneTab(tabId: string, options: CloseOptions): Promise<boolean> {
-  const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
-  if (!tab || tab.type === 'workspace-home') return false
+  const target = captureActiveWorkspaceTarget()
+  const initial = useTabStore.getState().tabs.find((item) => item.id === tabId)
+  if (!initial || initial.type === 'workspace-home' || !isWorkspaceTargetCurrent(target))
+    return false
+  const current = () =>
+    isWorkspaceTargetCurrent(target) &&
+    useTabStore
+      .getState()
+      .tabs.some(
+        (item) =>
+          item.id === tabId &&
+          item.type === initial.type &&
+          item.filePath === initial.filePath &&
+          item.terminal?.sessionId === initial.terminal?.sessionId,
+      )
+  const tab: ClosingTab = {
+    ...initial,
+    current,
+    finish: () => {
+      if (!current()) return false
+      useTabStore.getState().closeTab(tabId)
+      return true
+    },
+  }
 
   if (resolveConversationTab(tab)) {
     return closeConversationView(tab)
@@ -452,6 +469,7 @@ async function closeOneTab(tabId: string, options: CloseOptions): Promise<boolea
       return false
     }
   }
+  if (!tab.current()) return false
   if (tab.type === 'browser' && tab.webResourceDraftRef) {
     return closeWebResourceDraft(tab, options)
   }
@@ -464,14 +482,13 @@ async function closeOneTab(tabId: string, options: CloseOptions): Promise<boolea
   }
   if (tab.type === 'agent-role') {
     if (!(await confirmAgentRoleDraftExit(tab.id))) return false
+    if (!tab.current()) return false
     clearAgentRoleDraftController(tab.id)
-    useTabStore.getState().closeTab(tab.id)
-    return true
+    return tab.finish()
   }
 
   if (tab.type !== 'editor') {
-    useTabStore.getState().closeTab(tabId)
-    return true
+    return tab.finish()
   }
 
   const fileKey = getEditorFileKey(tab)
@@ -501,18 +518,22 @@ export async function closeTabsWithDraftPolicy(
   tabIds: string[],
   reason: Exclude<TabCloseReason, 'close'> = 'close-others',
 ): Promise<boolean> {
+  const target = captureActiveWorkspaceTarget()
   const capture = captureTabsBeforeClose(tabIds, reason)
   let completed = true
   try {
     for (const tabId of tabIds) {
-      if (!(await closeOneTab(tabId, { retainDraft: capture.entries.has(tabId) }))) {
+      if (
+        !isWorkspaceTargetCurrent(target) ||
+        !(await closeOneTab(tabId, { retainDraft: capture.entries.has(tabId) }))
+      ) {
         completed = false
         break
       }
       forgetClosedAltiumTab(tabId)
     }
   } finally {
-    recordClosedTabs(capture, tabIds.length)
+    if (isWorkspaceTargetCurrent(target)) recordClosedTabs(capture, tabIds.length)
   }
   return completed
 }

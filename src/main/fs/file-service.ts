@@ -109,6 +109,7 @@ export interface FileAccessContext {
 }
 
 export interface FileServiceOptions {
+  assertWorkspaceOrigin?: (root: string) => Promise<void>
   getActiveWorkspace: () => string | null
   /**
    * Roots of every project in the main-process project registry (ADR 0052). The workbench
@@ -154,6 +155,7 @@ export class FileService {
    * reactivate that exact project for the lifetime of the trusted renderer.
    */
   private readonly activatedWorkspacePaths = new Map<number, Set<string>>()
+  private readonly assertWorkspaceOrigin?: FileServiceOptions['assertWorkspaceOrigin']
   private readonly getActiveWorkspace: () => string | null
   private readonly listRegisteredWorkspaces: () => string[]
   private readonly now: () => number
@@ -164,6 +166,7 @@ export class FileService {
   private readonly kicad: KicadCli
 
   constructor(options: FileServiceOptions) {
+    this.assertWorkspaceOrigin = options.assertWorkspaceOrigin
     this.getActiveWorkspace = options.getActiveWorkspace
     this.listRegisteredWorkspaces = options.listRegisteredWorkspaces ?? (() => [])
     this.kicad = options.kicad ?? new KicadCli()
@@ -309,7 +312,12 @@ export class FileService {
   ): Promise<string> {
     const resolved = resolve(targetPath)
     const context = this.accessContexts.getStore()
-    if (intent === 'write') context?.assertCurrent?.()
+    if (intent === 'write') {
+      context?.assertCurrent?.()
+      const root = this.getCurrentAccessRoot()
+      if (root && this.assertWorkspaceOrigin) await this.assertWorkspaceOrigin(root)
+      context?.assertCurrent?.()
+    }
     if (intent === 'write' && context?.spaceEdit) {
       const target = await resolveProjectedSymlinkTarget(resolved)
       if (target !== context.spaceEdit.path || target !== resolved || !context.spaceEdit.active())

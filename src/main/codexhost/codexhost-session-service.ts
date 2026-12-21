@@ -1,3 +1,4 @@
+import { sessionKey } from './codexhost-session-key'
 import type { PermissionMode } from '../../shared/settings-constants'
 import type {
   RemoteTurnRequest,
@@ -177,7 +178,7 @@ export class CodexHostSessionService {
       alsoPoll: (machineId) =>
         [...this.runtimes]
           .filter(([id, runtime]) => runtime.elsewhere && this.machineOf(id) === machineId)
-          .map(([id]) => id),
+          .map(([id]) => this.session(id).id),
       describeError: (error) => {
         if (error instanceof CodexHostError && error.code === 'incompatible')
           return '对端 CodexHost 版本过旧，只能显示本机 Studio 创建的会话'
@@ -235,7 +236,7 @@ export class CodexHostSessionService {
       )
     return [
       ...list.sessions
-        .filter((session) => !store.isHidden(session.id))
+        .filter((session) => !store.isHidden(sessionKey(session)))
         .map((session) => this.describe(session)),
       ...own.map((session): CodexHostSessionSummary => ({ ...session, origin: 'studio' })),
     ].sort((a, b) => b.updatedAt - a.updatedAt)
@@ -243,7 +244,7 @@ export class CodexHostSessionService {
 
   /** A listed Thread with what only Studio knows: its own notes, and that it created it. */
   private describe(remote: CodexHostSessionSummary): CodexHostSessionSummary {
-    const own = this.options.store.get(remote.id)
+    const own = this.options.store.get(sessionKey(remote))
     return this.options.store.withNotes({
       ...remote,
       ...(own ? { origin: 'studio' } : {}),
@@ -254,7 +255,33 @@ export class CodexHostSessionService {
   }
 
   private machineOf(id: string): string | null {
-    return this.directory.machineOf(id) ?? this.options.store.machineOf(id)
+    const candidates = this.owners(id)
+    return candidates.length === 1 ? candidates[0]!.machineId : null
+  }
+
+  private owners(id: string, machineId?: string) {
+    const unique = new Map<string, CodexHostSessionSummary>()
+    for (const row of [...this.options.store.matches(id), ...this.directory.matches(id)])
+      if (!machineId || row.machineId === machineId) unique.set(sessionKey(row), row)
+    return [...unique.values()]
+  }
+
+  studioSessionId(machineId: string, id: string) {
+    const rows = this.owners(id, machineId)
+    if (rows.length !== 1)
+      throw new CodexHostSessionError('STALE', '会话所属项目不明确，请重新选择')
+    return sessionKey(rows[0]!)
+  }
+
+  projectEvent(event: CodexHostSessionChangedEvent): CodexHostSessionChangedEvent {
+    if (event.sessionIds === 'all') return event
+    const ids = new Set<string>()
+    for (const id of event.sessionIds) {
+      const rows = this.owners(id, event.machineId)
+      if (!rows.length) return { ...event, sessionIds: 'all' }
+      for (const row of rows) ids.add(sessionKey(row))
+    }
+    return { ...event, sessionIds: [...ids] }
   }
 
   linkDiagnostics(machineId: string) {
@@ -388,7 +415,7 @@ export class CodexHostSessionService {
     signal?.throwIfAborted()
     const previous = input.relay?.previous
     if (!previous) return this.sendReview(input, signal)
-    const id = previous.sessionId
+    const id = this.studioSessionId(input.machineId, previous.sessionId)
     const session = this.options.store.get(id)
     if (
       !session ||
@@ -430,7 +457,7 @@ export class CodexHostSessionService {
         )
     const id = text(thread['id'])
     const cwd = text(thread['cwd'])
-    if (!id || id.length > 128 || !cwd || (!existing && this.options.store.get(id)))
+    if (!id || id.length > 128 || !cwd || (!existing && this.owners(id, connection.id).length))
       throw new CodexHostSessionError('FAILED', '未取得独立远端会话，未发送材料')
     const snapshot = await this.remote(connection, () => client.snapshot(id))
     signal?.throwIfAborted()
@@ -456,7 +483,7 @@ export class CodexHostSessionService {
         last.id !== input.relay?.previous?.turnId ||
         !['completed', 'failed', 'interrupted'].includes(last.state) ||
         view.interactions.length ||
-        this.options.store.relayOwner(id) !== input.relay.conversationId
+        this.options.store.relayOwner(sessionKey(existing)) !== input.relay.conversationId
       )
         throw new CodexHostSessionError('STALE', '远端会话已变化或尚未结束，未发送')
     }
@@ -465,7 +492,7 @@ export class CodexHostSessionService {
     if (current.origin !== connection.origin || current.token !== connection.token)
       throw new CodexHostSessionError('FAILED', '主机已变化，请重新确认')
     const now = this.now()
-    if (existing) this.options.store.touch(id)
+    if (existing) this.options.store.touch(sessionKey(existing))
     else {
       this.options.store.upsert({
         id,
@@ -477,7 +504,11 @@ export class CodexHostSessionService {
         createdAt: now,
         updatedAt: now,
       })
-      if (input.relay) this.options.store.annotate(id, { relayOwner: input.relay.conversationId })
+      if (input.relay)
+        this.options.store.annotate(
+          sessionKey({ id, machineId: connection.id, workspacePath: cwd }),
+          { relayOwner: input.relay.conversationId },
+        )
     }
     try {
       const result = await this.remote(connection, () =>
@@ -540,6 +571,8 @@ export class CodexHostSessionService {
     const started = await this.remote(connection, () => client.chat('thread/start', params))
     const threadId = text(record(started['thread'])['id'])
     if (!threadId) throw new CodexHostSessionError('FAILED', 'CodexHost 没有返回会话 id')
+    if (threadId.length > 128 || this.owners(threadId, connection.id).length)
+      throw new CodexHostSessionError('STALE', '远端返回的会话编号无效或已存在')
     if (home) {
       const snapshot = await this.remote(connection, () => client.snapshot(threadId))
       const thread = record(snapshot.thread)
@@ -553,7 +586,7 @@ export class CodexHostSessionService {
         record(snapshot.configuration).effectivePermissionModeId !== ':read-only' ||
         current.token !== connection.token ||
         current.origin !== connection.origin ||
-        this.options.store.get(threadId)
+        this.owners(threadId, connection.id).length
       )
         throw new CodexHostSessionError('FAILED', '未确认远端项目或只读权限，未发送草稿')
     }
@@ -568,11 +601,12 @@ export class CodexHostSessionService {
       createdAt: now,
       updatedAt: now,
     }
+    await this.requireOwnCwd(session, record(started.thread))
     // Saved before the first turn: a failed send still leaves a session the user can retry in.
     this.options.store.upsert(session)
-    if (command) this.runtime(threadId).home = { command }
+    if (command) this.runtime(sessionKey(session)).home = { command }
     try {
-      await this.startTurn(connection, client, threadId, message, images, command)
+      await this.startTurn(connection, client, session, message, images, command)
     } catch (error) {
       if (!command) throw error
       throw new CodexHostSessionError(
@@ -594,10 +628,10 @@ export class CodexHostSessionService {
     const { connection, client } = this.chatClient(session.machineId)
     const images = imageInputs(input.images, session.harness)
     const message = messageText(input.text, images.length > 0)
-    if (input.allowUnattended) this.runtime(session.id).unattendedAccepted = true
+    if (input.allowUnattended) this.runtime(sessionKey(session)).unattendedAccepted = true
     await this.requireFree(connection, client, session, input.afterStop)
     try {
-      await this.startTurn(connection, client, session.id, message, images)
+      await this.startTurn(connection, client, session, message, images)
     } catch (error) {
       if (
         session.harness === 'claude-code' &&
@@ -613,7 +647,7 @@ export class CodexHostSessionService {
       }
       throw error
     }
-    this.options.store.touch(session.id)
+    this.options.store.touch(sessionKey(session))
   }
 
   /**
@@ -633,10 +667,10 @@ export class CodexHostSessionService {
     if (text(snapshot['activeTurnId']))
       throw new CodexHostSessionError('BUSY', '这个会话正在执行，请等它结束后再发送')
     if (afterStop) {
-      const runtime = this.runtime(session.id)
+      const runtime = this.runtime(sessionKey(session))
       const latest = projectSnapshot(snapshot, runtime).turns.at(-1)
       if (
-        this.session(session.id).archivedAt ||
+        this.session(sessionKey(session)).archivedAt ||
         record(snapshot.cursor).epoch !== afterStop.epoch ||
         latest?.id !== afterStop.turnId ||
         latest.state !== 'interrupted' ||
@@ -654,7 +688,7 @@ export class CodexHostSessionService {
     snapshot: Record<string, unknown>,
   ) {
     const mode = text(record(snapshot['configuration'])['effectivePermissionModeId'])
-    const own = this.options.store.get(session.id) !== null
+    const own = this.options.store.get(sessionKey(session)) !== null
     const confined =
       session.harness === 'codex'
         ? // Studio never starts sessions with wider permissions, so a silent Host is fine there.
@@ -665,7 +699,7 @@ export class CodexHostSessionService {
     if (
       !confined &&
       this.options.permissionMode?.() !== 'full' &&
-      !this.runtime(session.id).unattendedAccepted
+      !this.runtime(sessionKey(session)).unattendedAccepted
     )
       throw new CodexHostSessionError(
         'UNATTENDED',
@@ -681,8 +715,9 @@ export class CodexHostSessionService {
     thread: Record<string, unknown>,
   ): Promise<void> {
     const cwd = text(thread['cwd'])
-    // Studio created the others itself, in this very folder.
-    if (!cwd || this.options.store.get(session.id)) return
+    if (thread.id && thread.id !== session.id)
+      throw new CodexHostSessionError('STALE', '远端线程与请求不一致')
+    if (!cwd) return
     if (!(await this.directory.ownsCwd(session.machineId, session.workspacePath, cwd)))
       throw new CodexHostSessionError('NOT_FOUND', '这个会话不属于当前项目')
   }
@@ -707,8 +742,11 @@ export class CodexHostSessionService {
       if (!(error instanceof CodexHostError) || error.code !== 'incompatible') throw error
     }
     await this.requireOwnCwd(session, thread)
-    if (record(thread['status'])['type'] !== 'notLoaded')
-      return { snapshot: await client.snapshot(session.id) }
+    if (record(thread['status'])['type'] !== 'notLoaded') {
+      const snapshot = await client.snapshot(session.id)
+      await this.requireOwnCwd(session, record(snapshot.thread))
+      return { snapshot }
+    }
     const page = await readTurnPage(client, session.id, includeHistory ? RECENT_TURNS : 1)
     const last = record(Array.isArray(page['data']) ? page['data'][0] : undefined)
     const lastId = text(last['id'])
@@ -747,7 +785,7 @@ export class CodexHostSessionService {
       const cursor = text(page['nextCursor'])
       if (includeHistory && cursor) {
         const epoch = text(record(snapshot['cursor'])['epoch']) ?? ''
-        const runtime = this.runtime(sessionId)
+        const runtime = this.runtime(sessionKey(session))
         let history = runtime.history
         if (
           !history ||
@@ -759,7 +797,7 @@ export class CodexHostSessionService {
             epoch,
             cursor,
             until: this.now() + HISTORY_TTL_MS,
-            pages: readOlderTurns(client, sessionId, cursor),
+            pages: readOlderTurns(client, session.id, cursor),
           }
           runtime.history = history
         }
@@ -778,7 +816,7 @@ export class CodexHostSessionService {
       if (threadGone(error)) return { session, link, turns: [], interactions: [], removed: true }
       throw this.mapError(error, connection)
     }
-    const runtime = this.runtime(session.id)
+    const runtime = this.runtime(sessionKey(session))
     const epoch = text(record(snapshot['cursor'])['epoch'])
     // A turn that was running under an older epoch was interrupted by the Host restarting.
     if (epoch && runtime.activeTurn && runtime.activeTurn.epoch !== epoch) {
@@ -794,7 +832,7 @@ export class CodexHostSessionService {
     // transient manual card or assume ownership until we know the actual turn ID.
     if (automatic && runtime.starting && projected.interactions.length) {
       await runtime.starting.catch(() => undefined)
-      return this.readSession(sessionId, includeHistory)
+      return this.readSession(sessionKey(session), includeHistory)
     }
     const turn = runtime.automaticTurn
     if (turn && epoch && turn.epoch && epoch !== turn.epoch) {
@@ -882,20 +920,21 @@ export class CodexHostSessionService {
     archived?: boolean
   }): CodexHostSessionSummary {
     const session = this.session(input.sessionId)
-    if (input.archived) this.invalidate(this.runtime(session.id))
-    this.options.store.annotate(session.id, {
+    if (input.archived) this.invalidate(this.runtime(sessionKey(session)))
+    this.options.store.annotate(sessionKey(session), {
       ...(input.title ? { title: input.title } : {}),
       ...(input.annotation !== undefined ? { annotation: input.annotation || undefined } : {}),
       ...(input.archived !== undefined
         ? { archivedAt: input.archived ? this.now() : undefined }
         : {}),
     })
-    return this.session(session.id)
+    return this.session(sessionKey(session))
   }
 
   /** Hides the session in Studio for good; the Thread itself is never deleted (§6). */
   removeSession(sessionId: string): void {
-    this.options.store.annotate(this.session(sessionId).id, { hidden: true })
+    sessionId = sessionKey(this.session(sessionId))
+    this.options.store.annotate(sessionId, { hidden: true })
     this.invalidate(this.runtime(sessionId))
     this.runtimes.delete(sessionId)
   }
@@ -903,6 +942,7 @@ export class CodexHostSessionService {
   async forgetRemoved(sessionId: string): Promise<void> {
     const view = await this.readSession(sessionId, false, false)
     if (!view.removed) throw new CodexHostSessionError('STALE', '远端会话仍然存在')
+    sessionId = sessionKey(view.session)
     this.options.store.forget(sessionId)
     this.directory.forget(sessionId)
     this.invalidate(this.runtime(sessionId))
@@ -912,15 +952,15 @@ export class CodexHostSessionService {
   async steer(input: CodexHostSteerInput): Promise<CodexHostSteerResult> {
     const { sessionId, ref, turnId, epoch } = input
     const session = this.session(sessionId)
-    const runtime = this.runtime(sessionId)
+    const runtime = this.runtime(sessionKey(session))
     const assertTarget = () => {
-      const current = this.session(sessionId)
+      const current = this.session(sessionKey(session))
       if (
         this.disposed ||
         current.archivedAt ||
         current.machineId !== ref.endpointId ||
         current.workspacePath !== ref.path ||
-        this.runtimes.get(sessionId) !== runtime ||
+        this.runtimes.get(sessionKey(session)) !== runtime ||
         runtime.elsewhere ||
         runtime.stopping.has(turnId) ||
         runtime.activeTurn?.id !== turnId ||
@@ -933,12 +973,12 @@ export class CodexHostSessionService {
     if (runtime.supplements?.turnId !== turnId || runtime.supplements.epoch !== epoch)
       runtime.supplements = { turnId, epoch, receipts: new TurnSupplements<CodexHostSteerResult>() }
     return runtime.supplements.receipts.submit(input.messageId, async () => {
-      const snapshot = await this.remote(connection, () => client.snapshot(sessionId))
+      const snapshot = await this.remote(connection, () => client.snapshot(session.id))
       const thread = record(snapshot['thread'])
       if (
         text(snapshot['activeTurnId']) !== turnId ||
         text(record(snapshot['cursor'])['epoch']) !== epoch ||
-        (thread['id'] && thread['id'] !== sessionId)
+        (thread['id'] && thread['id'] !== session.id)
       )
         throw new CodexHostSessionError('STALE', '远端任务已变化，未发送补充')
       if (heldElsewhere(text(thread['nativeSendError']))) throw busyElsewhere()
@@ -956,7 +996,7 @@ export class CodexHostSessionService {
         throw new CodexHostSessionError('STALE', '这台电脑的连接已更换')
       try {
         const result = await client.chat('turn/steer', {
-          ...steerParams(sessionId, turnId, input),
+          ...steerParams(session.id, turnId, input),
           ...(external ? { codexhostSteerStrictTarget: true } : {}),
         })
         const accepted = text(result['turnId'])
@@ -985,20 +1025,20 @@ export class CodexHostSessionService {
   async interrupt({ sessionId, ref, turnId, epoch }: CodexHostStopInput): Promise<void> {
     const session = this.session(sessionId)
     const { connection, client } = this.chatClient(session.machineId)
-    const runtime = this.runtime(session.id)
+    const runtime = this.runtime(sessionKey(session))
     if (runtime.elsewhere)
       throw new CodexHostSessionError(
         'BUSY_ELSEWHERE',
         '这一轮由那台电脑上的另一个程序执行，请到那一端停止',
       )
     const assertTarget = () => {
-      const current = this.session(sessionId)
+      const current = this.session(sessionKey(session))
       if (
         this.disposed ||
         current.archivedAt ||
         current.machineId !== ref.endpointId ||
         current.workspacePath !== ref.path ||
-        this.runtimes.get(sessionId) !== runtime ||
+        this.runtimes.get(sessionKey(session)) !== runtime ||
         runtime.elsewhere ||
         runtime.activeTurn?.id !== turnId ||
         runtime.activeTurn.epoch !== epoch ||
@@ -1049,9 +1089,9 @@ export class CodexHostSessionService {
   }): Promise<void> {
     const session = this.session(input.sessionId)
     const { connection, client } = this.chatClient(session.machineId)
-    const runtime = this.runtime(session.id)
+    const runtime = this.runtime(sessionKey(session))
     // Read the current state: the answer must carry the live epoch and a still-pending request.
-    const view = await this.readSession(session.id, false, false)
+    const view = await this.readSession(sessionKey(session), false, false)
     const interaction = view.interactions.find((item) => item.requestId === input.requestId)
     if (!interaction || !interaction.epoch || (input.epoch && input.epoch !== interaction.epoch)) {
       throw new CodexHostSessionError('STALE', '这条审批已经处理或失效')
@@ -1152,19 +1192,19 @@ export class CodexHostSessionService {
   private async startTurn(
     connection: CodexHostConnection,
     client: CodexHostClient,
-    threadId: string,
+    session: CodexHostSessionSummary,
     message: string,
     images: CodexHostImageInput[] = [],
     home?: string,
   ) {
     this.requireChat(connection.id)
-    const runtime = this.runtime(threadId)
+    const threadId = session.id
+    const runtime = this.runtime(sessionKey(session))
     this.invalidate(runtime)
     runtime.approval = undefined
     const generation = runtime.generation
     const mode = this.options.permissionMode?.()
     const epoch = this.links.get(connection.id)?.cursor?.epoch
-    const session = this.session(threadId)
     const starting = this.remote(connection, () =>
       client.chat('turn/start', {
         threadId,
@@ -1201,7 +1241,7 @@ export class CodexHostSessionService {
       replies: new Map(),
     }
     // A fast Host may have emitted the first approval before turn/start returned.
-    this.scheduleApprovalRead(threadId)
+    this.scheduleApprovalRead(sessionKey(session))
   }
 
   private scheduleApprovalRead(id: string) {
@@ -1230,7 +1270,7 @@ export class CodexHostSessionService {
   ): Promise<boolean> {
     const valid = () =>
       !this.disposed &&
-      this.runtimes.get(session.id) === runtime &&
+      this.runtimes.get(sessionKey(session)) === runtime &&
       runtime.automaticTurn === turn &&
       !runtime.elsewhere &&
       !turn.controller.signal.aborted &&
@@ -1433,6 +1473,8 @@ export class CodexHostSessionService {
   }
 
   private session(id: string): CodexHostSessionSummary {
+    if (this.owners(id).length !== 1)
+      throw new CodexHostSessionError('NOT_FOUND', '找不到这个会话或归属冲突')
     const remote = this.directory.get(id)
     const session = remote ? this.describe(remote) : this.options.store.get(id)
     if (!session) throw new CodexHostSessionError('NOT_FOUND', '找不到这个会话')
@@ -1624,9 +1666,10 @@ export class CodexHostSessionService {
     const threadId = text(event['threadId'])
     // Other clients' Threads may be new here, or may have moved in the list.
     this.directory.noteEvent(machineId, text(event['method']))
-    if (threadId && this.machineOf(threadId) === machineId) {
+    if (threadId && this.owners(threadId, machineId).length) {
       if (/approval|interaction|request|question/i.test(text(event.method) ?? ''))
-        this.scheduleApprovalRead(threadId)
+        for (const row of this.owners(threadId, machineId))
+          this.scheduleApprovalRead(sessionKey(row))
       this.options.emit({ machineId, link: link.state, sessionIds: [threadId] })
     }
   }

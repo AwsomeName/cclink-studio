@@ -1,3 +1,4 @@
+import { assertWorkspaceOutput, workspaceDirectoryIdentity } from '../workspace/workspace-output'
 import { EventEmitter, once } from 'node:events'
 import type { BrowserWindow } from 'electron'
 import { app, shell } from 'electron'
@@ -50,6 +51,7 @@ interface DownloadTarget {
 
 export class BrowserDownloadStore {
   private readonly filePath = join(app.getPath('userData'), 'browser-downloads.json')
+  private readonly origins = new WeakMap<BrowserDownloadRecord, string>()
   private readonly downloads = new Map<string, BrowserDownloadRecord>()
   private readonly tempRoot = resolve(app.getPath('userData'), 'agent-downloads')
   private loading?: Promise<void>
@@ -231,7 +233,9 @@ export class BrowserDownloadStore {
     try {
       const parsed = JSON.parse(await readFile(this.filePath, 'utf-8'))
       if (!Array.isArray(parsed)) throw new Error('下载记录格式无效')
-      for (const record of parsed as BrowserDownloadRecord[]) {
+      for (const stored of parsed as (BrowserDownloadRecord & { origin?: string })[]) {
+        const { origin, ...record } = stored ?? {}
+        if (typeof origin === 'string') this.origins.set(record, origin)
         // Electron may already have registered a live download during the disk read.
         if (!record?.id || !record.suggestedFilename || this.downloads.has(record.id)) continue
         if (record.status === 'pending' || record.status === 'downloading') {
@@ -310,6 +314,8 @@ export class BrowserDownloadStore {
     let effectiveAction: DownloadTarget['action'] | 'fallback_to_system' | 'temporary' = 'temporary'
     try {
       if (options.trigger === 'agent') {
+        const origin = workspaceDirectoryIdentity(options.workspaceKey)
+        if (origin) this.origins.set(record, origin)
         const folder = join(this.tempRoot, sanitizeFilename(options.taskRunId ?? 'unassigned'))
         mkdirSync(folder, { recursive: true })
         targetPath = this.resolveInitialPathNow(options, folder)
@@ -465,18 +471,22 @@ export class BrowserDownloadStore {
   async keepDownloadToWorkspace(id: string): Promise<BrowserDownloadRecord> {
     return this.handleCompletedDownload(id, async (record) => {
       const workspacePath = await this.getWorkspacePath?.(record.workspaceKey)
-      if (!workspacePath) throw new Error('没有可用的本地工作空间，请使用「另存为」')
+      if (!workspacePath || workspacePath !== record.workspaceKey || !this.origins.has(record))
+        throw new Error('没有可用的原项目，请使用「另存为」')
       const directory = join(
         workspacePath,
         '.cclink-studio',
         'downloads',
         sanitizeFilename(record.taskRunId ?? 'manual'),
       )
+      const origin = this.origins.get(record)
+      await assertWorkspaceOutput(workspacePath, origin, directory)
       await mkdir(directory, { recursive: true })
       const { name, ext } = splitFilename(sanitizeFilename(record.suggestedFilename))
       for (let index = 0; ; index++) {
         const target = join(directory, index ? `${name}-${index}${ext}` : name + ext)
         try {
+          await assertWorkspaceOutput(workspacePath, origin, directory)
           return await this.copyDownload(record, target, constants.COPYFILE_EXCL)
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
@@ -662,9 +672,9 @@ export class BrowserDownloadStore {
     if (!this.loaded) return
     try {
       await mkdir(dirname(this.filePath), { recursive: true })
-      const records = this.listDownloads().filter(
-        (record, index) => index < 300 || record.retention === 'temporary',
-      )
+      const records = this.listDownloads()
+        .filter((record, index) => index < 300 || record.retention === 'temporary')
+        .map((record) => ({ ...record, origin: this.origins.get(this.requireDownload(record.id)) }))
       const staging = this.filePath + '.tmp'
       await writeFile(staging, JSON.stringify(records, null, 2), 'utf-8')
       await rename(staging, this.filePath)

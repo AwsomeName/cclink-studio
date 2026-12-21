@@ -1,3 +1,7 @@
+import {
+  assertWorkspaceOutput,
+  workspaceDirectoryIdentity,
+} from '../../../workspace/workspace-output'
 import { resolve } from 'node:path'
 import type { FileService } from '../../../fs/file-service'
 import type { ToolDefinition, ToolModule, ToolExecutionContext } from '../../types'
@@ -170,22 +174,38 @@ export class MeshyToolModule implements ToolModule {
         return this.meshyService.getTask(String(params.taskId ?? ''))
       case 'meshy_save_asset':
       case 'meshy_generate_and_save': {
-        const save = (options: Record<string, unknown>, files?: FileService) =>
+        const save = (
+          options: Record<string, unknown>,
+          files: Pick<FileService, 'assertWritableTarget' | 'writeAuthorizedFile'>,
+        ) =>
           toolName === 'meshy_save_asset'
             ? this.meshyService.saveAsset(options as unknown as MeshySaveAssetOptions, files)
             : this.meshyService.generateAndSave(
                 options as unknown as MeshyGenerateAndSaveOptions,
                 files,
               )
-        if (!context?.ownerDeskFiles) return save(params)
-        const { trustedWorkspace, ownerDeskFiles } = context
-        if (trustedWorkspace?.kind !== 'local') throw Error('Bot 缺少可信本地工作区')
+        const { trustedWorkspace, ownerDeskFiles } = context ?? {}
+        if (trustedWorkspace?.kind !== 'local') throw Error('缺少可信本地工作区')
+        const root = trustedWorkspace.rootPath
+        const identity = workspaceDirectoryIdentity(root)
         const outputDir = resolve(
           trustedWorkspace.rootPath,
           (typeof params.outputDir === 'string' && params.outputDir.trim()) || 'assets/meshy',
         )
         return this.files.withAccess({ trustedWorkspace, ownerDeskFiles }, () =>
-          save({ ...params, outputDir }, this.files),
+          save(
+            { ...params, outputDir },
+            {
+              assertWritableTarget: async (path) => {
+                await assertWorkspaceOutput(root, identity, path)
+                return this.files.assertWritableTarget(path)
+              },
+              writeAuthorizedFile: async (path, content) => {
+                await assertWorkspaceOutput(root, identity, path)
+                return this.files.writeAuthorizedFile(path, content)
+              },
+            },
+          ),
         )
       }
       default:

@@ -1,4 +1,5 @@
-import { tabMatchesWorkspace } from '@shared/tab-workspace'
+import { sameWorkspaceIdentity } from '@shared/workspace-ref'
+import { isWorkspaceFile, tabMatchesWorkspace } from '@shared/tab-workspace'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { globalWorkspaceRef, localWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 
@@ -95,6 +96,7 @@ export function scopeWorkspaceTabSnapshot(
     if (!rawTab || typeof rawTab !== 'object') return []
     const tab = rawTab as Record<string, unknown>
     if (!isTabCompatibleWithWorkspace(tab, workspaceRef)) return []
+    if (tab.tabScope !== undefined) return []
 
     const nextTab: Record<string, unknown> =
       tab.type === 'settings' &&
@@ -177,12 +179,12 @@ export function scopeWorkspaceEditorDraftSnapshot(
   if (workspaceRef.kind !== 'local') return { ...parsed, files: {}, markdownViewStates: {} }
   const files = Object.fromEntries(
     Object.entries(parsed.files ?? {}).filter(
-      ([fileKey]) => fileKey.startsWith('virtual:') || isPathInside(fileKey, workspaceRef.path),
+      ([fileKey]) => fileKey.startsWith('virtual:') || isWorkspaceFile(fileKey, workspaceRef.path),
     ),
   )
   const markdownViewStates = Object.fromEntries(
     Object.entries(parsed.markdownViewStates ?? {}).filter(
-      ([fileKey]) => fileKey.startsWith('virtual:') || isPathInside(fileKey, workspaceRef.path),
+      ([fileKey]) => fileKey.startsWith('virtual:') || isWorkspaceFile(fileKey, workspaceRef.path),
     ),
   )
   return { ...parsed, files, markdownViewStates }
@@ -202,15 +204,11 @@ function isRuntimeCompatibleWithWorkspace(
 ): boolean {
   const existingRef = runtime.workspaceRef
   return (
-    !existingRef ||
-    typeof existingRef !== 'object' ||
-    workspaceRefKey(existingRef as WorkspaceRef) === workspaceRefKey(workspaceRef)
+    existingRef === undefined ||
+    (!!existingRef &&
+      typeof existingRef === 'object' &&
+      sameWorkspaceIdentity(existingRef as WorkspaceRef, workspaceRef))
   )
-}
-
-function isPathInside(filePath: string, workspacePath: string): boolean {
-  const root = workspacePath.replace(/\/+$/, '')
-  return filePath === root || filePath.startsWith(`${root}/`)
 }
 
 function stableWorkspaceHash(workspaceKey: string | null): string {

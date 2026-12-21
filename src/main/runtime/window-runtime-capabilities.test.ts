@@ -119,7 +119,7 @@ function createReadyRuntime() {
 }
 
 describe('download workspace', () => {
-  it('prefers the associated local workspace and falls back only to the active local workspace', async () => {
+  it('never substitutes the active project for an invalid or unbound download', async () => {
     const workspace = {
       resolveLocalWorkspace: async (key: string) => ({
         valid: key === '/original',
@@ -131,7 +131,10 @@ describe('download workspace', () => {
     }
     expect(await resolveDownloadWorkspace(workspace as never, '/original')).toBe('/original')
     expect(workspace.getActiveLocalWorkspace).not.toHaveBeenCalled()
-    expect(await resolveDownloadWorkspace(workspace as never, 'cclink://device/id')).toBe('/active')
+    expect(await resolveDownloadWorkspace(workspace as never, 'cclink://device/id')).toBeNull()
+    expect(await resolveDownloadWorkspace(workspace as never, '/missing')).toBeNull()
+    expect(await resolveDownloadWorkspace(workspace as never, null)).toBeNull()
+    expect(workspace.getActiveLocalWorkspace).not.toHaveBeenCalled()
     workspace.getActiveLocalWorkspace.mockReturnValue({ workspacePath: null })
     expect(await resolveDownloadWorkspace(workspace as never, null)).toBeNull()
   })

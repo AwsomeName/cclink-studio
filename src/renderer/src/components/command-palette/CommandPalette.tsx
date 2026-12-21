@@ -13,6 +13,7 @@ import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
 
 export function CommandPalette(): React.ReactElement {
+  const workspaceTarget = useCommandStore((s) => s.paletteTarget)
   const paletteOpen = useCommandStore((s) => s.paletteOpen)
   const query = useCommandStore((s) => s.query)
   const setQuery = useCommandStore((s) => s.setQuery)
@@ -82,12 +83,12 @@ export function CommandPalette(): React.ReactElement {
     (cmd: Command | undefined) => {
       if (cmd) {
         closePalette()
-        void executeCommand(cmd.id, { source: 'palette' }).then((result) => {
+        void executeCommand(cmd.id, { source: 'palette', workspaceTarget }).then((result) => {
           if (!result.ok) useToastStore.getState().show(result.message ?? '命令执行失败', 'error')
         })
       }
     },
-    [executeCommand, closePalette],
+    [executeCommand, closePalette, workspaceTarget],
   )
 
   /** 键盘导航 */

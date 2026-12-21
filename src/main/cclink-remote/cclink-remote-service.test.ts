@@ -2493,3 +2493,25 @@ const onlineStatus: RemoteStatus = {
     shell: { pty: true },
   },
 }
+
+it('rejects foreign device, workspace and stale run events before accepting a stream', async () => {
+  const { service, handle } = createService()
+  await service.initialize()
+  bindAutomaticPolicy(service, 'live')
+  const event = {
+    ...createCclinkEnvelope('stream_chunk', { request_id: 'live' }),
+    session_id: 'session-1',
+    msg_id: 'm',
+    delta: 'bad',
+  }
+  await (
+    service as unknown as {
+      handleProtocolMessage: (id: string, msg: CclinkProtocolMessage) => Promise<void>
+    }
+  ).handleProtocolMessage('other', event)
+  await handle({ ...event, workspace_id: 'other' } as CclinkProtocolMessage)
+  await handle({ ...event, request_id: 'old', trace_id: 'old' })
+  expect(service.listMessages('session-1')).toEqual([])
+  await handle({ ...event, delta: 'ok' })
+  expect(service.listMessages('session-1')).toMatchObject([{ content: 'ok' }])
+})

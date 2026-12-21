@@ -1,5 +1,5 @@
 import { resolveRemoteWorkspaceFilePath } from './remote-file-path'
-import { workspaceRefKey, type WorkspaceRef } from './workspace-ref'
+import { sameWorkspaceIdentity, workspaceRefKey, type WorkspaceRef } from './workspace-ref'
 
 /** Lexical check for already resolved paths. File access and realpath checks stay in main. */
 export function isWorkspaceFile(path: string, root: string): boolean {
@@ -28,15 +28,25 @@ export function tabMatchesWorkspace(
   const key = typeof workspace === 'string' ? workspace : expected && workspaceRefKey(expected)
   const tab = value as Record<string, unknown>
   const matches = (ref: unknown) =>
-    ref === undefined || (!!record(ref) && workspaceRefKey(ref as WorkspaceRef) === key)
+    ref === undefined ||
+    (!!record(ref) &&
+      (expected
+        ? sameWorkspaceIdentity(ref as WorkspaceRef, expected)
+        : workspaceRefKey(ref as WorkspaceRef) === key))
   if (!matches(tab.workspaceRef)) return false
   for (const item of [tab.conversation, tab.terminal, tab.terminalRecord]) {
-    if (!matches(record(record(item)?.runtime)?.workspaceRef)) return false
+    const nested = record(item)
+    if (
+      !matches(nested?.workspaceRef) ||
+      !matches(record(nested?.runtime)?.workspaceRef) ||
+      (nested?.workspaceKey !== undefined && nested.workspaceKey !== key)
+    )
+      return false
   }
   const remote = record(tab.remoteFile)
   const ref = record(tab.workspaceRef)
   if (key && /^(cclink|codexhost):\/\//.test(key)) {
-    if (ref && ref.kind !== 'remote') return false
+    if (!ref || ref.kind !== 'remote') return false
     if (remote)
       return (
         !!ref &&

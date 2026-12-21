@@ -1,7 +1,7 @@
+import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { WORK_TASK_SUFFIX, type WorkTaskMode } from '@shared/work-task/work-task-file'
 import { LONGTERM_SUFFIX } from '@shared/work-task/longterm-task-file'
-import type { WorkspaceRef } from '@shared/workspace-ref'
-import { useAgentStore, useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
+import { useAgentStore, useTabStore, useUIStore } from '../../stores'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
 import { createConversationRunController } from '../agent-conversations/conversation-run-controller'
 
@@ -76,28 +76,35 @@ export async function showWorkTaskConversation(
   title: string,
   options: { create: boolean; current?: () => boolean; draft?: string },
 ): Promise<string | null> {
+  const intent = captureWorkbenchIntent()
+  const workspaceRef = intent.target.ref
+  const current = () => intent.current() && (!options.current || options.current())
+  if (!current() || workspaceRef.kind !== 'local' || !projectRelativePath(workspaceRef.path, path))
+    return null
   const session = await window.cclinkStudio.workTask.getSession({ path })
-  if (options.current && !options.current()) return null
+  if (!current()) return null
   if (!session.success) throw new Error(session.error)
   const agent = useAgentStore.getState()
   if (session.data && agent.conversations[session.data]) {
+    const boundRef = agent.conversations[session.data]?.runtime.workspaceRef
+    if (boundRef?.kind !== 'local' || boundRef.path !== workspaceRef.path)
+      throw Error('会话归属与短工作不一致')
     revealConversation(session.data)
     return session.data
   }
   if (!options.create) return null
-  const workspaceRef: WorkspaceRef = useWorkspaceStore.getState().activeWorkspaceRef
-  if (workspaceRef.kind !== 'local') throw new Error('工作只能在本地项目中运行')
   const binding = agent.conversations[agent.activeConversationId]?.runtimeBinding
   const id = agent.createConversation({
     runtime: createConversationRuntimeForWorkspace(workspaceRef),
     runtimeBinding: binding?.kind === 'acp' ? undefined : binding,
-    activate: !options.current,
+    activate: false,
   })
   useAgentStore.getState().renameConversation(id, `工作 · ${title}`)
   const bound = await window.cclinkStudio.workTask.bindSession({ path, conversationId: id })
   if (!bound.success) throw new Error(bound.error)
-  if (options.draft) useAgentStore.getState().setInput(options.draft, id)
-  if (options.current && !options.current()) return null
+  if (!current()) return null
+  if (options.draft && useAgentStore.getState().conversations[id]?.input === '')
+    useAgentStore.getState().setInput(options.draft, id)
   revealConversation(id)
   return id
 }

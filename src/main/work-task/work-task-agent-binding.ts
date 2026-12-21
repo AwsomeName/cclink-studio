@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto'
+import { workspaceDirectoryIdentity } from '../workspace/workspace-output'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   copyFile,
   mkdir,
@@ -12,13 +13,17 @@ import {
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { WORK_TASK_MODE_LABEL, type WorkTaskDocument } from '../../shared/work-task/work-task-file'
 import type { ToolExecutionContext } from '../agent-core/tools/types'
-import { closeWorkTaskWrites } from '../agent-core/tools/work-task-write-policy'
+import { closeWorkTaskWrites, workTaskKey } from '../agent-core/tools/work-task-write-policy'
 import type { FileService } from '../fs/file-service'
 import type { WorkTaskService, WorkTaskSnapshot } from './work-task-service'
 
 type Policy = NonNullable<ToolExecutionContext['workTaskPolicy']>
 
 interface SessionEntry {
+  directoryIdentity?: string
+  taskId: string
+  baseline: string
+
   taskPath: string
   root: string
   conversationIds: string[]
@@ -27,12 +32,21 @@ interface SessionEntry {
   affairId?: string
 }
 
+function verifyTaskRoot(entry: Pick<SessionEntry, 'root' | 'directoryIdentity'>): string {
+  const disk = workspaceDirectoryIdentity(entry.root, { allowAlias: true })
+  if (!disk || (entry.directoryIdentity && entry.directoryIdentity !== disk))
+    throw Error('短工作原目录已变化或不可用，保留原绑定')
+  return disk
+}
+
 interface SessionFile {
-  version: 1
+  version: 2
   tasks: Record<string, SessionEntry>
 }
 
 interface ActiveRun {
+  directoryIdentity: string
+  key: string
   taskId: string
   conversationId: string
   taskPath: string
@@ -199,8 +213,8 @@ export class WorkTaskAgentBinding {
     this.cancelRun = cancel
   }
 
-  private hasLiveRun(taskId: string): boolean {
-    for (const run of this.runs.values()) if (run.taskId === taskId) return true
+  private hasLiveRun(key: string): boolean {
+    for (const run of this.runs.values()) if (run.key === key) return true
     return false
   }
 
@@ -215,7 +229,7 @@ export class WorkTaskAgentBinding {
     if (
       properties?.mode === 'publishing' ||
       properties?.status !== 'running' ||
-      this.hasLiveRun(properties.id)
+      this.hasLiveRun(workTaskKey(root, snapshot.path, properties.id))
     )
       return snapshot
     try {
@@ -237,10 +251,11 @@ export class WorkTaskAgentBinding {
    * You dropped the task: close its writes at once, then stop its running Agent turns. The
    * status itself is written by the caller.
    */
-  stopTask(taskId: string): void {
-    closeWorkTaskWrites(taskId)
+  stopTask(root: string, path: string, taskId: string): void {
+    const key = workTaskKey(root, path, taskId)
+    closeWorkTaskWrites(key)
     for (const [runId, run] of this.runs)
-      if (run.taskId === taskId)
+      if (run.key === key)
         void this.cancelRun?.(run.conversationId, runId).catch((error: unknown) =>
           console.warn('[WorkTask] 停止短工作运行失败:', error),
         )
@@ -250,29 +265,82 @@ export class WorkTaskAgentBinding {
     for (const listener of this.listeners) listener(root)
   }
 
-  private async load(): Promise<SessionFile> {
-    if (this.data) return this.data
-    try {
-      const parsed = JSON.parse(await readFile(this.options.storePath, 'utf8')) as SessionFile
-      this.data = parsed?.version === 1 && parsed.tasks ? parsed : { version: 1, tasks: {} }
-    } catch {
-      this.data = { version: 1, tasks: {} }
-    }
-    return this.data
+  // Serialize lookup, relocation and publication on the same queue. A failed
+  // disk write cannot make an uncommitted binding visible to reverse lookups.
+  private transaction<T>(operation: (data: SessionFile) => Promise<T>): Promise<T> {
+    const result = this.writing.then(async () => {
+      const original = (this.data ??= await this.load())
+      const next = structuredClone(original)
+      const value = await operation(next)
+      if (JSON.stringify(original) !== JSON.stringify(next)) {
+        const path = this.options.storePath
+        await mkdir(dirname(path), { recursive: true })
+        const temp = path + '.' + process.pid + '.tmp'
+        await writeFile(temp, JSON.stringify(next, null, 2), { mode: 0o600 })
+        await rename(temp, path)
+        this.data = next
+      }
+      return value
+    })
+    this.writing = result.then(
+      () => undefined,
+      () => undefined,
+    )
+    return result
   }
 
-  private save(): Promise<void> {
-    const snapshot = JSON.stringify(this.data, null, 2)
-    // A failed write must not poison every later save.
-    this.writing = this.writing
-      .catch(() => undefined)
-      .then(async () => {
-        await mkdir(dirname(this.options.storePath), { recursive: true })
-        const temp = `${this.options.storePath}.${process.pid}.tmp`
-        await writeFile(temp, snapshot, { mode: 0o600 })
-        await rename(temp, this.options.storePath)
+  private async load(): Promise<SessionFile> {
+    const file = this.options.storePath
+    const raw = await readFile(file, 'utf8').catch((error) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    const data: SessionFile = { version: 2, tasks: {} }
+    if (raw === null) return data
+    const parsed = JSON.parse(raw) as { version: number; tasks: Record<string, SessionEntry> }
+    if (
+      ![1, 2].includes(parsed.version) ||
+      !parsed.tasks ||
+      Array.isArray(parsed.tasks) ||
+      typeof parsed.tasks !== 'object'
+    )
+      throw Error('短工作索引无效，已保留原件')
+    for (const [key, item] of Object.entries(parsed.tasks)) {
+      const id = parsed.version === 1 ? key : item.taskId
+      if (
+        !id ||
+        typeof id !== 'string' ||
+        !item.root ||
+        !item.taskPath ||
+        !Array.isArray(item.conversationIds) ||
+        (item.current && !item.conversationIds.includes(item.current))
+      )
+        throw Error('短工作索引归属异常')
+      const scoped = workTaskKey(item.root, item.taskPath, id)
+      if (
+        parsed.version === 2 &&
+        (key !== scoped ||
+          !item.baseline ||
+          basename(item.baseline) !== item.baseline ||
+          ['.', '..'].includes(item.baseline))
+      )
+        throw Error('短工作索引键无效')
+      if (parsed.version === 1 && (basename(id) !== id || ['.', '..'].includes(id)))
+        throw Error('短工作编号无效')
+      data.tasks[scoped] = {
+        ...item,
+        taskId: id,
+        baseline: parsed.version === 1 ? id : item.baseline,
+      }
+    }
+    if (parsed.version === 1) {
+      // Keep the exact v1 file. Only that recorded root/path may claim its legacy baseline.
+      await writeFile(file + '.v1.bak', raw, { flag: 'wx', mode: 0o600 }).catch(async (error) => {
+        if (error.code !== 'EEXIST' || (await readFile(file + '.v1.bak', 'utf8')) !== raw)
+          throw error
       })
-    return this.writing
+    }
+    return data
   }
 
   private access<T>(root: string, operation: () => Promise<T>): Promise<T> {
@@ -282,12 +350,76 @@ export class WorkTaskAgentBinding {
     )
   }
 
-  /** Current conversation of a task, or null when it has none yet. */
-  async getSession(snapshot: WorkTaskSnapshot): Promise<string | null> {
+  private async binding(
+    data: SessionFile,
+    snapshot: WorkTaskSnapshot,
+    suppliedRoot?: string,
+    create = false,
+  ) {
     const id = snapshot.document?.properties.id
-    if (!id) return null
-    const data = await this.load()
-    return data.tasks[id]?.current ?? null
+    if (!id) {
+      if (create) throw Error('任务文件格式有误，不能绑定')
+      return
+    }
+    const path = resolve(snapshot.path)
+    const parts = snapshot.relativePath.split('/')
+    const root = resolve(path, ...parts.map(() => '..'))
+    if (
+      parts.some((part) => !part || part === '.' || part === '..') ||
+      resolve(root, ...parts) !== path ||
+      (suppliedRoot && resolve(suppliedRoot) !== root)
+    )
+      throw Error('短工作与项目目录不匹配')
+    const key = workTaskKey(root, path, id)
+    const exact = data.tasks[key]
+    if (exact) {
+      exact.directoryIdentity = verifyTaskRoot(exact)
+      return exact
+    }
+    // Only follow an unambiguous rename inside this root. Coexisting copies
+    // get independent identities even when their frontmatter is identical.
+    const candidates = Object.entries(data.tasks).filter(
+      ([, e]) => e.root === root && e.taskId === id,
+    )
+    const missing = []
+    for (const [old, entry] of candidates) {
+      entry.directoryIdentity = verifyTaskRoot(entry)
+      const exists = await stat(entry.taskPath).catch((error) => {
+        if (error.code !== 'ENOENT') throw error
+        return null
+      })
+      if (!exists) missing.push({ old, entry })
+    }
+    if (missing.length) {
+      const matches = await this.access(root, () =>
+        this.options.service.list(root, (message) => {
+          throw Error(message)
+        }),
+      )
+      if (
+        missing.length !== 1 ||
+        matches.filter((t) => t.id === id).length !== 1 ||
+        this.hasLiveRun(missing[0]!.old)
+      )
+        throw Error('短工作副本或运行存在冲突，已保留原绑定')
+      const { old, entry } = missing[0]!
+      delete data.tasks[old]
+      return (data.tasks[key] = { ...entry, taskPath: path })
+    }
+    if (create)
+      return (data.tasks[key] = {
+        taskId: id,
+        baseline: randomUUID(),
+        directoryIdentity: verifyTaskRoot({ root }),
+        taskPath: path,
+        root,
+        conversationIds: [],
+        current: null,
+      })
+  }
+
+  async getSession(snapshot: WorkTaskSnapshot): Promise<string | null> {
+    return this.transaction(async (data) => (await this.binding(data, snapshot))?.current ?? null)
   }
 
   async bindSession(
@@ -295,53 +427,32 @@ export class WorkTaskAgentBinding {
     root: string,
     conversationId: string,
   ): Promise<void> {
-    const id = snapshot.document?.properties.id
     if (snapshot.document?.properties.custom) throw Error('自定义工作仅使用专用工作对话')
-    if (!id) throw new Error('任务文件格式有误，不能绑定会话')
-    const data = await this.load()
-    for (const [taskId, entry] of Object.entries(data.tasks))
-      if (taskId !== id && entry.conversationIds.includes(conversationId))
-        throw new Error('这个会话已属于另一件短工作')
-    const entry = data.tasks[id] ?? {
-      taskPath: snapshot.path,
-      root,
-      conversationIds: [],
-      current: null,
-    }
-    entry.taskPath = snapshot.path
-    entry.root = root
-    if (!entry.conversationIds.includes(conversationId)) entry.conversationIds.push(conversationId)
-    entry.current = conversationId
-    data.tasks[id] = entry
-    await this.save()
+    await this.transaction(async (data) => {
+      const entry = (await this.binding(data, snapshot, root, true))!
+      if (
+        Object.values(data.tasks).some(
+          (other) => other !== entry && other.conversationIds.includes(conversationId),
+        )
+      )
+        throw Error('这个会话已属于另一件短工作')
+      if (!entry.conversationIds.includes(conversationId))
+        entry.conversationIds.push(conversationId)
+      entry.current = conversationId
+    })
   }
 
-  /** The publishing task (WebAffair) linked to this short work on this device, or null. */
   async getAffair(snapshot: WorkTaskSnapshot): Promise<string | null> {
-    const id = snapshot.document?.properties.id
-    if (!id) return null
-    const entry = (await this.load()).tasks[id]
-    return entry?.taskPath === snapshot.path ? (entry.affairId ?? null) : null
+    return this.transaction(async (data) => (await this.binding(data, snapshot))?.affairId ?? null)
   }
 
   async bindAffair(snapshot: WorkTaskSnapshot, root: string, affairId: string): Promise<void> {
-    const id = snapshot.document?.properties.id
-    if (!id) throw new Error('任务文件格式有误，不能关联发布任务')
-    const data = await this.load()
-    for (const [taskId, entry] of Object.entries(data.tasks))
-      if (taskId !== id && entry.affairId === affairId)
-        throw new Error('这个发布任务已属于另一件短工作')
-    const entry = data.tasks[id] ?? {
-      taskPath: snapshot.path,
-      root,
-      conversationIds: [],
-      current: null,
-    }
-    entry.taskPath = snapshot.path
-    entry.root = root
-    entry.affairId = affairId
-    data.tasks[id] = entry
-    await this.save()
+    await this.transaction(async (data) => {
+      const entry = (await this.binding(data, snapshot, root, true))!
+      if (Object.values(data.tasks).some((other) => other !== entry && other.affairId === affairId))
+        throw Error('这个发布任务已属于另一件短工作')
+      entry.affairId = affairId
+    })
   }
 
   private baselineDir(taskId: string): string {
@@ -373,9 +484,9 @@ export class WorkTaskAgentBinding {
 
   /** The 改前 shape of a 零件修改 short work on this device, or null before its first run. */
   async readBaseline(snapshot: WorkTaskSnapshot): Promise<PartBaseline | null> {
-    const id = snapshot.document?.properties.id
-    if (!id) return null
-    const dir = this.baselineDir(id)
+    const entry = await this.transaction((data) => this.binding(data, snapshot))
+    if (!entry) return null
+    const dir = this.baselineDir(entry.baseline)
     const meta = await readFile(join(dir, 'baseline.json'), 'utf8').catch(() => null)
     if (!meta) return null
     const { capturedAt, partPath } = JSON.parse(meta) as { capturedAt: string; partPath: string }
@@ -393,10 +504,11 @@ export class WorkTaskAgentBinding {
   async tasksForAffair(
     affairId: string,
   ): Promise<Array<{ taskId: string; taskPath: string; root: string }>> {
-    const data = await this.load()
-    return Object.entries(data.tasks)
-      .filter(([, entry]) => entry.affairId === affairId)
-      .map(([taskId, entry]) => ({ taskId, taskPath: entry.taskPath, root: entry.root }))
+    return this.transaction(async (data) =>
+      Object.values(data.tasks)
+        .filter((entry) => entry.affairId === affairId && !!verifyTaskRoot(entry))
+        .map(({ taskId, taskPath, root }) => ({ taskId, taskPath, root })),
+    )
   }
 
   /** Runs a task-file operation with this project's trusted access (for event followers). */
@@ -412,10 +524,15 @@ export class WorkTaskAgentBinding {
   private async entryFor(
     conversationId: string,
   ): Promise<{ taskId: string; entry: SessionEntry } | null> {
-    const data = await this.load()
-    for (const [taskId, entry] of Object.entries(data.tasks))
-      if (entry.conversationIds.includes(conversationId)) return { taskId, entry }
-    return null
+    return this.transaction(async (data) => {
+      const matches = Object.values(data.tasks).filter((entry) =>
+        entry.conversationIds.includes(conversationId),
+      )
+      if (matches.length > 1) throw Error('短工作会话归属冲突')
+      const entry = matches[0]
+      if (entry) entry.directoryIdentity = verifyTaskRoot(entry)
+      return entry ? { taskId: entry.taskId, entry } : null
+    })
   }
 
   /**
@@ -454,9 +571,12 @@ export class WorkTaskAgentBinding {
     const real = await Promise.all(absolute.map(realTarget))
     const baselineFiles = BASELINE_FILES[document.properties.mode]
     if (baselineFiles && writable[0])
-      await this.captureBaseline(taskId, entry.root, writable[0].path, baselineFiles)
+      await this.captureBaseline(entry.baseline, entry.root, writable[0].path, baselineFiles)
     // Live before the status turns 进行中, so reconcile never mistakes it for an interrupted run.
+    const directoryIdentity = verifyTaskRoot(entry)
     this.runs.set(input.runId, {
+      directoryIdentity,
+      key: workTaskKey(entry.root, entry.taskPath, taskId),
       taskId,
       conversationId: input.conversationId,
       taskPath: entry.taskPath,
@@ -483,6 +603,7 @@ export class WorkTaskAgentBinding {
         title: document.properties.title,
         taskPath: current.path,
         workspaceRoot: entry.root,
+        directoryIdentity,
         writablePaths: [...new Set([...absolute.map((p) => resolve(p)), ...real])],
         writableLabels: writable.map((r) => r.path),
       },
@@ -497,24 +618,30 @@ export class WorkTaskAgentBinding {
   async finishRun(input: { runId: string; failed: boolean; message?: string }): Promise<void> {
     const run = this.runs.get(input.runId)
     if (!run) return
-    const { service } = this.options
-    const changed: string[] = []
-    for (const [path, hash] of run.before)
-      if ((await fileHash(path)) !== hash) changed.push(toPosix(relative(run.root, path)))
-    const outcome =
-      changed.length > 0
-        ? `Agent 改了 ${changed.join('、')}${input.failed ? '（本轮异常结束）' : ''}`
-        : input.failed
-          ? `Agent 本轮失败${input.message ? '：' + input.message.slice(0, 120) : ''}，可写资源没有变化`
-          : 'Agent 本轮结束，可写资源没有变化'
-    // Another run of the same task is still working: only record, the last run hands over.
-    const stillRunning = [...this.runs].some(
-      ([runId, other]) => runId !== input.runId && other.taskId === run.taskId,
-    )
     try {
+      verifyTaskRoot(run)
+      const { service } = this.options
+      const changed: string[] = []
+      for (const [path, hash] of run.before)
+        if ((await fileHash(path)) !== hash) changed.push(toPosix(relative(run.root, path)))
+      const outcome =
+        changed.length > 0
+          ? `Agent 改了 ${changed.join('、')}${input.failed ? '（本轮异常结束）' : ''}`
+          : input.failed
+            ? `Agent 本轮失败${input.message ? '：' + input.message.slice(0, 120) : ''}，可写资源没有变化`
+            : 'Agent 本轮结束，可写资源没有变化'
+      // Another run of the same task is still working: only record, the last run hands over.
+      const stillRunning = [...this.runs].some(
+        ([runId, other]) => runId !== input.runId && other.key === run.key,
+      )
       await this.access(run.root, async () => {
+        verifyTaskRoot(run)
         const snapshot = await service.read(run.taskPath, run.root)
-        if (snapshot.document?.properties.status !== 'running') return
+        if (
+          snapshot.document?.properties.id !== run.taskId ||
+          snapshot.document.properties.status !== 'running'
+        )
+          return
         // No live run may leave the task 进行中: it waits for you even without changes.
         if (stillRunning) await service.appendRecord(run.taskPath, run.root, outcome)
         else await service.transition(run.taskPath, run.root, 'waiting', outcome)

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  setWorkspaceRestoreBlocked,
   getWorkspaceStateKey,
   getWorkspaceStateOwnerKey,
   getWorkspaceStatePath,
@@ -33,6 +34,47 @@ afterEach(() => {
   setWorkspaceStatePath(null)
   setWorkspaceStateOwnerKey(null)
   while (isWorkspaceStateRestoring()) endWorkspaceStateRestore()
+})
+
+it('isolates failed restore writes by both workspace and owner, then resumes after recovery', async () => {
+  const setSection = vi.fn().mockResolvedValue({ success: true })
+  vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+  const save = (root: string, owner: string) =>
+    persistWorkspaceSectionNow('editorDrafts', { files: {} }, root, owner)
+  setWorkspaceRestoreBlocked('/a', 'one', true)
+  try {
+    await expect(save('/a', 'one')).rejects.toThrow('未恢复')
+    await save('/b', 'one')
+    await save('/a', 'two')
+    expect(setSection).toHaveBeenCalledTimes(2)
+  } finally {
+    setWorkspaceRestoreBlocked('/a', 'one', false)
+  }
+  await save('/a', 'one')
+  expect(setSection).toHaveBeenCalledTimes(3)
+})
+
+it('rechecks recovery before dispatching a queued write', async () => {
+  let release!: () => void
+  const setSection = vi.fn(
+    () =>
+      new Promise((resolve) => {
+        release = () => resolve({ success: true })
+      }),
+  )
+  vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+  const save = () => persistWorkspaceSectionNow('editorDrafts', { files: {} }, '/a', 'one')
+  const first = save()
+  const queued = save()
+  setWorkspaceRestoreBlocked('/a', 'one', true)
+  try {
+    release()
+    await first
+    await expect(queued).rejects.toThrow('未恢复')
+    expect(setSection).toHaveBeenCalledTimes(1)
+  } finally {
+    setWorkspaceRestoreBlocked('/a', 'one', false)
+  }
 })
 
 it('切换等待已排队的会话写入，后续流式保存只阻塞全局刷新', async () => {

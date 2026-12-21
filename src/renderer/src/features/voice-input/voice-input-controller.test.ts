@@ -54,6 +54,24 @@ afterEach(async () => {
 })
 
 describe('voice input controller', () => {
+  it('preserves late speech for copying even when the same textarea survives A → B → A', async () => {
+    const { useWorkspaceStore } = await import('../../stores/workspace-store')
+    const before = useWorkspaceStore.getState()
+    const box = target('same')
+    setVoiceInputTestHooks({ api: fakeApi('原项目内容'), capture: async () => ({ stop: vi.fn() }) })
+    try {
+      await toggleVoiceInput(box.owner, box.sink)
+      useWorkspaceStore.setState({ generation: before.generation + 2 })
+      await toggleVoiceInput(box.owner, box.sink)
+      expect(box.sink.insert).not.toHaveBeenCalled()
+      expect(useVoiceInputStore.getState().notice).toMatchObject({
+        action: 'copy',
+        text: '原项目内容',
+      })
+    } finally {
+      useWorkspaceStore.setState(before)
+    }
+  })
   it('stops the mic when the owning box unmounts and offers the text from the status bar', async () => {
     const api = fakeApi('还没插入的一句')
     const stop = vi.fn()

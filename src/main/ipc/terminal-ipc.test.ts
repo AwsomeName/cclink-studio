@@ -3,7 +3,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mockIpcMain = vi.hoisted(() => ({
   handlers: new Map<string, (...args: any[]) => any>(),
   handle: vi.fn((channel: string, handler: (...args: any[]) => any) => {
-    mockIpcMain.handlers.set(channel, handler)
+    const foreground = [
+      'terminal:submitCommand',
+      'terminal:writePty',
+      'terminal:startPty',
+    ].includes(channel)
+    mockIpcMain.handlers.set(
+      channel,
+      foreground ? (event, ...args) => handler(event, 7, ...args) : handler,
+    )
   }),
 }))
 
@@ -14,6 +22,11 @@ vi.mock('electron', () => ({
 import { registerTerminalIpc as registerProductionTerminalIpc } from './terminal-ipc'
 
 const trustedRendererGuard = {
+  workspaceActivation: () => ({
+    workspacePath: '/workspace',
+    ref: { kind: 'local', path: '/workspace' },
+    generation: 7,
+  }),
   assert: vi.fn(),
   isTrusted: vi.fn(() => true),
 }
@@ -206,7 +219,7 @@ describe('registerTerminalIpc', () => {
         exitedAt: undefined,
         errorMessage: undefined,
         lastCommand: 'pwd',
-        workspaceKey: null,
+        workspaceKey: '/workspace',
         permissionPolicy: undefined,
         closePolicy: undefined,
         attachable: true,
@@ -358,19 +371,86 @@ describe('registerTerminalIpc', () => {
       message: 'ok',
     })
 
-    expect(terminalCommandOrchestrator.submitCommand).toHaveBeenCalledWith({
-      terminalSessionId: 'terminal-1',
-      command: 'pwd',
-      actor: 'user',
-      workspaceKey: null,
-      permissionPolicy: {
-        mode: 'ask-risky-command',
-        requireConfirmationFor: ['write'],
-        allowlist: ['pwd'],
-        denylist: ['rm -rf dist'],
+    expect(terminalCommandOrchestrator.submitCommand).toHaveBeenCalledWith(
+      {
+        terminalSessionId: 'terminal-1',
+        command: 'pwd',
+        actor: 'user',
+        workspaceKey: null,
+        permissionPolicy: {
+          mode: 'ask-risky-command',
+          requireConfirmationFor: ['write'],
+          allowlist: ['pwd'],
+          denylist: ['rm -rf dist'],
+        },
       },
-    })
+      expect.any(Function),
+    )
     expect(terminalSessionStore.appendCommand).toHaveBeenCalledWith('terminal-1', 'pwd', 'user')
+  })
+
+  it('rejects a fresh id with the active ref but another project cwd', async () => {
+    const services = createTerminalPriorityServices()
+    registerTerminalIpc(
+      services.confirmation,
+      services.audit,
+      services.registry,
+      services.orchestrator,
+      services.execution,
+      undefined,
+      services.sessionStore,
+    )
+    const input = { terminalSessionId: 'fresh', runtime: { ...terminalRuntime, cwd: '/other' } }
+    for (const [method, args] of [
+      ['startPty', input],
+      ['recordLifecycleEvent', { ...input, kind: 'created' }],
+    ] as const) {
+      expect(await mockIpcMain.handlers.get('terminal:' + method)!({}, args)).toMatchObject({
+        success: false,
+      })
+    }
+    expect(services.execution.start).not.toHaveBeenCalled()
+    expect(services.sessionStore.upsertSession).not.toHaveBeenCalled()
+  })
+
+  it('rejects input, reattachment and re-registration of an id owned by another project', async () => {
+    const services = createTerminalPriorityServices()
+    const other = {
+      ...terminalRuntime,
+      workspaceRef: { kind: 'local', path: '/other' },
+      cwd: '/other',
+    }
+    services.registry.get.mockReturnValue({
+      runtime: other,
+      sessionId: 'terminal-1',
+      status: 'running',
+    })
+    registerTerminalIpc(
+      services.confirmation,
+      services.audit,
+      services.registry,
+      services.orchestrator,
+      services.execution,
+      undefined,
+      services.sessionStore,
+    )
+    for (const [method, args] of [
+      ['writePty', { data: 'pwd\r' }],
+      ['startPty', { runtime: terminalRuntime }],
+      ['recordLifecycleEvent', { runtime: terminalRuntime, kind: 'created' }],
+      ['recordLifecycleEvent', { runtime: terminalRuntime, kind: 'terminated' }],
+    ] as const) {
+      expect(
+        await mockIpcMain.handlers.get('terminal:' + method)!(
+          {},
+          { ...args, terminalSessionId: 'terminal-1' },
+        ),
+      ).toMatchObject({ success: false })
+    }
+    expect(services.execution.start).not.toHaveBeenCalled()
+    expect(services.execution.write).not.toHaveBeenCalled()
+    expect(services.execution.terminate).not.toHaveBeenCalled()
+    expect(services.sessionStore.upsertSession).not.toHaveBeenCalled()
   })
 
   it('does not persist raw PTY input such as passwords', async () => {
@@ -385,7 +465,7 @@ describe('registerTerminalIpc', () => {
     registerTerminalIpc(
       { resolveConfirmation: vi.fn() } as any,
       { listEvents: vi.fn() } as any,
-      undefined,
+      { get: () => ({ runtime: terminalRuntime }) },
       undefined,
       terminalExecutionAdapter,
       undefined,
@@ -1151,7 +1231,7 @@ function createTerminalPriorityServices() {
     clearAll: vi.fn(async () => undefined),
   }
   const registry = {
-    get: vi.fn(() => null),
+    get: vi.fn(() => ({ runtime: terminalRuntime, sessionId: 'terminal-1', status: 'running' })),
     list: vi.fn(() => []),
     register: vi.fn(),
     transition: vi.fn(),

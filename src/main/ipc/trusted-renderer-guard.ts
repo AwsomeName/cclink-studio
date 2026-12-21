@@ -5,6 +5,7 @@ import {
   type IpcMainInvokeEvent,
   type WebContents,
 } from 'electron'
+import { sameWorkspaceIdentity, type WorkspaceRef } from '../../shared/workspace-ref'
 import { fileURLToPath } from 'node:url'
 import type { IpcInvokeContract } from '../../shared/ipc/contract'
 import { getRuntimeLagSampler } from '../diagnostics/runtime-lag-sampler'
@@ -22,7 +23,10 @@ export class UntrustedIpcSenderError extends Error {
 }
 
 export interface TrustedRendererGuard {
-  workspaceActivation?: () => import('../../shared/ipc/workspace-state').ActiveLocalWorkspaceSnapshot
+  assertWorkspaceOrigin?: (root: string) => Promise<void>
+  workspaceActivation?: () => import('../../shared/ipc/workspace-state').ActiveLocalWorkspaceSnapshot & {
+    ref?: WorkspaceRef
+  }
   assert(event: TrustedRendererEvent): void
   isTrusted(event: TrustedRendererEvent): boolean
   readonly ipcRegistrations?: TrustedIpcRegistrationScope
@@ -250,6 +254,24 @@ export async function invokeTrustedLocally<Args extends unknown[], Result>(
   return (await handler(...args)) as Result
 }
 
+// Capture once before a dialog, queue or service await. Resolve the resource
+// from its authoritative owner, never from the workspace selected on return.
+export function captureForegroundWorkspace(guard: TrustedRendererGuard, event: IpcMainInvokeEvent) {
+  const initial = guard.workspaceActivation?.()
+  return (resource?: WorkspaceRef) => {
+    if (event === LOCAL_EVENT) return true
+    guard.assert(event)
+    const current = guard.workspaceActivation?.()
+    return (
+      !!initial &&
+      !!current &&
+      initial.generation === current.generation &&
+      initial.workspacePath === current.workspacePath &&
+      (!resource || (!!current.ref && sameWorkspaceIdentity(current.ref, resource)))
+    )
+  }
+}
+
 export function registerTrustedIpcContract<Args extends unknown[], Result>(
   contract: IpcInvokeContract<Args, Result>,
   guard: TrustedRendererGuard,
@@ -280,6 +302,17 @@ export function registerTrustedIpcContract<Args extends unknown[], Result>(
                 : null
           if (!active.workspacePath || active.workspacePath !== path)
             throw Error('操作目标与当前本地项目不一致')
+        }
+        if (
+          contract.foreground !== 'session' &&
+          active.workspacePath &&
+          guard.assertWorkspaceOrigin
+        ) {
+          const current = captureForegroundWorkspace(guard, event)
+          return guard.assertWorkspaceOrigin(active.workspacePath).then(() => {
+            if (!current()) throw Error('工作空间已变化，请重新确认操作')
+            return handler(event, ...parsedArgs)
+          })
         }
       }
       return handler(event, ...parsedArgs)

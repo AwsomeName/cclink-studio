@@ -2,40 +2,33 @@ import type { AppSettings } from '@shared/ipc/settings'
 import type { DefaultWorkspaceResult, WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { summarizeWorkspaceConversationSnapshot } from '@shared/workspace-conversation-diagnostics'
+import { workspaceRefFromKey } from '../utils/conversation-workspace'
 import {
-  scopeWorkspaceAgentSnapshot,
-  scopeWorkspaceBrowserSnapshot,
-  scopeWorkspaceEditorDraftSnapshot,
-  scopeWorkspaceTabSnapshot,
-  workspaceRefFromKey,
-} from '../utils/conversation-workspace'
+  prepareWorkspaceRestore,
+  applyWorkspaceRestore,
+  type WorkspaceRestoreSink,
+} from '../utils/workspace-restore'
 import { recordRendererDiagnosticLog } from '../features/diagnostics/renderer-diagnostic-log'
-import { RECENTLY_CLOSED_SECTION } from '../features/tab-recovery/recently-closed-model'
 
-export interface WorkspaceBootstrapDeps {
+export interface WorkspaceBootstrapDeps extends WorkspaceRestoreSink {
+  setRestoreBlocked?: (
+    workspaceKey: string | null,
+    ownerKey: string | null,
+    blocked: boolean,
+  ) => void
+  ownerKey?: () => string | null
+  isCurrent?: () => boolean
   getSettings: () => Promise<AppSettings | null>
   ensureDefaultWorkspace: () => Promise<DefaultWorkspaceResult>
   reportWorkspaceError?: (error: string) => void
   resolveWorkspacePath: (workspacePath: string) => Promise<string | null>
   getWorkspaceState: (workspacePath?: string | null) => Promise<WorkspaceStateSnapshot>
   setWorkspacePath: (workspacePath: string | null) => void
-  beginRestore: () => void
-  endRestore: () => void
-  hydrateLayout: (value: unknown) => void
   createLayoutRestore?: () => {
     hydrate: (sections: Record<string, unknown>) => void
     complete: () => Promise<void>
   }
-  hydrateBrowserTabs: (value: unknown) => void
-  hydrateTabs: (value: unknown, ref: WorkspaceRef) => void
   restoreAffairSelection?: (id: unknown, ref: WorkspaceRef) => void | Promise<void>
-  hydrateRecentlyClosedTabs?: (value: unknown, ref: WorkspaceRef) => void
-  hydrateEditorDrafts: (value: unknown) => void
-  hydrateFileTree: (value: unknown) => void
-  hydrateAgentConversations: (
-    value: unknown,
-    options?: { workspaceRef?: WorkspaceRef; merge?: boolean; versions?: [string, string][] },
-  ) => void
   getHydratedAgentConversations?: () => unknown
   initWorkspace: (
     workspacePath: string | null,
@@ -83,12 +76,19 @@ export async function restoreWorkspaceState(
     deps.reportWorkspaceError?.(error instanceof Error ? error.message : '工作空间恢复失败')
   }
 
+  const owner = deps.ownerKey?.()
+  const writable = (enabled: boolean) => {
+    if (deps.ownerKey?.() === owner && deps.isCurrent?.() !== false)
+      deps.setRestoreBlocked?.(workspacePath, owner ?? null, !enabled)
+  }
   const layoutRestore = deps.createLayoutRestore?.()
   let snapshot: WorkspaceStateSnapshot
   try {
     snapshot = await deps.getWorkspaceState(workspacePath)
   } catch (error) {
+    writable(false)
     deps.warn('[WorkspaceBootstrap] 工作台状态读取失败:', error)
+    deps.reportWorkspaceError?.('工作台状态暂不可读，已暂停写回并保留原件')
     if (workspacePath) {
       try {
         await deps.refreshWorkspace()
@@ -106,14 +106,9 @@ export async function restoreWorkspaceState(
     const storedConversationSummary = summarizeWorkspaceConversationSnapshot(
       sections.agentConversations,
     )
-    const scopedAgentSnapshot = scopeWorkspaceAgentSnapshot(
-      sections.agentConversations ?? {
-        conversations: {},
-        conversationOrder: [],
-        activeConversationId: null,
-      },
-      workspaceRef,
-    )
+    if (deps.ownerKey?.() !== owner || deps.isCurrent?.() === false) throw Error('启动目标已变化')
+    const plan = prepareWorkspaceRestore(snapshot, workspaceRef, owner)
+    const scopedAgentSnapshot = plan.agent
     const scopedConversationSummary = summarizeWorkspaceConversationSnapshot(
       scopedAgentSnapshot.value,
     )
@@ -126,31 +121,13 @@ export async function restoreWorkspaceState(
         scoped: scopedConversationSummary,
       },
     ])
-    const scopedTabsSnapshot = scopeWorkspaceTabSnapshot(
-      sections.tabs ?? { tabs: [], activeTabId: null },
-      scopedAgentSnapshot.conversationIdMap,
-      workspaceRef,
-    )
-    deps.beginRestore()
-    if (layoutRestore) layoutRestore.hydrate(sections)
-    else deps.hydrateLayout(sections.layout)
-    deps.hydrateBrowserTabs(
-      scopeWorkspaceBrowserSnapshot(sections.browserTabs ?? { tabs: {} }, scopedTabsSnapshot),
-    )
-    deps.hydrateTabs(scopedTabsSnapshot, workspaceRef)
-    deps.hydrateRecentlyClosedTabs?.(sections[RECENTLY_CLOSED_SECTION], workspaceRef)
-    deps.hydrateEditorDrafts(
-      scopeWorkspaceEditorDraftSnapshot(sections.editorDrafts ?? { files: {} }, workspaceRef),
-    )
-    deps.hydrateFileTree(sections.fileTree ?? { expandedPaths: [], selectedPath: null })
-    deps.hydrateAgentConversations(scopedAgentSnapshot.value, {
-      workspaceRef,
-      merge: true,
-      ...(snapshot.conversationFiles ? { versions: snapshot.conversationFiles.versions } : {}),
+    applyWorkspaceRestore(plan, {
+      ...deps,
+      hydrateLayout: (value) =>
+        layoutRestore ? layoutRestore.hydrate(sections) : deps.hydrateLayout(value),
     })
-    const saved = sections.agentConversations as { activeConversationId?: unknown } | undefined
     try {
-      await deps.restoreAffairSelection?.(saved?.activeConversationId, workspaceRef)
+      await deps.restoreAffairSelection?.(plan.selection, workspaceRef)
     } catch (error) {
       deps.warn('[WorkspaceBootstrap] 旧交办选择迁移失败:', error)
     }
@@ -171,12 +148,13 @@ export async function restoreWorkspaceState(
     ])
   } catch (error) {
     recordRendererDiagnosticLog('error', ['[ConversationRestore] hydrate-failed', error])
+    writable(false)
     deps.warn('[WorkspaceBootstrap] 工作台状态应用失败:', error)
+    deps.reportWorkspaceError?.('工作台状态恢复失败，已暂停写回并保留原件')
     canPersistRuntime = false
-  } finally {
-    deps.endRestore()
   }
 
+  if (canPersistRuntime) writable(true)
   if (canPersistRuntime && layoutRestore) {
     await layoutRestore
       .complete()

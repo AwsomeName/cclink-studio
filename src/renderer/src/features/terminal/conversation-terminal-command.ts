@@ -3,13 +3,17 @@ import {
   terminalCodeBlockSourceKey,
   type TerminalCodeBlockSource,
 } from '@shared/terminal'
-import { workspaceRefKey } from '@shared/workspace-ref'
+import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import type { Command } from '../../stores/command-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useTerminalStore } from '../../stores/terminal-store'
 import { useTabStore } from '../../stores/tab-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
+import {
+  useWorkspaceStore,
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+} from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
 import {
   buildTerminalTabDraft,
@@ -32,19 +36,26 @@ export async function refreshTerminalSessions(): Promise<void> {
 
 export function findCodeBlockSession(
   source: TerminalCodeBlockSource,
+  workspaceKey: string | null,
   sessions = useTerminalStore.getState().sessions,
 ): TerminalSessionSnapshot | undefined {
-  const key = terminalCodeBlockSourceKey(source)
+  const key = terminalCodeBlockSourceKey(source, workspaceKey)
   return sessions.find(
     (session) =>
-      session.codeBlockSource && terminalCodeBlockSourceKey(session.codeBlockSource) === key,
+      session.codeBlockSource &&
+      terminalCodeBlockSourceKey(
+        session.codeBlockSource,
+        workspaceRefKey(session.runtime.workspaceRef),
+      ) === key,
   )
 }
 
 export function revealConversationTerminal(session: TerminalSessionSnapshot): void {
   if (
-    workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !==
-    workspaceRefKey(session.runtime.workspaceRef)
+    !sameWorkspaceIdentity(
+      useWorkspaceStore.getState().activeWorkspaceRef,
+      session.runtime.workspaceRef,
+    )
   ) {
     useToastStore
       .getState()
@@ -101,12 +112,17 @@ const pending = new Map<string, Promise<void>>()
 async function runCodeBlock(context?: CommandContext): Promise<void> {
   const resolved = resolveCodeBlock(context)
   if (!resolved) throw new Error('代码块未完成或本地 Agent 会话已变化')
-  const key = terminalCodeBlockSourceKey(resolved.source)
+  const target = captureActiveWorkspaceTarget()
+  const current = () =>
+    isWorkspaceTargetCurrent(target) && sameWorkspaceIdentity(target.ref, resolved.workspaceRef)
+  const workspaceKey = workspaceRefKey(resolved.workspaceRef)
+  const key = terminalCodeBlockSourceKey(resolved.source, workspaceKey)
   const existingPromise = pending.get(key)
   if (existingPromise) return existingPromise
   const task = (async () => {
     await refreshTerminalSessions()
-    let session = findCodeBlockSession(resolved.source)
+    if (!current()) throw Error('项目已切换，请重新确认命令')
+    let session = findCodeBlockSession(resolved.source, workspaceKey)
     if (session && session.status !== 'idle') {
       revealConversationTerminal(session)
       return
@@ -125,8 +141,9 @@ async function runCodeBlock(context?: CommandContext): Promise<void> {
       })
       await refreshTerminalSessions()
       if (!created.success) throw new Error(created.error ?? 'Terminal 创建失败')
-      session = findCodeBlockSession(resolved.source)
+      session = findCodeBlockSession(resolved.source, workspaceKey)
     }
+    if (!current()) throw Error('项目已切换，请重新确认命令')
     if (!session) throw new Error('Terminal session 未登记，未执行命令')
     const sessionId = session.sessionId
     const result = await window.cclinkStudio.terminal
@@ -148,7 +165,8 @@ async function runCodeBlock(context?: CommandContext): Promise<void> {
           .forEach((request) => store.removePendingConfirmation(request.id))
       })
     await refreshTerminalSessions()
-    const latest = findCodeBlockSession(resolved.source) ?? session
+    if (!current()) return
+    const latest = findCodeBlockSession(resolved.source, workspaceKey) ?? session
     if (!result.success) throw new Error(result.error)
     if (result.execution !== 'started') {
       revealConversationTerminal(latest)

@@ -1,9 +1,10 @@
+import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import type { WebAffair } from '@shared/web-affairs/web-affair-types'
 import type {
   StartArticlePublishingTaskInput,
   StartArticlePublishingTaskResult,
 } from '@shared/article-publishing/article-publishing-types'
-import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { sameWorkspaceIdentity, workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { useAgentStore } from '../../stores/agent-store'
 import { useUIStore } from '../../stores/ui-store'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
@@ -31,6 +32,10 @@ export async function ensurePublishingConversation(
   activate: boolean,
   revealPanel = true,
 ): Promise<string> {
+  const intent = captureWorkbenchIntent(workspaceRef)
+  if (!affair.workspaceRef || !sameWorkspaceIdentity(affair.workspaceRef, workspaceRef))
+    throw Error('发布任务不属于此工作空间')
+  if (activate) intent.assertCurrent()
   const agent = useAgentStore.getState()
   const existing = agent.conversations[conversationId]
   agent.createConversation({
@@ -43,7 +48,11 @@ export async function ensurePublishingConversation(
     conversationId,
     `发布文章 · ${affair.title} · ${articlePublishingPlatformLabel(affair.articlePublishing?.adapterId)}`,
   )
-  if (activate) {
+  if (
+    activate &&
+    intent.workspaceCurrent() &&
+    (intent.current() || useAgentStore.getState().activeConversationId === conversationId)
+  ) {
     agent.switchConversation(conversationId)
     useUIStore
       .getState()
@@ -69,7 +78,13 @@ export async function launchArticlePublishing(
   const conversationId = `article-publishing-${affair.id}`
   const agent = useAgentStore.getState()
   const revealPanel = options.revealPanel ?? true
+  const intent = captureWorkbenchIntent(workspaceRef)
   await ensurePublishingConversation(workspaceRef, affair, conversationId, true, revealPanel)
+  if (
+    !intent.workspaceCurrent() ||
+    useAgentStore.getState().activeConversationId !== conversationId
+  )
+    throw Error('发布会话已切换')
   agent.addUserMessage(
     publishing.execution.status === 'interrupted'
       ? `从已核验的中断位置继续发布：${affair.title}`
@@ -85,13 +100,21 @@ export async function launchArticlePublishing(
     agent.addSystemMessage(`发布 Runtime 未启动：${result.error.message}`, conversationId)
     throw new Error(result.error.message)
   }
-  await ensurePublishingConversation(
-    workspaceRef,
-    result.data.affair,
-    result.data.conversationId,
-    true,
-    revealPanel,
+  // The initial action selected the conversation. The receipt may mount the
+  // original page but has no authority to restore or select a second time.
+  const original = useAgentStore.getState().conversations[conversationId]
+  if (
+    result.data.affair.id !== affair.id ||
+    result.data.conversationId !== conversationId ||
+    !sameWorkspaceIdentity(result.data.affair.workspaceRef, workspaceRef)
   )
+    throw Error('发布回执来源不匹配，请核对原任务')
+  if (
+    !original?.runtime.workspaceRef ||
+    original.archivedAt ||
+    !sameWorkspaceIdentity(original.runtime.workspaceRef, workspaceRef)
+  )
+    return result.data
   agent.addMountedResource(
     {
       id: `browser-${result.data.browserTabId}`,

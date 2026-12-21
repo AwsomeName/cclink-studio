@@ -29,6 +29,7 @@ const readOnlyPolicy: TerminalPermissionPolicy = {
 
 function createOrchestrator(
   options: {
+    assertWorkspaceOrigin?: (path: string) => Promise<void>
     fullAgentAccess?: () => boolean
     registry?: TerminalSessionRegistry
     requestConfirmation?: ReturnType<typeof vi.fn>
@@ -46,6 +47,7 @@ function createOrchestrator(
   const recordEvent = options.recordEvent ?? vi.fn(async () => undefined)
   const orchestrator = new TerminalCommandOrchestrator({
     sessionRegistry: registry,
+    assertWorkspaceOrigin: options.assertWorkspaceOrigin,
     fullAgentAccess: options.fullAgentAccess,
     confirmationService: { requestConfirmation },
     executionAdapter: options.executionAdapter,
@@ -104,7 +106,11 @@ describe('TerminalCommandOrchestrator', () => {
     const { registry, orchestrator } = createOrchestrator({ executionAdapter: adapter })
     registry.register({
       sessionId: 'missing',
-      runtime: { ...runtime, cwd: '/missing-studio-code-block-workspace' },
+      runtime: {
+        ...runtime,
+        workspaceRef: { kind: 'local', path: '/missing-studio-code-block-workspace' },
+        cwd: '/missing-studio-code-block-workspace',
+      },
       codeBlockSource: { conversationId: 'chat', messageId: 'msg', contentIndex: 0, line: 0 },
     })
     await expect(
@@ -119,6 +125,82 @@ describe('TerminalCommandOrchestrator', () => {
     expect(adapter.write).not.toHaveBeenCalled()
     expect(registry.get('missing')?.status).toBe('error')
   })
+
+  it('reports lost project identity to the original idle terminal after approval', async () => {
+    const adapter = { start: vi.fn(), write: vi.fn() }
+    const { registry, orchestrator, recordEvent } = createOrchestrator({
+      executionAdapter: adapter,
+      assertWorkspaceOrigin: vi.fn().mockRejectedValue(Error('项目目录已被替换')),
+    })
+    registry.register({ sessionId: 'original', runtime })
+    await expect(
+      orchestrator.submitCommand({
+        terminalSessionId: 'original',
+        actor: 'user',
+        command: 'pwd',
+        permissionPolicy: { mode: 'ask-every-command', requireConfirmationFor: [] },
+      }),
+    ).resolves.toMatchObject({ success: false, status: 'rejected' })
+    expect(registry.get('original')).toMatchObject({
+      status: 'error',
+      errorMessage: '项目目录已被替换',
+    })
+    expect(recordEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'error', workspaceKey: '/workspace' }),
+    )
+    expect(adapter.start).not.toHaveBeenCalled()
+    expect(adapter.write).not.toHaveBeenCalled()
+  })
+
+  it.each(['confirmation', 'audit', 'start', 'replace', 'foreign'] as const)(
+    'rejects a stale command at %s without writing to a different session',
+    async (step) => {
+      let current = true
+      const registry = new TerminalSessionRegistry()
+      registry.register({ sessionId: 'same', runtime })
+      const write = vi.fn()
+      const start = vi.fn(async () => {
+        if (step === 'start') current = false
+        return { processId: 1, sessionId: 'same', status: 'running' as const }
+      })
+      const { orchestrator } = createOrchestrator({
+        registry,
+        executionAdapter: { start, write },
+        requestConfirmation: vi.fn(async () => {
+          if (step === 'confirmation') current = false
+          if (step === 'replace') {
+            registry.remove('same')
+            registry.register({
+              sessionId: 'same',
+              runtime: { ...runtime, workspaceRef: { kind: 'local', path: '/b' } },
+            })
+          }
+          return true
+        }),
+        recordEvent: vi.fn(async () => {
+          if (step === 'audit') current = false
+        }),
+      })
+      const result = await orchestrator.submitCommand(
+        {
+          terminalSessionId: 'same',
+          command: 'echo test',
+          actor: 'user',
+          permissionPolicy: { mode: 'ask-every-command', requireConfirmationFor: [] },
+          workspaceKey: step === 'foreign' ? '/b' : '/workspace',
+        },
+        () => current,
+      )
+      expect(result).toMatchObject({ success: false, status: 'rejected' })
+      expect(write).not.toHaveBeenCalled()
+      if (step !== 'start') expect(start).not.toHaveBeenCalled()
+      if (step === 'replace')
+        expect(registry.get('same')).toMatchObject({
+          status: 'idle',
+          runtime: { workspaceRef: { path: '/b' } },
+        })
+    },
+  )
 
   it('accepts low-risk commands without confirmation but does not execute them', async () => {
     const { registry, requestConfirmation, recordEvent, orchestrator } = createOrchestrator()

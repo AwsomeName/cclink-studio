@@ -1,7 +1,6 @@
 import type { FileService } from '../fs/file-service'
 import { app } from 'electron'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname, extname, join, resolve, sep } from 'node:path'
+import { extname, join, resolve, sep } from 'node:path'
 import type { AppSettings } from '../settings/types'
 import type {
   MeshyCreatePreviewOptions,
@@ -24,7 +23,7 @@ const SUPPORTED_FORMATS = new Set<MeshyFormat>(['glb', 'obj', 'fbx', 'stl', 'usd
 
 type AssetWriter = Pick<FileService, 'assertWritableTarget' | 'writeAuthorizedFile'>
 
-type MeshySettings = Pick<AppSettings, 'meshyApiKey' | 'lastWorkspacePath'>
+type MeshySettings = Pick<AppSettings, 'meshyApiKey'>
 
 export class MeshyService {
   constructor(private readonly getSettings: () => MeshySettings) {}
@@ -120,9 +119,9 @@ export class MeshyService {
     throw new Error(`等待 Meshy 任务超时: ${taskId}`)
   }
 
-  async saveAsset(options: MeshySaveAssetOptions, files?: AssetWriter): Promise<MeshySavedAsset> {
+  async saveAsset(options: MeshySaveAssetOptions, files: AssetWriter): Promise<MeshySavedAsset> {
     const outputDir = this.resolveOutputDir(options.outputDir)
-    if (files) await files.assertWritableTarget(outputDir)
+    await files.assertWritableTarget(outputDir)
     const format = this.normalizeFormat(options.format)
     const task = await this.getTask(options.taskId)
     if (task.status !== 'SUCCEEDED') {
@@ -142,10 +141,8 @@ export class MeshyService {
       options.includeThumbnail !== false && task.thumbnail_url
         ? join(outputDir, `${baseName}.thumbnail.png`)
         : undefined
-    if (files) {
-      for (const target of [filePath, metadataPath, thumbnailPath]) {
-        if (target) await files.assertWritableTarget(target)
-      }
+    for (const target of [filePath, metadataPath, thumbnailPath]) {
+      if (target) await files.assertWritableTarget(target)
     }
     const modelBuffer = await this.download(modelUrl)
     await this.writeAsset(filePath, modelBuffer, files)
@@ -185,10 +182,10 @@ export class MeshyService {
 
   async generateAndSave(
     options: MeshyGenerateAndSaveOptions,
-    files?: AssetWriter,
+    files: AssetWriter,
   ): Promise<MeshyGenerateAndSaveResult> {
     const format = this.normalizeFormat(options.format)
-    if (files) await files.assertWritableTarget(this.resolveOutputDir(options.outputDir))
+    await files.assertWritableTarget(this.resolveOutputDir(options.outputDir))
     const previewResult = await this.createPreview({
       ...options,
       targetFormats: [format],
@@ -198,16 +195,25 @@ export class MeshyService {
       throw new Error(this.formatTaskFailure('Meshy preview 失败', previewTask))
     }
 
+    const saveGenerated = async (taskId: string) => {
+      try {
+        return await this.saveAsset(
+          { taskId, format, outputDir: options.outputDir, fileName: options.fileName },
+          files,
+        )
+      } catch (error) {
+        // A paid task already succeeded. Keep the handle so a rejected write
+        // can be retried explicitly without submitting another generation.
+        const reason = error instanceof Error ? error.message : String(error)
+        throw Error(
+          `模型已生成，本地保存未完成。请核对输出位置后用 meshy_save_asset 重试 taskId=${taskId}。
+${reason}`,
+          { cause: error },
+        )
+      }
+    }
     if (options.refine === false) {
-      const savedAsset = await this.saveAsset(
-        {
-          taskId: previewTask.id,
-          format,
-          outputDir: options.outputDir,
-          fileName: options.fileName,
-        },
-        files,
-      )
+      const savedAsset = await saveGenerated(previewTask.id)
       return { previewTask, savedAsset }
     }
 
@@ -227,15 +233,7 @@ export class MeshyService {
       throw new Error(this.formatTaskFailure('Meshy refine 失败', refineTask))
     }
 
-    const savedAsset = await this.saveAsset(
-      {
-        taskId: refineTask.id,
-        format,
-        outputDir: options.outputDir,
-        fileName: options.fileName,
-      },
-      files,
-    )
+    const savedAsset = await saveGenerated(refineTask.id)
     return { previewTask, refineTask, savedAsset }
   }
 
@@ -313,13 +311,8 @@ export class MeshyService {
   }
 
   private resolveOutputDir(outputDir?: string): string {
-    const workspacePath = this.getSettings().lastWorkspacePath
-    const candidate =
-      outputDir?.trim() ||
-      (workspacePath
-        ? join(workspacePath, 'assets', 'meshy')
-        : join(app.getPath('desktop'), 'CCLink Studio Meshy Assets'))
-    return this.validateWritablePath(candidate)
+    if (!outputDir?.trim()) throw Error('缺少已绑定的工作区输出目录')
+    return this.validateWritablePath(outputDir)
   }
 
   private resolveBaseName(fileName: string | undefined, task: MeshyTask): string {
@@ -353,15 +346,10 @@ export class MeshyService {
   private async writeAsset(
     filePath: string,
     content: Buffer | string,
-    files?: AssetWriter,
+    files: AssetWriter,
   ): Promise<void> {
     const safePath = this.validateWritablePath(filePath)
-    if (files) {
-      await files.writeAuthorizedFile(safePath, content)
-      return
-    }
-    await mkdir(dirname(safePath), { recursive: true })
-    await writeFile(safePath, content)
+    await files.writeAuthorizedFile(safePath, content)
   }
 
   private formatTaskFailure(prefix: string, task: MeshyTask): string {

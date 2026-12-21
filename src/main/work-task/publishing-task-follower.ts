@@ -89,6 +89,28 @@ export class PublishingTaskFollower {
     return this.queue
   }
 
+  private owns(affairId: string, root: string) {
+    const affair = this.options.getAffair(affairId)
+    return (
+      affair?.id === affairId &&
+      !!affair.articlePublishing &&
+      affair.workspaceRef?.kind === 'local' &&
+      affair.workspaceRef.path === root
+    )
+  }
+
+  async getAffair(snapshot: WorkTaskSnapshot, root: string) {
+    const id = await this.options.binding.getAffair(snapshot)
+    if (id && !this.owns(id, root)) throw Error('发布任务来源与当前工作空间不一致或暂不可用')
+    return id
+  }
+
+  async bindAffair(snapshot: WorkTaskSnapshot, root: string, id: string) {
+    if (snapshot.document?.properties.mode !== 'publishing' || !this.owns(id, root))
+      throw Error('发布任务不属于此工作空间')
+    await this.options.binding.bindAffair(snapshot, root, id)
+  }
+
   /** Catch up from the owner after a restart or missed event. Never restart a publish. */
   async reconcile(snapshot: WorkTaskSnapshot, root: string): Promise<WorkTaskSnapshot> {
     const props = snapshot.document?.properties
@@ -102,16 +124,22 @@ export class PublishingTaskFollower {
 
   private async follow(affairId: string): Promise<void> {
     const affair = this.options.getAffair(affairId)
-    if (!affair) return
+    if (!affair || affair.id !== affairId || affair.workspaceRef?.kind !== 'local') return
     const outcome = publishingOutcome(affair)
     if (!outcome) return
     const { service, binding } = this.options
     for (const task of await binding.tasksForAffair(affairId)) {
+      if (task.root !== affair.workspaceRef.path) continue
       const reason = outcome.reason.replace(/\s*\n\s*/g, ' ').trim()
       const changed = await binding.withRoot(task.root, async () => {
         const snapshot = await service.read(task.taskPath, task.root)
         const props = snapshot.document?.properties
-        if (props?.id !== task.taskId || props.mode !== 'publishing') return false
+        if (
+          props?.id !== task.taskId ||
+          props.mode !== 'publishing' ||
+          (await binding.getAffair(snapshot)) !== affairId
+        )
+          return false
         const status = props.status
         if (status === 'done' || status === 'dropped') return false
         // Deduplicate against the actual file, including changes made by an older Studio.

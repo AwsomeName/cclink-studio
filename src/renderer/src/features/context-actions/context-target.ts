@@ -234,6 +234,7 @@ export class StaleContextTargetError extends Error {}
 export type CommandSource = 'palette' | 'shortcut' | 'toolbar' | 'context-menu'
 
 export interface CommandContext {
+  workspaceTarget?: import('../../stores/workspace-store').WorkspaceTarget
   generation?: number
   source: CommandSource
   target?: ContextTarget

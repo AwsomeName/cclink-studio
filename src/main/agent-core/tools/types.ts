@@ -124,6 +124,7 @@ export interface ToolExecutionContext {
     title: string
     taskPath: string
     workspaceRoot: string
+    directoryIdentity?: string
     /** 绝对路径；同时含字面路径和解析符号链接后的路径。不含任务文件本身。 */
     writablePaths: string[]
     /** 面向用户的项目相对路径，用于拒绝原因。 */

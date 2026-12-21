@@ -5,7 +5,7 @@ import { handoffOrderSchema } from '@shared/agent-handoff'
 import { compactOwnerDispatchText } from '@shared/owner/dispatch-record'
 import { parseOwnerConversation } from '@shared/owner/profile'
 import type { WorkspaceRef } from '@shared/workspace-ref'
-import { workspaceRefKey } from '@shared/workspace-ref'
+import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import {
   AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION,
   deriveAgentMessageRawText,
@@ -132,6 +132,8 @@ export function normalizeConversationSnapshot(
   for (const [index, id] of parsed.conversationOrder.entries()) {
     const conversation = parsed.conversations[id]
     if (!conversation) continue
+    const source = conversation.runtime?.workspaceRef
+    if (workspaceRef && source && !sameWorkspaceIdentity(source, workspaceRef)) continue
     const persistedFingerprint = normalizeSessionCompatibilityFingerprint(
       conversation.sessionCompatibilityFingerprint,
     )
@@ -474,6 +476,12 @@ export function mergeWorkspaceConversationSnapshot(
       ([, conversation]) => conversationWorkspaceKey(conversation) !== targetWorkspaceKey,
     ),
   )
+  // A live run and its queue use the id as their routing address. Never
+  // replace one with a different workspace's restored record.
+  for (const id of Object.keys(mergedTargetConversations)) {
+    if (Object.hasOwn(otherConversations, id))
+      throw Error('会话编号与其他工作空间冲突，已保留原记录')
+  }
   const conversations = { ...otherConversations, ...mergedTargetConversations }
   let activeConversationId =
     mergedTargetConversations[incoming.activeConversationId] &&

@@ -1,3 +1,4 @@
+import { projectSession, scopedSessionId } from './codexhost-session-key'
 import { supplementFields } from '../../shared/ipc/agent-schema'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import { z } from 'zod'
@@ -23,9 +24,10 @@ const invalid = () => ({
 })
 const sessionIdSchema = z.string().trim().min(1).max(128)
 // Empty text is allowed only together with images; the service enforces that.
+const ownedSession = sessionIdSchema.refine(scopedSessionId)
 const turnTarget = {
   ref: codexHostWorkspaceRefSchema,
-  sessionId: sessionIdSchema,
+  sessionId: ownedSession,
   epoch: sessionIdSchema,
   turnId: sessionIdSchema,
 }
@@ -77,7 +79,9 @@ export function registerCodexHostSessionIpc(
     guard,
     (_event, input) =>
       result(async (service) => ({
-        ...(await service.listWorkspace(input.ref, { more: input.more })),
+        ...(await service
+          .listWorkspace(input.ref, { more: input.more })
+          .then((list) => ({ ...list, sessions: list.sessions.map(projectSession) }))),
         ...(input.probeHarnesses
           ? { harnesses: await service.listHarnesses(input.ref.endpointId) }
           : {}),
@@ -134,7 +138,13 @@ export function registerCodexHostSessionIpc(
       invalid,
     ),
     guard,
-    (_event, input) => result((service) => service.startReview(input)),
+    (_event, input) =>
+      result((service) =>
+        service.startReview(input).then((result) => ({
+          ...result,
+          sessionId: service.studioSessionId(input.machineId, result.sessionId),
+        })),
+      ),
   )
   registerTrustedIpcContract(
     bindIpcParser(
@@ -153,7 +163,7 @@ export function registerCodexHostSessionIpc(
       invalid,
     ),
     guard,
-    (_event, input) => result((service) => service.createSession(input)),
+    (_event, input) => result((service) => service.createSession(input).then(projectSession)),
   )
   registerTrustedIpcContract(
     bindIpcParser(
@@ -161,7 +171,7 @@ export function registerCodexHostSessionIpc(
       one(
         z
           .object({
-            sessionId: sessionIdSchema,
+            sessionId: ownedSession,
             text: textSchema,
             images: imagesSchema,
             allowUnattended: z.boolean().optional(),
@@ -185,7 +195,15 @@ export function registerCodexHostSessionIpc(
     ),
     guard,
     (_event, input) =>
-      result((service) => service.readSession(input.sessionId, input.recent !== true)),
+      result((service) =>
+        service
+          .readSession(input.sessionId, input.recent !== true)
+          .then((view) =>
+            scopedSessionId(input.sessionId)
+              ? { ...view, session: projectSession(view.session) }
+              : view,
+          ),
+      ),
   )
   registerTrustedIpcContract(
     bindIpcParser(
@@ -193,7 +211,7 @@ export function registerCodexHostSessionIpc(
       one(
         z
           .object({
-            sessionId: sessionIdSchema,
+            sessionId: ownedSession,
             title: z.string().trim().min(1).max(200).optional(),
             annotation: z.string().trim().max(200).optional(),
             archived: z.boolean().optional(),
@@ -203,12 +221,12 @@ export function registerCodexHostSessionIpc(
       invalid,
     ),
     guard,
-    (_event, input) => result((service) => service.updateSession(input)),
+    (_event, input) => result((service) => projectSession(service.updateSession(input))),
   )
   registerTrustedIpcContract(
     bindIpcParser(
       codexHostWorkspaceIpc.removeSession,
-      one(z.object({ sessionId: sessionIdSchema }).strict()),
+      one(z.object({ sessionId: ownedSession }).strict()),
       invalid,
     ),
     guard,
@@ -217,7 +235,7 @@ export function registerCodexHostSessionIpc(
   registerTrustedIpcContract(
     bindIpcParser(
       codexHostWorkspaceIpc.forgetRemoved,
-      one(z.object({ sessionId: sessionIdSchema }).strict()),
+      one(z.object({ sessionId: ownedSession }).strict()),
       invalid,
     ),
     guard,
@@ -252,7 +270,7 @@ export function registerCodexHostSessionIpc(
       one(
         z
           .object({
-            sessionId: sessionIdSchema,
+            sessionId: ownedSession,
             requestId: z.string().min(1).max(512),
             actionId: z.string().min(1).max(128),
             epoch: z.string().max(512).optional(),

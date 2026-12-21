@@ -9,15 +9,18 @@ import {
   workspaceRefLabel,
   workspaceRefSourceLabel,
 } from '../../../shared/workspace-ref'
-import { setWorkspaceStateRef } from '../utils/workspace-state'
+import { getWorkspaceOwnerRevision, setWorkspaceStateRef } from '../utils/workspace-state'
 
 export interface WorkspaceTarget {
   readonly ref: WorkspaceRef
   readonly generation: number
+  readonly ownerRevision?: number
 }
 
 interface WorkspaceState {
   committing: boolean
+  /** Incoming routing ids are reserved only while main confirms activation. */
+  committingConversationIds?: ReadonlySet<string>
   activeWorkspaceRef: WorkspaceRef
   settingsSnapshot: WorkspaceSettingsSnapshot | null
   refreshSettings: () => Promise<void>
@@ -107,7 +110,11 @@ export function isStandardProject({ activeWorkspaceRef: ref, settingsSnapshot }:
 
 export function captureActiveWorkspaceTarget(): WorkspaceTarget {
   const state = useWorkspaceStore.getState()
-  return { ref: state.activeWorkspaceRef, generation: state.generation }
+  return {
+    ref: state.activeWorkspaceRef,
+    generation: state.generation,
+    ownerRevision: getWorkspaceOwnerRevision(),
+  }
 }
 
 export function isWorkspaceTargetCurrent(target: WorkspaceTarget): boolean {
@@ -115,6 +122,7 @@ export function isWorkspaceTargetCurrent(target: WorkspaceTarget): boolean {
   return (
     !state.committing &&
     state.generation === target.generation &&
+    (target.ownerRevision === undefined || target.ownerRevision === getWorkspaceOwnerRevision()) &&
     sameWorkspaceIdentity(state.activeWorkspaceRef, target.ref)
   )
 }

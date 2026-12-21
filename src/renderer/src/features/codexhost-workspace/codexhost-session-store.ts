@@ -122,6 +122,16 @@ interface CodexHostSessionState {
 }
 
 const workspaceRefs = new Map<string, RemoteWorkspaceRef>()
+const listTickets = new Map<string, number>()
+function listTicket(key: string) {
+  const ticket = (listTickets.get(key) ?? 0) + 1
+  listTickets.set(key, ticket)
+  return () => listTickets.get(key) === ticket
+}
+
+function belongsToRef(session: CodexHostSessionView['session'], ref: RemoteWorkspaceRef) {
+  return session.machineId === ref.endpointId && session.workspacePath === ref.path
+}
 const readsStarted = new Map<string, number>()
 const readsLanded = new Map<string, number>()
 
@@ -140,6 +150,7 @@ export function enqueueCodexHostMessage(
   images: TransientImageAttachment[],
   view: CodexHostSessionView | undefined,
 ): void {
+  if (view && view.session.id !== sessionId) throw Error('队列与会话不匹配')
   if (queueFull(useCodexHostSessionStore.getState().outboxes[sessionId]?.items))
     throw new Error(QUEUE_FULL)
   const message = queueMessage(content, images)
@@ -389,7 +400,8 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         sessionId,
         recent: true,
       })
-      if (result.success) set((state) => landActivity(state, ticket, result.value))
+      if (result.success && result.value.session.id === sessionId)
+        set((state) => landActivity(state, ticket, result.value))
     } finally {
       activityRunning.delete(sessionId)
     }
@@ -605,10 +617,13 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   async loadWorkspace(ref) {
     const key = workspaceRefKey(ref)!
     workspaceRefs.set(key, ref)
+    const current = listTicket(key)
     const result = await window.cclinkStudio.codexHostWorkspace.listSessions({ ref }).catch(() => ({
       success: false as const,
       error: { message: '远端会话列表刷新失败，请重新刷新' },
     }))
+    if (!current() || (result.success && result.value.sessions.some((s) => !belongsToRef(s, ref))))
+      return
     set((state) => {
       const previous = state.workspaces[key]
       const entry: WorkspaceEntry = result.success
@@ -643,12 +658,17 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   },
   async loadMore(ref) {
     const key = workspaceRefKey(ref)!
+    const current = listTicket(key)
     const result = await window.cclinkStudio.codexHostWorkspace.listSessions({ ref, more: true })
+    if (!current() || (result.success && result.value.sessions.some((s) => !belongsToRef(s, ref))))
+      return
     if (!result.success) throw new Error(result.error.message)
     setWorkspaceData(key, result.value)
     await get().refreshActivities(ref)
   },
   select(ref, sessionId) {
+    const known = sessionId ? get().views[sessionId]?.session : undefined
+    if (known && !belongsToRef(known, ref)) return
     const before = get().workspaces[workspaceRefKey(ref)!]?.selectedSessionId
     if (before && before !== sessionId && get().outboxes[before]?.replacement)
       get().updateOutbox(before, (b) => ({ ...b, pauseReason: '会话已切换，新消息已保留' }))
@@ -713,6 +733,17 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       }))
     if ((readsLanded.get(sessionId) ?? 0) > ticket) return
     readsLanded.set(sessionId, ticket)
+    if (result.success) {
+      const incoming = result.value.session
+      const known = get().views[sessionId]?.session
+      if (
+        incoming.id !== sessionId ||
+        (known &&
+          (known.machineId !== incoming.machineId ||
+            known.workspacePath !== incoming.workspacePath))
+      )
+        return
+    }
     set((state) =>
       result.success
         ? {

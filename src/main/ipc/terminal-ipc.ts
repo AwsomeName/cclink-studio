@@ -1,4 +1,9 @@
-import { terminalExecutionPatch } from '../../shared/terminal'
+import { workspaceRefKey } from '../../shared/workspace-ref'
+import {
+  sameTerminalRuntime,
+  terminalExecutionPatch,
+  terminalRuntimeMatchesWorkspace,
+} from '../../shared/terminal'
 import type { IpcMainInvokeEvent, WebContents } from 'electron'
 import { stat } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
@@ -35,7 +40,7 @@ import type {
 import type { TerminalSessionState } from '../terminal/terminal-session-state'
 import { canTransitionTerminalStatus } from '../terminal/terminal-session-state'
 import type { TrustedRendererGuard } from './trusted-renderer-guard'
-import { registerTrustedIpcContract } from './trusted-renderer-guard'
+import { captureForegroundWorkspace, registerTrustedIpcContract } from './trusted-renderer-guard'
 
 export function registerTerminalIpc(
   terminalConfirmationService: TerminalConfirmationService | null | undefined,
@@ -110,7 +115,8 @@ export function registerTerminalIpc(
         error: 'Terminal 命令提交参数无效',
       }
     }
-    const result = await terminalCommandOrchestrator.submitCommand(normalized)
+    const current = captureForegroundWorkspace(trustedRendererGuard, _event)
+    const result = await terminalCommandOrchestrator.submitCommand(normalized, current)
     if (result.success && result.status === 'accepted') {
       await terminalSessionStore?.appendCommand(
         normalized.terminalSessionId,
@@ -125,8 +131,16 @@ export function registerTerminalIpc(
     if (!terminalExecutionAdapter || !terminalSessionRegistry) {
       return { success: false, error: 'Terminal PTY 执行后端未就绪' }
     }
+    const current = captureForegroundWorkspace(trustedRendererGuard, _event)
     const persisted = await terminalSessionStore?.getSession(input.terminalSessionId)
     const registered = terminalSessionRegistry.get(input.terminalSessionId)
+    if (
+      !terminalRuntimeMatchesWorkspace(input.runtime) ||
+      !current(input.runtime.workspaceRef) ||
+      (persisted?.runtime && !sameTerminalRuntime(persisted.runtime, input.runtime)) ||
+      (registered?.runtime && !sameTerminalRuntime(registered.runtime, input.runtime))
+    )
+      return { success: false, error: 'Terminal 与工作空间或原运行环境不匹配' }
     // 消息命令只由 submitCommand 启动；视图挂载只能 attach 已启动的同一进程。
     if (registered?.codeBlockSource && !registered.processId) {
       return { success: false, error: '消息命令尚未获准启动，请返回消息查看执行状态' }
@@ -148,21 +162,27 @@ export function registerTerminalIpc(
       })
     }
     const startingSession = terminalSessionRegistry.get(input.terminalSessionId)
-    if (startingSession?.status === 'idle') {
-      terminalSessionRegistry.transition(input.terminalSessionId, 'starting')
-    }
+
     await terminalSessionStore?.upsertSession({
       sessionId: input.terminalSessionId,
       runtime: input.runtime,
-      status: 'starting',
-      attachable: false,
+      status: startingSession?.status ?? 'idle',
+      attachable: persisted?.attachable ?? false,
     })
+    if (
+      !current(input.runtime.workspaceRef) ||
+      terminalSessionRegistry.get(input.terminalSessionId)?.runtime !== startingSession?.runtime
+    )
+      return { success: false, error: '工作空间或 Terminal 已变化，请重试' }
+    if (startingSession?.status === 'idle')
+      terminalSessionRegistry.transition(input.terminalSessionId, 'starting')
 
     try {
       const result = await terminalExecutionAdapter.start({
         sessionId: input.terminalSessionId,
         runtime: input.runtime,
         size: input.size,
+        ...(input.runtime.workspaceRef.kind === 'local' ? { requireCwd: true } : {}),
         ...(persisted?.attachable && persisted.processId
           ? { resume: { processId: persisted.processId } }
           : {}),
@@ -192,6 +212,13 @@ export function registerTerminalIpc(
   handle(terminalIpc.writePty, async (_event, input) => {
     if (!terminalExecutionAdapter) return { success: false, error: 'Terminal PTY 执行后端未就绪' }
     try {
+      const session = terminalSessionRegistry?.get(input.terminalSessionId)
+      if (
+        !session ||
+        !terminalRuntimeMatchesWorkspace(session.runtime) ||
+        !captureForegroundWorkspace(trustedRendererGuard, _event)(session.runtime.workspaceRef)
+      )
+        return { success: false, error: '当前工作空间无法向该 Terminal 输入' }
       await terminalExecutionAdapter.write({
         sessionId: input.terminalSessionId,
         data: input.data,
@@ -396,8 +423,25 @@ async function syncTerminalSessionRegistry(
   if (!terminalSessionRegistry || !input) return { success: true }
 
   try {
+    const bound = terminalSessionRegistry.get(input.terminalSessionId)
+    if (
+      bound &&
+      ((input.runtime && !sameTerminalRuntime(bound.runtime, input.runtime)) ||
+        (typeof input.workspaceKey === 'string' &&
+          input.workspaceKey !== workspaceRefKey(bound.runtime.workspaceRef)))
+    )
+      return { success: false, error: 'Terminal 来源或工作空间不匹配' }
     if (input.kind === 'created') {
       if (!isTerminalRuntimeRef(input.runtime)) return { success: true }
+      if (!terminalRuntimeMatchesWorkspace(input.runtime))
+        return { success: false, error: 'Terminal 工作目录与工作空间不匹配' }
+      const saved = await terminalSessionStore?.getSession?.(input.terminalSessionId)
+      if (
+        (saved?.runtime && !sameTerminalRuntime(saved.runtime, input.runtime)) ||
+        (typeof input.workspaceKey === 'string' &&
+          input.workspaceKey !== workspaceRefKey(input.runtime.workspaceRef))
+      )
+        return { success: false, error: 'Terminal 来源或工作空间不匹配' }
       if (input.codeBlockSource) {
         const runtime = input.runtime
         if (
@@ -412,13 +456,19 @@ async function syncTerminalSessionRegistry(
         ) {
           return { success: false, error: '消息命令需要有效的本地工作空间目录' }
         }
-        const sourceKey = terminalCodeBlockSourceKey(input.codeBlockSource)
+        const sourceKey = terminalCodeBlockSourceKey(
+          input.codeBlockSource,
+          workspaceRefKey(runtime.workspaceRef),
+        )
         const existing = terminalSessionRegistry
           .list()
           .find(
             (item) =>
               item.codeBlockSource &&
-              terminalCodeBlockSourceKey(item.codeBlockSource) === sourceKey,
+              terminalCodeBlockSourceKey(
+                item.codeBlockSource,
+                workspaceRefKey(item.runtime.workspaceRef),
+              ) === sourceKey,
           )
         if (existing && existing.sessionId !== input.terminalSessionId) {
           return { success: false, error: '该代码块已有 Terminal，请查看原终端' }
@@ -427,15 +477,21 @@ async function syncTerminalSessionRegistry(
         if (registered) {
           if (
             !registered.codeBlockSource ||
-            terminalCodeBlockSourceKey(registered.codeBlockSource) !== sourceKey ||
-            JSON.stringify(registered.runtime) !== JSON.stringify(input.runtime)
+            terminalCodeBlockSourceKey(
+              registered.codeBlockSource,
+              workspaceRefKey(registered.runtime.workspaceRef),
+            ) !== sourceKey ||
+            !sameTerminalRuntime(registered.runtime, input.runtime)
           ) {
             return { success: false, error: 'Terminal 来源或工作空间不匹配' }
           }
           return { success: true }
         }
       }
-      if (!terminalSessionRegistry.get(input.terminalSessionId)) {
+      const live = terminalSessionRegistry.get(input.terminalSessionId)
+      if (live && !sameTerminalRuntime(live.runtime, input.runtime))
+        return { success: false, error: 'Terminal 来源或工作空间不匹配' }
+      if (!live) {
         terminalSessionRegistry.register({
           sessionId: input.terminalSessionId,
           runtime: input.runtime,
@@ -445,11 +501,13 @@ async function syncTerminalSessionRegistry(
       await terminalSessionStore?.upsertSession({
         sessionId: input.terminalSessionId,
         runtime: input.runtime,
-        status: 'idle',
+        status: live?.status ?? saved?.status ?? 'idle',
         permissionPolicy: input.permissionPolicy,
         closePolicy: input.closePolicy,
-        codeBlockSource: input.codeBlockSource,
-        attachable: false,
+        codeBlockSource: live?.codeBlockSource ?? saved?.codeBlockSource ?? input.codeBlockSource,
+        attachable: live
+          ? ['starting', 'running', 'blocked'].includes(live.status)
+          : (saved?.attachable ?? false),
       })
       return { success: true }
     }
@@ -631,7 +689,10 @@ async function listTerminalSessions(
 
   for (const liveSession of terminalSessionRegistry?.list() ?? []) {
     const existing = byId.get(liveSession.sessionId)
-    byId.set(liveSession.sessionId, mergeLiveSession(existing, liveSession))
+    // Never attach another workspace's replay buffer or history by id alone.
+    const history =
+      existing && sameTerminalRuntime(existing.runtime, liveSession.runtime) ? existing : undefined
+    byId.set(liveSession.sessionId, mergeLiveSession(history, liveSession))
   }
 
   return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt).map(toTerminalSessionSnapshot)
@@ -660,7 +721,7 @@ function mergeLiveSession(
     exitCode: live.exitCode ?? persisted?.exitCode,
     errorMessage: live.errorMessage ?? persisted?.errorMessage,
     lastCommand: live.lastCommand ?? persisted?.lastCommand,
-    workspaceKey: persisted?.workspaceKey ?? null,
+    workspaceKey: workspaceRefKey(live.runtime.workspaceRef),
     permissionPolicy: persisted?.permissionPolicy,
     closePolicy: persisted?.closePolicy,
     attachable: ['starting', 'running', 'blocked'].includes(live.status),

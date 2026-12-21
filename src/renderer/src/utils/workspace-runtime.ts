@@ -7,7 +7,7 @@ import { openBrowserTabIds } from '../features/agent-conversations/tab-mounts'
 import { useBrowserStore } from '../stores/browser-store'
 import { persistEditorDrafts, useEditorStore } from '../stores/editor-store'
 import { belongsToWorkspace, useTabStore, workspaceSelection } from '../stores/tab-store'
-import { RECENTLY_CLOSED_SECTION } from '../features/tab-recovery/recently-closed-model'
+import { applyWorkspaceRestore, prepareWorkspaceRestore } from './workspace-restore'
 import { hydrateRecentlyClosedTabs } from '../features/tab-recovery/recently-closed-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
 import { useUIStore } from '../stores/ui-store'
@@ -19,14 +19,8 @@ import {
   getWorkspaceStateOwnerKey,
   persistWorkspaceSectionNow,
 } from './workspace-state'
-import {
-  scopeWorkspaceAgentSnapshot,
-  scopeWorkspaceBrowserSnapshot,
-  scopeWorkspaceEditorDraftSnapshot,
-  scopeWorkspaceTabSnapshot,
-  workspaceRefFromKey,
-} from './conversation-workspace'
-import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { scopeWorkspaceEditorDraftSnapshot, workspaceRefFromKey } from './conversation-workspace'
+import { sameWorkspaceIdentity, workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { syncWorkbenchTabProjectionNow } from './workbench-tab-model'
 import { syncWorkbenchBookmarksNow, syncWorkbenchBrowserStateNow } from './workbench-browser-state'
 import { applyAgentRunStatusToStore } from '../bootstrap/use-agent-stream-events'
@@ -56,100 +50,106 @@ export function hydrateWorkspaceConversations(
   agent.pruneBrowserMounts(key, (id) => !open.has(id))
 }
 
+const OPTIONAL_RUNTIME_RECONCILIATION_TIMEOUT_MS = 1_500
+
+export async function waitForOptionalRuntime<T>(
+  label: 'Browser' | 'Terminal' | 'Agent',
+  operation: Promise<T>,
+): Promise<T | null> {
+  let timeout: ReturnType<typeof setTimeout> | null = null
+  let timedOut = false
+  try {
+    const result = await Promise.race([
+      operation,
+      new Promise<null>((resolve) => {
+        timeout = setTimeout(() => {
+          timedOut = true
+          resolve(null)
+        }, OPTIONAL_RUNTIME_RECONCILIATION_TIMEOUT_MS)
+      }),
+    ])
+    if (timedOut) {
+      console.warn(`[WorkspaceTransition] ${label} runtime reconciliation timed out`)
+    }
+    return result
+  } finally {
+    if (timeout) clearTimeout(timeout)
+  }
+}
+
 export function hydrateRuntimeSections(
   snapshot: WorkspaceStateSnapshot | null,
   workspaceRefOverride?: WorkspaceRef,
-  options: { restoreLayout?: boolean; restoreDrafts?: boolean } = {},
+  options: {
+    plan?: ReturnType<typeof prepareWorkspaceRestore>
+    restoreLayout?: boolean
+    restoreDrafts?: boolean
+  } = {},
 ): void {
-  const sections = snapshot?.sections ?? {}
   const workspaceRef =
     workspaceRefOverride ?? workspaceRefFromKey(snapshot?.workspaceKey ?? snapshot?.workspacePath)
-  const scopedAgentSnapshot = traceSwitchSyncStep('整理目标项目会话快照', () =>
-    scopeWorkspaceAgentSnapshot(
-      sections.agentConversations ?? {
-        conversations: {},
-        conversationOrder: [],
-        activeConversationId: null,
-      },
-      workspaceRef,
-    ),
-  )
-  const scopedTabsSnapshot = scopeWorkspaceTabSnapshot(
-    sections.tabs ?? { tabs: [], activeTabId: null },
-    scopedAgentSnapshot.conversationIdMap,
-    workspaceRef,
-  )
-  beginWorkspaceStateRestore()
-  try {
-    if (options.restoreLayout !== false) {
-      traceSwitchSyncStep('恢复布局', () =>
-        useUIStore.getState().hydrateFromWorkspaceState(sections.layout),
+  const plan =
+    options.plan ??
+    traceSwitchSyncStep('整理目标项目会话快照', () =>
+      prepareWorkspaceRestore(snapshot, workspaceRef),
+    )
+  const placements = useWorkbenchWindowStore.getState().placements
+  const tabsBefore = useTabStore.getState().tabs
+  const preserveTabIds = tabsBefore
+    .filter((tab) => {
+      const placement = placements[tab.id]
+      return (
+        isDetachedFromMain(placement) &&
+        tab.workspaceRef &&
+        workspaceRefKey(tab.workspaceRef) === placement.workspaceKey
       )
-    }
-    const browserTabsSection =
-      sections.browserTabs && typeof sections.browserTabs === 'object'
-        ? sections.browserTabs
-        : { tabs: {} }
-    const browserBookmarksSection =
-      sections.browserBookmarks && typeof sections.browserBookmarks === 'object'
-        ? sections.browserBookmarks
-        : null
-    traceSwitchSyncStep('恢复浏览器标签', () => {
-      const incoming = scopeWorkspaceBrowserSnapshot(
-        {
-          ...browserTabsSection,
-          ...(browserBookmarksSection ?? {}),
-        },
-        scopedTabsSnapshot,
-      )
-      const browser = useBrowserStore.getState()
-      for (const tab of useTabStore.getState().tabs) {
-        if (tab.tabScope !== undefined && tab.type === 'browser' && browser.tabs[tab.id])
-          incoming.tabs[tab.id] = browser.tabs[tab.id]
-      }
-      browser.hydrateFromWorkspaceState(incoming)
     })
-    const placements = useWorkbenchWindowStore.getState().placements
-    const preserveTabIds = Object.values(placements)
-      .filter(isDetachedFromMain)
-      .map((placement) => placement.tabId)
-    const tabsBefore = useTabStore.getState().tabs
-    traceSwitchSyncStep('恢复标签页', () => {
-      useTabStore
-        .getState()
-        .hydrateFromWorkspaceState(scopedTabsSnapshot, { preserveTabIds, workspaceRef })
-      hydrateRecentlyClosedTabs(sections[RECENTLY_CLOSED_SECTION], workspaceRef)
-    })
-    // A connected remote desktop outlives a project switch for a while instead of dropping VNC.
-    traceSwitchSyncStep('保留/恢复远程桌面连接', () => {
-      const tabIdsAfter = new Set(useTabStore.getState().tabs.map((tab) => tab.id))
-      parkLiveDesktopTabs(tabsBefore.filter((tab) => !tabIdsAfter.has(tab.id)))
-      unparkDesktopTabs(tabIdsAfter)
-    })
-    if (options.restoreDrafts !== false)
-      traceSwitchSyncStep('恢复编辑器草稿', () =>
-        useEditorStore
-          .getState()
-          .hydrateFromWorkspaceState(
-            scopeWorkspaceEditorDraftSnapshot(sections.editorDrafts ?? { files: {} }, workspaceRef),
-          ),
+    .map((tab) => tab.id)
+  applyWorkspaceRestore(plan, {
+    beginRestore: beginWorkspaceStateRestore,
+    endRestore: endWorkspaceStateRestore,
+    hydrateLayout(value) {
+      if (options.restoreLayout !== false)
+        traceSwitchSyncStep('恢复布局', () =>
+          useUIStore.getState().hydrateFromWorkspaceState(value),
+        )
+    },
+    hydrateBrowserTabs(incoming) {
+      traceSwitchSyncStep('恢复浏览器标签', () => {
+        const browser = useBrowserStore.getState()
+        for (const tab of tabsBefore) {
+          if (
+            (tab.tabScope !== undefined || preserveTabIds.includes(tab.id)) &&
+            tab.type === 'browser' &&
+            browser.tabs[tab.id]
+          )
+            incoming.tabs[tab.id] = browser.tabs[tab.id]
+        }
+        browser.hydrateFromWorkspaceState(incoming)
+      })
+    },
+    hydrateTabs(value) {
+      traceSwitchSyncStep('恢复标签页', () =>
+        useTabStore.getState().hydrateFromWorkspaceState(value, { preserveTabIds, workspaceRef }),
       )
-    if (workspaceRef?.kind !== 'remote') {
-      traceSwitchSyncStep('恢复 Agent 会话', () =>
-        hydrateWorkspaceConversations(scopedAgentSnapshot.value, {
-          workspaceRef,
-          merge: true,
-          versions: snapshot?.conversationFiles?.versions,
-        }),
-      )
-      restoreAffairSelection(
-        (sections.agentConversations as { activeConversationId?: unknown })?.activeConversationId,
-        workspaceRef,
-      )
-    }
-  } finally {
-    endWorkspaceStateRestore()
-  }
+      traceSwitchSyncStep('保留/恢复远程桌面连接', () => {
+        const after = new Set(useTabStore.getState().tabs.map((tab) => tab.id))
+        parkLiveDesktopTabs(tabsBefore.filter((tab) => !after.has(tab.id)))
+        unparkDesktopTabs(after)
+      })
+    },
+    hydrateRecentlyClosedTabs,
+    hydrateEditorDrafts(value) {
+      if (options.restoreDrafts !== false)
+        traceSwitchSyncStep('恢复编辑器草稿', () =>
+          useEditorStore.getState().hydrateFromWorkspaceState(value),
+        )
+    },
+    hydrateAgentConversations(value, settings) {
+      traceSwitchSyncStep('恢复 Agent 会话', () => hydrateWorkspaceConversations(value, settings))
+    },
+  })
+  if (workspaceRef.kind !== 'remote') restoreAffairSelection(plan.selection, workspaceRef)
 }
 
 export interface WorkspaceRuntimePersistenceFailure {
@@ -270,6 +270,8 @@ export async function reconcileAgentRuntimeStatuses(
   workspaceKey: string | null = getWorkspaceStateKey(),
 ): Promise<void> {
   if (useWorkspaceStore.getState().activeWorkspaceRef?.kind === 'remote') return
+  const generation = useWorkspaceStore.getState().generation
+  const owner = getWorkspaceStateOwnerKey()
   const getStatus = window.cclinkStudio?.agent?.getStatus
   const getRunStatus = window.cclinkStudio?.agent?.getRunStatus
 
@@ -296,7 +298,12 @@ export async function reconcileAgentRuntimeStatuses(
         }),
       )
     : conversationIds.map(() => ({ status: 'rejected' as const, reason: 'Agent IPC unavailable' }))
-  if (getWorkspaceStateKey() !== workspaceKey) return
+  if (
+    generation !== useWorkspaceStore.getState().generation ||
+    owner !== getWorkspaceStateOwnerKey() ||
+    getWorkspaceStateKey() !== workspaceKey
+  )
+    return
 
   for (const [index, result] of statuses.entries()) {
     const conversationId = conversationIds[index]
@@ -339,8 +346,15 @@ export async function reconcileAgentRuntimeStatuses(
 export async function reconcileTerminalRuntimeStatuses(
   workspaceKey: string | null = getWorkspaceStateKey(),
 ): Promise<void> {
+  const generation = useWorkspaceStore.getState().generation
+  const owner = getWorkspaceStateOwnerKey()
   const sessions = await readTerminalRuntimeStatuses()
-  if (!sessions) return
+  if (
+    !sessions ||
+    generation !== useWorkspaceStore.getState().generation ||
+    owner !== getWorkspaceStateOwnerKey()
+  )
+    return
   applyTerminalRuntimeStatuses(sessions, workspaceKey)
 }
 
@@ -374,6 +388,11 @@ export function applyTerminalRuntimeStatuses(
       continue
     }
     const session = sessionsById.get(tab.terminal.sessionId)
-    if (session) tabStore.reconcileTerminalSession(session)
+    if (
+      session?.runtime.workspaceRef &&
+      sameWorkspaceIdentity(session.runtime.workspaceRef, tab.workspaceRef) &&
+      (session.workspaceKey === undefined || session.workspaceKey === workspaceKey)
+    )
+      tabStore.reconcileTerminalSession(session)
   }
 }

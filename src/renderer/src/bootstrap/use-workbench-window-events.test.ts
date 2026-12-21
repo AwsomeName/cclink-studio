@@ -21,6 +21,18 @@ function placement(tabId: string, windowId: string, active: boolean): WorkbenchP
 }
 
 describe('resolveMainWindowActiveTabId', () => {
+  it('rejects a returned placement for the same tab id from another workspace', () => {
+    expect(
+      resolveMainWindowActiveTabId({
+        tabs: [tab('page'), tab('doc', 'editor')],
+        activeTabId: 'doc',
+        preferredActiveTabId: 'page',
+        activeWorkspaceKey: workspaceRef.path,
+        placements: { page: { ...placement('page', 'main', true), workspaceKey: '/other' } },
+      }),
+    ).toBe('doc')
+  })
+
   it('keeps a Markdown selection when returned Browser placements still claim active', () => {
     const tabs = [tab('browser-a'), tab('browser-b'), tab('markdown', 'editor')]
     const placements = {

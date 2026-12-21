@@ -204,6 +204,7 @@ async function bootstrapTerminalServices(runtime: CclinkStudioRuntimeState): Pro
     remote: remoteTerminalExecutionAdapter,
   })
   runtime.terminalCommandOrchestrator = new TerminalCommandOrchestrator({
+    assertWorkspaceOrigin: (root) => runtime.workspaceStateService!.assertWorkspaceOrigin(root),
     sessionRegistry: runtime.terminalSessionRegistry,
     confirmationService: runtime.terminalConfirmationService,
     fullAgentAccess: () => runtime.permissionManager?.getMode() === 'full',

@@ -19,7 +19,7 @@ await writeFile(
     ');app.setAppPath(' +
     JSON.stringify(repository) +
     ');require(' +
-    JSON.stringify(join(repository, 'out/main/index.js')) +
+    JSON.stringify(resolve(repository, process.env.DIARY_BUILD || 'out', 'main/index.js')) +
     ');',
 )
 const workspace = join(root, 'workspace-a')
@@ -31,6 +31,15 @@ await Promise.all(
   [workspace, otherWorkspace, profile, evidence].map((path) => mkdir(path, { recursive: true })),
 )
 await writeFile(join(workspace, 'auto.md'), 'INITIAL_MARKDOWN\n')
+const imageDoc = 'illustrated.md'
+const imageName = 'diagram.png'
+const pixel = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  'base64',
+)
+await writeFile(join(workspace, imageName), pixel)
+await writeFile(join(workspace, imageDoc), '![A diagram](./diagram.png)\n\nONLY-A\n')
+await writeFile(join(otherWorkspace, imageDoc), 'ONLY-B\n')
 await writeFile(join(workspace, 'other.md'), 'SECOND-DOCUMENT\n')
 await writeFile(join(workspace, 'page.html'), '<p>ORIGINAL_HTML</p>\n')
 await writeFile(join(otherWorkspace, 'other-workspace.md'), 'WORKSPACE_B\n')
@@ -324,6 +333,36 @@ try {
     await page.getByRole('button', { name: '文件', exact: true }).first().click()
   await page.locator('.file-tree-name').getByText('other-workspace.md', { exact: true }).waitFor()
   pass('A10 修复草稿存储后，工作空间切换可正常继续')
+  await requestSwitch(workspace)
+  await page.locator('.file-tree-name').getByText('auto.md', { exact: true }).waitFor()
+  await openFile(imageDoc)
+  await setAutoSave(true)
+  await editor().locator('img').first().waitFor()
+  await editor().locator('p').filter({ hasText: 'ONLY-A' }).click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText('-UNSAVED-A')
+  await page.getByRole('button', { name: '等待自动保存', exact: true }).waitFor()
+  await requestSwitch()
+  await page.locator('.file-tree-name').getByText('other-workspace.md', { exact: true }).waitFor()
+  await openFile(imageDoc)
+  assert.ok((await editor().innerText()).includes('ONLY-B'))
+  assert.equal(await editor().locator('img').count(), 0)
+  assert.equal(await readFile(join(otherWorkspace, imageDoc), 'utf8'), 'ONLY-B\n')
+  assert.ok(!(await readdir(otherWorkspace)).includes(imageName))
+  await requestSwitch(workspace)
+  await page.locator('.file-tree-name').getByText('auto.md', { exact: true }).waitFor()
+  await openFile(imageDoc)
+  await editor().locator('img').first().waitFor()
+  assert.ok((await editor().innerText()).includes('UNSAVED-A'))
+  assert.deepEqual(await readFile(join(workspace, imageName)), pixel)
+  await waitFor(
+    async () => (await readFile(join(workspace, imageDoc), 'utf8')).includes('UNSAVED-A'),
+    'illustrated Markdown autosave after return',
+  )
+  assert.match(await readFile(join(workspace, imageDoc), 'utf8'), /diagram\.png/)
+  await requestSwitch()
+  await page.locator('.file-tree-name').getByText('other-workspace.md', { exact: true }).waitFor()
+  pass('A11 含图 Markdown 等待自动保存时切到同名文件，原图与编辑只保留在原项目')
   await openFile('other-workspace.md')
   if (!(await page.locator('[title="定时调度"]').first().isVisible()))
     await page.getByRole('button', { name: '更多', exact: true }).first().click()

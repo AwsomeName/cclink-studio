@@ -41,7 +41,12 @@ import {
   type WorkspaceTreeProjection,
 } from '../utils/workspace-tree'
 import { useOpenProjectsStore } from './open-projects-store'
-import { useWorkspaceStore } from './workspace-store'
+import { isWorkspaceFile } from '@shared/tab-workspace'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+  useWorkspaceStore,
+} from './workspace-store'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { parseLinkAuthRequired } from '@shared/linked-directory-access'
 import {
@@ -74,7 +79,7 @@ function baseName(path: string): string {
 }
 
 function isPathWithin(root: string, path: string): boolean {
-  return path === root || path.startsWith(root + '/')
+  return path === root || isWorkspaceFile(path, root)
 }
 
 function replacePathPrefix(
@@ -575,6 +580,45 @@ export function fileTreeRelocationProjection(workspacePath: string, expandTarget
   }
 }
 
+// A completed disk operation still belongs to its original workspace. Only
+// its current activation can update the visible tree and the next snapshot.
+function captureTreeProjection(get: FsStateGetter) {
+  const target = captureActiveWorkspaceTarget()
+  const root = get().workspacePath
+  return () => get().workspacePath === root && isWorkspaceTargetCurrent(target)
+}
+
+async function createTreeEntry(
+  kind: 'file' | 'directory',
+  name: string,
+  get: FsStateGetter,
+  set: FsStateSetter,
+) {
+  const current = captureTreeProjection(get)
+  const { workspacePath: root, newFolderParent: parent } = get()
+  const label = kind === 'directory' ? '新建文件夹' : '新建文件'
+  name = name.trim()
+  if (!name || !parent || !root || !isPathWithin(root, parent) || !current()) return
+  if (hasPathSeparator(name) || name === '.' || name === '..') {
+    set({ operationError: label + '失败: 文件名不能包含路径分隔符' })
+    return
+  }
+  const path = parent === '/' ? '/' + name : parent + '/' + name
+  set({ editingPath: null, newFolderParent: null })
+  try {
+    const fs = window.cclinkStudio.fs
+    if (kind === 'directory') await fs.mkdir(path)
+    else await fs.createFile(path)
+    if (!current()) return
+    await get().refreshDir(parent)
+    if (!current()) return
+    set({ operationError: null })
+    if (kind === 'file') get().setSelectedPath(path)
+  } catch (err) {
+    if (current()) set({ operationError: label + '失败: ' + describeError(err) })
+  }
+}
+
 const initialFsPanelState = loadFsPanelState()
 
 export const useFsStore = create<FsState>((set, get) => ({
@@ -923,10 +967,12 @@ export const useFsStore = create<FsState>((set, get) => ({
   },
 
   refreshDir: async (dirPath) => {
+    const current = captureTreeProjection(get)
     const workspacePath = get().workspacePath
     try {
+      if (!workspacePath || !isPathWithin(workspacePath, dirPath)) return false
       const entries = await window.cclinkStudio.fs.readDir(dirPath)
-      if (get().workspacePath !== workspacePath) return false
+      if (!current()) return false
       set((state) => {
         const currentChildren =
           dirPath === state.workspacePath
@@ -945,7 +991,7 @@ export const useFsStore = create<FsState>((set, get) => ({
       })
       return true
     } catch (err) {
-      if (get().workspacePath === workspacePath) {
+      if (current()) {
         const linkPath = parseLinkAuthRequired(err)
         // 授权失效时把提示挂在链接节点本身：子目录随之收起，点击链接节点即可重新授权
         const errorPath =
@@ -971,10 +1017,11 @@ export const useFsStore = create<FsState>((set, get) => ({
     refreshWorkspacePromise = (async () => {
       do {
         refreshWorkspaceQueued = false
+        const current = captureTreeProjection(get)
         const workspacePath = get().workspacePath
         if (!workspacePath) return
         await get().refreshDir(workspacePath)
-        if (get().workspacePath !== workspacePath) continue
+        if (!current()) continue
         await restoreExpandedDirs(workspacePath, get, set, true)
       } while (refreshWorkspaceQueued)
     })().finally(() => {
@@ -984,13 +1031,15 @@ export const useFsStore = create<FsState>((set, get) => ({
   },
 
   toggleDir: async (dirPath) => {
+    const current = captureTreeProjection(get)
     const workspacePath = get().workspacePath
+    if (!workspacePath || !isPathWithin(workspacePath, dirPath)) return
     let before = findFileTreeNode(get().tree, dirPath)
     if (!before?.expanded && before?.symbolicLink?.error) {
       // 链接目标可能事后已修复（目标目录建好/软链重建）：先重读父目录拿最新链接状态，
       // 避免点击时直接抛出缓存的悬空错误、永远显示旧的「链接目标不存在」
       await get().refreshDir(parentDir(dirPath))
-      if (get().workspacePath !== workspacePath) return
+      if (!current()) return
       before = findFileTreeNode(get().tree, dirPath)
     }
     if (
@@ -1006,10 +1055,10 @@ export const useFsStore = create<FsState>((set, get) => ({
       try {
         if (before.symbolicLink.error) throw new Error(before.symbolicLink.error)
         if (!(await window.cclinkStudio.fs.authorizeLinkedDirectory(dirPath))) return
-        if (get().workspacePath !== workspacePath) return
+        if (!current()) return
         set((state) => ({ linkGrantVersion: state.linkGrantVersion + 1 }))
       } catch (error) {
-        if (get().workspacePath === workspacePath) {
+        if (current()) {
           set((state) => ({
             tree: updateDirectoryError(state.tree, dirPath, describeError(error)),
           }))
@@ -1053,23 +1102,24 @@ export const useFsStore = create<FsState>((set, get) => ({
   },
 
   authorizeLinkedDirectory: async (linkPath) => {
+    const current = captureTreeProjection(get)
     const workspacePath = get().workspacePath
     if (!workspacePath) return false
     try {
       if (!(await window.cclinkStudio.fs.authorizeLinkedDirectory(linkPath))) return false
     } catch (error) {
-      if (get().workspacePath === workspacePath && findFileTreeNode(get().tree, linkPath)) {
+      if (current() && findFileTreeNode(get().tree, linkPath)) {
         set((state) => ({
           tree: updateDirectoryError(state.tree, linkPath, describeError(error)),
         }))
       }
       return false
     }
-    if (get().workspacePath !== workspacePath) return false
+    if (!current()) return false
     set((state) => ({ linkGrantVersion: state.linkGrantVersion + 1 }))
     const node = findFileTreeNode(get().tree, linkPath)
     if (node?.expanded && (await get().refreshDir(linkPath))) {
-      if (get().workspacePath === workspacePath) {
+      if (current()) {
         await restoreExpandedDirs(workspacePath, get, set)
       }
     }
@@ -1077,6 +1127,8 @@ export const useFsStore = create<FsState>((set, get) => ({
   },
 
   setSelectedPath: (path) => {
+    const root = get().workspacePath
+    if (path && (!root || !isPathWithin(root, path))) return
     set((state) => ({
       selectedPath: path,
       lastSelectedPath: path ?? state.lastSelectedPath,
@@ -1089,17 +1141,25 @@ export const useFsStore = create<FsState>((set, get) => ({
   },
 
   searchFiles: async (query, requestId) => {
+    const current = captureTreeProjection(get)
     const workspacePath = get().workspacePath
     const workspaceState = useWorkspaceStore.getState()
-    if (!workspacePath || workspaceState.activeWorkspaceRef.kind !== 'local') {
+    if (
+      !workspacePath ||
+      workspaceState.activeWorkspaceRef.kind !== 'local' ||
+      workspaceState.activeWorkspaceRef.path !== workspacePath ||
+      !current()
+    ) {
       throw new Error('当前没有可搜索的本地工作空间')
     }
-    return window.cclinkStudio.fs.searchWorkspace({
+    const result = await window.cclinkStudio.fs.searchWorkspace({
       workspaceKey: workspacePath,
       generation: workspaceState.generation,
       requestId,
       query,
     })
+    if (!current()) throw new Error('工作空间已变化，搜索结果已失效')
+    return result
   },
 
   startEditing: (editPath, parentForNewFolder) =>
@@ -1114,6 +1174,7 @@ export const useFsStore = create<FsState>((set, get) => ({
   clearOperationError: () => set({ operationError: null }),
 
   confirmRename: async (oldPath, newName) => {
+    const current = captureTreeProjection(get)
     const trimmedName = newName.trim()
     if (!trimmedName) return false
     if (hasPathSeparator(trimmedName)) {
@@ -1166,6 +1227,7 @@ export const useFsStore = create<FsState>((set, get) => ({
         },
         ...fileTreeRelocationProjection(workspacePath),
       })
+      if (!current()) return true
       set({
         operationError:
           result.warnings.length > 0
@@ -1174,7 +1236,9 @@ export const useFsStore = create<FsState>((set, get) => ({
       })
       return true
     } catch (err) {
+      if (!current()) return false
       await get().refreshDir(parent)
+      if (!current()) return false
       const error = describeError(err)
       console.error('[FileSystem] 重命名失败', { oldPath, newPath, error })
       set({ operationError: '重命名失败: ' + error })
@@ -1187,6 +1251,7 @@ export const useFsStore = create<FsState>((set, get) => ({
   },
 
   pasteClipboardEntry: async (targetPath, targetType) => {
+    const current = captureTreeProjection(get)
     const workspacePath = get().workspacePath
     const clipboardEntry = get().clipboardEntry
     if (!workspacePath || !clipboardEntry) {
@@ -1214,6 +1279,7 @@ export const useFsStore = create<FsState>((set, get) => ({
         targetWorkspacePath: workspacePath,
         targetDirectory,
       })
+      if (!current()) return null
       set((state) => {
         const expandedPaths =
           targetDirectory === workspacePath || state.expandedPaths.includes(targetDirectory)
@@ -1228,6 +1294,7 @@ export const useFsStore = create<FsState>((set, get) => ({
         }
       })
       await get().refreshDir(targetDirectory)
+      if (!current()) return null
       saveFsPanelState(
         { expandedPaths: get().expandedPaths, selectedPath: result.destinationPath },
         workspacePath,
@@ -1240,6 +1307,7 @@ export const useFsStore = create<FsState>((set, get) => ({
         targetDirectory,
         error,
       })
+      if (!current()) return null
       set({ operationError: '粘贴失败: ' + error })
       await get().refreshDir(targetDirectory)
       return null
@@ -1247,6 +1315,7 @@ export const useFsStore = create<FsState>((set, get) => ({
   },
 
   moveEntry: async (sourcePath, targetDir) => {
+    const current = captureTreeProjection(get)
     const workspacePath = get().workspacePath
     if (
       !workspacePath ||
@@ -1307,6 +1376,7 @@ export const useFsStore = create<FsState>((set, get) => ({
         },
         ...fileTreeRelocationProjection(workspacePath, targetDir),
       })
+      if (!current()) return true
       set({
         operationError:
           result.warnings.length > 0
@@ -1315,55 +1385,16 @@ export const useFsStore = create<FsState>((set, get) => ({
       })
       return true
     } catch (err) {
+      if (!current()) return false
       await get().refreshWorkspace()
+      if (!current()) return false
       set({ operationError: '移动失败: ' + describeError(err) })
       return false
     }
   },
 
-  confirmNewFolder: async (name) => {
-    const trimmedName = name.trim()
-    if (!trimmedName) return
-    if (hasPathSeparator(trimmedName)) {
-      set({ operationError: '新建文件夹失败: 文件夹名不能包含路径分隔符' })
-      return
-    }
-    const parentPath = get().newFolderParent
-    if (!parentPath) return
-    const newPath = parentPath === '/' ? '/' + trimmedName : parentPath + '/' + trimmedName
-    set({ editingPath: null, newFolderParent: null })
-    try {
-      await window.cclinkStudio.fs.mkdir(newPath)
-      await get().refreshDir(parentPath)
-      set({ operationError: null })
-    } catch (err) {
-      set({ operationError: '新建文件夹失败: ' + describeError(err) })
-    }
-  },
-
-  confirmNewFile: async (name) => {
-    const trimmedName = name.trim()
-    if (!trimmedName) return
-    if (hasPathSeparator(trimmedName)) {
-      set({ operationError: '新建文件失败: 文件名不能包含路径分隔符' })
-      return
-    }
-    const parentPath = get().newFolderParent
-    if (!parentPath) return
-    const newPath = parentPath === '/' ? '/' + trimmedName : parentPath + '/' + trimmedName
-    set({ editingPath: null, newFolderParent: null })
-    try {
-      await window.cclinkStudio.fs.createFile(newPath)
-      await get().refreshDir(parentPath)
-      set({ selectedPath: newPath, lastSelectedPath: newPath, operationError: null })
-      saveFsPanelState(
-        { expandedPaths: get().expandedPaths, selectedPath: newPath },
-        get().workspacePath,
-      )
-    } catch (err) {
-      set({ operationError: '新建文件失败: ' + describeError(err) })
-    }
-  },
+  confirmNewFolder: (name) => createTreeEntry('directory', name, get, set),
+  confirmNewFile: (name) => createTreeEntry('file', name, get, set),
 
   hydrateFromWorkspaceState: (value) => {
     const next = normalizeFileTreeState(value)
@@ -1383,6 +1414,7 @@ async function restoreExpandedDirs(
   refreshLoaded = false,
 ): Promise<void> {
   if (get().workspacePath !== workspacePath) return
+  const current = captureTreeProjection(get)
   const levels = new Map<number, string[]>()
   for (const path of new Set(get().expandedPaths)) {
     if (!path.startsWith(workspacePath + '/')) continue
@@ -1401,7 +1433,7 @@ async function restoreExpandedDirs(
   for (const depth of [...levels.keys()].sort((a, b) => a - b)) {
     const level = levels.get(depth)!
     for (let i = 0; i < level.length; i += 4) {
-      if (get().workspacePath !== workspacePath) return
+      if (!current()) return
       await Promise.all(
         level.slice(i, i + 4).map((path) => {
           const node = findFileTreeNode(get().tree, path)

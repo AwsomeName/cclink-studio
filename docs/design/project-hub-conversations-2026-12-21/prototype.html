@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>项目管理 · 研发会话交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    html {
+      color-scheme: dark;
+      --fg: #e4e7ec;
+      --muted: #a2aab4;
+      --blue: #73c7fc;
+      --line: #363a41;
+      --panel: #222428;
+      --green: #60cfb5;
+    }
+    body {
+      margin: 0;
+      font:
+        14px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      background: #1b1d20;
+      color: var(--fg);
+    }
+    button,
+    select,
+    textarea {
+      font: inherit;
+      color: inherit;
+      border: 1px solid transparent;
+      background: none;
+      border-radius: 5px;
+      padding: 5px 10px;
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button:hover {
+      background: #353a41;
+    }
+    button:disabled {
+      opacity: 0.43;
+      cursor: default;
+    }
+    select,
+    .border {
+      border-color: #424751;
+      background: #282b31;
+    }
+    select {
+      max-width: 100%;
+    }
+    option {
+      background: #222;
+    }
+    button.on {
+      color: var(--blue);
+      background: #183c55;
+      border-color: #2c6288;
+    }
+    button.primary {
+      background: #0877be;
+      color: white;
+      padding: 5px 17px;
+    }
+    button.primary:hover {
+      background: #128ad6;
+    }
+    button:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid var(--blue);
+    }
+    .row,
+    header,
+    footer,
+    .demo,
+    .bar,
+    .top,
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .spread {
+      justify-content: space-between;
+    }
+    .push {
+      margin-left: auto;
+    }
+    small,
+    .muted {
+      color: var(--muted);
+      font-size: 13px;
+    }
+    b {
+      font-weight: 600;
+    }
+    .blue {
+      color: var(--blue);
+    }
+    .green {
+      color: var(--green);
+    }
+    .warning {
+      color: #ffcc86;
+    }
+    .demo {
+      background: #112a3b;
+      min-height: 54px;
+      flex-wrap: wrap;
+      padding: 8px 17px;
+      font-size: 13px;
+      border-bottom: 1px solid #26526a;
+    }
+    .demo b {
+      color: #97d5fc;
+    }
+    .demo select {
+      background: #1b3546;
+      border-color: #416074;
+    }
+    .demo label {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    #app {
+      height: calc(100dvh - 55px);
+      min-height: 650px;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      background: #1d2025;
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--line);
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    header button {
+      color: #b4bbc4;
+    }
+    header button.active {
+      background: #393e46;
+      color: white;
+      font-weight: 600;
+    }
+    header span {
+      padding: 0 10px;
+    }
+    header .break {
+      width: 1px;
+      padding: 0;
+      height: 20px;
+      background: #42464c;
+      margin: 0 7px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: clamp(195px, 17vw, 260px) minmax(315px, 1fr) clamp(335px, 30vw, 510px);
+      flex: 1;
+      min-height: 0;
+    }
+    aside,
+    article {
+      background: var(--panel);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    aside {
+      border-right: 1px solid var(--line);
+      overflow: auto;
+    }
+    article {
+      border-left: 1px solid var(--line);
+    }
+    .bar {
+      height: 45px;
+      flex-shrink: 0;
+      border-bottom: 1px solid var(--line);
+      padding: 0 15px;
+      font-weight: 600;
+    }
+    .bar button {
+      font-size: 18px;
+      padding: 0 7px;
+    }
+    aside button {
+      width: 100%;
+      text-align: left;
+      border-radius: 0;
+      padding: 7px 16px;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    aside button.selected {
+      background: #19415b;
+      color: #fff;
+    }
+    aside .bar button {
+      width: auto;
+    }
+    .section {
+      padding: 15px 16px 6px;
+      color: #a8b0bb;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .list {
+      border-top: 1px solid var(--line);
+      margin-top: auto;
+      min-height: 180px;
+      max-height: 45%;
+      overflow: auto;
+    }
+    .list small {
+      padding: 12px 16px;
+      display: block;
+    }
+    .center {
+      overflow: auto;
+      background: #1c1e21;
+    }
+    .tab {
+      padding: 11px 18px;
+      background: #25282d;
+      border-top: 2px solid #239cde;
+      display: inline-block;
+    }
+    .strip {
+      background: #202226;
+      border-bottom: 1px solid var(--line);
+      height: 47px;
+    }
+    .content {
+      padding: clamp(16px, 2vw, 32px);
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 22px;
+      letter-spacing: 0.4px;
+    }
+    h2 {
+      font-size: 17px;
+    }
+    h3 {
+      font-size: 15px;
+    }
+    .filters {
+      display: flex;
+      gap: 8px;
+      margin: 21px 0 17px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+      gap: 13px;
+    }
+    .card {
+      border: 1px solid #3a3e44;
+      border-radius: 8px;
+      background: #25272b;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card p {
+      font-size: 13px;
+      color: #c1c6cc;
+      min-height: 44px;
+    }
+    .card .row:last-child {
+      border-top: 1px solid #383c43;
+      padding-top: 8px;
+    }
+    .card button {
+      padding: 3px 5px;
+      font-size: 13px;
+      color: var(--blue);
+    }
+    .metric {
+      font-size: 13px;
+      color: #b9bfc7;
+    }
+    .metric b {
+      margin-left: 4px;
+      font-size: 15px;
+    }
+    .meta {
+      padding: 14px 16px;
+      background: #25282d;
+      border-bottom: 1px solid var(--line);
+    }
+    .meta .row {
+      margin-top: 10px;
+    }
+    .meta select {
+      min-width: 0;
+      flex: 1;
+    }
+    .meta button {
+      white-space: nowrap;
+    }
+    .preview {
+      margin-top: 10px;
+      color: #b8c2ce;
+      font-size: 13px;
+      max-height: 152px;
+      overflow: auto;
+    }
+    .stream {
+      overflow: auto;
+      padding: 20px 17px;
+      flex: 1;
+      min-height: 85px;
+    }
+    .empty {
+      margin-top: 10%;
+      padding: 0 5px;
+    }
+    .empty p {
+      color: #abb3bf;
+      margin: 7px 0 20px;
+    }
+    .example {
+      color: #aad7fa;
+      text-align: left;
+      border: 1px solid #3d4f5e;
+      display: block;
+      margin: 10px 0;
+      width: 100%;
+      padding: 10px 12px;
+    }
+    .message {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      margin: 8px 0 20px;
+    }
+    .mine {
+      background: #223c53;
+      padding: 10px 14px;
+      border-radius: 9px;
+      margin-left: 12%;
+    }
+    .composer {
+      margin: 10px 15px 14px;
+    }
+    .controls {
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .box {
+      background: #2b2e33;
+      border: 1px solid #4a525d;
+      border-radius: 9px;
+      padding: 10px;
+    }
+    .box:focus-within {
+      border-color: #368bc3;
+    }
+    textarea {
+      display: block;
+      resize: none;
+      width: 100%;
+      height: 78px;
+      padding: 2px 4px;
+    }
+    textarea:focus-visible {
+      outline: none;
+    }
+    .notice {
+      padding: 9px 0;
+      font-size: 13px;
+      color: #ffcc86;
+    }
+    footer {
+      background: #086fae;
+      color: white;
+      padding: 3px 14px;
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+    .pad {
+      padding: 16px;
+    }
+    .file {
+      font:
+        14px/2 ui-monospace,
+        monospace;
+      color: #b5bfcd;
+      white-space: pre-line;
+    }
+    .plain {
+      margin: 15px 0;
+      color: #aab4c1;
+    }
+    .link {
+      color: var(--blue);
+      padding: 3px 6px;
+    }
+    @media (max-width: 980px) {
+      main {
+        grid-template-columns: 178px 1fr 322px;
+      }
+      .demo .hint,
+      header .brand {
+        display: none;
+      }
+      .content {
+        padding: 14px;
+      }
+      .filters {
+        flex-wrap: wrap;
+      }
+      .meta {
+        padding: 10px;
+      }
+    }
+    @media (max-width: 760px) {
+      #app {
+        height: auto;
+      }
+      main {
+        display: flex;
+        flex-direction: column;
+      }
+      aside {
+        max-height: 230px;
+      }
+      .center {
+        max-height: 360px;
+      }
+      article {
+        height: 610px;
+      }
+      .demo .push {
+        margin-left: 0;
+      }
+      .list {
+        min-height: 90px;
+      }
+      header {
+        font-size: 12px;
+      }
+    }
+  </style>
+  <div class="demo">
+    <b>交互原型</b><span class="hint">模拟数据，仅在本页演示</span>
+    <label class="push"
+      >资料来源<select id="src">
+        <option value="a">北辰 / 研发汇总</option>
+        <option value="b">南岸 / 研发汇总</option>
+        <option value="none">未连接</option>
+      </select></label
+    >
+    <label
+      >本机 Agent<select id="model">
+        <option value="ok">可用</option>
+        <option value="off">不可用</option>
+      </select></label
+    >
+    <button class="border" data-act="none">未打开项目</button><button data-act="reset">重置</button>
+  </div>
+  <div id="app"></div>
+  <script>
+    const el = (id) => document.getElementById(id)
+    const esc = (v) =>
+      String(v)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+    const projects = {
+      host: ['远程开发', 'CodexHost · 开发机', '正在排查接口超时，先保留这份草稿。'],
+      local: ['桌面端', '本地', '本地项目的发布清单'],
+      cloud: ['远程服务', 'CCLink · 测试机', '核对测试环境的运行记录。'],
+      none: ['首页', '未打开项目', ''],
+    }
+    const sources = { a: '北辰 / 研发汇总', b: '南岸 / 研发汇总' }
+    const cards = {
+      a: [
+        ['桌面工作台', '产品', '开发', '已支持离线编辑。跨设备恢复仍需在两台电脑上验收。', 8, 3, 1],
+        ['消息服务', '云服务', '联调', '消息重试已通过单测，弱网下的重复投递仍待复测。', 5, 2, 1],
+        ['移动客户端', '产品', '测试', '已完成通知样式调整，等待真机回归。', 6, 1, 0],
+        ['统一账号', '云服务', '维护', '会话续期已通过联调，下一步核对退出后的状态。', 9, 1, 0],
+      ],
+      b: [
+        ['知识库', '产品', '测试', '全文检索已通过回归，导入大文件时的进度提示待验收。', 7, 1, 0],
+        ['文档转换', '云服务', '开发', '预览格式已对齐，超大图表仍存在超时风险。', 4, 2, 1],
+      ],
+    }
+    const fresh = (title) => ({
+      title,
+      draft: '',
+      messages: [],
+      busy: false,
+      scope: 'all',
+      preview: false,
+    })
+    const hubs = { a: [fresh('研发进展')], b: [fresh('知识库进展')] }
+    const selected = { a: 0, b: 0 }
+    let project = 'host',
+      hub = false,
+      source = 'a',
+      filter = '全部',
+      online = true
+    const current = () => (hub ? hubs[source]?.[selected[source]] : null)
+    const entries = (c) => cards[source].filter((x) => c.scope === 'all' || c.scope === x[0])
+    const button = (act, name, cls = '', extra = '') =>
+      '<button data-act="' + act + '" class="' + cls + '" ' + extra + '>' + esc(name) + '</button>'
+    function board() {
+      if (!hub)
+        return (
+          '<div class="strip"><span class="tab">' +
+          (project === 'none' ? '首页' : 'README.md') +
+          '</span></div><div class="content"><h1>' +
+          projects[project][0] +
+          '</h1><p class="plain">' +
+          projects[project][1] +
+          '</p><p>' +
+          (project === 'none' ? '无需先打开本地目录。' : '右侧保留了这个项目的未发送草稿。') +
+          '点击顶部「项目管理」进入研发总览。</p></div>'
+        )
+      if (!current())
+        return (
+          '<div class="content"><h1>研发总览</h1><p class="plain">连接汇总仓库或本机目录，查看项目进展。</p>' +
+          button('connect', '连接资料来源', 'primary') +
+          '</div>'
+        )
+      const shown = cards[source].filter((x) => filter === '全部' || x[1] === filter)
+      return (
+        '<div class="strip"><span class="tab">⌂　研发总览</span></div><div class="content"><h1>研发总览</h1><small>' +
+        sources[source] +
+        '</small><div class="filters">' +
+        ['全部', '产品', '云服务']
+          .map((k) =>
+            button(
+              'filter',
+              k + '  ' + cards[source].filter((x) => k === '全部' || x[1] === k).length,
+              filter === k ? 'on' : 'border',
+              'data-val="' + k + '"',
+            ),
+          )
+          .join('') +
+        '</div><div class="grid">' +
+        shown
+          .map(
+            ([name, type, stage, summary, done, todo, risk]) =>
+              '<section class="card"><div class="row spread"><h3>' +
+              name +
+              '</h3><small class="green">● ' +
+              stage +
+              '</small></div><small>' +
+              type +
+              '　·　最近进展</small><p>' +
+              summary +
+              '</p><div class="row spread metric"><span>已验证 <b class="green">' +
+              done +
+              '</b></span><span>待办 <b class="blue">' +
+              todo +
+              '</b></span><span>风险 <b class="warning">' +
+              risk +
+              '</b></span></div><div class="row spread"><small>项目概览</small>' +
+              button('cite', '引用到问答 →', '', 'data-val="' + name + '"') +
+              '</div></section>',
+          )
+          .join('') +
+        '</div></div>'
+      )
+    }
+    function right(c, p) {
+      if (!hub)
+        return project === 'none'
+          ? '<div class="pad muted">选择项目或打开项目管理</div>'
+          : '<div class="bar">项目对话</div><div class="meta">' +
+              p[1] +
+              '</div><div class="stream muted">原项目会话</div><div class="composer"><div class="box"><textarea id="draft" aria-label="原项目草稿">' +
+              esc(p[2]) +
+              '</textarea><small>未发送草稿 · 原型仅演示保留</small></div></div>'
+      if (!c)
+        return '<div class="bar">研发问答</div><div class="pad muted">连接资料来源后即可提问。</div>'
+      const preview = entries(c)
+        .map((x) => '<p>' + x[0] + ' · 项目概览</p><p>' + x[3] + '</p>')
+        .join('<br>')
+      return (
+        '<div class="bar spread">研发问答 ' +
+        button('new', '＋', '', 'aria-label="新建研发会话"') +
+        '</div><div class="meta"><div class="spread row" style="margin-top:0"><b class="green">本机问答</b><small>仅文字 · 工具已关闭</small></div><div class="row"><select id="scope" aria-label="本轮资料范围">' +
+        ['all', ...cards[source].map((x) => x[0])]
+          .map(
+            (n) =>
+              '<option value="' +
+              n +
+              '" ' +
+              (n === c.scope ? 'selected' : '') +
+              '>' +
+              (n === 'all' ? '全公司研发' : n) +
+              '</option>',
+          )
+          .join('') +
+        '</select>' +
+        button('preview', c.preview ? '收起预览' : '引用预览', 'border') +
+        '</div>' +
+        (c.preview ? '<div class="preview">' + preview + '</div>' : '') +
+        '</div><div class="stream" id="stream">' +
+        (c.messages.length
+          ? c.messages
+              .map(
+                (m) =>
+                  '<small>' +
+                  esc(m.scope) +
+                  ' · ' +
+                  (m.answer ? '模拟回复' : '你') +
+                  '</small><div class="message ' +
+                  (m.answer ? '' : 'mine') +
+                  '">' +
+                  esc(m.text) +
+                  '</div>',
+              )
+              .join('')
+          : '<div class="empty"><h2>' +
+            esc(c.title) +
+            '</h2><p>根据「' +
+            sources[source] +
+            '」的资料提问。</p>' +
+            button('example', '哪些项目还有风险？', 'example') +
+            button('example', '整理下一步需要验收的事项', 'example') +
+            '</div>') +
+        (c.busy ? '<span class="blue">正在模拟回答…</span>' : '') +
+        '</div><div class="composer"><div class="controls"><small>提问和引用交给所选模型处理，可能联网。不会转给远程项目。</small></div>' +
+        (!online
+          ? '<div class="notice">本机 Agent 不可用，草稿已保留。' +
+            button('retry', '重试', 'link') +
+            '</div>'
+          : '') +
+        '<div class="box"><textarea id="draft" aria-label="研发草稿" placeholder="输入研发问题…">' +
+        esc(c.draft) +
+        '</textarea><div class="row spread"><small>本机 Codex · 模拟</small>' +
+        button('send', '发送', 'primary', !online || c.busy || !c.draft.trim() ? 'disabled' : '') +
+        '</div></div></div>'
+      )
+    }
+    function render() {
+      const c = current(),
+        p = projects[project]
+      el('app').innerHTML =
+        '<header><span class="brand"><b>CCLink</b></span>' +
+        button('hub', '▦  项目管理', hub ? 'active' : '') +
+        '<i class="break"></i>' +
+        ['host', 'local', 'cloud']
+          .map((k) =>
+            button(
+              k,
+              (k === 'local' ? '' : '▤  ') + projects[k][0],
+              !hub && project === k ? 'active' : '',
+              'title="' + projects[k][1] + '"',
+            ),
+          )
+          .join('') +
+        '<span class="push muted">' +
+        (hub ? '研发问答' : p[1]) +
+        '</span></header><main><aside><div class="bar">' +
+        (hub ? '项目管理' : p[0]) +
+        '</div>' +
+        (hub
+          ? '<div class="pad blue">⌂　研发总览</div>' +
+            (c
+              ? '<div class="section">研发项目</div>' +
+                cards[source]
+                  .map((x) =>
+                    button(
+                      'cite',
+                      '◇　' + x[0],
+                      '',
+                      'data-val="' + x[0] + '" title="选择问答资料"',
+                    ),
+                  )
+                  .join('') +
+                '<div class="list"><div class="bar spread">研发会话 ' +
+                button('new', '＋', '', 'aria-label="新建会话"') +
+                '</div>' +
+                hubs[source]
+                  .map((s, i) =>
+                    button(
+                      'session',
+                      (s.busy ? '◌  ' : s.draft ? '✎  ' : '') + s.title,
+                      c === s ? 'selected' : '',
+                      'data-val="' + i + '"',
+                    ),
+                  )
+                  .join('') +
+                '</div>'
+              : '')
+          : project === 'none'
+            ? ''
+            : '<div class="pad file">▸ src\n▸ docs\n　README.md</div>') +
+        '</aside><div class="center">' +
+        board() +
+        '</div><article>' +
+        right(c, p) +
+        '</article></main><footer><span>' +
+        (hub ? '项目管理　·　本机问答　 /　' + (sources[source] || '未连接') : p[1]) +
+        '</span><span class="push">' +
+        (hub ? '仅文字' : '工作台') +
+        '　　CCLink Studio</span></footer>'
+      if (el('stream')) el('stream').scrollTop = el('stream').scrollHeight
+    }
+    function switchSource(s) {
+      source = s
+      el('src').value = s
+      filter = '全部'
+      hub = true
+      render()
+    }
+    el('src').onchange = (e) => switchSource(e.target.value)
+    el('model').onchange = (e) => {
+      online = e.target.value === 'ok'
+      render()
+    }
+    document.addEventListener('input', (e) => {
+      if (e.target.id !== 'draft') return
+      const c = current()
+      if (c) {
+        c.draft = e.target.value
+        document.querySelector('[data-act=send]').disabled = !online || c.busy || !c.draft.trim()
+      } else projects[project][2] = e.target.value
+    })
+    document.addEventListener('change', (e) => {
+      if (e.target.id === 'scope') {
+        current().scope = e.target.value
+        render()
+      }
+    })
+    document.addEventListener('keydown', (e) => {
+      if (e.target.id === 'draft' && hub && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault()
+        document.querySelector('[data-act=send]').click()
+      }
+    })
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('button')
+      if (!b) return
+      const { act, val } = b.dataset,
+        c = current()
+      if (act === 'reset') {
+        location.reload()
+        return
+      }
+      if (act in projects) {
+        hub = false
+        project = act
+      }
+      if (act === 'hub') hub = true
+      if (act === 'filter') filter = val
+      if (act === 'connect') {
+        switchSource('a')
+        return
+      }
+      if (act === 'retry') {
+        online = true
+        el('model').value = 'ok'
+      }
+      if (act === 'new') {
+        hubs[source].push(fresh('研发会话 ' + (hubs[source].length + 1)))
+        selected[source] = hubs[source].length - 1
+      }
+      if (act === 'session') selected[source] = Number(val)
+      if (act === 'cite') {
+        c.scope = val
+        c.preview = true
+      }
+      if (act === 'preview') c.preview = !c.preview
+      if (act === 'example') {
+        c.draft = (c.draft ? c.draft + '\n' : '') + b.textContent
+      }
+      if (act === 'send' && online && c.draft.trim() && !c.busy) {
+        const scope = c.scope === 'all' ? '全公司研发' : c.scope
+        const text = c.draft.trim(),
+          items = entries(c).filter((x) => !text.includes('风险') || x[6])
+        const answer =
+          items.map((x) => x[0] + ' · ' + x[3]).join('\n\n') || '所选资料没有登记风险。'
+        c.messages.push({ scope, text })
+        c.busy = true
+        c.draft = ''
+        setTimeout(() => {
+          c.busy = false
+          c.messages.push({ scope, text: answer, answer: true })
+          if (current() === c) render()
+        }, 2000)
+      }
+      render()
+      if (['new', 'example', 'cite'].includes(act)) el('draft')?.focus()
+    })
+    el('src').value = source
+    el('model').value = 'ok'
+    render()
+  </script>
+</html>

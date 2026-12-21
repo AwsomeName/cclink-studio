@@ -1,3 +1,9 @@
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+  useWorkspaceStore,
+} from './workspace-store'
+import { sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { cancelImageImport } from '../features/agent-conversations/image-import-jobs'
 import {
   queueFull,
@@ -598,6 +604,18 @@ function settleToolInputs(msg: AgentMessage, lastOnly: boolean): AgentMessage {
   return changed ? { ...msg, content } : msg
 }
 
+function canFocusConversation(conversation: AgentConversationState) {
+  const workspace = useWorkspaceStore.getState()
+  const ref = conversation.runtime.workspaceRef
+  return (
+    !workspace.committing &&
+    (!workspace.generation ||
+      (ref
+        ? sameWorkspaceIdentity(workspace.activeWorkspaceRef, ref)
+        : workspace.activeWorkspaceRef.kind === 'global'))
+  )
+}
+
 const initialConversation = createConversation(DEFAULT_CONVERSATION_ID)
 const initialConversationState = {
   conversations: { [DEFAULT_CONVERSATION_ID]: initialConversation },
@@ -1125,6 +1143,7 @@ export async function reloadSavedConversations(
   const ownerKey = getWorkspaceStateOwnerKey()
   const saved = (await window.cclinkStudio.workspaceState.get(workspacePath, ownerKey)).sections
     .agentConversations as { conversations?: Record<string, unknown> } | undefined
+  if (getWorkspaceStateOwnerKey() !== ownerKey) return [...ids]
   const present = ids.filter((id) => saved?.conversations?.[id])
   if (present.length === 0) return []
   const loaded = normalizeConversationSnapshot(
@@ -1138,7 +1157,12 @@ export async function reloadSavedConversations(
     const conversationOrder = [...state.conversationOrder]
     for (const id of present) {
       const live = state.conversations[id]
-      if (live?.loading || live?.activeRunId) {
+      if (
+        useWorkspaceStore.getState().committingConversationIds?.has(id) ||
+        live?.loading ||
+        live?.activeRunId ||
+        (live && conversationWorkspaceKey(live) !== workspacePath)
+      ) {
         skipped.push(id)
         continue
       }
@@ -1260,6 +1284,7 @@ async function changeConversationHistory(
   action: HistoryAction,
   undo?: ArchiveUndo,
 ): Promise<void> {
+  const selection = captureActiveWorkspaceTarget()
   const initial = useAgentStore.getState()
   const target = checkHistoryAction(initial, id, action)
   const key = conversationWorkspaceKey(target)
@@ -1325,13 +1350,15 @@ async function changeConversationHistory(
           : { ...latest, archivedAt: null, updatedAt: undo?.updatedAt ?? now }
       return {
         conversations: { ...state.conversations, [id]: restored },
-        ...(undo && !undo.activate
+        ...(!isWorkspaceTargetCurrent(selection) ||
+        state.selectedHubConversationId !== initial.selectedHubConversationId ||
+        state.activeConversationId !== initial.activeConversationId ||
+        !canFocusConversation(restored) ||
+        (undo && !undo.activate)
           ? {}
           : restored.hubSource
             ? { selectedHubConversationId: id }
-            : state.activeConversationId === initial.activeConversationId
-              ? { activeConversationId: id, ...mirrorActive(state, restored) }
-              : {}),
+            : { activeConversationId: id, ...mirrorActive(state, restored) }),
       }
     })
     if (action === 'delete' || action === 'clear') cancelImageImport('local:' + id)
@@ -1421,13 +1448,27 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   createConversation: (options) => {
     const existing = options?.id ? get().conversations[options.id] : undefined
     if (existing) {
+      const expected = options?.runtime?.workspaceRef
+      if (
+        expected &&
+        (!existing.runtime.workspaceRef ||
+          !sameWorkspaceIdentity(existing.runtime.workspaceRef, expected))
+      )
+        throw Error('会话编号已属于其他工作空间')
       if (options?.activate ?? true) get().switchConversation(existing.id)
       return existing.id
     }
     const { id, ...conversationOptions } = options ?? {}
+    const workspace = useWorkspaceStore.getState()
+    if (id && workspace.committingConversationIds?.has(id))
+      throw Error('项目正在恢复这个会话，请切换后重试')
+    if (workspace.generation && !conversationOptions.runtime)
+      conversationOptions.runtime = createConversationRuntimeForWorkspace(
+        workspace.activeWorkspaceRef,
+      )
     const conversation = createConversation(id, conversationOptions)
     set((state) => {
-      const shouldActivate = options?.activate ?? true
+      const shouldActivate = (options?.activate ?? true) && canFocusConversation(conversation)
       return {
         conversations: {
           ...state.conversations,
@@ -1450,7 +1491,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   switchConversation: (id) =>
     set((state) => {
       const conversation = state.conversations[id]
-      if (!conversation || state.activeConversationId === id) return state
+      if (!conversation || state.activeConversationId === id || !canFocusConversation(conversation))
+        return state
       if (conversation.hubSource) return { selectedHubConversationId: id }
       return {
         activeConversationId: id,
@@ -1498,6 +1540,11 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         if (parseOwnerConversation(id)?.affairId !== affairId) continue
         const live = conversations[id]
         const saved = history.conversations[id]
+        if (
+          useWorkspaceStore.getState().committingConversationIds?.has(id) ||
+          (live && conversationWorkspaceKey(live) !== conversationWorkspaceKey(saved))
+        )
+          continue
         if (!live) {
           conversations[id] = saved
           appended.push(id)
@@ -2606,6 +2653,11 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   addMountedResource: (resource, conversationId) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) => {
+        if (
+          resource.ref?.type === 'browser' &&
+          (resource.ref.workspaceKey ?? null) !== conversationWorkspaceKey(conversation)
+        )
+          return conversation
         const existing = conversation.mountedResources.some((item) => item.id === resource.id)
         return {
           ...conversation,

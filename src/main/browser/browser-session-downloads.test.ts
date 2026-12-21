@@ -85,6 +85,15 @@ describe('BrowserManager Session downloads', () => {
     )
     expect(taskRuntime.addDownload).toHaveBeenCalledTimes(1)
 
+    taskRuntime.getActiveTaskForTab.mockReturnValue({
+      id: 'unbound',
+      status: 'running',
+      correlation: { workspaceKey: null },
+    })
+    handler({}, item, webContents)
+    expect(downloadStore.startDownloadNow).toHaveBeenLastCalledWith(
+      expect.objectContaining({ trigger: 'agent', taskRunId: 'unbound', workspaceKey: null }),
+    )
     taskRuntime.getActiveTaskForTab.mockReturnValue(undefined)
     handler({}, item, other)
     expect(downloadStore.startDownloadNow).toHaveBeenLastCalledWith(

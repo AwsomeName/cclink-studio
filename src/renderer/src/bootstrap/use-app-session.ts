@@ -21,8 +21,10 @@ export function useAppSession(cclinkStudioApiAvailable: boolean): boolean {
     async function bootstrapLocalIdentity(): Promise<void> {
       try {
         const localIdentity = await window.cclinkStudio.identity.getLocalIdentity()
+        if (cancelled) return
         setWorkspaceStateOwnerKey(`local:${localIdentity.localId}`)
       } catch (error) {
+        if (cancelled) return
         setWorkspaceStateOwnerKey(null)
         console.warn('[AppSession] 初始化本地身份失败:', error)
       } finally {

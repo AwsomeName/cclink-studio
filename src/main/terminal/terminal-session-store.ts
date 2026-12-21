@@ -1,4 +1,8 @@
-import { terminalExecutionLine, terminalExecutionPatch } from '../../shared/terminal'
+import {
+  sameTerminalRuntime,
+  terminalExecutionLine,
+  terminalExecutionPatch,
+} from '../../shared/terminal'
 import { app } from 'electron'
 import { dirname, join } from 'node:path'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
@@ -162,6 +166,8 @@ export class TerminalSessionStore {
     await this.ensureLoaded()
     const now = input.now ?? Date.now()
     const existing = this.state.sessions.find((session) => session.sessionId === input.sessionId)
+    if (existing && !sameTerminalRuntime(existing.runtime, input.runtime))
+      throw Error('Terminal 会话已绑定其他运行环境')
     const next: TerminalSessionRecord = {
       ...(existing ?? {
         sessionId: input.sessionId,

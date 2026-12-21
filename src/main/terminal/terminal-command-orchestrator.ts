@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
+import { terminalRuntimeMatchesWorkspace } from '../../shared/terminal'
 import type {
   TerminalExecutionErrorInfo,
   TerminalPermissionRisk,
@@ -9,7 +10,7 @@ import type {
   TerminalSubmitCommandInput,
   TerminalSubmitCommandResult,
 } from '../../shared/ipc/terminal'
-import { workspaceRefKey } from '../../shared/workspace-ref'
+import { workspaceRefKey, type WorkspaceRef } from '../../shared/workspace-ref'
 import type { TerminalAuditStore } from './terminal-audit-store'
 import type { TerminalConfirmationService } from './terminal-confirmation-service'
 import type { TerminalExecutionAdapter } from './terminal-execution-adapter'
@@ -17,7 +18,15 @@ import { evaluateTerminalPermission } from './terminal-permission'
 import type { TerminalSessionRegistry } from './terminal-session-registry'
 import type { TerminalSessionState } from './terminal-session-state'
 
+type CurrentWorkspace = (ref: WorkspaceRef) => boolean
+const staleCommand = (): TerminalSubmitCommandResult => ({
+  success: false,
+  status: 'rejected',
+  error: 'Terminal 工作空间或会话已变化，请重新确认命令',
+})
+
 export interface TerminalCommandOrchestratorOptions {
+  assertWorkspaceOrigin?: (path: string) => Promise<void>
   fullAgentAccess?: () => boolean
   sessionRegistry: Pick<TerminalSessionRegistry, 'get' | 'transition'>
   confirmationService: Pick<TerminalConfirmationService, 'requestConfirmation'>
@@ -38,9 +47,11 @@ export class TerminalCommandOrchestrator {
   private readonly now: () => number
   private readonly idFactory: () => string
 
+  private readonly assertWorkspaceOrigin?: (path: string) => Promise<void>
   private readonly fullAgentAccess?: () => boolean
 
   constructor(options: TerminalCommandOrchestratorOptions) {
+    this.assertWorkspaceOrigin = options.assertWorkspaceOrigin
     this.fullAgentAccess = options.fullAgentAccess
     this.sessionRegistry = options.sessionRegistry
     this.confirmationService = options.confirmationService
@@ -50,13 +61,16 @@ export class TerminalCommandOrchestrator {
     this.idFactory = options.idFactory ?? randomUUID
   }
 
-  async submitCommand(input: TerminalSubmitCommandInput): Promise<TerminalSubmitCommandResult> {
+  async submitCommand(
+    input: TerminalSubmitCommandInput,
+    current?: CurrentWorkspace,
+  ): Promise<TerminalSubmitCommandResult> {
     if (this.pendingSubmissions.has(input.terminalSessionId)) {
       return { success: false, status: 'rejected', error: '该 Terminal 命令正在提交，请勿重复运行' }
     }
     this.pendingSubmissions.add(input.terminalSessionId)
     try {
-      return await this.submitOnce(input)
+      return await this.submitOnce(input, current)
     } finally {
       this.pendingSubmissions.delete(input.terminalSessionId)
     }
@@ -64,6 +78,7 @@ export class TerminalCommandOrchestrator {
 
   private async submitOnce(
     input: TerminalSubmitCommandInput,
+    current?: CurrentWorkspace,
   ): Promise<TerminalSubmitCommandResult> {
     const session = this.sessionRegistry.get(input.terminalSessionId)
     if (!session) {
@@ -73,6 +88,16 @@ export class TerminalCommandOrchestrator {
         error: `Terminal session 不存在：${input.terminalSessionId}`,
       }
     }
+
+    const ref = session.runtime.workspaceRef
+    const bound = () => this.sessionRegistry.get(session.sessionId)?.runtime === session.runtime
+    const valid = () => bound() && (!current || current(ref))
+    if (
+      !terminalRuntimeMatchesWorkspace(session.runtime) ||
+      !valid() ||
+      (input.workspaceKey != null && input.workspaceKey !== workspaceRefKey(ref))
+    )
+      return staleCommand()
 
     if (!SUBMITTABLE_STATUSES.has(session.status)) {
       return {
@@ -134,7 +159,7 @@ export class TerminalCommandOrchestrator {
 
       const approved = await this.confirmationService.requestConfirmation({
         terminalSessionId: input.terminalSessionId,
-        workspaceKey: this.resolveWorkspaceKey(input, session),
+        workspaceKey: workspaceRefKey(session.runtime.workspaceRef),
         command: input.command,
         actor: input.actor,
         risk: decision.risk,
@@ -143,6 +168,8 @@ export class TerminalCommandOrchestrator {
         runtime: session.runtime,
       })
 
+      if (!bound() || this.sessionRegistry.get(session.sessionId)?.status !== 'blocked')
+        return staleCommand()
       this.restoreAfterConfirmation(input.terminalSessionId, previousStatus, input.command)
 
       if (!approved) {
@@ -155,6 +182,7 @@ export class TerminalCommandOrchestrator {
       }
     }
 
+    if (!valid()) return staleCommand()
     this.sessionRegistry.transition(input.terminalSessionId, session.status, {
       lastCommand: input.command,
       now: this.now(),
@@ -163,10 +191,9 @@ export class TerminalCommandOrchestrator {
       approved: true,
       message: 'Terminal 命令已通过权限检查，准备提交到执行后端',
     })
-    const executionStarted = await this.dispatchToExecutionAdapter(
-      input,
-      this.sessionRegistry.get(input.terminalSessionId) ?? session,
-    )
+    if (!valid()) return staleCommand()
+    const executionStarted = await this.dispatchToExecutionAdapter(input, session, valid)
+    if (executionStarted === null) return staleCommand()
 
     return {
       success: true,
@@ -182,9 +209,25 @@ export class TerminalCommandOrchestrator {
   private async dispatchToExecutionAdapter(
     input: TerminalSubmitCommandInput,
     session: TerminalSessionState,
-  ): Promise<boolean> {
+    valid: () => boolean,
+  ): Promise<boolean | null> {
     if (!this.executionAdapter) return false
 
+    const ref = session.runtime.workspaceRef
+    if (ref.kind === 'local' && this.assertWorkspaceOrigin) {
+      try {
+        await this.assertWorkspaceOrigin(ref.path)
+      } catch (error) {
+        // Losing the directory while approval is open is an execution failure
+        // for the original idle session. Never mark a replacement or live PTY failed.
+        if (!valid()) return null
+        await this.recordExecutionErrorAudit(input, session, error)
+        if (valid() && this.sessionRegistry.get(session.sessionId)?.status === 'idle')
+          this.transitionSessionToError(session.sessionId, input.command, error)
+        return null
+      }
+    }
+    if (!valid()) return null
     try {
       if (session.status === 'idle') {
         // 用户确认期间目录也可能被移走；禁止降级到宿主进程 cwd。
@@ -194,6 +237,7 @@ export class TerminalCommandOrchestrator {
         ) {
           throw new Error('消息所属工作空间目录不存在，未执行命令')
         }
+        if (!valid()) return null
         this.sessionRegistry.transition(input.terminalSessionId, 'starting', {
           lastCommand: input.command,
           now: this.now(),
@@ -201,10 +245,11 @@ export class TerminalCommandOrchestrator {
         await this.executionAdapter.start({
           sessionId: input.terminalSessionId,
           runtime: session.runtime,
-          ...(session.codeBlockSource ? { requireCwd: true } : {}),
+          ...(session.runtime.workspaceRef.kind === 'local' ? { requireCwd: true } : {}),
         })
       }
 
+      if (!valid()) return null
       await this.executionAdapter.write({
         sessionId: input.terminalSessionId,
         // 多行代码作为一个 shell 输入提交，避免后续行落入前一行 read/sudo 的 stdin。
@@ -216,7 +261,9 @@ export class TerminalCommandOrchestrator {
       })
       return true
     } catch (error) {
+      if (!valid()) return null
       await this.recordExecutionErrorAudit(input, session, error)
+      if (!valid()) return null
       this.transitionSessionToError(input.terminalSessionId, input.command, error)
       return false
     }
@@ -246,7 +293,7 @@ export class TerminalCommandOrchestrator {
     await this.auditStore.recordEvent({
       id: this.idFactory(),
       terminalSessionId: input.terminalSessionId,
-      workspaceKey: this.resolveWorkspaceKey(input, session),
+      workspaceKey: workspaceRefKey(session.runtime.workspaceRef),
       timestamp: this.now(),
       kind,
       actor: input.actor,
@@ -270,7 +317,7 @@ export class TerminalCommandOrchestrator {
     await this.auditStore.recordEvent({
       id: this.idFactory(),
       terminalSessionId: input.terminalSessionId,
-      workspaceKey: this.resolveWorkspaceKey(input, session),
+      workspaceKey: workspaceRefKey(session.runtime.workspaceRef),
       timestamp: this.now(),
       kind: 'error',
       actor: input.actor,
@@ -292,13 +339,6 @@ export class TerminalCommandOrchestrator {
       errorMessage: getErrorMessage(error),
       now: this.now(),
     })
-  }
-
-  private resolveWorkspaceKey(
-    input: TerminalSubmitCommandInput,
-    session: TerminalSessionState,
-  ): string | null {
-    return input.workspaceKey ?? workspaceRefKey(session.runtime.workspaceRef)
   }
 }
 

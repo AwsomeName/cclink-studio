@@ -1,3 +1,8 @@
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+} from '../../stores/workspace-store'
+import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { useBrowserStore } from '../../stores/browser-store'
@@ -127,6 +132,7 @@ export function recordClosedTabs(capture: TabCloseCapture, requestedCount: numbe
 }
 
 interface RestoreContext {
+  current: () => boolean
   workspaceRef: WorkspaceRef
 }
 
@@ -192,7 +198,7 @@ async function openBrowserEntry(
       )
         return null
     }
-    if (!currentWorkspace(workspaceRef)) return null
+    if (!context.current()) return null
     tabStore.openTab({
       ...common,
       browserProfile: entry.browserProfile,
@@ -238,7 +244,7 @@ function openSnapshotEntry(entry: ClosedTabEntry, context: RestoreContext): stri
 
 async function openEntry(entry: ClosedTabEntry, context: RestoreContext): Promise<string | null> {
   const key = workspaceRefKey(context.workspaceRef)
-  const isCurrent = () => currentWorkspace(context.workspaceRef)
+  const isCurrent = context.current
   if (
     !isCurrent() ||
     !tabMatchesWorkspace(
@@ -300,11 +306,24 @@ export async function restoreClosedBatch(
   for (const entry of entries) restoring.add(`${batch.id}:${entry.id}`)
   // Retain failed browser references for retry. Removing the last reference
   // would otherwise trigger cleanup during a transient service outage.
+  const target = captureActiveWorkspaceTarget()
+  const owner = getWorkspaceStateOwnerKey()
+  const context = {
+    workspaceRef,
+    current: () =>
+      isWorkspaceTargetCurrent(target) &&
+      owner === getWorkspaceStateOwnerKey() &&
+      currentWorkspace(workspaceRef),
+  }
   const consumed = new Set<string>()
   try {
-    return await restoreEntries(batch, entries, workspaceRef, consumed)
+    return await restoreEntries(batch, entries, context, consumed)
   } finally {
-    if (consumed.size && useRecentlyClosedStore.getState().workspaceKey === store.workspaceKey)
+    if (
+      context.current() &&
+      consumed.size &&
+      useRecentlyClosedStore.getState().workspaceKey === store.workspaceKey
+    )
       useRecentlyClosedStore.getState().remove(batch.id, [...consumed])
     for (const entry of entries) restoring.delete(`${batch.id}:${entry.id}`)
   }
@@ -315,17 +334,16 @@ const restoring = new Set<string>()
 async function restoreEntries(
   batch: ClosedTabBatch,
   entries: ClosedTabEntry[],
-  workspaceRef: WorkspaceRef,
+  context: RestoreContext,
   consumed: Set<string>,
 ): Promise<RestoreResult> {
-  const context: RestoreContext = { workspaceRef }
   const reopened = new Map<string, string>()
   let missing = 0
   for (const entry of entries) {
-    if (entry.tabType !== 'browser') consumed.add(entry.id)
+    if (!context.current()) break
     try {
       const tabId = await openEntry(entry, context)
-      if (!currentWorkspace(workspaceRef)) return { restored: reopened.size, missing }
+      if (!context.current()) return { restored: reopened.size, missing }
       if (!tabId) {
         missing += 1
         continue
@@ -343,6 +361,7 @@ async function restoreEntries(
       ])
     }
   }
+  if (!context.current()) return { restored: reopened.size, missing }
   const focus =
     (batch.activeTabIdBefore && reopened.get(batch.activeTabIdBefore)) ??
     [...reopened.values()].at(-1)

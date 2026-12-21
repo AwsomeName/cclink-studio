@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useCommandStore } from '../../stores/command-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
+import { isWorkspaceTargetCurrent, useWorkspaceStore } from '../../stores/workspace-store'
 import { IconCheck } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
 import { useContextMenuStore } from './context-menu-store'
@@ -31,7 +31,8 @@ export function ContextMenuHost(): React.ReactElement | null {
   const choosingContributionId = useContextMenuStore((state) => state.choosingContributionId)
   const setChoosing = useContextMenuStore((state) => state.setChoosing)
   const inputValue = useContextMenuStore((state) => state.inputValue)
-  const generationAtOpen = useContextMenuStore((state) => state.generationAtOpen)
+  const workspaceTarget = useContextMenuStore((s) => s.workspaceTarget)
+  const generationAtOpen = workspaceTarget?.generation
   const generation = useWorkspaceStore((state) => state.generation)
   const workspaceKeyAtOpen = useContextMenuStore((state) => state.workspaceKeyAtOpen)
   const hide = useContextMenuStore((state) => state.hide)
@@ -199,9 +200,10 @@ export function ContextMenuHost(): React.ReactElement | null {
     hide('execute')
     const result = await executeCommand(item.commandId, {
       ...context,
-      generation: generationAtOpen,
+      workspaceTarget,
       inputValue: value,
     })
+    if (!workspaceTarget || !isWorkspaceTargetCurrent(workspaceTarget)) return
     if (result.ok) rowAnchor?.onExecuted(item.commandId)
     else {
       useToastStore.getState().show(result.message ?? '操作无法完成', 'error')

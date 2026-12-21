@@ -182,6 +182,10 @@ try {
     file,
     code
       .replace('研究组', '组会')
+      .replace(
+        '</main>',
+        '<input id="keep-draft" onInput={()=>studio.setDirty(true)}/><button id="finish" onClick={()=>studio.setDirty(false)}>完成</button></main>',
+      )
       .replace('<main>', "<main><b>{studio.files['资料/组会记录.md']?.content}</b>"),
   )
   await click('预览修改')
@@ -211,6 +215,42 @@ try {
   await apps()
   await oldApp('打开')
   await until(body, '资料更新')
+  const activation = () => page.evaluate(() => window.cclinkStudio.workspaceState.getActivation())
+  const beforeCancel = await activation()
+  assert.equal(beforeCancel.ref.path, space)
+  await guest(
+    `(() => {const input = document.querySelector('#keep-draft'); input.value='DRAFT-A'; input.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+  )
+  await s.app.evaluate(({ dialog }) => {
+    const show = dialog.showMessageBox
+    globalThis.cancelForm = false
+    dialog.showMessageBox = async (...args) => {
+      const options = args.at(-1)
+      if (options.buttons?.[0] !== '返回编辑') return show(...args)
+      dialog.showMessageBox = show
+      globalThis.cancelForm = true
+      return { response: 0, checkboxChecked: false }
+    }
+  })
+  await page.locator('.project-strip-list button').filter({ hasText: '实验室' }).first().click()
+  for (let n = 0; n < 80 && !(await s.app.evaluate(() => globalThis.cancelForm)); n++)
+    await page.waitForTimeout(100)
+  assert.equal(await s.app.evaluate(() => globalThis.cancelForm), true)
+  assert.equal(await guest("document.querySelector('#keep-draft').value"), 'DRAFT-A')
+  await page.evaluate(async (root) => {
+    const api = window.cclinkStudio
+    await api.fs.createFile(root + '/cancel-check.txt')
+    const git = await api.git.getSnapshot(root)
+    if (!git.revision) throw Error('Git status missing after cancel')
+  }, space)
+  assert.equal(await readFile(join(space, 'cancel-check.txt'), 'utf8'), '')
+  await assert.rejects(
+    readFile(join(s.home, 'CCLink Studio', '自定义空间', '实验室', 'cancel-check.txt')),
+    { code: 'ENOENT' },
+  )
+  assert.deepEqual(await activation(), beforeCancel)
+  await guest("document.querySelector('#finish').click()")
+  console.log('PASS return to editing preserves live form, generation, file and Git target')
   await click('个性化设置')
   page.once('dialog', (d) => d.accept())
   await click('停用项目应用')

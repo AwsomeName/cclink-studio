@@ -594,3 +594,18 @@ export function runOpenProjectsBootstrapOnce(
 export function resetOpenProjectsBootstrapForTests(): void {
   openProjectsBootstrapPromise = null
 }
+
+/** A pending close or a delayed window event belongs to the specific opening
+ * it observed, even if the same project is closed and opened again. */
+export function captureProjectOpening(key: string) {
+  const initial = useOpenProjectsStore.getState()
+  const opened = initial.openedAt[key]
+  return () => {
+    const state = useOpenProjectsStore.getState()
+    if (state.openedAt[key] !== opened || Object.hasOwn(state.closedAt, key)) return false
+    return (
+      state.openProjectPaths.includes(key) ||
+      state.openRemoteWorkspaceRefs.some((ref) => workspaceRefKey(ref) === key)
+    )
+  }
+}

@@ -733,6 +733,34 @@ describe('browser popup projection', () => {
     expect(useTabStore.getState().tabs.at(-1)?.id).toBe('browser-popup-background')
   })
 
+  it.each([false, true])(
+    'cannot revive an old project opening through a delayed popup (reopened=%s)',
+    async (reopened) => {
+      useOpenProjectsStore.setState({
+        openProjectPaths: ['/workspace/b', '/workspace/a'],
+        hydrated: true,
+      })
+      const open = workspaceOpenMocks.openWorkspaceRef
+      open.mockClear()
+      vi.mocked(window.cclinkStudio.browser.beginPopupAdoption).mockImplementationOnce(async () => {
+        useOpenProjectsStore.getState().removeProject('/workspace/b')
+        if (reopened) useOpenProjectsStore.getState().addProject('/workspace/b')
+      })
+      const accepted = await adoptRequestedBrowserPopup({
+        tabId: 'late',
+        sourceTabId: 'old',
+        workspaceKey: '/workspace/b',
+        activate: true,
+        profileId: null,
+        url: 'https://example.org',
+        disposition: 'foreground-tab',
+      })
+      expect(accepted).toBe(false)
+      expect(open).not.toHaveBeenCalled()
+      expect(window.cclinkStudio.browser.rejectPopup).toHaveBeenCalledWith('late')
+    },
+  )
+
   it('rejects a popup when its source workspace cannot be activated', async () => {
     workspaceOpenMocks.openWorkspaceRef.mockRejectedValue(new Error('项目不可用'))
     expect(

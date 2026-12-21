@@ -1,3 +1,4 @@
+import { captureProjectOpening } from '../../../stores/open-projects-store'
 import { closeProjectView } from '../../workspace-open/close-project'
 import { openResearchBoard } from '../../project-hub/navigation'
 import { isFixedSpacePath } from '@shared/fixed-spaces'
@@ -181,9 +182,11 @@ export function createProjectContextCommands(): Command[] {
         const path = projectPath(context)
         if (!path) throw new Error('项目目标已失效')
         if (isFixedProject(path)) throw new Error('固定入口不能关闭')
+        const stillOpen = captureProjectOpening(path)
         const running =
           getRunningProjectCounts(useAgentStore.getState().conversations).get(path) ?? 0
         const work = await inspectWorkspaceWork(path)
+        if (!stillOpen()) return
         if (
           running ||
           localConversations(path).length ||
@@ -194,7 +197,7 @@ export function createProjectContextCommands(): Command[] {
         ) {
           const name = path.split('/').filter(Boolean).pop() ?? path
           const choice = await askProjectClose(name, running, work)
-          if (!choice) return
+          if (!choice || !stillOpen() || isFixedProject(path)) return
           if (choice !== 'view' && !(await requestWorkCleanup(path, choice === 'disable-tasks')))
             return
           if (
@@ -203,7 +206,7 @@ export function createProjectContextCommands(): Command[] {
           )
             return
         }
-        await closeProjectView({ kind: 'local', path })
+        if (stillOpen()) await closeProjectView({ kind: 'local', path })
       },
     },
   ]

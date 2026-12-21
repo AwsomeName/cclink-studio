@@ -774,7 +774,32 @@ describe('WorkspaceStateService', () => {
     const service = new WorkspaceStateService()
     await service.loadState()
 
-    const migrated = await service.getSnapshot(workspaceA)
+    await expect(service.getSnapshot(workspaceA)).rejects.toThrow('缺少可靠绑定')
+    await expect(service.setSection(workspaceA, 'tabs', {})).rejects.toThrow('缺少可靠绑定')
+    const original = JSON.parse(await readFile(join(tempDir, 'workspace-state.json'), 'utf8'))
+    expect(original.workspaces[legacySnapshot.workspaceId]).toEqual(legacySnapshot)
+    const projectId = await service.getLocalProjectId(workspaceA)
+    original.version = 2
+    original.localWorkspaces = {
+      [legacySnapshot.workspaceId]: {
+        ownerKey: null,
+        workspacePath: workspaceA,
+        workspaceKey: workspaceA,
+        storage: 'fallback',
+        projectId,
+        updatedAt: 10,
+      },
+    }
+    await writeFile(join(tempDir, 'workspace-state.json'), JSON.stringify(original))
+    const restart = new WorkspaceStateService()
+    await restart.loadState()
+    const migrated = await restart.getSnapshot(workspaceA)
+    await restart.setSection(workspaceA, 'tabs', { activeTabId: 'new' })
+    const backups = join(tempDir, 'workspace-recovery')
+    const [copy] = await readdir(backups)
+    const before = JSON.parse(await readFile(join(backups, copy!, 'snapshot.json'), 'utf8'))
+    expect(before.snapshot).toEqual(legacySnapshot)
+    expect((await restart.getSnapshot(workspaceA)).sections.tabs).toEqual({ activeTabId: 'new' })
     const projectState = JSON.parse(
       await readFile(join(workspaceA, '.cclink-studio', 'state', 'unowned.json'), 'utf-8'),
     ) as { snapshot: WorkspaceStateSnapshot }
@@ -783,8 +808,55 @@ describe('WorkspaceStateService', () => {
     ) as { workspaces: Record<string, unknown> }
 
     expect(migrated.sections.tabs).toEqual({ activeTabId: 'legacy-tab' })
-    expect(projectState.snapshot.sections.tabs).toEqual({ activeTabId: 'legacy-tab' })
+    expect(projectState.snapshot.sections.tabs).toEqual({ activeTabId: 'new' })
     expect(centralState.workspaces[legacySnapshot.workspaceId]).toBeUndefined()
+  })
+
+  it('rejects writes and fallback adoption after replacing the directory at the same path', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    await writeFile(join(workspaceA, '.cclink-studio'), 'blocked')
+    await service.setSection(workspaceA, 'tabs', { activeTabId: 'private' })
+    await rename(workspaceA, join(tempDir, 'original'))
+    await mkdir(workspaceA)
+    await expect(service.assertWorkspaceOrigin(workspaceA)).rejects.toThrow('替换')
+    await expect(service.setSection(workspaceA, 'tabs', {})).rejects.toThrow('替换')
+    expect(await readdir(workspaceA)).toEqual([])
+    const next = new WorkspaceStateService()
+    await next.loadState()
+    await expect(next.getSnapshot(workspaceA)).rejects.toThrow('缺少可靠绑定')
+    expect(await readFile(join(tempDir, 'workspace-state.json'), 'utf8')).toContain('private')
+  })
+
+  it('does not downgrade an existing project to an unbound fallback on a transient read failure', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    await service.setSection(workspaceA, 'tabs', { activeTabId: 'before' })
+    await service.flush()
+    const manifest = join(workspaceA, '.cclink-studio', 'project.json')
+    await rename(manifest, manifest + '.hold')
+    await mkdir(manifest)
+    const restarted = new WorkspaceStateService()
+    await restarted.loadState()
+    await expect(restarted.getSnapshot(workspaceA)).rejects.toThrow('暂不可读')
+    await expect(restarted.setSection(workspaceA, 'tabs', {})).rejects.toThrow('暂不可读')
+    await rm(manifest, { recursive: true })
+    await rename(manifest + '.hold', manifest)
+    expect((await restarted.getSnapshot(workspaceA)).sections.tabs).toEqual({
+      activeTabId: 'before',
+    })
+  })
+
+  it('checks copies even when the copied manifest is missing', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    await service.setSection(workspaceA, 'tabs', { activeTabId: 'private' })
+    await cp(workspaceA, workspaceB, { recursive: true })
+    await rm(join(workspaceB, '.cclink-studio', 'project.json'))
+    expect((await service.getSnapshot(workspaceB)).sections).toEqual({})
+    expect(await service.getLocalProjectId(workspaceB)).not.toBe(
+      await service.getLocalProjectId(workspaceA),
+    )
   })
 
   it('keeps project state when the project directory is moved', async () => {

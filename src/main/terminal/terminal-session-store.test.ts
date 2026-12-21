@@ -34,6 +34,22 @@ afterEach(async () => {
 })
 
 describe('TerminalSessionStore', () => {
+  it('refuses to rebind persisted history through a reused id after restart', async () => {
+    const original = new TerminalSessionStore()
+    await original.upsertSession({ sessionId: 'collision', runtime })
+    await original.appendCommand('collision', 'pwd', 'user')
+    const restored = new TerminalSessionStore()
+    await expect(
+      restored.upsertSession({
+        sessionId: 'collision',
+        runtime: { ...runtime, workspaceRef: { kind: 'local', path: '/other' }, cwd: '/other' },
+      }),
+    ).rejects.toThrow('已绑定')
+    expect(await new TerminalSessionStore().getSession('collision')).toMatchObject({
+      runtime,
+      lastCommand: 'pwd',
+    })
+  })
   it('persists terminal session records and output buffer', async () => {
     const store = new TerminalSessionStore()
 

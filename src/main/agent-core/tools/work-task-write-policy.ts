@@ -1,3 +1,4 @@
+import { workspaceDirectoryIdentity } from '../../workspace/workspace-output'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { ToolAnnotations, ToolExecutionContext } from './types.js'
 
@@ -40,8 +41,12 @@ const TARGET_DIR_TOOLS: Record<string, { key: string; hint: string }> = {
  */
 const closedTasks = new Set<string>()
 
-export function closeWorkTaskWrites(taskId: string): void {
-  closedTasks.add(taskId)
+export function workTaskKey(root: string, path: string, id: string): string {
+  return JSON.stringify([resolve(root), resolve(path), id])
+}
+
+export function closeWorkTaskWrites(key: string): void {
+  closedTasks.add(key)
 }
 
 const READ_ONLY_NATIVE_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'WebFetch', 'WebSearch'])
@@ -92,9 +97,18 @@ export function workTaskDenialFor(
 ): string | null {
   const policy = context.workTaskPolicy
   if (!policy) return null
+  if (
+    policy.directoryIdentity &&
+    workspaceDirectoryIdentity(policy.workspaceRoot, { allowAlias: true }) !==
+      policy.directoryIdentity
+  )
+    return '短工作原目录已变化，已拒绝访问'
   const name = bareName(toolName)
   const prefix = `这件短工作「${policy.title}」只允许修改：${allowedList(policy)}。`
-  if (closedTasks.has(policy.taskId) && !(annotations?.readOnlyHint ?? isReadOnlyNative(name)))
+  if (
+    closedTasks.has(workTaskKey(policy.workspaceRoot, policy.taskPath, policy.taskId)) &&
+    !(annotations?.readOnlyHint ?? isReadOnlyNative(name))
+  )
     return `这件短工作「${policy.title}」已放弃，Agent 不能再修改文件。`
   if (name === 'editor_mkdir' || name === 'editor_move')
     return prefix + '短工作仅限修改任务声明的可写资源内容，运行中不支持搬移或重组目录。'

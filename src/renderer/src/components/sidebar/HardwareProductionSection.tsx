@@ -1,3 +1,4 @@
+import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { getTabTypeForFile } from '../../utils/model-files'
 import { isGerberFileExtension } from '../../utils/hardware-files'
 import { useEffect, useState } from 'react'
@@ -176,10 +177,13 @@ export function HardwareProductionSection({
   const copperLayerCount = report?.gerber?.layerHints.copper.length ?? 0
   const drillLayerCount = report?.gerber?.layerHints.drill.length ?? 0
 
-  const writeReport = async (): Promise<string | null> => {
+  const writeReport = async (): Promise<string | null | undefined> => {
+    const intent = captureWorkbenchIntent(workspaceRef)
     const result = await writeProductionReportMarkdown(workspacePath)
+    if (!intent.current()) return undefined
     if (!result) return null
     await refreshDir(workspacePath).catch(() => undefined)
+    if (!intent.current()) return undefined
     openTab({
       type: 'editor',
       title: result.filePath.split('/').pop() ?? '硬件检查报告.md',
@@ -190,7 +194,9 @@ export function HardwareProductionSection({
   }
 
   const openHardwareCheckSession = async (): Promise<void> => {
+    const intent = captureWorkbenchIntent(workspaceRef)
     const reportFilePath = await writeReport()
+    if (reportFilePath === undefined || !intent.workspaceCurrent()) return
     const conversationId = createConversation({
       surface: 'workbench-tab',
       runtime: {
@@ -230,8 +236,9 @@ export function HardwareProductionSection({
   }
 
   const openFpcShapeSession = async (): Promise<void> => {
+    const intent = captureWorkbenchIntent(workspaceRef)
     const context = await prepareFpcShapeContext(workspacePath)
-    if (!context) return
+    if (!context || !intent.current()) return
     const prompt = buildFpcShapeAgentPrompt(workspacePath, context)
     const conversationId = createConversation({
       surface: 'workbench-tab',

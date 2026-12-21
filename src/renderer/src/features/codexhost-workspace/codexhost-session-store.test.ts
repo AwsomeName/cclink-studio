@@ -48,6 +48,28 @@ afterEach(() => {
 })
 
 describe('CodexHost session store', () => {
+  it('rejects a reply for a different session', async () => {
+    const readSession = vi.fn().mockResolvedValue({ success: true, value: view(1) })
+    vi.stubGlobal('window', { cclinkStudio: { codexHostWorkspace: { readSession } } })
+    await useCodexHostSessionStore.getState().loadSession('foreign')
+    expect(useCodexHostSessionStore.getState().views.foreign).toBeUndefined()
+  })
+
+  it('keeps drafts and queued messages separate for two Host projections', () => {
+    const store = useCodexHostSessionStore.getState
+    const a = 'ch1:' + 'a'.repeat(43),
+      b = 'ch1:' + 'b'.repeat(43)
+    const snapshot = view(0)
+    for (const id of [a, b]) {
+      store().updateDraft(id, () => ({ text: id, images: [] }))
+      enqueueCodexHostMessage(id, id, [], { ...snapshot, session: { ...snapshot.session, id } })
+    }
+    expect(() => enqueueCodexHostMessage(a, 'other', [], snapshot)).toThrow()
+    store().forgetView(a)
+    expect(store().drafts[b]?.text).toBe(b)
+    expect(store().outboxes[b]?.items.map((i) => i.content)).toEqual([b])
+  })
+
   function activeSession() {
     const current = { ...view(0), activeTurnId: 't', epoch: 'e' }
     const readSession = vi.fn().mockResolvedValue({ success: true, value: current })
@@ -276,10 +298,9 @@ describe('CodexHost session store', () => {
       readSession.mockResolvedValueOnce({ success: true, value })
     vi.stubGlobal('window', { cclinkStudio: { codexHostWorkspace: { readSession } } })
     const read = async () => {
-      await useCodexHostSessionStore.getState().loadSession('th-closed')
-      return useCodexHostSessionStore.getState().syncNotices['th-closed']?.closedApproval
+      await useCodexHostSessionStore.getState().loadSession('th1')
+      return useCodexHostSessionStore.getState().syncNotices.th1?.closedApproval
     }
-    // `view` names its session th1; notices are kept under the id that was read.
     expect([await read(), await read(), await read(), await read()]).toEqual([
       undefined,
       'Allow?',

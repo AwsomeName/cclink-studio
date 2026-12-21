@@ -1,3 +1,5 @@
+import { captureWorkbenchIntent } from '../../utils/workbench-intent'
+import { workspaceRefKey, sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { useMemo, useState } from 'react'
 import type { WebAffair, WebAffairNode } from '@shared/web-affairs/web-affair-types'
 import type { WebResourceSnapshot } from '@shared/web-resources/web-resource-types'
@@ -66,6 +68,8 @@ export function WebAffairNodeActions({
 
   const startAi = async (): Promise<void> => {
     if (!account || !website || !principal || !loginConfirmed) return
+    const intent = captureWorkbenchIntent(workspaceRef)
+    intent.assertCurrent()
     const started = await window.cclinkStudio.webAffairs.startAttempt({
       workspaceRef,
       affairId: affair.id,
@@ -74,10 +78,17 @@ export function WebAffairNodeActions({
     })
     if (!started.success) throw new Error(started.error.message)
     const createdAttempt = started.data.attempts[started.data.attempts.length - 1]
-    if (!createdAttempt) throw new Error('事务 Attempt 创建失败')
-    onChanged(started.data)
+    if (
+      started.data.id !== affair.id ||
+      !sameWorkspaceIdentity(started.data.workspaceRef, workspaceRef) ||
+      createdAttempt?.nodeId !== node.id ||
+      createdAttempt.accountId !== account.id
+    )
+      throw new Error('事务 Attempt 创建失败')
+    if (intent.workspaceCurrent()) onChanged(started.data)
 
     try {
+      intent.assertCurrent()
       const agentStore = useAgentStore.getState()
       const conversationId = agentStore.createConversation({
         runtime: createConversationRuntimeForWorkspace(workspaceRef),
@@ -97,7 +108,12 @@ export function WebAffairNodeActions({
       if (result.status !== 'accepted' || !result.runId) {
         throw new Error(result.status === 'failed' ? result.error : 'Agent 未接受事务节点')
       }
-      const browserTask = await waitForConversationBrowserTask(conversationId, account.id)
+      const browserTask = await waitForConversationBrowserTask(
+        conversationId,
+        account.id,
+        result.runId,
+        workspaceRefKey(workspaceRef),
+      )
       const bound = await window.cclinkStudio.webAffairs.bindAttempt({
         workspaceRef,
         affairId: affair.id,
@@ -108,6 +124,7 @@ export function WebAffairNodeActions({
         browserTaskRunId: browserTask.id,
       })
       if (!bound.success) throw new Error(bound.error.message)
+      if (!intent.workspaceCurrent()) return
       onChanged(bound.data)
       setPreflight(false)
     } catch (reason) {
@@ -119,7 +136,7 @@ export function WebAffairNodeActions({
         outcome: 'failed',
         summary: `AI 启动失败：${message}`,
       })
-      if (failed.success) onChanged(failed.data)
+      if (failed.success && intent.workspaceCurrent()) onChanged(failed.data)
       throw new Error(message)
     }
   }
@@ -469,7 +486,12 @@ function buildAttemptPrompt(
   ].join('\n')
 }
 
-async function waitForConversationBrowserTask(conversationId: string, accountId: string) {
+async function waitForConversationBrowserTask(
+  conversationId: string,
+  accountId: string,
+  runId: string,
+  workspaceKey: string | null,
+) {
   for (let index = 0; index < 80; index += 1) {
     const task = (await window.cclinkStudio.browser.listTasks())
       .slice()
@@ -478,6 +500,8 @@ async function waitForConversationBrowserTask(conversationId: string, accountId:
         (candidate) =>
           candidate.correlation?.conversationId === conversationId &&
           candidate.correlation.accountId === accountId &&
+          candidate.correlation.agentRunId === runId &&
+          candidate.correlation.workspaceKey === workspaceKey &&
           (candidate.status === 'running' || candidate.status === 'paused'),
       )
     if (task) return task

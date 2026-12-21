@@ -62,18 +62,19 @@ it('limits steering to the selected CodexHost workspace, exact turn, epoch and p
   }
   const input = {
     ref,
-    sessionId: 's',
+    sessionId: 'ch1:' + 'a'.repeat(43),
     turnId: 't',
     epoch: 'e',
     messageId: 'f7bd09ac-b7e9-49b8-97ce-083c77f206f3',
     content: 'hello',
   }
   const interrupt = contracts.get(codexHostWorkspaceIpc.interrupt.channel)!.parseArgs
-  const stop = { ref, sessionId: 's', turnId: 't', epoch: 'e' }
+  const stop = { ref, sessionId: input.sessionId, turnId: 't', epoch: 'e' }
   expect(interrupt([stop])).toEqual([stop])
   expect(() => interrupt([{ sessionId: 's' }])).toThrow()
   expect(() => interrupt([{ ...stop, epoch: '' }])).toThrow()
   expect(parse([input])).toEqual([input])
+  expect(() => parse([{ ...input, sessionId: 'raw-thread' }])).toThrow()
   const queued = { ...input, sameTurnOnly: true }
   expect(parse([queued])).toEqual([queued])
   for (const patch of [

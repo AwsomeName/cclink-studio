@@ -21,7 +21,26 @@ import type { AgentConversationWorkspaceSnapshot } from '../features/agent-conve
 
 let activeWorkspaceKey: string | null = null
 let activeOwnerKey: string | null = null
+let ownerRevision = 0
+export function getWorkspaceOwnerRevision() {
+  return ownerRevision
+}
 let restoreDepth = 0
+// A failed read must not turn into an empty snapshot on the next automatic
+// save. Other projects (including their background work) remain writable.
+const blockedRestores = new Set<string>()
+export function setWorkspaceRestoreBlocked(
+  workspaceKey: string | null,
+  ownerKey: string | null,
+  blocked: boolean,
+) {
+  const key = JSON.stringify([ownerKey, workspaceKey])
+  if (blocked) blockedRestores.add(key)
+  else blockedRestores.delete(key)
+}
+export function workspaceRestoreBlocked(workspaceKey: string | null, ownerKey: string | null) {
+  return blockedRestores.has(JSON.stringify([ownerKey, workspaceKey]))
+}
 let conversationBatchLimitsOverride: ConversationSaveBatchLimits | undefined
 
 export function setConversationSaveBatchLimitsForTests(limits?: ConversationSaveBatchLimits): void {
@@ -143,6 +162,7 @@ function normalizeWorkspaceStateValue(value: unknown, section: string): unknown 
 /** 设置后续 WorkspaceState 镜像写入的默认身份 key。 */
 export function setWorkspaceStateOwnerKey(ownerKey: string | null | undefined): void {
   const next = ownerKey || null
+  if (next !== activeOwnerKey) ownerRevision++
   activeOwnerKey = next
   if (useWorkspacePersistenceStore.getState().ownerKey !== next) {
     useWorkspacePersistenceStore.setState({ ownerKey: next })
@@ -191,6 +211,11 @@ export function isWorkspaceStateRestoring(): boolean {
   return restoreDepth > 0
 }
 
+function assertWorkspaceWritable(workspaceKey: string | null, ownerKey: string | null) {
+  if (workspaceRestoreBlocked(workspaceKey, ownerKey))
+    throw Error('原工作台状态未恢复，请重新打开该项目后再保存')
+}
+
 /** 渐进式把 renderer 状态镜像到 main process；失败不影响 UI 当前会话。 */
 export function persistWorkspaceSection(
   section: WorkspaceStateSection,
@@ -217,6 +242,7 @@ export function persistWorkspaceSectionNow(
     }
     const targetWorkspaceKey = workspaceKey === undefined ? activeWorkspaceKey : workspaceKey
     const targetOwnerKey = ownerKey === undefined ? activeOwnerKey : ownerKey
+    assertWorkspaceWritable(targetWorkspaceKey, targetOwnerKey)
     const queueKey = workspaceSectionPersistenceKey(section, targetWorkspaceKey, targetOwnerKey)
     const queue = sectionWriteQueues.get(queueKey) ?? {
       running: false,
@@ -258,8 +284,8 @@ export function persistWorkspaceSectionNow(
 
     if (!queue.running) void drainSectionWriteQueue(queueKey, queue)
     return completion
-  } catch {
-    return Promise.reject(new Error(`保存 ${section} 失败`))
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(`保存 ${section} 失败`))
   }
 }
 
@@ -290,6 +316,7 @@ async function saveConversationBatch(
   options?: WorkspaceStateSetSectionOptions,
 ): Promise<WorkspaceStateSetSectionResult> {
   const { workspaceKey, ownerKey, section } = request
+  assertWorkspaceWritable(workspaceKey, ownerKey)
   const api = window.cclinkStudio.workspaceState
   const start = performance.now()
   const conversations = Object.values(batch.conversations)
@@ -315,6 +342,7 @@ async function saveConversationBatch(
   for (const data of encodeConversation(batch)) {
     const end = offset + data.length
     const last = end === totalBytes
+    assertWorkspaceWritable(workspaceKey, ownerKey)
     const reply = await api.saveConversationChunk(
       workspaceKey,
       ownerKey,
@@ -457,6 +485,7 @@ async function drainSectionWriteQueue(queueKey: string, queue: SectionWriteQueue
       const request = queue.pending.shift()!
       queue.current = request
       try {
+        assertWorkspaceWritable(request.workspaceKey, request.ownerKey)
         if (request.section === 'agentConversations') {
           await executeAgentConversationBatches(request)
         } else {

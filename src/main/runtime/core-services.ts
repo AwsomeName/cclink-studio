@@ -410,6 +410,7 @@ export async function bootstrapMainProcessServices(
   }
 
   runtime.fileService = new FileService({
+    assertWorkspaceOrigin: (root) => runtime.workspaceStateService!.assertWorkspaceOrigin(root),
     getActiveWorkspace: () =>
       runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath ?? null,
     listRegisteredWorkspaces: () =>
@@ -636,7 +637,11 @@ export async function bootstrapMainProcessServices(
       ...workspaceConnections,
       store: new CodexHostSessionStore(app.getPath('userData')),
       userDataPath: app.getPath('userData'),
-      emit: (event) => sendCodexHostSessionChanged(() => runtime.mainWindow, event),
+      emit: (event) =>
+        sendCodexHostSessionChanged(
+          () => runtime.mainWindow,
+          codexHostSessions.projectEvent(event),
+        ),
     })
     runtime.codexHostSessionService = codexHostSessions
     runtime.codexHostRemoteProvider = new CodexHostRemoteProvider({

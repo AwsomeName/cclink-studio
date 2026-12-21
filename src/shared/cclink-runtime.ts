@@ -554,3 +554,16 @@ export type CclinkRuntimeMessage =
   | CclinkTerminalPtyExitMessage
   | CclinkTerminalPtyErrorMessage
   | CclinkTerminalPtyResponseMessage
+
+/** A reassigned workspace id cannot inherit the previous path's sessions. */
+export function sessionMatchesRemoteWorkspace(
+  session: CclinkRemoteSession,
+  ref: import('./workspace-ref').RemoteWorkspaceRef,
+) {
+  return (
+    ref.transport === 'cclink' &&
+    session.serverId === ref.endpointId &&
+    session.workspaceId === ref.workspaceId &&
+    session.workspacePath === ref.path
+  )
+}

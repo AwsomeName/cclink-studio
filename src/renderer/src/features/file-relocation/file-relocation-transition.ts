@@ -200,10 +200,13 @@ type ProjectionInput = Pick<
   | 'persistFileSystemProjection'
 >
 
-async function persistRelocationProjection(input: ProjectionInput): Promise<string[]> {
+async function persistRelocationProjection(
+  input: ProjectionInput,
+  current: () => boolean,
+): Promise<string[]> {
   let warnings: string[] = []
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    if (!active(input.workspacePath)) return ['workspace-changed']
+    if (!current()) return ['workspace-changed']
     warnings = []
     const [runtimePersistence, fsPersistence] = await Promise.allSettled([
       persistRuntimeSections(input.workspacePath),
@@ -224,11 +227,17 @@ async function persistRelocationProjection(input: ProjectionInput): Promise<stri
 
 async function runTransition(
   input: FileRelocationTransitionInput,
+  current: () => boolean,
 ): Promise<FileRelocationTransitionResult> {
+  const check = () => {
+    if (!current()) throw Error('工作空间已切换，取消文件移动')
+  }
+  check()
   const operationId = nextOperationId()
   const editorLock = await beginEditorFileRelocation(input.sourcePath)
 
   try {
+    check()
     assertMarkdownMoveDrafts(input.sourcePath, useEditorStore.getState().files)
     await window.cclinkStudio.fs.beginFileRelocation({
       operationId,
@@ -237,6 +246,7 @@ async function runTransition(
     })
     let diskResult: FileRelocationDiskResult
     try {
+      check()
       diskResult = await input.commitDisk()
     } catch (error) {
       // A clean failure must not reserve the path forever. Let the journal distinguish
@@ -246,11 +256,15 @@ async function runTransition(
         .catch(() => undefined)
       throw error
     }
+    // Once disk has committed, leave the original journal for replay. Never
+    // acknowledge or project through a newer activation of the same path.
+    if (!current()) return { operationId, committed: true, warnings: ['workspace-changed'] }
     const moves = [
       { sourcePath: input.sourcePath, targetPath: input.targetPath },
       ...(diskResult.companionMoves ?? []),
     ]
     await window.cclinkStudio.fs.markFileRelocationCommitted({ operationId, moves })
+    if (!current()) return { operationId, committed: true, warnings: ['workspace-changed'] }
     const warnings = await applyCommittedRelocation(
       input,
       operationId,
@@ -317,7 +331,7 @@ async function applyCommittedRelocation(
   } finally {
     endWorkspaceStateRestore()
   }
-  if (!warnings.length) warnings.push(...(await persistRelocationProjection(input)))
+  if (!warnings.length) warnings.push(...(await persistRelocationProjection(input, current)))
   if (!current()) return ['workspace-changed']
   const [verified, browserWarnings] = await Promise.all([
     input.verifyFileSystemProjection(),
@@ -335,7 +349,10 @@ async function applyCommittedRelocation(
 }
 
 export function projectCommittedRelocation(...args: Parameters<typeof applyCommittedRelocation>) {
-  return serializeRelocation(() => applyCommittedRelocation(...args))
+  const target = captureActiveWorkspaceTarget()
+  return serializeRelocation(async () =>
+    isWorkspaceTargetCurrent(target) ? applyCommittedRelocation(...args) : ['workspace-changed'],
+  )
 }
 
 export function recoverPendingFileRelocations(
@@ -383,7 +400,9 @@ async function replayJournal(workspacePath: string, refreshFileTree?: () => Prom
 export async function executeFileRelocationTransition(
   input: FileRelocationTransitionInput,
 ): Promise<FileRelocationTransitionResult> {
-  return serializeRelocation(() => runTransition(input))
+  const target = captureActiveWorkspaceTarget()
+  const current = () => isWorkspaceTargetCurrent(target) && active(input.workspacePath)
+  return serializeRelocation(() => runTransition(input, current))
 }
 
 function serializeRelocation<T>(apply: () => Promise<T>): Promise<T> {

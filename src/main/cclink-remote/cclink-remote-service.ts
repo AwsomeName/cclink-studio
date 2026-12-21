@@ -1,3 +1,4 @@
+import { sessionMatchesRemoteWorkspace } from '../../shared/cclink-runtime'
 import { createHash, randomUUID } from 'node:crypto'
 import { posix, win32 } from 'node:path'
 import type {
@@ -216,6 +217,12 @@ export class CclinkRemoteService implements RemoteProvider {
     // Keep file access, capability probing and the connection available. Only history
     // operations fail until recovery, and shutdown must not persist an empty snapshot.
     if (!state) return
+    // The legacy history stores message buckets by session id. Never silently
+    // pick a winner when two devices have claimed the same bucket.
+    if (new Set(state.sessions.map((row) => row.id)).size !== state.sessions.length) {
+      this.historyRecoveryError = new Error('远程会话历史归属冲突，已保留原记录')
+      return
+    }
     this.historyRecoveryError = null
     this.messages = new Map(Object.entries(state.messages))
     let stateChanged = false
@@ -581,9 +588,7 @@ export class CclinkRemoteService implements RemoteProvider {
       })
     }
     return [...this.sessions.values()]
-      .filter(
-        (session) => session.serverId === ref.endpointId && session.workspaceId === ref.workspaceId,
-      )
+      .filter((session) => sessionMatchesRemoteWorkspace(session, ref))
       .map((session) => this.projectSession(session))
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
@@ -674,11 +679,7 @@ export class CclinkRemoteService implements RemoteProvider {
     let ownsSubmissionLock = false
     try {
       const session = this.sessions.get(sessionId)
-      if (
-        !session ||
-        session.serverId !== ref.endpointId ||
-        session.workspaceId !== ref.workspaceId
-      ) {
+      if (!session || !sessionMatchesRemoteWorkspace(session, ref)) {
         return { success: false, error: '远程会话与当前工作空间不匹配' }
       }
       if (
@@ -1772,11 +1773,7 @@ export class CclinkRemoteService implements RemoteProvider {
       return { ok: false, result: mutationFailure(`当前 Agent 未声明 ${capability} 能力`, true) }
     }
     const session = this.sessions.get(request.sessionId)
-    if (
-      !session ||
-      session.serverId !== request.ref.endpointId ||
-      session.workspaceId !== request.ref.workspaceId
-    ) {
+    if (!session || !sessionMatchesRemoteWorkspace(session, request.ref)) {
       return { ok: false, result: mutationFailure('文件修改必须绑定当前远程工作空间 Session') }
     }
     return { ok: true, path: (target) => relativeRemotePath(request.ref.path, target) }
@@ -2261,6 +2258,28 @@ export class CclinkRemoteService implements RemoteProvider {
   ): Promise<void> {
     const incomingSessionId = (message as { session_id?: string }).session_id
     if (incomingSessionId && this.deletedSessionIds.has(incomingSessionId)) return
+    // Establish ownership before accepting a submission, appending text or
+    // settling a turn. A matching message id alone is never an owner.
+    if (incomingSessionId) {
+      const session = this.sessions.get(incomingSessionId)
+      const source = message as unknown as { workspace_id?: string; workspace_path?: string }
+      if (
+        !session ||
+        session.serverId !== serverId ||
+        (source.workspace_id !== undefined && source.workspace_id !== session.workspaceId) ||
+        (source.workspace_path !== undefined && source.workspace_path !== session.workspacePath)
+      )
+        return
+      const active = this.activeAgentRequests.get(incomingSessionId)
+      if (
+        active &&
+        ['stream_start', 'stream_chunk', 'agent_text', 'user_text'].includes(message.cc_type) &&
+        (message.request_id || message.trace_id) &&
+        message.request_id !== active.requestId &&
+        message.trace_id !== active.requestId
+      )
+        return
+    }
     const pending = incomingSessionId && this.submittingAgentSessions.get(incomingSessionId)
     if (
       pending &&
@@ -2295,7 +2314,7 @@ export class CclinkRemoteService implements RemoteProvider {
       }
       case 'stream_start': {
         const event = message as unknown as { session_id: string; msg_id: string }
-        this.streams.set(`${serverId}:${event.msg_id}`, {
+        this.streams.set(JSON.stringify([serverId, event.session_id, event.msg_id]), {
           serverId,
           sessionId: event.session_id,
           messageId: event.msg_id,
@@ -2395,7 +2414,7 @@ export class CclinkRemoteService implements RemoteProvider {
           delta?: string
           content?: string
         }
-        const key = `${serverId}:${event.msg_id}`
+        const key = JSON.stringify([serverId, event.session_id, event.msg_id])
         const buffer = this.streams.get(key) ?? {
           serverId,
           sessionId: event.session_id,
@@ -2440,7 +2459,7 @@ export class CclinkRemoteService implements RemoteProvider {
             })
           }
         }
-        const key = `${serverId}:${event.msg_id}`
+        const key = JSON.stringify([serverId, event.session_id, event.msg_id])
         const buffer = this.streams.get(key)
         this.streams.delete(key)
         const finalText = event.final_text ?? buffer?.content ?? ''
@@ -2870,7 +2889,14 @@ export class CclinkRemoteService implements RemoteProvider {
       const createdAt = normalizeTimestamp(item.created_at ?? item.updated_at)
       const updatedAt = normalizeTimestamp(item.last_active_at ?? item.updated_at ?? createdAt)
       const current = this.sessions.get(item.session_id)
-      if (current && (current.serverId !== serverId || current.workspaceId !== item.workspace_id))
+      if (
+        current &&
+        (current.serverId !== serverId ||
+          current.workspaceId !== item.workspace_id ||
+          (current.workspacePath &&
+            item.workspace_path &&
+            current.workspacePath !== item.workspace_path))
+      )
         continue
       const trackedRequest = this.activeAgentRequests.get(item.session_id)
       // A turn started/ended while this snapshot was in flight. Preserve the newer fact.
@@ -2893,7 +2919,7 @@ export class CclinkRemoteService implements RemoteProvider {
           sessionId: item.session_id,
         }),
         workspaceId: item.workspace_id,
-        workspacePath: item.workspace_path,
+        workspacePath: item.workspace_path ?? current?.workspacePath,
         serverId,
         status:
           current?.status === 'archived'
@@ -3040,11 +3066,7 @@ export class CclinkRemoteService implements RemoteProvider {
 
   private assertSessionMatches(ref: RemoteWorkspaceRef, sessionId: string): CclinkRemoteSession {
     const session = this.sessions.get(sessionId)
-    if (
-      !session ||
-      session.serverId !== ref.endpointId ||
-      session.workspaceId !== ref.workspaceId
-    ) {
+    if (!session || !sessionMatchesRemoteWorkspace(session, ref)) {
       throw new Error('远程会话与当前工作空间不匹配')
     }
     return session

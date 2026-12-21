@@ -1,4 +1,5 @@
 import { workspaceRefKey } from '../../shared/workspace-ref'
+import { isAbsolute } from 'node:path'
 import { app, screen } from 'electron'
 import { BrowserManager, MAIN_BROWSER_HOST_ID } from '../browser/browser-manager'
 import { BrowserTaskRuntime } from '../browser/browser-task-runtime'
@@ -328,11 +329,11 @@ export async function resolveDownloadWorkspace(
   workspace: CclinkStudioRuntimeState['workspaceStateService'],
   workspaceKey: string | null,
 ): Promise<string | null> {
-  if (workspace && workspaceKey) {
+  if (workspace && workspaceKey && isAbsolute(workspaceKey)) {
     const bound = await workspace.resolveLocalWorkspace(workspaceKey)
-    if (bound.valid) return bound.workspacePath
+    if (bound.valid && bound.workspacePath === workspaceKey) return bound.workspacePath
   }
-  return workspace?.getActiveLocalWorkspace().workspacePath ?? null
+  return null
 }
 
 function bootstrapAndroidWindowCapability(runtime: CclinkStudioRuntimeState): void {

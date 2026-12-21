@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getWorkspaceOwnerRevision, setWorkspaceStateOwnerKey } from '../utils/workspace-state'
 import { globalWorkspaceRef, localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
 import {
   captureActiveWorkspaceTarget,
@@ -55,13 +56,23 @@ describe('workspace command target generation', () => {
     useWorkspaceStore.getState().commitActiveWorkspace(localWorkspaceRef('/workspace/a'))
     const target = captureActiveWorkspaceTarget()
 
-    expect(target).toEqual({ ref: localWorkspaceRef('/workspace/a'), generation: 1 })
+    expect(target).toEqual({
+      ref: localWorkspaceRef('/workspace/a'),
+      generation: 1,
+      ownerRevision: getWorkspaceOwnerRevision(),
+    })
     expect(isWorkspaceTargetCurrent(target)).toBe(true)
 
     useWorkspaceStore.getState().commitActiveWorkspace(localWorkspaceRef('/workspace/b'))
     expect(isWorkspaceTargetCurrent(target)).toBe(false)
   })
 
+  it('invalidates pending receipts after the same workspace owner is restored', () => {
+    const target = captureActiveWorkspaceTarget()
+    setWorkspaceStateOwnerKey('local:other')
+    setWorkspaceStateOwnerKey(null)
+    expect(isWorkspaceTargetCurrent(target)).toBe(false)
+  })
   it('invalidates an old target even when the same workspace identity becomes active again', () => {
     const remote = remoteWorkspaceRef({
       endpointId: 'endpoint-1',

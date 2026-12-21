@@ -1,3 +1,4 @@
+import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { macShortcut } from '@shared/keybindings'
 import {
   codexHostSteerReason,
@@ -168,11 +169,12 @@ export function createAgentCommands(): Command[] {
           return
         }
         const conversationId = startProjectConversation(activeWorkspaceRef)
+        const intent = captureWorkbenchIntent(activeWorkspaceRef)
         try {
           await window.cclinkStudio.agent.resetSession(conversationId)
         } finally {
           requestAnimationFrame(() => {
-            if (isWorkspaceTargetCurrent(target)) focusAgentComposer()
+            if (intent.current()) focusAgentComposer()
           })
         }
       },

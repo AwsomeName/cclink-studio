@@ -1,3 +1,4 @@
+import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { observeNativeSlot } from '../../components/workbench/native-slot'
 import { useEditorStore } from '../../stores/editor-store'
 import { showCustomizer, hideCustomizer, useSpacePanel } from './SpaceAgentPanel'
@@ -104,6 +105,7 @@ export function PersonalAppHome({
         setNotice('请先保存我的空间中未保存的修改，再切换代码。')
         return
       }
+      const intent = captureWorkbenchIntent({ kind: 'local', path: workspacePath })
       const pending = ++epoch.current
       const previous = latest.current
       inflight.current = action
@@ -157,6 +159,7 @@ export function PersonalAppHome({
             !result.actionPages?.includes(nav.page)
           )
             return
+          if (!intent.workspaceCurrent()) return
           const req = result.intent
           const ref = { kind: 'local' as const, path: workspacePath }
           if (req.op === 'calendar') {
@@ -180,8 +183,9 @@ export function PersonalAppHome({
                 .getState()
                 .select(req.date)
             nav.setPage(req.page)
-          } else if (req.op === 'ask') askAi(req.text)
-          else if (req.op === 'sync' && nav.page === 'Git') setSync(true)
+          } else if (req.op === 'ask') {
+            if (intent.current()) askAi(req.text, intent.target)
+          } else if (req.op === 'sync' && nav.page === 'Git') setSync(true)
           else if (req.op === 'setupTasks') {
             const config = useWorkspaceStore.getState().settingsSnapshot
             const diary =

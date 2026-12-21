@@ -1,8 +1,16 @@
 import { terminalReason } from '../../features/workspace-open/project-tools'
-import { isTerminalFinalStatus, type TerminalRuntimeRef } from '@shared/terminal'
-import { workspaceRefKey } from '@shared/workspace-ref'
+import {
+  isTerminalFinalStatus,
+  terminalRuntimeMatchesWorkspace,
+  type TerminalRuntimeRef,
+} from '@shared/terminal'
+import { sameWorkspaceIdentity } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
+import {
+  useWorkspaceStore,
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+} from '../../stores/workspace-store'
 import { useCommandStore } from '../../stores/command-store'
 import { resolveCurrentGroups } from '../../features/editor-groups/editor-groups-store'
 import { getTerminalContextSurface } from '../../features/context-actions/terminal-context-surface'
@@ -39,12 +47,15 @@ async function ensureTerminalAvailable() {
 }
 
 export async function newTerminal(from?: TerminalRuntimeRef) {
+  const target = captureActiveWorkspaceTarget()
   const ref = await ensureTerminalAvailable()
-  if (ref !== useWorkspaceStore.getState().activeWorkspaceRef) throw new Error('已切换项目，请重试')
-  if (from && workspaceRefKey(from.workspaceRef) !== workspaceRefKey(ref))
+  if (!isWorkspaceTargetCurrent(target)) throw new Error('已切换项目，请重试')
+  if (
+    from &&
+    (!sameWorkspaceIdentity(from.workspaceRef, ref) || !terminalRuntimeMatchesWorkspace(from))
+  )
     throw Error('终端记录不属于当前项目')
   const draft = buildTerminalTabDraft(ref)
-  if (from?.cwd) draft.terminal.runtime.cwd = from.cwd
   useTabStore.getState().openTab(draft)
   const opened = useTabStore.getState().getActiveTab()
   if (opened?.terminal?.sessionId !== draft.terminal.sessionId)
@@ -83,9 +94,10 @@ export function cycleTab(delta: number) {
 }
 
 function activate(tab: Tab) {
+  const target = captureActiveWorkspaceTarget()
   useTabStore.getState().activateTab(tab.id)
   requestAnimationFrame(() => {
-    if (useTabStore.getState().activeTabId !== tab.id) return
+    if (!isWorkspaceTargetCurrent(target) || useTabStore.getState().activeTabId !== tab.id) return
     if (tab.type === 'terminal' && tab.terminal?.sessionId)
       getTerminalContextSurface(tab.terminal.sessionId)?.focus?.()
     if (tab.type === 'editor') getEditorContextSurface(tab.id)?.focus?.()
@@ -95,11 +107,12 @@ function activate(tab: Tab) {
 export async function focusRecentTerminal() {
   const current = useTabStore.getState().getActiveTab()
   const returning = current?.type === 'terminal'
+  const workspace = captureActiveWorkspaceTarget()
   if (!returning) await ensureTerminalAvailable()
+  if (!isWorkspaceTargetCurrent(workspace)) return
   const groups = resolveCurrentGroups()
   const here = groups.split ? groups[groups.focused].tabs : groups.tabs
   const other = groups.split ? groups[groups.focused === 'left' ? 'right' : 'left'].tabs : []
-  const key = workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
   const eligible = (t: Tab) =>
     returning
       ? t.type !== 'terminal' && t.type !== 'terminal-record'
@@ -107,7 +120,7 @@ export async function focusRecentTerminal() {
         !!t.terminal?.sessionId &&
         isInteractiveTerminalRuntime(t.terminal.runtime) &&
         !isTerminalFinalStatus(t.terminal.status) &&
-        workspaceRefKey(t.terminal.runtime.workspaceRef) === key
+        sameWorkspaceIdentity(t.terminal.runtime.workspaceRef, workspace.ref)
   const latest = (tabs: Tab[]) =>
     recent.map((id) => tabs.find((t) => t.id === id)).find((t) => t && eligible(t))
   const target = returning

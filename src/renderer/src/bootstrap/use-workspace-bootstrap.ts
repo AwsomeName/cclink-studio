@@ -1,3 +1,4 @@
+import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from '../stores/workspace-store'
 import { useEffect, useState } from 'react'
 import { useAppPageStore } from '../stores/app-page-store'
 import { restoreStartupAffairSelection } from '../features/owner/owner-workbench'
@@ -16,6 +17,7 @@ import {
   endWorkspaceStateRestore,
   getWorkspaceStateOwnerKey,
   setWorkspaceStatePath,
+  setWorkspaceRestoreBlocked,
 } from '../utils/workspace-state'
 import {
   restoreWorkspaceState,
@@ -23,6 +25,7 @@ import {
   type WorkspaceBootstrapResult,
 } from './workspace-bootstrap-core'
 import {
+  waitForOptionalRuntime,
   hydrateWorkspaceConversations,
   persistRuntimeSections,
   reconcileAgentRuntimeStatuses,
@@ -40,7 +43,11 @@ export { restoreWorkspaceState } from './workspace-bootstrap-core'
 let workspaceBootstrapPromise: Promise<WorkspaceBootstrapResult> | null = null
 
 export function createWorkspaceBootstrapDeps(): WorkspaceBootstrapDeps {
+  let target: ReturnType<typeof captureActiveWorkspaceTarget> | undefined
   return {
+    setRestoreBlocked: setWorkspaceRestoreBlocked,
+    ownerKey: getWorkspaceStateOwnerKey,
+    isCurrent: () => !!target && isWorkspaceTargetCurrent(target),
     getSettings: () => window.cclinkStudio.settings.getAll().catch(() => null),
     ensureDefaultWorkspace: () => window.cclinkStudio.workspaceState.ensureDefaultWorkspace(),
     reportWorkspaceError: (error) => useFsStore.setState({ error }),
@@ -48,8 +55,10 @@ export function createWorkspaceBootstrapDeps(): WorkspaceBootstrapDeps {
       const result = await window.cclinkStudio.workspaceState.resolveLocalWorkspace(workspacePath)
       return result.valid ? result.workspacePath : null
     },
-    getWorkspaceState: (workspacePath) =>
-      window.cclinkStudio.workspaceState.get(workspacePath, getWorkspaceStateOwnerKey()),
+    getWorkspaceState: (workspacePath) => {
+      target = captureActiveWorkspaceTarget()
+      return window.cclinkStudio.workspaceState.get(workspacePath, getWorkspaceStateOwnerKey())
+    },
     setWorkspacePath: setWorkspaceStatePath,
     beginRestore: beginWorkspaceStateRestore,
     endRestore: endWorkspaceStateRestore,
@@ -131,15 +140,23 @@ export function useWorkspaceBootstrap(): boolean {
       ) {
         showWorkspaceHome({ kind: 'local', path: result.workspacePath! }, 'system')
       }
-      if (result.workspacePath) {
+      if (result.canPersistRuntime && result.workspacePath) {
         await recoverPendingFileRelocations(result.workspacePath, () =>
           useFsStore.getState().refreshWorkspace(),
         ).catch((error) => console.warn('[FileRelocation] 启动恢复失败:', error))
       }
       if (result.canPersistRuntime) {
-        await reconcileTerminalRuntimeStatuses(result.workspacePath)
-        await reconcileAgentRuntimeStatuses(result.workspacePath)
-        await persistRuntimeSections()
+        const activation = captureActiveWorkspaceTarget()
+        const owner = getWorkspaceStateOwnerKey()
+        await Promise.allSettled([
+          waitForOptionalRuntime(
+            'Terminal',
+            reconcileTerminalRuntimeStatuses(result.workspacePath),
+          ),
+          waitForOptionalRuntime('Agent', reconcileAgentRuntimeStatuses(result.workspacePath)),
+        ])
+        if (isWorkspaceTargetCurrent(activation) && getWorkspaceStateOwnerKey() === owner)
+          await persistRuntimeSections(result.workspacePath, activation.ref)
       }
       const fsState = useFsStore.getState()
       await runOpenProjectsBootstrapOnce(fsState.workspacePath, fsState.recentWorkspacePaths)

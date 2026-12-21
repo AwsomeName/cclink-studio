@@ -1,4 +1,9 @@
 import { create } from 'zustand'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+  type WorkspaceTarget,
+} from '../../stores/workspace-store'
 import type { RuntimeResourceStatus } from '@shared/ipc/runtime-components'
 import type { VoiceInputApi, VoiceSegment } from '@shared/voice-input'
 import {
@@ -106,6 +111,7 @@ function pickTarget(): VoiceInputTarget | null {
 }
 
 interface Active {
+  target: WorkspaceTarget
   owner: string
   sessionId: string
   sink: VoiceInputSink
@@ -149,6 +155,10 @@ export function dismissVoiceNotice(owner: string): void {
 
 function deliver(current: Active, segments: VoiceSegment[]): void {
   for (const segment of segments) {
+    if (!isWorkspaceTargetCurrent(current.target)) {
+      current.orphan += segment.text
+      continue
+    }
     const result = current.sink.insert(segment.text)
     if (!result.inserted) current.orphan += segment.text
     else if (result.truncated)
@@ -237,11 +247,16 @@ export async function toggleVoiceInput(owner: string, sink: VoiceInputSink): Pro
   }
   if (useVoiceInputStore.getState().phase === 'starting') return
   // 正在给别的输入框录：先把那边落完字，再给这个输入框开麦（不串台）。
+  const target = captureActiveWorkspaceTarget()
   if (active) await finishVoiceInput()
-  await startVoiceInput(owner, sink)
+  if (isWorkspaceTargetCurrent(target)) await startVoiceInput(owner, sink, target)
 }
 
-async function startVoiceInput(owner: string, sink: VoiceInputSink): Promise<void> {
+async function startVoiceInput(
+  owner: string,
+  sink: VoiceInputSink,
+  target: WorkspaceTarget,
+): Promise<void> {
   notify(null)
   useVoiceInputStore.setState({ owner, phase: 'starting', engineReady: false, level: 0 })
   const reset = () => useVoiceInputStore.setState({ owner: null, phase: 'idle', level: 0 })
@@ -266,7 +281,15 @@ async function startVoiceInput(owner: string, sink: VoiceInputSink): Promise<voi
     } else notify({ owner, tone: 'error', message: started.error.message })
     return
   }
+  if (!isWorkspaceTargetCurrent(target)) {
+    reset()
+    await api()
+      .cancel(started.sessionId)
+      .catch(() => undefined)
+    return
+  }
   const current: Active = {
+    target,
     owner,
     sessionId: started.sessionId,
     sink,
@@ -359,11 +382,13 @@ export async function toggleVoiceInputByShortcut(
     if (useVoiceInputStore.getState().phase === 'listening') await finishVoiceInput()
     return
   }
+  const workspace = captureActiveWorkspaceTarget()
   let target = pickTarget()
   if (!target) {
     openComposer()
     for (let i = 0; i < 10 && !target; i++) {
       await waitFrame()
+      if (!isWorkspaceTargetCurrent(workspace)) return
       target = pickTarget()
     }
   }

@@ -154,7 +154,12 @@ describe('sending a Tab to a conversation', () => {
           id: 'selection',
           kind: 'browser',
           label: '网页选区',
-          ref: { type: 'browser', tabId: tab.id, selectedText: '文字' },
+          ref: {
+            type: 'browser',
+            tabId: tab.id,
+            workspaceKey: target === foreign ? '/other' : '/project',
+            selectedText: '文字',
+          },
         },
         target,
       )
@@ -168,6 +173,17 @@ describe('sending a Tab to a conversation', () => {
         target,
       )
     }
+    agent.addMountedResource(
+      {
+        id: 'cross',
+        kind: 'browser',
+        label: 'A',
+        ref: { type: 'browser', tabId: tab.id, workspaceKey: '/project' },
+      },
+      foreign,
+    )
+    expect(mounted(foreign)).toEqual(['selection', 'file'])
+    expect(mounted(other)).toContain('selection')
     agent.enqueueMessage('打开新网页', other)
     useTabStore.getState().closeTab(tab.id)
     expect(mounted(id)).toEqual(['file'])

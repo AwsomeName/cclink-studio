@@ -1,3 +1,4 @@
+import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { useState } from 'react'
 import {
   WORK_TASK_MODE_LABEL,
@@ -94,6 +95,8 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
     const taskResources = isPublishing
       ? cleaned.map((item) => ({ ...item, access: 'read' as const }))
       : cleaned
+    const intent = captureWorkbenchIntent(workspaceRef)
+    if (!intent.current()) return
     setBusy(start ? 'start' : 'draft')
     try {
       const created = await window.cclinkStudio.workTask.create({
@@ -105,6 +108,7 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
         requirements: doneWhen.trim() ? [{ done_when: doneWhen.trim() }] : [],
       })
       if (!created.success) throw new Error(created.error)
+      if (!intent.current()) return
       const path = created.data.path
       const name = created.data.document?.properties.title ?? title.trim()
       if (isPublishing) {
@@ -113,12 +117,16 @@ export function NewWorkTaskForm({ tab }: { tab: Tab }): React.ReactElement {
           articleAbsolute!,
           publishing,
         )
+        if (!intent.workspaceCurrent()) return
         const bound = await window.cclinkStudio.workTask.bindAffair({ path, affairId })
         if (!bound.success) throw new Error(bound.error)
+        if (!intent.current()) return
         useTabStore.getState().closeTab(tab.id)
         openWorkTaskTab(path, name)
         if (start) {
+          const launch = captureWorkbenchIntent(workspaceRef)
           const snapshot = await window.cclinkStudio.webAffairs.getSnapshot({ workspaceRef })
+          if (!launch.current()) return
           const affair = snapshot.success
             ? snapshot.data.affairs.find((item) => item.id === affairId)
             : undefined

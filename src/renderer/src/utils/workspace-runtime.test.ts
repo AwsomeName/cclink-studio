@@ -775,6 +775,26 @@ describe('workspace-runtime', () => {
     expect(terminalB.terminal?.status).toBe('running')
   })
 
+  it('ignores a same-id terminal status from a different project', async () => {
+    setWorkspaceStatePath('/workspace/a')
+    const tab = terminalTab('a', '/workspace/a', 'same')
+    useTabStore.setState({ tabs: [tab], activeTabId: 'a' })
+    vi.mocked(window.cclinkStudio.terminal.listSessions).mockResolvedValueOnce([
+      {
+        sessionId: 'same',
+        runtime: {
+          ...tab.terminal!.runtime,
+          workspaceRef: { kind: 'local', path: '/workspace/b' },
+        },
+        status: 'exited',
+        createdAt: 1,
+        updatedAt: 2,
+      },
+    ])
+    await reconcileTerminalRuntimeStatuses('/workspace/a')
+    expect(useTabStore.getState().tabs[0]?.terminal?.status).toBe('running')
+  })
+
   it('Terminal 状态查询返回时项目已切换则丢弃过期结果', async () => {
     setWorkspaceStatePath('/workspace/a')
     useTabStore.setState({

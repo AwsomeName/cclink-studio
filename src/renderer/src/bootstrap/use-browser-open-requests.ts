@@ -1,3 +1,4 @@
+import { captureWorkbenchIntent } from '../utils/workbench-intent'
 import { useEffect } from 'react'
 import type {
   BrowserContextAgentRequest,
@@ -8,7 +9,7 @@ import type {
 import { localWorkspaceRef, workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../stores/tab-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
-import { useOpenProjectsStore } from '../stores/open-projects-store'
+import { captureProjectOpening, useOpenProjectsStore } from '../stores/open-projects-store'
 import { useAgentStore } from '../stores/agent-store'
 import { useUIStore } from '../stores/ui-store'
 import { useContextMenuStore } from '../features/context-actions/context-menu-store'
@@ -27,6 +28,12 @@ function requestedWorkspaceRef(workspaceKey: string | null): WorkspaceRef | null
     .openRemoteWorkspaceRefs.find((ref) => workspaceRefKey(ref) === workspaceKey)
   if (remoteRef) return remoteRef
   if (/^(?:cclink|codexhost):\/\//u.test(workspaceKey)) return null
+  const projects = useOpenProjectsStore.getState()
+  if (
+    Object.hasOwn(projects.closedAt, workspaceKey) ||
+    (projects.hydrated && !projects.openProjectPaths.includes(workspaceKey))
+  )
+    return null
   return localWorkspaceRef(workspaceKey)
 }
 
@@ -199,6 +206,13 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
 export async function adoptRequestedBrowserPopup(
   payload: BrowserPopupCreatedPayload,
 ): Promise<boolean> {
+  const intent = captureWorkbenchIntent()
+  const sourceOpen =
+    payload.workspaceKey &&
+    payload.workspaceKey !== workspaceRefKey(intent.target.ref) &&
+    useOpenProjectsStore.getState().hydrated
+      ? captureProjectOpening(payload.workspaceKey)
+      : undefined
   const sourceScope = useTabStore
     .getState()
     .tabs.find((tab) => tab.id === payload.sourceTabId)?.tabScope
@@ -211,8 +225,10 @@ export async function adoptRequestedBrowserPopup(
   }
 
   if (
-    (!payload.activate || sourceScope !== undefined) &&
-    workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !== payload.workspaceKey
+    !intent.workspaceCurrent() ||
+    (sourceOpen && !sourceOpen()) ||
+    ((!payload.activate || sourceScope !== undefined) &&
+      workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !== payload.workspaceKey)
   ) {
     await window.cclinkStudio.browser.rejectPopup(payload.tabId).catch(() => undefined)
     return false
@@ -342,7 +358,10 @@ export function mountBrowserContextToAgent(request: BrowserContextAgentRequest):
   )
   useUIStore.getState().setAgentPanelMode('right', 'user')
   useToastStore.getState().show('已挂到当前 Agent，会在你确认发送后使用', 'success')
-  requestAnimationFrame(focusAgentComposer)
+  const intent = captureWorkbenchIntent()
+  requestAnimationFrame(() => {
+    if (intent.current()) focusAgentComposer()
+  })
 }
 
 export function useBrowserOpenRequests(enabled: boolean): void {

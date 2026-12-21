@@ -1,3 +1,4 @@
+import { workspaceRestoreBlocked } from './workspace-state'
 import { isHtmlFilePath } from './html-files'
 import type { Tab } from '../types'
 import type {
@@ -42,6 +43,8 @@ export function syncWorkbenchTabProjection(snapshot: TabProjectionSnapshotInput)
 
 export function syncWorkbenchTabProjectionNow(snapshot: TabProjectionSnapshotInput): Promise<void> {
   if (!window.cclinkStudio?.workbenchTabs) return Promise.resolve()
+  if (workspaceRestoreBlocked(snapshot.workspaceKey, snapshot.ownerKey))
+    return Promise.reject(Error('原工作台状态未恢复，暂停写回'))
   return enqueue(snapshot.workspaceKey, snapshot.ownerKey, normalizeSnapshot(snapshot))
 }
 

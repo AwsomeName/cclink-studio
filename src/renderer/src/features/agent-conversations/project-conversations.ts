@@ -4,7 +4,7 @@ import { isHubWorkspace } from '../workspace-open/fixed-spaces-store'
 import { useCommandStore } from '../../stores/command-store'
 import { useToastStore } from '../../components/common/Toast'
 import { useMemo } from 'react'
-import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { sameWorkspaceIdentity, workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
 import { conversationWorkspaceKey } from './conversation-workspace-state'
@@ -19,6 +19,8 @@ export function belongsToProject(
 ) {
   return (
     conversationWorkspaceKey(conversation) === workspaceRefKey(workspace) &&
+    (!conversation.runtime.workspaceRef ||
+      sameWorkspaceIdentity(conversation.runtime.workspaceRef, workspace)) &&
     (conversation.hubSource ?? undefined) === source
   )
 }

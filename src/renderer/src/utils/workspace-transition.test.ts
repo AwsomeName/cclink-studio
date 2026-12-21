@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import { localWorkspaceRef, remoteWorkspaceRef } from '../../../shared/workspace-ref'
+import { createConversationRuntimeForWorkspace } from '../features/agent-conversations/view-model'
+import { useWorkbenchWindowStore } from '../stores/workbench-window-store'
 import { useAgentStore } from '../stores/agent-store'
 import { useBrowserStore } from '../stores/browser-store'
 import { useBrowserTaskStore } from '../stores/browser-task-store'
@@ -32,7 +34,7 @@ function snapshot(
   return {
     version: 1,
     workspaceId: workspaceKey ?? 'global',
-    ownerKey: null,
+    ownerKey: 'local:owner-1',
     workspaceKey,
     workspacePath: workspaceKey,
     sections,
@@ -125,6 +127,79 @@ afterEach(() => {
 })
 
 describe('workspace-transition', () => {
+  it('rejects a stale owner and a foreign detached Tab before main can activate', async () => {
+    const b = localWorkspaceRef('/workspace/b')
+    const transition = await prepareWorkspaceRuntimeTransition(b)
+    setWorkspaceStateOwnerKey('other')
+    await expect(applyWorkspaceRuntimeTransition(transition)).rejects.toThrow('所有者')
+    setWorkspaceStateOwnerKey('local:owner-1')
+    const next = await prepareWorkspaceRuntimeTransition(b)
+    next.snapshot!.sections.tabs = { tabs: [{ id: 'browser-a', type: 'browser', workspaceRef: b }] }
+    useWorkbenchWindowStore.setState({
+      placements: {
+        'browser-a': {
+          tabId: 'browser-a',
+          generation: 1,
+          workspaceKey: '/workspace/a',
+          state: 'attached',
+          windowId: 'aux',
+          active: true,
+        },
+      },
+    })
+    try {
+      await expect(applyWorkspaceRuntimeTransition(next)).rejects.toThrow('窗口')
+      expect(window.cclinkStudio.workspaceState.setActiveLocalWorkspace).not.toHaveBeenCalled()
+    } finally {
+      useWorkbenchWindowStore.setState({ placements: {} })
+    }
+  })
+
+  it('refuses to overwrite a live conversation before activating a conflicting snapshot', async () => {
+    const a = localWorkspaceRef('/workspace/a'),
+      b = localWorkspaceRef('/workspace/b')
+    const id = useAgentStore
+      .getState()
+      .createConversation({ id: 'collision', runtime: createConversationRuntimeForWorkspace(a) })
+    const transition = await prepareWorkspaceRuntimeTransition(b)
+    const sections = transition.snapshot!.sections
+    sections.agentConversations = {
+      conversations: { [id]: { id, runtime: createConversationRuntimeForWorkspace(b) } },
+      conversationOrder: [id],
+      activeConversationId: id,
+    }
+    await expect(applyWorkspaceRuntimeTransition(transition)).rejects.toThrow('冲突')
+    expect(window.cclinkStudio.workspaceState.setActiveLocalWorkspace).not.toHaveBeenCalled()
+    expect(useAgentStore.getState().conversations[id]?.runtime.workspaceRef).toEqual(a)
+    expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(a)
+  })
+
+  it('reserves incoming conversation ids until the commit settles', async () => {
+    const ref = localWorkspaceRef('/workspace/b')
+    const transition = await prepareWorkspaceRuntimeTransition(ref)
+    const id = 'pending'
+    transition.snapshot!.sections.agentConversations = {
+      conversations: { [id]: { id, runtime: createConversationRuntimeForWorkspace(ref) } },
+      conversationOrder: [id],
+      activeConversationId: id,
+    }
+    const activate = vi.mocked(window.cclinkStudio.workspaceState.setActiveLocalWorkspace)
+    const during = vi.fn()
+    activate.mockImplementationOnce(async () => {
+      try {
+        useAgentStore.getState().createConversation({ id })
+      } catch (error) {
+        during(error)
+      }
+      return { success: false, error: 'cancelled' }
+    })
+    await expect(applyWorkspaceRuntimeTransition(transition)).resolves.toBe(false)
+    expect(during).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining('正在恢复') }),
+    )
+    expect(useAgentStore.getState().createConversation({ id })).toBe(id)
+  })
+
   it('can switch away during a stalled layout save without writing unchanged drafts', async () => {
     let release!: () => void
     const stalled = new Promise<void>((resolve) => {
@@ -178,6 +253,9 @@ describe('workspace-transition', () => {
   })
 
   it('keeps edits when reopening the current workspace while it is being activated', async () => {
+    vi.mocked(window.cclinkStudio.workspaceState.get).mockResolvedValueOnce(
+      snapshot('/workspace/a', {}),
+    )
     const transition = await prepareWorkspaceRuntimeTransition(localWorkspaceRef('/workspace/a'))
     useEditorStore.getState().initVirtualFile('virtual:note', 'late')
     await applyWorkspaceRuntimeTransition(transition)
@@ -260,6 +338,10 @@ describe('workspace-transition', () => {
 
     setSection.mockClear()
     await applyWorkspaceRuntimeTransition(transition)
+    const request = vi
+      .mocked(window.cclinkStudio.workspaceState.setActiveLocalWorkspace)
+      .mock.calls.at(-1)?.[2]
+    expect(Object.keys(request!.expected).sort()).toEqual(['generation', 'ref'])
 
     expect(getWorkspaceStateKey()).toBe('/workspace/b')
     expect(useWorkspaceStore.getState().activeWorkspaceRef).toEqual(

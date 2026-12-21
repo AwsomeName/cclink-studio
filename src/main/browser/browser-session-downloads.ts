@@ -49,7 +49,7 @@ export class BrowserSessionDownloads {
           trigger: task ? 'agent' : 'user',
           taskRunId: task?.id,
           tabId: owner.tabId,
-          workspaceKey: task?.correlation?.workspaceKey ?? owner.workspaceKey,
+          workspaceKey: task ? (task.correlation?.workspaceKey ?? null) : owner.workspaceKey,
           sourceUrl: url,
           suggestedFilename: filename,
         })

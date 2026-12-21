@@ -9,7 +9,12 @@ import {
   classifyContextActionCommandFailure,
   useContextActionDiagnosticsStore,
 } from '../features/context-actions/context-action-diagnostics'
-import { useWorkspaceStore } from './workspace-store'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+  type WorkspaceTarget,
+  useWorkspaceStore,
+} from './workspace-store'
 import type { CommandShortcutPolicy } from '@shared/keybindings'
 
 export type CommandRisk =
@@ -56,6 +61,7 @@ interface CommandState {
   commands: Command[]
   /** Command Palette 是否打开 */
   paletteOpen: boolean
+  paletteTarget?: WorkspaceTarget
   /** 当前搜索关键词 */
   query: string
   /** 最近执行命令 ID（最近在前） */
@@ -133,10 +139,11 @@ export const useCommandStore = create<CommandState>((set, get) => ({
   togglePalette: () =>
     set((state) => ({
       paletteOpen: !state.paletteOpen,
+      paletteTarget: state.paletteOpen ? undefined : captureActiveWorkspaceTarget(),
       query: '',
     })),
 
-  closePalette: () => set({ paletteOpen: false, query: '' }),
+  closePalette: () => set({ paletteOpen: false, paletteTarget: undefined, query: '' }),
 
   setQuery: (query) => set({ query }),
 
@@ -205,6 +212,7 @@ export const useCommandStore = create<CommandState>((set, get) => ({
     const workspace = useWorkspaceStore.getState()
     if (
       workspace.committing ||
+      (context.workspaceTarget && !isWorkspaceTargetCurrent(context.workspaceTarget)) ||
       (context.generation !== undefined && context.generation !== workspace.generation)
     )
       return fail({ ok: false, reason: 'stale-target', message: '工作空间已变化，请重新确认操作' })

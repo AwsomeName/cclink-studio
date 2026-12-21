@@ -6,6 +6,7 @@ import {
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFsStore } from '../../stores/fs-store'
 import {
+  captureProjectOpening,
   getProjectCloseSuccessor,
   projectStripEntries,
   useOpenProjectsStore,
@@ -20,7 +21,8 @@ export async function closeProjectView(ref: LocalWorkspaceRef | RemoteWorkspaceR
   const entries = projectStripEntries(projects, useFixedSpacesStore.getState().spaces)
   const key = workspaceRefKey(ref)!
   const keys = entries.map((item) => workspaceRefKey(item)!)
-  if (!keys.includes(key)) return
+  const stillOpen = captureProjectOpening(key)
+  if (!keys.includes(key) || !stillOpen()) return
   const active = () => useWorkspaceStore.getState().activeWorkspaceRef
   if (workspaceRefKey(active()) === key) {
     const nextKey = getProjectCloseSuccessor(keys, key)
@@ -39,7 +41,7 @@ export async function closeProjectView(ref: LocalWorkspaceRef | RemoteWorkspaceR
       }
     }
   }
-  if (workspaceRefKey(active()) === key) return
+  if (!stillOpen() || workspaceRefKey(active()) === key) return
   if (ref.kind === 'local') projects.removeProject(ref.path)
   else projects.removeRemoteProject(ref)
 }

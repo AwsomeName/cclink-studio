@@ -1,3 +1,4 @@
+import { sessionKey, matchesSession, scopedSessionId } from './codexhost-session-key'
 import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -86,15 +87,26 @@ export class CodexHostSessionStore {
         (session) =>
           session.machineId === machineId &&
           session.workspacePath === workspacePath &&
-          !this.loadNotes()[session.id]?.hidden,
+          !this.isHidden(sessionKey(session)),
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map((session) => this.withNotes(session))
   }
 
   get(id: string): CodexHostSessionSummary | null {
-    const session = this.load().sessions.find((item) => item.id === id)
-    return session ? this.withNotes(session) : null
+    const found = this.matches(id)
+    return found.length === 1 ? this.withNotes(found[0]!) : null
+  }
+
+  matches(id: string) {
+    return this.load().sessions.filter((item) => matchesSession(item, id))
+  }
+
+  private noteKey(id: string) {
+    if (scopedSessionId(id)) return id
+    const rows = this.matches(id)
+    if (rows.length > 1) throw Error('会话编号对应多个项目，请重新选择会话')
+    return rows.length ? sessionKey(rows[0]!) : id
   }
 
   machineOf(threadId: string): string | null {
@@ -103,7 +115,8 @@ export class CodexHostSessionStore {
 
   upsert(session: CodexHostSessionSummary): void {
     const file = this.load()
-    const others = file.sessions.filter((entry) => entry.id !== session.id)
+    this.loadNotes()
+    const others = file.sessions.filter((entry) => sessionKey(entry) !== sessionKey(session))
     // Oldest entries go first when the index is full; their Threads stay on that computer.
     const sessions = [...others, sessionSchema.strip().parse(session)]
       .sort((a, b) => b.updatedAt - a.updatedAt)
@@ -112,10 +125,10 @@ export class CodexHostSessionStore {
   }
 
   /**
-   * How the user organised one Thread in Studio. Keyed by Thread id alone, so it does not matter
-   * whether the Thread is in the index; `hidden` keeps it out of the list.
+   * Notes also cover external Threads, never inferred from the selected machine.
    */
   annotate(id: string, change: SessionNotes[string]): void {
+    id = this.noteKey(id)
     const notes = this.loadNotes()
     this.saveNotes({ ...notes, [id]: { ...notes[id], ...change } })
   }
@@ -123,18 +136,21 @@ export class CodexHostSessionStore {
   /** The Thread itself is gone: drop its index entry and its notes. */
   forget(id: string): void {
     const file = this.load()
-    this.save({ ...file, sessions: file.sessions.filter((session) => session.id !== id) })
+    this.loadNotes()
+    id = this.noteKey(id)
+    this.save({ ...file, sessions: file.sessions.filter((session) => sessionKey(session) !== id) })
     this.dropNotes([id])
   }
 
   touch(id: string): void {
-    const session = this.load().sessions.find((item) => item.id === id)
+    const session = this.matches(this.noteKey(id))[0]
     if (session) this.upsert({ ...session, updatedAt: Date.now() })
   }
 
   /** After the machine was removed from 设置 → 远程设备与主机: forget its sessions and chat switch. */
   forgetMachine(machineId: string, remoteIds: string[] = []): void {
     const file = this.load()
+    this.loadNotes()
     this.save({
       ...file,
       chatEnabled: file.chatEnabled.filter((entry) => entry.machineId !== machineId),
@@ -142,23 +158,21 @@ export class CodexHostSessionStore {
     })
     this.dropNotes([
       ...remoteIds,
-      ...file.sessions
-        .filter((session) => session.machineId === machineId)
-        .map((session) => session.id),
+      ...file.sessions.filter((session) => session.machineId === machineId).map(sessionKey),
     ])
   }
 
   relayOwner(id: string) {
-    return this.loadNotes()[id]?.relayOwner
+    return this.loadNotes()[this.noteKey(id)]?.relayOwner
   }
 
   isHidden(id: string): boolean {
-    return this.loadNotes()[id]?.hidden === true
+    return this.loadNotes()[this.noteKey(id)]?.hidden === true
   }
 
   /** Studio's own title, note and archive mark laid over a session from any source. */
   withNotes(session: CodexHostSessionSummary): CodexHostSessionSummary {
-    const { title, annotation, archivedAt } = this.loadNotes()[session.id] ?? {}
+    const { title, annotation, archivedAt } = this.loadNotes()[sessionKey(session)] ?? {}
     return {
       ...session,
       ...(title ? { title } : {}),
@@ -179,6 +193,28 @@ export class CodexHostSessionStore {
         // Stays unreadable; the sessions themselves are unaffected.
       }
       this.notesCache = {}
+    }
+    // Only migrate legacy notes with one indexed owner. Leave unresolved
+    // notes intact and invisible rather than attributing them to a later host.
+    const notes = { ...this.notesCache }
+    let changed = false
+    for (const [id, note] of Object.entries(notes)) {
+      if (scopedSessionId(id)) continue
+      const matches = this.matches(id)
+      if (matches.length === 1) {
+        const key = sessionKey(matches[0]!)
+        notes[key] ??= note
+      }
+      delete notes[id]
+      changed = true
+    }
+    if (changed) {
+      const backup = this.notesPath + '.v1.bak'
+      writePrivateJson(existsSync(backup) ? backup + '.' + Date.now() : backup, {
+        schemaVersion: 1,
+        notes: this.notesCache,
+      })
+      this.saveNotes(notes)
     }
     return this.notesCache
   }

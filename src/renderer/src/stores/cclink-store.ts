@@ -1,3 +1,4 @@
+import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import {
   cancelImageImport,
   useImageImportJobs,
@@ -109,6 +110,7 @@ function projectSessionList(
   ref: RemoteWorkspaceRef,
   sessions: CclinkRemoteSession[],
 ) {
+  sessions = sessions.filter((item) => sessionMatchesRemoteWorkspace(item, ref))
   const creating = state.remoteMessageQueues[remoteAgentComposerKey(ref, null)]?.dispatchId
   const selectedSessionId = sessions.some(
     (item) => item.id === state.selectedSessionId && item.status !== 'archived',
@@ -352,6 +354,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     set({ loading: true, error: null })
     try {
       const session = await window.cclinkStudio.cclink.createSession({ ref, name })
+      if (!sessionMatchesRemoteWorkspace(session, ref)) throw Error('远程会话来源不匹配')
       const activeRef = get().activeSessionsRef
       if (
         get().session.user?.id === account &&
@@ -626,6 +629,8 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     if (event.type !== 'conversation' || !event.sessionId) return
     set((state) => {
       const sessionId = event.sessionId!
+      if (state.sessions.some((row) => row.id === sessionId && row.serverId !== event.serverId))
+        return state
       const current = state.messages[sessionId] ?? []
       const nextMessages = event.message
         ? event.message.type === 'userQuestion' &&

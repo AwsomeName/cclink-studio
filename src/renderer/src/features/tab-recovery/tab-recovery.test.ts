@@ -245,6 +245,16 @@ describe('批量关闭后的撤销与恢复', () => {
     expect(reopened?.webResourceDraftRef?.draftId).toBe('draft-new')
   })
 
+  it('leaves a closed file available for retry after switching away and back during stat', async () => {
+    await closeTabWithDraftPolicy('doc')
+    const restoring = reopenLastClosedTabs()
+    useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/other' })
+    useWorkspaceStore.getState().commitActiveWorkspace(WORKSPACE)
+    expect((await restoring).restored).toBe(0)
+    expect(useTabStore.getState().tabs.some((t) => t.filePath === '/ws/a.md')).toBe(false)
+    expect((await reopenLastClosedTabs()).restored).toBe(1)
+  })
+
   it('skips files that no longer exist and reports them', async () => {
     await closeTabsWithDraftPolicy(['doc', 'book'], 'close-others')
     existingFiles.clear()

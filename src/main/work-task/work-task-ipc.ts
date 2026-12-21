@@ -87,7 +87,9 @@ export function registerWorkTaskIpc(options: {
         const root = fileService.getCurrentAccessRoot()
         if (!root) throw new Error('短工作必须属于当前本地项目')
         try {
-          return await operation(root)
+          // Pin the authorized root across every await. Browsing another
+          // registered project's tree must never authorize its task bindings.
+          return await binding.withRoot(root, () => operation(root))
         } finally {
           if (changes) notify(root)
         }
@@ -233,7 +235,7 @@ export function registerWorkTaskIpc(options: {
   registerTrustedIpcContract(workTaskIpcContracts.getAffair, guard, (event, input) =>
     inWorkspace(
       event,
-      async (root) => binding.getAffair(await service.read(input.path, root)),
+      async (root) => options.publishing.getAffair(await service.read(input.path, root), root),
       false,
     ),
   )
@@ -246,7 +248,11 @@ export function registerWorkTaskIpc(options: {
   )
   registerTrustedIpcContract(workTaskIpcContracts.bindAffair, guard, (event, input) =>
     inWorkspace(event, async (root) => {
-      await binding.bindAffair(await service.read(input.path, root), root, input.affairId)
+      await options.publishing.bindAffair(
+        await service.read(input.path, root),
+        root,
+        input.affairId,
+      )
       return null
     }),
   )
@@ -267,7 +273,7 @@ export function registerWorkTaskIpc(options: {
     inWorkspace(event, async (root) => {
       // 放弃: close writes and stop the running Agent before the status is written.
       const id = (await service.read(input.path, root)).document?.properties.id
-      if (id && input.to === 'dropped') binding.stopTask(id)
+      if (id && input.to === 'dropped') binding.stopTask(root, input.path, id)
       return service.transition(input.path, root, input.to, input.reason)
     }),
   )

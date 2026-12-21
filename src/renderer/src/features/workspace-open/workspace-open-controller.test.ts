@@ -39,7 +39,7 @@ function snapshot(
   return {
     version: 1,
     workspaceId: workspaceKey,
-    ownerKey: null,
+    ownerKey: 'local:owner',
     workspaceKey,
     workspacePath: null,
     sections,
@@ -498,7 +498,7 @@ describe('workspace-open-controller', () => {
   it('commits a confirmed remote ref without changing the restored tab or current layout', async () => {
     const getSnapshot = window.cclinkStudio.workspaceState.get as ReturnType<typeof vi.fn>
     getSnapshot.mockResolvedValueOnce(
-      snapshot('remote:agent-1:workspace-a', {
+      snapshot('cclink://agent-1/workspace-a', {
         layout: {
           activePanel: 'browser',
           sidebarVisible: false,

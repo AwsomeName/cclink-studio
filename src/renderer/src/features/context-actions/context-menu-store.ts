@@ -1,6 +1,11 @@
 import { create } from 'zustand'
 import { workspaceRefKey } from '@shared/workspace-ref'
-import { useWorkspaceStore } from '../../stores/workspace-store'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+  type WorkspaceTarget,
+  useWorkspaceStore,
+} from '../../stores/workspace-store'
 import type { ContextTarget } from './context-target'
 
 export type ContextMenuCloseReason =
@@ -36,7 +41,7 @@ interface ContextMenuState {
   target: ContextTarget | null
   focusReturn: HTMLElement | null
   browserPreviewDataUrl: string | null
-  generationAtOpen: number
+  workspaceTarget?: WorkspaceTarget
   workspaceKeyAtOpen: string | null
   editingContributionId: string | null
   choosingContributionId: string | null
@@ -60,7 +65,7 @@ export const useContextMenuStore = create<ContextMenuState>((set, get) => ({
   target: null,
   focusReturn: null,
   browserPreviewDataUrl: null,
-  generationAtOpen: 0,
+  workspaceTarget: undefined,
   workspaceKeyAtOpen: null,
   editingContributionId: null,
   choosingContributionId: null,
@@ -76,7 +81,7 @@ export const useContextMenuStore = create<ContextMenuState>((set, get) => ({
       target,
       focusReturn,
       browserPreviewDataUrl,
-      generationAtOpen: useWorkspaceStore.getState().generation,
+      workspaceTarget: captureActiveWorkspaceTarget(),
       workspaceKeyAtOpen: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
       editingContributionId: null,
       choosingContributionId: null,
@@ -84,7 +89,7 @@ export const useContextMenuStore = create<ContextMenuState>((set, get) => ({
     }),
 
   hide: (reason = 'outside') => {
-    const { focusReturn, rowAnchor } = get()
+    const { focusReturn, rowAnchor, workspaceTarget, menuId } = get()
     set({
       open: false,
       rowAnchor: undefined,
@@ -97,7 +102,16 @@ export const useContextMenuStore = create<ContextMenuState>((set, get) => ({
       inputValue: '',
     })
     if (reason !== 'execute' && (!rowAnchor || reason === 'escape') && focusReturn?.isConnected) {
-      requestAnimationFrame(() => focusReturn.focus())
+      requestAnimationFrame(() => {
+        if (
+          !get().open &&
+          get().menuId === menuId &&
+          workspaceTarget &&
+          isWorkspaceTargetCurrent(workspaceTarget) &&
+          focusReturn.isConnected
+        )
+          focusReturn.focus()
+      })
     }
   },
 

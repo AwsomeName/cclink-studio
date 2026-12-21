@@ -1,4 +1,4 @@
-import type { WorkspaceRef } from './workspace-ref'
+import { sameWorkspaceIdentity, type WorkspaceRef } from './workspace-ref'
 
 export interface TerminalExecutionErrorInfo {
   layer: 'execution-backend' | 'permission' | 'workspace' | 'unknown'
@@ -48,8 +48,17 @@ export interface TerminalCodeBlockSource {
   line: number
 }
 
-export function terminalCodeBlockSourceKey(source: TerminalCodeBlockSource): string {
-  return JSON.stringify([source.conversationId, source.messageId, source.contentIndex, source.line])
+export function terminalCodeBlockSourceKey(
+  source: TerminalCodeBlockSource,
+  workspaceKey: string | null,
+): string {
+  return JSON.stringify([
+    workspaceKey,
+    source.conversationId,
+    source.messageId,
+    source.contentIndex,
+    source.line,
+  ])
 }
 
 export type TerminalPermissionDecisionAction = 'allow' | 'confirm' | 'deny'
@@ -62,6 +71,42 @@ export interface TerminalRuntimeRef {
   cwd?: string
   shell?: string
   endpointId?: string
+}
+
+/** All Studio PTYs start at the bound root. Shell navigation never changes this origin. */
+export function terminalRuntimeMatchesWorkspace(runtime: TerminalRuntimeRef): boolean {
+  const ref = runtime.workspaceRef
+  if (ref.kind === 'remote')
+    return (
+      ref.transport === 'cclink' &&
+      runtime.location === 'remote' &&
+      runtime.transport === 'cclink' &&
+      runtime.backend === 'remote-shell' &&
+      runtime.endpointId === ref.endpointId &&
+      (runtime.cwd === undefined || runtime.cwd === ref.path)
+    )
+  return (
+    runtime.location === 'local' &&
+    runtime.transport === 'local' &&
+    runtime.backend === 'local-shell' &&
+    runtime.endpointId === undefined &&
+    (ref.kind === 'local'
+      ? !!ref.path && runtime.cwd === ref.path
+      : ref.kind === 'global' && runtime.cwd === undefined)
+  )
+}
+
+/** Display names may change, but a reused session id cannot change execution target. */
+export function sameTerminalRuntime(a: TerminalRuntimeRef, b: TerminalRuntimeRef) {
+  return (
+    sameWorkspaceIdentity(a.workspaceRef, b.workspaceRef) &&
+    a.location === b.location &&
+    a.transport === b.transport &&
+    a.backend === b.backend &&
+    a.cwd === b.cwd &&
+    a.shell === b.shell &&
+    a.endpointId === b.endpointId
+  )
 }
 
 export interface TerminalPermissionPolicy {

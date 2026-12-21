@@ -1,3 +1,4 @@
+import { captureActiveWorkspaceTarget, isWorkspaceTargetCurrent } from './workspace-store'
 /**
  * 编辑器 Store
  *
@@ -653,19 +654,21 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   saveFile: (requestedPath, options) => {
+    const target = captureActiveWorkspaceTarget()
+    const current = () => isWorkspaceTargetCurrent(target)
     const sessionId = ensureEditorFileSessionId(requestedPath, set, get)
     if (sessionId === undefined) return Promise.resolve('saved')
     const relocationLock = findEditorFileRelocationLock(requestedPath)
     if (relocationLock) {
       return relocationLock.completion.then(() => {
         const located = findEditorFileSession(get().files, sessionId)
-        if (!located) return 'moved'
+        if (!current() || !located) return 'moved'
         return get().saveFile(located[0], options)
       })
     }
     return serializeFileSave(requestedPath, async () => {
       const located = findEditorFileSession(get().files, sessionId)
-      if (!located) return 'moved'
+      if (!current() || !located) return 'moved'
       const [filePath] = located
       set((state) => ({
         files: {
@@ -677,7 +680,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         const guardResult = runEditorSaveGuard(filePath)
         if (guardResult) await guardResult
         const guarded = findEditorFileSession(get().files, sessionId)
-        if (!guarded) return 'moved'
+        if (!current() || !guarded) return 'moved'
         const [guardedPath, file] = guarded
         if (guardedPath !== filePath) return 'moved'
         if (
@@ -704,7 +707,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
             force: options?.force,
           })
           const completed = findEditorFileSession(get().files, sessionId)
-          if (!completed || completed[0] !== filePath) return 'moved'
+          if (!current() || !completed || completed[0] !== filePath) return 'moved'
           if (result.status === 'conflict') {
             set((state) => {
               const latest = state.files[filePath]
@@ -759,7 +762,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
         await fsApi.writeFile(filePath, file.currentContent)
         const completed = findEditorFileSession(get().files, sessionId)
-        if (!completed || completed[0] !== filePath) return 'moved'
+        if (!current() || !completed || completed[0] !== filePath) return 'moved'
         set((state) => {
           const latest = state.files[filePath]
           if (latest?.sessionId !== sessionId) return state

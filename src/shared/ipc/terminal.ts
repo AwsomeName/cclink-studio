@@ -253,12 +253,15 @@ export const terminalIpc = {
   >('terminal:recordLifecycleEvent'),
   submitCommand: defineIpcCall<[input: TerminalSubmitCommandInput], TerminalSubmitCommandResult>(
     'terminal:submitCommand',
+    'workspace',
   ),
   startPty: defineIpcCall<[input: TerminalPtyStartInput], TerminalPtyStartResult>(
     'terminal:startPty',
+    'workspace',
   ),
   writePty: defineIpcCall<[input: TerminalPtyWriteInput], TerminalOperationResult>(
     'terminal:writePty',
+    'session',
   ),
   resizePty: defineIpcCall<[input: TerminalPtyResizeInput], TerminalOperationResult>(
     'terminal:resizePty',
