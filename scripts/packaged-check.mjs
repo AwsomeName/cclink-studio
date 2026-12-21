@@ -9,7 +9,7 @@ import { join } from 'node:path'
 export async function checkPackage(executable, evidence, model) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'cclink-package-')))
   const profile = join(root, 'profile')
-  const home = join(profile, 'home')
+  const home = join(root, 'home')
   console.log('Temporary packaged check:', root)
   let child, log, timer
   try {

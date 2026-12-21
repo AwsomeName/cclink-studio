@@ -18,7 +18,8 @@ export function preparePackagedCheck(
   assert.match(basename(root), /^cclink-package-[a-zA-Z0-9]{6}$/)
   const profile = join(root, 'profile')
   assert.equal(env.CCLINK_STUDIO_TEST_USER_DATA_PATH, profile)
-  const home = join(profile, 'home')
+  // The workbench must be able to browse the temporary home, but never its userData.
+  const home = join(root, 'home')
   assert.equal(env.HOME, home)
   assert.equal(env.USERPROFILE, home)
   assert.equal(env.CFFIXED_USER_HOME, home)
