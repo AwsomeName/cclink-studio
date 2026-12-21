@@ -127,7 +127,8 @@ async function openBrowserTab(
   const current = () =>
     workspaceRefKey(currentTabWorkspace()) === workspaceRefKey(workspaceRef) &&
     useTabStore.getState().tabScope === scope &&
-    (options.sourceTabId === undefined || useTabStore.getState().activeTabId === options.sourceTabId)
+    (options.sourceTabId === undefined ||
+      useTabStore.getState().activeTabId === options.sourceTabId)
   const stale = { tabId: '', saveable: false, error: '来源项目已切换' }
   if (!current()) return stale
   const initialUrl = options.initialUrl ?? EMPTY_BROWSER_TAB_URL

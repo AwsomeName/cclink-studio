@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import { rmSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { seedWorkspaceProfile } from './smoke-workspace-profile.mjs'
 import { createViewSmokeRuntime } from './smoke-view-driver.mjs'
 
-const { launch, stop } = createViewSmokeRuntime(import.meta.url)
+const { launch, stop, home, runDir } = createViewSmokeRuntime(import.meta.url)
 const packageMetadata = JSON.parse(
   await readFile(new URL('../package.json', import.meta.url), 'utf8'),
 )
@@ -39,6 +41,11 @@ async function runCheck(name, fn) {
 async function main() {
   startedBySmoke = true
 
+  const profile = join(runDir, 'user-data')
+  const terminalRoot = join(home, 'terminal-project')
+  await mkdir(profile, { recursive: true })
+  await mkdir(terminalRoot, { recursive: true })
+  await seedWorkspaceProfile(profile, terminalRoot)
   const browser = await launch()
   const page = browser.page
   const rendererDiagnostics = []
@@ -237,14 +244,16 @@ async function main() {
   })
 
   await runCheck('terminal PTY can start and stop locally', async () => {
-    const result = await page.evaluate(async () => {
+    const result = await page.evaluate(async (path) => {
+      const activation = await window.cclinkStudio.workspaceState.setActiveLocalWorkspace(path)
+      if (!activation.success) throw new Error(activation.error || 'terminal project activation failed')
       const sessionId = `smoke-terminal-${Date.now()}`
       const runtime = {
         location: 'local',
         transport: 'local',
         backend: 'local-shell',
-        workspaceRef: { kind: 'local', path: '/tmp' },
-        cwd: '/tmp',
+        workspaceRef: { kind: 'local', path },
+        cwd: path,
       }
       const events = []
       const off = window.cclinkStudio.terminal.onExecutionEvent((event) => {
@@ -284,14 +293,14 @@ async function main() {
       const terminated = await window.cclinkStudio.terminal.terminatePty(sessionId)
       off()
       return { started, terminated, events }
-    })
+    }, terminalRoot)
     assert(result.started.success, result.started.error || 'terminal failed to start')
     const output = result.events
       .filter((event) => event.kind === 'output')
       .map((event) => event.data)
       .join('')
     assert(output.includes('cclink-studio-smoke'), 'terminal output marker was not observed')
-    assert(output.includes('/tmp'), `terminal did not execute in /tmp: ${output}`)
+    assert(output.includes(terminalRoot), `terminal did not execute in ${terminalRoot}: ${output}`)
     return `pid=${result.started.processId ?? 'unknown'}`
   })
 

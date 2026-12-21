@@ -576,13 +576,18 @@ async function main() {
       JSON.stringify(labels) ===
         JSON.stringify([
           '项目首页',
-          '应用',
-          '后台',
+          '文件',
           '进度',
+          '刷新',
+          '同步',
+          '设置',
           '交办',
           'Bot',
-          '文件',
+          '会话',
+          '终端',
           '浏览器',
+          '应用',
+          '后台',
           '写作',
           '文章发布',
           '视频创作',
@@ -1777,11 +1782,11 @@ async function main() {
         const { useCclinkStore } = await import('/src/stores/cclink-store.ts')
         const { useWorkspaceStore } = await import('/src/stores/workspace-store.ts')
         useCclinkStore.setState({ sessions: [], messages: {}, selectedSessionId: null })
-        const state = useWorkspaceStore.getState()
-        useWorkspaceStore.setState({
-          activeWorkspaceRef: snapshot.ref,
-          generation: Math.max(state.generation + 1, snapshot.generation + 1),
-        })
+        // This panel fixture only changed the renderer. Restore the real activation receipt.
+        const { ref, generation } = await window.cclinkStudio.workspaceState.getActivation()
+        if (generation !== snapshot.generation)
+          throw new Error('Agent panel fixture changed the main workspace activation')
+        useWorkspaceStore.setState({ activeWorkspaceRef: ref, generation })
       }, originalWorkspace)
     }
   })

@@ -125,7 +125,7 @@ export class FrontendRuntime {
   private sites = new Map<string, { server: ManagedSite; keepAlive: boolean }>()
   private closing = new Map<string, Promise<void>>()
   // Diagnostics only. Readiness and access always come from the verified live instance.
-  private serviceEvents: {
+  private managedServiceEvents: {
     root: string
     id: string
     revision: string
@@ -133,8 +133,8 @@ export class FrontendRuntime {
     message: string
   }[] = []
   private recordService(root: string, id: string, revision: string, message: string) {
-    this.serviceEvents.unshift({ root, id, revision, at: Date.now(), message })
-    if (this.serviceEvents.length > 60) this.serviceEvents.pop()
+    this.managedServiceEvents.unshift({ root, id, revision, at: Date.now(), message })
+    if (this.managedServiceEvents.length > 60) this.managedServiceEvents.pop()
   }
   private get server() {
     const root = this.spaces.getActiveLocalWorkspace().workspacePath
@@ -252,7 +252,8 @@ export class FrontendRuntime {
   }
   leave(previous: string | null, closed: boolean) {
     this.epoch++
-    if (closed) this.serviceEvents = this.serviceEvents.filter((e) => e.root !== previous)
+    if (closed)
+      this.managedServiceEvents = this.managedServiceEvents.filter((e) => e.root !== previous)
     if (previous) this.tasks.leave(previous, closed ? 'close' : 'switch')
     for (const m of this.mounts.values()) this.release(m)
     if (!previous) return
@@ -483,7 +484,7 @@ export class FrontendRuntime {
               if (server?.ready) await server.check()
               managed = {
                 version: signed.declaration.release.slice('managed-local-v'.length),
-                events: this.serviceEvents
+                events: this.managedServiceEvents
                   .filter((e) => e.root === root && e.id === identity && e.revision === revision)
                   .slice(0, 10)
                   .map(({ at, message }) => ({ at, message })),
