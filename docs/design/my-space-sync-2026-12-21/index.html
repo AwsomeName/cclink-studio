@@ -1,0 +1,1624 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>我的空间 · 同步 | CCLink Studio 交互原型</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #1e1e1e;
+      --panel: #252526;
+      --faint: #9b9fa5;
+      --ink: #ededee;
+      --line: #38383a;
+      --blue: #6ab9fc;
+      --green: #65d7a0;
+      --amber: #f3bc69;
+      --red: #fe9188;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font:
+        13px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+      display: grid;
+      grid-template-rows: 49px minmax(0, 1fr) 25px auto;
+      height: 100dvh;
+    }
+    button,
+    input,
+    textarea,
+    select {
+      color: inherit;
+      font: inherit;
+    }
+    button,
+    select,
+    summary {
+      cursor: pointer;
+    }
+    button {
+      display: inline-flex;
+      gap: 7px;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+      background: none;
+      border: 0;
+      padding: 5px 9px;
+      border-radius: 5px;
+    }
+    button:hover,
+    summary:hover {
+      background: #ffffff0d;
+    }
+    button:disabled {
+      opacity: 0.58;
+      cursor: default;
+    }
+    :focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      vertical-align: middle;
+      flex: none;
+    }
+    header,
+    footer,
+    .bar,
+    .flex,
+    .tabs,
+    .cluster,
+    .sideTitle,
+    .item,
+    .record,
+    .demo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header,
+    .tabs,
+    footer {
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    header {
+      padding: 0 14px;
+      background: #191c20;
+      gap: 18px;
+      color: #aaaeb3;
+      border-bottom: 1px solid #141414;
+    }
+    .cluster {
+      background: #131518;
+      padding: 3px;
+      border-radius: 8px;
+      gap: 9px;
+      padding-right: 11px;
+    }
+    .cluster b,
+    .tabs b {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      background: #383b3f;
+      color: #f7f7f7;
+      border-radius: 5px;
+      padding: 4px 9px;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .shell {
+      display: grid;
+      grid-template-columns: 254px minmax(0, 1fr);
+      min-height: 0;
+    }
+    aside {
+      background: #242425;
+      color: #a2a2a5;
+      padding: 7px 5px;
+      overflow: auto;
+      scrollbar-width: none;
+      border-right: 1px solid #2e2e2e;
+    }
+    nav {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 5px 1px;
+    }
+    nav span,
+    nav button {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      font-size: 12px;
+      padding: 4px 0;
+      position: relative;
+    }
+    nav button {
+      background: #23333e;
+      color: white;
+    }
+    nav button:before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 10px;
+      width: 3px;
+      height: 21px;
+      background: #0097eb;
+    }
+    nav button i {
+      width: 7px;
+      height: 7px;
+      position: absolute;
+      top: 3px;
+      right: 6px;
+      border-radius: 50%;
+      background: var(--amber);
+    }
+    .sideTitle {
+      color: #ccc;
+      border-top: 1px solid #3c3c3d;
+      padding: 7px 6px;
+      gap: 6px;
+    }
+    .cal {
+      margin: 0 6px;
+      border-top: 1px solid #3c3c3d;
+      padding: 12px 5px;
+      color: #d1d1d3;
+      text-align: center;
+    }
+    .days {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      row-gap: 5px;
+      justify-items: center;
+      margin-top: 8px;
+    }
+    .days span {
+      width: 26px;
+      height: 26px;
+      line-height: 26px;
+      position: relative;
+      font-size: 12px;
+    }
+    .days span.dot:after {
+      content: '';
+      position: absolute;
+      bottom: 0;
+      left: 11px;
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: #459dee;
+    }
+    .days .today {
+      background: #076eb3;
+      border-radius: 6px;
+      color: white;
+    }
+    .work {
+      min-height: 0;
+      overflow: hidden;
+      display: grid;
+      grid-template-rows: 37px minmax(0, 1fr);
+      min-width: 0;
+    }
+    .tabs {
+      background: #2b2b2c;
+      color: #acacac;
+      gap: 16px;
+    }
+    .tabs b {
+      height: 100%;
+      border-radius: 0;
+      background: var(--bg);
+      color: #27a3f9;
+      border-top: 2px solid #009dff;
+      padding: 0 14px;
+    }
+    main {
+      min-height: 0;
+      overflow: auto;
+      container-type: inline-size;
+      scrollbar-width: thin;
+    }
+    article {
+      max-width: 816px;
+      margin: 0 auto;
+      padding: clamp(20px, 5cqw, 48px) clamp(16px, 5.8cqw, 56px) 40px;
+      overflow-wrap: anywhere;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 23px;
+      letter-spacing: 0.025em;
+      font-weight: 600;
+      margin-bottom: 21px;
+    }
+    h2 {
+      font-size: 16px;
+      font-weight: 600;
+    }
+    h3 {
+      font-size: 14px;
+      font-weight: 550;
+    }
+    p,
+    small,
+    .muted,
+    time {
+      color: var(--faint);
+    }
+    small {
+      font-size: 12px;
+    }
+    .bar {
+      justify-content: space-between;
+    }
+    .primary {
+      background: #0878c9;
+      border: 1px solid #2492df;
+      color: white;
+      padding: 6px 14px;
+      font-weight: 500;
+    }
+    .primary:hover {
+      background: #1689dc;
+    }
+    .secondary {
+      border: 1px solid #4b4c50;
+      background: #323234;
+      padding: 6px 13px;
+    }
+    .link {
+      color: var(--blue);
+      padding: 4px 6px;
+    }
+    .panel {
+      border: 1px solid #3b3b3d;
+      background: #242425;
+      border-radius: 10px;
+    }
+    .hero {
+      display: flex;
+      align-items: center;
+      gap: 15px;
+      padding: 22px 21px;
+    }
+    .hero h2 {
+      font-size: 20px;
+      line-height: 1.4;
+      margin-bottom: 4px;
+    }
+    .hero p {
+      color: #b4b5b8;
+    }
+    .seal {
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      background: color-mix(in srgb, currentColor 11%, transparent);
+      display: grid;
+      place-items: center;
+      flex: none;
+    }
+    .seal svg {
+      height: 27px;
+      width: 27px;
+    }
+    .footnote {
+      border-top: 1px solid var(--line);
+      padding: 11px 20px;
+      color: #b3b4b7;
+      display: flex;
+      align-items: baseline;
+      gap: 9px;
+      font-size: 12.5px;
+    }
+    .footnote svg {
+      align-self: flex-start;
+      margin-top: 2px;
+      width: 15px;
+      height: 15px;
+    }
+    .facts {
+      margin: 18px 0 31px;
+    }
+    .item {
+      gap: 11px;
+      min-height: 57px;
+      border-bottom: 1px solid var(--line);
+      padding: 10px 1px;
+    }
+    .item > svg {
+      color: #aeafb4;
+    }
+    .item b {
+      font-weight: 500;
+      width: 78px;
+      flex-shrink: 0;
+    }
+    .item .grow {
+      color: #c3c5c9;
+    }
+    .inset {
+      background: #252527;
+      border-bottom: 1px solid var(--line);
+      padding: 16px 20px;
+    }
+    .inset p + h3 {
+      margin-top: 12px;
+    }
+    .inset p {
+      margin-top: 4px;
+      color: #bbbcc1;
+    }
+    .record {
+      min-height: 45px;
+      gap: 12px;
+      border-bottom: 1px solid #303032;
+      color: #cfcfd2;
+    }
+    .record time {
+      flex-shrink: 0;
+      width: 72px;
+      font-size: 12px;
+    }
+    .record .result {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: #c7cbce;
+    }
+    .record .result svg {
+      width: 15px;
+      height: 15px;
+    }
+    .record .grow {
+      text-align: right;
+      color: #afb0b5;
+      font-size: 12px;
+    }
+    .records {
+      margin-top: 8px;
+    }
+    footer {
+      position: relative;
+      z-index: 1;
+      background: #222223;
+      color: #bbbcc0;
+      border-top: 1px solid #383839;
+      font-size: 12px;
+      padding: 0 12px;
+    }
+    footer svg {
+      width: 14px;
+      height: 14px;
+    }
+    .demo {
+      justify-content: center;
+      flex-wrap: wrap;
+      padding: 9px;
+      background: #141517;
+      border-top: 1px solid #323438;
+      color: #adadb2;
+      font-size: 12px;
+    }
+    .demo button {
+      padding: 3px 7px;
+    }
+    .demo button[aria-pressed='true'] {
+      color: #9dd1ff;
+      background: #1e3951;
+    }
+    .demo strong {
+      font-weight: 500;
+      color: #e0e1e3;
+    }
+    dialog {
+      width: min(460px, 94vw);
+      border: 1px solid #48494b;
+      background: #262628;
+      padding: 22px;
+      border-radius: 10px;
+      box-shadow: 0 16px 70px #0009;
+      color: var(--ink);
+      overflow-wrap: anywhere;
+    }
+    dialog::backdrop {
+      background: #0008;
+    }
+    dialog p,
+    .form p {
+      margin: 9px 0;
+      color: #b9babe;
+    }
+    dialog h2 {
+      font-size: 18px;
+    }
+    label {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin: 11px 0;
+    }
+    input:not([type='radio']),
+    textarea,
+    select {
+      background: #19191b;
+      border: 1px solid #535458;
+      border-radius: 5px;
+      width: 100%;
+      padding: 8px 9px;
+    }
+    input[type='radio'] {
+      accent-color: #1596f0;
+    }
+    textarea {
+      resize: vertical;
+    }
+    .actions {
+      justify-content: flex-end;
+      margin-top: 18px;
+      flex-wrap: wrap;
+    }
+    .form {
+      padding: 17px 20px;
+      border-top: 1px solid var(--line);
+    }
+    .form .versions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin: 12px 0;
+    }
+    .versions div {
+      padding: 12px;
+      background: #1b1c1e;
+      border-radius: 5px;
+    }
+    .versions small {
+      display: block;
+      margin-bottom: 5px;
+    }
+    summary {
+      color: var(--blue);
+      padding: 5px 0;
+    }
+    .error {
+      color: var(--red);
+    }
+    @media (max-width: 810px) {
+      .shell {
+        grid-template-columns: 1fr;
+      }
+      aside,
+      .optional {
+        display: none;
+      }
+      header {
+        gap: 10px;
+      }
+      .demo {
+        gap: 4px;
+      }
+      .demo strong {
+        font-size: 11px;
+      }
+    }
+    @container (max-width:570px) {
+      .hero {
+        flex-wrap: wrap;
+        gap: 10px;
+        padding: 16px;
+      }
+      .seal {
+        width: 38px;
+        height: 38px;
+      }
+      .hero h2 {
+        font-size: 18px;
+      }
+      .hero button {
+        margin-left: 48px;
+      }
+      .hero .grow {
+        flex-basis: calc(100% - 50px);
+      }
+      .footnote {
+        padding: 10px 16px;
+      }
+      .item {
+        display: grid;
+        grid-template-columns: 17px 1fr auto;
+        gap: 4px 8px;
+      }
+      .item .grow {
+        grid-column: 2/4;
+        grid-row: 2;
+      }
+      .item button {
+        grid-column: 3;
+        grid-row: 1;
+      }
+      .record {
+        gap: 6px;
+        flex-wrap: wrap;
+        padding: 8px 0;
+      }
+      .record time {
+        width: auto;
+      }
+      .record .grow {
+        flex-basis: 100%;
+        order: 4;
+        text-align: left;
+        padding-left: 21px;
+      }
+      .record .result {
+        margin-left: auto;
+      }
+      .form .versions {
+        grid-template-columns: 1fr;
+      }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .spin svg {
+        animation: turn 1.5s linear infinite;
+      }
+      @keyframes turn {
+        to {
+          transform: rotate(1turn);
+        }
+      }
+    }
+  </style>
+  <body>
+    <!-- 内联 SVG 图标集（取自 Icons.tsx 与 activity-bar-icons.tsx，零外部引用、零 emoji） -->
+    <svg style="display: none" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="i-panel-left" viewBox="0 0 16 16">
+        <rect
+          x="2.5"
+          y="3"
+          width="11"
+          height="10"
+          rx="1.4"
+          stroke="currentColor"
+          stroke-width="1.2"
+          fill="none"
+        />
+        <path d="M6 3v10" stroke="currentColor" stroke-width="1.2" fill="none" />
+      </symbol>
+      <symbol id="i-panel-right" viewBox="0 0 16 16">
+        <rect
+          x="2.5"
+          y="3"
+          width="11"
+          height="10"
+          rx="1.4"
+          stroke="currentColor"
+          stroke-width="1.2"
+          fill="none"
+        />
+        <path d="M10 3v10" stroke="currentColor" stroke-width="1.2" fill="none" />
+      </symbol>
+      <symbol id="i-home" viewBox="0 0 16 16">
+        <path
+          d="M1.8 7 8 2l6.2 5M3.5 6v7.5h9V6"
+          stroke="currentColor"
+          stroke-width="1.35"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-building" viewBox="0 0 16 16">
+        <path
+          d="M3.5 14V2.5h9V14M2 14h12M6 5h1M9 5h1M6 7.5h1M9 7.5h1M7 14v-3h2v3"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 16 16">
+        <path
+          d="M8 3v10M3 8h10"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-chev-down" viewBox="0 0 16 16">
+        <path
+          d="M3.5 6 8 10.5 12.5 6"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-chev-left" viewBox="0 0 16 16">
+        <path
+          d="M10 3.5 5.5 8l4.5 4.5"
+          stroke="currentColor"
+          stroke-width="1.35"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-studio-settings" viewBox="0 0 16 16">
+        <path
+          d="M2 3.5H8.5M11.5 3.5H14M2 8H4.5M7.5 8H14M2 12.5H8.5M11.5 12.5H14"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          fill="none"
+        />
+        <circle cx="10" cy="3.5" r="1.4" stroke="currentColor" stroke-width="1.2" fill="none" />
+        <circle cx="6" cy="8" r="1.4" stroke="currentColor" stroke-width="1.2" fill="none" />
+        <circle cx="10" cy="12.5" r="1.4" stroke="currentColor" stroke-width="1.2" fill="none" />
+      </symbol>
+      <symbol id="i-list" viewBox="0 0 16 16">
+        <path
+          d="M5.5 4h8M5.5 8h8M5.5 12h8M2.2 4h.4M2.2 8h.4M2.2 12h.4"
+          stroke="currentColor"
+          stroke-width="1.35"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-new-chat" viewBox="0 0 16 16">
+        <path
+          d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM6 7h4M8 5v4"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-today" viewBox="0 0 24 24">
+        <g
+          stroke="currentColor"
+          stroke-width="1.65"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        >
+          <rect x="3" y="4" width="7" height="6" rx="1.4" />
+          <rect x="14" y="4" width="7" height="6" rx="1.4" />
+          <rect x="3" y="14" width="7" height="6" rx="1.4" />
+          <rect x="14" y="14" width="7" height="6" rx="1.4" />
+        </g>
+      </symbol>
+      <symbol id="i-pencil" viewBox="0 0 16 16">
+        <path
+          d="m3 10 7.8-7.8 2.1 2.1L5 12l-3 .7z"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-news" viewBox="0 0 16 16">
+        <path
+          d="M2.5 3.5h9v9a1.5 1.5 0 0 0 1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5v-9Z"
+          stroke="currentColor"
+          stroke-width="1.15"
+          stroke-linejoin="round"
+          fill="none"
+        />
+        <path
+          d="M11.5 6h2v6.5a1.5 1.5 0 0 1-1.5 1.5M4.5 6h5M4.5 8.5h5M4.5 11h3"
+          stroke="currentColor"
+          stroke-width="1.15"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-clipboard" viewBox="0 0 16 16">
+        <rect
+          x="4"
+          y="3.5"
+          width="9"
+          height="11"
+          rx="1.2"
+          stroke="currentColor"
+          stroke-width="1.1"
+          fill="none"
+        />
+        <path
+          d="M6.2 3.5v-1A1.2 1.2 0 0 1 7.4 1.3h2.2a1.2 1.2 0 0 1 1.2 1.2v1"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          fill="none"
+        />
+        <path
+          d="M6.5 7h4M6.5 9.5h4M6.5 12h2.5"
+          stroke="currentColor"
+          stroke-width="1"
+          stroke-linecap="round"
+          opacity="0.72"
+          fill="none"
+        />
+        <path
+          d="M3 5.5H2.5A1.2 1.2 0 0 0 1.3 6.7v5.8"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-history" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.1" fill="none" />
+        <path
+          d="M8 4.5V8l2.5 1.5"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <!-- IconReopen（Icons.tsx:826-852，用于 RecentlyClosedMenu.tsx:203 第 5 个新建栏按钮） -->
+      <symbol id="i-reopen" viewBox="0 0 16 16">
+        <path
+          d="M3.2 6.2A5 5 0 1 1 3 9"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          fill="none"
+        />
+        <path
+          d="M3 3v3.3h3.3"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+        <path
+          d="M8 5.5V8l1.8 1.2"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-clock" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.2" fill="none" />
+        <path
+          d="M8 4.5v3.8l2.7 1.6"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-dollar" viewBox="0 0 16 16">
+        <path
+          d="M8 1v14"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          fill="none"
+        />
+        <path
+          d="M11.5 4.5H6.75a2.25 2.25 0 0 0 0 4.5h2.5a2.25 2.25 0 0 1 0 4.5H4"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-heart" viewBox="0 0 16 16">
+        <path
+          d="M8 13.5S2 9.7 2 5.8C2 4 3.3 2.7 5 2.7c1.3 0 2.4.8 3 1.9.6-1.1 1.7-1.9 3-1.9 1.7 0 3 1.3 3 3.1 0 3.9-6 7.7-6 7.7Z"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-diet" viewBox="0 0 16 16">
+        <path
+          d="M8 5.2C6.8 4.4 5.2 4.5 4.1 5.5 2.7 6.8 2.6 9.3 3.8 11.4c.8 1.5 1.9 2.6 3.1 2.6.5 0 .8-.2 1.1-.2s.6.2 1.1.2c1.2 0 2.3-1.1 3.1-2.6 1.2-2.1 1.1-4.6-.3-5.9-1.1-1-2.7-1.1-3.9-.3Z"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linejoin="round"
+          fill="none"
+        />
+        <path
+          d="M8 5.1c0-1.4.8-2.5 2.1-2.9"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-mind" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="5.8" stroke="currentColor" stroke-width="1.2" fill="none" />
+        <path d="M8 2.2a5.8 5.8 0 0 0 0 11.6Z" fill="currentColor" />
+      </symbol>
+      <symbol id="i-refresh" viewBox="0 0 16 16">
+        <path
+          d="M13.5 8A5.5 5.5 0 1 1 8 2.5M13.5 2.5v3h-3"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-handoff" viewBox="0 0 24 24">
+        <g
+          stroke="currentColor"
+          stroke-width="1.65"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        >
+          <circle cx="5" cy="6" r="2" />
+          <circle cx="5" cy="18" r="2" />
+          <circle cx="13" cy="12" r="2" />
+          <path d="M7 6h2a4 4 0 0 1 4 4M7 18h2a4 4 0 0 0 4-4M15 12h2.5m0 0 1.8 1.8 3.2-4" />
+        </g>
+      </symbol>
+      <symbol id="i-bots" viewBox="0 0 24 24">
+        <g
+          stroke="currentColor"
+          stroke-width="1.65"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        >
+          <path d="M3 4.5c2.4-.8 4.8-.8 7 0v6c0 2.4-1.4 4.3-3.5 5.4C4.4 14.8 3 12.9 3 10.5v-6Z" />
+          <path
+            d="M11.5 6.5c3-.8 5.8-.8 8.5 0v7c0 3-1.7 5.2-4.25 6.4-2.55-1.2-4.25-3.4-4.25-6.4v-7Z"
+          />
+        </g>
+      </symbol>
+      <symbol id="i-files" viewBox="0 0 24 24">
+        <g
+          stroke="currentColor"
+          stroke-width="1.65"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        >
+          <path
+            d="M3 6.5a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11Z"
+          />
+        </g>
+      </symbol>
+      <symbol id="i-gear" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2" fill="none" />
+        <path
+          d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.05 3.05l1.4 1.4M11.55 11.55l1.4 1.4M3.05 12.95l1.4-1.4M11.55 4.45l1.4-1.4"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <!-- TabCreateActions 前 4 个图标（Icons.tsx:201, 360, 895, 494） -->
+      <symbol id="i-globe" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.2" fill="none" />
+        <ellipse cx="8" cy="8" rx="2.5" ry="6" stroke="currentColor" stroke-width="1" fill="none" />
+        <path
+          d="M2.5 8h11M3 5.5h10M3 10.5h10"
+          stroke="currentColor"
+          stroke-width="0.8"
+          opacity="0.6"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-file" viewBox="0 0 16 16">
+        <path
+          d="M4 1.5h5.5L13 5v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-terminal" viewBox="0 0 16 16">
+        <rect
+          x="1.5"
+          y="2.5"
+          width="13"
+          height="11"
+          rx="1.5"
+          stroke="currentColor"
+          stroke-width="1.1"
+          fill="none"
+        />
+        <path
+          d="M4 6l2.5 2L4 10M8 10h4"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-monitor" viewBox="0 0 16 16">
+        <rect
+          x="1.5"
+          y="2.5"
+          width="13"
+          height="9"
+          rx="1.5"
+          stroke="currentColor"
+          stroke-width="1.2"
+          fill="none"
+        />
+        <path
+          d="M5.5 14h5M8 11.5V14"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 16 16">
+        <path
+          d="M3.2 8.5l3 3 6.3-7"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-clip" viewBox="0 0 16 16">
+        <path
+          d="m6 10 5-5q2-2 3 0 .5 1-1 2.5l-6 6q-3 2-5-1-1-2 1-4l6-6"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-mic" viewBox="0 0 16 16">
+        <rect
+          x="5.75"
+          y="1.75"
+          width="4.5"
+          height="8"
+          rx="2.25"
+          stroke="currentColor"
+          stroke-width="1.25"
+          fill="none"
+        />
+        <path
+          d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.25M5.75 14.25h4.5"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-speaker" viewBox="0 0 16 16">
+        <path
+          d="M2.5 6.2h2.6L8.5 3.5v9L5.1 9.8H2.5v-3.6ZM11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-send" viewBox="0 0 16 16">
+        <path
+          d="M8 2.5v11M4.2 6.2 8 2.5l3.8 3.7"
+          stroke="currentColor"
+          stroke-width="1.3"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-pointer" viewBox="0 0 16 16">
+        <path
+          d="M5 1.5v9.8l2.4-2.3 1.8 4.2 1.7-.7-1.8-4.1h3.4L5 1.5Z"
+          fill="#ffffff"
+          stroke="#111111"
+          stroke-width="1.1"
+          stroke-linejoin="round"
+        />
+      </symbol>
+    </svg>
+    <svg style="display: none" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="i-ok" viewBox="0 0 24 24">
+        <g
+          stroke="currentColor"
+          stroke-width="1.85"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        >
+          <circle cx="12" cy="12" r="9.2" />
+          <path d="m7.9 12.1 2.8 2.8 5.6-5.8" />
+        </g>
+      </symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24">
+        <g stroke="currentColor" stroke-width="1.85" stroke-linecap="round" fill="none">
+          <circle cx="12" cy="12" r="9.2" />
+          <path d="M12 7v6m0 3v.1" />
+        </g>
+      </symbol>
+      <symbol id="i-repo" viewBox="0 0 24 24">
+        <path
+          stroke="currentColor"
+          stroke-width="1.65"
+          stroke-linejoin="round"
+          fill="none"
+          d="M5 18V5a2 2 0 0 1 2-2h12v14H7a2 2 0 0 0 0 4h2m7 0h3v-4M9 5v9m2 4v4l2-1.5 2 1.5v-4"
+        />
+      </symbol>
+    </svg>
+    <header id="top"></header>
+    <div class="shell">
+      <aside>
+        <nav></nav>
+        <div id="side"></div>
+      </aside>
+      <div class="work">
+        <div class="tabs"></div>
+        <main><article></article></main>
+      </div>
+    </div>
+    <footer></footer>
+    <div class="demo" aria-label="原型演示控件"></div>
+    <dialog aria-labelledby="dialogTitle"></dialog>
+    <script>
+      const $ = (s) => document.querySelector(s)
+      const icon = (n) => '<svg aria-hidden="true"><use href="#i-' + n + '"/></svg>'
+      const button = (a, t, c = '', extra = '') =>
+        '<button class="' + c + '" data-do="' + a + '" ' + extra + '>' + t + '</button>'
+      const esc = (s) =>
+        s
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+      const dlg = $('dialog')
+      $('#top').innerHTML =
+        button('side', icon('panel-left'), '', 'aria-label="切换侧栏"') +
+        '<div class="cluster"><b>' +
+        icon('home') +
+        '我的空间</b>' +
+        icon('building') +
+        icon('today') +
+        '</div><span class="optional">日常工作　　  设计资料　　  个人项目</span><span class="grow"></span>' +
+        icon('studio-settings') +
+        icon('list') +
+        icon('panel-right')
+      $('.tabs').innerHTML =
+        '<b>' +
+        icon('home') +
+        '</b>' +
+        icon('file') +
+        ' 1221_周一.md <span>×</span>　' +
+        icon('terminal') +
+        ' Terminal · 我的空间'
+      const names =
+        '今天 主页 日记 计划 事务 文件 日报 定时 财务 健康 饮食 心理 同步 交办 Bot 浏览器 个性化'.split(
+          ' ',
+        )
+      const icons =
+        'today home pencil clipboard history files news clock dollar heart diet mind refresh handoff bots globe studio-settings'.split(
+          ' ',
+        )
+      $('#side').innerHTML =
+        '<div class="sideTitle">' +
+        icon('list') +
+        '工作模式<span class="grow"></span>' +
+        icon('chev-down') +
+        '　更多</div><div class="sideTitle">' +
+        icon('chev-down') +
+        '日历</div><div class="cal"><div class="bar">‹ <b>2026 年 12 月</b> ›</div><div class="days">' +
+        [...'一二三四五六日 ', ...Array.from({ length: 31 }, (_, i) => i + 1)]
+          .map(
+            (n) =>
+              '<span class="' +
+              (n === 21 ? 'today' : Number.isInteger(n) && n < 21 && n % 7 !== 6 ? 'dot' : '') +
+              '">' +
+              n +
+              '</span>',
+          )
+          .join('') +
+        '</div></div>'
+      const scenes = {
+        ok: '已同步',
+        pending: '待上传',
+        offline: '退出未传',
+        dirty: '未保存',
+        auth: '认证失效',
+        conflict: '内容冲突',
+        setup: '未设置',
+        loading: '读取中',
+        unknown: '读取失败',
+      }
+      const original = 'AwsomeName/my-space'
+      let mode, scene, repo, records, openScope, all, clock, paused, busyTimer, pick, note
+      function reset(id) {
+        clearTimeout(busyTimer)
+        if (dlg.open) dlg.close()
+        mode = scene = id
+        pick = note = ''
+        openScope = all = paused = false
+        repo = id === 'setup' ? '' : original
+        clock = 18 * 60 + 16
+        records = repo
+          ? [
+              ['18:12', '回到前台', '上传 2 项 · 收到 1 项', '成功'],
+              ['18:00', '整点同步', '没有变更', '成功'],
+              ['17:26', '进入空间', '收到 3 项', '成功'],
+              ['16:00', '整点同步', '上传 1 项', '成功'],
+              ['15:42', '手动同步', '没有变更', '成功'],
+            ]
+          : []
+        const event = {
+          offline: ['退出 Studio', '网络不可用', '失败'],
+          dirty: ['手动同步', '有未保存的内容', '跳过'],
+          auth: ['回到前台', 'GitHub 认证失效', '失败'],
+          conflict: ['回到前台', '同一段内容有不同修改', '暂停'],
+        }
+        if (event[id]) records.unshift(['18:15', ...event[id]])
+        render()
+        $('main').scrollTop = 0
+      }
+      function render() {
+        const last = records.find((r) => r[3] === '成功')?.[0]
+        const rows = {
+          ok: ['已同步', '今天 ' + last + ' · 本机没有待上传的内容', '立即同步', 'ok', 'green'],
+          pending: [
+            '待上传 2 项',
+            '已保存在本机，下次自动同步时会尝试上传。',
+            '立即同步',
+            'clock',
+            'blue',
+          ],
+          offline: [
+            '待上传 2 项',
+            '上次退出时网络不可用，改动仍在这台电脑上。',
+            '重试同步',
+            'alert',
+            'amber',
+          ],
+          dirty: [
+            '请先保存内容',
+            '我的空间有未保存的编辑，本轮已跳过。',
+            '查看未保存内容',
+            'alert',
+            'amber',
+          ],
+          auth: [
+            '需要更新 GitHub 账号',
+            '认证失败，自动同步已暂停。保存账号后会重试。',
+            '去 GitHub 设置',
+            'alert',
+            'amber',
+          ],
+          conflict: [
+            '两份内容需要你决定',
+            '两边改了同一处，原文均已保留。处理前自动同步暂停。',
+            paused ? '继续处理' : '',
+            'alert',
+            'amber',
+          ],
+          setup: [
+            '尚未设置同步',
+            '内容目前保存在这台电脑上。连接仓库后可双向同步。',
+            '设置同步',
+            'monitor',
+            'blue',
+          ],
+          busy: ['正在同步', '正在核对这台电脑和仓库的内容…', '', 'refresh', 'blue'],
+          loading: ['正在读取同步状态', '正在检查本机设置和待上传的内容。', '', 'refresh', 'blue'],
+          unknown: [
+            '未能读取同步状态',
+            '请重新检查本机的同步设置和待上传内容。',
+            '重新读取',
+            'alert',
+            'amber',
+          ],
+        }
+        const [title, sub, action, ic, color] = rows[mode]
+        const locked = ['busy', 'loading', 'unknown'].includes(mode)
+        const statusColor = 'var(--' + color + ')'
+        $('nav').innerHTML = names
+          .map((n, i) =>
+            i === 12
+              ? button(
+                  'home',
+                  icon(icons[i]) +
+                    n +
+                    (['amber', 'blue'].includes(color) && !locked && mode !== 'setup'
+                      ? '<i style="background:' + statusColor + '"></i>'
+                      : ''),
+                )
+              : '<span>' + icon(icons[i]) + n + '</span>',
+          )
+          .join('')
+        $('footer').innerHTML =
+          button('home', icon(ic) + title + (mode === 'ok' ? ' · ' + last : '')) +
+          '<span class="grow"></span>我的空间　' +
+          icon('gear')
+        $('.demo').innerHTML =
+          '<strong>交互原型 · 模拟数据</strong>' +
+          Object.entries(scenes)
+            .map(([k, v]) => button('scene-' + k, v, '', 'aria-pressed="' + (scene === k) + '"'))
+            .join('') +
+          button('reset', icon('reopen') + '重置')
+        const actionBtn = action
+          ? button(
+              'action',
+              (['ok', 'pending', 'offline'].includes(mode) ? icon('refresh') : '') + action,
+              'primary',
+            )
+          : ''
+        const stamp =
+          last && !['ok', 'loading', 'unknown', 'busy'].includes(mode)
+            ? '<div><small>上次成功　今天 ' + last + '</small></div>'
+            : ''
+        const more =
+          mode === 'auth'
+            ? '<div class="form"><details><summary>仅本次使用其他凭证</summary><p>正式版可使用一次性 Token 或 SSH 私钥路径。原型不收集凭证。</p>' +
+              button('temp', '模拟本次认证', 'secondary') +
+              '</details></div>'
+            : mode === 'conflict' && !paused
+              ? conflictForm()
+              : ''
+        const scheduleText = ['auth', 'conflict'].includes(mode)
+          ? '暂停期间不会自动收发，仍可在本机编辑。'
+          : '进入空间或回到前台时自动同步，保持在前台时每个整点再同步。退出时尝试上传。'
+        const schedule =
+          repo && !['unknown', 'loading'].includes(mode)
+            ? '<div class="footnote">' + icon('clock') + '<span>' + scheduleText + '</span></div>'
+            : ''
+        const scope =
+          '<div class="item">' +
+          icon('files') +
+          '<b>同步范围</b><span class="grow">日记、计划、共享定时任务和空间设置</span>' +
+          button(
+            'scope',
+            openScope ? '收起' : '查看详情',
+            'link',
+            'aria-expanded="' + openScope + '"',
+          ) +
+          '</div>' +
+          (openScope
+            ? '<div class="inset"><h3>参与双向同步</h3><p>日记和计划目录、共享任务说明与定义、可共享的空间设置。写在日记里的饮食或心情记录也会随日记同步。</p><h3>默认不随空间同步</h3><p>根目录下单独的财务、健康、饮食和心理手记，本机定时任务、登录凭证及工作台现场。</p></div>'
+            : '')
+        const destination =
+          repo && !['loading', 'unknown'].includes(mode)
+            ? '<div class="item">' +
+              icon('repo') +
+              '<b>同步位置</b><span class="grow">GitHub　' +
+              esc(repo) +
+              '</span>' +
+              button('manage', '管理', 'link', mode === 'busy' ? 'disabled' : '') +
+              '</div>'
+            : ''
+        const history =
+          repo && !['loading', 'unknown'].includes(mode)
+            ? '<div class="bar"><h2>最近同步</h2>' +
+              (records.length > 3
+                ? button(
+                    'history',
+                    all ? '收起' : '查看全部（' + records.length + '）',
+                    'link',
+                    'aria-expanded="' + all + '"',
+                  )
+                : '') +
+              '</div><div class="records">' +
+              records
+                .slice(0, all ? 10 : 3)
+                .map(
+                  ([at, trigger, summary, result, previous]) =>
+                    '<div class="record"><time>今天 ' +
+                    at +
+                    '</time><span>' +
+                    trigger +
+                    (previous ? ' · ' + esc(previous) : '') +
+                    '</span><span class="grow">' +
+                    summary +
+                    '</span><span class="result"><span style="color:var(--' +
+                    (result === '成功' ? 'green' : 'amber') +
+                    ')">' +
+                    icon(result === '成功' ? 'ok' : 'alert') +
+                    '</span>' +
+                    result +
+                    '</span></div>',
+                )
+                .join('') +
+              '</div>'
+            : ''
+        $('article').innerHTML =
+          '<h1>同步</h1><section class="panel"><div class="hero"><div class="seal ' +
+          (ic === 'refresh' ? 'spin' : '') +
+          '" style="color:' +
+          statusColor +
+          '">' +
+          icon(ic) +
+          '</div><div class="grow" role="status"><h2>' +
+          title +
+          '</h2><p>' +
+          sub +
+          '</p>' +
+          stamp +
+          '</div>' +
+          actionBtn +
+          '</div>' +
+          more +
+          schedule +
+          '</section><section class="facts">' +
+          scope +
+          destination +
+          '</section>' +
+          history
+        if (mode === 'conflict' && !paused && pick) {
+          document.querySelectorAll('[name=pick]').forEach((el) => (el.checked = el.value === pick))
+          $('textarea').value = note
+          validChoice()
+        }
+      }
+      function conflictForm() {
+        return (
+          '<div class="form"><h3>日记 / 1221_周一.md</h3><div class="versions"><div><small>这台电脑</small>下午 2 点开周会</div><div><small>仓库</small>下午 3 点开周会</div></div><label><input type="radio" name="pick" value="local">全部采用这台电脑的写法</label><label><input type="radio" name="pick" value="remote">全部采用仓库的写法</label><label><input type="radio" name="pick" value="ai">告诉 AI 如何选择</label><div id="ai" hidden><textarea placeholder="例如，保留下午 3 点的安排" aria-label="给 AI 的说明"></textarea><small>正式版将把差异和说明交给 AI 判断，原型不会发送内容。</small></div><div class="flex actions">' +
+          button('later', '稍后处理') +
+          button('apply', '确认并同步', 'primary', 'disabled') +
+          '</div></div>'
+        )
+      }
+      function modal(title, body, yes = '') {
+        dlg.innerHTML =
+          '<h2 id="dialogTitle">' +
+          title +
+          '</h2>' +
+          body +
+          '<div class="flex actions">' +
+          button('cancel', yes ? '取消' : '关闭', 'secondary') +
+          yes +
+          '</div>'
+        if (!dlg.open) dlg.showModal()
+      }
+      function choose(create) {
+        modal(
+          repo ? '更换同步位置' : '设置同步',
+          '<p>将双向同步日记、计划、共享定时任务和空间设置。请只使用你信任的私有仓库。</p>' +
+            (repo ? '<p>当前仓库　' + esc(repo) + '</p>' : '') +
+            '<label><input name="dest" type="radio" value="create" ' +
+            (create ? 'checked' : '') +
+            '>在 GitHub 新建私有仓库</label><label><input name="dest" type="radio" value="url" ' +
+            (!create ? 'checked' : '') +
+            '>使用已有仓库地址</label><label for="address">' +
+            (create ? '仓库名称' : '仓库地址') +
+            '</label><input id="address" maxlength="130" autocomplete="off" value="' +
+            (create
+              ? repo
+                ? 'space-new'
+                : 'my-space'
+              : 'https://github.com/AwsomeName/space-new.git') +
+            '"><p><small>仅演示 GitHub HTTPS 流程。请勿输入真实地址或凭证。</small></p><div role="alert" class="error"></div>',
+          button('next', '下一步', 'primary'),
+        )
+      }
+      let candidate, creating
+      function review() {
+        const value = $('#address').value.trim()
+        creating = $('[name=dest]:checked').value === 'create'
+        const matched = creating
+          ? /^[\w.-]{1,100}$/.test(value) && 'AwsomeName/' + value
+          : /^https:\/\/github\.com\/([\w-]+\/[\w.-]+)$/i.exec(value)?.[1]?.replace(/\.git$/i, '')
+        if (!matched || /\/(\.+)?$/.test(matched) || matched.toLowerCase() === repo.toLowerCase()) {
+          $('.error').textContent =
+            '请填写有效的示例' +
+            (creating ? '仓库名' : ' GitHub HTTPS 地址') +
+            '，并与当前仓库区分。'
+          return
+        }
+        candidate = matched
+        modal(
+          repo ? '确认更换仓库' : '确认开启同步',
+          '<p>' +
+            (repo ? '原仓库　' + esc(repo) + '</p><p>' : '') +
+            (creating ? '将新建私有仓库' : '将连接已有仓库') +
+            '　<b>' +
+            esc(candidate) +
+            '</b></p><p>确认后立即双向同步。' +
+            (repo
+              ? '切换成功后，旧仓库保留原有内容，不再接收更新。'
+              : '仓库里的改动也可能写入这台电脑。') +
+            '</p><div class="error" role="alert"></div>' +
+            button('fail', '模拟验证失败', 'link'),
+          button(
+            'connect',
+            creating ? '新建并同步' : repo ? '更换并同步' : '连接并同步',
+            'primary',
+          ),
+        )
+      }
+      function run(trigger = '手动同步', nextRepo = repo) {
+        const sent = ['pending', 'offline'].includes(mode)
+          ? '上传 2 项'
+          : mode === 'ok' && nextRepo === repo
+            ? '没有变更'
+            : '上传 1 项'
+        mode = 'busy'
+        render()
+        $('main').scrollTop = 0
+        busyTimer = setTimeout(() => {
+          clock++
+          const time = Math.floor(clock / 60) + ':' + String(clock % 60).padStart(2, '0')
+          if (nextRepo !== repo) records = records.map((r) => (r[4] ? r : [...r, repo]))
+          repo = nextRepo
+          records.unshift([time, trigger, sent, '成功'])
+          records = records.slice(0, 10)
+          mode = 'ok'
+          render()
+        }, 1250)
+      }
+      function action() {
+        switch (mode) {
+          case 'setup':
+            return choose(true)
+          case 'dirty':
+            return modal(
+              '未保存的内容',
+              '<p>日记 / 1221_周一.md</p><p>请在编辑器中确认并保存，再继续同步。</p>',
+              button('save', '模拟已在编辑器保存', 'primary'),
+            )
+          case 'auth':
+            return modal(
+              '设置 › GitHub 账号',
+              '<p>正式版会打开 Studio 已有的 GitHub 账号设置。保存后将自动重试。</p><p>原型不会读取或修改账号。</p>',
+              button('saved', '模拟账号已更新', 'primary'),
+            )
+          case 'conflict':
+            paused = false
+            return render()
+          case 'unknown':
+            return reset('ok')
+          default:
+            run()
+        }
+      }
+      function validChoice() {
+        pick = $('input[name=pick]:checked')?.value
+        note = $('textarea').value
+        $('#ai').hidden = pick !== 'ai'
+        $('[data-do=apply]').disabled = !pick || (pick === 'ai' && !$('textarea').value.trim())
+        $('[data-do=apply]').textContent = pick === 'ai' ? '交给 AI 选择并同步' : '确认并同步'
+      }
+      document.addEventListener('input', (e) => {
+        if (e.target.name === 'dest') choose(e.target.value === 'create')
+        if (e.target.name === 'pick' || e.target.tagName === 'TEXTAREA') validChoice()
+      })
+      document.addEventListener('click', (e) => {
+        const a = e.target.closest('button')?.dataset.do
+        if (!a) return
+        if (a.startsWith('scene-')) return reset(a.slice(6))
+        switch (a) {
+          case 'side':
+            $('.shell').classList.toggle('collapsed')
+            break
+          case 'reset':
+            reset(scene)
+            break
+          case 'home':
+            $('main').scrollTop = 0
+            break
+          case 'action':
+            action()
+            break
+          case 'scope':
+            openScope = !openScope
+            render()
+            break
+          case 'history':
+            all = !all
+            render()
+            break
+          case 'later':
+            paused = true
+            render()
+            break
+          case 'apply':
+          case 'temp':
+            run()
+            break
+          case 'cancel':
+            dlg.close()
+            break
+          case 'save':
+            dlg.close()
+            mode = 'pending'
+            render()
+            break
+          case 'saved':
+            dlg.close()
+            run('账号更新')
+            break
+          case 'manage': {
+            const canChange = ['ok', 'auth'].includes(mode)
+            modal(
+              '同步位置',
+              '<p>GitHub</p><div class="inset">https://github.com/' +
+                esc(repo) +
+                '.git</div><p>' +
+                (canChange
+                  ? '更换后，本机将与新仓库双向同步。'
+                  : '请先完成待上传内容的同步或处理当前问题，再更换仓库。') +
+                '</p>',
+              canChange ? button('edit', '更换仓库', 'primary') : '',
+            )
+            break
+          }
+          case 'edit':
+            choose(false)
+            break
+          case 'next':
+            review()
+            break
+          case 'fail':
+            $('[data-do=connect]').disabled = true
+            $('.error').textContent =
+              '未能验证仓库权限，请取消后重新选择。' + (repo ? '仍使用原仓库。' : '尚未开启同步。')
+            break
+          case 'connect':
+            dlg.close()
+            run('设置同步', candidate)
+            break
+        }
+      })
+      reset(Object.hasOwn(scenes, location.hash.slice(1)) ? location.hash.slice(1) : 'ok')
+    </script>
+    <style>
+      .shell.collapsed {
+        grid-template-columns: 1fr;
+      }
+      .collapsed aside {
+        display: none;
+      }
+    </style>
+  </body>
+</html>

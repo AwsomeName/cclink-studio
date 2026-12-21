@@ -1,9 +1,10 @@
 import { spaceComponents } from './scripts/vite/space-components'
 import { previewFrame } from './scripts/vite/preview-frame'
 import { pdfjsAssets } from './scripts/vite/pdfjs-assets'
-import { resolve, sep } from 'path'
-import { copyFileSync, cpSync, readFileSync, writeFileSync } from 'fs'
+import { dirname, resolve, sep } from 'path'
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
@@ -39,6 +40,48 @@ function reloadRendererOnStoreUpdate(): Plugin {
 export default defineConfig({
   main: {
     plugins: [
+      {
+        name: 'mac-quit',
+        buildStart() {
+          if (process.platform !== 'darwin') return
+          const source = resolve(__dirname, 'src/main/runtime/native/mac-quit.c')
+          this.addWatchFile(source)
+          const dir = mkdtempSync(resolve(tmpdir(), 'studio-mac-quit-'))
+          const binary = resolve(dir, 'mac-quit.node')
+          try {
+            execFileSync('/usr/bin/clang', [
+              '-arch',
+              process.arch === 'x64' ? 'x86_64' : 'arm64',
+              '-mmacosx-version-min=13.0',
+              '-I',
+              resolve(dirname(process.execPath), '../include/node'),
+              '-Wall',
+              '-Wextra',
+              '-Werror',
+              '-O2',
+              '-fblocks',
+              '-bundle',
+              '-undefined',
+              'dynamic_lookup',
+              source,
+              '-o',
+              binary,
+            ])
+            this.emitFile({
+              type: 'asset',
+              fileName: 'mac-quit.node',
+              source: readFileSync(binary),
+            })
+          } catch (error) {
+            if (process.env.CI) throw error
+            this.warn(
+              '无法编译 macOS 退出调度模块，将沿用标准退出流程。请检查 Xcode 命令行工具和 Node 头文件。',
+            )
+          } finally {
+            rmSync(dir, { recursive: true, force: true })
+          }
+        },
+      },
       externalizeDepsPlugin({
         exclude: [
           // juice 是纯 ESM 包，不可 require()，需由 rollup 内联打包

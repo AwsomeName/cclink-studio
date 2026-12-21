@@ -45,8 +45,15 @@ const dd = String(now.getDate()).padStart(2, '0')
 const file = `${now.getFullYear()}/${mm}/${mm}${dd}_周${'日一二三四五六'[now.getDay()]}.md`
 const rel = `${SPACE_DIARY}/${file}`
 
-const a = await makeHome(root, 'mac-mini')
-const b = await makeHome(root, 'macbook-pro', { appHome: root })
+const options = { browserAutomationMode: 'legacy-cdp', background: true }
+const a = await makeHome(root, 'mac-mini', options)
+const b = await makeHome(root, 'macbook-pro', { ...options, appHome: root })
+const launch = (machine) =>
+  machine.launch({
+    HOME: machine.home,
+    CFFIXED_USER_HOME: machine.home,
+    CODEX_HOME: join(root, 'codex'),
+  })
 const remote = join(a.home, 'remote.git')
 const spaceA = join(a.home, 'CCLink Studio', '我的空间')
 const remoteText = () => git(remote, ['show', `main:${rel}`]).catch(() => '')
@@ -55,6 +62,49 @@ const remoteCommits = async () =>
 const statusBar = (page) => page.locator('.diary-sync').first().innerText()
 const shot = async (page, name) => {
   if (shots) await page.screenshot({ path: join(shots, name + '.png') })
+}
+// Electron emits quit before Chromium has finished its native cleanup.
+// Measure the actual process exit separately from Playwright's pipe cleanup.
+async function measureQuit(machine, repeat = false) {
+  const instance = machine.app
+  const child = instance.process()
+  let output = ''
+  const capture = (data) => (output += data.toString())
+  child.stdout.on('data', capture)
+  let exited
+  child.once('exit', () => (exited = Date.now()))
+  await instance.evaluate(({ app }, repeat) => {
+    const cache = process.getBuiltinModule('module').createRequire(process.execPath).cache
+    app.once('quit', () => {
+      const loaded = Object.keys(cache).some((path) => path.endsWith('/mac-quit.node'))
+      console.log('STUDIO_QUIT_EVENT', Date.now(), loaded)
+    })
+    if (repeat) {
+      app.once('will-quit', () => {
+        app.on('browser-window-created', () => console.log('STUDIO_WINDOW_DURING_QUIT'))
+        setTimeout(() => {
+          if (process.platform === 'darwin') app.emit('activate', {}, false)
+          app.once('will-quit', () => console.log('STUDIO_REPEAT_QUIT'))
+          app.quit()
+        }, 20)
+      })
+    }
+  }, repeat)
+  const start = Date.now()
+  try {
+    await machine.close()
+  } finally {
+    child.stdout.off('data', capture)
+  }
+  const quit = Number(output.match(/STUDIO_QUIT_EVENT (\d+)/)?.[1])
+  assert.equal(child.exitCode, 0)
+  if (repeat) assert.match(output, /STUDIO_REPEAT_QUIT/, '必须实际收到第二次退出请求')
+  assert.doesNotMatch(output, /STUDIO_WINDOW_DURING_QUIT/, '退出时重新激活不能重建窗口')
+  assert(quit >= start && exited >= quit, '应收到退出事件并等待真实进程结束')
+  if (process.platform === 'darwin') assert.match(output, /STUDIO_QUIT_EVENT \d+ true/)
+  const timing = { cleanupMs: quit - start, nativeMs: exited - quit, totalMs: exited - start }
+  console.log('Electron quit', timing)
+  return timing
 }
 const typeLine = async (page, text) => {
   const editor = page.locator('.personal-diary-home .tiptap[contenteditable=true]').first()
@@ -73,7 +123,7 @@ try {
   await writeDiary(spaceA, SPACE_DIARY, file, '# 今天\n上午写了计划\n')
 
   // 1. First use on the Mac mini with the private repository's address.
-  let page = await a.launch()
+  let page = await launch(a)
   page.on('dialog', (d) => void d.accept())
   await firstUse(a)
   await page.locator('.status-bar .diary-sync').click()
@@ -101,28 +151,27 @@ try {
   await shot(page, 'exit-sync-1-pending')
 
   // 3. Quitting Studio uploads once.
-  let started = Date.now()
-  await a.close()
-  result.quitOnlineMs = Date.now() - started
+  result.online = await measureQuit(a, true)
+  result.quitOnlineMs = result.online.totalMs
+  assert.ok(result.quitOnlineMs < 25_000, '在线退出必须有界')
   assert.match(await remoteText(), /下午沿河散步/, '正常退出应上传待上传内容')
   assert.equal(await remoteCommits(), before + 1, '退出只产生一次上传')
 
   // 4. Save again, lose the network, quit: bounded, and the text stays here.
-  page = await a.launch()
+  page = await launch(a)
   page.on('dialog', (d) => void d.accept())
   await page.locator('.personal-diary-home').first().waitFor()
   await waitFor('重新进入后已同步', async () => /已同步/.test(await statusBar(page)))
   await typeLine(page, '晚上读了两章书')
   await waitFor('底栏显示待上传', async () => /待上传/.test(await statusBar(page)))
   await rename(remote, remote + '.offline')
-  started = Date.now()
-  await a.close()
-  result.quitOfflineMs = Date.now() - started
+  result.offline = await measureQuit(a)
+  result.quitOfflineMs = result.offline.totalMs
   assert.ok(result.quitOfflineMs < 25_000, '断网时退出必须有界')
   assert.match(await readFile(join(spaceA, rel), 'utf8'), /晚上读了两章书/)
 
   // 5. Next start: still waiting, and the sync page says why.
-  page = await a.launch()
+  page = await launch(a)
   page.on('dialog', (d) => void d.accept())
   await page.locator('.personal-diary-home').first().waitFor()
   const waiting = await page.evaluate(
@@ -155,10 +204,11 @@ try {
   ).map((e) => `${e.trigger ?? '-'}:${e.outcome}${e.reasonCode ? ':' + e.reasonCode : ''}`)
   assert.ok(result.records.some((r) => r.startsWith('exit:succeeded')))
   assert.ok(result.records.some((r) => r.startsWith('exit:failed')))
-  await a.close()
+  result.clean = await measureQuit(a)
+  assert.ok(result.clean.nativeMs < 5_000, '无待上传时原生清理不应长时间挂起')
 
   // 7. The MacBook Pro gets both lines from the same repository.
-  const pageB = await b.launch()
+  const pageB = await launch(b)
   pageB.on('dialog', (d) => void d.accept())
   const spaceB = await firstUse(b, { url: remote, disableAutomation: true })
   const textB = await readFile(join(spaceB, rel), 'utf8')
@@ -168,6 +218,7 @@ try {
   await b.close()
   console.log('PASS personal-space exit sync', JSON.stringify(result, null, 2))
 } catch (error) {
+  console.error(error)
   console.log('PARTIAL', JSON.stringify(result, null, 2))
   await a.fail(error).catch(() => {})
   await b.fail(error).catch(() => {})
@@ -175,6 +226,5 @@ try {
 } finally {
   await a.close().catch(() => {})
   await b.close().catch(() => {})
-  if (!process.exitCode) await rm(root, { recursive: true, force: true })
-  else console.log('Kept for inspection:', root)
+  await rm(root, { recursive: true, force: true })
 }

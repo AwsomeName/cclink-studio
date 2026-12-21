@@ -16,7 +16,13 @@ export async function makeRoot(prefix) {
 export async function makeHome(
   root,
   scenario,
-  { appHome, launchTimeout = 30000, executablePath = electronPath, browserAutomationMode } = {},
+  {
+    appHome,
+    launchTimeout = 30000,
+    executablePath = electronPath,
+    browserAutomationMode,
+    background = false,
+  } = {},
 ) {
   const home = join(root, scenario)
   const profile = join(home, 'profile')
@@ -32,9 +38,12 @@ export async function makeHome(
     }),
   )
   const launcher = join(home, 'launch.cjs')
+  // Avoid routing the user's keystrokes to a disposable test window on macOS.
+  const activation =
+    background && process.platform === 'darwin' ? "app.setActivationPolicy('prohibited');" : ''
   await writeFile(
     launcher,
-    `const {app}=require('electron'); app.setPath('home',${JSON.stringify(appHome ?? home)});app.setPath('documents',${JSON.stringify(appHome ?? home)});app.setAppPath(${JSON.stringify(resolve('.'))});require(${JSON.stringify(resolve(process.env.DIARY_BUILD ? process.env.DIARY_BUILD + '/main/index.js' : '.cache/diary-build/main/index.js'))});`,
+    `const {app}=require('electron'); ${activation}app.setPath('home',${JSON.stringify(appHome ?? home)});app.setPath('documents',${JSON.stringify(appHome ?? home)});app.setAppPath(${JSON.stringify(resolve('.'))});require(${JSON.stringify(resolve(process.env.DIARY_BUILD ? process.env.DIARY_BUILD + '/main/index.js' : '.cache/diary-build/main/index.js'))});`,
   )
   const session = { home, profile, app: null, page: null }
   session.launch = async (extraEnv = {}) => {

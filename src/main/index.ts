@@ -5,6 +5,7 @@ import { initializeBrowserAutomationMode } from './playwright/browser-automation
 import { DOCUMENT_SCHEME } from '../shared/ipc/remote'
 import { MEDIA_SCHEME } from './codexhost/codexhost-media'
 import { join } from 'path'
+import { createRequire } from 'node:module'
 import {
   configureAppCommandLine,
   ensureSingleInstance,
@@ -146,8 +147,11 @@ function startMainApplication(): void {
     rendererHtmlPath: join(__dirname, '../renderer/index.html'),
   }
 
+  let shutdownStarted = false
   let rebuilding: Promise<void> | undefined
   function ensureWindow() {
+    // A Dock activation or queued Finder open must not restart services during quit.
+    if (shutdownStarted) return Promise.resolve()
     if (runtime.mainWindow && !runtime.mainWindow.isDestroyed()) return Promise.resolve()
     return (rebuilding ??= rebuildRuntime(runtime).finally(() => {
       rebuilding = undefined
@@ -158,6 +162,7 @@ function startMainApplication(): void {
     void startup
       .then(async () => {
         await ensureWindow()
+        if (shutdownStarted) return
         showMainWindow()
         // No paths on the notification channel. A trusted main frame fetches pending batches.
         runtime.mainWindow?.webContents.send(fsIpcEvents.externalOpenPending)
@@ -189,6 +194,7 @@ function startMainApplication(): void {
     if (updated && process.platform === 'darwin') runtime.enterFullscreenAfterUpdate?.()
 
     app.on('activate', async () => {
+      if (shutdownStarted) return
       if (runtime.mainWindow && !runtime.mainWindow.isVisible()) {
         showMainWindow()
         return
@@ -219,23 +225,24 @@ function startMainApplication(): void {
       console.error('Packaged check failed', error)
       app.quit()
     })
-  let shutdownStarted = false
-
-  async function gracefulShutdown(): Promise<void> {
-    if (shutdownStarted) return
-    shutdownStarted = true
-
-    console.log('[CCLink Studio] 开始优雅退出...')
-    await shutdownRuntime(runtime)
-    console.log('[CCLink Studio] 优雅退出完成')
-  }
-
   app.on('will-quit', async (event) => {
     event.preventDefault()
+    // A second quit must never bypass a pending save or exit sync.
+    if (shutdownStarted) return
+    shutdownStarted = true
+    console.log('[CCLink Studio] 开始优雅退出...')
     try {
-      await gracefulShutdown()
+      await shutdownRuntime(runtime)
+      console.log('[CCLink Studio] 优雅退出完成')
     } catch (error) {
       console.error('[CCLink Studio] 优雅退出失败:', error)
+    }
+    if (process.platform === 'darwin') {
+      try {
+        createRequire(__filename)('./mac-quit.node')
+      } catch {
+        console.warn('[CCLink Studio] macOS 退出调度不可用，继续正常退出')
+      }
     }
     app.exit(checkFailed ? 1 : 0)
   })

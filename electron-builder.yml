@@ -13,6 +13,7 @@ files:
 asar: true
 afterPack: scripts/verify-packaged-tts.cjs
 asarUnpack:
+  - out/main/mac-quit.node
   # sherpa native addon and its sibling ONNX libraries must share real paths.
   - node_modules/sherpa-onnx-*/**
   # node-pty：native .node 需要从真实文件路径加载，不能留在 asar 内
