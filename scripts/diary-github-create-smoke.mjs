@@ -1,22 +1,25 @@
-// Real Electron + real git: with a saved GitHub account, My Space's first use defaults to
-// 「在 GitHub 新建私有仓库」, creates it and syncs into it; a same-name public repository is
-// refused on the spot. GitHub's API is answered by a stub inside the main process (no network,
-// no real account); the "created" repository is a local bare repository. Simulated data only.
+// Simulated GitHub API, real Electron and a disposable local Git remote.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { join, resolve } from 'node:path'
+import { mkdtemp, rm, realpath } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { makeRoot, makeHome } from './diary-acceptance-lib.mjs'
+import { makeHome } from './diary-acceptance-lib.mjs'
 
 const exec = promisify(execFile)
-const shots = resolve('docs/design/github-new-repo-2026-11-24/acceptance')
-const root = await makeRoot('.cclink-github-create-')
-const s = await makeHome(root, 'gh')
+const shots = process.argv[2]
+const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-create-smoke-')))
+const s = await makeHome(root, 'gh', { browserAutomationMode: 'legacy-cdp' })
 // Local Git sources must sit inside the app's home folder.
 const bare = join(s.home, 'tester-my-space.git')
 await exec('git', ['init', '--bare', '--initial-branch=main', bare])
 try {
-  const page = await s.launch()
+  const page = await s.launch({
+    HOME: s.home,
+    CFFIXED_USER_HOME: s.home,
+    CODEX_HOME: join(root, 'codex'),
+  })
   await s.app.evaluate((_electron, bare) => {
     const json = (status, body) =>
       new Response(JSON.stringify(body), {
@@ -53,32 +56,54 @@ try {
     window.cclinkStudio.gitBackup.saveAccount({ username: 'tester', token: 'test-token' }),
   )
   assert(saved.success, JSON.stringify(saved))
-  // The wizard re-reads the account when the window regains focus.
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-
   const wizard = page.getByRole('dialog', { name: '设置我的空间' })
-  if (!(await wizard.isVisible().catch(() => false)))
-    await page.getByRole('button', { name: '我的空间', exact: true }).first().click()
-  const create = wizard.getByRole('radio', { name: /在 GitHub 新建私有仓库/ })
-  await create.waitFor()
-  await page.waitForFunction(
-    () => document.querySelector('input[aria-label="GitHub 仓库名"]')?.value === 'my-space',
+  const enter = wizard.getByRole('button', { name: '进入我的空间' })
+  await enter.waitFor()
+  assert.equal(await wizard.locator('input').count(), 0)
+  if (shots) await page.screenshot({ path: join(shots, 'first.png') })
+  await enter.click()
+  await page.getByRole('article', { name: '今天的日记' }).waitFor()
+  const rootPath = await s.fixedRoot()
+  const tasks = await page.evaluate(
+    (path) => window.cclinkStudio.scheduledTasks.list(path),
+    rootPath,
   )
-  assert(await create.isChecked(), 'create is the default with a saved account')
-  await wizard.getByLabel('每日起草时间').fill('23:59')
-
-  // A same-name public repository is refused and nothing is set up.
-  await wizard.getByLabel('GitHub 仓库名').fill('public-diary')
-  await wizard.getByRole('button', { name: '开始使用' }).click()
-  await wizard.getByRole('alert').filter({ hasText: '已有公开仓库 public-diary' }).waitFor()
-  await page.screenshot({ path: join(shots, 'public-repo-refused.png') })
-  assert.equal(await s.fixedRoot(), null, 'My Space not created after the refusal')
-
-  await wizard.getByLabel('GitHub 仓库名').fill('my-space')
-  await page.screenshot({ path: join(shots, 'first-use-create.png') })
-  await wizard.getByRole('button', { name: '开始使用' }).click()
-  await wizard.waitFor({ state: 'detached', timeout: 30000 })
-  await page.locator('.personal-diary-home').first().waitFor()
+  assert(
+    tasks.success && tasks.tasks.length === 4 && tasks.tasks.every((t) => !t.activation.enabled),
+  )
+  await page.locator('.status-bar .diary-sync').click()
+  const panel = page.locator('.ds-page')
+  await panel.getByText('当前仅保存在本机').waitFor()
+  if (shots) await page.screenshot({ path: join(shots, 'sync.png') })
+  await panel.getByRole('button', { name: /新建私有仓库/ }).click()
+  const confirm = panel.getByRole('button', { name: '确认建库并同步' })
+  const name = panel.getByLabel('GitHub 仓库名')
+  for (const invalid of ['.', '..', 'invalid name']) {
+    await name.fill(invalid)
+    assert(await confirm.isDisabled())
+  }
+  await name.fill('public-diary')
+  await panel.getByRole('button', { name: '去 GitHub 设置' }).click()
+  await page.locator('#studio-settings-page').getByLabel('GitHub 用户名').waitFor()
+  await page.getByRole('button', { name: '返回工作台', exact: true }).click()
+  assert.equal(await name.inputValue(), 'public-diary')
+  assert(!(await s.app.evaluate(() => globalThis.__githubCalls)).includes('POST /user/repos'))
+  await confirm.click()
+  await panel
+    .getByRole('alert')
+    .filter({ hasText: /同名仓库/ })
+    .waitFor()
+  assert(
+    !(
+      await page.evaluate(
+        (path) => window.cclinkStudio.git.getPersonalSpaceSyncStatus(path),
+        rootPath,
+      )
+    ).configured,
+  )
+  await panel.getByLabel('GitHub 仓库名').fill('my-space')
+  await confirm.click()
+  await panel.getByRole('heading', { name: '已同步' }).waitFor({ timeout: 30000 })
   const calls = await s.app.evaluate(() => globalThis.__githubCalls)
   assert(calls.includes('POST /user/repos'), JSON.stringify(calls))
   // The first sync pushed My Space into the new repository.
@@ -90,18 +115,19 @@ try {
     if (!log) await page.waitForTimeout(1000)
   }
   assert(log, 'new repository received the first sync')
-  // The sync settings page shows the repository, synced.
-  await page
-    .locator('.workspace-sidebar-shell')
-    .getByRole('button', { name: '同步', exact: true })
+  await panel
+    .getByText(/tester-my-space/)
     .first()
-    .click()
-  const panel = page.getByRole('region', { name: '我的空间同步' })
-  await panel.getByText('tester-my-space.git').waitFor()
-  await page.screenshot({ path: join(shots, 'created-and-synced.png') })
-  console.log('PASS GitHub private repository created from first use and synced:', log)
+    .waitFor()
+  if (shots) await page.screenshot({ path: join(shots, 'connected.png') })
+  await panel.getByRole('button', { name: '管理' }).click()
+  await panel.getByRole('button', { name: '断开仓库连接' }).click()
+  await panel.getByRole('button', { name: '确认断开' }).click()
+  await panel.getByText('当前仅保存在本机').waitFor()
+  console.log('PASS local first use, explicit GitHub creation, sync and disconnect:', log)
 } catch (e) {
   await s.fail(e)
 } finally {
   await s.close()
+  await rm(root, { recursive: true, force: true })
 }

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { gitHubRepositoryNameSchema } from '@shared/ipc/git-backup'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { useTabStore } from '../../stores/tab-store'
 
 export type DiarySyncChoiceValue = { mode: 'none' | 'create' | 'url'; name: string; url: string }
@@ -11,7 +13,7 @@ export const defaultDiarySyncChoice: DiarySyncChoiceValue = {
 
 /** The chosen choice is complete enough to continue. */
 export function diarySyncChoiceReady(value: DiarySyncChoiceValue): boolean {
-  if (value.mode === 'create') return /^[A-Za-z0-9._-]{1,100}$/.test(value.name.trim())
+  if (value.mode === 'create') return gitHubRepositoryNameSchema.safeParse(value.name).success
   if (value.mode === 'url') return Boolean(value.url.trim())
   return true
 }
@@ -20,18 +22,50 @@ export function diarySyncChoiceReady(value: DiarySyncChoiceValue): boolean {
  * Turns the choice into a Git address. 「在 GitHub 新建私有仓库」 creates (or reuses a writable
  * private) repository with the saved account; failures throw so nothing else is written.
  */
-export async function resolveDiarySyncUrl(value: DiarySyncChoiceValue): Promise<string | null> {
+export async function resolveDiarySyncUrl(
+  value: DiarySyncChoiceValue,
+  expectedAccount?: string,
+): Promise<string | null> {
   if (value.mode === 'url') return value.url.trim() || null
   if (value.mode !== 'create') return null
-  const result = await window.cclinkStudio.gitBackup.createPrivateRepository(value.name.trim())
+  const result = await window.cclinkStudio.gitBackup.createPrivateRepository(
+    value.name.trim(),
+    !!expectedAccount,
+    expectedAccount,
+  )
   if (!result.success || !result.cloneUrl) {
-    if (result.errorCode === 'REMOTE_CONFLICT')
+    if (!expectedAccount && result.errorCode === 'REMOTE_CONFLICT')
       throw Error(
         `GitHub 上已有公开仓库 ${value.name.trim()}，不能用作日记同步。请换一个仓库名，或改用已有私有仓库的地址。`,
       )
     throw Error(result.error || 'GitHub 新建仓库失败')
   }
   return result.cloneUrl
+}
+
+export function useDiaryGitHubAccount() {
+  const page = useAppPageStore((s) => s.page)
+  const [account, setAccount] = useState<{ username: string; token: boolean } | null>(null)
+  useEffect(() => {
+    let disposed = false
+    // Re-read when the window comes back, e.g. after saving the token in Settings.
+    const load = (): void =>
+      void window.cclinkStudio.gitBackup
+        .getAccountStatus()
+        .then((status) => {
+          if (disposed) return
+          const ready = status.tokenConfigured && Boolean(status.username.trim())
+          setAccount({ username: status.username.trim(), token: ready })
+        })
+        .catch(() => !disposed && setAccount({ username: '', token: false }))
+    load()
+    window.addEventListener('focus', load)
+    return () => {
+      disposed = true
+      window.removeEventListener('focus', load)
+    }
+  }, [page])
+  return account
 }
 
 /** Sync section of mockup docs/design/github-new-repo-2026-11-24. */
@@ -53,26 +87,7 @@ export function DiarySyncChoice({
   /** Told once the saved GitHub account has been read and the default option is final. */
   onDefaultSettled?: () => void
 }): React.ReactElement {
-  const [account, setAccount] = useState<{ username: string; token: boolean } | null>(null)
-  useEffect(() => {
-    let disposed = false
-    // Re-read when the window comes back, e.g. after saving the token in Settings.
-    const load = (): void =>
-      void window.cclinkStudio.gitBackup
-        .getAccountStatus()
-        .then((status) => {
-          if (disposed) return
-          const ready = status.tokenConfigured && Boolean(status.username.trim())
-          setAccount({ username: status.username.trim(), token: ready })
-        })
-        .catch(() => !disposed && setAccount({ username: '', token: false }))
-    load()
-    window.addEventListener('focus', load)
-    return () => {
-      disposed = true
-      window.removeEventListener('focus', load)
-    }
-  }, [])
+  const account = useDiaryGitHubAccount()
   // With a saved GitHub account, creating a private repository is the default.
   const [defaultedFor, setDefaultedFor] = useState<boolean | null>(null)
   // Once the user has picked an option, a late account read never changes it back.

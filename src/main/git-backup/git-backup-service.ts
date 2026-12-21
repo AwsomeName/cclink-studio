@@ -267,14 +267,17 @@ export class GitBackupService {
    * Project sync admission (ADR 0026): the address must be a GitHub repository the saved account
    * sees as private. Anything else — public, missing, unreachable — is refused.
    */
-  async assertPrivateRepository(remoteUrl: string): Promise<{ fullName: string }> {
+  async assertPrivateRepository(
+    remoteUrl: string,
+    oneOffToken?: string,
+  ): Promise<{ fullName: string }> {
     const parsed = parseGitHubHttpsRepository(remoteUrl)
     if (!parsed)
       throw new GitBackupError(
         'INVALID_REPOSITORY',
         '项目同步只支持 GitHub 私有仓库地址，例如 https://github.com/你的账号/仓库.git',
       )
-    const token = this.getToken()
+    const token = oneOffToken || this.getToken()
     if (!token)
       throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', '请先在设置中保存 GitHub 账号和 Token')
     const visibility = await this.githubClientFactory(token).getRepositoryVisibility(

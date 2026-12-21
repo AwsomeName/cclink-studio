@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { makeHome, firstUse, writeDiary, SPACE_DIARY } from './diary-acceptance-lib.mjs'
 const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-cleanup-')))
 console.log('Isolated profile', root)
-const s = await makeHome(root, 'demo')
+const s = await makeHome(root, 'demo', { browserAutomationMode: 'legacy-cdp' })
 const old = join(s.home, 'old-project'),
   remote = join(s.home, 'shared.git')
 const git = (dir, ...args) =>
@@ -18,17 +18,30 @@ const git = (dir, ...args) =>
     env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
   }).trim()
 const launch = async () => {
-  const page = await s.launch({ GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' })
+  const page = await s.launch({
+    HOME: s.home,
+    CFFIXED_USER_HOME: s.home,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+  })
   page.on('dialog', (d) => void d.accept())
   return page
 }
-async function sync(page, path) {
+async function sync(page, path, setup = false) {
   for (let n = 0; n < 30; n++) {
     const result = await page.evaluate(
-      (p) => window.cclinkStudio.git.transfer({ action: 'diary-sync', workspacePath: p }),
-      path,
+      ({ path, url }) =>
+        window.cclinkStudio.git.transfer({
+          action: 'diary-sync',
+          workspacePath: path,
+          ...(url ? { url, trigger: 'setup' } : {}),
+        }),
+      { path, url: setup ? remote : undefined },
     )
-    if (result.success) return
+    if (result.success) {
+      assert.equal(result.snapshot.remoteUrl, remote, 'missing personal sync binding')
+      return
+    }
     if (!/正在执行|同步期间内容发生变化/.test(result.error?.message ?? ''))
       throw Error(JSON.stringify(result.error))
     await page.waitForTimeout(500)
@@ -65,10 +78,10 @@ const inspect = (page, path) =>
 try {
   git(root, 'init', '--bare', '--initial-branch=main', remote)
   let page = await launch()
-  const personal = await firstUse(s, { url: remote, disableAutomation: true })
+  const personal = await firstUse(s, { disableAutomation: true })
   const note = '测试日记.md'
   await writeDiary(personal, SPACE_DIARY, note, 'before\n')
-  await sync(page, personal)
+  await sync(page, personal, true)
   git(root, 'clone', remote, old)
   await s.pickDirectory(old)
   await page

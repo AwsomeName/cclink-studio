@@ -57,7 +57,7 @@ try {
   await panel.waitFor()
   // A fresh profile opens the “我的空间” first-run dialog over Studio 设置; dismiss both.
   // It opens again on every boot (a reload too) until 我的空间 is set up.
-  const firstRun = page.getByText('设置「我的空间」')
+  const firstRun = page.getByRole('dialog', { name: '设置我的空间' })
   const dismissFirstRun = async () => {
     if (!(await firstRun.isVisible().catch(() => false))) return
     await page.keyboard.press('Escape')

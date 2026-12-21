@@ -1,4 +1,10 @@
-import type { GitTransferInput, GitTransferResult } from './git-transfer'
+import type {
+  DiaryPreviewInput,
+  DiaryRepositoryPreview,
+  GitTransferInput,
+  GitTransferResult,
+  GitTransferSnapshot,
+} from './git-transfer'
 export type GitRepositoryAvailability =
   | 'available'
   | 'not-repository'
@@ -103,6 +109,10 @@ export interface GitRepositorySnapshot {
 
 /** My Space: what is still waiting to go up, as this computer's main process sees it. */
 export interface PersonalSpaceSyncStatus {
+  snapshot?: GitTransferSnapshot
+  directories?: { diary: string; plan: string }
+  /** No usable repository for an existing binding. Zero counts are not evidence of success. */
+  unavailable?: string
   /** A sync address is saved for My Space on this computer. */
   configured: boolean
   /** Shared files changed on disk since the last local commit. */
@@ -141,6 +151,7 @@ export interface GitApiContract {
   /** This computer's Git sync preferences for one project (never synced). */
   getSyncPrefs(workspacePath: string): Promise<import('./git-sync-prefs').GitSyncPrefs>
   /** My Space only: pending uploads, including commits that were never pushed. */
+  previewDiaryRepository(input: DiaryPreviewInput): Promise<DiaryRepositoryPreview>
   getPersonalSpaceSyncStatus(workspacePath: string): Promise<PersonalSpaceSyncStatus>
   setSyncPrefs(
     workspacePath: string,

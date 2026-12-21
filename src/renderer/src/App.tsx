@@ -79,6 +79,7 @@ import {
 import { WechatInbox, WechatEntry } from './features/wechat-inbox/WechatInbox'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
 import { useAppPageStore } from './stores/app-page-store'
+import { PersonalFirstUseOverlay } from './features/workspace-open/PersonalFirstUseOverlay'
 import { isHubWorkspace, useFixedSpacesStore } from './features/workspace-open/fixed-spaces-store'
 import { isStandardProject } from './stores/workspace-store'
 import { ProjectStrip } from './components/project-strip/ProjectStrip'
@@ -687,6 +688,7 @@ function MainLayout(): React.ReactElement {
             />
           )}
 
+          <PersonalFirstUseOverlay />
           {agentInCenter ? (
             <div className="agent-panel-center-shell">
               <ErrorBoundary

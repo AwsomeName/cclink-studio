@@ -13,6 +13,7 @@ export const gitApi: GitApiContract = {
   listSyncEvents: (path) => invokeIpcContract(gitIpc.listSyncEvents, path),
   recordSyncSkip: (input) => invokeIpcContract(gitIpc.recordSyncSkip, input),
   getSyncPrefs: (path) => invokeIpcContract(gitIpc.getSyncPrefs, path),
+  previewDiaryRepository: (input) => invokeIpcContract(gitIpc.previewDiaryRepository, input),
   getPersonalSpaceSyncStatus: (path) => invokeIpcContract(gitIpc.getPersonalSpaceSyncStatus, path),
   setSyncPrefs: (path, prefs) => invokeIpcContract(gitIpc.setSyncPrefs, path, prefs),
 }

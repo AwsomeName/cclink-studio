@@ -40,7 +40,6 @@ import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
 
 import { CompanySpaceDialog } from '../../features/workspace-open/CompanySpaceDialog'
-import { PersonalFirstUseOverlay } from '../../features/workspace-open/PersonalFirstUseOverlay'
 import {
   useFixedSpacesStore,
   refreshFixedSpaces,
@@ -327,7 +326,6 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
       <CompanySpaceDialog />
       <ProjectCloseDialog />
       <WorkCleanupDialog />
-      <PersonalFirstUseOverlay />
       <div className="project-strip-shell">
         <div className="project-strip-spaces" role="group" aria-label="固定空间">
           {(

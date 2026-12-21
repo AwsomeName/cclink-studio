@@ -76,7 +76,7 @@ try {
   page = await app.firstWindow()
   await page.waitForSelector('.main-window', { timeout: 30_000 })
   // A fresh profile opens the “我的空间” first-run dialog over Studio 设置; dismiss both.
-  const firstRun = page.getByText('设置「我的空间」')
+  const firstRun = page.getByRole('dialog', { name: '设置我的空间' })
   if (await firstRun.isVisible().catch(() => false)) {
     await page.keyboard.press('Escape')
     if (await firstRun.isVisible().catch(() => false))

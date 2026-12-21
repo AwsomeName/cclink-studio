@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { DiaryImportPreview } from '@shared/ipc/workspace-state'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 
@@ -22,23 +22,42 @@ export function DiaryImportPicker({
 }): React.ReactElement {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const request = useRef(0)
+  useEffect(
+    () => () => {
+      request.current++
+    },
+    [],
+  )
   const inspect = (path: string): void => {
+    const id = ++request.current
+    onChange(null)
     setBusy(true)
     setError('')
     void window.cclinkStudio.workspaceState
       .inspectDiaryImport(path)
-      .then(onChange)
+      .then((result) => {
+        if (id === request.current) onChange(result)
+      })
       .catch((e) => {
+        if (id !== request.current) return
         onChange(null)
         setError(ipcMessage(e))
       })
-      .finally(() => setBusy(false))
+      .finally(() => {
+        if (id === request.current) setBusy(false)
+      })
   }
   const choose = (defaultPath?: string): void => {
+    const id = ++request.current
     void window.cclinkStudio.dialog
       .showOpenDialog({ selectDirectory: true, title: '选择历史日记目录', defaultPath })
       .then((picked) => {
-        if (!picked.canceled && picked.filePaths[0]) inspect(picked.filePaths[0])
+        if (id === request.current && !picked.canceled && picked.filePaths[0])
+          inspect(picked.filePaths[0])
+      })
+      .catch((e) => {
+        if (id === request.current) setError(ipcMessage(e))
       })
   }
   return (
@@ -106,7 +125,10 @@ export function DiaryImportPage({ onDone }: { onDone: () => void }): React.React
         )
         await useWorkspaceStore.getState().refreshSettings()
       })
-      .catch((e) => setError(ipcMessage(e)))
+      .catch((e) => {
+        setPreview(null)
+        setError(ipcMessage(e))
+      })
       .finally(() => setBusy(false))
   }
   return (
@@ -118,6 +140,7 @@ export function DiaryImportPage({ onDone }: { onDone: () => void }): React.React
         preview={preview}
         onChange={(next) => {
           setResult('')
+          setError('')
           setPreview(next)
         }}
         disabled={busy}
@@ -128,11 +151,17 @@ export function DiaryImportPage({ onDone }: { onDone: () => void }): React.React
         <button disabled={busy} onClick={onDone}>
           {result ? '返回今天' : '取消'}
         </button>
-        <button className="primary" disabled={busy || !preview} onClick={run}>
+        <button
+          className="primary"
+          disabled={busy || !preview || preview.fileCount === preview.skipCount}
+          onClick={run}
+        >
           {busy
             ? '正在复制…'
             : preview
-              ? `复制 ${preview.fileCount - preview.skipCount} 个文件`
+              ? preview.fileCount === preview.skipCount
+                ? '没有新文件'
+                : `复制 ${preview.fileCount - preview.skipCount} 个文件`
               : '复制'}
         </button>
       </div>

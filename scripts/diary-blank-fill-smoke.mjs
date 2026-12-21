@@ -4,7 +4,14 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { makeRoot, makeHome, writeDiary, firstUse, SPACE_DIARY } from './diary-acceptance-lib.mjs'
+import {
+  makeRoot,
+  makeHome,
+  writeDiary,
+  firstUse,
+  enableDailyDraft,
+  SPACE_DIARY,
+} from './diary-acceptance-lib.mjs'
 
 const TZ = 'Asia/Shanghai'
 const p = Object.fromEntries(
@@ -29,9 +36,10 @@ await writeDiary(history, '个人计划', '2026/08/0820_周四.md', '# 旧\n')
 await writeDiary(history, '个人计划', rel, blank)
 try {
   const page = await s.launch()
-  const space = await firstUse(s, { importFrom: history, dailyTime: '23:59' })
+  const space = await firstUse(s, { importFrom: history })
   const file = join(space, SPACE_DIARY, rel)
   assert.equal(await readFile(file, 'utf8'), blank, 'today starts as the blank template')
+  await enableDailyDraft(page, space)
   const started = await page.evaluate(async (workspace) => {
     const list = await window.cclinkStudio.scheduledTasks.list(workspace)
     const daily = list.tasks.find((t) => t.definition.title === '每日起草')

@@ -1,0 +1,3141 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>我的空间 · 首次使用与同步 | CCLink Studio 交互原型</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #1e1e1e;
+      --panel: #252526;
+      --faint: #9b9fa5;
+      --ink: #ededee;
+      --line: #38383a;
+      --blue: #6ab9fc;
+      --green: #65d7a0;
+      --amber: #f3bc69;
+      --red: #fe9188;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font:
+        13px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+      display: grid;
+      grid-template-rows: 40px minmax(0, 1fr) 26px auto;
+      height: 100dvh;
+    }
+    button,
+    input,
+    textarea,
+    select {
+      color: inherit;
+      font: inherit;
+    }
+    button,
+    select,
+    summary {
+      cursor: pointer;
+    }
+    button {
+      display: inline-flex;
+      gap: 7px;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+      background: none;
+      border: 0;
+      padding: 5px 9px;
+      border-radius: 5px;
+    }
+    button:hover,
+    summary:hover {
+      background: #ffffff0d;
+    }
+    button:disabled {
+      opacity: 0.58;
+      cursor: default;
+    }
+    :focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      vertical-align: middle;
+      flex: none;
+    }
+    header,
+    footer,
+    .bar,
+    .flex,
+    .tabs,
+    .cluster,
+    .sideTitle,
+    .item,
+    .record,
+    .demo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header,
+    .tabs,
+    footer {
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    header {
+      padding: 0 14px;
+      background: #191c20;
+      gap: 18px;
+      color: #aaaeb3;
+      border-bottom: 1px solid #141414;
+    }
+    .cluster {
+      background: #131518;
+      padding: 3px;
+      border-radius: 8px;
+      gap: 9px;
+      padding-right: 11px;
+    }
+    .cluster b,
+    .tabs b {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      background: #383b3f;
+      color: #f7f7f7;
+      border-radius: 5px;
+      padding: 4px 9px;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .shell {
+      display: grid;
+      grid-template-columns: 254px minmax(0, 1fr);
+      min-height: 0;
+    }
+    aside {
+      background: #242425;
+      color: #a2a2a5;
+      padding: 7px 5px;
+      overflow: auto;
+      scrollbar-width: none;
+      border-right: 1px solid #2e2e2e;
+    }
+    nav {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 5px 1px;
+    }
+    nav span,
+    nav button {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      font-size: 12px;
+      padding: 4px 0;
+      position: relative;
+    }
+    .sideTitle {
+      color: #ccc;
+      border-top: 1px solid #3c3c3d;
+      padding: 7px 6px;
+      gap: 6px;
+    }
+    .cal {
+      margin: 0 6px;
+      border-top: 1px solid #3c3c3d;
+      padding: 12px 5px;
+      color: #d1d1d3;
+      text-align: center;
+    }
+    .days {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      row-gap: 5px;
+      justify-items: center;
+      margin-top: 8px;
+    }
+    .days span {
+      width: 26px;
+      height: 26px;
+      line-height: 26px;
+      position: relative;
+      font-size: 12px;
+    }
+    .days span.dot:after {
+      content: '';
+      position: absolute;
+      bottom: 0;
+      left: 11px;
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: #459dee;
+    }
+    .days .today {
+      background: #076eb3;
+      border-radius: 6px;
+      color: white;
+    }
+    .shell.closed {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .closed aside {
+      display: none;
+    }
+    #stage {
+      overflow: auto;
+      min-width: 0;
+      scrollbar-width: thin;
+      container-type: inline-size;
+    }
+    nav {
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px 4px;
+      padding: 3px 2px 9px;
+    }
+    nav svg {
+      width: 19px;
+      height: 19px;
+    }
+    nav button {
+      color: #dbdcde;
+    }
+    nav [aria-current='page'] {
+      color: #f3f8ff;
+      background: #243443;
+      box-shadow: inset 0 0 0 1px #34668f;
+    }
+    nav [aria-current='page'] svg {
+      color: #71baff;
+    }
+    .bar {
+      justify-content: space-between;
+    }
+    .sideTitle {
+      padding: 8px;
+      font-size: 13px;
+    }
+    footer {
+      background: #242425;
+      color: #bbbcc0;
+      border-top: 1px solid #383839;
+      font-size: 12px;
+      padding: 0 12px;
+    }
+    footer svg {
+      width: 14px;
+      height: 14px;
+    }
+    .demo {
+      justify-content: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding: 8px 4px;
+      background: #141517;
+      border-top: 1px solid #323438;
+      color: #adb0b6;
+      font-size: 12px;
+    }
+    .demo button {
+      padding: 4px 9px;
+    }
+    .demo button[aria-pressed='true'] {
+      color: #9dd1ff;
+      background: #1e3951;
+    }
+    .demo strong {
+      font-weight: 500;
+      color: #e0e1e3;
+      margin-right: 8px;
+    }
+    @media (max-width: 790px) {
+      .shell {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      aside,
+      .optional,
+      #sideToggle {
+        display: none;
+      }
+      header {
+        gap: 10px;
+      }
+      .demo {
+        gap: 2px;
+      }
+      .demo strong {
+        display: none;
+      }
+      .demo button {
+        padding: 4px 6px;
+      }
+    }
+  </style>
+  <body>
+    <svg style="display: none" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="i-panel-left" viewBox="0 0 16 16">
+        <rect
+          x="2.5"
+          y="3"
+          width="11"
+          height="10"
+          rx="1.4"
+          stroke="currentColor"
+          stroke-width="1.2"
+          fill="none"
+        />
+        <path d="M6 3v10" stroke="currentColor" stroke-width="1.2" fill="none" />
+      </symbol>
+      <symbol id="i-panel-right" viewBox="0 0 16 16">
+        <rect
+          x="2.5"
+          y="3"
+          width="11"
+          height="10"
+          rx="1.4"
+          stroke="currentColor"
+          stroke-width="1.2"
+          fill="none"
+        />
+        <path d="M10 3v10" stroke="currentColor" stroke-width="1.2" fill="none" />
+      </symbol>
+      <symbol id="i-home" viewBox="0 0 16 16">
+        <path
+          d="M1.8 7 8 2l6.2 5M3.5 6v7.5h9V6"
+          stroke="currentColor"
+          stroke-width="1.35"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-building" viewBox="0 0 16 16">
+        <path
+          d="M3.5 14V2.5h9V14M2 14h12M6 5h1M9 5h1M6 7.5h1M9 7.5h1M7 14v-3h2v3"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 16 16">
+        <path
+          d="M8 3v10M3 8h10"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-chev-down" viewBox="0 0 16 16">
+        <path
+          d="M3.5 6 8 10.5 12.5 6"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-chev-left" viewBox="0 0 16 16">
+        <path
+          d="M10 3.5 5.5 8l4.5 4.5"
+          stroke="currentColor"
+          stroke-width="1.35"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-studio-settings" viewBox="0 0 16 16">
+        <path
+          d="M2 3.5H8.5M11.5 3.5H14M2 8H4.5M7.5 8H14M2 12.5H8.5M11.5 12.5H14"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          fill="none"
+        />
+        <circle cx="10" cy="3.5" r="1.4" stroke="currentColor" stroke-width="1.2" fill="none" />
+        <circle cx="6" cy="8" r="1.4" stroke="currentColor" stroke-width="1.2" fill="none" />
+        <circle cx="10" cy="12.5" r="1.4" stroke="currentColor" stroke-width="1.2" fill="none" />
+      </symbol>
+      <symbol id="i-list" viewBox="0 0 16 16">
+        <path
+          d="M5.5 4h8M5.5 8h8M5.5 12h8M2.2 4h.4M2.2 8h.4M2.2 12h.4"
+          stroke="currentColor"
+          stroke-width="1.35"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-new-chat" viewBox="0 0 16 16">
+        <path
+          d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM6 7h4M8 5v4"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-today" viewBox="0 0 24 24">
+        <g
+          stroke="currentColor"
+          stroke-width="1.65"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        >
+          <rect x="3" y="4" width="7" height="6" rx="1.4" />
+          <rect x="14" y="4" width="7" height="6" rx="1.4" />
+          <rect x="3" y="14" width="7" height="6" rx="1.4" />
+          <rect x="14" y="14" width="7" height="6" rx="1.4" />
+        </g>
+      </symbol>
+      <symbol id="i-pencil" viewBox="0 0 16 16">
+        <path
+          d="m3 10 7.8-7.8 2.1 2.1L5 12l-3 .7z"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-news" viewBox="0 0 16 16">
+        <path
+          d="M2.5 3.5h9v9a1.5 1.5 0 0 0 1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5v-9Z"
+          stroke="currentColor"
+          stroke-width="1.15"
+          stroke-linejoin="round"
+          fill="none"
+        />
+        <path
+          d="M11.5 6h2v6.5a1.5 1.5 0 0 1-1.5 1.5M4.5 6h5M4.5 8.5h5M4.5 11h3"
+          stroke="currentColor"
+          stroke-width="1.15"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-clipboard" viewBox="0 0 16 16">
+        <rect
+          x="4"
+          y="3.5"
+          width="9"
+          height="11"
+          rx="1.2"
+          stroke="currentColor"
+          stroke-width="1.1"
+          fill="none"
+        />
+        <path
+          d="M6.2 3.5v-1A1.2 1.2 0 0 1 7.4 1.3h2.2a1.2 1.2 0 0 1 1.2 1.2v1"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          fill="none"
+        />
+        <path
+          d="M6.5 7h4M6.5 9.5h4M6.5 12h2.5"
+          stroke="currentColor"
+          stroke-width="1"
+          stroke-linecap="round"
+          opacity="0.72"
+          fill="none"
+        />
+        <path
+          d="M3 5.5H2.5A1.2 1.2 0 0 0 1.3 6.7v5.8"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-history" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.1" fill="none" />
+        <path
+          d="M8 4.5V8l2.5 1.5"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <!-- IconReopen（Icons.tsx:826-852，用于 RecentlyClosedMenu.tsx:203 第 5 个新建栏按钮） -->
+      <symbol id="i-reopen" viewBox="0 0 16 16">
+        <path
+          d="M3.2 6.2A5 5 0 1 1 3 9"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          fill="none"
+        />
+        <path
+          d="M3 3v3.3h3.3"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+        <path
+          d="M8 5.5V8l1.8 1.2"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-clock" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.2" fill="none" />
+        <path
+          d="M8 4.5v3.8l2.7 1.6"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-dollar" viewBox="0 0 16 16">
+        <path
+          d="M8 1v14"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          fill="none"
+        />
+        <path
+          d="M11.5 4.5H6.75a2.25 2.25 0 0 0 0 4.5h2.5a2.25 2.25 0 0 1 0 4.5H4"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-heart" viewBox="0 0 16 16">
+        <path
+          d="M8 13.5S2 9.7 2 5.8C2 4 3.3 2.7 5 2.7c1.3 0 2.4.8 3 1.9.6-1.1 1.7-1.9 3-1.9 1.7 0 3 1.3 3 3.1 0 3.9-6 7.7-6 7.7Z"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-diet" viewBox="0 0 16 16">
+        <path
+          d="M8 5.2C6.8 4.4 5.2 4.5 4.1 5.5 2.7 6.8 2.6 9.3 3.8 11.4c.8 1.5 1.9 2.6 3.1 2.6.5 0 .8-.2 1.1-.2s.6.2 1.1.2c1.2 0 2.3-1.1 3.1-2.6 1.2-2.1 1.1-4.6-.3-5.9-1.1-1-2.7-1.1-3.9-.3Z"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linejoin="round"
+          fill="none"
+        />
+        <path
+          d="M8 5.1c0-1.4.8-2.5 2.1-2.9"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-mind" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="5.8" stroke="currentColor" stroke-width="1.2" fill="none" />
+        <path d="M8 2.2a5.8 5.8 0 0 0 0 11.6Z" fill="currentColor" />
+      </symbol>
+      <symbol id="i-refresh" viewBox="0 0 16 16">
+        <path
+          d="M13.5 8A5.5 5.5 0 1 1 8 2.5M13.5 2.5v3h-3"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-handoff" viewBox="0 0 24 24">
+        <g
+          stroke="currentColor"
+          stroke-width="1.65"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        >
+          <circle cx="5" cy="6" r="2" />
+          <circle cx="5" cy="18" r="2" />
+          <circle cx="13" cy="12" r="2" />
+          <path d="M7 6h2a4 4 0 0 1 4 4M7 18h2a4 4 0 0 0 4-4M15 12h2.5m0 0 1.8 1.8 3.2-4" />
+        </g>
+      </symbol>
+      <symbol id="i-bots" viewBox="0 0 24 24">
+        <g
+          stroke="currentColor"
+          stroke-width="1.65"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        >
+          <path d="M3 4.5c2.4-.8 4.8-.8 7 0v6c0 2.4-1.4 4.3-3.5 5.4C4.4 14.8 3 12.9 3 10.5v-6Z" />
+          <path
+            d="M11.5 6.5c3-.8 5.8-.8 8.5 0v7c0 3-1.7 5.2-4.25 6.4-2.55-1.2-4.25-3.4-4.25-6.4v-7Z"
+          />
+        </g>
+      </symbol>
+      <symbol id="i-files" viewBox="0 0 24 24">
+        <g
+          stroke="currentColor"
+          stroke-width="1.65"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        >
+          <path
+            d="M3 6.5a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11Z"
+          />
+        </g>
+      </symbol>
+      <symbol id="i-gear" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2" fill="none" />
+        <path
+          d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.05 3.05l1.4 1.4M11.55 11.55l1.4 1.4M3.05 12.95l1.4-1.4M11.55 4.45l1.4-1.4"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <!-- TabCreateActions 前 4 个图标（Icons.tsx:201, 360, 895, 494） -->
+      <symbol id="i-globe" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.2" fill="none" />
+        <ellipse cx="8" cy="8" rx="2.5" ry="6" stroke="currentColor" stroke-width="1" fill="none" />
+        <path
+          d="M2.5 8h11M3 5.5h10M3 10.5h10"
+          stroke="currentColor"
+          stroke-width="0.8"
+          opacity="0.6"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-file" viewBox="0 0 16 16">
+        <path
+          d="M4 1.5h5.5L13 5v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z"
+          stroke="currentColor"
+          stroke-width="1.1"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-terminal" viewBox="0 0 16 16">
+        <rect
+          x="1.5"
+          y="2.5"
+          width="13"
+          height="11"
+          rx="1.5"
+          stroke="currentColor"
+          stroke-width="1.1"
+          fill="none"
+        />
+        <path
+          d="M4 6l2.5 2L4 10M8 10h4"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-monitor" viewBox="0 0 16 16">
+        <rect
+          x="1.5"
+          y="2.5"
+          width="13"
+          height="9"
+          rx="1.5"
+          stroke="currentColor"
+          stroke-width="1.2"
+          fill="none"
+        />
+        <path
+          d="M5.5 14h5M8 11.5V14"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 16 16">
+        <path
+          d="M3.2 8.5l3 3 6.3-7"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-clip" viewBox="0 0 16 16">
+        <path
+          d="m6 10 5-5q2-2 3 0 .5 1-1 2.5l-6 6q-3 2-5-1-1-2 1-4l6-6"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-mic" viewBox="0 0 16 16">
+        <rect
+          x="5.75"
+          y="1.75"
+          width="4.5"
+          height="8"
+          rx="2.25"
+          stroke="currentColor"
+          stroke-width="1.25"
+          fill="none"
+        />
+        <path
+          d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.25M5.75 14.25h4.5"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linecap="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-speaker" viewBox="0 0 16 16">
+        <path
+          d="M2.5 6.2h2.6L8.5 3.5v9L5.1 9.8H2.5v-3.6ZM11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4"
+          stroke="currentColor"
+          stroke-width="1.2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-send" viewBox="0 0 16 16">
+        <path
+          d="M8 2.5v11M4.2 6.2 8 2.5l3.8 3.7"
+          stroke="currentColor"
+          stroke-width="1.3"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          fill="none"
+        />
+      </symbol>
+      <symbol id="i-pointer" viewBox="0 0 16 16">
+        <path
+          d="M5 1.5v9.8l2.4-2.3 1.8 4.2 1.7-.7-1.8-4.1h3.4L5 1.5Z"
+          fill="#ffffff"
+          stroke="#111111"
+          stroke-width="1.1"
+          stroke-linejoin="round"
+        />
+      </symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6" /></symbol>
+      <symbol id="i-laptop" viewBox="0 0 24 24">
+        <rect x="4" y="4" width="16" height="13" rx="2" />
+        <path d="M2 20h20" />
+      </symbol>
+      <symbol id="i-download" viewBox="0 0 24 24">
+        <path d="M12 3v12m-5-5 5 5 5-5M3 15v4q0 2 2 2h14q2 0 2-2v-4" />
+      </symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24">
+        <path d="M12 15V3m-5 5 5-5 5 5M3 15v4q0 2 2 2h14q2 0 2-2v-4" />
+      </symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24">
+        <rect x="4" y="10" width="16" height="11" rx="2" />
+        <path d="M7 10V7a5 5 0 0 1 10 0v3m-5 4v3" />
+      </symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24">
+        <path d="M6 19a4.5 4.5 0 0 1-.6-9A7 7 0 0 1 19 9a5 5 0 0 1-1 10Z" />
+      </symbol>
+      <symbol id="i-book" viewBox="0 0 24 24">
+        <rect x="4" y="3" width="16" height="18" rx="2" />
+        <path d="M8 3v18m3-13h6" />
+      </symbol>
+      <symbol id="i-github" viewBox="0 0 24 24">
+        <path
+          d="M9 22v-4q-3-.2-4-2 0-1-2-2m6 4q0-2 1-2.5Q3 15 4 8l1-2-0.2-3q2 0 4 1a14 14 0 0 1 6 0q2-1 4-1l-.2 3Q23 14 14 15.5q1 .6 1 2.5v4"
+        />
+      </symbol>
+    </svg>
+    <header id="top"></header>
+    <div class="shell">
+      <aside>
+        <nav aria-label="空间导航"></nav>
+        <div id="side"></div>
+      </aside>
+      <main id="stage"></main>
+    </div>
+    <footer></footer>
+    <div class="demo" aria-label="原型场景">
+      <strong>交互原型 · 刷新清空</strong><button data-scene="welcome">首次使用</button
+      ><button data-scene="today">今天</button><button data-scene="sync">未同步</button
+      ><button data-scene="connected">已连接</button><button data-scene="offline">同步失败</button
+      ><button data-scene="tasks">定时</button
+      ><button onclick="location.reload()" title="清空演示数据">重置</button>
+    </div>
+    <script>
+      function icon(n) {
+        return (
+          '<svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><use href="#i-' +
+          n +
+          '"/></svg>'
+        )
+      }
+      ;(() => {
+        const $ = (q) => document.querySelector(q)
+        $('#top').innerHTML =
+          '<button id="sideToggle" aria-label="切换侧栏">' +
+          icon('panel-left') +
+          '</button><div class="cluster"><b>' +
+          icon('home') +
+          '我的空间</b>' +
+          icon('building') +
+          icon('today') +
+          '</div><span class="optional">' +
+          icon('plus') +
+          '　' +
+          icon('chev-down') +
+          '</span><span class="grow"></span>' +
+          icon('studio-settings') +
+          icon('list') +
+          icon('panel-right')
+        $('#sideToggle').onclick = () => $('.shell').classList.toggle('closed')
+        const names =
+          '今天 主页 日记 计划 事务 文件 日报 定时 财务 健康 饮食 心理 同步 交办 Bot 浏览器'.split(
+            ' ',
+          )
+        const icons =
+          'today home pencil clipboard history files news clock dollar heart diet mind refresh handoff bots globe'.split(
+            ' ',
+          )
+        $('nav').innerHTML = names
+          .map((n, i) => {
+            const dest = { 今天: 'today', 定时: 'tasks', 同步: 'sync' }[n],
+              inner = icon(icons[i]) + n
+            return dest
+              ? '<button data-nav="' + dest + '">' + inner + '</button>'
+              : '<span>' + inner + '</span>'
+          })
+          .join('')
+        $('#side').innerHTML =
+          '<div class="sideTitle">' +
+          icon('chev-down') +
+          '日历</div><div class="cal"><div class="bar">‹ <b>2026 年 12 月</b> ›</div><div class="days">' +
+          [...'一二三四五六日 ', ...Array.from({ length: 31 }, (_, i) => i + 1)]
+            .map((n) => '<span class="' + (n === 21 ? 'today' : '') + '">' + n + '</span>')
+            .join('') +
+          '</div></div><div class="sideTitle">' +
+          icon('chev-down') +
+          '项目会话<span class="grow"></span>' +
+          icon('plus') +
+          '</div>'
+        document
+          .querySelectorAll('[data-scene],[data-nav]')
+          .forEach(
+            (b) =>
+              (b.onclick = () =>
+                show(b.dataset.scene === 'sync' ? 'setup' : b.dataset.scene || b.dataset.nav)),
+          )
+      })()
+      function shell(page, synced, offline) {
+        const dest =
+          { import: 'welcome', restore: 'welcome', connected: 'connected', offline: 'offline' }[
+            page
+          ] || page
+        document
+          .querySelectorAll('[data-nav]')
+          .forEach((b) =>
+            b.setAttribute(
+              'aria-current',
+              b.dataset.nav === (['connected', 'offline'].includes(dest) ? 'sync' : dest)
+                ? 'page'
+                : 'false',
+            ),
+          )
+        document
+          .querySelectorAll('[data-scene]')
+          .forEach((b) => b.setAttribute('aria-pressed', b.dataset.scene === dest))
+        document.querySelector('#stage').scrollTop = 0
+        document.querySelector('footer').innerHTML =
+          '<button onclick="show(\'sync\')">' +
+          icon('refresh') +
+          (offline ? '同步暂停' : synced ? '已连接' : '仅本机') +
+          '</button><span class="grow"></span>我的空间　' +
+          icon('gear')
+      }
+    </script>
+    <style>
+      #stage {
+        color: #eeeeee;
+        font-size: 13px;
+        line-height: 1.55;
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB',
+          'Helvetica Neue', sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      #stage *,
+      #stage *::before,
+      #stage *::after {
+        box-sizing: border-box;
+      }
+      #stage .sp-wrap {
+        width: 100%;
+        min-height: 100%;
+        padding: 28px 24px 20px;
+        container-type: inline-size;
+      }
+      #stage .sp-center {
+        max-width: 500px;
+        margin: 0 auto;
+      }
+      #stage .sp-page {
+        max-width: 680px;
+        margin: 0 auto;
+      }
+      #stage .sp-editor-page {
+        max-width: 720px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        min-height: calc(100% - 8px);
+      }
+      #stage .sp-ic {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 15px;
+        height: 15px;
+        flex-shrink: 0;
+      }
+      #stage .sp-ic svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      #stage .sp-ic-lg {
+        width: 18px;
+        height: 18px;
+      }
+      #stage .sp-spin svg {
+        animation: sp-spin 0.9s linear infinite;
+      }
+      @keyframes sp-spin {
+        from {
+          transform: rotate(0deg);
+        }
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      /* Typography */
+      #stage .sp-h1 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        color: #f4f4f5;
+      }
+      #stage .sp-h2 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+        color: #f4f4f5;
+      }
+      #stage .sp-h3 {
+        margin: 0;
+        font-size: 13.5px;
+        font-weight: 600;
+        color: #eeeeee;
+      }
+      #stage .sp-sub {
+        margin: 6px 0 0;
+        font-size: 13px;
+        color: #a1a1a6;
+      }
+      #stage .sp-muted {
+        font-size: 12px;
+        color: #a5a6ac;
+      }
+      #stage .sp-num {
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Buttons */
+      #stage button,
+      #stage input,
+      #stage textarea,
+      #stage select {
+        font-family: inherit;
+        font-size: 13px;
+        color: inherit;
+      }
+      #stage .sp-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        height: 34px;
+        padding: 0 14px;
+        border-radius: 7px;
+        border: 1px solid #39393b;
+        background: #2a2a2c;
+        color: #eeeeee;
+        font-weight: 500;
+        cursor: pointer;
+        transition:
+          background 0.12s ease,
+          border-color 0.12s ease,
+          opacity 0.12s ease;
+        white-space: nowrap;
+      }
+      #stage .sp-btn:hover:not(:disabled) {
+        background: #333336;
+        border-color: #4a4a4e;
+      }
+      #stage .sp-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      #stage .sp-btn-primary {
+        background: #6ab9fc;
+        border-color: #6ab9fc;
+        color: #11161c;
+        font-weight: 600;
+      }
+      #stage .sp-btn-primary:hover:not(:disabled) {
+        background: #82c5fd;
+        border-color: #82c5fd;
+      }
+      #stage .sp-btn-lg {
+        height: 38px;
+        padding: 0 20px;
+        font-size: 13.5px;
+      }
+      #stage .sp-btn-ghost {
+        background: transparent;
+        border-color: transparent;
+        color: #a1a1a6;
+        padding: 0 10px;
+        height: 30px;
+      }
+      #stage .sp-btn-ghost:hover:not(:disabled) {
+        background: #2a2a2c;
+        color: #eeeeee;
+        border-color: transparent;
+      }
+      #stage .sp-btn-danger {
+        background: transparent;
+        border-color: rgba(224, 108, 117, 0.35);
+        color: #e06c75;
+      }
+      #stage .sp-btn-danger:hover:not(:disabled) {
+        background: rgba(224, 108, 117, 0.12);
+        border-color: rgba(224, 108, 117, 0.55);
+      }
+      #stage .sp-link {
+        background: none;
+        border: none;
+        padding: 0;
+        color: #6ab9fc;
+        cursor: pointer;
+        font-size: 12.5px;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+      #stage .sp-link:hover {
+        text-decoration: underline;
+      }
+      #stage button:focus-visible,
+      #stage input:focus-visible,
+      #stage textarea:focus-visible,
+      #stage select:focus-visible,
+      #stage [tabindex='0']:focus-visible {
+        outline: none;
+        box-shadow:
+          0 0 0 2px #1e1e1e,
+          0 0 0 4px #6ab9fc;
+      }
+
+      /* Welcome */
+      #stage .sp-welcome {
+        padding-top: 26px;
+        text-align: center;
+      }
+      #stage .sp-hero-art {
+        width: 156px;
+        height: 108px;
+        margin: 0 auto 20px;
+        display: block;
+      }
+      #stage .sp-welcome-desc {
+        margin: 10px auto 24px;
+        max-width: 390px;
+        color: #a1a1a6;
+        font-size: 13px;
+        line-height: 1.65;
+      }
+      #stage .sp-welcome-cta {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+      }
+      #stage .sp-local-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: #a5a6ac;
+      }
+      #stage .sp-divider {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 28px 0 14px;
+        color: #9a9ba0;
+        font-size: 12px;
+      }
+      #stage .sp-divider::before,
+      #stage .sp-divider::after {
+        content: '';
+        flex: 1;
+        height: 1px;
+        background: #2f2f31;
+      }
+      #stage .sp-entry-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        text-align: left;
+      }
+      #stage .sp-entry-card {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 12px 14px;
+        border-radius: 9px;
+        border: 1px solid #333336;
+        background: #252526;
+        text-align: left;
+        cursor: pointer;
+        transition:
+          background 0.12s ease,
+          border-color 0.12s ease;
+      }
+      #stage .sp-entry-card:hover {
+        background: #2b2b2e;
+        border-color: #46464a;
+      }
+      #stage .sp-entry-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        background: #1e1e1e;
+        border: 1px solid #333336;
+        color: #6ab9fc;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      #stage .sp-entry-body {
+        flex: 1;
+        min-width: 0;
+      }
+      #stage .sp-entry-title {
+        font-size: 13px;
+        font-weight: 500;
+        color: #eeeeee;
+      }
+      #stage .sp-entry-sub {
+        margin-top: 2px;
+        font-size: 12px;
+        color: #a8a9af;
+      }
+      #stage .sp-entry-arrow {
+        color: #636366;
+        flex-shrink: 0;
+      }
+
+      /* Panels & Cards */
+      #stage .sp-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-bottom: 18px;
+      }
+      #stage .sp-back {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        background: none;
+        border: none;
+        padding: 4px 6px 4px 2px;
+        margin: -4px 0 12px -4px;
+        border-radius: 6px;
+        color: #a1a1a6;
+        cursor: pointer;
+        font-size: 12.5px;
+      }
+      #stage .sp-back:hover {
+        color: #eeeeee;
+        background: #2a2a2c;
+      }
+      #stage .sp-card {
+        background: #252526;
+        border: 1px solid #39393b;
+        border-radius: 10px;
+        padding: 16px;
+      }
+      #stage .sp-card + .sp-card {
+        margin-top: 12px;
+      }
+      #stage .sp-callout {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 11px 13px;
+        border-radius: 8px;
+        border: 1px solid #353538;
+        background: #222224;
+        color: #b8b8bd;
+        font-size: 12.5px;
+        line-height: 1.55;
+      }
+      #stage .sp-callout-blue {
+        background: rgba(106, 185, 252, 0.08);
+        border-color: rgba(106, 185, 252, 0.25);
+        color: #d6e9fb;
+      }
+      #stage .sp-callout-warn {
+        background: rgba(229, 166, 84, 0.09);
+        border-color: rgba(229, 166, 84, 0.3);
+        color: #f0d3a8;
+      }
+      #stage .sp-callout-ok {
+        background: rgba(94, 194, 135, 0.09);
+        border-color: rgba(94, 194, 135, 0.28);
+        color: #c9ebd7;
+      }
+      #stage .sp-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        font-weight: 500;
+        border: 1px solid #39393b;
+        background: #1e1e1e;
+        color: #a1a1a6;
+      }
+      #stage .sp-badge-blue {
+        background: rgba(106, 185, 252, 0.12);
+        border-color: rgba(106, 185, 252, 0.3);
+        color: #6ab9fc;
+      }
+      #stage .sp-badge-ok {
+        background: rgba(94, 194, 135, 0.12);
+        border-color: rgba(94, 194, 135, 0.3);
+        color: #6ad196;
+      }
+      #stage .sp-badge-warn {
+        background: rgba(229, 166, 84, 0.12);
+        border-color: rgba(229, 166, 84, 0.32);
+        color: #ebb060;
+      }
+      #stage .sp-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #a5a6ac;
+        flex-shrink: 0;
+      }
+      #stage .sp-dot-ok {
+        background: #5ec287;
+      }
+      #stage .sp-dot-warn {
+        background: #e5a654;
+      }
+      #stage .sp-dot-blue {
+        background: #6ab9fc;
+      }
+
+      /* Today Editor */
+      #stage .sp-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 10px 13px;
+        margin-bottom: 16px;
+        border-radius: 8px;
+        border: 1px solid rgba(94, 194, 135, 0.3);
+        background: rgba(94, 194, 135, 0.08);
+        color: #d6f0e1;
+        font-size: 12.5px;
+      }
+      #stage .sp-banner-l {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      #stage .sp-today-bar {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        padding-bottom: 14px;
+        border-bottom: 1px solid #2e2e30;
+        margin-bottom: 16px;
+      }
+      #stage .sp-title-in {
+        width: 100%;
+        background: transparent;
+        border: none;
+        padding: 4px 2px;
+        font-size: 19px;
+        font-weight: 600;
+        color: #f4f4f5;
+        margin-bottom: 10px;
+      }
+      #stage .sp-title-in::placeholder {
+        color: #5a5a5f;
+      }
+      #stage .sp-body-in {
+        width: 100%;
+        min-height: 300px;
+        flex: 1;
+        resize: vertical;
+        background: transparent;
+        border: none;
+        padding: 2px;
+        font-size: 14px;
+        line-height: 1.75;
+        color: #e6e6e8;
+      }
+      #stage .sp-body-in::placeholder {
+        color: #55555a;
+      }
+      #stage .sp-editor-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-top: 16px;
+        padding-top: 12px;
+        border-top: 1px solid #2e2e30;
+        font-size: 12px;
+        color: #a5a6ac;
+      }
+      #stage .sp-status-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: #252526;
+        border: 1px solid #353538;
+        border-radius: 6px;
+        padding: 4px 9px;
+        font-size: 12px;
+        color: #c8c8cc;
+        cursor: pointer;
+      }
+      #stage .sp-status-btn:hover {
+        background: #2d2d30;
+        border-color: #49494d;
+      }
+
+      /* Import */
+      #stage .sp-folder-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+      #stage .sp-folder {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        padding: 12px 13px;
+        border-radius: 9px;
+        border: 1px solid #353538;
+        background: #252526;
+        text-align: left;
+        cursor: pointer;
+        transition:
+          background 0.12s ease,
+          border-color 0.12s ease;
+      }
+      #stage .sp-folder:hover {
+        background: #2b2b2e;
+        border-color: #48484c;
+      }
+      #stage .sp-folder.is-sel {
+        border-color: #6ab9fc;
+        background: rgba(106, 185, 252, 0.08);
+      }
+      #stage .sp-folder-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      #stage .sp-folder-name {
+        font-weight: 600;
+        color: #eeeeee;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      #stage .sp-folder-path {
+        max-width: 100%;
+        font-size: 11.5px;
+        color: #7d7d82;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #stage .sp-file-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin: 12px 0;
+      }
+      #stage .sp-file-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 10px;
+        border-radius: 6px;
+        background: #1e1e1e;
+        border: 1px solid #2e2e30;
+        font-size: 12px;
+      }
+      #stage .sp-mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+      }
+
+      /* Sync */
+      #stage .sp-sync-hero {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+      #stage .sp-sync-diagram {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 14px;
+        border-radius: 8px;
+        background: #1e1e1e;
+        border: 1px solid #323235;
+        color: #a1a1a6;
+        font-size: 12px;
+      }
+      #stage .sp-choice-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+        gap: 12px;
+        margin-top: 14px;
+      }
+      #stage .sp-choice {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 16px;
+        border-radius: 10px;
+        border: 1px solid #39393b;
+        background: #252526;
+        text-align: left;
+        cursor: pointer;
+        transition:
+          background 0.12s ease,
+          border-color 0.12s ease;
+      }
+      #stage .sp-choice:hover {
+        background: #2c2c2f;
+        border-color: #545459;
+      }
+      #stage .sp-choice-foot {
+        margin-top: auto;
+        padding-top: 4px;
+        color: #6ab9fc;
+        font-size: 12.5px;
+        font-weight: 500;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+      #stage .sp-scope-list {
+        border-top: 1px solid #39393b;
+        padding-top: 14px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 12px;
+      }
+      #stage .sp-scope-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 9px;
+        border-radius: 6px;
+        background: #1e1e1e;
+        border: 1px solid #323235;
+        font-size: 12px;
+        color: #b8b8bd;
+      }
+
+      /* Forms */
+      #stage .sp-field {
+        margin-top: 14px;
+      }
+      #stage .sp-label {
+        display: block;
+        font-size: 12.5px;
+        font-weight: 500;
+        color: #d4d4d8;
+        margin-bottom: 6px;
+      }
+      #stage .sp-input-row {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      #stage .sp-input {
+        flex: 1;
+        min-width: 190px;
+        height: 34px;
+        padding: 0 11px;
+        border-radius: 7px;
+        border: 1px solid #3c3c40;
+        background: #1b1b1c;
+        color: #eeeeee;
+      }
+      #stage .sp-input:hover {
+        border-color: #4f4f54;
+      }
+      #stage .sp-err {
+        margin-top: 6px;
+        font-size: 12px;
+        color: #e06c75;
+      }
+      #stage .sp-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 18px;
+        padding-top: 14px;
+        border-top: 1px solid #313134;
+      }
+      #stage .sp-kv {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      #stage .sp-kv-row {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        padding-bottom: 10px;
+        border-bottom: 1px solid #2f2f32;
+      }
+      #stage .sp-kv-row:last-child {
+        padding-bottom: 0;
+        border-bottom: none;
+      }
+      #stage .sp-kv-k {
+        color: #a8a9af;
+        font-size: 12.5px;
+        min-width: 84px;
+      }
+      #stage .sp-kv-v {
+        color: #eeeeee;
+        font-size: 12.5px;
+        text-align: right;
+        word-break: break-all;
+      }
+      #stage .sp-auto-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 8px;
+        margin-top: 10px;
+      }
+      #stage .sp-auto-item {
+        padding: 10px 11px;
+        border-radius: 8px;
+        background: #1e1e1e;
+        border: 1px solid #303033;
+      }
+      #stage .sp-auto-t {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: #e6e6e8;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      #stage .sp-auto-d {
+        margin-top: 4px;
+        font-size: 11.5px;
+        color: #a5a6ac;
+        line-height: 1.45;
+      }
+
+      /* Tasks */
+      #stage .sp-task-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      #stage .sp-switch {
+        position: relative;
+        width: 38px;
+        height: 22px;
+        border-radius: 999px;
+        border: 1px solid #454549;
+        background: #323236;
+        padding: 0;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition:
+          background 0.15s ease,
+          border-color 0.15s ease;
+      }
+      #stage .sp-switch::after {
+        content: '';
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #d4d4d8;
+        transition:
+          transform 0.15s ease,
+          background 0.15s ease;
+      }
+      #stage .sp-switch.is-on {
+        background: #6ab9fc;
+        border-color: #6ab9fc;
+      }
+      #stage .sp-switch.is-on::after {
+        transform: translateX(16px);
+        background: #141a21;
+      }
+      #stage .sp-time-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid #303033;
+      }
+      #stage .sp-time-bar.is-off {
+        opacity: 0.52;
+      }
+      #stage .sp-sel-wrap {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+      }
+      #stage .sp-sel {
+        appearance: none;
+        -webkit-appearance: none;
+        height: 30px;
+        padding: 0 26px 0 10px;
+        border-radius: 6px;
+        border: 1px solid #3c3c40;
+        background: #1b1b1c;
+        color: #eeeeee;
+        font-size: 12.5px;
+        cursor: pointer;
+        font-variant-numeric: tabular-nums;
+      }
+      #stage .sp-sel:hover:not(:disabled) {
+        border-color: #525257;
+      }
+      #stage .sp-sel:disabled {
+        cursor: not-allowed;
+      }
+      #stage .sp-sel-ic {
+        position: absolute;
+        right: 7px;
+        pointer-events: none;
+        color: #a5a6ac;
+        width: 13px;
+        height: 13px;
+        display: inline-flex;
+      }
+
+      @container (max-width: 460px) {
+        #stage .sp-wrap {
+          padding: 18px 14px 28px;
+        }
+        #stage .sp-welcome {
+          padding-top: 10px;
+        }
+        #stage .sp-kv-v {
+          text-align: left;
+        }
+        #stage .sp-actions {
+          justify-content: stretch;
+        }
+        #stage .sp-actions .sp-btn {
+          flex: 1;
+        }
+      }
+
+      #stage button {
+        white-space: normal;
+      }
+      #stage .sp-page {
+        padding-top: clamp(0px, 2vh, 20px);
+      }
+      #stage .sp-welcome {
+        padding-top: clamp(4px, calc((100dvh - 658px) * 0.42), 145px);
+      }
+      #stage .sp-welcome .sp-h1 {
+        font-size: 24px;
+      }
+      #stage .sp-welcome-desc {
+        font-size: 14px;
+        margin: 8px auto 22px;
+      }
+      #stage .sp-entry-title {
+        font-size: 14px;
+        font-weight: 550;
+      }
+      #stage .sp-entry-card {
+        padding: 14px 16px;
+      }
+      #stage .sp-entry-arrow {
+        color: #acadb4;
+      }
+      #stage .sp-h2 {
+        font-size: 22px;
+      }
+      #stage .sp-h3 {
+        font-size: 14px;
+      }
+      #stage .sp-sync-diagram {
+        flex-shrink: 0;
+      }
+      #stage .sp-page {
+        overflow-wrap: anywhere;
+      }
+      #stage .sp-choice {
+        align-items: flex-start;
+        justify-content: flex-start;
+      }
+      #stage .sp-body-in::placeholder,
+      #stage .sp-title-in::placeholder {
+        color: #939498;
+      }
+      #stage .sp-input {
+        min-width: min(100%, 190px);
+      }
+      @container (max-width:560px) {
+        #stage .sp-choice-grid {
+          grid-template-columns: 1fr;
+        }
+        #stage .sp-sync-hero {
+          flex-wrap: wrap;
+        }
+        #stage .sp-sync-diagram {
+          display: none;
+        }
+      }
+      @media (max-height: 690px) {
+        #stage .sp-hero-art {
+          height: 76px;
+          margin-bottom: 8px;
+        }
+        #stage .sp-divider {
+          margin: 14px 0;
+        }
+        #stage .sp-welcome-desc {
+          margin-bottom: 14px;
+        }
+      }
+    </style>
+
+    <script>
+      ;(function () {
+        var stage = document.getElementById('stage')
+
+        function esc(s) {
+          return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+          })
+        }
+
+        function ic(name, cls) {
+          var svg = typeof icon === 'function' ? icon(name) : ''
+          return (
+            '<span class="sp-ic' +
+            (cls ? ' ' + cls : '') +
+            '" aria-hidden="true">' +
+            svg +
+            '</span>'
+          )
+        }
+
+        var FOLDERS = [
+          {
+            id: 'f1',
+            name: 'Daily-Notes',
+            path: '~/Documents/Daily-Notes',
+            count: 18,
+            span: '2026-06 至 2026-12',
+            size: '420 KB',
+            files: [
+              { name: '2026-12-20.md', meta: '昨天 · 1,140 字' },
+              { name: '2026-12-18.md', meta: '12月18日 · 860 字' },
+              { name: '2026-12-15.md', meta: '12月15日 · 1,520 字' },
+            ],
+          },
+          {
+            id: 'f2',
+            name: '旧日记归档',
+            path: '~/Desktop/旧日记归档',
+            count: 7,
+            span: '2025-11 至 2026-03',
+            size: '96 KB',
+            files: [
+              { name: '2026-03-29.md', meta: '3月29日 · 640 字' },
+              { name: '2026-02-14.md', meta: '2月14日 · 920 字' },
+              { name: '2025-12-31.md', meta: '年度小结 · 2,180 字' },
+            ],
+          },
+          {
+            id: 'f3',
+            name: '项目随笔',
+            path: '~/Notes/项目随笔',
+            count: 12,
+            span: '2026-01 至 2026-10',
+            size: '215 KB',
+            files: [
+              { name: '设计评审记录.md', meta: '10月24日 · 1,310 字' },
+              { name: '交互草图想法.md', meta: '10月08日 · 780 字' },
+              { name: 'Q3复盘.md', meta: '9月30日 · 1,1000 字' },
+            ],
+          },
+        ]
+
+        var DEMO_REPO = 'https://github.com/lin-studio/my-space-notes'
+
+        var state = {
+          page: 'welcome',
+          lastPage: 'welcome',
+          today: {
+            date: '2026年12月21日',
+            weekday: '星期一',
+            title: '',
+            body: '',
+            savedAt: '',
+          },
+          banner: null,
+          importedCount: 0,
+          restoredCount: 0,
+          imp: {
+            selectedId: 'f1',
+            from: 'welcome',
+            copying: false,
+          },
+          sync: {
+            bound: false,
+            offline: false,
+            syncing: false,
+            repo: '',
+            branch: 'main',
+            lastTime: '',
+            lastResult: '',
+            lastError: '',
+            remoteCount: 0,
+            confirmDisconnect: false,
+          },
+          flow: {
+            mode: 'overview',
+            from: 'sync',
+            ghAuthed: false,
+            newName: 'my-space-notes',
+            creating: false,
+            urlInput: '',
+            checking: false,
+            checkErr: '',
+            checked: null,
+            connecting: false,
+          },
+          tasks: {
+            dailyOn: false,
+            dailyH: '01',
+            dailyM: '00',
+            weeklyOn: false,
+            weeklyDay: '周日',
+            weeklyH: '21',
+            weeklyM: '00',
+          },
+        }
+
+        function localNoteCount() {
+          var hasToday = state.today.title.trim() || state.today.body.trim() ? 1 : 0
+          return hasToday + state.importedCount + state.restoredCount
+        }
+
+        function nowHM() {
+          var d = new Date()
+          var h = String(d.getHours()).padStart(2, '0')
+          var m = String(d.getMinutes()).padStart(2, '0')
+          return '今天 ' + h + ':' + m
+        }
+
+        function welcomeArt() {
+          return (
+            '' +
+            '<svg class="sp-hero-art" viewBox="0 0 160 112" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+            '<g opacity="0.35" fill="#525257">' +
+            '<circle cx="18" cy="22" r="1.2"/><circle cx="30" cy="22" r="1.2"/><circle cx="130" cy="22" r="1.2"/><circle cx="142" cy="22" r="1.2"/>' +
+            '<circle cx="18" cy="92" r="1.2"/><circle cx="142" cy="92" r="1.2"/>' +
+            '</g>' +
+            '<rect x="44" y="18" width="78" height="78" rx="7" fill="#212123" stroke="#343437" stroke-width="1"/>' +
+            '<rect x="37" y="14" width="78" height="82" rx="7" fill="#252526" stroke="#454549" stroke-width="1.2"/>' +
+            '<path d="M51 14.5V95.5" stroke="#39393b" stroke-width="1.1"/>' +
+            '<path d="M41.5 31H46.5M41.5 55H46.5M41.5 79H46.5" stroke="#4d4d52" stroke-width="1.2" stroke-linecap="round"/>' +
+            '<path d="M96 14.5V31L100.5 27.5L105 31V14.5" fill="rgba(106,185,252,0.18)" stroke="#6ab9fc" stroke-width="1.2" stroke-linejoin="round"/>' +
+            '<circle cx="62" cy="34" r="2.6" fill="#6ab9fc"/>' +
+            '<rect x="69" y="32.4" width="20" height="3.2" rx="1.6" fill="#525258"/>' +
+            '<rect x="60" y="47" width="42" height="2.4" rx="1.2" fill="#3d3d42"/>' +
+            '<rect x="60" y="55" width="36" height="2.4" rx="1.2" fill="#35353a"/>' +
+            '<rect x="60" y="63" width="28" height="2.4" rx="1.2" fill="#35353a"/>' +
+            '<rect x="60" y="75" width="18" height="2.4" rx="1.2" fill="rgba(106,185,252,0.45)"/>' +
+            '<g transform="translate(107 62) rotate(-32)">' +
+            '<rect x="0" y="0" width="6.5" height="30" rx="2" fill="#2a2a2d" stroke="#57575c" stroke-width="1.1"/>' +
+            '<path d="M0.5 29.5L3.25 36.5L6 29.5Z" fill="#252526" stroke="#6ab9fc" stroke-width="1.1" stroke-linejoin="round"/>' +
+            '<line x1="3.25" y1="6" x2="3.25" y2="14" stroke="#6ab9fc" stroke-width="1.1" stroke-linecap="round"/>' +
+            '</g>' +
+            '</svg>'
+          )
+        }
+
+        function notifyShell(page) {
+          if (typeof shell === 'function') {
+            shell(
+              page === 'sync' && state.sync.bound
+                ? state.sync.offline
+                  ? 'offline'
+                  : 'connected'
+                : page,
+              !!state.sync.bound,
+              state.sync.offline,
+            )
+          }
+        }
+
+        function parseRepoInput(raw) {
+          var s = raw
+            .trim()
+            .replace(/\.git$/i, '')
+            .replace(/\/+$/, '')
+          if (!s) return { error: '请输入 GitHub 仓库地址，例如 https://github.com/owner/repo' }
+          var m = s.match(/^(?:https?:\/\/github\.com\/)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/)
+          if (!m)
+            return { error: '仓库地址格式不正确，请使用 github.com/用户名/仓库名 或 用户名/仓库名' }
+          var owner = m[1],
+            name = m[2]
+          var isDemo =
+            owner.toLowerCase() === 'lin-studio' && name.toLowerCase() === 'my-space-notes'
+          return {
+            repo: 'https://github.com/' + owner + '/' + name,
+            shortName: owner + '/' + name,
+            branch: 'main',
+            count: isDemo ? 42 : 16,
+            span: isDemo ? '2025-08-12 至 2026-12-20' : '2026-04-03 至 2026-12-19',
+            files: isDemo
+              ? [
+                  { name: '2026-12-20.md', meta: '昨天 21:40 · 1,080 字' },
+                  { name: '2026-12-19.md', meta: '12月19日 · 740 字' },
+                  { name: '2026-12-16.md', meta: '12月16日 · 1,350 字' },
+                ]
+              : [
+                  { name: '2026-12-19.md', meta: '12月19日 · 820 字' },
+                  { name: '2026-12-14.md', meta: '12月14日 · 610 字' },
+                ],
+          }
+        }
+
+        function renderWelcome() {
+          return (
+            '' +
+            '<div class="sp-wrap"><div class="sp-center sp-welcome">' +
+            welcomeArt() +
+            '<h1 class="sp-h1">欢迎来到我的空间</h1>' +
+            '<p class="sp-welcome-desc">记下今天的想法，安排接下来的计划。</p>' +
+            '<div class="sp-welcome-cta">' +
+            '<button type="button" class="sp-btn sp-btn-primary sp-btn-lg" data-act="go-today">' +
+            ic('pencil') +
+            '<span>进入我的空间</span>' +
+            '</button>' +
+            '<div class="sp-local-pill">' +
+            ic('lock') +
+            '<span>仅保存在本机，随时可以开启同步</span></div>' +
+            '</div>' +
+            '<div class="sp-divider">或从已有记录开始</div>' +
+            '<div class="sp-entry-list">' +
+            '<button type="button" class="sp-entry-card" data-act="go-import">' +
+            '<span class="sp-entry-icon">' +
+            ic('files', 'sp-ic-lg') +
+            '</span>' +
+            '<span class="sp-entry-body">' +
+            '<div class="sp-entry-title">导入本地日记</div>' +
+            '<div class="sp-entry-sub">复制文件夹中的日记，保留原文件</div>' +
+            '</span>' +
+            '<span class="sp-entry-arrow">' +
+            ic('arrow') +
+            '</span>' +
+            '</button>' +
+            '<button type="button" class="sp-entry-card" data-act="go-restore">' +
+            '<span class="sp-entry-icon">' +
+            ic('download', 'sp-ic-lg') +
+            '</span>' +
+            '<span class="sp-entry-body">' +
+            '<div class="sp-entry-title">从已有仓库恢复</div>' +
+            '<div class="sp-entry-sub">换了电脑？接着用另一台设备上的日记和计划</div>' +
+            '</span>' +
+            '<span class="sp-entry-arrow">' +
+            ic('arrow') +
+            '</span>' +
+            '</button>' +
+            '</div>' +
+            '</div></div>'
+          )
+        }
+
+        function renderToday() {
+          var bodyLen = state.today.body.length
+          var statusHtml = ''
+          if (!state.sync.bound) {
+            statusHtml =
+              '<button type="button" class="sp-status-btn" data-act="go-sync">' +
+              '<span class="sp-dot"></span><span>仅保存在本机</span></button>'
+          } else if (state.sync.offline) {
+            statusHtml =
+              '<button type="button" class="sp-status-btn" data-act="go-sync">' +
+              '<span class="sp-dot sp-dot-warn"></span><span>本机已保存 · 待恢复网络同步</span></button>'
+          } else {
+            statusHtml =
+              '<button type="button" class="sp-status-btn" data-act="go-sync">' +
+              '<span class="sp-dot sp-dot-ok"></span><span>已连接同步 · ' +
+              esc(state.sync.lastTime || '已同步') +
+              '</span></button>'
+          }
+
+          var bannerHtml = ''
+          if (state.banner) {
+            bannerHtml =
+              '' +
+              '<div class="sp-banner" role="status">' +
+              '<div class="sp-banner-l">' +
+              ic('check') +
+              '<span>' +
+              esc(state.banner.text) +
+              '</span></div>' +
+              '<div style="display:flex;align-items:center;gap:10px;">' +
+              (state.banner.action === 'sync'
+                ? '<button type="button" class="sp-link" data-act="go-sync">查看同步状态</button>'
+                : '') +
+              '<button type="button" class="sp-btn sp-btn-ghost" style="height:24px;padding:0 6px;" data-act="dismiss-banner">知道了</button>' +
+              '</div>' +
+              '</div>'
+          }
+
+          var extraNotes = state.importedCount + state.restoredCount
+          return (
+            '' +
+            '<div class="sp-wrap"><div class="sp-editor-page">' +
+            bannerHtml +
+            '<div class="sp-today-bar">' +
+            '<div>' +
+            '<div class="sp-h2 sp-num">' +
+            esc(state.today.date) +
+            '</div>' +
+            '<div class="sp-muted" style="margin-top:2px;">' +
+            esc(state.today.weekday) +
+            (extraNotes > 0
+              ? ' · 空间内已有 <span class="sp-num">' + extraNotes + '</span> 篇历史记录'
+              : '') +
+            '</div>' +
+            '</div>' +
+            statusHtml +
+            '</div>' +
+            '<input type="text" class="sp-title-in" id="sp-today-title" placeholder="今日标题（可选）" value="' +
+            esc(state.today.title) +
+            '" aria-label="今日标题">' +
+            '<textarea class="sp-body-in" id="sp-today-body" placeholder="写下今天的想法、工作记录或待办…" aria-label="今日日记内容">' +
+            esc(state.today.body) +
+            '</textarea>' +
+            '<div class="sp-editor-foot">' +
+            '<span id="sp-today-meta" class="sp-num">' +
+            bodyLen +
+            ' 字' +
+            (state.today.savedAt
+              ? ' · 模拟保存于 ' + esc(state.today.savedAt)
+              : ' · 模拟保存，刷新清空') +
+            '</span>' +
+            '<div style="display:flex;gap:12px;align-items:center;">' +
+            '<button type="button" class="sp-link" data-act="go-import">' +
+            ic('upload') +
+            '<span>导入本地日记</span></button>' +
+            '<button type="button" class="sp-link" data-act="go-sync">' +
+            ic('refresh') +
+            '<span>' +
+            (state.sync.bound ? '同步设置' : '设置同步') +
+            '</span></button>' +
+            '</div>' +
+            '</div>' +
+            '</div></div>'
+          )
+        }
+
+        const imported = new Set()
+        function renderImport() {
+          var sel =
+            FOLDERS.find(function (f) {
+              return f.id === state.imp.selectedId
+            }) || FOLDERS[0]
+          var cards = FOLDERS.map(function (f) {
+            var active = f.id === sel.id
+            return (
+              '' +
+              '<button type="button" class="sp-folder' +
+              (active ? ' is-sel' : '') +
+              '" data-act="pick-folder" data-id="' +
+              esc(f.id) +
+              '" aria-pressed="' +
+              (active ? 'true' : 'false') +
+              '">' +
+              '<div class="sp-folder-top">' +
+              '<span class="sp-folder-name">' +
+              ic('files') +
+              '<span>' +
+              esc(f.name) +
+              '</span></span>' +
+              '<span class="sp-badge sp-num">' +
+              f.count +
+              ' 篇</span>' +
+              '</div>' +
+              '<div class="sp-folder-path">' +
+              esc(f.path) +
+              '</div>' +
+              '<div class="sp-muted sp-num">' +
+              esc(f.span) +
+              ' · ' +
+              esc(f.size) +
+              '</div>' +
+              '</button>'
+            )
+          }).join('')
+
+          var filesHtml = sel.files
+            .map(function (fi) {
+              return (
+                '<div class="sp-file-row"><span class="sp-mono">' +
+                esc(fi.name) +
+                '</span><span class="sp-muted">' +
+                esc(fi.meta) +
+                '</span></div>'
+              )
+            })
+            .join('')
+
+          return (
+            '' +
+            '<div class="sp-wrap"><div class="sp-page">' +
+            '<button type="button" class="sp-back" data-act="import-back">' +
+            ic('chev-left') +
+            '<span>返回' +
+            (state.imp.from === 'today' ? '今天' : '欢迎页') +
+            '</span></button>' +
+            '<div class="sp-head"><div>' +
+            '<h1 class="sp-h2">导入本地日记</h1>' +
+            '<p class="sp-sub">选择一个包含 Markdown 日记的示例文件夹，确认后将复制到「我的空间」。</p>' +
+            '</div></div>' +
+            '<div class="sp-folder-grid">' +
+            cards +
+            '</div>' +
+            '<div class="sp-card">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">' +
+            '<div class="sp-h3">' +
+            (imported.has(sel.id) ? '已导入，以下同名文件将跳过' : '预览将复制的内容') +
+            '</div>' +
+            '<span class="sp-badge sp-badge-blue sp-num">共识别 ' +
+            sel.count +
+            ' 篇笔记</span>' +
+            '</div>' +
+            '<div class="sp-file-list">' +
+            filesHtml +
+            '<div class="sp-muted" style="padding:2px 4px;">以及其余 ' +
+            (sel.count - sel.files.length) +
+            ' 篇同目录笔记</div>' +
+            '</div>' +
+            '<div class="sp-callout">' +
+            ic('lock') +
+            '<span>本次操作仅复制文件到「我的空间」，原文件夹 <span class="sp-mono">' +
+            esc(sel.path) +
+            '</span> 中的文件不会被移动、修改或删除。</span>' +
+            '</div>' +
+            '<div class="sp-actions">' +
+            '<button type="button" class="sp-btn" data-act="import-back">取消</button>' +
+            '<button type="button" class="sp-btn sp-btn-primary" data-act="confirm-import"' +
+            (state.imp.copying ? ' disabled' : '') +
+            '>' +
+            (state.imp.copying
+              ? ic('refresh', 'sp-spin') + '<span>正在复制…</span>'
+              : ic('upload') +
+                (imported.has(sel.id)
+                  ? '<span>跳过同名文件并返回</span>'
+                  : '<span>确认复制 ' + sel.count + ' 篇日记</span>')) +
+            '</button>' +
+            '</div>' +
+            '</div>' +
+            '</div></div>'
+          )
+        }
+
+        function renderSyncUnbound() {
+          var count = localNoteCount()
+          return (
+            '' +
+            '<div class="sp-wrap"><div class="sp-page">' +
+            '<div class="sp-head"><div>' +
+            '<h1 class="sp-h2">同步</h1>' +
+            '<p class="sp-sub">在多台设备上继续写日记、查看计划。</p>' +
+            '</div><span class="sp-badge"><span class="sp-dot"></span><span>未开启</span></span></div>' +
+            '<div class="sp-card">' +
+            '<div class="sp-sync-hero">' +
+            '<div>' +
+            '<div class="sp-h3">当前仅保存在本机</div>' +
+            '<p class="sp-sub" style="margin-top:4px;">' +
+            (count > 0 ? '本机有 ' + count + ' 篇日记' : '现在就可以离线写日记') +
+            '，确认连接后才会上传。</p>' +
+            '</div>' +
+            '<div class="sp-sync-diagram" aria-label="尚未连接">' +
+            ic('laptop') +
+            '<span>本机</span>' +
+            '<span style="color:#525257;">┄</span>' +
+            ic('cloud') +
+            '<span>私有仓库</span>' +
+            '</div>' +
+            '</div>' +
+            '<div class="sp-scope-list"><span class="sp-muted" style="align-self:center">同步范围</span>' +
+            '<span class="sp-scope-tag">' +
+            ic('book') +
+            '<span>日记和计划</span></span>' +
+            '<span class="sp-scope-tag">' +
+            ic('clock') +
+            '<span>共享定时任务</span></span>' +
+            '<span class="sp-scope-tag">' +
+            ic('home') +
+            '<span>空间设置</span></span>' +
+            '</div>' +
+            '</div>' +
+            '<div class="sp-choice-grid">' +
+            '<button type="button" class="sp-choice" data-act="sync-start-new">' +
+            '<span class="sp-entry-icon">' +
+            ic('github', 'sp-ic-lg') +
+            '</span>' +
+            '<div>' +
+            '<div class="sp-h3">新建私有仓库</div>' +
+            '<div class="sp-sub" style="font-size:12.5px;">将本机内容同步到你自己的 GitHub 私有仓库。</div>' +
+            '</div>' +
+            '<span class="sp-choice-foot"><span>设置新仓库</span>' +
+            ic('arrow') +
+            '</span>' +
+            '</button>' +
+            '<button type="button" class="sp-choice" data-act="sync-start-existing">' +
+            '<span class="sp-entry-icon">' +
+            ic('download', 'sp-ic-lg') +
+            '</span>' +
+            '<div>' +
+            '<div class="sp-h3">连接已有仓库</div>' +
+            '<div class="sp-sub" style="font-size:12.5px;">先预览其他设备上的内容，再开启双向同步。</div>' +
+            '</div>' +
+            '<span class="sp-choice-foot"><span>输入仓库地址</span>' +
+            ic('arrow') +
+            '</span>' +
+            '</button>' +
+            '</div>' +
+            '</div></div>'
+          )
+        }
+
+        function renderSyncCreateNew() {
+          var nameClean = state.flow.newName.trim()
+          var validName = /^[A-Za-z0-9_.-]{1,100}$/.test(nameClean)
+          var canConfirm = state.flow.ghAuthed && validName && !state.flow.creating
+          var localN = localNoteCount()
+          return (
+            '' +
+            '<div class="sp-wrap"><div class="sp-page">' +
+            '<button type="button" class="sp-back" data-act="sync-back-overview">' +
+            ic('chev-left') +
+            '<span>返回同步</span></button>' +
+            '<div class="sp-head"><div>' +
+            '<h1 class="sp-h2">新建私有仓库</h1>' +
+            '<p class="sp-sub">确认后才会在 GitHub 创建仓库并上传内容。</p>' +
+            '</div></div>' +
+            '<div class="sp-card">' +
+            '<div class="sp-h3">1. 连接 GitHub 账号</div>' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:10px;padding:11px 13px;border-radius:8px;background:#1e1e1e;border:1px solid #323235;">' +
+            (state.flow.ghAuthed
+              ? '<div style="display:flex;align-items:center;gap:9px;">' +
+                ic('github', 'sp-ic-lg') +
+                '<div><div style="font-weight:500;">@lin-studio</div><div class="sp-muted">已连接示例账号</div></div></div>' +
+                '<span class="sp-badge sp-badge-ok">' +
+                ic('check') +
+                '<span>已连接</span></span>'
+              : '<div style="display:flex;align-items:center;gap:9px;">' +
+                ic('github', 'sp-ic-lg') +
+                '<div><div style="font-weight:500;">尚未连接 GitHub</div><div class="sp-muted">原型将使用示例账号，无需输入凭证</div></div></div>' +
+                '<button type="button" class="sp-btn" data-act="mock-gh-auth">' +
+                ic('github') +
+                '<span>连接 GitHub</span></button>') +
+            '</div>' +
+            '<div class="sp-field">' +
+            '<label class="sp-label" for="sp-new-repo-name">2. 私有仓库名称</label>' +
+            '<div class="sp-input-row">' +
+            '<input type="text" id="sp-new-repo-name" class="sp-input sp-mono" value="' +
+            esc(state.flow.newName) +
+            '" placeholder="例如 my-space-notes" autocomplete="off">' +
+            '<span class="sp-badge">' +
+            ic('lock') +
+            '<span>私有仓库</span></span>' +
+            '</div>' +
+            (!validName && nameClean.length > 0
+              ? '<div class="sp-err">仓库名仅支持字母、数字、连字符、下划线或点号</div>'
+              : '<div class="sp-muted" style="margin-top:6px;">将创建为 <span class="sp-mono">github.com/lin-studio/' +
+                esc(nameClean || 'my-space-notes') +
+                '</span></div>') +
+            '</div>' +
+            '<div class="sp-field">' +
+            '<div class="sp-callout sp-callout-blue">' +
+            ic('cloud') +
+            '<div><strong>创建并同步前确认</strong><div style="margin-top:3px;">将在你的账号下新建私有仓库并上传当前本机内容' +
+            (localN > 0 ? '（' + localN + ' 篇日记）' : '（当前空白空间结构）') +
+            '。本机文件会继续保留，随时可离线读写。</div></div>' +
+            '</div>' +
+            '</div>' +
+            '<div class="sp-actions">' +
+            '<button type="button" class="sp-btn" data-act="sync-back-overview">返回</button>' +
+            '<button type="button" class="sp-btn sp-btn-primary" id="sp-confirm-create" data-act="confirm-create-repo"' +
+            (canConfirm ? '' : ' disabled') +
+            '>' +
+            (state.flow.creating
+              ? ic('refresh', 'sp-spin') + '<span>正在建库并同步…</span>'
+              : ic('check') + '<span>确认建库并同步</span>') +
+            '</button>' +
+            '</div>' +
+            '</div>' +
+            '</div></div>'
+          )
+        }
+
+        function renderSyncExisting(isRestore) {
+          var chk = state.flow.checked
+          var backLabel = isRestore ? '返回欢迎页' : '返回同步'
+          var titleText = isRestore ? '从已有仓库恢复' : '连接已有仓库'
+          var previewHtml = ''
+
+          if (chk) {
+            var listHtml = chk.files
+              .map(function (f) {
+                return (
+                  '<div class="sp-file-row"><span class="sp-mono">' +
+                  esc(f.name) +
+                  '</span><span class="sp-muted">' +
+                  esc(f.meta) +
+                  '</span></div>'
+                )
+              })
+              .join('')
+            previewHtml =
+              '' +
+              '<div class="sp-card">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">' +
+              '<div style="display:flex;align-items:center;gap:8px;">' +
+              ic('github') +
+              '<span class="sp-h3 sp-mono">' +
+              esc(chk.shortName) +
+              '</span></div>' +
+              '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+              '<span class="sp-badge">' +
+              ic('lock') +
+              '<span>私有</span></span>' +
+              '<span class="sp-badge sp-badge-blue sp-num">' +
+              chk.count +
+              ' 篇远端日记</span>' +
+              '</div>' +
+              '</div>' +
+              '<div class="sp-muted sp-num" style="margin-top:6px;">分支 ' +
+              esc(chk.branch) +
+              ' · 时间范围 ' +
+              esc(chk.span) +
+              '</div>' +
+              '<div class="sp-file-list">' +
+              listHtml +
+              '<div class="sp-muted" style="padding:2px 4px;">以及其余 ' +
+              (chk.count - chk.files.length) +
+              ' 篇历史记录</div>' +
+              '</div>' +
+              '<div class="sp-callout sp-callout-blue">' +
+              ic('refresh') +
+              '<div><strong>双向同步说明</strong><div style="margin-top:3px;">确认后将拉取远端 ' +
+              chk.count +
+              ' 篇日记合并到本机，同时保留并上传你本机已写的记录，不会直接覆盖已有内容。</div></div>' +
+              '</div>' +
+              '<div class="sp-actions">' +
+              '<button type="button" class="sp-btn" data-act="existing-back">返回</button>' +
+              '<button type="button" class="sp-btn sp-btn-primary" data-act="confirm-connect-existing"' +
+              (state.flow.connecting ? ' disabled' : '') +
+              '>' +
+              (state.flow.connecting
+                ? ic('refresh', 'sp-spin') + '<span>正在同步…</span>'
+                : ic('check') + '<span>确认连接并双向同步</span>') +
+              '</button>' +
+              '</div>' +
+              '</div>'
+          }
+
+          return (
+            '' +
+            '<div class="sp-wrap"><div class="sp-page">' +
+            '<button type="button" class="sp-back" data-act="existing-back">' +
+            ic('chev-left') +
+            '<span>' +
+            backLabel +
+            '</span></button>' +
+            '<div class="sp-head"><div>' +
+            '<h1 class="sp-h2">' +
+            titleText +
+            '</h1>' +
+            '<p class="sp-sub">输入已有的 GitHub 私有仓库地址，先检查并预览远端内容，确认后再建立双向同步。</p>' +
+            '</div></div>' +
+            '<div class="sp-card">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">' +
+            '<label class="sp-label" style="margin:0;" for="sp-repo-url">GitHub 仓库地址</label>' +
+            '<button type="button" class="sp-link" data-act="fill-demo-repo">用示例地址检查</button>' +
+            '</div>' +
+            '<div class="sp-input-row">' +
+            '<input type="text" id="sp-repo-url" class="sp-input sp-mono" value="' +
+            esc(state.flow.urlInput) +
+            '" placeholder="https://github.com/用户名/仓库名" autocomplete="off">' +
+            '<button type="button" class="sp-btn" data-act="check-repo"' +
+            (state.flow.checking ? ' disabled' : '') +
+            '>' +
+            (state.flow.checking
+              ? ic('refresh', 'sp-spin') + '<span>检查中…</span>'
+              : ic('cloud') + '<span>检查仓库</span>') +
+            '</button>' +
+            '</div>' +
+            (state.flow.checkErr
+              ? '<div class="sp-err">' + esc(state.flow.checkErr) + '</div>'
+              : '<div class="sp-muted" style="margin-top:6px;">需要仓库访问权限。检查时只读，确认前不会上传。</div>') +
+            '</div>' +
+            previewHtml +
+            '</div></div>'
+          )
+        }
+
+        function renderSyncBound() {
+          var s = state.sync
+          var isOff = s.offline
+          var badgeHtml = s.syncing
+            ? '<span class="sp-badge sp-badge-blue">' +
+              ic('refresh', 'sp-spin') +
+              '<span>正在同步</span></span>'
+            : isOff
+              ? '<span class="sp-badge sp-badge-warn"><span class="sp-dot sp-dot-warn"></span><span>连接中断</span></span>'
+              : '<span class="sp-badge sp-badge-ok"><span class="sp-dot sp-dot-ok"></span><span>已连接</span></span>'
+
+          var alertHtml = ''
+          if (isOff) {
+            alertHtml =
+              '' +
+              '<div class="sp-callout sp-callout-warn" style="margin-bottom:14px;">' +
+              ic('cloud') +
+              '<div><strong>' +
+              esc(s.lastError || '无法连接 GitHub（当前处于离线状态）') +
+              '</strong>' +
+              '<div style="margin-top:3px;">日记已保留在本机，可以继续写。网络恢复后可重试或等待下次自动同步。</div></div>' +
+              '</div>'
+          }
+
+          var disconnectArea = s.confirmDisconnect
+            ? '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+              '<span class="sp-muted">确认仅断开云端连接？</span>' +
+              '<button type="button" class="sp-btn" data-act="cancel-disconnect">取消</button>' +
+              '<button type="button" class="sp-btn sp-btn-danger" data-act="do-disconnect">确认断开</button>' +
+              '</div>'
+            : '<button type="button" class="sp-btn sp-btn-danger" data-act="ask-disconnect">断开仓库连接</button>'
+
+          return (
+            '' +
+            '<div class="sp-wrap"><div class="sp-page">' +
+            '<div class="sp-head"><div>' +
+            '<h1 class="sp-h2">同步</h1>' +
+            '<p class="sp-sub">已与 GitHub 私有仓库建立双向同步，本机保留完整副本。</p>' +
+            '</div>' +
+            badgeHtml +
+            '</div>' +
+            alertHtml +
+            '<div class="sp-card">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">' +
+            '<div>' +
+            '<div class="sp-h3">' +
+            (s.syncing ? '正在与远端同步…' : isOff ? '等待恢复网络后重试' : '同步状态正常') +
+            '</div>' +
+            '<div class="sp-muted sp-num" style="margin-top:3px;">上次结果：' +
+            esc(s.lastTime || '刚刚') +
+            ' · ' +
+            esc(s.lastResult || '已完成双向同步') +
+            '</div>' +
+            '</div>' +
+            '<button type="button" class="sp-btn ' +
+            (isOff ? 'sp-btn-primary' : '') +
+            '" data-act="sync-now"' +
+            (s.syncing ? ' disabled' : '') +
+            '>' +
+            ic('refresh', s.syncing ? 'sp-spin' : '') +
+            '<span>' +
+            (s.syncing ? '同步中…' : isOff ? '重试同步' : '立即同步') +
+            '</span>' +
+            '</button>' +
+            '</div>' +
+            '<div class="sp-kv">' +
+            '<div class="sp-kv-row">' +
+            '<span class="sp-kv-k">绑定仓库</span>' +
+            '<span class="sp-kv-v sp-mono">' +
+            esc(s.repo) +
+            '</span>' +
+            '</div>' +
+            '<div class="sp-kv-row">' +
+            '<span class="sp-kv-k">同步方式</span>' +
+            '<span class="sp-kv-v">双向同步 · 私有仓库（' +
+            esc(s.branch) +
+            '）</span>' +
+            '</div>' +
+            '<div class="sp-kv-row">' +
+            '<span class="sp-kv-k">本机副本</span>' +
+            '<span class="sp-kv-v">可离线编辑</span>' +
+            '</div>' +
+            '</div>' +
+            '</div>' +
+            '<div class="sp-card">' +
+            '<div class="sp-h3">自动同步时机</div>' +
+            '<div class="sp-muted" style="margin-top:3px;">退出 Studio 时也会尝试上传尚未同步的内容。</div>' +
+            '<div class="sp-auto-list">' +
+            '<div class="sp-auto-item"><div class="sp-auto-t">' +
+            ic('home') +
+            '<span>进入我的空间</span></div><div class="sp-auto-d">打开或切换进入空间时检查远端更新</div></div>' +
+            '<div class="sp-auto-item"><div class="sp-auto-t">' +
+            ic('laptop') +
+            '<span>应用回到前台</span></div><div class="sp-auto-d">从其他窗口切回工作台时自动同步</div></div>' +
+            '<div class="sp-auto-item"><div class="sp-auto-t">' +
+            ic('clock') +
+            '<span>前台每小时整点</span></div><div class="sp-auto-d">例如 14:00、15:00</div></div>' +
+            '</div>' +
+            '</div>' +
+            '<div class="sp-card">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">' +
+            '<div>' +
+            '<div class="sp-h3">保留本机副本</div>' +
+            '<div class="sp-muted" style="margin-top:3px;">断开后仅停止云端同步，本机已有日记与笔记均不会丢失。</div>' +
+            '</div>' +
+            disconnectArea +
+            '</div>' +
+            '</div>' +
+            '</div></div>'
+          )
+        }
+
+        function renderTimeSelects(prefix, hVal, mVal, disabled) {
+          var hOpts = ''
+          for (var h = 0; h < 24; h++) {
+            var hs = String(h).padStart(2, '0')
+            hOpts +=
+              '<option value="' +
+              hs +
+              '"' +
+              (hs === hVal ? ' selected' : '') +
+              '>' +
+              hs +
+              '</option>'
+          }
+          var mins = ['00', '15', '30', '45']
+          var mOpts = mins
+            .map(function (ms) {
+              return (
+                '<option value="' +
+                ms +
+                '"' +
+                (ms === mVal ? ' selected' : '') +
+                '>' +
+                ms +
+                '</option>'
+              )
+            })
+            .join('')
+          var dis = disabled ? ' disabled' : ''
+          return (
+            '' +
+            '<span class="sp-sel-wrap">' +
+            '<select class="sp-sel" data-time="' +
+            prefix +
+            '-h" aria-label="小时（24小时制）"' +
+            dis +
+            '>' +
+            hOpts +
+            '</select>' +
+            '<span class="sp-sel-ic">' +
+            ic('chev-down') +
+            '</span>' +
+            '</span>' +
+            '<span class="sp-muted">:</span>' +
+            '<span class="sp-sel-wrap">' +
+            '<select class="sp-sel" data-time="' +
+            prefix +
+            '-m" aria-label="分钟"' +
+            dis +
+            '>' +
+            mOpts +
+            '</select>' +
+            '<span class="sp-sel-ic">' +
+            ic('chev-down') +
+            '</span>' +
+            '</span>'
+          )
+        }
+
+        function renderTasks() {
+          var t = state.tasks
+          var days = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+          var dayOpts = days
+            .map(function (d) {
+              return (
+                '<option value="' +
+                d +
+                '"' +
+                (d === t.weeklyDay ? ' selected' : '') +
+                '>' +
+                d +
+                '</option>'
+              )
+            })
+            .join('')
+
+          return (
+            '' +
+            '<div class="sp-wrap"><div class="sp-page">' +
+            '<div class="sp-head"><div>' +
+            '<h1 class="sp-h2">定时</h1>' +
+            '<p class="sp-sub">按需开启自动整理。开关仅对这台电脑生效。</p>' +
+            '</div></div>' +
+            '<div class="sp-card">' +
+            '<div class="sp-task-row">' +
+            '<div>' +
+            '<div class="sp-h3">AI 起草日记</div>' +
+            '<div class="sp-muted" style="margin-top:3px;">根据当天记录起草日记，已有日记保持不变</div>' +
+            '</div>' +
+            '<button type="button" class="sp-switch' +
+            (t.dailyOn ? ' is-on' : '') +
+            '" role="switch" aria-checked="' +
+            (t.dailyOn ? 'true' : 'false') +
+            '" aria-label="AI 起草日记" data-act="toggle-daily"></button>' +
+            '</div>' +
+            '<div class="sp-time-bar' +
+            (t.dailyOn ? '' : ' is-off') +
+            '">' +
+            ic('clock') +
+            '<span class="sp-muted">每天</span>' +
+            renderTimeSelects('daily', t.dailyH, t.dailyM, !t.dailyOn) +
+            '<span class="sp-muted sp-num" style="margin-left:auto;">' +
+            (t.dailyOn ? '已开启 · 每日 ' + t.dailyH + ':' + t.dailyM : '已关闭') +
+            '</span>' +
+            '</div>' +
+            '</div>' +
+            '<div class="sp-card">' +
+            '<div class="sp-task-row">' +
+            '<div>' +
+            '<div class="sp-h3">AI 生成下周计划</div>' +
+            '<div class="sp-muted" style="margin-top:3px;">根据本周日记、计划和待办生成下周计划</div>' +
+            '</div>' +
+            '<button type="button" class="sp-switch' +
+            (t.weeklyOn ? ' is-on' : '') +
+            '" role="switch" aria-checked="' +
+            (t.weeklyOn ? 'true' : 'false') +
+            '" aria-label="AI 生成下周计划" data-act="toggle-weekly"></button>' +
+            '</div>' +
+            '<div class="sp-time-bar' +
+            (t.weeklyOn ? '' : ' is-off') +
+            '">' +
+            ic('clock') +
+            '<span class="sp-muted">每逢</span>' +
+            '<span class="sp-sel-wrap">' +
+            '<select class="sp-sel" data-time="weekly-day" aria-label="星期"' +
+            (t.weeklyOn ? '' : ' disabled') +
+            '>' +
+            dayOpts +
+            '</select>' +
+            '<span class="sp-sel-ic">' +
+            ic('chev-down') +
+            '</span>' +
+            '</span>' +
+            renderTimeSelects('weekly', t.weeklyH, t.weeklyM, !t.weeklyOn) +
+            '<span class="sp-muted sp-num" style="margin-left:auto;">' +
+            (t.weeklyOn
+              ? '已开启 · 每' + t.weeklyDay + ' ' + t.weeklyH + ':' + t.weeklyM
+              : '已关闭') +
+            '</span>' +
+            '</div>' +
+            '</div>' +
+            '<div class="sp-muted" style="margin-top:14px;padding:0 2px;">开启每日起草后，如果还没有今天的日记，AI 可能立即开始起草。</div>' +
+            '</div></div>'
+          )
+        }
+
+        function render() {
+          var html = ''
+          if (state.page === 'welcome') {
+            html = renderWelcome()
+          } else if (state.page === 'today') {
+            html = renderToday()
+          } else if (state.page === 'import') {
+            html = renderImport()
+          } else if (state.page === 'restore') {
+            html = renderSyncExisting(true)
+          } else if (state.page === 'tasks') {
+            html = renderTasks()
+          } else {
+            if (state.sync.bound) {
+              html = renderSyncBound()
+            } else if (state.flow.mode === 'new') {
+              html = renderSyncCreateNew()
+            } else if (state.flow.mode === 'existing') {
+              html = renderSyncExisting(false)
+            } else {
+              html = renderSyncUnbound()
+            }
+          }
+          stage.scrollTop = 0
+          stage.innerHTML = html
+          if (
+            state.flow.checking ||
+            state.flow.connecting ||
+            state.flow.creating ||
+            state.imp.copying ||
+            state.sync.syncing
+          ) {
+            stage.querySelectorAll('input,button').forEach((el) => (el.disabled = true))
+          }
+          bindInputs()
+        }
+
+        function bindInputs() {
+          var titleEl = stage.querySelector('#sp-today-title')
+          var bodyEl = stage.querySelector('#sp-today-body')
+          var metaEl = stage.querySelector('#sp-today-meta')
+          if (titleEl) {
+            titleEl.addEventListener('input', function () {
+              state.today.title = titleEl.value
+              state.today.savedAt = nowHM().replace('今天 ', '')
+              if (metaEl)
+                metaEl.textContent =
+                  state.today.body.length + ' 字 · 模拟保存于 ' + state.today.savedAt
+            })
+          }
+          if (bodyEl) {
+            bodyEl.addEventListener('input', function () {
+              state.today.body = bodyEl.value
+              state.today.savedAt = nowHM().replace('今天 ', '')
+              if (metaEl)
+                metaEl.textContent =
+                  state.today.body.length + ' 字 · 模拟保存于 ' + state.today.savedAt
+            })
+          }
+
+          var newRepoEl = stage.querySelector('#sp-new-repo-name')
+          if (newRepoEl) {
+            newRepoEl.addEventListener('input', function () {
+              state.flow.newName = newRepoEl.value
+              var btn = stage.querySelector('#sp-confirm-create')
+              const row = newRepoEl.closest('.sp-field').lastElementChild
+              const valid = /^[A-Za-z0-9_.-]{1,100}$/.test(newRepoEl.value.trim())
+              row.className = valid ? 'sp-muted' : 'sp-err'
+              row.textContent = valid
+                ? '将创建为 github.com/lin-studio/' + newRepoEl.value.trim()
+                : '请输入 1 至 100 位字母、数字、连字符、下划线或点号'
+              var ok =
+                state.flow.ghAuthed && /^[A-Za-z0-9_.-]{1,100}$/.test(state.flow.newName.trim())
+              if (btn) btn.disabled = !ok
+            })
+          }
+
+          var urlEl = stage.querySelector('#sp-repo-url')
+          if (urlEl) {
+            urlEl.addEventListener('input', function () {
+              if (state.flow.checked || state.flow.checkErr) {
+                state.flow.checked = null
+                state.flow.checkErr = ''
+                state.flow.urlInput = urlEl.value
+                const pos = urlEl.selectionStart
+                render()
+                const field = stage.querySelector('#sp-repo-url')
+                field.focus()
+                field.setSelectionRange(pos, pos)
+                return
+              }
+              state.flow.urlInput = urlEl.value
+              state.flow.checkErr = ''
+            })
+            urlEl.addEventListener('keydown', function (e) {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                runRepoCheck()
+              }
+            })
+          }
+        }
+
+        function runRepoCheck() {
+          var res = parseRepoInput(state.flow.urlInput)
+          if (res.error) {
+            state.flow.checkErr = res.error
+            state.flow.checked = null
+            render()
+            return
+          }
+          state.flow.checking = true
+          state.flow.checkErr = ''
+          render()
+          later(function () {
+            state.flow.checking = false
+            state.flow.checked = res
+            render()
+          }, 320)
+        }
+
+        stage.addEventListener('click', function (e) {
+          var btn = e.target.closest('[data-act]')
+          if (!btn || btn.disabled) return
+          var act = btn.getAttribute('data-act')
+
+          if (act === 'go-today') {
+            show('today')
+          } else if (act === 'go-sync') {
+            show('sync')
+          } else if (act === 'go-import') {
+            state.imp.from = state.page === 'today' ? 'today' : 'welcome'
+            show('import')
+          } else if (act === 'go-restore') {
+            state.flow.from = 'welcome'
+            state.flow.checked = null
+            state.flow.checkErr = ''
+            show('restore')
+          } else if (act === 'dismiss-banner') {
+            state.banner = null
+            render()
+          } else if (act === 'pick-folder') {
+            state.imp.selectedId = btn.getAttribute('data-id')
+            render()
+          } else if (act === 'import-back') {
+            show(state.imp.from === 'today' ? 'today' : 'welcome')
+          } else if (act === 'confirm-import') {
+            var sel =
+              FOLDERS.find(function (f) {
+                return f.id === state.imp.selectedId
+              }) || FOLDERS[0]
+            state.imp.copying = true
+            render()
+            later(function () {
+              state.imp.copying = false
+              const dup = imported.has(sel.id)
+              imported.add(sel.id)
+              if (!dup) state.importedCount += sel.count
+              state.banner = {
+                text: dup
+                  ? '已跳过 ' + sel.count + ' 篇同名日记，原内容未变。'
+                  : '已从「' +
+                    sel.name +
+                    '」复制 ' +
+                    sel.count +
+                    ' 篇笔记到我的空间，原文件夹保持不变。',
+              }
+              show('today')
+            }, 360)
+          } else if (act === 'sync-start-new') {
+            state.flow.mode = 'new'
+            render()
+          } else if (act === 'sync-start-existing') {
+            state.flow.mode = 'existing'
+            state.flow.from = 'sync'
+            state.flow.checked = null
+            state.flow.checkErr = ''
+            render()
+          } else if (act === 'sync-back-overview') {
+            state.flow.mode = 'overview'
+            render()
+          } else if (act === 'existing-back') {
+            if (state.page === 'restore') {
+              show('welcome')
+            } else {
+              state.flow.mode = 'overview'
+              render()
+            }
+          } else if (act === 'mock-gh-auth') {
+            state.flow.ghAuthed = true
+            render()
+          } else if (act === 'confirm-create-repo') {
+            var nameClean = state.flow.newName.trim()
+            if (!state.flow.ghAuthed || !/^[A-Za-z0-9_.-]{1,100}$/.test(nameClean)) return
+            state.flow.creating = true
+            render()
+            later(function () {
+              var uploaded = localNoteCount()
+              state.flow.creating = false
+              state.flow.mode = 'overview'
+              state.sync.bound = true
+              state.sync.offline = false
+              state.sync.syncing = false
+              state.sync.repo = 'https://github.com/lin-studio/' + nameClean
+              state.sync.lastTime = nowHM()
+              state.sync.lastResult =
+                uploaded > 0
+                  ? '已新建仓库并上传 ' + uploaded + ' 篇本机日记'
+                  : '已新建私有仓库并完成初始化同步'
+              state.sync.lastError = ''
+              state.page = 'sync'
+              notifyShell('sync')
+              render()
+            }, 420)
+          } else if (act === 'fill-demo-repo') {
+            state.flow.urlInput = DEMO_REPO
+            state.flow.checkErr = ''
+            render()
+            runRepoCheck()
+          } else if (act === 'check-repo') {
+            runRepoCheck()
+          } else if (act === 'confirm-connect-existing') {
+            var chk = state.flow.checked
+            if (!chk) return
+            state.flow.connecting = true
+            render()
+            later(function () {
+              state.flow.connecting = false
+              state.sync.bound = true
+              state.sync.offline = false
+              state.sync.syncing = false
+              state.sync.repo = chk.repo
+              state.sync.branch = chk.branch
+              state.sync.remoteCount = chk.count
+              state.sync.lastTime = nowHM()
+              state.sync.lastResult =
+                '双向同步完成 · 已拉取 ' + chk.count + ' 篇日记，本机内容已保留'
+              state.sync.lastError = ''
+              state.restoredCount = Math.max(state.restoredCount, chk.count)
+              if (state.page === 'restore') {
+                state.banner = {
+                  text:
+                    '已连接 ' +
+                    chk.shortName +
+                    ' 并恢复 ' +
+                    chk.count +
+                    ' 篇日记，后续将自动双向同步。',
+                  action: 'sync',
+                }
+                show('today')
+              } else {
+                state.flow.mode = 'overview'
+                state.page = 'sync'
+                notifyShell('sync')
+                render()
+              }
+            }, 450)
+          } else if (act === 'sync-now') {
+            state.sync.syncing = true
+            render()
+            later(function () {
+              var wasOff = state.sync.offline
+              state.sync.syncing = false
+              state.sync.offline = false
+              state.sync.lastError = ''
+              state.sync.lastTime = nowHM()
+              state.sync.lastResult = wasOff
+                ? '重试成功 · 已恢复连接并完成双向同步'
+                : '已完成双向同步 · 内容已是最新'
+              if (state.page === 'offline') {
+                state.page = 'connected'
+                notifyShell('connected')
+              }
+              render()
+            }, 480)
+          } else if (act === 'ask-disconnect') {
+            state.sync.confirmDisconnect = true
+            render()
+          } else if (act === 'cancel-disconnect') {
+            state.sync.confirmDisconnect = false
+            render()
+          } else if (act === 'do-disconnect') {
+            state.sync.bound = false
+            state.banner = null
+            state.sync.offline = false
+            state.sync.syncing = false
+            state.sync.confirmDisconnect = false
+            state.flow.mode = 'overview'
+            state.page = 'sync'
+            notifyShell('sync')
+            render()
+          } else if (act === 'toggle-daily') {
+            state.tasks.dailyOn = !state.tasks.dailyOn
+            render()
+          } else if (act === 'toggle-weekly') {
+            state.tasks.weeklyOn = !state.tasks.weeklyOn
+            render()
+          }
+        })
+
+        stage.addEventListener('change', function (e) {
+          var sel = e.target.closest('[data-time]')
+          if (!sel) return
+          var k = sel.getAttribute('data-time')
+          if (k === 'daily-h') state.tasks.dailyH = sel.value
+          else if (k === 'daily-m') state.tasks.dailyM = sel.value
+          else if (k === 'weekly-day') state.tasks.weeklyDay = sel.value
+          else if (k === 'weekly-h') state.tasks.weeklyH = sel.value
+          else if (k === 'weekly-m') state.tasks.weeklyM = sel.value
+          render()
+        })
+
+        let timer
+        function later(fn, ms) {
+          clearTimeout(timer)
+          timer = setTimeout(fn, ms)
+        }
+        window.show = function (page) {
+          clearTimeout(timer)
+          state.flow.checking =
+            state.flow.connecting =
+            state.flow.creating =
+            state.imp.copying =
+            state.sync.syncing =
+              false
+          if (page === 'welcome' || page === 'setup') {
+            state.sync.bound = state.sync.offline = false
+            state.sync.repo = ''
+            state.banner = null
+            state.flow.checked = null
+            state.flow.urlInput = ''
+            state.flow.checkErr = ''
+            if (page === 'setup') page = 'sync'
+          }
+          var valid = [
+            'welcome',
+            'today',
+            'sync',
+            'tasks',
+            'import',
+            'restore',
+            'connected',
+            'offline',
+          ]
+          var next = valid.indexOf(page) >= 0 ? page : 'welcome'
+          state.lastPage = state.page
+
+          if (next === 'connected') {
+            state.sync.bound = true
+            state.sync.offline = false
+            state.sync.syncing = false
+            state.sync.confirmDisconnect = false
+            if (!state.sync.repo) state.sync.repo = DEMO_REPO
+            state.sync.lastTime = '今天 18:10'
+            state.sync.lastResult = '已完成双向同步 · 共 42 篇日记，无冲突'
+            state.sync.lastError = ''
+            state.sync.remoteCount = state.sync.remoteCount || 42
+          } else if (next === 'offline') {
+            state.sync.bound = true
+            state.sync.offline = true
+            state.sync.syncing = false
+            state.sync.confirmDisconnect = false
+            if (!state.sync.repo) state.sync.repo = DEMO_REPO
+            state.sync.lastTime = '今天 18:12'
+            state.sync.lastError = '无法连接 GitHub（当前处于离线状态）'
+            state.sync.lastResult = '同步失败 · 本机修改已安全暂存'
+            state.sync.remoteCount = state.sync.remoteCount || 42
+          } else if (next === 'sync') {
+            state.sync.confirmDisconnect = false
+            if (!state.sync.bound) state.flow.mode = 'overview'
+          } else if (next === 'restore') {
+            state.flow.mode = 'existing'
+            state.flow.from = 'welcome'
+          } else if (next === 'import') {
+            if (state.lastPage === 'today' || state.lastPage === 'welcome') {
+              state.imp.from = state.lastPage
+            }
+          }
+
+          state.page = next
+          notifyShell(next)
+          render()
+        }
+
+        show('welcome')
+      })()
+    </script>
+  </body>
+</html>

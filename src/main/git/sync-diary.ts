@@ -74,6 +74,23 @@ export function diaryScope(diary: { directory: string; planDirectory?: string })
   }
 }
 
+export async function diaryRemoteTip(
+  git: ScopedGit,
+  url: string,
+  branch: string,
+  upstream?: string,
+) {
+  const refs = await git(['ls-remote', '--symref', '--', url, 'HEAD', 'refs/heads/*'])
+  const ref =
+    upstream || refs.match(/^ref: (refs\/heads\/[^\s]+)\s+HEAD$/m)?.[1] || 'refs/heads/' + branch
+  if (!ref.startsWith('refs/heads/')) throw Error('项目分支无效')
+  await git(['check-ref-format', ref])
+  const remoteLine = refs.split('\n').find((l) => l.split('\t')[1] === ref)
+  if (!remoteLine && refs.trim()) throw Error('同步分支已变化，请核对项目地址')
+  const target = remoteLine?.split('\t')[0] || ''
+  return { ref, target }
+}
+
 /** My Space sync, unchanged behaviour. */
 export function syncDiary(
   root: string,
@@ -120,6 +137,13 @@ export async function syncScoped(
     ]
     if (refused.length) throw Error('同步范围外或包含私密文件：' + refused.slice(0, 4).join('、'))
   }
+  let marked = false
+  const beforeWrite = async () => {
+    if (!marked && ctx.beforeSyncWrite) {
+      await ctx.beforeSyncWrite(url)
+      marked = true
+    }
+  }
   const metadata = await lstat(join(root, '.git')).catch((e: NodeJS.ErrnoException) => {
     if (e.code !== 'ENOENT') throw e
     return null
@@ -133,19 +157,32 @@ export async function syncScoped(
   if ((await realpath(await value(['rev-parse', '--show-toplevel']))) !== root)
     throw Error(`${scope.noun}文件夹发生变化`)
   const branch = await value(['symbolic-ref', '--short', 'HEAD'])
-  // Follow the configured upstream branch if present, otherwise the remote default.
-  const refs = await git(['ls-remote', '--symref', '--', url, 'HEAD', 'refs/heads/*'])
   const configured = await value(['config', '--get', 'branch.' + branch + '.merge']).catch(() => '')
-  const ref =
-    configured || refs.match(/^ref: (refs\/heads\/[^\s]+)\s+HEAD$/m)?.[1] || 'refs/heads/' + branch
-  if (!ref.startsWith('refs/heads/')) throw Error('项目分支无效')
-  await git(['check-ref-format', ref])
-  const remoteLine = refs.split('\n').find((l) => l.split('\t')[1] === ref)
-  if (!remoteLine && refs.trim()) throw Error('同步分支已变化，请核对项目地址')
-  const target = remoteLine?.split('\t')[0] || ''
+  const { ref, target } = await diaryRemoteTip(git, url, branch, configured)
+  if (
+    target &&
+    ctx.savedSync?.head &&
+    !input.changeRepository &&
+    ctx.savedSync.branch === branch &&
+    !(await value(['rev-parse', '--verify', 'HEAD']).catch(() => ''))
+  )
+    throw Error('本机分支已变化，请重新核对同步位置。')
+  if (
+    ctx.diary &&
+    input.diaryPreview &&
+    (input.diaryPreview.target !== target || input.diaryPreview.ref !== ref)
+  )
+    throw Error('仓库在预览后发生了变化，请重新检查仓库。')
   if (target) await git(['fetch', '--no-tags', '--no-recurse-submodules', '--', url, ref])
   if (target && (await value(['rev-parse', 'FETCH_HEAD'])) !== target)
     throw Error('另一台设备刚更新了内容，请继续同步')
+  if (
+    target &&
+    ctx.savedSync?.head &&
+    !input.changeRepository &&
+    !(await value(['merge-base', ctx.savedSync.head, target]).catch(() => ''))
+  )
+    throw Error('仓库历史与上次同步无关，已暂停同步。')
   const staged = () => git(['diff', '--cached', '--no-renames', '--name-only', '-z', '--'])
   if (await git(['ls-files', '-u'])) throw Error('仓库中还有未完成的合并，请先处理')
   checkPaths(listed(await staged()))
@@ -175,6 +212,13 @@ export async function syncScoped(
   await scope.checkChanged?.(paths)
   const required = paths.filter((path) => requiredFiles.includes(path))
   const ordinary = paths.filter((path) => !requiredFiles.includes(path))
+  if (
+    ctx.diary &&
+    input.changeRepository &&
+    ctx.beforeSyncWrite &&
+    (paths.length || (await staged()))
+  )
+    throw Error('本机有新改动，请先同步到原仓库。')
   if (ordinary.length) await git(['add', '--', ...ordinary])
   if (required.length) await git(['add', '-f', '--', ...required])
   const verifyIndex = async (cwd: string) => {
@@ -224,6 +268,23 @@ export async function syncScoped(
     throw Error(
       '新仓库里已有和这个项目无关的内容。为避免把两个项目混在一起，请换一个空的私有仓库，或这个项目原来使用的仓库。',
     )
+  // A newly initialized second computer may only have its generated settings.
+  // Never combine an unrelated personal archive with an existing repository.
+  if (
+    ctx.firstDiaryConnection &&
+    target &&
+    head &&
+    !(await value(['merge-base', head, target]).catch(() => ''))
+  ) {
+    const local = listed(await git(['ls-tree', '-r', '--name-only', '-z', head]))
+    const remote = listed(await git(['ls-tree', '-r', '--name-only', '-z', target]))
+    if (
+      !remote.includes(workspaceSettingsPath) ||
+      local.some((p) => p !== workspaceSettingsPath) ||
+      (await value(['rev-list', '--count', head])) !== '1'
+    )
+      throw Error('本机和仓库已有不同的空间内容。请使用空仓库或同源仓库。')
+  }
   if (target) {
     const incoming = listed(await git(['ls-tree', '-r', '--name-only', '-z', target]))
     if (findForbiddenCclinkStudioPaths(incoming).length)
@@ -231,6 +292,7 @@ export async function syncScoped(
   }
   if (!head && target) {
     checkPaths(listed(await git(['ls-tree', '-r', '--name-only', '-z', target])))
+    await beforeWrite()
     await git(['merge', '--ff-only', '--no-overwrite-ignore', target])
     head = target
   }
@@ -252,6 +314,7 @@ export async function syncScoped(
         await git(['diff', '--no-renames', '--name-only', '--diff-filter=D', '-z', base, target]),
       )
       if (deleted.length > scope.deletionLimit) {
+        if (input.changeRepository) throw Error('新仓库包含大量删除，请先核对仓库。')
         if (!input.deletions || !decided)
           return snapshot(undefined, { pendingDeletions: deleted.slice(0, 500) })
         if (input.deletions === 'restore') {
@@ -304,8 +367,31 @@ export async function syncScoped(
         }
         const choices = scope.fileChoices ? (input.resolutions ?? {}) : undefined
         const unresolvedFiles = conflictFiles?.some((c) => c.kind !== 'text' && !choices?.[c.path])
-        if (!decided || (texts.length && !input.feedback) || unresolvedFiles)
-          return snapshot(summary.slice(0, 24000) || undefined, conflictFiles && { conflictFiles })
+        if (!decided || (texts.length && !input.feedback) || unresolvedFiles) {
+          if (input.changeRepository)
+            throw Error('新仓库有冲突，未切换。请先在原仓库处理差异或使用空仓库。')
+          if (!ctx.diary)
+            return snapshot(
+              summary.slice(0, 24000) || undefined,
+              conflictFiles && { conflictFiles },
+            )
+          let remaining = 256 * 1024
+          const diaryConflicts = texts.slice(0, 100).map(({ path, local, remote }) => {
+            const length = Math.min(128 * 1024, Math.floor(remaining / 2))
+            const item = {
+              path,
+              local: local.slice(0, length),
+              remote: remote.slice(0, length),
+              truncated: local.length > length || remote.length > length,
+            }
+            remaining -= item.local.length + item.remote.length
+            return item
+          })
+          return snapshot(summary.slice(0, 24000), {
+            diaryConflicts,
+            diaryConflictCount: texts.length,
+          })
+        }
         await applyDiaryFeedback(wt, conflicts, input.feedback ?? '', run, ctx.decide, choices)
       }
       if (restore.length) {
@@ -321,6 +407,7 @@ export async function syncScoped(
         (await staged())
       )
         throw Error('同步期间本机内容有变化，请继续同步')
+      await beforeWrite()
       await git(['merge', '--ff-only', '--no-overwrite-ignore', merged])
       head = merged
     } finally {
@@ -359,6 +446,7 @@ export async function syncScoped(
         '待上传历史包含私密或无效的共享设置：' +
           [...new Set([...checked.sensitive, ...checked.invalid])].join('、'),
       )
+    await beforeWrite()
     await git(['push', '--no-follow-tags', '--', url, head + ':' + ref])
   }
   const verified = await value(['ls-remote', '--', url, ref])

@@ -36,6 +36,7 @@ export type DiaryPage = (typeof diaryPages)[number] | '应用' | `custom:${strin
  */
 export const useDiaryNavigation = create<{
   personal?: { path: string; layout: SpaceLayout; calendar?: Record<string, boolean> }
+  syncReturn?: { path: string; id: string }
   page: DiaryPage
   setPage: (page: DiaryPage) => void
   planByRoot: Record<string, { mode: PlanTaskKind; offset: number; selected: string }>
@@ -43,7 +44,7 @@ export const useDiaryNavigation = create<{
   setOpenPlan: (workspacePath: string, planPath: string | null) => void
 }>((set) => ({
   page: '今天',
-  setPage: (page) => set({ page }),
+  setPage: (page) => set(page === 'Git' ? { page } : { page, syncReturn: undefined }),
   planByRoot: {},
   openPlanByWorkspace: {},
   setOpenPlan: (workspacePath, planPath) =>

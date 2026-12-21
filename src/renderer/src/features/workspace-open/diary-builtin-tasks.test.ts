@@ -25,15 +25,22 @@ it('keeps existing tasks off on automatic repair and only applies opt-ins in set
     setEnabled: vi.fn(async () => ({ success: true })),
   }
   vi.stubGlobal('window', { cclinkStudio: { scheduledTasks: api } })
-  const args = ['/space', '日记', 'Asia/Shanghai'] as const
-  const optedIn = {
-    daily: { ...defaultBuiltInChoice.daily, enable: true },
-    weekly: { ...defaultBuiltInChoice.weekly, enable: true },
-  }
-  await ensureBuiltInDiaryTasks(...args, optedIn)
+  const args = ['/space', '日记', 'Asia/Shanghai', defaultBuiltInChoice] as const
+  await ensureBuiltInDiaryTasks(...args)
   expect(api.save).not.toHaveBeenCalled()
   expect(api.setEnabled).not.toHaveBeenCalled()
-  await ensureBuiltInDiaryTasks(...args, optedIn, 'setup')
+  await ensureBuiltInDiaryTasks(...args, 'setup')
+  expect(api.setEnabled).not.toHaveBeenCalled()
+  await ensureBuiltInDiaryTasks(
+    '/space',
+    '日记',
+    'Asia/Shanghai',
+    {
+      daily: { ...defaultBuiltInChoice.daily, enable: true },
+      weekly: { ...defaultBuiltInChoice.weekly, enable: true },
+    },
+    'setup',
+  )
   expect(api.setEnabled).toHaveBeenCalledTimes(1)
   expect(api.setEnabled).toHaveBeenCalledWith({
     workspacePath: '/space',

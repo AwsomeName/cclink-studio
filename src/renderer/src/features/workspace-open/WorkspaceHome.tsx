@@ -29,6 +29,9 @@ export function WorkspaceHome(): React.ReactElement {
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const personal = useFixedSpacesStore((s) => s.spaces?.personal)
   const generation = useWorkspaceStore((s) => s.generation)
+  const firstUse = useFixedSpacesStore((s) => s.firstUse)
+  // Do not mount today's editor or create tasks while a confirmed restore is in progress.
+  if (firstUse && ref.kind === 'local' && personal?.workspacePath === ref.path) return <></>
   const key = workspaceRefKey(ref)
   if (ref.kind === 'global') return <></>
   if (ref.kind === 'local' && snapshot?.settings.type === 'company')

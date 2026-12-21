@@ -1,3 +1,11 @@
+import { z } from 'zod'
+
+export const gitHubRepositoryNameSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9._-]{1,100}$/)
+  .refine((name) => name !== '.' && name !== '..')
+
 export type GitBackupErrorCode =
   | 'GIT_NOT_FOUND'
   | 'GIT_COMMAND_FAILED'
@@ -107,6 +115,7 @@ export interface GitBackupApiContract {
   createPrivateRepository(
     name: string,
     exclusive?: boolean,
+    expectedAccount?: string,
   ): Promise<GitBackupCreateRepositoryResult>
   /** Private repositories the saved account can write to, newest first (at most 100). */
   listPrivateRepositories(): Promise<GitBackupListRepositoriesResult>
@@ -133,7 +142,7 @@ export const gitBackupIpc = {
     'gitBackup:checkPrivateRepository',
   ),
   createPrivateRepository: defineIpcCall<
-    [name: string, exclusive: boolean | undefined],
+    [name: string, exclusive: boolean | undefined, expectedAccount: string | undefined],
     GitBackupCreateRepositoryResult
   >('gitBackup:createPrivateRepository'),
   listPrivateRepositories: defineIpcCall<[], GitBackupListRepositoriesResult>(

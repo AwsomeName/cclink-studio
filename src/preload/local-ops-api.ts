@@ -30,8 +30,8 @@ export const gitBackupApi: GitBackupApiContract = {
     invokeIpcContract(gitBackupIpc.getProjectStatus, workspacePath),
   backup: (input) => invokeIpcContract(gitBackupIpc.backup, input),
   checkPrivateRepository: (url) => invokeIpcContract(gitBackupIpc.checkPrivateRepository, url),
-  createPrivateRepository: (name, exclusive) =>
-    invokeIpcContract(gitBackupIpc.createPrivateRepository, name, exclusive),
+  createPrivateRepository: (name, exclusive, expectedAccount) =>
+    invokeIpcContract(gitBackupIpc.createPrivateRepository, name, exclusive, expectedAccount),
   listPrivateRepositories: () => invokeIpcContract(gitBackupIpc.listPrivateRepositories),
 }
 

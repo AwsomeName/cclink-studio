@@ -75,11 +75,21 @@ try {
   // 1. First use on the Mac mini with the private repository's address.
   let page = await a.launch()
   page.on('dialog', (d) => void d.accept())
-  await firstUse(a, { url: remote, disableAutomation: true })
+  await firstUse(a)
+  await page.locator('.status-bar .diary-sync').click()
+  const panel = page.getByRole('region', { name: '我的空间同步' })
+  await panel.getByRole('button', { name: /连接已有仓库/ }).click()
+  await panel.getByLabel('Git 项目地址').fill(remote)
+  await panel.getByRole('button', { name: '检查仓库' }).click()
+  await panel.getByRole('button', { name: '确认连接并双向同步' }).click()
   await waitFor('首次同步上传', async () => (await remoteText()).includes('上午写了计划'))
   await waitFor('底栏显示已同步', async () => /已同步/.test(await statusBar(page)))
 
   // 2. Saving only writes this Mac.
+  await page
+    .locator('.workspace-sidebar-shell')
+    .getByRole('button', { name: '今天', exact: true })
+    .click()
   const before = await remoteCommits()
   await typeLine(page, '下午沿河散步')
   result.afterSave = await waitFor('底栏显示待上传', async () => {
@@ -133,16 +143,11 @@ try {
   // 6. Network back: a manual round sends it exactly once.
   await rename(remote + '.offline', remote)
   const sent = await remoteCommits()
-  const manual = await page.evaluate(
-    (p) =>
-      window.cclinkStudio.git.transfer({
-        action: 'diary-sync',
-        workspacePath: p,
-        trigger: 'manual',
-      }),
-    spaceA,
-  )
-  assert.ok(manual.success, JSON.stringify(manual))
+  await page
+    .getByRole('region', { name: '我的空间同步' })
+    .getByRole('button', { name: '重试同步' })
+    .click()
+  await waitFor('重试后底栏更新', async () => /已同步/.test(await statusBar(page)))
   assert.match(await remoteText(), /晚上读了两章书/)
   assert.equal(await remoteCommits(), sent + 1)
   result.records = (

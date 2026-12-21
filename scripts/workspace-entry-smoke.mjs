@@ -256,9 +256,7 @@ try {
   await fixed('我的空间').click()
   const wizard = page.getByRole('dialog', { name: '设置我的空间' })
   await wizard.waitFor()
-  for (const text of ['AI 自动起草今天的日记', 'AI 生成下周计划'])
-    await wizard.locator('label').filter({ hasText: text }).getByRole('checkbox').uncheck()
-  await wizard.getByRole('button', { name: '开始使用' }).click()
+  await wizard.getByRole('button', { name: '进入我的空间' }).click()
   await wizard.waitFor({ state: 'detached', timeout: 30000 })
   await page.locator('.personal-diary-home').first().waitFor()
   const day = async () =>

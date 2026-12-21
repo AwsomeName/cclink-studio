@@ -1,3 +1,5 @@
+import { previewDiaryTree } from './diary-repository-preview'
+import type { DiaryPreviewInput, DiaryRepositoryPreview } from '../../shared/git'
 import { downloadReleaseAsset, type ReleaseAsset } from './github-release-asset'
 import type { WorkTaskGitResult } from '../../shared/ipc/work-task'
 import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
@@ -107,7 +109,10 @@ interface GitWorkspaceServiceOptions {
   /** The GitHub HTTPS address Studio's manual Git backup is bound to for this project, if any. */
   backupRemote?: (root: string) => Promise<string | null>
   /** ADR 0026: throws unless the saved GitHub account sees this repository as private. */
-  assertPrivateRepository?: (remoteUrl: string) => Promise<{ fullName: string }>
+  assertPrivateRepository?: (
+    remoteUrl: string,
+    oneOffToken?: string,
+  ) => Promise<{ fullName: string }>
   /** Company export/import around a project sync round; undefined for other projects. */
   projectHooks?: (
     root: string,
@@ -608,6 +613,35 @@ export class GitWorkspaceService {
     }
   }
 
+  private requirePendingDestination(input: GitTransferInput, saved?: GitTransferSnapshot | null) {
+    if (
+      saved?.pendingRemoteUrl &&
+      (input.stop || input.trigger !== 'manual' || input.url !== saved.pendingRemoteUrl)
+    )
+      throw Error('同步位置变更待核对，请在同步页核对新仓库后继续。')
+  }
+
+  /** Durably pause both targets before applying a new repository's content or uploading. */
+  private pendingDestination(key: string, section: string, saved?: GitTransferSnapshot | null) {
+    if (saved?.pendingRemoteUrl) return undefined
+    return async (url: string) => {
+      await this.workspaceStateService.setSection(key, section, {
+        ...(saved ?? {
+          workspacePath: key,
+          remoteUrl: '',
+          branch: '',
+          head: '',
+          target: '',
+          checkedAt: '',
+          changes: '',
+          localChanges: '',
+          diverged: false,
+        }),
+        pendingRemoteUrl: url,
+      })
+    }
+  }
+
   private async transferUnlogged(
     raw: GitTransferInput,
     options: { deadline?: number } = {},
@@ -632,6 +666,8 @@ export class GitWorkspaceService {
     try {
       const diarySection = 'personal-diary-sync'
       let diary
+      let savedDiary: GitTransferSnapshot | undefined
+      let repository: string | undefined
       if (input.action === 'diary-sync') {
         const space = this.workspaceStateService.getFixedSpaces().personal
         if (space?.workspacePath !== key || !space.diaryRootConfirmed)
@@ -641,8 +677,30 @@ export class GitWorkspaceService {
         const saved = (await this.workspaceStateService.getSnapshot(key)).sections[diarySection] as
           | GitTransferSnapshot
           | undefined
-        if (!input.url && saved?.conflict && !input.feedback) return saved
-        input.url ??= saved?.remoteUrl
+        savedDiary = saved
+        const pending = saved?.pendingRemoteUrl
+        this.requirePendingDestination(input, saved)
+        if (input.stop) {
+          if (
+            input.trigger !== 'manual' ||
+            !saved?.remoteUrl ||
+            input.url !== saved.remoteUrl ||
+            saved.conflict ||
+            pending
+          )
+            throw Error('同步位置或状态已变化，请重新检查。')
+          await this.workspaceStateService.setSection(key, diarySection, null)
+          input.url = undefined
+        } else input.url ??= saved?.remoteUrl
+        // The main process decides whether this is a switch, never the caller.
+        input.changeRepository = !input.stop && !!saved?.remoteUrl && input.url !== saved.remoteUrl
+        if (input.changeRepository && !pending) {
+          const status = await this.getPersonalSpaceSyncStatus(key)
+          if (saved?.conflict || status.paused || status.pendingFiles || status.unavailable)
+            throw Error('请先处理原仓库的冲突或待上传内容。')
+        }
+        if (saved?.conflict && !input.feedback && input.trigger !== 'manual') return saved
+        repository = await this.verifyDiaryRepository(input, options)
         if (!input.url)
           return {
             workspacePath: key,
@@ -694,18 +752,21 @@ export class GitWorkspaceService {
             ? 'ssh-key'
             : 'none'
       let result: GitTransferSnapshot
-      const round = diary ? await this.beginPersonalRound(key, input.trigger) : null
+      const round = diary
+        ? await this.beginPersonalRound(key, input.trigger, options.deadline)
+        : null
       try {
         result = await transferRepository(input, {
           diary,
+          savedSync: savedDiary,
           expectedUpstreamUrl:
             authentication || input.httpsUpstreamOnly ? (upstream ?? undefined) : undefined,
           decide: this.options.decide,
-          onDiaryAddress: raw.url
-            ? async (url) => {
-                await this.workspaceStateService.setSection(key, diarySection, { remoteUrl: url })
-              }
-            : undefined,
+          firstDiaryConnection: !!diary && !savedDiary?.remoteUrl && !savedDiary?.pendingRemoteUrl,
+          beforeSyncWrite:
+            diary && (input.changeRepository || !savedDiary?.remoteUrl)
+              ? this.pendingDestination(key, diarySection, savedDiary)
+              : undefined,
           runner: this.deadlineRunner(options.deadline),
           copyRoot: input.destinationParent,
           allowEmpty: input.action === 'clone' && !!input.destinationName && !input.destination,
@@ -725,7 +786,14 @@ export class GitWorkspaceService {
             at: result.checkedAt,
           })
       }
-      if (diary) await this.workspaceStateService.setSection(key, diarySection, result)
+      if (diary) {
+        if (repository) result.repository = repository
+        if (result.conflict)
+          result.previousSuccessAt = savedDiary?.conflict
+            ? savedDiary.previousSuccessAt
+            : savedDiary?.checkedAt
+        await this.workspaceStateService.setSection(key, diarySection, result)
+      }
       // Register only a newly-created copy. Never initialize or migrate the connected old root.
       if (result.newCopy) {
         await this.workspaceStateService.getSnapshot(result.workspacePath)
@@ -765,13 +833,16 @@ export class GitWorkspaceService {
   private deadlineRunner(deadline: number | undefined): TransferContext['runner'] {
     if (!deadline) return this.transferRunner
     const executor = this.transferRunner
+    const remaining = (timeoutMs = 120_000) => {
+      const left = deadline - Date.now()
+      if (left <= 0) throw Error('退出前同步超时，内容留在本机，下次再上传')
+      return Math.min(timeoutMs, left)
+    }
     return {
-      run: (cwd, args, authentication, timeoutMs = 120_000) => {
-        const left = deadline - Date.now()
-        if (left <= 0) return Promise.reject(Error('退出前同步超时，内容留在本机，下次再上传'))
-        return executor.run(cwd, args, authentication, Math.min(timeoutMs, left))
-      },
-      readPolicyBlob: (cwd: string, spec: string) => executor.readPolicyBlob(cwd, spec),
+      run: async (cwd, args, authentication, timeoutMs) =>
+        executor.run(cwd, args, authentication, remaining(timeoutMs)),
+      readPolicyBlob: async (cwd: string, spec: string) =>
+        executor.readPolicyBlob(cwd, spec, remaining()),
     } as TransferContext['runner']
   }
 
@@ -791,11 +862,13 @@ export class GitWorkspaceService {
   private async beginPersonalRound(
     key: string,
     trigger: GitTransferInput['trigger'],
+    deadline?: number,
   ): Promise<{ id: string }> {
     const state = await this.readPersonalRound(key)
     if (state.round) {
       const started = Date.now()
-      const run = async (args: string[]) => (await this.transferRunner.run(key, args)).stdout
+      const runner = this.deadlineRunner(deadline)
+      const run = async (args: string[]) => (await runner.run(key, args)).stdout
       const cleaned = await recoverInterruptedRound(run, key, this.processStartedAt)
       state.recoveredAt = this.now().toISOString()
       await this.syncEvents.record(key, {
@@ -823,8 +896,55 @@ export class GitWorkspaceService {
     await this.writePersonalRound(key, state).catch(() => {})
   }
 
-  /** My Space: what is still waiting to go up on this computer, read from Git itself. */
+  private async verifyDiaryRepository(
+    input: Pick<GitTransferInput, 'url' | 'token'>,
+    options: { deadline?: number },
+  ) {
+    if (
+      input.url &&
+      this.options.assertPrivateRepository &&
+      /^https:\/\/github\.com(?:[:/]|$)/i.test(input.url)
+    ) {
+      const github = parseGitHubHttpsRepository(input.url)
+      if (!github) throw Error('请使用不带凭证的 GitHub HTTPS 仓库地址')
+      const verify = this.options.assertPrivateRepository(github.url, input.token)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const verified = options.deadline
+          ? await Promise.race([
+              verify,
+              new Promise<never>((_, reject) => {
+                timer = setTimeout(
+                  () => reject(Error('退出前核对仓库超时')),
+                  Math.max(0, options.deadline! - Date.now()),
+                )
+              }),
+            ])
+          : await verify
+        return verified.fullName
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+  }
+
+  async previewDiaryRepository(input: DiaryPreviewInput): Promise<DiaryRepositoryPreview> {
+    const repository = await this.verifyDiaryRepository(input, {})
+    const authentication = input.token
+      ? { username: 'git', token: input.token }
+      : ((await this.resolveAuthentication(input.url)) ?? undefined)
+    const preview = await previewDiaryTree(input, { runner: this.transferRunner, authentication })
+    return { ...preview, repository }
+  }
+
   async getPersonalSpaceSyncStatus(requestedPath: string): Promise<PersonalSpaceSyncStatus> {
+    return this.readPersonalSpaceSyncStatus(requestedPath)
+  }
+
+  private async readPersonalSpaceSyncStatus(
+    requestedPath: string,
+    exitDeadline?: number,
+  ): Promise<PersonalSpaceSyncStatus> {
     const personal = this.workspaceStateService.getFixedSpaces().personal
     const key = await realpath(requestedPath)
     if (!personal?.diaryRootConfirmed || personal.workspacePath !== key)
@@ -833,34 +953,39 @@ export class GitWorkspaceService {
     const saved = sections['personal-diary-sync'] as GitTransferSnapshot | undefined
     const round = readRoundState(sections[PERSONAL_SYNC_ROUND_SECTION])
     const base = {
-      paused: !!saved?.conflict,
-      ...(saved?.checkedAt && saved.remoteUrl && !saved.conflict
-        ? { lastSuccessAt: saved.checkedAt }
-        : {}),
+      paused: !!(saved?.conflict || saved?.pendingRemoteUrl),
+      snapshot: saved ?? undefined,
+      lastSuccessAt: saved?.conflict ? saved.previousSuccessAt : saved?.checkedAt || undefined,
       ...(round.lastExit ? { lastExit: round.lastExit } : {}),
       ...(round.recoveredAt ? { recoveredAt: round.recoveredAt } : {}),
     }
     const none = { changed: 0, unpushed: 0, pendingFiles: 0, ...base }
-    if (!saved?.remoteUrl) return { configured: false, ...none }
     const { settings } = await readWorkspaceSettings(key)
+    if (settings.type !== 'diary' || !settings.diary) throw Error('无法读取我的空间目录设置')
+    const directories = {
+      diary: settings.diary.directory,
+      plan: settings.diary.planDirectory || '计划',
+    }
+    if (!saved?.remoteUrl) return { configured: false, ...none, directories }
     const repository = await lstat(join(key, '.git')).catch(() => null)
-    if (settings.type !== 'diary' || !settings.diary || !repository?.isDirectory())
-      return { configured: true, ...none }
+    if (!repository?.isDirectory())
+      return {
+        configured: true,
+        ...none,
+        directories,
+        unavailable: '未能读取本机仓库，请检查空间目录。',
+      }
+    const runner = this.deadlineRunner(exitDeadline)
     const run = async (args: string[]) =>
-      (
-        await this.transferRunner.run(key, [
-          '-c',
-          'core.quotepath=false',
-          '--literal-pathspecs',
-          ...args,
-        ])
-      ).stdout
-    const pending = await countPersonalSpacePending(
-      run,
-      settings.diary,
-      saved.conflict ? undefined : saved.target || undefined,
-    )
-    return { configured: true, ...pending, ...base }
+      (await runner.run(key, ['-c', 'core.quotepath=false', '--literal-pathspecs', ...args])).stdout
+    // A conflict snapshot names the other side's tip. Count just local changes
+    // since the common ancestor, excluding unchanged files and remote-only edits.
+    const baseline =
+      saved.conflict && saved.target
+        ? (await run(['merge-base', 'HEAD', saved.target]).catch(() => '')).trim()
+        : saved.target
+    const pending = await countPersonalSpacePending(run, settings.diary, baseline || undefined)
+    return { configured: true, ...pending, ...base, directories }
   }
 
   /**
@@ -898,16 +1023,25 @@ export class GitWorkspaceService {
       return finish('skipped', reasonCode)
     }
     const running = this.personalRounds.get(key)
-    if (running)
-      await Promise.race([
-        running.catch(() => {}),
-        new Promise((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now()))),
-      ])
+    if (running) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          running.catch(() => {}),
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, Math.max(0, deadline - Date.now()))
+          }),
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    if (Date.now() >= deadline) return skip('EXIT_TIMEOUT')
     let status: PersonalSpaceSyncStatus
     try {
-      status = await this.getPersonalSpaceSyncStatus(key)
+      status = await this.readPersonalSpaceSyncStatus(key, deadline)
     } catch {
-      return null
+      return Date.now() >= deadline ? skip('EXIT_TIMEOUT') : null
     }
     if (!status.configured || !status.pendingFiles) return null
     if (status.paused) return skip('PAUSED_WAITING_USER')

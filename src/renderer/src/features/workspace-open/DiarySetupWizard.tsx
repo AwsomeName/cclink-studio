@@ -1,185 +1,175 @@
-import {
-  DiarySyncChoice,
-  defaultDiarySyncChoice,
-  diarySyncChoiceReady,
-  resolveDiarySyncUrl,
-  type DiarySyncChoiceValue,
-} from './DiarySyncChoice'
-import { syncDiarySpace } from './DiarySyncStatus'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { DiaryImportPreview } from '@shared/ipc/workspace-state'
-import { defaultDiaryDirectory, defaultDiaryTimezone } from '@shared/personal-diary-source'
-import { openPersonalSpace, useFixedSpacesStore } from './fixed-spaces-store'
+import {
+  IconArrowLeft,
+  IconArrowRight,
+  IconFolder,
+  IconDownload,
+  IconLock,
+  IconPencil,
+} from '../../components/common/Icons'
+import { useToastStore } from '../../components/common/Toast'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { openFixedSpace, useFixedSpacesStore } from './fixed-spaces-store'
+import { showWorkspaceHome } from './workspace-home-navigation'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import { DiaryImportPicker, ipcMessage } from './DiaryImport'
-import {
-  defaultBuiltInChoice,
-  ensureBuiltInDiaryTasks,
-  type BuiltInTaskChoice,
-} from './diary-builtin-tasks'
+import { DiaryRepositoryForm, type DiaryConnection } from './DiaryRepositoryForm'
+import { syncDiarySpace } from './diary-sync-store'
+import { defaultBuiltInChoice, ensureBuiltInDiaryTasks } from './diary-builtin-tasks'
+import notebook from './diary-notebook.svg'
 
-const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
-
-/**
- * First use of 我的空间 on one page (mockup 01): optional history import, optional Git
- * address, daily draft time. My Space always uses its own fixed folder; history is only
- * copied in. Nothing is written until「开始使用」. AI is checked later, on the today page.
- */
-export function DiarySetupWizard({ onDone }: { onDone?: () => void }): React.ReactElement {
-  const [mode, setMode] = useState<'fresh' | 'import'>('fresh')
-  const [root, setRoot] = useState('')
+export function DiarySetupWizard({
+  onDone,
+  onBusy,
+}: {
+  onDone?: () => void
+  onBusy?: (value: boolean) => void
+}): React.ReactElement {
+  const [mode, setMode] = useState<'welcome' | 'import' | 'restore'>('welcome')
   const [preview, setPreview] = useState<DiaryImportPreview | null>(null)
-  const suggestion = useFixedSpacesStore((state) => state.spaces?.importSuggestion)
-  const [sync, setSync] = useState<DiarySyncChoiceValue>(defaultDiarySyncChoice)
-  const [choice, setChoice] = useState<BuiltInTaskChoice>(defaultBuiltInChoice)
+  const suggestion = useFixedSpacesStore((s) => s.spaces?.importSuggestion)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const ws = window.cclinkStudio.workspaceState
-  const run = (action: () => Promise<void>): void => {
-    setBusy(true)
+  const back = () => {
+    setMode('welcome')
     setError('')
-    void action()
-      .catch((e) => setError(ipcMessage(e)))
-      .finally(() => setBusy(false))
+    setPreview(null)
   }
-  useEffect(() => {
-    void ws
-      .describeDefaultPersonalSpace()
-      .then((info) => setRoot(info.path))
-      .catch(() => {})
-  }, [ws])
-  useEffect(() => {
-    if (suggestion) setMode('import')
-  }, [suggestion])
-  const ready =
-    Boolean(root) && (mode === 'fresh' || Boolean(preview)) && diarySyncChoiceReady(sync)
-  const confirm = (): void =>
-    run(async () => {
-      // Create the GitHub repository first: if that fails, nothing has been written yet.
-      const url = (await resolveDiarySyncUrl(sync)) ?? ''
-      const fixed = await ws.initializePersonalSpace()
-      // Stay open until history, tasks and sync are set up, so any failure is shown here.
+  const enter = async (connection?: DiaryConnection) => {
+    if (busy) return
+    setBusy(true)
+    onBusy?.(true)
+    setError('')
+    const ws = window.cclinkStudio.workspaceState
+    try {
+      const fixed = useFixedSpacesStore.getState().spaces?.personal
+        ? await ws.ensurePersonalSpace()
+        : await ws.initializePersonalSpace()
       useFixedSpacesStore.setState({ spaces: fixed })
-      const path = fixed.personal!.workspacePath
-      // Take back what another device already shared first, so its tasks are reused, not doubled.
-      if (url) await syncDiarySpace(path, true, { url, trigger: 'setup' })
-      if (mode === 'import' && preview) await ws.importDiaryHistory(preview)
-      const settings = (await ws.getSettings(path)).settings
-      const directory = settings.diary?.directory ?? defaultDiaryDirectory
-      const timezone = settings.diary?.timezone ?? defaultDiaryTimezone
-      // Enabling the daily draft after today's time makes the scheduler draft today once.
-      await ensureBuiltInDiaryTasks(path, directory, timezone, choice, 'setup')
-      if (url && mode === 'import') void syncDiarySpace(path, true, { trigger: 'setup' })
-      await openPersonalSpace()
+      const path = fixed.personal?.workspacePath
+      if (!path) throw Error('我的空间目录发生变化，请重新进入。')
+      let notice = ''
+      if (mode === 'import' && preview) {
+        const result = await ws.importDiaryHistory(preview)
+        notice =
+          '已复制 ' +
+          result.copied +
+          ' 个文件' +
+          (result.skipped ? '，跳过 ' + result.skipped + ' 个同名文件' : '')
+      }
+      const active = await openFixedSpace('personal')
+      if (active?.path !== path) throw Error('工作空间已切换，请重新打开我的空间。')
+      if (connection) {
+        const failure = await syncDiarySpace(path, true, { ...connection, trigger: 'setup' })
+        if (failure) {
+          const status = await window.cclinkStudio.git.getPersonalSpaceSyncStatus(path)
+          if (!status.configured && !status.paused) throw Error(failure)
+          useDiaryNavigation.getState().setPage('Git')
+          showWorkspaceHome(active)
+          useToastStore.getState().show(failure, 'warning')
+          onDone?.()
+          return
+        }
+        notice = '已从仓库恢复，双向同步已开启'
+      }
       await useWorkspaceStore.getState().refreshSettings()
+      const cfg = (await ws.getSettings(path)).settings.diary
+      if (cfg) {
+        try {
+          await ensureBuiltInDiaryTasks(path, cfg.directory, cfg.timezone, defaultBuiltInChoice)
+        } catch (e) {
+          useToastStore
+            .getState()
+            .show('定时任务初始化失败，可稍后在定时页重试。' + ipcMessage(e), 'warning')
+        }
+      }
       useDiaryNavigation.getState().setPage('今天')
+      if (!showWorkspaceHome(active)) throw Error('工作空间已切换，请重新打开我的空间。')
       onDone?.()
-    })
-
+      if (notice) useToastStore.getState().show(notice, 'success')
+    } catch (e) {
+      if (connection) throw e
+      if (mode === 'import') setPreview(null)
+      setError(ipcMessage(e))
+    } finally {
+      setBusy(false)
+      onBusy?.(false)
+    }
+  }
   return (
-    <section className="personal-diary-home diary-setup" aria-label="设置我的空间">
-      <h2>设置「我的空间」</h2>
-      <div className="diary-setup-body">
-        <dl className="diary-facts">
-          <dt>目录</dt>
-          <dd>
-            {root} <span className="diary-tag">固定</span>
-          </dd>
-        </dl>
-        <h3>历史日记</h3>
-        <label className={`diary-option ${mode === 'fresh' ? 'on' : ''}`}>
-          <input type="radio" checked={mode === 'fresh'} onChange={() => setMode('fresh')} />
-          <span>
-            <b>从头开始</b>
-          </span>
-        </label>
-        <label className={`diary-option ${mode === 'import' ? 'on' : ''}`}>
-          <input type="radio" checked={mode === 'import'} onChange={() => setMode('import')} />
-          <span>
-            <b>从历史目录导入</b>
-            <span className="muted">只复制进来；原目录不移动、不修改</span>
-          </span>
-        </label>
-        {mode === 'import' && (
-          <DiaryImportPicker
-            preview={preview}
-            onChange={setPreview}
-            suggestion={suggestion}
-            disabled={busy}
-          />
-        )}
-        <h3>同步（可选）</h3>
-        <DiarySyncChoice
-          value={sync}
-          onChange={(next) => {
-            setSync(next)
-            setError('')
-          }}
-          disabled={busy}
-        />
-        <h3>自动整理</h3>
-        <label>
-          <input
-            type="checkbox"
-            checked={choice.daily.enable}
-            onChange={(e) =>
-              setChoice({ ...choice, daily: { ...choice.daily, enable: e.target.checked } })
-            }
-          />
-          每天
-          <input
-            aria-label="每日起草时间"
-            type="time"
-            value={choice.daily.time}
-            onChange={(e) =>
-              setChoice({ ...choice, daily: { ...choice.daily, time: e.target.value } })
-            }
-          />
-          AI 自动起草今天的日记
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={choice.weekly.enable}
-            onChange={(e) =>
-              setChoice({ ...choice, weekly: { ...choice.weekly, enable: e.target.checked } })
-            }
-          />
-          每
-          <select
-            aria-label="每周复盘日"
-            value={choice.weekly.weekday}
-            onChange={(e) =>
-              setChoice({
-                ...choice,
-                weekly: { ...choice.weekly, weekday: Number(e.target.value) },
-              })
-            }
-          >
-            {weekdays.map((name, index) => (
-              <option key={name} value={index}>
-                {name}
-              </option>
-            ))}
-          </select>
-          <input
-            aria-label="每周复盘时间"
-            type="time"
-            value={choice.weekly.time}
-            onChange={(e) =>
-              setChoice({ ...choice, weekly: { ...choice.weekly, time: e.target.value } })
-            }
-          />
-          AI 生成下周计划
-        </label>
-      </div>
+    <section className="de-entry de-first" aria-label="设置我的空间">
+      {mode === 'welcome' ? (
+        <div className="de-welcome">
+          <img src={notebook} alt="" />
+          <h2>欢迎来到我的空间</h2>
+          <p>记下今天的想法，安排接下来的计划。</p>
+          <button className="primary" disabled={busy} onClick={() => void enter()}>
+            <IconPencil />
+            {busy ? '正在进入…' : '进入我的空间'}
+          </button>
+          <small>
+            <IconLock size={14} />
+            仅保存在本机，随时可以开启同步
+          </small>
+          <div className="de-divider">或从已有记录开始</div>
+          <button className="de-option" disabled={busy} onClick={() => setMode('import')}>
+            <IconFolder size={18} />
+            <span>
+              <b>导入本地日记</b>复制文件夹中的日记，保留原文件
+            </span>
+            <IconArrowRight />
+          </button>
+          <button className="de-option" disabled={busy} onClick={() => setMode('restore')}>
+            <IconDownload size={18} />
+            <span>
+              <b>从已有仓库恢复</b>换了电脑？接着用另一台设备上的日记和计划
+            </span>
+            <IconArrowRight />
+          </button>
+        </div>
+      ) : mode === 'import' ? (
+        <>
+          <button className="de-link" disabled={busy} onClick={back}>
+            <IconArrowLeft />
+            返回欢迎页
+          </button>
+          <h2>导入本地日记</h2>
+          <p>选择包含 Markdown 日记的文件夹。只复制，原文件保持不变，同名文件会跳过。</p>
+          <div className="de-box">
+            <DiaryImportPicker
+              preview={preview}
+              onChange={(next) => {
+                setError('')
+                setPreview(next)
+              }}
+              suggestion={suggestion}
+              disabled={busy}
+            />
+            <div className="de-actions">
+              <button disabled={busy} onClick={back}>
+                取消
+              </button>
+              <button
+                className="primary"
+                disabled={busy || !preview || preview.fileCount === preview.skipCount}
+                onClick={() => void enter()}
+              >
+                {busy
+                  ? '正在复制…'
+                  : preview
+                    ? preview.fileCount === preview.skipCount
+                      ? '没有新文件'
+                      : '确认复制 ' + (preview.fileCount - preview.skipCount) + ' 个文件'
+                    : '确认复制'}
+              </button>
+            </div>
+          </div>
+        </>
+      ) : (
+        <DiaryRepositoryForm mode="url" restore back={back} connect={enter} />
+      )}
       {error && <p role="alert">{error}</p>}
-      <div className="diary-actions">
-        <button className="primary" disabled={busy || !ready} onClick={confirm}>
-          {busy ? '正在设置…' : '开始使用'}
-        </button>
-      </div>
     </section>
   )
 }

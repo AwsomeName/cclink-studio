@@ -306,8 +306,12 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
     settings: () => runtime.settingsService!.getAll(),
     beforeDiaryDraft: async (root, folder) => {
       const snapshot = await runtime.workspaceStateService!.getSnapshot(root)
-      const saved = snapshot.sections['personal-diary-sync'] as { remoteUrl?: string } | undefined
-      return remoteDiaryNames(draftSyncRunner, root, folder, saved?.remoteUrl)
+      const saved = snapshot.sections['personal-diary-sync'] as
+        | import('../../shared/git').GitTransferSnapshot
+        | undefined
+      if (saved?.pendingRemoteUrl) throw Error('同步位置变更待核对，请先打开同步页。')
+      if (!saved?.remoteUrl) return []
+      return remoteDiaryNames(draftSyncRunner, root, folder, saved.remoteUrl)
     },
     // The editor module is created later with the window; look it up at call time.
     editorSessionState: async (filePath) =>
@@ -1527,9 +1531,9 @@ export async function bootstrapMainProcessServices(
         const status = await runtime.gitBackupService?.getProjectStatus(root)
         return status?.bound && !status.error ? status.remoteUrl : null
       },
-      assertPrivateRepository: async (remoteUrl) => {
+      assertPrivateRepository: async (remoteUrl, oneOffToken) => {
         if (!runtime.gitBackupService) throw Error('GitHub 账号服务未就绪')
-        return runtime.gitBackupService.assertPrivateRepository(remoteUrl)
+        return runtime.gitBackupService.assertPrivateRepository(remoteUrl, oneOffToken)
       },
     })
     registerGitIpc(runtime.gitWorkspaceService, runtime.trustedRendererGuard, runtime.fileService)

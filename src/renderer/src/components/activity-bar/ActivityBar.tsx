@@ -14,6 +14,7 @@ import {
   useDiaryNavigation,
 } from '../../features/workspace-open/personal-diary-navigation'
 import { PlanSidebarSlot } from '../../features/space-host/plan-sidebar'
+import { openDiarySync } from '../../features/workspace-open/open-diary-sync'
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 import { openCompanyWorkspace } from '../../features/company-workspace/company-workspace-commands'
 import { ActivityButton, EntryMenu } from './activity-entry'
@@ -72,6 +73,7 @@ import {
   ActivityVideoCreationIcon,
   ActivityWebAccountsIcon,
 } from './activity-bar-icons'
+import { useDiarySyncIndicator } from '../../features/workspace-open/diary-sync-store'
 import { DiaryCalendar } from '../../features/workspace-open/DiaryCalendar'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { countWorkByMode, type WorkModeCounts } from '../../features/work-task/work-modes'
@@ -259,6 +261,7 @@ function ProjectActivities(): React.ReactElement {
   const customNav = useCustomNavigation((s) => s.current)
   const custom = activeRef.kind === 'local' && customRoot === activeRef.path
   const isPersonal = activeRef.kind === 'local' && activeRef.path === personalPath
+  const syncIndicator = useDiarySyncIndicator(isPersonal ? personalPath : null)
   const personal = useDiaryNavigation((state) => state.personal)
   const layout =
     isPersonal && personal && personal.path === personalPath ? personal.layout : defaultSpace
@@ -481,6 +484,7 @@ function ProjectActivities(): React.ReactElement {
     }
     const Icon = icons[page as keyof typeof icons] ?? ActivityProjectsIcon
     const label = caption ?? (page === 'Git' ? '同步' : page)
+    const hint = page === 'Git' && isPersonal && syncIndicator.hint
     const selected =
       page === '个性化'
         ? nav && activeTab?.type === 'settings' && activeTab.settingsSection === 'personalization'
@@ -492,7 +496,7 @@ function ProjectActivities(): React.ReactElement {
       <button
         key={page}
         aria-label={label}
-        title={label}
+        title={hint ? syncIndicator.label : label}
         aria-current={selected ? 'page' : undefined}
         className={`activity-bar-icon ${selected ? 'active' : ''}`}
         onClick={() => {
@@ -500,12 +504,14 @@ function ProjectActivities(): React.ReactElement {
             showWorkspaceHome(activeRef, 'user', 'personalization')
             return
           }
+          if (page === 'Git' && isPersonal) return openDiarySync(activeRef)
           useDiaryNavigation.getState().setPage(page)
           if (page === '今天') handleClick('workspace-home')
           else showWorkspaceHome(activeRef)
         }}
       >
         <Icon size={18} />
+        {hint && <span className="ds-dot" aria-hidden="true" />}
         {short ?? label}
       </button>
     )

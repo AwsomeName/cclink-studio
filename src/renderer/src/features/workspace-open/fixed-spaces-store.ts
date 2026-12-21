@@ -2,6 +2,7 @@ import type { FixedSpaceRole } from '@shared/fixed-spaces'
 import type { LocalWorkspaceRef, WorkspaceRef } from '@shared/workspace-ref'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import { create } from 'zustand'
+import { useAppPageStore } from '../../stores/app-page-store'
 import type { FixedSpaces } from '@shared/ipc/workspace-state'
 import {
   beginWorkspaceRuntimeTransition,
@@ -54,7 +55,10 @@ async function resolveFixedPath(role: FixedSpaceRole, generation: number, sectio
     })
     if (!isWorkspaceRuntimeTransitionCurrent(generation)) return
     useFixedSpacesStore.setState({ spaces })
-    if (!spaces.personal) useFixedSpacesStore.setState({ firstUse: true })
+    if (!spaces.personal) {
+      useAppPageStore.getState().showWorkbench()
+      useFixedSpacesStore.setState({ firstUse: true })
+    }
     return spaces.personal?.workspacePath
   }
   if (role === 'company') {

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeRoot, makeHome, writeDiary, firstUse, shots } from './diary-acceptance-lib.mjs'
 
@@ -172,7 +172,7 @@ try {
   await page.locator('.status-bar .diary-sync').click()
   await page
     .getByRole('region', { name: '我的空间同步' })
-    .getByRole('button', { name: '同步', exact: true })
+    .getByRole('button', { name: '立即同步', exact: true })
     .click()
   await page.locator('.status-bar .diary-sync').filter({ hasText: '已同步' }).waitFor()
   assert.equal(

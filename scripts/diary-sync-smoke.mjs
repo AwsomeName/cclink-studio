@@ -52,9 +52,10 @@ try {
   const file = D + '/周三.md'
   await mkdir(join(path, D), { recursive: true })
   await writeFile(join(path, file), '复测时间：上午九点\n')
-  await panel.getByRole('radio', { name: /使用已有仓库地址/ }).check()
+  await panel.getByRole('button', { name: /连接已有仓库/ }).click()
   await panel.getByLabel('Git 项目地址').fill(remote)
-  await panel.getByRole('button', { name: '保存并同步' }).click()
+  await panel.getByRole('button', { name: '检查仓库' }).click()
+  await panel.getByRole('button', { name: '确认连接并双向同步' }).click()
   const done = () =>
     p.locator('.status-bar .diary-sync').filter({ hasText: '已同步' }).waitFor({ timeout: 40000 })
   await done()
@@ -106,7 +107,7 @@ try {
   await activate()
   await done()
   await writeFile(join(path, D, '整点.md'), '整点上传')
-  await p.locator('.status-bar .diary-sync').filter({ hasText: '有待同步的改动' }).waitFor()
+  await p.locator('.status-bar .diary-sync').filter({ hasText: '待上传' }).waitFor()
   assert(!git(remote, 'ls-tree', '-r', '--name-only', 'main').includes('整点.md'))
   await p.clock.fastForward(31000)
   await until(() => git(remote, 'ls-tree', '-r', '--name-only', 'main').includes('整点.md'))
@@ -115,13 +116,17 @@ try {
   await writeFile(join(path, file), '复测时间：中午十二点\n')
   await publish('复测时间：下午两点\n')
   await activate()
-  await panel.getByLabel('告诉 AI 怎么处理').waitFor()
+  await panel.getByLabel('全部采用仓库的写法').waitFor()
   assert.equal(await readFile(join(path, file), 'utf8'), '复测时间：中午十二点\n')
   await p.screenshot({ path: join(root, 'conflict.png') })
-  await panel
-    .getByLabel('告诉 AI 怎么处理')
-    .fill(process.env.DIARY_LIVE_AI ? '复测安排在下午，按下午两点的那一份。' : '采用另一份的写法')
-  await panel.getByRole('button', { name: '继续同步' }).click()
+  if (process.env.DIARY_LIVE_AI) {
+    await panel.getByLabel('告诉 AI 如何选择').check()
+    await panel.getByLabel('给 AI 的说明').fill('复测安排在下午，按下午两点的那一份。')
+    await panel.getByRole('button', { name: '交给 AI 选择并同步' }).click()
+  } else {
+    await panel.getByLabel('全部采用仓库的写法').check()
+    await panel.getByRole('button', { name: '确认并同步' }).click()
+  }
   await p
     .locator('.status-bar .diary-sync')
     .filter({ hasText: '已同步' })

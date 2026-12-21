@@ -12,6 +12,8 @@ import { projectScope } from './project-sync-scope'
 import { fastForwardIfClean } from './git-fast-forward'
 
 export interface TransferContext {
+  /** Last authorization from the main process, never from a renderer snapshot. */
+  savedSync?: GitTransferSnapshot
   /** Only the custom workspace creator can accept an unborn branch. */
   allowEmpty?: boolean
   runner: Pick<GitExecutor, 'run'>
@@ -22,16 +24,14 @@ export interface TransferContext {
   project?: Pick<SyncScope, 'beforeCommit' | 'afterUpdate' | 'describeRecordConflict'>
   /** 项目设置 › Git 同步: this computer's limits and extra excludes for this project. */
   projectOptions?: Partial<import('../../shared/git/project-sync').ProjectSyncOptions>
-  onDiaryAddress?: (url: string) => Promise<void>
+  /** Persist the candidate before a switch can change either side. */
+  beforeSyncWrite?: (url: string) => Promise<void>
+  firstDiaryConnection?: boolean
   decide?: (prompt: string) => Promise<string>
   copyRoot?: string
 }
 
-/** Stateless execution helper. GitWorkspaceService owns authorization and operation exclusion. */
-export async function transferRepository(
-  input: GitTransferInput,
-  context: TransferContext,
-): Promise<GitTransferSnapshot> {
+export async function prepareTransfer(input: GitTransferInput, context: TransferContext) {
   const nullPath = process.platform === 'win32' ? 'NUL' : '/dev/null'
   const flags = [
     '-c',
@@ -89,6 +89,15 @@ export async function transferRepository(
       throw Error('仓库地址不能包含密码、Token 或查询参数；请使用独立认证字段')
     return value
   }
+  return { flags, run, validateUrl }
+}
+
+/** Stateless execution helper. GitWorkspaceService owns authorization and operation exclusion. */
+export async function transferRepository(
+  input: GitTransferInput,
+  context: TransferContext,
+): Promise<GitTransferSnapshot> {
+  const { flags, run, validateUrl } = await prepareTransfer(input, context)
   const createCopy = async (
     url: string,
     branch?: string,
@@ -244,7 +253,6 @@ export async function transferRepository(
   if (input.action === 'diary-sync') {
     if (!context.diary) throw Error('请先完成我的空间设置')
     const address = await validateUrl(input.url ?? '')
-    await context.onDiaryAddress?.(address)
     if ((address.startsWith('ssh://') || address.startsWith('git@')) && !input.sshKeyPath)
       throw Error('SSH 同步需要本次私钥路径')
     return syncDiary(path, address, input, context, flags)

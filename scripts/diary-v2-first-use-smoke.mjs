@@ -1,29 +1,32 @@
-// Real Electron, second-version design: first use in four steps, nothing created before
-// confirmation, built-in tasks enabled on confirm, and today's draft generated automatically.
+// Real Electron. Local first use is independent of GitHub credentials and AI.
 import assert from 'node:assert/strict'
-import { lstat, readdir, readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { lstat, readdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { makeRoot, makeHome, shots } from './diary-acceptance-lib.mjs'
+import { makeHome } from './diary-acceptance-lib.mjs'
 
-const root = await makeRoot('.cclink-v2-first-')
-const s = await makeHome(root, 'first')
+const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-first-use-')))
+const shots = process.argv[2] || root
+const s = await makeHome(root, 'first', { browserAutomationMode: 'legacy-cdp' })
 const defaultDir = join(s.home, 'CCLink Studio', '我的空间')
 const result = {}
 try {
-  const page = await s.launch()
+  const page = await s.launch({
+    HOME: s.home,
+    CFFIXED_USER_HOME: s.home,
+    CODEX_HOME: join(root, 'codex'),
+  })
   page.on('dialog', (d) => void d.accept())
   // A new user lands on first use directly; nothing exists on disk yet.
   const wizard = page.getByRole('dialog', { name: '设置我的空间' })
-  await wizard.getByRole('button', { name: '开始使用' }).waitFor()
-  await wizard.getByText(defaultDir).waitFor()
-  // One page: no step bar, no AI step.
-  assert.equal(await wizard.getByRole('button', { name: '下一步' }).count(), 0)
-  assert.equal(await wizard.getByText(/测试：生成一句话/).count(), 0)
-  assert.equal(await lstat(defaultDir).catch(() => null), null, 'default folder must not exist yet')
-  // Set the daily time to 00:00 so starting generates today's draft right away.
-  await wizard.getByLabel('每日起草时间').fill('00:00')
-  await page.screenshot({ path: join(shots, 'v3-first-use-one-page.png') })
-  await wizard.getByRole('button', { name: '开始使用' }).click()
+  const enter = wizard.getByRole('button', { name: '进入我的空间' })
+  await enter.waitFor()
+  assert.equal(await wizard.locator('input').count(), 0)
+  await page.screenshot({ path: join(shots, 'first-use.png') })
+  await wizard.getByRole('button', { name: /导入本地日记/ }).click()
+  await wizard.getByRole('button', { name: '取消' }).click()
+  assert.equal(await lstat(defaultDir).catch(() => null), null)
+  await enter.click()
   await wizard.waitFor({ state: 'detached', timeout: 30000 })
   assert.equal(await s.fixedRoot(), defaultDir)
   const tasks = await page.evaluate((p) => window.cclinkStudio.scheduledTasks.list(p), defaultDir)
@@ -32,19 +35,14 @@ try {
     enabled: t.activation.enabled,
   }))
   assert.deepEqual(Object.fromEntries(result.tasks.map((t) => [t.title, t.enabled])), {
-    每日起草: true,
-    周度计划: true,
+    每日起草: false,
+    周度计划: false,
     月度计划: false,
     年度计划: false,
   })
   const home = page.locator('.personal-diary-home')
-  await home
-    .getByText(/AI 正在起草|自动生成今天的草稿|今天的日记/)
-    .first()
-    .waitFor()
-  await page.screenshot({ path: join(shots, 'v2-today-drafting.png') })
-  await home.getByRole('article', { name: '今天的日记' }).waitFor({ timeout: 5 * 60_000 })
-  await page.screenshot({ path: join(shots, 'v2-today-generated.png') })
+  await home.getByRole('article', { name: '今天的日记' }).waitFor()
+  assert.equal(await lstat(join(defaultDir, '.git')).catch(() => null), null)
   // Today's file is open right on the home page and can be typed into and saved directly.
   const todayEditor = home
     .getByRole('article', { name: '今天的日记' })
@@ -106,6 +104,15 @@ try {
   })
   assert(actionsTop.a < 32, 'toolbar actions wrapped: ' + JSON.stringify(actionsTop))
   await page.screenshot({ path: join(shots, 'v3-status-bar-narrow.png') })
+  await page.locator('.status-bar .diary-sync').click()
+  await page.getByText('当前仅保存在本机').waitFor()
+  await page
+    .locator('.workspace-sidebar-shell')
+    .getByRole('button', { name: '今天', exact: true })
+    .first()
+    .click()
+  await todayEditor.getByText('首页直接写的一行', { exact: false }).first().waitFor()
+  assert.equal(await lstat(join(defaultDir, '.git')).catch(() => null), null)
   const month = join(defaultDir, '个人计划')
   const years = await readdir(month)
   result.files = years
@@ -115,4 +122,5 @@ try {
   await s.fail(e)
 } finally {
   await s.close()
+  await rm(root, { recursive: true, force: true })
 }

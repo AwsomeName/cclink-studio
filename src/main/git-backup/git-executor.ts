@@ -68,12 +68,12 @@ export class GitExecutor {
   }
 
   // Blob contents are private scanner input. Never attach them to a command error.
-  async readPolicyBlob(cwd: string, spec: string): Promise<string> {
+  async readPolicyBlob(cwd: string, spec: string, timeoutMs = this.timeoutMs): Promise<string> {
     const result = await this.execute(
       ['--no-replace-objects', 'cat-file', 'blob', spec],
       cwd,
       undefined,
-      this.timeoutMs,
+      timeoutMs,
       true,
     )
     return result.stdout

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { syncTime } from '../workspace-open/diary-sync-state'
 import {
   GIT_COMMIT_WARNING_LABELS,
   GIT_FETCH_INTERVAL_LABELS,
@@ -356,19 +357,109 @@ function actionLabel(action: string): string {
 
 /** 最近同步记录（本机最近 10 条）+ 一跳查看 / 复制排查日志。三种状态都显示。 */
 export function SyncHistory({ path }: { path: string }): React.ReactElement {
-  const [events, setEvents] = useState<GitSyncEvent[] | null>(null)
   const revision = useGitStore((s) => (s.workspacePath === path ? s.snapshot?.revision : null))
   // A project-sync round (or its failure) ends by clearing busy; reload the records then.
   const syncState = useProjectSync(path)
   const round = `${syncState.busy}|${syncState.snapshot?.checkedAt ?? ''}|${syncState.error ?? ''}`
-  const load = useCallback(() => {
+  return <SyncRecords key={path} path={path} revision={String(revision) + round} />
+}
+
+export function SyncRecords({
+  path,
+  revision,
+  diary,
+}: {
+  path: string
+  revision: string
+  diary?: { repository?: string }
+}) {
+  const [events, setEvents] = useState<GitSyncEvent[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [reload, setReload] = useState(0)
+  const [all, setAll] = useState(false)
+  const load = () => setReload((n) => n + 1)
+  useEffect(() => {
+    let live = true
     void window.cclinkStudio.git
       .listSyncEvents(path)
-      .then(setEvents)
-      .catch(() => setEvents([]))
-  }, [path])
-  useEffect(load, [load, revision, round])
+      .then((items) => {
+        if (live) {
+          setEvents(items)
+          setFailed(false)
+        }
+      })
+      .catch(() => {
+        if (live) setFailed(true)
+      })
+    return () => {
+      live = false
+    }
+  }, [path, revision, reload])
   const recent = [...(events ?? [])].reverse()
+  if (diary) {
+    const items = recent.filter((e) => e.mode === 'diary-sync')
+    return (
+      <section className="ds-history" aria-label="最近同步记录">
+        <div className="ds-bar">
+          <h3>最近同步</h3>
+          {failed ? (
+            <button className="ds-link" onClick={load}>
+              重新读取
+            </button>
+          ) : (
+            items.length > 3 && (
+              <button className="ds-link" aria-expanded={all} onClick={() => setAll(!all)}>
+                {all ? '收起' : '查看全部（' + items.length + '）'}
+              </button>
+            )
+          )}
+        </div>
+        {failed ? (
+          <p role="alert">未能读取同步记录</p>
+        ) : events === null ? (
+          <p>正在读取…</p>
+        ) : !items.length ? (
+          <p>暂无同步记录</p>
+        ) : (
+          items.slice(0, all ? 10 : 3).map((event) => {
+            const result =
+              event.outcome === 'succeeded' ? '成功' : GIT_SYNC_OUTCOME_LABELS[event.outcome]
+            const trigger =
+              event.action === 'recover'
+                ? '中断恢复'
+                : event.trigger === 'workspace-enter'
+                  ? '进入空间'
+                  : event.trigger
+                    ? GIT_SYNC_TRIGGER_LABELS[event.trigger]
+                    : '同步'
+            const detail = event.reasonCode
+              ? GIT_SYNC_REASON_LABELS[event.reasonCode] || event.message
+              : event.received === 0 && event.sent === 0
+                ? '没有变更'
+                : [
+                    event.sent ? '上传 ' + event.sent + ' 项' : '',
+                    event.received ? '收到 ' + event.received + ' 项' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+            return (
+              <div className="ds-record" key={event.id} title={event.message}>
+                <time dateTime={event.at}>{syncTime(event.at)}</time>
+                <span>
+                  {trigger}
+                  {event.repository && event.repository !== diary.repository
+                    ? ' · ' + event.repository
+                    : ''}
+                </span>
+                <span>{detail}</span>
+                <span data-ok={event.outcome === 'succeeded'}>{result}</span>
+              </div>
+            )
+          })
+        )}
+      </section>
+    )
+  }
   return (
     <div className="project-sync-history" aria-label="最近同步记录">
       <h4>
@@ -377,7 +468,9 @@ export function SyncHistory({ path }: { path: string }): React.ReactElement {
           刷新
         </button>
       </h4>
-      {events === null ? (
+      {failed ? (
+        <p role="alert">未能读取同步记录</p>
+      ) : events === null ? (
         <p role="status">正在读取…</p>
       ) : recent.length === 0 ? (
         <p className="muted">暂无同步记录</p>

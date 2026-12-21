@@ -281,6 +281,8 @@ export interface FixedSpaceRef {
 }
 /** Read-only review of a history folder before its files are copied into My Space. */
 export interface DiaryImportPreview {
+  /** Revision of the source file list and destination collisions reviewed by the user. */
+  revision: string
   sourcePath: string
   diaryCount: number
   latestFile: string | null

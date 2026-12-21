@@ -65,14 +65,18 @@ export async function countPersonalSpacePending(
       .map((entry) => entry.slice(3))
       .filter(shared),
   )
-  const head = (await run(['rev-parse', '--verify', '-q', 'HEAD']).catch(() => '')).trim()
-  if (!head) return { changed: changedPaths.size, unpushed: 0, pendingFiles: changedPaths.size }
+  const head = (await run(['rev-parse', '--verify', '-q', 'HEAD^{commit}']).catch(() => '')).trim()
+  if (!head && lastTarget) throw Error('无法核对本机提交，请检查仓库后重试。')
+  // A verified HEAD equal to the last remote tip has no outgoing commits.
+  if (!head || head === lastTarget)
+    return { changed: changedPaths.size, unpushed: 0, pendingFiles: changedPaths.size }
   const known =
     !!lastTarget &&
     (await run(['cat-file', '-e', lastTarget + '^{commit}']).then(
       () => true,
       () => false,
     ))
+  if (lastTarget && !known) throw Error('上次同步的版本在本机不可用，请重新同步。')
   const count = Number(await run(['rev-list', '--count', known ? lastTarget + '..HEAD' : 'HEAD']))
   const unpushed = Number.isFinite(count) ? count : 0
   const outgoing = !unpushed

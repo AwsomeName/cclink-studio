@@ -8,8 +8,7 @@ import {
   useDiarySyncSchedule,
 } from '../../features/workspace-open/DiarySyncStatus'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
-import { useDiaryNavigation } from '../../features/workspace-open/personal-diary-navigation'
-import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
+import { openDiarySync } from '../../features/workspace-open/open-diary-sync'
 import { RunningWork } from './RunningWork'
 import { ProjectSyncStatus, useProjectSyncPath } from '../../features/project-sync/ProjectSyncCard'
 import { useGitFetchSchedule } from '../../features/project-sync/git-remote-updates'
@@ -232,10 +231,7 @@ export function StatusBar(): React.ReactElement {
           ) : diaryPath ? (
             <DiarySyncStatus
               workspacePath={diaryPath}
-              onOpenGit={() => {
-                useDiaryNavigation.getState().setPage('Git')
-                showWorkspaceHome(activeWorkspaceRef)
-              }}
+              onOpenGit={() => openDiarySync(activeWorkspaceRef)}
             />
           ) : projectSyncPath &&
             (projectSync.snapshot?.remoteUrl ||

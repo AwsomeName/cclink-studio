@@ -32,8 +32,8 @@ export interface BuiltInTaskChoice {
 }
 
 export const defaultBuiltInChoice: BuiltInTaskChoice = {
-  daily: { enable: true, time: '01:00' },
-  weekly: { enable: true, time: '21:00', weekday: 0 },
+  daily: { enable: false, time: '01:00' },
+  weekly: { enable: false, time: '21:00', weekday: 0 },
 }
 
 /**

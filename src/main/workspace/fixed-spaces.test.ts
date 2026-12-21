@@ -248,6 +248,28 @@ describe('fixed spaces preserve original data', () => {
     expect((await service.getWorkspaceSettings(project)).settings.type).toBe('general')
   })
 
+  it('rechecks the reviewed import even when file counts have not changed', async () => {
+    const history = join(paths.root, '备份')
+    await mkdir(join(history, '2026/11'), { recursive: true })
+    const first = join(history, '2026/11/1120_周五.md')
+    const next = join(history, '2026/11/1121_周六.md')
+    await writeFile(first, '周五')
+    const initial = await service.inspectDiaryImport(history)
+    await service.initializePersonalSpace()
+    await rename(first, next)
+    await expect(service.importDiaryHistory(initial)).rejects.toThrow('重新核对')
+    const target = join(paths.root, 'CCLink Studio/我的空间/个人计划/2026/11/1121_周六.md')
+    await expect(readFile(target)).rejects.toThrow()
+    const changed = await service.inspectDiaryImport(history)
+    await writeFile(next, '周六增加了新内容')
+    await expect(service.importDiaryHistory(changed)).rejects.toThrow('重新核对')
+    const reviewed = await service.inspectDiaryImport(history)
+    await mkdir(join(target, '..'), { recursive: true })
+    await writeFile(target, '本机已经有新文件')
+    await expect(service.importDiaryHistory(reviewed)).rejects.toThrow('重新核对')
+    expect(await readFile(target, 'utf8')).toBe('本机已经有新文件')
+  })
+
   it('imports history by copying only, never overwriting or touching the source', async () => {
     await service.initializePersonalSpace()
     const history = join(paths.root, '旧电脑', '000-个人计划')

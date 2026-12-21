@@ -88,41 +88,69 @@ export async function writeDiary(projectRoot, diaryDir, rel, body) {
   return file
 }
 
-/**
- * Completes the one-page first use. My Space always uses its fixed folder; `importFrom`
- * copies a history folder in, `url` sets its own Git address. Returns the My Space root.
- * Visiting 今天 can trigger a draft at any hour. Use disableAutomation for unrelated tests.
- */
-export async function firstUse(
-  s,
-  { importFrom, url, dailyTime = '23:59', shot, disableAutomation = false } = {},
-) {
+// Enter locally, import, or restore. A local import can subsequently opt into sync.
+export async function firstUse(s, { importFrom, url, shot } = {}) {
   const page = s.page
   const wizard = page.getByRole('dialog', { name: '设置我的空间' })
-  if (!(await wizard.isVisible().catch(() => false)))
+  if (!(await wizard.isVisible()))
     await page.getByRole('button', { name: '我的空间', exact: true }).first().click()
-  await wizard.getByRole('button', { name: '开始使用' }).waitFor()
+  const enter = wizard.getByRole('button', { name: '进入我的空间' })
+  await enter.waitFor()
+  const connect = async (panel) => {
+    await panel.getByLabel('Git 项目地址').fill(url)
+    await panel.getByRole('button', { name: '检查仓库' }).click()
+    const confirm = panel.getByRole('button', { name: '确认连接并双向同步' })
+    await confirm.waitFor()
+    if (shot && !importFrom) await page.screenshot({ path: shot })
+    await confirm.click()
+  }
   if (importFrom) {
-    await wizard.getByRole('radio', { name: /从历史目录导入/ }).check()
+    await wizard.getByRole('button', { name: /导入本地日记/ }).click()
     await s.pickDirectory(importFrom)
     await wizard.getByRole('button', { name: '选择文件夹…' }).click()
     await wizard.getByLabel('导入核对').waitFor()
+    if (shot) await page.screenshot({ path: shot })
+    await wizard.getByRole('button', { name: /确认复制/ }).click()
+  } else if (url) {
+    await wizard.getByRole('button', { name: /从已有仓库恢复/ }).click()
+    await connect(wizard)
+  } else {
+    if (shot) await page.screenshot({ path: shot })
+    await enter.click()
   }
-  if (url) {
-    await wizard.getByRole('radio', { name: /使用已有仓库地址/ }).check()
-    await wizard.getByLabel('Git 项目地址').fill(url)
-  }
-  await wizard.getByLabel('每日起草时间').fill(dailyTime)
-  if (disableAutomation) {
-    for (const text of ['AI 自动起草今天的日记', 'AI 生成下周计划']) {
-      await wizard.locator('label').filter({ hasText: text }).getByRole('checkbox').uncheck()
-    }
-  }
-  if (shot) await page.screenshot({ path: shot })
-  await wizard.getByRole('button', { name: '开始使用' }).click()
   await wizard.waitFor({ state: 'detached', timeout: 30000 })
   await page.locator('.personal-diary-home').first().waitFor()
+  if (url && importFrom) {
+    await page.getByRole('article', { name: '今天的日记' }).waitFor()
+    await page.locator('.status-bar .diary-sync').click()
+    const panel = page.locator('.ds-page')
+    await panel.getByRole('button', { name: /连接已有仓库/ }).click()
+    await connect(panel)
+    await panel.getByRole('heading', { name: '已同步' }).waitFor()
+    await page
+      .locator('.workspace-sidebar-shell')
+      .getByRole('button', { name: '今天', exact: true })
+      .first()
+      .click()
+  }
   return s.fixedRoot()
+}
+
+// Real AI smoke scenarios must explicitly opt in on their isolated device.
+export async function enableDailyDraft(page, workspacePath) {
+  await page.evaluate(async (path) => {
+    const api = window.cclinkStudio.scheduledTasks
+    const list = await api.list(path)
+    const { definition } = list.tasks.find((t) => t.definition.title === '每日起草')
+    const result = await api.setEnabled({
+      workspacePath: path,
+      taskId: definition.id,
+      enabled: true,
+      expectedExecutionDigest: definition.executionDigest,
+      expectedSource: definition.source,
+    })
+    if (!result.success) throw Error(result.error.message)
+  }, workspacePath)
 }
 
 /** My Space's diary folder inside its fixed root. */

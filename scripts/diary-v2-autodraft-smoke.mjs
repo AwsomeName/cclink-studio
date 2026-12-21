@@ -2,7 +2,8 @@
 // handled like a failure); the first visit to Today afterwards starts generation automatically.
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { makeRoot, makeHome, firstUse, shots } from './diary-acceptance-lib.mjs'
+import { rename } from 'node:fs/promises'
+import { makeRoot, makeHome, firstUse, enableDailyDraft, shots } from './diary-acceptance-lib.mjs'
 
 const root = await makeRoot('.cclink-v2-auto-')
 const s = await makeHome(root, 'auto')
@@ -15,9 +16,34 @@ const runs = (p) =>
 try {
   const page = await s.launch()
   page.on('dialog', (d) => void d.accept())
-  // Draft time already passed: confirming queues today's catch-up draft; cancel it at once.
-  await firstUse(s, { dailyTime: '00:00' })
-  const project = await s.fixedRoot()
+  const project = await firstUse(s)
+  await page.getByRole('article', { name: '今天的日记' }).waitFor()
+  await page
+    .locator('.workspace-sidebar-shell')
+    .getByRole('button', { name: '定时整理', exact: true })
+    .first()
+    .click()
+  // Simulate an unvisited day in this disposable home. First use now opens a blank diary.
+  const blank = await page.evaluate(async (workspacePath) => {
+    const result = await window.cclinkStudio.workspaceState.diaryDocument({
+      action: 'prepare',
+      workspacePath,
+    })
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith('cclink.diary.autoDraft.')) localStorage.removeItem(key)
+    return result.path
+  }, project)
+  assert(blank.startsWith(s.home + '/'))
+  await rename(blank, join(s.home, 'first-use-template.md'))
+  await enableDailyDraft(page, project)
+  const started = await page.evaluate(async (workspacePath) => {
+    const api = window.cclinkStudio.scheduledTasks
+    const { definition } = (await api.list(workspacePath)).tasks.find(
+      (task) => task.definition.title === '每日起草',
+    )
+    return api.runNow({ workspacePath, taskId: definition.id })
+  }, project)
+  assert(started.success, JSON.stringify(started))
   let first
   for (let i = 0; i < 50 && !first; i++) {
     first = (await runs(project))[0]

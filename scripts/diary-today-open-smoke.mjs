@@ -1,5 +1,4 @@
-// Real Electron + real local AI: entering 今天 before the scheduled draft time still ends in
-// today's file open for editing (drafted right away), with the toolbar as the only row above it.
+// Real Electron: entering 今天 with AI disabled still opens an editable file.
 // Simulated data only.
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
@@ -29,8 +28,7 @@ await writeDiary(history, '个人计划', `2026/周计划/周一-2026-08-24.md`,
 await writeDiary(history, '个人计划', `${p.year}/周计划/周一-${mondayText}.md`, '# 本周计划\n')
 try {
   const page = await s.launch()
-  // The scheduled time is far ahead: the page must not just wait for it.
-  await firstUse(s, { importFrom: history, dailyTime: '23:59' })
+  await firstUse(s, { importFrom: history })
   const home = page.locator('.personal-diary-home')
   assert.equal(await home.getByText(/23:59.*自动生成今天的草稿/).count(), 0)
   const article = home.getByRole('article', { name: '今天的日记' })

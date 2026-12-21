@@ -1,6 +1,9 @@
 import { z } from 'zod'
 import {
   gitTransferInputSchema,
+  diaryPreviewInputSchema,
+  type DiaryPreviewInput,
+  type DiaryRepositoryPreview,
   type GitTransferInput,
   type GitTransferResult,
 } from './git-transfer'
@@ -66,6 +69,9 @@ export const gitIpc = {
     'git:listSyncEvents',
   ),
   recordSyncSkip: defineIpcCall<[input: GitSyncSkipInput], void>('git:recordSyncSkip'),
+  previewDiaryRepository: defineIpcCall<[DiaryPreviewInput], DiaryRepositoryPreview>(
+    'git:previewDiaryRepository',
+  ),
   getPersonalSpaceSyncStatus: defineIpcCall<[workspacePath: string], PersonalSpaceSyncStatus>(
     'git:getPersonalSpaceSyncStatus',
   ),
@@ -180,6 +186,10 @@ export const gitIpcContracts = {
     if (!isValidWorkspacePath(input.workspacePath)) throw new Error('同步跳过记录的项目路径无效')
     return [input]
   }),
+  previewDiaryRepository: bindIpcParser(
+    gitIpc.previewDiaryRepository,
+    (args): [DiaryPreviewInput] => [diaryPreviewInputSchema.parse(args[0])],
+  ),
   getPersonalSpaceSyncStatus: bindIpcParser(
     gitIpc.getPersonalSpaceSyncStatus,
     (args): [workspacePath: string] => {

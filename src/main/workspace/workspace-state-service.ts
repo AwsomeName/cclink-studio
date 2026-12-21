@@ -1,3 +1,4 @@
+import { diaryYearFolder, diaryMonthFolder, diaryEntryName } from './diary-entry-path'
 import { machineBrowseGuard } from '../fs/machine-browse'
 import {
   mergeLocalSections,
@@ -1840,6 +1841,10 @@ export class WorkspaceStateService {
 
   /** Read-only look at a history folder: which diary folder would be copied, and how much. */
   async inspectDiaryImport(path: string): Promise<DiaryImportPreview> {
+    return (await this.reviewDiaryImport(path)).preview
+  }
+
+  private async reviewDiaryImport(path: string) {
     const picked = await realpath(path)
     if (!(await lstat(picked)).isDirectory()) throw Error('请选择一个文件夹')
     const root = await this.personalRootPath()
@@ -1864,9 +1869,22 @@ export class WorkspaceStateService {
       throw Error('这个目录里没有找到日记（应为 年/月/MMDD_周X.md）：' + sourcePath)
     const files = await listImportFiles(sourcePath)
     const target = await this.personalDiaryTarget()
+    const revision = createHash('sha256').update(JSON.stringify([sourcePath, target]))
     const skipped: string[] = []
-    for (const rel of files) if (await lstat(join(target, rel)).catch(() => null)) skipped.push(rel)
-    return {
+    for (const rel of files) {
+      const source = await lstat(join(sourcePath, rel))
+      if (!source.isFile()) throw Error('历史目录内容已变化，请重新核对')
+      const existing = await lstat(join(target, rel)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+        return null
+      })
+      if (existing) skipped.push(rel)
+      revision.update(
+        JSON.stringify([rel, source.size, source.mtimeMs, source.ctimeMs, !!existing]),
+      )
+    }
+    const preview: DiaryImportPreview = {
+      revision: revision.digest('hex'),
       sourcePath,
       diaryCount: scanned.diaryCount,
       latestFile: scanned.latestFile,
@@ -1874,19 +1892,19 @@ export class WorkspaceStateService {
       skipCount: skipped.length,
       skipped: skipped.slice(0, 20),
     }
+    return { preview, files, target }
   }
 
   /** Copies a reviewed history folder into My Space. Never overwrites, never touches the source. */
   async importDiaryHistory(preview: DiaryImportPreview): Promise<DiaryImportResult> {
     const personal = this.getFixedSpaces().personal
     if (!personal?.diaryRootConfirmed) throw Error('请先完成我的空间设置')
-    const checked = await this.inspectDiaryImport(preview.sourcePath)
-    if (checked.sourcePath !== preview.sourcePath || checked.fileCount !== preview.fileCount)
-      throw Error('历史目录内容已变化，请重新核对')
-    const target = await this.personalDiaryTarget()
+    const { preview: checked, files, target } = await this.reviewDiaryImport(preview.sourcePath)
+    if (checked.revision !== preview.revision || checked.fileCount !== preview.fileCount)
+      throw Error('历史目录或同名文件已变化，请重新核对后再复制。')
     let copied = 0
     let skipped = 0
-    for (const rel of await listImportFiles(checked.sourcePath)) {
+    for (const rel of files) {
       const destination = join(target, rel)
       await mkdir(dirname(destination), { recursive: true })
       try {
@@ -5111,10 +5129,10 @@ async function scanDiaryEntries(
       .reverse()
   let latestFile: string | null = null
   let diaryCount = 0
-  for (const year of await subdirs(base, /^\d{4}$/)) {
-    for (const month of await subdirs(join(base, year), /^(0[1-9]|1[0-2])(-(0[1-9]|1[0-2]))?$/)) {
+  for (const year of await subdirs(base, diaryYearFolder)) {
+    for (const month of await subdirs(join(base, year), diaryMonthFolder)) {
       const names = (await readdir(join(base, year, month), { withFileTypes: true }))
-        .filter((e) => e.isFile() && /^\d{4}[_-].+\.md$/i.test(e.name))
+        .filter((e) => e.isFile() && diaryEntryName.test(e.name))
         .map((e) => e.name)
         .sort()
       diaryCount += names.length

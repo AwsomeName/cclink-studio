@@ -63,6 +63,11 @@ export const gitTransferInputSchema = z
     username: z.string().max(256).optional(),
     token: z.string().max(4096).optional(),
     sshKeyPath: bounded.optional(),
+    /** Recheck the branch and tip the user saw, including an empty repository. */
+    diaryPreview: z
+      .object({ ref: bounded, target: z.string().regex(/^(?:[a-f0-9]{40,64})?$/) })
+      .strict()
+      .optional(),
     expectedHead: z
       .string()
       .regex(/^[a-f0-9]{40,64}$/)
@@ -74,6 +79,20 @@ export const gitTransferInputSchema = z
   })
   .strict()
 export type GitTransferInput = z.infer<typeof gitTransferInputSchema>
+export const diaryPreviewInputSchema = gitTransferInputSchema
+  .pick({ token: true, sshKeyPath: true })
+  .extend({ url: bounded })
+  .strict()
+export type DiaryPreviewInput = z.infer<typeof diaryPreviewInputSchema>
+export interface DiaryRepositoryPreview {
+  ref: string
+  target: string
+  repository?: string
+  diaryCount: number
+  fileCount: number
+  examples: string[]
+}
+
 export interface GitTransferSnapshot {
   workspacePath: string
   remoteUrl: string
@@ -87,6 +106,12 @@ export interface GitTransferSnapshot {
   localChanges: string
   diverged: boolean
   conflict?: string
+  /** Bounded, ordered excerpts. Decisions apply to the entire round. */
+  diaryConflicts?: { path: string; local: string; remote: string; truncated: boolean }[]
+  diaryConflictCount?: number
+  /** A different target may already have received data. Only an explicit retry can proceed. */
+  pendingRemoteUrl?: string
+  previousSuccessAt?: string
   newCopy?: boolean
   diaryMapping?: { directory: string; timezone: string }
   /** Project sync: files left out of this round (too large, likely secrets, nested repositories). */

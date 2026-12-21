@@ -118,6 +118,11 @@ export function registerGitIpc(
     },
   )
   registerTrustedIpcContract(
+    gitIpcContracts.previewDiaryRepository,
+    trustedRendererGuard,
+    (_event, input) => service.previewDiaryRepository(input),
+  )
+  registerTrustedIpcContract(
     gitIpcContracts.getPersonalSpaceSyncStatus,
     trustedRendererGuard,
     (event, path) => {

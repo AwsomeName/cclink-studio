@@ -28,7 +28,7 @@ import { cadIpc } from './cad'
 import { partName } from '../cad/part'
 import { editorIpc } from './editor'
 import { relocationPrepareResultSchema, relocationCommitResultSchema } from './editor-schema'
-import { gitBackupIpc } from './git-backup'
+import { gitBackupIpc, gitHubRepositoryNameSchema } from './git-backup'
 import { hardwareIpc } from './hardware'
 import { projectOpsIpc } from './project-ops'
 import { inboxRequest, type InboxResult } from '../wechat-inbox'
@@ -87,11 +87,7 @@ export const gitBackupTestAccountSchema = z
   })
   .strict()
   .optional()
-export const gitHubRepositoryNameSchema = z
-  .string()
-  .trim()
-  .regex(/^[A-Za-z0-9._-]{1,100}$/)
-  .refine((name) => name !== '.' && name !== '..')
+export { gitHubRepositoryNameSchema }
 
 export const gitBackupRunSchema = z
   .object({
@@ -321,6 +317,7 @@ class WorkspaceStateWriteContractError extends Error {
 
 const diaryImportPreviewSchema = z
   .object({
+    revision: z.string().regex(/^[a-f0-9]{64}$/),
     sourcePath: absolutePathSchema,
     diaryCount: z.number().int().min(0),
     latestFile: z.string().max(4096).nullable(),
@@ -555,7 +552,11 @@ export const gitBackupIpcContracts = {
     ipcArgs(z.string().max(512).parse(args[0])),
   ),
   createPrivateRepository: bindIpcParser(gitBackupIpc.createPrivateRepository, (args) =>
-    ipcArgs(gitHubRepositoryNameSchema.parse(args[0]), z.boolean().optional().parse(args[1])),
+    ipcArgs(
+      gitHubRepositoryNameSchema.parse(args[0]),
+      z.boolean().optional().parse(args[1]),
+      z.string().trim().min(1).max(100).optional().parse(args[2]),
+    ),
   ),
   listPrivateRepositories: bindLegacyNoArgs(gitBackupIpc.listPrivateRepositories),
 } as const

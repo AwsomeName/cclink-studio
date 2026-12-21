@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({ home: '' }))
 vi.mock('electron', () => ({ app: { getPath: () => state.home } }))
 
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
+import { GitExecutor } from '../git-backup/git-executor'
 import { GitWorkspaceService } from './git-workspace-service'
 import { PERSONAL_SYNC_ROUND_SECTION } from './personal-space-sync'
 
@@ -75,7 +76,7 @@ async function computer(home: string, name: string) {
     await mkdir(join(root, path, '..'), { recursive: true })
     await writeFile(join(root, path), text)
   }
-  return { root, sections, service, write }
+  return { root, sections, service, write, store }
 }
 
 async function twoMacs() {
@@ -98,6 +99,34 @@ const sync = (mac: Awaited<ReturnType<typeof computer>>, extra: Record<string, u
   } as Parameters<GitWorkspaceService['transfer']>[0])
 
 describe('My Space on two Macs', { timeout: 60_000 }, () => {
+  it('previews without binding, requires the reviewed tip, and disconnects without deleting content', async () => {
+    const { remote, mini, pro, remoteCommits } = await twoMacs()
+    const file = '日记/2026/12/1221_周一.md'
+    await mini.write('日记/2026/周计划/本周.md', '计划')
+    await mini.write(file, '第一版')
+    await sync(mini, { url: remote })
+    const view = async () => pro.service.previewDiaryRepository({ url: remote })
+    const preview = await view()
+    expect(preview).toMatchObject({ ref: 'refs/heads/main', diaryCount: 1, examples: [file] })
+    expect(pro.sections['personal-diary-sync']).toBeUndefined()
+    expect(await readdir(pro.root)).not.toContain('.git')
+    await mini.write(file, '第二版')
+    await sync(mini)
+    await expect(
+      sync(pro, { url: remote, diaryPreview: { ref: preview.ref, target: preview.target } }),
+    ).rejects.toThrow('重新检查')
+    expect(pro.sections['personal-diary-sync']).toBeUndefined()
+    const { ref, target } = await view()
+    await sync(pro, { url: remote, diaryPreview: { ref, target } })
+    expect(await readFile(join(pro.root, file), 'utf8')).toBe('第二版')
+    const commits = await remoteCommits()
+    await sync(pro, { url: remote, trigger: 'manual', stop: true })
+    await pro.write(file, '只在本机')
+    await sync(pro, { trigger: 'foreground' })
+    expect(await remoteCommits()).toBe(commits)
+    expect(await readFile(join(pro.root, file), 'utf8')).toBe('只在本机')
+    expect((await pro.service.getPersonalSpaceSyncStatus(pro.root)).configured).toBe(false)
+  })
   it('saving only writes this Mac; a round uploads; the other Mac receives on its next round', async () => {
     const { remote, mini, pro, remoteCommits } = await twoMacs()
     await mini.write('日记/2026/12/1219_周六.md', '上午写了计划\n')
@@ -172,6 +201,45 @@ describe('My Space on two Macs', { timeout: 60_000 }, () => {
     )
   })
 
+  it('keeps the binding when a switch is invalid or unsent work exists, and blocks both automatic destinations until readback', async () => {
+    const { remote, mini, pro } = await twoMacs()
+    const other = join(state.home, 'other.git')
+    await git(state.home, ['init', '--bare', '--initial-branch=main', other])
+    await mini.write('日记/a.md', 'a')
+    await sync(mini, { url: remote })
+    await pro.write('日记/b.md', 'b')
+    await sync(pro, { url: other })
+    await expect(sync(mini, { url: other })).rejects.toThrow(/无关/)
+    const read = () => mini.service.getPersonalSpaceSyncStatus(mini.root)
+    expect((await read()).snapshot?.remoteUrl).toBe(remote)
+    const next = join(state.home, 'next.git')
+    await git(state.home, ['init', '--bare', '--initial-branch=main', next])
+    await mini.write('计划/新计划.md', 'week')
+    await expect(sync(mini, { url: next })).rejects.toThrow(/待上传/)
+    await sync(mini)
+    const previous = await git(remote, ['rev-parse', 'main'])
+    // Simulate failure of the final snapshot write after the new target received data.
+    const store = mini.store
+    const set = store.setSection.bind(store)
+    const spy = vi.spyOn(store, 'setSection').mockImplementation(async (...args) => {
+      const [, k, v] = args
+      if (k === 'personal-diary-sync' && (v as { remoteUrl?: string })?.remoteUrl === next)
+        throw Error('interrupted')
+      return set(...args)
+    })
+    await expect(sync(mini, { url: next })).rejects.toThrow('interrupted')
+    spy.mockRestore()
+    expect((await read()).snapshot).toMatchObject({ remoteUrl: remote, pendingRemoteUrl: next })
+    const restarted = { ...mini, service: new GitWorkspaceService(store) }
+    await expect(sync(restarted, { trigger: 'workspace-enter' })).rejects.toThrow(/待核对/)
+    await expect(sync(restarted, { trigger: 'manual', url: other })).rejects.toThrow(/待核对/)
+    await sync(restarted, { trigger: 'manual', url: next })
+    expect((await read()).snapshot?.pendingRemoteUrl).toBeUndefined()
+    expect((await read()).snapshot?.remoteUrl).toBe(next)
+    expect(await git(remote, ['rev-parse', 'main'])).toBe(previous)
+    expect(await git(next, ['rev-parse', 'main'])).toBe(previous)
+  })
+
   it('runs overlapping automatic rounds once', async () => {
     const { remote, mini, remoteCommits } = await twoMacs()
     await mini.write('日记/a.md', 'one\n')
@@ -196,7 +264,18 @@ describe('My Space on two Macs', { timeout: 60_000 }, () => {
     const { remote, mini, pro, remoteCommits } = await twoMacs()
     await mini.write('日记/a.md', 'one\n')
     await sync(mini, { url: remote })
-    expect(await mini.service.syncPersonalSpaceOnExit()).toBeNull() // nothing waiting
+    const commands = vi.spyOn(GitExecutor.prototype, 'run')
+    try {
+      expect(await mini.service.syncPersonalSpaceOnExit()).toBeNull()
+      const calls = commands.mock.calls
+      expect(calls.map(([, args]) => args[3])).toEqual(['status', 'rev-parse'])
+      for (const [, , , timeout] of calls) {
+        expect(timeout).toBeGreaterThan(0)
+        expect(timeout).toBeLessThanOrEqual(15_000)
+      }
+    } finally {
+      commands.mockRestore()
+    }
 
     await mini.write('日记/a.md', 'one\ntwo\n')
     expect(await mini.service.syncPersonalSpaceOnExit({ dirty: true })).toMatchObject({
