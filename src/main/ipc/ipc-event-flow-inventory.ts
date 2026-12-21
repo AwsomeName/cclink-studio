@@ -346,7 +346,10 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     direction: 'main-to-renderer',
     producerFiles: ['src/main/ipc/window-ipc.ts'],
     bridgeFiles: ['src/preload/renderer-support-api.ts'],
-    consumerFiles: ['src/renderer/src/features/workspace-open/DiarySyncStatus.tsx'],
+    consumerFiles: [
+      'src/renderer/src/features/workspace-open/diary-sync-controller.ts',
+      'src/renderer/src/features/project-sync/project-sync-view-state.ts',
+    ],
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onForegroundChanged'],
   }),

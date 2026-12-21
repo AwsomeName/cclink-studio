@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { gitHubRepositoryNameSchema } from '@shared/ipc/git-backup'
+import { gitHubRepositoryNameSchema } from '@shared/ipc/git-backup-schema'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useTabStore } from '../../stores/tab-store'
 
