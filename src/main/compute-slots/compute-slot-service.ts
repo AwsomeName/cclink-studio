@@ -25,7 +25,7 @@ import { LOCAL_NODE_ID } from './local-slot-adapter'
 
 const PROBE_CONCURRENCY = 4
 const NODE_TIMEOUT_MS = 20_000
-/** Minimum gap between automatic refreshes of the local node after Agent runs. */
+/** Minimum gap between automatic refreshes of the same node after Agent runs. */
 export const RUN_SETTLED_REFRESH_INTERVAL_MS = 3 * 60_000
 
 export interface LocalCodexHostDiscovery {
@@ -178,16 +178,15 @@ export class ComputeSlotService {
   }
 
   /**
-   * After an Agent run ends, refresh the local node so the status bar follows real use — but only
-   * once the user has looked at quotas in this app session (the local node was probed), at most
+   * After an Agent run ends, refresh only its node, once the user has checked that node, at most
    * every three minutes, and never on top of a probe already running.
    */
-  noteAgentRunSettled(): void {
-    if (this.disposed || this.inFlight.has(LOCAL_NODE_ID)) return
-    const local = this.cache.get(LOCAL_NODE_ID)
-    if (!local?.probedAt) return
-    if (this.now() - local.probedAt < RUN_SETTLED_REFRESH_INTERVAL_MS) return
-    void this.refresh(LOCAL_NODE_ID).catch(() => {})
+  noteAgentRunSettled(nodeId = LOCAL_NODE_ID): void {
+    if (this.disposed || this.inFlight.has(nodeId)) return
+    const node = this.cache.get(nodeId)
+    if (node?.probedAt == null || node.status === 'auth-failed') return
+    if (this.now() - node.probedAt < RUN_SETTLED_REFRESH_INTERVAL_MS) return
+    void this.refresh(nodeId).catch(() => {})
   }
 
   /** CodexHost running on this computer and not yet imported (or imported: then its node id). */
@@ -323,7 +322,7 @@ export class ComputeSlotService {
       NODE_TIMEOUT_MS,
     )
     const promise = adapter
-      .probeNode(nodeId, { signal: controller.signal })
+      .probeNode(nodeId, { signal: controller.signal, previous: this.cache.get(nodeId) })
       .catch((error: unknown) => {
         const previous = this.cache.get(nodeId)
         if (!previous) return null

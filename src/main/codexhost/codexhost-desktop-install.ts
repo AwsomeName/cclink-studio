@@ -72,7 +72,7 @@ async function officialDesktop(home: string): Promise<string | undefined> {
 
 // The current user's global npm installation is the trust boundary. Never execute a
 // path supplied by a project, renderer, ready file, shell startup file or PATH.
-async function safeFile(file: string, executable = false): Promise<string> {
+export async function safeFile(file: string, executable = false): Promise<string> {
   const resolved = await realpath(file)
   if (
     resolved !== file &&

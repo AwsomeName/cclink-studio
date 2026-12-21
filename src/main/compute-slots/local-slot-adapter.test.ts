@@ -125,7 +125,11 @@ describe('LocalSlotAdapter', () => {
     const adapter = new LocalSlotAdapter(() => ({ apiKeyConfigured: false, provider: '' }), {
       agy: async () => ready('antigravity'),
       codex: async () => ready('codex'),
-      subscription,
+      subscription: {
+        snapshot: subscription,
+        prepareRefresh: async () => () => {},
+        lastFailure: () => null,
+      },
     })
     const probe = async () =>
       (await adapter.probeNode('local', { signal: new AbortController().signal }))?.runtimes.find(

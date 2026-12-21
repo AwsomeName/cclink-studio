@@ -94,6 +94,7 @@ describe('CodexHostSessionService', () => {
     openEvents: ReturnType<typeof vi.fn>
   }
   const authorize = vi.fn()
+  const onTurnSettled = vi.fn()
   let fullAccess = false
   let service: CodexHostSessionService
 
@@ -116,6 +117,7 @@ describe('CodexHostSessionService', () => {
     authorize.mockReset().mockResolvedValue({ behavior: 'allow' })
     service = new CodexHostSessionService({
       authorize,
+      onTurnSettled: onTurnSettled.mockClear(),
       permissionMode: () => (fullAccess ? 'full' : 'auto'),
       connections: {
         list: () => [],
@@ -1373,7 +1375,8 @@ describe('CodexHostSessionService', () => {
     const lines = [
       { type: 'hello', version: 1, cursor: { epoch: 'e1', sequence: 3 }, reset: true },
       { type: 'changed', cursor: { epoch: 'e1', sequence: 4 }, threadId: 'th1', method: 'x' },
-      { type: 'changed', cursor: { epoch: 'e1', sequence: 5 }, threadId: 'other', method: 'x' },
+      { type: 'changed', cursor: { epoch: 'e1', sequence: 5 }, threadId: 'other', method: 'turn/completed' },
+      { type: 'changed', cursor: { epoch: 'e1', sequence: 6 }, threadId: 'th1', method: 'turn/completed' },
     ]
     client.openEvents.mockResolvedValueOnce(
       new ReadableStream({
@@ -1392,6 +1395,7 @@ describe('CodexHostSessionService', () => {
       ).toBe(true),
     )
     expect(JSON.stringify(events)).not.toContain('other')
+    expect(onTurnSettled).toHaveBeenCalledExactlyOnceWith(MACHINE)
     expect(JSON.stringify(events)).not.toContain(connection.token)
     service.watch([])
   })

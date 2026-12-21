@@ -56,6 +56,8 @@ export type ComputeSlotPeriodType = 'five_hour' | 'weekly' | 'seven_day' | 'mont
 
 export interface ComputeSlotQuotaWindow {
   windowId: string
+  /** Last observation kept after a failed account refresh. */
+  retained?: boolean
   label: string
   scope: string | null
   periodType: ComputeSlotPeriodType
@@ -273,6 +275,13 @@ export type CodexHostSaveOutcome =
   /** Update refused: the link belongs to a different computer than the card. */
   | { status: 'other-machine'; expectedName: string; incomingHostname: string }
   | { status: 'failed'; failure: CodexHostConnectFailure }
+
+/** Only applies to available runtimes. Quota observations never grant execution access. */
+export function quotaStatus(windows: ComputeSlotQuotaWindow[]): ComputeSlotRuntimeStatus {
+  const live = windows.filter((window) => !window.retained && window.usedPercent !== null)
+  if (live.some((window) => (window.usedPercent ?? 0) >= 100)) return 'exhausted'
+  return live.length ? 'ready' : 'quota-unknown'
+}
 
 /** Node status that means the node answered; partial failures still count as reachable. */
 export function isComputeSlotNodeOnline(status: ComputeSlotNodeStatus): boolean {

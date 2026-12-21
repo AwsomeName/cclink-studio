@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
-import { dirname } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import type { DesktopAction, LocalDesktopStatus } from '../../shared/codexhost-desktop'
-import { inspectInstallation, type Launcher } from './codexhost-desktop-install'
+import { detectLocalClaudeForOwnLogin } from '../agent/claude-code-detector'
+import { inspectInstallation, safeFile, type Launcher } from './codexhost-desktop-install'
 
 type Check = Awaited<ReturnType<typeof inspectInstallation>>
 type Outcome = 'exited' | 'error'
@@ -19,12 +20,34 @@ export function launchEnvironment(node: string): NodeJS.ProcessEnv {
   return env
 }
 
+/** Host already searches normal CLI installs. Supply only the verified Desktop fallback.
+ * Never source a login shell, forward Studio's provider environment or persist a version path. */
+export async function hostLaunchEnvironment(node: string): Promise<NodeJS.ProcessEnv> {
+  const env = launchEnvironment(node)
+  try {
+    const { path } = await detectLocalClaudeForOwnLogin({ shellLookup: async () => null })
+    if (
+      path?.startsWith(join(homedir(), 'Library/Application Support/Claude/claude-code') + '/') &&
+      !path.includes(delimiter)
+    ) {
+      env.CODEXHOST_CLAUDE_COMMAND = await safeFile(path, true)
+      // The Web launcher can drop the command override before starting the shared Host.
+      env.PATH += delimiter + dirname(path)
+    }
+  } catch {
+    // An unavailable optional runtime must not block CodexHost.
+  }
+  return env
+}
+
 // Only wait for the npm launcher. Never kill the supervisor, Desktop, or Host on timeout.
-function openDesktop(launcher: Launcher): Promise<Outcome> {
+async function openDesktop(launcher: Launcher, trusted: () => boolean): Promise<Outcome> {
+  const env = await hostLaunchEnvironment(launcher.node)
+  if (!trusted()) return 'error'
   return new Promise((resolve) => {
     const child = spawn(launcher.node, [launcher.cli, 'launch'], {
       cwd: homedir(),
-      env: launchEnvironment(launcher.node),
+      env,
       stdio: 'ignore',
       detached: true,
       shell: false,
@@ -84,7 +107,7 @@ export class CodexHostDesktop {
       this.uncertain = true
       // A timeout ends only the UI wait. Hold the lock as long as the actual
       // CLI is alive, including across re-inspections from another window.
-      this.pending = this.launch(check.launcher).finally(() => {
+      this.pending = this.launch(check.launcher, () => !this.disposed && trusted()).finally(() => {
         this.pending = undefined
       })
       let timer: ReturnType<typeof setTimeout> | undefined

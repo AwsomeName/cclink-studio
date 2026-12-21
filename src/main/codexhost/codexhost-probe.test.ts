@@ -97,6 +97,47 @@ describe('CodexHostClient', () => {
 })
 
 describe('probeCodexHost', () => {
+  it.each([200, 400])('请求最新额度，旧版只在明确拒绝参数时回退一次（HTTP %i）', async (status) => {
+    const calls: Record<string, unknown>[] = []
+    const client = new CodexHostClient({
+      origin: 'http://127.0.0.1:4410',
+      token: TOKEN,
+      fetchImpl: async (_url, init) => {
+        if (!init?.body) return json(200, { hostname: 'mac', version: '1' })
+        const { method, params } = JSON.parse(String(init.body))
+        if (method === 'codexhost/account/list')
+          return json(200, { result: { phase: 'ready', currentAccountId: 'current' } })
+        if (
+          method === 'codexhost/harness/accounts/list' ||
+          method === 'codexhost/account/usage/inspect'
+        ) {
+          calls.push(params)
+          if (params.refresh)
+            return json(status, { error: { code: -32602, message: 'invalid params' } })
+          return json(200, { result: { accounts: [], accountCredits: { usedPercent: 47 } } })
+        }
+        return json(200, { result: { plugins: [], status: 'ready' } })
+      },
+    })
+    const snapshot = await probeCodexHost(client)
+    expect(snapshot.errors).toEqual([])
+    expect(snapshot.accounts[0].windows[0].usedPercent).toBe(47)
+    expect(calls.filter((call) => !call.accountId)).toEqual([{ refresh: true }, {}])
+    expect(calls.filter((call) => call.accountId)).toEqual([
+      { accountId: 'current', refresh: true },
+      { accountId: 'current' },
+    ])
+  })
+
+  it('鉴权失败不回退重试', async () => {
+    const { client } = fakeHost({})
+    const call = vi.spyOn(client, 'call').mockRejectedValue(new CodexHostError('auth', '失效'))
+    await probeCodexHost(client)
+    expect(
+      call.mock.calls.filter(([method]) => method === 'codexhost/harness/accounts/list'),
+    ).toHaveLength(1)
+  })
+
   it('汇总机器、运行时状态和账号额度，跳过用量插件', async () => {
     const { client, calls } = fakeHost({
       'codexhost/harness/plugins/list': () => ({

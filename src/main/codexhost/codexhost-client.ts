@@ -62,6 +62,7 @@ export type CodexHostErrorCode =
   | 'cancelled'
 
 export interface CodexHostErrorDetail {
+  rpcCode?: number
   /** e.g. `EHOSTUNREACH`; never a URL or token. */
   networkCode?: string
   retryAfterSec?: number
@@ -529,7 +530,9 @@ export class CodexHostClient {
       if (code === -32601) {
         throw new CodexHostError('incompatible', `CodexHost 不支持 ${method}，请升级 CodexHost`)
       }
-      throw new CodexHostError('remote-error', text(error['message']) ?? `${method} 调用失败`)
+      throw new CodexHostError('remote-error', text(error['message']) ?? `${method} 调用失败`, {
+        rpcCode: code,
+      })
     }
     if (!('result' in body)) throw new CodexHostError('protocol', `${method} 响应缺少 result`)
     return body['result']
@@ -610,7 +613,7 @@ export class CodexHostClient {
       throw new CodexHostError('protocol', 'CodexHost 返回了含凭据的响应')
     if (!response.ok) {
       // CodexHost answers bad requests with a JSON-RPC error; keep only its bounded message.
-      const message = response.status === 400 ? errorMessageOf(raw) : undefined
+      const { message, rpcCode } = response.status === 400 ? rpcErrorOf(raw) : {}
       // While the Host restarts, the Web keeps answering but reports every operation as
       // "CH is disconnected": the computer is reconnecting, not missing the folder.
       if (message && /\bCH is disconnected\b/iu.test(message)) {
@@ -619,6 +622,7 @@ export class CodexHostClient {
       throw new CodexHostError(
         'remote-error',
         message ? `CodexHost：${message}` : `CodexHost 返回 HTTP ${response.status}`,
+        { rpcCode },
       )
     }
     try {
@@ -629,12 +633,15 @@ export class CodexHostClient {
   }
 }
 
-function errorMessageOf(raw: string): string | undefined {
+function rpcErrorOf(raw: string): { message?: string; rpcCode?: number } {
   try {
-    const message = text(record(record(JSON.parse(raw))['error'])['message'])
-    return message ? message.slice(0, 300) : undefined
+    const error = record(record(JSON.parse(raw))['error'])
+    return {
+      message: text(error.message)?.slice(0, 300),
+      rpcCode: typeof error.code === 'number' ? error.code : undefined,
+    }
   } catch {
-    return undefined
+    return {}
   }
 }
 

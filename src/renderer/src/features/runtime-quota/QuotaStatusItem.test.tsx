@@ -204,6 +204,51 @@ afterEach(() => {
 })
 
 describe('QuotaStatusItem & QuotaPopover interactions', () => {
+  it('打开远端仅按需刷新该机，显示真实窗口并区分上次记录', () => {
+    const local = makeNode('local', [makeRuntime('claude-local', '本机 Claude', [makeWindow(15)])])
+    const remote = makeNode(
+      'codexhost:air',
+      [
+        makeRuntime('claude-code', 'Claude Code', [makeWindow(58)], {
+          status: 'not-installed',
+          executionScope: 'host-mediated',
+        }),
+      ],
+      { probedAt: NOW - 70_000 },
+    )
+    useRuntimeQuotaStore.setState({
+      board: makeBoard([local, remote]),
+      refreshIfStale: initialStoreState.refreshIfStale,
+    })
+    root = createRoot(container)
+    act(() => root?.render(<QuotaStatusItem />))
+    act(() => container.querySelector<HTMLButtonElement>('.rq-remote-btn')?.click())
+    const store = useRuntimeQuotaStore.getState()
+    expect(store.refreshNodes).toHaveBeenCalledExactlyOnceWith([remote.nodeId])
+    expect(store.refreshThisMachine).not.toHaveBeenCalled()
+    const card = () => document.body.querySelector('.rq-remote-host .rq-card')?.textContent
+    expect(card()).toContain('已用 58%')
+    expect(card()).not.toContain('15%')
+    const retained = makeRuntime(
+      'claude-code',
+      'Claude Code',
+      [makeWindow(58, { retained: true })],
+      {
+        status: 'probe-failed',
+        detail: '额度刷新失败，显示上次记录',
+      },
+    )
+    act(() => {
+      useRuntimeQuotaStore.setState({
+        board: makeBoard([local, { ...remote, probedAt: Date.now(), runtimes: [retained] }]),
+      })
+      store.refreshIfStale({ nodeId: remote.nodeId })
+    })
+    expect(store.refreshNodes).toHaveBeenCalledTimes(1)
+    expect(card()).toContain('上次 58%')
+    expect(card()).toContain('额度刷新失败')
+  })
+
   it('切换按钮只写当前选中主机且圆点为 ●，其他主机告警用右侧独立「! 远端：… / ! 本机：…」按钮', () => {
     const localBroken = makeNode('local', [
       makeRuntime('codex', 'Codex', [], { status: 'probe-failed', detail: '探测超时' }),
@@ -476,7 +521,7 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
     })
     const [localCard] = cardNamed('本机 Claude')
     expect(localCard?.textContent).not.toContain('已耗尽')
-    expect(localCard?.textContent).toContain('已过重置点 · 下次对话后更新')
+    expect(localCard?.textContent).toContain('已过重置点 · 待刷新')
     expect(cardNamed('Claude Code')).toHaveLength(0)
     expect(document.body.textContent).toContain('另有 1 个同机运行时（Claude Code')
 

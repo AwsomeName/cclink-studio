@@ -7,7 +7,10 @@ import type {
   ComputeSlotQuotaWindow,
   ComputeSlotRuntime,
 } from '@shared/compute-slots'
-import { effectiveRuntimeStatus } from '../../components/settings/compute-slots/compute-slots-view'
+import {
+  effectiveRuntimeStatus,
+  isHiddenByDefault,
+} from '../../components/settings/compute-slots/compute-slots-view'
 import {
   compareWindowsByUrgency,
   formatQuotaBucket,
@@ -126,6 +129,26 @@ const board = (nodes: ComputeSlotNode[]): ComputeSlotBoard => ({
 })
 
 describe('quotaLevel', () => {
+  it('本机与远端都显示已返回的额度，保持安装状态和机器隔离', () => {
+    const local = runtime('claude-local', '本机 Claude', [window(14)], { status: 'not-installed' })
+    const remote = runtime('claude-code', 'Claude Code', [window(57)], { status: 'not-installed' })
+    const host = node('codexhost:far', [remote], { thisMachine: false })
+    const snapshot = board([node('local', [local]), host])
+    const summary = quotaStatusSummary(snapshot, NOW)
+    expect(summary.segments[0].used).toBe(14)
+    expect(summary.remote.segment?.used).toBe(57)
+    expect(popoverSections(snapshot).localRuntimes).toEqual([local])
+    expect(summary.remote.hosts[0].runtimes).toEqual([remote])
+    expect(isHiddenByDefault(remote)).toBe(false)
+    expect(remote.status).toBe('not-installed')
+    expect(remoteQuotaSummary([{ ...host, runtimes: [] }], NOW).segment).toBeUndefined()
+    const previous = runtime('claude-code', 'Claude Code', [window(100, { retained: true })], {
+      status: 'probe-failed',
+    })
+    const partial = remoteQuotaSummary([{ ...host, runtimes: [previous] }], NOW)
+    expect(partial.segment).toBeUndefined()
+    expect(partial.hosts[0].tight).toBe(false)
+  })
   it('80/90/100 分界，null 为未知', () => {
     expect(quotaLevel(null)).toBe('unknown')
     expect(quotaLevel(79)).toBe('ok')
@@ -287,7 +310,7 @@ describe('quotaStatusSummary', () => {
     expect(summary.overflow).toBe(0)
   })
 
-  it('本机 Claude 只剩过期值时改用本机 CodexHost 的当前值；都没有当前值时写已过重置点而非待刷新', () => {
+  it('本机 Claude 只剩过期值时改用本机 CodexHost 的当前值；都没有当前值时显示待刷新', () => {
     const stale = window(100, { resetsAt: '2026-12-06T11:00:00Z' })
     const local = node('local', [runtime('claude-local', '本机 Claude', [stale])])
     const near = node('codexhost:near', [runtime('claude-code', 'Claude Code', [window(30)])])
@@ -295,7 +318,7 @@ describe('quotaStatusSummary', () => {
     expect(viaHost).toHaveLength(1)
     expect(viaHost[0]).toMatchObject({ text: '5h30%', viaLocalHost: true })
     const alone = quotaStatusSummary(board([local]), NOW).segments
-    expect(alone[0]).toMatchObject({ text: '已过重置点', short: '过期', level: 'none' })
+    expect(alone[0]).toMatchObject({ text: '待刷新', short: '待刷', level: 'none' })
   })
 
   it('固定顺序并排本机订阅运行时并排除 api-key 按量运行时，数字带周期', () => {
@@ -623,9 +646,6 @@ describe('formatQuotaBucket & formatResetParts', () => {
       countdown: '已过重置点 · 待刷新',
       stale: true,
     })
-    expect(formatResetParts('2026-12-06T11:00:00Z', NOW, 20, 'claude-local')?.countdown).toBe(
-      '已过重置点 · 下次对话后更新',
-    )
     expect(formatResetParts(null, NOW, 0)).toEqual({
       countdown: '未使用（首次调用后开始计时）',
       clock: null,

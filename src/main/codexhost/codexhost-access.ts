@@ -12,7 +12,7 @@ import type {
   AccessStatus,
   RouteStates,
 } from '../../shared/codexhost-access'
-import { launchEnvironment } from './codexhost-desktop'
+import { hostLaunchEnvironment } from './codexhost-desktop'
 import { inspectWebInstallation, type Launcher } from './codexhost-desktop-install'
 import {
   discoverLocalCodexHost,
@@ -201,7 +201,8 @@ export function pairArguments(launcher: Launcher, route: AccessRoute): string[] 
 }
 
 export async function pairWeb(launcher: Launcher, route: AccessRoute, signal: AbortSignal) {
-  const env = launchEnvironment(launcher.node)
+  const env = await hostLaunchEnvironment(launcher.node)
+  signal.throwIfAborted()
   delete env.CODEXHOST_WEB_SERVICE
   const { stdout } = await exec(launcher.binary, pairArguments(launcher, route), {
     cwd: homedir(),

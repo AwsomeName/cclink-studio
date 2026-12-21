@@ -25,10 +25,10 @@ interface RuntimeQuotaState {
   run(key: string, action: () => Promise<ComputeSlotResult<ComputeSlotBoard>>): Promise<boolean>
   refreshAll(): Promise<boolean>
   refreshThisMachine(): Promise<boolean>
-  /** Probes the given remote CodexHost nodes one by one; never part of an automatic refresh. */
+  /** Probes specific nodes through the board's shared refresh path. */
   refreshNodes(nodeIds: readonly string[]): Promise<void>
   /** Opening a view refreshes only when the last refresh of that kind is older than a minute. */
-  refreshIfStale(scope: 'all' | 'this-machine'): void
+  refreshIfStale(scope: 'all' | 'this-machine' | { nodeId: string }): void
   cancel(nodeId?: string): void
   discoverLocal(): Promise<void>
   importLocal(origin: string): Promise<boolean>
@@ -105,7 +105,19 @@ export const useRuntimeQuotaStore = create<RuntimeQuotaState>((set, get) => {
     refreshIfStale(scope) {
       const state = get()
       const now = Date.now()
-      if (scope === 'all') {
+      if (typeof scope === 'object') {
+        const node = state.board?.nodes.find((item) => item.nodeId === scope.nodeId)
+        if (
+          !node ||
+          node.thisMachine ||
+          node.status === 'probing' ||
+          state.busy.has('*') ||
+          state.busy.has(node.nodeId)
+        )
+          return
+        if (node.probedAt === null || (node.online && now - node.probedAt > AUTO_REFRESH_AFTER_MS))
+          void state.refreshNodes([node.nodeId])
+      } else if (scope === 'all') {
         if (now - state.lastFullRefreshAt > AUTO_REFRESH_AFTER_MS && !state.busy.has('*')) {
           void state.refreshAll()
         }

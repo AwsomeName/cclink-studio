@@ -1,9 +1,10 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, expect, vi } from 'vitest'
-import { CodexHostDesktop, launchEnvironment } from './codexhost-desktop'
-import { sameInstallation } from './codexhost-desktop-install'
+import { CodexHostDesktop, hostLaunchEnvironment, launchEnvironment } from './codexhost-desktop'
+import * as detector from '../agent/claude-code-detector'
+import * as installation from './codexhost-desktop-install'
 import { computeSlotsContracts } from '../../shared/ipc/compute-slots-contract'
 
 const launcher = {
@@ -24,6 +25,33 @@ const closed = {
 const ok = () => true
 const running = { ...closed, running: true }
 const enabled = { ...running, managed: true }
+it('only appends the verified Desktop directory, rediscovering it on every launch', async () => {
+  const detect = vi.spyOn(detector, 'detectLocalClaudeForOwnLogin')
+  const verify = vi.spyOn(installation, 'safeFile')
+  try {
+    for (const version of ['1.0.0', '1.0.1']) {
+      const dir = join(
+        homedir(),
+        'Library/Application Support/Claude/claude-code',
+        version,
+        'hash/claude.app/Contents/MacOS',
+      )
+      const path = join(dir, 'claude')
+      detect.mockResolvedValueOnce({ installed: true, path, source: 'known-path' })
+      verify.mockResolvedValueOnce(path)
+      const env = await hostLaunchEnvironment(launcher.node)
+      expect(verify).toHaveBeenCalledWith(path, true)
+      expect(env.CODEXHOST_CLAUDE_COMMAND).toBe(path)
+      expect(env.PATH).toBe(launchEnvironment(launcher.node).PATH + ':' + dir)
+      expect(env.ANTHROPIC_API_KEY).toBeUndefined()
+    }
+    detect.mockResolvedValueOnce({ installed: true, path: '/project/claude', source: 'shell-path' })
+    expect(await hostLaunchEnvironment(launcher.node)).toEqual(launchEnvironment(launcher.node))
+  } finally {
+    detect.mockRestore()
+    verify.mockRestore()
+  }
+})
 it('only accepts inspect and open with no paths, processes, or remote targets', () => {
   for (const input of [
     ['quit'],
@@ -40,12 +68,14 @@ it('only accepts inspect and open with no paths, processes, or remote targets', 
 it('requires the exact version and installation for live services', () => {
   const host = { runtime: launcher.runtime, version: launcher.version, pid: 15 }
   const web = { ...host, runtime: '/tools/app/web-server.mjs' }
-  expect(sameInstallation(launcher, host, web)).toBe(true)
-  expect(sameInstallation(launcher, { ...host, version: '0.40.0' })).toBe(false)
-  expect(sameInstallation(launcher, { ...host, runtime: '/other/app/host-runtime.mjs' })).toBe(
+  expect(installation.sameInstallation(launcher, host, web)).toBe(true)
+  expect(installation.sameInstallation(launcher, { ...host, version: '0.40.0' })).toBe(false)
+  expect(
+    installation.sameInstallation(launcher, { ...host, runtime: '/other/app/host-runtime.mjs' }),
+  ).toBe(false)
+  expect(installation.sameInstallation(launcher, host, { ...web, runtime: host.runtime })).toBe(
     false,
   )
-  expect(sameInstallation(launcher, host, { ...web, runtime: host.runtime })).toBe(false)
 })
 it('does not inherit remote bootstrap, Node injection, or private environment', () => {
   const env = launchEnvironment(launcher.node)
@@ -81,7 +111,7 @@ it('coalesces simultaneous opens, rechecks the result, and never exposes local p
   const first = service.run('open', ok)
   expect(await service.run('open', ok)).toEqual({ state: 'starting' })
   expect(await first).toEqual({ state: 'managed', host: 'running', version: launcher.version })
-  expect(launch).toHaveBeenCalledExactlyOnceWith(launcher)
+  expect(launch).toHaveBeenCalledExactlyOnceWith(launcher, expect.any(Function))
 })
 it('refuses a stale request after disposal or loss of trust during inspection', async () => {
   const launch = vi.fn()

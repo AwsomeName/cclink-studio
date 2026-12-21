@@ -157,11 +157,33 @@ async function inspectRuntime(
   }
 }
 
+async function readFreshQuota(
+  client: CodexHostClient,
+  method: 'codexhost/harness/accounts/list' | 'codexhost/account/usage/inspect',
+  params: Record<string, unknown>,
+  request: CodexHostRequestOptions,
+): Promise<Record<string, unknown>> {
+  try {
+    return record(await client.call(method, { ...params, refresh: true }, request))
+  } catch (error) {
+    // Older hosts reject the extra parameter. Never repeat an auth failure or timeout.
+    if (
+      !(error instanceof CodexHostError) ||
+      error.detail.rpcCode !== -32602 ||
+      request.signal?.aborted
+    )
+      throw error
+    return record(await client.call(method, params, request))
+  }
+}
+
 async function readAccounts(
   client: CodexHostClient,
   request: CodexHostRequestOptions,
 ): Promise<CodexHostAccount[]> {
-  const result = record(await client.call('codexhost/harness/accounts/list', {}, request))
+  const result = await readFreshQuota(client, 'codexhost/harness/accounts/list', {}, request)
+  if (!Array.isArray(result.accounts))
+    throw new CodexHostError('protocol', 'CodexHost 未返回账号列表')
   return arrayOf(result['accounts']).flatMap((value) => {
     const account = normalizeAccount(record(value))
     return account ? [account] : []
@@ -187,7 +209,12 @@ async function readCodexAccount(
   const account = arrayOf(list['accounts'])
     .map(record)
     .find((item) => item['accountId'] === accountId)
-  const usage = record(await client.call('codexhost/account/usage/inspect', { accountId }, request))
+  const usage = await readFreshQuota(
+    client,
+    'codexhost/account/usage/inspect',
+    { accountId },
+    request,
+  )
   return normalizeCodexAccount(account ?? {}, usage)
 }
 

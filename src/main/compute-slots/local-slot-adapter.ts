@@ -3,6 +3,7 @@ import { hostname, platform, tmpdir } from 'node:os'
 import { promisify } from 'node:util'
 import {
   maskComputeSlotEmail,
+  quotaStatus,
   type ComputeSlotAccount,
   type ComputeSlotErrorCode,
   type ComputeSlotNode,
@@ -39,7 +40,7 @@ export interface LocalClaudeConnection {
 export interface LocalSlotProbes {
   agy(signal: AbortSignal): Promise<ComputeSlotRuntime>
   codex(signal: AbortSignal): Promise<ComputeSlotRuntime>
-  subscription: LocalClaudeQuotaStore['snapshot']
+  subscription?: Pick<LocalClaudeQuotaStore, 'snapshot' | 'prepareRefresh' | 'lastFailure'>
   claude(): ComputeSlotRuntime
 }
 
@@ -72,7 +73,7 @@ export class LocalSlotAdapter implements ComputeSlotSourceAdapter {
     this.probes = {
       agy: probes?.agy ?? ((signal) => probeLocalAgy(signal, now)),
       codex: probes?.codex ?? ((signal) => probeLocalCodex(signal, now)),
-      subscription: probes?.subscription ?? (() => ({})),
+      subscription: probes?.subscription,
       claude: probes?.claude ?? (() => localClaudeRuntime(claudeConnection(), now())),
     }
   }
@@ -94,10 +95,11 @@ export class LocalSlotAdapter implements ComputeSlotSourceAdapter {
       task.catch((error: unknown) =>
         failedRuntime(runtimeId, name, 'UNKNOWN', messageOf(error), this.now()),
       )
-    const runtimes = await Promise.all([
+    const [codex, agy, builtIn, applySubscription] = await Promise.all([
       settle('Codex', 'codex', this.probes.codex(options.signal)),
       settle('Antigravity（agy）', 'antigravity', this.probes.agy(options.signal)),
       Promise.resolve(this.probes.claude()),
+      this.probes.subscription?.prepareRefresh(options.signal),
     ])
     if (options.signal.aborted) {
       if (options.signal.reason?.name === 'TimeoutError') {
@@ -112,7 +114,17 @@ export class LocalSlotAdapter implements ComputeSlotSourceAdapter {
       }
       throw new Error('本机额度探测已取消')
     }
-    runtimes.push(...this.observedRuntimes())
+    applySubscription?.()
+    const runtimes = [codex, agy, builtIn, ...this.observedRuntimes()]
+    const failure = this.probes.subscription?.lastFailure()
+    const missing =
+      failure &&
+      failure.errorCode !== 'CLI_NOT_FOUND' &&
+      !runtimes.some((r) => r.runtimeId === 'claude-local')
+    if (missing)
+      runtimes.push(
+        failedRuntime('claude-local', '本机 Claude', failure.errorCode, failure.detail, this.now()),
+      )
     const probedAt = this.now()
     const failed = runtimes.filter((runtime) => runtime.status === 'probe-failed')
     return {
@@ -139,7 +151,10 @@ export class LocalSlotAdapter implements ComputeSlotSourceAdapter {
   }
 
   observedRuntimes(): ComputeSlotRuntime[] {
-    const subscription = this.probes.subscription()
+    const store = this.probes.subscription
+    if (!store) return []
+    const subscription = store.snapshot()
+    const failure = store.lastFailure()
     const windows: ComputeSlotQuotaWindow[] = []
     for (const key of claudeWindowTypes) {
       const sample = subscription[key]
@@ -157,7 +172,9 @@ export class LocalSlotAdapter implements ComputeSlotSourceAdapter {
       return [
         {
           ...baseRuntime('claude-local', '本机 Claude', null, observedAt),
-          status: quotaStatus(windows),
+          status: failure ? 'probe-failed' : quotaStatus(windows),
+          errorCode: failure?.errorCode ?? null,
+          detail: failure ? failure.detail + '，显示上次记录' : null,
           accounts: [
             {
               accountId: 'claude-local',
@@ -346,7 +363,7 @@ export async function probeLocalCodex(
     }
     return {
       ...baseRuntime('codex', 'Codex', version, observedAt),
-      status: windows.length > 0 ? quotaStatus(windows) : 'quota-unknown',
+      status: quotaStatus(windows),
       accounts: [runtimeAccount],
       ...(!limits.ok
         ? { detail: `额度读取失败：${messageOf(limits.error)}`, errorCode: 'UNKNOWN' as const }
@@ -471,11 +488,6 @@ function failedRuntime(
   status: ComputeSlotRuntime['status'] = 'probe-failed',
 ): ComputeSlotRuntime {
   return { ...baseRuntime(runtimeId, name, null, observedAt), status, errorCode, detail }
-}
-
-/** `exhausted` when any window is at 100 %, otherwise `ready`. */
-export function quotaStatus(windows: ComputeSlotQuotaWindow[]): ComputeSlotRuntime['status'] {
-  return windows.some((window) => (window.usedPercent ?? 0) >= 100) ? 'exhausted' : 'ready'
 }
 
 /** ISO string or epoch seconds/milliseconds; 1970 placeholders and junk become null. */

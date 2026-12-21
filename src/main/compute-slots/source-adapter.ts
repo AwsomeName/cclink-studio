@@ -18,6 +18,8 @@ export interface ComputeSlotNodeDescriptor {
 }
 
 export interface ComputeSlotProbeOptions {
+  /** Last observation of this node only, for partial failures of independent account sources. */
+  previous?: Readonly<ComputeSlotNode>
   /** Aborts network requests and child processes of this probe. */
   signal: AbortSignal
 }

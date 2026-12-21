@@ -1,9 +1,10 @@
 // Real Electron acceptance for runtime quota status bar v3 (icons, ↻ refresh/cancel, click to
 // open/close, narrow widths). Run `pnpm build` first. Disposable profile; probes the real local
-// Codex / agy read-only. Screenshots go to argv[2]
+// Codex / agy / Claude read-only. Set CCLINK_SMOKE_CLAUDE_QUOTA=1 to require a live subscription. Screenshots go to argv[2]
 // (default docs/design/runtime-quota-statusbar-v3-2026-12-07/acceptance).
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
@@ -22,7 +23,11 @@ await mkdir(profile)
 await mkdir(join(temporary, 'documents'))
 await writeFile(
   join(profile, 'settings.json'),
-  JSON.stringify({ componentSetupPageSeenVersion: 99, startupWorkspaceTarget: 'unfiled' }),
+  JSON.stringify({
+    componentSetupPageSeenVersion: 99,
+    startupWorkspaceTarget: 'unfiled',
+    browserAutomationMode: 'legacy-cdp',
+  }),
 )
 await writeFile(
   join(temporary, 'launch.cjs'),
@@ -39,7 +44,7 @@ ipcMain.handle = (channel, handler) => {
 };
 app.setPath('documents', ${JSON.stringify(join(temporary, 'documents'))});
 app.setAppPath(${JSON.stringify(repository)});
-require(${JSON.stringify(join(repository, 'out/main/index.js'))});
+require(${JSON.stringify(resolve(repository, process.env.CCLINK_SMOKE_OUT_DIR || 'out', 'main/index.js'))});
 `,
 )
 const pass = (check) => console.log('PASS', check)
@@ -50,6 +55,22 @@ const guard = setTimeout(() => {
 guard.unref()
 let app
 try {
+  // Optional disposable Web instance on this computer (CH_DATA and CH_ORIGIN).
+  const withHost = process.env.CCLINK_SMOKE_CLAUDE_HOST === '1'
+  if (withHost) {
+    const origin = process.env.CH_ORIGIN
+    assert.match(origin ?? '', /^http:\/\/127\.0\.0\.1:\d+$/)
+    const { token } = JSON.parse(await readFile(join(process.env.CH_DATA, 'web/auth.json'), 'utf8'))
+    await mkdir(join(profile, 'codexhost'), { mode: 0o700 })
+    await writeFile(
+      join(profile, 'codexhost', 'connections.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        connections: [{ id: randomUUID(), name: '验收 Host', origin, token, addedAt: Date.now() }],
+      }),
+      { mode: 0o600 },
+    )
+  }
   app = await _electron.launch({
     executablePath: electronPath,
     args: [join(temporary, 'launch.cjs')],
@@ -124,6 +145,58 @@ try {
       return { observedAt: local.observedAt, runtimes: local.runtimes }
     })
   const cached = await localObservation()
+  if (withHost || process.env.CCLINK_SMOKE_CLAUDE_QUOTA === '1') {
+    const entries = cached.runtimes.filter((runtime) => runtime.runtimeId === 'claude-local')
+    assert.equal(entries.length, 1, 'one Claude subscription after refresh without a conversation')
+    const [claude] = entries
+    assert.equal(claude.errorCode, null, claude.detail ?? 'Claude probe failed')
+    const windows = claude.accounts[0].windows
+    for (const period of ['five_hour', 'weekly']) {
+      const window = windows.find((item) => item.periodType === period && !item.scope)
+      assert.equal(typeof window?.usedPercent, 'number', period)
+    }
+    await trigger.click()
+    await popover.waitFor()
+    const cards = popover.locator('.rq-card').filter({ hasText: '本机 Claude' })
+    assert.equal(await cards.count(), 1)
+    const cardText = await cards.innerText()
+    for (const window of windows) assert.ok(cardText.includes('已用 ' + window.usedPercent + '%'))
+    await cards.screenshot({ path: join(evidence, 'claude-subscription.png') })
+    pass('Claude subscription windows on first refresh, no conversation')
+    if (withHost) {
+      const host = await page.evaluate(async () => {
+        const result = await window.cclinkStudio.computeSlots.getBoard()
+        if (!result.success) throw new Error(result.error.message)
+        return result.value.nodes.find((node) => node.source === 'codexhost')
+      })
+      assert.ok(host?.online && host.thisMachine, 'expected a live loopback CodexHost')
+      const hosted = host.runtimes.find((item) => item.runtimeId === 'claude-code')
+      assert.ok(hosted && ['ready', 'exhausted'].includes(hosted.status), hosted?.status)
+      const hostWindows = hosted.accounts.flatMap((account) => account.windows)
+      const hostCard = popover
+        .locator('.rq-card')
+        .filter({ hasText: 'Claude Code' })
+        .filter({ hasNotText: '本机 Claude' })
+      assert.equal(await hostCard.count(), 0)
+      await popover.locator('.rq-toggle').click()
+      await hostCard.waitFor()
+      const text = await hostCard.innerText()
+      for (const window of windows.filter((item) => !item.scope)) {
+        const other = hostWindows.find(
+          (item) =>
+            !item.scope &&
+            (item.periodType === window.periodType ||
+              (window.periodType === 'weekly' && item.periodType === 'seven_day')),
+        )
+        assert.equal(other?.usedPercent, window.usedPercent)
+        assert.ok(text.includes('已用 ' + other.usedPercent + '%'))
+      }
+      await hostCard.screenshot({ path: join(evidence, 'claude-codexhost.png') })
+      pass('direct and loopback Claude agree, duplicate folds and expands')
+    }
+    await trigger.click()
+    await popover.waitFor({ state: 'hidden' })
+  }
   const beforeCancel = await calls()
   await refresh.click()
   await cancelKey.click()

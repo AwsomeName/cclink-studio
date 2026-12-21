@@ -14,6 +14,7 @@ import {
   formatRelative,
   formatReset,
   isHiddenByDefault,
+  isWindowStale,
   usedTone,
 } from './compute-slots-view'
 import { useRuntimeQuotaStore } from '../../../features/runtime-quota/runtime-quota-store'
@@ -50,7 +51,7 @@ export function ComputeSlotsSettings({
   }, [store])
 
   const refreshAll = () => store().refreshAll()
-  const summary = useMemo(() => boardSummary(board?.nodes ?? []), [board])
+  const summary = useMemo(() => boardSummary(board?.nodes ?? [], now), [board, now])
   const nodes = (board?.nodes ?? []).filter((node) => filter === 'all' || node.source === filter)
   const refreshingAll = busy.has('*')
 
@@ -229,27 +230,17 @@ function RuntimeRow({
         )}
       </div>
       {runtime.isolationNote && <p className="cs-muted cs-small">{runtime.isolationNote}</p>}
+      {runtime.status === 'probe-failed' && runtime.detail && (
+        <p className="cs-muted cs-small">{runtime.detail}</p>
+      )}
       {runtime.accounts.map((account) => (
-        <AccountRow
-          key={account.accountId}
-          account={account}
-          runtimeId={runtime.runtimeId}
-          now={now}
-        />
+        <AccountRow key={account.accountId} account={account} now={now} />
       ))}
     </div>
   )
 }
 
-function AccountRow({
-  account,
-  runtimeId,
-  now,
-}: {
-  account: ComputeSlotAccount
-  runtimeId: string
-  now: number
-}) {
+function AccountRow({ account, now }: { account: ComputeSlotAccount; now: number }) {
   return (
     <div className="cs-account">
       <div className="cs-account-head">
@@ -268,10 +259,11 @@ function AccountRow({
       ) : (
         <div className="cs-windows">
           {account.windows.map((window) => {
-            const tone = usedTone(window.usedPercent)
+            const stale = isWindowStale(window, now)
+            const tone = usedTone(stale ? null : window.usedPercent)
             const period = PERIOD_LABEL[window.periodType]
             const heading = formatQuotaWindowLabel(window)
-            const reset = formatReset(window.resetsAt, now, window.usedPercent, runtimeId)
+            const reset = formatReset(window.resetsAt, now, window.usedPercent)
             return (
               <div key={window.windowId} className="cs-window">
                 <div className="cs-window-label" title={heading.title ?? undefined}>
@@ -286,7 +278,9 @@ function AccountRow({
                 </div>
                 <div className="cs-window-meta">
                   <strong className={`cs-${tone}-text`}>
-                    {window.usedPercent === null ? '已用 未知' : `已用 ${window.usedPercent}%`}
+                    {window.usedPercent === null
+                      ? '已用 未知'
+                      : `${stale ? '上次' : '已用'} ${window.usedPercent}%`}
                   </strong>
                   {reset && <span className="cs-muted">{reset}</span>}
                 </div>

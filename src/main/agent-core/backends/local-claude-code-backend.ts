@@ -17,6 +17,7 @@ import { isOwnerConversationId } from '../../../shared/owner/profile'
 import { workerMcpTool } from '../tools/owner-tool-policy'
 import { backendWorkspacePath } from './workspace-path'
 import { editorMoveSchema } from '../../../shared/ipc/editor-schema'
+import { withClaudeControlQuery } from '../runtime/claude-control-query'
 import { spawnClaudeProcess, spawnOwnLoginClaudeProcess } from '../runtime/claude-process-launch'
 import type { NativeCommandDescriptor } from '../../../shared/agent-command'
 /**
@@ -288,47 +289,22 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   }
 
   private async probeNativeCommands(): Promise<NativeCommandDescriptor[]> {
-    const abortController = new AbortController()
-    const idle = (async function* (): AsyncGenerator<never> {
-      await new Promise<void>((resolve) =>
-        abortController.signal.addEventListener('abort', () => resolve(), { once: true }),
-      )
-    })()
-    const probe = query({
-      prompt: idle,
-      options: {
-        abortController,
-        cwd: tmpdir(),
+    const commands = await withClaudeControlQuery(
+      {
         env: this.buildProcessEnv(),
-        settingSources: [],
-        strictMcpConfig: true,
-        mcpServers: {},
         settings: { skillOverrides: { loop: 'off' } },
         spawnClaudeCodeProcess: (options) =>
           this.spawnProcess(options, (data) => this.rememberStderr(data)),
         ...(this.claudeCodePath ? { pathToClaudeCodeExecutable: this.claudeCodePath } : {}),
       },
-    })
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      const commands = await Promise.race([
-        probe.supportedCommands(),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error('读取 Claude Code 命令目录超时')),
-            NATIVE_COMMAND_PROBE_TIMEOUT_MS,
-          )
-        }),
-      ])
-      return commands.map((command) => ({
-        name: command.name,
-        description: command.description ?? '',
-        argumentHint: command.argumentHint ?? '',
-      }))
-    } finally {
-      if (timer) clearTimeout(timer)
-      abortController.abort()
-    }
+      AbortSignal.timeout(NATIVE_COMMAND_PROBE_TIMEOUT_MS),
+      (probe) => probe.supportedCommands(),
+    )
+    return commands.map((command) => ({
+      name: command.name,
+      description: command.description ?? '',
+      argumentHint: command.argumentHint ?? '',
+    }))
   }
 
   /** 设置操作作用域（下次 sendMessage 生效） */

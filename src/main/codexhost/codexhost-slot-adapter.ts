@@ -13,7 +13,7 @@ import type {
   ComputeSlotSourceStatus,
   SaveCodexHostConnectionInput,
 } from '../../shared/compute-slots'
-import { isAgyForeignModelPool } from '../../shared/compute-slots'
+import { isAgyForeignModelPool, quotaStatus } from '../../shared/compute-slots'
 import {
   failedNode,
   type ComputeSlotNodeDescriptor,
@@ -127,6 +127,7 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     return mapCodexHostSnapshot(
       describe(summary ?? { ...connection, originKind: 'https' }),
       snapshot,
+      options.previous,
     )
   }
 
@@ -348,6 +349,7 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
 export function mapCodexHostSnapshot(
   descriptor: ComputeSlotNodeDescriptor,
   snapshot: CodexHostProbeSnapshot,
+  previous?: Readonly<ComputeSlotNode>,
 ): ComputeSlotNode {
   const probedAt = snapshot.observedAt
   if (!snapshot.machine) {
@@ -398,6 +400,31 @@ export function mapCodexHostSnapshot(
     errorCode: mapErrorCode(error.code),
     detail: error.message,
   }))
+  // A successful empty list can mean logout. Only carry observations across a failed
+  // account request, never across nodes, credential replacement or a successful read.
+  if (previous?.nodeId === descriptor.nodeId && previous.source === 'codexhost') {
+    for (const prior of previous.runtimes) {
+      if (!prior.accounts.some((account) => account.windows.length)) continue
+      const step = prior.runtimeId === 'codex' ? 'codex-account' : 'accounts'
+      const failure = diagnostics.find((item) => item.step === step)
+      if (!failure || failure.errorCode === 'AUTH_FAILED') continue
+      const current = runtimes.find((item) => item.runtimeId === prior.runtimeId)
+      if (current?.accounts.length) continue
+      const retained: ComputeSlotRuntime = {
+        ...(current ?? prior),
+        accounts: prior.accounts.map((account) => ({
+          ...account,
+          windows: account.windows.map((window) => ({ ...window, retained: true })),
+        })),
+        observedAt: prior.observedAt,
+        status: 'probe-failed',
+        errorCode: failure.errorCode,
+        detail: '额度刷新失败，显示上次记录',
+      }
+      if (current) runtimes[runtimes.indexOf(current)] = retained
+      else runtimes.push(retained)
+    }
+  }
   const partial = snapshot.errors.length > 0
   return {
     source: 'codexhost',
@@ -429,15 +456,7 @@ function toRuntime(
 ): ComputeSlotRuntime {
   const mapped = accounts.map((account, index) => toAccount(account, index, observedAt))
   const windows = mapped.flatMap((account) => account.windows)
-  let status = baseStatus
-  if (baseStatus === 'ready') {
-    status =
-      windows.length === 0
-        ? 'quota-unknown'
-        : windows.some((window) => (window.usedPercent ?? 0) >= 100)
-          ? 'exhausted'
-          : 'ready'
-  }
+  const status = baseStatus === 'ready' ? quotaStatus(windows) : baseStatus
   return {
     runtimeId: harnessId,
     name,

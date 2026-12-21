@@ -26,6 +26,44 @@ afterEach(async () => {
 })
 
 describe('mapCodexHostSnapshot', () => {
+  it('账号接口失败只保留本机上次的对应窗口，成功返回空列表、换机和鉴权失败都不沿用', () => {
+    const base = {
+      observedAt: 10,
+      machine: { hostname: 'host', version: '1', platform: 'darwin' },
+      runtimes: [{ harnessId: 'claude-code', name: 'Claude', status: 'ready' as const }],
+      accounts: [],
+      errors: [],
+    }
+    const prior = mapCodexHostSnapshot(DESCRIPTOR, {
+      ...base,
+      accounts: [
+        {
+          harnessId: 'claude-code',
+          harnessName: 'Claude',
+          windows: [{ label: '5h', periodType: 'five_hour', usedPercent: 64, resetsAt: null }],
+        },
+      ],
+    })
+    const error = { step: 'accounts' as const, code: 'timeout', message: 'timeout' }
+    const failed = { ...base, observedAt: 50, errors: [error] }
+    const snapshot = mapCodexHostSnapshot(DESCRIPTOR, failed, prior)
+    expect(snapshot.runtimes[0]).toMatchObject({
+      observedAt: 10,
+      status: 'probe-failed',
+      accounts: [{ windows: [{ observedAt: 10, usedPercent: 64, retained: true }] }],
+    })
+    expect(prior.runtimes[0].accounts[0].windows[0].retained).toBeUndefined()
+    expect(mapCodexHostSnapshot(DESCRIPTOR, base, snapshot).runtimes[0].accounts).toEqual([])
+    expect(
+      mapCodexHostSnapshot({ ...DESCRIPTOR, nodeId: 'codexhost:other' }, failed, prior).runtimes[0]
+        .accounts,
+    ).toEqual([])
+    expect(
+      mapCodexHostSnapshot(DESCRIPTOR, { ...failed, errors: [{ ...error, code: 'auth' }] }, prior)
+        .runtimes[0].accounts,
+    ).toEqual([])
+  })
+
   it('把账号挂到运行时下，生成稳定 windowId，标为仅经宿主', () => {
     const node = mapCodexHostSnapshot(DESCRIPTOR, {
       observedAt: 100,

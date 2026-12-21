@@ -8,10 +8,9 @@ import type {
 
 import {
   NODE_STATUS,
+  isHiddenByDefault,
   formatRelative,
-  isPassiveQuotaRuntime,
   isWindowStale,
-  staleResetText,
 } from '../../components/settings/compute-slots/compute-slots-view'
 
 export { isWindowStale }
@@ -305,7 +304,6 @@ export function formatResetParts(
   resetsAt: string | null,
   now: number,
   usedPercent?: number | null,
-  runtimeId?: string,
 ): ResetParts | null {
   if (!resetsAt) {
     if (usedPercent === 0) {
@@ -326,7 +324,7 @@ export function formatResetParts(
   const pad = (value: number) => String(value).padStart(2, '0')
   const clock = `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
   if (time <= now) {
-    return { countdown: `已过重置点 · ${staleResetText(runtimeId)}`, clock, stale: true }
+    return { countdown: '已过重置点 · 待刷新', clock, stale: true }
   }
   return { countdown: `${shortCountdown(resetsAt, now)} 后重置`, clock, stale: false }
 }
@@ -369,14 +367,13 @@ function fallbackText(runtime: ComputeSlotRuntime, now: number): string {
   const hadValue = runtime.accounts.some((account) =>
     account.windows.some((window) => window.usedPercent !== null && isWindowStale(window, now)),
   )
-  if (hadValue) return isPassiveQuotaRuntime(runtime.runtimeId) ? '已过重置点' : '待刷新'
+  if (hadValue) return '待刷新'
   if (runtime.observedAt === null) return '未检查'
   return '未知'
 }
 
 const SHORT_FALLBACK: Record<string, string> = {
   待刷新: '待刷',
-  已过重置点: '过期',
   失败: '!',
   未知: '—',
 }
@@ -480,17 +477,19 @@ export function needsRemoteRepair(node: ComputeSlotNode): boolean {
 }
 
 /** A physical machine includes its direct subscription runtimes and connected loopback hosts. */
+function subscriptionRuntimes(node: ComputeSlotNode): ComputeSlotRuntime[] {
+  return node.runtimes.filter(
+    (runtime) =>
+      !isHiddenByDefault(runtime) &&
+      !isPayAsYouGoRuntime(runtime) &&
+      !isStudioDirectPaygClaude(runtime, node.source),
+  )
+}
+
 export function localHostRow(board: ComputeSlotBoard | null, now: number, failed: boolean) {
   const runtimes = (board?.nodes ?? [])
     .filter((node) => node.source === 'local' || (node.thisMachine && node.online))
-    .flatMap((node) =>
-      node.runtimes.filter(
-        (runtime) =>
-          runtime.status !== 'not-installed' &&
-          !isPayAsYouGoRuntime(runtime) &&
-          !isStudioDirectPaygClaude(runtime, node.source),
-      ),
-    )
+    .flatMap(subscriptionRuntimes)
   const built = runtimes.map((runtime) => buildSegment(runtime, [], now))
   return {
     segment: built[mostUrgent(built, now)]?.segment,
@@ -529,9 +528,7 @@ export function remoteQuotaSummary(
   const hosts = nodes
     .filter((node) => !node.thisMachine && node.source !== 'local')
     .map((node) => {
-      const runtimes = node.runtimes
-        .filter((runtime) => runtime.status !== 'not-installed' && !isPayAsYouGoRuntime(runtime))
-        .sort(runtimeOrder)
+      const runtimes = subscriptionRuntimes(node).sort(runtimeOrder)
       const built = node.online
         ? runtimes.map((runtime) => ({ ...buildSegment(runtime, [], now), runtime }))
         : []
@@ -650,24 +647,17 @@ export function quotaStatusSummary(
   const hosts = nodes.filter(
     (node) => node.source === 'codexhost' && node.thisMachine && node.online,
   )
-  const localSubscriptions = local.runtimes.filter(
-    (runtime) =>
-      runtime.status !== 'not-installed' &&
-      !isPayAsYouGoRuntime(runtime) &&
-      !isStudioDirectPaygClaude(runtime, 'local'),
-  )
+  const localSubscriptions = subscriptionRuntimes(local)
   const localSubKeys = new Set(
     localSubscriptions.map((runtime) => quotaSubscriptionKey(runtime.runtimeId)),
   )
   const hostOnlySubscriptions = new Map<string, ComputeSlotRuntime>()
   for (const host of hosts) {
-    for (const runtime of host.runtimes) {
+    for (const runtime of subscriptionRuntimes(host)) {
       const key = quotaSubscriptionKey(runtime.runtimeId)
       if (
         localSubKeys.has(key) ||
         hostOnlySubscriptions.has(key) ||
-        runtime.status === 'not-installed' ||
-        isPayAsYouGoRuntime(runtime) ||
         !runtime.accounts.some((account) => account.windows.length > 0)
       ) {
         continue
@@ -781,23 +771,16 @@ export interface PopoverSections {
 export function popoverSections(board: ComputeSlotBoard | null): PopoverSections {
   const nodes = board?.nodes ?? []
   const local = nodes.find((node) => node.source === 'local') ?? null
-  const localRuntimes = (local?.runtimes ?? []).filter(
-    (runtime) =>
-      runtime.status !== 'not-installed' &&
-      !isPayAsYouGoRuntime(runtime) &&
-      !isStudioDirectPaygClaude(runtime, 'local'),
-  )
+  const localRuntimes = local ? subscriptionRuntimes(local) : []
   const localKeys = new Set(localRuntimes.map((runtime) => quotaSubscriptionKey(runtime.runtimeId)))
   const localHostNodes = nodes.filter((node) => node.source !== 'local' && node.thisMachine)
   const hosts = localHostNodes
     .map((node) => {
-      const visible = node.runtimes.filter(
+      const visible = subscriptionRuntimes(node).filter(
         (runtime) =>
-          runtime.status !== 'not-installed' &&
-          !isPayAsYouGoRuntime(runtime) &&
           // A Claude subscription is only shown once CodexHost has observed its windows.
-          (quotaSubscriptionKey(runtime.runtimeId) !== 'claude' ||
-            runtime.accounts.some((account) => account.windows.length > 0)),
+          quotaSubscriptionKey(runtime.runtimeId) !== 'claude' ||
+          runtime.accounts.some((account) => account.windows.length > 0),
       )
       const isDuplicate = (runtime: ComputeSlotRuntime) =>
         localKeys.has(quotaSubscriptionKey(runtime.runtimeId))

@@ -63,6 +63,22 @@ function fakeAdapter(probe: ComputeSlotSourceAdapter['probeNode']): ComputeSlotS
 }
 
 describe('ComputeSlotService', () => {
+  it('远端对话结束沿用刷新节流，只刷新已查看的对应主机', async () => {
+    let now = 1000
+    const probe = vi.fn(async (nodeId: string) => node({ nodeId, probedAt: now }))
+    const service = new ComputeSlotService([fakeAdapter(probe)], null, () => now)
+    service.noteAgentRunSettled(descriptor.nodeId)
+    await service.refresh(descriptor.nodeId)
+    service.noteAgentRunSettled(descriptor.nodeId)
+    expect(probe).toHaveBeenCalledTimes(1)
+    now += 180_000
+    service.noteAgentRunSettled('codexhost:b')
+    service.noteAgentRunSettled(descriptor.nodeId)
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(2))
+    expect(probe.mock.calls.map(([id]) => id)).toEqual([descriptor.nodeId, descriptor.nodeId])
+    await service.dispose()
+  })
+
   it('读取看板不探测：未刷新的节点显示“未探测”', async () => {
     const probe = vi.fn()
     const service = new ComputeSlotService([fakeAdapter(probe)], null)

@@ -1,3 +1,4 @@
+import { quotaStatus } from '@shared/compute-slots'
 import type {
   ComputeSlotNode,
   ComputeSlotNodeStatus,
@@ -19,22 +20,10 @@ export type Tone = 'ok' | 'warn' | 'bad' | 'muted' | 'info'
 
 /** A window whose reset time has passed shows an old cycle; it no longer counts as current. */
 export function isWindowStale(window: ComputeSlotQuotaWindow, now: number): boolean {
+  if (window.retained) return true
   if (!window.resetsAt) return false
   const time = Date.parse(window.resetsAt)
   return Number.isFinite(time) && time <= now
-}
-
-/**
- * Studio records the local Claude quota only from conversations it runs; refreshing the board
- * never updates it, so an expired value waits for the next conversation instead of a refresh.
- */
-export function isPassiveQuotaRuntime(runtimeId: string): boolean {
-  return runtimeId === 'claude-local'
-}
-
-/** Text for an expired reset point: passive runtimes update on the next conversation. */
-export function staleResetText(runtimeId?: string): string {
-  return runtimeId && isPassiveQuotaRuntime(runtimeId) ? '下次对话后更新' : '待刷新'
 }
 
 /**
@@ -48,8 +37,7 @@ export function effectiveRuntimeStatus(
   if (runtime.status !== 'exhausted') return runtime.status
   const windows = runtime.accounts.flatMap((account) => account.windows)
   const live = windows.filter((window) => !isWindowStale(window, now))
-  if (live.some((window) => (window.usedPercent ?? 0) >= 100)) return 'exhausted'
-  return live.some((window) => window.usedPercent !== null) ? 'ready' : 'quota-unknown'
+  return quotaStatus(live)
 }
 
 export const NODE_STATUS: Record<ComputeSlotNodeStatus, { label: string; tone: Tone }> = {
@@ -90,7 +78,12 @@ export const PERIOD_LABEL: Record<ComputeSlotPeriodType, string> = {
 
 /** Collapsed by default: agents a host knows about but this machine does not have. */
 export function isHiddenByDefault(runtime: ComputeSlotRuntime): boolean {
-  return runtime.status === 'not-installed'
+  return (
+    runtime.status === 'not-installed' &&
+    !runtime.accounts.some((account) =>
+      account.windows.some((window) => window.usedPercent !== null),
+    )
+  )
 }
 
 export function usedTone(used: number | null): Tone {
@@ -116,7 +109,6 @@ export function formatReset(
   resetsAt: string | null,
   now: number,
   usedPercent?: number | null,
-  runtimeId?: string,
 ): string | null {
   if (!resetsAt) {
     if (usedPercent === 0) return '未使用（首次调用后开始计时）'
@@ -133,7 +125,7 @@ export function formatReset(
   const pad = (value: number) => String(value).padStart(2, '0')
   const clock = `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
   const minutes = Math.round((time - now) / 60_000)
-  if (minutes <= 0) return `${staleResetText(runtimeId)}（${clock}）`
+  if (minutes <= 0) return `待刷新（${clock}）`
   const days = Math.floor(minutes / 1440)
   const hours = Math.floor((minutes % 1440) / 60)
   const mins = minutes % 60
@@ -141,7 +133,10 @@ export function formatReset(
   return `${left} 后重置（${clock}）`
 }
 
-export function boardSummary(nodes: ComputeSlotNode[]): {
+export function boardSummary(
+  nodes: ComputeSlotNode[],
+  now = Date.now(),
+): {
   online: number
   total: number
   ready: number
@@ -153,7 +148,8 @@ export function boardSummary(nodes: ComputeSlotNode[]): {
     for (const runtime of node.runtimes) {
       if (runtime.status === 'ready') ready += 1
       const windows = runtime.accounts.flatMap((account) => account.windows)
-      if (windows.some((window) => (window.usedPercent ?? 0) >= 90)) tight += 1
+      if (windows.some((window) => !isWindowStale(window, now) && (window.usedPercent ?? 0) >= 90))
+        tight += 1
     }
   }
   return {

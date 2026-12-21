@@ -81,6 +81,7 @@ export interface CodexHostSessionServiceOptions {
   emit: (event: CodexHostSessionChangedEvent) => void
   createClient?: (connection: CodexHostConnection) => CodexHostClient
   invalidateFileAccess?: (machineId: string) => void
+  onTurnSettled?: (machineId: string) => void
   networkOnline?: () => boolean
   now?: () => number
 }
@@ -1724,6 +1725,7 @@ export class CodexHostSessionService {
     // Other clients' Threads may be new here, or may have moved in the list.
     this.directory.noteEvent(machineId, text(event['method']))
     if (threadId && this.owners(threadId, machineId).length) {
+      if (event.method === 'turn/completed') this.options.onTurnSettled?.(machineId)
       if (/approval|interaction|request|question/i.test(text(event.method) ?? ''))
         for (const row of this.owners(threadId, machineId))
           this.scheduleApprovalRead(sessionKey(row))

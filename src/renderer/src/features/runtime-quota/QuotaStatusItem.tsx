@@ -189,9 +189,6 @@ export function QuotaStatusItem(): React.ReactElement {
   const choose = (id: string | null) => {
     setSelectedId(id)
     setMenuOpen(false)
-    const host = remote.hosts.find((item) => item.node.nodeId === id)
-    if (host && host.node.probedAt === null && !host.checking && !busy.has('*'))
-      void store().refreshNodes([host.node.nodeId])
   }
   const refreshAll = () => (remote.total ? store().refreshAll() : store().refreshThisMachine())
   const refreshLabel = refreshing
@@ -422,7 +419,6 @@ function StatusSegment(props: {
 const STATE_CLASS: Record<string, string> = {
   未登录: 'signed-out',
   待刷新: 'stale',
-  已过重置点: 'stale',
   失败: 'failed',
   未知: 'unknown',
   未检查: 'unknown',
@@ -476,9 +472,10 @@ function QuotaPopover({
   const [showDuplicates, setShowDuplicates] = useState(false)
   const now = Date.now()
 
+  const selectedNodeId = selected?.node.nodeId
   useEffect(() => {
-    store().refreshIfStale('this-machine')
-  }, [store])
+    store().refreshIfStale(selectedNodeId ? { nodeId: selectedNodeId } : 'this-machine')
+  }, [store, selectedNodeId])
 
   const sections = popoverSections(board)
   const { remote } = summary
@@ -707,7 +704,7 @@ function QuotaPopover({
               {!sections.local ||
               (sections.local.probedAt === null && !sections.localRuntimes.length) ? (
                 <p className="rq-muted">
-                  {refreshing ? '正在检查本机 Codex、agy…' : '还没有检查。'}
+                  {refreshing ? '正在检查本机运行时额度…' : '还没有检查。'}
                 </p>
               ) : (
                 sections.localRuntimes.map((runtime) => (
@@ -867,12 +864,10 @@ function QuotaWindowRows({
   windows,
   now,
   offline,
-  runtimeId,
 }: {
   windows: ComputeSlotQuotaWindow[]
   now: number
   offline?: boolean
-  runtimeId: string
 }): React.ReactElement {
   const groups: Array<{
     key: string
@@ -910,7 +905,7 @@ function QuotaWindowRows({
             )
             .map((window) => {
               const used = window.usedPercent
-              const reset = formatResetParts(window.resetsAt, now, used, runtimeId)
+              const reset = formatResetParts(window.resetsAt, now, used)
               const stale = offline || isWindowStale(window, now)
               const level = stale ? 'unknown' : quotaLevel(used)
               const label =
@@ -971,13 +966,10 @@ function RuntimeCard(props: {
           </span>
         )}
       </div>
-      <QuotaWindowRows
-        windows={windows}
-        now={now}
-        offline={props.offline}
-        runtimeId={runtime.runtimeId}
-      />
-      {windows.length === 0 && runtime.detail && <p className="rq-muted">{runtime.detail}</p>}
+      <QuotaWindowRows windows={windows} now={now} offline={props.offline} />
+      {(windows.length === 0 || runtime.status === 'probe-failed') && runtime.detail && (
+        <p className="rq-muted">{runtime.detail}</p>
+      )}
       {props.children}
     </div>
   )
