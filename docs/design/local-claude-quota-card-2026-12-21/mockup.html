@@ -1,0 +1,659 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>本机 Claude 用量卡片 · 交互状态原型（2026-12-21）</title>
+<style>
+  :root {
+    --bg-page: #141416;
+    --bg-sidebar: #252526;
+    --bg-workbench: #1e1e1e;
+    --bg-primary: #2d2d2d;
+    --bg-hover: #333538;
+    --border-color: #3c3c3c;
+    --text-primary: #e0e0e0;
+    --text-secondary: #9a9a9a;
+    --accent: #0e639c;
+    --status-bar: #007acc;
+    --rq-ok: #3a9d6e;
+    --rq-high: #4387f5;
+    --rq-warn: #c98a1b;
+    --rq-bad: #d0524a;
+    --rq-track: rgba(255, 255, 255, 0.11);
+    --rq-card-bg: var(--bg-workbench);
+    --rq-link: #4da3ff;
+  }
+  [data-theme='light'] {
+    --bg-page: #f0f2f5;
+    --bg-sidebar: #ffffff;
+    --bg-workbench: #f8f9fb;
+    --bg-primary: #f2f3f5;
+    --bg-hover: #e7eaef;
+    --border-color: #d8dce3;
+    --text-primary: #1f2328;
+    --text-secondary: #59636e;
+    --accent: #0969da;
+    --status-bar: #0969da;
+    --rq-track: rgba(0, 0, 0, 0.1);
+    --rq-link: #0969da;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px 24px 48px;
+    background: var(--bg-page);
+    color: var(--text-primary);
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  .header {
+    display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+    gap: 12px; margin-bottom: 16px;
+  }
+  .header h1 { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
+  .header p { margin: 0; color: var(--text-secondary); font-size: 12.5px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px;
+    padding: 10px 12px; border: 1px solid var(--border-color); border-radius: 8px;
+    background: var(--bg-sidebar);
+  }
+  .btn {
+    border: 1px solid var(--border-color); border-radius: 5px;
+    background: var(--bg-primary); color: var(--text-primary);
+    padding: 5px 10px; font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .btn:hover { background: var(--bg-hover); }
+  .btn.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
+  .btn-theme { margin-left: auto; }
+
+  .stage {
+    display: grid;
+    grid-template-columns: 430px minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 920px) { .stage { grid-template-columns: 1fr; } }
+
+  .panel-title {
+    font-size: 11.5px; color: var(--text-secondary); font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.03em; margin: 0 0 8px;
+  }
+
+  /* ── 弹窗容器（还原 runtime-quota.css） ── */
+  .preview-shell {
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .rq-popover {
+    width: 404px; max-width: 100%;
+    border: 1px solid var(--border-color); border-radius: 8px;
+    background: var(--bg-sidebar); color: var(--text-primary);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+    font-size: 12px; line-height: 1.5;
+  }
+  .rq-popover-body { padding: 10px 12px; }
+  .rq-head, .rq-foot, .rq-runtime-head {
+    display: flex; align-items: center; gap: 8px; min-width: 0;
+  }
+  .rq-head { padding-bottom: 8px; border-bottom: 1px solid var(--border-color); }
+  .rq-head strong { font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+  .rq-head button {
+    border: 1px solid var(--border-color); border-radius: 4px;
+    background: var(--bg-primary); color: var(--text-primary);
+    padding: 2px 8px; font: inherit; cursor: pointer; white-space: nowrap;
+  }
+  .rq-spacer { flex: 1; }
+  .rq-muted { color: var(--text-secondary); }
+  .rq-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .rq-online-dot { color: var(--rq-ok); }
+  .rq-subline { margin-top: 6px; font-size: 11.5px; color: var(--text-secondary); }
+  .rq-section { padding: 6px 0 8px; border-bottom: 1px solid var(--border-color); }
+  .rq-section-title { color: var(--text-secondary); font-weight: 600; margin: 4px 0; font-size: 11.5px; }
+
+  .rq-card {
+    margin-top: 6px; padding: 8px 10px;
+    border: 1px solid var(--border-color); border-left: 3px solid var(--border-color);
+    border-radius: 6px; background: var(--rq-card-bg);
+  }
+  .rq-card-level-tight { border-left-color: #ebb02a; }
+  .rq-card-level-exhausted { border-left-color: #c72e2e; }
+  .rq-card-empty { border-style: dashed; border-left-style: solid; }
+  .rq-runtime-head strong { flex: none; }
+  .rq-runtime-head .rq-ellipsis { max-width: 56%; font-size: 11.5px; }
+  .rq-pill {
+    flex: none; padding: 0 6px; border-radius: 9px; font-size: 11px;
+    background: var(--rq-track); color: var(--text-secondary);
+  }
+  .rq-pill.ok { background: color-mix(in srgb, var(--rq-ok) 18%, transparent); color: var(--rq-ok); }
+  .rq-pill.warn { background: color-mix(in srgb, var(--rq-warn) 18%, transparent); color: var(--rq-warn); }
+  .rq-pill.bad { background: color-mix(in srgb, var(--rq-bad) 18%, transparent); color: var(--rq-bad); }
+  .rq-pill.info { background: color-mix(in srgb, var(--rq-high) 18%, transparent); color: var(--rq-high); }
+
+  .rq-window { margin-top: 7px; }
+  .rq-window-row {
+    display: grid; grid-template-columns: 36px minmax(40px, 1fr) 86px 110px;
+    align-items: center; gap: 8px; padding: 2px 0;
+  }
+  .rq-bar {
+    display: block; height: 6px; border-radius: 3px;
+    background: var(--rq-track); overflow: hidden;
+  }
+  .rq-bar-stale {
+    background: repeating-linear-gradient(-45deg, var(--rq-track) 0 4px, transparent 4px 8px);
+  }
+  .rq-bar-fill { display: block; height: 100%; border-radius: 3px; min-width: 4px; }
+  .rq-bar-fill.ok { background: var(--rq-ok); }
+  .rq-bar-fill.high { background: var(--rq-high); }
+  .rq-bar-fill.tight { background: var(--rq-warn); }
+  .rq-bar-fill.bad { background: var(--rq-bad); }
+  .rq-bar-fill.muted { background: var(--text-secondary); opacity: 0.45; }
+  .rq-used { text-align: right; font-weight: 600; white-space: nowrap; }
+  .rq-used.muted { color: var(--text-secondary); font-weight: normal; }
+  .rq-used.bad { color: var(--rq-bad); }
+  .rq-used.tight { color: var(--rq-warn); }
+  .rq-reset { text-align: right; font-size: 11px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rq-note { margin: 5px 0 0; font-size: 11.5px; color: var(--text-secondary); }
+  .rq-passive-tag { margin: 5px 0 0; font-size: 10.5px; color: var(--text-secondary); opacity: 0.85; }
+  .rq-toggle {
+    display: flex; width: 100%; align-items: center; justify-content: space-between;
+    margin-top: 6px; padding: 5px 8px; border: 1px dashed var(--border-color); border-radius: 4px;
+    background: transparent; color: var(--text-secondary); font: inherit; font-size: 11.5px; cursor: pointer;
+    text-align: left;
+  }
+  .rq-foot {
+    flex-wrap: wrap; justify-content: space-between; gap: 4px 8px;
+    padding-top: 8px; font-size: 11px;
+  }
+  .rq-link { border: none; background: none; padding: 0; color: var(--rq-link); font: inherit; cursor: pointer; }
+  .rq-link:hover { text-decoration: underline; }
+
+  /* ── 底栏仿真 ── */
+  .statusbar {
+    width: 404px; max-width: 100%; height: 24px;
+    background: var(--status-bar); color: #fff; border-radius: 4px;
+    padding: 0 8px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 11.5px;
+  }
+  .sb-right { display: inline-flex; align-items: center; gap: 4px; }
+  .sb-seg {
+    display: inline-flex; align-items: center; gap: 3px; height: 17px;
+    padding: 0 4px; border-radius: 3px; font-weight: 600;
+  }
+  .sb-seg.tight { background: #ebb02a; color: #1b1400; font-weight: 700; }
+  .sb-seg.bad { background: #c72e2e; color: #fff; font-weight: 700; }
+  .sb-seg .p { font-size: 10px; font-weight: 400; opacity: 0.78; }
+  .sb-via {
+    padding: 0 2px; border: 1px solid rgba(255,255,255,0.5); border-radius: 2px;
+    font-size: 9.5px; line-height: 11px; font-weight: 500;
+  }
+
+  /* ── 右侧说明 + 完整看板对照 ── */
+  .info-card {
+    border: 1px solid var(--border-color); border-radius: 8px;
+    background: var(--bg-sidebar); padding: 14px 16px; margin-bottom: 14px;
+  }
+  .info-card h2 { margin: 0 0 8px; font-size: 14px; }
+  .info-card ul { margin: 6px 0 0; padding-left: 18px; color: var(--text-secondary); }
+  .info-card li { margin: 4px 0; }
+  .info-card strong { color: var(--text-primary); }
+  .diff-badge {
+    display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px;
+    background: color-mix(in srgb, var(--rq-high) 18%, transparent); color: var(--rq-high);
+    margin-right: 6px;
+  }
+  .board-row {
+    margin-top: 8px; padding: 8px 10px; border: 1px solid var(--border-color);
+    border-radius: 6px; background: var(--bg-workbench); font-size: 12px;
+  }
+  .board-row-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .tag {
+    font-size: 10.5px; padding: 1px 6px; border-radius: 4px;
+    background: var(--rq-track); color: var(--text-secondary);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div>
+      <h1>本机 Claude 用量卡片 · 6 态 + 同机去重交互原型</h1>
+      <p>点击下方状态切换按钮，同时查看「底栏状态条」「底栏额度弹窗」「设置 → 运行时额度（本机节点）」的联动表现。</p>
+    </div>
+  </div>
+
+  <div class="controls" id="controls"></div>
+
+  <div class="stage">
+    <div class="preview-shell">
+      <div>
+        <div class="panel-title">底栏额度弹窗（点击底栏展开）</div>
+        <div class="rq-popover" id="popover"></div>
+      </div>
+      <div>
+        <div class="panel-title">底栏状态条（右对齐）</div>
+        <div class="statusbar" id="statusbar"></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="info-card" id="spec"></div>
+      <div class="info-card">
+        <div class="panel-title" style="margin-bottom:6px;">设置 → AI 与服务 → 运行时额度（「本机」节点局部）</div>
+        <div id="board"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const ICON = {
+  codex: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round"><path d="M8 1.6L13.5 4.8V11.2L8 14.4L2.5 11.2V4.8Z" stroke-width="1.45"/><path d="M6.4 5.6L9.9 8L6.4 10.4" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+  agy: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M3.1 12.1L8 2.4L12.9 12.1" stroke-width="1.6" stroke-linejoin="round"/><path d="M5.4 13.4Q8 11.7 10.6 13.4" stroke-width="1.35"/><circle cx="8" cy="8.7" r="1.2" fill="currentColor" stroke="none"/></svg>`,
+  claude: `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M7.2 2.1C7.55 6.0 8.5 7.95 12.3 8.5C8.5 9.05 7.55 11.0 7.2 14.8C6.85 11.0 5.9 9.05 2.1 8.5C5.9 7.95 6.85 6.0 7.2 2.1Z"/><path d="M12.6 1.7C12.75 2.9 13.1 3.45 14.3 3.6C13.1 3.75 12.75 4.3 12.6 5.5C12.45 4.3 12.1 3.75 10.9 3.6C12.1 3.45 12.45 2.9 12.6 1.7Z"/></svg>`
+};
+
+const STATES = [
+  {
+    id: 'not-installed',
+    label: '1. 未安装',
+    sbClaude: null,
+    claudeCardHtml: '',
+    hostDupHtml: '',
+    specTitle: '状态 1：本机未安装 Claude Code CLI',
+    bullets: [
+      '<strong>判定：</strong>复用 <code>detectLocalClaudeForOwnLogin()</code> 返回 <code>installed: false</code>，且无本机 CodexHost Claude 数据。',
+      '<strong>底栏 & 弹窗：</strong>均不显示，不给未安装用户制造占位噪音。',
+      '<strong>完整看板：</strong>自动折叠进「另有 1 个未安装的 Agent」，与 Codex / agy 行为一致。'
+    ],
+    boardClaudeHtml: `<div class="rq-muted" style="margin-top:8px;font-size:11.5px;">▸ 另有 1 个未安装的 Agent（本机 Claude）</div>`
+  },
+  {
+    id: 'never-used',
+    label: '2. 已安装未用过（当前机器场景）',
+    sbClaude: null,
+    claudeCardHtml: `
+      <div class="rq-card rq-card-empty">
+        <div class="rq-runtime-head">
+          ${ICON.claude}
+          <strong>本机 Claude</strong>
+          <span class="rq-pill">暂无数据</span>
+          <span class="rq-spacer"></span>
+          <span class="rq-muted rq-ellipsis">本机登录 · 被动记录</span>
+        </div>
+        <p class="rq-note">不读本机凭证；在 Studio 用「本机 Claude」对话后自动记录订阅额度。</p>
+      </div>`,
+    hostDupHtml: '',
+    specTitle: '状态 2：已安装本机 Claude，但从未在 Studio 使用过',
+    bullets: [
+      '<strong>解决用户核心困惑：</strong>本机已有 Claude Desktop CLI，点开弹窗立刻明白 Studio 支持本机 Claude 统计以及为什么当前没数字，不再和底部「内置 Claude 按量 API」混淆。',
+      '<strong>底栏克制：</strong>空态绝不占底栏槽位，底栏仍只展示 Codex、agy。',
+      '<strong>诚实文案：</strong>不承诺“用一次必出百分比”，说明机制是“不读凭证 + 对话时被动记录”。'
+    ],
+    boardClaudeHtml: `
+      <div class="board-row">
+        <div class="board-row-head">
+          <strong>本机 Claude（我的登录）</strong>
+          <span class="rq-pill">暂无数据</span>
+          <span class="tag">Studio 直用 · 被动记录</span>
+        </div>
+        <div class="rq-note">不主动读取本机凭证；在 Studio 使用「本机 Claude」对话后自动记录订阅额度。</div>
+      </div>`
+  },
+  {
+    id: 'no-percent',
+    label: '3a. 用过但无比例（allowed）',
+    sbClaude: null,
+    claudeCardHtml: `
+      <div class="rq-card">
+        <div class="rq-runtime-head">
+          ${ICON.claude}
+          <strong>本机 Claude</strong>
+          <span class="rq-pill ok">正常</span>
+          <span class="rq-spacer"></span>
+          <span class="rq-muted rq-ellipsis">zh****an@gmail.com · Max</span>
+        </div>
+        <div class="rq-window">
+          <div class="rq-window-row">
+            <span>5h</span>
+            <span class="rq-bar"></span>
+            <span class="rq-used muted">比例未返回</span>
+            <span class="rq-reset">3h20m 后重置</span>
+          </div>
+        </div>
+        <div class="rq-passive-tag">最近对话状态正常，服务端未返回精确比例 · 更新于 2 分钟前</div>
+      </div>`,
+    hostDupHtml: '',
+    specTitle: '状态 3a：在 Studio 用过，收到 allowed 事件但不带 utilization',
+    bullets: [
+      '<strong>修复静默丢弃 Bug：</strong>不再因 <code>utilization</code> 缺失就丢弃事件，立即离开「暂无数据」空态。',
+      '<strong>不伪造 0%：</strong>进度条保持空轨道，文案明确写「比例未返回」，有 <code>resetsAt</code> 时照常展示倒计时。',
+      '<strong>零额外进程补全账号：</strong>对话期间顺手调用 <code>sdkQuery.accountInfo()</code> 获取脱敏邮箱和套餐（Pro/Max）。'
+    ],
+    boardClaudeHtml: `
+      <div class="board-row">
+        <div class="board-row-head">
+          <strong>本机 Claude（我的登录）</strong>
+          <span class="rq-pill ok">正常</span>
+          <span class="tag">Studio 直用 · 被动记录</span>
+          <span class="tag">zh****an@gmail.com · Max</span>
+        </div>
+        <div class="rq-note">5 小时 · 比例未返回 · 3h20m 后重置（最近对话未返回精确比例）</div>
+      </div>`
+  },
+  {
+    id: 'no-event',
+    label: '3b. 用过但无订阅事件（API Key）',
+    sbClaude: null,
+    claudeCardHtml: `
+      <div class="rq-card">
+        <div class="rq-runtime-head">
+          ${ICON.claude}
+          <strong>本机 Claude</strong>
+          <span class="rq-pill">无订阅数据</span>
+          <span class="rq-spacer"></span>
+          <span class="rq-muted rq-ellipsis">本机登录 · 5 分钟前</span>
+        </div>
+        <p class="rq-note">最近对话未收到订阅限额事件（若本机 CLI 使用 API Key 或第三方中转，无订阅窗口）。</p>
+      </div>`,
+    hostDupHtml: '',
+    specTitle: '状态 3b：在 Studio 跑过本机 Claude 对话，但全程无 rate_limit_event',
+    bullets: [
+      '<strong>避免死循环：</strong>记录 <code>lastRunAt</code> 后不再继续显示“从没用过”，直接解释可能原因（本机 CLI 走 API Key / Bedrock / 中转）。',
+      '<strong>底栏：</strong>不占底栏槽位。'
+    ],
+    boardClaudeHtml: `
+      <div class="board-row">
+        <div class="board-row-head">
+          <strong>本机 Claude（我的登录）</strong>
+          <span class="rq-pill">无订阅数据</span>
+          <span class="tag">Studio 直用 · 被动记录</span>
+        </div>
+        <div class="rq-note">最近对话未收到订阅限额事件（若本机 CLI 使用 API Key 或第三方中转，无订阅窗口）。</div>
+      </div>`
+  },
+  {
+    id: 'has-percent',
+    label: '4. 有比例（正常）',
+    sbClaude: `<span class="sb-seg">${ICON.claude}<span class="p">5h</span>34%</span>`,
+    claudeCardHtml: `
+      <div class="rq-card">
+        <div class="rq-runtime-head">
+          ${ICON.claude}
+          <strong>本机 Claude</strong>
+          <span class="rq-pill ok">可用</span>
+          <span class="rq-spacer"></span>
+          <span class="rq-muted rq-ellipsis">zh****an@gmail.com · Max</span>
+        </div>
+        <div class="rq-window">
+          <div class="rq-window-row">
+            <span>5h</span>
+            <span class="rq-bar"><span class="rq-bar-fill ok" style="width:34%"></span></span>
+            <span class="rq-used">已用 34%</span>
+            <span class="rq-reset">2h15m 后重置</span>
+          </div>
+          <div class="rq-window-row">
+            <span>一周</span>
+            <span class="rq-bar"><span class="rq-bar-fill ok" style="width:52%"></span></span>
+            <span class="rq-used">已用 52%</span>
+            <span class="rq-reset">3d4h 后重置</span>
+          </div>
+        </div>
+        <div class="rq-passive-tag">被动记录 · 仅在对话后更新（更新于 4 分钟前）</div>
+      </div>`,
+    hostDupHtml: '',
+    specTitle: '状态 4：收到有效 utilization，正常展示比例与窗口',
+    bullets: [
+      '<strong>底栏固定顺位：</strong>把 <code>claude-local</code> 纳入 <code>RUNTIME_ORDER</code>，紧跟 Codex、agy 之后，不再落到排位 99。',
+      '<strong>明确被动语义：</strong>底行小字提示「被动记录 · 仅在对话后更新」，避免用户误以为点“刷新”会拉取最新值。'
+    ],
+    boardClaudeHtml: `
+      <div class="board-row">
+        <div class="board-row-head">
+          <strong>本机 Claude（我的登录）</strong>
+          <span class="rq-pill ok">可用</span>
+          <span class="tag">Studio 直用 · 被动记录</span>
+          <span class="tag">zh****an@gmail.com · Max</span>
+        </div>
+        <div class="rq-note">5 小时：已用 34%（2h15m 后重置） · 每周：已用 52%（3d4h 后重置）</div>
+      </div>`
+  },
+  {
+    id: 'rejected',
+    label: '5. 被拒（rejected 无比例）',
+    sbClaude: `<span class="sb-seg bad">${ICON.claude}已限·1h12m</span>`,
+    claudeCardHtml: `
+      <div class="rq-card rq-card-level-exhausted">
+        <div class="rq-runtime-head">
+          ${ICON.claude}
+          <strong>本机 Claude</strong>
+          <span class="rq-pill bad">已达上限</span>
+          <span class="rq-spacer"></span>
+          <span class="rq-muted rq-ellipsis">zh****an@gmail.com · Max</span>
+        </div>
+        <div class="rq-window">
+          <div class="rq-window-row">
+            <span>5h</span>
+            <span class="rq-bar"><span class="rq-bar-fill bad" style="width:100%"></span></span>
+            <span class="rq-used bad">已达上限</span>
+            <span class="rq-reset">1h12m 后重置</span>
+          </div>
+        </div>
+        <div class="rq-passive-tag">被动记录 · 重置时间到达后自动解除告警</div>
+      </div>`,
+    hostDupHtml: '',
+    specTitle: '状态 5：收到 rejected（即使不带 utilization 也不丢弃）',
+    bullets: [
+      '<strong>修复严重漏报：</strong>当前代码在 <code>rejected</code> 缺少 <code>utilization</code> 时整条丢弃；修复后立即记为已达上限并在底栏红段报警。',
+      '<strong>严守契约：</strong>当 <code>utilization</code> 缺失时显示「已达上限」而非捏造「已用 100%」；若带了 <code>1.0</code> 则显示「已用 100%」。'
+    ],
+    boardClaudeHtml: `
+      <div class="board-row">
+        <div class="board-row-head">
+          <strong>本机 Claude（我的登录）</strong>
+          <span class="rq-pill bad">已达上限</span>
+          <span class="tag">Studio 直用 · 被动记录</span>
+        </div>
+        <div class="rq-note">5 小时：已达上限 · 1h12m 后重置</div>
+      </div>`
+  },
+  {
+    id: 'stale',
+    label: '6. 数据过期（已过重置点）',
+    sbClaude: null,
+    claudeCardHtml: `
+      <div class="rq-card">
+        <div class="rq-runtime-head">
+          ${ICON.claude}
+          <strong>本机 Claude</strong>
+          <span class="rq-pill">已过重置点</span>
+          <span class="rq-spacer"></span>
+          <span class="rq-muted rq-ellipsis">zh****an@gmail.com · Max</span>
+        </div>
+        <div class="rq-window">
+          <div class="rq-window-row">
+            <span>5h</span>
+            <span class="rq-bar rq-bar-stale"><span class="rq-bar-fill muted" style="width:100%"></span></span>
+            <span class="rq-used muted">上次 100%</span>
+            <span class="rq-reset">下次对话更新</span>
+          </div>
+        </div>
+        <div class="rq-passive-tag">上次记录已过重置时间（12/20 18:00），手动刷新不会更新本项</div>
+      </div>`,
+    hostDupHtml: '',
+    specTitle: '状态 6：所有窗口已过 resetsAt（数据过期）',
+    bullets: [
+      '<strong>修复幽灵红警：</strong>即使昨天曾达到 100%，过了重置点后徽章自动降为灰色「已过重置点」，不再挂红「已耗尽」。',
+      '<strong>修复误导文案：</strong>被动来源不再写「待刷新」，改为「下次对话更新」，且退出底栏分段（不再挂死一个点刷新也消不掉的 <code>Claude 待刷</code>）。'
+    ],
+    boardClaudeHtml: `
+      <div class="board-row">
+        <div class="board-row-head">
+          <strong>本机 Claude（我的登录）</strong>
+          <span class="rq-pill">已过重置点</span>
+          <span class="tag">Studio 直用 · 被动记录</span>
+        </div>
+        <div class="rq-note">5 小时：上次 100% · 已过重置点，下次在 Studio 对话后更新</div>
+      </div>`
+  },
+  {
+    id: 'codexhost-merge',
+    label: '7. 同机 CodexHost 共存（去重归并）',
+    sbClaude: `<span class="sb-seg">${ICON.claude}<span class="p">5h</span>18%<span class="sb-via">宿</span></span>`,
+    claudeCardHtml: `
+      <div class="rq-card">
+        <div class="rq-runtime-head">
+          ${ICON.claude}
+          <strong>本机 Claude</strong>
+          <span class="rq-pill ok">可用</span>
+          <span class="rq-spacer"></span>
+          <span class="rq-muted rq-ellipsis">zh****an@gmail.com · Max</span>
+        </div>
+        <div class="rq-window">
+          <div class="rq-window-row">
+            <span>5h</span>
+            <span class="rq-bar"><span class="rq-bar-fill ok" style="width:18%"></span></span>
+            <span class="rq-used">已用 18%</span>
+            <span class="rq-reset">4h05m 后重置</span>
+          </div>
+          <div class="rq-window-row">
+            <span>一周</span>
+            <span class="rq-bar"><span class="rq-bar-fill ok" style="width:62%"></span></span>
+            <span class="rq-used">已用 62%</span>
+            <span class="rq-reset">2d11h 后重置</span>
+          </div>
+        </div>
+        <div class="rq-passive-tag">经本机 CodexHost 主动刷新 · 更新于 刚刚</div>
+      </div>`,
+    hostDupHtml: `
+      <section class="rq-section">
+        <div class="rq-section-title">经本机 CodexHost（本机 CodexHost）</div>
+        <button class="rq-toggle" type="button" id="dupToggle">
+          <span>另有 3 个同机运行时（Codex、Antigravity、Claude Code，已在上文显示）▸</span>
+        </button>
+      </section>`,
+    specTitle: '共存去重：同机同时有 local:claude-local 与本机 CodexHost:claude-code',
+    bullets: [
+      '<strong>彻底消除重复卡：</strong>归并后弹窗主区只有 <strong>1 张「本机 Claude」卡</strong>（复用 <code>&lt;RuntimeCard&gt;</code>，删除 <code>&lt;ClaudeSubscriptionCard&gt;</code>），底栏只有 <strong>1 个 Claude 段</strong>。',
+      '<strong>择优原则：</strong>主区取未过期且更新鲜的一方（这里在线本机 CodexHost 刚刷新，胜过空的或更旧的被动快照；若刚在 Studio 触发最新 <code>rejected</code> 则反过来由 <code>claude-local</code> 胜出）。',
+      '<strong>共用折叠机制：</strong>本机 CodexHost 的 <code>Claude Code</code> 与 Codex / agy 走完全一致的 <code>duplicates</code> 折叠区；完整看板里两节点仍独立并排方便核对。'
+    ],
+    boardClaudeHtml: `
+      <div class="board-row">
+        <div class="board-row-head">
+          <strong>本机 Claude（我的登录）</strong>
+          <span class="rq-pill">暂无数据</span>
+          <span class="tag">Studio 直用 · 被动记录</span>
+        </div>
+        <div class="rq-note">完整看板保留原始节点事实：本机节点显示被动快照，下方「本机 CodexHost」节点独立显示主动探测的 Claude Code 18% / 62%。</div>
+      </div>`
+  }
+];
+
+let current = 'never-used';
+let light = false;
+
+function render() {
+  document.documentElement.dataset.theme = light ? 'light' : '';
+  const st = STATES.find(s => s.id === current);
+
+  const controls = document.getElementById('controls');
+  controls.innerHTML = STATES.map(s =>
+    `<button class="btn ${s.id === current ? 'active' : ''}" data-id="${s.id}">${s.label}</button>`
+  ).join('') + `<button class="btn btn-theme" id="themeBtn">${light ? '切暗色' : '切亮色'}</button>`;
+
+  controls.querySelectorAll('[data-id]').forEach(b => {
+    b.onclick = () => { current = b.dataset.id; render(); };
+  });
+  document.getElementById('themeBtn').onclick = () => { light = !light; render(); };
+
+  document.getElementById('popover').innerHTML = `
+    <div class="rq-popover-body">
+      <header class="rq-head">
+        <strong><span class="rq-online-dot">●</span> 本机</strong>
+        <span class="rq-spacer"></span>
+        <button type="button">↻ 刷新</button>
+        <button type="button">完整看板 ↗</button>
+      </header>
+      <div class="rq-subline">${st.hostDupHtml ? '本机直用与宿主' : 'Studio 直用'} · 更新于 刚刚</div>
+      <section class="rq-section">
+        <div class="rq-card">
+          <div class="rq-runtime-head">
+            ${ICON.codex}
+            <strong>Codex</strong>
+            <span class="rq-pill ok">可用</span>
+            <span class="rq-spacer"></span>
+            <span class="rq-muted rq-ellipsis">zh****an@gmail.com · Pro</span>
+          </div>
+          <div class="rq-window">
+            <div class="rq-window-row">
+              <span>5h</span>
+              <span class="rq-bar"><span class="rq-bar-fill ok" style="width:14%"></span></span>
+              <span class="rq-used">已用 14%</span>
+              <span class="rq-reset">3h42m 后重置</span>
+            </div>
+            <div class="rq-window-row">
+              <span>一周</span>
+              <span class="rq-bar"><span class="rq-bar-fill ok" style="width:28%"></span></span>
+              <span class="rq-used">已用 28%</span>
+              <span class="rq-reset">4d2h 后重置</span>
+            </div>
+          </div>
+        </div>
+        <div class="rq-card">
+          <div class="rq-runtime-head">
+            ${ICON.agy}
+            <strong>Antigravity（agy）</strong>
+            <span class="rq-pill ok">可用</span>
+            <span class="rq-spacer"></span>
+            <span class="rq-muted rq-ellipsis">已登录（未提供账号名）</span>
+          </div>
+          <div class="rq-window">
+            <div style="font-weight:600;margin-bottom:2px;">Gemini 模型池</div>
+            <div class="rq-window-row">
+              <span>5h</span>
+              <span class="rq-bar"><span class="rq-bar-fill ok" style="width:12%"></span></span>
+              <span class="rq-used">已用 12%</span>
+              <span class="rq-reset">4h10m 后重置</span>
+            </div>
+          </div>
+        </div>
+        ${st.claudeCardHtml}
+      </section>
+      ${st.hostDupHtml}
+      <footer class="rq-foot">
+        <span class="rq-muted">内置 Claude（Studio Key）走按量 API（deepseek）· <button type="button" class="rq-link">按量 Token 统计 ↗</button></span>
+        <span class="rq-muted">仅观测快照 · 非计费依据</span>
+      </footer>
+    </div>`;
+
+  document.getElementById('statusbar').innerHTML = `
+    <span style="opacity:.85">CCLink Studio · 主分支</span>
+    <span class="sb-right">
+      <span style="opacity:.85">↻</span>
+      <span class="sb-seg">${ICON.codex}<span class="p">5h</span>14%</span>
+      <span class="sb-seg">${ICON.agy}<span class="p">5h</span>12%</span>
+      ${st.sbClaude ?? ''}
+    </span>`;
+
+  document.getElementById('spec').innerHTML = `
+    <h2><span class="diff-badge">设计说明</span>${st.specTitle}</h2>
+    <ul>${st.bullets.map(b => `<li>${b}</li>`).join('')}</ul>`;
+
+  document.getElementById('board').innerHTML = `
+    <div class="board-row">
+      <div class="board-row-head">
+        <strong>内置 Claude（Studio Key）</strong>
+        <span class="rq-pill">按量计费</span>
+        <span class="tag">Studio 直用 · 按量，见模型用量</span>
+        <button type="button" class="rq-link" style="font-size:11.5px;">打开模型用量 ↗</button>
+      </div>
+      <div class="rq-note">只用 Studio 设置里的 API Key（deepseek），与本机 Claude 订阅隔离；按量计费，没有订阅窗口。</div>
+    </div>
+    ${st.boardClaudeHtml}`;
+}
+
+render();
+</script>
+</body>
+</html>
