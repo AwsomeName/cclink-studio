@@ -6,6 +6,7 @@ import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { legacyApp, openHosting } from './hosting-navigation'
 import { useCustomNavigation } from './custom-navigation'
 import './custom-space.css'
 
@@ -64,7 +65,7 @@ export function CustomSpaceDialog({ disabled }: { disabled: boolean }) {
       useAppPageStore.getState().showWorkbench()
       await openWorkspaceRef(ref)
       await useWorkspaceStore.getState().refreshSettings()
-      showWorkspaceHome(ref)
+      if (showWorkspaceHome(ref)) openHosting(ref.path, legacyApp)
       modal.current?.close()
       useWorkspaceOpenStore.getState().close()
       setName('')
@@ -235,7 +236,7 @@ export function CustomSpaceDialog({ disabled }: { disabled: boolean }) {
               <small>~/CCLink Studio/自定义空间/{name.trim()}/</small>
               <p className="custom-hint">
                 {source === 'local'
-                  ? '初始化本地 Git，创建空白首页并打开空间定制 Agent。'
+                  ? '初始化本地 Git，创建空白应用并打开空间定制 Agent。'
                   : source === 'remote'
                     ? '新建空的 GitHub 私有仓库。源码和资料留在本机，首次提交和推送由你操作。'
                     : '下载到新目录，保留仓库历史。已有页面先预览，确认后再启用。不会自动推送，向公开仓库推送可能公开资料。'}

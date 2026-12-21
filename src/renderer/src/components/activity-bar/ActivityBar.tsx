@@ -1,9 +1,6 @@
+import { isRegisteredSite } from '@shared/registered-application'
 import { useProjectBlockers } from '../../features/owner/owner-signals'
-import {
-  useRegisteredSite,
-  visitProjectPage,
-  useDetectRegisteredSite,
-} from '../../features/personal-app/RegisteredApplication'
+import { useDetectRegisteredSite } from '../../features/personal-app/RegisteredApplication'
 import { openHosting } from '../../features/personal-app/hosting-navigation'
 import { toggleBrowserPanel } from '../../features/browser/toggle-browser-panel'
 import { useCustomNavigation } from '../../features/personal-app/custom-navigation'
@@ -335,12 +332,11 @@ function ProjectActivities(): React.ReactElement {
   }
 
   useDetectRegisteredSite()
-  const site = useRegisteredSite()
   const nav = isProjectNavPanel(activePanel)
   const homeSelected = nav && activeTab?.type === 'workspace-home' && !activeTab.settingsSection
   const companyPath = useFixedSpacesStore((s) => s.spaces?.company?.workspacePath)
   const hosting = activeRef.kind === 'local' && !isPersonal && activeRef.path !== companyPath
-  // A custom homepage changes the page shortcuts, not the project's work modes.
+  // Keep the original sidebar sizing for existing custom spaces.
   const standard = useWorkspaceStore(isStandardProject) && hosting
   let gridClass = 'activity-grid'
   if (custom) gridClass += ' project-grid custom-project-grid'
@@ -357,7 +353,7 @@ function ProjectActivities(): React.ReactElement {
           (nav &&
           (activeTab?.type === 'workspace-apps' ||
             activeTab?.type === 'workspace-frontend' ||
-            (activeTab?.id === site?.tabId && !!site?.tabId))
+            (activeTab?.type === 'browser' && isRegisteredSite(activeTab.initialUrl)))
             ? 'active'
             : '')
         }
@@ -377,7 +373,7 @@ function ProjectActivities(): React.ReactElement {
         title="后台管理"
         onClick={() => openHosting(activeRef.path, 'services')}
       >
-        {standard ? <ActivityServicesIcon size={18} /> : <IconCube size={18} />}
+        {standard || custom ? <ActivityServicesIcon size={18} /> : <IconCube size={18} />}
         后台
         {customNav?.root === activeRef.path && customNav?.state.service?.running && (
           <span className="hosting-running" aria-label="本项目清单服务运行中" />
@@ -471,72 +467,7 @@ function ProjectActivities(): React.ReactElement {
     <>
       <div className="activity-bar-main">
         <ActivityGrid className={gridClass}>
-          {site ? (
-            <>
-              <button
-                className={
-                  'activity-bar-icon ' + (homeSelected && site.page === 'home' ? 'active' : '')
-                }
-                title="项目首页"
-                aria-label="项目首页"
-                onClick={() => visitProjectPage(site, 'home')}
-              >
-                {standard ? <ActivityHomeIcon size={18} /> : <IconHome size={18} />}
-                首页
-              </button>
-              {entries}
-              <button
-                className={'activity-bar-icon ' + (progressSelected ? 'active' : '')}
-                title="进度"
-                onClick={() => showWorkspaceHome(activeRef, 'user', 'progress')}
-              >
-                <IconClock size={18} />
-                进度
-              </button>
-            </>
-          ) : custom ? (
-            <>
-              {entries}
-              {(customNav?.root === customRoot && customNav?.state.mode === 'live'
-                ? customNav.state.layout?.pages
-                : undefined
-              )?.map((p) => (
-                <button
-                  type="button"
-                  className={
-                    'activity-bar-icon ' +
-                    (homeSelected && customNav?.state.page === p.id ? 'active' : '')
-                  }
-                  key={p.id}
-                  title={p.label}
-                  onClick={() => {
-                    showWorkspaceHome(activeRef)
-                    customNav?.go(p.id)
-                  }}
-                >
-                  <ActivityProjectsIcon size={18} />
-                  {p.short ?? p.label}
-                </button>
-              )) ?? (
-                <button
-                  type="button"
-                  className="activity-bar-icon"
-                  onClick={() => showWorkspaceHome(activeRef)}
-                >
-                  <ActivityProjectsIcon size={18} />
-                  首页
-                </button>
-              )}
-              <button
-                type="button"
-                className="activity-bar-icon"
-                onClick={() => showWorkspaceHome(activeRef, 'user', 'personalization')}
-              >
-                <ActivityProjectsIcon size={18} />
-                个性化
-              </button>
-            </>
-          ) : workspaceType === 'diary' ? (
+          {workspaceType === 'diary' ? (
             <>
               {entries}
               {pages.map(renderDiaryPage)}
@@ -552,7 +483,11 @@ function ProjectActivities(): React.ReactElement {
                   handleClick('workspace-home')
                 }}
               >
-                {standard ? <ActivityHomeIcon size={18} /> : <ActivityProjectsIcon size={18} />}
+                {standard || custom ? (
+                  <ActivityHomeIcon size={18} />
+                ) : (
+                  <ActivityProjectsIcon size={18} />
+                )}
                 首页
               </button>
               {entries}
@@ -573,44 +508,9 @@ function ProjectActivities(): React.ReactElement {
             </>
           )}
           {COMMON_ENTRIES.map(renderItem)}
-          {(custom || workspaceType !== 'diary') && renderItem(FILE_ENTRY)}
+          {workspaceType !== 'diary' && renderItem(FILE_ENTRY)}
           {renderItem({ id: 'browser', Icon: ActivityBrowserIcon, label: '浏览器' })}
           {workspaceType === 'diary' && isPersonal && renderDiaryPage({ id: '个性化' })}
-          {site && custom && (
-            <>
-              {customNav?.root === customRoot && customNav?.state.mode === 'live' ? (
-                customNav.state.layout?.pages.map((p) => (
-                  <button
-                    key={p.id}
-                    className="activity-bar-icon"
-                    title={p.label}
-                    onClick={() => {
-                      visitProjectPage(site, 'custom')
-                      customNav.go(p.id)
-                    }}
-                  >
-                    <IconList size={18} />
-                    {p.short ?? p.label}
-                  </button>
-                ))
-              ) : (
-                <button
-                  className="activity-bar-icon"
-                  onClick={() => visitProjectPage(site, 'custom')}
-                >
-                  <IconList size={18} />
-                  空间
-                </button>
-              )}
-              <button
-                className="activity-bar-icon"
-                onClick={() => showWorkspaceHome(activeRef, 'user', 'personalization')}
-              >
-                <ActivityPersonalizationIcon size={18} />
-                个性化
-              </button>
-            </>
-          )}
           {activeRef.kind === 'local' && (
             <ProjectModeGrid
               key={activeRef.path}

@@ -1,3 +1,4 @@
+import { useCustomNavigation } from '../features/personal-app/custom-navigation'
 import { useWorkspaceStore } from '../stores/workspace-store'
 import { setWorkspaceStatePath } from './workspace-state'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -719,4 +720,49 @@ it('keeps a virtual draft if more text was typed during save and close', async (
     dirty: true,
   })
   expect(useTabStore.getState().activeTabId).toBe('d')
+})
+
+it('keeps an independent legacy application tab when the user returns to a dirty form', async () => {
+  const root = '/workspace'
+  const workspace = vi
+    .fn()
+    .mockResolvedValueOnce({ dirty: true })
+    .mockResolvedValueOnce({ dirty: false })
+  Object.assign(window.cclinkStudio, { personalApp: { workspace } })
+  useTabStore.setState({
+    tabs: [
+      {
+        id: 'app',
+        title: '项目自定义应用',
+        icon: '◫',
+        workspaceRef: { kind: 'local', path: root },
+        type: 'workspace-frontend',
+        frontendId: 'legacy',
+      },
+    ],
+    activeTabId: 'app',
+  })
+  useCustomNavigation.setState({
+    current: {
+      root,
+      generation: 1,
+      instance: 'one',
+      busy: false,
+      state: { mode: 'live' },
+      go: vi.fn(),
+      serviceAction: vi.fn(),
+    },
+  })
+  try {
+    expect(await closeTabWithDraftPolicy('app')).toBe(false)
+    expect(useTabStore.getState().activeTabId).toBe('app')
+    expect(workspace).toHaveBeenCalledWith({
+      workspacePath: root,
+      instance: 'one',
+      action: 'checkAppLeave',
+    })
+    expect(await closeTabWithDraftPolicy('app')).toBe(true)
+  } finally {
+    useCustomNavigation.setState({ current: undefined })
+  }
 })

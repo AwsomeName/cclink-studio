@@ -223,7 +223,7 @@ export function WorkspaceCreationForm({
             )
         }
         useDiaryNavigation.getState().setPage('今天')
-        showWorkspaceHome(ref)
+        if (!withApp) showWorkspaceHome(ref)
       }
       onOpened()
     } catch (e) {

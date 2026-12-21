@@ -1,0 +1,1276 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CCLink Studio · 项目入口原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --line: #37393d;
+      --muted: #a1a7b1;
+      --blue: #71bbff;
+      --green: #6ed8ad;
+      --amber: #efbd70;
+    }
+    body {
+      margin: 0;
+      background: #1e1f21;
+      color: #e2e5e9;
+      font:
+        14px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      display: grid;
+      height: 100dvh;
+      grid-template-rows: 48px 1fr 24px;
+      -webkit-font-smoothing: antialiased;
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+      border: 1px solid #44474e;
+      background: #303236;
+      border-radius: 5px;
+      padding: 4px 11px;
+      font-size: 13px;
+    }
+    button,
+    select {
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button:hover,
+    select:hover {
+      background: #41454b;
+      color: white;
+    }
+    :focus-visible {
+      outline: 2px solid var(--blue);
+    }
+    button.main {
+      background: #086fc0;
+      border-color: #147bca;
+      color: white;
+    }
+    button.main:hover {
+      background: #1483dc;
+    }
+    button.flat {
+      background: none;
+      border-color: transparent;
+      color: var(--muted);
+    }
+    button.flat:hover {
+      background: #ffffff0b;
+      color: #fff;
+    }
+    header,
+    footer,
+    .row,
+    .tabs,
+    .tools,
+    .actions,
+    .section,
+    .tag,
+    .tab,
+    button {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    header {
+      padding: 0 16px;
+      background: #191c21;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+      gap: 15px;
+    }
+    .logo {
+      background: #477ec0;
+      color: white;
+      font: bold 12px/23px system-ui;
+      text-align: center;
+      width: 24px;
+      border-radius: 6px;
+    }
+    header strong {
+      margin-left: -7px;
+    }
+    .project {
+      border-bottom: 2px solid #2795ef;
+      padding: 6px 13px;
+      background: #303338;
+      border-radius: 5px 5px 0 0;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .muted,
+    small,
+    p,
+    .crumb {
+      color: var(--muted);
+    }
+    small,
+    .crumb {
+      font-size: 12px;
+    }
+    footer {
+      background: #086eb8;
+      font-size: 12px;
+      padding: 0 14px;
+      gap: 18px;
+      color: #fff;
+    }
+    .shell {
+      display: grid;
+      grid-template-columns: 252px minmax(0, 1fr);
+      min-height: 0;
+    }
+    aside {
+      background: #242527;
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    nav {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      padding: 10px 8px;
+      gap: 4px;
+      border-bottom: 1px solid var(--line);
+    }
+    nav button {
+      background: none;
+      border: 1px solid transparent;
+      flex-direction: column;
+      gap: 3px;
+      padding: 8px 0;
+      color: #bfc2c8;
+    }
+    nav button.active,
+    .icon {
+      color: var(--blue);
+      background: #223649;
+      border-color: #315475;
+    }
+    svg {
+      width: 18px;
+      height: 18px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.65;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+      flex: none;
+    }
+    .tree {
+      flex: 1;
+      overflow: auto;
+      padding-top: 14px;
+    }
+    .tree strong {
+      font-size: 12px;
+      color: #adb1b7;
+      padding: 0 17px;
+      display: block;
+      margin-bottom: 12px;
+    }
+    .file {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 3px 18px;
+      font-size: 13px;
+      color: #c2c6cc;
+    }
+    .file svg {
+      width: 15px;
+      color: #939aa2;
+    }
+    .file.focus {
+      background: #2e343c;
+      color: #e8edf3;
+    }
+    .focus svg {
+      color: var(--blue);
+    }
+    .tip {
+      margin: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .tip strong {
+      display: block;
+      color: #ccd2da;
+      margin-bottom: 5px;
+    }
+    main {
+      min-width: 0;
+      min-height: 0;
+      display: grid;
+      grid-template-rows: 40px 1fr;
+    }
+    .tabs {
+      overflow: auto;
+      gap: 0;
+      background: #292b2f;
+      scrollbar-width: none;
+    }
+    .tab {
+      height: 40px;
+      flex: none;
+      border-right: 1px solid #1c1e20;
+      border-top: 2px solid transparent;
+      padding-right: 6px;
+      gap: 2px;
+    }
+    .tab.active {
+      background: #1e1f21;
+      border-top-color: #299cf5;
+    }
+    .tab button {
+      background: none;
+      border: 0;
+      color: #aaafb9;
+      height: 100%;
+      border-radius: 0;
+    }
+    .tab.active button {
+      color: #f1f4f8;
+    }
+    .tab svg {
+      width: 15px;
+    }
+    .tab.active svg {
+      color: var(--blue);
+    }
+    .tab .close {
+      height: 22px;
+      width: 22px;
+      padding: 0;
+      justify-content: center;
+      font-size: 17px;
+      color: #a7aeb8;
+    }
+    .tab .close:hover {
+      background: #41444b;
+      border-radius: 4px;
+    }
+    #page {
+      overflow: auto;
+      min-width: 0;
+    }
+    .tools {
+      padding: 10px 20px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+      flex-wrap: wrap;
+    }
+    .tools svg,
+    button svg {
+      width: 16px;
+      height: 16px;
+    }
+    nav svg {
+      width: 20px;
+      height: 20px;
+    }
+    article {
+      max-width: 1130px;
+      padding: 32px clamp(24px, 4vw, 64px) 60px;
+      margin: auto;
+    }
+    .crumb {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      margin-bottom: 12px;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 26px;
+      font-weight: 650;
+      letter-spacing: -0.5px;
+    }
+    h2 {
+      font-size: 16px;
+      font-weight: 600;
+    }
+    h3 {
+      font-size: 14px;
+      font-weight: 600;
+    }
+    p {
+      font-size: 13px;
+      margin-top: 5px;
+      overflow-wrap: anywhere;
+    }
+    .section {
+      margin: 28px 0 10px;
+    }
+    .actions,
+    .row {
+      flex-wrap: wrap;
+    }
+    .subnav {
+      display: flex;
+      gap: 22px;
+      overflow: auto;
+      border-bottom: 1px solid var(--line);
+      margin: 22px 0 20px;
+    }
+    .subnav button {
+      background: none;
+      color: #acb2bd;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      border-radius: 0;
+      padding: 8px 0;
+    }
+    .subnav button.active {
+      border-color: #3eabff;
+      color: #fff;
+    }
+    .stats,
+    .group,
+    .notice {
+      border: 1px solid #393d43;
+      background: #242629;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+    }
+    .stats > div {
+      padding: 0 18px;
+      margin: 16px 0;
+      border-left: 1px solid #393d43;
+      font-size: 13px;
+      color: #b7bec9;
+    }
+    .stats > div:first-child {
+      border: 0;
+    }
+    .stats b {
+      display: block;
+      font-size: 26px;
+      color: white;
+      font-weight: 550;
+      font-variant-numeric: tabular-nums;
+    }
+    .item {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 17px 19px;
+      flex-wrap: wrap;
+    }
+    .item + .item {
+      border-top: 1px solid var(--line);
+    }
+    .item .grow {
+      min-width: 160px;
+      overflow-wrap: anywhere;
+    }
+    .item p {
+      margin: 2px 0 0;
+    }
+    .icon {
+      display: grid;
+      place-items: center;
+      width: 38px;
+      height: 38px;
+      border-radius: 8px;
+    }
+    .icon svg {
+      width: 21px;
+      height: 21px;
+    }
+    .violet {
+      background: #36304b;
+      color: #c2a7fb;
+    }
+    .teal {
+      background: #203e38;
+      color: #77d9bc;
+    }
+    .good,
+    .stats .good {
+      color: var(--green);
+    }
+    .warn,
+    .stats .warn {
+      color: var(--amber);
+    }
+    .blue {
+      color: var(--blue);
+    }
+    .tag {
+      font-size: 12px;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .tag:before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      background: currentColor;
+      border-radius: 50%;
+    }
+    .badge {
+      font-size: 11px;
+      background: #26394c;
+      border: 1px solid #375775;
+      color: #87c8ff;
+      border-radius: 4px;
+      padding: 1px 6px;
+      margin-left: 6px;
+    }
+    .notice {
+      padding: 16px 18px;
+      margin: 20px 0;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .notice .grow {
+      min-width: 190px;
+    }
+    code,
+    pre {
+      font:
+        13px/1.8 ui-monospace,
+        monospace;
+      white-space: pre-wrap;
+      color: #b9c7d9;
+      overflow-wrap: anywhere;
+    }
+    pre {
+      background: #17191c;
+      border-radius: 5px;
+      padding: 18px;
+    }
+    details {
+      border-top: 1px solid var(--line);
+      padding: 13px 18px;
+      color: #b4bdc9;
+      font-size: 13px;
+    }
+    summary {
+      cursor: pointer;
+    }
+    label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+    }
+    input {
+      accent-color: #167dc8;
+    }
+    dialog {
+      width: min(420px, 92vw);
+      background: #282a2e;
+      border: 1px solid #454850;
+      border-radius: 10px;
+      padding: 23px;
+      color: inherit;
+      box-shadow: 0 24px 65px #0007;
+    }
+    dialog::backdrop {
+      background: #090b0f99;
+    }
+    dialog p {
+      margin: 12px 0 22px;
+      font-size: 14px;
+      color: #c7cbd2;
+    }
+    dialog input {
+      display: block;
+      width: 100%;
+      margin-bottom: 18px;
+    }
+    dialog .actions {
+      justify-content: flex-end;
+    }
+    #toast {
+      position: fixed;
+      bottom: 44px;
+      right: 20px;
+      background: #323843;
+      box-shadow: 0 4px 20px #0005;
+      border: 1px solid #505a69;
+      border-radius: 6px;
+      padding: 10px 17px;
+      font-size: 13px;
+    }
+    #toast:empty {
+      display: none;
+    }
+    @media (max-width: 990px) {
+      .shell {
+        grid-template-columns: 196px minmax(0, 1fr);
+      }
+      .file {
+        padding-left: 11px;
+      }
+      .item {
+        padding: 14px;
+        gap: 10px;
+      }
+      .item .actions {
+        margin-left: auto;
+      }
+      article {
+        padding: 22px;
+      }
+      .subnav {
+        gap: 15px;
+      }
+      .tools .muted {
+        display: none;
+      }
+    }
+    @media (max-width: 740px) {
+      .shell {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto minmax(0, 1fr);
+      }
+      .tree,
+      .tip,
+      header strong,
+      header .project,
+      .tools .tag,
+      .tools strong,
+      footer .muted {
+        display: none;
+      }
+      nav {
+        padding: 4px;
+      }
+      nav button {
+        flex-direction: row;
+        justify-content: center;
+        padding: 6px;
+      }
+      header {
+        padding: 0 9px;
+        gap: 6px;
+      }
+      .stats > div {
+        padding: 0 8px;
+      }
+      .stats b {
+        font-size: 21px;
+      }
+      .item {
+        gap: 8px;
+      }
+      .tools {
+        padding: 8px;
+      }
+      .tools button {
+        padding: 4px 7px;
+      }
+      article {
+        padding: 18px 14px;
+      }
+      .item .grow {
+        min-width: 135px;
+      }
+      h1 {
+        font-size: 22px;
+      }
+      .actions {
+        gap: 5px;
+      }
+      .row > .grow {
+        min-width: 145px;
+      }
+      footer {
+        gap: 6px;
+        font-size: 11px;
+      }
+      header select {
+        max-width: 155px;
+      }
+    }
+  </style>
+  <header>
+    <span class="logo">CC</span><strong>CCLink Studio</strong
+    ><span class="project" id="project"></span><span class="grow"></span><small>交互原型</small
+    ><select aria-label="切换示例" id="scenario">
+      <option value="old">旧自定义空间</option>
+      <option value="on">旧应用已启用</option>
+      <option value="empty">普通项目 · 无主页</option>
+      <option value="error">主页格式错误</option>
+      <option value="external">外部服务 · 仅连接</option></select
+    ><button id="reset">重置</button>
+  </header>
+  <div class="shell">
+    <aside>
+      <nav aria-label="项目入口"></nav>
+      <div class="tree"></div>
+      <div class="tip">
+        <strong>试一试</strong>
+        <div id="hint"></div>
+      </div>
+    </aside>
+    <main>
+      <div class="tabs"></div>
+      <div id="page"></div>
+    </main>
+  </div>
+  <footer>
+    <span>⑂　main</span><span id="current"></span><span class="grow"></span
+    ><span>离线原型 · 示例数据</span>
+  </footer>
+  <dialog><form></form></dialog>
+  <div role="status" id="toast"></div>
+  <script>
+    const $ = (s) => document.querySelector(s)
+    const paths = {
+      home: 'M3 11 12 3 21 11 M5 10V21H19V10 M10 21V14H14V21',
+      apps: 'M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z',
+      services: 'M3 4H21V11H3Z M3 14H21V21H3Z M6 7.5H8 M6 17.5H8',
+      folder: 'M2 5H9L11 7H22V20H2Z',
+      file: 'M5 3H14L19 8V21H5Z M14 3V8H19 M9 13H15 M9 17H14',
+      web: 'M2 4H22V20H2Z M2 9H22 M5 6.5H6 M8 6.5H9',
+      old: 'M8 4H4V20H8 M16 4H20V20H16 M14 8L10 16',
+      chart: 'M3 3V21H22 M8 17V10 M13 17V5 M18 17V12',
+      refresh: 'M20 10A8 8 0 1 0 19 16 M20 4V10H14',
+      sync: 'M4 9A8 8 0 0 1 18 6L21 9 M21 4V9H16 M20 15A8 8 0 0 1 6 18L3 15 M3 20V15H8',
+      task: 'M5 3H19V21H5Z M8 12L11 15L16 9',
+    }
+    const icon = (k) =>
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + paths[k] + '"/></svg>'
+    const esc = (s) =>
+      s
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+    const btn = (a, t, c = '') =>
+      '<button type="button" class="' + c + '" data-act="' + a + '">' + t + '</button>'
+    const tag = (t, c = 'muted') => '<span class="tag ' + c + '">' + t + '</span>'
+    const section = (t) => '<div class="section"><h2>' + t + '</h2></div>'
+    const box = (t, p, b = '') =>
+      '<div class="notice"><div class="grow"><h3>' +
+      t +
+      '</h3><p>' +
+      p +
+      '</p></div>' +
+      b +
+      '</div>'
+    const entry = (i, t, p, a = '', s = '', c = '') =>
+      '<div class="item">' +
+      (i ? '<div class="icon ' + c + '">' + icon(i) + '</div>' : '') +
+      '<div class="grow"><h3>' +
+      t +
+      '</h3><p>' +
+      p +
+      '</p></div>' +
+      s +
+      '<div class="actions">' +
+      a +
+      '</div></div>'
+    const stats = (rows) =>
+      '<div class="stats">' +
+      rows
+        .map(([l, n, c]) => '<div>' + l + '<b class="' + (c || '') + '">' + n + '</b></div>')
+        .join('') +
+      '</div>'
+    const group = (body) => '<div class="group">' + body + '</div>'
+    const pages = { home: '项目首页', apps: '项目应用', services: '后台管理' }
+    const categories = [
+      '项目概览',
+      '研发进度',
+      '功能清单',
+      '研发动态',
+      '技术架构',
+      '质量与风险',
+      '未来规划',
+      '知识与决策',
+    ]
+    const work = [
+      ['管理端登录', '核对首次登录和会话恢复', '进行中', 'blue'],
+      ['前端授权', '复测撤销后看板能否清空数据', '待验收', 'warn'],
+      ['批次归档', '确认历史批次可以回查', '已验证', 'good'],
+    ]
+    let current,
+      tabs,
+      names,
+      scene,
+      root,
+      empty,
+      external,
+      enabled,
+      running,
+      pin,
+      keep,
+      sub,
+      timer,
+      logs,
+      linked
+    const name = (k) => pages[k] || names[k]
+    function reset() {
+      scene = $('#scenario').value
+      empty = scene === 'empty'
+      external = scene === 'external'
+      root = empty ? 'demo-notes' : 'demo-admin'
+      enabled = scene === 'on'
+      running = !empty && !external
+      linked = false
+      tabs = ['home']
+      current = 'home'
+      names = empty ? {} : { web: '原版管理端', old: '项目自定义应用', chart: '运营看板' }
+      pin = ''
+      keep = false
+      sub = 0
+      logs = ['管理后台 API 已就绪']
+      clearTimeout(timer)
+      $('#toast').textContent = ''
+      render()
+    }
+    function go(k) {
+      $('#toast').textContent = ''
+      if (!tabs.includes(k)) tabs.push(k)
+      current = k
+      render()
+    }
+    function say(t) {
+      clearTimeout(timer)
+      $('#toast').textContent = t
+      timer = setTimeout(() => ($('#toast').textContent = ''), 3400)
+    }
+    function ask(title, text, ok, fn, form = '') {
+      const d = $('dialog')
+      $('form').innerHTML =
+        '<h2>' +
+        title +
+        '</h2><p>' +
+        text +
+        '</p>' +
+        form +
+        '<div class="actions">' +
+        btn('cancel', '取消') +
+        '<button class="main">' +
+        ok +
+        '</button></div>'
+      $('form').onsubmit = (e) => {
+        e.preventDefault()
+        let s = $('form input')?.value.trim()
+        if (form && (!s || Object.values(names).includes(esc(s)))) {
+          $('form input').setCustomValidity('请输入未使用的名称')
+          $('form input').reportValidity()
+          return
+        }
+        d.close()
+        fn(s)
+      }
+      d.showModal()
+    }
+    function heading(title, desc, action = '') {
+      return (
+        '<div class="crumb">' +
+        root +
+        '　/　' +
+        pages[pages[current] ? current : 'apps'] +
+        '</div><div class="row"><div class="grow"><h1>' +
+        title +
+        '</h1></div>' +
+        action +
+        '</div><p>' +
+        desc +
+        '</p>'
+      )
+    }
+    function home() {
+      const actions =
+        '<div class="tools"><strong>' +
+        root +
+        '</strong><span class="muted">⑂　main</span>' +
+        tag('已同步', 'good') +
+        '<span class="grow"></span>' +
+        btn('refresh', icon('refresh') + '刷新项目') +
+        btn('sync', icon('sync') + 'Git 同步') +
+        btn('open:' + (pin || 'apps'), pin ? '打开应用' : '选择应用', 'main') +
+        '</div>'
+      let content
+      if (empty)
+        content =
+          heading(root, '普通项目 · 项目摘要') +
+          box(
+            '还没有项目主页',
+            '可以从项目根目录创建 STUDIO_HOME.md。',
+            btn('create', '创建首页', 'main'),
+          )
+      else if (scene === 'error')
+        content =
+          heading(root, 'STUDIO_HOME.md') +
+          box(
+            '首页读取失败',
+            '研发进度表中有重复的工作编号 A01。',
+            btn('raw', '查看原文') + btn('refresh', '重新读取'),
+          )
+      else {
+        content =
+          heading(
+            '管理端工作台',
+            '面向测试团队，集中管理发版批次、测试进度与前端授权。',
+            btn('raw', icon('file') + '查看原文'),
+          ) +
+          '<div class="row" style="margin-top:12px"><span class="badge" style="margin-left:0">开发中</span><small>STUDIO_HOME.md　·　更新于 2026-12-21</small></div>' +
+          '<div class="subnav">' +
+          categories.map((t, i) => btn('sub:' + i, t, sub === i ? 'active' : '')).join('') +
+          '</div>'
+        const rows = work
+          .map(([t, p, s, c], i) =>
+            entry('', '<code>A0' + (i + 1) + '</code>　' + t, p, '', tag(s, c)),
+          )
+          .join('')
+        if (sub === 0)
+          content +=
+            stats([
+              ['工作项', 3],
+              ['已验证', 1, 'good'],
+              ['待办', 2, 'blue'],
+              ['风险', 1, 'warn'],
+            ]) +
+            section('当前重点') +
+            group(rows) +
+            section('近期动态') +
+            group(
+              entry(
+                'task',
+                '完成批次归档复测',
+                '12 月 21 日　·　历史批次可以按版本回查。',
+                '',
+                '',
+                'teal',
+              ),
+            )
+        else if (sub === 1) content += section('研发进度 · 3') + group(rows)
+        else
+          content +=
+            section(categories[sub]) +
+            group(
+              [
+                '',
+                '',
+                entry('web', '批次管理', '新建批次，更新测试结果，按版本归档。'),
+                entry('task', '12 月 21 日', '批次归档复测通过。'),
+                entry('services', '管理后台 API', '原版管理端和运营看板共享本机服务。'),
+                entry(
+                  'task',
+                  'A02　前端授权',
+                  '撤销访问后，需复测旧数据清理。',
+                  '',
+                  tag('待验收', 'warn'),
+                ),
+                entry('task', '下一阶段', '完成前端权限回归和首次登录验收。'),
+                entry('file', '项目约定', '每个测试批次使用独立编号。'),
+              ][sub],
+            )
+      }
+      return actions + '<article>' + content + '</article>'
+    }
+    function apps() {
+      let out = heading(
+        '项目应用',
+        '每个前端在独立标签中打开。默认应用可从项目首页直接打开。',
+        btn('add', '＋ 添加前端', 'main'),
+      )
+      function tile(k) {
+        const web = k === 'web',
+          old = k === 'old',
+          ready = external ? linked : running
+        const desc = web
+          ? external
+            ? '系统管理 · 仅连接'
+            : '项目原版前端 · 管理后台 API'
+          : old
+            ? '应用/App.tsx · 原自定义空间'
+            : '应用/前端/' + k + ' · 自定义前端'
+        const state = web
+          ? ready
+            ? tag(external ? '已连接' : '服务就绪', 'good')
+            : tag(external ? '待核验' : '服务已停止', 'warn')
+          : old
+            ? enabled
+              ? tag('已启用', 'good')
+              : tag('待预览', 'warn')
+            : tag('示例数据')
+        return entry(
+          web ? 'web' : old ? 'old' : 'chart',
+          names[k] + (pin === k ? '<span class="badge">默认</span>' : ''),
+          desc,
+          btn('pin:' + k, pin === k ? '取消默认' : '设为默认', 'flat') +
+            btn(
+              'open:' + k,
+              web && !ready
+                ? external
+                  ? '确认连接'
+                  : '启动并打开'
+                : old && !enabled
+                  ? '预览'
+                  : '打开',
+              'main',
+            ),
+          state,
+          web ? '' : old ? 'violet' : 'teal',
+        )
+      }
+      out +=
+        section('项目原版前端') +
+        (names.web
+          ? group(tile('web'))
+          : box('未发现可用的原版前端', '识别到已适配的应用后，会在这里显示。'))
+      const other = Object.keys(names).filter((k) => k !== 'web')
+      return (
+        out +
+        section('自定义前端 · ' + other.length) +
+        (other.length
+          ? group(other.map(tile).join(''))
+          : box('暂无自定义前端', '点击「添加前端」创建独立页面。'))
+      )
+    }
+    function services() {
+      let out =
+        heading(
+          '后台管理',
+          '查看当前项目的服务和任务。',
+          btn('check', icon('refresh') + '重新检查'),
+        ) + section('后台服务')
+      if (empty) out += box('暂无服务', '当前项目没有已识别的服务。')
+      else if (external)
+        out += group(
+          entry(
+            'services',
+            '管理后台 API',
+            '系统管理 · 仅连接 · 请在原管理端管理进程',
+            btn('open:apps', '前往应用'),
+            tag(linked ? '已连接' : '待核验', linked ? 'good' : 'warn'),
+          ),
+        )
+      else
+        out += group(
+          entry(
+            'services',
+            '管理后台 API',
+            'v1.0.0　·　本机托管　·　Node 22 + SQLite',
+            btn(
+              running ? 'stop' : 'start',
+              running ? '停止服务' : '启动服务',
+              running ? '' : 'main',
+            ),
+            tag(running ? '运行中' : '已停止', running ? 'good' : 'muted'),
+            'teal',
+          ) +
+            '<div class="item"><div class="grow"><h3>切换项目后保留</h3><p>关闭项目或退出 Studio 时停止。切换项目会清除登录和授权。</p></div><label><input type="checkbox" id="keep" ' +
+            (keep ? 'checked' : '') +
+            '>' +
+            (keep ? '已开启' : '已关闭') +
+            '</label></div><details open><summary>依赖与运行记录</summary><p>关联应用　原版管理端、运营看板</p><pre>' +
+            logs.join('\n') +
+            '</pre></details>',
+        )
+      return (
+        out +
+        section('一次性任务') +
+        (empty || external
+          ? box('暂无任务', '本项目没有已登记任务。')
+          : group(
+              entry(
+                'task',
+                '测试报告导出',
+                '最近一次执行　·　耗时 2 秒',
+                btn('log', '查看记录'),
+                tag('已完成', 'good'),
+              ),
+            ))
+      )
+    }
+    function frontend(k) {
+      const web = k === 'web',
+        old = k === 'old',
+        preview = old && !enabled
+      let out = heading(
+        names[k],
+        web
+          ? '项目原版前端 · 示例界面'
+          : old
+            ? '自定义前端 · 应用/App.tsx'
+            : '自定义前端 · 本地 Git',
+        btn('open:apps', '返回应用'),
+      )
+      if (web && !(external ? linked : running))
+        return (
+          out +
+          box(
+            external ? '尚未连接' : '后台服务已停止',
+            '重新连接后需要再次登录。',
+            btn('open:services', '前往后台'),
+          )
+        )
+      if (preview)
+        out += box(
+          '隔离预览 · 示例资料',
+          '确认仅启用当前版本的页面，不授予数据读取权限。',
+          btn('skip', '暂不启用') + btn('enable', '确认启用此版本', 'main'),
+        )
+      if (old && enabled)
+        out += box(
+          '当前版本已启用',
+          '个性化设置仅影响此应用。',
+          btn('custom', '个性化设置') + btn('disable', '停用'),
+        )
+      if (!web && !old)
+        out += box('示例数据', '真实统计需要后台批准和本次授权。', btn('open:services', '前往后台'))
+      if (web)
+        out +=
+          section('发版测试 · 示例批次') +
+          group(
+            entry('task', '回归测试　#042', '12 月 21 日　·　共 18 项', '', tag('进行中', 'blue')),
+          )
+      else out += section(old ? '发版测试清单 · 示例' : '测试概览 · 示例')
+      return (
+        out +
+        stats([
+          ['测试项', 18],
+          ['通过', 12, 'good'],
+          ['待测试', 4, 'blue'],
+          ['待修复', 2, 'warn'],
+        ]) +
+        section('最近更新') +
+        group(
+          entry('task', '管理端登录', '批次 #042', '', tag('通过', 'good')) +
+            entry('task', '授权撤销', '批次 #042', '', tag('待测试', 'blue')),
+        )
+      )
+    }
+    function render() {
+      const target = pages[current] ? current : 'apps'
+      $('#project').textContent = root
+      $('#current').textContent = root + '　 /　' + pages[target]
+      $('nav').innerHTML = Object.keys(pages)
+        .map((k, i) =>
+          btn('open:' + k, icon(k) + ['首页', '应用', '后台'][i], target === k ? 'active' : ''),
+        )
+        .join('')
+      const files = empty
+        ? ['docs/', 'README.md']
+        : [
+            'frontend/',
+            'routes/',
+            'services/',
+            'tests/',
+            '应用/',
+            '服务/',
+            'package.json',
+            'README.md',
+            'server.js',
+            'STUDIO_HOME.md',
+            'studio.apps.json',
+          ]
+      $('.tree').innerHTML =
+        '<strong>⌄　' +
+        root +
+        '</strong>' +
+        files
+          .map(
+            (f) =>
+              '<div class="file ' +
+              (f === 'STUDIO_HOME.md' && current === 'home' ? 'focus' : '') +
+              '">' +
+              icon(f.endsWith('/') ? 'folder' : 'file') +
+              f.replace('/', '') +
+              '</div>',
+          )
+          .join('')
+      $('#hint').textContent =
+        target === 'home'
+          ? '点「应用」预览旧页面，或打开项目原版前端。再点「首页」查看项目文档。'
+          : target === 'apps'
+            ? '设一个默认前端，回到首页，试试「打开应用」。'
+            : '启动或停止服务，再切回首页。右上角可以更换示例。'
+      $('.tabs').innerHTML = tabs
+        .map(
+          (k) =>
+            '<div class="tab ' +
+            (current === k ? 'active' : '') +
+            '">' +
+            btn('open:' + k, icon(paths[k] ? k : 'chart') + name(k)) +
+            (k === 'home' ? '' : btn('close:' + k, '×', 'close')) +
+            '</div>',
+        )
+        .join('')
+      document
+        .querySelectorAll('.close')
+        .forEach((b) => b.setAttribute('aria-label', '关闭' + name(b.dataset.act.split(':')[1])))
+      $('.tab.active').scrollIntoView({ inline: 'nearest', block: 'nearest' })
+      $('#page').innerHTML =
+        current === 'home'
+          ? home()
+          : '<article>' +
+            (current === 'apps'
+              ? apps()
+              : current === 'services'
+                ? services()
+                : frontend(current)) +
+            '</article>'
+      $('#page').scrollTop = 0
+      $('.subnav .active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+    }
+    function closeTab(k) {
+      tabs = tabs.filter((id) => id !== k)
+      if (current === k) current = tabs.includes('apps') ? 'apps' : 'home'
+      if (k === 'web') linked = false
+      render()
+    }
+    document.addEventListener('click', (e) => {
+      const action = e.target.closest('[data-act]')?.dataset.act
+      if (!action) return
+      const [a, k] = action.split(':')
+      switch (a) {
+        case 'open':
+          if (k === 'web' && external && !linked)
+            return ask(
+              '确认连接原版管理端',
+              '示例将模拟核验本机登记的外部服务。Studio 仅连接，不管理该进程。',
+              '核验并连接',
+              () => {
+                linked = true
+                go(k)
+              },
+            )
+          if (k === 'web' && !external && !running && !e.target.closest('.tabs'))
+            return ask(
+              '启动管理后台 API？',
+              '已安装 v1.0.0，仅在本机运行。就绪后打开原版管理端。',
+              '启动并打开',
+              () => {
+                running = true
+                logs.push('管理后台 API 已就绪')
+                go(k)
+              },
+            )
+          return go(k)
+        case 'close':
+          return closeTab(k)
+        case 'pin':
+          pin = pin === k ? '' : k
+          render()
+          return say(pin ? '默认应用已更新，首页保持不变' : '已取消默认应用')
+        case 'sub':
+          sub = Number(k)
+          return render()
+        case 'add':
+          return ask(
+            '添加自定义前端',
+            '原型只在内存中添加示例页面。',
+            '创建并预览',
+            (s) => {
+              const id = 'view' + Object.keys(names).length
+              names[id] = esc(s)
+              go(id)
+            },
+            '<input required maxlength="30" placeholder="前端名称" aria-label="前端名称" oninput="this.setCustomValidity(\'\')">',
+          )
+        case 'skip':
+          return closeTab('old')
+        case 'enable':
+          enabled = true
+          render()
+          return say('已模拟启用，项目首页保持不变')
+        case 'disable':
+          return ask(
+            '停用项目自定义应用？',
+            '撤销此应用的访问。保留源码、资料和历史，其他应用及共享后台不受影响。',
+            '停用',
+            () => {
+              enabled = false
+              closeTab('old')
+            },
+          )
+        case 'custom':
+          return ask(
+            '个性化设置',
+            '应用/App.tsx　·　已启用。原型仅演示设置入口，定制 Agent 和源码编辑未接入。',
+            '返回应用页面',
+            () => {},
+          )
+        case 'start':
+          running = true
+          logs.push('管理后台 API 已重新就绪')
+          return render()
+        case 'stop':
+          return ask(
+            '停止管理后台 API？',
+            '原版管理端会断开，运营看板的读取授权将撤销。没有正在运行的关联任务。本机数据将保留。',
+            '确认停止',
+            () => {
+              running = false
+              logs.push('用户已停止服务，已撤销访问')
+              render()
+            },
+          )
+        case 'check':
+          return say('已重新检查示例服务与任务')
+        case 'log':
+          return ask('测试报告导出', '示例记录 · 18 项已导出，耗时 2 秒。', '关闭', () => {})
+        case 'raw':
+          return ask(
+            'STUDIO_HOME.md · 节选',
+            '<pre># 管理端工作台\n\n## 研发进度\nA01　管理端登录\n' +
+              (scene === 'error' ? 'A01' : 'A02') +
+              '　前端授权\nA03　批次归档</pre>',
+            '关闭',
+            () => {},
+          )
+        case 'create':
+          return ask(
+            '创建项目首页',
+            '实际操作将进入 Studio 现有的首页创建流程。此示例不会写入文件。',
+            '关闭',
+            () => {},
+          )
+        case 'refresh':
+          return say(scene === 'error' ? '重复编号 A01 仍需修正' : '已刷新示例项目，未启动服务')
+        case 'sync':
+          return say('示例仓库已同步，未执行 Git 命令')
+        case 'cancel':
+          return $('dialog').close()
+      }
+    })
+    document.addEventListener('change', (e) => {
+      if (e.target.id === 'keep') {
+        keep = e.target.checked
+        render()
+      }
+    })
+    $('#scenario').onchange = reset
+    $('#reset').onclick = reset
+    reset()
+  </script>
+</html>

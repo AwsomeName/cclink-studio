@@ -224,6 +224,8 @@ try {
   await shot(web, 'admin-original')
   await click('后台')
   await hosting.getByText('运行中', { exact: true }).first().waitFor()
+  assert.equal(await hosting.getByText('＋ 添加前端').count(), 0)
+  await click('应用')
   await hosting.getByRole('button', { name: '＋ 添加前端' }).click()
   await hosting.getByLabel('前端名称').fill('运营看板')
   await hosting.getByLabel('设为默认应用').check()
@@ -261,7 +263,7 @@ try {
     const dir = join(project, '应用', '前端')
     const [firstId] = await readdir(dir)
     const original = await readFile(join(dir, firstId, 'App.tsx'), 'utf8')
-    await click('后台')
+    await click('应用')
     await hosting.getByRole('button', { name: '＋ 添加前端' }).click()
     await hosting.getByLabel('前端名称').fill('质量看板')
     await hosting.getByText('创建并预览').click()
@@ -373,7 +375,16 @@ try {
     await until(() => web.isClosed())
   }
   await stop()
-  await start('启动并打开')
+  await hosting.locator('.hosting-managed').getByText('启动服务', { exact: true }).click()
+  await hosting.locator('.hosting-managed').getByText('运行中', { exact: true }).waitFor()
+  assert.equal(
+    s.app
+      .context()
+      .pages()
+      .filter((p) => p.url().startsWith('https://studio-local-')).length,
+    0,
+  )
+  await start('打开原版管理端')
   await web
     .getByText(/Studio 本机联调批次/)
     .first()

@@ -1,3 +1,4 @@
+import { useCustomNavigation } from '../features/personal-app/custom-navigation'
 import { protectManagedDrafts } from '../features/personal-app/protect-managed-drafts'
 import type { Tab } from '../types'
 import { useToastStore } from '../components/common/Toast'
@@ -417,6 +418,33 @@ async function closeOneTab(tabId: string, options: CloseOptions): Promise<boolea
     return closeMediaProjectView(tab)
   }
 
+  if (tab.type === 'workspace-frontend' && tab.frontendId === 'legacy') {
+    const app = useCustomNavigation.getState().current
+    if (
+      app &&
+      tab.workspaceRef?.kind === 'local' &&
+      tab.workspaceRef.path === app.root &&
+      app.state.mode
+    ) {
+      try {
+        const result = await window.cclinkStudio.personalApp.workspace({
+          action: 'checkAppLeave',
+          workspacePath: app.root,
+          instance: app.instance,
+        })
+        if (result.error) useToastStore.getState().show(result.error, 'error')
+        if (
+          result.error ||
+          result.dirty ||
+          useCustomNavigation.getState().current?.instance !== app.instance
+        )
+          return false
+      } catch {
+        useToastStore.getState().show('无法核对应用表单，请稍后再试。', 'error')
+        return false
+      }
+    }
+  }
   if (tab.type === 'browser') {
     try {
       await protectManagedDrafts([tab])

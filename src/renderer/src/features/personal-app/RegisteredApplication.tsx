@@ -4,9 +4,8 @@ import { isRegisteredSite, type RegisteredApplication } from '@shared/registered
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
-import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
+import { openHosting } from './hosting-navigation'
 import { openWebAccountDraftTab } from '../web-resources/open-default-browser-tab'
-import { useCustomNavigation } from './custom-navigation'
 import { IconCube } from '../../components/common/Icons'
 import './registered-application.css'
 
@@ -14,7 +13,6 @@ type Site = {
   root: string
   generation: number
   application: RegisteredApplication
-  page: 'home' | 'review' | 'custom'
   tabId?: string
 }
 const useSite = create<{ site?: Site }>(() => ({}))
@@ -58,7 +56,7 @@ export function useDetectRegisteredSite() {
           )
             return
           useSite.setState({
-            site: application ? { application, root, generation, page: 'home' } : undefined,
+            site: application ? { application, root, generation } : undefined,
           })
         })
         .catch(() => {
@@ -73,11 +71,9 @@ export function useDetectRegisteredSite() {
   }, [root, generation])
 }
 
-export function visitProjectPage(site: Site, page: Site['page']) {
-  if (useCustomNavigation.getState().review?.root === site.root)
-    useCustomNavigation.setState({ review: undefined })
-  const ref = { kind: 'local' as const, path: site.root }
-  if (page === 'review' && site.tabId) {
+export function openRegisteredSite(site: Site) {
+  if (useSite.getState().site !== site) return
+  if (site.tabId) {
     const store = useTabStore.getState()
     const tab = store.tabs.find(
       (t) =>
@@ -94,11 +90,10 @@ export function visitProjectPage(site: Site, page: Site['page']) {
       return
     }
   }
-  useSite.setState({ site: { ...site, page } })
-  showWorkspaceHome(ref)
+  openHosting(site.root, { id: 'registered', name: '连接确认' })
 }
 
-export function ApplicationConfirmation({ site }: { site: Site }) {
+export function ApplicationConfirmation({ site, tabId }: { site: Site; tabId: string }) {
   const [instance] = useState(() => crypto.randomUUID())
   const [verified, setVerified] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -141,11 +136,12 @@ export function ApplicationConfirmation({ site }: { site: Site }) {
       if (reply.stage !== 'connected' || !isRegisteredSite(reply.location)) throw Error()
       const opened = await openWebAccountDraftTab(
         { kind: 'local', path: site.root },
-        { initialUrl: reply.location, title: app.name },
+        { initialUrl: reply.location, title: app.name, sourceTabId: tabId },
       )
       if (!opened.success) throw Error()
       if (useSite.getState().site === site) {
-        useSite.setState({ site: { ...site, page: 'home', tabId: opened.tabId } })
+        useSite.setState({ site: { ...site, tabId: opened.tabId } })
+        useTabStore.getState().closeTab(tabId)
       }
     } catch {
       if (current(epoch)) {
@@ -201,8 +197,14 @@ export function ApplicationConfirmation({ site }: { site: Site }) {
             </p>
           )}
           <div className="registered-actions">
-            <button onClick={() => visitProjectPage(site, 'home')}>
-              {verified ? '暂不连接' : '返回首页'}
+            <button
+              disabled={busy}
+              onClick={() => {
+                openHosting(site.root, 'apps')
+                useTabStore.getState().closeTab(tabId)
+              }}
+            >
+              {verified ? '暂不连接' : '返回应用'}
             </button>
             <button disabled={busy} className="primary" onClick={() => void proceed()}>
               {busy ? '正在核验…' : verified ? '连接并打开' : error ? '重新检查' : '确认并检查'}

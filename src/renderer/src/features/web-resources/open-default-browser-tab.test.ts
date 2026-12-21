@@ -102,6 +102,21 @@ describe('openDefaultBrowserTab', () => {
 })
 
 describe('openWebAccountDraftTab', () => {
+  it('discards a pending application connection when the user returns home', async () => {
+    const cancelDraft = vi.fn().mockResolvedValue({ success: true })
+    Object.assign(window.cclinkStudio.webResources, { cancelDraft })
+    useTabStore.setState({ activeTabId: 'apps' })
+    const pending = openWebAccountDraftTab(workspaceRef, { sourceTabId: 'apps' })
+    useTabStore.setState({ activeTabId: 'home' })
+
+    expect((await pending).success).toBe(false)
+    expect(useTabStore.getState().activeTabId).toBe('home')
+    expect(useTabStore.getState().tabs).toHaveLength(0)
+    expect(cancelDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceRef, draftId: 'ordinary-draft' }),
+    )
+  })
+
   it('uses the same saveable browsing model from the account-management entry', async () => {
     beginDraft.mockResolvedValue({
       success: true,

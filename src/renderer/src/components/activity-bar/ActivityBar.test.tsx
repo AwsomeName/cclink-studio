@@ -122,7 +122,7 @@ describe('ActivityBar', () => {
     }
   })
 
-  it('keeps project modes in the grid when a Git project activates its custom homepage', async () => {
+  it('keeps the project homepage and modes when a custom app is live', async () => {
     const { settingsSnapshot } = useWorkspaceStore.getState()
     const { current } = useCustomNavigation.getState()
     try {
@@ -161,10 +161,10 @@ describe('ActivityBar', () => {
       const labels = () =>
         Array.from(container.querySelectorAll('.activity-grid button'), (b) => b.textContent)
       expect(labels()).toEqual([
+        '首页',
         '应用',
         '后台',
-        '发版测试',
-        '个性化',
+        '进度',
         '交办',
         'Bot',
         '文件',

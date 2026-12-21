@@ -1,4 +1,5 @@
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { openHosting } from '../personal-app/hosting-navigation'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore, type AgentPanelModeSource } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -14,6 +15,16 @@ export function showWorkspaceHome(
     workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !== workspaceRefKey(ref)
   )
     return false
+  const snapshot = useWorkspaceStore.getState().settingsSnapshot
+  if (
+    section === 'personalization' &&
+    ref.kind === 'local' &&
+    snapshot?.workspacePath === ref.path &&
+    snapshot.customSpace
+  ) {
+    openHosting(ref.path, 'apps')
+    return true
+  }
   useUIStore.getState().showPanel('workspace-home')
   if (useUIStore.getState().agentPanelMode === 'center')
     useUIStore.getState().setAgentPanelMode('right', source)

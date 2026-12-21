@@ -16,8 +16,8 @@ import {
 import { CompanyWorkbench } from '../../features/company-workspace/CompanyWorkbench'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { HostingPage, FrontendTab } from '../../features/personal-app/HostingPage'
-import { ProjectAppControls } from '../../features/personal-app/ProjectAppControls'
-import { useCustomNavigation } from '../../features/personal-app/custom-navigation'
+import { isRegisteredSite } from '@shared/registered-application'
+import { legacyApp } from '../../features/personal-app/hosting-navigation'
 import { CustomHome } from '../../features/personal-app/CustomHome'
 import { PersonalAppHome } from '../../features/personal-app/PersonalAppHome'
 import { useSpacePanel } from '../../features/personal-app/SpaceAgentPanel'
@@ -139,21 +139,8 @@ export function WorkbenchContent({
     personal.workspacePath === activeWorkspaceRef.path
       ? personal.workspacePath
       : undefined
-  const review = useCustomNavigation((s) => s.review)
-  const registeredPath = useWorkspaceStore((s) =>
-    s.settingsSnapshot?.customSpace ? s.settingsSnapshot.workspacePath : undefined,
-  )
-  const reviewing =
-    review?.generation === workspaceGeneration &&
-    review.root === (activeWorkspaceRef.kind === 'local' ? activeWorkspaceRef.path : undefined) &&
-    !registeredPath
-  const customPath = reviewing ? review.root : registeredPath
+  const appSettings = useWorkspaceStore((s) => s.settingsSnapshot)
   const site = useRegisteredSite()
-  const showCustom = !site || reviewing || site.page === 'custom'
-  const confirming = site?.page === 'review' && !reviewing
-  const custom = activeWorkspaceRef.kind === 'local' && customPath === activeWorkspaceRef.path
-  const customSettings =
-    activeTab?.type === 'settings' && activeTab.settingsSection === 'personalization'
   const personalSettings =
     spacePath &&
     (groupTabs ?? tabs).find(
@@ -161,6 +148,11 @@ export function WorkbenchContent({
     )
   const homeTab = (groupTabs ?? tabs).find((t) => t.type === 'workspace-home' && !t.hubPath)
   const showHome = !activeTab || (activeTab.type === 'workspace-home' && !activeTab.hubPath)
+  const appTab =
+    activeTab?.type === 'workspace-apps' ||
+    activeTab?.type === 'workspace-services' ||
+    activeTab?.type === 'workspace-frontend' ||
+    (activeTab?.type === 'browser' && isRegisteredSite(activeTab.initialUrl))
   const revision = useSpacePanel((s) => s.revision)
 
   useEffect(() => {
@@ -184,29 +176,19 @@ export function WorkbenchContent({
             <RemoteDesktopTab key={tab.id} tab={tab} active={activeTab?.id === tab.id} />
           ),
         )}
-        {custom && customPath && (homeTab || customSettings || showHome) && (
-          <CustomHome
-            key={customPath + ':' + workspaceGeneration}
-            root={customPath}
-            review={reviewing}
-            settings={customSettings}
-            visible={(showHome && showCustom) || customSettings}
-          />
-        )}
-        {showHome && confirming && site && (
-          <WorkspaceHomeFrame key={workspaceGeneration} visible>
-            <ApplicationConfirmation key={site.application.revision} site={site} />
-          </WorkspaceHomeFrame>
-        )}
-        {(!custom || !showCustom) &&
-          !confirming &&
-          (showHome ||
-            (spacePath && homeTab && tabs.some((t) => t.settingsSection === 'personalization'))) &&
+        {(showHome ||
+          (homeTab && !spacePath && appTab && activeWorkspaceRef.kind === 'local') ||
+          (spacePath && homeTab && tabs.some((t) => t.settingsSection === 'personalization'))) &&
           activeWorkspaceRef.kind !== 'global' && (
             <WorkspaceHomeFrame key={workspaceGeneration} visible={showHome}>
-              {showHome && !site && <ProjectAppControls />}
               <WorkspaceHome key={(homeTab?.id ?? '') + (spacePath ? revision : '')} />
             </WorkspaceHomeFrame>
+          )}
+        {!spacePath &&
+          activeTab?.type === 'settings' &&
+          activeTab.settingsSection === 'personalization' &&
+          activeWorkspaceRef.kind === 'local' && (
+            <HostingPage root={activeWorkspaceRef.path} services={false} />
           )}
         {personalSettings && spacePath && (
           <div
@@ -227,14 +209,39 @@ export function WorkbenchContent({
             tab.frontendId &&
             tab.workspaceRef?.kind === 'local' &&
             tab.workspaceRef.path === activeWorkspaceRef.path ? (
-              <FrontendTab
-                key={tab.id + ':' + workspaceGeneration}
-                root={activeWorkspaceRef.path}
-                tabId={tab.id}
-                frontendId={tab.frontendId}
-                title={tab.title}
-                visible={activeTab?.id === tab.id}
-              />
+              tab.frontendId === legacyApp.id ? (
+                appSettings?.workspacePath === activeWorkspaceRef.path ? (
+                  <CustomHome
+                    key={tab.id + ':' + workspaceGeneration}
+                    root={activeWorkspaceRef.path}
+                    tabId={tab.id}
+                    review={!appSettings.customSpace}
+                    visible={activeTab?.id === tab.id}
+                  />
+                ) : (
+                  activeTab?.id === tab.id && <p role="status">正在核对应用登记…</p>
+                )
+              ) : tab.frontendId === 'registered' ? (
+                activeTab?.id === tab.id &&
+                (site ? (
+                  <ApplicationConfirmation
+                    key={site.application.revision}
+                    site={site}
+                    tabId={tab.id}
+                  />
+                ) : (
+                  <p role="alert">未找到本机登记，请返回应用重新检查。</p>
+                ))
+              ) : (
+                <FrontendTab
+                  key={tab.id + ':' + workspaceGeneration}
+                  root={activeWorkspaceRef.path}
+                  tabId={tab.id}
+                  frontendId={tab.frontendId}
+                  title={tab.title}
+                  visible={activeTab?.id === tab.id}
+                />
+              )
             ) : null,
           )}
         {activeWorkspaceRef.kind === 'local' &&

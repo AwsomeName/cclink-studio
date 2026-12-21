@@ -161,7 +161,7 @@ export class CustomRuntime {
       project: m.choice.project,
       enabled: m.choice.enabled,
       dirty: m.view?.dirty,
-      ...(m.view?.failed ? { error: '页面运行失败，请修复源码或切回基础首页' } : {}),
+      ...(m.view?.failed ? { error: '页面运行失败，请修复源码或停用应用' } : {}),
     }
   }
   async handle(input: CustomRequest): Promise<CustomStatus> {
@@ -487,6 +487,7 @@ export class CustomRuntime {
     }
     const m = this.active
     if (!m || m.instance !== instance || !this.valid(m)) throw new ProjectProblem('工作空间已切换')
+    if (action === 'checkAppLeave') return { dirty: !(await this.canLeave(m)) }
     if ('serviceHash' in input) return this.service(m, input)
     if (action === 'route') {
       const c = m.view?.options.custom

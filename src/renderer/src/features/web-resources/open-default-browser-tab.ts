@@ -26,6 +26,8 @@ export interface OpenDefaultBrowserTabOptions {
   newTabId?: string
   reuseSiteLogin?: boolean
   blankTabId?: string
+  /** 仅在用户仍停留在发起连接的标签时打开应用。 */
+  sourceTabId?: string | null
 }
 
 type DraftAllocation = { binding: { browserProfile: string; draftId: string } } | { error: string }
@@ -124,7 +126,8 @@ async function openBrowserTab(
   const scope = useTabStore.getState().tabScope
   const current = () =>
     workspaceRefKey(currentTabWorkspace()) === workspaceRefKey(workspaceRef) &&
-    useTabStore.getState().tabScope === scope
+    useTabStore.getState().tabScope === scope &&
+    (options.sourceTabId === undefined || useTabStore.getState().activeTabId === options.sourceTabId)
   const stale = { tabId: '', saveable: false, error: '来源项目已切换' }
   if (!current()) return stale
   const initialUrl = options.initialUrl ?? EMPTY_BROWSER_TAB_URL

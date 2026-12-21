@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { act, createElement } from 'react'
+import React, { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { localWorkspaceRef } from '@shared/workspace-ref'
 import { ActivityBar } from '../../components/activity-bar/ActivityBar'
 import { useTabStore } from '../../stores/tab-store'
@@ -14,6 +14,14 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
   let root: Root | null = null
 
   beforeEach(() => {
+    vi.stubGlobal('React', React)
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    )
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     ;(window as unknown as { cclinkStudio: unknown }).cclinkStudio = {
       ownerPreferences: {
@@ -46,6 +54,7 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
       })
       root = null
     }
+    vi.unstubAllGlobals()
     container?.remove()
     container = null
   })
@@ -109,7 +118,19 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
 
     expect(getFeatureLabels().slice(0, 3)).toEqual(['今天', '主页', '日记'])
 
-    expect(getFeatureLabels().slice(12)).toEqual(['同步', '交办', 'Bot', '浏览器', '个性化'])
+    expect(getFeatureLabels().slice(12)).toEqual([
+      '同步',
+      '交办',
+      'Bot',
+      '浏览器',
+      '个性化',
+      '写作',
+      '文章发布',
+      '视频创作',
+      '结构设计',
+      '模式',
+      '更多',
+    ])
 
     await act(async () => {
       useDiaryNavigation.getState().setPage('日记')

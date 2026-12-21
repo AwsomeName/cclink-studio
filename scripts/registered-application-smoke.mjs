@@ -20,9 +20,11 @@ import { once } from 'node:events'
 import assert from 'node:assert/strict'
 import { makeHome } from './diary-acceptance-lib.mjs'
 
+// --navigation uses an isolated local HTML page to check tab ownership without a business login.
+const navigationOnly = process.argv.includes('--navigation')
 const fixture = process.env.LOCAL_APP_FIXTURE
 assert(
-  fixture && process.platform === 'darwin',
+  (navigationOnly || fixture) && process.platform === 'darwin',
   'Set LOCAL_APP_FIXTURE to a prepared local checkout on macOS',
 )
 const root = await realpath(await mkdtemp(join(tmpdir(), 'registered-app-')))
@@ -51,7 +53,7 @@ const hash = async (file) =>
   createHash('sha256')
     .update(await readFile(join(checkout, file)))
     .digest('hex')
-try {
+async function run() {
   const build = resolve(process.env.DIARY_BUILD || 'out')
   await cp(build, join(root, 'out'), { recursive: true, dereference: true })
   await symlink(resolve('node_modules'), join(root, 'node_modules'), 'dir')
@@ -64,17 +66,35 @@ try {
     git(folder, 'add', 'STUDIO_HOME.md')
     git(folder, 'commit', '-qm', 'test')
   }
-  for (const file of [
-    'server.js',
-    'db.js',
-    'package.json',
-    'frontend/dist',
-    'services',
-    'routes',
-  ]) {
-    await cp(join(fixture, file), join(checkout, file), { recursive: true })
+  if (navigationOnly) {
+    await mkdir(join(checkout, 'frontend/dist'), { recursive: true })
+    await writeFile(
+      join(checkout, 'frontend/dist/index.html'),
+      '<!doctype html><meta charset="utf-8"><h1>Local frontend</h1>',
+    )
+    await writeFile(
+      join(checkout, 'server.js'),
+      `
+      const html = require('node:fs').readFileSync('frontend/dist/index.html')
+      require('node:http').createServer((req,res) => {
+        res.setHeader('Content-Type','text/html; charset=utf-8')
+        res.end(html)
+      }).listen(Number(process.env.PORT),'127.0.0.1',()=>console.log('127.0.0.1:'+process.env.PORT))
+    `,
+    )
+  } else {
+    for (const file of [
+      'server.js',
+      'db.js',
+      'package.json',
+      'frontend/dist',
+      'services',
+      'routes',
+    ]) {
+      await cp(join(fixture, file), join(checkout, file), { recursive: true })
+    }
+    await symlink(join(fixture, 'node_modules'), join(checkout, 'node_modules'), 'dir')
   }
-  await symlink(join(fixture, 'node_modules'), join(checkout, 'node_modules'), 'dir')
   const probe = createServer()
   probe.listen(0, '127.0.0.1')
   await once(probe, 'listening')
@@ -105,7 +125,10 @@ try {
       reject(Error('Fixture stopped'))
     })
   })
-  studio = await makeHome(root, 'home', { launchTimeout: 120000 })
+  studio = await makeHome(root, 'home', {
+    launchTimeout: 120000,
+    browserAutomationMode: 'legacy-cdp',
+  })
   const jobs = join(studio.home, 'Library', 'LaunchAgents')
   await mkdir(jobs, { recursive: true })
   await writeFile(
@@ -169,7 +192,7 @@ try {
     await page
       .locator('.hosting-page article')
       .filter({ hasText: '本机管理后台' })
-      .getByRole('button', { name: '打开', exact: true })
+      .getByRole('button', { name: /^(打开|返回应用)$/ })
       .click()
   }
   await click('后台')
@@ -177,7 +200,7 @@ try {
   assert.equal(await page.locator('.hosting-page').getByText('停止', { exact: true }).count(), 0)
   await openRegistered()
   console.log('Registered application visible')
-  await click('返回首页')
+  await click('返回应用')
   await openRegistered()
   await click('确认并检查')
   await page.waitForSelector('.registered-ready,.registered-application [role=alert]')
@@ -200,6 +223,32 @@ try {
         .find((p) => p.url().startsWith('https://studio-local-'))),
   )
   web.setDefaultTimeout(25000)
+  if (navigationOnly) {
+    await web.getByText('Local frontend').waitFor()
+    await page.locator('.activity-grid [aria-label="项目首页"]').click()
+    await page.locator('.workspace-home-frame').waitFor()
+    assert.equal(await page.locator('.registered-application').count(), 0)
+    await openRegistered()
+    await page.locator('.hosting-page').waitFor({ state: 'hidden' })
+    assert.equal(
+      studio.app
+        .context()
+        .pages()
+        .filter((p) => p.url().startsWith('https://studio-local-')).length,
+      1,
+    )
+    await click('后台')
+    await page
+      .locator('.hosting-page')
+      .getByText(/系统管理 · 仅连接/)
+      .waitFor()
+    assert.doesNotMatch(
+      await page.locator('.hosting-page').innerText(),
+      /添加前端|停止管理端|启动服务/,
+    )
+    console.log('PASS original frontend, tab reuse, project home and connection-only service')
+    return
+  }
   await web.locator('input[type=password]').waitFor()
   await web.locator('#operator').fill('demo')
   await web.locator('input[type=password]').fill(password)
@@ -273,6 +322,9 @@ try {
     1,
   )
   await click('后台')
+  await hosting.getByText('后台服务', { exact: true }).waitFor()
+  assert.equal(await hosting.getByText('＋ 添加前端').count(), 0)
+  await click('应用')
   await hosting.getByRole('button', { name: '＋ 添加前端' }).click()
   await hosting.getByLabel('前端名称').fill('版本看板')
   await hosting.getByText('创建并预览').click()
@@ -336,7 +388,7 @@ try {
   await hosting.getByText('暂无可用的托管服务。').waitFor()
   assert.doesNotMatch(await hosting.innerText(), /本机管理后台|运营看板|版本看板/)
   await click('应用')
-  await hosting.getByText(/还没有前端/).waitFor()
+  await hosting.getByText(/还没有自定义前端/).waitFor()
   assert.doesNotMatch(await hosting.innerText(), /本机管理后台|运营看板|版本看板/)
   await waitFor(
     () =>
@@ -346,6 +398,9 @@ try {
         .some((p) => p.url().startsWith('studio-personal://')),
   )
   console.log('PASS second project has independent catalog and no stale views')
+}
+try {
+  await run()
 } catch (e) {
   if (studio?.page)
     console.log(

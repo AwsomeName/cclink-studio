@@ -128,19 +128,23 @@ try {
   if (real) {
     const input = page.getByLabel('空间定制需求')
     await input.fill(
-      '请新增学生页，左侧导航显示“学生”，学生页标题为“学生”，列出三名学生；首页标题保留“研究组”，下方显示“学生总数 3”和“课题总数 2”两个并排的统计卡片，深色背景搭配蓝色和绿色数字，用示例数据。只修改 App.tsx，不申请资料。',
+      '请新增学生页，应用内导航显示“学生”，学生页标题为“学生”，列出三名学生；首页标题保留“研究组”，下方显示“学生总数 3”和“课题总数 2”两个并排的统计卡片，深色背景搭配蓝色和绿色数字，用示例数据。只修改 App.tsx，不申请资料。',
     )
     await page.locator('.space-agent button[type=submit]').click()
     await page.locator('.space-agent code').first().waitFor({ timeout: 245000 })
     await until(body, '学生总数')
     await click('学生')
     await until(body, '学生')
-    await page.locator('.activity-grid .active').filter({ hasText: '学生' }).first().waitFor()
+    await page
+      .locator('.custom-app-pages [aria-pressed=true]')
+      .filter({ hasText: '学生' })
+      .first()
+      .waitFor()
     await until("document.querySelector('h1')?.innerText==='研究组'?'首页':'学生页'", '学生页')
     if (process.env.CUSTOM_SHOT)
       await capture(join(process.env.CUSTOM_SHOT, '..', 'custom-students.png'))
     await page
-      .locator('.activity-grid')
+      .locator('.custom-app-pages')
       .getByRole('button', { name: '首页', exact: true })
       .first()
       .click()
@@ -197,13 +201,22 @@ try {
   await create('实验室')
   assert(!(await guest(body)).includes('资料更新'))
   await page.locator('.project-strip-list button').filter({ hasText: '研究组' }).first().click()
+  const apps = () => page.locator('.activity-grid [aria-label="应用"]').click()
+  const oldApp = (name) =>
+    page
+      .locator('.hosting-page article')
+      .filter({ hasText: '项目自定义应用' })
+      .getByRole('button', { name, exact: true })
+      .click()
+  await apps()
+  await oldApp('打开')
   await until(body, '资料更新')
-  await click('个性化')
-  await click('切回基础首页')
-  await click('返回空间首页')
-  await page.getByText('当前使用基础首页', { exact: false }).waitFor()
+  await click('个性化设置')
+  page.once('dialog', (d) => d.accept())
+  await click('停用项目应用')
+  await page.locator('.hosting-page').waitFor()
   assert((await readFile(file, 'utf8')).includes('组会'))
-  await click('预览修改')
+  await oldApp('预览')
   await until(body, '示例资料')
   await click('授权并启用')
   await until(body, '资料更新')
@@ -211,7 +224,7 @@ try {
   const fixture = join(root, 'fixtures', 'team.git')
   await mkdir(join(fixture, '应用'), { recursive: true })
   git(fixture, 'init', '--initial-branch=main')
-  // Enough business pages to push the active mode below the fold at three columns.
+  // Business pages must remain accessible without displacing the project grid.
   const pages = Array.from({ length: 24 }, (_, i) => ({
     id: 'custom:page-' + i,
     label: '页面' + i,
@@ -244,11 +257,14 @@ try {
   await download('team')
   await until(body, '来自仓库')
   const imported = join(space, '..', 'team')
+  await writeFile(
+    join(imported, 'STUDIO_HOME.md'),
+    '---\nschema: studio-home/v2\nproject: team\nupdated: 2026-12-21\n---\n# 研究组项目主页\n\n旧空间的项目说明。\n',
+  )
   assert.equal(git(imported, 'rev-parse', 'HEAD'), git(fixture, 'rev-parse', 'HEAD'))
   assert.equal(git(imported, 'config', 'remote.origin.url'), 'https://fixture.invalid/team.git')
   await click('暂不启用')
-  await page.getByText('当前使用基础首页', { exact: false }).waitFor()
-  await click('预览修改')
+  await oldApp('预览')
   await until(body, '来自仓库')
   git(imported, 'switch', '-c', 'second')
   await click('确认启用此版本')
@@ -260,7 +276,10 @@ try {
   console.log('PASS real Git clone, history, import approval, branch change invalidates preview')
   const grid = page.locator('.activity-bar .project-grid')
   const entry = (name) => grid.getByRole('button', { name, exact: true })
-  await entry('发版测试').waitFor()
+  const appPages = page.locator('.custom-app-pages')
+  await appPages.getByText('发版测试').waitFor()
+  assert.equal(await entry('发版测试').count(), 0)
+  assert.equal(await appPages.locator('button[aria-pressed]').count(), 25)
   assert.deepEqual(await grid.locator('.project-mode-button').allInnerTexts(), [
     '写作',
     '文章发布',
@@ -295,8 +314,7 @@ try {
       const rect = tile?.getBoundingClientRect()
       return rect && rect.top >= bar.top && rect.bottom <= bar.bottom
     })
-    if (width === 160)
-      assert(await page.locator('.activity-bar').evaluate((bar) => bar.scrollTop > 0))
+
     assert(
       await grid
         .locator('.project-mode-button .activity-bar-label')
@@ -318,15 +336,53 @@ try {
   await popup.getByRole('button', { name: '全部显示' }).click()
   await page.keyboard.press('Escape')
   await entry('写作').click()
-  await entry('发版测试').click()
+  await apps()
+  await oldApp('打开')
+  await appPages.getByText('发版测试').click()
   await until(body, '来自仓库')
   console.log('PASS Git workspace keeps custom navigation and configurable project modes')
+  const home = () => page.locator('.activity-grid [aria-label="项目首页"]').click()
+  const hosting = page.locator('.hosting-page')
+  const heading = page.locator('.ph-host').getByText('研究组项目主页', { exact: true }).first()
+  await home()
+  await heading.waitFor()
+  assert.equal(await page.locator('.custom-home').count(), 0)
+  await page.locator('.ph-nav').getByText('研发进度').click()
+  await apps()
+  await hosting
+    .locator('article')
+    .filter({ hasText: '项目自定义应用' })
+    .getByText('设为默认')
+    .click()
+  await hosting.getByText('取消默认').waitFor()
+  await home()
+  await page
+    .locator('.ph-nav button[aria-pressed="true"]')
+    .filter({ hasText: '研发进度' })
+    .waitFor()
+  await click('打开应用')
+  await appPages.waitFor()
+  assert.equal(await page.locator('.tab-title').filter({ hasText: '项目自定义应用' }).count(), 1)
+  await click('后台')
+  await hosting.getByText('后台服务', { exact: true }).waitFor()
+  assert.doesNotMatch(await hosting.innerText(), /添加前端|项目自定义应用|自定义前端/)
+  await apps()
+  await hosting.getByText('＋ 添加前端').click()
+  await hosting.getByLabel('前端名称').fill('研究看板')
+  await hosting.getByText('创建并预览').click()
+  await page.locator('.hosting-preview').getByText('研究看板', { exact: true }).waitFor()
+  await home()
+  await heading.waitFor()
+  console.log(
+    'PASS legacy v2 home, progress selection, independent frontend tabs, default shortcut and isolated backend',
+  )
+
   git(join(root, 'fixtures'), 'init', '--bare', '--initial-branch=main', 'blank.git')
   await download('blank')
   await page.getByText('空仓库', { exact: false }).first().waitFor()
   await click('添加空白页面模板')
   await page.locator('.space-agent').waitFor()
-  await entry('首页').click()
+  await appPages.getByText('首页', { exact: true }).click()
   await until(body, 'blank')
   console.log('PASS empty Git import, explicit template')
   await writeFile(join(space, '..', 'blank', '应用/App.tsx'), 'export default function App( {')

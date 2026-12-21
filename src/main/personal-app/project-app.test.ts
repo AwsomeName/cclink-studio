@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
+import { ManagedSite } from './managed-site'
 import { FrontendRuntime } from './frontend-runtime'
 import { frontendSchema } from '../../shared/ipc/personal-app-contract'
 import { AppChoice } from './personal-project'
@@ -268,3 +269,88 @@ it.skipIf(process.platform !== 'darwin')(
   },
   30000,
 )
+
+it('starts a verified service without issuing a browser location and reuses it on explicit open', async () => {
+  const runtime = new FrontendRuntime(
+    { isDestroyed: () => false } as never,
+    spaces,
+    {} as never,
+    {} as CustomHost,
+    () => {
+      throw Error('unexpected view')
+    },
+  )
+  const revision = 'a'.repeat(64)
+  const request = { workspacePath: root, instance: crypto.randomUUID(), generation: 2, revision }
+  const input = { ...request, action: 'startServiceOnly' } as const
+  const start = vi.spyOn(ManagedSite.prototype, 'start').mockResolvedValue(undefined)
+  const check = vi.spyOn(ManagedSite.prototype, 'check').mockResolvedValue(undefined)
+  const ready = vi.spyOn(ManagedSite.prototype, 'ready', 'get').mockReturnValue(true)
+  const connect = vi.spyOn(ManagedSite.prototype, 'connect').mockReturnValue('fixture')
+  Object.assign(runtime, {
+    site: async () => ({
+      revision,
+      id: 'id',
+      root,
+      home: dir,
+      cached: true,
+      signed: {
+        declaration: { release: 'managed-local-v1.0.0', name: 'demo', publisher: 'example/demo' },
+        bytes: 42,
+      },
+    }),
+  })
+  try {
+    expect(frontendSchema.safeParse(input).success).toBe(true)
+    expect(frontendSchema.safeParse({ ...input, revision: undefined }).success).toBe(false)
+    expect((await runtime.handle({ ...input, generation: 1 })).error).toBeTruthy()
+    expect((await runtime.handle({ ...input, revision: 'b'.repeat(64) })).error).toBeTruthy()
+    expect(start).not.toHaveBeenCalled()
+    expect(await runtime.handle(input)).toEqual({})
+    expect(check).toHaveBeenCalledTimes(1)
+    expect(connect).not.toHaveBeenCalled()
+    expect(await runtime.handle({ ...request, action: 'startSite' })).toEqual({
+      location: 'fixture',
+    })
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(connect).toHaveBeenCalledTimes(1)
+    const catalog = await runtime.handle({
+      workspacePath: root,
+      instance: crypto.randomUUID(),
+      action: 'list',
+    })
+    expect(catalog.managed?.events).toEqual([
+      { at: expect.any(Number), message: '启动完成，已核验服务就绪' },
+    ])
+    expect(connect).toHaveBeenCalledTimes(1)
+  } finally {
+    for (const spy of [start, check, ready, connect]) spy.mockRestore()
+  }
+})
+
+it('does not treat legacy registration, damaged metadata or another identity as enablement', async () => {
+  const runtime = new FrontendRuntime(
+    { isDestroyed: () => false } as never,
+    spaces,
+    {} as never,
+    {} as CustomHost,
+    () => {
+      throw Error('unexpected view')
+    },
+  )
+  await mkdir(join(root, '应用'))
+  await writeFile(join(root, '应用', 'App.tsx'), 'test')
+  const list = () =>
+    runtime.handle({ workspacePath: root, instance: crypto.randomUUID(), action: 'list' })
+  for (const saved of ['{', '{"id":"id","enabled":false}', '{"id":"other","enabled":true}']) {
+    await spaces.customChoices.set(root, saved)
+    expect(await list()).toMatchObject({
+      legacy: true,
+      legacyEnabled: false,
+      checklistDeclared: false,
+    })
+  }
+  await spaces.customChoices.set(root, '{"id":"id","enabled":true}')
+  await writeFile(join(root, 'studio.space.json'), '{}')
+  expect(await list()).toMatchObject({ legacy: true, legacyEnabled: true, checklistDeclared: true })
+})

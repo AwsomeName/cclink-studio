@@ -123,6 +123,18 @@ export class FrontendRuntime {
   // The signed managed-local profile is the only resident service in v2.
   private sites = new Map<string, { server: ManagedSite; keepAlive: boolean }>()
   private closing = new Map<string, Promise<void>>()
+  // Diagnostics only. Readiness and access always come from the verified live instance.
+  private serviceEvents: {
+    root: string
+    id: string
+    revision: string
+    at: number
+    message: string
+  }[] = []
+  private recordService(root: string, id: string, revision: string, message: string) {
+    this.serviceEvents.unshift({ root, id, revision, at: Date.now(), message })
+    if (this.serviceEvents.length > 60) this.serviceEvents.pop()
+  }
   private get server() {
     const root = this.spaces.getActiveLocalWorkspace().workspacePath
     return root ? this.sites.get(root)?.server : undefined
@@ -244,6 +256,7 @@ export class FrontendRuntime {
   }
   leave(previous: string | null, closed: boolean) {
     this.epoch++
+    if (closed) this.serviceEvents = this.serviceEvents.filter((e) => e.root !== previous)
     if (previous) this.tasks.leave(previous, closed ? 'close' : 'switch')
     for (const m of this.mounts.values()) this.release(m)
     if (!previous) return
@@ -367,7 +380,11 @@ export class FrontendRuntime {
         await ensure()
         return { tasks }
       }
-      if (input.action === 'startSite' || input.action === 'stopSite') {
+      if (
+        input.action === 'startSite' ||
+        input.action === 'startServiceOnly' ||
+        input.action === 'stopSite'
+      ) {
         const id = await verify()
         if (input.action === 'stopSite') {
           const server = this.server
@@ -380,6 +397,7 @@ export class FrontendRuntime {
           await this.checkLeave()
           if ((await verify()) !== id || this.server !== server) throw changed()
           await server.stop()
+          this.recordService(root, id, input.revision, '已停止服务并撤销关联访问')
           return {}
         }
         const site = await this.site(root, id)
@@ -394,6 +412,7 @@ export class FrontendRuntime {
           (server.site.id !== id || server.site.revision !== input.revision || !server.ready)
         )
           throw new ProjectProblem('请先停止旧实例或等待本次启动完成')
+        const starting = !server
         if (!server) {
           const created: ManagedSite = new ManagedSite(
             site,
@@ -421,11 +440,17 @@ export class FrontendRuntime {
           )
           server = created
           this.sites.set(root, { server, keepAlive })
-          await server.start()
+          try {
+            await server.start()
+          } catch (error) {
+            this.recordService(root, id, site.revision, '服务启动失败')
+            throw error
+          }
         }
         await server.check()
         if ((await verify()) !== id || this.server !== server) throw changed()
-        return { location: server.connect() }
+        if (starting) this.recordService(root, id, site.revision, '启动完成，已核验服务就绪')
+        return input.action === 'startServiceOnly' ? {} : { location: server.connect() }
       }
       if (!('frontendId' in input)) {
         const job = this.queue.then(async () => {
@@ -462,6 +487,10 @@ export class FrontendRuntime {
               if (server?.ready) await server.check()
               managed = {
                 version: signed.declaration.release.slice('managed-local-v'.length),
+                events: this.serviceEvents
+                  .filter((e) => e.root === root && e.id === identity && e.revision === revision)
+                  .slice(0, 10)
+                  .map(({ at, message }) => ({ at, message })),
                 dependents: [
                   ...new Set(
                     [...this.mounts.values()]
@@ -541,8 +570,32 @@ export class FrontendRuntime {
           }
           const app = await directory(root, '应用')
           const legacy = !!app && (await readdir(app)).includes('App.tsx')
+          let legacyEnabled = false
+          if (legacy) {
+            const saved = await this.spaces.customChoices.read(root)
+            if (saved) {
+              try {
+                const choice = JSON.parse(saved)
+                legacyEnabled = choice?.id === identity && choice.enabled === true
+              } catch {
+                // Invalid local choices cannot enable a page or hide unrelated services.
+              }
+            }
+          }
+          const checklistDeclared = legacy && (await readdir(root)).includes('studio.space.json')
           await verify()
-          return { frontends, created, git, legacy, pinned, invalid, managed, siteError }
+          return {
+            frontends,
+            created,
+            git,
+            legacy,
+            legacyEnabled,
+            checklistDeclared,
+            pinned,
+            invalid,
+            managed,
+            siteError,
+          }
         })
         this.queue = job.then(
           () => {},

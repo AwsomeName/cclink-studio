@@ -21,3 +21,5 @@ export function openHosting(root: string, target: 'apps' | 'services' | Workspac
     icon: target === 'services' ? '▤' : '◫',
   })
 }
+
+export const legacyApp = { id: 'legacy', name: '项目自定义应用' } as const

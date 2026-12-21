@@ -8,7 +8,7 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { projectRequest } from './ProjectAppControls'
 import { useFsStore } from '../../stores/fs-store'
 import { WorkspaceHomeToolbar } from '../workspace-open/WorkspaceHomeToolbar'
-import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
+import { legacyApp, openHosting } from './hosting-navigation'
 import './custom-space.css'
 
 type Action = Exclude<
@@ -23,13 +23,13 @@ type Action = Exclude<
 >
 export function CustomHome({
   root,
-  settings,
+  tabId,
   visible,
   review = false,
 }: {
   review?: boolean
   root: string
-  settings: boolean
+  tabId: string
   visible: boolean
 }) {
   const generation = useWorkspaceStore((s) => s.generation)
@@ -41,14 +41,21 @@ export function CustomHome({
   const [starting, start] = useState(false)
   const [busy, wait] = useState(false)
   const ref = { kind: 'local' as const, path: root }
-  const home = () => showWorkspaceHome(ref)
+  const [settings, setSettings] = useState(false)
+  const show = useCallback(() => {
+    setSettings(false)
+    openHosting(root, legacyApp)
+  }, [root])
+  const leave = useCallback(() => {
+    if (useTabStore.getState().activeTabId === tabId) openHosting(root, 'apps')
+    useTabStore.getState().closeTab(tabId)
+  }, [root, tabId])
   const run = useCallback(
     async (action: Action, page?: string) => {
       if (
         (action === 'default' || action === 'revoke') &&
-        latest.current.project &&
         !window.confirm(
-          '停用项目应用？将恢复普通项目首页、停止托管后台并撤销访问。保留文件、资料、Git 历史和源码保护。',
+          '停用项目应用？将停止此应用的独立清单服务并撤销访问。保留文件、资料、Git 历史和源码保护。',
         )
       )
         return
@@ -56,7 +63,6 @@ export function CustomHome({
       if (action === 'startService') start(true)
       if (action !== 'check') wait(true)
       const api = window.cclinkStudio.personalApp
-      const show = () => showWorkspaceHome({ kind: 'local', path: root })
       try {
         const request: CustomRequest =
           action === 'route'
@@ -74,39 +80,42 @@ export function CustomHome({
               : action === 'apply'
                 ? { ...binding, action, digest: latest.current.digest! }
                 : { ...binding, action }
-        const next = await api.workspace(request)
+        let next = await api.workspace(request)
+        if (now !== epoch.current) return
+        // Opening an unapproved version shows the isolated preview, never a blank home.
+        if (action === 'open' && next.mode === 'default' && next.exists && next.git && !next.error)
+          next = await api.workspace({ ...binding, action: 'preview' })
         if (now !== epoch.current) return
         latest.current = next
         set(next)
-        if (next.project) {
-          if (
-            (action === 'apply' || action === 'startService') &&
-            next.enabled &&
-            next.mode === 'live'
-          ) {
-            await useWorkspaceStore.getState().refreshSettings()
-            if (now !== epoch.current) return
-            useCustomNavigation.setState({ review: undefined })
-          }
-          if (
-            !next.error &&
-            !next.enabled &&
-            next.mode === 'default' &&
-            (action === 'default' || action === 'revoke' || action === 'cancel')
-          ) {
-            hideCustomizer(binding.instance)
+        if (
+          !next.error &&
+          next.mode === 'default' &&
+          !next.enabled &&
+          (action === 'default' || action === 'revoke' || action === 'cancel')
+        ) {
+          hideCustomizer(binding.instance)
+          if (next.project) {
             if (action === 'cancel') await projectRequest(root, 'projectDismiss').catch(() => {})
             if (now !== epoch.current) return
-            show()
-            useCustomNavigation.setState({ review: undefined })
             await useWorkspaceStore.getState().refreshSettings()
-            return
           }
+          if (now === epoch.current) leave()
+          return
+        }
+        if (
+          next.project &&
+          (action === 'apply' || action === 'startService') &&
+          next.enabled &&
+          next.mode === 'live'
+        ) {
+          await useWorkspaceStore.getState().refreshSettings()
+          if (now !== epoch.current) return
         }
         if (action === 'seed') void useFsStore.getState().refreshWorkspace()
         if (action === 'default' || action === 'revoke' || !next.git)
           hideCustomizer(binding.instance)
-        if ((action === 'preview' || action === 'grantService') && !next.error) show()
+        if ((action === 'preview' || action === 'grantService') && !next.error) setSettings(false)
         const fresh = action === 'open' && useCustomNavigation.getState().first === root
         if (fresh) useCustomNavigation.setState({ first: undefined })
         if (
@@ -118,8 +127,9 @@ export function CustomHome({
             const allowed = await api.workspace({ ...binding, action: 'enableEditor' })
             if (now !== epoch.current || allowed.error) return
           }
-          if (action === 'enableEditor') show()
-          showCustomizer({ ...binding, custom: true, preview: show })
+          if (action === 'enableEditor') setSettings(false)
+          if (useTabStore.getState().activeTabId === tabId)
+            showCustomizer({ ...binding, custom: true, preview: show })
         }
       } catch {
         if (now === epoch.current) set({ ...latest.current, error: '空间暂不可用，请重新打开。' })
@@ -130,11 +140,18 @@ export function CustomHome({
         }
       }
     },
-    [binding, root],
+    [binding, root, leave, show, tabId],
   )
+  const started = useRef(false)
   useEffect(() => {
-    void run(initialAction)
+    if (visible && !started.current) {
+      started.current = true
+      void run(initialAction)
+    }
+  }, [initialAction, run, visible])
+  useEffect(() => {
     return () => {
+      started.current = false
       epoch.current++
       hideCustomizer(binding.instance)
       if (useCustomNavigation.getState().current?.instance === binding.instance)
@@ -143,7 +160,7 @@ export function CustomHome({
         .workspace({ ...binding, action: 'close' })
         .catch(() => {})
     }
-  }, [binding, root, run, initialAction])
+  }, [binding])
   useEffect(() => {
     if (!starting) return
     let cancelled = false
@@ -167,6 +184,12 @@ export function CustomHome({
     return () => clearTimeout(timer)
   }, [state, busy, run])
   useEffect(() => {
+    if (!state?.mode) return
+    const store = useTabStore.getState()
+    if (!!store.tabs.find((tab) => tab.id === tabId)?.dirty !== !!state.dirty)
+      store.updateTabDirty(tabId, !!state.dirty)
+  }, [tabId, state?.mode, state?.dirty])
+  useEffect(() => {
     if (state)
       useCustomNavigation.setState({
         current: {
@@ -180,12 +203,15 @@ export function CustomHome({
         },
       })
   }, [state, root, run, binding.instance, generation, busy])
+  useEffect(() => {
+    if (!visible) hideCustomizer(binding.instance)
+  }, [visible, binding.instance])
   if (!visible) return null
   if (!state)
     return (
       <div className="personal-app-panel">
         {!settings && <WorkspaceHomeToolbar root={root} busy reread={() => run('refresh')} />}
-        正在打开自定义空间…
+        正在打开项目自定义应用…
       </div>
     )
   const name = root.split('/').at(-1)
@@ -275,7 +301,7 @@ export function CustomHome({
   ) : state.serviceError ? (
     <p role="alert">{state.serviceError}</p>
   ) : null
-  const openSettings = () => showWorkspaceHome(ref, 'user', 'personalization')
+  const openSettings = () => setSettings(true)
   const git = (
     <div className="custom-origin">
       <span>
@@ -297,7 +323,7 @@ export function CustomHome({
   return (
     <section
       className={'personal-app-panel custom-home' + (settings ? ' space-settings' : '')}
-      aria-label={settings ? '个性化设置' : '自定义空间'}
+      aria-label={settings ? '个性化设置' : '项目自定义应用'}
     >
       {!settings && (
         <WorkspaceHomeToolbar
@@ -354,18 +380,29 @@ export function CustomHome({
                     复制远端地址
                   </button>
                 )}
-                {state.project && action('停用项目应用', 'default')}
-                <button onClick={openSettings}>{state.project ? '管理应用' : '个性化设置'}</button>
+                {action('停用项目应用', 'default')}
+                <button onClick={openSettings}>个性化设置</button>
               </>
             )
           }
         />
       )}
       {state.error && <div role="alert">{state.error}</div>}
-      {review && state.mode !== 'preview' && state.mode !== 'live' && (
-        <button onClick={() => useCustomNavigation.setState({ review: undefined })}>
-          返回普通项目
-        </button>
+      {!settings && state.mode === 'live' && (
+        <div className="custom-app-pages" role="group" aria-label="应用内导航">
+          {state.layout?.pages.map((page) => (
+            <button
+              key={page.id}
+              aria-pressed={state.page === page.id}
+              disabled={busy}
+              onClick={() => void run('route', page.id)}
+            >
+              {page.label}
+            </button>
+          ))}
+          <button onClick={openSettings}>个性化设置</button>
+          <button onClick={() => openHosting(root, 'apps')}>返回应用</button>
+        </div>
       )}
       {settings ? (
         <>
@@ -374,13 +411,13 @@ export function CustomHome({
           {git}
           <div className="space-row">
             <div>
-              <strong>{state.enabled ? '使用我的 Git 代码' : '使用基础首页'}</strong>
+              <strong>{state.enabled ? '使用我的 Git 代码' : '尚未启用应用'}</strong>
               <p>切换会保留文件、资料和 Git 历史。</p>
             </div>
             {state.enabled
-              ? action(state.project ? '停用项目应用' : '切回基础首页', 'default')
+              ? action('停用项目应用', 'default')
               : state.exists
-                ? action('启用自定义首页', 'preview', true)
+                ? action('预览自定义应用', 'preview', true)
                 : action('添加空白页面模板', 'seed', true, !state.git || !!state.error)}
           </div>
           <div className="space-row">
@@ -419,7 +456,7 @@ export function CustomHome({
               {state.enabled && action('撤销授权并停用', 'revoke')}
             </div>
           )}
-          <button onClick={home}>返回空间首页</button>
+          <button onClick={show}>返回应用页面</button>
         </>
       ) : (
         <>
@@ -471,7 +508,7 @@ export function CustomHome({
               {git}
               <p>
                 {state.exists
-                  ? '当前使用基础首页，文件和资料已保留。'
+                  ? '请核对当前版本，预览后再启用应用。'
                   : state.error
                     ? '请核对目录和源码。'
                     : '仓库暂无空间应用。添加模板会保留原有文件与提交历史。'}
@@ -483,6 +520,7 @@ export function CustomHome({
                     : !state.project && !state.error && action('添加空白页面模板', 'seed', true))}
                 {state.project && state.enabled && action('停用项目应用', 'default')}
                 <button onClick={openSettings}>个性化设置</button>
+                <button onClick={() => openHosting(root, 'apps')}>返回应用</button>
               </div>
             </div>
           )}

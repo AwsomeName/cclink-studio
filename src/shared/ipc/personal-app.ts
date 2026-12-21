@@ -166,6 +166,7 @@ export interface FrontendStatus {
   managed?: {
     version: string
     dependents: string[]
+    events: { at: number; message: string }[]
     revision: string
     generation: number
     keepAlive: boolean
@@ -185,6 +186,8 @@ export interface FrontendStatus {
   pinned?: string
   git?: boolean
   legacy?: boolean
+  legacyEnabled?: boolean
+  checklistDeclared?: boolean
   created?: WorkspaceFrontend
   digest?: string
   dirty?: boolean

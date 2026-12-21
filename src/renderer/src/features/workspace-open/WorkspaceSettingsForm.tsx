@@ -119,7 +119,7 @@ export function WorkspaceSettingsForm(): React.ReactElement {
   return (
     <section className="workspace-settings-form" aria-label="当前项目设置">
       <h2>项目设置 · {isPersonal ? '我的空间' : snapshot.settings.name}</h2>
-      <ProjectAppControls settings />
+      <ProjectAppControls />
       <section className="workspace-settings-group" aria-label="项目基本信息">
         <h3>项目基本信息</h3>
         <p className="muted">

@@ -24,7 +24,7 @@ const git = (cwd, ...args) =>
     { cwd, encoding: 'utf8', env: { ...process.env, HOME: root, GIT_CONFIG_NOSYSTEM: '1' } },
   ).trim()
 try {
-  s = await makeHome(root, 'home')
+  s = await makeHome(root, 'home', { browserAutomationMode: 'legacy-cdp' })
   const parent = join(s.home, 'projects')
   const folder = join(parent, 'ordinary')
   const bin = join(root, 'bin')
@@ -46,7 +46,9 @@ try {
       PATH: bin + ':' + process.env.PATH,
       CCLINK_STUDIO_PACKAGED_SMOKE: '1',
     })
-    await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1620, 1020))
+    await s.app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setSize(1620, 1020),
+    )
     page.setDefaultTimeout(30000)
     page.on('pageerror', (e) => console.log('renderer', e.message.slice(0, 120)))
     const close = page.getByRole('button', { name: '关闭首次使用' }).first()
@@ -64,6 +66,16 @@ try {
       .click({ button: 'right' })
     await page.getByText('项目设置', { exact: true }).last().click()
     await page.locator('.workspace-settings-form .project-app-choice').waitFor()
+  }
+  const resumeApp = async () => {
+    await page.locator('.activity-grid [aria-label="项目首页"]').click()
+    await page.getByRole('group', { name: '项目首页工具栏' }).waitFor()
+    await page.locator('.activity-grid [aria-label="应用"]').click()
+    await page
+      .locator('.hosting-page article')
+      .filter({ hasText: '项目自定义应用' })
+      .getByRole('button', { name: '打开', exact: true })
+      .click()
   }
   const stop = async () => {
     page.once('dialog', (d) => d.accept())
@@ -119,7 +131,11 @@ try {
   await mkdir(join(fixture, '应用'), { recursive: true })
   git(fixture, 'init', '--initial-branch=main')
   await writeFile(join(fixture, '应用/App.tsx'), code)
-  git(fixture, 'add', '应用')
+  await writeFile(
+    join(fixture, 'STUDIO_HOME.md'),
+    '---\nschema: studio-home/v2\nproject: demo-app\nupdated: 2026-12-21\n---\n# 示例项目主页\n\n用于验证普通项目首页和应用标签。\n',
+  )
+  git(fixture, 'add', '应用', 'STUDIO_HOME.md')
   git(fixture, 'commit', '-m', 'demo')
   await open()
   await pick('从 Git 下载')
@@ -128,7 +144,10 @@ try {
   await s.pickDirectory(parent)
   await pick('选择 Git 保存位置')
   await pick('下载并打开')
-  await click('仅打开项目')
+  await panel.waitFor({ state: 'hidden' })
+  await toolbar.waitFor()
+  assert.equal(await page.locator('.custom-home').count(), 0)
+  await page.locator('.ph-host').getByText('示例项目主页', { exact: true }).first().waitFor()
   const imported = join(parent, 'sszz-admin')
   await settings(imported)
   await click('预览应用')
@@ -142,6 +161,7 @@ try {
   console.log('PASS named Git clone, opt-out, preview, stale approval rejected, re-review')
   await s.close()
   await launch()
+  await resumeApp()
   await page.locator('.custom-status').waitFor()
   await stop()
   await settings(imported)
@@ -152,6 +172,7 @@ try {
   await s.close()
   git(imported, 'remote', 'set-url', 'origin', 'https://fixture.invalid/other.git')
   await launch()
+  await resumeApp()
   await page
     .locator('.custom-empty')
     .getByText(/other\.git/)
@@ -166,10 +187,28 @@ try {
   await page.locator('.custom-status').waitFor()
   await s.close()
   await launch()
+  await resumeApp()
   await page.locator('.custom-status').waitFor()
   await click('更多项目操作')
   await page.locator('.home-tools-menu button[title="https://fixture.invalid/other.git"]').waitFor()
   console.log('PASS changed origin requires fresh approval, new approval survives restart')
+  await page.keyboard.press('Escape')
+  const doc = join(imported, 'STUDIO_HOME.md')
+  const original = await readFile(doc, 'utf8')
+  await writeFile(doc, original.replace('2026-12-21', 'invalid-date'))
+  await page.locator('.activity-grid [aria-label="项目首页"]').click()
+  await page.locator('.ph-host [role=alert]').filter({ hasText: '首页读取失败' }).waitFor()
+  await page.locator('.activity-grid [aria-label="应用"]').click()
+  await page.locator('.hosting-page article').filter({ hasText: '项目自定义应用' }).waitFor()
+  await writeFile(doc, original)
+  await writeFile(join(imported, 'studio.apps.json'), '{}')
+  await page.locator('.activity-grid [aria-label="后台"]').click()
+  await page.locator('.hosting-page [role=alert]').first().waitFor()
+  await page.locator('.activity-grid [aria-label="项目首页"]').click()
+  await page.locator('.ph-host').getByText('示例项目主页', { exact: true }).first().waitFor()
+  console.log(
+    'PASS broken home leaves apps available and invalid service declaration leaves home available',
+  )
 } catch (e) {
   console.error(
     (

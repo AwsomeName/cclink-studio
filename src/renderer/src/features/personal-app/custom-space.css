@@ -143,3 +143,32 @@ dialog.custom-new::backdrop {
 .project-app-choice button:hover {
   border-color: var(--text-secondary);
 }
+
+.custom-app-pages {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  padding: 6px 12px;
+  align-items: center;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border-color);
+}
+.custom-app-pages button {
+  white-space: nowrap;
+  padding: 5px 10px;
+  color: var(--text-secondary);
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.custom-app-pages button:nth-last-child(2) {
+  margin-left: auto;
+}
+.custom-app-pages button:hover {
+  background: var(--bg-hover);
+}
+.custom-app-pages button[aria-pressed='true'] {
+  background: color-mix(in srgb, #448adc 20%, transparent);
+  color: var(--text-active);
+}

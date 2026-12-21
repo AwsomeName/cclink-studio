@@ -4,15 +4,15 @@ import { observeNativeSlot } from '../../components/workbench/native-slot'
 import { useWorkspaceStore, isWorkspaceTargetCurrent } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useFsStore } from '../../stores/fs-store'
-import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
+import { useToastStore } from '../../components/common/Toast'
 import { IconCube, IconRefresh, IconList } from '../../components/common/Icons'
 import { useCustomNavigation } from './custom-navigation'
-import { preview, projectRequest } from './ProjectAppControls'
-import { useRegisteredSite, visitProjectPage } from './RegisteredApplication'
+import { projectRequest } from './ProjectAppControls'
+import { useRegisteredSite, openRegisteredSite } from './RegisteredApplication'
 import { hideCustomizer, showCustomizer } from './SpaceAgentPanel'
 import { openWebAccountDraftTab } from '../web-resources/open-default-browser-tab'
 import { isRegisteredSite } from '@shared/registered-application'
-import { openHosting } from './hosting-navigation'
+import { legacyApp, openHosting } from './hosting-navigation'
 import { ProjectTasksPanel } from './ProjectTasksPanel'
 import './hosting.css'
 
@@ -64,41 +64,52 @@ function useCatalog(root: string) {
 
 function useLauncher(root: string, state?: FrontendStatus) {
   const site = useRegisteredSite()
-  const enabled = useWorkspaceStore(
+  const registered = useWorkspaceStore(
     (s) => s.settingsSnapshot?.workspacePath === root && !!s.settingsSnapshot.customSpace,
   )
   const generation = useWorkspaceStore((s) => s.generation)
   const ref = { kind: 'local' as const, path: root }
-  const legacy = () => {
-    if (!enabled) return preview(root, generation)
-    if (site) return visitProjectPage(site, 'custom')
-    showWorkspaceHome(ref)
-  }
+  const legacy = () => openHosting(root, legacyApp)
   const entries: WorkspaceFrontend[] = []
   if (state?.managed && !site) entries.push({ id: 'managed', name: state.managed.name })
   if (site) entries.push({ id: 'registered', name: site.application.name })
-  if (enabled || state?.legacy) entries.push({ id: 'legacy', name: '项目自定义应用' })
+  if (registered || state?.legacy) entries.push(legacyApp)
   entries.push(...(state?.frontends ?? []))
   function launch(item: WorkspaceFrontend) {
     if (!isWorkspaceTargetCurrent({ ref, generation })) return
     if (item.id === 'managed') openHosting(root, 'apps')
     else if (item.id === 'legacy') legacy()
     else if (item.id === 'registered') {
-      if (site) visitProjectPage(site, 'review')
+      if (site) openRegisteredSite(site)
     } else openHosting(root, item)
   }
-  return { entries, site, launch, legacy, enabled }
+  return { entries, site, launch, legacy }
 }
 export function HostingHomeEntry({ root }: { root: string }) {
-  const { state } = useCatalog(root)
+  const { state, generation } = useCatalog(root)
   const { entries, launch } = useLauncher(root, state)
+  const [opening, setOpening] = useState(false)
   const item = entries.find((f) => f.id === state?.pinned)
   return (
     <button
       title={item?.name || '项目应用'}
-      onClick={() => (item ? launch(item) : openHosting(root, 'apps'))}
+      disabled={opening}
+      onClick={async () => {
+        if (item?.id !== 'managed' || !state?.managed?.running)
+          return item ? launch(item) : openHosting(root, 'apps')
+        setOpening(true)
+        try {
+          await openManaged(root, generation, state.managed)
+        } catch (error) {
+          useToastStore
+            .getState()
+            .show(error instanceof Error ? error.message : '无法打开管理端', 'error')
+        } finally {
+          setOpening(false)
+        }
+      }}
     >
-      {item || state?.managed ? '打开应用' : entries.length ? '选择应用' : '添加前端'}
+      {item ? '打开应用' : entries.length ? '选择应用' : '添加前端'}
     </button>
   )
 }
@@ -121,25 +132,53 @@ function currentSiteTab(root: string, generation: number, site: Managed) {
       )
   )
 }
+async function openManaged(root: string, generation: number, managed: Managed) {
+  const ref = { kind: 'local' as const, path: root }
+  const sourceTabId = useTabStore.getState().activeTabId
+  const current = () => isWorkspaceTargetCurrent({ ref, generation })
+  const atSource = () => current() && useTabStore.getState().activeTabId === sourceTabId
+  if (!atSource()) return
+  const tab = currentSiteTab(root, generation, managed)
+  if (tab) {
+    useTabStore.getState().activateTab(tab.id)
+    return
+  }
+  const result = await window.cclinkStudio.personalApp.frontend({
+    workspacePath: root,
+    instance: crypto.randomUUID(),
+    action: 'startSite',
+    revision: managed.revision,
+    generation: managed.generation,
+  })
+  if (!atSource()) return
+  if (result.error) throw new Error(result.error)
+  if (!result.location || !isRegisteredSite(result.location)) throw new Error('管理端未就绪')
+  const opened = await openWebAccountDraftTab(ref, {
+    initialUrl: result.location,
+    title: managed.name,
+    sourceTabId,
+  })
+  if (!current() || (!opened.success && !atSource())) return
+  if (!opened.success || !opened.tabId) throw new Error('未能打开管理端页面')
+  siteTabs.set(root + '|' + generation + '|' + managed.revision, opened.tabId)
+}
+
 export function HostingPage({ root, services }: { root: string; services: boolean }) {
   const { state, send, busy, generation } = useCatalog(root)
-  const { entries, site, launch, legacy, enabled } = useLauncher(root, state)
+  const { entries, site, launch, legacy } = useLauncher(root, state)
   const managed = state?.managed
   const [taskRefresh, refreshTasks] = useState(0)
   const [standalone, setStandalone] = useState(false)
   const [working, work] = useState(false)
-  const control = async (stop = false) => {
+  const control = async (operation: 'open' | 'start' | 'stop') => {
     if (!managed || working || busy) return
-    const ref = { kind: 'local' as const, path: root }
     const current = () => isWorkspaceTargetCurrent({ ref, generation })
-    const tab = currentSiteTab(root, generation, managed)
-    if (!stop && tab) {
-      useTabStore.getState().activateTab(tab.id)
-      return
-    }
     work(true)
     message('')
     try {
+      if (operation === 'open') return await openManaged(root, generation, managed)
+      const stop = operation === 'stop'
+      const tab = currentSiteTab(root, generation, managed)
       if (stop) {
         const fresh = await send({ action: 'list' })
         if (!current() || !fresh?.managed || fresh.managed.revision !== managed.revision) return
@@ -154,30 +193,19 @@ export function HostingPage({ root, services }: { root: string; services: boolea
       const result = await window.cclinkStudio.personalApp.frontend({
         workspacePath: root,
         instance: crypto.randomUUID(),
-        action: stop ? 'stopSite' : 'startSite',
+        action: stop ? 'stopSite' : 'startServiceOnly',
         revision: managed.revision,
         generation: managed.generation,
       })
       if (!current()) return
-      if (result.error) {
-        message(result.error)
-        return
-      }
-      const key = root + '|' + generation + '|' + managed.revision
+      if (result.error) return message(result.error)
       if (stop) {
-        siteTabs.delete(key)
+        siteTabs.delete(root + '|' + generation + '|' + managed.revision)
         if (tab) useTabStore.getState().closeTab(tab.id)
-      } else {
-        if (!result.location || !isRegisteredSite(result.location)) throw Error()
-        const opened = await openWebAccountDraftTab(ref, {
-          initialUrl: result.location,
-          title: managed.name,
-        })
-        if (!opened.success || !opened.tabId) throw Error()
-        siteTabs.set(key, opened.tabId)
       }
-    } catch {
-      if (current()) message('无法打开管理端，请检查本机服务后重试')
+    } catch (error) {
+      if (current())
+        message(error instanceof Error ? error.message : '操作失败，请重新检查本机服务')
     } finally {
       work(false)
       if (current()) void send({ action: 'list' })
@@ -192,6 +220,16 @@ export function HostingPage({ root, services }: { root: string; services: boolea
   const nav = useCustomNavigation((s) => s.current)
   const active = nav?.root === root && nav.generation === generation ? nav : undefined
   const svc = active?.state.service
+  const enabled = active ? active.state.mode === 'live' : state?.legacyEnabled
+  const custom = entries.filter((item) => item.id !== 'registered' && item.id !== 'managed')
+  const pinButton = (id: string) => (
+    <button
+      disabled={busy || working}
+      onClick={() => void send({ action: 'pin', target: id === state?.pinned ? null : id })}
+    >
+      {id === state?.pinned ? '取消默认' : '设为默认'}
+    </button>
+  )
   const connected = useTabStore(
     (s) =>
       !!site?.tabId &&
@@ -252,7 +290,7 @@ export function HostingPage({ root, services }: { root: string; services: boolea
         <header>
           <h1>{services ? '后台管理' : '项目应用'}</h1>
           <button
-            disabled={busy}
+            disabled={busy || working}
             onClick={() => {
               refreshTasks((n) => n + 1)
               void send({ action: 'list' })
@@ -261,9 +299,11 @@ export function HostingPage({ root, services }: { root: string; services: boolea
             <IconRefresh size={14} />
             重新检查
           </button>
-          <button className="primary" onClick={() => toggle(!adding)}>
-            {adding ? '取消添加' : '＋ 添加前端'}
-          </button>
+          {!services && (
+            <button className="primary" onClick={() => toggle(!adding)}>
+              {adding ? '取消添加' : '＋ 添加前端'}
+            </button>
+          )}
         </header>
         <p>
           {services
@@ -271,11 +311,13 @@ export function HostingPage({ root, services }: { root: string; services: boolea
             : '每个前端使用独立标签。自定义源码保存在本项目 Git 工作树。'}
         </p>
         {state?.siteError && <p role="alert">{state.siteError}</p>}
-        {managed && (
+        <h2>{services ? '后台服务' : '项目原版前端'}</h2>
+        {managed && !site && (
           <article className="hosting-managed">
             <IconCube size={20} />
             <div>
-              <strong>管理后台 API</strong>{' '}
+              <strong>{services ? '管理后台 API' : managed.name}</strong>
+              {!services && state?.pinned === 'managed' && <em>默认</em>}{' '}
               <em>{managed.running ? '运行中' : managed.cached ? '已安装' : '待安装'}</em>
               <p>
                 {managed.publisher} · v{managed.version} · {Math.ceil(managed.bytes / 1048576)} MiB
@@ -302,7 +344,10 @@ export function HostingPage({ root, services }: { root: string; services: boolea
                   切换项目后保留
                 </label>
               ) : (
-                <p>{managed.keepAlive ? '切换项目后保留' : '随项目停止'} · 可在「后台」更改</p>
+                <p>
+                  项目原版前端 · 管理后台 API ·{' '}
+                  {managed.keepAlive ? '切换项目后保留' : '随项目停止'}
+                </p>
               )}
               {services && (
                 <p>
@@ -313,30 +358,86 @@ export function HostingPage({ root, services }: { root: string; services: boolea
                 </p>
               )}
             </div>
-            <button className="primary" disabled={working || busy} onClick={() => void control()}>
-              {working
-                ? '处理中…'
-                : managed.running
-                  ? '打开原版管理端'
-                  : managed.cached
-                    ? '启动并打开'
-                    : '安装、启动并打开'}
-            </button>
-            {services && managed.running && (
-              <button disabled={working || busy} onClick={() => void control(true)}>
-                停止管理端
-              </button>
+            {services ? (
+              <>
+                <details>
+                  <summary>依赖与运行记录</summary>
+                  <p>关联应用及任务　{['原版管理端', ...managed.dependents].join('、')}</p>
+                  {managed.events.length ? (
+                    managed.events.map(({ at, message }, index) => (
+                      <p key={at + ':' + index}>
+                        <time>{new Date(at).toLocaleString()}</time>　{message}
+                      </p>
+                    ))
+                  ) : (
+                    <p>本次会话暂无启停记录。</p>
+                  )}
+                </details>
+                <button
+                  disabled={working || busy}
+                  onClick={() => void control(managed.running ? 'stop' : 'start')}
+                >
+                  {working
+                    ? '处理中…'
+                    : managed.running
+                      ? '停止管理端'
+                      : managed.cached
+                        ? '启动服务'
+                        : '安装并启动'}
+                </button>
+              </>
+            ) : (
+              <>
+                {pinButton('managed')}
+                <button
+                  className="primary"
+                  disabled={working || busy}
+                  onClick={() => void control('open')}
+                >
+                  {working
+                    ? '处理中…'
+                    : managed.running
+                      ? '打开原版管理端'
+                      : managed.cached
+                        ? '启动并打开'
+                        : '安装、启动并打开'}
+                </button>
+              </>
             )}
           </article>
         )}
         {working && <p role="status">正在处理管理端，请稍候。首次下载需要一些时间。</p>}
         {(notice || state?.error) && <p role="alert">{notice || state?.error}</p>}
-        {!!state?.invalid && (
+        {site && (
+          <article>
+            <IconCube size={20} />
+            <div>
+              <strong>{site.application.name}</strong>
+              {!services && state?.pinned === 'registered' && <em>默认</em>}
+              <p>v{site.application.version} · 系统管理 · 仅连接</p>
+            </div>
+            <span>{connected ? '已打开' : '待核验'}</span>
+            {services ? (
+              <button onClick={() => openHosting(root, 'apps')}>前往应用</button>
+            ) : (
+              <>
+                {pinButton('registered')}
+                <button className="primary" onClick={() => openRegisteredSite(site)}>
+                  {connected ? '返回应用' : '打开'}
+                </button>
+              </>
+            )}
+          </article>
+        )}
+        {!services && !site && !managed && state && !state.siteError && (
+          <p>未发现可用的原版前端。</p>
+        )}
+        {!services && !!state?.invalid && (
           <p role="alert">
             已跳过 {state.invalid} 个异常前端，请检查「应用/前端」下的 frontend.json 和目录。
           </p>
         )}
-        {adding && (
+        {!services && adding && (
           <form
             onSubmit={(e) => {
               e.preventDefault()
@@ -390,20 +491,6 @@ export function HostingPage({ root, services }: { root: string; services: boolea
         )}
         {services && (
           <>
-            <h2>后台服务</h2>
-            {site && (
-              <article>
-                <IconCube size={20} />
-                <div>
-                  <strong>{site.application.name}</strong>
-                  <p>v{site.application.version} · 系统管理 · 仅连接</p>
-                </div>
-                <span>{connected ? '已打开' : '待核验'}</span>
-                <button onClick={() => visitProjectPage(site, 'review')}>
-                  {connected ? '返回应用' : '确认并检查'}
-                </button>
-              </article>
-            )}
             {svc && active ? (
               <>
                 <article>
@@ -439,9 +526,7 @@ export function HostingPage({ root, services }: { root: string; services: boolea
                       {svc.publisher} · v1.0.0 · {Math.ceil(svc.size / 1048576)} MiB
                       <p>只供项目自定义应用读取测试项。不会启动原版管理端。</p>
                     </div>
-                    <button onClick={() => showWorkspaceHome(ref, 'user', 'personalization')}>
-                      管理授权
-                    </button>
+                    <button onClick={legacy}>管理授权</button>
                   </article>
                 )}
                 {(svc.error || active.state.error) && (
@@ -450,10 +535,10 @@ export function HostingPage({ root, services }: { root: string; services: boolea
               </>
             ) : active?.state.serviceError ? (
               <p role="alert">{active.state.serviceError}</p>
-            ) : !enabled && state?.legacy ? (
+            ) : !active && state?.checklistDeclared ? (
               <article>
                 <div>
-                  发现项目自定义应用<p>预览时核对后台声明和签名。不会执行仓库脚本。</p>
+                  发版测试清单 · 待核验<p>打开关联应用核对后台声明和签名。不会执行仓库脚本。</p>
                 </div>
                 <button onClick={legacy}>预览应用</button>
               </article>
@@ -468,43 +553,32 @@ export function HostingPage({ root, services }: { root: string; services: boolea
             />
           </>
         )}
-        <h2>前端应用 · {entries.length}</h2>
-        {entries.map((item) => (
-          <article key={item.id}>
-            <IconList size={19} />
-            <div>
-              <strong>{item.name}</strong>
-              {item.id === state?.pinned && <em>默认</em>}
-              <p>
-                {item.id === 'managed'
-                  ? '发版测试 · 管理后台 API'
-                  : item.id === 'registered'
-                    ? '原版前端 · 仅连接'
-                    : item.id === 'legacy'
-                      ? '应用/App.tsx · ' + (enabled ? '已启用' : '待预览')
+        {!services && (
+          <>
+            <h2>自定义前端 · {custom.length}</h2>
+            {custom.map((item) => (
+              <article key={item.id}>
+                <IconList size={19} />
+                <div>
+                  <strong>{item.name}</strong>
+                  {item.id === state?.pinned && <em>默认</em>}
+                  <p>
+                    {item.id === legacyApp.id
+                      ? state?.legacy
+                        ? '应用/App.tsx · ' + (enabled ? '已启用' : '待预览')
+                        : '未检测到入口 · 可检查源码或添加模板'
                       : '自定义前端 · 本地 Git'}
-              </p>
-            </div>
-            <button
-              disabled={busy}
-              onClick={() =>
-                void send({ action: 'pin', target: item.id === state?.pinned ? null : item.id })
-              }
-            >
-              {item.id === state?.pinned ? '取消默认' : '设为默认'}
-            </button>
-            {item.id === 'managed' ? (
-              managed?.running && (
-                <button disabled={working || busy} onClick={() => void control()}>
-                  打开
+                  </p>
+                </div>
+                {pinButton(item.id)}
+                <button className="primary" disabled={busy} onClick={() => launch(item)}>
+                  {item.id === legacyApp.id && !enabled && state?.legacy ? '预览' : '打开'}
                 </button>
-              )
-            ) : (
-              <button onClick={() => launch(item)}>打开</button>
-            )}
-          </article>
-        ))}
-        {!entries.length && state && <p>还没有前端。点击「添加前端」创建独立页面。</p>}
+              </article>
+            ))}
+            {!custom.length && state && <p>还没有自定义前端。点击「添加前端」创建独立页面。</p>}
+          </>
+        )}
       </div>
     </section>
   )
@@ -674,6 +748,7 @@ export function FrontendTab({
         </small>
         {dashboard && (
           <>
+            <button onClick={() => openHosting(root, 'services')}>前往后台</button>
             {grant !== 'waiting' && grant !== 'live' && (
               <button
                 disabled={busy || authorizing}

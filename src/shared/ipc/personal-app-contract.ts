@@ -145,6 +145,7 @@ export const customRequestSchema = z.union([
       action: z.enum([
         'open',
         'reviewProject',
+        'checkAppLeave',
         'refresh',
         'close',
         'check',
@@ -194,7 +195,7 @@ export const frontendSchema = z.union([
   base.extend({ action: z.literal('list') }).strict(),
   base
     .extend({
-      action: z.enum(['startSite', 'stopSite']),
+      action: z.enum(['startSite', 'startServiceOnly', 'stopSite']),
       generation: z.number().int().nonnegative(),
       revision: z.string().regex(/^[a-f0-9]{64}$/),
     })
