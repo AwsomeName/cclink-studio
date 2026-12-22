@@ -262,6 +262,7 @@ function CodexHostCard({
           label: {
             online: '在线',
             connecting: '连接中',
+            checking: '检查连接中',
             offline: '离线 · 仍在重试',
             reconnecting: '正在重连',
             'auth-failed': '授权被拒绝',

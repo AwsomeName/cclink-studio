@@ -1,3 +1,4 @@
+import { hasCodexHostStream } from '@shared/codexhost-session'
 import { useEffect, useRef } from 'react'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { useCclinkStore } from '../../stores/cclink-store'
@@ -71,7 +72,7 @@ export function useRemoteRecovery(ref: RemoteWorkspaceRef | null, refresh: () =>
       : undefined,
   )
   const key = ref && workspaceRefKey(ref),
-    online = (host ?? agent) === 'online'
+    online = hasCodexHostStream(host) || agent === 'online'
   const last = useRef({ key, online, revision })
   useEffect(() => {
     const before = last.current

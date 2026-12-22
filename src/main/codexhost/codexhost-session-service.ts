@@ -22,6 +22,7 @@ import {
   type CodexHostHarnessOption,
   type CodexHostInteractionView,
   type CodexHostInterruptReason,
+  hasCodexHostStream,
   type CodexHostLinkState,
   type CodexHostSessionChangedEvent,
   type CodexHostSessionHarness,
@@ -40,6 +41,7 @@ import {
   record,
   text,
   type CodexHostEventCursor,
+  type CodexHostClientOptions,
 } from './codexhost-client'
 import type { CodexHostConnection } from './codexhost-connection-store'
 import type { CodexHostConnections } from './codexhost-remote-provider'
@@ -83,7 +85,7 @@ export interface CodexHostSessionServiceOptions {
   emit: (event: CodexHostSessionChangedEvent) => void
   createClient?: (
     connection: CodexHostConnection,
-    onHostDisconnected: () => void,
+    onHostFailure: NonNullable<CodexHostClientOptions['onHostFailure']>,
   ) => CodexHostClient
   invalidateFileAccess?: (machineId: string) => void
   onTurnSettled?: (machineId: string) => void
@@ -170,16 +172,36 @@ export class CodexHostSessionService {
   /** File, directory and conversation calls all report a broken Web → Host channel here. */
   readonly createClient = (connection: CodexHostConnection): CodexHostClient => {
     const attempt = this.links.get(connection.id)?.attempt
-    const onHostDisconnected = () => this.disconnectAttempt(connection.id, attempt)
-    return (
-      this.options.createClient?.(connection, onHostDisconnected) ??
-      new CodexHostClient({ ...connection, onHostDisconnected })
-    )
+    const onHostFailure: CodexHostClientOptions['onHostFailure'] = (code) => {
+      if (code === 'not-ready') this.disconnectAttempt(connection.id, attempt)
+      else if (!connection.studioPeer && attempt)
+        void this.recheckRpc(connection.id, attempt, client)
+    }
+    const client: CodexHostClient =
+      this.options.createClient?.(connection, onHostFailure) ??
+      new CodexHostClient({ ...connection, onHostFailure })
+    return client
+  }
+
+  // A slow snapshot alone is not a disconnect. Confirm with the same read-only
+  // handshake as runLink, once per stream even if several requests fail together.
+  private async recheckRpc(machineId: string, attempt: AbortController, client: CodexHostClient) {
+    const link = this.links.get(machineId)
+    if (link?.attempt !== attempt || attempt.signal.aborted || link.state !== 'online') return
+    this.setLinkState(machineId, link, 'checking', [])
+    try {
+      await verifyCodexHostRpc(client, attempt.signal)
+      if (link.attempt === attempt && !attempt.signal.aborted)
+        this.setLinkState(machineId, link, 'online', [])
+    } catch (error) {
+      // Let runLink handle auth failures and Retry-After just as on initial connection.
+      attempt.abort(error)
+    }
   }
 
   private disconnectAttempt(machineId: string, attempt?: AbortController): void {
     const link = this.links.get(machineId)
-    if (attempt && link?.attempt === attempt && link.state === 'online') attempt.abort()
+    if (attempt && link?.attempt === attempt && hasCodexHostStream(link.state)) attempt.abort()
   }
 
   private readonly now: () => number
@@ -1318,7 +1340,7 @@ export class CodexHostSessionService {
     if (
       !machineId ||
       (sourceMachineId && machineId !== sourceMachineId) ||
-      this.links.get(machineId)?.state !== 'online'
+      !hasCodexHostStream(this.links.get(machineId)?.state)
     )
       return
     runtime.refresh = setTimeout(() => {
@@ -1677,6 +1699,7 @@ export class CodexHostSessionService {
         await this.consume(machineId, link, stream, attempt, () => {
           backoff = 1000
         })
+        attempt.signal.throwIfAborted()
       } catch (error) {
         if (this.links.get(machineId) !== link || link.controller.signal.aborted) return
         if (error instanceof CodexHostIdentityError) {
@@ -1695,6 +1718,7 @@ export class CodexHostSessionService {
         }
       } finally {
         link.attempt = undefined
+        attempt.abort()
         clearInterval(monitor)
         link.controller.signal.removeEventListener('abort', abortAttempt)
       }
@@ -1778,8 +1802,9 @@ export class CodexHostSessionService {
     const sequence = typeof cursor['sequence'] === 'number' ? cursor['sequence'] : undefined
     if (event['type'] === 'hello') {
       const reset = event['reset'] === true || (link.cursor && link.cursor.epoch !== epoch)
-      const refreshFiles = Boolean(reset || (link.state !== 'online' && link.retries > 0))
-      if (reset || link.state !== 'online') {
+      const opened = !hasCodexHostStream(link.state)
+      const refreshFiles = Boolean(reset || (opened && link.retries > 0))
+      if (reset || opened) {
         if (refreshFiles) this.options.invalidateFileAccess?.(machineId)
         for (const [id, runtime] of this.runtimes)
           if (runtime.history && this.machineOf(id) === machineId) runtime.history = undefined
@@ -1791,8 +1816,8 @@ export class CodexHostSessionService {
       this.setLinkState(
         machineId,
         link,
-        'online',
-        reset || link.state !== 'online' ? 'all' : [],
+        link.state === 'checking' ? 'checking' : 'online',
+        reset || opened ? 'all' : [],
         refreshFiles,
       )
       for (const id of this.runtimes.keys()) this.schedulePendingRead(id, machineId)
@@ -1822,14 +1847,15 @@ export class CodexHostSessionService {
     sessionIds: string[] | 'all',
     refreshFiles = false,
   ): void {
+    const hadStream = hasCodexHostStream(link.state)
     const changed = link.state !== state
     link.state = state
     if (changed && (state === 'identity-mismatch' || state === 'auth-failed')) {
       this.options.invalidateFileAccess?.(machineId)
       this.permissionsChanged(machineId)
     }
-    if (changed && state === 'online') this.directory.resume(machineId)
-    else if (changed) this.directory.pause(machineId)
+    if (!hadStream && state === 'online') this.directory.resume(machineId)
+    else if (changed && !hasCodexHostStream(state)) this.directory.pause(machineId)
     if (state !== 'reconnecting') clearTimeout(link.offlineTimer)
     if (changed || sessionIds === 'all' || sessionIds.length || link.retryAt) {
       this.options.emit({

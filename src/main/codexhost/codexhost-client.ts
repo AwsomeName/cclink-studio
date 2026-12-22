@@ -134,7 +134,7 @@ export interface CodexHostClientOptions {
   token: string
   timeoutMs?: number
   /** Bound to the current event stream, never to the lifetime of the machine. */
-  onHostDisconnected?: () => void
+  onHostFailure?: (code: 'not-ready' | 'timeout' | 'unreachable') => void
   fetchImpl?: typeof fetch
   relayTransport?: RelayV2Transport
 }
@@ -576,25 +576,31 @@ export class CodexHostClient {
       })
       return await this.parseReply(response, maxBytes)
     } catch (error) {
-      if (error instanceof CodexHostError) {
-        if (error.code === 'not-ready' && !options.signal?.aborted)
-          this.options.onHostDisconnected?.()
-        throw error
-      }
       if (options.signal?.aborted) throw cancelled()
-      if (controller.signal.aborted) {
-        throw new CodexHostError('timeout', `连接 CodexHost 超时（${this.timeoutMs / 1000} 秒）`)
-      }
-      if (error instanceof RelayFailure) throw relayError(error)
-      const networkCode = networkCodeOf(error)
-      throw new CodexHostError(
-        'unreachable',
-        `无法连接 CodexHost：${networkCode ?? describeNetworkError(error)}`,
-        networkCode ? { networkCode } : {},
+      const failure = this.requestError(error, controller.signal.aborted)
+      if (
+        failure.code === 'not-ready' ||
+        failure.code === 'timeout' ||
+        failure.code === 'unreachable'
       )
+        this.options.onHostFailure?.(failure.code)
+      throw failure
     } finally {
       clearTimeout(timer)
     }
+  }
+
+  private requestError(error: unknown, timedOut: boolean): CodexHostError {
+    if (error instanceof CodexHostError) return error
+    if (timedOut)
+      return new CodexHostError('timeout', `连接 CodexHost 超时（${this.timeoutMs / 1000} 秒）`)
+    if (error instanceof RelayFailure) return relayError(error)
+    const networkCode = networkCodeOf(error)
+    return new CodexHostError(
+      'unreachable',
+      `无法连接 CodexHost：${networkCode ?? describeNetworkError(error)}`,
+      networkCode ? { networkCode } : {},
+    )
   }
 
   private async parseReply(response: Response, maxBytes: number): Promise<unknown> {

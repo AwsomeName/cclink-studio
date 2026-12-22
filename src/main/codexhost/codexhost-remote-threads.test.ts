@@ -2,7 +2,10 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { CodexHostSessionChangedEvent } from '../../shared/codexhost-session'
+import {
+  parseCodexHostSessionChangedEvent,
+  type CodexHostSessionChangedEvent,
+} from '../../shared/codexhost-session'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import { CodexHostError, CodexHostClient } from './codexhost-client'
 import type { CodexHostConnection } from './codexhost-connection-store'
@@ -124,25 +127,26 @@ describe('CodexHost remote Threads', () => {
   let events: CodexHostSessionChangedEvent[]
   let service: CodexHostSessionService
 
-  const start = (): CodexHostSessionService =>
+  const connection = (id: string): CodexHostConnection => ({
+    id,
+    name: 'Mac',
+    origin: 'http://127.0.0.1:4410',
+    token: 'secret-token',
+    addedAt: 1,
+  })
+  const start = (fetchImpl?: typeof fetch): CodexHostSessionService =>
     new CodexHostSessionService({
       connections: {
         list: () => [],
-        get: (id): CodexHostConnection | null =>
-          hosts.has(id)
-            ? {
-                id,
-                name: 'Mac',
-                origin: 'http://127.0.0.1:4410',
-                token: 'secret-token',
-                addedAt: 1,
-              }
-            : null,
+        get: (id) => (hosts.has(id) ? connection(id) : null),
       },
       store,
       userDataPath: directory,
       emit: (event) => events.push(event),
-      createClient: (connection) => hosts.get(connection.id) as unknown as CodexHostClient,
+      createClient: (connection, onHostFailure) =>
+        fetchImpl
+          ? new CodexHostClient({ ...connection, fetchImpl, onHostFailure })
+          : (hosts.get(connection.id) as unknown as CodexHostClient),
     })
   const ids = async (target = ref) =>
     (await service.listWorkspace(target)).sessions.map((session) => session.id)
@@ -366,6 +370,74 @@ describe('CodexHost remote Threads', () => {
     expect(host.call).not.toHaveBeenCalled()
   })
 
+  it('checks a live stream once after concurrent timeouts and never replays the send', async () => {
+    let reachable = true
+    const methods: string[] = []
+    const fetchImpl: typeof fetch = async (url, init) => {
+      if (String(url).includes('/events')) return new Response(await host.openEvents())
+      const method = JSON.parse(String(init?.body ?? '{}')).method ?? 'manifest'
+      methods.push(method)
+      if (method === 'codexhost/harness/plugins/list' && reachable)
+        return Response.json({ result: { plugins: [] } })
+      return new Promise((_, reject) => {
+        init!.signal!.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      })
+    }
+    service.dispose()
+    service = start(fetchImpl)
+    service.watch([MACHINE])
+    await vi.advanceTimersByTimeAsync(0)
+    const client = service.createClient(connection(MACHINE))
+    const transient = expect(client.snapshot('desk')).rejects.toMatchObject({ code: 'timeout' })
+    await vi.advanceTimersByTimeAsync(15_000)
+    await transient
+    expect(service.linkDiagnostics(MACHINE).state).toBe('online')
+    expect(host.openEvents).toHaveBeenCalledTimes(1)
+
+    methods.length = 0
+    reachable = false
+    const send = expect(client.chat('turn/start', {})).rejects.toMatchObject({ code: 'timeout' })
+    const home = expect(client.manifestDetails()).rejects.toMatchObject({ code: 'timeout' })
+    await vi.advanceTimersByTimeAsync(15_000)
+    await Promise.all([send, home])
+    expect(parseCodexHostSessionChangedEvent(events.at(-1))?.link).toBe('checking')
+    host.send({ type: 'hello', cursor: { epoch: 'e1', sequence: 2 } })
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(service.linkDiagnostics(MACHINE).state).toBe('reconnecting')
+    expect(methods).toEqual(['turn/start', 'manifest', 'codexhost/harness/plugins/list'])
+    reachable = true
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(events.at(-1)).toMatchObject({ link: 'online', refreshFiles: true })
+    expect(methods.filter((method) => method === 'turn/start')).toHaveLength(1)
+  })
+
+  it('honors Retry-After when the check after a network failure is rate-limited', async () => {
+    let limited = false
+    service.dispose()
+    service = start(async (url) => {
+      if (String(url).includes('/events')) return new Response(await host.openEvents())
+      if (String(url).includes('/manifest')) throw new TypeError('unreachable')
+      if (limited) return new Response(null, { status: 429, headers: { 'Retry-After': '25' } })
+      return Response.json({ result: { plugins: [] } })
+    })
+    service.watch([MACHINE])
+    await vi.advanceTimersByTimeAsync(0)
+    limited = true
+    const client = service.createClient(connection(MACHINE))
+    await expect(client.manifestDetails()).rejects.toMatchObject({ code: 'unreachable' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(events.at(-1)).toMatchObject({
+      link: 'reconnecting',
+      rateLimited: true,
+      retryAt: Date.now() + 25_000,
+    })
+    await vi.advanceTimersByTimeAsync(24_999)
+    expect(host.openEvents).toHaveBeenCalledTimes(1)
+    limited = false
+    await vi.advanceTimersByTimeAsync(1)
+    expect(service.linkDiagnostics(MACHINE).state).toBe('online')
+  })
+
   it('rejects replayed hello while RPC is disconnected, then restores lists and files once', async () => {
     let disconnected = false
     let opens = 0
@@ -385,22 +457,7 @@ describe('CodexHost remote Threads', () => {
       return Response.json({ result: method === 'thread/list' ? { data: [] } : { plugins: [] } })
     }
     service.dispose()
-    service = new CodexHostSessionService({
-      connections: {
-        list: () => [],
-        get: () => ({
-          id: MACHINE,
-          name: 'Mac',
-          origin: 'http://127.0.0.1:4410',
-          token: 'example',
-          addedAt: 1,
-        }),
-      },
-      store,
-      emit: (event) => events.push(event),
-      createClient: (connection, onHostDisconnected) =>
-        new CodexHostClient({ ...connection, fetchImpl, onHostDisconnected }),
-    })
+    service = start(fetchImpl)
     service.watch([MACHINE], [ref])
     await service.listWorkspace(ref)
     await vi.advanceTimersByTimeAsync(50)

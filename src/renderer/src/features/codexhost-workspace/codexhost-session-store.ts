@@ -19,7 +19,7 @@ import {
 } from '../agent-conversations/conversation-queue'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import { create } from 'zustand'
-import { clipCodexHostText } from '@shared/codexhost-session'
+import { clipCodexHostText, hasCodexHostStream } from '@shared/codexhost-session'
 import type {
   CodexHostLinkState,
   CodexHostSessionSummary,
@@ -939,7 +939,7 @@ export function startCodexHostSessionSync(): void {
             : undefined,
       },
     }))
-    if (event.link !== 'online' && event.link !== store.links[event.machineId])
+    if (!hasCodexHostStream(event.link) && event.link !== store.links[event.machineId])
       for (const [id, box] of Object.entries(store.outboxes)) {
         if (
           store.views[id]?.session.machineId === event.machineId &&
@@ -947,7 +947,7 @@ export function startCodexHostSessionSync(): void {
         )
           store.updateOutbox(id, (b) => ({ ...b, pauseReason: '连接中断，请重新连接后继续' }))
       }
-    if (event.link !== 'online') return
+    if (!hasCodexHostStream(event.link)) return
     const shown = new Set(
       Object.values(store.workspaces)
         .map((entry) => entry.selectedSessionId)
@@ -984,7 +984,7 @@ export function startCodexHostSessionSync(): void {
             if (
               !current() ||
               !result.success ||
-              latest.links[event.machineId] !== 'online' ||
+              !hasCodexHostStream(latest.links[event.machineId]) ||
               result.value.sessions.some((s) => !belongsToRef(s, ref))
             )
               return

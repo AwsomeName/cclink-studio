@@ -36,11 +36,17 @@ export const CODEXHOST_HARNESS_LABEL: Record<CodexHostSessionHarness, string> = 
 export type CodexHostLinkState =
   | 'idle'
   | 'connecting'
+  | 'checking'
   | 'online'
   | 'reconnecting'
   | 'offline'
   | 'identity-mismatch'
   | 'auth-failed'
+
+// A read-only RPC check leaves the event stream and its subscriptions intact.
+export function hasCodexHostStream(link: CodexHostLinkState | undefined): boolean {
+  return link === 'online' || link === 'checking'
+}
 
 export type CodexHostSessionOrigin = 'codex-desktop' | 'codexhost' | 'studio' | 'other'
 
@@ -191,6 +197,7 @@ export function parseCodexHostSessionChangedEvent(
   const links: CodexHostLinkState[] = [
     'idle',
     'connecting',
+    'checking',
     'online',
     'reconnecting',
     'offline',
@@ -210,7 +217,9 @@ export function parseCodexHostSessionChangedEvent(
     ...(typeof event['retryAt'] === 'number' && Number.isFinite(event['retryAt'])
       ? { retryAt: event['retryAt'] }
       : {}),
-    ...(event['link'] === 'online' && event['refreshFiles'] === true ? { refreshFiles: true } : {}),
+    ...(hasCodexHostStream(event['link'] as CodexHostLinkState) && event['refreshFiles'] === true
+      ? { refreshFiles: true }
+      : {}),
     ...(event['rateLimited'] === true ? { rateLimited: true } : {}),
   }
 }

@@ -14,6 +14,7 @@ import {
   type CodexHostHarnessOption,
   type CodexHostInteractionView,
   type CodexHostItemView,
+  hasCodexHostStream,
   type CodexHostLinkState,
   type CodexHostSessionHarness,
   type CodexHostTurnView,
@@ -52,6 +53,7 @@ import {
 const LINK_TEXT: Record<CodexHostLinkState, string> = {
   idle: '未连接',
   connecting: '连接中',
+  checking: '检查连接中',
   online: '已连接',
   reconnecting: '重连中',
   offline: '离线',
@@ -166,11 +168,12 @@ function CodexHostController({
   const fullAccess = permission.permissionMode === 'full'
   const acknowledged = useRef(new Set<string>())
   const [probeError, setProbeError] = useState('')
+  const hasStream = hasCodexHostStream(link)
   useEffect(() => {
     let current = true
     setExternal(null)
     setProbeError('')
-    if (!sessionId && link === 'online') {
+    if (!sessionId && hasStream) {
       void window.cclinkStudio.codexHostWorkspace
         .listSessions({ ref: workspaceRef, probeHarnesses: true })
         .then((result) => {
@@ -189,7 +192,7 @@ function CodexHostController({
     return () => {
       current = false
     }
-  }, [workspaceRef, sessionId, link, probeRevision])
+  }, [workspaceRef, sessionId, hasStream, probeRevision])
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const draftKey = sessionId ?? 'new:' + workspaceRefKey(workspaceRef)
   const sourceDraft = useCodexHostSessionStore((state) => state.drafts[draftKey]) ?? EMPTY_DRAFT
@@ -623,7 +626,11 @@ function CodexHostController({
       detail: '在 ' + machineName + ' 上运行。退出 Studio 不会停止这台设备上的任务。',
     },
     status: {
-      tone: connected ? 'ready' : link === 'connecting' ? 'connecting' : 'unavailable',
+      tone: connected
+        ? 'ready'
+        : link === 'connecting' || link === 'checking'
+          ? 'connecting'
+          : 'unavailable',
       label: LINK_TEXT[link],
       detail: machineName,
     },
