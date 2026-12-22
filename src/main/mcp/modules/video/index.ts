@@ -1,4 +1,5 @@
 import { assertCutCaptions, RecordingTools, recordingTools } from './recording-tools'
+import { trimClip } from '../../../../shared/media-production/video-creation'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { FileService } from '../../../fs/file-service'
@@ -28,7 +29,7 @@ const TOOLS: ToolDefinition[] = [
   ...recordingTools,
   {
     name: VIDEO_UPDATE_STORYBOARD_TOOL,
-    description: `修改一个视频工程的分镜（不调用任何付费生成）。先用 Read 读 <projectDir>/${VIDEO_PROJECT_FILE} 了解现有镜头（scenes[].id、durationSeconds、narration、subtitle、visualDescription、assetId）。每个 scenes 项按 sceneId 修改一个已有镜头，只写要改的字段；assetPath 是项目内的本地图片或视频，新视频工程引用项目内素材。带 clip 的视频可修改 startSeconds（原片入点）和 durationSeconds，锁定片段不可修改。加工录屏可提供 ranges 以多个按原片时间排列的片段替代一个镜头，保留操作前后过程。只依据可核验的画面写字幕，不能确认时保留原文。保存后在 Studio 预览。`,
+    description: `修改一个视频工程的分镜（不调用任何付费生成）。先用 Read 读 <projectDir>/${VIDEO_PROJECT_FILE} 了解现有镜头（scenes[].id、durationSeconds、narration、subtitle、visualDescription、assetId）。每个 scenes 项按 sceneId 修改一个已有镜头，只写要改的字段；assetPath 是项目内的本地图片或视频，新视频工程引用项目内素材。带 clip 的视频可修改 startSeconds（原片入点）和 durationSeconds，锁定片段不可修改。加工录屏可提供 ranges 以多个按原片时间排列的片段替代一个镜头，保留操作前后过程。实录的 subtitle 仅修改片段开头，保留原片定时字幕。新增或更改数字字幕请用 video_propose_cut。只依据可核验的画面写字幕，不能确认时保留原文。保存后在 Studio 预览。`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -247,6 +248,17 @@ export class VideoToolModule implements ToolModule {
         throw new Error(`没有镜头 ${patch.sceneId}；先读 ${VIDEO_PROJECT_FILE} 取得 scenes[].id`)
       const label = `镜头 ${scenes.indexOf(scene) + 1}`
       if (scene.clip?.locked) throw new Error(label + '已锁定，不能修改')
+      const footage = project.video?.kind === 'footage'
+      const openingSubtitle = (start: number, text: string | undefined) => {
+        const subtitle = text ?? scene.subtitle
+        if (
+          footage &&
+          /\d/.test(subtitle) &&
+          (subtitle !== scene.subtitle || start !== scene.clip?.start)
+        )
+          throw Error('请用 video_propose_cut 将数字字幕绑定到已核对的原片画面')
+        return subtitle
+      }
       if (patch.ranges) {
         const limit = project.video?.sourceSeconds
         const original = assets.find((item) => item.path === project.source.path)
@@ -268,9 +280,9 @@ export class VideoToolModule implements ToolModule {
           return {
             ...scene,
             id: i ? randomUUID() : scene.id,
-            clip: { ...scene.clip!, start },
+            clip: trimClip(scene.clip!, start, end),
             durationSeconds: Math.round((end - start) * 10) / 10,
-            subtitle: range.subtitle ?? scene.subtitle,
+            subtitle: openingSubtitle(start, range.subtitle),
           }
         })
         if (scenes.length - 1 + replacements.length > 100)
@@ -286,16 +298,20 @@ export class VideoToolModule implements ToolModule {
       )
         throw new Error('旧版分镜时长范围为 1–60 秒')
       const before = { ...scene }
-      if (patch.startSeconds !== undefined) {
-        if (!scene.clip) throw new Error('此工程不支持原片入点')
-        scene.clip = { ...scene.clip, start: patch.startSeconds }
-      }
+      if (patch.subtitle !== undefined || patch.startSeconds !== undefined)
+        scene.subtitle = openingSubtitle(
+          patch.startSeconds ?? scene.clip?.start ?? 0,
+          patch.subtitle,
+        )
+      if (patch.startSeconds !== undefined && !scene.clip) throw new Error('此工程不支持原片入点')
       if (patch.durationSeconds !== undefined) scene.durationSeconds = patch.durationSeconds
       if (patch.narration !== undefined) scene.narration = patch.narration
-      if (patch.subtitle !== undefined) {
-        scene.subtitle = patch.subtitle
-        if (scene.clip) scene.clip = { ...scene.clip, cues: [] }
+      if (scene.clip && (patch.startSeconds !== undefined || patch.durationSeconds !== undefined)) {
+        const start = patch.startSeconds ?? scene.clip.start
+        scene.clip = trimClip(scene.clip, start, start + scene.durationSeconds)
       }
+      if (scene.clip && !footage && patch.subtitle !== undefined)
+        scene.clip = { ...scene.clip, cues: [] }
       if (patch.visualDescription !== undefined) scene.visualDescription = patch.visualDescription
       if (patch.assetPath) {
         const source = isAbsolute(patch.assetPath)
@@ -312,6 +328,8 @@ export class VideoToolModule implements ToolModule {
         })
         if (!imported.success) throw new Error(imported.error.message)
         if (!assets.some((asset) => asset.id === imported.asset.id)) assets.push(imported.asset)
+        if (scene.clip && scene.assetId !== imported.asset.id)
+          scene.clip = { ...scene.clip, cues: [] }
         scene.assetId = imported.asset.id
         scene.materialKind = 'workspace'
       }

@@ -46,43 +46,142 @@ function services() {
 }
 
 describe('video_update_storyboard', () => {
+  async function recording() {
+    const { projects, module } = services()
+    const path = join(workspace, '录屏.mp4')
+    execFileSync(process.env.CCLINK_MEDIA_FFMPEG_SMOKE!, [
+      '-loglevel',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=blue:size=240x120:rate=30:duration=5',
+      '-c:v',
+      'libx264',
+      path,
+    ])
+    const result = await projects.create({
+      workspacePath: workspace,
+      title: '剪辑',
+      parent: '视频',
+      materials: [],
+      mutedCopy: false,
+      platforms: ['bilibili'],
+      start: { kind: 'footage', path },
+    })
+    if (!result.success) throw new Error(result.error.message)
+    const original = result.project
+    const revise = (ranges: unknown[]) =>
+      module.execute(
+        'video_update_storyboard',
+        {
+          projectDir: '视频/剪辑',
+          brief: '剪去等待',
+          scenes: [{ sceneId: original.scenes[0].id, ranges }],
+        },
+        { trustedWorkspace: { kind: 'local', rootPath: workspace, workspaceKey: 'w' } },
+      )
+    const call = (name: string, args: Record<string, unknown> = {}) =>
+      module.execute(
+        name,
+        { projectDir: '视频/剪辑', ...args },
+        { trustedWorkspace: { kind: 'local', rootPath: workspace, workspaceKey: 'w' } },
+      )
+    const readings = [
+      { at: 0.5, label: '任务', value: '4' },
+      { at: 3, label: '剩余', value: '2' },
+    ]
+    const analyze = async () => {
+      await call('video_analyze_recording')
+      await call('video_extract_frames', {
+        times: [0, 0.5, 1, 3, 4],
+        box: { left: 0, right: 100, top: 60, bottom: 100 },
+      })
+    }
+    return { original, path, projects, revise, call, readings, analyze }
+  }
+
+  it.runIf(Boolean(process.env.CCLINK_MEDIA_FFMPEG_SMOKE))(
+    'retains earlier batches of figures until the cut is saved',
+    async () => {
+      const { call, readings, analyze, original } = await recording()
+      await analyze()
+      const record = (i: number) => call('video_record_readings', { readings: [readings[i]] })
+      await record(0)
+      await record(1)
+      await expect(record(1)).resolves.toMatchObject({ readings })
+      await expect(
+        call('video_record_readings', { readings: [readings[1]], replacePending: true }),
+      ).rejects.toThrow('原因')
+      await expect(
+        call('video_record_readings', {
+          readings: [readings[1]],
+          replacePending: true,
+          reason: '更正识别结果',
+        }),
+      ).resolves.toMatchObject({ readings: [readings[1]] })
+      await record(0)
+      await expect(
+        call('video_propose_cut', {
+          revision: original.revision,
+          summary: '压缩等待',
+          segments: [
+            {
+              start: 2,
+              end: 5,
+              reason: '结果',
+              cues: [{ at: 3, text: '剩余2项', region: '画面' }],
+            },
+          ],
+        }),
+      ).rejects.toThrow('任务')
+    },
+    30000,
+  )
+
+  it.runIf(Boolean(process.env.CCLINK_MEDIA_FFMPEG_SMOKE))(
+    'keeps each timed caption in its own range and rejects omission of a reading',
+    async () => {
+      const { projects, revise, readings, original } = await recording()
+      original.video!.readings = readings
+      const cues = readings.map(({ at, label, value }) => ({
+        at,
+        text: label + value,
+        region: '画面' as const,
+        checked: false,
+      }))
+      original.scenes[0].clip!.cues = cues
+      const saved = await projects.save({
+        workspacePath: workspace,
+        expectedRevision: original.revision,
+        project: original,
+      })
+      if (!saved.success) throw Error(saved.error.message)
+      await expect(revise([{ start: 0, end: 3 }])).rejects.toThrow('补回')
+      await expect(
+        revise([
+          { start: 0, end: 2.2 },
+          { start: 3, end: 5, subtitle: '只有9项' },
+        ]),
+      ).rejects.toThrow('video_propose_cut')
+      await expect(
+        revise([
+          { start: 0, end: 2.2 },
+          { start: 3, end: 5 },
+        ]),
+      ).resolves.toMatchObject({ success: true })
+      const read = await projects.get(workspace, original.id)
+      if (!read.success) throw Error(read.error.message)
+      expect(read.project.scenes.map((s) => s.clip?.cues)).toEqual([[cues[0]], [cues[1]]])
+      expect(read.project.versions?.at(-1)?.scenes[0].clip?.cues).toEqual(cues)
+    },
+    30000,
+  )
+
   it.runIf(Boolean(process.env.CCLINK_MEDIA_FFMPEG_SMOKE))(
     'cuts multiple source ranges without changing the recording or earlier version',
     async () => {
-      const { projects, module } = services()
-      const path = join(workspace, '录屏.mp4')
-      execFileSync(process.env.CCLINK_MEDIA_FFMPEG_SMOKE!, [
-        '-loglevel',
-        'error',
-        '-f',
-        'lavfi',
-        '-i',
-        'color=blue:size=240x120:rate=30:duration=5',
-        '-c:v',
-        'libx264',
-        path,
-      ])
-      const result = await projects.create({
-        workspacePath: workspace,
-        title: '剪辑',
-        parent: '视频',
-        materials: [],
-        mutedCopy: false,
-        platforms: ['bilibili'],
-        start: { kind: 'footage', path },
-      })
-      if (!result.success) throw new Error(result.error.message)
-      const original = result.project
-      const revise = (ranges: unknown[]) =>
-        module.execute(
-          'video_update_storyboard',
-          {
-            projectDir: '视频/剪辑',
-            brief: '剪去等待',
-            scenes: [{ sceneId: original.scenes[0].id, ranges }],
-          },
-          { trustedWorkspace: { kind: 'local', rootPath: workspace, workspaceKey: 'w' } },
-        )
+      const { original, path, projects, revise } = await recording()
       await expect(revise([{ start: 0, end: 1, subtitle: '显示结果' }])).rejects.toThrow(
         '字幕至少需',
       )

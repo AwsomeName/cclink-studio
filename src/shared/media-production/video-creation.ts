@@ -163,6 +163,11 @@ export const clipSchema = z
   })
   .strict()
 
+// Source timestamps stay absolute. A cue on a split belongs only to the right clip.
+export function trimClip(clip: z.infer<typeof clipSchema>, start: number, end: number) {
+  return { ...clip, start, cues: clip.cues?.filter((c) => c.at >= start && c.at < end - 1e-8) }
+}
+
 export function videoFolderName(title: string) {
   return (
     title

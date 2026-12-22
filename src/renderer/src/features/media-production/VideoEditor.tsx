@@ -2,7 +2,7 @@ import { MediaWorkflowPanels } from './MediaWorkflowPanels'
 import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
 import { ScreenPreview, FrameControls, Evidence } from './VideoFraming'
 import type { VideoCue } from '@shared/media-production/video-creation'
-import { videoAspects, checkCaptions } from '@shared/media-production/video-creation'
+import { videoAspects, checkCaptions, trimClip } from '@shared/media-production/video-creation'
 import { useEffect, useState, useRef } from 'react'
 import type {
   MediaProject,
@@ -403,14 +403,14 @@ export function VideoEditor({
         {
           ...scene,
           durationSeconds: cursor,
-          clip: { ...clip, cues: cues.filter((c) => c.at < cut) },
+          clip: trimClip(clip, clip.start, cut),
         },
         {
           ...scene,
           id: crypto.randomUUID(),
           durationSeconds: rest,
           subtitle: cues.filter((c) => c.at < cut).at(-1)?.text ?? scene.subtitle,
-          clip: { ...clip, start: cut, cues: cues.filter((c) => c.at >= cut) },
+          clip: trimClip(clip, cut, clip.start + scene.durationSeconds),
         },
         ...p.scenes.slice(index + 1),
       ],

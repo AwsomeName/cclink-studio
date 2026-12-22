@@ -60,7 +60,7 @@ export const recordingTools: ToolDefinition[] = [
   {
     name: 'video_record_readings',
     description:
-      '选段前单独登记全片关键数字。先分批用 video_extract_frames 放大状态栏、统计区和末尾结果。列出初始对象数量、初检及各阶段有意义的稳定变化、最终未解决项。排除时钟、坐标和无关计数。at 为看清数值的抽帧秒数。label 用简短原文名词，value 只填十进制数。保存剪辑时每项都必须在该段字幕出现。无可辨认的关键读数时传空数组并说明原因。',
+      '选段前单独登记全片关键数字。先分批用 video_extract_frames 放大状态栏、统计区和末尾结果。列出初始对象数量、初检及各阶段有意义的稳定变化、最终未解决项。排除时钟、坐标和无关计数。at 为看清数值的抽帧秒数。label 用简短原文名词，value 只填十进制数。保存剪辑时每项都必须在该段字幕出现。可分批追加，重复项会合并。纠正误读时传 replacePending=true、reason 和完整的待保存列表，不会改动已保存的读数。无可辨认的关键读数时传空数组并说明原因。',
     annotations: read,
     inputSchema: {
       type: 'object',
@@ -79,6 +79,7 @@ export const recordingTools: ToolDefinition[] = [
           },
         },
         reason: { type: 'string' },
+        replacePending: { type: 'boolean' },
       },
       required: ['projectDir', 'readings'],
     },
@@ -170,6 +171,16 @@ function interactions(project: MediaProject) {
       )
       .map(({ at, text }) => ({ at, text })),
   )
+}
+
+function mergeReadings(previous: VideoReading[] = [], additions: VideoReading[] = []) {
+  const result = [...previous]
+  for (const r of additions) {
+    if (!result.some((o) => o.label === r.label && o.value === r.value && o.at === r.at))
+      result.push(r)
+  }
+  if (result.length > 40) throw Error('每个工程最多登记 40 项关键读数，请精简本次新增的读数')
+  return result
 }
 
 export function assertCutCaptions(
@@ -265,10 +276,7 @@ export function applyCut(
       throw Error('与锁定片段重叠，请避开 ' + prev.clip!.start + ' 秒')
     total += shot.durationSeconds
   }
-  const required = [...(video.readings ?? [])]
-  for (const r of readings)
-    if (!required.some((o) => o.label === r.label && o.value === r.value && o.at === r.at))
-      required.push(r)
+  const required = mergeReadings(video.readings, readings)
   assertCutCaptions(project, scenes, required)
   const omitted = interactions(project).filter(
     ({ at }) => !scenes.some((s) => at >= s.clip!.start && at < s.clip!.start + s.durationSeconds),
@@ -355,6 +363,7 @@ export class RecordingTools {
       id,
       context.conversationId,
       source.sha256,
+      p.video.frame?.mask,
       info.ino,
       info.mtimeMs,
     ])
@@ -374,20 +383,24 @@ export class RecordingTools {
       const data = base
         .extend({
           readings: z.array(readingSchema).max(40),
+          replacePending: z.boolean().optional(),
           reason: z.string().trim().min(1).max(300).optional(),
         })
         .strict()
         .parse(args)
       if (!evidence.reviewTimes) throw Error('请先用 video_analyze_recording 分析全片')
+      if (data.replacePending && !data.reason) throw Error('请说明更正待保存读数的原因')
       if (!data.readings.length && !data.reason) throw Error('未找到关键数字时请说明具体核查结果')
       if (!evidence.details.size)
         throw Error('请用 video_extract_frames 带 box 放大统计区或状态栏核对')
       const unseen = data.readings.filter((r) => !seen.has(r.at))
       if (unseen.length) throw Error('请先抽帧核对：' + unseen.map((r) => r.at).join('、'))
-      evidence.readings = data.readings
+      const pending = mergeReadings(data.replacePending ? [] : evidence.readings, data.readings)
+      const readings = mergeReadings(p.video.readings, pending)
+      evidence.readings = pending
       remember()
       return {
-        readings: data.readings,
+        readings,
         note: '已登记，请以每项原片秒为字幕起点，含 label 和 value，数字前后各 3 秒内另需一帧。每条留足阅读时间。',
       }
     }
@@ -404,6 +417,7 @@ export class RecordingTools {
         expectedRevision: p.revision,
       })
       if (!saved.success) throw Error(saved.error.message)
+      evidence.readings = undefined
       return {
         revision: saved.project.revision,
         totalSeconds: saved.project.brief.targetDurationSeconds,
