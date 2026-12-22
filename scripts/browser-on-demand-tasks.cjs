@@ -147,6 +147,23 @@ module.exports = async function testTasks({ fixture, runtime, host, a, b, tabs, 
     assert.equal(manager.getCurrentURL(childPage.tabId), register + '/site-home')
     assert.equal(manager.getActiveViewId(), 'A')
     tasks.assertAccountAvailable(accountId)
+    const inheritedBlank = await call(local, 'new_tab')
+    assert.equal(
+      manager.getViewProfileId(inheritedBlank.tabId),
+      manager.getViewProfileId(publicPage.tabId),
+    )
+    const back = await call(local, 'navigate', { url: home + '/site-home' })
+    assert.equal(
+      manager.getViewAccountId(back.tabId),
+      accountId,
+      'cross-site navigation from a derived blank',
+    )
+    assert.equal((await call(local, 'title')).title, 'Signed in')
+    const pinnedBlank = await call(local, 'new_tab')
+    const sibling = await call(local, 'new_tab', { url: register + '/site-home' })
+    assert.equal(manager.getViewAccountId(sibling.tabId), accountId)
+    assert.equal(manager.getCurrentURL(pinnedBlank.tabId), 'about:blank')
+    assert.equal((await call(local, 'title')).title, 'Signed in')
     const siteTask = tasks.getActiveTaskForConversation('site')
     const pendingHover = call(local, 'hover', { selector: '#missing' }, true)
     await until(() => working(siteTask, 'hover'), 'hover not waiting')

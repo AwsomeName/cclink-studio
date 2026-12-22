@@ -299,6 +299,8 @@ interface ViewEntry {
   agentCreatorTaskId?: string | null
   /** Only an untouched, site-less blank created by this task can be replaced on first navigation. */
   agentBlankDraftId?: string
+  /** Routing hint for a blank child. Never use this as the current page or as an authorization. */
+  agentBlankSourceOrigin?: string
   deferredHttpAuth?: boolean
   ownsBackgroundViewport?: boolean
   clearTaskViewport?: () => void
@@ -1436,6 +1438,7 @@ export class BrowserManager {
     })
     let documentStatus: number | undefined
     wc.on('did-navigate', (_event, url, httpResponseCode) => {
+      if (url !== 'about:blank') entry.agentBlankSourceOrigin = undefined
       documentStatus = httpResponseCode
       const completedOrigin = resolveBrowserHttpAuthOrigin(url)
       entry.httpAuthNavigationOrigin = null
@@ -3505,6 +3508,10 @@ export class BrowserManager {
     })
   }
 
+  getAgentBlankSourceOrigin(tabId: string): string | undefined {
+    return this.views.get(tabId)?.agentBlankSourceOrigin
+  }
+
   getAgentBlankDraftId(tabId: string, taskId: string): string | undefined {
     const entry = this.views.get(tabId)
     if (
@@ -3534,8 +3541,17 @@ export class BrowserManager {
     const newTabId = 'browser-request-' + randomUUID()
     const win = this.win()
     if (!win) throw new Error('工作台窗口不可用')
-    if (source?.sourceTabId)
+    let blankSourceOrigin: string | undefined
+    if (source?.sourceTabId) {
       this.assertAgentTabSource(workspaceKey, { ...source, sourceTabId: source.sourceTabId })
+      if (initialUrl === 'about:blank') {
+        const current = this.getCurrentURL(source.sourceTabId)
+        blankSourceOrigin =
+          current === 'about:blank'
+            ? this.getAgentBlankSourceOrigin(source.sourceTabId)
+            : URL.parse(current)?.origin
+      }
+    }
     win.webContents.send(browserIpcEvents.requestOpenTab, {
       workspaceKey,
       initialUrl,
@@ -3545,6 +3561,8 @@ export class BrowserManager {
     })
     await this.prepareAgentView(newTabId, workspaceKey, initialUrl, signal, source)
     const entry = this.views.get(newTabId)
+    if (entry && blankSourceOrigin && this.getCurrentURL(newTabId) === 'about:blank')
+      entry.agentBlankSourceOrigin = blankSourceOrigin
     if (entry && unassignedBlank && initialUrl === 'about:blank' && source?.draftId)
       entry.agentBlankDraftId = source.draftId
     return newTabId

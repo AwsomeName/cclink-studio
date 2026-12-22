@@ -1713,12 +1713,18 @@ export class BrowserToolModule implements ToolModule {
     return { tabId, workspaceKey, hasWorkspaceContext }
   }
 
+  /** Only routing uses the inherited origin. Action guards always inspect the actual URL. */
+  private siteSourceUrl(tabId: string): string {
+    const current = this.browserManager?.getCurrentURL(tabId) ?? ''
+    return current === 'about:blank'
+      ? (this.browserManager?.getAgentBlankSourceOrigin?.(tabId) ?? current)
+      : current
+  }
+
   private needsIndependentSite(task: BrowserTaskRun, destination: string): boolean {
-    const current = this.browserManager?.getCurrentURL(task.tabId)
-    const site = browserSiteKey(current)
-    // The source may be a derived blank with a pinned account, pending its first navigation.
-    const source =
-      site ?? (current === 'about:blank' ? task.correlation?.allowedSiteKey : undefined)
+    const from = this.siteSourceUrl(task.tabId)
+    if (from === 'about:blank') return task.correlation?.allowedSiteKey !== destination
+    const source = browserSiteKey(from)
     return Boolean(source && source !== destination)
   }
 
@@ -1865,7 +1871,7 @@ export class BrowserToolModule implements ToolModule {
     )
       return
     const sourceTabId = previous.tabId
-    const from = manager.getCurrentURL(sourceTabId)
+    const from = this.siteSourceUrl(sourceTabId)
     const site = browserSiteKey(from)
     const blank = !url || url === 'about:blank'
     if (!blank && (!site || browserSiteKey(url) !== site)) return

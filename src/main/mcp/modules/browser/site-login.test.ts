@@ -224,6 +224,20 @@ describe('未挂载时按项目站点解析 Agent 登录', () => {
       expect.any(Function),
     )
   })
+  it('空白页后另开有网址的新标签，按目标站点绑定且不回收前一页', async () => {
+    const { tools, service, manager } = setup(saved)
+    await tools.execute('browser_new_tab', {}, context)
+    await tools.execute('browser_new_tab', { url }, context)
+    expect(service.resolveSiteLogin).toHaveBeenCalledWith('project', {
+      origin,
+      blankDraftId: undefined,
+    })
+    expect(manager.getViewAccountId('second')).toBe('A')
+    expect(manager.getCurrentURL('first')).toBe('about:blank')
+    expect(manager.closeAgentView).not.toHaveBeenCalled()
+    expect(service.cancelDraft).not.toHaveBeenCalled()
+  })
+
   it('替换空白页期间停止任务，不重建任务或请求网站', async () => {
     const { manager, tasks, tools } = setup(draft)
     await tools.execute('browser_new_tab', {}, context)
