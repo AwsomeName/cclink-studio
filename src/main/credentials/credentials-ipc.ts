@@ -11,6 +11,7 @@ import {
 } from '../ipc/trusted-renderer-guard'
 import type { CredentialService } from './credential-service'
 
+import { SEARCH_CREDENTIAL_PREFIX } from '../../shared/web-search/web-search-types'
 import { linkPrefix } from '../../shared/model-connections'
 import { OPEN_CODE_KEY } from '../../shared/opencode'
 export type AgentCredentialMutation = (
@@ -26,6 +27,7 @@ export function registerCredentialsIpc(
   }),
 ): void {
   const protectedId = (id: string) =>
+    id.startsWith(SEARCH_CREDENTIAL_PREFIX) ||
     id === OPEN_CODE_KEY ||
     id.startsWith(linkPrefix) ||
     (!!credentialService.connections &&

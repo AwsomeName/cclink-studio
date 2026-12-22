@@ -2,6 +2,7 @@ import { webSearchIpc, type WebSearchApiContract } from '../shared/ipc/web-searc
 import { invokeIpcContract } from './ipc-contract-client'
 
 export const webSearchApi: WebSearchApiContract = {
+  provider: (input) => invokeIpcContract(webSearchIpc.provider, input),
   getStatus: () => invokeIpcContract(webSearchIpc.getStatus),
   saveSettings: (input) => invokeIpcContract(webSearchIpc.saveSettings, input),
   verify: (input) => invokeIpcContract(webSearchIpc.verify, input),

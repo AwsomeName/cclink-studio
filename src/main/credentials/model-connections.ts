@@ -203,14 +203,14 @@ export class ModelConnections {
   get busy() {
     return !!this.changing || this.held.size > 0 || !!this.search?.activeRequests
   }
-  private async commit(resetSearch: boolean, write: () => Promise<unknown>) {
+  private async commit(resetSearch: boolean, write: () => Promise<unknown>, clearAll = false) {
     // Recheck after asynchronous provider checks, before touching either store.
     if (this.changing) throw Error('连接正在更新，请稍后重试')
     if (resetSearch && this.search?.activeRequests) throw Error('联网搜索正在使用密钥，请稍后再试')
     const prior = resetSearch ? this.search?.connectionSnapshot() : undefined
     this.changing = resetSearch ? 'search' : 'connections'
     try {
-      if (resetSearch) await this.search?.disableConnection()
+      if (resetSearch) await this.search?.disableConnection(clearAll)
       await write()
       if (resetSearch) this.searchSource = 'own'
     } catch (err) {
@@ -231,7 +231,7 @@ export class ModelConnections {
   }
   async clearAll(write: () => Promise<void>) {
     if (this.busy) throw Error('密钥正在使用，请等待任务完成后再修改')
-    await this.commit(true, write)
+    await this.commit(true, write, true)
     this.quotas.clear()
   }
   async action(input: ConnectionAction) {

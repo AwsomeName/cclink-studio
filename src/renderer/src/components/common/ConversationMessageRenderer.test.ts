@@ -9,12 +9,33 @@ import {
   getMessageCopyText,
   getToolExecutionSummary,
   parseCadModificationResult,
+  parseWebSearchResult,
 } from './ConversationMessageRenderer'
 
 beforeAll(() => vi.stubGlobal('React', React))
 afterAll(() => vi.unstubAllGlobals())
 
 describe('ConversationMessageRenderer', () => {
+  it('shows all contributing search providers without assuming a price or accepting malformed proposals', () => {
+    const result = parseWebSearchResult(
+      JSON.stringify({
+        kind: 'web_search',
+        success: true,
+        query: 'demo',
+        provider: 'Tavily、Exa',
+        results: [{ title: 'item', url: 'https://example.org/', providers: ['tavily', 'exa'] }],
+      }),
+    )
+    expect(result?.summary).toContain('Tavily、Exa')
+    expect(result?.summary).not.toContain('DeepSeek')
+    expect(result?.items[0].title).toContain('Tavily、Exa')
+    expect(
+      parseWebSearchResult(
+        JSON.stringify({ kind: 'search_proposal', success: true, next: { strategy: 'parallel' } }),
+      ),
+    ).toBeNull()
+  })
+
   it('renders a sent local image as a preview instead of a filename chip', () => {
     const rendered = renderToStaticMarkup(
       createElement(ConversationMessageRenderer, {

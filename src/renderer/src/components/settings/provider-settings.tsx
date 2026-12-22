@@ -269,7 +269,7 @@ export function ProviderSettings({
           {editingKeys
             ? '在本机保存一次，按需授权给不同功能。'
             : web
-              ? '搜索独立计费，切换 Agent 不影响当前选择。'
+              ? '按服务配置凭证。默认策略对所有项目生效，任务可以临时指定。'
               : '管理可用连接和新会话偏好。Studio 默认 Agent 仍为 Codex。'}
         </small>
       </div>
@@ -278,7 +278,9 @@ export function ProviderSettings({
           ＋ 添加密钥
         </button>
       ) : (
-        <button onClick={() => navigate('provider-keys', undefined, provider)}>管理密钥 →</button>
+        <button onClick={() => navigate('provider-keys', undefined, provider)}>
+          {web ? '管理 DeepSeek 密钥 →' : '管理密钥 →'}
+        </button>
       )}
     </div>
   )
@@ -307,7 +309,7 @@ export function ProviderSettings({
   const accountPicker = (
     <div className="mc-card">
       <label>
-        {web ? 'DeepSeek 密钥' : '使用已保存的密钥'}
+        {web ? '共用已保存的 DeepSeek 密钥' : '使用已保存的密钥'}
         <select
           value={linked?.id ?? ''}
           onChange={(e) => {
@@ -323,10 +325,26 @@ export function ProviderSettings({
           ))}
         </select>
       </label>
-      {!accounts.length ? (
-        <button onClick={() => navigate('provider-keys', undefined, provider)}>
-          添加 {providerNames[provider]} 密钥 →
+      {web && linked && (
+        <button
+          onClick={() => {
+            if (window.confirm('解除 DeepSeek 的搜索关联？其他用途保留。'))
+              void run(
+                { action: 'unlink', id: linked.id, version, consumer: 'search' },
+                '已解除搜索关联',
+              )
+          }}
+        >
+          解除
         </button>
+      )}
+      {web && <button onClick={() => edit('add')}>添加密钥</button>}
+      {!accounts.length ? (
+        web ? null : (
+          <button onClick={() => navigate('provider-keys', undefined, provider)}>
+            添加 {providerNames[provider]} 密钥 →
+          </button>
+        )
       ) : (
         !linked && (
           <button className="mc-primary" onClick={() => begin(accounts[0], feature)}>
@@ -638,7 +656,9 @@ export function ProviderSettings({
                           <small>
                             {b
                               ? f === 'search'
-                                ? (search?.enabled ? '已启用' : '尚未启用') +
+                                ? (search?.providers.find((r) => r.id === 'deepseek')?.enabled
+                                    ? '已启用'
+                                    : '尚未启用') +
                                   ' · ' +
                                   (search?.monthlyLimit
                                     ? '每月上限 ' + search.monthlyLimit + ' 次'
@@ -681,15 +701,15 @@ export function ProviderSettings({
                 <button onClick={() => edit('add')}>添加 {providerNames[provider]} 密钥</button>
               </div>
             ))}
-          {!editingKeys && !pending && (
+          {!editingKeys && !pending && !editor && (
             <>
-              {accountPicker}
+              {!web && accountPicker}
               {web ? (
                 <WebSearchConnectionForm
                   key={linked?.rev + ':' + binding?.generation}
+                  accountPicker={accountPicker}
                   managed={!!linked}
                   status={search}
-                  ownKeyWritable={false}
                   onChanged={refreshSearch}
                   onBusyChange={onBusy}
                   onDirtyChange={onDirty}

@@ -2,44 +2,49 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 import {
-  WEB_SEARCH_RESULT_COUNTS,
+  SEARCH_IDS,
+  DEFAULT_POLICY,
+  SEARCH_CREDENTIAL_PREFIX,
+  type SearchProviderId,
+  type SearchProviderStatus,
+  type TaskSearchChoice,
+  type ProviderAction,
   type WebSearchBackendAccess,
   type WebSearchKeySource,
   type WebSearchMonthUsage,
-  type WebSearchResultItem,
   type WebSearchSettingsInput,
   type WebSearchSource,
   type WebSearchStatus,
   type WebSearchVerifyResult,
 } from '../../shared/web-search/web-search-types'
 
-const DEEPSEEK_BASE_URL = 'https://api.deepseek.com'
-const REQUEST_TIMEOUT_MS = 30_000
-/** Keep tool results within a reasonable model context budget. */
-const MAX_FETCH_CHARACTERS = 60_000
-const MAX_RESULT_CONTENT_CHARACTERS = 8_000
+import { randomUUID } from 'node:crypto'
+import { planSearch, mergeSearchResults } from '../../shared/web-search/search-plan'
+import {
+  webSearchSettingsInputSchema as webSearchSettingsSchema,
+  providerActionSchema,
+} from '../../shared/ipc/web-search-contract'
+import { callProvider, publicUrl, WebSearchError } from './providers'
+export { WebSearchError }
+export { webSearchSettingsSchema }
 const USAGE_MONTHS_KEPT = 24
-
-export const webSearchSettingsSchema = z
-  .object({
-    enabled: z.boolean(),
-    keySource: z.enum(['agent', 'own']),
-    monthlyLimit: z.number().int().min(0).max(1_000_000),
-    resultCount: z
-      .number()
-      .int()
-      .refine((value) => (WEB_SEARCH_RESULT_COUNTS as readonly number[]).includes(value)),
-    backends: z
-      .object({ codex: z.boolean(), claudeCode: z.boolean(), owner: z.boolean() })
-      .strict(),
-  })
-  .strict()
 
 const usageSchema = z.object({
   month: z.string().regex(/^\d{4}-\d{2}$/),
   search: z.number().int().min(0),
   fetch: z.number().int().min(0),
   failed: z.number().int().min(0),
+  byProvider: z
+    .record(
+      z.string(),
+      z.object({
+        search: z.number(),
+        fetch: z.number(),
+        failed: z.number(),
+        credits: z.number().optional(),
+      }),
+    )
+    .optional(),
   bySource: z.record(
     z.string(),
     z.object({ search: z.number().int().min(0), fetch: z.number().int().min(0) }),
@@ -50,6 +55,18 @@ const stateSchema = z.object({
   version: z.literal(1),
   settings: webSearchSettingsSchema,
   lastVerifiedAt: z.string().optional(),
+  deepseekEnabled: z.boolean().optional(),
+  connections: z
+    .record(
+      z.string(),
+      z.object({
+        enabled: z.boolean(),
+        verifiedAt: z.string(),
+        revision: z.string(),
+        keyless: z.boolean(),
+      }),
+    )
+    .optional(),
   usage: z.array(usageSchema).max(USAGE_MONTHS_KEPT),
 })
 type State = z.infer<typeof stateSchema>
@@ -62,39 +79,33 @@ export const DEFAULT_WEB_SEARCH_SETTINGS: WebSearchSettingsInput = {
   backends: { codex: true, claudeCode: false, owner: true },
 }
 
-export class WebSearchError extends Error {
-  constructor(
-    readonly code:
-      | 'DISABLED'
-      | 'MISSING_KEY'
-      | 'LIMIT_REACHED'
-      | 'INVALID_INPUT'
-      | 'UPSTREAM'
-      | 'TIMEOUT'
-      | 'CANCELLED',
-    message: string,
-    readonly status?: number,
-  ) {
-    super(message)
-  }
-}
-
 export interface WebSearchDependencies {
   statePath: string
   /** DeepSeek key saved for Claude Code, or null when the agent provider is not DeepSeek. */
   resolveAgentKey(): string | null
   resolveOwnKey(): string | null
+  credentials?: {
+    resolveCredential(id: string): Readonly<Record<string, string>> | null
+    setCredential(input: {
+      id: string
+      kind: 'api-key'
+      fields: Record<string, string>
+    }): Promise<unknown>
+    removeCredential(id: string): Promise<unknown>
+  }
   fetch?: typeof fetch
   now?: () => Date
 }
 
+type SearchInput = { query: string; count?: number; needContent?: boolean }
 export interface WebSearchCallOptions {
   source: WebSearchSource
   signal?: AbortSignal
+  choice?: TaskSearchChoice
 }
 
 /**
- * Sole owner of DeepSeek Search/Fetch calls, the monthly cap and the local usage log.
+ * Sole owner of Studio Search/Fetch calls, the monthly cap and the local usage log.
  * Only search terms and URLs leave the machine; keys are read per call and never returned.
  */
 export class WebSearchService {
@@ -105,33 +116,47 @@ export class WebSearchService {
   }
   private sharedKey?: () => string | null
   private inflight = 0
-  private verifying?: { options: WebSearchCallOptions; settings: WebSearchSettingsInput }
+  private waiting: Array<() => void> = []
+  private changing = false
+  private verifying = false
   get activeRequests() {
-    return this.inflight + (this.verifying ? 1 : 0)
+    return this.inflight + this.waiting.length + Number(this.verifying || this.changing)
   }
   useConnection(resolve: () => string | null) {
     this.sharedKey = resolve
   }
-  async disableConnection() {
+  async disableConnection(clearAll = false) {
     this.state = {
       ...this.state,
       lastVerifiedAt: undefined,
-      settings: { ...this.state.settings, enabled: false, keySource: 'own' },
+      deepseekEnabled: false,
+      connections: clearAll ? {} : this.state.connections,
+      settings: {
+        ...this.state.settings,
+        enabled: !clearAll && !!Object.values(this.state.connections ?? {}).some((c) => c.enabled),
+        keySource: 'own',
+      },
     }
     await this.persist()
   }
   // Recovery must still work when credential metadata cannot be resolved.
   connectionSnapshot() {
     const { enabled, keySource } = this.state.settings
-    return { enabled, keySource, lastVerifiedAt: this.state.lastVerifiedAt }
+    return {
+      enabled,
+      keySource,
+      lastVerifiedAt: this.state.lastVerifiedAt,
+      deepseekEnabled: this.state.deepseekEnabled,
+      connections: this.state.connections,
+    }
   }
-  async restoreConnection(
-    prior: Pick<WebSearchStatus, 'enabled' | 'keySource' | 'lastVerifiedAt'>,
-  ) {
+  async restoreConnection(prior: ReturnType<WebSearchService['connectionSnapshot']>) {
     const { enabled, keySource, lastVerifiedAt } = prior
     this.state = {
       ...this.state,
       lastVerifiedAt,
+      deepseekEnabled: prior.deepseekEnabled,
+      connections: prior.connections,
       settings: { ...this.state.settings, enabled, keySource },
     }
     await this.persist()
@@ -149,296 +174,433 @@ export class WebSearchService {
   async load(): Promise<void> {
     try {
       const parsed = stateSchema.safeParse(JSON.parse(await readFile(this.deps.statePath, 'utf8')))
-      if (parsed.success) this.state = parsed.data
+      if (parsed.success) {
+        this.state = parsed.data
+        // A v1 enabled account was the only selectable service.
+        this.state.deepseekEnabled ??= this.state.settings.enabled
+      }
     } catch {
       // Missing or unreadable state keeps the defaults; web search stays disabled.
     }
     this.loaded = true
   }
 
-  getStatus(): WebSearchStatus {
-    return this.statusFor(this.state.settings)
+  private resolveKey(source: WebSearchKeySource) {
+    try {
+      return this.sharedKey
+        ? this.sharedKey()
+        : source === 'agent'
+          ? this.deps.resolveAgentKey()
+          : this.deps.resolveOwnKey()
+    } catch {
+      return null
+    }
   }
-
-  private statusFor(settings: WebSearchSettingsInput): WebSearchStatus {
-    const usage = this.currentUsage()
-    const agentKeyAvailable = Boolean(this.deps.resolveAgentKey())
-    const ownKeyConfigured = Boolean(this.deps.resolveOwnKey())
-    const key = this.resolveKey(settings.keySource)
-    const used = usage.search + usage.fetch
+  private credential(id: SearchProviderId) {
+    try {
+      return this.deps.credentials?.resolveCredential(SEARCH_CREDENTIAL_PREFIX + id)
+    } catch {
+      return null
+    }
+  }
+  private rows(): SearchProviderStatus[] {
+    return SEARCH_IDS.map((id) => {
+      if (id === 'deepseek') {
+        const configured = !!this.resolveKey(this.state.settings.keySource)
+        const enabled = this.state.deepseekEnabled === true
+        return {
+          id,
+          enabled,
+          configured,
+          keyless: false,
+          verifiedAt: configured
+            ? (this.state.lastVerifiedAt ?? (enabled ? 'legacy' : undefined))
+            : undefined,
+        }
+      }
+      const c = this.state.connections?.[id],
+        fields = this.credential(id)
+      const configured = !!fields?.apiKey
+      const valid = c && (c.keyless ? id === 'you' : configured && fields?.revision === c.revision)
+      return {
+        id,
+        enabled: !!c?.enabled && !!valid,
+        configured,
+        keyless: !!c?.keyless,
+        verifiedAt: valid ? c.verifiedAt : undefined,
+      }
+    })
+  }
+  getStatus(): WebSearchStatus {
+    const settings = this.state.settings,
+      usage = this.currentUsage(),
+      providers = this.rows()
     let state: WebSearchStatus['state'] = 'ready'
     let reason: string | undefined
     if (!settings.enabled) {
       state = 'disabled'
       reason = '联网搜索未启用'
-    } else if (!key) {
+    } else if (!providers.some((r) => r.enabled && r.verifiedAt)) {
       state = 'missing-key'
-      reason = this.sharedKey
-        ? '请在联网搜索中关联 DeepSeek 密钥'
-        : settings.keySource === 'agent'
-          ? 'Claude Code 未保存 DeepSeek Key'
-          : '未填写联网搜索的 DeepSeek Key'
-    } else if (settings.monthlyLimit > 0 && used >= settings.monthlyLimit) {
+      reason = '请在 Studio 设置 → 联网搜索中验证并启用服务'
+    } else if (settings.monthlyLimit && usage.search + usage.fetch >= settings.monthlyLimit) {
       state = 'limit-reached'
-      reason = `本月已达 ${settings.monthlyLimit} 次上限`
+      reason = '本月已达 ' + settings.monthlyLimit + ' 次上限'
     }
     return {
+      ...structuredClone(settings),
       state,
-      ...(reason ? { reason } : {}),
-      enabled: settings.enabled,
-      keySource: settings.keySource,
-      agentKeyAvailable,
-      ownKeyConfigured,
-      monthlyLimit: settings.monthlyLimit,
-      resultCount: settings.resultCount,
-      backends: { ...settings.backends },
+      reason,
       usage,
-      ...(this.state.lastVerifiedAt ? { lastVerifiedAt: this.state.lastVerifiedAt } : {}),
+      providers,
+      policy: structuredClone(settings.policy ?? DEFAULT_POLICY),
+      agentKeyAvailable: !!this.deps.resolveAgentKey(),
+      ownKeyConfigured: !!this.deps.resolveOwnKey(),
+      lastVerifiedAt: this.state.lastVerifiedAt,
     }
   }
-
   getUsage(month: string): WebSearchMonthUsage {
     return structuredClone(
       this.state.usage.find((item) => item.month === month) ?? emptyUsage(month),
     )
   }
-
-  /** Whether an agent of this kind may see the tools right now (enabled and a key resolves). */
   isAvailableFor(agent: keyof WebSearchBackendAccess): boolean {
-    const status = this.getStatus()
-    return !this.verifying && status.state === 'ready' && status.backends[agent]
+    const s = this.getStatus()
+    return !this.verifying && s.state === 'ready' && s.backends[agent]
   }
-
-  async saveSettings(input: WebSearchSettingsInput): Promise<WebSearchStatus> {
-    if (this.verifying) throw Error('请等待搜索验证结束')
-    if (this.sharedKey && input.enabled && !this.state.settings.enabled)
-      throw Error('请先验证并启用联网搜索')
-    this.state = { ...this.state, settings: webSearchSettingsSchema.parse(input) }
-    await this.persist()
-    return this.getStatus()
+  private async commit(next: State) {
+    await this.persist(next)
+    this.state = next
   }
-
-  async search(
-    input: { query: string; count?: number; needContent?: boolean },
-    options: WebSearchCallOptions,
-  ): Promise<WebSearchResultItem[]> {
-    const query = input.query.trim()
-    if (!query || [...query].length > 128)
-      throw new WebSearchError('INVALID_INPUT', '搜索词需要 1–128 个字符')
-    const count = Math.min(
-      50,
-      Math.max(1, Math.trunc(input.count ?? this.state.settings.resultCount)),
-    )
-    return this.withKey('search', options, async (key) => {
-      const body = await this.call(
-        key,
-        '/v1/tools/search',
-        {
-          query,
-          count,
-          need_content: input.needContent === true,
-        },
-        options,
-      )
-      const results = z
-        .object({
-          results: z.array(
-            z
-              .object({
-                title: z.string().catch(''),
-                url: z.string().catch(''),
-                snippet: z.string().catch(''),
-                summary: z.string().catch(''),
-                content: z.string().catch(''),
-                site_name: z.string().nullable().catch(null),
-                date: z.string().nullable().catch(null),
-              })
-              .passthrough(),
-          ),
-        })
-        .parse(body).results
-      return results.map((item) => ({
-        title: item.title,
-        url: item.url,
-        snippet: item.snippet,
-        summary: item.summary,
-        ...(item.content ? { content: item.content.slice(0, MAX_RESULT_CONTENT_CHARACTERS) } : {}),
-        siteName: item.site_name ?? null,
-        date: item.date ?? null,
-      }))
-    })
-  }
-
-  async fetchPage(
-    input: { url: string },
-    options: WebSearchCallOptions,
-  ): Promise<{ url: string; title: string; content: string; truncated: boolean }> {
-    let url: URL
-    try {
-      url = new URL(input.url)
-    } catch {
-      throw new WebSearchError('INVALID_INPUT', '网址无效')
-    }
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
-      throw new WebSearchError('INVALID_INPUT', '只能读取不含账号密码的 http(s) 网址')
-    if (url.href.length > 8192) throw new WebSearchError('INVALID_INPUT', '网址过长')
-    return this.withKey('fetch', options, async (key) => {
-      const body = await this.call(key, '/v1/tools/fetch', { url: url.href }, options)
-      const page = z.object({ title: z.string().catch(''), content: z.string() }).parse(body)
-      return {
-        url: url.href,
-        title: page.title,
-        content: page.content.slice(0, MAX_FETCH_CHARACTERS),
-        truncated: page.content.length > MAX_FETCH_CHARACTERS,
-      }
-    })
-  }
-
-  /** One real search and one real fetch; enables the service only when both succeed. */
-  async verify(input: WebSearchSettingsInput): Promise<WebSearchVerifyResult> {
-    const validated = webSearchSettingsSchema.parse(input)
+  async saveSettings(input: WebSearchSettingsInput) {
     if (this.activeRequests) throw Error('请等待当前搜索或验证结束')
-    const usage = this.currentUsage()
-    if (validated.monthlyLimit && usage.search + usage.fetch + 2 > validated.monthlyLimit)
-      return { success: false, message: '验证需要两次调用，本月剩余额度不足' }
-    // Keep draft settings private until both requests and the settings write succeed.
-    const options: WebSearchCallOptions = { source: 'verify' }
-    const settings = { ...validated, enabled: true }
-    this.verifying = { options, settings }
+    const settings = webSearchSettingsSchema.parse(input)
+    settings.policy ??= this.state.settings.policy
+    if (
+      this.sharedKey &&
+      settings.enabled &&
+      !this.state.settings.enabled &&
+      !this.rows().some((r) => r.verifiedAt && r.enabled)
+    )
+      throw Error('请先验证并启用联网搜索')
+    this.changing = true
     try {
-      const query = 'DeepSeek API 文档'
-      let started = Date.now()
-      const results = await this.search({ query, count: 5 }, options)
-      const search = { query, resultCount: results.length, durationMs: Date.now() - started }
-      if (!results.length)
-        throw new WebSearchError('UPSTREAM', '搜索请求成功，但没有返回结果；请稍后重试')
-      const target = 'https://api-docs.deepseek.com/'
-      started = Date.now()
-      const page = await this.fetchPage({ url: target }, options)
-      const next = { ...this.state, settings, lastVerifiedAt: this.now().toISOString() }
-      await this.persist(next)
-      this.state = next
+      await this.commit({
+        ...this.state,
+        settings,
+        deepseekEnabled: this.sharedKey
+          ? !!this.state.deepseekEnabled
+          : (this.state.deepseekEnabled ?? settings.enabled),
+      })
+      return this.getStatus()
+    } finally {
+      this.changing = false
+    }
+  }
+
+  async provider(input: ProviderAction) {
+    const action = providerActionSchema.parse(input)
+    if (this.activeRequests) throw Error('请等待当前搜索或验证结束')
+    const id = action.id
+    this.changing = true
+    try {
+      const connections = { ...this.state.connections }
+      if (action.action === 'toggle') {
+        const row = this.rows().find((r) => r.id === id)!
+        if (!row.verifiedAt) throw Error('请先验证密钥')
+        if (id !== 'deepseek') connections[id] = { ...connections[id], enabled: action.enabled }
+        const enabled = action.enabled || this.rows().some((r) => r.id !== id && r.enabled)
+        await this.commit({
+          ...this.state,
+          connections,
+          settings: { ...this.state.settings, enabled },
+          deepseekEnabled: id === 'deepseek' ? action.enabled : this.state.deepseekEnabled,
+          lastVerifiedAt: id === 'deepseek' ? row.verifiedAt : this.state.lastVerifiedAt,
+        })
+      } else if (action.action === 'clear') {
+        if (!this.deps.credentials) throw Error('凭证服务尚未就绪')
+        delete connections[id]
+        const enabled = this.rows().some((r) => r.id !== id && r.enabled)
+        await this.commit({
+          ...this.state,
+          connections,
+          settings: { ...this.state.settings, enabled },
+        })
+        await this.deps.credentials.removeCredential(SEARCH_CREDENTIAL_PREFIX + id)
+      } else {
+        const fields = this.credential(id)
+        const key = action.keyless ? '' : (action.key ?? fields?.apiKey)
+        if (!action.keyless && !key) throw Error('请填写 API Key')
+        if (!this.deps.credentials && !action.keyless) throw Error('凭证服务尚未就绪')
+        const verified = await this.check(action.id, key ?? '', this.state.settings)
+        if (!verified.success) throw Error(verified.message)
+        const revision = action.key || action.keyless ? randomUUID() : fields?.revision
+        if (!revision) throw Error('请重新填写密钥')
+        if (action.key)
+          await this.deps.credentials!.setCredential({
+            id: SEARCH_CREDENTIAL_PREFIX + id,
+            kind: 'api-key',
+            fields: { apiKey: action.key, revision },
+          })
+        else if (action.keyless && fields)
+          await this.deps.credentials!.removeCredential(SEARCH_CREDENTIAL_PREFIX + id)
+        connections[id] = {
+          enabled: true,
+          verifiedAt: this.now().toISOString(),
+          keyless: !!action.keyless,
+          revision,
+        }
+        await this.commit({
+          ...this.state,
+          connections,
+          settings: { ...this.state.settings, enabled: true },
+          deepseekEnabled: !!this.state.deepseekEnabled,
+        })
+      }
+      return this.getStatus()
+    } finally {
+      this.changing = false
+    }
+  }
+
+  async verify(input: WebSearchSettingsInput): Promise<WebSearchVerifyResult> {
+    if (this.activeRequests) throw Error('请等待当前搜索或验证结束')
+    const settings = webSearchSettingsSchema.parse(input)
+    settings.policy ??= this.state.settings.policy
+    const key = this.resolveKey(settings.keySource)
+    if (!key) return { success: false, message: '请在联网搜索中关联 DeepSeek 密钥' }
+    this.verifying = true
+    try {
+      const verified = await this.check('deepseek', key, settings)
+      if (verified.success)
+        await this.commit({
+          ...this.state,
+          settings: { ...settings, enabled: true },
+          deepseekEnabled: true,
+          lastVerifiedAt: this.now().toISOString(),
+        })
+      return verified
+    } finally {
+      this.verifying = false
+    }
+  }
+  private async check(
+    id: SearchProviderId,
+    key: string,
+    settings: WebSearchSettingsInput,
+  ): Promise<WebSearchVerifyResult> {
+    const usage = this.currentUsage()
+    if (settings.monthlyLimit && usage.search + usage.fetch + 2 > settings.monthlyLimit)
+      return { success: false, message: '验证需要两次调用，本月剩余额度不足' }
+    const query = id === 'deepseek' ? 'DeepSeek API 文档' : 'MDN Fetch API'
+    const url =
+      id === 'deepseek'
+        ? 'https://api-docs.deepseek.com/'
+        : 'https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API'
+    try {
+      let start = Date.now()
+      const list = await this.invoke(
+        id,
+        { query, count: 5, needContent: false },
+        { source: 'verify' },
+        key,
+      )
+      if (!Array.isArray(list) || !list.length) throw Error('搜索没有返回有效网址')
+      const search = { query, resultCount: list.length, durationMs: Date.now() - start }
+      start = Date.now()
+      const page = await this.invoke(id, { url }, { source: 'verify' }, key)
+      if (Array.isArray(page)) throw Error('未获得正文')
       return {
         success: true,
         message: '联网搜索可用',
         search,
         fetch: {
-          url: target,
+          url,
           title: page.title,
           characters: page.content.length,
-          durationMs: Date.now() - started,
+          durationMs: Date.now() - start,
         },
       }
     } catch (error) {
-      return { success: false, message: error instanceof Error ? error.message : '验证失败' }
-    } finally {
-      this.verifying = undefined
+      return {
+        success: false,
+        message:
+          error instanceof WebSearchError
+            ? error.message
+            : '验证失败，请检查有效搜索结果与本机存储',
+      }
     }
   }
-
-  async flush(): Promise<void> {
+  async flush() {
     await this.writes
   }
-
-  private resolveKey(source: WebSearchKeySource): string | null {
-    if (this.sharedKey) return this.sharedKey()
-    return (source === 'agent' ? this.deps.resolveAgentKey() : this.deps.resolveOwnKey()) || null
+  private plan(options: WebSearchCallOptions) {
+    const { source, signal } = options
+    if (signal?.aborted) throw new WebSearchError('CANCELLED', '已取消')
+    const status = this.getStatus()
+    if (this.changing || this.verifying || !status.enabled)
+      throw new WebSearchError('DISABLED', '联网搜索未启用或正在更新')
+    if (
+      source !== 'techdaily' &&
+      !status.backends[
+        source === 'claude-code' ? 'claudeCode' : source === 'codex' ? 'codex' : 'owner'
+      ]
+    )
+      throw new WebSearchError('DISABLED', '未授权此调用方使用联网搜索')
+    if (status.state === 'limit-reached') throw new WebSearchError('LIMIT_REACHED', status.reason!)
+    const plan = planSearch(
+      status.policy,
+      status.providers,
+      source === 'techdaily' ? { strategy: 'single', providers: ['deepseek'] } : options.choice,
+    )
+    if (!plan.providers.length)
+      throw new WebSearchError(
+        'MISSING_KEY',
+        plan.skipped.join('，') + '。请在 Studio 设置 → 联网搜索中检查配置',
+      )
+    return plan
   }
 
-  private async withKey<T>(
-    kind: 'search' | 'fetch',
-    options: WebSearchCallOptions,
-    run: (key: string) => Promise<T>,
-  ): Promise<T> {
-    if (options.signal?.aborted) throw new WebSearchError('CANCELLED', '已取消')
-    if (this.verifying && this.verifying.options !== options)
-      throw new WebSearchError('DISABLED', '请等待搜索验证结束')
-    const settings = this.verifying?.settings ?? this.state.settings
-    const status = this.statusFor(settings)
-    if (status.state === 'disabled') throw new WebSearchError('DISABLED', '联网搜索未启用')
-    if (status.state === 'missing-key') throw new WebSearchError('MISSING_KEY', status.reason!)
-    if (status.state === 'limit-reached')
-      throw new WebSearchError(
-        'LIMIT_REACHED',
-        `${status.reason}，已停止调用。可在设置中提高上限，或下月再用。`,
-      )
-    // Reserve a possible billed call until the result has been classified and recorded.
-    if (
-      settings.monthlyLimit &&
-      status.usage.search + status.usage.fetch + this.inflight >= settings.monthlyLimit
+  async search(input: SearchInput, options: WebSearchCallOptions) {
+    return (await this.searchWithReport(input, options)).results
+  }
+  async searchWithReport(input: SearchInput, options: WebSearchCallOptions) {
+    const query = input.query.trim()
+    if (!query || [...query].length > 128 || !Number.isFinite(input.count ?? 1))
+      throw new WebSearchError('INVALID_INPUT', '搜索词需要 1–128 个字符')
+    const count = Math.min(
+      50,
+      Math.max(1, Math.trunc(input.count ?? this.state.settings.resultCount)),
     )
-      throw new WebSearchError('LIMIT_REACHED', '本月剩余额度已有请求正在使用，请稍后再试')
-    const key = this.resolveKey(settings.keySource)
-    if (!key) throw new WebSearchError('MISSING_KEY', '请重新关联搜索密钥')
-    this.inflight++
-    let result: T
+    const plan = this.plan(options)
+    const run = async (id: SearchProviderId) => {
+      try {
+        const value = await this.invoke(
+          id,
+          { query, count, needContent: input.needContent === true },
+          options,
+        )
+        if (!Array.isArray(value)) throw Error()
+        return { id, items: value }
+      } catch (error) {
+        if (!(error instanceof WebSearchError) || error.code === 'CANCELLED') throw error
+        return { id, error }
+      }
+    }
+    const outcomes: Awaited<ReturnType<typeof run>>[] = []
+    if (plan.strategy === 'parallel') {
+      outcomes.push(...(await Promise.all(plan.providers.map(run))))
+    } else {
+      for (const id of plan.providers) {
+        const out = await run(id)
+        outcomes.push(out)
+        if (out.items?.length || out.error?.code === 'LIMIT_REACHED') break
+      }
+    }
+    if (options.signal?.aborted) throw new WebSearchError('CANCELLED', '已取消')
+    const groups = outcomes.flatMap((o) => (o.items ? [o.items] : []))
+    if (!groups.length) {
+      const first = outcomes[0].error!
+      throw new WebSearchError(
+        first.code,
+        outcomes.map((o) => o.error?.message).join('，'),
+        first.status,
+      )
+    }
+    return {
+      strategy: plan.strategy,
+      skipped: plan.skipped,
+      attempts: outcomes.map((o) => ({
+        provider: o.id,
+        count: o.items?.length,
+        error: o.error?.message,
+      })),
+      results: mergeSearchResults(groups, count),
+    }
+  }
+  async fetchPage(input: { url: string }, options: WebSearchCallOptions) {
+    const url = publicUrl(input.url)
+    const id = this.plan(options).providers[0]
+    const page = await this.invoke(id, { url }, options)
+    if (Array.isArray(page)) throw new WebSearchError('UPSTREAM', '网页内容格式错误')
+    return page
+  }
+
+  // A single queue also bounds simultaneous calls from different Agent sessions.
+  private wait(signal?: AbortSignal) {
+    return new Promise<void>((resolve, reject) => {
+      const start = () => {
+        signal?.removeEventListener('abort', cancel)
+        this.inflight++
+        resolve()
+      }
+      const cancel = () => {
+        this.waiting.splice(this.waiting.indexOf(start), 1)
+        reject(new WebSearchError('CANCELLED', '已取消'))
+      }
+      this.waiting.push(start)
+      signal?.addEventListener('abort', cancel, { once: true })
+    })
+  }
+  private async invoke(
+    id: SearchProviderId,
+    input: Parameters<typeof callProvider>[3],
+    options: WebSearchCallOptions,
+    draft?: string,
+  ) {
+    const { signal, source } = options
+    if (signal?.aborted) throw new WebSearchError('CANCELLED', '已取消')
+    const settings = this.state.settings
+    if (this.inflight >= (settings.policy ?? DEFAULT_POLICY).concurrency) await this.wait(signal)
+    else this.inflight++
+    let pending: Promise<void> | undefined
     try {
-      result = await run(key)
+      if (signal?.aborted) throw new WebSearchError('CANCELLED', '已取消')
+      if (draft === undefined) {
+        const usage = this.currentUsage()
+        if (
+          settings.monthlyLimit &&
+          usage.search + usage.fetch + this.inflight > settings.monthlyLimit
+        )
+          throw new WebSearchError('LIMIT_REACHED', '本月剩余额度已有请求正在使用或已达上限')
+        if (!this.plan(options).providers.includes(id))
+          throw new WebSearchError('DISABLED', '该服务已停用')
+      }
+      const key =
+        draft ??
+        (id === 'deepseek'
+          ? this.resolveKey(settings.keySource)
+          : this.state.connections?.[id]?.keyless
+            ? ''
+            : this.credential(id)?.apiKey)
+      if (key == null) throw new WebSearchError('MISSING_KEY', '请重新验证搜索密钥')
+      const kind = 'query' in input ? 'search' : 'fetch'
+      let response
+      try {
+        response = await callProvider(this.fetchImpl, id, key, input, signal)
+      } catch (error) {
+        pending = this.record(id, source, kind, true)
+        throw error
+      }
+      const empty = Array.isArray(response.value) && !response.value.length
+      pending = this.record(id, source, kind, empty, response.credits)
+      return response.value
     } finally {
       this.inflight--
-    }
-    // Exchange the reservation for a recorded call before yielding to the next request.
-    // Empty searches are not billed.
-    await this.record(options.source, kind, !Array.isArray(result) || result.length > 0)
-    return result
-  }
-
-  private async call(
-    key: string,
-    path: string,
-    payload: Record<string, unknown>,
-    options: WebSearchCallOptions,
-  ): Promise<unknown> {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort('timeout'), REQUEST_TIMEOUT_MS)
-    const forward = () => controller.abort('cancelled')
-    options.signal?.addEventListener('abort', forward, { once: true })
-    try {
-      const response = await this.fetchImpl(DEEPSEEK_BASE_URL + path, {
-        redirect: 'error',
-        method: 'POST',
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      })
-      const text = await response.text()
-      let body: unknown = null
-      try {
-        body = text ? JSON.parse(text) : null
-      } catch {
-        body = null
-      }
-      if (!response.ok) {
-        await this.record(options.source, null, false)
-        throw new WebSearchError(
-          'UPSTREAM',
-          describeFailure(response.status, body),
-          response.status,
-        )
-      }
-      return body
-    } catch (error) {
-      if (error instanceof WebSearchError) throw error
-      await this.record(options.source, null, false)
-      if (controller.signal.aborted)
-        throw controller.signal.reason === 'cancelled'
-          ? new WebSearchError('CANCELLED', '已取消')
-          : new WebSearchError('TIMEOUT', 'DeepSeek 在 30 秒内没有响应')
-      throw new WebSearchError('UPSTREAM', '无法连接 DeepSeek，请检查网络')
-    } finally {
-      clearTimeout(timer)
-      options.signal?.removeEventListener('abort', forward)
+      this.waiting.shift()?.()
+      await pending
     }
   }
-
   private currentUsage(): WebSearchMonthUsage {
     return this.getUsage(monthOf(this.now()))
   }
 
   private async record(
+    id: SearchProviderId,
     source: WebSearchSource,
-    kind: 'search' | 'fetch' | null,
-    billable: boolean,
+    kind: 'search' | 'fetch',
+    failed: boolean,
+    credits?: number,
   ): Promise<void> {
     const month = monthOf(this.now())
     let usage = this.state.usage.find((item) => item.month === month)
@@ -446,9 +608,18 @@ export class WebSearchService {
       usage = emptyUsage(month)
       this.state.usage = [usage, ...this.state.usage].slice(0, USAGE_MONTHS_KEPT)
     }
-    if (!kind || !billable) {
+    usage.byProvider ??= {
+      deepseek: { search: usage.search, fetch: usage.fetch, failed: usage.failed },
+    }
+    const row = (usage.byProvider[id] ??= { search: 0, fetch: 0, failed: 0 })
+    if (credits !== undefined) row.credits = (row.credits ?? 0) + credits
+    if (failed) {
       usage.failed++
-    } else {
+      row.failed++
+    }
+    // Unknown charges consume the local cap. Only DeepSeek exempts unsuccessful requests.
+    if (!failed || id !== 'deepseek') {
+      row[kind]++
       usage[kind]++
       const bucket = (usage.bySource[source] ??= { search: 0, fetch: 0 })
       bucket[kind]++
@@ -478,30 +649,4 @@ function emptyUsage(month: string): WebSearchMonthUsage {
 
 function monthOf(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
-}
-
-function describeFailure(status: number, body: unknown): string {
-  const upstream =
-    body && typeof body === 'object' && 'error' in body
-      ? String((body as { error?: { message?: unknown } }).error?.message ?? '')
-      : ''
-  const reason =
-    status === 401
-      ? 'DeepSeek Key 无效或已失效'
-      : status === 402
-        ? 'DeepSeek 账户余额不足，请充值后重试'
-        : status === 403
-          ? '该网页被 DeepSeek 安全策略拒绝读取'
-          : status === 404
-            ? '该网页无法读取（不可访问、被站点拒绝或没有可提取的正文）'
-            : status === 429
-              ? 'DeepSeek 调用过于频繁，请稍后重试'
-              : status === 408 || status === 504
-                ? 'DeepSeek 请求超时，请稍后重试'
-                : status >= 500
-                  ? 'DeepSeek 服务暂时不可用，请稍后重试'
-                  : 'DeepSeek 拒绝了这次请求'
-  return upstream && status === 400
-    ? `${reason}：${upstream.slice(0, 200)}`
-    : `${reason}（HTTP ${status}）`
 }

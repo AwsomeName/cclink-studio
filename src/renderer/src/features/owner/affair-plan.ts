@@ -41,7 +41,8 @@ export function authorization(a: Affair): { caps: Capability[]; unused: string[]
       ? [
           {
             name: '查公开网页 · 最多 ' + webLimit(a.research) + ' 次',
-            scope: '搜索和读取一页各算 1 次；搜索词和网址会发给 DeepSeek，由 Studio 存档快照',
+            scope:
+              '搜索和读取一页各算 1 次；搜索词和网址会发给所选搜索服务，多家调用分别计费，由 Studio 存档快照',
             tier: 'direct' as const,
           },
         ]

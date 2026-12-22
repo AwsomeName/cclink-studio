@@ -1,3 +1,7 @@
+import { useContext as useSearchContext } from 'react'
+import { SEARCH_NAMES, SEARCH_STRATEGIES, SEARCH_IDS } from '@shared/web-search/web-search-types'
+import { searchPolicySchema } from '@shared/ipc/web-search-contract'
+import { SearchProposalContext, type SearchProposal } from '../settings/search-proposal'
 import { supportsConversationCommands } from '../../features/terminal/conversation-command'
 import {
   ConversationDocuments,
@@ -711,6 +715,7 @@ function ToolExecutionRow({
 }
 
 interface WebSearchResultView {
+  proposal?: SearchProposal
   summary: string
   items: Array<{ title: string; url: string; snippet?: string }>
   note?: string
@@ -727,25 +732,47 @@ export function parseWebSearchResult(content: string): WebSearchResultView | nul
   }
   if (!value || typeof value !== 'object') return null
   const data = value as Record<string, unknown>
-  if (data.provider !== 'DeepSeek' || data.success !== true) return null
+  if (data.success !== true) return null
+  if (data.kind === 'search_proposal') {
+    const base = searchPolicySchema.safeParse(data.base),
+      next = searchPolicySchema.safeParse(data.next)
+    if (!base.success || !next.success) return null
+    const n = next.data
+    return {
+      summary:
+        '建议默认策略 · ' +
+        SEARCH_STRATEGIES[n.strategy] +
+        (n.strategy === 'single' ? ' · ' + SEARCH_NAMES[n.single] : ''),
+      proposal: { base: base.data, next: n },
+      items: [],
+    }
+  }
+  if (data.provider !== 'DeepSeek' && data.kind !== 'web_search' && data.kind !== 'web_fetch')
+    return null
+  const provider = typeof data.provider === 'string' ? data.provider.slice(0, 90) : ''
   const text = (input: unknown) => (typeof input === 'string' ? input : '')
   if (Array.isArray(data.results)) {
     const items = data.results
       .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
       .map((item) => ({
-        title: text(item.title),
+        title:
+          (Array.isArray(item.providers)
+            ? SEARCH_IDS.filter((id) => (item.providers as unknown[]).includes(id))
+                .map((id) => SEARCH_NAMES[id])
+                .join('、') + ' · '
+            : '') + text(item.title),
         url: text(item.url),
         snippet: text(item.snippet),
       }))
     return {
-      summary: `搜索“${text(data.query)}” · ${items.length} 条 · DeepSeek${items.length ? ' · 约 $0.00075' : ' · 无结果不计费'}`,
+      summary: `搜索“${text(data.query)}” · ${items.length} 条 · ${provider}`,
       items,
       note: text(data.note) || undefined,
     }
   }
   if (typeof data.content === 'string' && typeof data.url === 'string') {
     return {
-      summary: `读取 ${data.url} · ${data.content.length.toLocaleString()} 字 · DeepSeek · 约 $0.00075`,
+      summary: `读取 ${data.url} · ${data.content.length.toLocaleString()} 字 · ${provider}`,
       items: [{ title: text(data.title) || data.url, url: data.url }],
       note: text(data.note) || '正文已作为模型输入',
     }
@@ -754,6 +781,24 @@ export function parseWebSearchResult(content: string): WebSearchResultView | nul
 }
 
 function WebSearchResultDetails({ result }: { result: WebSearchResultView }): React.ReactElement {
+  const review = useSearchContext(SearchProposalContext)
+  const proposal = result.proposal
+  if (proposal)
+    return (
+      <div className="tool-web-search">
+        <strong>{result.summary}</strong>
+        {proposal.next.strategy === 'priority' && (
+          <span>{proposal.next.order.map((id) => SEARCH_NAMES[id]).join(' → ')}</span>
+        )}
+        {review ? (
+          <button type="button" onClick={() => review(proposal)}>
+            核对全局更改…
+          </button>
+        ) : (
+          <span>尚未更改。请在 Studio 设置的联网搜索页确认。</span>
+        )}
+      </div>
+    )
   return (
     <div className="tool-web-search">
       {result.items.map((item, index) => (

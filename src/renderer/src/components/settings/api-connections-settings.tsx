@@ -61,7 +61,7 @@ const SERVICES = [
     name: '联网搜索',
     group: '搜索与网页',
     credential: WEB_SEARCH_OWN_CREDENTIAL_ID,
-    description: '让 Agent 通过 DeepSeek 搜索网页、读取网页正文。',
+    description: '让 Agent 通过已启用的服务搜索网页、读取网页正文。',
     usage: '用于 Codex、Claude Code 和 Bot 的联网搜索；与 Agent 模型无关。',
   },
   {

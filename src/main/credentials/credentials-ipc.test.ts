@@ -72,6 +72,30 @@ describe('registerCredentialsIpc', () => {
     expect(service.connections.action).toHaveBeenCalledExactlyOnceWith(input)
   })
 
+  it('does not reveal, copy or replace search keys through generic credentials IPC', async () => {
+    const service = createService()
+    registerCredentialsIpc(service as never, createGuard('trusted') as never)
+    const event = { sender: 'trusted' }
+    const id = 'extension:studio-search:exa'
+    for (const channel of ['copyField', 'revealField']) {
+      expect(
+        await mockIpcMain.handlers.get('credentials:' + channel)!(event, id, 'apiKey'),
+      ).toMatchObject({ success: false })
+    }
+    expect(
+      await mockIpcMain.handlers.get('credentials:set')!(event, {
+        id,
+        kind: 'api-key',
+        fields: { apiKey: 'draft' },
+      }),
+    ).toMatchObject({ success: false })
+    expect(await mockIpcMain.handlers.get('credentials:remove')!(event, id)).toMatchObject({
+      success: false,
+    })
+    expect(service.copyField).not.toHaveBeenCalled()
+    expect(service.revealField).not.toHaveBeenCalled()
+  })
+
   it('returns only the requested field for a trusted valid request', async () => {
     const service = createService()
     service.revealField.mockReturnValue('requested-secret')

@@ -1,10 +1,44 @@
 import { z } from 'zod'
 import { bindIpcParser, ipcArgs, type IpcInvokeDefinition } from './contract'
 import { webSearchIpc } from './web-search'
-import { WEB_SEARCH_RESULT_COUNTS } from '../web-search/web-search-types'
+import { SEARCH_IDS, WEB_SEARCH_RESULT_COUNTS } from '../web-search/web-search-types'
 
+const id = z.enum(SEARCH_IDS)
+const extra = z.enum(['you', 'exa', 'tavily', 'doubao'])
+export const providerActionSchema = z
+  .discriminatedUnion('action', [
+    z.object({ action: z.literal('toggle'), id, enabled: z.boolean() }).strict(),
+    z.object({ action: z.literal('clear'), id: extra }).strict(),
+    z
+      .object({
+        action: z.literal('verify'),
+        id: extra,
+        key: z
+          .string()
+          .trim()
+          .min(1)
+          .max(8192)
+          .regex(/^[!-~]+$/)
+          .optional(),
+        keyless: z.boolean().optional(),
+      })
+      .strict(),
+  ])
+  .refine((a) => a.action !== 'verify' || !a.keyless || (a.id === 'you' && !a.key))
+export const searchPolicySchema = z
+  .object({
+    strategy: z.enum(['single', 'priority', 'parallel', 'agent']),
+    single: id,
+    order: z
+      .array(id)
+      .length(SEARCH_IDS.length)
+      .refine((ids) => new Set(ids).size === ids.length),
+    concurrency: z.number().int().min(1).max(SEARCH_IDS.length),
+  })
+  .strict()
 export const webSearchSettingsInputSchema = z
   .object({
+    policy: searchPolicySchema.optional(),
     enabled: z.boolean(),
     keySource: z.enum(['agent', 'own']),
     monthlyLimit: z.number().int().min(0).max(1_000_000),
@@ -37,6 +71,7 @@ function one<T>(args: unknown[], schema: z.ZodType<T>): [T] {
 }
 
 export const webSearchIpcContracts = {
+  provider: bind(webSearchIpc.provider, (args) => one(args, providerActionSchema)),
   getStatus: bind(webSearchIpc.getStatus, (args) => {
     if (args.length !== 0) throw new Error('不接受参数')
     return [] as []

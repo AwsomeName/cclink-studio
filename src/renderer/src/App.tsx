@@ -287,6 +287,7 @@ function MainLayout(): React.ReactElement {
   const activeTabId = useTabStore((s) => s.activeTabId)
   const agentInCenter = !inHub && agentPanelMode === 'center'
   const agentInRight = agentPanelMode === 'right' || (inHub && agentPanelMode === 'center')
+  const searchAgentOpen = useAppPageStore((s) => s.page === 'settings' && s.searchAgentOpen)
   const workbenchCovered = appPage === 'settings' || inWechat
   const agentPanelVisible = !workbenchCovered && agentPanelMode !== 'hidden'
   const listVisible = agentPanelVisible && agentContentMode === 'list'
@@ -724,15 +725,17 @@ function MainLayout(): React.ReactElement {
 
           <PersonalFirstUseOverlay />
           {agentInCenter ? (
-            <div className="agent-panel-center-shell">
-              <ErrorBoundary
-                fallback={(e, retry) => (
-                  <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
-                )}
-              >
-                <AgentWorkspace variant="center" />
-              </ErrorBoundary>
-            </div>
+            searchAgentOpen ? null : (
+              <div className="agent-panel-center-shell">
+                <ErrorBoundary
+                  fallback={(e, retry) => (
+                    <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
+                  )}
+                >
+                  <AgentWorkspace variant="center" />
+                </ErrorBoundary>
+              </div>
+            )
           ) : (
             <ErrorBoundary
               fallback={(e, retry) => <PanelErrorFallback error={e} retry={retry} title="主区域" />}
@@ -763,7 +766,7 @@ function MainLayout(): React.ReactElement {
               opacity: agentInRight ? 1 : 0,
             }}
           >
-            {agentInRight && (
+            {agentInRight && !searchAgentOpen && (
               <ErrorBoundary
                 fallback={(e, retry) => (
                   <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />

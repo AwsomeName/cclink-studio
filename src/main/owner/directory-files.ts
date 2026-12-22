@@ -96,7 +96,7 @@ export function directoryFiles(
       [
         '# ' + sourceLabel(r.plan, d.repo, r.files) + ' · ' + (d.path || 'README'),
         web
-          ? '网页快照，由 Studio 经 DeepSeek 联网服务读取；原网页之后可能变化，核对以此快照为准。[原网页](' +
+          ? '网页快照，由 Studio 经联网搜索服务读取；原网页之后可能变化，核对以此快照为准。[原网页](' +
             d.url +
             ')'
           : local

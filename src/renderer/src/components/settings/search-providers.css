@@ -1,0 +1,178 @@
+.search-config,
+.ws-input fieldset {
+  border: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+}
+.search-config {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  container-type: inline-size;
+}
+.search-config h2 small {
+  display: inline;
+  margin-left: 8px;
+  font-weight: 400;
+}
+.ws-rows {
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+}
+.ws-row {
+  display: grid;
+  grid-template-columns: 88px 145px minmax(130px, 1fr) minmax(170px, auto);
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+}
+.ws-row + .ws-row {
+  border-top: 1px solid var(--border-color);
+}
+.ws-order,
+.ws-input,
+.ws-actions,
+.ws-input .mc-card {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+}
+.ws-order b {
+  cursor: grab;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.ws-row button {
+  padding: 3px 5px;
+  white-space: nowrap;
+}
+.ws-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 220px;
+}
+.ws-actions small {
+  width: 100%;
+  text-align: right;
+}
+.ws-row [role='switch'] {
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  padding-inline: 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+}
+.ws-row [aria-checked='true'] {
+  color: var(--success, #3cb993);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.ws-input .mc-card {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  flex-wrap: wrap;
+}
+.ws-input .mc-card > * {
+  margin: 0;
+}
+.ws-input fieldset,
+.ws-input label {
+  flex: 1;
+}
+.ws-input label {
+  font-size: 0;
+}
+.ws-input label select {
+  font-size: 13px;
+}
+.ws-input select,
+.ws-input input[type='password'] {
+  margin: 0;
+  flex: 1;
+}
+.ws-input > select {
+  max-width: 100px;
+  min-width: 86px;
+}
+.ws-strategies {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  gap: 8px;
+}
+.ws-strategies button {
+  border-color: var(--border-color);
+  color: var(--text-primary);
+  padding: 10px 12px;
+}
+.ws-strategies [aria-pressed='true'] {
+  color: var(--accent);
+}
+.ws-agent {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  color: var(--text-primary);
+  background: var(--bg-agent);
+  border-left: 1px solid var(--border-color);
+}
+.studio-settings-panel-body > .ws-agent {
+  flex: 0 0 clamp(330px, 32vw, 550px);
+}
+.ws-agent > header {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 14px;
+}
+.ws-agent > header button {
+  background: none;
+  border: 0;
+  color: var(--accent);
+  cursor: pointer;
+}
+.ws-agent > p {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+  padding: 0 14px 10px;
+  margin: 0;
+}
+@container (max-width:760px) {
+  .ws-row {
+    grid-template-columns: 88px 1fr auto;
+  }
+  .ws-input {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .ws-actions {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}
+@container (max-width:475px) {
+  .ws-row {
+    grid-template-columns: 88px 1fr;
+  }
+  .ws-actions {
+    grid-column: 1/-1;
+    grid-row: 3;
+    max-width: none;
+    justify-content: start;
+  }
+  .ws-actions small {
+    width: auto;
+  }
+}
+@media (max-width: 1050px) {
+  .studio-settings-panel-body > .ws-agent {
+    position: absolute;
+    z-index: 10;
+    right: 0;
+    top: 80px;
+    bottom: 25px;
+    width: min(420px, 90vw);
+    box-shadow: -6px 0 22px #0003;
+  }
+}

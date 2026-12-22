@@ -31,7 +31,7 @@ export function configurationDocument(a: AffairRecord, path: string, revision: n
         (r.plan?.web
           ? '最多 ' +
             (r.plan.web.limit + (r.web?.extra ?? 0)) +
-            ' 次（搜索、抓取各算 1 次；搜索词和网址会发给 DeepSeek，由 Studio 执行并存档快照）'
+            ' 次（搜索、抓取各算 1 次；搜索词和网址会发给所选搜索服务，多家调用分别计费，由 Studio 执行并存档快照）'
           : '不联网。'),
       '## 时间安排',
       r.plan?.timing ?? '未单独约定截止时间或投入上限。',

@@ -1,3 +1,47 @@
+export const SEARCH_IDS = ['deepseek', 'you', 'tavily', 'exa', 'doubao'] as const
+export type SearchProviderId = (typeof SEARCH_IDS)[number]
+export const SEARCH_NAMES = {
+  deepseek: 'DeepSeek',
+  you: 'You.com',
+  tavily: 'Tavily',
+  exa: 'Exa',
+  doubao: '豆包搜索',
+} as const
+export const SEARCH_STRATEGIES = {
+  single: '仅用一家',
+  priority: '按序优先',
+  parallel: '并发搜索',
+  agent: 'Agent 自选',
+} as const
+export interface SearchPolicy {
+  strategy: keyof typeof SEARCH_STRATEGIES
+  single: SearchProviderId
+  order: SearchProviderId[]
+  concurrency: number
+}
+export const DEFAULT_POLICY: SearchPolicy = {
+  strategy: 'priority',
+  single: 'deepseek',
+  order: [...SEARCH_IDS],
+  concurrency: 2,
+}
+export interface SearchProviderStatus {
+  id: SearchProviderId
+  enabled: boolean
+  configured: boolean
+  keyless: boolean
+  verifiedAt?: string
+}
+export type ProviderAction =
+  | { action: 'verify'; id: Exclude<SearchProviderId, 'deepseek'>; key?: string; keyless?: boolean }
+  | { action: 'clear'; id: Exclude<SearchProviderId, 'deepseek'> }
+  | { action: 'toggle'; id: SearchProviderId; enabled: boolean }
+export const SEARCH_CREDENTIAL_PREFIX = 'extension:studio-search:'
+export type TaskSearchChoice = {
+  strategy?: 'single' | 'priority' | 'parallel'
+  providers?: SearchProviderId[]
+}
+
 /** Who made a web search call; used for the per-source usage breakdown. */
 export type WebSearchSource =
   | 'codex'
@@ -35,20 +79,25 @@ export interface WebSearchMonthUsage {
   search: number
   fetch: number
   failed: number
+  byProvider?: Partial<
+    Record<SearchProviderId, { search: number; fetch: number; failed: number; credits?: number }>
+  >
   bySource: Partial<Record<WebSearchSource, { search: number; fetch: number }>>
 }
 
 export type WebSearchState =
-  /** Enabled and a DeepSeek key is available. */
+  /** Enabled and a service is available. */
   | 'ready'
   /** The user has not enabled web search. */
   | 'disabled'
-  /** Enabled, but no DeepSeek key can be resolved. */
+  /** Enabled, but no verified service is available. */
   | 'missing-key'
   /** Monthly cap reached; calls are refused until next month or a higher cap. */
   | 'limit-reached'
 
 export interface WebSearchStatus {
+  policy: SearchPolicy
+  providers: SearchProviderStatus[]
   state: WebSearchState
   reason?: string
   enabled: boolean
@@ -64,6 +113,7 @@ export interface WebSearchStatus {
 }
 
 export interface WebSearchSettingsInput {
+  policy?: SearchPolicy
   enabled: boolean
   keySource: WebSearchKeySource
   /** 0 means no cap. */
@@ -73,6 +123,7 @@ export interface WebSearchSettingsInput {
 }
 
 export interface WebSearchResultItem {
+  providers?: SearchProviderId[]
   title: string
   url: string
   snippet: string

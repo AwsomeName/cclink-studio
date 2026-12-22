@@ -641,6 +641,7 @@ export async function bootstrapMainProcessServices(
       statePath: join(app.getPath('userData'), 'web-search', 'state.json'),
       resolveAgentKey: () =>
         runtime.settingsService?.getAll().provider === 'deepseek' ? readKey('agent:default') : null,
+      credentials: runtime.credentialService ?? undefined,
       resolveOwnKey: () => readKey(WEB_SEARCH_OWN_CREDENTIAL_ID),
     })
     await runtime.webSearchService.load()
@@ -754,6 +755,8 @@ export async function bootstrapMainProcessServices(
         unavailableReason: () => {
           const status = runtime.webSearchService?.getStatus()
           if (!status) return '联网搜索当前不可用'
+          if (!status.providers.some((r) => r.id === 'deepseek' && r.enabled && r.verifiedAt))
+            return '请先在联网搜索中启用 DeepSeek'
           return status.state === 'ready' ? null : (status.reason ?? '联网搜索不可用')
         },
       },

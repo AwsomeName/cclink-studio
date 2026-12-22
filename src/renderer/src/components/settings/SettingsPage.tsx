@@ -429,8 +429,8 @@ const SETTINGS_SEARCH_INDEX: Array<{
   {
     sectionId: 'search-service',
     label: '联网搜索',
-    description: '管理搜索专用或共用的 DeepSeek Key 和每月上限。',
-    keywords: ['搜索', 'deepseek', '网页'],
+    description: '设置搜索服务、密钥、默认策略和并发上限。',
+    keywords: ['搜索', 'deepseek', '网页', 'exa', 'tavily', '豆包', 'you.com', '并发'],
   },
   {
     sectionId: 'connections',
@@ -1451,6 +1451,7 @@ export function SettingsPage({
 
                   {credentialMetadata.map((credential) =>
                     credential.id === OPEN_CODE_KEY ||
+                    credential.id.startsWith('extension:studio-search:') ||
                     credential.id.startsWith('agent:connection:') ||
                     credential.id === 'agent:default' ||
                     credential.id === 'extension:deepseek-search:default' ? (
@@ -1467,7 +1468,13 @@ export function SettingsPage({
                         </span>
                         <button
                           className="settings-secondary-btn"
-                          onClick={() => navigateSettings('provider-keys')}
+                          onClick={() =>
+                            navigateSettings(
+                              credential.id.startsWith('extension:studio-search:')
+                                ? 'search-service'
+                                : 'provider-keys',
+                            )
+                          }
                         >
                           管理密钥
                         </button>

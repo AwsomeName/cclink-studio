@@ -1,334 +1,471 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { planSearch } from '@shared/web-search/search-plan'
 import {
-  WEB_SEARCH_OWN_CREDENTIAL_ID,
-  WEB_SEARCH_PRICE_PER_CALL_USD,
+  SEARCH_NAMES,
+  SEARCH_STRATEGIES,
   WEB_SEARCH_RESULT_COUNTS,
+  type SearchProviderId,
+  type SearchPolicy,
   type WebSearchSettingsInput,
   type WebSearchStatus,
-  type WebSearchVerifyResult,
+  type ProviderAction,
 } from '@shared/web-search/web-search-types'
+import { useAppPageStore } from '../../stores/app-page-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { SearchProposalContext, type SearchProposal } from './search-proposal'
+import './search-providers.css'
 
-export function webSearchNavLabel(status: WebSearchStatus | null): string {
-  if (!status) return '正在读取…'
-  if (status.state === 'ready') return status.keySource === 'agent' ? '沿用 DeepSeek' : '已启用'
-  if (status.state === 'limit-reached') return '已达上限'
-  if (status.state === 'missing-key') return '缺少 Key'
-  return '未启用'
+const AgentWorkspace = lazy(() =>
+  import('../agent-panel/agent-workspace').then((m) => ({ default: m.AgentWorkspace })),
+)
+const hints = {
+  deepseek: '复用或关联本机密钥',
+  you: 'MCP · 可免密钥',
+  tavily: 'Basic · 搜索和提取',
+  exa: 'Lite · 最多 10 条',
+  doubao: 'Custom · 按量后付费 Key',
 }
-
-function inputFrom(status: WebSearchStatus): WebSearchSettingsInput {
-  return {
-    enabled: status.enabled,
-    keySource: status.keySource,
-    monthlyLimit: status.monthlyLimit,
-    resultCount: status.resultCount,
-    backends: { ...status.backends },
-  }
+const descriptions = {
+  single: '不可用时停止',
+  priority: '失败或无结果时顺延',
+  parallel: '多家一起搜，合并去重',
+  agent: '由 Agent 根据任务选用',
 }
-
-type Feedback =
-  | { kind: 'verified'; result: WebSearchVerifyResult }
-  | { kind: 'error'; message: string }
-  | { kind: 'saved'; message: string }
-
-/**
- * Settings · API Key 与连接 · 联网搜索. The service in main owns the settings, the cap and usage;
- * this form only edits a draft and asks main to save or verify it.
- */
+function describe(p: SearchPolicy) {
+  return (
+    SEARCH_STRATEGIES[p.strategy] +
+    (p.strategy === 'single'
+      ? ' · ' + SEARCH_NAMES[p.single]
+      : p.strategy === 'priority'
+        ? ' · ' + p.order.map((id) => SEARCH_NAMES[id]).join(' → ')
+        : p.strategy === 'parallel'
+          ? ' · 同时最多 ' + p.concurrency + ' 家'
+          : '')
+  )
+}
 export function WebSearchConnectionForm({
   status,
-  ownKeyWritable,
+  accountPicker,
   managed,
   onChanged,
   onBusyChange,
   onDirtyChange,
 }: {
   status: WebSearchStatus | null
-  managed?: boolean
-  ownKeyWritable: boolean
+  accountPicker: React.ReactNode
+  managed: boolean
   onChanged: () => Promise<void>
-  onBusyChange: (busy: boolean) => void
-  onDirtyChange: (dirty: boolean) => void
-}): React.ReactElement {
-  const [draft, setDraft] = useState<WebSearchSettingsInput | null>(
-    status ? inputFrom(status) : null,
-  )
-  const [ownKey, setOwnKey] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [feedback, setFeedback] = useState<Feedback | null>(null)
+  onBusyChange: (b: boolean) => void
+  onDirtyChange: (b: boolean) => void
+}) {
+  const [draft, setDraft] = useState<Partial<WebSearchSettingsInput>>({})
+  const [keys, setKeys] = useState<Partial<Record<SearchProviderId, string>>>({})
+  const [busy, setBusy] = useState('')
+  const [notice, setNotice] = useState<{ error?: boolean; text: string }>()
+  const [drag, setDrag] = useState<SearchProviderId>()
+  const [mode, setMode] = useState<'free' | 'key'>()
+  const drawer = useAppPageStore((s) => s.searchAgentOpen)
+  const local = useWorkspaceStore((s) => s.activeWorkspaceRef.kind === 'local')
+  const target =
+    typeof document === 'undefined'
+      ? null
+      : document.querySelector('#studio-settings-page .studio-settings-panel-body')
+  const dirty = Object.keys(draft).length > 0
+  const hasInput = Object.values(keys).some(Boolean)
   useEffect(() => {
-    if (status && !draft) setDraft(inputFrom(status))
-  }, [status, draft])
-  const dirty = Boolean(
-    status &&
-    draft &&
-    (ownKey.trim() || JSON.stringify(inputFrom(status)) !== JSON.stringify(draft)),
-  )
-  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
-  useEffect(() => () => onDirtyChange(false), [onDirtyChange])
-  if (!status || !draft)
-    return (
-      <div className="connections-detail">
-        <h2>联网搜索</h2>
-        <p className="connections-description">正在读取联网搜索状态…</p>
-      </div>
-    )
-  const agentKeyUsable = status.agentKeyAvailable
-  const effectiveSource =
-    managed !== undefined
-      ? draft.keySource
-      : !agentKeyUsable && draft.keySource === 'agent'
-        ? 'own'
-        : draft.keySource
-  const hasKey =
-    managed !== undefined
-      ? managed
-      : effectiveSource === 'agent'
-        ? agentKeyUsable
-        : status.ownKeyConfigured || Boolean(ownKey.trim())
+    onDirtyChange(dirty || hasInput)
+    return () => onDirtyChange(false)
+  }, [dirty, hasInput, onDirtyChange])
+  useEffect(() => () => useAppPageStore.setState({ searchAgentOpen: false }), [])
+  if (!status) return <p role="status">正在读取联网搜索服务…</p>
+  const { enabled, keySource, monthlyLimit, resultCount, backends } = status
+  const policy = draft.policy ?? status.policy
+  const settings = { enabled, keySource, monthlyLimit, resultCount, backends, policy, ...draft }
   const update = (patch: Partial<WebSearchSettingsInput>) => {
     setDraft({ ...draft, ...patch })
-    setFeedback(null)
+    setNotice(undefined)
   }
-  const run = async (action: 'verify' | 'save' | 'disable') => {
-    setBusy(true)
+  const configure = (patch: Partial<SearchPolicy>) => update({ policy: { ...policy, ...patch } })
+  const move = (id: SearchProviderId, index: number) => {
+    const order = policy.order.filter((i) => i !== id)
+    order.splice(index, 0, id)
+    configure({ order })
+  }
+  const action = async (input: ProviderAction | 'deepseek' | 'save', proposal?: SearchPolicy) => {
+    if (busy) return
+    const api = window.cclinkStudio.webSearch
+    const id = typeof input === 'string' ? input : input.id
+    setBusy(id)
     onBusyChange(true)
-    setFeedback(null)
+    setNotice(undefined)
     try {
-      if (ownKey.trim()) {
-        const saved = await window.cclinkStudio.credentials.set({
-          id: WEB_SEARCH_OWN_CREDENTIAL_ID,
-          kind: 'api-key',
-          fields: { apiKey: ownKey.trim() },
-        })
-        if (!saved.success) throw new Error(saved.error || '密钥保存失败')
-        setOwnKey('')
-      }
-      const next = { ...draft, keySource: effectiveSource }
-      if (action === 'verify') {
-        const result = await window.cclinkStudio.webSearch.verify(next)
-        if (!result.success) throw new Error(result.error)
-        setFeedback(
-          result.data.success
-            ? { kind: 'verified', result: result.data }
-            : { kind: 'error', message: result.data.message },
-        )
+      if (input === 'save') {
+        const saved = await api.saveSettings({ ...settings, policy: proposal ?? policy })
+        if (!saved.success) throw Error(saved.error)
+        setDraft({})
+        setNotice({ text: '全局搜索设置已保存' })
       } else {
-        const result = await window.cclinkStudio.webSearch.saveSettings({
-          ...next,
-          enabled: action === 'disable' ? false : next.enabled,
-        })
-        if (!result.success) throw new Error(result.error)
-        setFeedback({
-          kind: 'saved',
-          message: action === 'disable' ? '联网搜索已停用；Agent 将看不到这两个工具。' : '已保存。',
+        if (input === 'deepseek') {
+          const result = await api.verify(settings)
+          if (!result.success) throw Error(result.error)
+          if (!result.data.success) throw Error(result.data.message)
+        } else {
+          const result = await api.provider(input)
+          if (!result.success) throw Error(result.error)
+          setKeys((prev) => ({ ...prev, [input.id]: '' }))
+          if (input.id === 'you') setMode(undefined)
+        }
+        const verb =
+          input === 'deepseek' || input.action === 'verify'
+            ? '搜索和读取均通过，已启用'
+            : input.action === 'clear'
+              ? '已清除'
+              : input.enabled
+                ? '已启用'
+                : '已停用'
+        setNotice({
+          text: SEARCH_NAMES[input === 'deepseek' ? 'deepseek' : input.id] + ' · ' + verb,
         })
       }
-      await onChanged()
-      const fresh = await window.cclinkStudio.webSearch.getStatus()
-      if (fresh.success) setDraft(inputFrom(fresh.data))
-    } catch (error) {
-      setFeedback({ kind: 'error', message: error instanceof Error ? error.message : '操作失败' })
+    } catch (e) {
+      setNotice({ text: e instanceof Error ? e.message : '操作失败', error: true })
     } finally {
-      setBusy(false)
+      await onChanged().catch(() =>
+        setNotice({ error: true, text: '请重新打开设置，核对保存状态' }),
+      )
+      setBusy('')
       onBusyChange(false)
     }
   }
-  const verifiedAt = status.lastVerifiedAt
-    ? new Date(status.lastVerifiedAt).toLocaleString('zh-CN', { hour12: false })
-    : null
+  const review = ({ base, next }: SearchProposal) => {
+    if (
+      busy ||
+      dirty ||
+      hasInput ||
+      (next.strategy === 'single' &&
+        !status.providers.some((r) => r.id === next.single && r.enabled && r.verifiedAt)) ||
+      (next.strategy !== 'single' && next.single !== base.single) ||
+      (next.strategy !== 'priority' && next.order.join() !== base.order.join()) ||
+      JSON.stringify(base) !== JSON.stringify(status.policy) ||
+      next.concurrency !== base.concurrency
+    ) {
+      window.alert('设置已更改或有未保存的修改，请核对后重新生成建议。')
+      return
+    }
+    if (
+      window.confirm(
+        '将所有项目的默认搜索策略从「' +
+          describe(base) +
+          '」改为「' +
+          describe(next) +
+          '」？服务授权和并发上限保持不变。',
+      )
+    )
+      void action('save', next)
+  }
+  const ready = planSearch(policy, status.providers)
+  const readyNames = ready.providers.map((id) => SEARCH_NAMES[id])
   return (
-    <div className="connections-detail web-search-settings">
-      <div className="connections-detail-heading">
-        <h2>联网搜索</h2>
-        <span
-          className={`connections-status ${status.state === 'ready' ? 'success' : ''}`}
-          role="status"
-        >
-          {busy
-            ? '处理中…'
-            : status.state === 'ready'
-              ? `✓ 已启用${verifiedAt ? ` · 验证于 ${verifiedAt}` : ''}`
-              : (status.reason ?? '未启用')}
-        </span>
-      </div>
-      <p className="connections-description">
-        让 Codex、Claude Code 和 Bot 通过 Studio 工具搜索网页、读取网页正文。由 DeepSeek
-        搜索与网页读取接口提供，与 Agent 模型无关：用 Codex 时也能用。
-      </p>
-      <fieldset className="connections-form" disabled={busy}>
-        {managed === undefined && (
-          <div className="web-search-key">
-            <span>密钥</span>
-            <label className="web-search-radio">
-              <input
-                type="radio"
-                name="web-search-key"
-                checked={effectiveSource === 'agent'}
-                disabled={!agentKeyUsable}
-                onChange={() => update({ keySource: 'agent' })}
-              />
-              <span>
-                沿用 Claude Code 中保存的 DeepSeek Key
-                <small>
-                  {agentKeyUsable
-                    ? '同一账户余额；删除那边的 Key 时这里也停用。'
-                    : 'Claude Code 当前没有保存 DeepSeek Key，不能沿用。'}
-                </small>
-              </span>
-            </label>
-            <label className="web-search-radio">
-              <input
-                type="radio"
-                name="web-search-key"
-                checked={effectiveSource === 'own'}
-                onChange={() => update({ keySource: 'own' })}
-              />
-              <span>
-                单独填写一个 DeepSeek Key
-                <small>例如想把搜索费用记到另一个账户。</small>
-              </span>
-            </label>
-            {effectiveSource === 'own' && (
-              <label>
-                DeepSeek API Key
-                <input
-                  type="password"
-                  value={ownKey}
-                  autoComplete="off"
-                  spellCheck={false}
-                  maxLength={8192}
-                  disabled={!ownKeyWritable}
-                  placeholder={
-                    status.ownKeyConfigured ? '已保存 · 输入新密钥以替换' : '输入 DeepSeek 密钥'
-                  }
-                  onChange={(event) => {
-                    setOwnKey(event.target.value)
-                    setFeedback(null)
-                  }}
-                />
-              </label>
-            )}
-          </div>
+    <>
+      <fieldset disabled={!!busy} className="search-config">
+        <div className="mc-row">
+          <h2>
+            搜索服务{' '}
+            <small>
+              {status.providers.filter((r) => r.enabled && r.verifiedAt).length} 家可用 ·
+              拖动或用箭头调整顺序
+            </small>
+          </h2>
+          {target && (
+            <button
+              type="button"
+              disabled={!local}
+              title={local ? '打开当前项目会话' : '请先打开本地项目'}
+              onClick={() => useAppPageStore.setState({ searchAgentOpen: !drawer })}
+            >
+              {drawer ? '收起 Agent' : '问 Agent'}
+            </button>
+          )}
+        </div>
+        <small>
+          密钥只保存在本机。验证会真实搜索一次并读取一页，通过后保存并启用。更换失败时保留原连接。
+        </small>
+        <div className="ws-rows">
+          {policy.order.map((id, i) => {
+            const row = status.providers.find((r) => r.id === id)!
+            const name = SEARCH_NAMES[id]
+            const free = id === 'you' && (mode ? mode === 'free' : !row.configured)
+            const key = keys[id]?.trim()
+            const changed = !!key || (id === 'you' && !!row.verifiedAt && free !== row.keyless)
+            const used = status.usage.byProvider?.[id]
+            return (
+              <div
+                className="ws-row"
+                key={id}
+                onDragOver={(e) => {
+                  if (drag) e.preventDefault()
+                }}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  if (drag) move(drag, i)
+                  setDrag(undefined)
+                }}
+              >
+                <div className="ws-order">
+                  <b
+                    draggable={!busy}
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData('text/plain', id)
+                      setDrag(id)
+                    }}
+                    onDragEnd={() => setDrag(undefined)}
+                  >
+                    ⠿ {i + 1}
+                  </b>
+                  <button aria-label={'上移 ' + name} disabled={!i} onClick={() => move(id, i - 1)}>
+                    ↑
+                  </button>
+                  <button
+                    aria-label={'下移 ' + name}
+                    disabled={i === policy.order.length - 1}
+                    onClick={() => move(id, i + 1)}
+                  >
+                    ↓
+                  </button>
+                </div>
+                <div>
+                  <strong>{name}</strong>
+                  <small>{hints[id]}</small>
+                </div>
+                <div className="ws-input">
+                  {id === 'deepseek' ? (
+                    <fieldset disabled={dirty || hasInput}>{accountPicker}</fieldset>
+                  ) : (
+                    <>
+                      {id === 'you' && (
+                        <select
+                          aria-label="You.com 连接方式"
+                          value={free ? 'free' : 'key'}
+                          onChange={(e) => {
+                            setMode(e.target.value === 'free' ? 'free' : 'key')
+                            setKeys({ ...keys, you: '' })
+                          }}
+                        >
+                          <option value="free">免密钥</option>
+                          <option value="key">API Key</option>
+                        </select>
+                      )}
+                      {!free ? (
+                        <input
+                          aria-label={name + ' API Key'}
+                          type="password"
+                          maxLength={8192}
+                          spellCheck={false}
+                          autoComplete="off"
+                          value={keys[id] ?? ''}
+                          placeholder={row.configured ? '已保存 · 输入新密钥替换' : '输入 API Key'}
+                          onChange={(e) => {
+                            setKeys({ ...keys, [id]: e.target.value })
+                            setNotice(undefined)
+                          }}
+                        />
+                      ) : (
+                        <small>
+                          {row.configured ? '验证后移除原密钥' : '无需注册 · 有调用限制'}
+                        </small>
+                      )}
+                    </>
+                  )}
+                </div>
+                <div className="ws-actions">
+                  <button
+                    disabled={
+                      dirty || (id === 'deepseek' ? !managed : !free && !row.configured && !key)
+                    }
+                    onClick={() => {
+                      if (id === 'deepseek') void action(id)
+                      else if (
+                        !free ||
+                        !row.configured ||
+                        window.confirm('切换到免密钥模式？验证成功后将移除本机 You.com 密钥。')
+                      )
+                        void action({ id, action: 'verify', key: key || undefined, keyless: free })
+                    }}
+                  >
+                    {busy === id
+                      ? '处理中…'
+                      : changed && (row.verifiedAt || row.configured)
+                        ? '验证并替换'
+                        : row.verifiedAt
+                          ? '重新验证'
+                          : '验证启用'}
+                  </button>
+                  {id !== 'deepseek' && (row.configured || row.verifiedAt) && (
+                    <button
+                      className="mc-remove"
+                      aria-label={'清除 ' + name}
+                      onClick={() => {
+                        if (window.confirm('清除 ' + name + ' 本机连接并停用？'))
+                          void action({ id, action: 'clear' })
+                      }}
+                    >
+                      清除
+                    </button>
+                  )}
+                  <button
+                    role="switch"
+                    aria-label={'启用 ' + name}
+                    aria-checked={row.enabled && !!row.verifiedAt}
+                    disabled={!row.verifiedAt || changed}
+                    onClick={() => void action({ action: 'toggle', id, enabled: !row.enabled })}
+                  >
+                    {row.verifiedAt ? (row.enabled ? '已启用' : '已停用') : '未验证'}
+                  </button>
+                  {used && <small>本月 {used.search + used.fetch} 次</small>}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+        {notice && (
+          <p
+            className={notice.error ? 'mc-warn' : 'mc-note'}
+            role={notice.error ? 'alert' : 'status'}
+          >
+            {notice.text}
+          </p>
         )}
-        {managed !== undefined && (
-          <div className="mc-inline">
-            允许调用
-            {(['codex', 'claudeCode', 'owner'] as const).map((k, i) => (
-              <label key={k}>
-                <input
-                  type="checkbox"
-                  checked={draft.backends[k]}
-                  onChange={(e) =>
-                    update({ backends: { ...draft.backends, [k]: e.target.checked } })
-                  }
-                />
-                {['Codex', '内置 Claude Code', 'Bot'][i]}
-              </label>
-            ))}
-          </div>
-        )}
-        <div className="web-search-row">
+        <h2>全局默认策略</h2>
+        <div className="ws-strategies">
+          {(Object.keys(SEARCH_STRATEGIES) as SearchPolicy['strategy'][]).map((s) => (
+            <button
+              key={s}
+              aria-pressed={s === policy.strategy}
+              onClick={() => configure({ strategy: s })}
+            >
+              <strong>{SEARCH_STRATEGIES[s]}</strong>
+              <small>{descriptions[s]}</small>
+            </button>
+          ))}
+        </div>
+        <div className="mc-pair">
+          {policy.strategy === 'single' && (
+            <label>
+              仅用服务
+              <select
+                value={policy.single}
+                onChange={(e) => configure({ single: e.target.value as SearchProviderId })}
+              >
+                {policy.order.map((id) => (
+                  <option key={id} value={id}>
+                    {SEARCH_NAMES[id]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label>
-            每月最多调用次数（0 表示不限）
+            并发上限
+            <select
+              value={policy.concurrency}
+              onChange={(e) => configure({ concurrency: Number(e.target.value) })}
+            >
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option value={n} key={n}>
+                  {n} 家
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            本月总上限（0 不限）
             <input
               type="number"
               min={0}
               max={1000000}
-              value={draft.monthlyLimit}
-              onChange={(event) =>
-                update({ monthlyLimit: Math.max(0, Math.trunc(Number(event.target.value) || 0)) })
+              value={settings.monthlyLimit}
+              onChange={(e) =>
+                update({ monthlyLimit: Math.max(0, Math.trunc(Number(e.target.value))) })
               }
             />
           </label>
           <label>
-            搜索结果默认条数
+            默认结果数
             <select
-              value={draft.resultCount}
-              onChange={(event) => update({ resultCount: Number(event.target.value) })}
+              value={settings.resultCount}
+              onChange={(e) => update({ resultCount: Number(e.target.value) })}
             >
-              {WEB_SEARCH_RESULT_COUNTS.map((count) => (
-                <option key={count} value={count}>
-                  {count} 条
+              {WEB_SEARCH_RESULT_COUNTS.map((n) => (
+                <option key={n} value={n}>
+                  {n} 条
                 </option>
               ))}
             </select>
           </label>
         </div>
-        <p className="connections-field-note">
-          到达上限后停止调用并在会话里说明原因。DeepSeek 按成功次数收费：搜索、读取网页各 $0.75 /
-          千次（约每次 ${WEB_SEARCH_PRICE_PER_CALL_USD}）；没有结果和失败的调用不收费。
-        </p>
-      </fieldset>
-      <div className="connections-actions">
-        <button
-          type="button"
-          className="connections-primary"
-          disabled={busy || !hasKey}
-          onClick={() => void run('verify')}
-        >
-          {busy ? '处理中…' : '验证：搜索一次并读取一页'}
-        </button>
-        <button
-          type="button"
-          className="settings-secondary-btn"
-          disabled={busy || !dirty}
-          onClick={() => void run('save')}
-        >
-          仅保存
-        </button>
-        {status.enabled && (
-          <button
-            type="button"
-            className="connections-delete"
-            disabled={busy}
-            onClick={() => void run('disable')}
-          >
-            停用联网搜索
-          </button>
-        )}
-      </div>
-      <p className="connections-field-note">
-        验证会真实搜索一次、读取一页（约 $0.0015），两步都成功才启用。
-      </p>
-      {feedback && (
         <div
-          className={`connections-feedback ${feedback.kind === 'error' ? 'error' : 'success'}`}
-          role={feedback.kind === 'error' ? 'alert' : 'status'}
+          className={readyNames.length && status.state !== 'limit-reached' ? 'mc-note' : 'mc-warn'}
         >
-          <strong>
-            {feedback.kind === 'verified'
-              ? '验证通过，已启用'
-              : feedback.kind === 'error'
-                ? '未完成'
-                : '已保存'}
-          </strong>
-          {feedback.kind === 'verified' ? (
-            <ul className="web-search-checks">
-              <li>
-                ✓ 搜索“{feedback.result.search?.query}”返回 {feedback.result.search?.resultCount}{' '}
-                条结果 · {feedback.result.search?.durationMs}ms
-              </li>
-              <li>
-                ✓ 读取 {feedback.result.fetch?.url} · {feedback.result.fetch?.characters} 字 ·{' '}
-                {feedback.result.fetch?.durationMs}ms
-              </li>
-            </ul>
-          ) : (
-            <p>{feedback.message}</p>
-          )}
+          <b>
+            {status.state === 'limit-reached'
+              ? status.reason
+              : !readyNames.length
+                ? '当前策略没有可用服务，请先验证并启用。'
+                : policy.strategy === 'agent'
+                  ? 'Agent 可选 · ' + readyNames.join('、')
+                  : readyNames.join(policy.strategy === 'parallel' ? ' + ' : ' → ')}
+          </b>
+          <small>
+            任务可指定“只用 Exa”“优先
+            Tavily”或“尽量都搜”。停用后不能点名调用。搜索词和网址会发送到所选服务，各家分别计费，余额以服务商为准。
+          </small>
         </div>
-      )}
-      <dl className="web-search-facts">
-        <dt>发到 DeepSeek 的内容</dt>
-        <dd>搜索词和要读取的网址。不发送项目文件、账号或 Cookie。</dd>
-        <dt>谁可以用</dt>
-        <dd>在“Agent 行为与工具 · 联网搜索”里按 Codex / Claude Code / Bot 分别开关。</dd>
-        <dt>不能用来做什么</dt>
-        <dd>不能证明网页上的操作已完成（例如已发布、已登录）。这些仍由可视浏览器核验。</dd>
-        <dt>不可用时</dt>
-        <dd>本地功能全部正常；Agent 只是看不到这两个工具。</dd>
-      </dl>
-    </div>
+        <div className="mc-row">
+          <div className="mc-inline">
+            允许调用{' '}
+            {(['codex', 'claudeCode', 'owner'] as const).map((k, i) => (
+              <label key={k}>
+                <input
+                  type="checkbox"
+                  checked={settings.backends[k]}
+                  onChange={(e) =>
+                    update({ backends: { ...settings.backends, [k]: e.target.checked } })
+                  }
+                />{' '}
+                {['Codex', '内置 Claude Code', 'Bot'][i]}
+              </label>
+            ))}
+          </div>
+          <div className="mc-inline">
+            {dirty && <button onClick={() => setDraft({})}>撤销修改</button>}
+            <button disabled={!dirty} className="mc-primary" onClick={() => void action('save')}>
+              保存全局设置
+            </button>
+          </div>
+        </div>
+        {dirty && <small>策略、顺序与权限尚未保存，请先保存再验证服务。</small>}
+      </fieldset>
+      {drawer &&
+        target &&
+        local &&
+        createPortal(
+          <aside className="ws-agent">
+            <header>
+              <b>当前项目会话</b>
+              <button onClick={() => useAppPageStore.setState({ searchAgentOpen: false })}>
+                收起 ×
+              </button>
+            </header>
+            <p>试试“优先使用 Tavily 搜索”。不要在会话中填写密钥。更改默认策略需要手动确认。</p>
+            <SearchProposalContext.Provider value={review}>
+              <Suspense fallback="正在打开会话…">
+                <AgentWorkspace />
+              </Suspense>
+            </SearchProposalContext.Provider>
+          </aside>,
+          target,
+        )}
+    </>
   )
 }

@@ -25,7 +25,7 @@ const MODULE_CATALOG: Record<string, { label: string; description: string }> = {
   'web-search': {
     label: '联网搜索',
     description:
-      '通过 DeepSeek 搜索网页、读取网页正文。只读，会把搜索词和网址发到 DeepSeek；绑定可视浏览器的任务不提供。',
+      '搜索公开网页、读取网页正文。只读，搜索词和网址会发给所选搜索服务；绑定可视浏览器的任务不提供。',
   },
   agy: {
     label: 'agy 委派',
@@ -225,7 +225,7 @@ function getModuleAvailability(
             available: false,
             reason:
               status.state === 'disabled'
-                ? '去“API Key 与连接 · 联网搜索”启用'
+                ? '去“AI 与服务 · 联网搜索”启用'
                 : (status.reason ?? '联网搜索不可用'),
           }
     }

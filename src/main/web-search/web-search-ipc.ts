@@ -23,6 +23,9 @@ export function registerWebSearchIpc(
     if (!current) throw new Error('联网搜索当前不可用，其他本地功能可继续使用')
     return current
   }
+  registerTrustedIpcContract(webSearchIpcContracts.provider, guard, (_event, input) =>
+    run(() => service().provider(input)),
+  )
   registerTrustedIpcContract(webSearchIpcContracts.getStatus, guard, () =>
     run(() => service().getStatus()),
   )

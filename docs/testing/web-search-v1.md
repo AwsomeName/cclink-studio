@@ -1,5 +1,7 @@
 # 联网搜索（DeepSeek）首版验收
 
+> 当前版本见 [Studio 联网搜索](../features/web-search.md)。下文保留首版验收记录。
+>
 > 日期：2026-11-24。
 > 状态：代码与工程门禁通过，真实 Electron 设置页自动化通过；尚未用真实 DeepSeek Key 实际搜索，真人验收待完成。
 > 设计：[DeepSeek 接入效果稿](../design/deepseek-integration-2026-11-24/README.md)。

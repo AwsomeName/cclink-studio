@@ -10,6 +10,7 @@ import { create } from 'zustand'
 export type AppPage = 'workbench' | 'settings' | 'project-hub' | 'wechat'
 
 interface AppPageState {
+  searchAgentOpen?: boolean
   page: AppPage
   /** Current source for commands while the Hub page is mounted. */
   hubSource?: string

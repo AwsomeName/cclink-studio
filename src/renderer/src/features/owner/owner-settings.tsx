@@ -135,7 +135,7 @@ export function OwnerSettings() {
             <span>
               <b>公开网页</b>
               <small>
-                搜索、读取公开网页；经 DeepSeek，约 0.75 美元 / 千次，用量计入"Bot 调研"
+                搜索、读取公开网页；按联网搜索策略调用，各家分别计费，用量计入"Bot 调研"
               </small>
             </span>
             <span className="own-flex" />
