@@ -1,16 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import {
-  chmodSync,
-  closeSync,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { chmodSync, existsSync, readFileSync, renameSync, unlinkSync } from 'node:fs'
+import { writePrivateJson } from './private-json-file'
+import { RelayV2Transport } from './relay-v2-transport'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { parseCodexHostOrigin, type CodexHostOriginKind } from './codexhost-origin'
@@ -46,6 +37,7 @@ const fileSchema = z
 export type CodexHostConnection = z.infer<typeof connectionSchema> & {
   /** In-memory adapter only. Studio peers never enter this store. */
   studioPeer?: true
+  relayTransport?: RelayV2Transport
 }
 
 export interface CodexHostConnectionSummary {
@@ -64,15 +56,24 @@ export interface AddCodexHostConnectionInput {
 }
 
 export class CodexHostConnectionStore {
+  private readonly relayFile: string
+  private readonly rollbackFile: string
+  private readonly transports = new Map<
+    string,
+    { origin: string; token: string; transport: RelayV2Transport }
+  >()
   private readonly directory: string
   private readonly filePath: string
 
   constructor(
     userDataPath: string,
     private readonly credentialsChanged?: (id: string) => void,
+    private readonly busy?: (id: string) => boolean,
   ) {
     this.directory = join(userDataPath, 'codexhost')
     this.filePath = join(this.directory, 'connections.json')
+    this.relayFile = join(this.directory, 'connections-relay-v2.json')
+    this.rollbackFile = join(this.directory, 'connection-switch.json')
   }
 
   list(): CodexHostConnectionSummary[] {
@@ -81,7 +82,30 @@ export class CodexHostConnectionStore {
 
   /** Main-process only: the full record including the token. */
   get(id: string): CodexHostConnection | null {
-    return this.load().find((connection) => connection.id === id) ?? null
+    const record = this.load().find((connection) => connection.id === id)
+    if (!record) return null
+    if (!record.origin.startsWith('relay-v2:')) return record
+    const cached = this.transports.get(id)
+    if (!cached || cached.origin !== record.origin || cached.token !== record.token) {
+      cached?.transport.dispose()
+      this.transports.set(id, {
+        origin: record.origin,
+        token: record.token,
+        transport: new RelayV2Transport(record.origin, record.token),
+      })
+    }
+    return { ...record, relayTransport: this.transports.get(id)!.transport }
+  }
+
+  dispose() {
+    for (const { transport } of this.transports.values()) transport.dispose()
+    this.transports.clear()
+  }
+
+  private changed(id: string) {
+    this.transports.get(id)?.transport.dispose()
+    this.transports.delete(id)
+    this.credentialsChanged?.(id)
   }
 
   add(input: AddCodexHostConnectionInput): CodexHostConnectionSummary {
@@ -105,7 +129,7 @@ export class CodexHostConnectionStore {
       addedAt: Date.now(),
       ...(input.remoteNodeId ? { remoteNodeId: input.remoteNodeId } : {}),
     }
-    this.save([...connections, connection])
+    this.save(connections, [...connections, connection])
     return summarize(connection)
   }
 
@@ -122,7 +146,7 @@ export class CodexHostConnectionStore {
       throw new Error('访问令牌格式无效')
     }
     const updated = this.update(id, (connection) => ({ ...connection, token: trimmed }))
-    this.credentialsChanged?.(id)
+    this.changed(id)
     return updated
   }
 
@@ -162,13 +186,18 @@ export class CodexHostConnectionStore {
     if (this.load().some((connection) => connection.id !== id && connection.origin === origin)) {
       throw new Error('这个地址已经属于看板上的另一台机器')
     }
+    if (
+      (current.origin.startsWith('relay-v2:') || origin.startsWith('relay-v2:')) &&
+      this.busy?.(id)
+    )
+      throw new Error('这台主机还有正在进行的对话或审批，结束后再更新连接。')
     const updated = this.update(id, (connection) => ({
       ...connection,
       origin,
       token,
       ...(input.remoteNodeId ? { remoteNodeId: input.remoteNodeId } : {}),
     }))
-    this.credentialsChanged?.(id)
+    this.changed(id)
     return updated
   }
 
@@ -176,8 +205,8 @@ export class CodexHostConnectionStore {
     const connections = this.load()
     const next = connections.filter((connection) => connection.id !== id)
     if (next.length === connections.length) return false
-    this.save(next)
-    this.credentialsChanged?.(id)
+    this.save(connections, next)
+    this.changed(id)
     return true
   }
 
@@ -190,50 +219,78 @@ export class CodexHostConnectionStore {
     if (index < 0) throw new Error('找不到这台主机')
     const updated = change(connections[index])
     this.save(
+      connections,
       connections.map((connection, position) => (position === index ? updated : connection)),
     )
     return summarize(updated)
   }
 
-  private load(): CodexHostConnection[] {
-    if (!existsSync(this.filePath)) return []
+  private partition(path: string, relay: boolean): CodexHostConnection[] {
+    if (!existsSync(path)) return []
+    const data = readFileSync(path, 'utf8')
+    chmodSync(path, 0o600)
     try {
-      const parsed = fileSchema.parse(JSON.parse(readFileSync(this.filePath, 'utf8')))
-      chmodSync(this.filePath, 0o600)
-      return parsed.connections
+      const { connections } = fileSchema.parse(JSON.parse(data))
+      for (const c of connections) {
+        if (
+          (parseCodexHostOrigin(c.origin).kind === 'relay-v2') !== relay ||
+          (relay && !c.remoteNodeId)
+        )
+          throw new Error()
+      }
+      return connections
     } catch {
-      this.quarantine()
+      renameSync(path, path + '.invalid-' + randomUUID())
       return []
     }
   }
 
-  private save(connections: CodexHostConnection[]): void {
-    mkdirSync(this.directory, { recursive: true, mode: 0o700 })
-    chmodSync(this.directory, 0o700)
-    const temporaryPath = join(this.directory, `.connections.${process.pid}.${randomUUID()}.tmp`)
-    const body = `${JSON.stringify(fileSchema.parse({ schemaVersion: 1, connections }), null, 2)}\n`
-    let descriptor: number | null = null
-    try {
-      descriptor = openSync(temporaryPath, 'wx', 0o600)
-      writeFileSync(descriptor, body, 'utf8')
-      fsyncSync(descriptor)
-      closeSync(descriptor)
-      descriptor = null
-      renameSync(temporaryPath, this.filePath)
-      chmodSync(this.filePath, 0o600)
-    } catch (error) {
-      if (descriptor !== null) closeSync(descriptor)
-      if (existsSync(temporaryPath)) unlinkSync(temporaryPath)
-      throw error
+  private load(): CodexHostConnection[] {
+    // An interrupted cross-format switch rolls back before any card is used.
+    if (existsSync(this.rollbackFile)) {
+      const previous = fileSchema.parse(JSON.parse(readFileSync(this.rollbackFile, 'utf8')))
+      this.writePartition(previous.connections, false)
+      this.writePartition(previous.connections, true)
+      unlinkSync(this.rollbackFile)
     }
+    const direct = this.partition(this.filePath, false)
+    const relay = this.partition(this.relayFile, true)
+    if (relay.some((r) => direct.some((d) => d.id === r.id || d.remoteNodeId === r.remoteNodeId)))
+      throw new Error('存在重复的主机身份，已保留原连接文件，请核对后再试')
+    return [...direct, ...relay]
   }
 
-  /** Keep an unreadable file for inspection instead of silently overwriting it. */
-  private quarantine(): void {
+  private writePartition(all: CodexHostConnection[], relay: boolean) {
+    const connections = all.filter((c) => c.origin.startsWith('relay-v2:') === relay)
+    writePrivateJson(relay ? this.relayFile : this.filePath, { schemaVersion: 1, connections })
+  }
+
+  private save(before: CodexHostConnection[], connections: CodexHostConnection[]): void {
+    const result = fileSchema.safeParse({ schemaVersion: 1, connections })
+    if (!result.success) throw new Error('主机连接配置无效')
+    for (const c of connections) {
+      if (c.origin.startsWith('relay-v2:') && !c.remoteNodeId)
+        throw new Error('Relay v2 主机未提供设备标识')
+      if (
+        c.remoteNodeId &&
+        connections.some((other) => other.id !== c.id && other.remoteNodeId === c.remoteNodeId)
+      )
+        throw new Error('这台主机已经添加过')
+    }
+    // Keep legacy files byte-for-byte intact when only the other partition changed.
+    const changed = [false, true].filter((relay) => {
+      const part = (items: CodexHostConnection[]) =>
+        items.filter((c) => c.origin.startsWith('relay-v2:') === relay)
+      return JSON.stringify(part(before)) !== JSON.stringify(part(result.data.connections))
+    })
+    if (changed.length > 1)
+      writePrivateJson(this.rollbackFile, { schemaVersion: 1, connections: before })
     try {
-      renameSync(this.filePath, `${this.filePath}.invalid-${Date.now()}`)
+      for (const relay of changed) this.writePartition(result.data.connections, relay)
+      if (changed.length > 1) unlinkSync(this.rollbackFile)
     } catch {
-      // A missing or locked file simply stays unreadable; callers see an empty list.
+      if (changed.length > 1) this.load()
+      throw new Error('连接未能保存，请检查本地存储')
     }
   }
 }

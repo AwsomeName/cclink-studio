@@ -266,3 +266,23 @@ it('requires confirmation before a LAN restart can restore a dormant relay on ru
   await run({ ...start, restore: 'relay' })
   expect(pair).toHaveBeenCalledOnce()
 })
+
+it('leaves saved or running Relay v2 under CodexHost control, including a LAN restart', async () => {
+  for (const live of [true, false]) {
+    const { run, read, pair, saved, write } = mock()
+    if (live) read.mockResolvedValue({ ...active, relay: { ...relay, protocol: 'v2' } })
+    else saved.mockResolvedValue({ relay: 'v2', lan: 'blocked' })
+    for (const action of [
+      copy,
+      enable,
+      { action: 'enable', route: 'lan', restartConfirmed: true } as const,
+    ]) {
+      const status = await run(action)
+      expect(status.routes?.relay).toBe('v2')
+      expect(status.endpoints).toEqual([])
+      expect(status.message).toContain('CodexHost')
+    }
+    expect(write).not.toHaveBeenCalled()
+    expect(pair).not.toHaveBeenCalled()
+  }
+})

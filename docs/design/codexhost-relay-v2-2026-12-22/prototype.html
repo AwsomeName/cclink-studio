@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'"
+  />
+  <title>CCLink Studio · CodexHost 连接演示</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #141518;
+      color: #e8ebf1;
+      font:
+        14px/1.65 system-ui,
+        'PingFang SC',
+        sans-serif;
+    }
+    body > header,
+    main {
+      max-width: 1100px;
+      margin: auto;
+      padding: 0 26px;
+    }
+    body > header,
+    .row,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    body > header {
+      height: 82px;
+      border-bottom: 1px solid #303237;
+    }
+    .logo {
+      height: 28px;
+      width: 28px;
+      display: grid;
+      place-items: center;
+      background: #2377da;
+      border-radius: 8px;
+    }
+    .grow {
+      flex: 1;
+    }
+    small,
+    p,
+    aside,
+    .muted {
+      font-size: 13px;
+      color: #a6adb9;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 17px;
+    }
+    h2 {
+      font-size: 20px;
+      letter-spacing: 0.3px;
+    }
+    h3 {
+      font-size: 15px;
+    }
+    button {
+      font: inherit;
+      font-size: 13px;
+      border: 1px solid #444853;
+      background: #30333b;
+      color: inherit;
+      cursor: pointer;
+      border-radius: 6px;
+      padding: 7px 15px;
+    }
+    button:hover {
+      filter: brightness(1.22);
+    }
+    button:focus-visible {
+      outline: 2px solid #83bcff;
+      outline-offset: 3px;
+    }
+    .primary {
+      background: #1971cd;
+      border-color: #3084df;
+      color: white;
+    }
+    .plain {
+      border: 0;
+      background: transparent;
+      color: #8dc3ff;
+      padding: 5px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 218px 1fr;
+      gap: 34px;
+      margin-top: 32px;
+    }
+    aside > p {
+      padding: 10px 13px 5px;
+      font-weight: 600;
+    }
+    nav {
+      display: grid;
+      gap: 4px;
+      margin-bottom: 22px;
+    }
+    nav button {
+      text-align: left;
+      background: transparent;
+      border: 1px solid transparent;
+      padding: 10px 12px;
+      color: #c4c8d0;
+    }
+    nav button[aria-pressed='true'] {
+      color: #99caff;
+      background: #1c3048;
+      border-color: #294768;
+    }
+    nav span {
+      font:
+        12px ui-monospace,
+        monospace;
+      opacity: 0.7;
+      margin-right: 13px;
+    }
+    aside > div {
+      border-top: 1px solid #34363d;
+      padding: 17px 12px;
+      line-height: 1.9;
+    }
+    .stage {
+      border: 1px solid #373b43;
+      background: #1c1e23;
+      border-radius: 12px;
+      overflow: hidden;
+      min-height: 510px;
+    }
+    .crumb {
+      padding: 14px 22px;
+      border-bottom: 1px solid #32343c;
+      color: #b8bec9;
+      font-size: 12px;
+    }
+    .crumb span {
+      color: #626974;
+      margin: 0 9px;
+    }
+    #view {
+      margin: 34px auto;
+      max-width: 620px;
+      padding: 0 18px;
+    }
+    .panel {
+      background: #25282e;
+      border: 1px solid #42464f;
+      border-radius: 9px;
+      box-shadow: 0 9px 30px #0002;
+    }
+    .pad {
+      padding: 22px 24px;
+    }
+    .pad > p {
+      margin-top: 6px;
+    }
+    .pad > .row {
+      margin-top: 18px;
+    }
+    .pad h3 {
+      margin-top: 23px;
+    }
+    footer {
+      justify-content: flex-end;
+      padding: 15px 24px;
+      border-top: 1px solid #383c44;
+      flex-wrap: wrap;
+    }
+    .box,
+    .host {
+      border: 1px solid #3b404a;
+      padding: 14px 15px;
+      border-radius: 7px;
+      margin-top: 14px;
+      background: #1b1d22;
+      overflow-wrap: anywhere;
+    }
+    .box {
+      line-height: 1.85;
+    }
+    .box b,
+    .good {
+      color: #6ed9b0;
+    }
+    .warn,
+    .box.warn b {
+      color: #f4c486;
+    }
+    .warn {
+      border-color: #614b34;
+    }
+    .box p {
+      margin-top: 4px;
+    }
+    code {
+      font:
+        12px ui-monospace,
+        Menlo,
+        monospace;
+      color: #bdc6d6;
+    }
+    .pill {
+      font-size: 12px;
+      color: #9fcaff;
+      background: #243c57;
+      border-radius: 5px;
+      padding: 3px 8px;
+      display: inline-block;
+    }
+    .host {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin: 12px 0;
+    }
+    .monitor {
+      color: #98b8dc;
+      display: inline-flex;
+    }
+    .dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      margin-right: 6px;
+      background: currentColor;
+      border-radius: 50%;
+    }
+    .trace {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      color: #c3cad7;
+      font-size: 13px;
+      padding: 18px 6px;
+      flex-wrap: wrap;
+    }
+    .trace i {
+      color: #69cfaa;
+      font-style: normal;
+      font-size: 18px;
+    }
+    #note {
+      border-top: 1px solid #333640;
+      text-align: center;
+      padding: 13px 10px;
+    }
+    @media (max-width: 760px) {
+      main {
+        grid-template-columns: 1fr;
+        gap: 10px;
+        margin-top: 12px;
+      }
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        margin: 0;
+      }
+      nav span,
+      aside > div,
+      body > header small {
+        display: none;
+      }
+      nav button {
+        padding: 6px;
+      }
+      main,
+      body > header {
+        padding: 0 12px;
+      }
+      .pad {
+        padding: 18px;
+      }
+      .row,
+      .host {
+        flex-wrap: wrap;
+      }
+      #view {
+        margin: 16px auto;
+        padding: 0 10px;
+      }
+      footer {
+        padding: 12px;
+      }
+      .trace {
+        gap: 7px;
+      }
+    }
+  </style>
+  <header>
+    <span class="logo"
+      ><svg viewBox="0 0 24 24" width="20" fill="none" stroke="white" stroke-width="2">
+        <path
+          d="M10 14a4 4 0 0 0 6 0l4-4a4.25 4.25 0 0 0-6-6l-2 2M14 10a4 4 0 0 0-6 0l-4 4a4.25 4.25 0 0 0 6 6l2-2"
+        /></svg
+    ></span>
+    <h1>CCLink Studio</h1>
+    <span class="pill">交互原型</span><small class="grow">CodexHost 远程连接</small
+    ><button data-act="reset">重置演示</button>
+  </header>
+  <main>
+    <aside>
+      <p>选择演示场景</p>
+      <nav id="cases"></nav>
+      <div>仅用虚构数据演示。不会读取剪贴板、连接主机或保存设置。<br />切换场景会重置演示。</div>
+    </aside>
+    <section>
+      <div class="stage">
+        <div class="crumb">
+          设置<span>›</span>CodexHost<span>›</span><strong id="where"></strong>
+        </div>
+        <div id="view" aria-live="polite"></div>
+      </div>
+      <div class="trace">
+        <span>书房 Mac</span><i>⟷</i>CodexHost 现有同步<i>⟷</i><span>办公室 Mac</span>
+      </div>
+      <p id="note">Studio 只管理自己的连接。两台电脑的配对、同步和中转设置保持原样。</p>
+    </section>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const cases = [
+      '添加 Relay v2',
+      '沿用 Relay v1',
+      '同一台电脑换链接',
+      '同一入口，两台电脑',
+      '主机离线',
+      '身份不匹配',
+      '查看本机中转',
+    ]
+    const btn = (a, t, c = '') =>
+      '<button data-act="' + a + '" class="' + c + '">' + t + '</button>'
+    const primary = (a, t) => btn(a, t, 'primary')
+    const icon =
+      '<span class="monitor"><svg width="25" height="25" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" fill="none"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M12 18v3M7 21h10"/></svg></span>'
+    const card = (name, route, extra = '') =>
+      '<div class="host">' +
+      icon +
+      '<div class="grow"><strong>' +
+      name +
+      '</strong><p>' +
+      route +
+      '</p></div><span class="good"><span class="dot"></span>在线</span>' +
+      extra +
+      '</div>'
+    const panel = (body, actions) =>
+      '<div class="panel"><div class="pad">' + body + '</div><footer>' + actions + '</footer></div>'
+    let n = 0,
+      step,
+      online,
+      saved,
+      opened
+    function start(i) {
+      n = i
+      step = i === 6 ? 'local' : 'paste'
+      online = i !== 4
+      saved = false
+      opened = ''
+      render()
+    }
+    function render() {
+      $('cases').innerHTML = cases
+        .map(
+          (t, i) =>
+            '<button data-act="case' +
+            i +
+            '" aria-pressed="' +
+            (i === n) +
+            '"><span>0' +
+            (i + 1) +
+            '</span>' +
+            t +
+            '</button>',
+        )
+        .join('')
+      $('where').textContent = n === 6 ? '允许访问本机' : '我连接的主机'
+      const old = n === 1,
+        same = n === 2,
+        mismatch = n === 5,
+        second = n === 3
+      const target = same ? '书房 Mac' : '办公室 Mac'
+      const route = old ? 'Relay v1 · office.r.chost.dev' : 'Relay v2 · app.chost.dev'
+      const initial = second ? 'Relay v2 · app.chost.dev' : 'Relay v1 · study.r.chost.dev'
+      const title = mismatch ? '更新连接 · 书房 Mac' : '添加主机'
+      let content = ''
+      if (step === 'local') {
+        content = panel(
+          '<h2>允许访问本机</h2><p>这里显示本机 CodexHost 正在使用的连接方式。</p>' +
+            card('官方加密中转', 'Relay v2 · 由 CodexHost 管理') +
+            '<div class="box">需要让另一台电脑访问本机？<p>在本机 CodexHost 的「设置 → 连接设备」里复制现有登录链接。在另一台电脑的 Studio 里选择「添加主机」。</p></div><p>无需重新启用中转，也无需重新生成令牌。</p>',
+          btn('case0', '演示在另一台电脑添加'),
+        )
+      } else if (step === 'list') {
+        content =
+          '<div class="row"><h2 class="grow">我连接的其他电脑</h2>' +
+          (saved ? btn('again', '重新演示') : btn('again', mismatch ? '更新连接' : '＋ 添加主机')) +
+          '</div>' +
+          (saved
+            ? '<div class="box"><b>' +
+              (same ? '已更新书房 Mac 的 Studio 连接' : '已添加办公室 Mac') +
+              '</b><p>' +
+              (same ? '原来的工作空间和会话仍关联这台电脑。' : '书房 Mac 的连接没有变化。') +
+              '</p></div>'
+            : '') +
+          card('书房 Mac', same && saved ? route : initial, btn('study', '打开项目')) +
+          (saved && !same ? card(target, route, btn('office', '打开项目')) : '') +
+          '<p>移除或更新 Studio 中的连接，不会更改 CodexHost 的主机配对。</p>'
+      } else if (step === 'project' || step === 'lost') {
+        const lost = step === 'lost'
+        content = panel(
+          '<p>' +
+            opened +
+            '　/　产品文档　·　' +
+            (opened === '书房 Mac' && !(same && saved) ? initial : route) +
+            '</p><h2>本周发布说明</h2><p>已有会话 · 文件只读</p><div class="box"><small>你 · 来自 CodexHost Web</small><br>列出这周改动的文档。<hr style="border:0;border-top:1px solid #393e48"><small>CodexHost</small><br>本周更新了入门指南和常见问题。</div>' +
+            (lost
+              ? '<div class="box warn">连接中断，已暂停发送。<p>恢复后重新读取同一会话。不会切换协议或重发消息。</p></div>'
+              : '<p class="good">已连接到原会话</p>'),
+          btn('list', '返回主机') +
+            (lost ? primary('project', '模拟恢复连接') : btn('lost', '模拟断网')),
+        )
+      } else {
+        const pasted = step !== 'empty',
+          verified = step === 'verified',
+          failed = step === 'failed'
+        const sample = old
+          ? 'https://office.r.chost.dev/#token=••••'
+          : 'https://app.chost.dev/#v=2&amp;relay=…&amp;host=…&amp;key=••••'
+        let body =
+          '<h2>' +
+          title +
+          '</h2><p>在另一台电脑的 CodexHost「设置 → 连接设备」中复制登录链接。沿用当前的中转方式即可。</p><h3>登录链接</h3>' +
+          (pasted
+            ? '<div class="box"><code>' +
+              sample +
+              '</code></div><div class="row"><span class="pill">' +
+              (old ? 'Relay v1 · HTTPS' : 'Relay v2 · 端到端加密') +
+              '</span><small class="grow">' +
+              (verified ? '只读核验完成' : failed ? '未通过验证' : '已识别格式，尚未连接') +
+              '</small>' +
+              btn('empty', '清空', 'plain') +
+              '</div>'
+            : '<div class="box">' + btn('paste', '粘贴示例链接') + '</div>')
+        let actions = btn('list', '取消')
+        if (verified) {
+          body += card(target, route)
+          if (mismatch) {
+            body +=
+              '<div class="box warn"><b>这条链接属于另一台电脑</b><p>你要更新的是书房 Mac。原连接已保留，请从书房 Mac 重新复制链接。</p></div>'
+            actions = btn('list', '保留原连接') + btn('empty', '重新粘贴')
+          } else if (same) {
+            body +=
+              '<div class="box warn"><b>这台电脑已添加</b><p>书房 Mac 在 Studio 中使用 Relay v1。确认后，只有 Studio 改用 Relay v2，保留原来的项目和会话关联。</p></div>'
+            actions = btn('list', '保留原连接') + primary('save', '仅更新 Studio 连接')
+          } else {
+            body +=
+              '<p>' +
+              (second
+                ? '与书房 Mac 共用中转入口，已核实为不同电脑。'
+                : '仅在本机 Studio 保存。登录链接可授权远程操作，请勿分享。') +
+              '</p>'
+            actions += primary('save', '添加主机')
+          }
+        } else if (failed) {
+          body +=
+            '<div class="box warn"><b>远程主机离线</b><p>请确认电脑已唤醒且 CodexHost 在线。未保存新连接，原连接不变。</p></div>'
+          actions += btn('online', '模拟主机上线') + primary('test', '重试连接')
+        } else if (pasted) {
+          body += '<p>测试连接只核对主机身份和版本，不修改对方设置。</p>'
+          actions += primary('test', '测试连接')
+        }
+        content = panel(body, actions)
+      }
+      $('view').innerHTML = content
+    }
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest('button')?.dataset.act
+      if (!a) return
+      if (a.startsWith('case')) return start(Number(a.slice(4)))
+      if (a === 'reset') return start(0)
+      if (a === 'again') {
+        if (saved) return start(n)
+        step = 'paste'
+        render()
+        return
+      }
+      if (a === 'test') step = online ? 'verified' : 'failed'
+      else if (a === 'online') {
+        online = true
+        step = 'paste'
+      } else if (a === 'save') {
+        saved = true
+        step = 'list'
+      } else if (a === 'office' || a === 'study') {
+        opened = a === 'office' ? '办公室 Mac' : '书房 Mac'
+        step = 'project'
+      } else step = a
+      render()
+    })
+    start(0)
+  </script>
+</html>

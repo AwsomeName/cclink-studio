@@ -21,6 +21,7 @@ const KIND_LABEL: Record<CodexHostOriginKind, string> = {
   lan: '局域网 · HTTP 明文',
   tailscale: 'Tailscale',
   https: 'HTTPS 加密',
+  'relay-v2': 'Relay v2 · 端到端加密',
 }
 
 type Outcome = Exclude<CodexHostSaveOutcome, { status: 'saved' }> | null
@@ -380,7 +381,9 @@ export function CodexHostConnectionDialog(props: {
           } else if (
             duplicate &&
             mode.kind === 'add' &&
-            (duplicate.existing.thisMachine || duplicate.existing.host !== duplicate.incoming.host)
+            (duplicate.incoming.originKind === 'relay-v2' ||
+              duplicate.existing.thisMachine ||
+              duplicate.existing.host !== duplicate.incoming.host)
           ) {
             finish(duplicate)
           }
@@ -443,8 +446,8 @@ export function CodexHostConnectionDialog(props: {
             <aside className="cs-pair-guide">
               <h4>另一台电脑 · 被控端</h4>
               <p>
-                打开另一台 Mac 的 Studio → 设置 → CodexHost → 允许访问本机，在 CodexHost
-                里开启远程访问，点「复制登录链接」。回到这里粘贴并测试连接。
+                在另一台电脑打开 CodexHost → 设置 → 连接设备，点「复制登录链接」。 已使用 Relay v2
+                或 v1 的主机无需更换中转方式。回到这里粘贴并测试连接。
               </p>
               <details>
                 <summary>其他方式获取链接</summary>
@@ -557,7 +560,7 @@ export function CodexHostConnectionDialog(props: {
                         spellCheck={false}
                         autoComplete="off"
                         placeholder={
-                          'http://192.168.1.20:4400/#token=… 或 https://名称.r.chost.dev/#token=…\n也支持粘贴 codexhost web pair --json 的整行输出'
+                          '粘贴 Relay v2、v1 或直连链接，例如 http://192.168.1.20:4400/#token=…\n也支持粘贴 codexhost web pair --json 的整行输出'
                         }
                         onDrop={(event) => {
                           event.preventDefault()
@@ -849,7 +852,9 @@ function PreviewCard(props: {
       <div className="cs-preview-row">
         <code>{preview.host}</code>
         <span className={`cs-pill ${preview.originKind === 'lan' ? 'cs-warn' : 'cs-ok'}`}>
-          {KIND_LABEL[preview.originKind]}
+          {preview.originKind === 'https' && preview.host.endsWith('.r.chost.dev')
+            ? 'Relay v1 · HTTPS'
+            : KIND_LABEL[preview.originKind]}
         </span>
       </div>
       <div className="cs-muted cs-small">
@@ -887,7 +892,7 @@ function IssueView(props: {
             </span>
           )}
           <span className="cs-muted cs-small">
-            要添加另一台电脑：到那台电脑的“设置 → 连接设备”复制带 #token= 的登录链接。
+            要添加另一台电脑：到那台电脑的“设置 → 连接设备”复制完整的登录链接。
           </span>
         </div>
       )}
@@ -915,7 +920,7 @@ function DuplicateView(props: {
         <div>
           <strong>这台电脑已经在看板上</strong>
           ：它报告的设备标识与“{existing.name}
-          ”相同，只是这次走了另一个地址。为避免出现两张卡片，不会新建。
+          ”相同，更新只改变 Studio 的连接，保留项目和会话，不修改主机间的配对和同步。
         </div>
       </div>
       <div className="cs-compare">
@@ -955,7 +960,11 @@ function DuplicateView(props: {
               disabled={props.saving}
               onClick={props.onUpdate}
             >
-              {props.saving ? '正在更新…' : '更新为新地址与令牌'}
+              {props.saving
+                ? '正在更新…'
+                : incoming.originKind === 'relay-v2'
+                  ? '仅更新 Studio 连接'
+                  : '更新为新地址与令牌'}
             </button>
           </>
         )}
@@ -978,7 +987,7 @@ function FailureView(props: {
     case 'local-token-rejected':
       title = '这是本机令牌，不能用来跨电脑连接（401）'
       steps = [
-        '到那台电脑的 CodexHost“设置 → 连接设备”，启用一种连接方式后点“复制登录链接”（带 #token=）',
+        '到那台电脑的 CodexHost“设置 → 连接设备”，启用一种连接方式后点“复制登录链接”（支持 Relay v1 和 v2）',
         '终端里打印的 127.0.0.1/?token= 链接只能在那台电脑本机使用',
       ]
       break
@@ -1027,6 +1036,18 @@ function FailureView(props: {
       break
     default:
       break
+  }
+  if (failure.originKind === 'relay-v2') {
+    title = failure.message
+    steps =
+      failure.code === 'auth'
+        ? ['从目标电脑的 CodexHost 重新复制当前登录链接。无需重新生成令牌。']
+        : failure.code === 'rate-limited'
+          ? ['请稍后重试，保留原来的中转方式。']
+          : [
+              '确认目标电脑已唤醒且中转在线，再重试连接。',
+              '未保存新链接，原连接和主机同步设置保持不变。',
+            ]
   }
   return (
     <div className="cs-callout cs-callout-bad" role="alert">

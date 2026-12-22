@@ -1,3 +1,4 @@
+import { readRelayRoute } from './relay-v2-link'
 import { isIP } from 'node:net'
 import type { CodexHostOriginKind } from '../../shared/compute-slots'
 
@@ -24,6 +25,14 @@ export class CodexHostOriginError extends Error {
 }
 
 export function parseCodexHostOrigin(input: string): CodexHostOrigin {
+  if (input.startsWith('relay-v2://')) {
+    try {
+      readRelayRoute(input)
+      return { origin: input, kind: 'relay-v2' }
+    } catch {
+      throw new CodexHostOriginError('Relay v2 地址无效')
+    }
+  }
   let url: URL
   try {
     url = new URL(input.trim())

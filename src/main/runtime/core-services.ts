@@ -654,10 +654,14 @@ export async function bootstrapMainProcessServices(
 
   try {
     // Read-only compute-slot board. Construction only reads local config: no probe at startup.
-    const codexHostConnections = new CodexHostConnectionStore(app.getPath('userData'), (id) => {
-      runtime.codexHostRemoteProvider?.reset(id)
-      runtime.codexHostSessionService?.credentialsChanged(id)
-    })
+    const codexHostConnections = new CodexHostConnectionStore(
+      app.getPath('userData'),
+      (id) => {
+        runtime.codexHostRemoteProvider?.reset(id)
+        runtime.codexHostSessionService?.credentialsChanged(id)
+      },
+      (id) => runtime.codexHostSessionService?.connectionBusy(id) ?? false,
+    )
     runtime.studioPairing = new StudioPairing(app.getPath('userData'), (id) => {
       runtime.codexHostRemoteProvider?.reset(id)
       runtime.codexHostSessionService?.credentialsChanged(id)

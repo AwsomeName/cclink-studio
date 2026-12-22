@@ -17,6 +17,7 @@ export type RouteState =
   | 'connecting'
   | 'offline'
   | 'blocked'
+  | 'v2'
   | 'unknown'
 export type RouteStates = Record<AccessRoute, RouteState>
 export interface AccessStatus {

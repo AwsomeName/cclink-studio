@@ -113,6 +113,7 @@ const routeLabels: Record<RouteState, string> = {
   saved: '已保存设置 · 入口未运行',
   connecting: '连接中',
   offline: '已开启 · 暂无可用地址',
+  v2: 'Relay v2 · 由 CodexHost 管理',
   blocked: '请在 CodexHost 中核对网络配置',
   unknown: '待核实',
 }
@@ -212,9 +213,13 @@ export function LocalCodexHostAccess({ onReady }: { onReady: () => void }) {
         return (
           <div className="rd-row rd-endpoint" key={route} role="group" aria-label={routes[route]}>
             <div className="rd-route">
-              <strong>{routes[route]}</strong>
+              <strong>{state === 'v2' ? '加密中转' : routes[route]}</strong>
               <div className="cs-muted cs-small">
-                {route === 'lan' ? '同一网络 · HTTP 明文' : '跨网络 · HTTPS'}
+                {route === 'lan'
+                  ? '同一网络 · HTTP 明文'
+                  : state === 'v2'
+                    ? '跨网络 · 端到端加密'
+                    : '跨网络 · HTTPS'}
               </div>
             </div>
             <span role="status" className={state === 'ready' ? 'rd-success' : 'cs-muted'}>

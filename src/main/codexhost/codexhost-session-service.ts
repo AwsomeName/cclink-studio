@@ -119,6 +119,7 @@ interface SessionRuntime {
   }
   /** Turn that was active at `epoch`; a new epoch interrupts it (Host restart). */
   activeTurn?: { id: string; epoch: string }
+  hasPendingWork?: boolean
   supplements?: { turnId: string; epoch: string; receipts: TurnSupplements<CodexHostSteerResult> }
   reasons: Map<string, CodexHostInterruptReason>
   stopping: Set<string>
@@ -384,6 +385,20 @@ export class CodexHostSessionService {
         this.invalidate(runtime)
         runtime.approval = undefined
       }
+  }
+
+  connectionBusy(machineId: string): boolean {
+    for (const [id, runtime] of this.runtimes) {
+      if (
+        this.machineOf(id) === machineId &&
+        (runtime.starting ||
+          runtime.automaticTurn ||
+          runtime.hasPendingWork ||
+          runtime.stopping.size)
+      )
+        return true
+    }
+    return false
   }
 
   credentialsChanged(machineId: string): void {
@@ -900,6 +915,7 @@ export class CodexHostSessionService {
         runtime.stopping.delete(turn.id)
       }
     }
+    runtime.hasPendingWork = !!projected.activeTurnId || projected.interactions.length > 0
     if (projected.activeTurnId && epoch) {
       runtime.activeTurn = { id: projected.activeTurnId, epoch }
     }

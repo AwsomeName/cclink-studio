@@ -4,6 +4,7 @@ import type {
   CodexHostOriginKind,
   CodexHostSourceFormat,
 } from '../../shared/compute-slots'
+import { parseRelayLink } from './relay-v2-link'
 import { CodexHostOriginError, parseCodexHostOrigin } from './codexhost-origin'
 
 /**
@@ -96,6 +97,8 @@ function parsePasted(raw: string): CodexHostInputResult {
       '这是 CodexHost 外部客户端（4398 端口）的令牌，读不到账号和额度。请在那台电脑的“设置 → 连接设备”复制登录链接',
     )
   }
+  if (/^https?:\/\//i.test(text) && !/\s/.test(text) && /#(?:2\.|v=2(?:&|$))/.test(text))
+    return parseLink(text, false)
   const links = text.match(/https?:\/\/[^\s"'<>]+/gi) ?? []
   if (
     links.length > 1 ||
@@ -107,6 +110,13 @@ function parsePasted(raw: string): CodexHostInputResult {
     } catch {
       return problem('invalid-address', '请复制完整登录地址')
     }
+    if (
+      urls.length > 1 &&
+      urls.some(
+        (url) => url.hash.startsWith('#2.') || new URLSearchParams(url.hash.slice(1)).has('v'),
+      )
+    )
+      return ambiguous()
     const remote = urls.filter(
       (url) => !(isLoopback(url.hostname) && url.searchParams.has('token')),
     )
@@ -211,6 +221,29 @@ function parseLink(
     return problem('not-a-link', '链接格式不对，请在 CodexHost 里点“复制登录链接”后整条粘贴')
   }
   const host = url.host || null
+  const fields = new URLSearchParams(url.hash.slice(1))
+  if (
+    url.hash.startsWith('#2.') ||
+    ['relay', 'v', 'host', 'key', 'pin'].some((k) => fields.has(k))
+  ) {
+    try {
+      const link = parseRelayLink(url)
+      if (link.origin.length > 512 || (fallbackToken && fallbackToken !== link.token))
+        return ambiguous()
+      return {
+        ...link,
+        ok: true,
+        originKind: 'relay-v2',
+        fromPairJson,
+        sourceFormat: fromPairJson ? 'pair-json' : 'hash-link',
+      }
+    } catch {
+      return problem(
+        'invalid-address',
+        'Relay v2 链接不完整或格式不支持。请从 CodexHost 复制完整的 HTTPS 登录链接。',
+      )
+    }
+  }
   if (new Set(new URLSearchParams(url.hash.slice(1)).getAll('token')).size > 1) return ambiguous()
   const hashToken = new URLSearchParams(url.hash.replace(/^#/, '')).get('token')
   const queryToken = url.searchParams.get('token')
@@ -264,6 +297,8 @@ function parseManual(rawOrigin: string, rawToken: string): CodexHostInputResult 
     )
   }
   const token = rawToken.trim()
+  if (/^(?:https?:\/\/|#?2\.|#?v=2&)/i.test(token))
+    return problem('invalid-address', '请在登录链接输入框粘贴完整链接，不能将链接用作令牌。')
   const tokenProblem = checkToken(token)
   if (tokenProblem) return { ...tokenProblem, host: url.host }
   return withOrigin(originText, token, false, url.host)
@@ -277,6 +312,7 @@ function withOrigin(
 ): CodexHostInputResult {
   try {
     const { origin, kind } = parseCodexHostOrigin(originText)
+    if (kind === 'relay-v2') return problem('invalid-address', '请直接粘贴完整的 Relay v2 登录链接')
     return {
       ok: true,
       origin,

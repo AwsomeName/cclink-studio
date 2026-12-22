@@ -42,6 +42,7 @@ const accessReply = z.object({
           kind: z.string(),
           enabled: z.boolean(),
           officialHost: z.string(),
+          protocol: z.enum(['v1', 'v2']).optional(),
           state: z.object({ status: z.string(), url: z.string().optional() }),
         })
         .optional(),
@@ -132,6 +133,7 @@ export function accessEndpoints(access: Access): AccessEndpoint[] {
       const relay = access.relay
       if (
         !relay?.enabled ||
+        relay.protocol === 'v2' ||
         relay.kind !== 'official' ||
         relay.officialHost !== OFFICIAL ||
         relay.state.status !== 'connected' ||
@@ -161,12 +163,16 @@ export async function savedRoutes(): Promise<RouteStates> {
         host: z.string().optional(),
         publicUrl: z.string().optional(),
         relayEnabled: z.boolean().optional(),
+        relayProtocol: z.enum(['v1', 'v2']).optional(),
+        relayV2Url: z.string().optional(),
         relayKind: z.enum(['official', 'self-hosted']).optional(),
         relayHost: z.string().optional(),
       })
       .parse(JSON.parse(await readFile(file, 'utf8')))
     const local = s.host === undefined || ['127.0.0.1', 'localhost', '::1'].includes(s.host)
     if (s.publicUrl || (!local && s.host !== '0.0.0.0')) return blocked
+    if (s.relayProtocol === 'v2' || (!s.relayProtocol && s.relayV2Url))
+      return { lan: 'blocked', relay: 'v2' }
     const custom = s.relayKind === 'self-hosted' || (s.relayHost && s.relayHost !== OFFICIAL)
     if (custom && s.relayEnabled) return blocked
     return {
@@ -218,6 +224,16 @@ export async function pairWeb(launcher: Launcher, route: AccessRoute, signal: Ab
 }
 
 function project(access: Access | null, saved: RouteStates): AccessStatus {
+  if (saved.relay === 'v2' || access?.relay?.protocol === 'v2') {
+    const endpoints = access ? accessEndpoints(access).filter((e) => e.route === 'lan') : []
+    return {
+      state: endpoints.length ? 'ready' : 'idle',
+      routes: { lan: endpoints.length ? 'ready' : 'blocked', relay: 'v2' },
+      endpoints,
+      message:
+        'Relay v2 由 CodexHost 管理。请在本机 CodexHost 的「设置 → 连接设备」复制现有登录链接，无需切换中转。',
+    }
+  }
   if (!access) return { state: 'idle', routes: saved }
   const endpoints = accessEndpoints(access)
   const routes: RouteStates = { ...saved }
@@ -290,6 +306,8 @@ export class CodexHostAccess {
       const saved = await this.ops.saved()
       if (!valid()) return uncertain
       const status = project(current, saved)
+      if (status.routes?.relay === 'v2' && (input.action !== 'copy' || input.route !== 'lan'))
+        return status
       if (input.action === 'copy') {
         const target = status.endpoints?.find(
           (e) => e.route === input.route && e.origin === input.origin,

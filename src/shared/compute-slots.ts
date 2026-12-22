@@ -170,7 +170,7 @@ export type CodexHostConnectionInput =
   | { kind: 'paste'; text: string }
   | { kind: 'manual'; origin: string; token: string }
 
-export type CodexHostOriginKind = 'loopback' | 'lan' | 'tailscale' | 'https'
+export type CodexHostOriginKind = 'loopback' | 'lan' | 'tailscale' | 'https' | 'relay-v2'
 
 export type CodexHostSourceFormat = 'hash-link' | 'url-token-lines' | 'pair-json' | 'manual'
 

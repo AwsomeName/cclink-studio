@@ -1,8 +1,9 @@
+import { RelayFailure, type RelayV2Transport } from './relay-v2-transport'
 /**
  * HTTP client for one CodexHost Web server (client channel v1, `/api/ch/v1`, and the peer
  * workspace-files endpoint).
  *
- * Studio only calls CodexHost over HTTP and never links its (LGPL) code. Every call goes through
+ * Studio uses the HTTP protocol directly or inside an authenticated Relay v2 channel. Every call goes through
  * an allowlist enforced here (ADR 0045 §6 and 0069). Reading workspace files and creating
  * a scope thread do not authorize chat. Only the session service can start, steer or interrupt
  * a turn on a machine where chat is enabled.
@@ -133,6 +134,7 @@ export interface CodexHostClientOptions {
   token: string
   timeoutMs?: number
   fetchImpl?: typeof fetch
+  relayTransport?: RelayV2Transport
 }
 
 export interface CodexHostRequestOptions {
@@ -162,7 +164,10 @@ export class CodexHostClient {
   private readonly timeoutMs: number
 
   constructor(private readonly options: CodexHostClientOptions) {
-    this.fetchImpl = options.fetchImpl ?? fetch
+    if (options.origin.startsWith('relay-v2:')) {
+      if (!options.relayTransport) throw new CodexHostError('incompatible', '缺少 Relay v2 连接')
+      this.fetchImpl = options.relayTransport.fetch
+    } else this.fetchImpl = options.fetchImpl ?? fetch
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   }
 
@@ -488,6 +493,7 @@ export class CodexHostClient {
       })
     } catch (error) {
       if (signal.aborted) throw cancelled()
+      if (error instanceof RelayFailure) throw relayError(error)
       const networkCode = networkCodeOf(error)
       throw new CodexHostError(
         'unreachable',
@@ -571,6 +577,7 @@ export class CodexHostClient {
       if (controller.signal.aborted) {
         throw new CodexHostError('timeout', `连接 CodexHost 超时（${this.timeoutMs / 1000} 秒）`)
       }
+      if (error instanceof RelayFailure) throw relayError(error)
       const networkCode = networkCodeOf(error)
       throw new CodexHostError(
         'unreachable',
@@ -702,4 +709,15 @@ export function record(value: unknown): Record<string, unknown> {
 
 export function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function relayError(error: RelayFailure) {
+  if (error.reason === 'auth') return new CodexHostError('auth', 'Relay v2 登录链接已失效')
+  if (error.reason === 'busy') return new CodexHostError('rate-limited', 'Relay v2 连接数已满')
+  if (error.reason === 'protocol')
+    return new CodexHostError('protocol', 'Relay v2 主机身份或协议校验失败')
+  return new CodexHostError(
+    'unreachable',
+    error.reason === 'offline' ? 'Relay v2 主机离线' : 'Relay v2 连接中断',
+  )
 }

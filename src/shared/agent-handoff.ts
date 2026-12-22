@@ -83,7 +83,7 @@ export const remoteGrantSchema = z
       .object({
         id: z.string().uuid(),
         name: z.string().min(1).max(256),
-        originKind: z.enum(['loopback', 'lan', 'tailscale', 'https']),
+        originKind: z.enum(['loopback', 'lan', 'tailscale', 'https', 'relay-v2']),
       })
       .strict(),
     active: z

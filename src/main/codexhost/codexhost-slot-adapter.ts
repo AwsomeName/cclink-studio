@@ -1,3 +1,4 @@
+import { RelayV2Transport } from './relay-v2-transport'
 import type {
   CodexHostConnectFailure,
   CodexHostConnectionInput,
@@ -95,9 +96,7 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     const connection = id ? this.store.get(id) : null
     if (!connection) return null
     const client = new CodexHostClient({
-      origin: connection.origin,
-      remoteNodeId: connection.remoteNodeId,
-      token: connection.token,
+      ...connection,
       fetchImpl: this.fetchImpl,
     })
     const snapshot = await probeCodexHost(client, { signal: options.signal, now: this.now })
@@ -142,7 +141,7 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
       ok: true,
       host: new URL(parsed.origin).host,
       originKind: parsed.originKind,
-      maskedToken: maskCodexHostToken(parsed.token),
+      maskedToken: parsed.originKind === 'relay-v2' ? '••••••••' : maskCodexHostToken(parsed.token),
       tokenLength: parsed.token.length,
       fromPairJson: parsed.fromPairJson,
       sourceFormat: parsed.sourceFormat,
@@ -200,6 +199,8 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     if (!verified.ok) return { status: 'failed', failure: verified.failure }
     const { manifest } = verified
     if (
+      (parsed.originKind === 'relay-v2' &&
+        parseCodexHostOrigin(current.origin).kind === 'loopback') ||
       (current.remoteNodeId && manifest.nodeId !== current.remoteNodeId) ||
       (!current.remoteNodeId && parsed.origin !== current.origin)
     ) {
@@ -209,6 +210,9 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
         incomingHostname: manifest.hostname,
       }
     }
+    const latest = this.store.get(id)
+    if (!latest || latest.origin !== current.origin || latest.token !== current.token)
+      throw new Error('连接已变化，请重新测试')
     this.store.replaceConnection(id, {
       origin: parsed.origin,
       token: parsed.token,
@@ -265,6 +269,24 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
       const match = this.store.findByRemoteNodeId(verified.manifest.nodeId!)
       // Before node IDs were recorded, only the very same origin can identify a card.
       const byOrigin = duplicate && this.store.get(requireConnectionId(duplicate.existing.nodeId))
+      if (
+        parsed.originKind === 'relay-v2' &&
+        byOrigin?.remoteNodeId &&
+        byOrigin.remoteNodeId !== verified.manifest.nodeId
+      ) {
+        return {
+          ok: false,
+          failure: connectFailure(
+            new CodexHostError(
+              'incompatible',
+              '这条 Relay v2 链接的主机身份已变化，已保留原连接。',
+            ),
+            new URL(parsed.origin).host,
+            parsed.originKind,
+            this.platform,
+          ),
+        }
+      }
       const matchedNodeId = match
         ? NODE_PREFIX + match.id
         : byOrigin && !byOrigin.remoteNodeId && byOrigin.origin === parsed.origin
@@ -281,13 +303,21 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
   ): Promise<
     { ok: true; manifest: CodexHostManifest } | { ok: false; failure: CodexHostConnectFailure }
   > {
+    const relayTransport =
+      parsed.originKind === 'relay-v2'
+        ? new RelayV2Transport(parsed.origin, parsed.token)
+        : undefined
     const client = new CodexHostClient({
+      relayTransport,
       origin: parsed.origin,
       token: parsed.token,
       fetchImpl: this.fetchImpl,
     })
     try {
-      return { ok: true, manifest: await client.manifest({ signal }) }
+      const manifest = await client.manifest({ signal })
+      if (relayTransport && !manifest.nodeId)
+        throw new CodexHostError('incompatible', '主机未提供 nodeId')
+      return { ok: true, manifest }
     } catch (error) {
       return {
         ok: false,
@@ -298,6 +328,8 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
           this.platform,
         ),
       }
+    } finally {
+      relayTransport?.dispose()
     }
   }
 
@@ -343,7 +375,9 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     return this.store.remove(requireConnectionId(nodeId))
   }
 
-  async dispose(): Promise<void> {}
+  async dispose(): Promise<void> {
+    this.store.dispose()
+  }
 }
 
 export function mapCodexHostSnapshot(
@@ -553,7 +587,8 @@ function describe(summary: CodexHostConnectionSummary): ComputeSlotNodeDescripto
   return {
     nodeId: `${NODE_PREFIX}${summary.id}`,
     name: summary.name,
-    endpointSummary: new URL(summary.origin).host,
+    endpointSummary:
+      (summary.originKind === 'relay-v2' ? 'Relay v2 · ' : '') + new URL(summary.origin).host,
     thisMachine: summary.originKind === 'loopback',
     capabilities: CAPABILITIES,
   }

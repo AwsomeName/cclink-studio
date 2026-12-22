@@ -107,6 +107,8 @@ export function formatOriginLabel(
       return style === 'card' ? '另一台电脑（同一局域网）' : '另一台电脑 · 同一局域网'
     case 'tailscale':
       return style === 'card' ? '另一台电脑（Tailscale）' : '另一台电脑 · Tailscale'
+    case 'relay-v2':
+      return '另一台电脑 · Relay v2'
     case 'https':
       return style === 'card' ? '另一台电脑（加密连接）' : '另一台电脑 · 加密连接'
   }
