@@ -587,6 +587,7 @@ async function main() {
           '终端',
           '浏览器',
           '写作',
+          '视频创作',
           '全部',
         ]),
       'navigation grid order: ' + labels,
@@ -650,11 +651,11 @@ async function main() {
         (await page.locator('.hardware-production-section').count()) === 0,
       'video activity still mixes hardware content',
     )
-    const existingVideoButton = page.locator('.promotional-video-project-list button', {
-      hasText: legacyVideoProject.title,
-    })
-    await existingVideoButton.waitFor({ state: 'visible', timeout: 10_000 })
-    await existingVideoButton.click()
+    const videoSwitcher = page.getByRole('combobox', { name: '切换视频工程' })
+    await videoSwitcher
+      .getByRole('option', { name: legacyVideoProject.title })
+      .waitFor({ state: 'attached', timeout: 10_000 })
+    await videoSwitcher.selectOption(legacyVideoProject.id)
     await page.locator('.video-creation-workspace').waitFor({ state: 'visible', timeout: 10_000 })
     const activeVideoTab = await page.evaluate(async () => {
       const { useTabStore } = await import('/src/stores/tab-store.ts')
@@ -734,6 +735,7 @@ async function main() {
         'structure design is unreachable after returning to project navigation',
       )
       await page.screenshot({ path: join(evidenceDir, 'short-window.png') })
+      await page.keyboard.press('Escape')
       const video = await sidebarEntry(page, '视频创作')
       await video.focus()
       await video.press('Shift+F10')
@@ -1023,7 +1025,10 @@ async function main() {
             useTabStore.getState().closeTab(id)
           }, tabId)
         }
-        await Promise.all([rm(uploadFixture, { force: true }), rm(protectedFixture, { force: true })])
+        await Promise.all([
+          rm(uploadFixture, { force: true }),
+          rm(protectedFixture, { force: true }),
+        ])
       }
     },
   )
