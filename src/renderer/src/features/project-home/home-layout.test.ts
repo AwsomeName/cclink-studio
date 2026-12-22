@@ -3,22 +3,21 @@ import { it, expect } from 'vitest'
 import { parseProjectHome, homeTabs } from '@shared/project-home-v2'
 import { homeLayout } from './home-layout'
 
-const sample = readFileSync('STUDIO_HOME.md', 'utf8')
-const rules = readFileSync('STUDIO_HOME.rules.md', 'utf8')
+const sample = readFileSync('docs/design/studio-home-v2-2026-12-21/STUDIO_HOME.md', 'utf8')
 const table = '| 主题 | 数量 |\n| --- | --- |\n| 新闻 | 2 |'
 const header = '| 页签 | 小节 | 内容 | 显示为 |\n| --- | --- | --- | --- |\n'
-it('preserves all current Studio modules and allows safe reordering without changing data', () => {
+it('preserves all modules when reordering the overview and follows custom tab order', () => {
   const d = parseProjectHome(sample)
-  const layout = homeLayout(rules, d)
+  const layout = homeLayout(undefined, d)
   expect(layout.pages.map((p) => p.label)).toEqual(homeTabs)
-  expect(layout.warnings).toEqual([])
-  expect(layout.columns).toEqual(homeLayout(undefined, d).columns)
-  const changed = homeLayout(
-    rules.replace('开发计划 | 概览模块 | 主栏', '开发计划 | 概览模块 | 侧栏'),
-    d,
+  const reordered = parseProjectHome(
+    sample.replace('## 项目概览', '## 最新消息\n\n新闻\n\n## 项目概览'),
   )
-  expect(changed.columns.侧栏[0]).toBe('开发计划')
-  expect(changed.columns.主栏).not.toContain('开发计划')
+  const changed = homeLayout(header + '| 项目概览 | 开发计划 | 概览模块 | 侧栏 |', reordered)
+  expect(changed.warnings).toEqual([])
+  expect(changed.pages.map((p) => p.label)).toEqual(['最新消息', ...homeTabs])
+  expect(changed.columns.侧栏).toEqual(['开发计划', ...layout.columns.侧栏])
+  expect(changed.columns.主栏).toEqual(layout.columns.主栏.filter((m) => m !== '开发计划'))
 })
 it('keeps custom Markdown outside v2 business parsing and original line references intact', () => {
   const raw = sample.replace(

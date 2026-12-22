@@ -66,6 +66,10 @@ md.renderer.rules.link_open = (tokens, i) => {
 }
 md.renderer.rules.link_close = () => '</button>'
 
+export function renderHomeInline(text: string) {
+  return md.renderInline(text)
+}
+
 const task = /^\[([xX ])\]\s+(.+)$/
 const date = /^(\d{4}-\d{2}-\d{2})\s*·\s*(.+)$/
 function describe(tokens: Token[]) {

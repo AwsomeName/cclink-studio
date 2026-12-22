@@ -104,14 +104,21 @@ try {
   await ui.locator('aside h2').filter({ hasText: '精选待办' }).waitFor({ state: 'detached' })
   assert.deepEqual(await collect(), local)
   const custom =
-    '\n## 市场推广\n\n### 渠道\n\n| 平台 | 篇数 |\n| --- | --- |\n| 周刊 | 3 |\n\n- [x] 草稿\n- [ ] 复核\n'
+    '\n## 市场推广\n\n### 渠道\n\n| 平台 | 篇数 |\n| --- | --- |\n| [周刊](README.md) | 3 |\n\n- [x] 草稿\n- [ ] [复核](README.md)\n'
   const cards = '| 市场推广 | 渠道 | 表格 | 卡片 |\n'
   await writeFile(file, raw + custom)
   await nav.filter({ hasText: '市场推广' }).click()
   await ui.locator('table').waitFor()
   await ui.getByText('1 / 2 已勾选').waitFor()
   await writeFile(rulesPath, rules + cards)
-  await ui.locator('.ph-cards').getByText('周刊').waitFor()
+  await ui.locator('.ph-cards').getByRole('button', { name: '周刊' }).waitFor()
+  await ui.getByRole('button', { name: '复核', exact: true }).waitFor()
+  assert.deepEqual(
+    await ui
+      .locator('.ph-markdown button[data-target]')
+      .evaluateAll((buttons) => buttons.map((button) => button.dataset.target)),
+    ['README.md', 'README.md'],
+  )
   await capture(process.env.HOME_CUSTOM_SHOT)
   await writeFile(rulesPath, rules + cards.replace('卡片', '地图'))
   await ui.getByText(/展示规则第.*行无效/).waitFor()

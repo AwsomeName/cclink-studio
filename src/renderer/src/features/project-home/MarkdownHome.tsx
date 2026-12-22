@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { HomeLayout } from './home-layout'
+import { renderHomeInline, type HomeLayout } from './home-layout'
 
 export function HomeTabs({
   layout,
@@ -30,10 +30,22 @@ export function HomeTabs({
   )
 }
 
+function Inline({ text }: { text: string }) {
+  return <span dangerouslySetInnerHTML={{ __html: renderHomeInline(text) }} />
+}
+
 type Props = { open: (target: string) => void }
 export function HomeBlocks({ blocks, open }: Props & { blocks: HomeLayout['intro'] }) {
   return (
-    <div className="ph-stack ph-markdown">
+    <div
+      className="ph-stack ph-markdown"
+      onClick={(e) => {
+        const target = (e.target as Element)
+          .closest('button[data-target]')
+          ?.getAttribute('data-target')
+        if (target) open(target)
+      }}
+    >
       {blocks.map(({ view, rows, items, html }, i) => {
         if (view === '卡片' && rows && rows.length > 1)
           return (
@@ -42,8 +54,12 @@ export function HomeBlocks({ blocks, open }: Props & { blocks: HomeLayout['intro
                 <dl className="ph-card" key={j}>
                   {cells.map((cell, k) => (
                     <div key={k}>
-                      <dt>{rows[0][k]}</dt>
-                      <dd>{cell}</dd>
+                      <dt>
+                        <Inline text={rows[0][k]} />
+                      </dt>
+                      <dd>
+                        <Inline text={cell} />
+                      </dd>
                     </div>
                   ))}
                 </dl>
@@ -60,7 +76,15 @@ export function HomeBlocks({ blocks, open }: Props & { blocks: HomeLayout['intro
               </div>
               {items.map(([flag, title], j) => (
                 <div key={j} className="ph-row">
-                  {flag === ' ' ? <>□ {title}</> : <s>✓ {title}</s>}
+                  {flag === ' ' ? (
+                    <>
+                      □ <Inline text={title} />
+                    </>
+                  ) : (
+                    <s>
+                      ✓ <Inline text={title} />
+                    </s>
+                  )}
                 </div>
               ))}
             </section>
@@ -72,24 +96,12 @@ export function HomeBlocks({ blocks, open }: Props & { blocks: HomeLayout['intro
               {items.map(([when, title], j) => (
                 <div key={j}>
                   <time>{when}</time>
-                  {title}
+                  <Inline text={title} />
                 </div>
               ))}
             </div>
           )
-        return (
-          <div
-            key={i}
-            className="ph-text"
-            onClick={(e) => {
-              const target = (e.target as Element)
-                .closest('button[data-target]')
-                ?.getAttribute('data-target')
-              if (target) open(target)
-            }}
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
-        )
+        return <div key={i} className="ph-text" dangerouslySetInnerHTML={{ __html: html }} />
       })}
     </div>
   )
