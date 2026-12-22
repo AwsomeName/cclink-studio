@@ -128,6 +128,7 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
       'Bot',
       '浏览器',
       '写作',
+      '视频创作',
       '全部',
     ])
     const openDirectory = () =>
