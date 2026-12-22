@@ -105,8 +105,7 @@ export async function inspectMainUpdateImpacts(
         scheduled?.runningRunId === runId &&
         conversationId === 'scheduled-task:' + runId &&
         !!workspaceKey)
-    const canStop =
-      eligible && status === 'running' && !!runtime.agentBridge?.canAbortRun(conversationId, runId)
+    const canStop = eligible && !!runtime.agentBridge?.canAbortRun(conversationId, runId)
     const kind = source === 'scheduled' ? '定时任务' : source === 'bot' ? 'Bot' : 'Agent'
     const project = run.workspaceKey
       ? workspaceRefLabel({ kind: 'local', path: run.workspaceKey })
@@ -114,7 +113,9 @@ export async function inspectMainUpdateImpacts(
     const started = new Date(run.startedAt).toLocaleTimeString('zh-CN', { hour12: false })
     const state =
       run.status === 'cancelling'
-        ? '正在停止，请稍后重试。'
+        ? canStop
+          ? '上次停止未确认，可以重新尝试。'
+          : '正在停止，请稍后重试。'
         : '正在运行，请等任务结束或在对应项目中停止。'
     impacts.push({
       kind: 'agent',

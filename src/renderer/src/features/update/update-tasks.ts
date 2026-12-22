@@ -16,7 +16,7 @@ export type UpdateTask = {
   createdAt?: number
   task?: ScheduledTaskSnapshot
   reason?: string
-  state: '运行中' | '正在停止' | '已停止' | '已结束' | '未确认停止'
+  state: '运行中' | '可重试停止' | '正在停止' | '已停止' | '已结束' | '未确认停止'
 }
 
 export type PanelPreparation = UpdateInstallPreparation & { tasks?: UpdateTask[] }
@@ -77,7 +77,7 @@ async function describeTask(run: UpdateRun, owner: number): Promise<UpdateTask> 
   }
   const c = run.source !== 'scheduled' ? conversation(run) : undefined
   const reason =
-    run.status === 'cancelling'
+    run.status === 'cancelling' && !run.canStop
       ? '等待停止确认，请稍后重新检查'
       : !run.canStop
         ? '无法单独停止，请在原任务中处理或等待结束'
@@ -90,7 +90,7 @@ async function describeTask(run: UpdateRun, owner: number): Promise<UpdateTask> 
     task,
     createdAt: c?.createdAt,
     title: task?.definition.title || c?.title || run.conversationId,
-    state: run.status === 'running' ? '运行中' : '正在停止',
+    state: run.status === 'running' ? '运行中' : run.canStop && !reason ? '可重试停止' : '正在停止',
     reason,
   }
 }
@@ -107,7 +107,9 @@ export function canStopTasks(p: PanelPreparation | null): boolean {
   return (
     !!p?.tasks?.length &&
     p.tasks.length === p.impacts.length &&
-    p.tasks.every((t) => t.run.canStop && !t.reason && t.state === '运行中')
+    p.tasks.every(
+      (t) => t.run.canStop && !t.reason && (t.state === '运行中' || t.state === '可重试停止'),
+    )
   )
 }
 
@@ -167,6 +169,7 @@ export async function verifySelection(rows: UpdateTask[], fresh: PanelPreparatio
         (old) =>
           sameRun(old.run, t.run) &&
           old.run.source === t.run.source &&
+          old.run.status === t.run.status &&
           old.owner === t.owner &&
           old.createdAt === t.createdAt &&
           old.task?.activation.workspaceId === t.task?.activation.workspaceId,

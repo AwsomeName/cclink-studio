@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as claudeEnvironment from '../agent-core/runtime/claude-process-environment'
 import { createDefaultAgentConversationConfiguration } from '../../shared/agent-role'
+import { LocalClaudeCodeBackend } from '../agent-core/backends/local-claude-code-backend'
 import { LocalCodexBackend } from '../agent-core/backends/local-codex-backend'
 import { OwnerIdentityContext } from '../owner/owner-identity-context'
 import { AgentBridge } from './agent-bridge'
@@ -483,6 +484,38 @@ describe('AgentBridge run lifecycle', () => {
     await bridge.destroy()
   })
 
+  it('permits a reviewed retry only after a failed cancellation releases the exact run', async () => {
+    const query = createBlockingQuery()
+    queryMock.mockReturnValue(query)
+    const { bridge } = createBridge({ cancelForRun: vi.fn() })
+    const id = 'agent-1-abc'
+    const runId = 'run-retry'
+    const abort = vi
+      .spyOn(LocalClaudeCodeBackend.prototype, 'abort')
+      .mockRejectedValueOnce(Error('backend refused'))
+    try {
+      await bridge.sendMessage('first', id, {
+        runId,
+        workspaceRef: { kind: 'global' },
+        sessionId: null,
+      })
+      await expect(bridge.abort(id, runId, true)).rejects.toThrow('backend refused')
+      expect(bridge.getRunStatus(id, runId)?.status).toBe('cancelling')
+      expect(bridge.canAbortRun(id, runId)).toBe(true)
+      expect(bridge.canAbortRun(id, 'other')).toBe(false)
+      await bridge.abort(id, runId)
+      expect(bridge.canAbortRun(id, runId)).toBe(false)
+      expect(abort).toHaveBeenCalledTimes(2)
+      query.releaseDone()
+      await vi.waitFor(() => expect(bridge.getRunStatus(id, runId)?.status).toBe('cancelled'))
+      expect(bridge.canAbortRun(id, runId)).toBe(false)
+    } finally {
+      abort.mockRestore()
+      query.releaseDone()
+      await bridge.destroy()
+    }
+  })
+
   it('waits for Runtime exit and tool drain when cancellation races with a Runtime result', async () => {
     const query = createCancellationRaceQuery()
     queryMock.mockReturnValue(query)
@@ -523,6 +556,7 @@ describe('AgentBridge run lifecycle', () => {
       }),
     )
 
+    expect(bridge.canAbortRun('conversation-1', 'run-1')).toBe(false)
     query.releaseResult()
     await vi.waitFor(() => expect(query.getContextUsage).toHaveBeenCalled())
     await Promise.resolve()

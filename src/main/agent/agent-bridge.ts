@@ -1163,8 +1163,13 @@ export class AgentBridge {
   }
 
   canAbortRun(conversationId: string, runId: string): boolean {
-    if (this.preparingRuns.get(conversationId)?.runId === runId) return true
+    // The ledger stays cancelling after a rejected abort. Only offer another
+    // attempt once the previous request and its persistence reservation have left.
+    if (this.cancellingRuns.has(`${conversationId}\0${runId}`)) return false
+    const preparation = this.preparingRuns.get(conversationId)
+    if (preparation?.runId === runId) return !preparation.controller.signal.aborted
     return (
+      !this.runtime.hasCancellationReservation(conversationId, runId) &&
       this.runtime.getConversationIds().includes(conversationId) &&
       !this.cancellationError(conversationId, runId)
     )

@@ -217,6 +217,23 @@ describe('restart with reviewed tasks', () => {
     expect(api.abort).toHaveBeenCalledOnce()
     expect(api.installAndRestart).not.toHaveBeenCalled()
   })
+  it('requires a new click to retry failed cancellation and never duplicates a pending stop', async () => {
+    const cancelling = { ...chat, status: 'cancelling' as const }
+    const api = setup(impact({ ...cancelling, canStop: false }))
+    await start()
+    await stop()
+    expect(api.abort).not.toHaveBeenCalled()
+    const retry = blocked(impact(cancelling))
+    api.prepareInstall.mockResolvedValue(retry)
+    await start()
+    expect(api.abort).not.toHaveBeenCalled()
+    expect(canStopTasks(state().installPreparation)).toBe(true)
+    api.prepareInstall.mockResolvedValueOnce(retry).mockResolvedValueOnce(clear)
+    await stop()
+    expect(api.abort.mock.calls).toEqual([[chat.conversationId, chat.runId]])
+    expect(api.installAndRestart).toHaveBeenCalledOnce()
+  })
+
   it('unlocks on timeout and ignores late success', async () => {
     vi.useFakeTimers()
     const api = setup(impact(chat))

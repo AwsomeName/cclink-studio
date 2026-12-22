@@ -172,6 +172,10 @@ export class AgentRuntime {
     conversation.cancellingRunId = runId
   }
 
+  hasCancellationReservation(conversationId: string, runId: string): boolean {
+    return this.conversations.get(conversationId)?.cancellingRunId === runId
+  }
+
   releaseCancellationReservation(conversationId: string, runId: string): void {
     const conversation = this.ensureConversation(conversationId)
     if (conversation.cancellingRunId === runId) conversation.cancellingRunId = null

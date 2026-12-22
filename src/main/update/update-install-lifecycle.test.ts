@@ -76,14 +76,21 @@ describe('update installation work protection', () => {
     runtime.rendererWorkspaceStateFlush = {
       requestInstallReadiness: async () => ({ success: true, updateInstallImpacts: impacts }),
     } as never
-    runtime.agentBridge = { canAbortRun: vi.fn(() => true) } as never
+    const canAbortRun = vi.fn(() => true)
+    runtime.agentBridge = { canAbortRun } as never
     const lifecycle = createUpdateInstallLifecycle(runtime)
     expect(await lifecycle.inspect()).toMatchObject([
       impacts[1],
       { run: { conversationId, runId, workspaceKey: '/shop', source: 'chat', canStop: true } },
     ])
     await ledger.markCancelling(conversationId, runId)
+    canAbortRun.mockReturnValue(false)
     expect((await lifecycle.inspect())[1].run?.canStop).toBe(false)
+    canAbortRun.mockReturnValue(true)
+    expect((await lifecycle.inspect())[1].run).toMatchObject({
+      status: 'cancelling',
+      canStop: true,
+    })
     impacts.push({ ...pending, run: { canStop: true } })
     await expect(lifecycle.inspect()).rejects.toThrow('Invalid renderer impact')
   })
