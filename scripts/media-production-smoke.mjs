@@ -203,20 +203,21 @@ try {
   )
   await page.screenshot({ path: join(runDir, 'video-creation-narrow.png') })
   await page.setViewportSize({ width: 1440, height: 920 })
-  await page.getByRole('button', { name: '旧版工作台', exact: true }).click()
-  await page.locator('.media-production-workbench').waitFor({ timeout: 15_000 })
-  const stages = page.getByRole('navigation', { name: '制作阶段' })
-  assert((await stages.getByRole('button').count()) === 4, 'four workflow stages missing')
-  await page.getByLabel('第 1 段口播', { exact: true }).fill('用一篇稿件，讲清楚产品的故事。')
-  await page.getByLabel('第 1 段字幕', { exact: true }).fill('用一篇稿件，讲清楚产品的故事')
-  await stages.getByRole('button', { name: /分镜与素材/ }).click()
-  assert((await page.locator('.media-scene-list > button').count()) >= 4, 'scene list missing')
+  await page.getByRole('button', { name: /进入剪辑工作台/ }).click()
+  await page.locator('.video-edit').waitFor({ timeout: 15000 })
+  assert(
+    (await page.getByLabel('口播', { exact: true }).inputValue()).startsWith('把今天'),
+    '未带入确认口播',
+  )
+  await page.getByLabel('口播', { exact: true }).fill('用一篇稿件，讲清楚产品的故事。')
+  await page.getByPlaceholder('输入这一段的字幕').fill('用一篇稿件，讲清楚产品的故事')
+  await page.locator('.video-settings summary').filter({ hasText: '分镜与素材生成' }).click()
   assert(
     await page.getByRole('button', { name: 'AI 生成分镜' }).isVisible(),
     'Agent proposal action missing',
   )
   assert(
-    await page.getByRole('button', { name: '导入本地图片或视频' }).isVisible(),
+    await page.getByRole('button', { name: '添加素材' }).isVisible(),
     'local footage import missing',
   )
   await page.getByRole('button', { name: 'AI 生成', exact: true }).click()
@@ -228,7 +229,7 @@ try {
     await page.getByRole('button', { name: '生成视频' }).isVisible(),
     'video generation action missing',
   )
-  await stages.getByRole('button', { name: /声音/ }).click()
+  await page.locator('.video-settings summary').filter({ hasText: '声音与品牌' }).click()
   assert(
     await page.getByRole('button', { name: '导入旁白音频' }).isVisible(),
     'narration import missing',
@@ -267,7 +268,7 @@ try {
   )
   assert(imported.success, 'real audio asset import failed')
   // Add the imported asset to the persisted draft, then reopen using the existing tab store.
-  await page.getByRole('button', { name: '保存工程' }).click()
+  await page.getByRole('button', { name: '保存修改' }).click()
   await page.getByRole('button', { name: '已保存' }).waitFor()
   const seeded = await page.evaluate(
     async ({ workspacePath, projectId, asset }) => {
@@ -284,14 +285,14 @@ try {
   )
   assert(seeded.success, 'audio fixture persistence failed')
   await page.reload()
-  await page.getByRole('button', { name: '旧版工作台', exact: true }).click()
-  await page.locator('.media-production-workbench').waitFor({ timeout: 20_000 })
-  await stages.getByRole('button', { name: /声音/ }).click()
+  await page.locator('.video-edit').waitFor({ timeout: 20000 })
+  await page.locator('.video-settings summary').filter({ hasText: '声音与品牌' }).click()
   await page.getByLabel('旁白音频', { exact: true }).selectOption(imported.asset.id)
   await page.getByLabel('背景音乐', { exact: true }).selectOption(imported.asset.id)
   await page.getByLabel('背景音量').press('Home')
   for (let index = 0; index < 12; index++) await page.getByLabel('背景音量').press('ArrowRight')
-  await stages.getByRole('button', { name: /预览与导出/ }).click()
+  await page.getByRole('button', { name: /剪辑预览/ }).click()
+  await page.getByRole('button', { name: '已保存' }).waitFor()
   assert(await page.getByLabel('品牌 Logo').isVisible(), 'Logo setting missing')
   assert(
     await page
@@ -301,20 +302,17 @@ try {
     'music setting missing',
   )
 
-  const exportButton = page.getByRole('button', { name: '导出成片' })
+  const exportButton = page.getByRole('button', { name: '导出发布包' })
   const runtime = await page.evaluate(() => window.cclinkStudio.mediaRender.getRuntimeStatus())
   assert(runtime.success, 'runtime status unavailable')
-  assert(
-    (await exportButton.isDisabled()) === !runtime.runtime.available,
-    'export does not match real runtime availability',
-  )
+  assert(await exportButton.isDisabled(), 'exported despite missing visual assets')
   if (!runtime.runtime.available) {
     const exportReason = await exportButton.getAttribute('title')
     assert(exportReason?.includes('FFmpeg'), 'export degradation reason is not visible')
   }
 
   await page.getByLabel('结尾 CTA').fill('现在就试试')
-  await page.getByRole('button', { name: '保存工程' }).click()
+  await page.getByRole('button', { name: '保存修改' }).click()
   await page.getByRole('button', { name: '已保存' }).waitFor({ timeout: 10_000 })
   const persisted = await page.evaluate(
     ({ workspacePath, projectId }) =>
@@ -335,19 +333,20 @@ try {
   )
   assert(persisted.project.renderSettings.musicVolume === 0.12, 'music volume did not persist')
   assert(
-    persisted.project.narration.segments[0].text.startsWith('把今天'),
-    'legacy edits overwrote independent narration',
+    persisted.project.narration.segments[0].text === persisted.project.scenes[0].narration,
+    '口播与统一工作台不同步',
   )
-  await stages.getByRole('button', { name: /分镜与素材/ }).click()
-  await page.screenshot({ path: join(runDir, 'media-workflow-scenes.png') })
-  await stages.getByRole('button', { name: /声音/ }).click()
-  await page.screenshot({ path: join(runDir, 'media-workflow-audio.png') })
+  assert(
+    persisted.project.versions[0].scenes[0].id === project.project.scenes[0].id,
+    '未保留原稿分镜',
+  )
+  await page.screenshot({ path: join(runDir, 'video-audio.png') })
   const overflow = await page
-    .locator('.media-production-workbench')
+    .locator('.video-studio')
     .evaluate((el) => el.scrollWidth > el.clientWidth + 2)
   assert(!overflow, 'workflow overflows its pane')
   console.log(
-    `Media workflow smoke passed: independent narration edit/reorder/delete/confirm/reopen, persisted candidate fixture adoption/staleness, unified editor entry, responsive screenshots, and legacy media regression. No live model call. Screenshots: ${runDir}`,
+    `Media workflow smoke passed: independent narration edit/reorder/delete/confirm/reopen, persisted candidate fixture adoption/staleness, unified editor entry, responsive screenshots, and single editor and audio persistence. No live model call. Screenshots: ${runDir}`,
   )
 } catch (error) {
   const failedPage = browser?.page
@@ -357,7 +356,7 @@ try {
       .catch(() => undefined)
     console.error(
       await failedPage
-        .locator('.media-production-workbench')
+        .locator('.video-studio')
         .innerText()
         .catch(() => 'No workbench'),
     )

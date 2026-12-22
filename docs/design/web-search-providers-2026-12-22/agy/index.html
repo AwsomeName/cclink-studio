@@ -1,0 +1,2816 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+    />
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CCLink Studio · 联网搜索接入方案原型（提案）</title>
+    <style>
+      :root {
+        --bg-root: #111317;
+        --bg-titlebar: #16191f;
+        --bg-sidebar: #16191f;
+        --bg-main: #13161b;
+        --bg-panel: #181c23;
+        --bg-card: #1d222b;
+        --bg-card-hover: #232935;
+        --bg-input: #12151a;
+        --bg-chip: #232936;
+        --border: #282f3d;
+        --border-strong: #374155;
+        --text-primary: #e6ebf5;
+        --text-secondary: #a2adbf;
+        --text-muted: #707b8e;
+        --accent: #4c8dff;
+        --accent-soft: rgba(76, 141, 255, 0.14);
+        --accent-border: rgba(76, 141, 255, 0.45);
+        --green: #2ec27e;
+        --green-soft: rgba(46, 194, 126, 0.14);
+        --green-border: rgba(46, 194, 126, 0.4);
+        --amber: #e5a50a;
+        --amber-soft: rgba(229, 165, 10, 0.14);
+        --amber-border: rgba(229, 165, 10, 0.42);
+        --red: #e05d5d;
+        --red-soft: rgba(224, 93, 93, 0.14);
+        --red-border: rgba(224, 93, 93, 0.42);
+        --purple: #9b7bff;
+        --purple-soft: rgba(155, 123, 255, 0.14);
+        --radius-sm: 6px;
+        --radius-md: 8px;
+        --radius-lg: 10px;
+        --font-sans:
+          -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+          'Segoe UI', Roboto, sans-serif;
+        --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        height: 100%;
+        background: var(--bg-root);
+        color: var(--text-primary);
+        font-family: var(--font-sans);
+        font-size: 13px;
+        line-height: 1.45;
+        overflow: hidden;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      button,
+      input,
+      select {
+        font-family: inherit;
+        font-size: inherit;
+        color: inherit;
+      }
+
+      /* Layout Shell */
+      .app-shell {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        width: 100vw;
+      }
+
+      /* Titlebar */
+      .titlebar {
+        height: 40px;
+        background: var(--bg-titlebar);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 12px;
+        gap: 12px;
+        flex-shrink: 0;
+      }
+
+      .title-left {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .win-dots {
+        display: flex;
+        gap: 6px;
+        margin-right: 4px;
+      }
+      .win-dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #333a47;
+      }
+      .win-dot.r {
+        background: #e05d5d;
+      }
+      .win-dot.y {
+        background: #e5a50a;
+      }
+      .win-dot.g {
+        background: #2ec27e;
+      }
+
+      .brand-title {
+        font-weight: 600;
+        font-size: 13px;
+        color: var(--text-primary);
+        white-space: nowrap;
+      }
+
+      .proposal-tag {
+        font-size: 11px;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: var(--purple-soft);
+        color: #c2aeff;
+        border: 1px solid rgba(155, 123, 255, 0.35);
+        white-space: nowrap;
+      }
+
+      .title-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+      }
+
+      .preset-group {
+        display: flex;
+        align-items: center;
+        background: var(--bg-input);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 2px;
+        gap: 2px;
+      }
+
+      .preset-btn {
+        border: none;
+        background: transparent;
+        color: var(--text-secondary);
+        padding: 3px 9px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-size: 11.5px;
+        white-space: nowrap;
+        transition:
+          background 0.15s,
+          color 0.15s;
+      }
+      .preset-btn:hover {
+        background: var(--bg-card);
+        color: var(--text-primary);
+      }
+      .preset-btn.active {
+        background: var(--accent-soft);
+        color: #8cb6ff;
+        font-weight: 500;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        padding: 5px 10px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-strong);
+        background: var(--bg-card);
+        color: var(--text-primary);
+        cursor: pointer;
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+        transition: all 0.14s ease;
+      }
+      .btn:hover:not(:disabled) {
+        background: var(--bg-card-hover);
+        border-color: #4b5870;
+      }
+      .btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .btn-primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #ffffff;
+      }
+      .btn-primary:hover:not(:disabled) {
+        background: #3b7ef2;
+        border-color: #3b7ef2;
+      }
+      .btn-success {
+        background: var(--green-soft);
+        border-color: var(--green-border);
+        color: #6ee0a8;
+      }
+      .btn-success:hover:not(:disabled) {
+        background: rgba(46, 194, 126, 0.22);
+      }
+      .btn-danger {
+        background: var(--red-soft);
+        border-color: var(--red-border);
+        color: #f49797;
+      }
+      .btn-danger:hover:not(:disabled) {
+        background: rgba(224, 93, 93, 0.24);
+      }
+      .btn-ghost {
+        background: transparent;
+        border-color: transparent;
+        color: var(--text-secondary);
+      }
+      .btn-ghost:hover:not(:disabled) {
+        background: var(--bg-card);
+        color: var(--text-primary);
+      }
+      .btn-sm {
+        padding: 3px 8px;
+        font-size: 11.5px;
+      }
+
+      /* Workbench Body */
+      .workbench {
+        flex: 1;
+        display: flex;
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      /* Left Sidebar */
+      .sidebar {
+        width: 196px;
+        background: var(--bg-sidebar);
+        border-right: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 10px 8px;
+        flex-shrink: 0;
+      }
+
+      .nav-section {
+        margin-bottom: 14px;
+      }
+      .nav-section-title {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--text-muted);
+        padding: 4px 8px 6px;
+        letter-spacing: 0.3px;
+      }
+
+      .nav-item {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding: 7px 9px;
+        border-radius: var(--radius-sm);
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-secondary);
+        cursor: pointer;
+        text-align: left;
+        font-size: 12.5px;
+        margin-bottom: 2px;
+        transition: all 0.12s;
+      }
+      .nav-item:hover {
+        background: var(--bg-card);
+        color: var(--text-primary);
+      }
+      .nav-item.active {
+        background: var(--accent-soft);
+        border-color: rgba(76, 141, 255, 0.28);
+        color: var(--text-primary);
+        font-weight: 500;
+      }
+
+      .nav-item-label {
+        white-space: nowrap;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+      }
+
+      .nav-badge {
+        font-size: 10.5px;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: var(--bg-chip);
+        color: var(--text-secondary);
+        max-width: 72px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .nav-badge.on {
+        background: var(--green-soft);
+        color: #6ee0a8;
+      }
+
+      .sidebar-footer {
+        border-top: 1px solid var(--border);
+        padding-top: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .safety-pill {
+        font-size: 11px;
+        color: var(--text-muted);
+        background: var(--bg-input);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 6px 8px;
+        line-height: 1.4;
+      }
+      .safety-pill strong {
+        color: var(--text-secondary);
+        font-weight: 600;
+        display: block;
+        margin-bottom: 1px;
+      }
+
+      /* Center Main Area */
+      .main-pane {
+        flex: 1;
+        min-width: 0;
+        background: var(--bg-main);
+        overflow-y: auto;
+        padding: 14px 16px 20px;
+      }
+
+      .pane-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 12px;
+        gap: 10px;
+      }
+      .pane-title {
+        font-size: 15px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .pane-subtitle {
+        font-size: 12px;
+        color: var(--text-muted);
+        margin-top: 2px;
+      }
+
+      /* Master Control Banner */
+      .master-card {
+        background: var(--bg-panel);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        padding: 12px 14px;
+        margin-bottom: 12px;
+      }
+      .master-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .master-toggle-wrap {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      /* Toggle Switch */
+      .switch {
+        position: relative;
+        width: 38px;
+        height: 21px;
+        border-radius: 999px;
+        background: #2f3644;
+        border: 1px solid #3f4859;
+        cursor: pointer;
+        transition:
+          background 0.16s,
+          border-color 0.16s;
+        flex-shrink: 0;
+      }
+      .switch::after {
+        content: '';
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 15px;
+        height: 15px;
+        border-radius: 50%;
+        background: #c7d0e0;
+        transition:
+          transform 0.16s,
+          background 0.16s;
+      }
+      .switch.on {
+        background: var(--green);
+        border-color: var(--green);
+      }
+      .switch.on::after {
+        transform: translateX(17px);
+        background: #ffffff;
+      }
+
+      .master-metrics {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .metric-box {
+        background: var(--bg-input);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 5px 9px;
+        min-width: 128px;
+      }
+      .metric-label {
+        font-size: 10.5px;
+        color: var(--text-muted);
+      }
+      .metric-val {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text-primary);
+        margin-top: 1px;
+        display: flex;
+        align-items: center;
+        gap: 5px;
+      }
+
+      .master-disclaimer {
+        margin-top: 9px;
+        padding-top: 8px;
+        border-top: 1px solid var(--border);
+        font-size: 11.5px;
+        color: var(--text-secondary);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      /* Provider Groups */
+      .tier-row {
+        margin-bottom: 10px;
+      }
+      .tier-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 6px;
+      }
+      .tier-label {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--text-secondary);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .tier-hint {
+        font-size: 11px;
+        color: var(--text-muted);
+      }
+
+      .provider-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+        gap: 8px;
+      }
+      .provider-grid.two-col {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .provider-grid.three-col {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
+      .provider-card {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        padding: 9px 10px;
+        cursor: pointer;
+        transition:
+          border-color 0.14s,
+          background 0.14s,
+          transform 0.1s;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        position: relative;
+      }
+      .provider-card:hover {
+        background: var(--bg-card-hover);
+        border-color: var(--border-strong);
+      }
+      .provider-card.selected {
+        border-color: var(--accent);
+        background: rgba(76, 141, 255, 0.08);
+        box-shadow: 0 0 0 1px rgba(76, 141, 255, 0.25);
+      }
+      .provider-card.active-engine {
+        border-color: var(--green-border);
+      }
+      .provider-card.selected.active-engine {
+        border-color: var(--green);
+        box-shadow: 0 0 0 1px rgba(46, 194, 126, 0.35);
+      }
+
+      .pc-foot span:first-child {
+        white-space: nowrap;
+        margin-right: 5px;
+      }
+      .pc-foot span:last-child {
+        text-align: right;
+      }
+      .pc-top {
+        flex-wrap: wrap;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+      .pc-name {
+        font-weight: 600;
+        font-size: 13px;
+        color: var(--text-primary);
+        display: flex;
+        align-items: center;
+        gap: 5px;
+      }
+      .pc-meta {
+        font-size: 11.5px;
+        color: var(--text-secondary);
+        line-height: 1.35;
+      }
+      .pc-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11px;
+        color: var(--text-muted);
+        margin-top: 2px;
+        padding-top: 4px;
+        border-top: 1px dashed rgba(255, 255, 255, 0.06);
+      }
+
+      /* Badges & Dots */
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 10.5px;
+        padding: 1px 6px;
+        border-radius: 999px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .badge-green {
+        background: var(--green-soft);
+        color: #6ee0a8;
+        border: 1px solid var(--green-border);
+      }
+      .badge-blue {
+        background: var(--accent-soft);
+        color: #8cb6ff;
+        border: 1px solid var(--accent-border);
+      }
+      .badge-amber {
+        background: var(--amber-soft);
+        color: #f6cb52;
+        border: 1px solid var(--amber-border);
+      }
+      .badge-red {
+        background: var(--red-soft);
+        color: #f49797;
+        border: 1px solid var(--red-border);
+      }
+      .badge-muted {
+        background: var(--bg-chip);
+        color: var(--text-secondary);
+        border: 1px solid var(--border);
+      }
+
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        display: inline-block;
+        flex-shrink: 0;
+      }
+      .dot-green {
+        background: var(--green);
+      }
+      .dot-amber {
+        background: var(--amber);
+      }
+      .dot-red {
+        background: var(--red);
+      }
+      .dot-muted {
+        background: #5a6578;
+      }
+
+      /* Selected Provider Inspector */
+      .inspector-card {
+        background: var(--bg-panel);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-lg);
+        padding: 12px 14px;
+        margin-top: 10px;
+        margin-bottom: 12px;
+      }
+      .inspector-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+      }
+      .inspector-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .facts-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+      .fact-cell {
+        background: var(--bg-input);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 7px 9px;
+      }
+      .fact-k {
+        font-size: 10.5px;
+        color: var(--text-muted);
+        margin-bottom: 2px;
+      }
+      .fact-v {
+        font-size: 11.5px;
+        color: var(--text-primary);
+        line-height: 1.38;
+      }
+      .fact-v.warn {
+        color: #f6cb52;
+      }
+
+      .cred-row {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        padding: 9px 11px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        margin-bottom: 10px;
+      }
+      .cred-line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .cred-label {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-secondary);
+        min-width: 96px;
+      }
+      .text-input {
+        flex: 1;
+        min-width: 180px;
+        background: var(--bg-input);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        padding: 5px 9px;
+        color: var(--text-primary);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        outline: none;
+      }
+      .text-input:focus {
+        border-color: var(--accent);
+      }
+      .text-input.readonly {
+        color: var(--text-secondary);
+        background: #151820;
+      }
+
+      .guard-alert {
+        font-size: 11.5px;
+        padding: 6px 9px;
+        border-radius: var(--radius-sm);
+        background: var(--red-soft);
+        border: 1px solid var(--red-border);
+        color: #f7b3b3;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .verify-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding-top: 2px;
+      }
+      .verify-notice {
+        font-size: 11.5px;
+        color: var(--text-secondary);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .verify-actions {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        flex-wrap: wrap;
+      }
+
+      .verify-trace {
+        margin-top: 9px;
+        background: var(--bg-input);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 8px 10px;
+        font-size: 11.5px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .trace-step {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .trace-left {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      /* Permissions & Isolation Strip */
+      .policy-card {
+        background: var(--bg-panel);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        padding: 10px 13px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .perm-group {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        flex-wrap: wrap;
+      }
+      .perm-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 9px;
+        border-radius: 999px;
+        border: 1px solid var(--border-strong);
+        background: var(--bg-card);
+        color: var(--text-secondary);
+        font-size: 11.5px;
+        cursor: pointer;
+        transition: all 0.14s;
+      }
+      .perm-chip.allowed {
+        background: var(--green-soft);
+        border-color: var(--green-border);
+        color: #87e8b9;
+      }
+      .perm-chip:hover {
+        border-color: var(--accent);
+      }
+
+      .isolation-pills {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .iso-pill {
+        font-size: 11.5px;
+        padding: 4px 8px;
+        border-radius: var(--radius-sm);
+        background: var(--bg-input);
+        border: 1px solid var(--border);
+        color: var(--text-secondary);
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+      .iso-pill.clickable {
+        cursor: pointer;
+      }
+      .iso-pill.clickable:hover {
+        border-color: var(--accent);
+        color: var(--text-primary);
+      }
+
+      /* Right Agent Sandbox Panel */
+      .agent-pane {
+        width: 416px;
+        flex-shrink: 0;
+        background: var(--bg-panel);
+        border-left: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+
+      .agent-head {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border);
+        background: var(--bg-titlebar);
+      }
+      .agent-head-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 8px;
+      }
+      .agent-title {
+        font-size: 13px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .sandbox-controls {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .ctrl-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .seg-group {
+        display: inline-flex;
+        background: var(--bg-input);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 2px;
+        gap: 2px;
+      }
+      .seg-btn {
+        border: none;
+        background: transparent;
+        color: var(--text-secondary);
+        padding: 2px 7px;
+        font-size: 11px;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      .seg-btn.active {
+        background: var(--accent-soft);
+        color: #9ac0ff;
+        font-weight: 500;
+      }
+      .seg-btn.warn-active {
+        background: var(--amber-soft);
+        color: #f6cb52;
+        font-weight: 500;
+      }
+
+      .select-compact {
+        background: var(--bg-input);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        padding: 3px 7px;
+        font-size: 11.5px;
+        color: var(--text-primary);
+        outline: none;
+        cursor: pointer;
+      }
+
+      .agent-thread {
+        flex: 1;
+        overflow-y: auto;
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .empty-sandbox {
+        margin: auto 0;
+        text-align: center;
+        padding: 18px 12px;
+        color: var(--text-muted);
+        border: 1px dashed var(--border);
+        border-radius: var(--radius-md);
+      }
+      .empty-sandbox p {
+        margin-bottom: 8px;
+        font-size: 12px;
+      }
+
+      .msg-user {
+        align-self: flex-end;
+        background: var(--accent-soft);
+        border: 1px solid rgba(76, 141, 255, 0.35);
+        color: var(--text-primary);
+        padding: 7px 10px;
+        border-radius: var(--radius-md);
+        font-size: 12px;
+        max-width: 92%;
+      }
+
+      .tool-card {
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        padding: 9px 10px;
+        font-size: 12px;
+      }
+      .tool-card.error {
+        border-color: var(--red-border);
+        background: rgba(224, 93, 93, 0.06);
+      }
+      .tool-card.blocked {
+        border-color: var(--amber-border);
+        background: rgba(229, 165, 10, 0.06);
+      }
+      .tool-card.browser-card {
+        border-color: var(--accent-border);
+        background: rgba(76, 141, 255, 0.06);
+      }
+
+      .tool-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        margin-bottom: 6px;
+        flex-wrap: wrap;
+      }
+      .tool-name {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--text-primary);
+        display: flex;
+        align-items: center;
+        gap: 5px;
+      }
+
+      .result-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .result-item {
+        background: var(--bg-input);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 7px 8px;
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .result-item.fetched {
+        border-color: var(--green-border);
+      }
+      .result-title {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-primary);
+        margin-bottom: 2px;
+      }
+      .result-domain {
+        font-size: 10.5px;
+        color: #8cb6ff;
+        font-family: var(--font-mono);
+        margin-bottom: 2px;
+      }
+      .result-snippet {
+        font-size: 11px;
+        color: var(--text-secondary);
+        line-height: 1.35;
+      }
+
+      .fetch-excerpt {
+        background: var(--bg-input);
+        border-left: 2px solid var(--green);
+        padding: 6px 8px;
+        font-size: 11.5px;
+        color: var(--text-secondary);
+        margin: 6px 0;
+        border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      }
+
+      .guarantees-box {
+        background: var(--bg-input);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 7px 9px;
+        margin: 7px 0;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        font-size: 11.5px;
+        color: #92e2ba;
+      }
+
+      .recovery-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 7px;
+      }
+
+      .agent-composer {
+        padding: 9px 12px;
+        border-top: 1px solid var(--border);
+        background: var(--bg-titlebar);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .quick-prompts {
+        display: flex;
+        gap: 5px;
+        flex-wrap: wrap;
+      }
+      .prompt-chip {
+        font-size: 11px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--bg-card);
+        border: 1px solid var(--border);
+        color: var(--text-secondary);
+        cursor: pointer;
+      }
+      .prompt-chip:hover {
+        border-color: var(--accent);
+        color: var(--text-primary);
+      }
+
+      .composer-row {
+        display: flex;
+        gap: 6px;
+      }
+
+      /* Secondary Views: Credentials Vault & Tech Daily */
+      .vault-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .vault-row {
+        background: var(--bg-panel);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+      .vault-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .daily-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        margin-bottom: 12px;
+      }
+      .daily-card {
+        background: var(--bg-panel);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        padding: 12px 14px;
+      }
+      .daily-radio {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 10px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-card);
+        margin-top: 8px;
+        cursor: pointer;
+      }
+      .daily-radio.selected {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+      }
+
+      /* Status Bar */
+      .statusbar {
+        height: 26px;
+        background: #101318;
+        border-top: 1px solid var(--border);
+        padding: 0 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11px;
+        color: var(--text-secondary);
+        flex-shrink: 0;
+        gap: 10px;
+      }
+      .status-group {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        overflow: hidden;
+      }
+      .status-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        white-space: nowrap;
+      }
+
+      /* Toast */
+      .toast {
+        position: fixed;
+        bottom: 38px;
+        left: 50%;
+        transform: translateX(-50%) translateY(10px);
+        background: #232a37;
+        border: 1px solid var(--accent-border);
+        color: var(--text-primary);
+        padding: 7px 14px;
+        border-radius: var(--radius-md);
+        font-size: 12px;
+        opacity: 0;
+        pointer-events: none;
+        transition: all 0.2s ease;
+        z-index: 99;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      }
+      .toast.show {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+      }
+
+      /* Responsive fallback */
+      @media (max-width: 1140px) {
+        .facts-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .provider-grid.three-col {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .agent-pane {
+          width: 350px;
+        }
+      }
+      @media (max-width: 900px) {
+        html,
+        body {
+          overflow: auto;
+        }
+        .app-shell {
+          height: auto;
+          min-height: 100vh;
+        }
+        .workbench {
+          flex-direction: column;
+          overflow: visible;
+        }
+        .sidebar {
+          width: 100%;
+          flex-direction: row;
+          flex-wrap: wrap;
+          border-right: none;
+          border-bottom: 1px solid var(--border);
+        }
+        .agent-pane {
+          width: 100%;
+          border-left: none;
+          border-top: 1px solid var(--border);
+          min-height: 460px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- Titlebar -->
+      <header class="titlebar">
+        <div class="title-left">
+          <div class="win-dots" aria-hidden="true">
+            <span class="win-dot r"></span>
+            <span class="win-dot y"></span>
+            <span class="win-dot g"></span>
+          </div>
+          <span class="brand-title">CCLink Studio · 联网搜索接入</span>
+          <span class="proposal-tag">提案原型 · 离线模拟</span>
+        </div>
+        <div class="title-actions">
+          <div class="preset-group" role="group" aria-label="预设场景">
+            <button class="preset-btn active" data-preset="fresh" onclick="applyPreset('fresh')">
+              场景1：新用户首次使用
+            </button>
+            <button class="preset-btn" data-preset="legacy" onclick="applyPreset('legacy')">
+              场景2：DeepSeek 老用户
+            </button>
+            <button class="preset-btn" data-preset="exhausted" onclick="applyPreset('exhausted')">
+              场景3：额度用尽恢复
+            </button>
+          </div>
+          <button class="btn btn-sm" onclick="resetAll()" title="恢复初始演示状态">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+              <path
+                d="M2.5 8a5.5 5.5 0 1 1 1.4 3.7M2.5 12V8.2h3.8"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            一键重置
+          </button>
+        </div>
+      </header>
+
+      <!-- Workbench -->
+      <div class="workbench">
+        <!-- Left Navigation Sidebar -->
+        <aside class="sidebar">
+          <div>
+            <div class="nav-section">
+              <div class="nav-section-title">AI 与服务</div>
+              <button class="nav-item active" id="nav-search" onclick="switchView('search')">
+                <span class="nav-item-label">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                    <circle cx="7.2" cy="7.2" r="4.8" stroke="currentColor" stroke-width="1.4" />
+                    <path
+                      d="M11 11l2.8 2.8"
+                      stroke="currentColor"
+                      stroke-width="1.4"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                  联网搜索
+                </span>
+                <span class="nav-badge" id="nav-search-badge">未开启</span>
+              </button>
+              <button class="nav-item" id="nav-creds" onclick="switchView('creds')">
+                <span class="nav-item-label">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                    <circle cx="5.5" cy="8" r="2.7" stroke="currentColor" stroke-width="1.4" />
+                    <path
+                      d="M8.2 8h5.3M11.5 8v2.2M13.5 8v1.6"
+                      stroke="currentColor"
+                      stroke-width="1.4"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                  服务商与密钥
+                </span>
+                <span class="nav-badge" id="nav-creds-badge">0 项</span>
+              </button>
+            </div>
+
+            <div class="nav-section">
+              <div class="nav-section-title">业务隔离核验</div>
+              <button class="nav-item" id="nav-daily" onclick="switchView('daily')">
+                <span class="nav-item-label">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                    <rect
+                      x="2.2"
+                      y="2.5"
+                      width="11.6"
+                      height="11"
+                      rx="1.8"
+                      stroke="currentColor"
+                      stroke-width="1.4"
+                    />
+                    <path
+                      d="M4.8 6h6.4M4.8 8.7h4.2M4.8 11.2h5.2"
+                      stroke="currentColor"
+                      stroke-width="1.3"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                  科技日报来源
+                </span>
+                <span class="nav-badge">独立</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="sidebar-footer">
+            <div class="safety-pill">
+              <strong>仅使用模拟密钥</strong>
+              密钥绝不下发给 Agent；本原型严禁真实密钥，仅演示模拟值。
+            </div>
+            <div class="safety-pill">
+              <strong>手动切换服务</strong>
+              一次仅激活一家引擎，出错或用尽绝不偷偷切去其他服务。
+            </div>
+          </div>
+        </aside>
+
+        <!-- Center Main View -->
+        <main class="main-pane" id="main-pane"></main>
+
+        <!-- Right Agent Live Sandbox -->
+        <section class="agent-pane" aria-label="Agent 实战沙箱">
+          <div class="agent-head">
+            <div class="agent-head-top">
+              <span class="agent-title">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                  <path
+                    d="M3 4.2A1.7 1.7 0 0 1 4.7 2.5h6.6A1.7 1.7 0 0 1 13 4.2v5.6a1.7 1.7 0 0 1-1.7 1.7H7l-2.8 2.2v-2.2h-.5A1.7 1.7 0 0 1 2 9.8V4.2Z"
+                    stroke="#4c8dff"
+                    stroke-width="1.4"
+                  />
+                </svg>
+                Agent 实战沙箱
+              </span>
+              <button class="btn btn-ghost btn-sm" onclick="clearThread()">清空对话</button>
+            </div>
+
+            <div class="sandbox-controls">
+              <div class="ctrl-row">
+                <div class="seg-group" id="caller-seg">
+                  <button class="seg-btn active" data-caller="codex" onclick="setCaller('codex')">
+                    Codex
+                  </button>
+                  <button class="seg-btn" data-caller="claude" onclick="setCaller('claude')">
+                    Claude Code
+                  </button>
+                  <button class="seg-btn" data-caller="bot" onclick="setCaller('bot')">Bot</button>
+                </div>
+                <div class="seg-group" id="mode-seg">
+                  <button class="seg-btn active" data-mode="normal" onclick="setTaskMode('normal')">
+                    普通任务
+                  </button>
+                  <button class="seg-btn" data-mode="browser" onclick="setTaskMode('browser')">
+                    强制可视浏览器
+                  </button>
+                </div>
+              </div>
+              <div class="ctrl-row">
+                <span style="font-size: 11px; color: var(--text-muted)">响应模拟：</span>
+                <select class="select-compact" id="fault-select" onchange="setFault(this.value)">
+                  <option value="none">正常响应（返回来源可点读正文）</option>
+                  <option value="429">模拟 429 限流或额度不足</option>
+                  <option value="401">模拟 401 密钥失效</option>
+                  <option value="503">模拟 503 服务不可达</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="agent-thread" id="agent-thread"></div>
+
+          <div class="agent-composer">
+            <div class="quick-prompts">
+              <button class="prompt-chip" onclick="runSampleQuery('Electron 43 桌面端更新要点')">
+                Electron 43 更新要点
+              </button>
+              <button class="prompt-chip" onclick="runSampleQuery('对比本地 Markdown 编辑器方案')">
+                对比 Markdown 编辑器
+              </button>
+            </div>
+            <div class="composer-row">
+              <input
+                class="text-input"
+                id="query-input"
+                type="text"
+                placeholder="输入演示查询词，测试 web_search → 选源 → web_fetch..."
+                onkeydown="if (event.key === 'Enter') runQueryFromInput()"
+              />
+              <button class="btn btn-primary" onclick="runQueryFromInput()">发起搜索</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Bottom Status Bar -->
+      <footer class="statusbar">
+        <div class="status-group">
+          <span class="status-item" id="sb-search"></span>
+          <span class="status-item" id="sb-usage"></span>
+          <span class="status-item"
+            ><span class="dot dot-green"></span>本地工作台与模型对话：正常</span
+          >
+          <span class="status-item" id="sb-daily"></span>
+        </div>
+        <div class="status-group">
+          <span class="status-item">离线演示 · 不发送真实请求</span>
+        </div>
+      </footer>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script>
+      // =========================================================================
+      // CCLink Studio 联网搜索接入方案（提案原型 · 纯离线本地模拟，不产生任何网络请求）
+      // =========================================================================
+
+      const PROVIDERS = {
+        you: {
+          id: 'you',
+          name: 'You.com',
+          shortName: 'You.com MCP',
+          tier: 'free',
+          tierLabel: '免注册即试',
+          requiresKey: false,
+          reusesModelKey: false,
+          endpoint: 'api.you.com/mcp/free',
+          cardSummary: '官方免 Key MCP · 固定端点 · 每日最多 100 次',
+          accessDesc: '免 API Key，固定连接 api.you.com/mcp/free',
+          quotaDesc: '每日最多 100 次，同时支持 web_search 与 web_fetch',
+          dataDesc: '查询词与待读 URL 发往 You.com 官方 MCP',
+          riskDesc: '无需注册和账单绑定；本机计数仅作参考，受官方日上限约束。',
+          sampleKey: '',
+          unitLabel: '次（今日）',
+          limitHint: 100,
+        },
+        deepseek: {
+          id: 'deepseek',
+          name: 'DeepSeek',
+          shortName: 'DeepSeek',
+          tier: 'reuse',
+          tierLabel: '已有模型 Key 零新增',
+          requiresKey: true,
+          reusesModelKey: true,
+          endpoint: '复用 DeepSeek 凭证',
+          cardSummary: '与模型共用 Key · 搜与读每成功 1 次约 $0.00075',
+          accessDesc: '直接复用「服务商与密钥」中的 DeepSeek 模型 Key',
+          quotaDesc: '搜索与读取每成功一次约 0.00075 美元',
+          dataDesc: '查询词与待读 URL 发往 DeepSeek 联网接口',
+          riskDesc: '与模型共用账户余额，修改 Key 会同步影响模型；不保证绝不扣费。',
+          sampleKey: 'demo-deepseek-shared-001',
+          unitLabel: '次（估算美元）',
+          limitHint: null,
+        },
+        tavily: {
+          id: 'tavily',
+          name: 'Tavily Basic',
+          shortName: 'Tavily',
+          tier: 'dedicated',
+          tierLabel: '另配专用 Key',
+          requiresKey: true,
+          reusesModelKey: false,
+          endpoint: 'Tavily Basic API',
+          cardSummary: '每月 1000 积分 · 搜 1 分 · 每 5 次成功提取 1 分',
+          accessDesc: '专用 API Key（仅存本机）',
+          quotaDesc: '每月 1000 积分：Basic 搜索 1 分；每 5 次成功 Basic 提取计 1 分',
+          dataDesc: '查询词与提取 URL 发往 Tavily',
+          riskDesc: '本机计数不等于官方账户余额；超出免费积分后依账户设置可能受限或计费。',
+          sampleKey: 'demo-tavily-basic-002',
+          unitLabel: '积分（本机估算）',
+          limitHint: 1000,
+        },
+        doubao: {
+          id: 'doubao',
+          name: '豆包搜索',
+          shortName: '豆包搜索',
+          tier: 'dedicated',
+          tierLabel: '另配专用 Key',
+          requiresKey: true,
+          reusesModelKey: false,
+          endpoint: '火山引擎豆包搜索 Custom',
+          cardSummary: '按量后付费 Key · 搜与读共享主账号每月 500 次',
+          accessDesc: '火山引擎豆包搜索按量后付费 API Key',
+          quotaDesc: '搜索与 Fetch 共享主账号每月 500 次；开通付费后可能计费',
+          dataDesc: '查询词与 Fetch URL 发往火山引擎豆包搜索',
+          riskDesc: '多端共享主账号 500 次，本机计数无法反映他端用量；开通付费后可能扣费！',
+          sampleKey: 'demo-doubao-volc-003',
+          unitLabel: '次（共享主账号 500）',
+          limitHint: 500,
+        },
+        exa: {
+          id: 'exa',
+          name: 'Exa Lite',
+          shortName: 'Exa Lite',
+          tier: 'dedicated',
+          tierLabel: '另配专用 Key',
+          requiresKey: true,
+          reusesModelKey: false,
+          endpoint: 'Exa Lite API',
+          cardSummary: '每月赠 $10，约 2500 次 · 每次≤10条 · Contents 另计',
+          accessDesc: '专用 API Key（仅存本机）',
+          quotaDesc: 'Starter 每月赠 $10，约 2500 次，Lite 每次最多取 10 条控成本，Contents 另计',
+          dataDesc: '查询词与 Contents 读取请求发往 Exa',
+          riskDesc: 'Starter 每月赠 10 美元，无需绑卡。读取正文另计，建议先挑来源。',
+          sampleKey: 'demo-exa-lite-004',
+          unitLabel: '次搜 + Contents 另计',
+          limitHint: 2500,
+        },
+      }
+
+      const DEMO_RESULTS_DB = {
+        'Electron 43 桌面端更新要点': [
+          {
+            id: 'r1',
+            title: 'Electron 43 发布说明与 Chromium 升级概览',
+            domain: 'releases.electron-demo.org/v43',
+            snippet: '汇总 Electron 43 渲染隔离、WebContentsView 缩放行为与安全默认项变更。',
+            excerpt:
+              '【公开摘要】Electron 43 进一步收紧 contextIsolation 默认建议，改进多视图布局下的窗口缩放同步，并修复高分屏下 WebContentsView 视觉缩放残留问题。',
+          },
+          {
+            id: 'r2',
+            title: '桌面端安全实践：凭证隔离与 Preload 白名单',
+            domain: 'docs.desktop-security.example/preload',
+            snippet:
+              '建议将所有 API Key 留在主进程凭证服务，渲染进程与 Agent 仅通过受控 IPC 调用。',
+            excerpt:
+              '【公开摘要】通过主进程统一执行外部 HTTP/MCP 调用，可将密钥隔离在主进程内存与权限收紧的本地文件中，避免在模型提示词或前端状态中泄露。',
+          },
+          {
+            id: 'r3',
+            title: '桌面工作台内嵌浏览器与 Agent 工具边界设计',
+            domain: 'notes.workbench-arch.example/browser-boundary',
+            snippet: '当任务需要用户目视核验网页或登录态时，应强制走内嵌可视浏览器而非无头抓取。',
+            excerpt:
+              '【公开摘要】无头搜索与读正文适合公开资料检索；若涉及人工审阅、复杂交互或显式可视要求，工作台应在工具层硬性禁用 web_search/web_fetch。',
+          },
+        ],
+        default: [
+          {
+            id: 'd1',
+            title: '开源本地 Markdown 编辑器架构对比（Tiptap / ProseMirror）',
+            domain: 'tech-review.example/markdown-2026',
+            snippet:
+              '对比基于 ProseMirror 与 CodeMirror 的所见即所得编辑器在本地大文件下的性能与扩展性。',
+            excerpt:
+              '【公开摘要】Tiptap 基于 ProseMirror 提供结构化文档树，适合混合块级编辑与本地文件同步；结合只读预览和增量保存可显著降低大文档卡顿。',
+          },
+          {
+            id: 'd2',
+            title: 'Agent 联网搜索控费指南：先搜摘要，再按需读正文',
+            domain: 'agent-ops.example/search-cost-control',
+            snippet: '将 web_search 与 web_fetch 拆为两步，可避免对无关结果全量抓取造成额度浪费。',
+            excerpt:
+              '【公开摘要】实际调研任务中，平均一次搜索返回 5~10 条候选结果，但真正需要全文读取的通常仅 1~2 条。按需读取可将抓取消耗降低 70% 以上。',
+          },
+          {
+            id: 'd3',
+            title: '为什么联网搜索不应静默回退到其他服务商',
+            domain: 'privacy-design.example/no-silent-fallback',
+            snippet: '静默切换外部搜索商会导致用户数据发往未授权第三方，并破坏计费预期。',
+            excerpt:
+              '【公开摘要】遇到 429 或 401 时，正确做法是停止本次外部检索、向用户披露故障与隔离范围，再由用户主动决定切备用源或改用本地浏览器。',
+          },
+        ],
+      }
+
+      let state = null
+      let toastTimer = null
+
+      function createBaseState() {
+        return {
+          preset: 'fresh',
+          activeView: 'search', // 'search' | 'creds' | 'daily'
+          masterEnabled: false,
+          activeProviderId: null,
+          selectedProviderId: 'you',
+          permissions: {
+            codex: true,
+            claude: false,
+            bot: true,
+          },
+          dailyConfig: {
+            source: 'deepseek', // 'deepseek' | 'searxng'
+            dailyLimit: 30,
+            todayUsed: 8,
+          },
+          providers: {
+            you: { key: '', verified: false, verifyLog: null, searches: 0, fetches: 0 },
+            deepseek: { key: '', verified: false, verifyLog: null, searches: 0, fetches: 0 },
+            tavily: { key: '', verified: false, verifyLog: null, searches: 0, fetches: 0 },
+            doubao: { key: '', verified: false, verifyLog: null, searches: 0, fetches: 0 },
+            exa: { key: '', verified: false, verifyLog: null, searches: 0, fetches: 0 },
+          },
+          sandbox: {
+            caller: 'codex',
+            taskMode: 'normal', // 'normal' | 'browser'
+            fault: 'none', // 'none' | '429' | '401' | '503'
+            thread: [],
+          },
+        }
+      }
+
+      function applyPreset(presetName, silent = false) {
+        document
+          .querySelectorAll('.nav-item')
+          .forEach((button) => button.classList.toggle('active', button.id === 'nav-search'))
+        const s = createBaseState()
+        s.preset = presetName
+
+        if (presetName === 'fresh') {
+          s.selectedProviderId = 'you'
+          s.sandbox.thread = []
+        } else if (presetName === 'legacy') {
+          s.masterEnabled = true
+          s.activeProviderId = 'deepseek'
+          s.selectedProviderId = 'deepseek'
+          s.permissions.bot = true
+          s.providers.deepseek.key = PROVIDERS.deepseek.sampleKey
+          s.providers.deepseek.verified = true
+          s.providers.deepseek.searches = 14
+          s.providers.deepseek.fetches = 6
+          s.providers.deepseek.verifyLog = {
+            ok: true,
+            time: '升级自动承接已有配置',
+            searchMsg: '已复用既有 DeepSeek 模型 Key（零新增注册）',
+            fetchMsg: '老用户总开关与默认连接保持原样；科技日报保持独立源',
+          }
+          s.dailyConfig.source = 'deepseek'
+          s.dailyConfig.todayUsed = 12
+        } else if (presetName === 'exhausted') {
+          s.masterEnabled = true
+          s.activeProviderId = 'you'
+          s.selectedProviderId = 'you'
+          s.permissions.bot = true
+          s.providers.you.verified = true
+          s.providers.you.searches = 72
+          s.providers.you.fetches = 28 // 100/100
+          s.providers.you.verifyLog = {
+            ok: true,
+            time: '今日早期已验证',
+            searchMsg: 'web_search 公开示例通过（api.you.com/mcp/free）',
+            fetchMsg: 'web_fetch 公开正文读取通过',
+          }
+          // Prepare DeepSeek as an already-verified backup so 1-click manual switch can be demonstrated
+          s.providers.deepseek.key = PROVIDERS.deepseek.sampleKey
+          s.providers.deepseek.verified = true
+          s.providers.deepseek.searches = 4
+          s.providers.deepseek.fetches = 2
+          s.providers.deepseek.verifyLog = {
+            ok: true,
+            time: '备用源已预验证',
+            searchMsg: 'web_search 公开示例通过（复用 DeepSeek 模型 Key）',
+            fetchMsg: 'web_fetch 公开正文通过',
+          }
+          s.sandbox.fault = '429'
+          s.sandbox.thread = [
+            { type: 'user', text: '帮我查一下 Electron 43 桌面端更新要点', caller: 'codex' },
+            {
+              type: 'fault',
+              code: '429',
+              providerId: 'you',
+              query: 'Electron 43 桌面端更新要点',
+              reason: 'You.com 官方免 Key MCP 今日调用已达上限（服务商明确提示今日额度耗尽）。',
+            },
+          ]
+        }
+
+        state = s
+        document.getElementById('main-pane').scrollTop = 0
+        updatePresetButtons()
+        syncControls()
+        renderAll()
+        const labels = {
+          fresh: '已切换至「场景1：新用户首次使用」',
+          legacy: '已切换至「场景2：DeepSeek 老用户迁移」',
+          exhausted: '已切换至「场景3：额度用尽恢复演练」',
+        }
+        if (!silent) {
+          showToast(labels[presetName])
+        }
+      }
+
+      function resetAll() {
+        applyPreset('fresh')
+        showToast('已一键重置为初始离线演示状态')
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById('toast')
+        el.textContent = msg
+        el.classList.add('show')
+        clearTimeout(toastTimer)
+        toastTimer = setTimeout(() => el.classList.remove('show'), 2600)
+      }
+
+      function updatePresetButtons() {
+        document.querySelectorAll('.preset-btn').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.preset === state.preset)
+        })
+      }
+
+      function syncControls() {
+        document.querySelectorAll('#caller-seg .seg-btn').forEach((b) => {
+          b.classList.toggle('active', b.dataset.caller === state.sandbox.caller)
+        })
+        document.querySelectorAll('#mode-seg .seg-btn').forEach((b) => {
+          b.classList.remove('active', 'warn-active')
+          if (b.dataset.mode === state.sandbox.taskMode) {
+            b.classList.add(state.sandbox.taskMode === 'browser' ? 'warn-active' : 'active')
+          }
+        })
+        const faultSel = document.getElementById('fault-select')
+        if (faultSel) faultSel.value = state.sandbox.fault
+      }
+
+      // =========================================================================
+      // Metering Helpers (严格遵循公开口径，绝不编造)
+      // =========================================================================
+      function formatProviderUsage(pid) {
+        const ps = state.providers[pid]
+        const total = ps.searches + ps.fetches
+        if (pid === 'you') {
+          return `${total} / 100 次`
+        }
+        if (pid === 'deepseek') {
+          const est = (total * 0.00075).toFixed(5).replace(/0+$/, '').replace(/\.$/, '')
+          return `${total} 次（约 $${total === 0 ? '0' : est}）`
+        }
+        if (pid === 'tavily') {
+          const fetchCredits = Math.floor(ps.fetches / 5)
+          const credits = ps.searches + fetchCredits
+          return `${credits} / 1000 积分（搜${ps.searches} · 提${ps.fetches}）`
+        }
+        if (pid === 'doubao') {
+          return `${total} 次（共享 500 次）`
+        }
+        if (pid === 'exa') {
+          return `搜 ${ps.searches} 次 · Contents ${ps.fetches} 次(另计)`
+        }
+        return `${total} 次`
+      }
+
+      function getProviderStatus(pid) {
+        const meta = PROVIDERS[pid]
+        const ps = state.providers[pid]
+        if (state.activeProviderId === pid && state.masterEnabled) {
+          return { text: '当前生效', cls: 'badge-green', dot: 'dot-green' }
+        }
+        if (state.activeProviderId === pid && !state.masterEnabled) {
+          return { text: '已停用', cls: 'badge-amber', dot: 'dot-amber' }
+        }
+        if (ps.verified) {
+          return { text: '已验证可用', cls: 'badge-blue', dot: 'dot-green' }
+        }
+        if (!meta.requiresKey) {
+          return { text: '免 Key 待验证', cls: 'badge-muted', dot: 'dot-amber' }
+        }
+        if (ps.key) {
+          return {
+            text: meta.reusesModelKey ? '已复用模型 Key' : '待验证',
+            cls: 'badge-amber',
+            dot: 'dot-amber',
+          }
+        }
+        return { text: '待配置', cls: 'badge-muted', dot: 'dot-muted' }
+      }
+
+      function switchView(view) {
+        state.activeView = view
+        document.getElementById('main-pane').scrollTop = 0
+        ;['search', 'creds', 'daily'].forEach((v) => {
+          document.getElementById(`nav-${v}`).classList.toggle('active', v === view)
+        })
+        renderMain()
+      }
+
+      function selectProvider(pid) {
+        state.selectedProviderId = pid
+        renderMain()
+      }
+
+      function toggleMaster() {
+        if (!state.masterEnabled) {
+          if (!state.activeProviderId) {
+            // Only enable an explicitly selected and verified provider.
+            const ready = state.providers[state.selectedProviderId].verified
+              ? state.selectedProviderId
+              : null
+            if (ready) {
+              state.activeProviderId = ready
+              state.masterEnabled = true
+              showToast(`已开启总开关，当前唯一引擎：${PROVIDERS[ready].shortName}`)
+            } else {
+              showToast('请先验证选中的服务，或选择已验证的连接。')
+            }
+          } else {
+            state.masterEnabled = true
+            showToast(
+              `Agent 联网搜索已开启（当前：${PROVIDERS[state.activeProviderId].shortName}）`,
+            )
+          }
+        } else {
+          state.masterEnabled = false
+          showToast('已关闭联网搜索总开关（已保留现有配置，原模型对话不受影响）')
+        }
+        renderAll()
+      }
+
+      function fillDemoKey(pid) {
+        const ps = state.providers[pid]
+        if (ps.key === PROVIDERS[pid].sampleKey) return showToast('已填入模拟密钥')
+        ps.key = PROVIDERS[pid].sampleKey
+        ps.verified = false
+        ps.verifyLog = null
+        showToast(`已填入 ${PROVIDERS[pid].name} 演示模拟密钥（仅内存演示）`)
+        renderAll()
+      }
+
+      function clearDemoKey(pid) {
+        const ps = state.providers[pid]
+        ps.key = ''
+        ps.verified = false
+        ps.verifyLog = null
+        if (state.activeProviderId === pid) {
+          state.activeProviderId = null
+          state.masterEnabled = false
+        }
+        showToast(`已清除 ${PROVIDERS[pid].name} 模拟密钥`)
+        renderAll()
+      }
+
+      function runVerification(pid, activateAfter) {
+        const meta = PROVIDERS[pid]
+        const ps = state.providers[pid]
+        if (meta.requiresKey && !ps.key) {
+          showToast('请先点击「填入模拟密钥」再执行工具验证')
+          return
+        }
+
+        const fault = state.sandbox.fault
+        if (
+          (fault === '401' && meta.requiresKey) ||
+          fault === '503' ||
+          (fault === '429' && pid === state.activeProviderId)
+        ) {
+          if (pid !== state.activeProviderId) ps.verified = false
+          ps.verifyLog = {
+            ok: false,
+            time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+            searchMsg: 'web_search 公开示例失败：HTTP ' + fault,
+            fetchMsg: '未执行 web_fetch，当前连接未变',
+          }
+          showToast('验证失败，当前连接未变。可在右侧切回正常响应。')
+          renderAll()
+          return
+        }
+
+        // Consume 1 search + 1 fetch locally per real tool verification spec
+        ps.searches += 1
+        ps.fetches += 1
+        ps.verified = true
+        const now = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+
+        let meterHint = '本机记录 +1 搜 / +1 读'
+        if (pid === 'tavily') meterHint = 'Basic 搜 +1 分，Basic 提取累计 +1 次（满 5 次计 1 分）'
+        if (pid === 'exa') meterHint = 'Lite 搜 +1 次（≤10 条），Contents 读取 +1 次（另计）'
+        if (pid === 'deepseek') meterHint = '成功 2 次，本机估算约 +$0.0015'
+        if (pid === 'doubao') meterHint = '本机 +2 次（共享主账号每月 500 次）'
+
+        ps.verifyLog = {
+          ok: true,
+          time: now,
+          searchMsg: `① web_search 固定公开示例 → 通过（280ms，返回 3 条公开来源）`,
+          fetchMsg: `② web_fetch 读取公开示例正文 → 通过（210ms · ${meterHint}）`,
+        }
+
+        if (activateAfter) {
+          state.activeProviderId = pid
+          state.masterEnabled = true
+          if (state.sandbox.fault === '429') {
+            state.sandbox.fault = 'none'
+            syncControls()
+          }
+          showToast(`验证通过！已开启并切换当前引擎为 ${meta.shortName}`)
+        } else {
+          showToast(`「仅验证」通过：${meta.shortName} 已就绪，当前生效引擎未受影响`)
+        }
+        renderAll()
+      }
+
+      function activateVerified(pid) {
+        const ps = state.providers[pid]
+        if (!ps.verified) {
+          runVerification(pid, true)
+          return
+        }
+        state.activeProviderId = pid
+        state.masterEnabled = true
+        if (state.sandbox.fault === '429') {
+          state.sandbox.fault = 'none'
+          syncControls()
+        }
+        showToast(`已手动切换当前唯一引擎为 ${PROVIDERS[pid].shortName}（无需重复耗额验证）`)
+        renderAll()
+      }
+
+      function deactivateActive() {
+        state.masterEnabled = false
+        showToast('已暂停 Agent 联网搜索（配置已保留）')
+        renderAll()
+      }
+
+      function togglePermission(caller) {
+        state.permissions[caller] = !state.permissions[caller]
+        const names = { codex: 'Codex', claude: 'Claude Code', bot: 'Bot' }
+        showToast(`${names[caller]} 联网搜索权限已${state.permissions[caller] ? '开启' : '关闭'}`)
+        renderAll()
+      }
+
+      function setDailySource(src) {
+        state.dailyConfig.source = src
+        showToast(
+          `科技日报独立来源已手动切换为 ${src === 'deepseek' ? 'DeepSeek' : '自建 SearXNG'}（不影响 Agent 联网搜索）`,
+        )
+        renderAll()
+      }
+
+      // =========================================================================
+      // Sandbox Actions (web_search -> select source -> web_fetch & fault recovery)
+      // =========================================================================
+      function setCaller(caller) {
+        state.sandbox.caller = caller
+        syncControls()
+        renderSandbox()
+      }
+
+      function setTaskMode(mode) {
+        state.sandbox.taskMode = mode
+        syncControls()
+        renderSandbox()
+      }
+
+      function setFault(fault) {
+        state.sandbox.fault = fault
+        syncControls()
+      }
+
+      function clearThread() {
+        state.sandbox.thread = []
+        renderSandbox()
+      }
+
+      function runSampleQuery(q) {
+        document.getElementById('query-input').value = q
+        executeSearch(q)
+      }
+
+      function runQueryFromInput() {
+        const input = document.getElementById('query-input')
+        const q = input.value.trim() || 'Electron 43 桌面端更新要点'
+        input.value = ''
+        executeSearch(q)
+      }
+
+      function executeSearch(query) {
+        const caller = state.sandbox.caller
+        const callerName = { codex: 'Codex', claude: 'Claude Code', bot: 'Bot' }[caller]
+        state.sandbox.thread.push({ type: 'user', text: query, caller: callerName })
+
+        // Gate 1: Forced visible browser mode (highest policy block)
+        if (state.sandbox.taskMode === 'browser') {
+          state.sandbox.thread.push({
+            type: 'blocked',
+            reason: 'browser_only',
+            query,
+            title: '已拦截：当前任务强制使用可视浏览器',
+            detail:
+              '此模式下硬性禁用 web_search / web_fetch，未向任何搜索服务商发送查询词。请使用 Studio 内嵌可视浏览器访问网页。',
+          })
+          renderSandbox()
+          scrollSandboxToBottom()
+          return
+        }
+
+        // Gate 2: Master switch OFF or no active provider
+        if (!state.masterEnabled || !state.activeProviderId) {
+          state.sandbox.thread.push({
+            type: 'blocked',
+            reason: 'master_off',
+            query,
+            title: '未发起搜索：Agent 联网搜索总开关已关闭',
+            detail:
+              '本机未发出任何外部网络请求。可点击下方直接试用免 Key 的 You.com，或在左侧开启总开关。',
+          })
+          renderSandbox()
+          scrollSandboxToBottom()
+          return
+        }
+
+        // Gate 3: Caller permission
+        if (!state.permissions[caller]) {
+          state.sandbox.thread.push({
+            type: 'blocked',
+            reason: 'perm_denied',
+            caller,
+            callerName,
+            query,
+            title: `已拦截：${callerName} 未获得联网搜索权限`,
+            detail: `当前总开关已开启，但「生效范围」未授权 ${callerName} 调用 web_search/web_fetch。`,
+          })
+          renderSandbox()
+          scrollSandboxToBottom()
+          return
+        }
+
+        const pid = state.activeProviderId
+        const meta = PROVIDERS[pid]
+
+        // Gate 4: Simulated fault (429 / 401 / 503)
+        if (state.sandbox.fault !== 'none') {
+          const reasons = {
+            429: `${meta.shortName} 返回 HTTP 429：额度或频率已达上限。`,
+            401: `${meta.shortName} 返回 HTTP 401：当前模拟密钥校验失败或已失效。`,
+            503: `${meta.shortName} 返回 HTTP 503：服务端暂不可达或网络超时。`,
+          }
+          state.sandbox.thread.push({
+            type: 'fault',
+            code: state.sandbox.fault,
+            providerId: pid,
+            query,
+            reason: reasons[state.sandbox.fault],
+          })
+          renderSandbox()
+          scrollSandboxToBottom()
+          return
+        }
+
+        // Normal web_search execution
+        state.providers[pid].searches += 1
+        const baseResults = DEMO_RESULTS_DB[query] || DEMO_RESULTS_DB.default
+        const results = baseResults.map((r) => ({ ...r, fetched: false }))
+
+        state.sandbox.thread.push({
+          type: 'search_result',
+          caller,
+          id: 'msg-' + Date.now() + '-' + Math.random().toString(16).slice(2, 6),
+          providerId: pid,
+          query,
+          results,
+        })
+
+        renderAll()
+        scrollSandboxToBottom()
+      }
+
+      function fetchSource(msgId, resultId) {
+        const msg = state.sandbox.thread.find((m) => m.id === msgId)
+        if (!msg) return
+        const item = msg.results.find((r) => r.id === resultId)
+        if (!item || item.fetched) return
+
+        const pid = msg.providerId
+        if (pid !== state.activeProviderId)
+          return showToast('服务已切换。请重新搜索，旧网址不会转发。')
+        if (msg.caller !== state.sandbox.caller || !state.permissions[msg.caller])
+          return showToast('调用方或权限已变化，请检查授权并重新搜索。')
+        if (!state.masterEnabled) {
+          showToast('总开关已关闭，无法发起 web_fetch')
+          return
+        }
+        if (state.sandbox.taskMode === 'browser') {
+          showToast('当前处于强制可视浏览器模式，已禁用 web_fetch')
+          return
+        }
+        if (state.sandbox.fault !== 'none') {
+          state.sandbox.thread.push({
+            type: 'fault',
+            code: state.sandbox.fault,
+            providerId: pid,
+            query: `web_fetch → ${item.domain}`,
+            reason: `${PROVIDERS[pid].shortName} 在读取正文时返回 HTTP ${state.sandbox.fault}。`,
+          })
+          renderSandbox()
+          scrollSandboxToBottom()
+          return
+        }
+
+        item.fetched = true
+        state.providers[pid].fetches += 1
+
+        let costNote = '本机计数 +1'
+        if (pid === 'tavily') {
+          const f = state.providers[pid].fetches
+          const rem = f % 5
+          costNote =
+            rem === 0
+              ? `累计成功提取 ${f} 次 → 已满 5 次，Basic 提取 +1 积分`
+              : `累计成功提取 ${f} 次（还差 ${5 - rem} 次满 5 次计 1 积分）`
+        } else if (pid === 'exa') {
+          costNote = 'Exa Contents +1 次（Contents 另计）'
+        } else if (pid === 'deepseek') {
+          costNote = '成功读取 +1 次（约 +$0.00075）'
+        } else if (pid === 'doubao') {
+          costNote = 'Fetch +1 次（与搜索共享主账号每月 500 次）'
+        } else if (pid === 'you') {
+          costNote = `You.com 今日计数 +1（本机已记 ${state.providers[pid].searches + state.providers[pid].fetches} / 100）`
+        }
+
+        state.sandbox.thread.push({
+          type: 'fetch_result',
+          providerId: pid,
+          title: item.title,
+          domain: item.domain,
+          excerpt: item.excerpt,
+          costNote,
+        })
+
+        renderAll()
+        scrollSandboxToBottom()
+      }
+
+      function openInlineBrowserFallbackByIndex(idx) {
+        const item = state.sandbox.thread[idx]
+        const query = item && item.query ? item.query : '当前检索任务'
+        state.sandbox.thread.push({
+          type: 'browser_fallback',
+          query,
+        })
+        renderSandbox()
+        scrollSandboxToBottom()
+        showToast('模拟打开 Studio 内嵌浏览器（未调用任何联网搜索 API）')
+      }
+
+      function quickSwitchFromFault(targetPid) {
+        state.selectedProviderId = targetPid
+        state.activeProviderId = targetPid
+        state.masterEnabled = true
+        state.sandbox.fault = 'none'
+        syncControls()
+        showToast(`已手动切换至 ${PROVIDERS[targetPid].shortName}，可以重新发起搜索`)
+        renderAll()
+      }
+
+      function quickSetupYou() {
+        switchView('search')
+        selectProvider('you')
+        showToast('请先查看验证用量，再确认启用。')
+      }
+
+      function jumpToUpdateKey(pid) {
+        switchView('search')
+        state.selectedProviderId = pid
+        state.sandbox.fault = 'none'
+        syncControls()
+        renderAll()
+        showToast(`已定位到 ${PROVIDERS[pid].name} 凭证槽位，可更新模拟密钥并重新验证`)
+      }
+
+      function scrollSandboxToBottom() {
+        requestAnimationFrame(() => {
+          const el = document.getElementById('agent-thread')
+          if (el) el.scrollTop = el.scrollHeight
+        })
+      }
+
+      // =========================================================================
+      // Rendering
+      // =========================================================================
+      function renderAll() {
+        renderChrome()
+        renderMain()
+        renderSandbox()
+      }
+
+      function renderChrome() {
+        // Sidebar badges
+        const searchBadge = document.getElementById('nav-search-badge')
+        if (state.masterEnabled && state.activeProviderId) {
+          searchBadge.textContent = PROVIDERS[state.activeProviderId].shortName
+          searchBadge.className = 'nav-badge on'
+        } else {
+          searchBadge.textContent = '未开启'
+          searchBadge.className = 'nav-badge'
+        }
+
+        const keyCount = Object.keys(PROVIDERS).filter(
+          (id) => PROVIDERS[id].requiresKey && state.providers[id].key,
+        ).length
+        document.getElementById('nav-creds-badge').textContent = `${keyCount} 项`
+
+        // Status bar
+        const sbSearch = document.getElementById('sb-search')
+        const sbUsage = document.getElementById('sb-usage')
+        const sbDaily = document.getElementById('sb-daily')
+
+        if (state.masterEnabled && state.activeProviderId) {
+          const pid = state.activeProviderId
+          sbSearch.innerHTML = `<span class="dot dot-green"></span>联网搜索：已开启（${PROVIDERS[pid].shortName}）`
+          sbUsage.textContent = `本机记录（非余额）：${formatProviderUsage(pid)}`
+        } else {
+          sbSearch.innerHTML = `<span class="dot dot-muted"></span>联网搜索：未开启`
+          sbUsage.textContent = `当前暂停调用`
+        }
+
+        const dailySrcLabel = state.dailyConfig.source === 'deepseek' ? 'DeepSeek' : '自建 SearXNG'
+        sbDaily.textContent = `科技日报：独立源（${dailySrcLabel} · ${state.dailyConfig.todayUsed}/${state.dailyConfig.dailyLimit}）`
+      }
+
+      function renderMain() {
+        const container = document.getElementById('main-pane')
+        if (state.activeView === 'search') {
+          container.innerHTML = renderSearchView()
+        } else if (state.activeView === 'creds') {
+          container.innerHTML = renderCredsView()
+        } else {
+          container.innerHTML = renderDailyView()
+        }
+      }
+
+      function renderProviderCard(pid) {
+        const meta = PROVIDERS[pid]
+        const st = getProviderStatus(pid)
+        const selected = state.selectedProviderId === pid
+        const active = state.activeProviderId === pid && state.masterEnabled
+        return `
+    <div class="provider-card ${selected ? 'selected' : ''} ${active ? 'active-engine' : ''}" onclick="selectProvider('${pid}')">
+      <div class="pc-top">
+        <span class="pc-name"><span class="dot ${st.dot}"></span>${meta.name}</span>
+        <span class="badge ${st.cls}">${st.text}</span>
+      </div>
+      <div class="pc-meta">${meta.cardSummary}</div>
+      <div class="pc-foot">
+        <span>本机记录</span>
+        <span style="color:var(--text-secondary)">${formatProviderUsage(pid)}</span>
+      </div>
+    </div>
+  `
+      }
+
+      function renderSearchView() {
+        const activeMeta = state.activeProviderId ? PROVIDERS[state.activeProviderId] : null
+        const selId = state.selectedProviderId
+        const selMeta = PROVIDERS[selId]
+        const selState = state.providers[selId]
+        const isCurrentActive = state.activeProviderId === selId && state.masterEnabled
+
+        // Determine primary / secondary verify actions
+        let actionButtons = ''
+        if (isCurrentActive) {
+          actionButtons = `
+      <span class="badge badge-green" style="padding:4px 9px;font-size:11.5px;">● 当前唯一生效引擎</span>
+      <button class="btn btn-sm" onclick="runVerification('${selId}', true)">重新验证</button>
+      <button class="btn btn-danger btn-sm" onclick="deactivateActive()">停用</button>
+    `
+        } else if (selState.verified) {
+          actionButtons = `
+      <button class="btn btn-primary" onclick="activateVerified('${selId}')">${state.masterEnabled ? '设为当前引擎（免重复验证）' : '开启并设为当前引擎'}</button>
+      <button class="btn btn-sm" onclick="runVerification('${selId}', false)">重新验证</button>
+    `
+        } else {
+          const canVerify = !selMeta.requiresKey || Boolean(selState.key)
+          actionButtons = `
+      <button id="btn-verify-primary" class="btn btn-primary" ${canVerify ? '' : 'disabled'} onclick="runVerification('${selId}', true)">${state.masterEnabled ? '验证并设为当前引擎' : '验证并开启使用'}</button>
+      <button id="btn-verify-secondary" class="btn btn-sm" ${canVerify ? '' : 'disabled'} onclick="runVerification('${selId}', false)">仅验证（不切换）</button>
+    `
+        }
+
+        // Credential slot HTML
+        let credSlotHtml = ''
+        if (!selMeta.requiresKey) {
+          credSlotHtml = `
+      <div class="cred-row">
+        <div class="cred-line">
+          <span class="cred-label">固定连接端点</span>
+          <input class="text-input readonly" type="text" value="https://${selMeta.endpoint}" readonly />
+          <span class="badge badge-green">免 API Key · 零注册即试</span>
+        </div>
+      </div>
+    `
+        } else {
+          const sharedBadge = selMeta.reusesModelKey
+            ? `<span class="badge badge-blue">与 DeepSeek 模型共用本机凭证</span>`
+            : `<span class="badge badge-muted">仅存本机 · 不下发 Agent</span>`
+          credSlotHtml = `
+      <div class="cred-row">
+        <div class="cred-line">
+          <span class="cred-label">${selMeta.reusesModelKey ? '共用模拟密钥' : '模拟 API Key'}</span>
+          <input class="text-input" type="text" value="${escapeAttr(selState.key)}" readonly placeholder="请点右侧填入模拟密钥" />
+          <button class="btn btn-sm" onclick="fillDemoKey('${selId}')">填入模拟密钥</button>
+          ${selState.key ? `<button class="btn btn-ghost btn-sm" onclick="clearDemoKey('${selId}')">清空</button>` : ''}
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          ${sharedBadge}
+          <button class="btn btn-ghost btn-sm" onclick="switchView('creds')">在「服务商与密钥」中统一管理 →</button>
+        </div>
+      </div>
+    `
+        }
+
+        // Verification trace HTML
+        let verifyTraceHtml = ''
+        if (selState.verifyLog) {
+          const ok = selState.verifyLog.ok
+          verifyTraceHtml = `
+      <div class="verify-trace" style="border-color:${ok ? 'var(--green-border)' : 'var(--red-border)'}">
+        <div class="trace-step">
+          <span class="trace-left" style="color:${ok ? '#6ee0a8' : '#f49797'};font-weight:600;">
+            ${ok ? '✓ 真实工具验证已通过' : '✕ 工具验证未通过'}（${selState.verifyLog.time}）
+          </span>
+          <span style="color:var(--text-muted)">固定公开示例 · 1 搜 + 1 读</span>
+        </div>
+        <div style="color:var(--text-secondary)">${selState.verifyLog.searchMsg}</div>
+        <div style="color:var(--text-secondary)">${selState.verifyLog.fetchMsg}</div>
+      </div>
+    `
+        }
+
+        return `
+    <div class="pane-header">
+      <div>
+        <div class="pane-title">联网搜索</div>
+        <div class="pane-subtitle">选择一家服务接收搜索词和网址。可在右侧模拟搜索和阅读。</div>
+      </div>
+    </div>
+
+    <!-- Master Control Banner -->
+    <div class="master-card">
+      <div class="master-top">
+        <div class="master-toggle-wrap">
+          <div class="switch ${state.masterEnabled ? 'on' : ''}" role="switch" aria-checked="${state.masterEnabled}" tabindex="0" onclick="toggleMaster()" onkeydown="if(event.key==='Enter'||event.key===' ')toggleMaster()"></div>
+          <div>
+            <div style="font-weight:600;font-size:13px;">Agent 联网搜索总开关 <span class="badge ${state.masterEnabled ? 'badge-green' : 'badge-muted'}" style="margin-left:4px;">${state.masterEnabled ? '已开启' : '默认关闭'}</span></div>
+            <div style="font-size:11.5px;color:var(--text-muted);">关闭时保留下方配置，禁止一切 Agent 外部检索；本地工作台与模型对话照常运行。</div>
+          </div>
+        </div>
+        <div class="master-metrics">
+          <div class="metric-box">
+            <div class="metric-label">当前唯一生效引擎</div>
+            <div class="metric-val">
+              <span class="dot ${state.masterEnabled && activeMeta ? 'dot-green' : 'dot-muted'}"></span>
+              ${state.masterEnabled && activeMeta ? activeMeta.shortName : '未启用'}
+            </div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">本机记录用量（非云端余额）</div>
+            <div class="metric-val">${state.masterEnabled && activeMeta ? formatProviderUsage(activeMeta.id) : '0 次'}</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">路由与隐私约束</div>
+            <div class="metric-val" style="color:#8cb6ff;">单连接 · 绝不静默切源</div>
+          </div>
+        </div>
+      </div>
+      <div class="master-disclaimer">
+        <span>数据去向：${state.masterEnabled && activeMeta ? `仅发往 <strong style="color:var(--text-primary)">${activeMeta.name}</strong>` : '当前未外发任何查询'} · 不自动换 Key / 不自动切换服务商 / 不自动升级付费</span>
+        <span style="color:var(--amber);">这里只统计本机用量，实际费用请查服务商账单</span>
+      </div>
+    </div>
+
+    <!-- Tier 1 & 2: Low-friction onboarding -->
+    <div class="tier-row">
+      <div class="tier-header">
+        <span class="tier-label">免注册或复用已有密钥</span>
+        <span class="tier-hint">优先推荐普通用户从这里起步</span>
+      </div>
+      <div class="provider-grid two-col">
+        ${renderProviderCard('you')}
+        ${renderProviderCard('deepseek')}
+      </div>
+    </div>
+
+    <!-- Tier 3: Dedicated API Keys -->
+    <div class="tier-row">
+      <div class="tier-header">
+        <span class="tier-label">专用搜索 API：需另配服务商 API Key</span>
+        <span class="tier-hint">按需配置，各家搜索与读正文计费口径不同</span>
+      </div>
+      <div class="provider-grid three-col">
+        ${renderProviderCard('tavily')}
+        ${renderProviderCard('doubao')}
+        ${renderProviderCard('exa')}
+      </div>
+    </div>
+
+    <!-- Inspector Panel for Selected Provider -->
+    <div class="inspector-card">
+      <div class="inspector-head">
+        <div class="inspector-title">
+          <span>${selMeta.name}</span>
+          <span class="badge badge-muted">${selMeta.tierLabel}</span>
+          <span class="badge ${getProviderStatus(selId).cls}">${getProviderStatus(selId).text}</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--text-secondary);">
+          本机已记录：<strong style="color:var(--text-primary)">${formatProviderUsage(selId)}</strong>
+        </div>
+      </div>
+
+      <div class="facts-grid">
+        <div class="fact-cell">
+          <div class="fact-k">接入方式</div>
+          <div class="fact-v">${selMeta.accessDesc}</div>
+        </div>
+        <div class="fact-cell">
+          <div class="fact-k">公开额度 / 计费口径</div>
+          <div class="fact-v">${selMeta.quotaDesc}</div>
+        </div>
+        <div class="fact-cell">
+          <div class="fact-k">数据去向</div>
+          <div class="fact-v">${selMeta.dataDesc}</div>
+        </div>
+        <div class="fact-cell">
+          <div class="fact-k">风险与扣费提醒</div>
+          <div class="fact-v warn">${selMeta.riskDesc}</div>
+        </div>
+      </div>
+
+      ${credSlotHtml}
+
+      <div class="verify-bar">
+        <div class="verify-notice">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="#e5a50a" stroke-width="1.3"/><path d="M8 4.8v3.8M8 11.2v.2" stroke="#e5a50a" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <span>验证会发固定公开示例（<strong>1 次 web_search + 1 次 web_fetch</strong>），可能消耗额度。</span>
+        </div>
+        <div class="verify-actions">${actionButtons}</div>
+      </div>
+
+      ${verifyTraceHtml}
+    </div>
+
+    <!-- Permissions & Isolation Strip -->
+    <div class="policy-card">
+      <div class="perm-group">
+        <span style="font-size:11.5px;font-weight:600;color:var(--text-secondary);">Agent 权限：</span>
+        <button class="perm-chip ${state.permissions.codex ? 'allowed' : ''}" onclick="togglePermission('codex')">
+          ${state.permissions.codex ? '✓' : '✕'} Codex
+        </button>
+        <button class="perm-chip ${state.permissions.claude ? 'allowed' : ''}" onclick="togglePermission('claude')">
+          ${state.permissions.claude ? '✓' : '✕'} Claude Code
+        </button>
+        <button class="perm-chip ${state.permissions.bot ? 'allowed' : ''}" onclick="togglePermission('bot')">
+          ${state.permissions.bot ? '✓' : '✕'} Bot
+        </button>
+      </div>
+      <div class="isolation-pills">
+        <span class="iso-pill" title="可在右侧沙箱切换「强制可视浏览器」测试硬拦截">🔒 强制可视浏览器：禁用搜/读</span>
+        <span class="iso-pill clickable" onclick="switchView('daily')">📰 科技日报：独立源（${state.dailyConfig.source === 'deepseek' ? 'DeepSeek' : 'SearXNG'}）→</span>
+      </div>
+    </div>
+  `
+      }
+
+      function renderCredsView() {
+        const rows = ['deepseek', 'tavily', 'doubao', 'exa', 'you']
+          .map((pid) => {
+            const meta = PROVIDERS[pid]
+            const ps = state.providers[pid]
+            const scopeText =
+              pid === 'deepseek'
+                ? '模型对话 + 联网搜索共用'
+                : pid === 'you'
+                  ? '免密钥 MCP（无需存入凭证库）'
+                  : '仅用于联网搜索'
+
+            if (!meta.requiresKey) {
+              return `
+        <div class="vault-row">
+          <div class="vault-top">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <strong>${meta.name}</strong>
+              <span class="badge badge-green">免密钥</span>
+              <span style="font-size:11.5px;color:var(--text-muted);">${scopeText}</span>
+            </div>
+            <span style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-secondary);">https://${meta.endpoint}</span>
+          </div>
+        </div>
+      `
+            }
+
+            return `
+      <div class="vault-row">
+        <div class="vault-top">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <strong>${meta.name}</strong>
+            <span class="badge ${ps.key ? 'badge-blue' : 'badge-muted'}">${ps.key ? '已存模拟凭证' : '未配置'}</span>
+            <span style="font-size:11.5px;color:var(--text-muted);">${scopeText}</span>
+          </div>
+          ${pid === 'deepseek' ? `<span class="badge badge-green">DeepSeek 模型对话独立可用</span>` : ''}
+        </div>
+        <div class="cred-line">
+          <input class="text-input" type="text" value="${escapeAttr(ps.key)}" readonly placeholder="请点右侧填入模拟密钥" />
+          <button class="btn btn-sm" onclick="fillDemoKey('${pid}')">填入模拟密钥</button>
+          ${ps.key ? `<button class="btn btn-ghost btn-sm" onclick="clearDemoKey('${pid}')">清空</button>` : ''}
+          <button class="btn btn-sm" onclick="selectProvider('${pid}');switchView('search')">去联网搜索验证 →</button>
+        </div>
+      </div>
+    `
+          })
+          .join('')
+
+        return `
+    <div class="pane-header">
+      <div>
+        <div class="pane-title">服务商与密钥</div>
+        <div class="pane-subtitle">与「联网搜索」读写同一份本机凭证，修改实时同步；不触碰系统钥匙串，绝不下发给 Agent。</div>
+      </div>
+      <button class="btn btn-sm" onclick="switchView('search')">← 返回联网搜索</button>
+    </div>
+    <div class="vault-list">${rows}</div>
+  `
+      }
+
+      function renderDailyView() {
+        const agentActive =
+          state.masterEnabled && state.activeProviderId
+            ? `${PROVIDERS[state.activeProviderId].name}（已开启）`
+            : '未开启'
+
+        return `
+    <div class="pane-header">
+      <div>
+        <div class="pane-title">科技日报来源</div>
+        <div class="pane-subtitle">切换或停用 Agent 联网搜索引擎，绝不会悄悄改动科技日报的原有来源或日限。</div>
+      </div>
+      <button class="btn btn-sm" onclick="switchView('search')">← 返回联网搜索</button>
+    </div>
+
+    <div class="daily-grid">
+      <div class="daily-card">
+        <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">科技日报当前独立配置</div>
+        <div style="font-size:15px;font-weight:600;margin-bottom:6px;">
+          ${state.dailyConfig.source === 'deepseek' ? 'DeepSeek（原有来源）' : '自建 SearXNG（本地/私有）'}
+        </div>
+        <div style="font-size:12px;color:var(--text-secondary);">
+          独立日限：<strong>${state.dailyConfig.todayUsed} / ${state.dailyConfig.dailyLimit} 次</strong>（与 Agent 联网搜索本机计数分开统计）
+        </div>
+
+        <div class="daily-radio ${state.dailyConfig.source === 'deepseek' ? 'selected' : ''}" onclick="setDailySource('deepseek')">
+          <div>
+            <div style="font-weight:500;">DeepSeek</div>
+            <div style="font-size:11px;color:var(--text-muted);">复用 DeepSeek 原有配置与日限</div>
+          </div>
+          <span class="badge ${state.dailyConfig.source === 'deepseek' ? 'badge-blue' : 'badge-muted'}">${state.dailyConfig.source === 'deepseek' ? '当前日报源' : '切换'}</span>
+        </div>
+
+        <div class="daily-radio ${state.dailyConfig.source === 'searxng' ? 'selected' : ''}" onclick="setDailySource('searxng')">
+          <div>
+            <div style="font-weight:500;">自建 SearXNG</div>
+            <div style="font-size:11px;color:var(--text-muted);">沿用用户自建实例，不依赖商业搜索 API</div>
+          </div>
+          <span class="badge ${state.dailyConfig.source === 'searxng' ? 'badge-blue' : 'badge-muted'}">${state.dailyConfig.source === 'searxng' ? '当前日报源' : '切换'}</span>
+        </div>
+      </div>
+
+      <div class="daily-card">
+        <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;">隔离状态实时核对</div>
+        <div style="font-size:14px;font-weight:600;margin-bottom:10px;color:#6ee0a8;">✓ 分别选择搜索来源</div>
+        <div class="fact-cell" style="margin-bottom:8px;">
+          <div class="fact-k">Agent 联网搜索当前引擎</div>
+          <div class="fact-v">${agentActive}</div>
+        </div>
+        <div class="fact-cell" style="margin-bottom:8px;">
+          <div class="fact-k">科技日报当前来源</div>
+          <div class="fact-v">${state.dailyConfig.source === 'deepseek' ? 'DeepSeek' : '自建 SearXNG'}（未随 Agent 切换而变化）</div>
+        </div>
+        <div class="fact-cell">
+          <div class="fact-k">老用户保护承诺</div>
+          <div class="fact-v">保留日报来源和日限。共用的服务停用、密钥失效或额度耗尽时，日报也可能暂停。</div>
+        </div>
+      </div>
+    </div>
+  `
+      }
+
+      function renderSandbox() {
+        const threadEl = document.getElementById('agent-thread')
+        if (!state.sandbox.thread.length) {
+          const activeText =
+            state.masterEnabled && state.activeProviderId
+              ? `当前已就绪：<strong style="color:#6ee0a8">${PROVIDERS[state.activeProviderId].shortName}</strong>，点下方示例立即测试 <code>web_search</code> 与 <code>web_fetch</code>。`
+              : `当前总开关为关闭状态。可直接点下方示例体验拦截效果，或在左侧点选 <strong>You.com → 验证并开启使用</strong>。`
+          threadEl.innerHTML = `
+      <div class="empty-sandbox">
+        <p>${activeText}</p>
+        <div style="font-size:11px;color:var(--text-muted);">
+          可切换调用方（Codex / Claude Code / Bot）、强制可视浏览器或模拟 429/401/503 故障
+        </div>
+      </div>
+    `
+          return
+        }
+
+        threadEl.innerHTML = state.sandbox.thread
+          .map((item, idx) => {
+            if (item.type === 'user') {
+              return `<div class="msg-user"><span style="font-size:10.5px;color:#9ac0ff;margin-right:6px;">[${item.caller}]</span>${escapeHtml(item.text)}</div>`
+            }
+
+            if (item.type === 'blocked') {
+              let actions = ''
+              if (item.reason === 'master_off') {
+                actions = `<button class="btn btn-primary btn-sm" onclick="quickSetupYou()">查看 You.com 免注册方案</button>
+                   <button class="btn btn-sm" onclick="toggleMaster()">开启总开关</button>`
+              } else if (item.reason === 'perm_denied') {
+                actions = `<button class="btn btn-primary btn-sm" onclick="togglePermission('${item.caller}')">授予 ${item.callerName} 联网权限</button>`
+              } else if (item.reason === 'browser_only') {
+                actions = `<button class="btn btn-primary btn-sm" onclick="openInlineBrowserFallbackByIndex(${idx})">在 Studio 内嵌浏览器打开</button>
+                   <button class="btn btn-sm" onclick="setTaskMode('normal')">切回普通任务</button>`
+              }
+              return `
+        <div class="tool-card blocked">
+          <div class="tool-head">
+            <span class="tool-name" style="color:#f6cb52;">⚠ ${item.title}</span>
+            <span class="badge badge-amber">零外发</span>
+          </div>
+          <div style="color:var(--text-secondary);font-size:11.5px;">${item.detail}</div>
+          <div class="recovery-actions">${actions}</div>
+        </div>
+      `
+            }
+
+            if (item.type === 'search_result') {
+              const meta = PROVIDERS[item.providerId]
+              let meterTip = '点击具体来源按需调用 web_fetch，避免盲目全量读取。'
+              if (item.providerId === 'exa')
+                meterTip =
+                  'Exa Lite 每次最多返回 10 条（演示 3 条）；读正文（Contents）另计，请按需点读。'
+              if (item.providerId === 'tavily')
+                meterTip = '本次 Basic 搜索计 1 积分；每 5 次成功 Basic 提取计 1 积分。'
+              if (item.providerId === 'doubao')
+                meterTip = '本次搜索计入主账号共享每月 500 次；读正文同样消耗该共享额度。'
+              if (item.providerId === 'deepseek')
+                meterTip = '本次搜索成功约 $0.00075；每次读正文另计约 $0.00075。'
+
+              const listHtml = item.results
+                .map(
+                  (r) => `
+        <div class="result-item ${r.fetched ? 'fetched' : ''}">
+          <div style="min-width:0;">
+            <div class="result-title">${escapeHtml(r.title)}</div>
+            <div class="result-domain">${escapeHtml(r.domain)}</div>
+            <div class="result-snippet">${escapeHtml(r.snippet)}</div>
+          </div>
+          <button class="btn btn-sm ${r.fetched ? 'btn-success' : ''}" ${r.fetched ? 'disabled' : ''} onclick="fetchSource('${item.id}', '${r.id}')">
+            ${r.fetched ? '✓ 已读' : '读正文'}
+          </button>
+        </div>
+      `,
+                )
+                .join('')
+
+              return `
+        <div class="tool-card">
+          <div class="tool-head">
+            <span class="tool-name">web_search</span>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              <span class="badge badge-blue">发往 ${meta.shortName}</span>
+              <span class="badge badge-muted">本机记录已更新</span>
+            </div>
+          </div>
+          <div style="font-size:11px;color:var(--text-muted);">${meterTip}</div>
+          <div class="result-list">${listHtml}</div>
+        </div>
+      `
+            }
+
+            if (item.type === 'fetch_result') {
+              const meta = PROVIDERS[item.providerId]
+              return `
+        <div class="tool-card" style="border-color:var(--green-border);">
+          <div class="tool-head">
+            <span class="tool-name" style="color:#6ee0a8;">web_fetch · 已读正文</span>
+            <span class="badge badge-green">经由 ${meta.shortName}</span>
+          </div>
+          <div style="font-weight:500;font-size:12px;">${escapeHtml(item.title)}</div>
+          <div class="result-domain">${escapeHtml(item.domain)}</div>
+          <div class="fetch-excerpt">${escapeHtml(item.excerpt)}</div>
+          <div style="font-size:11px;color:var(--text-muted);display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+            <span>计次说明：${item.costNote}</span>
+            <span>密钥未下发给 Agent</span>
+          </div>
+        </div>
+      `
+            }
+
+            if (item.type === 'fault') {
+              const meta = PROVIDERS[item.providerId]
+              // Find verified backup providers
+              const backups = Object.keys(PROVIDERS).filter(
+                (id) => id !== item.providerId && state.providers[id].verified,
+              )
+              const backupBtns = backups.length
+                ? backups
+                    .map(
+                      (id) =>
+                        `<button class="btn btn-primary btn-sm" onclick="quickSwitchFromFault('${id}')">手动切到 ${PROVIDERS[id].shortName}</button>`,
+                    )
+                    .join('')
+                : item.providerId !== 'you'
+                  ? `<button class="btn btn-primary btn-sm" onclick="quickSetupYou()">查看 You.com 免注册方案</button>`
+                  : `<button class="btn btn-primary btn-sm" onclick="selectProvider('deepseek');switchView('search')">去配 DeepSeek / 其他源</button>`
+
+              const keyBtn =
+                item.code === '401'
+                  ? `<button class="btn btn-sm" onclick="jumpToUpdateKey('${item.providerId}')">去更新模拟密钥</button>`
+                  : ''
+
+              return `
+        <div class="tool-card error">
+          <div class="tool-head">
+            <span class="tool-name" style="color:#f49797;">✕ 调用中断 · HTTP ${item.code}</span>
+            <span class="badge badge-red">${meta.shortName}</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-primary);">${escapeHtml(item.reason)}</div>
+          <div class="guarantees-box">
+            <span>✓ 未静默把你的查询转给其他服务商（无自动换源/换 Key/付费升级）</span>
+            <span>✓ 不修改模型配置，本地工作台仍可用</span>
+            <span>✓ 保留科技日报来源（${state.dailyConfig.source === 'deepseek' ? 'DeepSeek' : 'SearXNG'}），共享凭证或额度时也可能受限</span>
+          </div>
+          <div style="font-size:11px;color:var(--text-muted);">请选择人工恢复方式：</div>
+          <div class="recovery-actions">
+            ${backupBtns}
+            ${keyBtn}
+            <button class="btn btn-sm" onclick="openInlineBrowserFallbackByIndex(${idx})">改用内嵌可视浏览器</button>
+            <button class="btn btn-ghost btn-sm" onclick="deactivateActive()">暂停联网</button>
+          </div>
+        </div>
+      `
+            }
+
+            if (item.type === 'browser_fallback') {
+              return `
+        <div class="tool-card browser-card">
+          <div class="tool-head">
+            <span class="tool-name" style="color:#8cb6ff;">🌐 Studio 内嵌可视浏览器（降级通道）</span>
+            <span class="badge badge-blue">免搜索 API</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-secondary);">
+            已为你打开内嵌可视浏览器标签页检索「<strong style="color:var(--text-primary)">${escapeHtml(item.query)}</strong>」。此操作完全在本地浏览器视图中可视化执行，不消耗任何联网搜索服务商额度。
+          </div>
+        </div>
+      `
+            }
+            return ''
+          })
+          .join('')
+      }
+
+      function escapeHtml(str) {
+        return String(str).replace(
+          /[&<>"']/g,
+          (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[s],
+        )
+      }
+      function escapeAttr(str) {
+        return String(str).replace(
+          /["'&<>]/g,
+          (s) => ({ '"': '&quot;', "'": '&#39;', '&': '&amp;', '<': '&lt;', '>': '&gt;' })[s],
+        )
+      }
+
+      // Initialize
+      applyPreset('fresh', true)
+    </script>
+  </body>
+</html>

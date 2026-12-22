@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'"
+    />
+    <title>Studio 设置 · 联网搜索交互提案</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: dark;
+        --border: #3e4145;
+        --blue: #64befd;
+        --muted: #a1a7af;
+        --green: #78d5b0;
+      }
+      body {
+        margin: 0;
+        background: #191a1c;
+        color: #e2e4e7;
+        font:
+          14px/1.65 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          sans-serif;
+      }
+      main {
+        max-width: 1000px;
+        margin: clamp(10px, 5vh, 50px) auto;
+        background: #202123;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      header,
+      footer,
+      .flex {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+      }
+      header,
+      footer {
+        padding: 12px 22px;
+        background: #27292c;
+      }
+      header {
+        border-bottom: 1px solid var(--border);
+      }
+      footer {
+        border-top: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 13px;
+      }
+      section {
+        padding: 24px clamp(16px, 4vw, 36px) 30px;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 22px;
+      }
+      h2 {
+        font-size: 18px;
+      }
+      small,
+      p {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      button,
+      input {
+        font: inherit;
+        border-radius: 5px;
+        padding: 6px 13px;
+        background: #303337;
+        border: 1px solid #484b50;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:enabled:hover {
+        filter: brightness(1.2);
+        border-color: var(--blue);
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      button:focus-visible {
+        outline: 2px solid var(--blue);
+      }
+      .link {
+        color: var(--blue);
+        background: transparent;
+        border-color: transparent;
+        padding: 3px 6px;
+      }
+      .primary {
+        background: #0968af;
+        border-color: #1682ce;
+        color: white;
+      }
+      nav {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      nav button {
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+      }
+      nav [aria-pressed='true'] {
+        background: #34383d;
+        color: white;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: minmax(190px, 29%) 1fr;
+        gap: 24px;
+        margin-top: 18px;
+      }
+      #list button {
+        text-align: left;
+        width: 100%;
+        background: transparent;
+        border-color: transparent;
+        padding: 12px 14px;
+        margin-bottom: 3px;
+      }
+      #list small {
+        display: block;
+      }
+      #list [aria-pressed='true'] {
+        background: #20374a;
+        border-color: #2d6085;
+      }
+      .box {
+        padding: 19px 22px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: #26282b;
+        min-width: 0;
+      }
+      .row {
+        padding: 15px 0;
+        border-bottom: 1px solid var(--border);
+      }
+      .row p {
+        margin-top: 5px;
+      }
+      #status,
+      .green {
+        color: var(--green);
+      }
+      #meter {
+        background: #404348;
+        height: 5px;
+        border-radius: 5px;
+        margin: 10px 0;
+        overflow: hidden;
+      }
+      #bar {
+        height: 100%;
+        background: var(--blue);
+      }
+      #notice {
+        font-size: 13px;
+        margin-top: 12px;
+        color: #ffce88;
+      }
+      #notice:empty {
+        margin: 0;
+      }
+      #actions {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-top: 18px;
+      }
+      input {
+        min-width: 0;
+        width: 100%;
+        margin: 12px 0 4px;
+        background: #1b1d20;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 680px) {
+        main {
+          margin: 0;
+          border: 0;
+        }
+        .grid {
+          grid-template-columns: 1fr;
+          gap: 8px;
+        }
+        #list {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 5px;
+        }
+        #list button {
+          width: auto;
+          border-color: var(--border);
+          padding: 4px 9px;
+        }
+        #list small {
+          display: none;
+        }
+        .box {
+          padding: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <b>设置　 /　 AI 与服务</b>
+        <nav><button id="keys">服务商与密钥</button><button id="search">联网搜索</button></nav>
+      </header>
+      <section>
+        <div class="flex">
+          <h1 id="heading"></h1>
+          <span id="status"></span>
+        </div>
+        <p id="intro"></p>
+        <div class="grid">
+          <div id="list" aria-label="选择服务商"></div>
+          <div class="box">
+            <div class="flex">
+              <h2 id="name"></h2>
+              <small id="mode"></small>
+            </div>
+            <div class="row">
+              <b id="account"></b>
+              <p id="description"></p>
+              <div id="sample" hidden>
+                <input aria-label="演示密钥" readonly placeholder="此处仅演示，不可输入真实密钥" />
+                <button class="link" id="fill">填入示例密钥</button>
+              </div>
+            </div>
+            <div id="details">
+              <div class="row">
+                <div class="flex"><b id="period"></b><span id="usage"></span></div>
+                <div id="meter"><div id="bar"></div></div>
+                <p id="hint"></p>
+              </div>
+              <div class="row">
+                <b>验证连接</b>
+                <p id="verifyHint"></p>
+                <p class="green" id="checks"></p>
+              </div>
+            </div>
+            <div id="actions"></div>
+            <div id="notice" role="status"></div>
+          </div>
+        </div>
+      </section>
+      <footer>
+        <span>离线交互原型 · 全部为示例，无网络请求，不保存密钥</span
+        ><button id="reset" class="link">重置演示</button>
+      </footer>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const data = [
+        [
+          'You.com',
+          '免密钥 · MCP',
+          'api.you.com/mcp/free',
+          '免注册。只启用搜索与读取，按日计数。',
+          12,
+          100,
+        ],
+        [
+          'Exa',
+          'Lite · 最多 10 条',
+          'Exa API Key',
+          '搜索每次最多取 10 条，单独读取正文另计。',
+          0,
+          500,
+        ],
+        [
+          'Tavily',
+          'Basic · 最多 10 条',
+          'Tavily API Key',
+          '固定普通搜索。读取正文也可能消耗积分。',
+          0,
+          500,
+        ],
+        [
+          '豆包搜索',
+          'Custom · 网页',
+          '豆包搜索按量后付费 API Key',
+          '与豆包对话模型的密钥分开。搜索和正文读取共享主账号免费额度。',
+          0,
+          400,
+        ],
+        [
+          'DeepSeek',
+          '已有连接',
+          '主账户 · 沿用现有密钥',
+          '保留原有搜索、读取与授权设置。',
+          36,
+          2000,
+        ],
+      ].map(([name, mode, key, note, used, cap], i) => ({
+        name,
+        mode,
+        key,
+        note,
+        used,
+        cap,
+        saved: i === 4,
+        verified: i === 4,
+      }))
+      let index = 0,
+        active = 4,
+        keys = false,
+        filled = false
+      function select(i, k = false, msg = '') {
+        index = i
+        keys = k
+        filled = false
+        $('sample').querySelector('input').value = ''
+        render(msg)
+      }
+      function render(msg = '') {
+        const p = data[index],
+          free = index === 0,
+          ready = free || p.saved,
+          limited = p.used >= p.cap
+        $('heading').textContent = keys ? '服务商与密钥' : '联网搜索'
+        $('intro').textContent = keys
+          ? '保存连接后，返回联网搜索验证并启用。'
+          : '只将搜索词和待读取的网址交给启用的服务。保留各 Agent 的使用权限。'
+        $('status').textContent =
+          active === null
+            ? '已停用'
+            : (data[active].used >= data[active].cap ? '已达上限 · ' : '当前使用 · ') +
+              data[active].name
+        $('keys').setAttribute('aria-pressed', String(keys))
+        $('search').setAttribute('aria-pressed', String(!keys))
+        $('list').replaceChildren()
+        data.forEach((v, i) => {
+          const b = document.createElement('button'),
+            sub = document.createElement('small')
+          b.textContent = v.name
+          sub.textContent =
+            v.used >= v.cap
+              ? '已达本机上限'
+              : i === active
+                ? '当前使用'
+                : i === 0
+                  ? '无需密钥'
+                  : v.saved
+                    ? '密钥已保存'
+                    : '尚未添加'
+          if (i === active) sub.className = 'green'
+          b.append(sub)
+          b.setAttribute('aria-pressed', String(i === index))
+          b.onclick = () => select(i, keys)
+          $('list').append(b)
+        })
+        $('name').textContent = p.name
+        $('mode').textContent = p.mode
+        $('account').textContent = p.key + (p.saved ? '　••••••••' : '')
+        $('description').textContent = p.note
+        $('sample').hidden = !keys || ready
+        $('details').hidden = keys
+        $('period').textContent = free ? '今日调用 / 本机上限' : '本月调用 / 本机上限'
+        $('usage').textContent = p.used + ' / ' + p.cap + ' 次'
+        $('bar').style.width = Math.min(100, (p.used / p.cap) * 100) + '%'
+        $('hint').textContent =
+          '本机统计包含验证调用，不能代表服务商剩余额度。达限后停止，不自动换服务。'
+        $('verifyHint').textContent =
+          '用公开示例搜索一次、读取一页。实际接入后可能产生费用。验证不会切换默认服务。'
+        $('checks').textContent = p.verified ? '✓ 搜索通过　 ✓ 正文读取通过' : ''
+        $('actions').replaceChildren()
+        function action(label, fn, disabled = false, primary = false) {
+          const b = document.createElement('button')
+          b.textContent = label
+          b.disabled = disabled
+          b.onclick = fn
+          if (primary) b.className = 'primary'
+          $('actions').append(b)
+        }
+        if (keys) {
+          if (!ready)
+            action(
+              '保存示例密钥',
+              () => {
+                p.saved = true
+                select(index, false, '已保存。请先验证，当前服务保持不变。')
+              },
+              !filled,
+              true,
+            )
+          action('返回联网搜索', () => select(index))
+        } else {
+          if (!ready) action('添加密钥', () => select(index, true), false, true)
+          else if (active === index) {
+            action(
+              '模拟一次搜索',
+              () => {
+                p.used++
+                render('已使用 ' + p.name + ' 搜索，返回示例标题、摘要和网址。')
+              },
+              limited,
+              true,
+            )
+            action(
+              '模拟达到上限',
+              () => {
+                p.used = p.cap
+                render()
+              },
+              limited,
+            )
+            action('停用', () => {
+              active = null
+              render('已停用，不会发出新请求。')
+            })
+          } else {
+            action(
+              '验证连接',
+              () => {
+                p.used += 2
+                p.verified = true
+                render('验证通过。点击启用后，新任务才会使用此服务。')
+              },
+              p.used + 2 > p.cap,
+              !p.verified,
+            )
+            action(
+              '模拟验证失败',
+              () => {
+                p.verified = false
+                render('服务未响应，未切换。请检查网络与连接后重试。')
+              },
+              limited,
+            )
+            action(
+              '启用 ' + p.name,
+              () => {
+                active = index
+                render('新任务使用 ' + p.name + '。不会重发之前的查询。')
+              },
+              !p.verified || limited,
+              p.verified,
+            )
+          }
+        }
+        $('notice').textContent = limited
+          ? '此服务已达本机上限。可等待重置或手动选择其他服务。'
+          : msg
+      }
+      $('fill').onclick = () => {
+        filled = true
+        $('sample').querySelector('input').value = '••••••••　演示专用'
+        render()
+      }
+      $('keys').onclick = () => select(index, true)
+      $('search').onclick = () => select(index)
+      $('reset').onclick = () => location.reload()
+      render()
+    </script>
+  </body>
+</html>

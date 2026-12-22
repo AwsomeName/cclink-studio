@@ -12,6 +12,10 @@ import {
   readCaptureTrack,
 } from '../../../media-production/recording-analysis'
 import {
+  readingSchema,
+  coversReading,
+  shortCues,
+  type VideoReading,
   cueSchema,
   frameSchema,
   fullFrame,
@@ -55,9 +59,35 @@ export const recordingTools: ToolDefinition[] = [
     },
   },
   {
+    name: 'video_record_readings',
+    description:
+      '选段前单独登记全片关键数字。先分批用 video_extract_frames 放大状态栏、统计区和末尾结果。列出初始对象数量、初检及各阶段有意义的稳定变化、最终未解决项。排除时钟、坐标和无关计数。at 为看清数值的抽帧秒数。label 用简短原文名词，value 只填十进制数。保存剪辑时每项都必须在该段字幕出现。无可辨认的关键读数时传空数组并说明原因。',
+    annotations: read,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...common,
+        readings: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              at: { type: 'number' },
+              label: { type: 'string' },
+              value: { type: 'string' },
+            },
+            required: ['at', 'label', 'value'],
+          },
+        },
+        reason: { type: 'string' },
+      },
+      required: ['projectDir', 'readings'],
+    },
+  },
+  {
     name: 'video_propose_cut',
     description:
-      '把看过画面的粗剪或重剪保存为新版本，自动保留旧版和锁定段。只提交未锁定的区间，按原片秒升序、不重叠。每段至少查看一帧。字幕 cues.at 必须是实际抽取的原片秒，数字还需看前后样本，不能提前断言。summary 写保留和删减理由。frame 为原图百分比，box 裁掉无关边栏，split 是工作区与对话的分界 x，竖屏将同一帧上下排列。coverAt 是成片秒。',
+      '把看过画面的粗剪或重剪保存为新版本，自动保留旧版和锁定段。只提交未锁定的区间，按原片秒升序、不重叠。每段至少查看一帧。字幕 cues.at 必须是实际抽取的原片秒，数字还需看前后样本，不能提前断言。先用 video_record_readings 登记关键数值，字幕必须逐项覆盖原词和数值。每条字幕从证据时刻到下一条或段尾至少 1.5 秒且每秒不超过 7 个汉字。读不完就延长片段或精简字幕。summary 写保留和删减理由。frame 为原图百分比，box 裁掉无关边栏，split 是工作区与对话的分界 x，竖屏将同一帧上下排列。coverAt 是成片秒。',
     annotations: { ...read, readOnlyHint: false },
     inputSchema: {
       type: 'object',
@@ -143,7 +173,12 @@ function interactions(project: MediaProject) {
   )
 }
 
-export function applyCut(project: MediaProject, raw: unknown, seen: Set<number>): MediaProject {
+export function applyCut(
+  project: MediaProject,
+  raw: unknown,
+  seen: Set<number>,
+  readings: VideoReading[] = [],
+): MediaProject {
   const cut = cutSchema.parse(raw)
   const video = project.video
   const source = project.assets?.find((a) => a.path === project.source.path)
@@ -200,6 +235,33 @@ export function applyCut(project: MediaProject, raw: unknown, seen: Set<number>)
       throw Error('与锁定片段重叠，请避开 ' + prev.clip!.start + ' 秒')
     total += shot.durationSeconds
   }
+  const problems = scenes.flatMap((s) =>
+    shortCues(s.clip!.start, s.durationSeconds, s.clip!.cues ?? []),
+  )
+  const required = [...(video.readings ?? [])]
+  for (const r of readings)
+    if (!required.some((o) => o.label === r.label && o.value === r.value && o.at === r.at))
+      required.push(r)
+  const missing = required.filter(
+    (r) => !scenes.some((s) => s.clip!.cues?.some((c) => c.at === r.at && coversReading(c, r))),
+  )
+  if (problems.length || missing.length)
+    throw Error(
+      [
+        ...missing.map(
+          (r) => '补回 ' + r.at + ' 秒的「' + r.label + '」和 ' + r.value + '，使用相同原片秒',
+        ),
+        ...problems.map(
+          (c) =>
+            c.at +
+            ' 秒字幕至少需 ' +
+            c.minimum +
+            ' 秒，请精简文字或将下一条和段尾放到 ' +
+            c.end +
+            ' 秒或之后',
+        ),
+      ].join('。'),
+    )
   const omitted = interactions(project).filter(
     ({ at }) => !scenes.some((s) => at >= s.clip!.start && at < s.clip!.start + s.durationSeconds),
   )
@@ -230,6 +292,7 @@ export function applyCut(project: MediaProject, raw: unknown, seen: Set<number>)
     video: {
       ...video,
       stage: 'edit',
+      readings: required,
       selectedScene: 0,
       summary: omitted.length
         ? cut.summary.slice(0, 880) + '\n舍弃操作说明：' + cut.omitReason
@@ -241,7 +304,10 @@ export function applyCut(project: MediaProject, raw: unknown, seen: Set<number>)
 }
 
 export class RecordingTools {
-  private readonly evidence = new Map<string, { seen: Set<number>; reviewTimes?: number[] }>()
+  private readonly evidence = new Map<
+    string,
+    { seen: Set<number>; reviewTimes?: number[]; readings?: VideoReading[]; details: Set<number> }
+  >()
   constructor(
     private projects: MediaProjectService,
     private files: FileService,
@@ -284,17 +350,45 @@ export class RecordingTools {
       info.ino,
       info.mtimeMs,
     ])
-    const evidence = this.evidence.get(key) ?? { seen: new Set<number>(), reviewTimes: undefined }
+    const evidence = this.evidence.get(key) ?? {
+      seen: new Set<number>(),
+      details: new Set<number>(),
+      reviewTimes: undefined,
+      readings: undefined,
+    }
     const { seen } = evidence
     const remember = () => {
       this.evidence.set(key, evidence)
       if (this.evidence.size > 64) this.evidence.delete(this.evidence.keys().next().value!)
     }
     const seconds = p.video.sourceSeconds
+    if (tool === 'video_record_readings') {
+      const data = base
+        .extend({
+          readings: z.array(readingSchema).max(40),
+          reason: z.string().trim().min(1).max(300).optional(),
+        })
+        .strict()
+        .parse(args)
+      if (!evidence.reviewTimes) throw Error('请先用 video_analyze_recording 分析全片')
+      if (!data.readings.length && !data.reason) throw Error('未找到关键数字时请说明具体核查结果')
+      if (!evidence.details.size)
+        throw Error('请用 video_extract_frames 带 box 放大统计区或状态栏核对')
+      const unseen = data.readings.filter((r) => !seen.has(r.at))
+      if (unseen.length) throw Error('请先抽帧核对：' + unseen.map((r) => r.at).join('、'))
+      evidence.readings = data.readings
+      remember()
+      return {
+        readings: data.readings,
+        note: '已登记，请以每项原片秒为字幕起点，含 label 和 value，数字前后各 3 秒内另需一帧。每条留足阅读时间。',
+      }
+    }
     if (tool === 'video_propose_cut') {
       if (context.ownerDeskFiles) throw Error('请在视频工程的项目对话中提交剪辑')
       await this.files.assertWritableTarget(descriptor)
-      const next = applyCut(p, args, seen)
+      if (!evidence.readings && !p.video.readings)
+        throw Error('请先调用 video_record_readings 登记关键数字')
+      const next = applyCut(p, args, seen, evidence.readings)
       if (evidence.reviewTimes) next.video!.reviewTimes = evidence.reviewTimes
       const saved = await this.projects.save({
         workspacePath: root,
@@ -321,7 +415,12 @@ export class RecordingTools {
         box: box ?? p.video.frame?.box ?? fullFrame.box,
         mask: p.video.frame?.mask,
       })
-      if (seen.size > 1000) seen.clear()
+      if (seen.size > 1000) {
+        seen.clear()
+        evidence.details.clear()
+      }
+      if (box && (box.bottom - box.top < 45 || box.right - box.left < 45))
+        times.forEach((t) => evidence.details.add(t))
       times.forEach((t) => seen.add(t))
       remember()
       return { screenshot }
@@ -343,6 +442,13 @@ export class RecordingTools {
       ...scan,
       markers,
       previousSummary: p.video.summary,
+      readingsToKeep: p.video.readings,
+      suggestedReadoutBox: {
+        left: scan.suggestedFrame?.box.left ?? 0,
+        right: scan.suggestedFrame?.split ?? 85,
+        top: 91,
+        bottom: 99,
+      },
       interactionsToKeep: interactions(p),
       clips: p.scenes.map((s) => ({
         start: s.clip?.start,
@@ -351,7 +457,7 @@ export class RecordingTools {
         reason: s.clip?.reason,
         cues: s.clip?.cues?.map((c) => [c.at, c.text]),
       })),
-      note: '候选窗口未写入工程。review 表示大范围变化，请检查切屏和隐私。按画面决定取舍，用 video_extract_frames 核实后调用 video_propose_cut。',
+      note: '先按 readoutTimes 分批用 video_extract_frames 带 suggestedReadoutBox 放大状态栏，再看全景、局部结果和数字前后样本，登记 video_record_readings。重剪按 readingsToKeep 复用，必须保留已登记的时间、数字和名称。review 表示大范围变化，请检查切屏和隐私。按画面决定取舍，用 video_extract_frames 核实后调用 video_propose_cut。',
     }
   }
 }

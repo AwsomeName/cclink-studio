@@ -1,6 +1,6 @@
 # CCLink Studio 文档索引
 
-> 当前事实源。最后更新：2026-12-21。
+> 当前事实源。最后更新：2026-12-22。
 
 ## 先读这些
 
@@ -19,6 +19,7 @@
   验收动作；问题证据保留，优先级和施工顺序已由独立审查修订版取代。
 - `docs/decisions/`：架构原则例外和重大取舍的 ADR。
 - `docs/development.md`：当前开发事实源。
+- [免费资源库与选型速查](research/free-resources/README.md) · [云服务器、域名和开发设施](research/free-resources/cloud.md) · [AI 免费额度和使用政策](research/free-resources/ai.md)。按周期、资格、超额费用和数据使用规则查询，附官方来源和用量算例。
 - `docs/project-memo.md`：尚未进入正式方案或计划的候选想法备忘录，不作为当前实现事实源。
 - `docs/research/geo-studio-2026-11-05/README.md`：桌面 Studio GEO 方向的源码/验收核对、国内平台技术调研与最小实验提案；附问题集和公开入口核查，尚未批准架构、开发或对外发布，不代表 GEO 效果已验证。
 - `docs/features/ai-chip-workbench.md`：独立 AI 芯片产品域的当前设计事实源；定义首版忆阻器模拟闭环、对象模型、核心页面、HTS 导入、AI 边界与阶段路线，尚未实现。
@@ -174,6 +175,7 @@
 
 ### 项目、个人与公司
 
+- [云服务管理 · Cloudflare 产品逻辑](design/cloud-services-2026-12-22/README.md) · [首次使用](design/cloud-services-2026-12-22/index.html#clean) · [设置连接](design/cloud-services-2026-12-22/index.html#settings) · [项目内添加服务](design/cloud-services-2026-12-22/index.html#add)。第二版提案，待确认，尚未接入真实服务。
 - [项目首页产品逻辑](features/project-home-product-logic.md)：已实现（v0.2.78）。[项目首页重设计](features/project-home-redesign.md) 是另一份未实现的提案，两者取舍待定。
 - [多 Mac 同步提案（我的空间、账号偏好、远程打开）](design/mac-sync-2026-12-18/README.md) · [双机交互原型](design/mac-sync-2026-12-18/index.html)：待确认，尚未接入应用或业务云。
 - [直接添加 CCLink 主机](design/cclink-host-pairing/README.md) · [双机配对原型](design/cclink-host-pairing/index.html)（已接入 Studio 源码，待双机实测）。

@@ -60,6 +60,42 @@ export function frameRegions(f: VideoFrame, portrait: boolean) {
   ]
 }
 
+export const readingSchema = z
+  .object({
+    at: z.number().finite().min(0).max(86400),
+    label: z.string().trim().min(1).max(32),
+    value: z
+      .string()
+      .trim()
+      .regex(/^-?\d{1,15}(?:\.\d+)?$/),
+  })
+  .strict()
+export type VideoReading = z.infer<typeof readingSchema>
+
+// Time is measured from the evidence frame, never from the preceding cut.
+export function readingSeconds(text: string) {
+  const weight = Array.from(text.replace(/\s/g, '')).reduce(
+    (n, c) => n + (/[\x00-\x7f]/.test(c) ? 0.6 : 1),
+    0,
+  )
+  return Math.max(1.5, Math.ceil((weight * 10) / 7) / 10)
+}
+export function shortCues(start: number, duration: number, cues: VideoCue[]) {
+  return cues.flatMap((cue, i) => {
+    const end = cues[i + 1]?.at ?? start + duration
+    const minimum = readingSeconds(cue.text)
+    return end - cue.at + 1e-6 < minimum
+      ? [{ at: cue.at, minimum, end: Math.ceil((cue.at + minimum - 1e-6) * 10) / 10 }]
+      : []
+  })
+}
+export function coversReading(cue: VideoCue, reading: VideoReading) {
+  return (
+    cue.text.includes(reading.label) &&
+    (cue.text.match(/-?\d+(?:\.\d+)?/g) ?? []).some((v) => v === reading.value)
+  )
+}
+
 export const videoSettingsSchema = z
   .object({
     kind: z.enum(['footage', 'outline']),
@@ -68,6 +104,7 @@ export const videoSettingsSchema = z
     frame: frameSchema.optional(),
     ambient: z.boolean().optional(),
     summary: z.string().max(1200).optional(),
+    readings: z.array(readingSchema).max(40).optional(),
     reviewTimes: z.array(z.number().finite().min(0).max(86400)).max(48).optional(),
     sourceSeconds: z.number().min(0.1).max(86400).optional(),
     coverAt: z.number().min(0).max(86400).optional(),

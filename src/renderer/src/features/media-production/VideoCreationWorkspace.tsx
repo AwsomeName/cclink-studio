@@ -20,13 +20,7 @@ function withNarration(project: MediaProject): MediaProject & { narration: Narra
   }
 }
 
-export function VideoCreationWorkspace({
-  tab,
-  onLegacy,
-}: {
-  tab: Tab
-  onLegacy: () => void
-}): React.ReactElement {
+export function VideoCreationWorkspace({ tab }: { tab: Tab }): React.ReactElement {
   const workspacePath = tab.workspaceRef?.kind === 'local' ? tab.workspaceRef.path : null
   const projectId = tab.mediaProject?.projectId
   const [directory, setDirectory] = useState<string | null>(null)
@@ -280,6 +274,7 @@ export function VideoCreationWorkspace({
         error={error ?? projectionWarning}
         save={save}
         voiceover={voiceover}
+        mutate={(recipe) => mutate((prev) => ({ ...recipe(prev), narration: prev.narration }))}
         update={(next, commit = true) => {
           if (lock.current) return
           mutate((prev) => ({ ...prev, ...next, narration: prev.narration }))
@@ -288,32 +283,40 @@ export function VideoCreationWorkspace({
       />
     )
   const script = draft.narration
-  const enterEditor = async () => {
-    if (!draft || lock.current || !script.segments.every((s) => s.text.trim())) return
+  const enterEditor = async (existing = false) => {
+    if (!draft || lock.current || (!existing && !script.segments.every((s) => s.text.trim())))
+      return
     lock.current = true
     setBusy(true)
     try {
-      const scenes = script.segments.map(({ id, text }, order) => {
-        const old = draft.scenes[order]
-        return {
-          id,
-          order,
-          durationSeconds: Math.max(1, Math.ceil(text.length / 4)),
-          clip: { start: 0, focus: 0.5, locked: false },
-          narration: text,
-          subtitle: text.slice(0, 1000),
-          visualDescription: old?.visualDescription || text,
-          searchTerms: old?.searchTerms ?? [],
-          generationPrompt: old?.generationPrompt ?? '',
-          materialKind: old?.materialKind ?? ('unassigned' as const),
-          assetId: old?.assetId ?? null,
-        }
-      })
+      const scenes = existing
+        ? draft.scenes.map((s) => ({
+            ...s,
+            clip: s.clip ?? { start: 0, focus: 0.5, locked: false },
+          }))
+        : script.segments.map(({ id, text }, order) => {
+            const old = draft.scenes[order]
+            return {
+              id,
+              order,
+              durationSeconds: Math.max(1, Math.ceil(text.length / 4)),
+              clip: { start: 0, focus: 0.5, locked: false },
+              narration: text,
+              subtitle: text.slice(0, 1000),
+              visualDescription: old?.visualDescription || text,
+              searchTerms: old?.searchTerms ?? [],
+              generationPrompt: old?.generationPrompt ?? '',
+              materialKind: old?.materialKind ?? ('unassigned' as const),
+              assetId: old?.assetId ?? null,
+            }
+          })
       const platform = draft.brief.platform
       await persist({
         ...draft,
         scenes,
-        versions: [{ label: '原稿分镜', scenes: draft.scenes }],
+        versions: [...(draft.versions ?? []), { label: '原稿分镜', scenes: draft.scenes }].slice(
+          -20,
+        ),
         brief: {
           ...draft.brief,
           aspectRatio: platform === 'bilibili' || platform === 'web' ? '16:9' : '9:16',
@@ -361,13 +364,15 @@ export function VideoCreationWorkspace({
         </div>
         <div className="vc-actions">
           <span role="status">{busy ? '处理中…' : dirty ? '未保存' : '已保存'}</span>
-          <button
-            disabled={disabled || dirty}
-            onClick={onLegacy}
-            title="保留原有素材和导出能力；与新版口播独立"
-          >
-            旧版工作台
-          </button>
+          {draft.assets?.length || draft.revision > 1 ? (
+            <button
+              disabled={disabled || dirty}
+              onClick={() => void enterEditor(true)}
+              title="沿用工程中已保存的分镜、时长、声音和素材"
+            >
+              沿用已有分镜
+            </button>
+          ) : null}
           <button className="vc-primary" disabled={disabled || !dirty} onClick={() => void save()}>
             保存口播
           </button>

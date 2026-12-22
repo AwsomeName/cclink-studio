@@ -1,0 +1,1492 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>视频创作 · Studio 交互原型</title>
+  <script>
+    const cuts = {
+      short: {
+        durationFrames: 1800,
+        coverFrame: 1560,
+        segments: [
+          [150, 255, 0, 105],
+          [795, 900, 105, 210],
+          [1026, 1176, 210, 360],
+          [1260, 1350, 360, 450],
+          [2481, 2586, 450, 555],
+          [4155, 4275, 555, 675],
+          [4719, 4884, 675, 840],
+          [5388, 5508, 840, 960],
+          [5700, 5790, 960, 1050],
+          [5835, 5940, 1050, 1155],
+          [6141, 6231, 1155, 1245],
+          [6330, 6540, 1245, 1455],
+          [6630, 6795, 1455, 1620],
+          [6975, 7155, 1620, 1800],
+        ],
+        captions: [
+          [0, '在 Studio 里，看 AI 重画蓝牙戒指电路板'],
+          [105, '板框画好了，我回了句“继续”'],
+          [210, '注意板框下方的 70 个元件'],
+          [273, 'AI 把它们摆回了板框，改动标成橙色'],
+          [375, '白线标出还没接通的地方'],
+          [450, 'AI 每次改完，我都能选择保留或撤销'],
+          [555, '三种方案里，我选了恢复原厂走线'],
+          [675, 'AI 读取 Gerber 文件，写入走线和过孔'],
+          [750, '绿色高亮的区域就是这次的改动'],
+          [867, '飞线从 168 条降到了 57 条'],
+          [960, 'AI 提醒我核对麦克风的引脚编号'],
+          [1050, '放大板图，看看恢复的走线'],
+          [1155, '我在 Studio 里打开芯片手册'],
+          [1245, '翻到第 8 页，把引脚图发给 AI'],
+          [1362, 'AI 对照图片，重新核对焊盘编号'],
+          [1488, '红色是顶层走线，蓝色是底层走线'],
+          [1620, '改完麦克风封装，再看检查结果'],
+          [1707, '还剩 39 条未连接，6 处短路待核对'],
+        ],
+      },
+      long: {
+        durationFrames: 4800,
+        coverFrame: 4320,
+        segments: [
+          [0, 360, 0, 360],
+          [780, 1410, 360, 990],
+          [1980, 2190, 990, 1200],
+          [2280, 2760, 1200, 1680],
+          [3495, 3600, 1680, 1785],
+          [3735, 3870, 1785, 1920],
+          [4170, 4560, 1920, 2310],
+          [4650, 5010, 2310, 2670],
+          [5040, 5250, 2670, 2880],
+          [5310, 7230, 2880, 4800],
+        ],
+        captions: [
+          [0, '在 Studio 里，看 AI 重画蓝牙戒指的电路板'],
+          [120, '我先让 AI 按原厂文件画出板框'],
+          [210, '看板框左上角，多出了一截窄板'],
+          [360, '我回了句“继续”，让 AI 摆放元件'],
+          [510, '看板框下方，70 个元件都在这里'],
+          [660, '元件按坐标落进了板框'],
+          [765, 'Studio 用橙色标出 AI 改过的地方'],
+          [882, '剩下的白线，标出了还没接通的地方'],
+          [990, 'AI 发现排线座的方向可能反了'],
+          [1140, '先对照原厂焊盘，复核元件的位置'],
+          [1305, '我可以保留 AI 的改动，也可以撤销'],
+          [1440, '这轮调整后，AI 又检查了一次'],
+          [1560, '元件就位，还有 168 条连接要处理'],
+          [1680, '我让 AI 继续布线'],
+          [1812, 'AI 给出了三种布线方案'],
+          [1920, '我选了第一种，恢复原厂走线'],
+          [2070, 'AI 开始读原厂的 Gerber 文件'],
+          [2190, '我截下板上的红叉，准备问 AI'],
+          [2313, 'AI 正在把走线和过孔写进 PCB'],
+          [2448, '板图变绿了，新增的走线正在这里预览'],
+          [2580, '看图层列表，飞线数量在不断变化'],
+          [2730, 'AI 在为走线和过孔匹配网络'],
+          [2880, '截图已经放好，等 AI 处理完这一轮'],
+          [3000, '飞线降到了 57 条，我把截图发给 AI'],
+          [3153, '这次导入了 710 段走线和 244 个过孔'],
+          [3312, 'AI 发现麦克风的引脚编号可能有误'],
+          [3450, '放大板图，看看刚才恢复的走线'],
+          [3600, '接下来要核对麦克风的引脚图'],
+          [3726, '我在 Studio 里打开芯片手册'],
+          [3888, '翻到第 8 页，把引脚图发给 AI'],
+          [4020, 'AI 对照图片，重新检查焊盘编号'],
+          [4164, '这次改动也能在板图上直接预览'],
+          [4239, '红色是顶层走线，蓝色是底层走线'],
+          [4404, 'AI 修改麦克风封装，再检查连接'],
+          [4560, '未连接项降到了 39 条'],
+          [4689, '还有 6 处短路提示，留待逐一核对'],
+        ],
+      },
+    }
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      font:
+        13px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      color: #202935;
+      background: #f5f6f8;
+      --line: #dee3e9;
+      --teal: #007966;
+      --mint: #e4f4ef;
+      --soft: #657082;
+    }
+    button,
+    select,
+    input,
+    textarea {
+      color: inherit;
+      font: inherit;
+    }
+    button,
+    select,
+    .button {
+      border: 1px solid #d7dce3;
+      background: white;
+      padding: 6px 11px;
+      border-radius: 7px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button:hover,
+    select:hover,
+    .button:hover {
+      background: #eef1f4;
+      border-color: #bac5cf;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    button.primary {
+      background: #007663;
+      color: white;
+      border-color: transparent;
+      font-weight: 550;
+    }
+    button.primary:hover {
+      background: #005c50;
+    }
+    button.on {
+      color: #006756;
+      background: var(--mint);
+      border-color: #a8dace;
+    }
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h3 {
+      font-size: 14px;
+    }
+    small,
+    .muted {
+      font-size: 12px;
+      color: var(--soft);
+    }
+    header,
+    .row,
+    .controls,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .sp {
+      flex: 1;
+    }
+    header {
+      height: 58px;
+      background: white;
+      border-bottom: 1px solid var(--line);
+      padding: 0 18px;
+      gap: 14px;
+    }
+    header b {
+      font-size: 14px;
+    }
+    .logo {
+      background: var(--teal);
+      color: white;
+      border-radius: 7px;
+      padding: 3px 8px;
+      font-weight: 750;
+      font-size: 16px;
+    }
+    .tag {
+      background: #f0f2f6;
+      border-radius: 5px;
+      font-size: 11px;
+      padding: 2px 6px;
+      color: #526176;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: clamp(214px, 18vw, 290px) 1fr clamp(278px, 22vw, 360px);
+      min-height: 500px;
+      height: calc(100vh - 255px);
+    }
+    aside {
+      background: white;
+      overflow: auto;
+      padding: 18px 16px;
+      border-right: 1px solid var(--line);
+    }
+    aside:last-child {
+      border-left: 1px solid var(--line);
+      border-right: 0;
+    }
+    #events {
+      margin: 14px -6px;
+    }
+    .event {
+      width: 100%;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 9px;
+      margin-bottom: 3px;
+      border: 1px solid transparent;
+      white-space: normal;
+    }
+    .event small {
+      display: block;
+      margin-top: 4px;
+    }
+    .event i {
+      display: grid;
+      place-items: center;
+      font:
+        12px ui-monospace,
+        monospace;
+      color: #6a788b;
+      background: #eef1f5;
+      width: 28px;
+      height: 32px;
+      border-radius: 5px;
+      flex-shrink: 0;
+    }
+    .event.on i {
+      color: white;
+      background: var(--teal);
+    }
+    .event em {
+      margin-left: auto;
+      font-size: 11px;
+      color: #14816b;
+      font-style: normal;
+    }
+    .line {
+      height: 1px;
+      background: var(--line);
+      margin: 17px 0;
+    }
+    .goal {
+      font-size: 13px;
+      line-height: 1.85;
+      margin: 7px 0;
+      color: #485569;
+    }
+    main {
+      min-height: 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 12px 18px 0;
+      gap: 12px;
+    }
+    .switch {
+      display: flex;
+      background: #e8ebf0;
+      border-radius: 7px;
+      padding: 3px;
+      gap: 2px;
+    }
+    .switch button {
+      border: 0;
+      background: none;
+      padding: 4px 11px;
+      font-size: 12px;
+      color: #667386;
+      border-radius: 5px;
+    }
+    .switch button.on {
+      background: white;
+      color: #163c38;
+      box-shadow: 0 1px 4px #071f3417;
+      font-weight: 600;
+    }
+    .screen {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 9px;
+      overflow: hidden;
+      background: #202634;
+      position: relative;
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+      cursor: pointer;
+    }
+    .controls {
+      justify-content: center;
+      position: relative;
+    }
+    .controls button {
+      padding: 4px 12px;
+    }
+    .time {
+      font:
+        12px ui-monospace,
+        monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .controls .time {
+      position: absolute;
+      left: 0;
+    }
+    .controls small {
+      position: absolute;
+      right: 0;
+    }
+    .note {
+      text-align: center;
+      color: #6b7481;
+      font-size: 12px;
+      padding-bottom: 12px;
+    }
+    .review {
+      background: #fff5e3;
+      border: 1px solid #f1dcad;
+      border-radius: 8px;
+      padding: 11px;
+      color: #835018;
+      margin: 12px 0;
+    }
+    .review.good {
+      background: #e6f6ef;
+      color: var(--teal);
+      border-color: #c2e6d6;
+    }
+    .review button {
+      display: block;
+      margin-top: 9px;
+      font-size: 12px;
+    }
+    .full {
+      width: 100%;
+    }
+    textarea {
+      width: 100%;
+      margin-top: 8px;
+      border: 1px solid #cdd5df;
+      border-radius: 6px;
+      resize: vertical;
+      padding: 9px;
+      display: block;
+      background: #fbfcfd;
+    }
+    #edit p {
+      margin: 7px 0;
+    }
+    #edit .row button {
+      flex: 1;
+    }
+    #edit small {
+      display: block;
+      margin: 6px 0;
+    }
+    .chip {
+      display: inline-block;
+      color: #007863;
+      font-weight: 600;
+      background: #ecf7f3;
+      padding: 2px 7px;
+      border-radius: 5px;
+      font-size: 12px;
+    }
+    .tabbar {
+      display: flex;
+      gap: 16px;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 14px;
+    }
+    .tabbar button {
+      padding: 0 0 9px;
+      border: 0;
+      background: none;
+      border-radius: 0;
+      color: #6a7482;
+    }
+    .tabbar button.on {
+      color: var(--teal);
+      border-bottom: 2px solid var(--teal);
+      font-weight: 600;
+    }
+    .timeline {
+      background: white;
+      border-top: 1px solid var(--line);
+      height: 167px;
+      padding: 11px 18px;
+      user-select: none;
+    }
+    .tracks {
+      position: relative;
+      margin: 9px 6px 0 54px;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .track {
+      height: 42px;
+      display: flex;
+      gap: 0;
+      position: relative;
+    }
+    .track:before {
+      content: attr(data-name);
+      position: absolute;
+      left: -54px;
+      color: #707c8b;
+      top: 50%;
+      transform: translateY(-50%);
+      font-size: 12px;
+    }
+    .clip {
+      overflow: hidden;
+      white-space: nowrap;
+      padding: 0 7px;
+      line-height: 40px;
+      background: #d9e4ee;
+      border: 1px solid white;
+      border-radius: 5px;
+      color: #37546e;
+      font-size: 12px;
+    }
+    .clip:nth-child(even) {
+      background: #cbdbe9;
+    }
+    .clip.active {
+      background: #137e70;
+      color: white;
+    }
+    .sub {
+      height: 30px;
+    }
+    .sub .clip {
+      background: #efeafa;
+      color: #655387;
+      line-height: 28px;
+    }
+    .sub .warn {
+      background: #ffebc7;
+      color: #8c5516;
+    }
+    .ruler {
+      height: 22px;
+      display: flex;
+      justify-content: space-between;
+      font:
+        11px ui-monospace,
+        monospace;
+      color: #6e7c8f;
+    }
+    .ruler span:before {
+      display: inline-block;
+      content: '';
+      border-left: 1px solid #b2bbc7;
+      height: 6px;
+      margin-right: 4px;
+    }
+    #head {
+      position: absolute;
+      height: 100%;
+      width: 2px;
+      top: 0;
+      background: #e25031;
+      pointer-events: none;
+    }
+    #head:before {
+      content: '';
+      position: absolute;
+      top: -2px;
+      left: -4px;
+      width: 10px;
+      height: 10px;
+      background: #e25031;
+      clip-path: polygon(0 0, 100% 0, 100% 65%, 50% 100%, 0 65%);
+    }
+    footer {
+      padding: 0 18px;
+      height: 30px;
+      color: #637083;
+      font-size: 12px;
+      border-top: 1px solid var(--line);
+    }
+    dialog {
+      width: min(540px, 94vw);
+      border: none;
+      border-radius: 14px;
+      padding: 24px;
+      box-shadow: 0 22px 80px #12233440;
+    }
+    dialog::backdrop {
+      background: #0b1b30a6;
+    }
+    dialog p {
+      margin: 12px 0;
+      color: #455163;
+    }
+    dialog button {
+      margin: 4px 0;
+    }
+    dialog h2 {
+      font-size: 18px;
+    }
+    dialog label {
+      display: block;
+      margin: 8px 0;
+    }
+    input[type='range'] {
+      width: 100%;
+      accent-color: var(--teal);
+    }
+    input {
+      accent-color: var(--teal);
+    }
+    #toast {
+      position: fixed;
+      bottom: 42px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #172735;
+      color: white;
+      padding: 9px 16px;
+      border-radius: 7px;
+      z-index: 3;
+      max-width: 90%;
+    }
+    @media (max-width: 1100px) {
+      .layout {
+        grid-template-columns: 185px 1fr 252px;
+      }
+      aside {
+        padding: 12px 10px;
+      }
+      .controls small,
+      .optional {
+        display: none;
+      }
+      .controls {
+        justify-content: flex-end;
+      }
+      main {
+        padding: 10px 10px 0;
+      }
+      .switch button {
+        padding: 4px 7px;
+      }
+      .event {
+        gap: 6px;
+        padding: 9px 4px;
+      }
+    }
+    @media (max-width: 850px) {
+      .layout {
+        display: flex;
+        flex-direction: column;
+        height: auto;
+      }
+      main {
+        order: -1;
+        height: 65vh;
+        min-height: 410px;
+      }
+      aside {
+        overflow: visible;
+      }
+      #events {
+        display: flex;
+        overflow: auto;
+      }
+      .event {
+        min-width: 180px;
+      }
+      .goal,
+      aside:first-child .line,
+      header .muted,
+      header .tag,
+      footer span:first-child,
+      .timeline .muted {
+        display: none;
+      }
+      header {
+        flex-wrap: wrap;
+        height: auto;
+        padding: 10px;
+        gap: 6px;
+      }
+      header b {
+        font-size: 12px;
+      }
+      .timeline {
+        height: auto;
+        padding: 8px;
+      }
+      .tracks {
+        margin-left: 38px;
+      }
+      .track:before {
+        left: -38px;
+      }
+      .clip {
+        padding: 0 2px;
+      }
+      .screen {
+        min-height: 250px;
+      }
+      footer {
+        height: auto;
+        flex-wrap: wrap;
+      }
+    }
+  </style>
+  <header>
+    <span class="logo">▷</span><b>视频创作</b><span class="muted">/</span><b>蓝牙戒指 · 画板实录</b
+    ><span class="tag">交互原型</span><span class="sp"></span
+    ><button onclick="start()">＋ 新建</button
+    ><button id="versions" onclick="versions()">版本对比</button
+    ><button class="primary" onclick="deliver()">导出准备 ↗</button>
+  </header>
+  <div class="layout">
+    <aside>
+      <div class="row">
+        <h3>操作片段</h3>
+        <span class="sp"></span><small id="count"></small>
+      </div>
+      <div id="events"></div>
+      <div class="line"></div>
+      <h3>这条片要讲什么</h3>
+      <p class="goal">
+        用连续录屏展示我和 AI 怎样一起画板。保留对话、操作和复核，去掉等待，不再加速。
+      </p>
+      <button class="full" onclick="start()">查看素材与剪辑要求</button>
+    </aside>
+    <main>
+      <div class="row">
+        <div class="switch" id="view"></div>
+        <span class="sp"></span>
+        <div class="switch" id="ratio"></div>
+      </div>
+      <div class="screen">
+        <canvas
+          id="cv"
+          width="1600"
+          height="900"
+          onclick="play()"
+          aria-label="预览当前画幅，点击播放或暂停"
+        ></canvas>
+      </div>
+      <div class="controls">
+        <span class="time" id="time"></span><button title="上一帧" onclick="seek(f - 1)">❮</button
+        ><button class="primary" id="play" onclick="play()">▶ 播放</button
+        ><button title="下一帧" onclick="seek(f + 1)">❯</button><small id="source"></small>
+      </div>
+      <div class="note" id="note"></div>
+    </main>
+    <aside>
+      <div class="tabbar" id="tabs"></div>
+      <div id="edit"></div>
+    </aside>
+  </div>
+  <div class="timeline">
+    <div class="row">
+      <b id="current"></b><span class="tag" id="total"></span
+      ><span class="muted optional">拖动定位 · 空格播放 · ← → 逐帧</span><span class="sp"></span
+      ><button id="undo" onclick="undo()">↶ 撤销</button
+      ><button id="fix" onclick="review()">字幕复查</button>
+    </div>
+    <div class="tracks" id="tracks">
+      <div class="ruler" id="ticks"></div>
+      <div class="track" data-name="画面" id="clips"></div>
+      <div class="track sub" data-name="字幕" id="subs"></div>
+      <div id="head"></div>
+    </div>
+  </div>
+  <footer>
+    <span>本地演示 · 仅本页保留修改</span><span class="sp"></span
+    ><span id="media">使用示意画面 · 未载入原片</span
+    ><label for="file" class="button" style="padding: 1px 8px">载入对应 MP4</label
+    ><input id="file" type="file" accept="video/mp4" hidden />
+  </footer>
+  <dialog id="modal"></dialog>
+  <div id="toast" hidden></div>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      titles = [
+        '画出板框',
+        '继续与元件落板',
+        '复核改动',
+        '选择走线方案',
+        '核对麦克风引脚',
+        '回看走线与检查',
+      ],
+      labels = [
+        '画板框',
+        '发送继续',
+        '元件落板',
+        '查看飞线',
+        '保留或撤销',
+        '选方案',
+        '走线预览',
+        '截屏',
+        '引脚提示',
+        '放大',
+        '打开手册',
+        '发图核对',
+        '双层走线',
+        '检查结果',
+      ],
+      groups = [0, 1, 1, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5],
+      lg = [0, 1, 2, 2, 3, 3, 3, 3, 3, 3],
+      ll = [
+        '画出板框',
+        '继续与落板',
+        '复核方向',
+        '确认改动',
+        '开始布线',
+        '查看方案',
+        '选择方案',
+        '导入走线',
+        '匹配网络',
+        '发图、核对手册与检查',
+      ]
+    let ver = 'short',
+      f = 285,
+      ratio = 0,
+      tab = 0,
+      playing = false,
+      base,
+      mark,
+      loaded = false,
+      locks = new Set([1, 4]),
+      stack = [],
+      accepted = false,
+      offset = 0,
+      mask = false,
+      safe = false,
+      tid
+    const cv = $('cv'),
+      ctx = cv.getContext('2d'),
+      video = document.createElement('video')
+    video.muted = true
+    const data = () => cuts[ver],
+      total = () => data().durationFrames,
+      short = () => ver === 'short',
+      idx = () => data().segments.findIndex((a) => f < a[3]),
+      seg = () => data().segments[idx()],
+      src = () => seg()[0] + f - seg()[2],
+      cap = () => data().captions.findLastIndex((a) => a[0] <= f),
+      group = () => (short() ? groups[idx()] : src() >= 6630 ? 5 : src() >= 5700 ? 4 : lg[idx()]),
+      sec = (n) => (n / 30).toFixed(2),
+      time = (n) =>
+        [Math.floor(n / 1800), Math.floor(n / 30) % 60]
+          .map((x) => String(x).padStart(2, 0))
+          .join(':'),
+      esc = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
+      warning = () => cuts.short.captions[9][0] < cuts.short.segments[7][2] + 30
+    function notify(s) {
+      $('toast').textContent = s
+      $('toast').hidden = false
+      clearTimeout(tid)
+      tid = setTimeout(() => ($('toast').hidden = true), 3400)
+    }
+    function openBox(title, s) {
+      pause()
+      $('modal').innerHTML =
+        '<div class="row"><h2>' +
+        title +
+        '</h2><span class="sp"></span><button onclick="closeBox()">关闭</button></div>' +
+        s
+      $('modal').showModal()
+    }
+    function closeBox() {
+      $('modal').close()
+    }
+    function buttons(id, names, sel, fun) {
+      $(id).innerHTML = names
+        .map(
+          (x, i) =>
+            '<button class="' +
+            (i === sel ? 'on' : '') +
+            '" onclick="' +
+            fun +
+            '(' +
+            i +
+            ')">' +
+            x +
+            '</button>',
+        )
+        .join('')
+    }
+    function changeTab(i) {
+      tab = i
+      panel()
+    }
+    function changeRatio(i) {
+      ratio = i
+      draw()
+      menus()
+    }
+    function changeVer(i) {
+      let n = src()
+      ver = i ? 'short' : 'long'
+      f = 0
+      let a = data().segments.find((s) => s[0] <= n && s[1] > n)
+      if (!a) {
+        a = data().segments.reduce((x, y) => (Math.abs(x[0] - n) <= Math.abs(y[0] - n) ? x : y))
+        notify('该帧未入选，已跳到最近片段开头')
+        n = a[0]
+      }
+      seek(a[2] + n - a[0])
+      render()
+    }
+    function menus() {
+      buttons(
+        'view',
+        ['长版 2:40', '短版 ' + time(cuts.short.durationFrames)],
+        +short(),
+        'changeVer',
+      )
+      buttons('ratio', ['横屏', '竖屏', '原片'], ratio, 'changeRatio')
+      buttons('tabs', ['剪辑助手', '字幕', '取景'], tab, 'changeTab')
+    }
+    function jump(i) {
+      let n = short() ? data().segments[groups.indexOf(i)][2] : [0, 360, 990, 1680, 3270, 4200][i]
+      seek(n)
+    }
+    function render() {
+      menus()
+      $('count').textContent = data().segments.length + ' 个切段'
+      $('events').innerHTML = titles
+        .map((s, i) => {
+          let n = short()
+            ? data().segments[groups.indexOf(i)][2]
+            : [0, 360, 990, 1680, 3270, 4200][i]
+          return (
+            '<button class="event ' +
+            (group() === i ? 'on' : '') +
+            '" onclick="jump(' +
+            i +
+            ')"><i>0' +
+            (i + 1) +
+            '</i><span><b>' +
+            s +
+            '</b><small>' +
+            time(n) +
+            ' · ' +
+            ['工作区', '触发 → 变化', '人工复核', '选择 → 预览', '手册 → 发图', '待解决项'][i] +
+            '</small></span>' +
+            (locks.has(i) ? '<em>锁定</em>' : '') +
+            '</button>'
+          )
+        })
+        .join('')
+      $('current').textContent =
+        (short() ? (accepted ? '已采用短版' : '短版候选') : '完整长版') + ' · ' + time(total())
+      $('total').textContent = data().captions.length + ' 条字幕'
+      $('ticks').innerHTML = Array.from(
+        { length: 9 },
+        (_, i) => '<span>' + time((total() * i) / 8) + '</span>',
+      ).join('')
+      $('clips').innerHTML = data()
+        .segments.map(
+          ([a, b], i) =>
+            '<div class="clip ' +
+            (idx() === i ? 'active' : '') +
+            '" style="width:' +
+            (100 * (b - a)) / total() +
+            '%" title="' +
+            sec(a) +
+            '–' +
+            sec(b) +
+            ' s">' +
+            (short() ? labels : ll)[i] +
+            '</div>',
+        )
+        .join('')
+      $('subs').innerHTML = data()
+        .captions.map(
+          ([n, s], i) =>
+            '<div class="clip ' +
+            (short() && i === 9 && warning() ? 'warn' : '') +
+            '" style="width:' +
+            (100 * ((data().captions[i + 1]?.[0] ?? total()) - n)) / total() +
+            '%">' +
+            esc(s) +
+            '</div>',
+        )
+        .join('')
+      $('undo').disabled = !stack.length
+      $('fix').textContent = warning() ? '⚠ 字幕早了 3 帧' : '✓ 已调整落点'
+      panel()
+      draw()
+    }
+    function panel() {
+      menus()
+      let g = group(),
+        [a, b, c, d] = seg(),
+        [n, s] = data().captions[cap()]
+      let info =
+        '<div class="row"><b>' +
+        titles[g] +
+        '</b><span class="sp"></span><span class="chip">' +
+        (idx() + 1) +
+        ' / ' +
+        data().segments.length +
+        '</span></div><small>原片 ' +
+        sec(a) +
+        ' – ' +
+        sec(b) +
+        ' 秒</small>'
+      $('edit').innerHTML =
+        tab === 0
+          ? info +
+            '<p>' +
+            [
+              '保留空板和对话的位置关系。',
+              '把「继续」、落板前后和白色飞线一起保留。',
+              '让观众看见保留和撤销入口。',
+              '选方案后才显示走线。高亮不代表检查完成。',
+              '保留翻页、发送引脚图和回到板图的顺序。',
+              '保留未连接和短路提示，不暗示已通过。',
+            ][g] +
+            '</p><button class="full" onclick="lock()">' +
+            (locks.has(g) ? '已锁定整组 · 解锁' : '锁定整组动作') +
+            '</button><div class="line"></div><h3>再压缩一下时长</h3><p>' +
+            (short()
+              ? '从长版删去 100.5 秒，补回选方案前 0.5 秒。'
+              : '沿用当前风格和锁定动作，回到原片重选。') +
+            '</p><button class="full primary" onclick="versions()">' +
+            (short() ? '对比长短版' : '试剪到 60 秒') +
+            '</button><small>示例提案 · 使用两份现成剪辑单</small><div class="line"></div><h3>当前切段</h3><p>' +
+            esc(s) +
+            '</p>' +
+            (short()
+              ? '<div class="row"><button onclick="extend(0)">前补 1 秒</button><button onclick="extend(1)">后补 1 秒</button></div><button class="full" style="margin-top:7px" onclick="tighten()">试剪掉本段末尾 1 秒</button>'
+              : '<small>切换短版可以试调切点</small>')
+          : tab === 1
+            ? info +
+              '<textarea id="text" rows="3" maxlength="64" onfocus="pause()">' +
+              esc(s) +
+              '</textarea><small>字幕开始于成片 ' +
+              sec(n) +
+              ' 秒</small><div class="row"><button onclick="editText()">应用字幕</button><button onclick="seek(' +
+              n +
+              ')">回看起点</button></div><div class="review ' +
+              (warning() ? '' : 'good') +
+              '"><b>短版 · 飞线数量</b><p>原字幕对应原片 180.50 秒，复盘记录约 180.60 秒才显示 57。' +
+              (warning() ? '建议延后 3 帧，再看原片。' : '已延后 3 帧，仍需原片核验。') +
+              '</p><button onclick="adjust()">' +
+              (warning() ? '延后 3 帧并回看' : '查看落点') +
+              '</button></div><small>数字依据来自复盘，未做自动识别。</small>'
+            : info +
+              '<p>同一原片帧，上方工作区，下方对话。下移对话框，检查输入区是否露出。</p><button class="full" onclick="changeRatio(1)">看竖屏</button><p>竖屏对话下移　<span id="px">' +
+              offset +
+              '</span> px</p><input aria-label="竖屏对话下移" type="range" min="0" max="72" value="' +
+              offset +
+              '" oninput="offset=+this.value;$(\'px\').textContent=offset;changeRatio(1)"><p><label><input type="checkbox" ' +
+              (safe ? 'checked' : '') +
+              ' onchange="safe=this.checked;changeRatio(1)"> 显示手机遮挡示意</label></p><p><label><input type="checkbox" ' +
+              (mask ? 'checked' : '') +
+              ' onchange="mask=this.checked;draw()"> 遮住对话顶部 · 双画幅</label></p><small>调整作用于整片。原片视图不遮挡，仅供本机核对。</small>'
+    }
+    function lock() {
+      let g = group()
+      pause()
+      locks.has(g) ? locks.delete(g) : locks.add(g)
+      render()
+    }
+    function save() {
+      stack.push([structuredClone(cuts), ver, f, accepted])
+      if (short()) accepted = false
+    }
+    function undo() {
+      if (!stack.length) return
+      pause()
+      let [copy, v, n, k] = stack.pop()
+      Object.assign(cuts, copy)
+      ver = v
+      f = 0
+      accepted = k
+      seek(n)
+      render()
+    }
+    function editText() {
+      let s = $('text').value.trim()
+      if (!s) return
+      save()
+      data().captions[cap()][1] = s
+      render()
+      notify('当前版本字幕已更新')
+    }
+    function extend(after) {
+      let i = idx(),
+        [a, b, c, d] = seg(),
+        ar = data().segments
+      if (after ? b + 30 > (ar[i + 1]?.[0] ?? 7387) : a - 30 < (ar[i - 1]?.[1] ?? 0))
+        return notify('与相邻片段重叠或超出原片')
+      save()
+      pause()
+      ar[i][after ? 1 : 0] += after ? 30 : -30
+      ar[i][3] += 30
+      for (let j = i + 1; j < ar.length; j++) {
+        ar[j][2] += 30
+        ar[j][3] += 30
+      }
+      for (let cap of data().captions) if (cap[0] > 0 && cap[0] >= (after ? d : c)) cap[0] += 30
+      if (data().coverFrame >= (after ? d : c)) data().coverFrame += 30
+      data().durationFrames += 30
+      seek(after ? d : c)
+      render()
+      notify('已补回 1 秒，字幕及封面按原片位置移动')
+    }
+    function review() {
+      ver = 'short'
+      f = 0
+      tab = 1
+      seek(data().captions[9][0])
+      render()
+    }
+    function adjust() {
+      review()
+      if (warning()) {
+        save()
+        data().captions[9][0] += 3
+        review()
+      }
+    }
+    function tighten() {
+      let g = group(),
+        [a, b, c, d] = seg()
+      if (locks.has(g)) return notify('这组已锁定，保留完整操作。解锁后可试剪。')
+      if (b - a < 90) return notify('片段太短，至少留 2 秒观察。')
+      if (
+        data().captions.some(([n]) => n >= d - 30 && n < d) ||
+        (data().coverFrame >= d - 30 && data().coverFrame < d)
+      )
+        return notify('会剪掉字幕起点或封面帧，保留本段。')
+      save()
+      pause()
+      let i = idx(),
+        ar = data().segments
+      ar[i][1] -= 30
+      ar[i][3] -= 30
+      for (let j = i + 1; j < ar.length; j++) {
+        ar[j][2] -= 30
+        ar[j][3] -= 30
+      }
+      for (let cap of data().captions) if (cap[0] >= d) cap[0] -= 30
+      if (data().coverFrame >= d) data().coverFrame -= 30
+      data().durationFrames -= 30
+      f = Math.min(f, d - 31)
+      seek(d - 45)
+      render()
+      notify('已剪掉末尾 1 秒，检查动作是否完整。')
+    }
+    function versions() {
+      let extra = (cuts.short.durationFrames - 1800) / 30
+      openBox(
+        '再短一点，保留关键操作',
+        '<p>沿用连续录屏、短字幕与原速。已锁定的动作组为 ' +
+          ([...locks].map((i) => titles[i]).join('、') || '无') +
+          '。两版都保留这六组的主要动作。</p><div class="review good">长版 160 秒 → 短版 60 秒' +
+          (extra ? ' → 手调后 ' + (60 + extra) + ' 秒' : '') +
+          '<br>原剪辑单减少 100.5 秒，补入 0.5 秒。手调内容留在各自版本。</div><p>主要去掉了方向复查、重复日志和等待。切点回到原片 138.50 秒，提前交代为什么选恢复原厂走线。</p><div class="row"><button onclick="closeBox();changeVer(0)">看长版</button><button class="primary" onclick="closeBox();changeVer(1)">看短版</button><button onclick="closeBox();changeVer(1);accepted=true;render()">采用当前短版</button></div><p>切换尽量保持同一原片帧。使用固定样例，未调用模型，未自动合并手改字幕。</p>',
+      )
+    }
+    function start() {
+      openBox(
+        '视频创作 · 从哪里开始',
+        '<div id="modes" class="switch"></div><div id="intro"></div><div class="line"></div><button class="primary" onclick="closeBox();ver=\'long\';seek(0);render()">打开录屏样例初剪</button> <button onclick="closeBox();$(\'file\').click()">载入案例原片</button><p>仅录屏样例可操作，其余起点展示交互方案。</p>',
+      )
+      mode(0)
+    }
+    function mode(i) {
+      buttons('modes', ['录屏', '口播', '多段素材', '稿件与创意'], i, 'mode')
+      $('intro').innerHTML = [
+        '<p>已录好 · 04:06 · 1920 × 810 · 无音轨</p><b>希望观众看懂什么？</b><p>展示人和 AI 一起画板，保留对话、变化和复核。剪掉等待，横竖都要。</p><span class="chip">演示操作过程</span>　原速 · 不生成旁白',
+        '<p>导入访谈或讲解。先听原声，对照转写删重复、留停顿。删句前试听接缝，锁住不能断开的问答。</p>',
+        '<p>选入实拍、录屏和照片。按想讲的顺序串联，重复机位供替换。缺镜头时保留待补位置。</p>',
+        '<p>写一句要求或选文章。确认主张和口播，在每段补入现有素材、实拍或单独确认生成。缺画面时提示补拍。</p>',
+      ][i]
+    }
+    function deliver() {
+      let n = data().coverFrame
+      openBox(
+        '导出准备 · ' + (short() ? '短版' : '长版'),
+        '<p>当前 ' +
+          sec(total()) +
+          ' 秒 · 封面取自 ' +
+          sec(n) +
+          ' 秒 <button onclick="closeBox();seek(' +
+          n +
+          ')">看封面帧</button></p><label><input type="checkbox" checked> 横屏 16:9　MP4 + JPG</label><label><input type="checkbox" checked> 竖屏 9:16　MP4 + JPG</label><label><input type="checkbox" checked> 独立字幕和三平台配文</label><label><input type="checkbox" checked> 无声版，留给手机选曲</label><div class="review">' +
+          (short() && warning() ? '数字字幕可能提前。' : '数字仍需核对。') +
+          '请检查对话路径、发图动作和手机遮挡。' +
+          (loaded ? '' : '当前仅为示意画面。') +
+          '</div><button onclick="closeBox();changeTab(2);changeRatio(1);safe=true;render()">检查手机取景</button> <button class="primary" onclick="download()">下载当前剪辑单</button><p>可勾选交付内容体验流程。此处只下载 JSON，不渲染、不上传、不发布。</p>',
+      )
+    }
+    function download() {
+      let a = document.createElement('a')
+      a.href = URL.createObjectURL(
+        new Blob(
+          [
+            JSON.stringify(
+              {
+                version: ver,
+                fps: 30,
+                ...data(),
+                locked: [...locks].map((i) => titles[i]),
+                portraitOffset: offset,
+                mask,
+              },
+              null,
+              2,
+            ),
+          ],
+          { type: 'application/json' },
+        ),
+      )
+      a.download = '剪辑单-' + ver + '.json'
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+    }
+    function pause() {
+      playing = false
+      video.pause()
+      $('play').textContent = '▶ 播放'
+    }
+    function seek(n, auto = false) {
+      if (!auto) pause()
+      let last = idx(),
+        was = cap(),
+        g = group()
+      f = Math.max(0, Math.min(total() - 1, Math.round(n)))
+      if (
+        loaded &&
+        (!auto || idx() !== last || Math.abs(video.currentTime - src() / 30) > 0.16) &&
+        !video.seeking
+      )
+        video.currentTime = src() / 30
+      if (last !== idx() || g !== group() || was !== cap() || !auto) render()
+      else draw()
+    }
+    function play() {
+      if (playing) return pause()
+      if (f >= total() - 1) seek(0)
+      playing = true
+      mark = performance.now()
+      base = f
+      $('play').textContent = 'Ⅱ 暂停'
+      if (loaded) video.play().catch(() => {})
+      requestAnimationFrame(loop)
+    }
+    function loop(now) {
+      if (!playing) return
+      let n = base + Math.floor((now - mark) * 0.03)
+      if (n !== f) seek(n, true)
+      if (n >= total() - 1) pause()
+      else requestAnimationFrame(loop)
+    }
+    $('tracks').onpointerdown = (e) => {
+      $('tracks').setPointerCapture(e.pointerId)
+      drag(e)
+    }
+    $('tracks').onpointermove = (e) => {
+      if ($('tracks').hasPointerCapture(e.pointerId)) drag(e)
+    }
+    function drag(e) {
+      let box = $('tracks').getBoundingClientRect()
+      seek(((e.clientX - box.left) / box.width) * total())
+    }
+    document.onkeydown = (e) => {
+      if ($('modal').open || ['TEXTAREA', 'INPUT'].includes(e.target.tagName)) return
+      if ([' ', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        e.preventDefault()
+        e.key === ' ' ? play() : seek(f + (e.key === 'ArrowLeft' ? -1 : 1))
+      }
+    }
+    $('file').onchange = () => {
+      let file = $('file').files[0]
+      if (!file) return
+      pause()
+      loaded = false
+      if (video.src) URL.revokeObjectURL(video.src)
+      $('media').textContent = '检查原片…'
+      video.src = URL.createObjectURL(file)
+    }
+    video.onloadedmetadata = () => {
+      if (
+        video.videoWidth !== 1920 ||
+        video.videoHeight !== 810 ||
+        Math.abs(video.duration - 7387 / 30) > 0.1
+      ) {
+        $('media').textContent = '素材与样例不符 · 使用示意画面'
+        draw()
+        return
+      }
+      loaded = true
+      video.currentTime = src() / 30
+      $('media').textContent = '本地 MP4 · 请核对是否对应原片'
+    }
+    video.onseeked = () => {
+      if (!playing && loaded && Math.abs(video.currentTime - src() / 30) > 0.025)
+        video.currentTime = src() / 30
+      else draw()
+    }
+    video.onerror = () => {
+      loaded = false
+      $('media').textContent = '无法解码 · 使用示意画面'
+      draw()
+    }
+    const board = document.createElement('canvas')
+    board.width = 1920
+    board.height = 810
+    const p = board.getContext('2d')
+    function box(c, x, y, w, h, color) {
+      c.fillStyle = color
+      c.fillRect(x, y, w, h)
+    }
+    function text(c, s, x, y, size, color = '#e6eef8', align = 'left', width = 1800) {
+      c.fillStyle = color
+      c.font = '500 ' + size + 'px -apple-system, sans-serif'
+      c.textAlign = align
+      c.fillText(s, x, y, width)
+    }
+    function path(c, points, color, width) {
+      c.beginPath()
+      points.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)))
+      c.lineWidth = width
+      c.strokeStyle = color
+      c.stroke()
+    }
+    function sketch(t) {
+      box(p, 0, 0, 1920, 810, '#161d28')
+      box(p, 302, 42, 922, 750, '#0b1320')
+      for (let x = 315; x < 1220; x += 22)
+        for (let y = 113; y < 690; y += 22) box(p, x, y, 2, 2, '#2d435a')
+      box(p, 302, 42, 922, 54, '#202c3a')
+      text(p, '◈   戒指主板.kicad_pcb      ×      +', 330, 77, 21)
+      text(p, 'PCB 编辑器', 1070, 77, 19, '#9daec2')
+      let preview = t > 36.2 && t < 42,
+        green = t >= 158 && t < 195,
+        red = t >= 195,
+        accent = preview ? '#ff9f37' : green ? '#3ce499' : '#64becf'
+      p.save()
+      p.translate(762, 372)
+      p.scale(1.07, 1.07)
+      p.beginPath()
+      p.roundRect(-343, -138, 686, 276, 95)
+      p.fillStyle = '#112335'
+      p.fill()
+      p.strokeStyle = accent
+      p.lineWidth = 3
+      p.stroke()
+      for (let x of [-290, 290])
+        for (let y of [-55, 55]) {
+          p.beginPath()
+          p.arc(x, y, 17, 0, 7)
+          p.strokeStyle = '#ceb479'
+          p.lineWidth = 5
+          p.stroke()
+        }
+      let point = (i) => [-237 + 54 * (i % 10) + (i % 3) * 3, -109 + 36 * Math.floor(i / 10)]
+      if (t >= 36.2)
+        for (let i = 0; i < 70; i++) {
+          let [x, y] = point(i),
+            [X, Y] = point((i * 13 + 9) % 70)
+          if (green || red) {
+            let k = i % 2 ? 16 : -15
+            path(
+              p,
+              [
+                [x, y],
+                [x + k, y + k],
+                [X + k, y + k],
+                [X + k, Y + k],
+                [X, Y],
+              ],
+              green ? '#22bb82aa' : i % 2 ? '#ee565eba' : '#3579f7ba',
+              3,
+            )
+          } else if (i % 2)
+            path(
+              p,
+              [
+                [x, y],
+                [X, Y],
+              ],
+              preview ? '#ffbc6966' : '#e1f1ff9a',
+              1.4,
+            )
+        }
+      for (let i = 0; i < 70; i++) {
+        let [x, y] = t >= 36.2 ? point(i) : [-315 + (i % 35) * 18, 208 + Math.floor(i / 35) * 24]
+        let big = i % 11 === 0 && t > 36.2,
+          w = big ? 34 : 14,
+          h = big ? 28 : 10
+        box(p, x - w / 2, y - h / 2, w, h, '#141a20')
+        for (let j = 0; j < (big ? 6 : 1); j++)
+          for (let k of [-1, 1])
+            box(
+              p,
+              x + (k * w) / 2 - 3,
+              y - h / 2 + j * 5,
+              6,
+              big ? 3 : 10,
+              preview ? '#ffad41' : '#ebc56a',
+            )
+        p.strokeStyle = preview ? '#ffa842' : green ? '#52eca4' : '#94b0c9'
+        p.lineWidth = 1.7
+        p.strokeRect(x - w / 2 - 2, y - h / 2 - 2, w + 4, h + 4)
+      }
+      p.restore()
+      if (t >= 204 && t < 216) {
+        box(p, 470, 98, 580, 594, '#eef1f9')
+        text(p, 'MEMS    /    Pin configuration', 500, 168, 30, '#26314c')
+        text(p, t >= 211 ? '08' : '07', 956, 650, 22, '#68778b')
+        for (let i = 0; i < 6; i++) {
+          box(p, 616, 243 + i * 54, 82, 33, '#566785')
+          text(p, ['VDD', 'GND', 'DATA', 'CLK', 'L/R', 'GND'][i], 719, 267 + i * 54, 21, '#26314c')
+        }
+      }
+      box(p, 302, 697, 922, 95, '#1b2838')
+      text(p, '图层     /     检查结果', 332, 732, 19, '#adbccd')
+      text(
+        p,
+        t >= 235
+          ? '39 条未连接     ·     6 处短路待核对'
+          : t >= 180.6
+            ? '飞线   57'
+            : t >= 158
+              ? '正在匹配网络 …'
+              : t > 42
+                ? '飞线   ·   未连接'
+                : '元件   70',
+        332,
+        771,
+        23,
+        t >= 235 ? '#ffb167' : '#efefef',
+      )
+      if (t >= 82 && t < 90) text(p, '保留更改       撤销', 951, 751, 22, '#65dcb4')
+      box(p, 1224, 42, 696, 750, '#1d2735')
+      text(p, '✧   Agent   /   当前会话', 1260, 82, 23)
+      const messages =
+        t < 26
+          ? ['按原厂资料画出板框', '已画出板框，下一步摆放元件。', '等待确认']
+          : t < 138
+            ? [
+                '继续',
+                t >= 36.2 ? '70 个元件已放入板框。' : '正在按坐标摆放元件…',
+                t >= 42 ? '检查未连接项' : t >= 36.2 ? '预览改动   ·   等待复核' : '读取元件位置',
+              ]
+            : t < 190
+              ? [
+                  '恢复原厂走线',
+                  '读取 Gerber，写入走线与过孔。',
+                  t < 157 ? '方案 1    /    3' : '正在核对网络连接',
+                ]
+              : t < 221
+                ? [
+                    '核对麦克风引脚',
+                    '请对照芯片手册检查焊盘编号。',
+                    t >= 211 ? '附件    ·    引脚图' : '查看引脚定义',
+                  ]
+                : [
+                    '再检查一次',
+                    '继续核对封装与连接。',
+                    t >= 235 ? '仍有项目待核对' : '预览双层走线',
+                  ]
+      box(p, 1450, 136, 420, 72, '#28554f')
+      text(p, messages[0], 1480, 182, 26)
+      text(p, '✦    Studio', 1268, 294, 25, '#64d4b3')
+      text(p, messages[1], 1268, 352, 27)
+      box(p, 1268, 405, 590, 93, '#263445')
+      text(p, '◉    ' + messages[2], 1294, 462, 24, accent)
+      box(p, 1268, 640, 600, 120, '#303e50')
+      text(
+        p,
+        t >= 211 && t < 216
+          ? '引脚图.png     ↑'
+          : t >= 26 && t < 28
+            ? '继续'
+            : '给 Agent 发送消息…',
+        1292,
+        694,
+        22,
+        '#b6c6d7',
+      )
+      text(p, '项目文件', 48, 95, 24)
+      for (let i = 0; i < 8; i++)
+        text(p, '▸   素材目录  ' + (i + 1), 48, 168 + i * 50, 21, '#778da7')
+    }
+    function draw() {
+      let n = src(),
+        v = ratio === 1,
+        w = v ? 1080 : 1920,
+        h = v ? 1920 : ratio === 2 ? 810 : 1080
+      if (cv.width !== w || cv.height !== h) {
+        cv.width = w
+        cv.height = h
+      }
+      box(ctx, 0, 0, w, h, '#0b1019')
+      if (!loaded) sketch(n / 30)
+      let img = loaded ? video : board
+      const paint = (...a) => {
+        if (!loaded || video.readyState >= 2) ctx.drawImage(img, ...a)
+      }
+      if (ratio === 2) paint(0, 0)
+      else {
+        if (v) {
+          paint(302, 42, 922, 750, 0, 0, 1080, 878)
+          paint(1224, 42 + offset, 696, 678, 70, 1004, 940, 916)
+        } else {
+          paint(302, 42, 1618, 750, 0, 72, 1920, 890)
+          text(ctx, 'CCLink Studio    /    蓝牙戒指 PCB 复刻', 42, 48, 33)
+          text(ctx, '10×  延时录屏', 1876, 48, 29, '#9ab2c8', 'right')
+        }
+        if (mask) box(ctx, v ? 70 : 1094, v ? 1004 : 72, v ? 940 : 826, v ? 92 : 69, '#080f17')
+        text(
+          ctx,
+          data().captions[cap()]?.[1] || '',
+          w / 2,
+          v ? 959 : 1040,
+          v ? 48 : 52,
+          'white',
+          'center',
+          w - 80,
+        )
+        if (v && safe) {
+          box(ctx, 0, 1660, 1080, 260, '#ff774955')
+          box(ctx, 925, 680, 155, 980, '#ff774944')
+          text(ctx, '手机控件可能遮挡', 70, 1820, 38)
+        }
+      }
+      $('time').textContent =
+        time(f) +
+        '.' +
+        String(Math.floor(((f % 30) * 100) / 30)).padStart(2, '0') +
+        ' / ' +
+        time(total())
+      $('source').textContent = '原片 ' + sec(n) + ' s'
+      $('head').style.left = (100 * f) / total() + '%'
+      $('note').textContent =
+        (loaded ? '本地视频 · 浏览器近似定位' : '示意画面 · 按复盘剪辑单回放') +
+        '　/　原片帧 ' +
+        n +
+        '　·　' +
+        (ratio === 2 ? '未裁切，无字幕' : ratio === 1 ? '上下同帧' : '左右同帧')
+    }
+    render()
+  </script>
+</html>

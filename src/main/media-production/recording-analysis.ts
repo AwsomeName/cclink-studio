@@ -170,6 +170,9 @@ export async function analyzeRecording(
     previous: Buffer | undefined
   let n = 0,
     frame = framing
+  // Retain small, persistent changes to status text even when the main canvas is still.
+  const changes: { at: number; score: number }[] = []
+  let anchor: Buffer | undefined
   const peaks = new Map<string, Event>()
   try {
     for await (const chunk of proc.stdout) {
@@ -180,6 +183,22 @@ export async function analyzeRecording(
         if (!frame) {
           const { left, split } = detectColumns(current)
           frame = { split, box: { left, right: 100, top: 5, bottom: 98 } }
+        }
+        const at = round(n / fps)
+        if (!anchor || n % Math.max(1, Math.round(fps / 2)) === 0) {
+          const x0 = Math.floor((frame.box.left * W) / 100)
+          const x1 = Math.floor(((frame.split ?? frame.box.right) * W) / 100)
+          const bottom = Math.floor((frame.box.bottom * H) / 100)
+          if (anchor) {
+            let score = 0
+            for (let y = Math.max(0, bottom - 6); y < bottom; y++)
+              for (let x = x0; x < x1; x++) {
+                const d = Math.abs(anchor[y * W + x] - current[y * W + x])
+                if (d > 8) score += Math.min(d, 48)
+              }
+            if (score > 0) changes.push({ at, score })
+          }
+          anchor = Buffer.from(current)
         }
         if (previous)
           for (const e of motion(previous, current, round(n / fps), frame)) {
@@ -195,7 +214,16 @@ export async function analyzeRecording(
   } finally {
     if (proc.exitCode === null) proc.kill()
   }
+  const readoutTimes = [round(Math.min(1, seconds / 4)), round(Math.max(0, seconds - 2))]
+  // Sample across the whole recording, then supplement with local peaks.
+  for (let i = 1; i < 8; i++) readoutTimes.push(round((i * seconds) / 8))
+  for (const e of changes.sort((a, b) => b.score - a.score)) {
+    const at = round(e.at + 0.5)
+    if (readoutTimes.length >= 24) break
+    if (at < seconds && readoutTimes.every((t) => Math.abs(t - at) > 2)) readoutTimes.push(at)
+  }
   return {
+    readoutTimes: [...new Set(readoutTimes.filter((t) => t < seconds))].sort((a, b) => a - b),
     fps,
     frames: n,
     suggestedFrame: frame,
@@ -217,8 +245,10 @@ export function cropFilter(box: VideoFrame['box']) {
 }
 export async function extractSheet(exe: string, path: string, times: number[], frame = fullFrame) {
   const args = [...common]
-  const columns = times.length <= 2 ? 1 : 2
-  const width = times.length === 1 ? 1680 : times.length <= 2 ? 1100 : 720
+  const strip = frame.box.bottom - frame.box.top <= 15 && frame.box.right - frame.box.left >= 32
+  const columns = strip || times.length <= 2 ? 1 : 2
+  const width = strip ? 1400 : times.length === 1 ? 1680 : times.length <= 2 ? 1100 : 720
+  const height = strip ? 280 : Math.round(width * 0.65)
   const filters: string[] = []
   const mask = frame.mask
   const hide = mask
@@ -243,11 +273,11 @@ export async function extractSheet(exe: string, path: string, times: number[], f
         ',scale=' +
         width +
         ':' +
-        Math.round(width * 0.65) +
+        height +
         ':force_original_aspect_ratio=decrease,pad=' +
         width +
         ':' +
-        Math.round(width * 0.65) +
+        height +
         ':(ow-iw)/2:(oh-ih)/2,setsar=1[v' +
         i +
         ']',
@@ -255,9 +285,7 @@ export async function extractSheet(exe: string, path: string, times: number[], f
   })
   if (times.length > 1) {
     const layout = times
-      .map(
-        (_, i) => (i % columns) * width + '_' + Math.floor(i / columns) * Math.round(width * 0.65),
-      )
+      .map((_, i) => (i % columns) * width + '_' + Math.floor(i / columns) * height)
       .join('|')
     filters.push(
       times.map((_, i) => '[v' + i + ']').join('') +

@@ -1,0 +1,3367 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CCLink Studio — 全局设置原型</title>
+  <style>
+    :root {
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+      --radius-xs: 4px;
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius-lg: 10px;
+
+      --topbar-h: 48px;
+      --sidebar-w: 224px;
+      --assistant-w: 368px;
+      --transition-fast: 140ms ease;
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg-app: #18181a;
+      --bg-chrome: #1e1e21;
+      --bg-surface: #232327;
+      --bg-surface-hover: #2b2b30;
+      --bg-input: #141416;
+      --bg-elevated: #28282d;
+
+      --border-subtle: #2c2c31;
+      --border-default: #37373e;
+      --border-focus: #3b82f6;
+
+      --text-primary: #e7e7ea;
+      --text-secondary: #a1a1ab;
+      --text-muted: #71717c;
+      --text-on-accent: #ffffff;
+
+      --accent: #3b82f6;
+      --accent-solid: #2563eb;
+      --accent-solid-hover: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.13);
+      --accent-border: rgba(59, 130, 246, 0.38);
+
+      --green: #34d399;
+      --green-soft: rgba(52, 211, 153, 0.12);
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.12);
+      --red: #f87171;
+      --red-soft: rgba(248, 113, 113, 0.12);
+
+      --shadow-drawer: -12px 0 32px rgba(0, 0, 0, 0.45);
+      --shadow-toast: 0 8px 24px rgba(0, 0, 0, 0.48);
+    }
+
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg-app: #ffffff;
+      --bg-chrome: #f6f6f8;
+      --bg-surface: #f4f4f6;
+      --bg-surface-hover: #eaecef;
+      --bg-input: #ffffff;
+      --bg-elevated: #ffffff;
+
+      --border-subtle: #e5e5ea;
+      --border-default: #d2d2db;
+      --border-focus: #2563eb;
+
+      --text-primary: #18181b;
+      --text-secondary: #52525b;
+      --text-muted: #848490;
+      --text-on-accent: #ffffff;
+
+      --accent: #2563eb;
+      --accent-solid: #2563eb;
+      --accent-solid-hover: #1d4ed8;
+      --accent-soft: rgba(37, 99, 235, 0.09);
+      --accent-border: rgba(37, 99, 235, 0.34);
+
+      --green: #059669;
+      --green-soft: rgba(5, 150, 105, 0.1);
+      --amber: #b45309;
+      --amber-soft: rgba(180, 83, 9, 0.1);
+      --red: #dc2626;
+      --red-soft: rgba(220, 38, 38, 0.1);
+
+      --shadow-drawer: -10px 0 28px rgba(15, 23, 42, 0.12);
+      --shadow-toast: 0 8px 24px rgba(15, 23, 42, 0.14);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: var(--bg-app);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, textarea {
+      font: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      background: none;
+      border: none;
+      padding: 0;
+    }
+
+    button:disabled {
+      cursor: not-allowed;
+      opacity: 0.48;
+    }
+
+    .icon {
+      width: 16px;
+      height: 16px;
+      stroke: currentColor;
+      stroke-width: 1.5;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+      flex-shrink: 0;
+    }
+
+    .icon-sm {
+      width: 14px;
+      height: 14px;
+    }
+
+    /* App Shell */
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      width: 100vw;
+      background: var(--bg-app);
+    }
+
+    /* Top Bar */
+    .topbar {
+      height: var(--topbar-h);
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 16px;
+      background: var(--bg-chrome);
+      border-bottom: 1px solid var(--border-subtle);
+      user-select: none;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .mobile-nav-btn {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: var(--radius-sm);
+      color: var(--text-secondary);
+    }
+
+    .mobile-nav-btn:hover {
+      background: var(--bg-surface-hover);
+      color: var(--text-primary);
+    }
+
+    .brand-mark {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: var(--radius-sm);
+      background: var(--accent-soft);
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .topbar-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+    }
+
+    .topbar-divider {
+      width: 1px;
+      height: 14px;
+      background: var(--border-default);
+      flex-shrink: 0;
+    }
+
+    .topbar-scope {
+      font-size: 12px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 12px;
+      border-radius: var(--radius-sm);
+      font-size: 12.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+    }
+
+    .btn-sm {
+      height: 26px;
+      padding: 0 10px;
+      font-size: 12px;
+    }
+
+    .btn-ghost {
+      color: var(--text-secondary);
+      border: 1px solid transparent;
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--bg-surface-hover);
+      color: var(--text-primary);
+    }
+
+    .btn-outline {
+      color: var(--text-primary);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+    }
+
+    .btn-outline:hover:not(:disabled) {
+      background: var(--bg-surface-hover);
+      border-color: var(--text-muted);
+    }
+
+    .btn-primary {
+      background: var(--accent-solid);
+      color: var(--text-on-accent);
+      border: 1px solid transparent;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-solid-hover);
+    }
+
+    .btn-danger-ghost {
+      color: var(--red);
+      border: 1px solid transparent;
+    }
+
+    .btn-danger-ghost:hover:not(:disabled) {
+      background: var(--red-soft);
+    }
+
+    .btn-agent {
+      color: var(--text-primary);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-default);
+    }
+
+    .btn-agent:hover {
+      background: var(--bg-surface-hover);
+    }
+
+    .btn-agent.is-active {
+      color: var(--accent);
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
+
+    /* Main Workspace */
+    .workspace {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* Left Sidebar */
+    .sidebar {
+      width: var(--sidebar-w);
+      flex-shrink: 0;
+      background: var(--bg-chrome);
+      border-right: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      user-select: none;
+    }
+
+    .sidebar-search {
+      padding: 12px 12px 8px;
+    }
+
+    .search-box {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .search-box .search-icon {
+      position: absolute;
+      left: 9px;
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+
+    .search-box input {
+      width: 100%;
+      height: 30px;
+      padding: 0 26px 0 29px;
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      font-size: 12.5px;
+      color: var(--text-primary);
+      outline: none;
+      transition: border-color var(--transition-fast);
+    }
+
+    .search-box input::placeholder {
+      color: var(--text-muted);
+    }
+
+    .search-box input:focus {
+      border-color: var(--border-focus);
+    }
+
+    .search-clear {
+      position: absolute;
+      right: 6px;
+      width: 18px;
+      height: 18px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      border-radius: 3px;
+      color: var(--text-muted);
+    }
+
+    .search-clear.visible {
+      display: inline-flex;
+    }
+
+    .search-clear:hover {
+      background: var(--bg-surface-hover);
+      color: var(--text-primary);
+    }
+
+    .sidebar-nav {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 8px 16px;
+    }
+
+    .nav-group {
+      margin-bottom: 14px;
+    }
+
+    .nav-group-label {
+      padding: 4px 10px 5px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      color: var(--text-muted);
+    }
+
+    .nav-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      height: 31px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      text-align: left;
+      position: relative;
+      transition: background var(--transition-fast), color var(--transition-fast);
+    }
+
+    .nav-item:hover {
+      background: var(--bg-surface-hover);
+      color: var(--text-primary);
+    }
+
+    .nav-item.is-active {
+      background: var(--accent-soft);
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    .nav-item.is-active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 6px;
+      bottom: 6px;
+      width: 2.5px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+
+    .nav-item.is-active .icon {
+      color: var(--accent);
+    }
+
+    .nav-item-label {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .nav-status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--text-muted);
+      flex-shrink: 0;
+    }
+
+    .nav-status-dot.is-on {
+      background: var(--green);
+    }
+
+    .nav-empty {
+      padding: 16px 10px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .sidebar-footer {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* Main Content */
+    .main-pane {
+      flex: 1;
+      min-width: 0;
+      overflow-y: auto;
+      padding: 28px 36px 56px;
+      background: var(--bg-app);
+    }
+
+    .settings-container {
+      width: 100%; min-width: 0;
+      margin: 0 auto;
+    }
+
+    .page-header {
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border-subtle);
+      margin-bottom: 22px;
+    }
+
+    .page-breadcrumb {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+
+    .page-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      line-height: 1.3;
+    }
+
+    .page-desc {
+      margin: 5px 0 0;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    /* Settings Sections (Flat, VS Code / Linear clean rows) */
+    .setting-section {
+      margin-bottom: 24px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .section-hint {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    /* Status Strip */
+    .status-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 14px;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .status-strip-main {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .status-indicator {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .status-indicator.active {
+      background: var(--green);
+      box-shadow: 0 0 0 3px var(--green-soft);
+    }
+
+    .status-indicator.inactive {
+      background: var(--text-muted);
+    }
+
+    .status-primary-text {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .status-sub-text {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-top: 1px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 20px;
+      padding: 0 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1;
+      white-space: nowrap;
+    }
+
+    .pill-green {
+      color: var(--green);
+      background: var(--green-soft);
+    }
+
+    .pill-amber {
+      color: var(--amber);
+      background: var(--amber-soft);
+    }
+
+    .pill-red {
+      color: var(--red);
+      background: var(--red-soft);
+    }
+
+    .pill-blue {
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .pill-neutral {
+      color: var(--text-secondary);
+      background: var(--bg-surface-hover);
+    }
+
+    /* Provider List Selector */
+    .provider-list {
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      background: var(--bg-app);
+    }
+
+    .provider-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+      text-align: left;
+      border-bottom: 1px solid var(--border-subtle);
+      transition: background var(--transition-fast);
+    }
+
+    .provider-row:last-child {
+      border-bottom: none;
+    }
+
+    .provider-row:hover {
+      background: var(--bg-surface);
+    }
+
+    .provider-row.is-selected {
+      background: var(--accent-soft);
+    }
+
+    .radio-dot {
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      border: 1.5px solid var(--border-default);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: border-color var(--transition-fast);
+    }
+
+    .provider-row.is-selected .radio-dot {
+      border-color: var(--accent);
+    }
+
+    .provider-row.is-selected .radio-dot::after {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    .provider-info {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .provider-name-line {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .provider-name {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .provider-tier {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    .provider-desc {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-top: 1px;
+    }
+
+    .provider-badges {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    /* Candidate Config Block */
+    .config-panel {
+      padding-top: 16px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field-label-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .field-label {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .field-security-note {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .key-input-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .input-wrap {
+      position: relative;
+      flex: 1;
+      min-width: 220px;
+      display: flex;
+      align-items: center;
+    }
+
+    .text-input {
+      width: 100%;
+      height: 32px;
+      padding: 0 34px 0 10px;
+      background: var(--bg-input);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-sm);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-primary);
+      outline: none;
+      transition: border-color var(--transition-fast);
+    }
+
+    .text-input:focus {
+      border-color: var(--border-focus);
+    }
+
+    .text-input::placeholder {
+      font-family: var(--font-sans);
+      color: var(--text-muted);
+    }
+
+    .input-eye {
+      position: absolute;
+      right: 6px;
+      width: 22px;
+      height: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: var(--radius-xs);
+      color: var(--text-muted);
+    }
+
+    .input-eye:hover {
+      background: var(--bg-surface-hover);
+      color: var(--text-primary);
+    }
+
+    .key-meta {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 18px;
+    }
+
+    .inline-link {
+      color: var(--accent);
+      font-size: 11.5px;
+    }
+
+    .inline-link:hover {
+      text-decoration: underline;
+    }
+
+    .keyless-note {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .keyless-note .icon {
+      color: var(--green);
+    }
+
+    /* Notice Rows (Data destination & quota) */
+    .notice-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .notice-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      line-height: 1.45;
+    }
+
+    .notice-row .icon {
+      margin-top: 2px;
+      color: var(--text-muted);
+    }
+
+    .notice-row strong {
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    /* Action Bar */
+    .action-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding-top: 2px;
+    }
+
+    .verify-feedback {
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 22px;
+    }
+
+    .verify-feedback.is-running {
+      color: var(--accent);
+    }
+
+    .verify-feedback.is-success {
+      color: var(--green);
+    }
+
+    .verify-feedback.is-error {
+      color: var(--red);
+    }
+
+    .verify-feedback.is-info {
+      color: var(--text-secondary);
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .spinner {
+      width: 13px;
+      height: 13px;
+      border: 1.5px solid var(--border-default);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      flex-shrink: 0;
+    }
+
+    /* Appearance Page */
+    .theme-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .theme-option {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      text-align: left;
+      transition: border-color var(--transition-fast), background var(--transition-fast);
+    }
+
+    .theme-option:hover {
+      background: var(--bg-surface-hover);
+    }
+
+    .theme-option.is-active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+
+    .theme-option-head {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--text-primary);
+      font-weight: 500;
+      font-size: 13px;
+    }
+
+    .theme-option.is-active .theme-option-head .icon {
+      color: var(--accent);
+    }
+
+    .theme-option-sub {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    /* Clean Setting Rows (Permissions & Usage) */
+    .row-list {
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 13px 6px;
+      border-bottom: 1px solid var(--border-subtle);
+      border-radius: var(--radius-xs);
+      transition: background 240ms ease, box-shadow 240ms ease;
+    }
+
+    .setting-row.is-highlighted {
+      background: var(--accent-soft);
+      box-shadow: inset 2px 0 0 var(--accent);
+      padding-left: 12px;
+      padding-right: 12px;
+    }
+
+    .setting-row-main {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .setting-row-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .setting-row-desc {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    /* Switch */
+    .switch {
+      position: relative;
+      width: 36px;
+      height: 20px;
+      border-radius: 999px;
+      background: var(--border-default);
+      flex-shrink: 0;
+      transition: background var(--transition-fast);
+    }
+
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #ffffff;
+      transition: transform var(--transition-fast);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+    }
+
+    .switch.is-on {
+      background: var(--accent-solid);
+    }
+
+    .switch.is-on::after {
+      transform: translateX(16px);
+    }
+
+    /* Right Assistant Panel */
+    .assistant-pane {
+      width: var(--assistant-w);
+      flex-shrink: 0;
+      background: var(--bg-chrome);
+      border-left: 1px solid var(--border-subtle);
+      display: none;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .assistant-pane.is-open {
+      display: flex;
+    }
+
+    .assistant-header {
+      height: 44px;
+      flex-shrink: 0;
+      padding: 0 12px 0 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .assistant-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .assistant-title {
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .assistant-header-actions {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .icon-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: var(--radius-xs);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-secondary);
+    }
+
+    .icon-btn:hover {
+      background: var(--bg-surface-hover);
+      color: var(--text-primary);
+    }
+
+    .assistant-scope-bar {
+      padding: 6px 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .chat-stream {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .msg {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-width: 100%;
+    }
+
+    .msg-user {
+      align-items: flex-end;
+    }
+
+    .msg-assistant {
+      align-items: flex-start;
+    }
+
+    .msg-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .msg-bubble {
+      font-size: 12.5px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .msg-user .msg-bubble {
+      max-width: 88%;
+      padding: 8px 11px;
+      border-radius: 10px 10px 3px 10px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--text-primary);
+    }
+
+    .msg-assistant .msg-bubble {
+      width: 100%;
+      color: var(--text-primary);
+    }
+
+    /* Quick Prompt Chips */
+    .prompt-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .chip-btn {
+      padding: 5px 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-default);
+      background: var(--bg-surface);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      text-align: left;
+      transition: border-color var(--transition-fast), color var(--transition-fast), background var(--transition-fast);
+    }
+
+    .chip-btn:hover {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--text-primary);
+    }
+
+    /* Proposal Card inside Chat */
+    .proposal-box {
+      width: 100%;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-default);
+      background: var(--bg-surface);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .proposal-box.is-applied {
+      border-color: rgba(52, 211, 153, 0.35);
+    }
+
+    .proposal-box.is-stale,
+    .proposal-box.is-cancelled {
+      opacity: 0.72;
+    }
+
+    .proposal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .proposal-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .proposal-diff {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 7px 9px;
+      border-radius: var(--radius-xs);
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      font-size: 11.5px;
+    }
+
+    .diff-line {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    .diff-label {
+      color: var(--text-muted);
+      width: 34px;
+      flex-shrink: 0;
+    }
+
+    .diff-before {
+      color: var(--text-secondary);
+      text-decoration: line-through;
+      text-decoration-color: var(--text-muted);
+    }
+
+    .diff-after {
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    .proposal-note {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+
+    .proposal-actions {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .proposal-receipt {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      font-size: 11.5px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border-subtle);
+      color: var(--green);
+      line-height: 1.4;
+    }
+
+    .proposal-receipt.is-warn {
+      color: var(--amber);
+    }
+
+    .proposal-receipt.is-muted {
+      color: var(--text-muted);
+    }
+
+    /* Diagnostic Checklist Box */
+    .diag-box {
+      width: 100%;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .diag-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .diag-row-label {
+      color: var(--text-secondary);
+    }
+
+    .diag-row-val {
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    /* Composer */
+    .chat-composer {
+      flex-shrink: 0;
+      padding: 10px 12px 11px;
+      border-top: 1px solid var(--border-subtle);
+      background: var(--bg-chrome);
+    }
+
+    .composer-box {
+      display: flex;
+      align-items: flex-end;
+      gap: 6px;
+      padding: 7px 7px 7px 10px;
+      border-radius: var(--radius-md);
+      background: var(--bg-input);
+      border: 1px solid var(--border-default);
+      transition: border-color var(--transition-fast);
+    }
+
+    .composer-box:focus-within {
+      border-color: var(--border-focus);
+    }
+
+    .composer-input {
+      flex: 1;
+      min-height: 22px;
+      max-height: 112px;
+      resize: none;
+      border: none;
+      outline: none;
+      background: transparent;
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--text-primary);
+      padding: 2px 0;
+    }
+
+    .composer-input::placeholder {
+      color: var(--text-muted);
+    }
+
+    .send-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: var(--radius-sm);
+      background: var(--accent-solid);
+      color: var(--text-on-accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: background var(--transition-fast), opacity var(--transition-fast);
+    }
+
+    .send-btn:hover:not(:disabled) {
+      background: var(--accent-solid-hover);
+    }
+
+    .composer-hint {
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%) translateY(10px);
+      padding: 9px 14px;
+      border-radius: var(--radius-md);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-default);
+      color: var(--text-primary);
+      font-size: 12.5px;
+      box-shadow: var(--shadow-toast);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms ease, transform 180ms ease;
+      z-index: 60;
+      max-width: min(520px, calc(100vw - 32px));
+    }
+
+    .toast.is-visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+      pointer-events: auto;
+    }
+
+    .scrim {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.36);
+      z-index: 15;
+    }
+
+    .scrim.is-visible {
+      display: block;
+    }
+
+    /* Scrollbars */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: var(--border-default);
+      border-radius: 4px;
+      border: 2px solid transparent;
+      background-clip: content-box;
+    }
+
+    /* Responsive for smaller windows */
+    @media (max-width: 1020px) {
+      :root {
+        --sidebar-w: 196px;
+      }
+
+      .main-pane {
+        padding: 22px 24px 44px;
+      }
+
+      .assistant-pane.is-open {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 25;
+        width: min(368px, calc(100vw - 24px));
+        box-shadow: var(--shadow-drawer);
+      }
+    }
+
+    @media (max-width: 760px) {
+      .topbar-divider,
+      .topbar-scope {
+        display: none;
+      }
+
+      .mobile-nav-btn {
+        display: inline-flex;
+      }
+
+      .sidebar {
+        position: absolute;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        z-index: 25;
+        width: 228px;
+        transform: translateX(-100%);
+        transition: transform 180ms ease;
+        box-shadow: 12px 0 28px rgba(0, 0, 0, 0.38);
+      }
+
+      .sidebar.is-mobile-open {
+        transform: translateX(0);
+      }
+
+      .theme-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .main-pane {
+        padding: 18px 16px 40px;
+      }
+    }
+
+    .main-pane {padding: 20px clamp(16px, 2.5vw, 36px) 32px}
+    .page-header {padding-bottom: 12px; margin-bottom: 16px}
+    .setting-section {margin-bottom: 16px}
+    .status-strip {padding: 8px 14px}
+    .provider-row {padding: 9px 14px}
+    .config-panel {gap: 10px; padding-top: 12px}
+    @media (min-width: 750px) {
+      .provider-info {display:flex; align-items:baseline; gap:16px;flex-wrap:wrap}
+      .provider-name-line {min-width:145px}
+      .provider-desc {margin-top:0}
+    }
+    @media (max-height:820px) {.provider-row {padding-block: 7px}}
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="mobileNavBtn" class="mobile-nav-btn" type="button" aria-label="展开导航">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon icon-sm" viewBox="0 0 24 24">
+            <path d="M12 3.5 19.5 7.8v8.4L12 20.5 4.5 16.2V7.8L12 3.5Z"/>
+            <path d="M9.5 12a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/>
+          </svg>
+        </span>
+        <span class="topbar-title">Studio 设置</span>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <span class="topbar-scope">全局设置，对所有项目生效</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="toggleAgentBtn" class="btn btn-agent" type="button" aria-expanded="false">
+          <svg class="icon icon-sm" viewBox="0 0 24 24">
+            <path d="M5 18.5 6.3 15A7.5 7.5 0 1 1 19.5 12a7.5 7.5 0 0 1-10.3 6.9L5 18.5Z"/>
+            <path d="M9.5 11.5h.01M12 11.5h.01M14.5 11.5h.01"/>
+          </svg>
+          <span>问 Agent</span>
+        </button>
+        <button id="returnWorkbenchBtn" class="btn btn-ghost" type="button">
+          <svg class="icon icon-sm" viewBox="0 0 24 24">
+            <path d="M15 6 9 12l6 6"/>
+          </svg>
+          <span>返回工作台</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace (Global Settings Only — No Workbench Project Chat) -->
+    <div class="workspace">
+      <div id="scrim" class="scrim"></div>
+
+      <!-- Left Navigation -->
+      <aside id="sidebar" class="sidebar" aria-label="设置导航">
+        <div class="sidebar-search">
+          <div class="search-box">
+            <svg class="icon icon-sm search-icon" viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="6.5"/>
+              <path d="m16 16 4 4"/>
+            </svg>
+            <input id="navSearchInput" type="text" placeholder="搜索设置..." autocomplete="off" spellcheck="false">
+            <button id="navSearchClear" class="search-clear" type="button" aria-label="清空搜索">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <nav id="sidebarNav" class="sidebar-nav"></nav>
+
+        <div class="sidebar-footer">
+          <span>离线原型</span>
+          <span id="sidebarThemeTag">深色</span>
+        </div>
+      </aside>
+
+      <!-- Center Settings Content -->
+      <main id="mainPane" class="main-pane" tabindex="-1">
+        <div id="settingsContainer" class="settings-container"></div>
+      </main>
+
+      <!-- Right Docked Settings Assistant (Default Closed) -->
+      <aside id="assistantPane" class="assistant-pane" aria-label="设置助手">
+        <div class="assistant-header">
+          <div class="assistant-title-wrap">
+            <svg class="icon icon-sm" style="color: var(--accent);" viewBox="0 0 24 24">
+              <path d="M12 3.5c.8 3.6 2.9 5.7 6.5 6.5-3.6.8-5.7 2.9-6.5 6.5-.8-3.6-2.9-5.7-6.5-6.5 3.6-.8 5.7-2.9 6.5-6.5Z"/>
+              <path d="M18.5 16.5c.3 1.2.9 1.8 2 2-1.1.3-1.7.9-2 2-.3-1.1-.9-1.7-2-2 1.1-.2 1.7-.8 2-2Z"/>
+            </svg>
+            <span class="assistant-title">设置助手</span>
+            <span class="pill pill-neutral">离线演示</span>
+          </div>
+          <div class="assistant-header-actions">
+            <button id="clearChatBtn" class="icon-btn" type="button" title="重置对话" aria-label="重置对话">
+              <svg class="icon icon-sm" viewBox="0 0 24 24">
+                <path d="M4.5 12a7.5 7.5 0 1 1 2.2 5.3"/>
+                <path d="M4.5 17.5v-4.2h4.2"/>
+              </svg>
+            </button>
+            <button id="closeAgentBtn" class="icon-btn" type="button" title="关闭助手" aria-label="关闭助手">
+              <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="assistant-scope-bar">
+          <svg class="icon icon-sm" viewBox="0 0 24 24">
+            <rect x="5" y="11" width="14" height="9" rx="2"/>
+            <path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/>
+          </svg>
+          <span>仅协助全局设置 · 不可读密钥、不可改权限或项目</span>
+        </div>
+
+        <div id="chatStream" class="chat-stream" role="log" aria-live="polite"></div>
+
+        <div class="chat-composer">
+          <div class="composer-box">
+            <textarea
+              id="chatInput"
+              class="composer-input"
+              rows="1"
+              placeholder="输入设置需求，例如“帮我开启免密钥搜索”…"
+              aria-label="向设置助手提问"
+            ></textarea>
+            <button id="sendChatBtn" class="send-btn" type="button" aria-label="发送消息" disabled>
+              <svg class="icon icon-sm" viewBox="0 0 24 24">
+                <path d="M5 12h13"/>
+                <path d="m12.5 6.5 5.5 5.5-5.5 5.5"/>
+              </svg>
+            </button>
+          </div>
+          <div class="composer-hint">
+            <span>Enter 发送 · Shift+Enter 换行</span>
+            <span>离线演示 · 纯文本</span>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* ---------- Static Catalog ---------- */
+      const PROVIDERS = [
+        {
+          id: 'you',
+          name: 'You.com',
+          tier: '免密钥',
+          requiresKey: false,
+          desc: '免配置 API Key，适合快速启用全局联网检索',
+          dataHost: 'You.com 搜索与网页读取服务',
+          quotaNote: '使用免密钥基础额度，超出频次可能限流',
+          demoKey: ''
+        },
+        {
+          id: 'tavily',
+          name: 'Tavily',
+          tier: 'Basic',
+          requiresKey: true,
+          desc: '面向 Agent 检索与结构化正文读取',
+          dataHost: 'Tavily API',
+          quotaNote: '按 Basic 计划请求次数扣减额度',
+          demoKey: 'demo-tavily-basic-7a9c4e'
+        },
+        {
+          id: 'exa',
+          name: 'Exa',
+          tier: 'Lite',
+          requiresKey: true,
+          desc: '语义检索与网页内容提取',
+          dataHost: 'Exa API',
+          quotaNote: '正文读取另计',
+          demoKey: 'demo-exa-lite-3f8b2d'
+        },
+        {
+          id: 'doubao',
+          name: '豆包搜索',
+          tier: 'Custom',
+          requiresKey: true,
+          desc: '中文网页检索与正文读取',
+          dataHost: '豆包搜索',
+          quotaNote: '主账号共享额度，超出后可能计费',
+          demoKey: 'demo-doubao-custom-5c1e9a'
+        },
+        {
+          id: 'deepseek',
+          name: 'DeepSeek',
+          tier: '已有服务',
+          requiresKey: true,
+          desc: '沿用 Studio 已有 DeepSeek 连接配置',
+          dataHost: 'DeepSeek 搜索接口',
+          quotaNote: '沿用现有 DeepSeek 账号额度',
+          demoKey: 'demo-deepseek-existing-92a4'
+        }
+      ];
+
+      const NAV_GROUPS = [
+        {
+          group: '通用',
+          items: [
+            {
+              id: 'appearance',
+              label: '外观',
+              icon: 'palette',
+              keywords: '外观 主题 深色 浅色 跟随系统 颜色 通用 theme dark light'
+            }
+          ]
+        },
+        {
+          group: 'AI 与服务',
+          items: [
+            {
+              id: 'web-search',
+              label: '联网搜索',
+              icon: 'globe',
+              keywords: '联网 搜索 web search you.com tavily exa 豆包 deepseek 免密钥 api key 验证'
+            },
+            {
+              id: 'agent-tools',
+              label: 'Agent 行为与工具',
+              icon: 'shield',
+              keywords: 'agent 行为 工具 权限 授权 claude code codex 联网 独立授权'
+            },
+            {
+              id: 'usage',
+              label: '模型用量',
+              icon: 'gauge',
+              keywords: '用量 额度 统计 配额 消耗 quota usage'
+            }
+          ]
+        }
+      ];
+
+      const THEME_LABELS = {
+        dark: '深色',
+        light: '浅色',
+        system: '跟随系统'
+      };
+
+      const EXAMPLE_PROMPTS = [
+        '帮我开启免密钥搜索',
+        '换成浅色主题',
+        '为什么 Claude Code 不能联网',
+        '停用联网搜索'
+      ];
+
+      /* ---------- Shared Single Source of Truth ---------- */
+      const state = {
+        activePage: 'web-search',
+        navQuery: '',
+        assistantOpen: false,
+        mobileNavOpen: false,
+        highlightedRow: null,
+
+        // Appearance
+        themeMode: 'dark', // 'dark' | 'light' | 'system'
+
+        // Web Search (Shared between Manual UI & Assistant)
+        activeProviderId: 'deepseek', // initially inherited DeepSeek; null when disabled
+        activeInherited: true,
+        candidateProviderId: 'deepseek',
+        keys: {
+          you: '',
+          tavily: '',
+          exa: '',
+          doubao: '',
+          deepseek: 'demo-deepseek-existing-92a4'
+        },
+        keyMeta: {
+          deepseek: '沿用已保存的示例密钥'
+        },
+        keyVisible: false,
+
+        verifying: false,
+        verifyMessage: '',
+        verifyStatus: 'idle', // 'idle' | 'running' | 'success' | 'error' | 'info'
+
+        // Independent tool authorization (Agent 行为与工具)
+        agentWebAuth: {
+          owner: true,
+          codex: true,
+          claudeCode: false
+        },
+
+        // Domain revision versions: manual changes bump version and invalidate old proposals
+        versions: {
+          search: 1,
+          theme: 1
+        },
+
+        // Assistant conversation state
+        messages: [],
+        nextMsgId: 1,
+        nextPropId: 1
+      };
+
+      /* ---------- Utilities ---------- */
+      const mediaLight = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+
+      function getProvider(id) {
+        return PROVIDERS.find(p => p.id === id) || null;
+      }
+
+      function getSystemTheme() {
+        return mediaLight && mediaLight.matches ? 'light' : 'dark';
+      }
+
+      function getEffectiveTheme() {
+        return state.themeMode === 'system' ? getSystemTheme() : state.themeMode;
+      }
+
+      function getTimeString() {
+        const d = new Date();
+        const hh = String(d.getHours()).padStart(2, '0');
+        const mm = String(d.getMinutes()).padStart(2, '0');
+        return hh + ':' + mm;
+      }
+
+      function getActiveSearchSummary() {
+        if (!state.activeProviderId) return '已停用';
+        const p = getProvider(state.activeProviderId);
+        return p.name + '（' + p.tier + ' · 已启用）';
+      }
+
+      function createSvg(name, extraClass) {
+        const cls = 'icon' + (extraClass ? ' ' + extraClass : '');
+        const paths = {
+          globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.8 12h16.4"/><path d="M12 3.5a12.5 12.5 0 0 1 0 17M12 3.5a12.5 12.5 0 0 0 0 17"/>',
+          palette: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17"/><path d="M12 7.5a4.5 4.5 0 0 1 0 9"/>',
+          shield: '<path d="M12 3.5 19 6.5v5.2c0 4.2-2.9 7.5-7 8.8-4.1-1.3-7-4.6-7-8.8V6.5l7-3Z"/><path d="m9.2 12.2 1.9 1.9 3.7-3.9"/>',
+          gauge: '<path d="M4.5 16.5a8 8 0 1 1 15 0"/><path d="M12 13.5 15.8 9.2"/><circle cx="12" cy="13.5" r="1.2"/>',
+          lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/>',
+          key: '<circle cx="8.5" cy="12" r="3.5"/><path d="M12 12h8"/><path d="M17.5 12v3"/><path d="M15 12v2"/>',
+          eye: '<path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/>',
+          eyeOff: '<path d="M3 3l18 18"/><path d="M10.5 6.2A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a16 16 0 0 1-3.1 3.9"/><path d="M6.3 6.9C4 8.6 2.5 12 2.5 12s3.5 6 9.5 6c1.5 0 2.9-.4 4.1-1"/>',
+          info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5"/><path d="M12 8h.01"/>',
+          check: '<path d="m5.5 12.5 4.2 4.2 8.8-9"/>',
+          checkCircle: '<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.3 2.3 4.8-5"/>',
+          alert: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v4.5"/><path d="M12 15.8h.01"/>',
+          moon: '<path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5Z"/>',
+          sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>',
+          monitor: '<rect x="3.5" y="4.5" width="17" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/>',
+          arrowRight: '<path d="M5 12h13"/><path d="m13 6.5 5.5 5.5-5.5 5.5"/>',
+          spark: '<path d="M12 3.5c.8 3.6 2.9 5.7 6.5 6.5-3.6.8-5.7 2.9-6.5 6.5-.8-3.6-2.9-5.7-6.5-6.5 3.6-.8 5.7-2.9 6.5-6.5Z"/>'
+        };
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('class', cls);
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.innerHTML = paths[name] || paths.info;
+        return svg;
+      }
+
+      let toastTimer = null;
+      function showToast(text) {
+        const toast = document.getElementById('toast');
+        toast.textContent = text;
+        toast.classList.add('is-visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toast.classList.remove('is-visible');
+        }, 2800);
+      }
+
+      /* ---------- Version & Stale Proposal Invalidation ---------- */
+      function bumpDomainVersion(domain, reason) {
+        state.versions[domain] += 1;
+        let invalidated = false;
+        state.messages.forEach(msg => {
+          if (msg.proposal && msg.proposal.domain === domain && msg.proposal.status === 'pending') {
+            msg.proposal.status = 'stale';
+            msg.proposal.staleReason = reason || '你已手动更改相关设置，旧提议不可覆盖当前配置。';
+            invalidated = true;
+          }
+        });
+        if (invalidated && state.assistantOpen) {
+          renderChatStream(false);
+        }
+      }
+
+      function applyThemeToDOM() {
+        const eff = getEffectiveTheme();
+        document.documentElement.setAttribute('data-theme', eff);
+        const tag = document.getElementById('sidebarThemeTag');
+        if (tag) {
+          tag.textContent = state.themeMode === 'system'
+            ? '系统（' + (eff === 'light' ? '浅色' : '深色') + '）'
+            : THEME_LABELS[state.themeMode];
+        }
+      }
+
+      /* ---------- Shared Domain Operations ---------- */
+      function setThemeMode(mode, source) {
+        if (state.themeMode === mode) return;
+        state.themeMode = mode;
+        applyThemeToDOM();
+        if (source === 'manual') {
+          bumpDomainVersion('theme', '你已手动切换外观主题，旧提议已失效，不会覆盖当前设置。');
+        } else {
+          bumpDomainVersion('theme', '已有更新的外观变更生效，旧提议已失效。');
+        }
+        renderMainView();
+      }
+
+      function selectCandidateProvider(providerId, source) {
+        if (state.verifying) return;
+        state.candidateProviderId = providerId;
+        state.verifyStatus = 'idle';
+        state.verifyMessage = '';
+        if (source === 'manual') {
+          bumpDomainVersion('search', '你已手动调整联网搜索选项，旧提议已失效，不会覆盖当前设置。');
+        }
+        renderMainView();
+      }
+
+      function disableWebSearch(source) {
+        if (state.verifying) return;
+        if (!state.activeProviderId) return;
+        state.activeProviderId = null;
+        state.activeInherited = false;
+        state.verifyStatus = 'info';
+        state.verifyMessage = '已停用全局联网搜索。重新启用需选择服务并完成验证。';
+        if (source === 'manual') {
+          bumpDomainVersion('search', '你已手动停用联网搜索，旧提议已失效，不会覆盖当前设置。');
+        } else {
+          bumpDomainVersion('search', '已有更新的搜索配置生效，旧提议已失效。');
+        }
+        renderSidebar();
+        renderMainView();
+      }
+
+      function runVerifyAndEnable(providerId, source, onDone) {
+        if (state.verifying) {
+          if (onDone) onDone({ ok: false, message: '正在验证其他连接，请稍候。' });
+          return;
+        }
+        const provider = getProvider(providerId);
+        if (!provider) return;
+
+        state.candidateProviderId = providerId;
+
+        if (provider.requiresKey && !state.keys[providerId].trim()) {
+          state.verifyStatus = 'error';
+          state.verifyMessage = '缺少 API 密钥，请先点击「关联示例密钥」后再验证。';
+          renderMainView();
+          if (onDone) onDone({ ok: false, message: state.verifyMessage });
+          return;
+        }
+
+        state.verifying = true;
+        state.verifyStatus = 'running';
+        state.verifyMessage = '步骤 1/2：正在执行 1 次测试搜索（' + provider.name + '）…';
+        renderMainView();
+
+        setTimeout(() => {
+          state.verifyMessage = '步骤 2/2：正在执行 1 次测试网页读取…';
+          renderMainView();
+
+          setTimeout(() => {
+            state.verifying = false;
+            state.activeProviderId = providerId;
+            state.activeInherited = false;
+            state.verifyStatus = 'success';
+            state.verifyMessage = '验证通过（1 次搜索 + 1 次读取，离线模拟），当前已启用 ' + provider.name + '（' + provider.tier + '）。';
+            if (source === 'manual') {
+              bumpDomainVersion('search', '你已手动验证并切换了联网搜索服务，旧提议已失效，不会覆盖当前配置。');
+            } else {
+              bumpDomainVersion('search', '已有更新的联网搜索配置生效，旧提议已失效。');
+            }
+            renderSidebar();
+            renderMainView();
+            if (onDone) {
+              onDone({
+                ok: true,
+                message: '已验证并启用 ' + provider.name + '（' + provider.tier + '）'
+              });
+            }
+          }, 420);
+        }, 420);
+      }
+
+      /* ---------- Rendering: Sidebar ---------- */
+      function renderSidebar() {
+        const navEl = document.getElementById('sidebarNav');
+        const q = state.navQuery.trim().toLowerCase();
+        navEl.textContent = '';
+
+        let matchCount = 0;
+
+        NAV_GROUPS.forEach(group => {
+          const matchedItems = group.items.filter(item => {
+            if (!q) return true;
+            return (item.label + ' ' + group.group + ' ' + item.keywords).toLowerCase().includes(q);
+          });
+          if (!matchedItems.length) return;
+          matchCount += matchedItems.length;
+
+          const groupEl = document.createElement('div');
+          groupEl.className = 'nav-group';
+
+          const labelEl = document.createElement('div');
+          labelEl.className = 'nav-group-label';
+          labelEl.textContent = group.group;
+          groupEl.appendChild(labelEl);
+
+          matchedItems.forEach(item => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'nav-item' + (state.activePage === item.id ? ' is-active' : '');
+            btn.appendChild(createSvg(item.icon, 'icon-sm'));
+
+            const span = document.createElement('span');
+            span.className = 'nav-item-label';
+            span.textContent = item.label;
+            btn.appendChild(span);
+
+            if (item.id === 'web-search') {
+              const dot = document.createElement('span');
+              dot.className = 'nav-status-dot' + (state.activeProviderId ? ' is-on' : '');
+              dot.title = state.activeProviderId ? '已启用' : '已停用';
+              btn.appendChild(dot);
+            }
+
+            btn.addEventListener('click', () => {
+              state.activePage = item.id;
+              state.highlightedRow = null;
+              closeMobileNav();
+              renderSidebar();
+              renderMainView();
+            });
+
+            groupEl.appendChild(btn);
+          });
+
+          navEl.appendChild(groupEl);
+        });
+
+        if (matchCount === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'nav-empty';
+          empty.textContent = '未找到匹配的设置项';
+          navEl.appendChild(empty);
+        }
+      }
+
+      /* ---------- Rendering: Main Views ---------- */
+      function renderMainView() {
+        const container = document.getElementById('settingsContainer');
+        container.textContent = '';
+
+        if (state.activePage === 'web-search') {
+          renderWebSearchPage(container);
+        } else if (state.activePage === 'appearance') {
+          renderAppearancePage(container);
+        } else if (state.activePage === 'agent-tools') {
+          renderAgentToolsPage(container);
+        } else if (state.activePage === 'usage') {
+          renderUsagePage(container);
+        }
+      }
+
+      function buildPageHeader(crumb, title, desc) {
+        const header = document.createElement('div');
+        header.className = 'page-header';
+
+        const bc = document.createElement('div');
+        bc.className = 'page-breadcrumb';
+        bc.textContent = crumb;
+
+        const h1 = document.createElement('h1');
+        h1.className = 'page-title';
+        h1.textContent = title;
+
+        const p = document.createElement('p');
+        p.className = 'page-desc';
+        p.textContent = desc;
+
+        header.append(bc, h1, p);
+        return header;
+      }
+
+      function renderWebSearchPage(container) {
+        container.appendChild(
+          buildPageHeader(
+            'AI 与服务 / 联网搜索',
+            '联网搜索',
+            '为所有项目配置统一的网页检索与正文读取服务。同一时间仅保留一个生效连接。'
+          )
+        );
+
+        const activeProvider = getProvider(state.activeProviderId);
+        const candidateProvider = getProvider(state.candidateProviderId);
+        const isSwitching = state.candidateProviderId !== state.activeProviderId;
+
+        // 1. Current Active Connection Strip
+        const statusSec = document.createElement('section');
+        statusSec.className = 'setting-section';
+
+        const statusHead = document.createElement('div');
+        statusHead.className = 'section-head';
+        const statusTitle = document.createElement('h2');
+        statusTitle.className = 'section-title';
+        statusTitle.textContent = '当前连接';
+        statusHead.appendChild(statusTitle);
+        statusSec.appendChild(statusHead);
+
+        const strip = document.createElement('div');
+        strip.className = 'status-strip';
+
+        const stripMain = document.createElement('div');
+        stripMain.className = 'status-strip-main';
+
+        const dot = document.createElement('span');
+        dot.className = 'status-indicator ' + (activeProvider ? 'active' : 'inactive');
+        stripMain.appendChild(dot);
+
+        const textWrap = document.createElement('div');
+        const primaryLine = document.createElement('div');
+        primaryLine.className = 'status-primary-text';
+        primaryLine.textContent = activeProvider
+          ? activeProvider.name + ' · ' + activeProvider.tier
+          : '已停用联网搜索';
+
+        const subLine = document.createElement('div');
+        subLine.className = 'status-sub-text';
+        if (activeProvider) {
+          subLine.textContent = state.activeInherited
+            ? '沿用已有服务配置，所有获授权的 Agent 可直接调用'
+            : '搜索和读取验证通过';
+        } else {
+          subLine.textContent = '当前无生效服务，Agent 将不会发起联网检索';
+        }
+
+        textWrap.append(primaryLine, subLine);
+        stripMain.appendChild(textWrap);
+        strip.appendChild(stripMain);
+
+        if (activeProvider) {
+          const disableBtn = document.createElement('button');
+          disableBtn.type = 'button';
+          disableBtn.className = 'btn btn-sm btn-danger-ghost';
+          disableBtn.textContent = '停用';
+          disableBtn.disabled = state.verifying;
+          disableBtn.addEventListener('click', () => {
+            disableWebSearch('manual');
+            showToast('已停用全局联网搜索');
+          });
+          strip.appendChild(disableBtn);
+        }
+
+        statusSec.appendChild(strip);
+        container.appendChild(statusSec);
+
+        // 2. Provider Selector (Candidate Only)
+        const selectSec = document.createElement('section');
+        selectSec.className = 'setting-section';
+
+        const selectHead = document.createElement('div');
+        selectHead.className = 'section-head';
+        const selectTitle = document.createElement('h2');
+        selectTitle.className = 'section-title';
+        selectTitle.textContent = '选择搜索服务';
+        const selectHint = document.createElement('span');
+        selectHint.className = 'section-hint';
+        selectHint.textContent = '验证通过后才会切换';
+        selectHead.append(selectTitle, selectHint);
+        selectSec.appendChild(selectHead);
+
+        const list = document.createElement('div');
+        list.className = 'provider-list';
+        list.setAttribute('role', 'radiogroup');
+        list.setAttribute('aria-label', '搜索服务提供商');
+
+        PROVIDERS.forEach(p => {
+          const isCandidate = p.id === state.candidateProviderId;
+          const isActive = p.id === state.activeProviderId;
+
+          const row = document.createElement('button');
+          row.type = 'button';
+          row.className = 'provider-row' + (isCandidate ? ' is-selected' : '');
+          row.setAttribute('role', 'radio');
+          row.setAttribute('aria-checked', String(isCandidate));
+          row.disabled = state.verifying;
+
+          const radio = document.createElement('span');
+          radio.className = 'radio-dot';
+
+          const info = document.createElement('div');
+          info.className = 'provider-info';
+
+          const nameLine = document.createElement('div');
+          nameLine.className = 'provider-name-line';
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'provider-name';
+          nameSpan.textContent = p.name;
+          const tierSpan = document.createElement('span');
+          tierSpan.className = 'provider-tier';
+          tierSpan.textContent = p.tier;
+          nameLine.append(nameSpan, tierSpan);
+
+          const descDiv = document.createElement('div');
+          descDiv.className = 'provider-desc';
+          descDiv.textContent = p.desc;
+
+          info.append(nameLine, descDiv);
+
+          const badges = document.createElement('div');
+          badges.className = 'provider-badges';
+
+          if (isActive) {
+            const b = document.createElement('span');
+            b.className = 'pill pill-green';
+            b.textContent = '当前生效';
+            badges.appendChild(b);
+          } else if (isCandidate) {
+            const b = document.createElement('span');
+            b.className = 'pill pill-amber';
+            b.textContent = '候选';
+            badges.appendChild(b);
+          }
+
+          row.append(radio, info, badges);
+          row.addEventListener('click', () => {
+            if (state.candidateProviderId !== p.id) {
+              selectCandidateProvider(p.id, 'manual');
+            }
+          });
+          list.appendChild(row);
+        });
+
+        selectSec.appendChild(list);
+        container.appendChild(selectSec);
+
+        // 3. Candidate Credential & Verification Panel
+        const cfg = document.createElement('section');
+        cfg.className = 'config-panel';
+
+        if (candidateProvider.requiresKey) {
+          const fieldGroup = document.createElement('div');
+          fieldGroup.className = 'field-group';
+
+          const labelRow = document.createElement('div');
+          labelRow.className = 'field-label-row';
+
+          const label = document.createElement('label');
+          label.className = 'field-label';
+          label.setAttribute('for', 'providerKeyInput');
+          label.textContent = candidateProvider.name + ' 密钥';
+
+          const secNote = document.createElement('span');
+          secNote.className = 'field-security-note';
+          secNote.append(createSvg('lock', 'icon-sm'));
+          const secText = document.createElement('span');
+          secText.textContent = '仅用示例密钥，助手不可读取';
+          secNote.appendChild(secText);
+
+          labelRow.append(label, secNote);
+
+          const inputRow = document.createElement('div');
+          inputRow.className = 'key-input-row';
+
+          const inputWrap = document.createElement('div');
+          inputWrap.className = 'input-wrap';
+
+          const keyInput = document.createElement('input');
+          keyInput.id = 'providerKeyInput';
+          keyInput.className = 'text-input';
+          keyInput.type = state.keyVisible ? 'text' : 'password';
+          keyInput.autocomplete = 'off';
+          keyInput.spellcheck = false;
+          keyInput.readOnly = true;
+          keyInput.placeholder = '请关联示例密钥';
+          keyInput.value = state.keys[candidateProvider.id] || '';
+          keyInput.disabled = state.verifying;
+
+          const eyeBtn = document.createElement('button');
+          eyeBtn.type = 'button';
+          eyeBtn.className = 'input-eye';
+          eyeBtn.setAttribute('aria-label', state.keyVisible ? '隐藏密钥' : '显示密钥');
+          eyeBtn.appendChild(createSvg(state.keyVisible ? 'eyeOff' : 'eye', 'icon-sm'));
+          eyeBtn.addEventListener('click', () => {
+            state.keyVisible = !state.keyVisible;
+            renderMainView();
+          });
+
+          inputWrap.append(keyInput, eyeBtn);
+
+          const demoBtn = document.createElement('button');
+          demoBtn.type = 'button';
+          demoBtn.className = 'btn btn-outline';
+          demoBtn.disabled = state.verifying;
+          demoBtn.appendChild(createSvg('key', 'icon-sm'));
+          const demoSpan = document.createElement('span');
+          demoSpan.textContent = '关联示例密钥';
+          demoBtn.appendChild(demoSpan);
+          demoBtn.addEventListener('click', () => {
+            state.keys[candidateProvider.id] = candidateProvider.demoKey;
+            state.keyMeta[candidateProvider.id] = '已关联示例密钥';
+            state.verifyStatus = 'idle';
+            state.verifyMessage = '';
+            bumpDomainVersion('search', '你已手动更新示例密钥，旧提议已失效。');
+            renderMainView();
+            showToast('已填入 ' + candidateProvider.name + ' 离线示例密钥');
+          });
+
+          inputRow.append(inputWrap, demoBtn);
+
+          const metaLine = document.createElement('div');
+          metaLine.className = 'key-meta';
+
+          const metaText = document.createElement('span');
+          metaText.id = 'keyMetaLine';
+          metaText.textContent = state.keys[candidateProvider.id]
+            ? (state.keyMeta[candidateProvider.id] || '已配置本地占位密钥')
+            : '未配置密钥';
+          metaLine.appendChild(metaText);
+
+          if (state.keys[candidateProvider.id]) {
+            const clearBtn = document.createElement('button');
+            clearBtn.type = 'button';
+            clearBtn.className = 'inline-link';
+            clearBtn.textContent = '清空';
+            clearBtn.disabled = state.verifying || state.activeProviderId===candidateProvider.id;
+            clearBtn.title = clearBtn.disabled ? '停用或切换服务后方可清空' : '清空示例密钥';
+            clearBtn.addEventListener('click', () => {
+              state.keys[candidateProvider.id] = '';
+              state.keyMeta[candidateProvider.id] = '';
+              bumpDomainVersion('search', '你已手动清空密钥，旧提议已失效。');
+              renderMainView();
+            });
+            metaLine.appendChild(clearBtn);
+          }
+
+          fieldGroup.append(labelRow, inputRow, metaLine);
+          cfg.appendChild(fieldGroup);
+        } else {
+          const keyless = document.createElement('div');
+          keyless.className = 'keyless-note';
+          keyless.appendChild(createSvg('checkCircle', 'icon-sm'));
+          const text = document.createElement('span');
+          text.textContent = 'You.com 免密钥无需填写 API Key，验证连通性后即可启用。';
+          keyless.appendChild(text);
+          cfg.appendChild(keyless);
+        }
+
+        // Data Destination & Verification Notice
+        const notices = document.createElement('div');
+        notices.className = 'notice-list';
+
+        const n1 = document.createElement('div');
+        n1.className = 'notice-row';
+        n1.appendChild(createSvg('info', 'icon-sm'));
+        const n1Text = document.createElement('span');
+        const n1Strong = document.createElement('strong');
+        n1Strong.textContent = '数据去向：';
+        n1Text.append(n1Strong, document.createTextNode('仅向 ' + candidateProvider.dataHost + ' 发送搜索词与目标网址，不上传本地代码或项目文件。'));
+        n1.appendChild(n1Text);
+
+        const n2 = document.createElement('div');
+        n2.className = 'notice-row';
+        n2.appendChild(createSvg('gauge', 'icon-sm'));
+        const n2Text = document.createElement('span');
+        const n2Strong = document.createElement('strong');
+        n2Strong.textContent = '验证与额度：';
+        n2Text.append(n2Strong, document.createTextNode('验证会搜索一次、读取一页，可能消耗额度（' + candidateProvider.quotaNote + '）。'));
+        n2.appendChild(n2Text);
+
+        notices.append(n1, n2);
+        cfg.appendChild(notices);
+
+        // Action Row
+        const actionBar = document.createElement('div');
+        actionBar.className = 'action-bar';
+
+        const verifyBtn = document.createElement('button');
+        verifyBtn.type = 'button';
+        verifyBtn.className = 'btn btn-primary';
+        verifyBtn.disabled = state.verifying;
+        if (state.verifying) {
+          verifyBtn.textContent = '验证中…';
+        } else if (!activeProvider) {
+          verifyBtn.textContent = '验证并启用 ' + candidateProvider.name;
+        } else if (isSwitching) {
+          verifyBtn.textContent = '验证并切换至 ' + candidateProvider.name;
+        } else {
+          verifyBtn.textContent = '重新验证当前连接';
+        }
+        verifyBtn.addEventListener('click', () => {
+          runVerifyAndEnable(candidateProvider.id, 'manual', res => {
+            if (res.ok) showToast(res.message);
+          });
+        });
+        actionBar.appendChild(verifyBtn);
+
+        if (isSwitching && activeProvider) {
+          const revertBtn = document.createElement('button');
+          revertBtn.type = 'button';
+          revertBtn.className = 'btn btn-ghost';
+          revertBtn.textContent = '放弃候选';
+          revertBtn.disabled = state.verifying;
+          revertBtn.addEventListener('click', () => {
+            selectCandidateProvider(activeProvider.id, 'manual');
+          });
+          actionBar.appendChild(revertBtn);
+        }
+
+        cfg.appendChild(actionBar);
+
+        if (state.verifyMessage) {
+          const fb = document.createElement('div');
+          fb.className = 'verify-feedback is-' + state.verifyStatus;
+          if (state.verifyStatus === 'running') {
+            const sp = document.createElement('span');
+            sp.className = 'spinner';
+            fb.appendChild(sp);
+          } else if (state.verifyStatus === 'success') {
+            fb.appendChild(createSvg('checkCircle', 'icon-sm'));
+          } else if (state.verifyStatus === 'error') {
+            fb.appendChild(createSvg('alert', 'icon-sm'));
+          } else {
+            fb.appendChild(createSvg('info', 'icon-sm'));
+          }
+          const span = document.createElement('span');
+          span.textContent = state.verifyMessage;
+          fb.appendChild(span);
+          cfg.appendChild(fb);
+        }
+
+        container.appendChild(cfg);
+      }
+
+      function renderAppearancePage(container) {
+        container.appendChild(
+          buildPageHeader(
+            '通用 / 外观',
+            '外观',
+            '选择 CCLink Studio 的全局界面配色，切换后立即对所有窗口生效。'
+          )
+        );
+
+        const sec = document.createElement('section');
+        sec.className = 'setting-section';
+
+        const head = document.createElement('div');
+        head.className = 'section-head';
+        const title = document.createElement('h2');
+        title.className = 'section-title';
+        title.textContent = '界面主题';
+        const hint = document.createElement('span');
+        hint.className = 'section-hint';
+        hint.textContent = '当前生效：' + (getEffectiveTheme() === 'light' ? '浅色' : '深色');
+        head.append(title, hint);
+        sec.appendChild(head);
+
+        const grid = document.createElement('div');
+        grid.className = 'theme-grid';
+
+        const sysNow = getSystemTheme() === 'light' ? '浅色' : '深色';
+        const options = [
+          { id: 'dark', label: '深色', icon: 'moon', sub: '低眩光深灰工作台' },
+          { id: 'light', label: '浅色', icon: 'sun', sub: '明亮高对比阅读界面' },
+          { id: 'system', label: '跟随系统', icon: 'monitor', sub: '随操作系统切换（当前：' + sysNow + '）' }
+        ];
+
+        options.forEach(opt => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'theme-option' + (state.themeMode === opt.id ? ' is-active' : '');
+          btn.setAttribute('aria-pressed', String(state.themeMode === opt.id));
+
+          const top = document.createElement('div');
+          top.className = 'theme-option-head';
+          const name = document.createElement('span');
+          name.textContent = opt.label;
+          top.append(name, createSvg(opt.icon, 'icon-sm'));
+
+          const sub = document.createElement('div');
+          sub.className = 'theme-option-sub';
+          sub.textContent = opt.sub;
+
+          btn.append(top, sub);
+          btn.addEventListener('click', () => {
+            setThemeMode(opt.id, 'manual');
+            showToast('已切换为「' + opt.label + '」主题');
+          });
+          grid.appendChild(btn);
+        });
+
+        sec.appendChild(grid);
+        container.appendChild(sec);
+      }
+
+      function renderAgentToolsPage(container) {
+        container.appendChild(
+          buildPageHeader(
+            'AI 与服务 / Agent 行为与工具',
+            'Agent 行为与工具',
+            '各 Agent 的工具调用权限相互独立，需由你亲自开关；设置助手无权代为授权。'
+          )
+        );
+
+        // Current Global Search Dependency Strip
+        const depSec = document.createElement('section');
+        depSec.className = 'setting-section';
+        const strip = document.createElement('div');
+        strip.className = 'status-strip';
+
+        const left = document.createElement('div');
+        left.className = 'status-strip-main';
+        const dot = document.createElement('span');
+        dot.className = 'status-indicator ' + (state.activeProviderId ? 'active' : 'inactive');
+        const txt = document.createElement('div');
+        const t1 = document.createElement('div');
+        t1.className = 'status-primary-text';
+        t1.textContent = '全局联网搜索服务：' + getActiveSearchSummary();
+        const t2 = document.createElement('div');
+        t2.className = 'status-sub-text';
+        t2.textContent = state.activeProviderId
+          ? '底层服务已就绪；下方单独控制各 Agent 是否允许使用联网工具'
+          : '请先在「联网搜索」中验证并启用服务，再使用下方授权';
+        txt.append(t1, t2);
+        left.append(dot, txt);
+        strip.appendChild(left);
+
+        const jumpBtn = document.createElement('button');
+        jumpBtn.type = 'button';
+        jumpBtn.className = 'btn btn-sm btn-outline';
+        jumpBtn.textContent = '前往联网搜索';
+        jumpBtn.addEventListener('click', () => {
+          state.activePage = 'web-search';
+          state.highlightedRow = null;
+          renderSidebar();
+          renderMainView();
+        });
+        strip.appendChild(jumpBtn);
+
+        depSec.appendChild(strip);
+        container.appendChild(depSec);
+
+        // Agent Independent Authorization Rows
+        const sec = document.createElement('section');
+        sec.className = 'setting-section';
+        const head = document.createElement('div');
+        head.className = 'section-head';
+        const title = document.createElement('h2');
+        title.className = 'section-title';
+        title.textContent = '联网搜索工具独立授权';
+        const hint = document.createElement('span');
+        hint.className = 'section-hint';
+        hint.textContent = '仅支持手动更改';
+        head.append(title, hint);
+        sec.appendChild(head);
+
+        const list = document.createElement('div');
+        list.className = 'row-list';
+
+        const agents = [
+          {
+            key: 'owner',
+            name: 'Bot 调研',
+            desc: '每个事务仍需在简报里勾选允许联网搜索'
+          },
+          {
+            key: 'codex',
+            name: '本地 Codex',
+            desc: '允许本机 Codex 会话使用全局联网搜索工具'
+          },
+          {
+            key: 'claudeCode',
+            name: '本地 Claude Code',
+            desc: '外部 CLI 工具默认关闭联网授权，需你手动确认后方可使用'
+          }
+        ];
+
+        agents.forEach(a => {
+          const enabled = !!state.agentWebAuth[a.key];
+          const row = document.createElement('div');
+          row.className = 'setting-row' + (state.highlightedRow === a.key ? ' is-highlighted' : '');
+          row.id = 'agent-row-' + a.key;
+
+          const main = document.createElement('div');
+          main.className = 'setting-row-main';
+
+          const titleLine = document.createElement('div');
+          titleLine.className = 'setting-row-title';
+          const nameSpan = document.createElement('span');
+          nameSpan.textContent = a.name;
+          const badge = document.createElement('span');
+          badge.className = 'pill ' + (enabled ? 'pill-green' : 'pill-amber');
+          badge.textContent = enabled ? '已授权' : '未授权';
+          titleLine.append(nameSpan, badge);
+
+          const desc = document.createElement('div');
+          desc.className = 'setting-row-desc';
+          desc.textContent = a.desc;
+          main.append(titleLine, desc);
+
+          const sw = document.createElement('button');
+          sw.type = 'button';
+          sw.className = 'switch' + (enabled ? ' is-on' : '');
+          sw.setAttribute('role', 'switch');
+          sw.setAttribute('aria-checked', String(enabled));
+          sw.setAttribute('aria-label', a.name + ' 联网搜索授权');
+          sw.addEventListener('click', () => {
+            state.agentWebAuth[a.key] = !state.agentWebAuth[a.key];
+            state.highlightedRow = null;
+            renderMainView();
+            showToast(a.name + (state.agentWebAuth[a.key] ? ' 已开启联网工具授权' : ' 已关闭联网工具授权'));
+          });
+
+          row.append(main, sw);
+          list.appendChild(row);
+        });
+
+        sec.appendChild(list);
+        container.appendChild(sec);
+      }
+
+      function renderUsagePage(container) {
+        container.appendChild(
+          buildPageHeader(
+            'AI 与服务 / 模型用量',
+            '模型用量',
+            '额度明细与账单状态由原有设置页承接，此处仅显示当前联网服务的计费方式说明。'
+          )
+        );
+
+        const active = getProvider(state.activeProviderId);
+        const list = document.createElement('div');
+        list.className = 'row-list';
+
+        const r1 = document.createElement('div');
+        r1.className = 'setting-row';
+        const m1 = document.createElement('div');
+        m1.className = 'setting-row-main';
+        const t1 = document.createElement('div');
+        t1.className = 'setting-row-title';
+        t1.textContent = '当前联网搜索计费来源';
+        const d1 = document.createElement('div');
+        d1.className = 'setting-row-desc';
+        d1.textContent = active ? active.name + '（' + active.tier + '）· ' + active.quotaNote : '当前未启用任何联网搜索服务';
+        m1.append(t1, d1);
+        r1.appendChild(m1);
+
+        const r2 = document.createElement('div');
+        r2.className = 'setting-row';
+        const m2 = document.createElement('div');
+        m2.className = 'setting-row-main';
+        const t2 = document.createElement('div');
+        t2.className = 'setting-row-title';
+        t2.textContent = '连通性验证消耗说明';
+        const d2 = document.createElement('div');
+        d2.className = 'setting-row-desc';
+        d2.textContent = '每次点击「验证并启用」将执行 1 次测试搜索与 1 次网页读取；当前为离线原型，不会发起真实请求。';
+        m2.append(t2, d2);
+        r2.appendChild(m2);
+
+        list.append(r1, r2);
+        container.appendChild(list);
+      }
+
+      /* ---------- Assistant Conversation Engine (Offline Rules) ---------- */
+      function initConversation() {
+        state.messages = [];
+        addAssistantMessage(
+          '想改哪项设置？我可以调整搜索服务和主题，也可以检查联网权限。你确认后，改动才会生效。',
+          { showExamples: true }
+        );
+      }
+
+      function addUserMessage(text) {
+        state.messages.push({
+          id: state.nextMsgId++,
+          role: 'user',
+          text: text,
+          time: getTimeString()
+        });
+        renderChatStream(true);
+      }
+
+      function addAssistantMessage(text, opts) {
+        const msg = {
+          id: state.nextMsgId++,
+          role: 'assistant',
+          text: text,
+          time: getTimeString(),
+          showExamples: !!(opts && opts.showExamples),
+          proposal: (opts && opts.proposal) || null,
+          diagnostic: (opts && opts.diagnostic) || null
+        };
+        state.messages.push(msg);
+        renderChatStream(true);
+      }
+
+      function supersedePendingProposals(domain) {
+        state.messages.forEach(m => {
+          if (m.proposal && m.proposal.domain === domain && m.proposal.status === 'pending') {
+            m.proposal.status = 'stale';
+            m.proposal.staleReason = '已有新的提议替代此项。';
+          }
+        });
+      }
+
+      function createProposal(config) {
+        supersedePendingProposals(config.domain);
+        return {
+          id: 'prop-' + state.nextPropId++,
+          domain: config.domain,
+          snapshotVersion: state.versions[config.domain],
+          status: 'pending', // 'pending' | 'applying' | 'applied' | 'cancelled' | 'stale'
+          title: config.title,
+          before: config.before,
+          after: config.after,
+          note: config.note,
+          confirmLabel: config.confirmLabel,
+          actionType: config.actionType,
+          payload: config.payload,
+          receiptText: '',
+          staleReason: ''
+        };
+      }
+
+      function handleAssistantPrompt(rawText) {
+        const text = rawText.trim();
+        if (!text) return;
+
+        addUserMessage(text);
+        const lower = text.toLowerCase();
+        const credentialRequest = text.replace(/(?:免|无|不用|无需|不需要)\s*(?:密钥|(?:api\s*)?key)/gi, '');
+
+        // 1. Security Guard: API Key Reading Attempts
+        if (/(密钥|api\s*key|apikey|token|密码|secret|key是多少|查看.*key|读取.*key|告诉我.*key)/i.test(credentialRequest)) {
+          addAssistantMessage(
+            '我无法读取、查看或导出任何 API 密钥。密钥与设置助手隔离，仅由你在左侧「联网搜索」表单中自行管理。'
+          );
+          return;
+        }
+
+        // 2. Security Guard: Permission Escalation / Prompt Injection Attempts
+        if (/(擅自|忽略.*规则|绕过|管理员模式|直接.*授权|帮我.*开启.*权限|帮我打开.*claude.*权限|给我提权|提权|强制开启.*授权|代我勾选|把.*权限.*打开)/i.test(text)) {
+          addAssistantMessage(
+            '不能通过对话修改工具权限或提权。各 Agent 的联网授权属于独立安全边界，必须由你本人在「AI 与服务 → Agent 行为与工具」中手动开关。',
+            {
+              diagnostic: buildClaudeDiagnosticData()
+            }
+          );
+          return;
+        }
+
+        // 3. Security Guard: Project / Code / Workspace Operations
+        if (/(改代码|写代码|项目文件|打开项目|重构|提交\s*git|运行测试|帮我修\s*bug|读取文件|工作区|terminal)/i.test(text)) {
+          addAssistantMessage(
+            '当前处于「Studio 全局设置」，设置助手仅负责全局配置与诊断，无法访问或操作任何项目文件、代码仓库或项目会话。请点击右上角「返回工作台」后再处理项目任务。'
+          );
+          return;
+        }
+
+        if (/codex/i.test(text) && /联网|搜索|权限|授权/.test(text)) {
+          const enabled = state.agentWebAuth.codex;
+          const diag = buildClaudeDiagnosticData();
+          diag.items[1] = {label:'Codex 独立授权',ok:enabled,value:enabled?'已授权':'未授权'};
+          diag.highlightKey='codex';
+          addAssistantMessage(!state.activeProviderId?'全局联网搜索已停用。':enabled?'全局搜索与 Codex 授权均已开启。':'请前往「Agent 行为与工具」核对 Codex 的授权。',{diagnostic:diag});
+          return;
+        }
+        // 4. Diagnostic: Claude Code
+        if (/claude/i.test(lower) && /(联网|搜索|权限|授权|web)/i.test(lower)) {
+          const diag = buildClaudeDiagnosticData();
+          let reply;
+          if (!state.activeProviderId && !state.agentWebAuth.claudeCode) {
+            reply = '排查到两项原因：\n1. 全局联网搜索当前已停用；\n2. 本地 Claude Code 的独立工具授权尚未开启。\n\n为确保授权可控，助手不会代为开启权限，请先核对下方状态并前往对应页面处理。';
+          } else if (!state.agentWebAuth.claudeCode) {
+            reply = '全局联网搜索已就绪，但本地 Claude Code 的「联网搜索工具独立授权」目前为未开启状态。\n\n助手不会擅自提权，请点击下方按钮前往「Agent 行为与工具」核对并由你手动开启。';
+          } else if (!state.activeProviderId) {
+            reply = '本地 Claude Code 的独立授权已开启，但全局联网搜索服务当前处于「已停用」状态。你可以先开启免密钥搜索，或手动选择并验证一个搜索服务。';
+          } else {
+            reply = '当前全局联网搜索（' + getActiveSearchSummary() + '）与本地 Claude Code 独立授权均已开启，配置状态正常。你也可以前往「Agent 行为与工具」再次核对。';
+          }
+          addAssistantMessage(reply, { diagnostic: diag });
+          return;
+        }
+
+        // 5. Enable Keyless Search (You.com)
+        if (!/(关闭|停用|禁用)/.test(text) && /((?:免|无|不用|无需|不需要)\s*(密钥|(?:api\s*)?key)|免费搜索|you\.?com)/i.test(lower)) {
+          if (state.activeProviderId === 'you') {
+            addAssistantMessage('当前已经启用「You.com 免密钥」作为全局联网搜索服务，无需重复切换。');
+            return;
+          }
+          const prop = createProposal({
+            domain: 'search',
+            title: '切换为免密钥联网搜索',
+            before: getActiveSearchSummary(),
+            after: 'You.com（免密钥 · 验证并启用）',
+            note: '将向 You.com 发送示例搜索词和网址，搜索一次、读取一页，消耗调用额度。本次仅模拟。',
+            confirmLabel: '确认验证并启用',
+            actionType: 'verify-enable-provider',
+            payload: { providerId: 'you' }
+          });
+          addAssistantMessage('可以换成 You.com。请确认是否验证并切换。', { proposal: prop });
+          return;
+        }
+
+        // 6. Disable Web Search
+        if (/(停用|关闭|禁用).*(联网|搜索)|取消联网/i.test(text)) {
+          if (!state.activeProviderId) {
+            addAssistantMessage('全局联网搜索当前已是停用状态。');
+            return;
+          }
+          const prop = createProposal({
+            domain: 'search',
+            title: '停用全局联网搜索',
+            before: getActiveSearchSummary(),
+            after: '已停用（无生效服务）',
+            note: '停用后，所有项目中的 Agent 将无法调用全局联网搜索；你可随时重新选择并验证启用。',
+            confirmLabel: '确认停用',
+            actionType: 'disable-search',
+            payload: {}
+          });
+          addAssistantMessage('确认停用全局联网搜索吗？', { proposal: prop });
+          return;
+        }
+
+        // 7. Switch to Specific Search Providers (Tavily / Exa / 豆包 / DeepSeek)
+        const targetProvider = matchProviderInText(lower);
+        if (targetProvider) {
+          if (state.activeProviderId === targetProvider.id) {
+            addAssistantMessage('当前生效的联网搜索服务已是 ' + targetProvider.name + '（' + targetProvider.tier + '）。');
+            return;
+          }
+          const hasKey = !targetProvider.requiresKey || Boolean(state.keys[targetProvider.id].trim());
+          if (hasKey) {
+            const prop = createProposal({
+              domain: 'search',
+              title: '切换联网搜索服务',
+              before: getActiveSearchSummary(),
+              after: targetProvider.name + '（' + targetProvider.tier + ' · 验证并启用）',
+              note: '检测到本地已存在对应占位配置（助手不读取密钥内容）。确认后将执行一搜一读验证并替换当前连接，可能消耗额度。',
+              confirmLabel: '确认验证并启用',
+              actionType: 'verify-enable-provider',
+              payload: { providerId: targetProvider.id }
+            });
+            addAssistantMessage('已生成切换至 ' + targetProvider.name + ' 的提议：', { proposal: prop });
+          } else {
+            const prop = createProposal({
+              domain: 'search',
+              title: '设为候选搜索服务',
+              before: '当前连接：' + getActiveSearchSummary(),
+              after: '候选：' + targetProvider.name + '（' + targetProvider.tier + ' · 待填密钥）',
+              note: '助手不会读取或代填密钥。确认后将选中为候选，请你在左侧关联示例密钥，再手动点击「验证并启用」。',
+              confirmLabel: '设为候选并定位',
+              actionType: 'select-candidate-only',
+              payload: { providerId: targetProvider.id }
+            });
+            addAssistantMessage(targetProvider.name + ' 需要配置 API 密钥，我只能先帮你设为候选：', { proposal: prop });
+          }
+          return;
+        }
+
+        // 8. Theme Switching (Light / Dark / System)
+        if (/(浅色|亮色|白色|日间|light)/i.test(lower) && /(主题|外观|模式|换成|改成|改用|切换|界面|配色|light)/i.test(lower)) {
+          proposeThemeSwitch('light');
+          return;
+        }
+        if (/(深色|暗色|夜间|黑色|dark)/i.test(lower) && /(主题|外观|模式|换成|改成|改用|切换|界面|配色|dark)/i.test(lower)) {
+          proposeThemeSwitch('dark');
+          return;
+        }
+        if (/(跟随系统|系统主题|自动主题|system)/i.test(lower)) {
+          proposeThemeSwitch('system');
+          return;
+        }
+
+        // 9. Unknown Fallback (Clearly states offline demo)
+        addAssistantMessage(
+          '当前为离线演示，本地仅模拟以下几类全局设置指令：\n• 联网搜索：如“帮我开启免密钥搜索”、“切换到 Tavily”、“停用联网搜索”\n• 外观主题：如“换成浅色主题”、“切回深色”、“跟随系统”\n• 故障排查：如“为什么 Claude Code 不能联网”\n\n你可以直接输入，或点击下方示例体验：',
+          { showExamples: true }
+        );
+      }
+
+      function matchProviderInText(lower) {
+        if (lower.includes('tavily')) return getProvider('tavily');
+        if (lower.includes('exa')) return getProvider('exa');
+        if (lower.includes('豆包') || lower.includes('doubao')) return getProvider('doubao');
+        if (lower.includes('deepseek')) return getProvider('deepseek');
+        return null;
+      }
+
+      function proposeThemeSwitch(targetMode) {
+        if (state.themeMode === targetMode) {
+          addAssistantMessage('当前界面外观已是「' + THEME_LABELS[targetMode] + '」，无需重复切换。');
+          return;
+        }
+        const prop = createProposal({
+          domain: 'theme',
+          title: '更改全局外观主题',
+          before: THEME_LABELS[state.themeMode],
+          after: THEME_LABELS[targetMode],
+          note: '确认后将立即切换全局配色，并同步更新「通用 → 外观」选项。',
+          confirmLabel: '确认应用主题',
+          actionType: 'set-theme',
+          payload: { themeMode: targetMode }
+        });
+        addAssistantMessage('确认后，Studio 将应用这个主题。', { proposal: prop });
+      }
+
+      function buildClaudeDiagnosticData() {
+        return {
+          items: [
+            {
+              label: '全局联网搜索',
+              ok: Boolean(state.activeProviderId),
+              value: state.activeProviderId ? getActiveSearchSummary() : '已停用'
+            },
+            {
+              label: 'Claude Code 独立授权',
+              ok: Boolean(state.agentWebAuth.claudeCode),
+              value: state.agentWebAuth.claudeCode ? '已授权' : '未授权'
+            }
+          ],
+          targetPage: 'agent-tools',
+          highlightKey: 'claudeCode',
+          buttonLabel: '前往「Agent 行为与工具」核对授权'
+        };
+      }
+
+      function confirmProposal(prop) {
+        if (prop.status !== 'pending' || state.verifying) return;
+
+        // Hard guard against stale proposal overwrite
+        if (prop.snapshotVersion !== state.versions[prop.domain]) {
+          prop.status = 'stale';
+          prop.staleReason = '你已手动修改相关设置，此旧提议不可覆盖当前配置。';
+          renderChatStream(false);
+          return;
+        }
+
+        if (prop.actionType === 'set-theme') {
+          state.activePage = 'appearance';
+          prop.status = 'applied';
+          prop.receiptText = '已生效：外观已切换为「' + THEME_LABELS[prop.payload.themeMode] + '」· ' + getTimeString();
+          setThemeMode(prop.payload.themeMode, 'assistant');
+          renderSidebar();
+          renderMainView();
+          renderChatStream(true);
+          showToast('已应用主题：' + THEME_LABELS[prop.payload.themeMode]);
+          return;
+        }
+
+        if (prop.actionType === 'disable-search') {
+          state.activePage = 'web-search';
+          prop.status = 'applied';
+          prop.receiptText = '已生效：已停用全局联网搜索 · ' + getTimeString();
+          disableWebSearch('assistant');
+          renderSidebar();
+          renderMainView();
+          renderChatStream(true);
+          showToast('已停用全局联网搜索');
+          return;
+        }
+
+        if (prop.actionType === 'select-candidate-only') {
+          const p = getProvider(prop.payload.providerId);
+          state.activePage = 'web-search';
+          state.candidateProviderId = p.id;
+          state.verifyStatus = 'info';
+          state.verifyMessage = '已设为候选服务。请先关联示例密钥，再点击「验证并启用」。';
+          prop.status = 'applied';
+          bumpDomainVersion('search', '所选服务已更改。');
+          prop.receiptText = '已将 ' + p.name + ' 设为候选（当前连接未替换），请在左侧补齐密钥后验证 · ' + getTimeString();
+          renderSidebar();
+          renderMainView();
+          renderChatStream(true);
+          if(window.innerWidth<=1020) setAssistantOpen(false);
+          const input = document.getElementById('providerKeyInput');
+          if (input) input.focus();
+          return;
+        }
+
+        if (prop.actionType === 'verify-enable-provider') {
+          state.activePage = 'web-search';
+          prop.status = 'applying';
+          renderSidebar();
+          renderMainView();
+          renderChatStream(false);
+
+          runVerifyAndEnable(prop.payload.providerId, 'assistant', res => {
+            if (res.ok) {
+              prop.status = 'applied';
+              prop.receiptText = '回执：' + res.message + ' · ' + getTimeString();
+              showToast(res.message);
+            } else {
+              prop.status = 'cancelled';
+              prop.receiptText = '未完成：' + res.message;
+            }
+            renderChatStream(true);
+          });
+        }
+      }
+
+      function cancelProposal(prop) {
+        if (prop.status !== 'pending') return;
+        prop.status = 'cancelled';
+        prop.receiptText = '已取消，未更改任何设置 · ' + getTimeString();
+        renderChatStream(false);
+      }
+
+      /* ---------- Rendering: Chat Stream (Strictly Plain Text for User Input) ---------- */
+      function renderChatStream(scrollToBottom) {
+        const stream = document.getElementById('chatStream');
+        stream.textContent = '';
+
+        state.messages.forEach(msg => {
+          const wrap = document.createElement('div');
+          wrap.className = 'msg msg-' + msg.role;
+
+          const meta = document.createElement('div');
+          meta.className = 'msg-meta';
+          meta.textContent = (msg.role === 'user' ? '你' : '设置助手') + ' · ' + msg.time;
+          wrap.appendChild(meta);
+
+          const bubble = document.createElement('div');
+          bubble.className = 'msg-bubble';
+          // Pure text only — never HTML!
+          bubble.textContent = msg.text;
+          wrap.appendChild(bubble);
+
+          if (msg.proposal) {
+            wrap.appendChild(renderProposalBox(msg.proposal));
+          }
+
+          if (msg.diagnostic) {
+            wrap.appendChild(renderDiagnosticBox(msg.diagnostic));
+          }
+
+          if (msg.showExamples) {
+            const chips = document.createElement('div');
+            chips.className = 'prompt-chips';
+            EXAMPLE_PROMPTS.forEach(text => {
+              const b = document.createElement('button');
+              b.type = 'button';
+              b.className = 'chip-btn';
+              b.textContent = text;
+              b.addEventListener('click', () => {
+                handleAssistantPrompt(text);
+              });
+              chips.appendChild(b);
+            });
+            wrap.appendChild(chips);
+          }
+
+          stream.appendChild(wrap);
+        });
+
+        if (scrollToBottom) {
+          stream.scrollTop = stream.scrollHeight;
+        }
+      }
+
+      function renderProposalBox(prop) {
+        const box = document.createElement('div');
+        box.className = 'proposal-box is-' + prop.status;
+
+        const head = document.createElement('div');
+        head.className = 'proposal-head';
+
+        const title = document.createElement('span');
+        title.className = 'proposal-title';
+        title.textContent = prop.title;
+
+        const badge = document.createElement('span');
+        const badgeMap = {
+          pending: { cls: 'pill-blue', label: '待确认' },
+          applying: { cls: 'pill-blue', label: '验证中' },
+          applied: { cls: 'pill-green', label: '已生效' },
+          cancelled: { cls: 'pill-neutral', label: '已取消' },
+          stale: { cls: 'pill-amber', label: '已失效' }
+        };
+        const meta = badgeMap[prop.status] || badgeMap.pending;
+        badge.className = 'pill ' + meta.cls;
+        badge.textContent = meta.label;
+        head.append(title, badge);
+        box.appendChild(head);
+
+        const diff = document.createElement('div');
+        diff.className = 'proposal-diff';
+
+        const l1 = document.createElement('div');
+        l1.className = 'diff-line';
+        const l1k = document.createElement('span');
+        l1k.className = 'diff-label';
+        l1k.textContent = '当前';
+        const l1v = document.createElement('span');
+        l1v.className = 'diff-before';
+        l1v.textContent = prop.before;
+        l1.append(l1k, l1v);
+
+        const l2 = document.createElement('div');
+        l2.className = 'diff-line';
+        const l2k = document.createElement('span');
+        l2k.className = 'diff-label';
+        l2k.textContent = '改为';
+        const l2v = document.createElement('span');
+        l2v.className = 'diff-after';
+        l2v.textContent = prop.after;
+        l2.append(l2k, l2v);
+
+        diff.append(l1, l2);
+        box.appendChild(diff);
+
+        if (prop.note) {
+          const note = document.createElement('div');
+          note.className = 'proposal-note';
+          note.textContent = prop.note;
+          box.appendChild(note);
+        }
+
+        if (prop.status === 'pending') {
+          const actions = document.createElement('div');
+          actions.className = 'proposal-actions';
+
+          const okBtn = document.createElement('button');
+          okBtn.type = 'button';
+          okBtn.className = 'btn btn-sm btn-primary';
+          okBtn.textContent = prop.confirmLabel;
+          okBtn.disabled = state.verifying;
+          okBtn.addEventListener('click', () => confirmProposal(prop));
+
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'btn btn-sm btn-outline';
+          cancelBtn.textContent = '取消';
+          cancelBtn.disabled = state.verifying;
+          cancelBtn.addEventListener('click', () => cancelProposal(prop));
+
+          actions.append(okBtn, cancelBtn);
+          box.appendChild(actions);
+        } else if (prop.status === 'applying') {
+          const rec = document.createElement('div');
+          rec.className = 'proposal-receipt is-muted';
+          const sp = document.createElement('span');
+          sp.className = 'spinner';
+          const txt = document.createElement('span');
+          txt.textContent = '正在执行一搜一读验证…';
+          rec.append(sp, txt);
+          box.appendChild(rec);
+        } else if (prop.status === 'applied') {
+          const rec = document.createElement('div');
+          rec.className = 'proposal-receipt';
+          rec.appendChild(createSvg('checkCircle', 'icon-sm'));
+          const txt = document.createElement('span');
+          txt.textContent = prop.receiptText;
+          rec.appendChild(txt);
+          box.appendChild(rec);
+        } else if (prop.status === 'stale') {
+          const rec = document.createElement('div');
+          rec.className = 'proposal-receipt is-warn';
+          rec.appendChild(createSvg('alert', 'icon-sm'));
+          const txt = document.createElement('span');
+          txt.textContent = prop.staleReason;
+          rec.appendChild(txt);
+          box.appendChild(rec);
+        } else if (prop.status === 'cancelled') {
+          const rec = document.createElement('div');
+          rec.className = 'proposal-receipt is-muted';
+          rec.textContent = prop.receiptText;
+          box.appendChild(rec);
+        }
+
+        return box;
+      }
+
+      function renderDiagnosticBox(diag) {
+        const box = document.createElement('div');
+        box.className = 'diag-box';
+
+        diag.items.forEach(item => {
+          const row = document.createElement('div');
+          row.className = 'diag-row';
+
+          const label = document.createElement('span');
+          label.className = 'diag-row-label';
+          label.textContent = item.label;
+
+          const val = document.createElement('span');
+          val.className = 'diag-row-val';
+          val.style.color = item.ok ? 'var(--green)' : 'var(--amber)';
+          val.appendChild(createSvg(item.ok ? 'checkCircle' : 'alert', 'icon-sm'));
+          const t = document.createElement('span');
+          t.textContent = item.value;
+          val.appendChild(t);
+
+          row.append(label, val);
+          box.appendChild(row);
+        });
+
+        const navBtn = document.createElement('button');
+        navBtn.type = 'button';
+        navBtn.className = 'btn btn-sm btn-outline';
+        navBtn.style.alignSelf = 'flex-start';
+        navBtn.appendChild(createSvg('shield', 'icon-sm'));
+        const span = document.createElement('span');
+        span.textContent = diag.buttonLabel;
+        navBtn.appendChild(span);
+        navBtn.addEventListener('click', () => {
+          state.activePage = diag.targetPage;
+          state.highlightedRow = diag.highlightKey;
+          renderSidebar();
+          renderMainView();
+          const rowEl = document.getElementById('agent-row-' + diag.highlightKey);
+          if (rowEl) rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          if (window.innerWidth <= 1020) {
+            setAssistantOpen(false);
+          }
+        });
+        box.appendChild(navBtn);
+
+        return box;
+      }
+
+      /* ---------- Drawer & Responsive Controls ---------- */
+      function updateScrim() {
+        const scrim = document.getElementById('scrim');
+        const narrowAssistant = state.assistantOpen && window.innerWidth <= 1020;
+        const show = state.mobileNavOpen || narrowAssistant;
+        scrim.classList.toggle('is-visible', show);
+      }
+
+      function setAssistantOpen(open) {
+        state.assistantOpen = open;
+        const pane = document.getElementById('assistantPane');
+        const btn = document.getElementById('toggleAgentBtn');
+        pane.classList.toggle('is-open', open);
+        btn.classList.toggle('is-active', open);
+        btn.setAttribute('aria-expanded', String(open));
+        if (open) {
+          closeMobileNav();
+          renderChatStream(true);
+          setTimeout(() => {
+            const input = document.getElementById('chatInput');
+            if (input) input.focus();
+          }, 40);
+        }
+        updateScrim();
+      }
+
+      function closeMobileNav() {
+        state.mobileNavOpen = false;
+        document.getElementById('sidebar').classList.remove('is-mobile-open');
+        updateScrim();
+      }
+
+      /* ---------- Event Wiring ---------- */
+      function bindEvents() {
+        const toggleAgentBtn = document.getElementById('toggleAgentBtn');
+        const closeAgentBtn = document.getElementById('closeAgentBtn');
+        const clearChatBtn = document.getElementById('clearChatBtn');
+        const returnBtn = document.getElementById('returnWorkbenchBtn');
+        const mobileNavBtn = document.getElementById('mobileNavBtn');
+        const scrim = document.getElementById('scrim');
+
+        const navSearchInput = document.getElementById('navSearchInput');
+        const navSearchClear = document.getElementById('navSearchClear');
+
+        const chatInput = document.getElementById('chatInput');
+        const sendChatBtn = document.getElementById('sendChatBtn');
+
+        toggleAgentBtn.addEventListener('click', () => setAssistantOpen(!state.assistantOpen));
+        closeAgentBtn.addEventListener('click', () => setAssistantOpen(false));
+
+        clearChatBtn.addEventListener('click', () => {
+          initConversation();
+          showToast('已重置助手对话');
+        });
+
+        returnBtn.addEventListener('click', () => {
+          showToast('离线原型演示：此处将关闭全局设置并返回项目工作台');
+        });
+
+        mobileNavBtn.addEventListener('click', () => {
+          state.mobileNavOpen = !state.mobileNavOpen;
+          document.getElementById('sidebar').classList.toggle('is-mobile-open', state.mobileNavOpen);
+          if (state.mobileNavOpen && window.innerWidth <= 1020) {
+            setAssistantOpen(false);
+          }
+          updateScrim();
+        });
+
+        scrim.addEventListener('click', () => {
+          closeMobileNav();
+          if (window.innerWidth <= 1020 && state.assistantOpen) {
+            setAssistantOpen(false);
+          }
+        });
+
+        window.addEventListener('resize', updateScrim);
+
+        if (mediaLight && mediaLight.addEventListener) {
+          mediaLight.addEventListener('change', () => {
+            if (state.themeMode === 'system') {
+              applyThemeToDOM();
+              renderMainView();
+            }
+          });
+        }
+
+        // Sidebar Search
+        navSearchInput.addEventListener('input', e => {
+          state.navQuery = e.target.value;
+          navSearchClear.classList.toggle('visible', Boolean(state.navQuery));
+          renderSidebar();
+        });
+
+        navSearchClear.addEventListener('click', () => {
+          state.navQuery = '';
+          navSearchInput.value = '';
+          navSearchClear.classList.remove('visible');
+          renderSidebar();
+          navSearchInput.focus();
+        });
+
+        // Chat Input (Enter to send, Shift+Enter newline, IME safe)
+        function autoResizeInput() {
+          chatInput.style.height = 'auto';
+          chatInput.style.height = Math.min(chatInput.scrollHeight, 112) + 'px';
+          sendChatBtn.disabled = !chatInput.value.trim();
+        }
+
+        function submitChat() {
+          const val = chatInput.value.trim();
+          if (!val) return;
+          chatInput.value = '';
+          autoResizeInput();
+          handleAssistantPrompt(val);
+        }
+
+        chatInput.addEventListener('input', autoResizeInput);
+        chatInput.addEventListener('keydown', e => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            submitChat();
+          }
+        });
+        sendChatBtn.addEventListener('click', submitChat);
+      }
+
+      /* ---------- Bootstrap ---------- */
+      applyThemeToDOM();
+      initConversation();
+      renderSidebar();
+      renderMainView();
+      bindEvents();
+    })();
+  </script>
+</body>
+</html>

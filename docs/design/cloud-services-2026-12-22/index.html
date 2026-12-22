@@ -1,0 +1,4419 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CCLink Studio — 云服务工作台</title>
+<style>
+  :root {
+    --bg-app: #131519;
+    --bg-bar: #171a20;
+    --bg-sidebar: #16191f;
+    --bg-panel: #1b1f26;
+    --bg-elevated: #21262f;
+    --bg-hover: #262c37;
+    --bg-active: rgba(59, 130, 246, 0.14);
+    --bg-active-strong: rgba(59, 130, 246, 0.22);
+    --border-subtle: rgba(255, 255, 255, 0.075);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --border-blue: rgba(59, 130, 246, 0.45);
+
+    --text-primary: #e6ebf2;
+    --text-secondary: #b2becd;
+    --text-muted: #929fb1;
+
+    --accent-blue: #3b82f6;
+    --accent-blue-hi: #60a5fa;
+    --accent-blue-bg: rgba(59, 130, 246, 0.14);
+
+    --cf-orange: #f38020;
+    --cf-orange-hi: #fb923c;
+    --cf-orange-bg: rgba(243, 128, 32, 0.13);
+    --cf-orange-border: rgba(243, 128, 32, 0.35);
+
+    --status-green: #22c55e;
+    --status-green-bg: rgba(34, 197, 94, 0.13);
+    --status-amber: #f59e0b;
+    --status-amber-bg: rgba(245, 158, 11, 0.14);
+    --status-red: #ef4444;
+    --status-red-bg: rgba(239, 68, 68, 0.14);
+    --status-cyan: #38bdf8;
+
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+    --radius-xs: 3px;
+    --radius-sm: 5px;
+    --radius-md: 7px;
+
+    --topbar-h: 38px;
+    --statusbar-h: 26px;
+    --sidebar-w: 192px;
+    --agent-w: 320px;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-app);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "tnum" 1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  button, input, select {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+  }
+
+  button {
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* Custom subtle scrollbars */
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.11);
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.2);
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+
+  .truncate {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* App Shell */
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  /* Top Workspace Bar */
+  .topbar {
+    height: var(--topbar-h);
+    min-height: var(--topbar-h);
+    background: var(--bg-bar);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px 0 12px;
+    gap: 8px;
+    user-select: none;
+  }
+
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding-right: 10px;
+    border-right: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+  }
+
+  .brand-name {
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: -0.01em;
+    color: var(--text-primary);
+  }
+
+  .workspace-tabs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    overflow-x: auto;
+  }
+
+  .ws-tab {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background 0.12s, color 0.12s;
+    position: relative;
+  }
+
+  .ws-tab:hover {
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-primary);
+  }
+
+  .ws-tab.active {
+    background: var(--bg-active);
+    color: var(--text-primary);
+    box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.3);
+  }
+
+  .ws-tab .env-mini {
+    font-size: 10.5px;
+    padding: 0 5px;
+    height: 16px;
+    line-height: 16px;
+    border-radius: 3px;
+    font-weight: 500;
+  }
+  .ws-tab .env-mini.staging {
+    background: var(--accent-blue-bg);
+    color: var(--accent-blue-hi);
+  }
+  .ws-tab .env-mini.prod {
+    background: var(--status-amber-bg);
+    color: var(--status-amber);
+  }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .top-pill {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: rgba(255, 255, 255, 0.025);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .top-pill.clickable:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+
+  .top-pill.active-blue {
+    background: var(--bg-active);
+    border-color: var(--border-blue);
+    color: var(--accent-blue-hi);
+  }
+
+  .top-pill.warn {
+    background: var(--status-amber-bg);
+    border-color: rgba(245, 158, 11, 0.35);
+    color: var(--status-amber);
+  }
+
+  .top-pill.err {
+    background: var(--status-red-bg);
+    border-color: rgba(239, 68, 68, 0.35);
+    color: #fca5a5;
+  }
+
+  /* Status Dots */
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: inline-block;
+  }
+  .dot.green { background: var(--status-green); box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.18); }
+  .dot.amber { background: var(--status-amber); box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.18); }
+  .dot.red { background: var(--status-red); box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.2); }
+  .dot.blue { background: var(--accent-blue); box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.22); }
+  .dot.gray { background: var(--text-muted); }
+  .dot.pulse {
+    animation: dotPulse 1.3s ease-in-out infinite;
+  }
+  @keyframes dotPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.85); }
+  }
+
+  /* Main 3-Column Body */
+  .workbench-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+
+  /* Left Navigation Sidebar */
+  .left-sidebar {
+    width: var(--sidebar-w);
+    min-width: var(--sidebar-w);
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow-y: auto;
+    user-select: none;
+  }
+
+  .nav-sections {
+    padding: 10px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .nav-group-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    letter-spacing: 0.03em;
+    padding: 0 8px 5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .nav-item {
+    width: 100%;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: var(--radius-sm);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 7px;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    text-align: left;
+    transition: background 0.12s, color 0.12s;
+  }
+
+  .nav-item:hover {
+    background: rgba(255, 255, 255, 0.045);
+    color: var(--text-primary);
+  }
+
+  .nav-item.active {
+    background: var(--bg-active);
+    color: var(--text-primary);
+    box-shadow: inset 2px 0 0 var(--accent-blue);
+  }
+
+  .nav-item-main {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+
+  .nav-count {
+    font-size: 11px;
+    color: var(--text-muted);
+    background: rgba(255, 255, 255, 0.05);
+    padding: 0 5px;
+    border-radius: 3px;
+    line-height: 17px;
+    flex-shrink: 0;
+  }
+
+  .nav-item.active .nav-count {
+    background: rgba(59, 130, 246, 0.22);
+    color: var(--accent-blue-hi);
+  }
+
+  .sidebar-footer {
+    padding: 10px 8px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .account-card {
+    width: 100%;
+    padding: 8px 9px;
+    border-radius: var(--radius-md);
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .account-card:hover {
+    border-color: var(--border-strong);
+    background: var(--bg-elevated);
+  }
+  .account-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .account-card-brand {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .account-card-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  /* Center Main Workbench */
+  .center-main {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-app);
+    overflow: hidden;
+  }
+
+  /* View Header */
+  .view-header {
+    padding: 10px 16px;
+    background: var(--bg-bar);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+
+  .view-title-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .view-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    white-space: nowrap;
+  }
+
+  .view-subtitle {
+    font-size: 12px;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  .view-actions {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+
+  /* Buttons & Controls */
+  .btn {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    font-size: 12.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    border: 1px solid transparent;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+  }
+
+  .btn-sm {
+    height: 24px;
+    padding: 0 8px;
+    font-size: 12px;
+    gap: 5px;
+  }
+
+  .btn-primary {
+    background: var(--accent-blue);
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: #2563eb;
+  }
+
+  .btn-prod {
+    background: #d97706;
+    color: #fff;
+  }
+  .btn-prod:hover:not(:disabled) {
+    background: #b45309;
+  }
+
+  .btn-secondary {
+    background: var(--bg-elevated);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    background: var(--bg-hover);
+    border-color: rgba(255, 255, 255, 0.22);
+  }
+
+  .btn-ghost {
+    background: transparent;
+    border-color: var(--border-subtle);
+    color: var(--text-secondary);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+
+  .btn-danger-soft {
+    background: var(--status-red-bg);
+    border-color: rgba(239, 68, 68, 0.32);
+    color: #fca5a5;
+  }
+  .btn-danger-soft:hover:not(:disabled) {
+    background: rgba(239, 68, 68, 0.22);
+  }
+
+  .btn-cf {
+    background: var(--cf-orange-bg);
+    border-color: var(--cf-orange-border);
+    color: var(--cf-orange-hi);
+  }
+  .btn-cf:hover:not(:disabled) {
+    background: rgba(243, 128, 32, 0.22);
+  }
+
+  /* Segmented Switch */
+  .segmented {
+    display: inline-flex;
+    align-items: center;
+    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 2px;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .seg-btn {
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 3px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background 0.12s, color 0.12s;
+  }
+  .seg-btn:hover {
+    color: var(--text-primary);
+  }
+  .seg-btn.active {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+  .seg-btn.active-blue {
+    background: var(--accent-blue-bg);
+    color: var(--accent-blue-hi);
+    box-shadow: inset 0 0 0 1px var(--border-blue);
+  }
+  .seg-btn.active-amber {
+    background: var(--status-amber-bg);
+    color: var(--status-amber);
+    box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.4);
+  }
+
+  /* Toggle Switch */
+  .toggle-pill {
+    height: 26px;
+    padding: 0 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-panel);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .toggle-pill:hover {
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+  .toggle-pill.on {
+    background: var(--status-red-bg);
+    border-color: rgba(239, 68, 68, 0.4);
+    color: #fca5a5;
+  }
+  .toggle-track {
+    width: 24px;
+    height: 13px;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.14);
+    position: relative;
+    transition: background 0.15s;
+  }
+  .toggle-pill.on .toggle-track {
+    background: var(--status-red);
+  }
+  .toggle-knob {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #fff;
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    transition: transform 0.15s;
+  }
+  .toggle-pill.on .toggle-knob {
+    transform: translateX(11px);
+  }
+
+  /* Badges */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 19px;
+    padding: 0 6px;
+    border-radius: 3px;
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .badge-neutral { background: rgba(255, 255, 255, 0.06); color: var(--text-secondary); }
+  .badge-blue { background: var(--accent-blue-bg); color: var(--accent-blue-hi); }
+  .badge-cf { background: var(--cf-orange-bg); color: var(--cf-orange-hi); }
+  .badge-green { background: var(--status-green-bg); color: #4ade80; }
+  .badge-amber { background: var(--status-amber-bg); color: #fbbf24; }
+  .badge-red { background: var(--status-red-bg); color: #f87171; }
+
+  /* Alert Strips */
+  .alert-strip {
+    padding: 8px 16px;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+  }
+  .alert-strip-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .alert-strip.warn {
+    background: rgba(245, 158, 11, 0.09);
+    color: #fcd34d;
+    border-bottom-color: rgba(245, 158, 11, 0.22);
+  }
+  .alert-strip.err {
+    background: rgba(239, 68, 68, 0.1);
+    color: #fca5a5;
+    border-bottom-color: rgba(239, 68, 68, 0.25);
+  }
+  .alert-strip.info {
+    background: rgba(59, 130, 246, 0.08);
+    color: #93c5fd;
+    border-bottom-color: rgba(59, 130, 246, 0.2);
+  }
+
+  /* Compact Telemetry Strip */
+  .metrics-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-panel);
+    flex-shrink: 0;
+  }
+
+  .metric-cell {
+    padding: 9px 14px;
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  .metric-cell:last-child {
+    border-right: none;
+  }
+  .metric-info {
+    min-width: 0;
+  }
+  .metric-label {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-bottom: 2px;
+    white-space: nowrap;
+  }
+  .metric-val-row {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .metric-val {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-primary);
+    letter-spacing: -0.02em;
+  }
+  .metric-delta {
+    font-size: 11px;
+    color: #4ade80;
+  }
+  .metric-delta.muted { color: var(--text-muted); }
+  .metric-delta.amber { color: var(--status-amber); }
+  .metric-delta.red { color: #f87171; }
+
+  .spark-wrap {
+    width: 64px;
+    height: 24px;
+    flex-shrink: 0;
+  }
+
+  /* Global Resources Master-Detail */
+  .resources-workspace {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+  }
+
+  .resources-list-pane {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .filter-bar {
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    background: var(--bg-app);
+    flex-shrink: 0;
+  }
+
+  .search-box {
+    position: relative;
+    flex: 1;
+    min-width: 150px;
+    max-width: 240px;
+  }
+  .search-box svg {
+    position: absolute;
+    left: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+  .search-input {
+    width: 100%;
+    height: 26px;
+    padding: 0 8px 0 26px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: 12px;
+    outline: none;
+  }
+  .search-input:focus {
+    border-color: var(--accent-blue);
+  }
+  .search-input::placeholder {
+    color: var(--text-muted);
+  }
+
+  .filter-select {
+    height: 26px;
+    padding: 0 22px 0 8px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: 12px;
+    outline: none;
+    cursor: pointer;
+  }
+  .filter-select:focus {
+    border-color: var(--accent-blue);
+  }
+
+  .type-chips {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .type-chip {
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 3px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 1px solid var(--border-subtle);
+    white-space: nowrap;
+    transition: all 0.12s;
+  }
+  .type-chip:hover {
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.04);
+  }
+  .type-chip.active {
+    background: var(--bg-active);
+    border-color: var(--border-blue);
+    color: var(--accent-blue-hi);
+  }
+
+  /* Resource Table */
+  .table-scroll {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: auto;
+  }
+
+  .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: auto;
+  }
+
+  .data-table th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg-bar);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 6px 10px;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  .data-table td {
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: middle;
+    font-size: 12.5px;
+  }
+
+  .data-table tbody tr {
+    cursor: pointer;
+    transition: background 0.1s;
+  }
+  .data-table tbody tr:hover {
+    background: rgba(255, 255, 255, 0.03);
+  }
+  .data-table tbody tr.selected {
+    background: var(--bg-active);
+  }
+  .data-table tbody tr.selected td:first-child {
+    box-shadow: inset 2px 0 0 var(--accent-blue);
+  }
+
+  .res-name-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 150px;
+  }
+  .res-name {
+    font-weight: 500;
+    color: var(--text-primary);
+  }
+  .res-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  /* Resource Detail Drawer */
+  .resource-detail-pane {
+    width: 310px;
+    min-width: 280px;
+    border-left: 1px solid var(--border-subtle);
+    background: var(--bg-panel);
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .detail-header {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .detail-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .detail-section {
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .detail-section-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+
+  .kv-grid {
+    display: grid;
+    grid-template-columns: 74px minmax(0, 1fr);
+    gap: 5px 8px;
+    font-size: 12px;
+  }
+  .kv-k {
+    color: var(--text-muted);
+  }
+  .kv-v {
+    color: var(--text-primary);
+    word-break: break-all;
+  }
+
+  .binding-box {
+    padding: 9px 10px;
+    border-radius: var(--radius-md);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .binding-box.unlinked {
+    border-color: rgba(243, 128, 32, 0.32);
+    background: rgba(243, 128, 32, 0.06);
+  }
+
+  /* Project Cloud Service View */
+  .project-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .env-isolation-bar {
+    padding: 8px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  .env-isolation-bar.staging {
+    background: linear-gradient(90deg, rgba(59, 130, 246, 0.11), rgba(59, 130, 246, 0.02));
+    border-bottom-color: rgba(59, 130, 246, 0.24);
+  }
+  .env-isolation-bar.prod {
+    background: linear-gradient(90deg, rgba(245, 158, 11, 0.13), rgba(239, 68, 68, 0.04));
+    border-bottom-color: rgba(245, 158, 11, 0.3);
+  }
+
+  .env-iso-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  .panel-grid-2 {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: 12px;
+  }
+
+  .wb-panel {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .wb-panel-head {
+    padding: 8px 12px;
+    background: rgba(255, 255, 255, 0.02);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .wb-panel-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .wb-panel-body {
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .runtime-kv {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 14px;
+  }
+
+  .rt-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .rt-label {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .rt-val {
+    font-size: 12.5px;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .link-inline {
+    color: var(--accent-blue-hi);
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .link-inline:hover {
+    text-decoration: underline;
+  }
+
+  /* Commits & CI */
+  .commit-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .commit-row {
+    padding: 7px 9px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .commit-msg {
+    font-size: 12.5px;
+    color: var(--text-primary);
+  }
+  .commit-meta {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-top: 2px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .ci-strip {
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .ci-checks {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+
+  /* Live Execution Pipeline Panel */
+  .pipeline-panel {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-blue);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+  .pipeline-panel.failed {
+    border-color: rgba(239, 68, 68, 0.45);
+  }
+  .pipeline-panel.success {
+    border-color: rgba(34, 197, 94, 0.4);
+  }
+
+  .pipeline-steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .pipe-step {
+    padding: 10px 12px;
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .pipe-step:last-child {
+    border-right: none;
+  }
+  .pipe-step-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .pipe-step-desc {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+  .pipe-step.running {
+    background: rgba(59, 130, 246, 0.08);
+  }
+  .pipe-step.done {
+    background: rgba(34, 197, 94, 0.05);
+  }
+  .pipe-step.failed {
+    background: rgba(239, 68, 68, 0.09);
+  }
+
+  .verify-fail-box {
+    padding: 9px 12px;
+    border-top: 1px solid rgba(239, 68, 68, 0.25);
+    background: rgba(239, 68, 68, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+
+  /* Bound Resources Compact Pills */
+  .bound-res-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .bound-chip {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    transition: border-color 0.12s, color 0.12s;
+  }
+  .bound-chip:hover {
+    border-color: var(--border-blue);
+    color: var(--text-primary);
+  }
+
+  /* Log Viewer Drawer */
+  .log-panel {
+    background: #101216;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+  .log-head {
+    padding: 7px 12px;
+    background: #161920;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .log-body {
+    padding: 9px 12px;
+    max-height: 185px;
+    overflow-y: auto;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.6;
+    color: #c7d1df;
+  }
+  .log-line {
+    display: flex;
+    gap: 10px;
+  }
+  .log-ts { color: var(--text-muted); flex-shrink: 0; }
+  .log-lvl-ok { color: #4ade80; }
+  .log-lvl-warn { color: #fbbf24; }
+  .log-lvl-err { color: #f87171; }
+  .log-lvl-info { color: #60a5fa; }
+
+  /* Project Overview Table */
+  .overview-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .proj-row-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .proj-row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .proj-env-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .proj-env-box {
+    padding: 9px 11px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  /* Right Collapsible Agent Sidebar */
+  .agent-sidebar {
+    width: var(--agent-w);
+    min-width: var(--agent-w);
+    background: var(--bg-sidebar);
+    border-left: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: width 0.15s ease;
+  }
+  .agent-sidebar.collapsed {
+    display: none;
+  }
+
+  .agent-header {
+    padding: 9px 12px;
+    background: var(--bg-bar);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .agent-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  .agent-context-bar {
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: rgba(255, 255, 255, 0.015);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  .agent-messages {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .msg-bubble {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .msg-meta {
+    font-size: 11px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .msg-body {
+    padding: 8px 10px;
+    border-radius: var(--radius-md);
+    font-size: 12.5px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .msg-bubble.user .msg-body {
+    background: var(--bg-active);
+    border: 1px solid rgba(59, 130, 246, 0.28);
+    color: var(--text-primary);
+    align-self: flex-end;
+    max-width: 92%;
+  }
+  .msg-bubble.assistant .msg-body {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+  }
+
+  /* Agent Action Proposal Card */
+  .proposal-card {
+    margin-top: 2px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-blue);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+  .proposal-card.prod {
+    border-color: rgba(245, 158, 11, 0.45);
+  }
+  .proposal-card.done {
+    border-color: rgba(34, 197, 94, 0.35);
+  }
+  .proposal-card.failed {
+    border-color: rgba(239, 68, 68, 0.42);
+  }
+  .proposal-card.cancelled {
+    border-color: var(--border-subtle);
+    opacity: 0.78;
+  }
+
+  .proposal-head {
+    padding: 7px 10px;
+    background: rgba(59, 130, 246, 0.08);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .proposal-card.prod .proposal-head {
+    background: rgba(245, 158, 11, 0.1);
+  }
+  .proposal-body {
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 11.5px;
+  }
+  .proposal-kv {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .proposal-kv span:first-child { color: var(--text-muted); flex-shrink: 0; }
+  .proposal-kv span:last-child { color: var(--text-primary); text-align: right; }
+
+  .proposal-foot {
+    padding: 7px 10px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    background: rgba(0, 0, 0, 0.12);
+  }
+
+  /* Agent Suggestions & Input */
+  .agent-composer {
+    border-top: 1px solid var(--border-subtle);
+    padding: 8px 10px 10px;
+    background: var(--bg-bar);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    flex-shrink: 0;
+  }
+
+  .agent-suggestions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .sug-chip {
+    padding: 3px 7px;
+    border-radius: 4px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    transition: all 0.12s;
+  }
+  .sug-chip:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-blue);
+    color: var(--text-primary);
+  }
+
+  .agent-input-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .agent-input {
+    flex: 1;
+    min-width: 0;
+    height: 30px;
+    padding: 0 9px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-app);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    font-size: 12.5px;
+    outline: none;
+  }
+  .agent-input:focus {
+    border-color: var(--accent-blue);
+  }
+  .agent-input::placeholder {
+    color: var(--text-muted);
+  }
+
+  /* Bottom Status Bar */
+  .statusbar {
+    height: var(--statusbar-h);
+    min-height: var(--statusbar-h);
+    background: #111318;
+    border-top: 1px solid var(--border-subtle);
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    user-select: none;
+  }
+
+  .status-group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .status-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .status-btn {
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 3px;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    transition: background 0.12s, color 0.12s;
+  }
+  .status-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary);
+  }
+
+  /* Shared Confirmation Modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(8, 10, 14, 0.72);
+    backdrop-filter: blur(2px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    padding: 16px;
+  }
+  .modal-backdrop.open {
+    display: flex;
+  }
+
+  .modal-dialog {
+    width: 100%;
+    max-width: 500px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .modal-head {
+    padding: 12px 16px;
+    background: var(--bg-bar);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .modal-title {
+    font-size: 14px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .modal-body {
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-height: 70vh;
+    overflow-y: auto;
+  }
+
+  .confirm-table {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--bg-app);
+  }
+  .confirm-row {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr);
+    padding: 7px 11px;
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: 12.5px;
+    align-items: center;
+    gap: 8px;
+  }
+  .confirm-row:last-child {
+    border-bottom: none;
+  }
+  .confirm-k {
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+  .confirm-v {
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    word-break: break-word;
+  }
+
+  .modal-notice {
+    padding: 9px 11px;
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    line-height: 1.5;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .modal-notice.warn {
+    background: var(--status-amber-bg);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    color: #fde68a;
+  }
+  .modal-notice.err {
+    background: var(--status-red-bg);
+    border: 1px solid rgba(239, 68, 68, 0.4);
+    color: #fecaca;
+  }
+  .modal-notice.info {
+    background: var(--accent-blue-bg);
+    border: 1px solid rgba(59, 130, 246, 0.32);
+    color: #bfdbfe;
+  }
+
+  .modal-foot {
+    padding: 10px 16px;
+    background: var(--bg-bar);
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .modal-foot-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* Toast */
+  .toast-host {
+    position: fixed;
+    bottom: 38px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 120;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    pointer-events: none;
+  }
+  .toast {
+    padding: 7px 13px;
+    border-radius: var(--radius-md);
+    background: #232833;
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    font-size: 12.5px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    animation: toastIn 0.16s ease-out;
+  }
+  @keyframes toastIn {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* Responsive Tuning for 1280x800 and 1024x700 */
+  @media (max-width: 1320px) {
+    :root {
+      --sidebar-w: 176px;
+      --agent-w: 292px;
+    }
+    .resource-detail-pane {
+      width: 280px;
+      min-width: 256px;
+    }
+  }
+
+  @media (max-width: 1120px) {
+    :root {
+      --sidebar-w: 162px;
+      --agent-w: 268px;
+    }
+    .metrics-strip {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .metric-cell:nth-child(2) {
+      border-right: none;
+    }
+    .metric-cell:nth-child(1), .metric-cell:nth-child(2) {
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .panel-grid-2 {
+      grid-template-columns: 1fr;
+    }
+    .resources-workspace {
+      flex-direction: column;
+    }
+    .resource-detail-pane {
+      width: 100%;
+      min-width: 0;
+      max-height: 235px;
+      border-left: none;
+      border-top: 1px solid var(--border-subtle);
+    }
+    .pipeline-steps {
+      grid-template-columns: 1fr;
+    }
+    .pipe-step {
+      border-right: none;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .pipe-step:last-child {
+      border-bottom: none;
+    }
+    .proj-env-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  /* Keep all five columns visible next to the resource inspector. */
+  .resources-list-pane {container-type: inline-size}
+  .resources-list-pane .data-table {table-layout:fixed}
+  .resources-list-pane th:nth-child(1) {width:32%}
+  .resources-list-pane th:nth-child(2) {width:16%}
+  .resources-list-pane th:nth-child(3) {width:15%}
+  .resources-list-pane th:nth-child(4) {width:25%}
+  .resources-list-pane th:nth-child(5) {width:12%}
+  .resources-list-pane td:nth-child(4)>div {min-width:0!important}
+  .resources-list-pane td:nth-child(4)>div>div:first-child {min-width:0}
+  .resources-list-pane td:nth-child(4)>div>div:first-child div {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .res-name-cell>div {flex:1}
+  .resources-list-pane .table-scroll td,.resources-list-pane .table-scroll th {padding-inline:7px}
+  @container (max-width:680px) {
+    .resources-list-pane td:nth-child(4)>div>div:last-child {display:none}
+    .resources-list-pane .data-table td {font-size:12px}
+  }
+  @container (max-width:566px) {
+    .resources-list-pane :is(td,th):nth-child(4) {display:none}
+    .resources-list-pane th:nth-child(1) {width:40%}
+    .resources-list-pane th:nth-child(2) {width:22%}
+    .resources-list-pane th:nth-child(3) {width:22%}
+    .resources-list-pane th:nth-child(5) {width:16%}
+  }
+  .confirm-v,.pipe-step-desc,.log-line,.msg-body {overflow-wrap:anywhere}
+  .wb-panel-head,.wb-panel-title,.verify-fail-box,.proposal-head,.proposal-foot,.metric-val-row {flex-wrap:wrap}
+  .wb-panel-head,.log-head {height:auto;min-height:36px;padding-block:7px}
+  .modal-dialog {max-height:94vh}
+  .agent-messages {scrollbar-gutter:stable}
+  .msg-bubble,.proposal-card {min-width:0}
+  .msg-bubble {max-width:100%}
+  .metric-cell{min-width:0}
+  .resource-detail-pane > * {flex-shrink:0}
+  .resource-detail-pane svg {max-width:100%}
+  .resources-list-pane .data-table td:nth-child(4) > div > div:first-child > div {white-space:normal;overflow-wrap:anywhere}
+  .proposal-kv span:last-child {overflow-wrap:anywhere}
+  .confirm-table {overflow-wrap:anywhere}
+  .project-scroll .table-scroll tr td:first-child>div {flex-wrap:wrap}
+  .project-scroll .data-table td{min-width:65px}
+  .project-scroll .data-table td:nth-child(3){min-width:118px}
+  .project-scroll .table-scroll {flex:none}
+  .project-scroll > * {flex-shrink:0;min-width:0}
+  .project-scroll .wb-panel, .log-panel, .pipeline-panel {min-width:0}
+  .project-scroll .rt-val {overflow-wrap:anywhere;white-space:normal}
+  .wb-panel-title,.log-head {flex-wrap:wrap;overflow-wrap:anywhere}
+  .wb-panel-title > span,.log-head > div {min-width:0}
+  .log-head > div {flex-wrap:wrap}
+  .pipeline-panel .wb-panel-head {gap:6px}
+  .verify-fail-box > div {flex-wrap:wrap}
+  .project-scroll .proj-row-top {flex-wrap:wrap}
+  .resources-list-pane .res-sub {font-family:inherit}
+  @media(max-width:1320px) {
+    .metric-cell .spark-wrap{width:44px;overflow:hidden}
+    .metric-cell .spark-wrap svg {width:100%}
+  }
+  .resources-list-pane tr:focus-visible,button:focus-visible {outline:2px solid #60a5fa;outline-offset:-2px}
+  @media(max-width:1120px) {
+    .resources-workspace {flex-direction:row}
+    .resource-detail-pane {width:245px;max-height:none;border-left:1px solid var(--border-subtle)}
+    .resources-list-pane :is(td,th):nth-child(2) {display:none}
+    .resources-list-pane th:nth-child(1) {width:56%}
+    .resource-detail-pane {overflow-wrap:anywhere}
+    .view-header {padding:7px 10px}
+    .metric-cell {padding:6px 10px}
+    .log-head {flex-wrap:wrap}
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- Top Workspace Bar -->
+  <header class="topbar" id="topbar"></header>
+
+  <!-- Main 3-Pane Workbench -->
+  <div class="workbench-body">
+    <aside class="left-sidebar" id="left-sidebar"></aside>
+    <main class="center-main" id="center-main"></main>
+    <aside class="agent-sidebar" id="agent-sidebar"></aside>
+  </div>
+
+  <!-- Bottom Status Bar -->
+  <footer class="statusbar" id="statusbar"></footer>
+</div>
+
+<!-- Unified Confirmation Modal -->
+<div class="modal-backdrop" id="confirm-modal" aria-label="核对操作" role="dialog" aria-modal="true"></div>
+
+<!-- Toast Host -->
+<div class="toast-host" id="toast-host"></div>
+
+<script>
+(() => {
+  /* =========================================================================
+     Inline Refined SVG Line Icons (1.5px stroke, zero emojis, zero external deps)
+     ========================================================================= */
+  const ICONS = {
+    studio: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="1.5" y="1.5" width="13" height="13" rx="3" stroke="#60a5fa" stroke-width="1.4"/><path d="M5 5.5L8 8L5 10.5" stroke="#e6ebf2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.5 10.5H11" stroke="#f38020" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+    cfCloud: `<svg width="16" height="16" viewBox="0 0 18 18" fill="none"><path d="M5.2 13.5H13.4C14.8 13.5 16 12.4 16 11C16 9.7 15 8.6 13.7 8.5C13.3 6.2 11.4 4.5 9 4.5C6.8 4.5 5 6 4.5 8.1C3 8.3 2 9.5 2 10.9C2 12.3 3.4 13.5 5.2 13.5Z" fill="rgba(243,128,32,0.18)" stroke="#f38020" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
+    cloud: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M4.5 12H12C13.4 12 14.5 10.9 14.5 9.6C14.5 8.3 13.5 7.3 12.3 7.2C11.9 5.2 10.1 3.8 8 3.8C6 3.8 4.3 5.2 3.9 7C2.5 7.2 1.5 8.3 1.5 9.6C1.5 11 2.8 12 4.5 12Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>`,
+    folder: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2 4.5C2 3.7 2.7 3 3.5 3H6.2L7.5 4.5H12.5C13.3 4.5 14 5.2 14 6V11.5C14 12.3 13.3 13 12.5 13H3.5C2.7 13 2 12.3 2 11.5V4.5Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>`,
+    layers: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M8 2.2L14 5.4L8 8.6L2 5.4L8 2.2Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M2 8.2L8 11.4L14 8.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 10.9L8 14L14 10.9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    search: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="7.2" cy="7.2" r="4.8" stroke="currentColor" stroke-width="1.4"/><path d="M10.8 10.8L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+    workers: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M9.2 1.8L3.5 9H8L6.8 14.2L12.5 7H8L9.2 1.8Z" stroke="#f38020" stroke-width="1.35" stroke-linejoin="round"/></svg>`,
+    pages: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="2.2" y="2.5" width="11.6" height="11" rx="1.8" stroke="#60a5fa" stroke-width="1.35"/><path d="M2.2 5.8H13.8" stroke="#60a5fa" stroke-width="1.3"/></svg>`,
+    d1: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><ellipse cx="8" cy="4" rx="5" ry="2" stroke="#34d399" stroke-width="1.35"/><path d="M3 4V12C3 13.1 5.2 14 8 14C10.8 14 13 13.1 13 12V4" stroke="#34d399" stroke-width="1.35"/><path d="M3 8C3 9.1 5.2 10 8 10C10.8 10 13 9.1 13 8" stroke="#34d399" stroke-width="1.35"/></svg>`,
+    aiSearch: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="7" cy="7" r="4.3" stroke="#a78bfa" stroke-width="1.35"/><path d="M10.3 10.3L13.5 13.5" stroke="#a78bfa" stroke-width="1.35" stroke-linecap="round"/><path d="M7 4.8V9.2M4.8 7H9.2" stroke="#a78bfa" stroke-width="1.2" stroke-linecap="round"/></svg>`,
+    aiGateway: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="3.2" cy="8" r="1.7" stroke="#38bdf8" stroke-width="1.35"/><circle cx="12.8" cy="4" r="1.7" stroke="#38bdf8" stroke-width="1.35"/><circle cx="12.8" cy="12" r="1.7" stroke="#38bdf8" stroke-width="1.35"/><path d="M4.9 7.3L11.1 4.7M4.9 8.7L11.1 11.3" stroke="#38bdf8" stroke-width="1.3"/></svg>`,
+    containers: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 1.8L13.5 4.8V11.2L8 14.2L2.5 11.2V4.8L8 1.8Z" stroke="#fbbf24" stroke-width="1.35" stroke-linejoin="round"/><path d="M8 8V14.2M8 8L13.5 4.8M8 8L2.5 4.8" stroke="#fbbf24" stroke-width="1.25"/></svg>`,
+    rocket: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2.2V11.2M8 2.2L4.8 5.4M8 2.2L11.2 5.4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 13.2H13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+    rollback: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3.2 6.5H10C11.9 6.5 13.2 7.8 13.2 9.6C13.2 11.4 11.9 12.7 10 12.7H5.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M5.6 4L3 6.5L5.6 9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    terminal: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="1.8" y="2.5" width="12.4" height="11" rx="1.8" stroke="currentColor" stroke-width="1.35"/><path d="M4.5 6.2L6.8 8.1L4.5 10" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.5 10H11.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`,
+    gitCommit: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.6" stroke="currentColor" stroke-width="1.35"/><path d="M1.5 8H5.4M10.6 8H14.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`,
+    gitBranch: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="4.5" cy="3.8" r="1.6" stroke="currentColor" stroke-width="1.35"/><circle cx="4.5" cy="12.2" r="1.6" stroke="currentColor" stroke-width="1.35"/><circle cx="11.5" cy="5.5" r="1.6" stroke="currentColor" stroke-width="1.35"/><path d="M4.5 5.4V10.6M4.5 10.6C4.5 8.5 11.5 9.2 11.5 7.1" stroke="currentColor" stroke-width="1.35"/></svg>`,
+    agent: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M8 1.8L9.6 6.4L14.2 8L9.6 9.6L8 14.2L6.4 9.6L1.8 8L6.4 6.4L8 1.8Z" stroke="#60a5fa" stroke-width="1.35" stroke-linejoin="round"/></svg>`,
+    panelRight: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="1.8" y="2.2" width="12.4" height="11.6" rx="1.8" stroke="currentColor" stroke-width="1.35"/><path d="M10.2 2.2V13.8" stroke="currentColor" stroke-width="1.35"/></svg>`,
+    lock: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="3.2" y="7" width="9.6" height="6.8" rx="1.5" stroke="currentColor" stroke-width="1.35"/><path d="M5.4 7V5.1C5.4 3.6 6.6 2.5 8 2.5C9.4 2.5 10.6 3.6 10.6 5.1V7" stroke="currentColor" stroke-width="1.35"/></svg>`,
+    link: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M6.8 9.2L9.2 6.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><path d="M9.6 10.4L11.6 8.4C12.7 7.3 12.7 5.5 11.6 4.4C10.5 3.3 8.7 3.3 7.6 4.4L5.6 6.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><path d="M6.4 5.6L4.4 7.6C3.3 8.7 3.3 10.5 4.4 11.6C5.5 12.7 7.3 12.7 8.4 11.6L10.4 9.6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`,
+    arrowRight: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3.5 8H12.5M9 4.5L12.5 8L9 11.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    refresh: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M13 8A5 5 0 1 1 11.5 4.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><path d="M11.6 2.3V4.8H9.1" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    check: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.8" stroke="#22c55e" stroke-width="1.35"/><path d="M5.4 8.2L7.1 9.9L10.8 6.2" stroke="#22c55e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+    alert: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2.4L14 13H2L8 2.4Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M8 6.4V9.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="8" cy="11.2" r="0.7" fill="currentColor"/></svg>`,
+    xCircle: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="5.8" stroke="#ef4444" stroke-width="1.35"/><path d="M5.8 5.8L10.2 10.2M10.2 5.8L5.8 10.2" stroke="#ef4444" stroke-width="1.35" stroke-linecap="round"/></svg>`,
+    close: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M4.2 4.2L11.8 11.8M11.8 4.2L4.2 11.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+    send: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M13.5 2.5L7.4 8.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M13.5 2.5L9.4 13.5L7.4 8.6L2.5 6.6L13.5 2.5Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>`,
+    plug: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M6 2.5V5.5M10 2.5V5.5M4.5 5.5H11.5V8.2C11.5 10.1 10 11.6 8 11.6C6 11.6 4.5 10.1 4.5 8.2V5.5Z" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 11.6V14" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>`,
+    shield: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2L13 4V7.8C13 10.9 10.9 13.1 8 14C5.1 13.1 3 10.9 3 7.8V4L8 2Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>`,
+  };
+
+  function typeIcon(type) {
+    switch (type) {
+      case 'Workers': return ICONS.workers;
+      case 'Pages': return ICONS.pages;
+      case 'D1': return ICONS.d1;
+      case 'AI Search': return ICONS.aiSearch;
+      case 'AI Gateway': return ICONS.aiGateway;
+      case 'Containers': return ICONS.containers;
+      default: return ICONS.cloud;
+    }
+  }
+
+  /* Crisp inline SVG sparkline generator */
+  function renderSparkline(points, color = '#3b82f6', width = 64, height = 24) {
+    if (!points || points.length < 2) return '';
+    const min = Math.min(...points);
+    const max = Math.max(...points);
+    const range = max - min || 1;
+    const padY = 3;
+    const coords = points.map((v, i) => {
+      const x = (i / (points.length - 1)) * (width - 4) + 2;
+      const y = height - padY - ((v - min) / range) * (height - padY * 2);
+      return [Number(x.toFixed(1)), Number(y.toFixed(1))];
+    });
+    const linePath = coords.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]} ${p[1]}`).join(' ');
+    const areaPath = `${linePath} L${coords[coords.length - 1][0]} ${height} L${coords[0][0]} ${height} Z`;
+    const last = coords[coords.length - 1];
+    const gradId = `sg_${Math.random().toString(36).slice(2, 8)}`;
+    return `
+      <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" fill="none" style="display:block;overflow:visible">
+        <defs>
+          <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${color}" stop-opacity="0.28"/>
+            <stop offset="100%" stop-color="${color}" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+        <path d="${areaPath}" fill="url(#${gradId})"/>
+        <path d="${linePath}" stroke="${color}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="${last[0]}" cy="${last[1]}" r="2" fill="${color}"/>
+      </svg>`;
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function nowTime() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  /* =========================================================================
+     Initial Application State (Single Source of Truth)
+     ========================================================================= */
+  function createInitialState() {
+    return {
+      activeView: 'global-cloud', // 'global-cloud' | 'project-cloud' | 'projects-overview'
+      activeProjectId: 'xinghe',
+      activeEnv: 'staging', // 'staging' | 'prod'
+      agentOpen: true,
+      agentInput: '',
+      proposalSeq: 1,
+
+      account: {
+        provider: 'Cloudflare',
+        name: '星河团队',
+        id: 'acct_xh_9f42a81c',
+        connected: true,
+        readonly: false,
+        simulateVerifyFail: false,
+        lastSync: '刚刚',
+      },
+
+      filters: {
+        search: '',
+        project: 'all', // 'all' | 'xinghe' | 'jiguang' | 'unlinked'
+        type: 'all',    // 'all' | 'Workers' | 'Pages' | 'D1' | 'AI Search' | 'AI Gateway' | 'Containers'
+      },
+      selectedResourceId: 'res_xh_worker_stg',
+      linkEnvChoice: 'staging',
+
+      resources: [
+        {
+          id: 'res_xh_worker_stg',
+          name: 'xinghe-api-staging',
+          type: 'Workers',
+          projectId: 'xinghe',
+          projectName: '星河后台',
+          env: 'staging',
+          domain: 'api-staging.xinghe.example.com',
+          status: 'healthy',
+          version: 'v2.4.8-rc.3',
+          sha: '8f3c21a',
+          usagePrimary: '412K 请求/24h',
+          usageSecondary: 'CPU P95 4.2ms · 成功率 99.98%',
+          region: '全球边缘 (312 PoP)',
+          updatedAt: '今天 14:22',
+          spark: [28, 31, 35, 33, 39, 44, 41, 46, 48, 45, 51, 54],
+        },
+        {
+          id: 'res_xh_worker_prod',
+          name: 'xinghe-api-prod',
+          type: 'Workers',
+          projectId: 'xinghe',
+          projectName: '星河后台',
+          env: 'prod',
+          domain: 'api.xinghe.example.com',
+          status: 'healthy',
+          version: 'v2.4.7',
+          sha: '4a91d0e',
+          usagePrimary: '1.12M 请求/24h',
+          usageSecondary: 'CPU P95 5.8ms · 成功率 99.97%',
+          region: '全球边缘 (312 PoP)',
+          updatedAt: '昨天 21:05',
+          spark: [72, 76, 81, 88, 92, 85, 90, 96, 102, 99, 105, 108],
+        },
+        {
+          id: 'res_unlinked_worker',
+          name: 'xinghe-worker-cron',
+          type: 'Workers',
+          projectId: null,
+          projectName: null,
+          env: null,
+          domain: 'cron-edge.xinghe.example.com',
+          status: 'healthy',
+          version: 'v1.3.0',
+          sha: 'e21d88b',
+          usagePrimary: '28.4K 触发/24h',
+          usageSecondary: 'CPU P95 2.1ms · Cron */5',
+          region: '全球边缘 (自动调度)',
+          updatedAt: '3 天前',
+          spark: [12, 12, 13, 12, 14, 13, 12, 13, 13, 14, 12, 13],
+        },
+        {
+          id: 'res_xh_pages',
+          name: 'xinghe-console-web',
+          type: 'Pages',
+          projectId: 'xinghe',
+          projectName: '星河后台',
+          env: 'prod',
+          domain: 'console.xinghe.example.com',
+          status: 'healthy',
+          version: 'build-914',
+          sha: '4a91d0e',
+          usagePrimary: '196K 访问/24h',
+          usageSecondary: '出口流量 14.2 GB · 缓存命中 94%',
+          region: 'Cloudflare Pages',
+          updatedAt: '昨天 21:06',
+          spark: [40, 44, 42, 48, 53, 51, 56, 54, 60, 58, 63, 61],
+        },
+        {
+          id: 'res_xh_d1',
+          name: 'xinghe-core-db',
+          type: 'D1',
+          projectId: 'xinghe',
+          projectName: '星河后台',
+          env: 'prod',
+          domain: 'd1://xinghe-core-db.example.com',
+          status: 'healthy',
+          version: 'SQLite 3.45',
+          sha: 'schema-v19',
+          usagePrimary: '91.4K 读 / 12.8K 写',
+          usageSecondary: '存储 340 MB / 5 GB',
+          region: '亚太主副本 (APAC)',
+          updatedAt: '今天 15:40',
+          spark: [22, 24, 29, 27, 31, 35, 34, 38, 36, 40, 39, 42],
+        },
+        {
+          id: 'res_xh_aisearch',
+          name: 'xinghe-docs-rag',
+          type: 'AI Search',
+          projectId: 'xinghe',
+          projectName: '星河后台',
+          env: 'staging',
+          domain: 'search.xinghe.example.com',
+          status: 'healthy',
+          version: 'idx-20261222',
+          sha: 'vec-768d',
+          usagePrimary: '18.6K 检索/24h',
+          usageSecondary: '4,820 索引文档 · P95 62ms',
+          region: 'Vectorize + R2',
+          updatedAt: '今天 11:15',
+          spark: [10, 14, 16, 15, 19, 22, 20, 24, 23, 26, 28, 27],
+        },
+        {
+          id: 'res_xh_aigw',
+          name: 'xinghe-llm-gateway',
+          type: 'AI Gateway',
+          projectId: 'xinghe',
+          projectName: '星河后台',
+          env: 'prod',
+          domain: 'gw.xinghe.example.com/v1',
+          status: 'healthy',
+          version: 'policy-v4',
+          sha: 'gw-882a',
+          usagePrimary: '428K Tokens/24h',
+          usageSecondary: '语义缓存命中 34.2% · 限流 0 次',
+          region: '全球边缘路由',
+          updatedAt: '今天 16:02',
+          spark: [34, 39, 45, 42, 50, 55, 58, 52, 61, 66, 64, 71],
+        },
+        {
+          id: 'res_xh_containers',
+          name: 'xinghe-pdf-runner',
+          type: 'Containers',
+          projectId: 'xinghe',
+          projectName: '星河后台',
+          env: 'staging',
+          domain: 'runner.xinghe.example.com',
+          status: 'healthy',
+          version: 'img:2.1.4',
+          sha: 'c7a019f',
+          usagePrimary: '2/4 活跃实例',
+          usageSecondary: '内存 612 MB · 冷启动 310ms',
+          region: 'Edge Container Pool',
+          updatedAt: '今天 09:30',
+          spark: [18, 22, 20, 25, 29, 24, 21, 26, 28, 25, 23, 27],
+        },
+        {
+          id: 'res_jg_pages',
+          name: 'jiguang-portal-web',
+          type: 'Pages',
+          projectId: 'jiguang',
+          projectName: '极光门户',
+          env: 'prod',
+          domain: 'portal.jiguang.example.com',
+          status: 'healthy',
+          version: 'build-302',
+          sha: '9d20f1c',
+          usagePrimary: '84.5K 访问/24h',
+          usageSecondary: '出口流量 6.1 GB · 成功率 99.99%',
+          region: 'Cloudflare Pages',
+          updatedAt: '2 天前',
+          spark: [20, 21, 23, 22, 24, 26, 25, 27, 29, 28, 30, 31],
+        },
+      ],
+
+      projects: {
+        xinghe: {
+          id: 'xinghe',
+          name: '星河后台',
+          repo: 'xinghe-org/xinghe-backend',
+          description: '核心业务边缘 API 与数据治理后台',
+          envs: {
+            staging: {
+              key: 'staging',
+              label: '测试环境',
+              enLabel: 'Staging',
+              workerResId: 'res_xh_worker_stg',
+              workerName: 'xinghe-api-staging',
+              url: 'https://api-staging.xinghe.example.com',
+              branch: 'main',
+              currentVersion: 'v2.4.8-rc.3',
+              currentSha: '8f3c21a',
+              deployedAt: '今天 14:22',
+              deployedBy: '林舟 (工作台)',
+              health: 'healthy', // 'healthy' | 'deploying' | 'verify_failed'
+              errorRate: '0.02%',
+              p95Latency: '38ms',
+              reqPerMin: '286/min',
+              spark: [210, 224, 240, 232, 255, 270, 262, 278, 290, 281, 295, 286],
+              pendingCommits: [
+                {
+                  sha: 'c9e4b12',
+                  version: 'v2.4.8-rc.4',
+                  message: 'feat(auth): 优化边缘会话签发缓存与 JWT 校验路径',
+                  author: '林舟',
+                  time: '18 分钟前',
+                },
+                {
+                  sha: 'b712a09',
+                  version: 'v2.4.8-rc.4',
+                  message: 'fix(rate-limit): 修正 D1 令牌桶边界窗口重试计数',
+                  author: '周屿',
+                  time: '42 分钟前',
+                },
+              ],
+              ci: {
+                workflow: 'deploy-xinghe-worker.yml',
+                runId: '#418',
+                status: 'passed',
+                duration: '41s',
+                commitSha: 'c9e4b12',
+                checks: ['ESLint 静态检查', 'Vitest 单元测试 (84/84)', 'Wrangler Dry-Run 打包'],
+              },
+              pipeline: null,
+              activeLogId: null,
+              deployments: [
+                {
+                  id: 'dep_stg_104',
+                  version: 'v2.4.8-rc.3',
+                  sha: '8f3c21a',
+                  action: '部署',
+                  source: '工作台',
+                  status: 'success',
+                  time: '今天 14:22',
+                  summary: '发布订单查询边缘缓存补丁',
+                  logs: [
+                    { ts: '14:21:18', lvl: 'info', msg: '[预检] 校验 Cloudflare 账号「星河团队」连通性与读写权限... 通过' },
+                    { ts: '14:21:19', lvl: 'info', msg: '[预检] GitHub Actions #415 制品签名一致 (sha=8f3c21a)' },
+                    { ts: '14:21:24', lvl: 'info', msg: '[流水线] 构建 Worker bundle (184 KB gzipped)，推送至 xinghe-api-staging' },
+                    { ts: '14:21:49', lvl: 'ok', msg: '[流水线] 新版本 v2.4.8-rc.3 已注册，测试路由 api-staging.xinghe.example.com 切换完成' },
+                    { ts: '14:22:02', lvl: 'ok', msg: '[核验] 全球 3/3 抽检 PoP /healthz 返回 200 OK，P95=38ms，错误率 0.02%' },
+                  ],
+                },
+                {
+                  id: 'dep_stg_103',
+                  version: 'v2.4.8-rc.2',
+                  sha: '5d2a79c',
+                  action: '部署',
+                  source: 'Agent 提案',
+                  status: 'success',
+                  time: '今天 10:08',
+                  summary: '接入 AI Gateway 响应流式透传',
+                  logs: [
+                    { ts: '10:07:20', lvl: 'info', msg: '[预检] 校验通过 (来源: 右侧 Agent 提案，用户已二次确认)' },
+                    { ts: '10:07:45', lvl: 'ok', msg: '[流水线] 推送 xinghe-api-staging (sha=5d2a79c) 成功' },
+                    { ts: '10:08:01', lvl: 'ok', msg: '[核验] 流量抽检健康 3/3 PoP，错误率 0.01%' },
+                  ],
+                },
+                {
+                  id: 'dep_stg_102',
+                  version: 'v2.4.7',
+                  sha: '4a91d0e',
+                  action: '部署',
+                  source: '工作台',
+                  status: 'success',
+                  time: '昨天 19:45',
+                  summary: '基线版本 v2.4.7',
+                  logs: [
+                    { ts: '19:44:10', lvl: 'info', msg: '[预检] 校验通过，基线版本同步' },
+                    { ts: '19:44:38', lvl: 'ok', msg: '[流水线] Worker 部署完成 (sha=4a91d0e)' },
+                    { ts: '19:45:00', lvl: 'ok', msg: '[核验] 健康检查通过，已晋升至生产候选' },
+                  ],
+                },
+              ],
+            },
+            prod: {
+              key: 'prod',
+              label: '生产环境',
+              enLabel: 'Production',
+              workerResId: 'res_xh_worker_prod',
+              workerName: 'xinghe-api-prod',
+              url: 'https://api.xinghe.example.com',
+              branch: 'release/v2.4',
+              currentVersion: 'v2.4.7',
+              currentSha: '4a91d0e',
+              deployedAt: '昨天 21:05',
+              deployedBy: '陈默 (工作台)',
+              health: 'healthy',
+              errorRate: '0.03%',
+              p95Latency: '44ms',
+              reqPerMin: '782/min',
+              spark: [690, 710, 735, 720, 760, 790, 775, 805, 812, 798, 790, 782],
+              pendingCommits: [
+                {
+                  sha: '8f3c21a',
+                  version: 'v2.4.8',
+                  message: 'release(v2.4.8): 合并测试验证通过的边缘缓存与 AI Gateway 流式更新',
+                  author: '林舟',
+                  time: '1 小时前',
+                },
+              ],
+              ci: {
+                workflow: 'release-xinghe-prod.yml',
+                runId: '#129',
+                status: 'passed',
+                duration: '1m 12s',
+                commitSha: '8f3c21a',
+                checks: ['全量回归测试 (216/216)', '安全依赖扫描', '生产配置差异比对'],
+              },
+              pipeline: null,
+              activeLogId: null,
+              deployments: [
+                {
+                  id: 'dep_prd_205',
+                  version: 'v2.4.7',
+                  sha: '4a91d0e',
+                  action: '部署',
+                  source: '工作台',
+                  status: 'success',
+                  time: '昨天 21:05',
+                  summary: '生产常规发布：优化高并发连接复用',
+                  logs: [
+                    { ts: '21:03:50', lvl: 'info', msg: '[预检] 生产环境隔离锁校验通过，账号「星河团队」读写权限正常' },
+                    { ts: '21:04:22', lvl: 'info', msg: '[流水线] 灰度 20% → 100% 切换 xinghe-api-prod (sha=4a91d0e)' },
+                    { ts: '21:05:01', lvl: 'ok', msg: '[核验] 生产核心指标稳定：成功率 99.97%，P95=44ms' },
+                  ],
+                },
+                {
+                  id: 'dep_prd_204',
+                  version: 'v2.4.6',
+                  sha: '1c88b3f',
+                  action: '部署',
+                  source: '工作台',
+                  status: 'success',
+                  time: '4 天前 20:30',
+                  summary: '修复账单导出分页游标偏移',
+                  logs: [
+                    { ts: '20:29:12', lvl: 'info', msg: '[预检] 校验通过 (sha=1c88b3f)' },
+                    { ts: '20:29:54', lvl: 'ok', msg: '[流水线] 生产 Worker v2.4.6 推送成功' },
+                    { ts: '20:30:11', lvl: 'ok', msg: '[核验] 3/3 区域流量健康' },
+                  ],
+                },
+                {
+                  id: 'dep_prd_203',
+                  version: 'v2.4.5',
+                  sha: '9b44e02',
+                  action: '回滚代码',
+                  source: 'Agent 提案',
+                  status: 'success',
+                  time: '7 天前 18:14',
+                  summary: '仅回滚 Worker 代码至 v2.4.5（不含 D1 数据）',
+                  logs: [
+                    { ts: '18:13:20', lvl: 'warn', msg: '[预检] 代码回滚模式：仅切换 Worker 脚本版本，不触碰 D1 表结构与业务数据' },
+                    { ts: '18:13:48', lvl: 'ok', msg: '[流水线] 已将 xinghe-api-prod 切换回历史版本 v2.4.5 (sha=9b44e02)' },
+                    { ts: '18:14:05', lvl: 'ok', msg: '[核验] 异常错误率已回落至 0.02%，流量核验通过' },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        jiguang: {
+          id: 'jiguang',
+          name: '极光门户',
+          repo: 'xinghe-org/jiguang-portal',
+          description: '对外产品文档与静态门户站点（仅 Pages 托管）',
+          readonlyDemo: true,
+        },
+      },
+
+      confirmModal: null, // { kind, source, proposalId?, projectId, projectName, env, envLabel, resourceId, resourceName, domain, fromVersion, fromSha, toVersion, toSha, impact, isCodeOnlyRollback, summary }
+
+      agentMessages: [
+        {
+          id: 'msg_init',
+          role: 'assistant',
+          time: '16:10',
+          text: '已连接星河团队的演示账号。可以问我「测试环境跑的是哪一版」，或点下方「部署测试」查看发布提案。确认前不会执行。',
+        },
+      ],
+    };
+  }
+
+  let state = createInitialState();
+  let activeTimers = [];
+
+  function clearTimers() {
+    activeTimers.forEach(t => clearTimeout(t));
+    activeTimers = [];
+  }
+
+  function showToast(text, tone = 'info') {
+    const host = document.getElementById('toast-host');
+    const el = document.createElement('div');
+    el.className = 'toast';
+    const dotClass = tone === 'ok' ? 'green' : tone === 'err' ? 'red' : tone === 'warn' ? 'amber' : 'blue';
+    el.innerHTML = `<span class="dot ${dotClass}"></span><span>${escapeHtml(text)}</span>`;
+    host.replaceChildren(el);
+    setTimeout(() => {
+      el.style.opacity = '0';
+      el.style.transition = 'opacity 0.2s';
+      setTimeout(() => el.remove(), 220);
+    }, 2600);
+  }
+
+  /* =========================================================================
+     Derived Selectors
+     ========================================================================= */
+  function getXingheEnv(envKey = state.activeEnv) {
+    return state.projects.xinghe.envs[envKey];
+  }
+
+  function getFilteredResources() {
+    const q = state.filters.search.trim().toLowerCase();
+    return state.resources.filter(r => {
+      if (state.filters.project === 'unlinked' && r.projectId !== null) return false;
+      if (state.filters.project !== 'all' && state.filters.project !== 'unlinked' && r.projectId !== state.filters.project) return false;
+      if (state.filters.type !== 'all' && r.type !== state.filters.type) return false;
+      if (q) {
+        const hay = `${r.name} ${r.type} ${r.domain} ${r.projectName || '未关联'} ${r.id}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function getUnlinkedWorkers() {
+    return state.resources.filter(r => r.type === 'Workers' && !r.projectId);
+  }
+
+  function getProjectResources(projectId) {
+    return state.resources.filter(r => r.projectId === projectId);
+  }
+
+  function getOverallHealth() {
+    if (!state.account.connected) return 'disconnected';
+    const stg = state.projects.xinghe.envs.staging.health;
+    const prd = state.projects.xinghe.envs.prod.health;
+    if (stg === 'verify_failed' || prd === 'verify_failed') return 'verify_failed';
+    if (stg === 'deploying' || prd === 'deploying') return 'deploying';
+    return 'healthy';
+  }
+
+  /* =========================================================================
+     Core Domain Actions & Unified Confirmation Modal
+     ========================================================================= */
+  function staleReason(spec) {
+    const env=getXingheEnv(spec.env);
+    if (spec.kind === 'link-worker') return getUnlinkedWorkers().some(r=>r.id===spec.resourceId)?'':'资源归属已变化';
+    if (env.health === 'deploying') return '该目标正在执行任务';
+    if (env.health === 'verify_failed') return '请先重新核验上次操作';
+    if (spec.fromSha!==env.currentSha || spec.resourceId!==env.workerResId || (spec.kind==='deploy' && spec.toSha!==buildDeploySpec(spec.env).toSha)) return '版本或目标已变化';
+    return '';
+  }
+
+  function openConfirmModal(spec) {
+    const reason=staleReason(spec);
+    if (reason) {
+      if(spec.proposalId) updateProposalStatus(spec.proposalId,'expired','提案已失效');
+      render();
+      showToast(reason,'warn');
+      return;
+    }
+    if (spec.kind !== 'link-worker') {
+      state.activeView='project-cloud';
+      state.activeProjectId=spec.projectId;
+      state.activeEnv=spec.env;
+    }
+    state.confirmModal = spec;
+    render();
+  }
+
+  function closeConfirmModal(markCancelled = false) {
+    if (markCancelled && state.confirmModal && state.confirmModal.proposalId) {
+      updateProposalStatus(state.confirmModal.proposalId, 'cancelled', '已取消执行');
+    }
+    state.confirmModal = null;
+    render();
+  }
+
+  function buildDeploySpec(envKey, source = '项目工作台按钮', proposalId = null) {
+    const env = getXingheEnv(envKey);
+    const topCommit = env.pendingCommits[0];
+    const toSha = topCommit ? topCommit.sha : env.currentSha;
+    const toVersion = topCommit ? topCommit.version : `${env.currentVersion} (重新部署)`;
+    const commitNote = topCommit
+      ? `包含 ${env.pendingCommits.length} 个待发布提交（最新：${topCommit.message}）`
+      : '当前无新增待发布提交，将使用最新已校验构建重新触发边缘发布与流量核验';
+    return {
+      kind: 'deploy',
+      source,
+      proposalId,
+      projectId: 'xinghe',
+      projectName: '星河后台',
+      env: envKey,
+      envLabel: env.label,
+      resourceId: env.workerResId,
+      resourceName: `${env.workerName} (Workers)`,
+      domain: env.url,
+      fromVersion: env.currentVersion,
+      fromSha: env.currentSha,
+      toVersion,
+      toSha,
+      isCodeOnlyRollback: false,
+      impact: envKey === 'prod'
+        ? `将更新生产环境边缘 Worker 并切换 ${env.url} 全部线上流量（~1.12M/24h）。测试环境保持隔离不受影响。${commitNote}`
+        : `仅更新测试环境 Worker 脚本并切换 ${env.url} 路由，与生产环境完全隔离。${commitNote}`,
+      summary: topCommit ? topCommit.message : `重新部署 ${env.currentVersion}`,
+    };
+  }
+
+  function buildRollbackSpec(envKey, depRecord, source = '项目工作台历史记录', proposalId = null) {
+    const env = getXingheEnv(envKey);
+    return {
+      kind: 'rollback',
+      source,
+      proposalId,
+      projectId: 'xinghe',
+      projectName: '星河后台',
+      env: envKey,
+      envLabel: env.label,
+      resourceId: env.workerResId,
+      resourceName: `${env.workerName} (Workers)`,
+      domain: env.url,
+      fromVersion: env.currentVersion,
+      fromSha: env.currentSha,
+      toVersion: depRecord.version,
+      toSha: depRecord.sha,
+      isCodeOnlyRollback: true,
+      impact: `将 ${env.label} Worker 代码回退至 ${depRecord.version} (${depRecord.sha})。仅回滚代码版本，不包含 D1 数据库结构与线上数据回滚。`,
+      summary: `回滚代码至 ${depRecord.version} (${depRecord.sha})`,
+    };
+  }
+
+  function buildLinkWorkerSpec(resourceId, envKey = state.linkEnvChoice, source = '全局资源详情', proposalId = null) {
+    const res = state.resources.find(r => r.id === resourceId);
+    if (!res) return null;
+    const envLabel = envKey === 'prod' ? '生产环境' : '测试环境';
+    return {
+      kind: 'link-worker',
+      source,
+      proposalId,
+      projectId: 'xinghe',
+      projectName: '星河后台',
+      env: envKey,
+      envLabel,
+      resourceId: res.id,
+      resourceName: `${res.name} (${res.type})`,
+      domain: `https://${res.domain}`,
+      fromVersion: '未关联',
+      fromSha: res.sha,
+      toVersion: `关联至星河后台 · ${envLabel}`,
+      toSha: res.sha,
+      isCodeOnlyRollback: false,
+      impact: `将未归属 Worker「${res.name}」纳入项目「星河后台」(${envLabel}) 资产目录管理，不会中断其当前线上运行流量。`,
+      summary: `关联 ${res.name} 至星河后台 (${envLabel})`,
+    };
+  }
+
+  function updateProposalStatus(proposalId, status, statusLabel) {
+    for (const m of state.agentMessages) {
+      if (m.proposal && m.proposal.id === proposalId) {
+        m.proposal.status = status;
+        m.proposal.statusLabel = statusLabel;
+      }
+    }
+  }
+
+  function appendAgentMessage(role, text, proposal = null) {
+    state.agentMessages.push({
+      id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      role,
+      time: nowTime().slice(0, 5),
+      text,
+      proposal,
+    });
+    render();
+    scrollAgentToBottom();
+  }
+
+  function scrollAgentToBottom() {
+    requestAnimationFrame(() => {
+      const box = document.querySelector('.agent-messages');
+      if (box) box.scrollTop = box.scrollHeight;
+    });
+  }
+
+  /* Execute confirmed action */
+  function executeConfirmedAction() {
+    const spec = state.confirmModal;
+    if (!spec) return;
+    if (staleReason(spec)) {closeConfirmModal(true);return;}
+    if (!state.account.connected || state.account.readonly) return;
+
+    state.confirmModal = null;
+
+    // Case 1: Link Unlinked Worker
+    if (spec.kind === 'link-worker') {
+      const res = state.resources.find(r => r.id === spec.resourceId);
+      if (res) {
+        res.projectId = 'xinghe';
+        res.projectName = '星河后台';
+        res.env = spec.env;
+        res.updatedAt = '刚刚';
+        if (state.filters.project === 'unlinked') state.filters.project = 'all';
+        state.selectedResourceId = res.id;
+        if (spec.proposalId) {
+          updateProposalStatus(spec.proposalId, 'done', '已执行 · 关联成功');
+          appendAgentMessage('assistant', `已完成资源关联：${res.name} 已归属至「星河后台」(${spec.envLabel})，全局资源列表、项目云服务及项目总览已同步更新。`);
+        }
+        showToast(`已将 ${res.name} 关联至星河后台 (${spec.envLabel})`, 'ok');
+      }
+      render();
+      return;
+    }
+
+    // Case 2: Deploy or Code Rollback on 星河后台
+    const env = getXingheEnv(spec.env);
+    if (env.health === 'deploying') {
+      showToast(`${env.label}正在执行发布流水线，请稍候`, 'warn');
+      render();
+      return;
+    }
+
+    // Switch center workbench to the target project & env so user sees live progress
+    state.activeView = 'project-cloud';
+    state.activeProjectId = 'xinghe';
+    state.activeEnv = spec.env;
+    env.activeLogId=null;
+    env.health = 'deploying';
+
+    const depId = `dep_${spec.env}_${Date.now()}`;
+    const isRollback = spec.kind === 'rollback';
+    const actionLabel = isRollback ? '回滚代码' : '部署';
+
+    const pipe = {
+      depId,
+      kind: spec.kind,
+      actionLabel,
+      source: spec.source,
+      proposalId: spec.proposalId,
+      toVersion: spec.toVersion,
+      toSha: spec.toSha,
+      fromVersion: spec.fromVersion,
+      fromSha: spec.fromSha,
+      summary: spec.summary,
+      status: 'running', // 'running' | 'success' | 'failed'
+      steps: [
+        { key: 'preflight', title: '1. 预检', status: 'running', detail: '校验账号连通、读写权限与环境隔离...' },
+        { key: 'pipeline', title: '2. 流水线', status: 'pending', detail: isRollback ? '等待切换历史 Worker 版本' : '等待构建并推送至 Cloudflare 边缘' },
+        { key: 'verify', title: '3. 核验流量和健康', status: 'pending', detail: '等待全球 PoP /healthz 与错误率探测' },
+      ],
+      logs: [
+        { ts: nowTime(), lvl: 'info', msg: `[预检] 启动${actionLabel}流程：项目=星河后台，环境=${env.label}，目标=${spec.toVersion} (${spec.toSha})` },
+      ],
+      failReason: null,
+    };
+
+    if (isRollback) {
+      pipe.logs.push({ ts: nowTime(), lvl: 'warn', msg: '[预检] 范围锁定：仅回滚 Worker 代码版本，不触碰 D1 数据表结构与线上数据' });
+    }
+
+    env.pipeline = pipe;
+    if (spec.proposalId) {
+      updateProposalStatus(spec.proposalId, 'running', '执行中 · 预检');
+    }
+    render();
+
+    // Step 1 -> Step 2
+    const t1 = setTimeout(() => {
+      pipe.steps[0].status = 'done';
+      pipe.steps[0].detail = `账号「${state.account.name}」读写权限正常，CI 制品校验一致`;
+      pipe.steps[1].status = 'running';
+      pipe.steps[1].detail = isRollback
+        ? `切换 ${env.workerName} 至历史代码快照 ${spec.toSha}...`
+        : `推送 ${env.workerName} (${spec.toSha}) 至 Cloudflare 边缘节点...`;
+      pipe.logs.push({ ts: nowTime(), lvl: 'ok', msg: `[预检] 权限、隔离策略与制品校验通过` });
+      pipe.logs.push({ ts: nowTime(), lvl: 'info', msg: `[流水线] ${pipe.steps[1].detail}` });
+      if (spec.proposalId) updateProposalStatus(spec.proposalId, 'running', '执行中 · 流水线');
+      render();
+    }, 550);
+
+    // Step 2 -> Step 3
+    const t2 = setTimeout(() => {
+      pipe.steps[1].status = 'done';
+      pipe.steps[1].detail = isRollback
+        ? `历史代码 ${spec.toVersion} 已就绪，准备流量切换核验`
+        : `Worker bundle 已推送至 312 PoP，等待边缘核验`;
+      pipe.steps[2].status = 'running';
+      pipe.steps[2].detail = `探测 ${env.url}/healthz 及 3 个边缘抽检区...`;
+      pipe.logs.push({ ts: nowTime(), lvl: 'ok', msg: `[流水线] ${env.workerName} 边缘发布阶段完成` });
+      pipe.logs.push({ ts: nowTime(), lvl: 'info', msg: `[核验] 开始探测 ${env.url}/healthz、P95 延迟与 5xx 比率` });
+      if (spec.proposalId) updateProposalStatus(spec.proposalId, 'running', '执行中 · 流量核验');
+      render();
+    }, 1300);
+
+    // Step 3 finish (pass or fail based on simulateVerifyFail)
+    const t3 = setTimeout(() => {
+      finishVerifyStage(spec.env, false);
+    }, 2150);
+
+    activeTimers.push(t1, t2, t3);
+  }
+
+  function finishVerifyStage(envKey, isRecheck) {
+    const env = getXingheEnv(envKey);
+    const pipe = env.pipeline;
+    if (!pipe) return;
+    const res = state.resources.find(r => r.id === env.workerResId);
+
+    if (!state.account.connected || pipe.kind==='check') {
+      const offline=!state.account.connected;
+      const failed=offline || state.account.simulateVerifyFail;
+      pipe.status=failed?'failed':'success';
+      pipe.steps[2].status=failed?'failed':'done';
+      pipe.steps[2].detail=offline?'连接中断，等待回读':failed?'健康探测未通过':'当前版本健康，3/3 探测通过';
+      pipe.failReason=offline?'未取得结果，重连后请重新核验。':failed?'健康检查异常，无新部署。':'';
+      env.health=failed?'verify_failed':'healthy';
+      if(res)res.status=failed?'degraded':'healthy';
+      if(pipe.proposalId)updateProposalStatus(pipe.proposalId,'failed','等待重新核验');
+      pipe.logs.push({ts:nowTime(),lvl:failed?'warn':'ok',msg:pipe.steps[2].detail});
+      render();return;
+    }
+    if (state.account.simulateVerifyFail) {
+      pipe.status = 'failed';
+      pipe.steps[2].status = 'failed';
+      pipe.steps[2].detail = '流量待核实 · 仅 1/3 位置的健康检查通过';
+      pipe.failReason = `探测 ${env.url}/healthz 时新加坡与东京 PoP 返回 503（健康节点 1/3，5xx 波动 4.2%），尚未确认目标流量，以下保留上次核验结果。`;
+      pipe.logs.push({ ts: nowTime(), lvl: 'err', msg: `[核验] ${isRecheck ? '重查仍失败' : '失败'}：新加坡/东京 PoP /healthz 返回 503 (健康节点 1/3)` });
+      pipe.logs.push({ ts: nowTime(), lvl: 'warn', msg: `[核验] 上次已验证 ${env.currentVersion} (${env.currentSha})，本次流量未知，等待重查处理` });
+      env.health = 'verify_failed';
+      if (res) res.status = 'degraded';
+
+      // Upsert deployment record as failed
+      const existing = env.deployments.find(d => d.id === pipe.depId);
+      if (existing) {
+        existing.status = 'verify_failed';
+        existing.time = `刚刚 (重查失败)`;
+        existing.logs = [...pipe.logs];
+      } else {
+        env.deployments.unshift({
+          id: pipe.depId,
+          version: pipe.toVersion,
+          sha: pipe.toSha,
+          action: pipe.actionLabel,
+          source: pipe.source.includes('Agent') ? 'Agent 提案' : '工作台',
+          status: 'verify_failed',
+          time: '刚刚',
+          summary: `${pipe.summary}（核验失败）`,
+          logs: [...pipe.logs],
+        });
+      }
+      env.activeLogId = pipe.depId;
+
+      if (pipe.proposalId) {
+        updateProposalStatus(pipe.proposalId, 'failed', '核验失败 · 可重查');
+      }
+      if (!isRecheck && pipe.proposalId) {
+        appendAgentMessage('assistant', `「星河后台」${env.label}${pipe.actionLabel}在第 3 步「核验流量和健康」失败（PoP 探测 503），流量尚未核实。你可以关闭「模拟核验失败」开关后点击「重新核验」。`);
+      }
+      showToast(`${env.label}流量健康核验失败，可点击「重新核验」重查`, 'err');
+      render();
+      return;
+    }
+
+    // Verification succeeded!
+    pipe.status = 'success';
+    pipe.steps[2].status = 'done';
+    pipe.steps[2].detail = `流量 100% · 3/3 探测通过，P95 ${envKey === 'prod' ? '41ms' : '35ms'}，错误率 0.01%`;
+    pipe.failReason = null;
+    pipe.logs.push({
+      ts: nowTime(),
+      lvl: 'ok',
+      msg: `[核验] ${isRecheck ? '重查通过' : '通过'}：目标版本流量 100%，3/3 探测健康，错误率 0.01%`,
+    });
+
+    env.health = 'healthy';
+    env.currentVersion = pipe.toVersion.replace(' (重新部署)', '');
+    env.currentSha = pipe.toSha;
+    env.deployedAt = '刚刚';
+    env.deployedBy = pipe.source.includes('Agent') ? 'Agent 提案 (已确认)' : '当前用户 (工作台)';
+    env.errorRate = '0.01%';
+    env.p95Latency = envKey === 'prod' ? '41ms' : '35ms';
+    env.spark = [...env.spark.slice(1), env.spark[env.spark.length - 1] + (envKey === 'prod' ? 14 : 9)];
+
+    if (pipe.kind === 'deploy') {
+      env.pendingCommits = [];
+    } else if (pipe.kind === 'rollback') {
+      // After code rollback, mark the rolled-back-from version as available to deploy again
+      if (pipe.fromSha !== pipe.toSha && !env.pendingCommits.some(c => c.sha === pipe.fromSha)) {
+        env.pendingCommits.unshift({
+          sha: pipe.fromSha,
+          version: pipe.fromVersion,
+          message: `revert-ahead: 之前线上版本 ${pipe.fromVersion}（当前已回滚至 ${pipe.toVersion}）`,
+          author: '系统记录',
+          time: '刚刚',
+        });
+      }
+    }
+
+    if (res) {
+      res.status = 'healthy';
+      res.version = env.currentVersion;
+      res.sha = env.currentSha;
+      res.updatedAt = '刚刚';
+      res.spark = [...res.spark.slice(1), res.spark[res.spark.length - 1] + 3];
+    }
+
+    const existing = env.deployments.find(d => d.id === pipe.depId);
+    if (existing) {
+      existing.status = 'success';
+      existing.time = '刚刚 (重查生效)';
+      existing.summary = `${pipe.summary}（重查通过）`;
+      existing.logs = [...pipe.logs];
+    } else {
+      env.deployments.unshift({
+        id: pipe.depId,
+        version: env.currentVersion,
+        sha: env.currentSha,
+        action: pipe.actionLabel,
+        source: pipe.source.includes('Agent') ? 'Agent 提案' : '工作台',
+        status: 'success',
+        time: '刚刚',
+        summary: pipe.kind === 'rollback' ? `${pipe.summary}（仅代码不含数据）` : pipe.summary,
+        logs: [...pipe.logs],
+      });
+    }
+    env.activeLogId = pipe.depId;
+
+    if (pipe.proposalId) {
+      updateProposalStatus(pipe.proposalId, 'done', isRecheck ? '已执行 · 重查通过' : '已执行 · 成功');
+      appendAgentMessage(
+        'assistant',
+        `已完成「星河后台」${env.label}${pipe.actionLabel}：当前生效版本 ${env.currentVersion} (${env.currentSha})，健康核验通过。全局资源、项目云服务与项目总览状态已同步。`
+      );
+    }
+    showToast(`星河后台 ${env.label}${pipe.actionLabel}成功 (${env.currentVersion})`, 'ok');
+    render();
+  }
+
+  function triggerReverify(envKey = state.activeEnv, disableFaultFirst = false) {
+    if (!state.account.connected) {
+      showToast('账号已断开连接，请先重新连接 Cloudflare', 'err');
+      return;
+    }
+    if (disableFaultFirst) {
+      state.account.simulateVerifyFail = false;
+    }
+    const env = getXingheEnv(envKey);
+    if (env.pipeline?.status === 'running') return;
+    if (!env.pipeline || env.pipeline.status==='success') {
+      // Quick ad-hoc health re-check
+      const depId = `chk_${envKey}_${Date.now()}`;
+      env.pipeline = {
+        depId,
+        kind: 'check',
+        actionLabel: '健康复核',
+        source: '工作台复核',
+        proposalId: null,
+        toVersion: env.currentVersion,
+        toSha: env.currentSha,
+        fromVersion: env.currentVersion,
+        fromSha: env.currentSha,
+        summary: `复核 ${env.currentVersion} 流量与健康状态`,
+        status: 'running',
+        steps: [
+          { key: 'preflight', title: '1. 预检', status: 'done', detail: '已跳过构建，直接复核当前版本' },
+          { key: 'pipeline', title: '2. 流水线', status: 'done', detail: `目标 Worker：${env.workerName} (${env.currentSha})` },
+          { key: 'verify', title: '3. 核验流量和健康', status: 'running', detail: `正在重新探测 ${env.url}/healthz...` },
+        ],
+        logs: [{ ts: nowTime(), lvl: 'info', msg: `[核验] 发起手动重查：${env.url}/healthz` }],
+        failReason: null,
+      };
+    } else {
+      env.pipeline.status = 'running';
+      env.pipeline.steps[2].status = 'running';
+      env.pipeline.steps[2].detail = `正在重新探测 ${env.url}/healthz 与边缘节点健康...`;
+      env.pipeline.logs.push({ ts: nowTime(), lvl: 'info', msg: `[核验] 开始重新核验 ${env.url}/healthz (模拟故障=${state.account.simulateVerifyFail ? '开启' : '关闭'})` });
+    }
+    env.health = 'deploying';
+    render();
+
+    const t = setTimeout(() => {
+      finishVerifyStage(envKey, true);
+    }, 750);
+    activeTimers.push(t);
+  }
+
+  /* =========================================================================
+     Right Agent Parser & Proposal Generator
+     ========================================================================= */
+  function handleAgentPrompt(rawText) {
+    const text = rawText.trim();
+    if (!text) return;
+    state.agentInput = '';
+    appendAgentMessage('user', text);
+
+    const lower = text.toLowerCase();
+    if (!state.account.connected && !/部署|发布|上线|回滚|关联/.test(lower)) {
+      appendAgentMessage('assistant','Cloudflare 连接已断开。请在全局云服务重新连接，再查询最新状态。');return;
+    }
+    const mentionsProd = /生产|线上|prod|正式/.test(lower);
+    const mentionsStaging = /测试|预发|staging|stg/.test(lower);
+    const targetEnv = mentionsProd ? 'prod' : (mentionsStaging ? 'staging' : (state.activeView === 'project-cloud' ? state.activeEnv : 'staging'));
+    const env = getXingheEnv(targetEnv);
+
+    if (/未关联|未归属/.test(lower) && /查|哪些|列出/.test(lower)) {
+      appendAgentMessage('assistant', '星河团队 · 未关联 Worker：' + (getUnlinkedWorkers().map(r=>r.name).join('、') || '无'));
+      return;
+    }
+    if (/极光门户/.test(lower) && /部署|发布|回滚/.test(lower)) {
+      appendAgentMessage('assistant','极光门户尚未配置发布工作流，仅支持查看资源。');
+      return;
+    }
+    if (/回滚|撤回|回退|rollback|部署|发布|上线|deploy/.test(lower) && !/查看|查询|为什么|状态|日志/.test(lower)) {
+      if (mentionsProd === mentionsStaging) {
+        appendAgentMessage('assistant','请选择一个目标环境。可以输入「部署到测试环境」或「回滚生产环境」。');
+        return;
+      }
+    }
+    const queryOnly = /查看|查询|为什么|状态|日志/.test(lower);
+    // 1. Rollback intent
+    if (!queryOnly && /回滚|撤回|回退|rollback/.test(lower)) {
+      const targetDep = env.deployments.find(d => d.status === 'success' && d.sha !== env.currentSha);
+      if (!targetDep) {
+        appendAgentMessage('assistant', `「星河后台」${env.label}暂无可回滚的历史成功版本。`);
+        return;
+      }
+      const pid = `P-${String(state.proposalSeq++).padStart(2, '0')}`;
+      const spec = buildRollbackSpec(targetEnv, targetDep, `右侧 Agent 提案 #${pid}`, pid);
+      appendAgentMessage(
+        'assistant',
+        `已生成「星河后台」${env.label}代码回滚提案（仅回滚 Worker 代码，不触碰 D1 数据）。请点击下方按钮打开确认窗审核执行：`,
+        { id: pid, title: `回滚代码 · 星河后台 (${env.label})`, status: 'pending', statusLabel: '待确认', spec }
+      );
+      return;
+    }
+
+    // 2. Deploy intent
+    if (!queryOnly && /部署|发布|上线|deploy/.test(lower)) {
+      const pid = `P-${String(state.proposalSeq++).padStart(2, '0')}`;
+      const spec = buildDeploySpec(targetEnv, `右侧 Agent 提案 #${pid}`, pid);
+      appendAgentMessage(
+        'assistant',
+        `已生成「星河后台」${env.label}部署提案（目标 ${spec.toVersion} / ${spec.toSha}）。须经统一确认窗确认后才会触发预检与流水线：`,
+        { id: pid, title: `部署 Worker · 星河后台 (${env.label})`, status: 'pending', statusLabel: '待确认', spec }
+      );
+      return;
+    }
+
+    // 3. Link unlinked worker intent
+    if (!queryOnly && /关联|绑定|未归属|未关联/.test(lower)) {
+      const unlinked = getUnlinkedWorkers();
+      if (unlinked.length === 0) {
+        appendAgentMessage('assistant', '当前 Cloudflare 账号「星河团队」下所有 Worker 均已归属项目，无未关联资源。');
+        return;
+      }
+      const targetWorker = unlinked[0];
+      const pid = `P-${String(state.proposalSeq++).padStart(2, '0')}`;
+      const spec = buildLinkWorkerSpec(targetWorker.id, targetEnv, `右侧 Agent 提案 #${pid}`, pid);
+      appendAgentMessage(
+        'assistant',
+        `检测到未归属 Worker「${targetWorker.name}」(${targetWorker.domain})。已生成归属提案，确认后将关联到「星河后台」(${env.label})：`,
+        { id: pid, title: `关联资源 · ${targetWorker.name}`, status: 'pending', statusLabel: '待确认', spec }
+      );
+      return;
+    }
+
+    // 4. Re-verify intent
+    if (/重查|重新核验|核验/.test(lower)) {
+      const failedEnvKey = mentionsProd || mentionsStaging ? targetEnv : state.projects.xinghe.envs.staging.health === 'verify_failed'
+        ? 'staging'
+        : (state.projects.xinghe.envs.prod.health === 'verify_failed' ? 'prod' : targetEnv);
+      const fEnv = getXingheEnv(failedEnvKey);
+      appendAgentMessage(
+        'assistant',
+        `正在准备复核「星河后台」${fEnv.label} (${fEnv.url})。${state.account.simulateVerifyFail ? '注意：当前「模拟核验失败」开关处于开启状态，若需验证恢复请先关闭该开关。' : '当前模拟故障开关已关闭，可直接执行重查。'}`,
+        {
+          id: `CHK-${String(state.proposalSeq++).padStart(2, '0')}`,
+          title: `重新核验 · 星河后台 (${fEnv.label})`,
+          status: 'reverify',
+          statusLabel: '可立即重查',
+          envKey: failedEnvKey,
+        }
+      );
+      return;
+    }
+
+    // 5. Status / inspect intent (or fallback)
+    const stg = state.projects.xinghe.envs.staging;
+    const prd = state.projects.xinghe.envs.prod;
+    const unlinkedCount = getUnlinkedWorkers().length;
+    const connText = state.account.connected ? '已连接' : '已断开';
+    const permText = state.account.readonly ? '只读模式（写入受阻）' : '读写权限正常';
+    const statusText = [
+      `Cloudflare 账号「${state.account.name}」：${connText} · ${permText}`,
+      `• 星河后台 [测试环境]：${stg.currentVersion} (${stg.currentSha}) · ${stg.health === 'healthy' ? '健康' : stg.health === 'verify_failed' ? '核验失败' : '发布中'} · 待发布提交 ${stg.pendingCommits.length} 个`,
+      `• 星河后台 [生产环境]：${prd.currentVersion} (${prd.currentSha}) · ${prd.health === 'healthy' ? '健康' : prd.health === 'verify_failed' ? '核验失败' : '发布中'} · 待发布提交 ${prd.pendingCommits.length} 个`,
+      `• 全局资源：共 ${state.resources.length} 项（${unlinkedCount > 0 ? `含 ${unlinkedCount} 项未关联 Worker` : '全部已归属项目'}）`,
+    ].join('\n');
+
+    appendAgentMessage('assistant', statusText);
+  }
+
+  /* =========================================================================
+     Renderers
+     ========================================================================= */
+  function renderTopbar() {
+    const overall = getOverallHealth();
+    const stg = state.projects.xinghe.envs.staging;
+    const prd = state.projects.xinghe.envs.prod;
+    const xhDot = (stg.health === 'verify_failed' || prd.health === 'verify_failed')
+      ? 'red'
+      : (stg.health === 'deploying' || prd.health === 'deploying')
+        ? 'blue pulse'
+        : 'green';
+
+    document.getElementById('topbar').innerHTML = `
+      <div class="topbar-left">
+        <div class="brand">
+          ${ICONS.studio}
+          <span class="brand-name">CCLink Studio</span>
+        </div>
+        <nav class="workspace-tabs" aria-label="工作空间">
+          <button class="ws-tab ${state.activeView === 'projects-overview' ? 'active' : ''}" data-action="nav-overview">
+            ${ICONS.layers}
+            <span>项目管理</span>
+          </button>
+          <button class="ws-tab ${state.activeView === 'project-cloud' ? 'active' : ''}" data-action="nav-project" data-env="${state.activeEnv}">
+            <span class="dot ${xhDot}"></span>
+            <span>星河后台</span>
+            <span class="env-mini ${state.activeEnv}">${state.activeEnv === 'prod' ? '生产' : '测试'}</span>
+          </button>
+          <button class="ws-tab ${state.activeView === 'global-cloud' ? 'active' : ''}" data-action="nav-global">
+            ${ICONS.cfCloud}
+            <span>全局云服务</span>
+          </button>
+        </nav>
+      </div>
+      <div class="topbar-right">
+        ${state.account.readonly ? `<span class="top-pill warn">${ICONS.lock}<span>只读模式</span></span>` : ''}
+        ${!state.account.connected ? `<button class="top-pill err clickable" data-action="toggle-connect">${ICONS.plug}<span>已断开 · 点击重连</span></button>` : ''}
+        ${state.account.simulateVerifyFail ? `<button class="top-pill err clickable" data-action="toggle-sim-fail">${ICONS.alert}<span>模拟核验失败</span></button>` : ''}
+        <button class="top-pill clickable ${state.agentOpen ? 'active-blue' : ''}" data-action="toggle-agent" title="展开或收起右侧 Agent">
+          ${ICONS.panelRight}
+          <span>Agent</span>
+        </button>
+      </div>
+    `;
+  }
+
+  function renderLeftSidebar() {
+    const unlinkedCount = getUnlinkedWorkers().length;
+    const xhCount = getProjectResources('xinghe').length;
+    const stg = state.projects.xinghe.envs.staging;
+    const prd = state.projects.xinghe.envs.prod;
+    const projDot = (stg.health === 'verify_failed' || prd.health === 'verify_failed')
+      ? 'red'
+      : (stg.health === 'deploying' || prd.health === 'deploying')
+        ? 'blue pulse'
+        : 'green';
+
+    document.getElementById('left-sidebar').innerHTML = `
+      <div class="nav-sections">
+        <div>
+          <div class="nav-group-label">
+            <span>全部 · 常用能力</span>
+          </div>
+          <div class="nav-list">
+            <button class="nav-item ${state.activeView === 'global-cloud' ? 'active' : ''}" data-action="nav-global">
+              <span class="nav-item-main">
+                ${ICONS.cfCloud}
+                <span class="truncate">云服务</span>
+              </span>
+              <span class="nav-count">${state.resources.length}</span>
+            </button>
+            <button class="nav-item ${state.activeView === 'projects-overview' ? 'active' : ''}" data-action="nav-overview">
+              <span class="nav-item-main">
+                ${ICONS.folder}
+                <span class="truncate">项目管理</span>
+              </span>
+              <span class="nav-count">2</span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <div class="nav-group-label">
+            <span>星河后台</span>
+            <span class="dot ${projDot}"></span>
+          </div>
+          <div class="nav-list">
+            <button class="nav-item ${state.activeView === 'project-cloud' && state.activeEnv === 'staging' ? 'active' : ''}" data-action="nav-project" data-env="staging">
+              <span class="nav-item-main">
+                ${ICONS.cloud}
+                <span class="truncate">云服务 · 测试</span>
+              </span>
+              <span class="dot ${stg.health === 'verify_failed' ? 'red' : stg.health === 'deploying' ? 'blue pulse' : 'green'}"></span>
+            </button>
+            <button class="nav-item ${state.activeView === 'project-cloud' && state.activeEnv === 'prod' ? 'active' : ''}" data-action="nav-project" data-env="prod">
+              <span class="nav-item-main">
+                ${ICONS.shield}
+                <span class="truncate">云服务 · 生产</span>
+              </span>
+              <span class="dot ${prd.health === 'verify_failed' ? 'red' : prd.health === 'deploying' ? 'blue pulse' : 'amber'}"></span>
+            </button>
+          </div>
+        </div>
+
+        ${unlinkedCount > 0 ? `
+        <div style="padding: 8px 9px; border-radius: var(--radius-md); background: var(--cf-orange-bg); border: 1px solid var(--cf-orange-border);">
+          <div style="font-size: 11.5px; color: var(--cf-orange-hi); font-weight: 600; margin-bottom: 3px;">待归属资源 (${unlinkedCount})</div>
+          <div style="font-size: 11px; color: var(--text-secondary); margin-bottom: 6px;">发现未关联 Worker，可绑定至星河后台统一纳管。</div>
+          <button class="btn btn-sm btn-cf" style="width:100%" data-action="jump-unlinked">查看并关联</button>
+        </div>
+        ` : `
+        <div style="padding: 8px 9px; border-radius: var(--radius-md); background: rgba(34,197,94,0.06); border: 1px solid rgba(34,197,94,0.2);">
+          <div style="font-size: 11.5px; color: #4ade80; font-weight: 500;">星河后台已纳管 ${xhCount} 项云资源</div>
+        </div>
+        `}
+      </div>
+
+      <div class="sidebar-footer">
+        <button class="account-card" data-action="nav-global" title="前往全局 Cloudflare 资源">
+          <div class="account-card-top">
+            <span class="account-card-brand">${ICONS.cfCloud}<span>${state.account.name}</span></span>
+            <span class="dot ${state.account.connected ? 'green' : 'red'}"></span>
+          </div>
+          <div class="account-card-meta">
+            <span>Cloudflare</span>
+            <span>${state.account.connected ? (state.account.readonly ? '只读权限' : '读写已连') : '已断开'}</span>
+          </div>
+        </button>
+      </div>
+    `;
+  }
+
+  function renderGlobalCloudView() {
+    const filtered = getFilteredResources();
+    const selected = filtered.find(r => r.id === state.selectedResourceId) || filtered[0];
+    if (selected && selected.id !== state.selectedResourceId) {
+      state.selectedResourceId = selected.id;
+    }
+
+    const unlinkedCount = getUnlinkedWorkers().length;
+    const types = ['all', 'Workers', 'Pages', 'D1', 'AI Search', 'AI Gateway', 'Containers'];
+    const anyFailed = state.projects.xinghe.envs.staging.health === 'verify_failed' || state.projects.xinghe.envs.prod.health === 'verify_failed';
+
+    return `
+      <div class="view-header">
+        <div class="view-title-group">
+          <div class="view-title">
+            ${ICONS.cfCloud}
+            <span>全局资源 · Cloudflare</span>
+          </div>
+          <span class="badge ${state.account.connected ? 'badge-cf' : 'badge-red'}">
+            <span class="dot ${state.account.connected ? 'green' : 'red'}"></span>
+            ${state.account.name} · ${state.account.connected ? '已连接' : '已断开'}
+          </span>
+          <span class="view-subtitle mono">${state.account.id}</span>
+        </div>
+
+        <div class="view-actions">
+          <div class="segmented" title="切换 Cloudflare 令牌权限模式">
+            <button class="seg-btn ${!state.account.readonly ? 'active-blue' : ''}" data-action="set-readonly" data-val="false">读写</button>
+            <button class="seg-btn ${state.account.readonly ? 'active-amber' : ''}" data-action="set-readonly" data-val="true">${ICONS.lock}只读</button>
+          </div>
+          <button class="toggle-pill ${state.account.simulateVerifyFail ? 'on' : ''}" data-action="toggle-sim-fail" title="开启后部署/回滚将在第 3 步核验阶段模拟失败">
+            <span>模拟核验失败</span>
+            <span class="toggle-track"><span class="toggle-knob"></span></span>
+          </button>
+          <button class="btn btn-sm ${state.account.connected ? 'btn-ghost' : 'btn-primary'}" data-action="toggle-connect">
+            ${ICONS.plug}
+            <span>${state.account.connected ? '模拟断开' : '重新连接'}</span>
+          </button>
+        </div>
+      </div>
+
+      ${!state.account.connected ? `
+      <div class="alert-strip err">
+        <div class="alert-strip-left">
+          ${ICONS.alert}
+          <span>Cloudflare 账号「${state.account.name}」当前处于断开状态，以下为最近一次同步快照；所有关联、部署与回滚操作均已阻断。</span>
+        </div>
+        <button class="btn btn-sm btn-primary" data-action="toggle-connect">立即重连</button>
+      </div>
+      ` : state.account.readonly ? `
+      <div class="alert-strip warn">
+        <div class="alert-strip-left">
+          ${ICONS.lock}
+          <span>当前处于只读权限模式：可浏览全部云资源、用量与部署日志，但关联资源、部署及回滚等写入操作将被严格阻断。</span>
+        </div>
+        <button class="btn btn-sm btn-secondary" data-action="set-readonly" data-val="false">切回读写</button>
+      </div>
+      ` : ''}
+
+      <div class="metrics-strip">
+        <div class="metric-cell">
+          <div class="metric-info">
+            <div class="metric-label">24h 边缘请求总量</div>
+            <div class="metric-val-row">
+              <span class="metric-val">${state.account.connected ? '1.84M' : '--'}</span>
+              <span class="metric-delta">${state.account.connected ? '+6.2%' : '离线'}</span>
+            </div>
+          </div>
+          <div class="spark-wrap">${renderSparkline([120, 128, 134, 130, 146, 152, 149, 162, 168, 165, 178, 184], '#f38020')}</div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-info">
+            <div class="metric-label">全局边缘健康度</div>
+            <div class="metric-val-row">
+              <span class="metric-val">${!state.account.connected ? '断开' : anyFailed ? '异常' : '99.97%'}</span>
+              <span class="metric-delta ${anyFailed ? 'red' : ''}">${!state.account.connected ? '等待重连' : anyFailed ? '存在核验失败' : 'P95 41ms'}</span>
+            </div>
+          </div>
+          <div class="spark-wrap">${renderSparkline([99.94, 99.96, 99.95, 99.97, 99.98, 99.96, 99.97, 99.98, 99.97, anyFailed ? 98.4 : 99.97], anyFailed ? '#ef4444' : '#22c55e')}</div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-info">
+            <div class="metric-label">已发现云资源</div>
+            <div class="metric-val-row">
+              <span class="metric-val">${state.resources.length} 项</span>
+              <span class="metric-delta ${unlinkedCount > 0 ? 'amber' : ''}">${unlinkedCount > 0 ? `${unlinkedCount} 项未关联` : '全部已归属'}</span>
+            </div>
+          </div>
+          <div class="spark-wrap">${renderSparkline([5, 5, 6, 6, 7, 7, 8, 8, 9, 9], '#3b82f6')}</div>
+        </div>
+        <div class="metric-cell">
+          <div class="metric-info">
+            <div class="metric-label">AI Gateway · Tokens</div>
+            <div class="metric-val-row">
+              <span class="metric-val">428K</span>
+              <span class="metric-delta muted">缓存 34%</span>
+            </div>
+          </div>
+          <div class="spark-wrap">${renderSparkline([24, 28, 31, 30, 36, 40, 39, 44, 48, 52], '#38bdf8')}</div>
+        </div>
+      </div>
+
+      <div class="resources-workspace">
+        <div class="resources-list-pane">
+          <div class="filter-bar">
+            <div class="search-box">
+              ${ICONS.search}
+              <input class="search-input" id="res-search-input" type="text" placeholder="搜索资源名、域名或项目..." value="${escapeHtml(state.filters.search)}" />
+            </div>
+            <select class="filter-select" id="res-project-filter" aria-label="按项目筛选">
+              <option value="all" ${state.filters.project === 'all' ? 'selected' : ''}>全部项目归属</option>
+              <option value="xinghe" ${state.filters.project === 'xinghe' ? 'selected' : ''}>星河后台</option>
+              <option value="jiguang" ${state.filters.project === 'jiguang' ? 'selected' : ''}>极光门户</option>
+              <option value="unlinked" ${state.filters.project === 'unlinked' ? 'selected' : ''}>未关联 (${unlinkedCount})</option>
+            </select>
+            <div class="type-chips">
+              ${types.map(t => `
+                <button class="type-chip ${state.filters.type === t ? 'active' : ''}" data-action="filter-type" data-type="${t}">
+                  ${t === 'all' ? '全部类型' : t}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>资源名称 / 访问地址</th>
+                  <th>类型</th>
+                  <th>项目归属</th>
+                  <th>24h 用量与趋势</th>
+                  <th>状态</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filtered.length === 0 ? `
+                  <tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:26px">没有匹配的 Cloudflare 资源，可调整搜索或筛选条件</td></tr>
+                ` : filtered.map(r => {
+                  const isSel = selected && selected.id === r.id;
+                  const dotCls = !state.account.connected ? 'gray' : r.status === 'degraded' ? 'red' : 'green';
+                  return `
+                    <tr class="${isSel ? 'selected' : ''}" tabindex="0" data-action="select-resource" data-id="${r.id}">
+                      <td>
+                        <div class="res-name-cell">
+                          ${typeIcon(r.type)}
+                          <div style="min-width:0">
+                            <div class="res-name truncate">${escapeHtml(r.name)}</div>
+                            <div class="res-sub mono truncate">${escapeHtml(r.domain)}</div>
+                          </div>
+                        </div>
+                      </td>
+                      <td><span class="badge badge-neutral">${r.type}</span></td>
+                      <td>
+                        ${r.projectName ? `
+                          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+                            <span class="badge badge-blue">${escapeHtml(r.projectName)}</span>
+                            ${r.env ? `<span class="badge ${r.env === 'prod' ? 'badge-amber' : 'badge-neutral'}">${r.env === 'prod' ? '生产' : '测试'}</span>` : ''}
+                          </div>
+                        ` : `<span class="badge badge-cf">未关联</span>`}
+                      </td>
+                      <td>
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:165px">
+                          <div>
+                            <div style="font-size:12px;color:var(--text-primary)">${escapeHtml(r.usagePrimary)}</div>
+                            <div style="font-size:11px;color:var(--text-muted)">${escapeHtml(r.usageSecondary)}</div>
+                          </div>
+                          <div style="width:46px;flex-shrink:0">${renderSparkline(r.spark, r.status === 'degraded' ? '#ef4444' : '#3b82f6', 46, 18)}</div>
+                        </div>
+                      </td>
+                      <td>
+                        <span style="display:inline-flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap">
+                          <span class="dot ${dotCls}"></span>
+                          ${!state.account.connected ? '离线' : r.status === 'degraded' ? '核验异常' : '正常'}
+                        </span>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        ${selected ? renderResourceDetailPane(selected) : ''}
+      </div>
+    `;
+  }
+
+  function renderResourceDetailPane(r) {
+    const isUnlinkedWorker = r.type === 'Workers' && !r.projectId;
+    const isXinghe = r.projectId === 'xinghe';
+    const dotCls = !state.account.connected ? 'gray' : r.status === 'degraded' ? 'red' : 'green';
+    return `
+      <section class="resource-detail-pane" aria-label="资源详情">
+        <div class="detail-header">
+          <div class="detail-title-row">
+            <div style="display:flex;align-items:center;gap:6px;min-width:0">
+              ${typeIcon(r.type)}
+              <span style="font-weight:600;font-size:13.5px" class="truncate">${escapeHtml(r.name)}</span>
+            </div>
+            <span class="badge ${r.status === 'degraded' ? 'badge-red' : 'badge-green'}">
+              <span class="dot ${dotCls}"></span>
+              ${!state.account.connected ? '离线' : r.status === 'degraded' ? '核验异常' : '运行中'}
+            </span>
+          </div>
+          <div class="mono" style="font-size:11.5px;color:var(--text-muted)">${escapeHtml(r.domain)}</div>
+        </div>
+
+        <div class="detail-section">
+          <div class="detail-section-title">项目归属与联动</div>
+          ${isXinghe ? `
+            <div class="binding-box">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+                <span style="font-size:12px;color:var(--text-secondary)">已关联项目</span>
+                <span class="badge badge-blue">星河后台 · ${r.env === 'prod' ? '生产环境' : '测试环境'}</span>
+              </div>
+              <button class="btn btn-primary btn-sm" style="width:100%" data-action="nav-project" data-env="${r.env || 'staging'}">
+                <span>进入星河后台云服务</span>
+                ${ICONS.arrowRight}
+              </button>
+            </div>
+          ` : r.projectId === 'jiguang' ? `
+            <div class="binding-box">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+                <span style="font-size:12px;color:var(--text-secondary)">已关联项目</span>
+                <span class="badge badge-neutral">极光门户</span>
+              </div>
+              <button class="btn btn-secondary btn-sm" style="width:100%" data-action="nav-overview">
+                <span>在项目管理中查看</span>
+                ${ICONS.arrowRight}
+              </button>
+            </div>
+          ` : isUnlinkedWorker ? `
+            <div class="binding-box unlinked">
+              <div style="font-size:12px;color:var(--cf-orange-hi);font-weight:600;display:flex;align-items:center;gap:5px">
+                ${ICONS.link}<span>未关联项目的 Worker</span>
+              </div>
+              <div style="font-size:11.5px;color:var(--text-secondary)">可将其归属至「星河后台」，在项目云服务与总览中统一追踪。</div>
+              <div style="display:flex;align-items:center;gap:6px">
+                <select class="filter-select" id="link-env-select" style="flex:1">
+                  <option value="staging" ${state.linkEnvChoice === 'staging' ? 'selected' : ''}>归属到测试环境</option>
+                  <option value="prod" ${state.linkEnvChoice === 'prod' ? 'selected' : ''}>归属到生产环境</option>
+                </select>
+              </div>
+              <button class="btn btn-cf btn-sm" style="width:100%" data-action="open-link-confirm" data-id="${r.id}">
+                ${state.account.readonly ? ICONS.lock : ICONS.link}
+                <span>${state.account.readonly ? '关联给星河后台 (只读阻断)' : '关联给「星河后台」'}</span>
+              </button>
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="detail-section">
+          <div class="detail-section-title">资源规格与标识</div>
+          <div class="kv-grid">
+            <span class="kv-k">资源类型</span><span class="kv-v">${r.type}</span>
+            <span class="kv-k">账号</span><span class="kv-v">${state.account.name}</span>
+            <span class="kv-k">当前版本</span><span class="kv-v mono">${escapeHtml(r.version)} (${escapeHtml(r.sha)})</span>
+            <span class="kv-k">部署区域</span><span class="kv-v">${escapeHtml(r.region)}</span>
+            <span class="kv-k">最近同步</span><span class="kv-v">${escapeHtml(r.updatedAt)}</span>
+          </div>
+        </div>
+
+        <div class="detail-section" style="border-bottom:none">
+          <div class="detail-section-title">24h 实时用量曲线</div>
+          <div style="padding:8px 10px;border-radius:var(--radius-sm);background:var(--bg-app);border:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:6px">
+            <div style="display:flex;justify-content:space-between;align-items:baseline">
+              <span style="font-size:13px;font-weight:600">${escapeHtml(r.usagePrimary)}</span>
+              <span style="font-size:11px;color:var(--text-muted)">每 2h 采样</span>
+            </div>
+            <div>${renderSparkline(r.spark, r.status === 'degraded' ? '#ef4444' : '#f38020', 240, 38)}</div>
+            <div style="font-size:11.5px;color:var(--text-secondary)">${escapeHtml(r.usageSecondary)}</div>
+          </div>
+          <button class="btn btn-ghost btn-sm" style="width:100%" data-action="ask-agent-resource" data-name="${escapeHtml(r.name)}">
+            ${ICONS.agent}
+            <span>在右侧 Agent 中分析状态</span>
+          </button>
+        </div>
+      </section>
+    `;
+  }
+
+  function renderProjectCloudView() {
+    const envKey = state.activeEnv;
+    const env = getXingheEnv(envKey);
+    const isProd = envKey === 'prod';
+    const isDeploying = env.health === 'deploying';
+    const isFailed = env.health === 'verify_failed';
+    const boundResources = getProjectResources('xinghe').filter(r=>!r.env || r.env===envKey);
+    const activeLog = env.activeLogId && env.pipeline?.depId === env.activeLogId
+      ? {...env.pipeline,action:env.pipeline.actionLabel,version:env.pipeline.toVersion,sha:env.pipeline.toSha}
+      : env.deployments.find(d => d.id === env.activeLogId);
+
+    return `
+      <div class="view-header">
+        <div class="view-title-group">
+          <div class="view-title">
+            ${ICONS.cloud}
+            <span>星河后台 · 云服务</span>
+          </div>
+          <div class="segmented" aria-label="环境隔离切换">
+            <button class="seg-btn ${!isProd ? 'active-blue' : ''}" data-action="switch-env" data-env="staging">
+              <span class="dot ${state.projects.xinghe.envs.staging.health === 'verify_failed' ? 'red' : 'green'}"></span>
+              <span>测试环境</span>
+            </button>
+            <button class="seg-btn ${isProd ? 'active-amber' : ''}" data-action="switch-env" data-env="prod">
+              <span class="dot ${state.projects.xinghe.envs.prod.health === 'verify_failed' ? 'red' : 'amber'}"></span>
+              <span>生产环境</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="view-actions">
+          <button class="toggle-pill ${state.account.simulateVerifyFail ? 'on' : ''}" data-action="toggle-sim-fail" title="开启后部署/回滚将在核验阶段模拟失败">
+            <span>模拟核验失败</span>
+            <span class="toggle-track"><span class="toggle-knob"></span></span>
+          </button>
+          <button class="btn btn-sm btn-secondary" data-action="reverify-env" ${isDeploying ? 'disabled' : ''}>
+            ${ICONS.refresh}
+            <span>${isFailed ? '重新核验' : '核验健康'}</span>
+          </button>
+          <button class="btn ${isProd ? 'btn-prod' : 'btn-primary'}" data-action="open-deploy-confirm" ${isDeploying || isFailed ? 'disabled' : ''}>
+            ${state.account.readonly ? ICONS.lock : ICONS.rocket}
+            <span>${isFailed ? '请先重新核验' : isDeploying ? '正在执行…' : isProd ? '部署到生产环境' : '部署到测试环境'}</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="env-isolation-bar ${envKey}">
+        <div class="env-iso-note">
+          <span class="badge ${isProd ? 'badge-amber' : 'badge-blue'}">${isProd ? '生产环境隔离区' : '测试环境隔离区'}</span>
+          <span style="color:var(--text-secondary)">
+            ${isProd
+              ? '面向线上真实流量，确认前请核对真实用户影响；与测试环境配置和路由完全隔离。'
+              : '默认集成验证环境，安全演练部署、核验与代码回滚，不影响生产环境流量。'}
+          </span>
+        </div>
+        <span class="mono" style="font-size:11.5px;color:var(--text-muted)">分支 ${env.branch} · ${state.account.name}</span>
+      </div>
+
+      ${!state.account.connected ? `
+      <div class="alert-strip err">
+        <div class="alert-strip-left">${ICONS.alert}<span>Cloudflare 账号「${state.account.name}」已断开。以下为上次同步数据，无法触发部署或核验。</span></div>
+        <button class="btn btn-sm btn-primary" data-action="toggle-connect">立即重连</button>
+      </div>
+      ` : state.account.readonly ? `
+      <div class="alert-strip warn">
+        <div class="alert-strip-left">${ICONS.lock}<span>只读权限已生效：可查看版本、指标与日志；点击部署或回滚将在确认窗中被只读阻断。</span></div>
+        <button class="btn btn-sm btn-secondary" data-action="nav-global">前往全局切换权限</button>
+      </div>
+      ` : ''}
+
+      <div class="project-scroll">
+        ${env.pipeline ? renderPipelinePanel(env) : ''}
+
+        <div class="panel-grid-2">
+          <!-- Left: Current Live Worker Runtime -->
+          <div class="wb-panel">
+            <div class="wb-panel-head">
+              <div class="wb-panel-title">
+                ${ICONS.workers}
+                <span>${isFailed||isDeploying||!state.account.connected?'上次核验的 Worker 版本':'当前线上 Worker 版本'}</span>
+              </div>
+              <span class="badge ${isFailed ? 'badge-red' : isDeploying ? 'badge-blue' : 'badge-green'}">
+                <span class="dot ${isFailed ? 'red' : isDeploying ? 'blue pulse' : 'green'}"></span>
+                ${isFailed ? '核验失败' : isDeploying ? '发布中' : '运行健康'}
+              </span>
+            </div>
+            <div class="wb-panel-body">
+              <div class="runtime-kv">
+                <div class="rt-item">
+                  <span class="rt-label">Worker 资源</span>
+                  <div class="rt-val">
+                    <button class="link-inline mono" data-action="jump-resource" data-id="${env.workerResId}">
+                      <span>${escapeHtml(env.workerName)}</span>
+                      ${ICONS.arrowRight}
+                    </button>
+                  </div>
+                </div>
+                <div class="rt-item">
+                  <span class="rt-label">生效版本 / SHA</span>
+                  <div class="rt-val">
+                    <strong class="mono">${escapeHtml(env.currentVersion)}</strong>
+                    <span class="badge badge-neutral mono">${escapeHtml(env.currentSha)}</span>
+                  </div>
+                </div>
+                <div class="rt-item">
+                  <span class="rt-label">线上访问地址</span>
+                  <div class="rt-val mono truncate" style="color:var(--accent-blue-hi)">${escapeHtml(env.url)}</div>
+                </div>
+                <div class="rt-item">
+                  <span class="rt-label">最近生效</span>
+                  <div class="rt-val" style="color:var(--text-secondary)">${escapeHtml(env.deployedAt)} · ${escapeHtml(env.deployedBy)}</div>
+                </div>
+              </div>
+
+              <div style="padding:8px 10px;border-radius:var(--radius-sm);background:var(--bg-app);border:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;gap:12px">
+                <div style="display:flex;gap:16px;flex-wrap:wrap">
+                  <div>
+                    <div class="rt-label">实时流量</div>
+                    <div style="font-weight:600;font-size:13px">${env.reqPerMin}</div>
+                  </div>
+                  <div>
+                    <div class="rt-label">P95 延迟</div>
+                    <div style="font-weight:600;font-size:13px">${env.p95Latency}</div>
+                  </div>
+                  <div>
+                    <div class="rt-label">5xx 错误率</div>
+                    <div style="font-weight:600;font-size:13px;color:${isFailed ? '#f87171' : '#4ade80'}">${isFailed ? '4.20%' : env.errorRate}</div>
+                  </div>
+                </div>
+                <div style="width:92px;flex-shrink:0">${renderSparkline(env.spark, isFailed ? '#ef4444' : isProd ? '#f59e0b' : '#3b82f6', 92, 26)}</div>
+              </div>
+
+              <div>
+                <div class="rt-label" style="margin-bottom:5px">${env.label}关联资源 (${boundResources.length})</div>
+                <div class="bound-res-row">
+                  ${boundResources.map(r => `
+                    <button class="bound-chip" data-action="jump-resource" data-id="${r.id}" title="在全局资源中查看详情">
+                      ${typeIcon(r.type)}
+                      <span>${escapeHtml(r.name)}</span>
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Pending Commits & GitHub Actions -->
+          <div class="wb-panel">
+            <div class="wb-panel-head">
+              <div class="wb-panel-title">
+                ${ICONS.gitCommit}
+                <span>待发布 Git 提交</span>
+              </div>
+              <span class="badge ${env.pendingCommits.length > 0 ? 'badge-blue' : 'badge-green'}">
+                ${env.pendingCommits.length > 0 ? `${env.pendingCommits.length} 个待发布` : '已同步最新'}
+              </span>
+            </div>
+            <div class="wb-panel-body">
+              ${env.pendingCommits.length === 0 ? `
+                <div style="padding:12px 10px;border-radius:var(--radius-sm);background:rgba(34,197,94,0.06);border:1px solid rgba(34,197,94,0.2);font-size:12px;color:#86efac;display:flex;align-items:center;gap:7px">
+                  ${ICONS.check}
+                  <span>当前线上版本 ${escapeHtml(env.currentVersion)} (${escapeHtml(env.currentSha)}) 已与分支 ${env.branch} 最新提交保持一致。</span>
+                </div>
+              ` : `
+                <div class="commit-list">
+                  ${env.pendingCommits.map(c => `
+                    <div class="commit-row">
+                      <div style="min-width:0">
+                        <div class="commit-msg">${escapeHtml(c.message)}</div>
+                        <div class="commit-meta">
+                          <span class="mono" style="color:var(--accent-blue-hi)">${escapeHtml(c.sha)}</span>
+                          <span>${escapeHtml(c.author)}</span>
+                          <span>${escapeHtml(c.time)}</span>
+                        </div>
+                      </div>
+                      <span class="badge badge-neutral mono">${escapeHtml(c.version)}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              `}
+
+              <div class="ci-strip">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                  <div style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600">
+                    ${ICONS.gitBranch}
+                    <span>GitHub Actions · ${escapeHtml(env.ci.workflow)}</span>
+                  </div>
+                  <span class="badge badge-green">${ICONS.check} ${env.ci.runId} 通过 (${env.ci.duration})</span>
+                </div>
+                <div class="ci-checks">
+                  ${env.ci.checks.map(ch => `<span style="display:inline-flex;align-items:center;gap:4px">${ICONS.check}<span>${escapeHtml(ch)}</span></span>`).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Log Drawer if opened -->
+        ${activeLog ? `
+          <div class="log-panel">
+            <div class="log-head">
+              <div style="display:flex;align-items:center;gap:8px">
+                ${ICONS.terminal}
+                <strong>执行日志 · ${escapeHtml(activeLog.action)} ${escapeHtml(activeLog.version)}</strong>
+                <span class="badge badge-neutral mono">${escapeHtml(activeLog.sha)}</span>
+                <span class="badge ${activeLog.status === 'success' ? 'badge-green' : 'badge-red'}">${activeLog.status === 'success' ? '已核验' : activeLog.status==='running'?'执行中':'待核验'}</span>
+              </div>
+              <button class="btn btn-sm btn-ghost" data-action="close-log">${ICONS.close}<span>收起日志</span></button>
+            </div>
+            <div class="log-body">
+              ${activeLog.logs.map(l => `
+                <div class="log-line">
+                  <span class="log-ts">${escapeHtml(l.ts)}</span>
+                  <span class="log-lvl-${l.lvl}">${escapeHtml(l.msg)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        <!-- Recent Deployments & Code-Only Rollback -->
+        <div class="wb-panel">
+          <div class="wb-panel-head">
+            <div class="wb-panel-title">
+              ${ICONS.terminal}
+              <span>最近发布记录（${env.label}）</span>
+            </div>
+            <span style="font-size:11.5px;color:var(--text-muted)">历史回滚仅切换 Worker 代码版本，不包含 D1 数据</span>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>版本 / SHA</th>
+                  <th>类型与来源</th>
+                  <th>变更说明</th>
+                  <th>状态</th>
+                  <th>时间</th>
+                  <th style="text-align:right">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${env.deployments.map(d => {
+                  const isLive = d === env.deployments.find(row=>row.sha === env.currentSha && row.status === 'success');
+                  const isLogOpen = env.activeLogId === d.id;
+                  return `
+                    <tr class="${isLogOpen ? 'selected' : ''}">
+                      <td>
+                        <div style="display:flex;align-items:center;gap:6px">
+                          <strong class="mono">${escapeHtml(d.version)}</strong>
+                          <span class="badge badge-neutral mono">${escapeHtml(d.sha)}</span>
+                          ${isLive ? `<span class="badge badge-blue">${isFailed||isDeploying||!state.account.connected?'上次核验':'当前线上'}</span>` : ''}
+                        </div>
+                      </td>
+                      <td>
+                        <span class="badge ${d.action === '回滚代码' ? 'badge-amber' : 'badge-neutral'}">${escapeHtml(d.action)}</span>
+                        <span style="font-size:11.5px;color:var(--text-muted);margin-left:4px">${escapeHtml(d.source)}</span>
+                      </td>
+                      <td style="color:var(--text-secondary)">${escapeHtml(d.summary)}</td>
+                      <td>
+                        <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap">
+                          <span class="dot ${d.status === 'success' ? 'green' : 'red'}"></span>
+                          ${d.status === 'success' ? '已生效' : '核验失败'}
+                        </span>
+                      </td>
+                      <td style="color:var(--text-muted);white-space:nowrap">${escapeHtml(d.time)}</td>
+                      <td style="text-align:right;white-space:nowrap">
+                        <div style="display:inline-flex;gap:5px">
+                          <button class="btn btn-sm ${isLogOpen ? 'btn-primary' : 'btn-ghost'}" data-action="view-log" data-id="${d.id}">
+                            ${ICONS.terminal}<span>${isLogOpen ? '日志已展开' : '查看日志'}</span>
+                          </button>
+                          ${(d.sha !== env.currentSha && d.status === 'success') ? `
+                            <button class="btn btn-sm btn-secondary" data-action="open-rollback-confirm" data-id="${d.id}" ${isDeploying || isFailed ? 'disabled' : ''}>
+                              ${ICONS.rollback}<span>回滚代码</span>
+                            </button>
+                          ` : ''}
+                        </div>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderPipelinePanel(env) {
+    const p = env.pipeline;
+    return `
+      <div class="pipeline-panel ${p.status}">
+        <div class="wb-panel-head">
+          <div class="wb-panel-title">
+            <span class="dot ${p.status === 'running' ? 'blue pulse' : p.status === 'success' ? 'green' : 'red'}"></span>
+            <span>${escapeHtml(p.actionLabel)}流水线：${escapeHtml(p.toVersion)} (${escapeHtml(p.toSha)})</span>
+            <span class="badge badge-neutral">${escapeHtml(p.source)}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <button class="btn btn-sm btn-ghost" data-action="view-log" data-id="${p.depId}">${ICONS.terminal}<span>查看日志</span></button>
+            ${p.status === 'success' ? `<button class="btn btn-sm btn-ghost" data-action="dismiss-pipeline" aria-label="关闭进度">${ICONS.close}</button>` : ''}
+          </div>
+        </div>
+        <div class="pipeline-steps">
+          ${p.steps.map(st => `
+            <div class="pipe-step ${st.status}">
+              <div class="pipe-step-head">
+                <span>${st.title}</span>
+                <span>
+                  ${st.status === 'done' ? ICONS.check
+                    : st.status === 'failed' ? ICONS.xCircle
+                    : st.status === 'running' ? `<span class="dot blue pulse"></span>`
+                    : `<span class="dot gray"></span>`}
+                </span>
+              </div>
+              <div class="pipe-step-desc">${escapeHtml(st.detail)}</div>
+            </div>
+          `).join('')}
+        </div>
+        ${p.status === 'failed' ? `
+          <div class="verify-fail-box">
+            <div style="display:flex;align-items:center;gap:7px;color:#fecaca;min-width:0;flex-wrap:nowrap;overflow-wrap:anywhere">
+              ${ICONS.alert}
+              <span>${escapeHtml(p.failReason)}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+              ${state.account.simulateVerifyFail ? `
+                <button class="btn btn-sm btn-primary" data-action="reverify-clear-fault">
+                  ${ICONS.refresh}<span>关闭模拟故障并重查</span>
+                </button>
+              ` : ''}
+              <button class="btn btn-sm ${state.account.simulateVerifyFail ? 'btn-danger-soft' : 'btn-primary'}" data-action="reverify-env">
+                ${ICONS.refresh}<span>重新核验</span>
+              </button>
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  function renderProjectsOverview() {
+    const stg = state.projects.xinghe.envs.staging;
+    const prd = state.projects.xinghe.envs.prod;
+    const xhRes = getProjectResources('xinghe');
+    const jgRes = getProjectResources('jiguang');
+    const unlinked = getUnlinkedWorkers();
+
+    return `
+      <div class="view-header">
+        <div class="view-title-group">
+          <div class="view-title">
+            ${ICONS.layers}
+            <span>项目管理总览</span>
+          </div>
+          <span class="badge badge-neutral">只读总览 · 变更请跳转至具体项目云服务</span>
+        </div>
+        <div class="view-actions">
+          <button class="btn btn-sm btn-secondary" data-action="nav-global">
+            ${ICONS.cfCloud}<span>查看全部 Cloudflare 资源 (${state.resources.length})</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="project-scroll">
+        <div class="overview-grid">
+          <!-- Project 1: 星河后台 -->
+          <div class="proj-row-card">
+            <div class="proj-row-top">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px">
+                  <strong style="font-size:14px">星河后台</strong>
+                  <span class="badge badge-blue">已关联 ${xhRes.length} 项云资源</span>
+                  <span class="mono" style="font-size:11.5px;color:var(--text-muted)">${state.projects.xinghe.repo}</span>
+                </div>
+                <div style="font-size:12px;color:var(--text-secondary)">${state.projects.xinghe.description}</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <button class="btn btn-sm btn-ghost" data-action="filter-global-project" data-project="xinghe">
+                  <span>筛选全局资源</span>${ICONS.arrowRight}
+                </button>
+                <button class="btn btn-sm btn-primary" data-action="nav-project" data-env="staging">
+                  <span>进入测试环境</span>${ICONS.arrowRight}
+                </button>
+                <button class="btn btn-sm btn-secondary" data-action="nav-project" data-env="prod">
+                  <span>进入生产环境</span>${ICONS.arrowRight}
+                </button>
+              </div>
+            </div>
+
+            <div class="proj-env-grid">
+              <div class="proj-env-box">
+                <div>
+                  <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px">
+                    <span class="dot ${stg.health === 'verify_failed' ? 'red' : stg.health === 'deploying' ? 'blue pulse' : 'green'}"></span>
+                    <strong style="font-size:12.5px">测试环境</strong>
+                    <span class="badge badge-neutral mono">${escapeHtml(stg.currentVersion)} (${escapeHtml(stg.currentSha)})</span>
+                  </div>
+                  <div class="mono" style="font-size:11px;color:var(--text-muted)">${escapeHtml(stg.url)} · 待发布 ${stg.pendingCommits.length} 提交</div>
+                </div>
+                <button class="btn btn-sm btn-ghost" data-action="nav-project" data-env="staging">前往 ${ICONS.arrowRight}</button>
+              </div>
+
+              <div class="proj-env-box">
+                <div>
+                  <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px">
+                    <span class="dot ${prd.health === 'verify_failed' ? 'red' : prd.health === 'deploying' ? 'blue pulse' : 'green'}"></span>
+                    <strong style="font-size:12.5px">生产环境</strong>
+                    <span class="badge badge-neutral mono">${escapeHtml(prd.currentVersion)} (${escapeHtml(prd.currentSha)})</span>
+                  </div>
+                  <div class="mono" style="font-size:11px;color:var(--text-muted)">${escapeHtml(prd.url)} · 待发布 ${prd.pendingCommits.length} 提交</div>
+                </div>
+                <button class="btn btn-sm btn-ghost" data-action="nav-project" data-env="prod">前往 ${ICONS.arrowRight}</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Project 2: 极光门户 -->
+          <div class="proj-row-card">
+            <div class="proj-row-top">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px">
+                  <strong style="font-size:14px">极光门户</strong>
+                  <span class="badge badge-neutral">已关联 ${jgRes.length} 项云资源</span>
+                  <span class="mono" style="font-size:11.5px;color:var(--text-muted)">${state.projects.jiguang.repo}</span>
+                </div>
+                <div style="font-size:12px;color:var(--text-secondary)">${state.projects.jiguang.description} · portal.jiguang.example.com</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px">
+                <span class="badge badge-green"><span class="dot green"></span>Pages 正常</span>
+                <button class="btn btn-sm btn-secondary" data-action="filter-global-project" data-project="jiguang">
+                  <span>在全局资源中查看</span>${ICONS.arrowRight}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          ${unlinked.length > 0 ? `
+          <div class="proj-row-card" style="border-color:var(--cf-orange-border)">
+            <div class="proj-row-top">
+              <div>
+                <div style="display:flex;align-items:center;gap:7px;margin-bottom:2px">
+                  ${ICONS.cfCloud}
+                  <strong style="font-size:13px;color:var(--cf-orange-hi)">未归属项目资源 (${unlinked.length})</strong>
+                </div>
+                <div style="font-size:12px;color:var(--text-secondary)">检测到 Worker「${escapeHtml(unlinked[0].name)}」尚未归属项目，可在全局资源中关联给「星河后台」。</div>
+              </div>
+              <button class="btn btn-sm btn-cf" data-action="jump-unlinked">
+                <span>前往全局资源关联</span>${ICONS.arrowRight}
+              </button>
+            </div>
+          </div>
+          ` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderCenterMain() {
+    const el = document.getElementById('center-main');
+    if (state.activeView === 'global-cloud') {
+      el.innerHTML = renderGlobalCloudView();
+    } else if (state.activeView === 'project-cloud') {
+      el.innerHTML = renderProjectCloudView();
+    } else {
+      el.innerHTML = renderProjectsOverview();
+    }
+  }
+
+  function renderAgentSidebar() {
+    const el = document.getElementById('agent-sidebar');
+    el.className = `agent-sidebar ${state.agentOpen ? '' : 'collapsed'}`;
+    if (!state.agentOpen) return;
+
+    const ctxLabel = state.activeView === 'global-cloud'
+      ? `全局资源 · ${state.account.name}`
+      : state.activeView === 'project-cloud'
+        ? `星河后台 · ${state.activeEnv === 'prod' ? '生产环境' : '测试环境'}`
+        : '项目管理总览';
+
+    const unlinkedExists = getUnlinkedWorkers().length > 0;
+
+    el.innerHTML = `
+      <div class="agent-header">
+        <div class="agent-title">
+          ${ICONS.agent}
+          <span>云运维 Agent</span>
+        </div>
+        <button class="btn btn-sm btn-ghost" data-action="toggle-agent" title="收起右侧面板" style="padding:0 5px">
+          ${ICONS.close}
+        </button>
+      </div>
+      <div class="agent-context-bar">
+        <span class="truncate">上下文：${escapeHtml(ctxLabel)}</span>
+        <span class="dot ${state.account.connected ? 'green' : 'red'}"></span>
+      </div>
+      <div class="agent-messages" id="agent-messages">
+        ${state.agentMessages.map(m => `
+          <div class="msg-bubble ${m.role}">
+            <div class="msg-meta">
+              <span>${m.role === 'user' ? '你' : 'CCLink Agent'}</span>
+              <span>${escapeHtml(m.time)}</span>
+            </div>
+            <div class="msg-body">${escapeHtml(m.text)}</div>
+            ${m.proposal ? renderProposalCard(m.proposal) : ''}
+          </div>
+        `).join('')}
+      </div>
+      <div class="agent-composer">
+        <div class="agent-suggestions">
+          <button class="sug-chip" data-action="agent-suggest" data-prompt="查星河后台状态">查状态</button>
+          <button class="sug-chip" data-action="agent-suggest" data-prompt="部署星河后台到测试环境">部署测试</button>
+          <button class="sug-chip" data-action="agent-suggest" data-prompt="部署星河后台到生产环境">部署生产</button>
+          <button class="sug-chip" data-action="agent-suggest" data-prompt="回滚星河后台测试环境代码">回滚测试</button>
+          ${unlinkedExists ? `<button class="sug-chip" data-action="agent-suggest" data-prompt="关联未归属 Worker 到星河后台">关联 Worker</button>` : ''}
+        </div>
+        <form class="agent-input-row" id="agent-form">
+          <input class="agent-input" id="agent-input" type="text" placeholder="输入指令，如：部署测试 / 回滚生产 / 查状态..." value="${escapeHtml(state.agentInput)}" autocomplete="off" />
+          <button class="btn btn-primary" type="submit" style="padding:0 9px" title="发送">${ICONS.send}</button>
+        </form>
+      </div>
+    `;
+  }
+
+  function renderProposalCard(p) {
+    if (p.status === 'reverify') {
+      return `
+        <div class="proposal-card">
+          <div class="proposal-head">
+            <span>${escapeHtml(p.title)}</span>
+            <span class="badge badge-blue">${escapeHtml(p.statusLabel)}</span>
+          </div>
+          <div class="proposal-foot">
+            <span style="font-size:11px;color:var(--text-muted)">目标：星河后台 · ${p.envKey === 'prod' ? '生产环境' : '测试环境'}</span>
+            <button class="btn btn-sm btn-primary" data-action="reverify-from-agent" data-env="${p.envKey}">立即重查</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const s = p.spec;
+    const isProd = s.env === 'prod';
+    const cardTone = p.status === 'done' ? 'done' : p.status === 'failed' ? 'failed' : p.status === 'cancelled' ? 'cancelled' : isProd ? 'prod' : '';
+    const badgeTone = p.status === 'done' ? 'badge-green' : p.status === 'failed' ? 'badge-red' : p.status === 'cancelled' ? 'badge-neutral' : isProd ? 'badge-amber' : 'badge-blue';
+    const canOpen = p.status === 'pending' || p.status === 'cancelled';
+
+    return `
+      <div class="proposal-card ${cardTone}">
+        <div class="proposal-head">
+          <span class="truncate">${escapeHtml(p.title)}</span>
+          <span class="badge ${badgeTone}">${escapeHtml(p.statusLabel)}</span>
+        </div>
+        <div class="proposal-body">
+          <div class="proposal-kv"><span>账号</span><span>${state.account.name}</span></div>
+          <div class="proposal-kv"><span>项目 / 环境</span><span>${escapeHtml(s.projectName)} · ${escapeHtml(s.envLabel)}</span></div>
+          <div class="proposal-kv"><span>资源</span><span class="mono truncate">${escapeHtml(s.resourceName)}</span></div>
+          <div class="proposal-kv"><span>目标版本</span><span class="mono">${escapeHtml(s.toVersion)} (${escapeHtml(s.toSha)})</span></div>
+          ${s.isCodeOnlyRollback ? `<div style="color:#fbbf24;font-size:11px;margin-top:2px">仅回滚 Worker 代码，不包含 D1 数据</div>` : ''}
+        </div>
+        <div class="proposal-foot">
+          <span class="mono" style="font-size:11px;color:var(--text-muted)">#${escapeHtml(p.id)}</span>
+          ${canOpen ? `
+            <button class="btn btn-sm ${isProd ? 'btn-prod' : 'btn-primary'}" data-action="open-proposal-confirm" data-pid="${p.id}">
+              <span>${state.activeView!=='project-cloud' && s.kind!=='link-worker'?'前往星河后台核对':'核对并确认'}</span>
+            </button>
+          ` : p.status === 'failed' ? `
+            <button class="btn btn-sm btn-danger-soft" data-action="reverify-from-agent" data-env="${s.env}">
+              ${ICONS.refresh}<span>重查核验</span>
+            </button>
+          ` : `<span style="font-size:11px;color:var(--text-muted)">${p.status === 'done' ? '已同步' : p.status === 'expired' ? '请重新提案' : '执行中'}</span>`}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderStatusBar() {
+    document.getElementById('statusbar').innerHTML = `
+      <div class="status-group">
+        <span class="status-item">
+          <span class="dot ${state.account.connected ? 'green' : 'red'}"></span>
+          <span>Cloudflare: ${state.account.name} (${state.account.connected ? (state.account.readonly ? '只读' : '已连接') : '已断开'})</span>
+        </span>
+        <span class="status-item" style="color:var(--text-muted)">离线演示 · 虚构数据 (example.com) · 不采集凭证</span>
+      </div>
+      <div class="status-group">
+        ${state.account.simulateVerifyFail ? `<span class="status-item" style="color:#fca5a5"><span class="dot red"></span>模拟核验失败已开启</span>` : ''}
+        <button class="status-btn" data-action="reset-demo" title="重置全部内存状态到初始演示状态">
+          ${ICONS.refresh}
+          <span>重置演示</span>
+        </button>
+      </div>
+    `;
+  }
+
+  function renderConfirmModal() {
+    const host = document.getElementById('confirm-modal');
+    const s = state.confirmModal;
+    document.querySelector('.app-shell').inert = !!s;
+    if (!s) {
+      host.className = 'modal-backdrop';
+      host.innerHTML = '';
+      return;
+    }
+
+    const isProd = s.env === 'prod';
+    const isBlockedConn = !state.account.connected;
+    const isBlockedRO = state.account.readonly;
+    const blocked = isBlockedConn || isBlockedRO;
+    const actionTitle = s.kind === 'rollback'
+      ? '确认执行代码回滚'
+      : s.kind === 'link-worker'
+        ? '确认关联云资源'
+        : isProd ? '确认部署到生产环境' : '确认部署到测试环境';
+
+    host.className = 'modal-backdrop open';
+    host.innerHTML = `
+      <div class="modal-dialog">
+        <div class="modal-head">
+          <div class="modal-title">
+            ${isProd ? `<span style="color:var(--status-amber)">${ICONS.alert}</span>` : ICONS.cfCloud}
+            <span>${actionTitle}</span>
+          </div>
+          <button class="btn btn-sm btn-ghost" data-action="modal-cancel" style="padding:0 5px">${ICONS.close}</button>
+        </div>
+
+        <div class="modal-body">
+          ${isBlockedConn ? `
+            <div class="modal-notice err">
+              ${ICONS.plug}
+              <div>
+                <strong>连接断开阻断：</strong>当前 Cloudflare 账号「${state.account.name}」已断开连接，禁止执行任何变更。请先恢复连接。
+              </div>
+            </div>
+          ` : isBlockedRO ? `
+            <div class="modal-notice err">
+              ${ICONS.lock}
+              <div>
+                <strong>只读权限阻断：</strong>当前为只读演示，部署、回滚和关联均已停用。可以到全局资源切换演示权限。
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="confirm-table">
+            <div class="confirm-row">
+              <span class="confirm-k">触发来源</span>
+              <span class="confirm-v"><span class="badge badge-neutral">${escapeHtml(s.source)}</span></span>
+            </div>
+            <div class="confirm-row">
+              <span class="confirm-k">云账号</span>
+              <span class="confirm-v">${ICONS.cfCloud}<span>${state.account.name}</span><span class="mono" style="color:var(--text-muted)">(${state.account.id})</span></span>
+            </div>
+            <div class="confirm-row">
+              <span class="confirm-k">目标项目</span>
+              <span class="confirm-v"><strong>${escapeHtml(s.projectName)}</strong></span>
+            </div>
+            <div class="confirm-row">
+              <span class="confirm-k">目标环境</span>
+              <span class="confirm-v">
+                <span class="badge ${isProd ? 'badge-amber' : 'badge-blue'}">${escapeHtml(s.envLabel)}</span>
+                <span class="mono" style="font-size:11.5px;color:var(--text-muted)">${escapeHtml(s.domain)}</span>
+              </span>
+            </div>
+            <div class="confirm-row">
+              <span class="confirm-k">目标资源</span>
+              <span class="confirm-v mono">${escapeHtml(s.resourceName)}</span>
+            </div>
+            <div class="confirm-row">
+              <span class="confirm-k">SHA / 版本</span>
+              <span class="confirm-v mono">
+                <span>${escapeHtml(s.fromVersion)} (${escapeHtml(s.fromSha)})</span>
+                ${ICONS.arrowRight}
+                <strong style="color:var(--accent-blue-hi)">${escapeHtml(s.toVersion)} (${escapeHtml(s.toSha)})</strong>
+              </span>
+            </div>
+            ${s.kind !== 'link-worker' ? `<div class="confirm-row"><span class="confirm-k">发布来源</span><span class="confirm-v mono">${state.projects.xinghe.repo} · ${getXingheEnv(s.env).branch}<br>${getXingheEnv(s.env).ci.workflow}</span></div>
+            <div class="confirm-row"><span class="confirm-k">核验目标</span><span class="confirm-v">目标版本流量 100% · /healthz 三处探测通过</span></div>` : ''}
+            <div class="confirm-row" style="align-items:flex-start">
+              <span class="confirm-k" style="padding-top:2px">影响范围</span>
+              <span class="confirm-v" style="color:var(--text-secondary);line-height:1.5">${escapeHtml(s.impact)}</span>
+            </div>
+          </div>
+
+          ${s.isCodeOnlyRollback ? `
+            <div class="modal-notice warn">
+              ${ICONS.rollback}
+              <div><strong>回滚影响全部流量。</strong>该示例仅有脚本差异。实际版本可能包含配置变更，数据库和文件不会回滚。</div>
+            </div>
+          ` : ''}
+
+          ${(!blocked && state.account.simulateVerifyFail && s.kind !== 'link-worker') ? `
+            <div class="modal-notice info">
+              ${ICONS.alert}
+              <div>当前已开启「模拟核验失败」开关：执行至第 3 步「核验流量和健康」时将触发故障演示，便于测试重查流程。</div>
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="modal-foot">
+          <div>
+            ${isBlockedRO ? `<button class="btn btn-sm btn-ghost" data-action="modal-go-global">前往全局切换权限</button>` : ''}
+            ${isBlockedConn ? `<button class="btn btn-sm btn-secondary" data-action="toggle-connect">立即重连</button>` : ''}
+          </div>
+          <div class="modal-foot-right">
+            <button class="btn btn-ghost" data-action="modal-cancel">取消</button>
+            <button class="btn ${isProd ? 'btn-prod' : 'btn-primary'}" data-action="modal-execute" ${blocked ? 'disabled' : ''}>
+              ${blocked ? ICONS.lock : ICONS.rocket}
+              <span>${blocked ? '已阻断执行' : actionTitle}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function render() {
+    // Preserve focus & selection on search or agent input across re-renders
+    const oldScroll = document.querySelector('.agent-messages')?.scrollTop;
+    const activeEl = document.activeElement;
+    const activeId = activeEl ? activeEl.id : null;
+    const selStart = activeEl && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
+
+    renderTopbar();
+    renderLeftSidebar();
+    renderCenterMain();
+    renderAgentSidebar();
+    renderStatusBar();
+    renderConfirmModal();
+    if (oldScroll !== undefined) document.querySelector(".agent-messages").scrollTop = oldScroll;
+
+    if (state.confirmModal) {
+      document.querySelector('.modal-foot-right [data-action="modal-cancel"]')?.focus({preventScroll:true});
+      return;
+    }
+    if (activeId) {
+      const nextEl = document.getElementById(activeId);
+      if (nextEl) {
+        nextEl.focus();
+        if (selStart !== null && typeof nextEl.setSelectionRange === 'function') {
+          nextEl.setSelectionRange(selStart, selStart);
+        }
+      }
+    }
+  }
+
+  /* =========================================================================
+     Unified Event Delegation
+     ========================================================================= */
+  document.addEventListener('click', (e) => {
+    const target = e.target.closest('[data-action]');
+    if (!target) {
+      if (e.target.id === 'confirm-modal') {
+        closeConfirmModal(true);
+      }
+      return;
+    }
+
+    const action = target.dataset.action;
+
+    switch (action) {
+      case 'nav-global':
+        state.activeView = 'global-cloud';
+        render();
+        break;
+
+      case 'nav-overview':
+        state.activeView = 'projects-overview';
+        render();
+        break;
+
+      case 'nav-project':
+        state.activeView = 'project-cloud';
+        state.activeProjectId = 'xinghe';
+        if (target.dataset.env) state.activeEnv = target.dataset.env;
+        render();
+        break;
+
+      case 'switch-env':
+        state.activeEnv = target.dataset.env;
+        render();
+        break;
+
+      case 'toggle-agent':
+        state.agentOpen = !state.agentOpen;
+        render();
+        if (state.agentOpen) scrollAgentToBottom();
+        break;
+
+      case 'set-readonly': {
+        const nextVal = target.dataset.val === 'true';
+        if (state.account.readonly !== nextVal) {
+          state.account.readonly = nextVal;
+          for (const {proposal:p} of state.agentMessages) {
+            if (p && ['pending','cancelled'].includes(p.status)) updateProposalStatus(p.id,'expired','权限已变更');
+          }
+          showToast(nextVal ? '已切换为只读权限，写入操作将被阻断' : '已切换为读写权限', nextVal ? 'warn' : 'ok');
+          render();
+        }
+        break;
+      }
+
+      case 'toggle-connect':
+        state.account.connected = !state.account.connected;
+        state.confirmModal = null;
+        for (const {proposal:p} of state.agentMessages) {
+          if (p && ['pending','cancelled'].includes(p.status)) updateProposalStatus(p.id,'expired','连接已变更');
+        }
+        showToast(state.account.connected ? 'Cloudflare 账号「星河团队」已重新连接' : '已模拟断开 Cloudflare 账号连接', state.account.connected ? 'ok' : 'err');
+        render();
+        break;
+
+      case 'toggle-sim-fail':
+        state.account.simulateVerifyFail = !state.account.simulateVerifyFail;
+        showToast(
+          state.account.simulateVerifyFail ? '已开启「模拟核验失败」，下次执行将在核验阶段失败' : '已关闭「模拟核验失败」，核验将恢复正常',
+          state.account.simulateVerifyFail ? 'warn' : 'info'
+        );
+        render();
+        break;
+
+      case 'filter-type':
+        state.filters.type = target.dataset.type;
+        render();
+        break;
+
+      case 'select-resource':
+        state.selectedResourceId = target.dataset.id;
+        render();
+        break;
+
+      case 'jump-resource':
+        state.activeView = 'global-cloud';
+        state.filters.search = '';
+        state.filters.project = 'all';
+        state.filters.type = 'all';
+        state.selectedResourceId = target.dataset.id;
+        render();
+        break;
+
+      case 'jump-unlinked': {
+        const unlinked = getUnlinkedWorkers();
+        state.activeView = 'global-cloud';
+        state.filters.search = '';
+        state.filters.project = 'unlinked';
+        state.filters.type = 'all';
+        if (unlinked[0]) state.selectedResourceId = unlinked[0].id;
+        render();
+        break;
+      }
+
+      case 'filter-global-project':
+        state.activeView = 'global-cloud';
+        state.filters.search = '';
+        state.filters.project = target.dataset.project;
+        state.filters.type = 'all';
+        render();
+        break;
+
+      case 'open-link-confirm': {
+        const spec = buildLinkWorkerSpec(target.dataset.id, state.linkEnvChoice, '全局资源详情');
+        if (spec) openConfirmModal(spec);
+        break;
+      }
+
+      case 'open-deploy-confirm': {
+        const spec = buildDeploySpec(state.activeEnv, '星河后台工作台按钮');
+        openConfirmModal(spec);
+        break;
+      }
+
+      case 'open-rollback-confirm': {
+        const env = getXingheEnv(state.activeEnv);
+        const dep = env.deployments.find(d => d.id === target.dataset.id);
+        if (dep) {
+          const spec = buildRollbackSpec(state.activeEnv, dep, '星河后台历史记录');
+          openConfirmModal(spec);
+        }
+        break;
+      }
+
+      case 'open-proposal-confirm': {
+        const pid = target.dataset.pid;
+        const msg = state.agentMessages.find(m => m.proposal && m.proposal.id === pid);
+        if (msg && msg.proposal && msg.proposal.spec) {
+          openConfirmModal(msg.proposal.spec);
+        }
+        break;
+      }
+
+      case 'modal-cancel':
+        closeConfirmModal(true);
+        break;
+
+      case 'modal-go-global':
+        closeConfirmModal(false);
+        state.activeView = 'global-cloud';
+        render();
+        break;
+
+      case 'modal-execute':
+        executeConfirmedAction();
+        break;
+
+      case 'view-log': {
+        const env = getXingheEnv(state.activeEnv);
+        env.activeLogId = env.activeLogId === target.dataset.id && !target.closest('.pipeline-panel') ? null : target.dataset.id;
+        render();
+        document.querySelector('.log-panel')?.scrollIntoView({block:'nearest'});
+        break;
+      }
+
+      case 'close-log': {
+        const env = getXingheEnv(state.activeEnv);
+        env.activeLogId = null;
+        render();
+        break;
+      }
+
+      case 'dismiss-pipeline': {
+        const env = getXingheEnv(state.activeEnv);
+        env.pipeline = null;
+        render();
+        break;
+      }
+
+      case 'reverify-env':
+        triggerReverify(state.activeEnv, false);
+        break;
+
+      case 'reverify-clear-fault':
+        triggerReverify(state.activeEnv, true);
+        break;
+
+      case 'reverify-from-agent': {
+        const envKey = target.dataset.env || state.activeEnv;
+        state.activeView = 'project-cloud';
+        state.activeEnv = envKey;
+        render();
+        triggerReverify(envKey, false);
+        break;
+      }
+
+      case 'agent-suggest':
+        handleAgentPrompt(target.dataset.prompt);
+        break;
+
+      case 'ask-agent-resource':
+        state.agentOpen = true;
+        render();
+        const res = state.resources.find(r=>r.name === target.dataset.name);
+        if (res) {
+          appendAgentMessage('user', '查看 ' + res.name + ' 状态');
+          appendAgentMessage('assistant', [res.name + ' · ' + (res.projectName || '未关联'), res.type + ' · ' + (!state.account.connected ? '离线缓存' : res.status==='degraded' ? '核验异常' : '运行中'), res.usagePrimary + ' · ' + res.usageSecondary, '最近同步 ' + res.updatedAt].join('\n'));
+        }
+        break;
+
+      case 'reset-demo':
+        clearTimers();
+        state = createInitialState();
+        render();
+        showToast('已恢复演示初始状态', 'info');
+        break;
+    }
+  });
+
+  document.addEventListener('input', (e) => {
+    if (e.target.id === 'res-search-input') {
+      state.filters.search = e.target.value;
+      render();
+    } else if (e.target.id === 'agent-input') {
+      state.agentInput = e.target.value;
+    }
+  });
+
+  document.addEventListener('change', (e) => {
+    if (e.target.id === 'res-project-filter') {
+      state.filters.project = e.target.value;
+      render();
+    } else if (e.target.id === 'link-env-select') {
+      state.linkEnvChoice = e.target.value;
+    }
+  });
+
+  document.addEventListener('submit', (e) => {
+    if (e.target.id === 'agent-form') {
+      e.preventDefault();
+      handleAgentPrompt(state.agentInput);
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.target.matches('[data-action="select-resource"]') && e.key === 'Enter') e.target.click();
+    if (e.key === 'Escape' && state.confirmModal) {
+      closeConfirmModal(true);
+    }
+  });
+
+  // Review shortcuts open a view or a draft. They never approve a change.
+  function openSample() {
+    clearTimers();
+    document.getElementById('toast-host').replaceChildren();
+    state = createInitialState();
+    const sample = location.hash.slice(1);
+    if (['project','agent','verify'].includes(sample)) state.activeView='project-cloud';
+    if (sample==='overview') state.activeView='projects-overview';
+    if (sample==='verify') state.account.simulateVerifyFail=true;
+    if (sample==='readonly') state.account.readonly=true;
+    render();
+    if (sample==='agent') handleAgentPrompt('部署星河后台到测试环境');
+  }
+  window.addEventListener('hashchange',openSample);
+  openSample();
+})();
+</script>
+</body>
+</html>

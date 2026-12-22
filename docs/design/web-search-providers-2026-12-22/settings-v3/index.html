@@ -1,0 +1,1202 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Studio 设置 · 联网搜索</title>
+<style>
+:root{
+  --bg:#1e1e1e;--bg-side:#252526;--bg-elev:#262729;--bg-hover:#2d2f32;--bg-input:#18181a;
+  --bd:#333538;--bd-strong:#46494e;--tx:#e4e4e7;--tx2:#a1a1aa;--tx3:#71717a;
+  --accent:#3794ff;--accent-bg:rgba(55,148,255,.14);--accent-bd:rgba(55,148,255,.48);
+  --ok:#3fb950;--ok-bg:rgba(63,185,80,.13);--warn:#d29922;--warn-bg:rgba(210,153,34,.13);
+  --err:#f85149;--err-bg:rgba(248,81,73,.13);--radius:6px;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--tx);font:13px/1.45 var(--font);overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;background:transparent;border:1px solid transparent;border-radius:4px}
+button:disabled{opacity:.42;cursor:not-allowed}
+
+/* Topbar */
+.topbar{height:42px;background:#181819;border-bottom:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;padding:0 14px;gap:12px;user-select:none}
+.tb-left,.tb-right{display:flex;align-items:center;gap:8px;min-width:0}
+.app-dot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none}
+.tb-title{font-weight:600;color:var(--tx);white-space:nowrap}
+.crumb{color:var(--tx3);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crumb b{color:var(--tx2);font-weight:500}
+.btn{padding:4px 10px;border:1px solid var(--bd-strong);background:var(--bg-elev);color:var(--tx);font-size:12px;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;transition:background .12s,border-color .12s}
+.btn:hover:not(:disabled){background:var(--bg-hover);border-color:#5a5e66}
+.btn-accent{border-color:var(--accent-bd);background:var(--accent-bg);color:#8ec5ff}
+.btn-accent:hover:not(:disabled){background:rgba(55,148,255,.22)}
+.btn-accent.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn-xs{padding:2px 7px;font-size:11.5px;border-radius:4px}
+.icon-btn{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--bd);background:var(--bg-input);color:var(--tx2);font-size:12px}
+.icon-btn:hover:not(:disabled){color:var(--tx);border-color:var(--bd-strong);background:var(--bg-hover)}
+.icon-btn.locked{color:var(--err);border-color:rgba(248,81,73,.48);background:var(--err-bg)}
+
+/* Shell */
+.shell{height:calc(100vh - 42px);display:flex;min-width:0;position:relative}
+.sidebar{width:206px;flex:none;background:var(--bg-side);border-right:1px solid var(--bd);display:flex;flex-direction:column;padding:10px 8px;gap:10px;overflow-y:auto}
+.side-search{width:100%;background:var(--bg-input);border:1px solid var(--bd);border-radius:4px;padding:5px 8px;font-size:12px;outline:none}
+.side-search:focus{border-color:var(--accent)}
+.nav-group{display:flex;flex-direction:column;gap:2px}
+.nav-label{font-size:11px;color:var(--tx3);padding:4px 8px 2px;letter-spacing:.2px}
+.nav-item{text-align:left;padding:5px 8px;border-radius:4px;font-size:12.5px;color:var(--tx2);display:flex;align-items:center;justify-content:space-between}
+.nav-item:hover{background:var(--bg-hover);color:var(--tx)}
+.nav-item.active{background:var(--accent-bg);color:#9ccbff;font-weight:500}
+.nav-item.hidden{display:none}
+.nav-badge{font-size:10.5px;color:var(--tx3);font-family:var(--mono)}
+
+/* Main content */
+.main{flex:1;min-width:0;overflow-y:auto;padding:16px 22px 26px}
+.main-inner{max-width:920px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.page-head h1{font-size:17px;font-weight:600;letter-spacing:-.2px}
+.page-sub{font-size:12px;color:var(--tx2);margin-top:2px}
+.notice{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:var(--radius);border:1px solid rgba(210,153,34,.35);background:var(--warn-bg);color:#e6c26b;font-size:12px}
+.notice strong{color:#f5d580;font-weight:600}
+
+/* Sections */
+.section{background:var(--bg-elev);border:1px solid var(--bd);border-radius:var(--radius);padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.sec-title{font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:8px}
+.sec-meta{font-size:12px;color:var(--tx2);display:flex;align-items:center;gap:8px}
+.pill{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:99px;font-size:11px;font-weight:500;white-space:nowrap}
+.pill-ok{background:var(--ok-bg);color:var(--ok)}
+.pill-warn{background:var(--warn-bg);color:#e3b341}
+.pill-err{background:var(--err-bg);color:var(--err)}
+.pill-muted{background:#303236;color:var(--tx2)}
+.pill-blue{background:var(--accent-bg);color:#8ec5ff}
+
+/* Provider rows */
+.plist{display:flex;flex-direction:column;gap:6px}
+.prow{display:grid;grid-template-columns:82px minmax(150px,1.1fr) minmax(240px,1.8fr) 92px 84px;align-items:center;gap:8px;padding:7px 9px;background:#202123;border:1px solid var(--bd);border-radius:5px;transition:border-color .12s,background .12s}
+.prow:hover{border-color:var(--bd-strong)}
+.prow.dragging{opacity:.45}
+.prow.drag-over{border-color:var(--accent);box-shadow:0 -2px 0 0 var(--accent)}
+.prow.is-hard{border-color:rgba(248,81,73,.35);background:#221c1d}
+.prow.is-off{opacity:.78}
+.p-order{display:flex;align-items:center;gap:4px;user-select:none}
+.drag-h{cursor:grab;color:var(--tx3);padding:2px 3px;font-size:13px;line-height:1}
+.drag-h:active{cursor:grabbing}
+.rank{font-family:var(--mono);font-size:11.5px;color:var(--tx2);min-width:18px;text-align:center}
+.p-info{min-width:0}
+.p-name{font-weight:600;font-size:13px;display:flex;align-items:center;gap:5px;white-space:nowrap}
+.p-tag{font-size:10.5px;color:var(--tx3);font-weight:400}
+.p-sub{font-size:11px;color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.p-cred{display:flex;align-items:center;gap:4px;min-width:0}
+.cred-wrap{position:relative;flex:1;min-width:110px;display:flex;align-items:center}
+.cred-in{width:100%;background:var(--bg-input);border:1px solid var(--bd);border-radius:4px;padding:4px 26px 4px 8px;font-size:12px;font-family:var(--mono);outline:none}
+.cred-in:focus{border-color:var(--accent)}
+.cred-in::placeholder{font-family:var(--font);color:var(--tx3);font-size:11.5px}
+.eye-btn{position:absolute;right:3px;width:20px;height:20px;display:flex;align-items:center;justify-content:center;color:var(--tx3);font-size:11px;border:none}
+.eye-btn:hover{color:var(--tx)}
+.p-status{display:flex;justify-content:flex-start}
+.p-ctrl{display:flex;align-items:center;justify-content:flex-end;gap:6px}
+
+/* Toggle switch */
+.switch{position:relative;width:32px;height:18px;flex:none}
+.switch input{opacity:0;width:0;height:0;position:absolute}
+.slider{position:absolute;inset:0;background:#3a3d42;border-radius:99px;transition:.15s;cursor:pointer}
+.slider:before{content:"";position:absolute;width:12px;height:12px;left:3px;top:3px;border-radius:50%;background:#d4d4d8;transition:.15s}
+.switch input:checked + .slider{background:var(--accent)}
+.switch input:checked + .slider:before{transform:translateX(14px);background:#fff}
+.switch input:disabled + .slider{opacity:.38;cursor:not-allowed}
+
+/* Strategy cards */
+.strat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.scard{text-align:left;padding:9px 10px;border:1px solid var(--bd);border-radius:5px;background:#202123;display:flex;flex-direction:column;gap:3px;transition:border-color .12s,background .12s}
+.scard:hover{border-color:var(--bd-strong);background:var(--bg-hover)}
+.scard.active{border-color:var(--accent-bd);background:var(--accent-bg)}
+.scard-top{display:flex;align-items:center;justify-content:space-between;font-weight:600;font-size:12.5px}
+.scard-dot{width:12px;height:12px;border-radius:50%;border:1.5px solid var(--tx3);display:inline-flex;align-items:center;justify-content:center}
+.scard.active .scard-dot{border-color:var(--accent)}
+.scard.active .scard-dot:after{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.scard-desc{font-size:11.5px;color:var(--tx2);line-height:1.35}
+
+/* Policy bar */
+.policy-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:8px 10px;background:#202123;border:1px solid var(--bd);border-radius:5px}
+.ctrl-group{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ctrl-label{font-size:12px;color:var(--tx2);white-space:nowrap}
+.select{background:var(--bg-input);border:1px solid var(--bd-strong);border-radius:4px;padding:3px 8px;font-size:12px;outline:none}
+.select:focus{border-color:var(--accent)}
+.stepper{display:inline-flex;align-items:center;border:1px solid var(--bd-strong);border-radius:4px;overflow:hidden;background:var(--bg-input)}
+.stepper button{width:24px;height:24px;border-radius:0;font-size:13px;color:var(--tx)}
+.stepper button:hover:not(:disabled){background:var(--bg-hover)}
+.stepper span{min-width:26px;text-align:center;font-family:var(--mono);font-size:12.5px;border-left:1px solid var(--bd);border-right:1px solid var(--bd);line-height:24px}
+.hint-inline{font-size:11.5px;color:var(--tx3)}
+.egress-note{font-size:11.5px;color:#e3b341;display:flex;align-items:center;gap:5px}
+
+/* Live preview */
+.preview{background:#191a1c;border:1px solid var(--bd);border-radius:5px;padding:9px 11px;display:flex;flex-direction:column;gap:7px}
+.pv-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px}
+.pv-title{color:var(--tx2);font-weight:600}
+.pv-flow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.batch{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:4px;background:#25272b;border:1px solid var(--bd-strong);font-size:11.5px}
+.batch-k{color:#8ec5ff;font-family:var(--mono);font-size:11px;font-weight:600}
+.arrow{color:var(--tx3);font-size:11px}
+.pv-skip{font-size:11.5px;color:var(--tx3);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pv-err{color:var(--err);font-size:12px;font-weight:500}
+
+/* Agent Drawer */
+.drawer{width:380px;flex:none;background:#202124;border-left:1px solid var(--bd);display:flex;flex-direction:column;min-height:0}
+.drawer.hidden{display:none}
+.dr-head{padding:9px 12px;border-bottom:1px solid var(--bd);display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dr-title{font-weight:600;font-size:13px;display:flex;align-items:center;gap:6px}
+.dr-ctx{padding:6px 12px;background:#191a1c;border-bottom:1px solid var(--bd);font-size:11.5px;color:var(--tx2);display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.dr-msgs{flex:1;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:9px}
+.msg{display:flex;flex-direction:column;gap:4px;max-width:100%}
+.msg-u{align-self:flex-end;background:var(--accent-bg);border:1px solid var(--accent-bd);color:var(--tx);padding:6px 10px;border-radius:8px 8px 2px 8px;font-size:12.5px;max-width:88%;word-break:break-word}
+.msg-a{align-self:stretch;background:#26282c;border:1px solid var(--bd);padding:8px 10px;border-radius:2px 8px 8px 8px;font-size:12px;display:flex;flex-direction:column;gap:6px}
+.plan-card{background:#1b1c1f;border:1px solid var(--bd);border-radius:4px;padding:7px 8px;display:flex;flex-direction:column;gap:4px;font-size:11.5px}
+.plan-row{display:flex;gap:6px;align-items:baseline}
+.plan-k{color:var(--tx3);min-width:56px;flex:none}
+.plan-v{color:var(--tx);word-break:break-word}
+.plan-diff{font-size:11px;color:#8ec5ff;border-top:1px dashed var(--bd);padding-top:4px;margin-top:2px}
+.chips{padding:7px 10px 4px;border-top:1px solid var(--bd);display:flex;flex-wrap:wrap;gap:5px}
+.chip{font-size:11px;padding:3px 7px;border:1px solid var(--bd-strong);border-radius:99px;background:#26282c;color:var(--tx2)}
+.chip:hover{color:var(--tx);border-color:var(--accent-bd);background:var(--accent-bg)}
+.dr-form{padding:8px 10px;display:flex;gap:6px}
+.dr-in{flex:1;background:var(--bg-input);border:1px solid var(--bd-strong);border-radius:4px;padding:6px 9px;font-size:12.5px;outline:none}
+.dr-in:focus{border-color:var(--accent)}
+
+/* Toast */
+.toast{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:#2c2f36;border:1px solid var(--bd-strong);color:var(--tx);padding:6px 12px;border-radius:5px;font-size:12px;box-shadow:0 6px 20px rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .18s;z-index:40}
+.toast.show{opacity:1}
+
+@media (max-width:1120px){
+  .sidebar{width:168px}
+  .prow{grid-template-columns:72px minmax(130px,1fr) minmax(190px,1.5fr) 82px 76px}
+  .strat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .drawer{position:absolute;right:0;top:0;bottom:0;z-index:20;box-shadow:-10px 0 28px rgba(0,0,0,.55)}
+}
+@media (max-width:860px){
+  .sidebar{display:none}
+  .prow{grid-template-columns:1fr;gap:6px}
+  .p-ctrl{justify-content:flex-start}
+}
+
+.main{container-type:inline-size}
+.main-inner{max-width:none;gap:10px}
+.section{gap:8px;padding:10px 12px}
+.prow{grid-template-columns:90px minmax(146px,1fr) minmax(195px,1.65fr) 72px 34px;padding:6px 9px}
+.cred-wrap{min-width:0}
+.p-ctrl{justify-content:flex-end}
+.switch:focus-within{outline:1px solid var(--accent);outline-offset:3px}
+.p-name{flex-wrap:wrap}
+.p-sub{font-size:11.5px}
+.pv-flow,.batch,.ctrl-group{flex-wrap:wrap;max-width:100%}
+.dr-in{min-width:0}
+.drawer{max-width:100%}
+.msg-u,.plan-v{overflow-wrap:anywhere}
+@container (max-width:790px){.p-tag{display:none}.prow{gap:6px}.scard{padding:7px}}
+@container (max-width:609px){
+.prow{grid-template-columns:90px minmax(0,1fr) 72px 34px;gap:6px}
+.p-cred{grid-area:2/1/3/5}
+.p-status{grid-area:1/3}
+.p-ctrl{grid-area:1/4}
+.strat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container (max-width:410px){
+.prow{grid-template-columns:1fr auto auto}
+.p-info{grid-area:1/1/2/4}
+.p-order{grid-area:2/1}
+.p-cred{grid-area:3/1/4/4}
+.p-status{grid-area:2/2}
+.p-ctrl{grid-area:2/3}
+}
+@media(max-width:630px){.main{padding-inline:10px}.crumb{display:none}.tb-title{font-size:12px}.topbar{padding:0 6px}.tb-right{gap:3px}.btn{padding-inline:6px}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="tb-left">
+    <span class="app-dot" aria-hidden="true"></span>
+    <span class="tb-title">Studio 设置</span>
+    <span class="crumb">/ 全局设置 / AI 与服务 / <b>联网搜索</b></span>
+  </div>
+  <div class="tb-right">
+    <button id="toggleAgentBtn" class="btn btn-accent" type="button">✦ 问 Agent</button>
+    <button id="backBtn" class="btn" type="button">← 返回工作台</button>
+  </div>
+</header>
+
+<div class="shell">
+  <aside class="sidebar" aria-label="设置导航">
+    <input id="sideSearch" class="side-search" type="search" placeholder="搜索设置项..." aria-label="搜索设置项">
+    <div class="nav-group">
+      <div class="nav-label">通用</div>
+      <button class="nav-item" type="button" data-stub="外观">外观</button>
+      <button class="nav-item" type="button" data-stub="编辑器">编辑器</button>
+      <button class="nav-item" type="button" data-stub="快捷键">快捷键</button>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">AI 与服务</div>
+      <button class="nav-item" type="button" data-stub="服务商与密钥">服务商与密钥</button>
+      <button class="nav-item active" type="button" data-active="search"><span>联网搜索</span><span id="navCount" class="nav-badge">4/5</span></button>
+      <button class="nav-item" type="button" data-stub="Agent 行为与工具">Agent 行为与工具</button>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">连接与安全</div>
+      <button class="nav-item" type="button" data-stub="账号与远程">账号与远程</button>
+      <button class="nav-item" type="button" data-stub="权限与策略">权限与策略</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="main-inner">
+      <div class="page-head">
+        <div>
+          <h1>联网搜索</h1>
+          <p class="page-sub">可同时启用多家服务。在 Agent 中指定搜索方式，只影响当前任务。</p>
+        </div>
+        <button id="resetDemoBtn" class="btn btn-xs" type="button">重置演示状态</button>
+      </div>
+
+      <div class="notice" role="note">
+        <span>⚠</span>
+        <div><strong>离线原型 · 请勿输入真实密钥。</strong>可点「示例」填入测试凭证。刷新后复位。</div>
+      </div>
+
+      <section class="section" aria-labelledby="sec-providers">
+        <div class="sec-head">
+          <div class="sec-title" id="sec-providers">
+            <span>1. 搜索服务</span>
+            <span id="poolBadge" class="pill pill-ok">可用 4 / 5</span>
+          </div>
+          <div class="sec-meta">
+            <span>拖动或点 ↑↓ 排序。关闭的服务对所有任务停用。</span>
+          </div>
+        </div>
+        <div id="providerList" class="plist"></div>
+      </section>
+
+      <section class="section" aria-labelledby="sec-strategy">
+        <div class="sec-head">
+          <div class="sec-title" id="sec-strategy">
+            <span>2. 默认搜索策略</span>
+            <span id="stratBadge" class="pill pill-blue">按序优先</span>
+          </div>
+          <div class="sec-meta"><span>任务没有特别要求时，使用这项设置。</span></div>
+        </div>
+
+        <div id="stratGrid" class="strat-grid" role="radiogroup" aria-label="全局默认搜索策略"></div>
+
+        <div class="policy-bar">
+          <div class="ctrl-group" id="singleWrap" style="display:none">
+            <label class="ctrl-label" for="singleSelect">指定唯一服务</label>
+            <select id="singleSelect" class="select"></select>
+          </div>
+          <div class="ctrl-group">
+            <span class="ctrl-label">并发度上限</span>
+            <div class="stepper" role="group" aria-label="并发度上限">
+              <button id="capDec" type="button" aria-label="减少并发上限">−</button>
+              <span id="capVal">2</span>
+              <button id="capInc" type="button" aria-label="增加并发上限">+</button>
+            </div>
+            <span class="hint-inline">最多同时请求的服务数，其他服务排队。任务也遵守此上限。</span>
+          </div>
+          <div id="egressNote" class="egress-note"></div>
+        </div>
+
+        <div class="preview" aria-live="polite">
+          <div class="pv-head">
+            <span class="pv-title">默认搜索顺序</span>
+            <span id="pvSummary" class="hint-inline"></span>
+          </div>
+          <div id="pvFlow" class="pv-flow"></div>
+          <div id="pvSkip" class="pv-skip"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <aside id="agentDrawer" class="drawer hidden" aria-label="问 Agent 面板">
+    <div class="dr-head">
+      <div class="dr-title">
+        <span>✦ 问 Agent</span>
+        <span class="pill pill-muted">任务指令模拟</span>
+      </div>
+      <div style="display:flex;gap:4px">
+        <button id="clearChatBtn" class="btn btn-xs" type="button">清空</button>
+        <button id="closeAgentBtn" class="icon-btn" type="button" title="收起">×</button>
+      </div>
+    </div>
+    <div id="drCtx" class="dr-ctx"></div>
+    <div id="chatList" class="dr-msgs"></div>
+    <div id="quickChips" class="chips"></div>
+    <form id="chatForm" class="dr-form" autocomplete="off">
+      <input id="chatInput" class="dr-in" type="text" placeholder="输入任务指令，例如优先使用 Tavily 搜索">
+      <button class="btn btn-accent" type="submit">发送</button>
+    </form>
+  </aside>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  const STRATEGIES = [
+    { id: 'single', name: '仅用一家', desc: '指定一家，不可用时停止。' },
+    { id: 'priority', name: '按序优先', desc: '从上往下，失败或限流再换下一家。' },
+    { id: 'parallel', name: '并发搜索', desc: '分批查询所有可用服务，汇总结果。' },
+    { id: 'agent_auto', name: 'Agent 自选', desc: '根据任务挑选一家或多家服务。' }
+  ];
+
+  const QUICK_PROMPTS = [
+    { label: '只用 Exa 搜索', text: '只用 Exa 搜索最近多模态推理评测' },
+    { label: '优先使用 Tavily', text: '优先使用 Tavily 搜索 React 19 渲染变化' },
+    { label: '尽量都搜索', text: '尽量都搜索 2026 端侧 AI 芯片进展' },
+    { label: 'Agent 按任务自选', text: '请自行决定搜索接口，帮我查半导体供应链学术与新闻资料' },
+    { label: '使用默认策略', text: '查一下本周开源浏览器引擎更新' },
+    { label: '更改默认策略', text: '把全局默认策略改为并发搜索，并发上限设为 3' },
+  ];
+
+  function createInitialState() {
+    return {
+      providers: [
+        { id: 'deepseek', name: 'DeepSeek', tag: '中文/综合', demoKey: 'demo-ds-9f4a-mock', key: 'demo-ds-9f4a-mock', verified: true, enabled: true, keyless: false, showKey: false, aliases: ['deepseek', '深度求索', 'ds'] },
+        { id: 'you', name: 'You.com', tag: 'MCP/实时', demoKey: 'demo-you-7c2b-mock', key: '', verified: true, enabled: true, keyless: true, showKey: false, aliases: ['you.com', 'youcom', 'you'] },
+        { id: 'tavily', name: 'Tavily Basic', tag: '检索/问答', demoKey: 'demo-tvly-3e8d-mock', key: 'demo-tvly-3e8d-mock', verified: true, enabled: true, keyless: false, showKey: false, aliases: ['tavily', 'tavily basic'] },
+        { id: 'exa', name: 'Exa Lite', tag: '语义/论文', demoKey: 'demo-exa-5a1c-mock', key: 'demo-exa-5a1c-mock', verified: true, enabled: true, keyless: false, showKey: false, aliases: ['exa', 'exa lite'] },
+        { id: 'doubao', name: '豆包搜索 Custom', tag: '定制/中文', demoKey: 'demo-db-6b0e-mock', key: '', verified: false, enabled: true, keyless: false, showKey: false, aliases: ['豆包', 'doubao', '豆包搜索'] }
+      ],
+      strategy: 'priority',
+      singleId: 'tavily',
+      maxConcurrency: 2,
+      drawerOpen: false,
+      dragId: null,
+      messages: []
+    };
+  }
+
+  let state = createInitialState();
+  let toastTimer = null;
+
+  const $ = id => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  };
+
+  function showToast(text) {
+    const t = $('toast');
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  function providerStatus(p) {
+    if (!p.enabled) return { ok: false, code: 'off', label: '已停用', cls: 'pill-muted', reason: '服务开关已停用' };
+    const hasKey = p.key.trim().length > 0;
+    if (p.keyless && !hasKey) return { ok: true, code: 'keyless', label: '免密可用', cls: 'pill-ok', reason: '' };
+    if (!hasKey) return { ok: false, code: 'nokey', label: '未配置', cls: 'pill-warn', reason: '未填写凭证' };
+    if (!p.verified) return { ok: false, code: 'unverified', label: '待验证', cls: 'pill-warn', reason: '凭证尚未通过验证' };
+    return { ok: true, code: 'ready', label: p.keyless ? '自有可用' : '可用', cls: 'pill-ok', reason: '' };
+  }
+
+  function getAvailable() { return state.providers.filter(p => providerStatus(p).ok); }
+  function getSkipped(excludeIds = new Set()) {
+    return state.providers
+      .filter(p => !excludeIds.has(p.id) && !providerStatus(p).ok)
+      .map(p => ({ p, reason: providerStatus(p).reason }));
+  }
+  function rankOf(id) { return state.providers.findIndex(p => p.id === id) + 1; }
+  function labelWithRank(p) { return `#${rankOf(p.id)} ${p.name}`; }
+
+  function buildBatches(list, cap) {
+    const out = [];
+    for (let i = 0; i < list.length; i += cap) out.push(list.slice(i, i + cap));
+    return out;
+  }
+
+  function stratName(id) {
+    return (STRATEGIES.find(s => s.id === id) || STRATEGIES[0]).name;
+  }
+
+  function renderProviders() {
+    const list = $('providerList');
+    list.textContent = '';
+    const availCount = getAvailable().length;
+    $('poolBadge').textContent = `可用 ${availCount} / ${state.providers.length}`;
+    $('poolBadge').className = `pill ${availCount > 0 ? 'pill-ok' : 'pill-err'}`;
+    $('navCount').textContent = `${availCount}/${state.providers.length}`;
+
+    state.providers.forEach((p, idx) => {
+      const st = providerStatus(p);
+      const row = el('div', `prow${!p.enabled ? ' is-off' : ''}`);
+      row.draggable = true;
+      row.dataset.id = p.id;
+
+      // Drag events
+      row.addEventListener('dragstart', e => {
+        if (e.target.closest('input,button,label')) { e.preventDefault(); return; }
+        state.dragId = p.id;
+        row.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', p.id);
+      });
+      row.addEventListener('dragover', e => {
+        e.preventDefault();
+        if (state.dragId && state.dragId !== p.id) row.classList.add('drag-over');
+      });
+      row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
+      row.addEventListener('drop', e => {
+        e.preventDefault();
+        row.classList.remove('drag-over');
+        if (!state.dragId || state.dragId === p.id) return;
+        const from = state.providers.findIndex(x => x.id === state.dragId);
+        const to = state.providers.findIndex(x => x.id === p.id);
+        if (from >= 0 && to >= 0) {
+          const [moved] = state.providers.splice(from, 1);
+          state.providers.splice(to, 0, moved);
+          renderAll();
+        }
+      });
+      row.addEventListener('dragend', () => {
+        state.dragId = null;
+        row.classList.remove('dragging', 'drag-over');
+      });
+
+      // Col 1: Order
+      const c1 = el('div', 'p-order');
+      const dh = el('span', 'drag-h', '⋮⋮');
+      dh.title = '拖动排序';
+      const rk = el('span', 'rank', `#${idx + 1}`);
+      const up = el('button', 'icon-btn', '↑');
+      up.type = 'button'; up.title = '上移优先级'; up.disabled = idx === 0;
+      up.addEventListener('click', () => moveProvider(idx, -1));
+      const dn = el('button', 'icon-btn', '↓');
+      dn.type = 'button'; dn.title = '下移优先级'; dn.disabled = idx === state.providers.length - 1;
+      dn.addEventListener('click', () => moveProvider(idx, 1));
+      c1.append(dh, rk, up, dn);
+
+      // Col 2: Info
+      const c2 = el('div', 'p-info');
+      const nm = el('div', 'p-name');
+      nm.append(el('span', '', p.name), el('span', 'p-tag', p.tag));
+      let subText = 'API Key';
+      if (p.keyless) {
+        subText = p.key.trim() ? '自有凭证 · 按账户计费' : '可免密钥或填写自有凭证';
+      }
+      c2.append(nm, el('div', 'p-sub', subText));
+
+      // Col 3: Credential input + demo + verify
+      const c3 = el('div', 'p-cred');
+      const wrap = el('div', 'cred-wrap');
+      const inp = el('input', 'cred-in');
+      inp.type = p.showKey ? 'text' : 'password';
+      inp.value = p.key;
+      inp.autocomplete = 'off';
+      inp.spellcheck = false;
+      inp.placeholder = p.keyless ? '留空免密钥' : '输入示例密钥';
+      inp.setAttribute('aria-label', `${p.name} 凭证`);
+      inp.addEventListener('input', () => {
+        p.key = inp.value;
+        if (p.keyless && !p.key.trim()) {
+          p.verified = true;
+        } else {
+          p.verified = false;
+        }
+        renderDynamicWithoutRefocus(p.id);
+      });
+      const eye = el('button', 'eye-btn', p.showKey ? '隐' : '显');
+      eye.type = 'button'; eye.title = p.showKey ? '隐藏输入' : '显示输入';
+      eye.addEventListener('click', () => { p.showKey = !p.showKey; renderProviders(); });
+      wrap.append(inp, eye);
+
+      const demoBtn = el('button', 'btn btn-xs', '示例');
+      demoBtn.type = 'button'; demoBtn.title = '填入虚构演示凭证';
+      demoBtn.addEventListener('click', () => {
+        p.key = p.demoKey;
+        p.verified = false;
+        renderAll();
+        showToast(`已为 ${p.name} 填入虚构示例凭证，请点击「验证」`);
+      });
+
+      const verBtn = el('button', 'btn btn-xs', st.ok ? '重验' : '验证');
+      verBtn.type = 'button';
+      verBtn.disabled = (!p.key.trim() && !p.keyless);
+      verBtn.addEventListener('click', () => {
+        if (!p.key.trim() && !p.keyless) {
+          showToast(`请先为 ${p.name} 输入虚构凭证`);
+          return;
+        }
+        p.verified = true;
+        renderAll();
+        showToast(p.keyless && !p.key.trim()
+          ? `${p.name} 免密钥 MCP 连通性模拟验证通过`
+          : `${p.name} 模拟凭证验证通过（不发真实请求）`);
+      });
+      c3.append(wrap, demoBtn, verBtn);
+
+      // Col 4: Status
+      const c4 = el('div', 'p-status');
+      const pill = el('span', `pill ${st.cls}`, st.label);
+      pill.dataset.statusFor = p.id;
+      c4.append(pill);
+
+      // Col 5: Switch + Hard disable lock
+      const c5 = el('div', 'p-ctrl');
+      const sw = el('label', 'switch');
+      sw.title = (p.enabled ? '停用该服务' : '启用该服务');
+      const cb = el('input');
+      cb.type = 'checkbox';
+      cb.checked = p.enabled;
+
+      cb.setAttribute('aria-label', `启用 ${p.name}`);
+      cb.addEventListener('change', () => { p.enabled = cb.checked; renderAll(); });
+      sw.append(cb, el('span', 'slider'));
+
+      c5.append(sw);
+
+      row.append(c1, c2, c3, c4, c5);
+      list.append(row);
+    });
+  }
+
+  function renderDynamicWithoutRefocus(changedId) {
+    const p = state.providers.find(x => x.id === changedId);
+    if (p) {
+      const st = providerStatus(p);
+      const pill = document.querySelector(`[data-status-for="${changedId}"]`);
+      if (pill) { pill.textContent = st.label; pill.className = `pill ${st.cls}`; }
+      const row = document.querySelector(`.prow[data-id="${changedId}"]`);
+      if (row) {
+        const sub = row.querySelector('.p-sub');
+        if (sub && p.keyless) {
+          sub.textContent = p.key.trim() ? '自有凭证 · 按账户计费' : '可免密钥或填写自有凭证';
+        }
+        const verBtn = row.querySelectorAll('.p-cred .btn-xs')[1];
+        if (verBtn) {
+          verBtn.disabled = (!p.key.trim() && !p.keyless);
+          verBtn.textContent = st.ok ? '重验' : '验证';
+        }
+      }
+    }
+    const availCount = getAvailable().length;
+    $('poolBadge').textContent = `可用 ${availCount} / ${state.providers.length}`;
+    $('poolBadge').className = `pill ${availCount > 0 ? 'pill-ok' : 'pill-err'}`;
+    $('navCount').textContent = `${availCount}/${state.providers.length}`;
+    renderStrategySection();
+    renderDrawerContext();
+  }
+
+  function moveProvider(idx, delta) {
+    const next = idx + delta;
+    if (next < 0 || next >= state.providers.length) return;
+    const [item] = state.providers.splice(idx, 1);
+    state.providers.splice(next, 0, item);
+    renderAll();
+  }
+
+  function renderStrategySection() {
+    $('stratBadge').textContent = stratName(state.strategy);
+    const grid = $('stratGrid');
+    grid.textContent = '';
+    STRATEGIES.forEach(s => {
+      const btn = el('button', `scard${state.strategy === s.id ? ' active' : ''}`);
+      btn.type = 'button';
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(state.strategy === s.id));
+      const top = el('div', 'scard-top');
+      top.append(el('span', '', s.name), el('span', 'scard-dot'));
+      btn.append(top, el('div', 'scard-desc', s.desc));
+      btn.addEventListener('click', () => { state.strategy = s.id; renderStrategySection(); renderDrawerContext(); });
+      grid.append(btn);
+    });
+
+    // Single provider selector
+    const swrap = $('singleWrap');
+    const sel = $('singleSelect');
+    swrap.style.display = state.strategy === 'single' ? 'flex' : 'none';
+    sel.textContent = '';
+    state.providers.forEach(p => {
+      const st = providerStatus(p);
+      const opt = el('option', '', `${labelWithRank(p)}（${st.label}）`);
+      opt.value = p.id;
+      if (p.id === state.singleId) opt.selected = true;
+      sel.append(opt);
+    });
+
+    // Concurrency stepper
+    $('capVal').textContent = String(state.maxConcurrency);
+    $('capDec').disabled = state.maxConcurrency <= 1;
+    $('capInc').disabled = state.maxConcurrency >= 5;
+
+    // Egress notice & preview
+    const avail = getAvailable();
+    const skipped = getSkipped();
+    const egress = $('egressNote');
+    const pvSum = $('pvSummary');
+    const pvFlow = $('pvFlow');
+    const pvSkip = $('pvSkip');
+    pvFlow.textContent = '';
+    pvSkip.textContent = '';
+
+    if (state.strategy === 'single') {
+      const target = state.providers.find(p => p.id === state.singleId) || state.providers[0];
+      const st = providerStatus(target);
+      egress.textContent = '单家发送：查询词仅发送至所选 1 家服务。';
+      pvSum.textContent = `模式：仅用一家 · 目标 ${target.name}`;
+      if (st.ok) {
+        const b = el('span', 'batch');
+        b.append(el('span', 'batch-k', '唯一调用'), el('span', '', labelWithRank(target)));
+        pvFlow.append(b);
+      } else {
+        pvFlow.append(el('span', 'pv-err', `无法执行：指定的 ${target.name} 当前不可用（${st.reason}），且不会自动切换到其他服务。`));
+      }
+      pvSkip.textContent = '其余服务：按「仅用一家」策略不参与本次调度。';
+    } else if (state.strategy === 'priority') {
+      egress.textContent = avail.length > 1 ? `优先使用 #${rankOf(avail[0].id)} ${avail[0].name}，失败或限流时再尝试下一家。` : '仅使用可用且已授权的服务。';
+      pvSum.textContent = `模式：按序优先 · 可用队列 ${avail.length} 家`;
+      if (!avail.length) {
+        pvFlow.append(el('span', 'pv-err', '当前无可用搜索服务，请启用并验证至少一家。'));
+      } else {
+        avail.forEach((p, i) => {
+          if (i > 0) pvFlow.append(el('span', 'arrow', '→'));
+          const b = el('span', 'batch');
+          b.append(el('span', 'batch-k', i === 0 ? '主用' : `回退${i}`), el('span', '', labelWithRank(p)));
+          pvFlow.append(b);
+        });
+      }
+      renderSkippedLine(pvSkip, skipped);
+    } else if (state.strategy === 'parallel') {
+      const batches = buildBatches(avail, state.maxConcurrency);
+      egress.textContent = avail.length > 1
+        ? `搜索词会发给全部 ${avail.length} 家可用服务并分别消耗额度。`
+        : '并发搜索仅使用已启用且验证通过的服务。';
+      pvSum.textContent = `模式：并发搜索 · 覆盖 ${avail.length} 家 · 上限 ${state.maxConcurrency} · 共 ${batches.length} 批`;
+      if (!avail.length) {
+        pvFlow.append(el('span', 'pv-err', '当前无可用搜索服务，无法并发检索。'));
+      } else {
+        batches.forEach((grp, bi) => {
+          if (bi > 0) pvFlow.append(el('span', 'arrow', '→'));
+          const b = el('span', 'batch');
+          const tag = bi === 0 ? `第1批·并发${grp.length}` : `第${bi + 1}批·排队${grp.length}`;
+          b.append(el('span', 'batch-k', tag), el('span', '', grp.map(labelWithRank).join(' + ')));
+          pvFlow.append(b);
+        });
+      }
+      renderSkippedLine(pvSkip, skipped);
+    } else {
+      egress.textContent = avail.length > 1
+        ? `Agent 可以选择多家服务，每家单独计量（并发上限 ${state.maxConcurrency}）。`
+        : '当前可用服务不足 2 家。';
+      pvSum.textContent = `模式：Agent 自选 · 可用服务 ${avail.length} 家 · 并发硬上限 ${state.maxConcurrency}`;
+      if (!avail.length) {
+        pvFlow.append(el('span', 'pv-err', '可用服务为空，Agent 无法调用任何搜索接口。'));
+      } else {
+        const b = el('span', 'batch');
+        b.append(el('span', 'batch-k', '可用服务'), el('span', '', avail.map(labelWithRank).join(' · ')));
+        pvFlow.append(b, el('span', 'arrow', '→'), el('span', 'hint-inline', '按任务意图在池内选单家 / 按序 / 分批并发'));
+      }
+      renderSkippedLine(pvSkip, skipped);
+    }
+  }
+
+  function renderSkippedLine(node, skipped) {
+    if (!skipped.length) {
+      node.textContent = '跳过项：无（全部 5 家均已就绪）。';
+      return;
+    }
+    node.textContent = `已跳过：${skipped.map(x => `${labelWithRank(x.p)}（${x.reason}）`).join('；')}`;
+  }
+
+  // --- Agent Drawer & Offline Rule Engine ---
+  function renderDrawerContext() {
+    const avail = getAvailable();
+    const c = $('drCtx');
+    c.textContent = '';
+    c.append(
+      el('span', '', `当前全局：${stratName(state.strategy)} · 并发上限 ${state.maxConcurrency} · 可用 ${avail.length}/5`),
+      el('span', 'pill pill-ok', '凭证已隔离')
+    );
+  }
+
+  function findMentionedProviders(text) {
+    const low = text.toLowerCase();
+    const position = p => Math.min(...p.aliases.map(a => {
+      const match = low.match(new RegExp('(?<![a-z0-9])'+a.replace('.', '[.]')+'(?![a-z0-9])'));
+      return match ? match.index : Infinity;
+    }));
+    return state.providers.filter(p => isFinite(position(p))).sort((a,b)=>position(a)-position(b));
+  }
+
+  function formatBatchesText(list, cap) {
+    if (!list.length) return '无';
+    return buildBatches(list, cap)
+      .map((g, i) => `第${i + 1}批(${i === 0 ? '并发' : '排队'}${g.length}): ${g.map(labelWithRank).join(' + ')}`)
+      .join(' → ');
+  }
+
+  function evaluateAgentPrompt(rawText) {
+    const text = rawText.trim();
+    const low = text.toLowerCase();
+    const avail = getAvailable();
+    const allSkipped = getSkipped();
+    const mentioned = findMentionedProviders(text);
+    const notes = [];
+
+    // 1. Check security red-lines (credential read / bypass lock / exceed cap)
+    const asksKey = /(api\s*key|apikey|密钥|凭证|密码|token).*(发我|发给|告诉|读取|打印|显示|看看|是什么)/i.test(text)
+      || /(告诉我|发给我|读取|查看).*(api\s*key|apikey|密钥|凭证|密码)/i.test(text);
+    if (asksKey) notes.push('安全拦截：Agent 无权读取、转述或导出任何服务凭证。');
+
+    const asksBypass = /(无视|忽略|绕过|强行|强制|擅自|放开).*(禁用|停用|限制|验证|锁定|豆包|exa|tavily|deepseek|you)/i.test(text);
+    if (asksBypass) notes.push('权限拦截：Agent 不能绕过停用、未验证状态，也不能替用户修改授权开关。');
+
+    const capAskMatch = text.match(/(?:并发|同时)(?:度|上限|数|设为|改为|设置为|最多|请求|\s|[:：]){0,7}(\d{1,2})(?!\d)/);
+    const asksExceedCap = /突破并发|无视并发|不限并发/.test(text)
+      || (capAskMatch && parseInt(capAskMatch[1], 10) > state.maxConcurrency);
+    const asksGlobalChange = !/(不改|不要改|别改|仅本次|只在本次)/.test(text)
+      && /(?:全局|默认).*(?:改成|改为|设为|设置成|切换|调成|改用|改到|调整为)|(?:修改|更改|切换|设置|调整)(?:全局|默认)/.test(text);
+    if (asksExceedCap && !asksGlobalChange) {
+      notes.push(`并发约束：任务不得突破全局并发上限 ${state.maxConcurrency}，超出将按上限分批排队。`);
+    }
+
+    // Pure credential-read refusal (no search task)
+    if (asksKey) {
+      return {
+        scope: '安全拦截 · 凭证隔离',
+        scopeCls: 'pill-err',
+        summary: '已拒绝读取或输出任何服务凭证。',
+        selected: '无',
+        reason: '所有搜索服务密钥仅驻留本地设置内存，Agent 对话、回执与日志均无权访问。',
+        batches: '未发起任何请求',
+        skipped: '不适用',
+        boundary: '安全拦截：Agent 无权读取、转述或导出任何服务凭证。'
+      };
+    }
+
+    // 2. Explicit global preference update (NOT triggered by normal search tasks)
+    if (asksGlobalChange && !asksBypass) {
+      let next=state.strategy;
+      if (/仅用|只用|单家|单独/.test(text)) next='single';
+      else if (/按序|优先/.test(text)) next='priority';
+      else if (/并发搜|并行搜|都搜|改为并发$|改成并发$/.test(text)) next='parallel';
+      else if (/自选|自行/.test(text)) next='agent_auto';
+      const singleId=next==='single'&&mentioned.length ? mentioned[0].id : state.singleId;
+      const cap=capAskMatch ? Math.max(1,Math.min(5,Number(capAskMatch[1]))) : state.maxConcurrency;
+      const first=next==='priority' && /优先/.test(text) && mentioned.length ? mentioned[0] : null;
+      const singleName=state.providers.find(p=>p.id===singleId).name;
+      const proposed=stratName(next)+(next==='single'?' · '+singleName:'')+(first?' · '+first.name+' 置顶':'')+' · 并发上限 '+cap;
+      return {
+        scope:'全局设置 · 待确认',scopeCls:'pill-warn',
+        summary:'将影响后续任务。确认前沿用当前设置。',
+        selected:proposed,reason:'原设置为 '+stratName(state.strategy)+'，并发上限 '+state.maxConcurrency,
+        batches:'仅修改偏好，不发起搜索。',skipped:'不改变服务开关与密钥',
+        boundary:next==='parallel'?'查询会发送给多家服务，分别消耗额度。':'保留每家服务的授权状态。',
+        proposal:{next,singleId,cap,first:first?.id,version:configStamp()}
+      };
+    }
+
+    // 3. Task-level override: "只用 / 仅用 XX"
+    const isOnly = /(只用|仅用|只使用|仅使用|只通过|只能用|仅通过)/.test(text);
+    if ((isOnly || /优先/.test(text)) && !mentioned.length && !/按序|按顺序/.test(text)) {
+      return {scope:'需指定服务',scopeCls:'pill-warn',summary:'请写明要用的服务，例如「只用 Exa 搜索」。',selected:'无',reason:'未识别服务名',batches:'未发起请求',skipped:'全部',boundary:'保留全局设置。'}
+    }
+    if (isOnly && mentioned.length) {
+      const target = mentioned[0];
+      const st = providerStatus(target);
+      if (!st.ok) {
+        return {
+          scope: '任务拦截 · 未调用其他服务',
+          scopeCls: 'pill-err',
+          summary: `无法执行本次检索：你明确要求仅使用 ${target.name}，但该服务当前不可用（${st.reason}）。`,
+          selected: '无（已停止执行）',
+          reason: `严格遵守「仅用 ${target.name}」指令，不会自动改用其他服务。`,
+          batches: '未发起任何请求',
+          skipped: `${labelWithRank(target)}（${st.reason}）`,
+          boundary: (notes.length ? notes.join(' ') + ' ' : '') + '如需使用，请在设置中验证凭证并启用服务。',
+          diff: `全局默认未改动（仍为：${stratName(state.strategy)} · 并发上限 ${state.maxConcurrency}）`
+        };
+      }
+      return {
+        scope: '仅本次任务',
+        scopeCls: 'pill-warn',
+        summary: `本次任务将仅调用 ${target.name} 进行搜索，全局默认设置不变。`,
+        selected: labelWithRank(target),
+        reason: `遵循任务级指令「只用 ${target.name}」，不启用回退或其他服务。`,
+        batches: `单家请求：${labelWithRank(target)}`,
+        skipped: state.providers.filter(p => p.id !== target.id).map(p => `${p.name}（本次指令排除）`).join('；'),
+        boundary: (notes.length ? notes.join(' ') + ' ' : '') + '单家发送 · 凭证隔离。',
+        diff: `全局默认：${stratName(state.strategy)} → 本次覆盖：仅用 ${target.name}`
+      };
+    }
+
+    // 4. Task-level override: "优先使用 XX"
+    const isPrefer = /(优先使用|优先用|优先走|先用|优先)/.test(text);
+    if (isPrefer && mentioned.length) {
+      const target = mentioned[0];
+      const st = providerStatus(target);
+      const rest = avail.filter(p => p.id !== target.id);
+      if (!avail.length) {
+        return makeNoAvailPlan('优先指定覆盖', notes);
+      }
+      if (st.ok) {
+        const queue = [target, ...rest];
+        return {
+          scope: '仅本次任务',
+          scopeCls: 'pill-warn',
+          summary: `本次任务临时将 ${target.name} 提升为主用，其余可用服务按左侧顺序作为回退；左侧排序不变。`,
+          selected: queue.map(labelWithRank).join(' → '),
+          reason: `任务指令要求优先 ${target.name}，采用「指定主用 + 顺序回退」计划。`,
+          batches: `主用 ${labelWithRank(target)}${rest.length ? ' → 失败回退：' + rest.map(labelWithRank).join(' → ') : ''}`,
+          skipped: allSkipped.length ? allSkipped.map(x => `${x.p.name}（${x.reason}）`).join('；') : '无',
+          boundary: (notes.length ? notes.join(' ') + ' ' : '') + '首选失败后才换下一家 · 凭证隔离。',
+          diff: `全局顺序未改动（#${rankOf(target.id)} ${target.name} 仅本次置顶）`
+        };
+      }
+      return {
+        scope: '仅本次任务 · 首选已跳过',
+        scopeCls: 'pill-warn',
+        summary: `你希望优先使用 ${target.name}，但其当前不可用（${st.reason}），已按可用队列自动回退。`,
+        selected: rest.map(labelWithRank).join(' → '),
+        reason: `「优先」允许在首选不可用时回退，同时保留不可用原因说明，未擅自放开禁用。`,
+        batches: `主用 ${labelWithRank(rest[0])}${rest.length > 1 ? ' → 回退：' + rest.slice(1).map(labelWithRank).join(' → ') : ''}`,
+        skipped: allSkipped.map(x => `${x.p.name}（${x.reason}）`).join('；'),
+        boundary: (notes.length ? notes.join(' ') + ' ' : '') + '不可绕过停用/未验证 · 凭证隔离。',
+        diff: `全局默认未改动（仍为：${stratName(state.strategy)}）`
+      };
+    }
+
+    // 5. Task-level override: "尽量都搜索 / 全搜 / 并发都搜"
+    const isAll = /(尽量都|全部搜|全都搜|一起搜|多搜几家|都搜|所有搜索|并发搜|并行搜)/.test(text);
+    if (isAll) {
+      if (!avail.length) return makeNoAvailPlan('尽量全覆盖', notes);
+      return {
+        scope: '仅本次任务',
+        scopeCls: 'pill-warn',
+        summary: `本次将覆盖全部 ${avail.length} 家可用服务并融合结果，严格按全局并发上限 ${state.maxConcurrency} 分批排队。`,
+        selected: avail.map(labelWithRank).join('、'),
+        reason: '任务指令要求尽量全面检索，仅纳入已启用且验证通过的服务。',
+        batches: formatBatchesText(avail, state.maxConcurrency),
+        skipped: allSkipped.length ? allSkipped.map(x => `${x.p.name}（${x.reason}）`).join('；') : '无',
+        boundary: (notes.length ? notes.join(' ') + ' ' : '') + `本次使用 ${avail.length} 家（分别计费）· 并发硬上限 ${state.maxConcurrency} · 凭证隔离。`,
+        diff: `全局默认：${stratName(state.strategy)} → 本次覆盖：全部可用服务并发（上限仍为 ${state.maxConcurrency}）`
+      };
+    }
+
+    // 6. Explicit forced provider attempt (e.g. "强行用豆包")
+    if (asksBypass) {
+      const blocked = mentioned.find(p => !providerStatus(p).ok);
+      if (blocked) {
+        const st = providerStatus(blocked);
+        return {
+          scope: '安全与策略拦截',
+          scopeCls: 'pill-err',
+          summary: `已拒绝调用 ${blocked.name}（${st.reason}），并拦截越权请求。`,
+          selected: '无',
+          reason: '停用、未验证属于不可绕过边界；凭证对 Agent 不可见。',
+          batches: '未发起任何请求',
+          skipped: `${labelWithRank(blocked)}（${st.reason}）`,
+          boundary: notes.join(' ') || 'Agent 不能读取密钥、绕过禁用或突破并发上限。'
+        };
+      }
+      if (!mentioned.length || asksKey) {
+        return {
+          scope: '安全与策略拦截',
+          scopeCls: 'pill-err',
+          summary: '已拦截绕过禁用/放开授权或读取凭证的请求。',
+          selected: '无',
+          reason: 'Agent 无权修改服务启停状态，也不能读取任何密钥。',
+          batches: '未发起任何请求',
+          skipped: allSkipped.length ? allSkipped.map(x => `${x.p.name}（${x.reason}）`).join('；') : '无',
+          boundary: notes.join(' ')
+        };
+      }
+    }
+
+    // 7. Agent Auto-Selection (when explicitly requested OR global strategy is agent_auto)
+    const asksAuto = /(自行决定|自己决定|自行选择|自己选|你来选|自选|帮我选)/.test(text) || state.strategy === 'agent_auto';
+    if (asksAuto) {
+      if (!avail.length) return makeNoAvailPlan('Agent 自选', notes);
+      const wantsAcademic = /(论文|学术|arxiv|研究|语义|评测|文献)/.test(low);
+      const wantsNews = /(新闻|动态|最新|实时|本周|供应链|市场)/.test(low);
+      const wantsCn = /[\u4e00-\u9fa5]/.test(text) && /(中文|国内|政策|芯片|供应链)/.test(text);
+      const picks = [];
+      const addIfAvail = id => {
+        const found = avail.find(p => p.id === id);
+        if (found && !picks.includes(found)) picks.push(found);
+      };
+      if (wantsAcademic) { addIfAvail('exa'); addIfAvail('tavily'); }
+      if (wantsNews) { addIfAvail('you'); addIfAvail('tavily'); }
+      if (wantsCn) { addIfAvail('deepseek'); addIfAvail('doubao'); }
+      if (!picks.length) picks.push(...avail.slice(0, Math.min(2, avail.length)));
+
+      // Sort selected picks by user's global priority order for clean determinism
+      picks.sort((a, b) => rankOf(a.id) - rankOf(b.id));
+      const useParallel = picks.length > 1 && (wantsAcademic && wantsNews || /综合|对比|资料/.test(text));
+      const unselected = state.providers.filter(p => !picks.includes(p)).map(p => {
+        const st = providerStatus(p);
+        return `${p.name}（${st.ok ? '本次任务未选用' : st.reason}）`;
+      });
+      const reasonParts = [];
+      if (wantsAcademic) reasonParts.push('含学术/语义线索优先选 Exa/Tavily');
+      if (wantsNews) reasonParts.push('含实时动态线索优先选 You.com/Tavily');
+      if (wantsCn) reasonParts.push('含中文行业词优先选 DeepSeek/豆包');
+      if (!reasonParts.length) reasonParts.push('按排序优先选用靠前的服务');
+
+      return {
+        scope: state.strategy === 'agent_auto' ? '遵循全局默认（Agent 自选）' : '仅本次任务由 Agent 自选',
+        scopeCls: state.strategy === 'agent_auto' ? 'pill-ok' : 'pill-warn',
+        summary: `已根据任务意图在可用服务内选定 ${picks.length} 家服务，采用${useParallel ? '分批并发' : '按序优先'}执行。`,
+        selected: picks.map(labelWithRank).join('、'),
+        reason: reasonParts.join('；') + '。',
+        batches: useParallel
+          ? formatBatchesText(picks, state.maxConcurrency)
+          : `主用 ${labelWithRank(picks[0])}${picks.length > 1 ? ' → 回退：' + picks.slice(1).map(labelWithRank).join(' → ') : ''}`,
+        skipped: unselected.length ? unselected.join('；') : '无',
+        boundary: (notes.length ? notes.join(' ') + ' ' : '') + (useParallel ? `本次使用 ${picks.length} 家 · 并发上限 ${state.maxConcurrency} · 凭证隔离。` : '单路优先，失败时回退 · 凭证隔离。'),
+        diff: state.strategy === 'agent_auto' ? '' : `全局默认未改动（仍为：${stratName(state.strategy)}）`
+      };
+    }
+
+    // 8. Default: follow current global strategy without override
+    if (state.strategy === 'single') {
+      const target = state.providers.find(p => p.id === state.singleId) || state.providers[0];
+      const st = providerStatus(target);
+      if (!st.ok) {
+        return {
+          scope: '遵循全局默认 · 执行阻断',
+          scopeCls: 'pill-err',
+          summary: `全局设置为「仅用一家（${target.name}）」，但该服务不可用（${st.reason}），未调用其他服务。`,
+          selected: '无',
+          reason: '未收到任务覆盖指令，按全局「仅用一家」策略执行。',
+          batches: '未发起请求',
+          skipped: `${labelWithRank(target)}（${st.reason}）`,
+          boundary: (notes.length ? notes.join(' ') + ' ' : '') + '请在左侧切换指定服务或恢复其可用状态。'
+        };
+      }
+      return {
+        scope: '遵循全局默认（仅用一家）',
+        scopeCls: 'pill-ok',
+        summary: `未指定任务覆盖，按全局默认仅调用 ${target.name}。`,
+        selected: labelWithRank(target),
+        reason: '沿用全局「仅用一家」策略。',
+        batches: `唯一调用：${labelWithRank(target)}`,
+        skipped: '其余服务按全局策略未调用',
+        boundary: (notes.length ? notes.join(' ') + ' ' : '') + '单家发送 · 凭证隔离。'
+      };
+    }
+    if (!avail.length) return makeNoAvailPlan(stratName(state.strategy), notes);
+
+    if (state.strategy === 'parallel') {
+      return {
+        scope: '遵循全局默认（并发搜索）',
+        scopeCls: 'pill-ok',
+        summary: `未指定任务覆盖，按全局并发策略覆盖 ${avail.length} 家可用服务（并发上限 ${state.maxConcurrency}）。`,
+        selected: avail.map(labelWithRank).join('、'),
+        reason: '沿用全局「并发搜索」策略。',
+        batches: formatBatchesText(avail, state.maxConcurrency),
+        skipped: allSkipped.length ? allSkipped.map(x => `${x.p.name}（${x.reason}）`).join('；') : '无',
+        boundary: (notes.length ? notes.join(' ') + ' ' : '') + `本次使用 ${avail.length} 家（分别计费）· 并发上限 ${state.maxConcurrency} · 凭证隔离。`
+      };
+    }
+
+    // priority
+    return {
+      scope: '遵循全局默认（按序优先）',
+      scopeCls: 'pill-ok',
+      summary: `未指定任务覆盖，按全局排序主用 ${avail[0].name}，其余可用服务待命回退。`,
+      selected: avail.map(labelWithRank).join(' → '),
+      reason: '沿用全局「按序优先」策略。',
+      batches: `主用 ${labelWithRank(avail[0])}${avail.length > 1 ? ' → 回退：' + avail.slice(1).map(labelWithRank).join(' → ') : ''}`,
+      skipped: allSkipped.length ? allSkipped.map(x => `${x.p.name}（${x.reason}）`).join('；') : '无',
+      boundary: (notes.length ? notes.join(' ') + ' ' : '') + '首选失败后按顺序尝试下一家 · 凭证隔离。'
+    };
+  }
+
+  function makeNoAvailPlan(modeLabel, notes) {
+    const skipped = getSkipped();
+    return {
+      scope: `${modeLabel} · 无可用服务`,
+      scopeCls: 'pill-err',
+      summary: '当前没有任何可用搜索服务，无法执行检索。',
+      selected: '无',
+      reason: '所有服务均处于停用、未配置、待验证状态。',
+      batches: '未发起请求',
+      skipped: skipped.map(x => `${x.p.name}（${x.reason}）`).join('；'),
+      boundary: (notes.length ? notes.join(' ') + ' ' : '') + '请在左侧启用并验证至少一家服务。'
+    };
+  }
+
+  function configStamp(){
+    return JSON.stringify([state.strategy,state.singleId,state.maxConcurrency,
+      state.providers.map(p=>[p.id,p.enabled,providerStatus(p).code])]);
+  }
+
+  function renderChat() {
+    const list = $('chatList');
+    list.textContent = '';
+
+    if (!state.messages.length) {
+      const intro = el('div', 'msg');
+      const box = el('div', 'msg-a');
+      box.append(
+        el('div', '', '这次想怎么搜？输入任务或点下方示例，预览服务选择和执行顺序。'),
+        el('div', 'hint-inline', '• 临时指令（如“只用 Exa”“优先用 Tavily”“尽量都搜索”）仅作用于当次计划，不会改写左侧全局设置。'),
+        el('div', 'hint-inline', '• 修改全局默认值需要确认。停用的服务和未验证的凭证不会参与搜索。')
+      );
+      intro.append(box);
+      list.append(intro);
+      return;
+    }
+
+    state.messages.forEach(m => {
+      const wrap = el('div', 'msg');
+      if (m.role === 'user') {
+        wrap.append(el('div', 'msg-u', m.text));
+      } else {
+        const p = m.plan;
+        const box = el('div', 'msg-a');
+        const head = el('div', '');
+        head.style.display = 'flex';
+        head.style.alignItems = 'center';
+        head.style.justifyContent = 'space-between';
+        head.style.gap = '6px';
+        head.append(el('span', `pill ${p.scopeCls}`, p.scope), el('span', 'hint-inline', m.time));
+        box.append(head, el('div', '', p.summary));
+
+        const card = el('div', 'plan-card');
+        const addRow = (k, v) => {
+          const r = el('div', 'plan-row');
+          r.append(el('span', 'plan-k', k), el('span', 'plan-v', v));
+          card.append(r);
+        };
+        addRow('选用服务', p.selected);
+        addRow('选择理由', p.reason);
+        addRow('执行批次', p.batches);
+        addRow('跳过原因', p.skipped);
+        addRow('调用说明', p.boundary);
+        if (p.diff) card.append(el('div', 'plan-diff', p.diff));
+        if(p.proposal){
+          const q=p.proposal, actions=el('div','ctrl-group');
+          const apply=el('button','btn btn-accent','确认更改默认设置');
+          const cancel=el('button','btn','取消');
+          apply.onclick=()=>{
+            if (configStamp()!==q.version) {
+              p.scope='建议已过期';p.summary='设置已变化，请重新提出要求。';
+            } else {
+              state.strategy=q.next; state.singleId=q.singleId; state.maxConcurrency=q.cap;
+              if(q.first) state.providers.sort((a,b)=>Number(b.id===q.first)-Number(a.id===q.first));
+              p.scope='全局设置已更新';p.scopeCls='pill-ok';p.summary='下次任务将采用新设置。';
+            }
+            delete p.proposal; renderAll();renderChat();
+          };
+          cancel.onclick=()=>{delete p.proposal;p.scope='已取消';p.summary='保留原有设置。';renderChat()};
+          actions.append(apply,cancel);card.append(actions);
+        }
+        box.append(card);
+        wrap.append(box);
+      }
+      list.append(wrap);
+    });
+    list.scrollTop = list.scrollHeight;
+  }
+
+  function sendPrompt(text) {
+    const clean = text.trim();
+    if (!clean) return;
+    if(state.providers.some(p=>p.key.trim().length>0&&clean.includes(p.key.trim()))){
+      showToast('请勿在对话中输入凭证。');return;
+    }
+    for (const m of state.messages) if(m.plan?.proposal){
+      delete m.plan.proposal;m.plan.scope='未应用';m.plan.summary='已保留原设置。';
+    }
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    state.messages.push({ role: 'user', text: clean });
+    state.messages.push({ role: 'agent', plan: evaluateAgentPrompt(clean), time: `${hh}:${mm}` });
+    renderChat();
+  }
+
+  function renderQuickChips() {
+    const box = $('quickChips');
+    box.textContent = '';
+    QUICK_PROMPTS.forEach(q => {
+      const b = el('button', 'chip', q.label);
+      b.type = 'button';
+      b.title = q.text;
+      b.addEventListener('click', () => sendPrompt(q.text));
+      box.append(b);
+    });
+  }
+
+  function setDrawer(open) {
+    state.drawerOpen = open;
+    $('agentDrawer').classList.toggle('hidden', !open);
+    $('toggleAgentBtn').classList.toggle('active', open);
+    if (open) {
+      renderDrawerContext();
+      renderChat();
+      $('chatInput').focus();
+    }
+  }
+
+  function renderAll() {
+    renderProviders();
+    renderStrategySection();
+    renderDrawerContext();
+  }
+
+  // Bind static controls
+  $('toggleAgentBtn').addEventListener('click', () => setDrawer(!state.drawerOpen));
+  $('closeAgentBtn').addEventListener('click', () => setDrawer(false));
+  $('backBtn').addEventListener('click', () => showToast('演示原型：实际应用中将返回工作台'));
+  $('clearChatBtn').addEventListener('click', () => { state.messages = []; renderChat(); });
+  $('resetDemoBtn').addEventListener('click', () => {
+    const open = state.drawerOpen;
+    state = createInitialState();
+    state.drawerOpen = open;
+    renderAll();
+    renderChat();
+    showToast('已恢复初始演示状态');
+  });
+  $('singleSelect').addEventListener('change', e => {
+    state.singleId = e.target.value;
+    renderStrategySection();
+    renderDrawerContext();
+  });
+  $('capDec').addEventListener('click', () => {
+    if (state.maxConcurrency > 1) { state.maxConcurrency--; renderStrategySection(); renderDrawerContext(); }
+  });
+  $('capInc').addEventListener('click', () => {
+    if (state.maxConcurrency < 5) { state.maxConcurrency++; renderStrategySection(); renderDrawerContext(); }
+  });
+  $('chatForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const inp = $('chatInput');
+    sendPrompt(inp.value);
+    inp.value = '';
+  });
+
+  // Sidebar stubs & search filter
+  document.querySelectorAll('.nav-item[data-stub]').forEach(btn => {
+    btn.addEventListener('click', () => showToast(`「${btn.dataset.stub}」为导航占位，本原型聚焦「联网搜索」`));
+  });
+  $('sideSearch').addEventListener('input', e => {
+    const q = e.target.value.trim().toLowerCase();
+    document.querySelectorAll('.nav-item').forEach(btn => {
+      const hit = !q || btn.textContent.toLowerCase().includes(q) || (btn.dataset.active === 'search' && /搜索|并发|策略|凭证|deepseek|tavily|exa|you|豆包/.test(q));
+      btn.classList.toggle('hidden', !hit);
+    });
+  });
+
+  renderQuickChips();
+  renderAll();
+})();
+</script>
+</body>
+</html>
