@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import type { FileService } from '../../../fs/file-service'
 import { readFile, stat } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -24,7 +26,7 @@ const MAX_SCENES = 30
 const TOOLS: ToolDefinition[] = [
   {
     name: VIDEO_UPDATE_STORYBOARD_TOOL,
-    description: `修改一个视频工程的分镜（不调用任何付费生成）。先用 Read 读 <projectDir>/${VIDEO_PROJECT_FILE} 了解现有镜头（scenes[].id、durationSeconds、narration、subtitle、visualDescription、assetId）。每个 scenes 项按 sceneId 修改一个已有镜头，只写要改的字段；assetPath 是项目内的本地图片或视频，Studio 会复制进工程的 素材/ 并绑定到该镜头。保存后由 Studio 渲染成片，Agent 不需要也不能自己调用 FFmpeg。`,
+    description: `修改一个视频工程的分镜（不调用任何付费生成）。先用 Read 读 <projectDir>/${VIDEO_PROJECT_FILE} 了解现有镜头（scenes[].id、durationSeconds、narration、subtitle、visualDescription、assetId）。每个 scenes 项按 sceneId 修改一个已有镜头，只写要改的字段；assetPath 是项目内的本地图片或视频，新视频工程引用项目内素材。带 clip 的视频可修改 startSeconds（原片入点）和 durationSeconds，锁定片段不可修改。加工录屏可提供 ranges 以多个按原片时间排列的片段替代一个镜头，保留操作前后过程。只依据可核验的画面写字幕，不能确认时保留原文。保存后在 Studio 预览。`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -39,7 +41,25 @@ const TOOLS: ToolDefinition[] = [
             type: 'object',
             properties: {
               sceneId: { type: 'string' },
-              durationSeconds: { type: 'number', description: '1–60 秒' },
+              durationSeconds: {
+                type: 'number',
+                description: '剪辑片段不超过原片，旧版分镜 1–60 秒',
+              },
+              ranges: {
+                type: 'array',
+                description:
+                  '仅实录。传入要保留的片段，使用原片起止秒数，每段可附字幕。和其他修改分开使用。',
+                items: {
+                  type: 'object',
+                  properties: {
+                    start: { type: 'number' },
+                    end: { type: 'number' },
+                    subtitle: { type: 'string' },
+                  },
+                  required: ['start', 'end'],
+                },
+              },
+              startSeconds: { type: 'number', description: '原片入点，秒' },
               narration: { type: 'string' },
               subtitle: { type: 'string' },
               visualDescription: { type: 'string' },
@@ -55,8 +75,22 @@ const TOOLS: ToolDefinition[] = [
   },
 ]
 
+const rangesSchema = z
+  .array(
+    z
+      .object({
+        start: z.number().min(0).max(86400),
+        end: z.number().positive().max(86400),
+        subtitle: z.string().max(1000).optional(),
+      })
+      .strict(),
+  )
+  .min(1)
+  .max(100)
 interface ScenePatch {
+  ranges?: z.infer<typeof rangesSchema>
   sceneId: string
+  startSeconds?: number
   durationSeconds?: number
   narration?: string
   subtitle?: string
@@ -79,14 +113,25 @@ function parsePatches(value: unknown): ScenePatch[] {
     const raw = item as Record<string, unknown>
     if (typeof raw.sceneId !== 'string' || !raw.sceneId)
       throw new Error(`scenes[${index}].sceneId 缺失`)
+    const start = raw.startSeconds
+    if (
+      start !== undefined &&
+      (typeof start !== 'number' || !Number.isFinite(start) || start < 0 || start > 86400)
+    )
+      throw new Error('原片入点无效')
     const duration = raw.durationSeconds
     if (
       duration !== undefined &&
-      (typeof duration !== 'number' || !Number.isFinite(duration) || duration < 1 || duration > 60)
+      (typeof duration !== 'number' ||
+        !Number.isFinite(duration) ||
+        duration < 0.1 ||
+        duration > 86400)
     )
-      throw new Error(`scenes[${index}].durationSeconds 必须在 1–60 秒之间`)
+      throw new Error(`scenes[${index}].durationSeconds 必须在 0.1–86400 秒之间`)
     return {
       sceneId: raw.sceneId,
+      ...(raw.ranges === undefined ? {} : { ranges: rangesSchema.parse(raw.ranges) }),
+      ...(start !== undefined ? { startSeconds: start } : {}),
       ...(duration !== undefined ? { durationSeconds: Math.round(duration * 10) / 10 } : {}),
       ...(raw.narration !== undefined ? { narration: text(raw.narration, 'narration', 600) } : {}),
       ...(raw.subtitle !== undefined ? { subtitle: text(raw.subtitle, 'subtitle', 120) } : {}),
@@ -114,7 +159,7 @@ export class VideoToolModule implements ToolModule {
       requireConfirmation: true,
       riskLevel: 'write',
       allowAlways: true,
-      reason: '将修改视频工程的分镜并保存；指定的本地素材会复制进工程的 素材/。不调用付费生成。',
+      reason: '将修改视频工程的分镜并保存；项目内素材按工程规则引用或归档。不调用付费生成。',
     }
   }
 
@@ -179,7 +224,50 @@ export class VideoToolModule implements ToolModule {
       if (!scene)
         throw new Error(`没有镜头 ${patch.sceneId}；先读 ${VIDEO_PROJECT_FILE} 取得 scenes[].id`)
       const label = `镜头 ${scenes.indexOf(scene) + 1}`
+      if (scene.clip?.locked) throw new Error(label + '已锁定，不能修改')
+      if (patch.ranges) {
+        const limit = project.video?.sourceSeconds
+        const original = assets.find((item) => item.path === project.source.path)
+        if (
+          !scene.clip ||
+          !original ||
+          scene.assetId !== original.id ||
+          !limit ||
+          Object.keys(patch).length !== 2
+        )
+          throw new Error('只能对实录原片单独设置保留区间')
+        let previousEnd = 0
+        const replacements = patch.ranges.map((range, i) => {
+          const start = Math.round(range.start * 10) / 10,
+            end = Math.round(range.end * 10) / 10
+          if (start < previousEnd || end <= start || end > limit)
+            throw new Error('保留区间须按顺序排列，不可重叠或超出原片')
+          previousEnd = end
+          return {
+            ...scene,
+            id: i ? randomUUID() : scene.id,
+            clip: { ...scene.clip!, start },
+            durationSeconds: Math.round((end - start) * 10) / 10,
+            subtitle: range.subtitle ?? scene.subtitle,
+          }
+        })
+        if (scenes.length - 1 + replacements.length > 100)
+          throw new Error('剪辑版本最多 100 个片段')
+        scenes.splice(scenes.indexOf(scene), 1, ...replacements)
+        changes.push(label + '保留 ' + replacements.length + ' 个区间')
+        continue
+      }
+      if (
+        !scene.clip &&
+        patch.durationSeconds !== undefined &&
+        (patch.durationSeconds < 1 || patch.durationSeconds > 60)
+      )
+        throw new Error('旧版分镜时长范围为 1–60 秒')
       const before = { ...scene }
+      if (patch.startSeconds !== undefined) {
+        if (!scene.clip) throw new Error('此工程不支持原片入点')
+        scene.clip = { ...scene.clip, start: patch.startSeconds }
+      }
       if (patch.durationSeconds !== undefined) scene.durationSeconds = patch.durationSeconds
       if (patch.narration !== undefined) scene.narration = patch.narration
       if (patch.subtitle !== undefined) scene.subtitle = patch.subtitle
@@ -195,6 +283,7 @@ export class VideoToolModule implements ToolModule {
           workspacePath: root,
           projectId,
           sourcePath: source,
+          ...(project.video ? { storage: 'auto' as const } : {}),
         })
         if (!imported.success) throw new Error(imported.error.message)
         if (!assets.some((asset) => asset.id === imported.asset.id)) assets.push(imported.asset)
@@ -206,7 +295,19 @@ export class VideoToolModule implements ToolModule {
     const saved = await this.projects.save({
       workspacePath: root,
       expectedRevision: project.revision,
-      project: { ...project, scenes, assets },
+      project: {
+        ...project,
+        scenes: scenes.map((scene, order) => ({ ...scene, order })),
+        assets,
+        ...(project.video
+          ? {
+              versions: [
+                ...(project.versions ?? []),
+                { label: '修改前 · ' + brief.slice(0, 200), scenes: project.scenes },
+              ].slice(-20),
+            }
+          : {}),
+      },
     })
     if (!saved.success) throw new Error(saved.error.message)
     return {
@@ -216,13 +317,17 @@ export class VideoToolModule implements ToolModule {
       brief,
       changes,
       totalSeconds: saved.project.scenes.reduce((sum, scene) => sum + scene.durationSeconds, 0),
-      note: '分镜已保存。Studio 会在这一轮结束后渲染成片，用户在短工作里看成片并确认。',
+      note: project.video
+        ? '已保留修改前版本，请在 Studio 预览和导出。'
+        : '分镜已保存。Studio 会在这一轮结束后渲染成片，用户在短工作里看成片并确认。',
     }
   }
 }
 
 function describe(before: MediaProjectScene, after: MediaProjectScene): string {
   const parts: string[] = []
+  if (before.clip?.start !== after.clip?.start)
+    parts.push('原片入点改为 ' + after.clip?.start + ' 秒')
   if (before.durationSeconds !== after.durationSeconds)
     parts.push(`时长 ${before.durationSeconds} → ${after.durationSeconds} 秒`)
   if (before.subtitle !== after.subtitle) parts.push(`字幕改为「${after.subtitle}」`)

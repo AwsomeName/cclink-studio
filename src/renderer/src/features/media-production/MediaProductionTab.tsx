@@ -30,6 +30,8 @@ import {
   type MediaWorkflowStage,
 } from './MediaWorkflowPanels'
 import './media-production.css'
+import { NEW_VIDEO } from './video-navigation'
+import { VideoStartPage } from './VideoStartPage'
 import { VideoCreationWorkspace } from './VideoCreationWorkspace'
 
 interface AssetPreview {
@@ -47,6 +49,8 @@ const PLATFORM_LABELS: Record<MediaProjectPlatform, string> = {
 
 export function MediaProductionTab({ tab }: { tab: Tab }): React.ReactElement {
   const [legacy, setLegacy] = useState(false)
+  if (tab.mediaProject?.projectId === NEW_VIDEO && tab.workspaceRef?.kind === 'local')
+    return <VideoStartPage key={tab.id} tabId={tab.id} root={tab.workspaceRef.path} />
   if (!legacy)
     return (
       <VideoCreationWorkspace

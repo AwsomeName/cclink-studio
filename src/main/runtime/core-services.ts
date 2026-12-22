@@ -342,6 +342,8 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
     runtime.workspaceStateService,
     Date.now,
     runtime.mediaAssetService,
+    runtime.mediaAssetService.locator,
+    studioFfmpegPath(app.getPath('userData')),
   )
   console.log('[CCLink Studio] 宣发视频工程服务已初始化')
 

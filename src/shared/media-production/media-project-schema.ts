@@ -14,6 +14,7 @@ import type {
   ProposeMediaStoryboardInput,
 } from './media-project-types'
 
+import { videoStartSchema, videoSettingsSchema, clipSchema } from './video-creation'
 import { narrationScriptSchema } from './narration-script'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f-]{27,35}$/i
@@ -39,6 +40,10 @@ export function parseMediaProjectId(value: unknown): string {
 
 export function parseCreateMediaProjectInput(value: unknown): CreateMediaProjectInput {
   const input = requireRecord(value, '创建宣发视频工程参数无效')
+  if ('start' in input) {
+    const parsed = videoStartSchema.parse(input)
+    return { ...parsed, parent: parseProjectFolder(parsed.parent) }
+  }
   assertAllowedKeys(
     input,
     ['workspacePath', 'sourcePath', 'platform', 'aspectRatio', 'targetDurationSeconds', 'folder'],
@@ -59,10 +64,12 @@ export function parseProjectFolder(value: unknown): string {
   const folder = requireString(value, '保存位置无效', 1024)
     .trim()
     .replace(/\\/g, '/')
-    .replace(/^\.?\/+|\/+$/g, '')
+    .replace(/\/+$/g, '')
   const segments = folder.split('/')
   if (
     !folder ||
+    folder.startsWith('~') ||
+    /[\u0000-\u001f]/.test(folder) ||
     folder.startsWith('/') ||
     /^[A-Za-z]:/.test(folder) ||
     segments.some((part) => !part || part === '..' || part.startsWith('.'))
@@ -111,8 +118,15 @@ export function parseProposeMediaStoryboardInput(value: unknown): ProposeMediaSt
 
 export function parseImportMediaProjectAssetInput(value: unknown): ImportMediaProjectAssetInput {
   const input = requireRecord(value, '导入素材参数无效')
-  assertAllowedKeys(input, ['workspacePath', 'projectId', 'sourcePath'], '导入素材参数包含未知字段')
+  assertAllowedKeys(
+    input,
+    ['workspacePath', 'projectId', 'sourcePath', 'storage'],
+    '导入素材参数包含未知字段',
+  )
+  if (input.storage !== undefined && input.storage !== 'auto' && input.storage !== 'archive')
+    throw new Error('素材存储方式无效')
   return {
+    ...(input.storage ? { storage: input.storage } : {}),
     workspacePath: parseMediaWorkspacePath(input.workspacePath),
     projectId: parseMediaProjectId(input.projectId),
     sourcePath: requireString(input.sourcePath, '素材路径无效', 4096),
@@ -179,6 +193,8 @@ export function parseMediaProject(value: unknown): MediaProject {
       'title',
       'source',
       'brief',
+      'video',
+      'versions',
       'scenes',
       'narration',
       'assets',
@@ -210,6 +226,25 @@ export function parseMediaProject(value: unknown): MediaProject {
   }
   const assets = input.assets === undefined ? [] : parseAssets(input.assets)
   const assetIds = new Set(assets.map((asset) => asset.id))
+  const video = input.video === undefined ? undefined : videoSettingsSchema.parse(input.video)
+  const versions = input.versions
+  if (versions !== undefined && (!video || !Array.isArray(versions) || versions.length > 20))
+    throw new Error('工程版本无效')
+  const history = Array.isArray(versions)
+    ? versions.map((raw) => {
+        const version = requireRecord(raw, '剪辑版本无效')
+        assertAllowedKeys(version, ['label', 'scenes'], '剪辑版本包含未知字段')
+        if (!Array.isArray(version.scenes) || !version.scenes.length || version.scenes.length > 100)
+          throw new Error('版本镜头数量无效')
+        const scenes = version.scenes.map(parseScene)
+        if (
+          scenes.some((s, i) => s.order !== i || (s.assetId && !assetIds.has(s.assetId))) ||
+          new Set(scenes.map((s) => s.id)).size !== scenes.length
+        )
+          throw new Error('版本镜头引用无效')
+        return { label: requireString(version.label, '版本名称无效', 300), scenes }
+      })
+    : undefined
   const scenes = input.scenes.map(parseScene)
   const sceneIds = new Set(scenes.map((scene) => scene.id))
   if (sceneIds.size !== scenes.length) throw new Error('工程场景 ID 重复')
@@ -233,7 +268,11 @@ export function parseMediaProject(value: unknown): MediaProject {
     brief: {
       platform: parsePlatform(brief.platform),
       aspectRatio: parseAspectRatio(brief.aspectRatio),
-      targetDurationSeconds: parseDuration(brief.targetDurationSeconds, 10, 180),
+      targetDurationSeconds: parseDuration(
+        brief.targetDurationSeconds,
+        video ? 0.1 : 10,
+        video ? 86400 : 180,
+      ),
       brand: {
         primaryColor,
         callToAction:
@@ -241,6 +280,7 @@ export function parseMediaProject(value: unknown): MediaProject {
       },
     },
     scenes,
+    ...(video ? { video, versions: history ?? [] } : {}),
     ...(input.narration === undefined
       ? {}
       : { narration: narrationScriptSchema.parse(input.narration) }),
@@ -258,6 +298,7 @@ function parseScene(value: unknown): MediaProjectScene {
     [
       'id',
       'order',
+      'clip',
       'durationSeconds',
       'narration',
       'subtitle',
@@ -285,7 +326,12 @@ function parseScene(value: unknown): MediaProjectScene {
   return {
     id: parseMediaProjectId(scene.id),
     order: parseNonNegativeInteger(scene.order, '场景顺序无效'),
-    durationSeconds: parseDuration(scene.durationSeconds, 1, 60),
+    ...(scene.clip === undefined ? {} : { clip: clipSchema.parse(scene.clip) }),
+    durationSeconds: parseDuration(
+      scene.durationSeconds,
+      scene.clip ? 0.1 : 1,
+      scene.clip ? 86400 : 60,
+    ),
     narration: optionalString(scene.narration, 4000),
     subtitle: optionalString(scene.subtitle, 1000),
     visualDescription: optionalString(scene.visualDescription, 4000),
@@ -318,6 +364,7 @@ export function parseMediaProjectAsset(value: unknown, index = 0): MediaProjectA
       'id',
       'kind',
       'source',
+      'storage',
       'fileName',
       'path',
       'mimeType',
@@ -339,6 +386,8 @@ export function parseMediaProjectAsset(value: unknown, index = 0): MediaProjectA
   ) {
     throw new Error('工程素材来源无效')
   }
+  if (asset.storage !== undefined && asset.storage !== 'reference' && asset.storage !== 'archived')
+    throw new Error('素材存储方式无效')
   const kind: MediaProjectAsset['kind'] = asset.kind
   const source: MediaProjectAsset['source'] = asset.source
   const sha256 = requireString(asset.sha256, '工程素材哈希无效', 64)
@@ -363,6 +412,7 @@ export function parseMediaProjectAsset(value: unknown, index = 0): MediaProjectA
   )
   return {
     id: parseMediaProjectId(asset.id),
+    ...(asset.storage ? { storage: asset.storage } : {}),
     kind,
     source,
     fileName: requireString(asset.fileName, '工程素材文件名无效', 255),

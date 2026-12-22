@@ -331,6 +331,16 @@ export interface Tab {
   /** 宣发视频工程 Tab 只持有主进程工程引用。 */
   mediaProject?: {
     projectId: string
+    draft?: {
+      mode: 'home' | 'footage' | 'outline'
+      title: string
+      parent: string
+      video: string
+      materials: string[]
+      outline: string
+      platforms: import('@shared/media-production/media-project-types').MediaProjectPlatform[]
+      mutedCopy: boolean
+    }
   }
 }
 

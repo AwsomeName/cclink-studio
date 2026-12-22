@@ -1,3 +1,5 @@
+import { footageDuration, initialShots, reserveVideoFolder } from './video-start'
+import { videoFolderName } from '../../shared/media-production/video-creation'
 import { randomUUID } from 'node:crypto'
 import {
   copyFile,
@@ -6,6 +8,7 @@ import {
   readdir,
   realpath,
   rename,
+  rm,
   stat,
   writeFile,
 } from 'node:fs/promises'
@@ -17,6 +20,7 @@ import {
 import type {
   CreateMediaProjectInput,
   MediaProject,
+  MediaProjectAsset,
   MoveMediaProjectInput,
   MediaProjectErrorCode,
   MediaProjectFailure,
@@ -72,6 +76,7 @@ export class MediaProjectService {
     private readonly now: () => number = Date.now,
     mediaAssetService?: MediaAssetService,
     readonly locator: MediaProjectLocator = mediaAssetService?.locator ?? new MediaProjectLocator(),
+    private readonly studioExecutable?: string,
   ) {
     this.mediaAssetService =
       mediaAssetService ?? new MediaAssetService(workspaceStateService, now, locator)
@@ -133,7 +138,15 @@ export class MediaProjectService {
           project.updatedAt = this.now()
           await this.writeProject(workspace, project)
         }
-        return { success: true, project, location: await this.locationOf(workspace, projectId) }
+        const missingAssetIds = project.video
+          ? await this.mediaAssetService.missingAssets(workspace, project)
+          : undefined
+        return {
+          success: true,
+          project,
+          missingAssetIds,
+          location: await this.locationOf(workspace, projectId),
+        }
       } catch (error) {
         return { success: false, error: toFailure(error) }
       }
@@ -142,46 +155,104 @@ export class MediaProjectService {
 
   async create(input: CreateMediaProjectInput): Promise<MediaProjectOperationResult> {
     return this.enqueue(async () => {
+      let reserved: string | undefined
       try {
         const workspacePath = await this.resolveWorkspace(input.workspacePath, true)
-        const sourcePath = await this.resolveSource(workspacePath, input.sourcePath)
-        const sourceStat = await stat(sourcePath)
-        if (!sourceStat.isFile() || sourceStat.size > MAX_SOURCE_BYTES) {
-          throw new MediaProjectServiceError(
-            'MEDIA_PROJECT_SOURCE_UNAVAILABLE',
-            '稿件不是可读取的 Markdown 文件，或文件超过 1 MB',
-            '选择当前工作空间中较小的 Markdown 稿件后重试',
+        const id = randomUUID()
+        const assets: MediaProjectAsset[] = []
+        let sourcePath: string,
+          snapshot: string,
+          title: string,
+          location: MediaProjectLocation,
+          scenes: MediaProjectScene[],
+          brief: MediaProject['brief']
+        let video: MediaProject['video']
+        const brand = { primaryColor: '#5B8CFF', callToAction: '' }
+        if ('start' in input) {
+          const start = input.start
+          const duration =
+            start.kind === 'footage' ? await footageDuration(start.path, this.studioExecutable) : 0
+          title = input.title
+          location = await reserveVideoFolder(workspacePath, input)
+          reserved = location.directory
+          const sources =
+            start.kind === 'footage' ? [start.path, ...input.materials] : input.materials
+          for (const path of new Set(sources)) {
+            const result = await this.mediaAssetService.importAsset(
+              { workspacePath, projectId: id, sourcePath: path, storage: 'auto' },
+              location,
+            )
+            if (!result.success)
+              throw new MediaProjectServiceError(result.error.code, result.error.message)
+            if (!assets.some((item) => item.path === result.asset.path)) assets.push(result.asset)
+          }
+          const original = start.kind === 'footage' ? assets[0] : undefined
+          scenes = initialShots(input, duration, original?.id)
+          video = {
+            kind: start.kind,
+            ...(original ? { sourceSeconds: duration } : {}),
+            platforms: input.platforms,
+            mutedCopy: input.mutedCopy,
+            selectedScene: 0,
+            stage: original ? 'edit' : 'storyboard',
+          }
+          sourcePath =
+            original?.path ?? join(await realpath(location.directory), 'script', 'narration.md')
+          snapshot = start.kind === 'outline' ? start.sections.join('\n\n') : title
+          const platform = input.platforms[0]
+          brief = {
+            platform,
+            aspectRatio: platform === 'bilibili' || platform === 'web' ? '16:9' : '9:16',
+            targetDurationSeconds: scenes.reduce((total, s) => total + s.durationSeconds, 0),
+            brand,
+          }
+        } else {
+          sourcePath = await this.resolveSource(workspacePath, input.sourcePath)
+          const sourceStat = await stat(sourcePath)
+          if (!sourceStat.isFile() || sourceStat.size > MAX_SOURCE_BYTES) {
+            throw new MediaProjectServiceError(
+              'MEDIA_PROJECT_SOURCE_UNAVAILABLE',
+              '稿件不是可读取的 Markdown 文件，或文件超过 1 MB',
+              '选择当前工作空间中较小的 Markdown 稿件后重试',
+            )
+          }
+          snapshot = await readFile(sourcePath, 'utf-8')
+          if (!snapshot.trim()) {
+            throw new MediaProjectServiceError(
+              'MEDIA_PROJECT_SOURCE_UNAVAILABLE',
+              '稿件内容为空',
+              '先补充稿件内容后再创建宣发视频',
+            )
+          }
+          title = extractTitle(snapshot, sourcePath)
+          location = visibleLocation(
+            await this.chooseFolder(workspacePath, input.folder, sourcePath, title),
           )
-        }
-        const snapshot = await readFile(sourcePath, 'utf-8')
-        if (!snapshot.trim()) {
-          throw new MediaProjectServiceError(
-            'MEDIA_PROJECT_SOURCE_UNAVAILABLE',
-            '稿件内容为空',
-            '先补充稿件内容后再创建宣发视频',
-          )
+          scenes = createStoryboard(snapshot, title, input.targetDurationSeconds)
+          brief = {
+            platform: input.platform,
+            aspectRatio: input.aspectRatio,
+            targetDurationSeconds: input.targetDurationSeconds,
+            brand,
+          }
         }
         const timestamp = this.now()
-        const title = extractTitle(snapshot, sourcePath)
-        const location = visibleLocation(
-          await this.chooseFolder(workspacePath, input.folder, sourcePath, title),
-        )
-        const project: MediaProject = {
+        const project = parseMediaProject({
           schemaVersion: 1,
-          id: randomUUID(),
+          id,
           workspaceRef: { kind: 'local', path: workspacePath },
           revision: 1,
           title,
           source: { path: sourcePath, snapshot },
-          brief: {
-            platform: input.platform,
-            aspectRatio: input.aspectRatio,
-            targetDurationSeconds: input.targetDurationSeconds,
-            brand: { primaryColor: '#5B8CFF', callToAction: '' },
-          },
-          scenes: createStoryboard(snapshot, title, input.targetDurationSeconds),
-          narration: initialNarration([{ id: randomUUID(), text: '' }]),
-          assets: [],
+          brief,
+          scenes,
+          video,
+          narration: initialNarration(
+            video
+              ? scenes.map((s) => ({ id: s.id, text: s.narration }))
+              : [{ id: randomUUID(), text: '' }],
+          ),
+          assets,
           renderSettings: {
             logoAssetId: null,
             musicAssetId: null,
@@ -190,9 +261,10 @@ export class MediaProjectService {
           },
           createdAt: timestamp,
           updatedAt: timestamp,
-        }
+        })
         await mkdir(join(location.directory, VIDEO_OUTPUT_FOLDER), { recursive: true })
         const warnings = await this.writeProject(workspacePath, project, location)
+        reserved = undefined
         this.notifyChanged(workspacePath)
         return {
           success: true,
@@ -201,6 +273,17 @@ export class MediaProjectService {
           location: locationInfo(workspacePath, location),
         }
       } catch (error) {
+        // Only the exclusively reserved folder of this failed create can be rolled back.
+        if (reserved) await rm(reserved, { recursive: true, force: true }).catch(() => undefined)
+        if (
+          'start' in input &&
+          error instanceof Error &&
+          !(error instanceof MediaProjectServiceError)
+        )
+          return {
+            success: false,
+            error: { code: 'MEDIA_PROJECT_INVALID', message: error.message },
+          }
         return { success: false, error: toFailure(error) }
       }
     })
@@ -292,7 +375,15 @@ export class MediaProjectService {
         const previousNarration =
           current.narration ??
           initialNarration(current.scenes.map((s) => ({ id: s.id, text: s.narration })))
-        const incomingNarration = input.project.narration ?? previousNarration
+        const incomingNarration = current.video
+          ? {
+              ...previousNarration,
+              segments: input.project.scenes.map((scene) => ({
+                id: scene.id,
+                text: scene.narration,
+              })),
+            }
+          : (input.project.narration ?? previousNarration)
         if (
           incomingNarration.appliedProposalId !== previousNarration.appliedProposalId &&
           incomingNarration.appliedProposalId !== null
@@ -324,13 +415,59 @@ export class MediaProjectService {
           updatedAt: this.now(),
           scenes: input.project.scenes.map((scene, order) => ({ ...scene, order })),
         })
-        await this.mediaAssetService.validateProjectAssets(workspacePath, project)
+        if (current.video) {
+          if (!project.video || project.video.kind !== current.video.kind)
+            throw new MediaProjectServiceError('MEDIA_PROJECT_INVALID', '不能变更工程来源')
+          const original = current.assets?.find((a) => a.path === current.source.path)
+          const replacement = original && project.assets?.find((a) => a.id === original.id)
+          if (original && (!replacement || replacement.sha256 !== original.sha256))
+            throw new MediaProjectServiceError('MEDIA_PROJECT_INVALID', '原片不能被移除或替换')
+          if (replacement) project.source.path = replacement.path
+          const limit = current.video.sourceSeconds
+          if (limit !== undefined) {
+            project.video.sourceSeconds = limit
+            if (
+              project.scenes.some(
+                (s) =>
+                  s.assetId === original?.id &&
+                  (s.clip?.start ?? 0) + s.durationSeconds > limit + 0.001,
+              )
+            )
+              throw new MediaProjectServiceError(
+                'MEDIA_PROJECT_INVALID',
+                '片段超出原片范围，请调整入点或时长',
+              )
+          }
+          project.brief.targetDurationSeconds =
+            Math.round(project.scenes.reduce((total, s) => total + s.durationSeconds, 0) * 10) / 10
+        }
+        if (project.brief.targetDurationSeconds > 86400)
+          throw new MediaProjectServiceError('MEDIA_PROJECT_INVALID', '总时长超出范围')
+        const missingAssetIds = await this.mediaAssetService.missingAssets(workspacePath, project)
+        if (missingAssetIds.length) {
+          const existing = current.video
+            ? await this.mediaAssetService.missingAssets(workspacePath, current)
+            : []
+          if (
+            missingAssetIds.some(
+              (id) =>
+                !existing.includes(id) ||
+                project.assets?.find((a) => a.id === id)?.path !==
+                  current.assets?.find((a) => a.id === id)?.path,
+            )
+          )
+            throw new MediaProjectServiceError(
+              'MEDIA_PROJECT_INVALID',
+              '素材丢失或已被替换，请重新关联',
+            )
+        }
         const warnings = await this.writeProject(workspacePath, project)
         this.notifyChanged(workspacePath)
         return {
           success: true,
           project,
           warnings,
+          missingAssetIds,
           location: await this.locationOf(workspacePath, project.id),
         }
       } catch (error) {
@@ -586,7 +723,7 @@ export class MediaProjectService {
     }
     const sourceDir = await realpath(dirname(sourcePath)).catch(() => workspaceReal)
     const base = inside(sourceDir) || sourceDir === workspaceReal ? sourceDir : workspaceReal
-    const name = safeFolderName(title)
+    const name = videoFolderName(title)
     for (let index = 1; index < 100; index++) {
       const target = join(base, '视频', index === 1 ? name : `${name} ${index}`)
       if (await isFree(target)) return join(workspace, relative(workspaceReal, target))
@@ -655,18 +792,6 @@ export class MediaProjectService {
 
 function toPosix(path: string): string {
   return path.split(sep).join('/')
-}
-
-/** A folder name from the title: no separators, control characters or leading dots. */
-function safeFolderName(title: string): string {
-  const name = title
-    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/^\.+/, '')
-    .slice(0, 60)
-    .trim()
-  return name || '未命名视频'
 }
 
 function toSummary(project: MediaProject): MediaProjectSummary {

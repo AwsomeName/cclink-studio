@@ -1,3 +1,4 @@
+import { VideoEditor } from './VideoEditor'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MediaAspectRatio, MediaProject } from '@shared/media-production/media-project-types'
 import {
@@ -38,6 +39,7 @@ export function VideoCreationWorkspace({
   const projectId = tab.mediaProject?.projectId
   const [directory, setDirectory] = useState<string | null>(null)
   const [draft, setDraft] = useState<ReturnType<typeof withNarration> | null>(null)
+  const [missing, setMissing] = useState<string[]>([])
   const [stage, setStage] = useState(0)
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -87,6 +89,7 @@ export function VideoCreationWorkspace({
         if (cancelled) return
         if (result.success) {
           accept(result.project)
+          setMissing(result.missingAssetIds ?? [])
           setDirectory(result.location?.directory ?? null)
         } else setError(result.error.message)
       })
@@ -99,6 +102,32 @@ export function VideoCreationWorkspace({
     }
   }, [workspacePath, projectId, accept])
 
+  useEffect(() => {
+    if (!draft?.video || !workspacePath || !projectId) return
+    let disposed = false
+    const reload = async () => {
+      if (dirty || lock.current) return
+      const result = await window.cclinkStudio.mediaProjects
+        .get(workspacePath, projectId)
+        .catch(() => null)
+      if (disposed || lock.current || dirty) return
+      if (!result?.success) {
+        setError(result?.error.message ?? '无法刷新工程，请检查项目目录')
+        return
+      }
+      setMissing(result.missingAssetIds ?? [])
+      if (result.project.revision > (saved.current?.revision ?? 0)) accept(result.project)
+    }
+    const off = window.cclinkStudio.mediaProjects.onChanged((path) => {
+      if (path === workspacePath) void reload()
+    })
+    window.addEventListener('focus', reload)
+    return () => {
+      disposed = true
+      off()
+      window.removeEventListener('focus', reload)
+    }
+  }, [workspacePath, projectId, dirty, draft?.video, accept])
   const running = draft?.narration.generation?.status === 'running'
   useEffect(() => {
     if (!running || busy || !workspacePath || !projectId) return
@@ -149,6 +178,7 @@ export function VideoCreationWorkspace({
       })
       if (!result.success) throw new Error(result.error.message)
       accept(result.project)
+      setMissing(result.missingAssetIds ?? [])
       setProjectionWarning(result.warnings?.join('；') || null)
       return result.project
     },
@@ -162,7 +192,7 @@ export function VideoCreationWorkspace({
     try {
       await persist()
       setError(null)
-      setNotice('口播已保存，关闭重开可继续编辑。')
+      setNotice(current.current?.video ? '已保存' : '口播已保存，关闭重开可继续编辑。')
       return true
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '保存失败，当前编辑仍保留')
@@ -232,6 +262,23 @@ export function VideoCreationWorkspace({
   }
 
   if (!draft) return <div className="media-production-state">{error ?? '正在打开视频创作…'}</div>
+  if (draft.video && directory)
+    return (
+      <VideoEditor
+        project={draft}
+        directory={directory}
+        missing={missing}
+        dirty={dirty}
+        busy={busy}
+        error={error ?? projectionWarning}
+        save={save}
+        update={(next, commit = true) => {
+          if (lock.current) return
+          mutate((prev) => ({ ...prev, ...next, narration: prev.narration }))
+          if (commit) void save()
+        }}
+      />
+    )
   const script = draft.narration
   const disabled = busy || running
   const characters = script.segments.reduce((sum, s) => sum + s.text.replace(/\s/g, '').length, 0)

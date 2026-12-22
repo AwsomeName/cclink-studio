@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -45,6 +46,107 @@ function services() {
 }
 
 describe('video_update_storyboard', () => {
+  it.runIf(Boolean(process.env.CCLINK_MEDIA_FFMPEG_SMOKE))(
+    'cuts multiple source ranges without changing the recording or earlier version',
+    async () => {
+      const { projects, module } = services()
+      const path = join(workspace, '录屏.mp4')
+      execFileSync(process.env.CCLINK_MEDIA_FFMPEG_SMOKE!, [
+        '-loglevel',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=blue:size=240x120:rate=30:duration=5',
+        '-c:v',
+        'libx264',
+        path,
+      ])
+      const result = await projects.create({
+        workspacePath: workspace,
+        title: '剪辑',
+        parent: '视频',
+        materials: [],
+        mutedCopy: false,
+        platforms: ['bilibili'],
+        start: { kind: 'footage', path },
+      })
+      if (!result.success) throw new Error(result.error.message)
+      const original = result.project
+      const revise = (ranges: unknown[]) =>
+        module.execute(
+          'video_update_storyboard',
+          {
+            projectDir: '视频/剪辑',
+            brief: '剪去等待',
+            scenes: [{ sceneId: original.scenes[0].id, ranges }],
+          },
+          { trustedWorkspace: { kind: 'local', rootPath: workspace, workspaceKey: 'w' } },
+        )
+      await expect(revise([{ start: 0, end: 6 }])).rejects.toThrow('超出原片')
+      await expect(
+        revise([
+          { start: 0, end: 1 },
+          { start: 3, end: 5, subtitle: '操作结果' },
+        ]),
+      ).resolves.toMatchObject({ totalSeconds: 3 })
+      const read = await projects.get(workspace, original.id)
+      if (!read.success) throw new Error(read.error.message)
+      expect(read.project.scenes).toMatchObject([
+        { durationSeconds: 1, clip: { start: 0 } },
+        { durationSeconds: 2, clip: { start: 3 }, subtitle: '操作结果' },
+      ])
+      expect(read.project.versions?.[0].scenes).toEqual(original.scenes)
+      expect(read.project.assets?.[0].path).toEqual(path)
+    },
+  )
+  it('keeps earlier edits and respects the clip lock in video creation', async () => {
+    const { projects, module } = services()
+    const created = await projects.create({
+      workspacePath: workspace,
+      parent: '视频',
+      title: '示范',
+      start: { kind: 'outline', sections: ['准备', '复核'] },
+      platforms: ['bilibili'],
+      mutedCopy: true,
+      materials: [],
+    })
+    if (!created.success) throw new Error(created.error.message)
+    const id = created.project.id
+    const update = () =>
+      module.execute(
+        'video_update_storyboard',
+        {
+          projectDir: '视频/示范',
+          brief: '调整第一段',
+          scenes: [
+            {
+              sceneId: created.project.scenes[0].id,
+              durationSeconds: 2,
+              startSeconds: 1,
+              subtitle: '已修改',
+            },
+          ],
+        },
+        { trustedWorkspace: { kind: 'local', rootPath: workspace, workspaceKey: 'w' } },
+      )
+    await update()
+    const current = await projects.get(workspace, id)
+    if (!current.success) throw new Error(current.error.message)
+    expect(current.project.scenes[0].clip?.start).toBe(1)
+    expect(current.project.versions?.[0].scenes[0].subtitle).toBe('准备')
+    current.project.scenes[0].clip!.locked = true
+    expect(
+      (
+        await projects.save({
+          workspacePath: workspace,
+          project: current.project,
+          expectedRevision: 2,
+        })
+      ).success,
+    ).toBe(true)
+    await expect(update()).rejects.toThrow('锁定')
+  })
   it('edits scenes through the project service and copies assets into 素材/', async () => {
     const { projects, module } = services()
     const created = await projects.create({

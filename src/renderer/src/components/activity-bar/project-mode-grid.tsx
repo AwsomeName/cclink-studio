@@ -37,6 +37,7 @@ export function useWorkCapabilities(
       active: active === panel,
       legacy: mode !== 'board-check',
       recommended:
+        mode === 'ai-video' ||
         mode === 'writing' ||
         (workspaceType === 'electronics' && (mode === 'part-edit' || mode === 'board-check')) ||
         (workspaceType === 'company' && mode === 'publishing'),

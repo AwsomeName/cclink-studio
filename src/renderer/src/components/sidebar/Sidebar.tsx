@@ -169,6 +169,34 @@ export function Sidebar(): React.ReactElement {
   // 工作模式 entries (docs/design/work-entry-2026-12-03/agy-plan.md): this 做法's work on top, the
   // library its existing service owns below. Remote projects keep the plain tool view.
   const workMode = activeWorkspaceRef.kind === 'local' ? workModeForPanel(activePanel) : null
+  if (
+    workMode?.panel === 'video-creation' &&
+    activeWorkspaceRef.kind === 'local' &&
+    workspacePath
+  ) {
+    return (
+      <div
+        className="sidebar video-sidebar"
+        style={{ width: sidebarWidth, minWidth: sidebarWidth }}
+      >
+        <PromotionalVideoSidebar
+          key={workspacePath}
+          workspacePath={workspacePath}
+          workspaceRef={activeWorkspaceRef}
+        />
+        <details className="video-short-work">
+          <summary>视频短工作</summary>
+          <div style={{ height: 260 }}>
+            <ShortWorkSidebar
+              workspaceRef={activeWorkspaceRef}
+              mode={workMode.mode}
+              label={workMode.label}
+            />
+          </div>
+        </details>
+      </div>
+    )
+  }
   if (workMode)
     return (
       <div

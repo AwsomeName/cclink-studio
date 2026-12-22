@@ -1,3 +1,4 @@
+import { openVideo } from '../../media-production/video-navigation'
 import { suggestWorkFor } from '../../work-task/work-modes'
 import type { AgentMountedResource } from '../../../types'
 import { useAgentStore } from '../../../stores/agent-store'
@@ -314,13 +315,7 @@ export function createFileContextCommands(): Command[] {
         const projectId = await readVideoProjectId(target.path)
         const workspacePath = target.workspaceKey
         if (!projectId || !workspacePath) throw new Error('这个文件夹不是视频工程')
-        useTabStore.getState().openTab({
-          type: 'media-production',
-          title: target.name,
-          icon: '🎬',
-          workspaceRef: { kind: 'local', path: workspacePath },
-          mediaProject: { projectId },
-        })
+        openVideo(workspacePath, { id: projectId, title: target.name })
       },
     },
     {

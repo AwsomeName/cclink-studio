@@ -1,3 +1,4 @@
+import { openVideo } from '../../features/media-production/video-navigation'
 import { ProjectSyncButton } from '../../features/project-sync/ProjectSyncButton'
 import { runProjectCommand, useTerminalReason } from '../../features/workspace-open/project-tools'
 import { useProjectTools } from '../../features/project-sync/use-project-tools'
@@ -235,6 +236,17 @@ function ProjectActivities(): React.ReactElement {
   }, [activeRef])
 
   const handleClick = (id: ActivityPanel, fromMenu = false): void => {
+    if (id === 'video-creation' && activeRef.kind === 'local') {
+      if (agentPanelMode !== 'right') setAgentPanelMode('right', 'user')
+      if (
+        activeTab?.type === 'media-production' &&
+        activeTab.workspaceRef?.kind === 'local' &&
+        activeTab.workspaceRef.path === activeRef.path
+      )
+        useUIStore.getState().showPanel(id)
+      else openVideo(activeRef.path)
+      return
+    }
     if (fromMenu && id === activePanel && sidebarVisible && id !== 'workspace-home') return
     if (id === 'browser') {
       void toggleBrowserPanel()

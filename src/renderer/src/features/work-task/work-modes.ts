@@ -37,7 +37,7 @@ export const WORK_MODE_ENTRIES: readonly WorkModeEntry[] = [
     panel: 'video-creation',
     mode: 'ai-video',
     label: '视频创作',
-    hint: '视频创作：改分镜、渲染，逐段对比改前改后',
+    hint: '从录屏或大纲开始，剪辑并导出视频',
     library: '全部视频项目',
   },
   {

@@ -1,4 +1,14 @@
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import {
+  symlink,
+  rename,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -298,6 +308,97 @@ describe('MediaProjectService · 工程在项目目录里（W5a）', () => {
     expect(
       await createService().moveToWorkspace({ workspacePath, projectId: created.project.id }),
     ).toMatchObject({ success: false, error: { message: '这个工程已经在项目目录里' } })
+  })
+})
+
+describe('视频创作 · 从空白大纲或素材开始', () => {
+  const create = () => ({
+    workspacePath,
+    title: '讲解',
+    parent: '宣发/视频',
+    platforms: ['bilibili' as const, 'douyin' as const],
+    mutedCopy: true,
+    materials: [] as string[],
+    start: { kind: 'outline' as const, sections: ['第一段', '第二段'] },
+  })
+  it('keeps project references and archived copies portable and recovers a missing original', async () => {
+    const service = createService()
+    const inside = join(workspacePath, '录屏.mp4'),
+      outside = join(tempDirectory, '配乐.wav')
+    await writeFile(inside, 'original')
+    await writeFile(outside, 'music')
+    const result = await service.create({ ...create(), materials: [inside, outside, outside] })
+    if (!result.success) throw new Error(result.error.message)
+    const dir = result.location!.directory
+    const json = await readFile(join(dir, 'video-project.json'), 'utf8')
+    expect(json).not.toContain(tempDirectory)
+    const data = JSON.parse(json)
+    expect(data.assets).toMatchObject([
+      { path: '录屏.mp4', storage: 'reference' },
+      { storage: 'archived' },
+    ])
+    expect(await readFile(join(workspacePath, data.assets[1].path), 'utf8')).toBe('music')
+    expect((await readdir(join(dir, '素材'))).length).toBe(2)
+    const p = result.project
+    const [source, music] = p.assets!
+    const moved = inside + '.mp4'
+    await rename(inside, moved)
+    const other = createService()
+    const loaded = await other.get(workspacePath, p.id)
+    expect(loaded).toMatchObject({ success: true, missingAssetIds: [source.id] })
+    const selected = await new MediaAssetService(createWorkspaceStateService()).importAsset({
+      workspacePath,
+      projectId: p.id,
+      sourcePath: moved,
+      storage: 'auto',
+    })
+    if (!selected.success) throw new Error(selected.error.message)
+    const saved = await other.save({
+      workspacePath,
+      project: { ...p, assets: [{ ...selected.asset, id: source.id }, music] },
+      expectedRevision: p.revision,
+    })
+    expect(saved).toMatchObject({ success: true, missingAssetIds: [] })
+    expect(await service.get(workspacePath, p.id)).toMatchObject({
+      success: true,
+      missingAssetIds: [],
+      project: { revision: 2 },
+    })
+  })
+  it('reserves distinct folders, rejects nested projects and skipped, absolute and linked parents', async () => {
+    const service = createService()
+    const first = await service.create(create())
+    expect(first).toMatchObject({
+      success: true,
+      location: { relativeDirectory: '宣发/视频/讲解' },
+    })
+    expect(await service.create(create())).toMatchObject({
+      success: true,
+      location: { relativeDirectory: '宣发/视频/讲解-2' },
+    })
+    await symlink(tempDirectory, join(workspacePath, 'link'), 'dir')
+    for (const parent of [
+      '宣发/视频/讲解/子目录',
+      '/Users/me/Desktop',
+      '../foo',
+      'link/missing',
+      'out',
+      'node_modules',
+      'a/.b',
+      '~/Desktop',
+    ]) {
+      expect(await service.create({ ...create(), parent })).toMatchObject({ success: false })
+    }
+    expect((await service.list(workspacePath)).projects).toHaveLength(2)
+  })
+  it('rolls back only its own failed creation', async () => {
+    const service = createService()
+    const initial = await service.create(create())
+    expect(initial.success).toBe(true)
+    expect(await service.create({ ...create(), materials: [sourcePath] })).toMatchObject({
+      success: false,
+    })
+    expect(await readdir(join(workspacePath, '宣发/视频'))).toEqual(['讲解'])
   })
 })
 

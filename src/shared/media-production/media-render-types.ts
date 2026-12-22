@@ -22,6 +22,7 @@ export interface CreateMediaRenderTaskInput {
   projectId: string
   projectRevision: number
   outputPath: string
+  aspectRatio?: '16:9' | '9:16'
 }
 
 export interface MediaRenderTask {
@@ -33,6 +34,7 @@ export interface MediaRenderTask {
   step: MediaRenderStep
   progress: number
   outputPath: string
+  aspectRatio?: '16:9' | '9:16'
   subtitlePath?: string
   sourcesPath?: string
   errorMessage?: string

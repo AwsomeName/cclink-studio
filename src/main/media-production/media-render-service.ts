@@ -1,3 +1,4 @@
+import { videoAspects } from '../../shared/media-production/video-creation'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
@@ -91,6 +92,14 @@ export class MediaRenderService {
     if (projectResult.project.revision !== input.projectRevision) {
       return failure('MEDIA_PROJECT_REVISION_CONFLICT', '工程已更新，请保存并基于最新版本重新导出')
     }
+    if (projectResult.missingAssetIds?.length)
+      return failure('MEDIA_PROJECT_RENDER_FAILED', '请先重新关联缺失的素材')
+    const settings = projectResult.project.video
+    if (
+      input.aspectRatio &&
+      (!settings || !videoAspects(settings.platforms).includes(input.aspectRatio))
+    )
+      return failure('MEDIA_PROJECT_RENDER_FAILED', '所选发布平台不包含此画幅')
     const validationError = await validateProjectForRender(projectResult.project)
     if (validationError) return failure('MEDIA_PROJECT_RENDER_FAILED', validationError)
 
@@ -104,6 +113,7 @@ export class MediaRenderService {
       step: 'validating',
       progress: 0,
       outputPath: input.outputPath,
+      ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
       createdAt: now,
       updatedAt: now,
     }
@@ -166,6 +176,7 @@ export class MediaRenderService {
         projectId: task.projectId,
         projectRevision: project.project.revision,
         outputPath: task.outputPath,
+        ...(task.aspectRatio ? { aspectRatio: task.aspectRatio } : {}),
       })
     }
     return failure('MEDIA_PROJECT_NOT_FOUND', '待重试的成片任务不存在')
@@ -201,7 +212,7 @@ export class MediaRenderService {
     const renderDirectory = await this.renderDirectory(task.workspacePath, task.projectId, task.id)
     await mkdir(renderDirectory, { recursive: true })
     await mkdir(dirname(task.outputPath), { recursive: true })
-    const dimensions = dimensionsFor(project.brief.aspectRatio)
+    const dimensions = dimensionsFor(task.aspectRatio ?? project.brief.aspectRatio)
     const visualAssets = new Map((project.assets ?? []).map((asset) => [asset.id, asset]))
     let currentTask = await this.setProgress(task, 'preparing', 4)
     const clips: string[] = []
@@ -216,16 +227,22 @@ export class MediaRenderService {
         scene.durationSeconds,
         project.renderSettings?.transition ?? 'cut',
         asset.kind === 'image',
+        scene.clip?.focus,
       )
       const args =
         asset.kind === 'image'
           ? ['-y', '-loop', '1', '-framerate', '30', '-i', asset.path, '-t', duration]
-          : ['-y', '-stream_loop', '-1', '-i', asset.path, '-t', duration]
+          : scene.clip
+            ? ['-y', '-ss', String(scene.clip.start), '-i', asset.path, '-t', duration]
+            : ['-y', '-stream_loop', '-1', '-i', asset.path, '-t', duration]
       await this.dependencies.run(executable, [
         ...args,
         '-vf',
         videoFilter,
-        '-an',
+        ...(project.video?.kind === 'footage' &&
+        project.scenes.every((s) => s.assetId === project.scenes[0].assetId)
+          ? ['-map', '0:v:0', '-map', '0:a:0?', '-c:a', 'aac']
+          : ['-an']),
         '-c:v',
         'libx264',
         '-preset',
@@ -280,6 +297,46 @@ export class MediaRenderService {
       buildCompositeArgs(project, concatenated, companion.subtitle, temporaryOutput),
     )
     currentTask = await this.setProgress(currentTask, 'exporting', 96)
+    if (project.video) {
+      const prefix = task.outputPath.slice(0, -4)
+      if (project.video.mutedCopy)
+        await this.dependencies.run(executable, [
+          '-y',
+          '-i',
+          temporaryOutput,
+          '-map',
+          '0:v:0',
+          '-c:v',
+          'copy',
+          '-an',
+          '-movflags',
+          '+faststart',
+          prefix + '-无声.mp4',
+        ])
+      const duration = project.scenes.reduce((t, s) => t + s.durationSeconds, 0)
+      await this.dependencies.run(executable, [
+        '-y',
+        '-ss',
+        String(Math.min(project.video.coverAt ?? 0, Math.max(0, duration - 0.1))),
+        '-i',
+        temporaryOutput,
+        '-frames:v',
+        '1',
+        '-q:v',
+        '2',
+        prefix + '-封面.jpg',
+      ])
+      await access(prefix + '-封面.jpg')
+      await writeFile(
+        prefix + '-配文.md',
+        [
+          '# ' + project.title,
+          '',
+          ...project.scenes.map((s) => s.subtitle || s.narration).filter(Boolean),
+        ].join('\n'),
+        'utf-8',
+      )
+    }
     await rename(temporaryOutput, task.outputPath)
     await this.upsertTask({
       ...currentTask,
@@ -469,8 +526,9 @@ function buildSceneFilter(
   durationSeconds: number,
   transition: 'cut' | 'fade',
   animateImage: boolean,
+  focus = 0.5,
 ): string {
-  const normalized = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}`
+  const normalized = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}:(iw-ow)*${focus}:(ih-oh)/2`
   const motion = animateImage
     ? `zoompan=z='min(zoom+0.0005,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${Math.ceil(durationSeconds * 30)}:s=${width}x${height}:fps=30`
     : 'fps=30'
@@ -515,7 +573,9 @@ function buildCompositeArgs(
     args.push('-i', narration.path)
   }
   const filters = [
-    `[0:v]subtitles='${escapeFilterPath(subtitlePath)}':force_style='FontName=Arial,FontSize=22,Outline=2,Shadow=0,MarginV=48'[captioned]`,
+    project.scenes.some((scene) => scene.subtitle.trim()) || project.brief.brand.callToAction.trim()
+      ? `[0:v]subtitles='${escapeFilterPath(subtitlePath)}':force_style='FontName=Arial,FontSize=22,Outline=2,Shadow=0,MarginV=48'[captioned]`
+      : '[0:v]null[captioned]',
   ]
   let videoOutput = 'captioned'
   if (logoInput !== null) {
@@ -545,7 +605,8 @@ function buildCompositeArgs(
           ? 'narration'
           : 'music'
     args.push('-map', `[${audioOutput}]`)
-  } else args.push('-an')
+  } else if (project.video?.kind === 'footage') args.push('-map', '0:a:0?', '-c:a', 'aac')
+  else args.push('-an')
   args.push(
     '-t',
     String(totalDuration),

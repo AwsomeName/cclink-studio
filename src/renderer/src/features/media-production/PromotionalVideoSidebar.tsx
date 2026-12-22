@@ -7,7 +7,9 @@ import type {
 import type { LocalWorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
 import { useToastStore } from '../../components/common/Toast'
-import { IconChevronDown, IconChevronRight, IconPlus } from '../../components/common/Icons'
+import { IconPlus } from '../../components/common/Icons'
+import { openVideo, NEW_VIDEO, VideoResourceSlot } from './video-navigation'
+import './video-studio.css'
 
 const PLATFORM_LABELS: Record<MediaProjectPlatform, string> = {
   douyin: '抖音',
@@ -19,12 +21,10 @@ const PLATFORM_LABELS: Record<MediaProjectPlatform, string> = {
 
 export function PromotionalVideoSidebar({
   workspacePath,
-  workspaceRef,
 }: {
   workspacePath: string
   workspaceRef: LocalWorkspaceRef
 }): React.ReactElement {
-  const [expanded, setExpanded] = useState(true)
   const [projects, setProjects] = useState<MediaProjectSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [creating, setCreating] = useState(false)
@@ -37,7 +37,6 @@ export function PromotionalVideoSidebar({
   const [moving, setMoving] = useState<string | null>(null)
   const tabs = useTabStore((state) => state.tabs)
   const activeTabId = useTabStore((state) => state.activeTabId)
-  const openTab = useTabStore((state) => state.openTab)
   const showToast = useToastStore((state) => state.show)
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const currentMarkdownPath = useMemo(() => {
@@ -65,19 +64,9 @@ export function PromotionalVideoSidebar({
     })
   }, [refresh, workspacePath])
 
-  const openProject = useCallback(
-    (project: Pick<MediaProjectSummary, 'id' | 'title'>): void => {
-      openTab({
-        type: 'media-production',
-        title: project.title,
-        icon: '🎬',
-        workspaceRef,
-        mediaProject: { projectId: project.id },
-      })
-    },
-    [openTab, workspaceRef],
-  )
-
+  const openProject = (project: Pick<MediaProjectSummary, 'id' | 'title'>) =>
+    openVideo(workspacePath, project)
+  const current = activeTab?.mediaProject?.projectId
   const chooseSource = async (): Promise<string | null> => {
     if (currentMarkdownPath) return currentMarkdownPath
     const selected = await window.cclinkStudio.dialog.showOpenDialog({
@@ -159,129 +148,117 @@ export function PromotionalVideoSidebar({
 
   return (
     <div className="sidebar-section promotional-video-sidebar">
-      <button
-        className={`sidebar-section-header sidebar-section-header-button ${expanded ? 'expanded' : ''}`}
-        type="button"
-        onClick={() => setExpanded((value) => !value)}
-      >
-        {expanded ? <IconChevronDown size={10} /> : <IconChevronRight size={10} />}
-        视频创作
-      </button>
-
-      {expanded && (
-        <>
-          <div className="promotional-video-create-form">
-            <label>
-              发布平台
-              <select
-                value={platform}
-                onChange={(event) => setPlatform(event.target.value as MediaProjectPlatform)}
-              >
-                {Object.entries(PLATFORM_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              画幅
-              <select
-                value={aspectRatio}
-                onChange={(event) => setAspectRatio(event.target.value as MediaAspectRatio)}
-              >
-                <option value="9:16">9:16 竖屏</option>
-                <option value="16:9">16:9 横屏</option>
-                <option value="1:1">1:1 方形</option>
-              </select>
-            </label>
-            <label>
-              时长
-              <select
-                value={targetDurationSeconds}
-                onChange={(event) => setTargetDurationSeconds(Number(event.target.value))}
-              >
-                <option value={30}>30 秒</option>
-                <option value={45}>45 秒</option>
-                <option value={60}>60 秒</option>
-              </select>
-            </label>
-            <label className="promotional-video-folder">
-              保存到
-              <span>
-                <input
-                  aria-label="保存到"
-                  value={folder}
-                  placeholder="稿件旁的 视频/<标题>/"
-                  onChange={(event) => setFolder(event.target.value)}
-                />
-                <button type="button" onClick={() => void chooseFolder()}>
-                  选择…
-                </button>
-              </span>
-            </label>
+      <div className="video-switcher">
+        <select
+          aria-label="切换视频工程"
+          value={current ?? ''}
+          onChange={(e) =>
+            openVideo(
+              workspacePath,
+              projects.find((item) => item.id === e.target.value),
+            )
+          }
+        >
+          <option value="" disabled>
+            选择视频工程
+          </option>
+          <option value={NEW_VIDEO}>新建视频工程 · 草稿</option>
+          {projects.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.title} · {item.location?.relativeDirectory}
+            </option>
+          ))}
+        </select>
+        <button onClick={() => openVideo(workspacePath)}>＋ 新建</button>
+      </div>
+      {loading && !projects.length && <small>正在读取视频工程…</small>}
+      {error && <div className="promotional-video-error">{error}</div>}
+      <VideoResourceSlot root={workspacePath} projects={projects} />
+      {projects
+        .filter((item) => item.location?.legacy)
+        .map((item) => (
+          <div key={item.id} className="promotional-video-legacy">
+            <span>{item.title} · 旧版隐藏工程</span>
+            <button disabled={!!moving} onClick={() => void moveProject(item)}>
+              移到项目目录…
+            </button>
           </div>
-          <button
-            className="project-panel-quick-action promotional-video-create-button"
-            type="button"
-            disabled={creating}
-            onClick={() => void createProject()}
-          >
-            <IconPlus size={14} />
-            {creating
-              ? '创建中…'
-              : currentMarkdownPath
-                ? '从当前 Markdown 创建'
-                : '选择 Markdown 创建'}
-          </button>
-
-          {error && <div className="project-panel-empty promotional-video-error">{error}</div>}
-          {loading ? (
-            <div className="project-panel-empty compact">正在读取视频工程…</div>
-          ) : projects.length === 0 ? (
-            <div className="project-panel-empty compact">还没有宣发视频工程</div>
-          ) : (
-            <div className="promotional-video-project-list">
-              {projects.map((project) => (
-                <div className="promotional-video-project-item" key={project.id}>
-                  <button
-                    className="project-panel-row project-panel-row-compact"
-                    type="button"
-                    title={project.location?.relativeDirectory}
-                    onClick={() => openProject(project)}
-                  >
-                    <span className="promotional-video-project-icon">🎬</span>
-                    <span className="project-panel-row-main">
-                      <span className="project-panel-row-title">{project.title}</span>
-                      <span className="project-panel-row-meta">
-                        {project.aspectRatio} · {project.targetDurationSeconds}s ·{' '}
-                        {project.narrationSegmentCount === undefined
-                          ? `${project.sceneCount} 个旧版场景`
-                          : `${project.narrationSegmentCount} 段口播`}
-                        {project.location && !project.location.legacy
-                          ? ` · ${project.location.relativeDirectory}`
-                          : ''}
-                      </span>
-                    </span>
-                  </button>
-                  {project.location?.legacy && (
-                    <div className="promotional-video-legacy" role="note">
-                      <span>在隐藏目录，不在文件树里，也不进 Git</span>
-                      <button
-                        type="button"
-                        disabled={moving !== null}
-                        onClick={() => void moveProject(project)}
-                      >
-                        {moving === project.id ? '移动中…' : '移到项目目录…'}
-                      </button>
-                    </div>
-                  )}
-                </div>
+        ))}
+      <details className="video-md-entry" open={!!currentMarkdownPath}>
+        <summary>从 Markdown 稿件创建</summary>
+        <div className="promotional-video-create-form">
+          <label>
+            发布平台
+            <select
+              value={platform}
+              onChange={(event) => setPlatform(event.target.value as MediaProjectPlatform)}
+            >
+              {Object.entries(PLATFORM_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
               ))}
-            </div>
-          )}
-        </>
-      )}
+            </select>
+          </label>
+          <label>
+            画幅
+            <select
+              value={aspectRatio}
+              onChange={(event) => setAspectRatio(event.target.value as MediaAspectRatio)}
+            >
+              <option value="9:16">9:16 竖屏</option>
+              <option value="16:9">16:9 横屏</option>
+              <option value="1:1">1:1 方形</option>
+            </select>
+          </label>
+          <label>
+            时长
+            <select
+              value={targetDurationSeconds}
+              onChange={(event) => setTargetDurationSeconds(Number(event.target.value))}
+            >
+              <option value={30}>30 秒</option>
+              <option value={45}>45 秒</option>
+              <option value={60}>60 秒</option>
+            </select>
+          </label>
+          <label className="promotional-video-folder">
+            保存到
+            <span>
+              <input
+                aria-label="保存到"
+                value={folder}
+                placeholder="稿件旁的 视频/<标题>/"
+                onChange={(event) => setFolder(event.target.value)}
+              />
+              <button type="button" onClick={() => void chooseFolder()}>
+                选择…
+              </button>
+            </span>
+          </label>
+        </div>
+        <button
+          className="project-panel-quick-action promotional-video-create-button"
+          type="button"
+          disabled={creating}
+          onClick={() => void createProject()}
+        >
+          <IconPlus size={14} />
+          {creating
+            ? '创建中…'
+            : currentMarkdownPath
+              ? '从当前 Markdown 创建'
+              : '选择 Markdown 创建'}
+        </button>
+      </details>
+      {current !== NEW_VIDEO &&
+        projects
+          .filter((item) => item.id === current)
+          .map((item) => (
+            <small key={item.id} className="promotional-video-project-item">
+              {item.location?.relativeDirectory}
+            </small>
+          ))}
     </div>
   )
 }

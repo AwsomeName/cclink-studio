@@ -1,3 +1,4 @@
+import type { VideoSettings, VideoStart } from './video-creation'
 import type { LocalWorkspaceRef } from '../workspace-ref'
 import type { GenerateNarrationInput, NarrationScript } from './narration-script'
 
@@ -13,6 +14,7 @@ export interface MediaProjectBrand {
 export interface MediaProjectScene {
   id: string
   order: number
+  clip?: { start: number; locked: boolean; focus: number }
   durationSeconds: number
   narration: string
   subtitle: string
@@ -26,6 +28,7 @@ export interface MediaProjectScene {
 export interface MediaProjectAsset {
   id: string
   kind: 'image' | 'video' | 'audio'
+  storage?: 'reference' | 'archived'
   source: 'local-import' | 'search' | 'generated-image' | 'generated-video'
   fileName: string
   path: string
@@ -64,6 +67,8 @@ export interface MediaProject {
     targetDurationSeconds: number
     brand: MediaProjectBrand
   }
+  video?: VideoSettings
+  versions?: { label: string; scenes: MediaProjectScene[] }[]
   scenes: MediaProjectScene[]
   narration?: NarrationScript
   assets?: MediaProjectAsset[]
@@ -91,15 +96,17 @@ export interface MediaProjectSummary {
   location?: MediaProjectLocationInfo
 }
 
-export interface CreateMediaProjectInput {
-  workspacePath: string
-  sourcePath: string
-  platform: MediaProjectPlatform
-  aspectRatio: MediaAspectRatio
-  targetDurationSeconds: number
-  /** Workspace-relative folder for the project; default 稿件旁的 `视频/<标题>`. */
-  folder?: string
-}
+export type CreateMediaProjectInput =
+  | VideoStart
+  | {
+      workspacePath: string
+      sourcePath: string
+      platform: MediaProjectPlatform
+      aspectRatio: MediaAspectRatio
+      targetDurationSeconds: number
+      /** Workspace-relative folder for the project; default 稿件旁的 `视频/<标题>`. */
+      folder?: string
+    }
 
 /** Moves a project made before W5a out of the hidden folder into the project. */
 export interface MoveMediaProjectInput {
@@ -124,6 +131,7 @@ export interface SaveMediaProjectInput {
 }
 
 export interface ImportMediaProjectAssetInput {
+  storage?: 'auto' | 'archive'
   workspacePath: string
   projectId: string
   sourcePath: string
@@ -237,6 +245,7 @@ export type MediaProjectOperationResult =
       success: true
       project: MediaProject
       warnings?: string[]
+      missingAssetIds?: string[]
       location?: MediaProjectLocationInfo
     }
   | { success: false; error: MediaProjectFailure }

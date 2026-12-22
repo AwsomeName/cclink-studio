@@ -2,7 +2,7 @@
 // Real Electron acceptance for W5a 视频工程放进项目目录 (ADR 0035): isolated Studio and real main
 // process. Through the UI: create a video project in a folder you chose, open it from the file
 // tree, move an old hidden project into the project, and check what Git sees.
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { realpath, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -10,9 +10,14 @@ import { existsSync } from 'node:fs'
 
 import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), 'studio-video-folder-'))
+process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await realpath(
+  await mkdtemp(join(tmpdir(), 'studio-video-folder-')),
+)
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(46500 + Math.floor(Math.random() * 1000))
-const studio = createDevelopmentSmoke(import.meta.url)
+const studio = createDevelopmentSmoke(
+  import.meta.url,
+  process.env.CCLINK_MEDIA_FFMPEG_SMOKE ? { requires: 'components' } : {},
+)
 const { runDir } = studio
 const workspace = await mkdtemp(join(studio.home, '.cclink-studio-video-folder-smoke-'))
 const userData = join(runDir, 'user-data')
@@ -24,9 +29,27 @@ await writeFile(
     recentWorkspacePaths: [workspace],
     componentSetupPageSeenVersion: 99,
     permissionMode: 'auto',
+    autoProjectAccess: 'workspace',
   }),
 )
 
+await writeFile(
+  join(userData, 'workspace-state.json'),
+  JSON.stringify({
+    version: 2,
+    workspaces: {},
+    localWorkspaces: {
+      fixture: {
+        workspaceKey: workspace,
+        workspacePath: workspace,
+        ownerKey: null,
+        updatedAt: Date.now(),
+        storage: 'fallback',
+        projectId: null,
+      },
+    },
+  }),
+)
 const assert = (value, message) => {
   if (!value) throw new Error(message)
 }
@@ -56,11 +79,17 @@ async function launch() {
   page = (await studio.launch(userData)).page
   await page.setViewportSize({ width: 1500, height: 950 }).catch(() => {})
   await page.waitForSelector('.main-window', { timeout: 30_000 })
+  await page.waitForFunction(async () => {
+    const { useFsStore } = await import('/src/stores/fs-store.ts')
+    return !useFsStore.getState().loading && !useFsStore.getState().switchingPath
+  })
   await page.evaluate(async (workspace) => {
     const { openWorkspaceRef } =
       await import('/src/features/workspace-open/workspace-open-controller.ts')
     await openWorkspaceRef({ kind: 'local', path: workspace })
   }, workspace)
+  const keepScope = page.getByRole('button', { name: '保留原范围' })
+  if (await keepScope.isVisible()) await keepScope.click()
   await page.evaluate(() => {
     window.__workCheck = { text: '', tools: [], errors: [] }
     window.cclinkStudio.agent.onStreamEvent((event) => {
@@ -80,7 +109,7 @@ async function nav(name) {
   const panel = name === '文件' ? 'files' : 'video-creation'
   await page.evaluate(async (panel) => {
     const { useUIStore } = await import('/src/stores/ui-store.ts')
-    useUIStore.getState().setActivePanel(panel)
+    useUIStore.getState().showPanel(panel)
   }, panel)
 }
 
@@ -185,6 +214,139 @@ try {
   )
   step('4 工程文件夹出现在 Git 未跟踪文件里', { status })
 
+  // Start from the real capability, then create and reopen both kinds of project.
+  await nav('文件')
+  await page.getByText('样机评测.md', { exact: true }).first().click()
+  const click = async (name) =>
+    page.locator('.video-studio').getByRole('button', { name }).first().click({ timeout: 10000 })
+  await page.locator('[data-capability="video-creation"]').first().click({ timeout: 10000 })
+  await page.locator('.video-choices').waitFor({ timeout: 10000 })
+  await shot('4-start')
+  await click(/从零开始/)
+  await page.getByLabel('工程名称').fill('大纲演示')
+  await page.getByLabel('父目录').fill('宣发/新品')
+  await page.getByLabel('大纲', { exact: true }).fill('介绍蓝牙戒指\n展示电路板')
+  const outline = join(workspace, '宣发/新品/大纲演示/video-project.json')
+  assert(!existsSync(outline), '大纲尚未确认时写入了磁盘')
+  await shot('4-outline')
+  await click(/创建目录并进入下一步/)
+  await page.locator('.video-edit').waitFor({ timeout: 10000 })
+  assert(JSON.parse(await readFile(outline, 'utf8')).scenes.length === 2, '未保存大纲的两段')
+  await page.getByPlaceholder('输入这一段的字幕').fill('戒指 PCB')
+  await click(/保存修改/)
+  await page.getByRole('button', { name: '已保存' }).waitFor()
+  await page.locator('.video-switcher button').click()
+  await page.locator('.video-existing').filter({ hasText: '大纲演示' }).click()
+  await page.locator('.video-edit').waitFor()
+  assert(
+    (await page.getByPlaceholder('输入这一段的字幕').inputValue()) === '戒指 PCB',
+    '未恢复字幕',
+  )
+  step('5 从大纲建工程并恢复编辑')
+
+  const ffmpeg = process.env.CCLINK_MEDIA_FFMPEG_SMOKE
+  if (ffmpeg && !studio.offline) {
+    await mkdir(join(workspace, '录屏'))
+    const input = join(workspace, '录屏', '原始录屏.mp4')
+    execFileSync(ffmpeg, [
+      '-loglevel',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=duration=3:size=320x180:rate=30',
+      '-c:v',
+      'libx264',
+      input,
+    ])
+    await page.locator('.video-switcher button').click()
+    await click(/从原始素材加工/)
+    await click(/原始录屏.mp4/)
+    assert(!existsSync(join(workspace, '视频', '原始录屏')), '确认前创建了工程')
+    await shot('5-footage')
+    await click(/创建工程目录并进入工作台/)
+    await page.locator('.video-frame video').waitFor({ timeout: 15000 })
+    const videoDir = join(workspace, '视频', '原始录屏')
+    const original = JSON.parse(await readFile(join(videoDir, 'video-project.json'), 'utf8'))
+    assert(
+      original.assets[0].path === '录屏/原始录屏.mp4' && !existsSync(join(videoDir, '素材')),
+      '项目内原片被复制',
+    )
+    assert(original.scenes[0].durationSeconds === 3, '原片时长错误')
+    await page.waitForFunction(
+      () => document.querySelector('.video-frame video')?.readyState >= 2,
+      null,
+      { timeout: 10000 },
+    )
+    await page.getByLabel('播放位置').fill('1')
+    await click(/^分割$/)
+    await page.locator('.video-timeline button').nth(1).waitFor()
+    await page.getByPlaceholder('输入这一段的字幕').fill('第二段')
+    await click(/保存修改/)
+    await page.getByRole('button', { name: '已保存' }).waitFor()
+    await shot('6-edit')
+    await click(/导出发布包/)
+    await page
+      .locator('.video-version')
+      .filter({ hasText: /mp4$/ })
+      .nth(1)
+      .waitFor({ timeout: 90000 })
+    const result = await page.evaluate(
+      async ({ workspace, id }) => window.cclinkStudio.mediaRender.listTasks(workspace, id),
+      { workspace, id: original.id },
+    )
+    assert(
+      result.success &&
+        result.tasks.length === 2 &&
+        result.tasks.every((t) => t.status === 'succeeded'),
+      '横竖屏成片导出未完成',
+    )
+    const dimensions = new Set()
+    for (const task of result.tasks) {
+      const output = task.outputPath
+      const size = execFileSync(
+        ffmpeg.replace(/ffmpeg$/, 'ffprobe'),
+        [
+          '-v',
+          'error',
+          '-select_streams',
+          'v:0',
+          '-show_entries',
+          'stream=width,height',
+          '-of',
+          'csv=p=0:s=x',
+          output,
+        ],
+        { encoding: 'utf8' },
+      ).trim()
+      dimensions.add(size)
+      const base = output.slice(0, -4)
+      for (const suffix of ['.mp4', '.srt', '-封面.jpg', '-配文.md', '-无声.mp4'])
+        assert(existsSync(base + suffix), '缺失交付文件 ' + suffix)
+      const seconds = Number(
+        execFileSync(
+          ffmpeg.replace(/ffmpeg$/, 'ffprobe'),
+          ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', output],
+          { encoding: 'utf8' },
+        ).trim(),
+      )
+      assert(Math.abs(seconds - 3) < 0.15, '导出时长不匹配 ' + seconds)
+      assert((await readFile(base + '.srt', 'utf8')).includes('第二段'), '未导出字幕')
+    }
+    assert(dimensions.has('1920x1080') && dimensions.has('1080x1920'), '横竖屏尺寸错误')
+    step('6 实录原片引用、分割及横竖屏 FFmpeg 导出', { dimensions: [...dimensions] })
+    await stop()
+    await launch()
+    await nav('视频创作')
+    await page.locator('.video-switcher select').selectOption(original.id)
+    await page.locator('.video-timeline button').nth(1).waitFor()
+    assert(
+      (await page.getByPlaceholder('输入这一段的字幕').inputValue()) === '第二段',
+      '重启未恢复选段',
+    )
+    step('7 重启后从工程切换恢复实录剪辑')
+  }
+
   const result = { ok: true, workspace, runDir, observed }
   await writeFile(join(runDir, 'result.json'), JSON.stringify(result, null, 2))
   console.log(JSON.stringify({ ok: true, runDir, workspace }))
@@ -195,4 +357,5 @@ try {
   process.exitCode = 1
 } finally {
   await stop()
+  if (!process.exitCode) await rm(runDir, { recursive: true, force: true })
 }

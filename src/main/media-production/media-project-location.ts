@@ -20,8 +20,8 @@ export const VIDEO_OUTPUT_FOLDER = '成片'
 export const LEGACY_PROJECTS_DIRECTORY = join('.cclink-studio', 'media-projects')
 const LEGACY_PROJECT_FILE = 'project.json'
 
-const SKIPPED = new Set(['node_modules', 'dist', 'build', 'out', '__pycache__'])
-const MAX_DEPTH = 8
+export const SKIPPED = new Set(['node_modules', 'dist', 'build', 'out', '__pycache__'])
+export const MAX_DEPTH = 8
 const MAX_DIRECTORIES = 5000
 
 export interface MediaProjectLocation {
@@ -90,7 +90,11 @@ export function toStored(project: MediaProject, roots: string[], location: Media
     ...project,
     workspaceRef: { kind: 'local' as const, path: '.' },
     source: { ...project.source, path: relativeTo(roots, project.source.path) },
-    assets: project.assets?.map((asset) => ({ ...asset, path: relativeTo(roots, asset.path) })),
+    assets: project.assets?.map((asset) => ({
+      ...asset,
+      path: relativeTo(roots, asset.path),
+      provenance: { ...asset.provenance, originalPath: undefined },
+    })),
   }
 }
 

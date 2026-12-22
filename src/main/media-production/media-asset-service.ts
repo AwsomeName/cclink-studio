@@ -21,7 +21,7 @@ import type {
   MediaProjectFailure,
 } from '../../shared/media-production/media-project-types'
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
-import { MediaProjectLocator } from './media-project-location'
+import { MediaProjectLocator, type MediaProjectLocation } from './media-project-location'
 const MAX_ASSET_BYTES = 500 * 1024 * 1024
 
 export class MediaAssetService {
@@ -36,22 +36,49 @@ export class MediaAssetService {
   /** The project root an asset directory belongs to, for workspace-relative manifest paths. */
   private readonly roots = new Map<string, { workspace: string; relative: boolean }>()
 
-  async importAsset(input: ImportMediaProjectAssetInput): Promise<MediaProjectAssetImportResult> {
+  async importAsset(
+    input: ImportMediaProjectAssetInput,
+    creating?: MediaProjectLocation,
+  ): Promise<MediaProjectAssetImportResult> {
     return this.enqueue(async () => {
       try {
         const sourcePath = await realpath(resolve(input.sourcePath))
         const sourceStat = await stat(sourcePath)
         const extension = extname(sourcePath).toLowerCase()
         const media = mediaDescriptor(extension)
-        if (!sourceStat.isFile() || !media || sourceStat.size > MAX_ASSET_BYTES) {
+        const root = await realpath(input.workspacePath)
+        const reference = input.storage === 'auto' && isPathWithin(sourcePath, root)
+        if (!sourceStat.isFile() || !media || (!reference && sourceStat.size > MAX_ASSET_BYTES)) {
           return failure(
             'MEDIA_PROJECT_ASSET_UNSUPPORTED',
             '只支持不超过 500 MB 的常见图片、视频或音频素材',
             '选择常见图片、视频、mp3、wav、m4a、aac、ogg 或 flac 文件后重试',
           )
         }
-        const directory = await this.resolveAssetDirectory(input.workspacePath, input.projectId)
+        const directory = await this.resolveAssetDirectory(
+          input.workspacePath,
+          input.projectId,
+          creating,
+          !reference,
+        )
         const sha256 = await hashFile(sourcePath)
+        if (reference)
+          return {
+            success: true,
+            asset: {
+              id: randomUUID(),
+              kind: media.kind,
+              source: 'local-import',
+              storage: 'reference',
+              fileName: basename(sourcePath),
+              path: sourcePath,
+              mimeType: media.mimeType,
+              sizeBytes: sourceStat.size,
+              sha256,
+              provenance: {},
+              addedAt: this.now(),
+            },
+          }
         const existing = await this.findExisting(directory, sha256)
         if (existing) return { success: true, asset: existing }
 
@@ -67,7 +94,8 @@ export class MediaAssetService {
           mimeType: media.mimeType,
           sizeBytes: sourceStat.size,
           sha256,
-          provenance: { originalPath: sourcePath },
+          ...(input.storage ? { storage: 'archived' as const } : {}),
+          provenance: this.roots.get(directory)?.relative ? {} : { originalPath: sourcePath },
           addedAt: this.now(),
         }
         await this.appendManifest(directory, asset)
@@ -215,18 +243,33 @@ export class MediaAssetService {
     })
   }
 
-  async validateProjectAssets(workspacePath: string, project: MediaProject): Promise<void> {
-    const directory = await this.resolveAssetDirectory(workspacePath, project.id)
+  async missingAssets(workspacePath: string, project: MediaProject): Promise<string[]> {
+    const root = await realpath(workspacePath)
+    const location = await this.locator.locate(workspacePath, project.id)
+    if (!location) throw new Error('视频工程不存在')
+    const archive = resolve(root, relative(workspacePath, location.assetsDirectory))
+    const missing: string[] = []
     for (const asset of project.assets ?? []) {
       const parsed = parseMediaProjectAsset(asset)
-      const assetPath = resolve(parsed.path)
-      if (!isPathWithin(assetPath, directory))
-        throw new Error(`素材 ${asset.fileName} 不属于当前工程`)
-      const assetStat = await stat(assetPath).catch(() => null)
-      if (!assetStat?.isFile() || assetStat.size !== parsed.sizeBytes) {
-        throw new Error(`素材 ${asset.fileName} 已丢失或被替换`)
-      }
+      const boundary = parsed.storage === 'reference' ? root : archive
+      if (!isPathWithin(parsed.path, boundary)) throw new Error('素材路径超出工程范围')
+      const actual = await realpath(parsed.path).catch(() => null)
+      if (actual && (!isPathWithin(actual, root) || !isPathWithin(actual, boundary)))
+        throw new Error('素材链接超出工程范围')
+      if (
+        parsed.storage === 'reference' &&
+        mediaDescriptor(extname(actual ?? parsed.path).toLowerCase())?.kind !== parsed.kind
+      )
+        throw new Error('引用素材类型与文件不符')
+      const info = actual ? await stat(actual).catch(() => null) : null
+      if (!info?.isFile() || info.size !== parsed.sizeBytes) missing.push(asset.id)
     }
+    return missing
+  }
+
+  async validateProjectAssets(workspacePath: string, project: MediaProject): Promise<void> {
+    if ((await this.missingAssets(workspacePath, project)).length)
+      throw new Error('工程素材已丢失或被替换')
   }
 
   async flush(): Promise<void> {
@@ -242,7 +285,12 @@ export class MediaAssetService {
     return next
   }
 
-  private async resolveAssetDirectory(workspacePath: string, projectId: string): Promise<string> {
+  private async resolveAssetDirectory(
+    workspacePath: string,
+    projectId: string,
+    creating?: MediaProjectLocation,
+    ensure = true,
+  ): Promise<string> {
     parseMediaProjectId(projectId)
     const resolved = await this.workspaceStateService.resolveLocalWorkspace(workspacePath)
     if (!resolved.valid || !resolved.workspacePath) throw new Error('当前本地工作空间不可用')
@@ -251,11 +299,13 @@ export class MediaAssetService {
     }
     const workspaceRealPath = await realpath(resolved.workspacePath)
     const location =
+      creating ??
       (await this.locator.locate(resolved.workspacePath, projectId)) ??
       (resolved.workspacePath === workspaceRealPath
         ? null
         : await this.locator.locate(workspaceRealPath, projectId))
     if (!location) throw new Error('视频工程不存在')
+    if (!ensure) return location.assetsDirectory
     await mkdir(location.assetsDirectory, { recursive: true })
     const directoryRealPath = await realpath(location.assetsDirectory)
     if (!isPathWithin(directoryRealPath, workspaceRealPath)) {
@@ -267,7 +317,9 @@ export class MediaAssetService {
 
   private async findExisting(directory: string, sha256: string): Promise<MediaProjectAsset | null> {
     const assets = await this.readManifest(directory)
-    const existing = assets.find((asset) => asset.sha256 === sha256)
+    const existing = [...assets]
+      .reverse()
+      .find((asset) => asset.sha256 === sha256 && isPathWithin(asset.path, directory))
     if (!existing) return null
     const existingStat = await stat(existing.path).catch(() => null)
     return existingStat?.isFile() && existingStat.size === existing.sizeBytes ? existing : null
