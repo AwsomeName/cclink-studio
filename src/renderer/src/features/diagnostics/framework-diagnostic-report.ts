@@ -48,6 +48,7 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
     credentialSection,
     scheduledTaskSection,
     browserSection,
+    loginSection,
     remoteSection,
     mainLogSection,
     codexSection,
@@ -85,6 +86,14 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
       ].join('\n')
     }),
     collectSection('当前浏览器页面', collectActiveBrowserDiagnostics),
+    collectSection('网站账号登录环境', async () => {
+      const tabs = useTabStore.getState().tabs.filter((tab) => tab.type === 'browser')
+      const accounts = tabs.filter((tab) => tab.webResourceRef)
+      return [
+        `- 工作台浏览器标签 ${tabs.length} 个，账号标签 ${accounts.length} 个，其中缺少环境绑定 ${accounts.filter((tab) => !tab.browserProfile).length} 个`,
+        ...(await window.cclinkStudio.diagnostics.getBrowserLoginTrace()),
+      ].join('\n')
+    }),
     collectSection('当前远程能力探测', collectActiveRemoteDiagnostics),
     collectSection('主进程近期框架日志', async () =>
       formatFrameworkLogSnapshot(await window.cclinkStudio.diagnostics.getMainLogSnapshot()),
@@ -139,6 +148,7 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
     markdownSection,
     contextActionSection,
     browserSection,
+    loginSection,
     remoteSection,
     rendererLogSection,
     mainLogSection,
@@ -150,7 +160,7 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
     `- 生成时间：${new Date().toISOString()}`,
     `- 应用版本：${APP_VERSION}`,
     `- 平台：${navigator.userAgent || navigator.platform || 'unknown'}`,
-    '- 范围：工作台框架、Git 与项目同步记录、本机 Codex 启动检测与 Android 真机连接；不包含 Agent 会话正文、思考过程、工具参数或工具结果；卡顿采样只记录通道名、函数名和脚本位置。',
+    '- 范围：工作台框架、网站账号登录环境（仅来源和存储元数据）、Git 与项目同步记录、本机 Codex 启动检测与 Android 真机连接；不包含 Agent 会话正文、思考过程、工具参数或工具结果；卡顿采样只记录通道名、函数名和脚本位置。',
     '- 隐私：已隐藏用户主目录、凭证字段、Bearer 凭证和 URL 查询参数；各章节均有长度上限。',
     ...sections.flatMap((section) => [
       '',

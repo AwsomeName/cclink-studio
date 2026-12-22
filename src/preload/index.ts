@@ -495,6 +495,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     probeCodex: () => invokeIpcContract(diagnosticsIpc.probeCodex),
     recordSwitchTrace: (input: WorkspaceSwitchTraceInput) =>
       invokeIpcContract(diagnosticsIpc.recordSwitchTrace, input),
+    getBrowserLoginTrace: () => invokeIpcContract(diagnosticsIpc.getBrowserLoginTrace),
     getSwitchTrace: () => invokeIpcContract(diagnosticsIpc.getSwitchTrace),
     reportRendererLag: (input: RendererLagWindowInput) =>
       invokeIpcContract(diagnosticsIpc.reportRendererLag, input),

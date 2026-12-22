@@ -38,15 +38,18 @@ export class BrowserSessionDiagnostics {
     browserSession: Session,
     profileId: string | null,
     url: string | null,
+    flush = true,
   ): Promise<BrowserSessionDiagnosticSummary> {
     const partition = browserProfilePartition(profileId)
     let cookieStoreFlushed = false
 
-    try {
-      await browserSession.cookies.flushStore()
-      cookieStoreFlushed = true
-    } catch {
-      // 诊断继续返回内存中的 Cookie 元数据。
+    if (flush) {
+      try {
+        await browserSession.cookies.flushStore()
+        cookieStoreFlushed = true
+      } catch {
+        // 诊断继续返回内存中的 Cookie 元数据。
+      }
     }
 
     try {

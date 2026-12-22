@@ -1,5 +1,5 @@
 import { workspaceRefKey } from '../../shared/workspace-ref'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { app, screen } from 'electron'
 import { BrowserManager, MAIN_BROWSER_HOST_ID } from '../browser/browser-manager'
 import { BrowserTaskRuntime } from '../browser/browser-task-runtime'
@@ -199,6 +199,9 @@ export async function destroyWindowRuntime(runtime: CclinkStudioRuntimeState): P
     runtime.browserAuthProcessService?.destroy(),
   )
   await runShutdownStep('BrowserManager', () => runtime.browserManager?.destroy())
+  await runShutdownStep('Browser login diagnostics', () =>
+    runtime.browserManager?.flushLoginTrace?.(),
+  )
   await runShutdownStep('ScrcpyBridge', () => runtime.scrcpyBridge?.disconnect())
   await runShutdownStep('ActiveDeviceManager', () => runtime.activeDeviceManager?.destroy())
   await runShutdownStep('PhysicalDeviceManager', () => runtime.physicalDeviceManager?.disconnect())
@@ -252,6 +255,20 @@ function bootstrapBrowserWindowCapability(runtime: CclinkStudioRuntimeState): vo
   runtime.browserManager = new BrowserManager(mainWindow, {
     zoomMode: settings.defaultZoomMode,
     viewMode: settings.defaultDeviceMode,
+    loginTrace: {
+      file: join(app.getPath('userData'), 'browser-login-trace.json'),
+      resolve: ({ accountId, profileId }) => {
+        const service = runtime.webResourceService
+        const id = accountId ?? service?.resolveAccountIdByProfile(profileId)
+        const result = id && service?.resolveLaunch(id)
+        if (!result || !result.success) return null
+        return {
+          accountId: result.data.webResourceRef.accountId,
+          profileId: result.data.browserProfileId,
+          entryUrl: result.data.entryUrl,
+        }
+      },
+    },
   })
   void runtime.webResourceService
     ?.reconcileDrafts((profileId) => runtime.browserManager!.clearProfileData(profileId))

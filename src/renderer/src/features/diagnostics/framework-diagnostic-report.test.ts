@@ -41,6 +41,36 @@ describe('collectFrameworkDiagnosticReport', () => {
     useUpdateStore.setState(useUpdateStore.getInitialState(), true)
   })
 
+  it('includes account diagnostics when a file preview is in front and the browser is in the background', async () => {
+    useTabStore.setState({
+      activeTabId: 'file',
+      tabs: [
+        { id: 'file', type: 'file-preview' },
+        {
+          id: 'page',
+          type: 'browser',
+          webResourceRef: { accountId: 'private-account' },
+          browserProfile: 'private-profile',
+        },
+        { id: 'ordinary', type: 'browser' },
+      ] as never,
+    })
+    vi.stubGlobal('window', {
+      cclinkStudio: {
+        diagnostics: {
+          getBrowserLoginTrace: async () => ['- 此前运行最近 1 条', '- 导出时 · 匹配=true'],
+        },
+      },
+    })
+    const report = await collectFrameworkDiagnosticReport()
+    expect(report).toContain('当前没有活跃浏览器页面')
+    expect(report).toContain('## 网站账号登录环境')
+    expect(report).toContain('工作台浏览器标签 2 个，账号标签 1 个，其中缺少环境绑定 0 个')
+    expect(report).toContain('此前运行最近 1 条')
+    expect(report).toContain('导出时 · 匹配=true')
+    expect(report).not.toContain('private-')
+  })
+
   it('collects framework state and filters Agent runtime logs', async () => {
     useOpenProjectsStore.setState({
       openProjectPaths: ['/Users/alice/project'],

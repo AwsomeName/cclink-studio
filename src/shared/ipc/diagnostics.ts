@@ -13,6 +13,7 @@ import {
 } from '../runtime-lag'
 
 export interface DiagnosticsApiContract {
+  getBrowserLoginTrace: () => Promise<string[]>
   getMainLogSnapshot: () => Promise<DiagnosticLogSnapshot>
   probeCodex: () => Promise<CodexRuntimeDiagnostic>
   /** 项目切换步骤轨迹：主进程同步落盘，强制退出后下次启动仍可读。 */
@@ -24,6 +25,7 @@ export interface DiagnosticsApiContract {
 }
 
 export const diagnosticsIpc = {
+  getBrowserLoginTrace: defineNoArgsIpc<string[]>('diagnostics:getBrowserLoginTrace'),
   getMainLogSnapshot: defineNoArgsIpc<DiagnosticLogSnapshot>('diagnostics:getMainLogSnapshot'),
   probeCodex: defineNoArgsIpc<CodexRuntimeDiagnostic>('diagnostics:probeCodex'),
   recordSwitchTrace: defineIpcInvoke<[WorkspaceSwitchTraceInput], void>(

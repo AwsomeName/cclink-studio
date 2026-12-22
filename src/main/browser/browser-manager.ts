@@ -63,6 +63,7 @@ import {
   type BrowserAuthCompleteMessage,
   type BrowserAuthRequest,
 } from './browser-auth-contract'
+import { BrowserLoginTrace, type LoginTraceOptions } from './browser-login-trace'
 import { BrowserSessionDiagnostics } from './browser-session-diagnostics'
 import { browserHttpAuthCredentialId } from './browser-http-auth-credentials'
 import {
@@ -411,6 +412,24 @@ export class BrowserManager {
   }
 
   private readonly sessionDiagnostics = new BrowserSessionDiagnostics()
+  private readonly loginTrace?: BrowserLoginTrace
+
+  async browserLoginReport(): Promise<string[]> {
+    return (
+      this.loginTrace?.report(
+        [...this.views.values()]
+          .filter((e) => !e.localSite)
+          .map((entry) => ({
+            wc: entry.view.webContents,
+            binding: entry,
+          })),
+      ) ?? ['- 登录环境诊断未启用']
+    )
+  }
+
+  async flushLoginTrace(): Promise<void> {
+    await this.loginTrace?.flush()
+  }
   private browserAuthRequestHandler: ((request: BrowserAuthRequest) => void) | null = null
   private readonly browserAuthRequests = new Map<string, BrowserAuthRequest>()
   private browserHttpAuthRequestHandler:
@@ -428,7 +447,12 @@ export class BrowserManager {
   }
   private findShortcutTriggerSequence = 0
 
-  constructor(mainWindow: BrowserWindow, defaults?: { zoomMode?: ZoomMode; viewMode?: ViewMode }) {
+  constructor(
+    mainWindow: BrowserWindow,
+    defaults?: { zoomMode?: ZoomMode; viewMode?: ViewMode; loginTrace?: LoginTraceOptions },
+  ) {
+    if (defaults?.loginTrace)
+      this.loginTrace = new BrowserLoginTrace(defaults.loginTrace, this.sessionDiagnostics)
     this.registerHost(MAIN_BROWSER_HOST_ID, mainWindow, null)
     if (defaults?.zoomMode) this.defaultZoomMode = defaults.zoomMode
     if (defaults?.viewMode) this.defaultViewMode = defaults.viewMode
@@ -1121,6 +1145,9 @@ export class BrowserManager {
           this.browserAuthRequests.has(tabId)
         )
           return
+        if ('statusCode' in details && (details.statusCode === 401 || details.statusCode === 403)) {
+          this.loginTrace?.record(wc, entry, '请求被拒', undefined, details.statusCode, details.url)
+        }
         issue(
           details.url,
           'statusCode' in details ? details.statusCode : 0,
@@ -1397,6 +1424,7 @@ export class BrowserManager {
     wc.setWindowOpenHandler((details) => this.handleWindowOpen(tabId, entry, details))
     wc.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
+      if (!entry.localSite) this.loginTrace?.record(wc, entry, '导航开始', url)
       if (url !== 'about:blank') entry.agentBlankDraftId = undefined
       this.screenshots.clear(tabId)
       imageDocumentUrl = undefined
@@ -1405,7 +1433,9 @@ export class BrowserManager {
       entry.httpAuthRequestId = undefined
       this.beginFitNavigation(tabId, entry)
     })
+    let documentStatus: number | undefined
     wc.on('did-navigate', (_event, url, httpResponseCode) => {
+      documentStatus = httpResponseCode
       const completedOrigin = resolveBrowserHttpAuthOrigin(url)
       entry.httpAuthNavigationOrigin = null
       this.markHttpAuthAuthenticated(tabId, entry, completedOrigin, httpResponseCode)
@@ -1416,6 +1446,7 @@ export class BrowserManager {
       this.screenshots.clear(tabId)
       this.onNavigate(tabId, url)
       this.beginFitNavigation(tabId, entry)
+      if (!entry.localSite) this.loginTrace?.record(wc, entry, '页内导航', url)
       void this.applyZoom(tabId, 'did-navigate-in-page')
     })
     wc.on('page-title-updated', (_event, title) => {
@@ -1435,6 +1466,8 @@ export class BrowserManager {
     wc.once('destroyed', () => this.handleWebContentsDestroyed(tabId, entry, closeRequested))
     // 每次页面加载完成后，按当前模式重新计算并应用缩放
     wc.on('did-finish-load', () => {
+      if (!entry.localSite)
+        this.loginTrace?.record(wc, entry, '加载完成', undefined, documentStatus)
       entry.httpAuthNavigationOrigin = null
       this.clearFitTimers(entry)
       entry.fitWidthMeasurement = null
@@ -2408,6 +2441,7 @@ export class BrowserManager {
   destroyView(tabId: string): void {
     const entry = this.views.get(tabId)
     if (!entry) return
+    if (!entry.localSite) this.loginTrace?.record(entry.view.webContents, entry, '关闭页面')
     if (!this.removeViewEntry(tabId, entry)) return
     try {
       entry.view.webContents.close()
@@ -2654,7 +2688,10 @@ export class BrowserManager {
       ) {
         if (this.playwrightBridge?.onDemand && entry.accountId !== accountId)
           this.playwrightBridge.unregisterPage(tabId)
+        const bound = accountId && entry.accountId !== accountId
         entry.accountId = accountId
+        if (bound && !entry.localSite)
+          this.loginTrace?.record(entry.view.webContents, entry, '绑定账号')
       }
     }
 

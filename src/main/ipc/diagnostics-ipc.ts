@@ -8,6 +8,7 @@ import { getRuntimeLagSampler } from '../diagnostics/runtime-lag-sampler'
 export function registerDiagnosticsIpc(
   trustedRendererGuard: TrustedRendererGuard,
   codexHostLines: () => string[] = () => [],
+  browserLoginTrace: () => Promise<string[]> = async () => ['- 浏览器未启动'],
 ): () => Promise<void> {
   const lifetime = new AbortController()
   let pendingProbe: ReturnType<typeof probeCodexRuntime> | null = null
@@ -18,6 +19,17 @@ export function registerDiagnosticsIpc(
     })
     return pendingProbe
   })
+  registerTrustedIpcContract(
+    diagnosticsIpc.getBrowserLoginTrace,
+    trustedRendererGuard,
+    async () => {
+      try {
+        return await browserLoginTrace()
+      } catch {
+        return ['- 登录环境采集失败']
+      }
+    },
+  )
   registerTrustedIpcContract(diagnosticsIpc.getMainLogSnapshot, trustedRendererGuard, () => {
     const snapshot = getMainDiagnosticLogSnapshot()
     try {

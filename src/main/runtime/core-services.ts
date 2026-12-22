@@ -1319,6 +1319,7 @@ export async function bootstrapMainProcessServices(
         (id) =>
           runtime.codexHostSessionService?.linkDiagnostics(id) ?? { state: 'idle', retries: 0 },
       ) ?? [],
+    () => runtime.browserManager?.browserLoginReport() ?? Promise.resolve(['- 浏览器未启动']),
   )
   console.log('[CCLink Studio] 诊断日志 IPC 已注册')
 

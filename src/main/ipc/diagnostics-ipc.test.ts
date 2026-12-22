@@ -47,6 +47,16 @@ describe('registerDiagnosticsIpc', () => {
     })
   })
 
+  it('guards login diagnostics, takes no page input and hides probe errors', async () => {
+    registerDiagnosticsIpc(trustedRendererGuard, undefined, async () => {
+      throw Error('private failure')
+    })
+    const handler = mockIpcMain.handlers.get('diagnostics:getBrowserLoginTrace')!
+    expect(() => handler({}, 'unexpected')).toThrow()
+    expect(await handler({})).toEqual(['- 登录环境采集失败'])
+    expect(trustedRendererGuard.assert).toHaveBeenCalled()
+  })
+
   it('keeps local diagnostics available when the Host index fails', () => {
     registerDiagnosticsIpc(trustedRendererGuard, () => {
       throw new Error('private payload')
