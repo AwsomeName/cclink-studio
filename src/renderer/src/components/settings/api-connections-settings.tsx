@@ -1,3 +1,4 @@
+import { revealSettingsItem } from './settings-navigation'
 import { CloudflareSettings } from './CloudflareSettings'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
@@ -116,10 +117,14 @@ const SERVICES = [
 ] as const
 export type ConnectionServiceId = (typeof SERVICES)[number]['id']
 
+export function isConnectionService(value: unknown): value is ConnectionServiceId {
+  return SERVICES.some((item) => item.id === value)
+}
+
 export function connectionServiceFromSection(section?: string): ConnectionServiceId {
   if (section === 'image-generation') return 'meshy'
   const service = section?.split(':')[1]
-  return SERVICES.find((item) => item.id === service)?.id ?? 'claude'
+  return isConnectionService(service) ? service : 'claude'
 }
 
 function connectionIdentity(
@@ -229,6 +234,7 @@ export function ApiConnectionsSettings(props: Props): React.ReactElement {
                 <button
                   type="button"
                   disabled={busy}
+                  ref={service === item.id ? revealSettingsItem : undefined}
                   aria-pressed={service === item.id}
                   className={service === item.id ? 'active' : ''}
                   onClick={() => props.onSelectService(item.id)}

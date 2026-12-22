@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>重开 Studio 设置 · 交互原型</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#1e1e1e;color:#ccc;font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;height:100dvh;display:flex;flex-direction:column;color-scheme:dark}
+header,section,footer,.line{display:flex;align-items:center;gap:14px;padding:10px 22px;border-bottom:1px solid #393939}
+header{background:#1c1f25;height:54px}
+header b,header button[aria-pressed=true]{background:#34373c;color:white;border-radius:6px;padding:5px 10px}
+button,input{font:inherit;color:inherit;border:1px solid #414141;border-radius:5px;padding:4px 12px;background:transparent}
+button{cursor:pointer}
+button:hover{background:#303033}
+:focus-visible{outline:2px solid #279fea}
+small,span{color:#a2a2a2;font-size:13px}
+.right{margin-left:auto}
+#page{flex:1;min-height:0;display:flex;flex-direction:column}
+article{display:grid;grid-template-columns:220px 1fr;min-height:0;flex:1}
+nav,main{overflow:auto}
+nav{padding:16px 9px;border-right:1px solid #393939}
+input{background:#393939;width:94%;display:block;margin:0 auto;padding:9px 12px}
+nav small{display:block;margin:22px 12px 6px;font-size:12px}
+nav button{width:100%;text-align:left;height:39px;border-color:transparent}
+svg{width:16px;height:16px;vertical-align:-3px;margin-right:10px}
+button[aria-current=page]{color:#29aaff;background:#192e3e}
+main{padding:26px clamp(15px,3vw,40px)}
+h1,h2,p{margin:0}
+h1{font-size:22px;margin-bottom:5px}
+h2{font-size:18px}
+p{color:#aaa;font-size:13px}
+hr{border:none;border-top:1px solid #393939;margin:20px 0}
+.line{justify-content:space-between;padding:19px 0}
+.line span{background:#303030;padding:4px 12px;border-radius:4px;color:#ddd}
+.split{display:flex;gap:24px}
+.list{border-right:1px solid #393939;padding-right:14px;width:218px}
+.list button{display:block;width:100%;text-align:left;padding:12px;margin-bottom:5px;border-color:transparent;font-weight:600}
+.list button[aria-current=page]{border-color:#16517a}
+.list p{font-weight:400;margin-top:4px}
+.info{flex:1;min-width:0;overflow-wrap:anywhere}
+.info>p{margin:6px 0 24px}
+aside{margin:auto;max-width:480px;padding:30px}
+aside p{margin:12px 0 24px;font-size:14px}
+.primary{background:#0078d4;color:white;border-color:transparent;margin-right:8px}
+.primary:hover{background:#1686df}
+footer{border-top:1px solid #393939;background:#191b1f;font-size:13px;color:#aaa}
+footer b{color:#75c4ff;white-space:nowrap}
+footer button{white-space:nowrap;font-size:12px}
+@media(max-width:700px){article{grid-template-columns:148px 1fr}nav button{padding:4px;font-size:13px}svg,header span,section span{display:none}.split{display:block}.list{width:100%;border:none;padding:0;margin-bottom:16px}.list button{padding:6px}.list p{display:none}footer,header,section{padding:8px;gap:6px}.line{flex-wrap:wrap}}
+</style>
+<header><b>⌂　我的空间</b><span>项目管理　　＋</span><button class="right" id="toggle">☷　设置</button></header>
+<div id="page"></div>
+<footer><b>交互原型</b><div id="hint" aria-live="polite"></div><button class="right" id="reset">清除演示记录</button></footer>
+<script>
+const $ = id => document.getElementById(id)
+const pages = {
+  '外观': ['调整工作台的显示方式。',['颜色主题','深色'],['界面缩放','100%'],['工作台名称','CCLink Studio']],
+  '编辑器': ['配置 Markdown 编辑和文件显示。',['Markdown 自动保存','开启'],['编辑器字体','系统默认'],['编辑器字号','14 px'],['自动换行','开启'],['显示隐藏文件','关闭']],
+  '快捷键': ['查找和管理 Studio 命令。',['打开 Studio 设置','⌘ ,'],['切换侧边栏','⌘ B'],['打开命令面板','⇧ ⌘ P']],
+  '语音输入': ['管理听写和录音。',['输入设备','系统默认'],['识别语言','中文']],
+  '服务商与密钥': ['在本机保存一次，按需授权给不同功能。'],
+  'Agent 与模型': ['选择新会话的默认运行时。',['默认运行时','本机 Codex'],['内置 Claude Code','已配置'],['本机 OpenCode','未配置']],
+  '联网搜索': ['管理搜索服务和使用额度。',['搜索服务','DeepSeek'],['每月上限','已设置']],
+  '其他服务连接': ['管理本机的服务连接。']
+}
+const paths = [
+'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4',
+'M5 3h9l5 5v13H5zM14 3v6h5',
+'M2 5h20v14H2zM6 10h1m4 0h2m4 0h1M8 15h8',
+'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0m-7 7v4',
+'M9 14l6-6m-4 0 3-3a4 4 0 0 1 6 6l-3 3m-4 2-3 3a4 4 0 0 1-6-6l3-3',
+'M4 7h16v13H4zM12 7V3M8 13h1m6 0h1',
+'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M3 12h18M12 3q-8 9 0 18 8-9 0-18'
+]
+const first = '服务商与密钥'
+const services = {
+  [first]: {DeepSeek:'api.deepseek.com', OpenAI:'api.openai.com', 'OpenCode Go':'opencode.ai', Anthropic:'api.anthropic.com'},
+  '其他服务连接': {Meshy:'meshy.ai', GitHub:'github.com'}
+}
+const key = 'studio-demo.settings-resume.v1'
+let last, current
+try { last = JSON.parse(localStorage.getItem(key)) } catch {}
+function workbench() {
+  current = null
+  $('toggle').setAttribute('aria-pressed','false')
+  $('page').innerHTML = '<aside><h1>工作台</h1><p>点击「设置」回到上次查看的位置，或直接打开快捷键设置。</p><button class="primary" id="resume">设置　⌘ ,</button><button id="direct">打开快捷键设置</button></aside>'
+  $('resume').onclick = () => openPage()
+  $('direct').onclick = () => openPage('快捷键')
+  $('hint').textContent = last ? '试试重新打开设置，或刷新原型模拟重启。' : '首次打开会进入「服务商与密钥」。'
+}
+function openPage(target, sub) {
+  let name = target ?? last?.name
+  if (typeof name !== 'string' || !Object.hasOwn(pages,name)) name = first
+  const options = Object.keys(services[name] || {})
+  const selected = target ? sub : last?.selected
+  const service = options.includes(selected) ? selected : options[0]
+  current = name
+  last = {name,selected:service}
+  try { localStorage.setItem(key,JSON.stringify(last)) } catch {}
+  $('toggle').setAttribute('aria-pressed','true')
+  const [description,...rows] = pages[name]
+  const nav = Object.keys(pages).map((label,i) =>
+    (i===0 ? '<small>通用</small>' : i===4 ? '<small>AI 与服务</small>' : '') +
+    `<button data-label="${label}" aria-current="${label===name?'page':'false'}"><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="${paths[i] || paths[4]}"/></svg>${label}</button>`
+  ).join('')
+  const line = ([label,value]) => `<div class="line"><div>${label}</div><span>${value}</span></div>`
+  const details = service ? `<div class="split"><div class="list">${options.map(item=>`<button data-service="${item}" aria-current="${item===service?'page':'false'}">${item}<p>${item==='DeepSeek'?'● 2 把密钥':'未配置'}</p></button>`).join('')}</div>
+    <div class="info"><h2>${service}</h2><p>${services[name][service]}</p>${service==='DeepSeek' ? [['主账户','••••••••'],['内置 Claude Code','已关联'],['本机 OpenCode','未关联'],['联网搜索','搜索专用']].map(line).join('') : line(['连接状态','未配置'])}</div></div>` : rows.map(line).join('')
+  $('page').innerHTML = `<section><b>⚙　Studio 设置</b><span>全局设置，对所有项目生效</span><button id="back" class="right">返回工作台</button></section><article><nav><input type="search" placeholder="搜索设置" aria-label="搜索设置">${nav}</nav><main><h1>${name}</h1><p>${description}</p><hr>${details}</main></article>`
+  $('back').onclick = workbench
+  const buttons = document.querySelectorAll('[data-label]')
+  for (const button of buttons) button.onclick = () => openPage(button.dataset.label)
+  for (const button of document.querySelectorAll('[data-service]')) button.onclick = () => openPage(name,button.dataset.service)
+  document.querySelector('input').oninput = e => {
+    for (const button of buttons) button.hidden = !button.dataset.label.toLowerCase().includes(e.target.value.trim().toLowerCase())
+  }
+  document.querySelector('nav [aria-current=page]').scrollIntoView({block:'nearest'})
+  $('hint').textContent = target ? '返回工作台，再点顶栏「设置」，检查是否回到这里。' : '试试切换到「编辑器」，再返回工作台并重开设置。'
+}
+$('toggle').onclick = () => current ? workbench() : openPage()
+$('reset').onclick = () => {
+  last = null
+  try { localStorage.removeItem(key) } catch {}
+  workbench()
+}
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.code==='Comma') {
+    e.preventDefault()
+    if (!current) openPage()
+  }
+})
+if (last) workbench()
+else openPage()
+</script>
+</html>

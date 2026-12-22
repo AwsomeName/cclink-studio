@@ -1,3 +1,4 @@
+import { revealSettingsItem } from './settings-navigation'
 import { isMacPlatform } from '@shared/keybindings'
 import { WechatSettings } from '../../features/wechat-inbox/WechatSettings'
 import { OwnerSettings } from '../../features/owner/owner-settings'
@@ -61,11 +62,15 @@ import { KeybindingsSettings } from './KeybindingsSettings'
 import { ModelUsageSettings } from './model-usage/ModelUsageSettings'
 import { ComputeSlotsSettings } from './compute-slots/ComputeSlotsSettings'
 import { OPEN_CODE_KEY } from '@shared/opencode'
-import { ApiConnectionsSettings, connectionServiceFromSection } from './api-connections-settings'
+import {
+  ApiConnectionsSettings,
+  connectionServiceFromSection,
+  isConnectionService,
+} from './api-connections-settings'
 import type { ConnectionServiceId } from './api-connections-settings'
 import './api-connections-settings.css'
 import { ProviderSettings, GoQuotaPanel } from './provider-settings'
-import type { ModelProvider } from '@shared/model-connections'
+import { modelProviders, providerConsumers, type ModelProvider } from '@shared/model-connections'
 import './settings-layout.css'
 import { WebSearchUsageSection } from './model-usage/web-search-usage'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
@@ -473,6 +478,61 @@ function normalizeSection(section?: string): SettingsSectionId {
     : 'appearance'
 }
 
+interface SettingsLocation {
+  section: SettingsSectionId
+  service: ConnectionServiceId
+  provider?: ModelProvider
+}
+
+const locationKey = 'cclink-studio-settings-location-v1'
+let unsavedLocation: string | undefined
+
+function rememberLocation({ section, service, provider }: SettingsLocation): void {
+  // 只记录稳定的导航项，绝不存储原始跳转参数（可能含设备或账号 ID）。
+  const raw = JSON.stringify({
+    section,
+    service: section === 'connections' || section === 'agent-models' ? service : undefined,
+    provider: section === 'provider-keys' || section === 'agent-models' ? provider : undefined,
+  })
+  try {
+    localStorage.setItem(locationKey, raw)
+    unsavedLocation = undefined
+  } catch {
+    unsavedLocation = raw
+  }
+}
+
+function lastLocation(): SettingsLocation | undefined {
+  try {
+    const raw = unsavedLocation ?? localStorage.getItem(locationKey)
+    if (!raw) return
+    const saved = JSON.parse(raw)
+    const section = SETTINGS_SECTIONS.find((item) => item.id === saved?.section)?.id
+    if (!section) return
+    if (section === 'connections') {
+      const service = saved.service
+      if (!isConnectionService(service) || service === 'opencode' || service === 'web-search')
+        return
+      return { section, service }
+    }
+    if (section === 'agent-models' || section === 'provider-keys') {
+      const provider = modelProviders.find((value) => value === saved.provider)
+      if (saved.provider !== undefined && !provider) return
+      if (section === 'agent-models') {
+        const service = saved.service
+        if (service !== 'claude' && service !== 'opencode') return
+        if (provider && !providerConsumers[provider].includes(service)) return
+        return { section, service, provider }
+      }
+      return { section, service: 'claude', provider }
+    }
+    return { section, service: 'claude' }
+  } catch {
+    // 记录损坏或本机存储不可读，沿用首次打开的默认页。
+    return
+  }
+}
+
 function isModified<K extends AppSettingKey>(key: K, settings: AppSettings): boolean {
   return settings[key] !== DEFAULT_SETTINGS[key]
 }
@@ -574,13 +634,16 @@ export function SettingsPage({
   sectionRequest,
 }: SettingsPageProps = {}): React.ReactElement {
   const workspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
-  const [activeSection, setActiveSection] = useState<SettingsSectionId>(
-    normalizeSection(initialSection),
+  const [location, setLocation] = useState<SettingsLocation>(
+    () =>
+      (!initialSection && lastLocation()) || {
+        section: normalizeSection(initialSection),
+        service: connectionServiceFromSection(initialSection),
+      },
   )
-  const [connectionService, setConnectionService] = useState<ConnectionServiceId>(
-    connectionServiceFromSection(initialSection),
-  )
-  const [focusProvider, setFocusProvider] = useState<ModelProvider>()
+  const { section: activeSection, service: connectionService, provider: focusProvider } = location
+  const [formKey, setFormKey] = useState(0)
+  useEffect(() => rememberLocation(location), [location])
   const [connectionBusy, setConnectionBusy] = useState(false)
   const [connectionDirty, setConnectionDirty] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -933,9 +996,10 @@ export function SettingsPage({
         return false
     }
     setConnectionDirty(false)
-    setFocusProvider(provider)
-    setConnectionService(service)
-    setActiveSection(section)
+    if (section === 'agent-models' && service !== 'claude') service = 'opencode'
+    setLocation({ section, service, provider })
+    // 外部定位或搜索切换时重置表单，页内选择则沿用表单自身的清理与确认流程。
+    setFormKey((key) => key + 1)
     return true
   }
   const navigateRef = useRef(navigateSettings)
@@ -985,6 +1049,7 @@ export function SettingsPage({
                   )}
                   <button
                     type="button"
+                    ref={activeSection === section.id ? revealSettingsItem : undefined}
                     className={`settings-nav-item ${activeSection === section.id ? 'active' : ''}`}
                     disabled={activeSection === 'connections' && connectionsBusy}
                     onClick={() => {
@@ -1216,10 +1281,13 @@ export function SettingsPage({
           activeSection === 'agent-models' ||
           activeSection === 'search-service') && (
           <ProviderSettings
-            key={activeSection + connectionService + (focusProvider ?? '')}
+            key={formKey}
             section={activeSection}
-            initialProvider={focusProvider}
-            initialAgent={connectionService === 'claude' ? 'claude' : 'opencode'}
+            selected={focusProvider}
+            agent={connectionService === 'claude' ? 'claude' : 'opencode'}
+            onSelect={(service, provider) =>
+              setLocation({ section: activeSection, service, provider })
+            }
             onRefresh={refreshConnections}
             onBusy={setConnectionBusy}
             onDirty={setConnectionDirty}

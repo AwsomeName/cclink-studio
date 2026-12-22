@@ -304,6 +304,19 @@ describe('useTabStore', () => {
       expect(useAppPageStore.getState().page).toBe('workbench')
     })
 
+    it('普通打开不重放之前的定向请求，显式请求仍可再次定位', () => {
+      const { openSettings, showWorkbench } = useAppPageStore.getState()
+      openSettings('shortcuts')
+      const request = useAppPageStore.getState().settingsRequest
+      openSettings()
+      expect(useAppPageStore.getState().settingsRequest).toBe(request)
+      openSettings('shortcuts')
+      expect(useAppPageStore.getState().settingsRequest).toBe(request + 1)
+      showWorkbench()
+      openSettings()
+      expect(useAppPageStore.getState().settingsSection).toBeUndefined()
+    })
+
     it('项目设置仍是项目 Tab', () => {
       useTabStore.getState().openTab({
         type: 'settings',

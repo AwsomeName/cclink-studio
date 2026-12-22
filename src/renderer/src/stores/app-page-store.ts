@@ -34,12 +34,16 @@ export const useAppPageStore = create<AppPageState>((set) => ({
   openWechat: () => set({ page: 'wechat' }),
   openProjectHub: (from) => set({ page: 'project-hub', ...(from && { hubReturnTarget: from }) }),
   openSettings: (section, onCloudVerified) =>
-    set((state) => ({
-      page: 'settings',
-      onCloudVerified,
-      settingsSection: section ?? (state.page === 'settings' ? state.settingsSection : undefined),
-      settingsRequest: state.settingsRequest + 1,
-    })),
+    set((state) => {
+      // 已在设置中时，普通打开命令不能重放此前的定向请求。
+      if (state.page === 'settings' && !section && !onCloudVerified) return state
+      return {
+        page: 'settings',
+        onCloudVerified,
+        settingsSection: section,
+        settingsRequest: state.settingsRequest + 1,
+      }
+    }),
   showWorkbench: () =>
     set((state) =>
       state.page === 'workbench' ? state : { page: 'workbench', onCloudVerified: undefined },

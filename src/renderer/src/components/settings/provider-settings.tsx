@@ -1,3 +1,4 @@
+import { revealSettingsItem } from './settings-navigation'
 import { useEffect, useState, useRef } from 'react'
 import {
   type ConnectionAction,
@@ -24,8 +25,9 @@ type Page = 'provider-keys' | 'agent-models' | 'search-service'
 type Agent = Exclude<Consumer, 'search'>
 type Props = {
   section: Page
-  initialProvider?: ModelProvider
-  initialAgent: Agent
+  selected?: ModelProvider
+  agent: Agent
+  onSelect: (agent: Agent, provider?: ModelProvider) => void
   navigate: (
     section:
       | Page
@@ -61,8 +63,9 @@ const agentProviders = (f: Consumer) =>
   modelProviders.filter((p) => providerConsumers[p].includes(f))
 export function ProviderSettings({
   section,
-  initialProvider,
-  initialAgent,
+  selected,
+  agent,
+  onSelect,
   navigate,
   onRefresh,
   onBusy,
@@ -70,8 +73,6 @@ export function ProviderSettings({
 }: Props) {
   const [state, setState] = useState<ConnectionState>()
   const [search, setSearch] = useState<WebSearchStatus | null>(null)
-  const [agent, setAgent] = useState<Agent>(initialAgent)
-  const [selected, setSelected] = useState<ModelProvider | undefined>(initialProvider)
   const [selectedId, setSelectedId] = useState('')
   const [running, setRunning] = useState<ConnectionAction['action']>()
   const busy = running !== undefined
@@ -188,7 +189,7 @@ export function ProviderSettings({
   const change = (p: ModelProvider, id = '') => {
     if ((editor || pending) && !window.confirm('放弃未提交的输入？')) return
     clean()
-    setSelected(p)
+    onSelect(agent, p)
     setSelectedId(id)
   }
   const edit = (kind: NonNullable<typeof editor>) => {
@@ -364,7 +365,12 @@ export function ProviderSettings({
             <small>{editingKeys ? '模型服务商' : '使用 Studio 密钥'}</small>
             {editingKeys
               ? modelProviders.map((p) => (
-                  <button key={p} aria-pressed={provider === p} onClick={() => change(p)}>
+                  <button
+                    key={p}
+                    ref={provider === p ? revealSettingsItem : undefined}
+                    aria-pressed={provider === p}
+                    onClick={() => change(p)}
+                  >
                     <b>{providerNames[p]}</b>
                     <small>
                       {all.some((c) => c.provider === p)
@@ -376,12 +382,12 @@ export function ProviderSettings({
               : (['claude', 'opencode'] as const).map((f) => (
                   <button
                     key={f}
+                    ref={f === agent ? revealSettingsItem : undefined}
                     aria-pressed={f === agent}
                     onClick={() => {
                       if (pending && !window.confirm('放弃未确认的关联？')) return
                       clean()
-                      setAgent(f)
-                      setSelected(undefined)
+                      onSelect(f)
                     }}
                   >
                     <b>{consumerNames[f]}</b>

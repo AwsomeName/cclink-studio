@@ -16,6 +16,30 @@ afterEach(() => {
   useCommandStore.setState({ commands: [] })
 })
 
+describe('Studio 设置位置', () => {
+  it('恢复实际分区，明确指定的旧入口优先且保持原语义', () => {
+    const getItem = vi.fn(() => JSON.stringify({ section: 'connections', service: 'github' }))
+    vi.stubGlobal('localStorage', { getItem })
+    expect(renderToStaticMarkup(<SettingsPage initialSection="connections" />)).toContain(
+      'data-section="provider-keys"',
+    )
+    expect(getItem).not.toHaveBeenCalled()
+    const restored = renderToStaticMarkup(<SettingsPage />)
+    expect(restored).toContain('data-section="connections"')
+    expect(restored).toContain('GitHub 账号')
+  })
+
+  it.each([
+    '{',
+    JSON.stringify({ section: 'removed' }),
+    JSON.stringify({ section: 'connections', service: 'removed' }),
+    JSON.stringify({ section: 'agent-models', service: 'claude', provider: 'openai' }),
+  ])('损坏或过期的位置 %s 回退到首次打开页', (raw) => {
+    vi.stubGlobal('localStorage', { getItem: () => raw })
+    expect(renderToStaticMarkup(<SettingsPage />)).toContain('data-section="provider-keys"')
+  })
+})
+
 describe('SettingsPage secrets', () => {
   it('never renders an API key from the public settings snapshot', () => {
     useSettingsStore.setState({
