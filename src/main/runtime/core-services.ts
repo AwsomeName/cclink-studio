@@ -1,3 +1,6 @@
+import { isFixedSpacePath } from '../../shared/fixed-spaces'
+import { CloudService } from '../cloud-services/service'
+import { registerCloudServicesIpc } from '../cloud-services/cloud-services-ipc'
 import { AiReviews } from '../agent-core/tools/ai-review'
 import { agentIpcEvents } from '../../shared/ipc/agent'
 import { isWorkTaskPath } from '../../shared/work-task/work-task-file'
@@ -403,6 +406,7 @@ export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): 
   runtime.mediaRenderService = null
   runtime.usageLedgerService = null
   runtime.settingsService = null
+  runtime.cloudService = undefined
   runtime.credentialService = null
   runtime.runtimeComponentManager?.openCode.dispose()
   runtime.runtimeComponentManager = null
@@ -1811,6 +1815,17 @@ export async function bootstrapMainProcessServices(
   )
   registerNetworkProxyIpc(runtime.trustedRendererGuard, () => runtime.settingsService!.getAll())
   console.log('[CCLink Studio] 设置 IPC 已注册')
+  runtime.cloudService ??= new CloudService(
+    join(app.getPath('userData'), 'cloud-services.json'),
+    runtime.credentialService,
+  )
+  registerCloudServicesIpc(
+    runtime.trustedRendererGuard,
+    runtime.cloudService,
+    (root) =>
+      !!runtime.workspaceStateService &&
+      !isFixedSpacePath(runtime.workspaceStateService.getFixedSpaces(), root),
+  )
   registerCredentialsIpc(
     runtime.credentialService,
     runtime.trustedRendererGuard,

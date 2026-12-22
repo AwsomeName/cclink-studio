@@ -1,3 +1,4 @@
+import { IconCloud } from '../common/Icons'
 import { openVideo } from '../../features/media-production/video-navigation'
 import { ProjectSyncButton } from '../../features/project-sync/ProjectSyncButton'
 import { runProjectCommand, useTerminalReason } from '../../features/workspace-open/project-tools'
@@ -332,6 +333,16 @@ function ProjectActivities(): React.ReactElement {
           open: () => openHosting(activeRef.path, 'apps'),
         },
         {
+          id: 'cloud-services',
+          label: '云服务',
+          Icon: IconCloud,
+          hint: 'Cloudflare · 查看状态与部署',
+          recommended: false,
+          legacy: false,
+          active: nav && activeTab?.type === 'cloud-services',
+          open: () => openHosting(activeRef.path, 'cloud'),
+        },
+        {
           id: 'services',
           label: '后台',
           Icon: standard || custom ? ActivityServicesIcon : IconCube,
@@ -554,6 +565,7 @@ function ProjectActivities(): React.ReactElement {
     for (const [id, label, Icon] of [
       ['product-shape', '结构设计', ActivityStructureIcon],
       ['services', '后台', ActivityServicesIcon],
+      ['cloud-services', '云服务', IconCloud],
       ['scheduled-tasks', '定时调度', ActivityScheduledTasksIcon],
     ] as const)
       entries.push({

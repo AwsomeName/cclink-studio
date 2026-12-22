@@ -22,6 +22,7 @@ const allTypes = {
   'project-hub': 1,
   'workspace-apps': 1,
   'workspace-services': 1,
+  'cloud-services': 1,
   'workspace-frontend': 1,
   'workspace-progress': 1,
   'workspace-home': 1,

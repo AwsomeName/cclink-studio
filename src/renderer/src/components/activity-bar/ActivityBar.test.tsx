@@ -71,6 +71,20 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 describe('ActivityBar', () => {
+  it('opens one local cloud services tab from the capability directory', async () => {
+    const previous = useTabStore.getState()
+    try {
+      await act(async () => root.render(<ActivityBar />))
+      expect(button('云服务')).toBeNull()
+      click(button('全部'))
+      click(popupButton('云服务'))
+      const tabs = useTabStore.getState().tabs.filter((t) => t.type === 'cloud-services')
+      expect(tabs).toHaveLength(1)
+      expect(tabs[0].workspaceRef).toEqual(workspace)
+    } finally {
+      act(() => useTabStore.setState(previous))
+    }
+  })
   it.each([
     ['diary', true],
     ['diary', false],

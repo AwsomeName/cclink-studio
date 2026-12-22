@@ -333,6 +333,13 @@ const SETTINGS_SEARCH_INDEX: Array<{
   },
   {
     sectionId: 'connections',
+    service: 'cloudflare',
+    label: 'Cloudflare 云服务',
+    description: '配置账户 ID 和 API Token，管理项目可用连接。',
+    keywords: ['cloudflare', '云服务', 'worker', 'pages', 'd1'],
+  },
+  {
+    sectionId: 'connections',
     service: 'github',
     label: 'GitHub 账号与 Token',
     description: '保存并验证 GitHub 认证。',

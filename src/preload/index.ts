@@ -1,3 +1,4 @@
+import { cloudServicesIpc, type CloudServicesApi } from '../shared/ipc/cloud-services'
 import type { PlanVersion } from '../shared/owner/affair'
 import {
   ownerDirectoryIpc,
@@ -251,6 +252,10 @@ const remoteApi: RemoteApiContract = {
   rebaseDraftPrefix: (input) => invokeIpcContract(remoteIpc.rebaseDraftPrefix, input),
 }
 
+const cloudServicesApi: CloudServicesApi = {
+  settings: (input) => invokeIpcContract(cloudServicesIpc.settings, input),
+  workspace: (root, input) => invokeIpcContract(cloudServicesIpc.workspace, root, input),
+}
 const credentialsApi: CredentialsApiContract = {
   connections: (input) => invokeIpcContract(credentialsIpc.connections, input),
   listMetadata: () => invokeIpcContract(credentialsIpc.listMetadata),
@@ -499,6 +504,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   // Agent
   agent: agentApi,
 
+  cloudServices: cloudServicesApi,
   credentials: credentialsApi,
 
   altium: altiumApi,

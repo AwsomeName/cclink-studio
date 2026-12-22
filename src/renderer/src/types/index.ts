@@ -46,6 +46,7 @@ export type TabType =
   | 'project-hub'
   | 'workspace-apps'
   | 'workspace-services'
+  | 'cloud-services'
   | 'workspace-frontend'
   | 'workspace-progress'
   | 'workspace-home'

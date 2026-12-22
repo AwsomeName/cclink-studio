@@ -1,0 +1,221 @@
+import { z } from 'zod'
+import {
+  resourceSchema,
+  type CloudResource,
+  type Observation,
+} from '../../shared/ipc/cloud-services'
+
+export class CloudError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+export function reason(error: unknown) {
+  return error instanceof CloudError ? error.message : '无法读取数据，请检查服务响应和本机存储。'
+}
+
+// Only our two fixed API origins may receive credentials. Never echo response bodies.
+export async function request(url: string, token: string, body?: object): Promise<unknown> {
+  const github = url.startsWith('https://api.github.com/repos/')
+  if (!github && !url.startsWith('https://api.cloudflare.com/client/v4/accounts/'))
+    throw new CloudError('origin', '服务地址无效')
+  const provider = github ? 'GitHub' : 'Cloudflare'
+  try {
+    const response = await fetch(url, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        Authorization: 'Bearer ' + token,
+        Accept: 'application/json',
+        'User-Agent': 'CCLink-Studio',
+        ...(github ? { 'X-GitHub-Api-Version': '2026-03-10' } : {}),
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+    })
+    if (!response.ok) {
+      const status = response.status
+      throw new CloudError(
+        'http-' + status,
+        provider +
+          ' ' +
+          status +
+          ' · ' +
+          ([401, 403].includes(status)
+            ? '请核对账号、Token 权限或请求额度'
+            : status === 404
+              ? '目标不存在或无访问权限'
+              : status === 429
+                ? '请求过多，请稍后重查'
+                : '请求未成功'),
+      )
+    }
+    const reader = response.body?.getReader()
+    if (!reader) return null
+    const parts: Uint8Array[] = []
+    let size = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.length
+      if (size > 4 * 1024 * 1024) {
+        await reader.cancel()
+        throw new CloudError('limit', provider + ' 响应过大')
+      }
+      parts.push(value)
+    }
+    return JSON.parse(Buffer.concat(parts).toString('utf8'))
+  } catch (e) {
+    if (e instanceof CloudError) throw e
+    throw new CloudError('network', provider + ' 网络或响应异常，请稍后重查')
+  }
+}
+
+const paths = { Worker: 'workers/scripts', Pages: 'pages/projects', D1: 'd1/database' }
+type Kind = CloudResource['kind']
+const record = z.object({
+  id: z.string().optional(),
+  uuid: z.string().optional(),
+  name: z.string().optional(),
+  modified_on: z.string().optional(),
+  file_size: z.number().optional(),
+  canonical_deployment: z
+    .object({
+      id: z.string(),
+      latest_stage: z
+        .object({ status: z.string(), ended_on: z.string().nullable().optional() })
+        .optional(),
+    })
+    .nullable()
+    .optional(),
+})
+const page = z.object({
+  success: z.literal(true),
+  result: z.array(record),
+  result_info: z
+    .object({ total_pages: z.number().optional(), total_count: z.number().optional() })
+    .nullable()
+    .optional(),
+})
+const versions = z.object({
+  deployments: z.array(
+    z.object({
+      created_on: z.string(),
+      annotations: z.object({ 'workers/message': z.string().optional() }).nullable().optional(),
+      versions: z.array(
+        z.object({ version_id: z.string().uuid(), percentage: z.number().min(0).max(100) }),
+      ),
+    }),
+  ),
+})
+export class Cloudflare {
+  constructor(
+    private account: string,
+    private token: string,
+  ) {}
+  private get(path: string) {
+    return request(
+      'https://api.cloudflare.com/client/v4/accounts/' + this.account + '/' + path,
+      this.token,
+    )
+  }
+  async list(kind: Kind, firstOnly = false) {
+    const rows: { resource: CloudResource; data: z.infer<typeof record> }[] = []
+    for (let n = 1; n <= 30; n++) {
+      const suffix = kind === 'Worker' ? '' : '?page=' + n + '&per_page=10'
+      const { result, result_info: info } = page.parse(await this.get(paths[kind] + suffix))
+      for (const data of result) {
+        const key = kind === 'D1' ? data.uuid : data.id
+        const resource = resourceSchema.parse({
+          account: this.account,
+          kind,
+          key,
+          name: kind === 'Worker' ? key : data.name,
+        })
+        rows.push({ resource, data })
+      }
+      if (
+        firstOnly ||
+        kind === 'Worker' ||
+        !result.length ||
+        (info?.total_pages !== undefined
+          ? n >= info.total_pages
+          : info?.total_count !== undefined
+            ? rows.length >= info.total_count
+            : result.length < 10)
+      )
+        return rows
+    }
+    throw new CloudError('limit', kind + ' 资源超过分页上限，请缩小授权范围')
+  }
+  async discover(firstOnly = false) {
+    const warnings: string[] = [],
+      resources: CloudResource[] = [],
+      access: Kind[] = []
+    await Promise.all(
+      (Object.keys(paths) as Kind[]).map(async (kind) => {
+        try {
+          const rows = await this.list(kind, firstOnly)
+          resources.push(...rows.map((x) => x.resource))
+          access.push(kind)
+        } catch (e) {
+          warnings.push(kind + ' · ' + reason(e))
+        }
+      }),
+    )
+    if (!access.length) throw new CloudError('access', warnings.join('；'))
+    return { warnings, resources, access }
+  }
+  receipt?: 'current' | 'superseded'
+  async inspect(
+    target: CloudResource,
+    operation?: { operation: string; sha: string },
+  ): Promise<Observation> {
+    const row = (await this.list(target.kind)).find(
+      ({ resource: r }) => r.key === target.key && r.name === target.name,
+    )
+    if (!row) throw new CloudError('missing', '资源已改名、移除或不可访问，请核对关联')
+    const checked = Date.now()
+    if (target.kind === 'D1')
+      return { checked, summary: '数据库可读取元数据', bytes: row.data.file_size }
+    if (target.kind === 'Pages') {
+      const deployment = row.data.canonical_deployment
+      return {
+        checked,
+        summary: deployment
+          ? '最近生产部署 · ' + (deployment.latest_stage?.status ?? '状态未知')
+          : '暂无生产部署',
+        version: deployment?.id,
+        updated: deployment?.latest_stage?.ended_on ?? undefined,
+      }
+    }
+    const response = z
+      .object({ success: z.literal(true), result: versions })
+      .parse(await this.get('workers/scripts/' + target.key + '/deployments'))
+    this.receipt = undefined
+    if (operation) {
+      const index = response.result.deployments.findIndex(
+        (d) =>
+          d.annotations?.['workers/message'] ===
+          'CCLink ' + operation.operation + ' ' + operation.sha,
+      )
+      if (index >= 0) this.receipt = index === 0 ? 'current' : 'superseded'
+    }
+    const live = response.result.deployments[0]
+    if (!live?.versions.length) return { checked, summary: '暂无流量版本' }
+    const current = live.versions[0]
+    return {
+      checked: Date.now(),
+      summary: live.versions.length === 1 ? '当前流量版本' : '多版本分流',
+      updated: live.created_on,
+      version: live.versions
+        .slice(0, 6)
+        .map((x) => x.version_id)
+        .join(', '),
+      traffic: live.versions.length === 1 ? current.percentage : undefined,
+    }
+  }
+}

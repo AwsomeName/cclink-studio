@@ -1,0 +1,420 @@
+import { useEffect, useState, useRef, useCallback } from 'react'
+import {
+  pending,
+  type CloudSnapshot,
+  type CloudWorkspaceInput,
+  type Review,
+  type CloudItem,
+  type Deployment,
+} from '@shared/ipc/cloud-services'
+import { useAppPageStore } from '../../stores/app-page-store'
+import { IconCloud } from '../../components/common/Icons'
+import { AddService, TargetDetails, environment } from './AddService'
+import './cloud-services.css'
+
+const phases: Record<Deployment['phase'], string> = {
+  unknown: '受理未知，重查原任务',
+  queued: '已受理 / 排队中',
+  running: '执行中',
+  waiting: '等待审批',
+  failed: '流水线失败或已取消',
+  checking: '待核验版本、流量与健康',
+  verified: '已验证',
+  abnormal: '已生效，健康检查失败',
+  superseded: '已被覆盖',
+}
+function History({ item }: { item: CloudItem }) {
+  return (
+    <section>
+      <h3>版本与发布</h3>
+      {item.history.length === 0
+        ? '暂无通过 Studio 发起的部署'
+        : item.history.map((op) => (
+            <div key={op.operation} className="cloud-run">
+              <b>{phases[op.phase]}</b> · {new Date(op.started).toLocaleString()} · {op.result}
+              <div>
+                提交 <code>{op.sha}</code>
+              </div>
+              {op.version && (
+                <div>
+                  流量版本 <code>{op.version}</code>
+                </div>
+              )}
+              <div>
+                操作 <code>{op.operation}</code>
+              </div>
+              {op.run && (
+                <div>
+                  GitHub Actions ·{' '}
+                  <code>
+                    https://github.com/{item.pipeline?.repository}/actions/runs/{op.run}
+                  </code>
+                </div>
+              )}
+            </div>
+          ))}
+    </section>
+  )
+}
+export function CloudPage({ root }: { root: string }) {
+  const page = useAppPageStore((s) => s.page)
+  const [data, update] = useState<CloudSnapshot>({ items: [], accounts: [] })
+  const [selected, select] = useState('')
+  const [view, show] = useState<'list' | 'add' | 'remove' | 'history'>('list')
+  const [review, setReview] = useState<Review>()
+  const [filter, filterBy] = useState('all')
+  const [busy, setBusy] = useState(false)
+  const [message, notify] = useState('')
+  const [loaded, ready] = useState(false)
+  const [verified, mark] = useState('')
+  const [resume, resumeAt] = useState('')
+  const epoch = useRef(0)
+  const returning = useRef(false)
+  const visible = data.items.filter((b) => filter === 'all' || b.environment === filter)
+  const item = visible.find((b) => b.id === selected) ?? visible[0]
+  const account = data.accounts.find((a) => a.account === item?.account)
+  const connected = !!account?.verified
+  const operation = item?.history[0]
+  const waiting = pending(operation)
+  const call = useCallback(
+    async (input: CloudWorkspaceInput) => {
+      const n = ++epoch.current
+      setBusy(true)
+      notify('')
+      try {
+        const result = await window.cclinkStudio.cloudServices.workspace(root, input)
+        if (epoch.current !== n) return
+        if (!result.ok) {
+          notify(result.error)
+          mark('')
+          return
+        }
+        update(result.value)
+        ready(true)
+        notify(result.value.warnings?.join(' · ') ?? '')
+        if (input.action === 'status') mark(input.id)
+        return result.value
+      } catch {
+        if (epoch.current === n) {
+          notify('操作中断，请刷新原记录核对状态。')
+          mark('')
+        }
+      } finally {
+        if (epoch.current === n) setBusy(false)
+      }
+    },
+    [root],
+  )
+  useEffect(() => {
+    if (page === 'workbench' && !returning.current) void call({ action: 'list' })
+    returning.current = false
+    return () => {
+      epoch.current++
+      mark('')
+      setReview(undefined)
+    }
+  }, [call, page])
+  const id = item?.id
+  const details = view === 'list' || view === 'history'
+  useEffect(() => {
+    if (
+      page === 'workbench' &&
+      id &&
+      connected &&
+      details &&
+      !review &&
+      verified !== id &&
+      !message &&
+      !busy
+    )
+      void call({ action: 'status', id })
+  }, [id, connected, details, page, call, review, busy, message, verified])
+  useEffect(() => {
+    if (page !== 'workbench' || !waiting || busy || !id || !connected || !details || message) return
+    const timer = setTimeout(() => void call({ action: 'status', id }), 8000)
+    return () => clearTimeout(timer)
+  }, [waiting, busy, id, connected, details, message, page, call])
+  function back() {
+    show('list')
+    setReview(undefined)
+    resumeAt('')
+    notify('')
+  }
+  useEffect(() => {
+    if (page !== 'workbench' || busy || (view === 'list' && !review)) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        back()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [page, busy, view, review])
+  function settings(fromAdd = false) {
+    resumeAt('')
+    useAppPageStore.getState().openSettings(
+      'connections:cloudflare' + (!fromAdd && account ? ':' + account.account : ''),
+      fromAdd
+        ? (account) => {
+            returning.current = true
+            resumeAt(account)
+            useAppPageStore.getState().showWorkbench()
+          }
+        : undefined,
+    )
+  }
+  const feedback = (
+    <>
+      {busy && <span role="status">正在处理…</span>}
+      {message && <div role="alert">{message}</div>}
+    </>
+  )
+  if (view === 'add')
+    return (
+      <div className="studio-cloud">
+        <AddService
+          root={root}
+          data={data}
+          call={call}
+          busy={busy}
+          settings={() => settings(true)}
+          resume={resume}
+          feedback={feedback}
+          cancel={back}
+          saved={(key) => {
+            select(key)
+            filterBy('all')
+            back()
+          }}
+        />
+      </div>
+    )
+  if (review)
+    return (
+      <div className="studio-cloud">
+        <header>
+          <h2>审查部署 · {environment[review.binding.environment]}</h2>
+        </header>
+        <main>
+          <section>
+            <h3>确认本次发布目标</h3>
+            <TargetDetails root={root} target={review.binding} />
+            <dl>
+              <dt>当前流量版本</dt>
+              <dd>{review.version}</dd>
+              <dt>目标提交 · main</dt>
+              <dd>{review.sha}</dd>
+            </dl>
+          </section>
+          <p>
+            将触发一次 GitHub Actions，目标为该 Worker
+            的全部流量。只发布上方已推送的提交，不包含本机改动。请核对项目流水线和审批规则。
+          </p>
+          {feedback}
+        </main>
+        <footer>
+          <button disabled={busy} onClick={back}>
+            取消
+          </button>
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={async () => {
+              const result = await call({ action: 'deploy', ticket: review.ticket })
+              setReview(undefined)
+              show('history')
+              if (!result) mark('')
+            }}
+          >
+            确认部署到{environment[review.binding.environment]}
+          </button>
+        </footer>
+      </div>
+    )
+  return (
+    <div className="studio-cloud">
+      <header>
+        <IconCloud />
+        <h2>云服务</h2>
+        {['all', 'production', 'staging'].map((f) => (
+          <button
+            key={f}
+            disabled={busy}
+            aria-pressed={filter === f}
+            onClick={() => {
+              filterBy(f)
+              back()
+            }}
+          >
+            {f === 'all' ? '全部' : environment[f as keyof typeof environment]}{' '}
+            {data.items.filter((i) => f === 'all' || i.environment === f).length}
+          </button>
+        ))}
+        <span className="spacer" />
+        <button disabled={busy} onClick={() => settings()}>
+          {account?.alias ?? '连接设置'}
+        </button>
+        <button
+          disabled={busy || !loaded}
+          onClick={() => {
+            notify('')
+            show('add')
+          }}
+        >
+          ＋ 添加云服务
+        </button>
+      </header>
+      {visible.length > 0 && (
+        <nav>
+          {visible.map((i) => (
+            <button
+              key={i.id}
+              disabled={busy}
+              aria-pressed={item?.id === i.id}
+              onClick={() => {
+                select(i.id)
+                back()
+              }}
+            >
+              {i.alias} <small>{environment[i.environment]}</small>
+            </button>
+          ))}
+        </nav>
+      )}
+      <main>
+        {feedback}
+        {!loaded && !busy && (
+          <button onClick={() => void call({ action: 'list' })}>重新读取</button>
+        )}
+        {loaded && !item && (
+          <div className="cloud-empty">
+            <IconCloud size={34} />
+            <h2>{data.items.length ? '当前环境暂无服务' : '添加这个项目使用的云服务'}</h2>
+            <p>关联已有的 Cloudflare Worker、Pages 或 D1。仅在当前项目展示。</p>
+            <button disabled={busy} className="primary" onClick={() => show('add')}>
+              添加云服务
+            </button>
+          </div>
+        )}
+        {item && (
+          <>
+            <header>
+              <h2>{item.alias}</h2>
+              <small>
+                {environment[item.environment]} · {item.kind}
+              </small>
+              <span className="spacer" />
+              <button
+                disabled={busy || !connected}
+                onClick={() => void call({ action: 'status', id: item.id })}
+              >
+                {waiting ? '重查原部署' : '刷新状态'}
+              </button>
+              {item.pipeline && (
+                <button
+                  className="primary"
+                  disabled={
+                    busy ||
+                    !connected ||
+                    !!waiting ||
+                    verified !== item.id ||
+                    item.last?.traffic !== 100
+                  }
+                  onClick={async () =>
+                    setReview((await call({ action: 'review', id: item.id }))?.review)
+                  }
+                >
+                  部署更新
+                </button>
+              )}
+              <button disabled={busy || !!waiting} onClick={() => show('remove')}>
+                移除关联
+              </button>
+            </header>
+            {!connected && <div role="alert">连接未验证或已断开，请在连接设置中恢复。</div>}
+            {view === 'remove' && (
+              <section>
+                仅从当前项目移除「{item.alias}」及本地发布记录，不删除云端资源。
+                <footer>
+                  <button onClick={back} disabled={busy}>
+                    取消
+                  </button>
+                  <button
+                    disabled={busy}
+                    onClick={async () => {
+                      if (await call({ action: 'unbind', id: item.id })) back()
+                    }}
+                  >
+                    确认移除
+                  </button>
+                </footer>
+              </section>
+            )}
+            {operation && (
+              <p>
+                <b>{phases[operation.phase]}</b> · {operation.sha.slice(0, 10)} {operation.result}
+              </p>
+            )}
+            <nav>
+              <button aria-pressed={view !== 'history'} onClick={() => show('list')}>
+                概览与运行
+              </button>
+              <button aria-pressed={view === 'history'} onClick={() => show('history')}>
+                版本与发布
+              </button>
+            </nav>
+            {view === 'history' ? (
+              <History item={item} />
+            ) : (
+              <div className="cloud-grid">
+                <section>
+                  <h3>
+                    Cloudflare · {verified === item.id && connected ? '已回读' : '上次记录，非实时'}
+                  </h3>
+                  <dl>
+                    <dt>状态</dt>
+                    <dd>{item.last?.summary ?? '尚未查询'}</dd>
+                    <dt>查询时间</dt>
+                    <dd>{item.last && new Date(item.last.checked).toLocaleString()}</dd>
+                    {item.last?.version && (
+                      <>
+                        <dt>版本 / 部署 ID</dt>
+                        <dd>{item.last.version}</dd>
+                      </>
+                    )}
+                    {item.last?.traffic !== undefined && (
+                      <>
+                        <dt>流量</dt>
+                        <dd>{item.last.traffic}%</dd>
+                      </>
+                    )}
+                    {item.last?.bytes !== undefined && (
+                      <>
+                        <dt>数据库大小</dt>
+                        <dd>{item.last.bytes.toLocaleString()} B</dd>
+                      </>
+                    )}
+                    {item.last?.updated && (
+                      <>
+                        <dt>更新时间</dt>
+                        <dd>{new Date(item.last.updated).toLocaleString()}</dd>
+                      </>
+                    )}
+                  </dl>
+                  {item.pipeline && item.last?.traffic !== 100 && (
+                    <p>仅在单一版本接收全部流量时开放部署。</p>
+                  )}
+                </section>
+                <section>
+                  <h3>项目关联 · {item.pipeline ? '可部署' : '仅查看'}</h3>
+                  <TargetDetails target={item} root={root} />
+                </section>
+              </div>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  )
+}

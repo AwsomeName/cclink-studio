@@ -1,3 +1,4 @@
+import type { CloudServicesApi } from '../shared/ipc/cloud-services'
 import type { PlanVersion } from '../shared/owner/affair'
 import type { CompanyWorkspaceApiContract } from '../shared/company-workspace/company-workspace-contract'
 import type { AgentApiContract } from '../shared/ipc/agent'
@@ -85,6 +86,7 @@ export interface CCLinkStudioAPI {
 
   diagnostics: DiagnosticsApiContract
 
+  cloudServices: CloudServicesApi
   credentials: CredentialsApiContract
 
   identity: IdentityApiContract

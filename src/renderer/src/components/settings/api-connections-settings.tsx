@@ -1,3 +1,4 @@
+import { CloudflareSettings } from './CloudflareSettings'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   PROVIDER_PRESETS,
@@ -95,6 +96,14 @@ const SERVICES = [
     credential: 'git:github',
     description: '配置 GitHub 账号和 Token，供 Git 备份、Bot 调研和项目管理使用。',
     usage: '项目管理只需汇总仓库的内容读取权限。Git 备份另需目标仓库的写入权限。',
+  },
+  {
+    id: 'cloudflare',
+    name: 'Cloudflare',
+    group: '开发服务',
+    credential: '',
+    description: '配置 Cloudflare 账户和 API Token。',
+    usage: '在项目中添加云服务。',
   },
   {
     id: 'datasource',
@@ -226,24 +235,36 @@ export function ApiConnectionsSettings(props: Props): React.ReactElement {
                 >
                   {item.name}
                   <small>
-                    {item.id === 'datasource'
-                      ? '按连接管理'
-                      : props.storageStatus === null
-                        ? '正在读取…'
-                        : props.storageStatus.status !== 'ready'
-                          ? '凭证不可用'
-                          : props.metadata.some(
-                                (record) => record.id === item.credential && record.configured,
-                              )
-                            ? '已保存'
-                            : '未配置'}
+                    {item.id === 'cloudflare'
+                      ? props.metadata.some((m) => m.id.startsWith('extension:cloudflare:'))
+                        ? '已保存'
+                        : '未配置'
+                      : item.id === 'datasource'
+                        ? '按连接管理'
+                        : props.storageStatus === null
+                          ? '正在读取…'
+                          : props.storageStatus.status !== 'ready'
+                            ? '凭证不可用'
+                            : props.metadata.some(
+                                  (record) => record.id === item.credential && record.configured,
+                                )
+                              ? '已保存'
+                              : '未配置'}
                   </small>
                 </button>
               </div>
             ),
           )}
         </nav>
-        {service === 'opencode' || service === 'web-search' ? (
+        {service === 'cloudflare' ? (
+          <CloudflareSettings
+            busy={busy}
+            writable={props.storageStatus?.status === 'ready'}
+            setBusy={props.onBusyChange}
+            setDirty={props.onDirtyChange}
+            refresh={props.onRefresh}
+          />
+        ) : service === 'opencode' || service === 'web-search' ? (
           <button type="button" onClick={() => props.onSelectService(service)}>
             打开{service === 'opencode' ? 'Agent 与模型' : '联网搜索'}
           </button>

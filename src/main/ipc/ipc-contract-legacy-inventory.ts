@@ -1,3 +1,4 @@
+import { cloudServicesIpc } from '../../shared/ipc/cloud-services'
 import { desktopIpc } from '../../shared/ipc/remote-desktop'
 import { ownerDirectoryIpc } from '../../shared/ipc/owner-directory'
 import { ownerResearchIpc } from '../../shared/ipc/owner-research'
@@ -436,6 +437,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
       'src/main/codexhost/codexhost-workspace-ipc.ts',
       'src/main/codexhost/codexhost-session-ipc.ts',
     ],
+    preloadFiles: ['src/preload/index.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'CloudServices',
+    definitionFile: 'src/shared/ipc/cloud-services.ts',
+    definitionName: 'cloudServicesIpc',
+    definitions: cloudServicesIpc,
+    handlerFiles: ['src/main/cloud-services/cloud-services-ipc.ts'],
     preloadFiles: ['src/preload/index.ts'],
   }),
   ...expandInvokeGroup({

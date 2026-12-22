@@ -1,3 +1,4 @@
+import type { CloudService } from '../cloud-services/service'
 import type { KicadSymbolLibraries } from '../eda/kicad-symbol-library'
 import type { KicadDocumentService } from '../eda/kicad-document-service'
 import type { LocalClaudeQuotaStore } from '../compute-slots/local-claude-quota-store'
@@ -117,6 +118,7 @@ export interface CclinkStudioRuntimeState {
   personalApp: PersonalAppRuntime | null
   personalizationService: PersonalizationService | null
   cclinkAgentHostService: CclinkAgentHostService | null
+  cloudService?: CloudService
   credentialService: CredentialService | null
   workspaceStateService: WorkspaceStateService | null
   workbenchTabModel: WorkbenchTabModel | null

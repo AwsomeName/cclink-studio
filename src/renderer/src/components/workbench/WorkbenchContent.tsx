@@ -1,3 +1,4 @@
+import { CloudPage } from '../../features/cloud-services/CloudPage'
 import { closeTabWithDraftPolicy } from '../../utils/close-tab'
 import { openLocalFile } from '../../features/local-browse/open-local-path'
 import { useEditorStore } from '../../stores/editor-store'
@@ -157,6 +158,7 @@ export function WorkbenchContent({
   const showHome = !activeTab || (activeTab.type === 'workspace-home' && !activeTab.hubPath)
   const appTab =
     activeTab?.type === 'workspace-apps' ||
+    activeTab?.type === 'cloud-services' ||
     activeTab?.type === 'workspace-services' ||
     activeTab?.type === 'workspace-frontend' ||
     (activeTab?.type === 'browser' && isRegisteredSite(activeTab.initialUrl))
@@ -259,6 +261,15 @@ export function WorkbenchContent({
               key={activeTab.id + ':' + workspaceGeneration}
               root={activeWorkspaceRef.path}
               services={activeTab.type === 'workspace-services'}
+            />
+          )}
+        {activeWorkspaceRef.kind === 'local' &&
+          activeTab?.type === 'cloud-services' &&
+          activeTab.workspaceRef?.kind === 'local' &&
+          activeTab.workspaceRef.path === activeWorkspaceRef.path && (
+            <CloudPage
+              key={activeTab.id + ':' + workspaceGeneration}
+              root={activeWorkspaceRef.path}
             />
           )}
         {isBrowserTab && browserPreviewDataUrl && (

@@ -27,6 +27,7 @@ export function registerCredentialsIpc(
   }),
 ): void {
   const protectedId = (id: string) =>
+    id.startsWith('extension:cloudflare:') ||
     id.startsWith(SEARCH_CREDENTIAL_PREFIX) ||
     id === OPEN_CODE_KEY ||
     id.startsWith(linkPrefix) ||

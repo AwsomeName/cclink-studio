@@ -22,7 +22,8 @@ interface AppPageState {
   openWechat: () => void
   hubReturnTarget?: WorkspaceRef
   openProjectHub: (from?: WorkspaceRef) => void
-  openSettings: (section?: string) => void
+  onCloudVerified?: (account: string) => void
+  openSettings: (section?: string, onCloudVerified?: (account: string) => void) => void
   showWorkbench: () => void
 }
 
@@ -32,11 +33,15 @@ export const useAppPageStore = create<AppPageState>((set) => ({
   settingsRequest: 0,
   openWechat: () => set({ page: 'wechat' }),
   openProjectHub: (from) => set({ page: 'project-hub', ...(from && { hubReturnTarget: from }) }),
-  openSettings: (section) =>
+  openSettings: (section, onCloudVerified) =>
     set((state) => ({
       page: 'settings',
+      onCloudVerified,
       settingsSection: section ?? (state.page === 'settings' ? state.settingsSection : undefined),
       settingsRequest: state.settingsRequest + 1,
     })),
-  showWorkbench: () => set((state) => (state.page === 'workbench' ? state : { page: 'workbench' })),
+  showWorkbench: () =>
+    set((state) =>
+      state.page === 'workbench' ? state : { page: 'workbench', onCloudVerified: undefined },
+    ),
 }))

@@ -1,0 +1,174 @@
+.studio-cloud {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.studio-cloud :is(header, nav, footer) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border-color);
+  flex-wrap: wrap;
+}
+.studio-cloud header,
+.studio-cloud footer,
+.studio-cloud section {
+  background: var(--bg-sidebar);
+}
+.studio-cloud nav {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.studio-cloud .spacer {
+  flex: 1;
+}
+.studio-cloud footer {
+  border-top: 1px solid var(--border-color);
+  border-bottom: none;
+  justify-content: flex-end;
+}
+.studio-cloud main {
+  padding: 14px;
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+.studio-cloud main > header,
+.studio-cloud main > nav {
+  background: transparent;
+  padding: 8px 0;
+}
+.studio-cloud h2,
+.studio-cloud h3 {
+  font-weight: 600;
+  font-size: 14px;
+  margin: 0 6px 0 0;
+}
+.studio-cloud h3 {
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 9px;
+  margin: 0 0 12px;
+}
+.studio-cloud :is(button, input, select) {
+  font: inherit;
+  box-sizing: border-box;
+  min-width: 0;
+  border-radius: 4px;
+  background: var(--bg-editor);
+  border: 1px solid var(--border-color);
+  color: inherit;
+  padding: 5px 9px;
+}
+.studio-cloud button {
+  cursor: pointer;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.studio-cloud nav button {
+  flex-shrink: 0;
+}
+.studio-cloud button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.studio-cloud button:not(:disabled):hover,
+.studio-cloud button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.studio-cloud button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.studio-cloud button.primary:not(:disabled):hover {
+  background: var(--accent);
+  filter: brightness(1.1);
+}
+.studio-cloud small,
+.studio-cloud dt,
+.studio-cloud p {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.studio-cloud small.active {
+  color: var(--text-primary);
+  border-bottom: 2px solid var(--accent);
+}
+.studio-cloud section {
+  padding: 14px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  margin: 12px 0;
+  min-width: 0;
+}
+.studio-cloud dl {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr);
+  gap: 10px;
+  margin: 8px 0;
+  user-select: text;
+}
+.studio-cloud dd {
+  margin: 0;
+}
+.studio-cloud fieldset {
+  max-width: 760px;
+  min-width: 0;
+  margin: 18px auto;
+  padding: 0;
+  border: 0;
+}
+.studio-cloud label {
+  display: grid;
+  gap: 5px;
+  margin: 14px 0;
+}
+.studio-cloud .cloud-choice {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 11px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.studio-cloud .cloud-choice:has(input:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.studio-cloud .cloud-choice input {
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+.studio-cloud .cloud-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(350px, 100%), 1fr));
+  gap: 12px;
+}
+.studio-cloud .cloud-empty {
+  text-align: center;
+  margin: 12% auto;
+}
+.studio-cloud .cloud-run {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-color);
+  user-select: text;
+}
+.studio-cloud [role='alert'] {
+  margin: 10px 0;
+  padding: 10px;
+  border-left: 3px solid #de9231;
+  background: color-mix(in srgb, #de9231 10%, transparent);
+  user-select: text;
+}

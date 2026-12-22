@@ -74,6 +74,7 @@ const TAB_TYPES = new Set<TabType>([
   'workspace-progress',
   'workspace-apps',
   'workspace-services',
+  'cloud-services',
   'workspace-frontend',
   'browser',
   'editor',
