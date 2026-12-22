@@ -2,7 +2,7 @@ import { MediaWorkflowPanels } from './MediaWorkflowPanels'
 import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
 import { ScreenPreview, FrameControls, Evidence } from './VideoFraming'
 import type { VideoCue } from '@shared/media-production/video-creation'
-import { videoAspects, shortCues, coversReading } from '@shared/media-production/video-creation'
+import { videoAspects, checkCaptions } from '@shared/media-production/video-creation'
 import { useEffect, useState, useRef } from 'react'
 import type {
   MediaProject,
@@ -251,11 +251,11 @@ export function VideoEditor({
       )
       .catch(() => setRuntimeError('无法检查 FFmpeg'))
   useEffect(runtime, [])
-  const briefCues = p.scenes.flatMap((s) =>
-    shortCues(s.clip?.start ?? 0, s.durationSeconds, s.clip?.cues ?? []),
-  )
-  const omitted = (options.readings ?? []).filter(
-    (r) => !p.scenes.some((s) => s.clip?.cues?.some((c) => r.at === c.at && coversReading(c, r))),
+  const { problems: briefCues, missing: omitted } = checkCaptions(
+    p.scenes,
+    options.readings ?? [],
+    assets.find((a) => a.path === p.source.path)?.id,
+    p.brief.brand.callToAction,
   )
   const warnings = [
     briefCues.length ? '字幕停留过短，原片 ' + briefCues.map((c) => c.at + ' 秒').join('、') : '',
@@ -281,6 +281,20 @@ export function VideoEditor({
       clearInterval(interval)
     }
   }, [root, p.id, renderActive])
+  const retry = async (task: MediaRenderTask) => {
+    if (!window.confirm('用当前已保存的工程重新导出到 ' + task.outputPath + '？')) return
+    setPending(true)
+    try {
+      const result = await window.cclinkStudio.mediaRender.retryTask(root, task.id)
+      if (!result.success) throw Error(result.error.message)
+      setTasks((prev) => [result.task, ...prev.filter((t) => t.id !== result.task.id)])
+      info('')
+    } catch (e) {
+      info(e instanceof Error ? e.message : String(e))
+    } finally {
+      setPending(false)
+    }
+  }
   const exportPackage = async () => {
     setPending(true)
     try {
@@ -501,22 +515,33 @@ export function VideoEditor({
           <section>
             <h4>成片与交付</h4>
             {tasks.slice(0, 6).map((t) => (
-              <button
-                className="video-version"
-                key={t.id}
-                title={t.errorMessage ?? t.outputPath}
-                onClick={() =>
-                  t.status === 'succeeded'
-                    ? void window.cclinkStudio.fs.openPath(t.outputPath)
-                    : info(t.errorMessage ?? '正在生成成片')
-                }
-              >
-                {t.status === 'succeeded'
-                  ? t.outputPath.split('/').pop()
-                  : t.status === 'failed'
-                    ? '导出失败 · 查看原因'
-                    : '生成中 ' + t.progress + '%'}
-              </button>
+              <div key={t.id}>
+                <button
+                  className="video-version"
+                  title={t.errorMessage ?? t.outputPath}
+                  onClick={() =>
+                    t.status === 'succeeded'
+                      ? void window.cclinkStudio.fs.openPath(t.outputPath)
+                      : info(t.errorMessage ?? '正在生成成片')
+                  }
+                >
+                  {t.status === 'succeeded'
+                    ? t.outputPath.split('/').pop()
+                    : t.status === 'failed'
+                      ? '导出失败 · 查看原因'
+                      : '生成中 ' + t.progress + '%'}
+                </button>
+                {t.status === 'failed' && (
+                  <button
+                    disabled={
+                      disabled || dirty || renderActive || !ready || !!runtimeError || !!warnings
+                    }
+                    onClick={() => void retry(t)}
+                  >
+                    重试导出
+                  </button>
+                )}
+              </div>
             ))}
           </section>
         </fieldset>,
@@ -902,6 +927,7 @@ export function VideoEditor({
               <label className="wide">
                 口播
                 <textarea
+                  aria-label="口播"
                   rows={3}
                   value={scene.narration}
                   onChange={(e) => editScene({ narration: e.target.value })}

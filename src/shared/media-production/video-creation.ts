@@ -80,22 +80,62 @@ export function readingSeconds(text: string) {
   )
   return Math.max(1.5, Math.ceil((weight * 10) / 7) / 10)
 }
-export function shortCues(start: number, duration: number, cues: VideoCue[]) {
-  return cues.flatMap((cue, i) => {
-    const end = cues[i + 1]?.at ?? start + duration
-    const minimum = readingSeconds(cue.text)
-    return end - cue.at + 1e-6 < minimum
-      ? [{ at: cue.at, minimum, end: Math.ceil((cue.at + minimum - 1e-6) * 10) / 10 }]
-      : []
+
+type CaptionScene = Pick<
+  import('./media-project-types').MediaProjectScene,
+  'clip' | 'durationSeconds' | 'subtitle' | 'assetId'
+>
+
+// The checker and the SRT writer must use the same visible intervals (including the end card).
+export function captionIntervals(scene: CaptionScene, cta = '') {
+  const start = scene.clip?.start ?? 0
+  const events = [{ at: start, text: scene.subtitle }, ...(scene.clip?.cues ?? [])]
+  return events.flatMap((cue, i) => {
+    const end = events[i + 1]?.at ?? start + scene.durationSeconds
+    const text = [cue.text.trim(), cta.trim()].filter(Boolean).join('\n')
+    return text && end > cue.at ? [{ at: cue.at, end, text }] : []
   })
 }
-export function coversReading(cue: VideoCue, reading: VideoReading) {
+
+function coversReading(cue: VideoCue, reading: VideoReading) {
   return (
-    cue.text.includes(reading.label) &&
-    (cue.text.match(/-?\d+(?:\.\d+)?/g) ?? []).some((v) => v === reading.value)
+    cue.at === reading.at &&
+    cue.text
+      .split(/[，,。；;、\n]/)
+      .some(
+        (clause) =>
+          clause.includes(reading.label) &&
+          (clause.match(/-?\d+(?:\.\d+)?/g) ?? []).some((v) => v === reading.value),
+      )
   )
 }
-
+export function checkCaptions(
+  scenes: CaptionScene[],
+  readings: VideoReading[],
+  sourceId: string | undefined,
+  cta = '',
+) {
+  const problems = scenes.flatMap((scene, i) =>
+    captionIntervals(scene, i === scenes.length - 1 ? cta : '').flatMap(({ at, end, text }) => {
+      const minimum = readingSeconds(text)
+      return end - at + 1e-6 < minimum
+        ? [{ at, minimum, end: Math.ceil((at + minimum - 1e-6) * 10) / 10 }]
+        : []
+    }),
+  )
+  const missing = readings.filter(
+    (r) =>
+      !scenes.some(
+        (s) =>
+          s.clip &&
+          s.assetId === sourceId &&
+          r.at >= s.clip.start &&
+          r.at < s.clip.start + s.durationSeconds &&
+          s.clip.cues?.some((c) => coversReading(c, r)),
+      ),
+  )
+  return { problems, missing }
+}
 export const videoSettingsSchema = z
   .object({
     kind: z.enum(['footage', 'outline']),

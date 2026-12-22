@@ -83,6 +83,9 @@ describe('video_update_storyboard', () => {
           },
           { trustedWorkspace: { kind: 'local', rootPath: workspace, workspaceKey: 'w' } },
         )
+      await expect(revise([{ start: 0, end: 1, subtitle: '显示结果' }])).rejects.toThrow(
+        '字幕至少需',
+      )
       await expect(revise([{ start: 0, end: 6 }])).rejects.toThrow('超出原片')
       await expect(
         revise([

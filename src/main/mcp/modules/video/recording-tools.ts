@@ -13,8 +13,7 @@ import {
 } from '../../../media-production/recording-analysis'
 import {
   readingSchema,
-  coversReading,
-  shortCues,
+  checkCaptions,
   type VideoReading,
   cueSchema,
   frameSchema,
@@ -173,6 +172,37 @@ function interactions(project: MediaProject) {
   )
 }
 
+export function assertCutCaptions(
+  project: MediaProject,
+  scenes: MediaProject['scenes'],
+  readings: VideoReading[],
+) {
+  const sourceId = project.assets?.find((a) => a.path === project.source.path)?.id
+  const { problems, missing } = checkCaptions(
+    scenes,
+    readings,
+    sourceId,
+    project.brief.brand.callToAction,
+  )
+  if (problems.length || missing.length)
+    throw Error(
+      [
+        ...missing.map(
+          (r) => '补回 ' + r.at + ' 秒的「' + r.label + '」和 ' + r.value + '，使用相同原片秒',
+        ),
+        ...problems.map(
+          (c) =>
+            c.at +
+            ' 秒字幕至少需 ' +
+            c.minimum +
+            ' 秒，请精简文字或将下一条和段尾放到 ' +
+            c.end +
+            ' 秒或之后',
+        ),
+      ].join('。'),
+    )
+}
+
 export function applyCut(
   project: MediaProject,
   raw: unknown,
@@ -235,33 +265,11 @@ export function applyCut(
       throw Error('与锁定片段重叠，请避开 ' + prev.clip!.start + ' 秒')
     total += shot.durationSeconds
   }
-  const problems = scenes.flatMap((s) =>
-    shortCues(s.clip!.start, s.durationSeconds, s.clip!.cues ?? []),
-  )
   const required = [...(video.readings ?? [])]
   for (const r of readings)
     if (!required.some((o) => o.label === r.label && o.value === r.value && o.at === r.at))
       required.push(r)
-  const missing = required.filter(
-    (r) => !scenes.some((s) => s.clip!.cues?.some((c) => c.at === r.at && coversReading(c, r))),
-  )
-  if (problems.length || missing.length)
-    throw Error(
-      [
-        ...missing.map(
-          (r) => '补回 ' + r.at + ' 秒的「' + r.label + '」和 ' + r.value + '，使用相同原片秒',
-        ),
-        ...problems.map(
-          (c) =>
-            c.at +
-            ' 秒字幕至少需 ' +
-            c.minimum +
-            ' 秒，请精简文字或将下一条和段尾放到 ' +
-            c.end +
-            ' 秒或之后',
-        ),
-      ].join('。'),
-    )
+  assertCutCaptions(project, scenes, required)
   const omitted = interactions(project).filter(
     ({ at }) => !scenes.some((s) => at >= s.clip!.start && at < s.clip!.start + s.durationSeconds),
   )

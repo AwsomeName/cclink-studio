@@ -289,6 +289,7 @@ try {
   await page.locator('.video-settings summary').filter({ hasText: '声音与品牌' }).click()
   await page.getByLabel('旁白音频', { exact: true }).selectOption(imported.asset.id)
   await page.getByLabel('背景音乐', { exact: true }).selectOption(imported.asset.id)
+  await page.getByRole('button', { name: '已保存' }).waitFor()
   await page.getByLabel('背景音量').press('Home')
   for (let index = 0; index < 12; index++) await page.getByLabel('背景音量').press('ArrowRight')
   await page.getByRole('button', { name: /剪辑预览/ }).click()

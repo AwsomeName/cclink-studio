@@ -1,4 +1,4 @@
-import { RecordingTools, recordingTools } from './recording-tools'
+import { assertCutCaptions, RecordingTools, recordingTools } from './recording-tools'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { FileService } from '../../../fs/file-service'
@@ -317,6 +317,8 @@ export class VideoToolModule implements ToolModule {
       }
       changes.push(`${label}：${describe(before, scene)}`)
     }
+    if (project.video?.kind === 'footage')
+      assertCutCaptions(project, scenes, project.video.readings ?? [])
     const saved = await this.projects.save({
       workspacePath: root,
       expectedRevision: project.revision,

@@ -1,4 +1,8 @@
-import { frameRegions, type VideoFrame } from '../../shared/media-production/video-creation'
+import {
+  captionIntervals,
+  frameRegions,
+  type VideoFrame,
+} from '../../shared/media-production/video-creation'
 import { cropFilter } from './recording-analysis'
 import { videoAspects } from '../../shared/media-production/video-creation'
 import { randomUUID } from 'node:crypto'
@@ -726,24 +730,19 @@ export function createSrt(project: MediaProject): string {
   const cues: string[] = []
   for (const [i, s] of project.scenes.entries()) {
     const start = s.clip?.start ?? 0
-    const events = [{ at: start, text: s.subtitle }, ...(s.clip?.cues ?? [])]
-    for (const [j, c] of events.entries()) {
-      const end = events[j + 1]?.at ?? start + s.durationSeconds
-      if (end <= c.at) continue
-      const cta = i === project.scenes.length - 1 ? project.brief.brand.callToAction.trim() : ''
-      const text = [c.text.trim(), cta].filter(Boolean).join('\n')
-      if (text)
-        cues.push(
-          cues.length +
-            1 +
-            '\n' +
-            formatSrtTime(position + c.at - start) +
-            ' --> ' +
-            formatSrtTime(position + end - start) +
-            '\n' +
-            text +
-            '\n',
-        )
+    const cta = i === project.scenes.length - 1 ? project.brief.brand.callToAction : ''
+    for (const { at, end, text } of captionIntervals(s, cta)) {
+      cues.push(
+        cues.length +
+          1 +
+          '\n' +
+          formatSrtTime(position + at - start) +
+          ' --> ' +
+          formatSrtTime(position + end - start) +
+          '\n' +
+          text +
+          '\n',
+      )
     }
     position += s.durationSeconds
   }

@@ -47,6 +47,41 @@ describe('recording cuts', () => {
     expect(next.versions?.[0].scenes).toEqual(p.scenes)
     expect(createSrt(next)).toContain('00:00:02,000 --> 00:00:04,000\n剩余 3 项')
   })
+  it('budgets reading time from the evidence to the next caption or end of shot', () => {
+    const edit = (at: number, text: string, more: typeof part.cues = []) =>
+      applyCut(
+        p,
+        { ...proposal, segments: [{ ...part, cues: [{ at, text, region: '画面' }, ...more] }] },
+        new Set([2, 3, 3.5, 4.7]),
+      )
+    expect(() => edit(4.7, '确定')).toThrow('1.5 秒')
+    expect(() => edit(2, '确定', [{ at: 3, text: '出现新画面', region: '画面' }])).toThrow('1.5 秒')
+    expect(() => edit(3, '这里是一段超过两秒阅读能力的长字幕')).toThrow('精简')
+    expect(edit(3.5, '继续').scenes[0].clip?.cues?.[0].at).toBe(3.5)
+  })
+  it('requires each recorded figure at its original frame, including on recuts', () => {
+    const readings = [{ at: 3, label: '剩余', value: '3' }]
+    const edit = (text: string, at = 3) =>
+      applyCut(
+        p,
+        { ...proposal, segments: [{ ...part, cues: [{ ...part.cues[0], text, at }] }] },
+        new Set([1, 2, 3, 4]),
+        readings,
+      )
+    expect(() => edit('剩余 13 项')).toThrow('补回')
+    expect(() => edit('总共 3 项')).toThrow('补回')
+    expect(() => edit('剩余 3 项', 2)).toThrow('补回')
+    expect(() => edit('剩余 4 项，其他 3 项')).toThrow('补回')
+    const next = edit('剩余 3 项')
+    expect(next.video?.readings).toEqual(readings)
+    expect(() =>
+      applyCut(
+        { ...p, video: next.video },
+        { ...proposal, segments: [{ ...part, cues: [] }] },
+        seen,
+      ),
+    ).toThrow('补回')
+  })
   it('reports an omitted confirmation on recut and records intentional omissions', () => {
     const old = {
       ...p,
