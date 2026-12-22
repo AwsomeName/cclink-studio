@@ -2,14 +2,13 @@ import { spawn } from 'node:child_process'
 import {
   createWriteStream,
   mkdirSync,
-  openSync,
-  closeSync,
+  writeFileSync,
   rmSync,
   copyFileSync,
   existsSync,
 } from 'node:fs'
 import { finished } from 'node:stream/promises'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { command, groups, macContext, macDescription, macPassed } from './source-checks.mjs'
@@ -25,7 +24,12 @@ export function macSteps(root) {
       name: 'verify',
       args: ['verify'],
       minutes: 30,
-      env: { NODE_OPTIONS: '--max-old-space-size=6144' },
+      // Bound concurrent real Git repositories on developer Macs. Keep the original timeouts.
+      env: {
+        NODE_OPTIONS: '--max-old-space-size=6144',
+        VITEST_MAX_FORKS: '3',
+        VITEST_MIN_FORKS: '1',
+      },
     },
     ...groups.map((group) => {
       const dir = join(root, group)
@@ -76,6 +80,11 @@ async function runStep(source, root, step) {
     'DEVELOPER_DIR',
   ]) {
     if (process.env[key]) env[key] = process.env[key]
+  }
+  // Avoid launching the /usr/bin/git xcrun shim for each Git operation.
+  if (step.name === 'verify') {
+    const gitBin = dirname(command('/usr/bin/xcrun', ['--find', 'git']).trim())
+    env.PATH = gitBin + ':' + env.PATH
   }
   console.log('Mac · pnpm ' + step.args.join(' '))
   const child = spawn('/usr/bin/caffeinate', ['-di', 'pnpm', ...step.args], {
@@ -170,19 +179,23 @@ export async function verifyMac(sha, report = false) {
       throw new Error('验证脚本存在未提交改动')
   }
   const locks = resolve(git('rev-parse', '--git-common-dir'))
-  const lock = join(locks, 'studio-mac-' + sha + '.lock')
+  // Each checkout needs the same interactive desktop, even across different commits.
+  const lock = join(locks, 'studio-mac.lock')
   const deadline = Date.now() + 60 * 60_000
+  let waiting = false
   while (true) {
     try {
-      closeSync(openSync(lock, 'wx', 0o600))
+      writeFileSync(lock, JSON.stringify({ pid: process.pid, sha }), { flag: 'wx', mode: 0o600 })
       break
     } catch (error) {
       if (error.code !== 'EEXIST' || Date.now() > deadline) throw error
+      if (!waiting) console.log('等待同仓库的 Mac 验证结束 ' + lock)
+      waiting = true
       await delay(5000)
     }
   }
   try {
-    if (report && macPassed(repo, sha)) return
+    if (waiting && report && macPassed(repo, sha)) return
     if (report) publish(sha, 'pending')
     try {
       await withReleaseWorktree(sha, async (source, root) => {

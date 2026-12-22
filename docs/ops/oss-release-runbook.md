@@ -56,7 +56,8 @@ GitHub Actions，等待签名、公证和正式 Release。CI 失败、超时或�
 4. `--report` 通过 GitHub CLI 给该提交写入 `studio/mac-coverage-v1` 状态。仓库所有者
    是本机验证的可信报告人。状态记录平台、Node 主版本、检查范围和完整 SHA，不提供硬件证明。
    只接受所有者账号最新的同名成功记录。失败、未完成、错误账号、缺组和其他 SHA 均不放行。
-   同一 SHA 已通过时复用，源码有任何提交变更都要重新验证。运行中的同一 SHA 在本仓库共用锁。
+   同一 SHA 已通过时复用，源码有任何提交变更都要重新验证。本仓库不同工作树和提交共用一把 Mac 验证锁，避免抢占同一个桌面。
+   完整验证使用 Xcode 选中的 Git 可执行文件，Vitest 最多同时启动三个工作进程。
 5. 正式脚本创建版本前、版本推送复用判断和远端 `validate` 共用
    `scripts/release/source-checks.mjs`。除了 Mac 结果，还要求目标 SHA 的最新 main push CI
    完成且 `linux-verify` 实际成功。只有纯版本递增、父提交和远端 Tag 一致、两端证据齐全，

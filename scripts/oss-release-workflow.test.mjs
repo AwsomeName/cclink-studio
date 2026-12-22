@@ -90,6 +90,8 @@ test('Mac runs the original verify and all six isolated smoke groups, failing cl
     steps.map((s) => s.args),
     [['install', '--frozen-lockfile'], ['verify'], ...groups.map((g) => ['smoke:' + g])],
   )
+  assert.equal(steps[1].env.VITEST_MAX_FORKS, '3')
+  assert.equal(steps[1].env.VITEST_MIN_FORKS, '1')
   for (const step of steps.slice(2)) {
     const dir = '/tmp/suite/' + step.name
     assert.equal(step.env.CCLINK_STUDIO_RUN_DIR, dir)
