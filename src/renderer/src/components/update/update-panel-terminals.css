@@ -37,3 +37,75 @@
 .update-terminal button:not(:disabled) {
   cursor: pointer;
 }
+
+.update-panel-with-tasks {
+  display: flex;
+  flex-direction: column;
+}
+.update-panel-with-tasks .update-panel-actions {
+  flex-wrap: wrap;
+}
+.update-tasks > strong {
+  font-size: 17px;
+}
+.update-tasks p,
+.update-tasks li div span {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.update-tasks p {
+  margin: 6px 0 0;
+}
+.update-tasks ul {
+  list-style: none;
+  margin: 16px 0 12px;
+  padding: 0;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+}
+.update-tasks li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px;
+  font-size: 13px;
+}
+.update-tasks li + li {
+  border-top: 1px solid var(--border-color);
+}
+.update-tasks li div {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.update-tasks button,
+.update-panel-actions .update-task-recheck {
+  background: transparent;
+  border: none;
+  color: var(--titlebar-accent, var(--text-accent));
+  cursor: pointer;
+  padding: 4px;
+}
+.update-panel-actions .update-task-recheck {
+  margin-right: auto;
+}
+.update-task-state {
+  color: var(--titlebar-accent, var(--text-accent));
+  font-size: 12px;
+}
+.update-task-state::before {
+  content: '';
+  display: inline-block;
+  height: 7px;
+  width: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.update-task-state[data-state='未确认停止'] {
+  color: var(--error-color, #e98373);
+}

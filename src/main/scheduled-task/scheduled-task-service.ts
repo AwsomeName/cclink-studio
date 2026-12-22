@@ -795,18 +795,7 @@ export class ScheduledTaskService {
           finishedAt: this.now(),
         })
       } else if (current.status === 'running') {
-        if (!this.runExecutor || this.currentRunId !== current.id)
-          throw Error('计划已停用，运行状态待核实')
-        await this.runExecutor.cancel(current.id, true)
-        // Cancellation is asynchronous. Success requires a terminal record from processQueue.
-        for (let i = 0; i < 50 && this.currentRunId === current.id; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 40))
-        }
-        if (
-          this.currentRunId === current.id ||
-          this.runStore.get(current.id)?.status !== 'cancelled'
-        )
-          throw Error('计划已停用，停止执行尚未确认，请重新检查')
+        await this.stopRunningTask(current.id)
       } else if (['failed', 'interrupted'].includes(current.status)) {
         await this.runStore.markHandled(current, this.now())
         this.notifyChanged(path)
@@ -952,12 +941,38 @@ export class ScheduledTaskService {
     })
   }
 
+  /** Only processQueue publishes the terminal state, after the executor has stopped. */
+  private async stopRunningTask(id: string): Promise<void> {
+    if (!this.runExecutor || this.currentRunId !== id) throw Error('运行状态待核实')
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        this.runExecutor.cancel(id, true),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(Error('停止执行尚未确认，请重新检查')), 8000)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+    for (let i = 0; i < 50 && this.currentRunId === id; i++)
+      await new Promise((resolve) => setTimeout(resolve, 40))
+    if (this.currentRunId === id || this.runStore.get(id)?.status !== 'cancelled')
+      throw Error('停止执行尚未确认，请重新检查')
+  }
+
   async cancelRun(input: CancelScheduledTaskRunInput): Promise<ScheduledTaskRunResult> {
+    const deadline = Date.now() + 10000
     return this.enqueue(async () => {
       try {
         const context = await this.resolveWorkspace(input.workspacePath, false)
         const run = this.runStore.get(input.runId)
-        if (!run || run.workspaceRef.path !== context.workspacePath) {
+        if (Date.now() >= deadline) throw Error('停止请求已过期，请重新检查')
+        if (
+          !run ||
+          run.workspaceRef.path !== context.workspacePath ||
+          run.workspaceId !== context.workspaceId
+        ) {
           throw new ScheduledTaskServiceError(
             'SCHEDULED_TASK_RUN_NOT_FOUND',
             '找不到要取消的运行',
@@ -973,14 +988,15 @@ export class ScheduledTaskService {
             finishedAt: this.now(),
           })
         } else if (run.status === 'running') {
-          await this.updateRun(run, {
-            status: 'cancelled',
-            currentStep: '已由用户取消',
-            finishedAt: this.now(),
-          })
-          await this.runExecutor?.cancel(run.id)
-          if (this.currentRunId === run.id) this.currentRunId = null
-          void this.processQueue()
+          try {
+            await this.stopRunningTask(run.id)
+          } catch {
+            throw new ScheduledTaskServiceError(
+              'SCHEDULED_TASK_STOPPING',
+              '尚未确认停止本次运行',
+              '请查看任务状态后重试',
+            )
+          }
         }
         return { success: true, run: this.runStore.get(run.id) ?? run }
       } catch (error) {

@@ -152,15 +152,15 @@ export interface ConversationRunController {
   compact: (instructions: string) => Promise<ConversationCommandResult>
 }
 
-const pendingSends = new Set<string>()
+const pendingSends = new Map<string, string | null>()
 const pendingAcceptance = new Map<string, Promise<void>>()
 export function waitForSendAcceptance(id: string) {
   return pendingAcceptance.get(id)
 }
 
 /** Includes image preparation before the main process can register a run. */
-export function hasPendingConversationSends(): boolean {
-  return pendingSends.size > 0
+export function pendingConversationSends() {
+  return Array.from(pendingSends, ([conversationId, runId]) => ({ conversationId, runId }))
 }
 
 export function isConversationSendPending(conversationId: string): boolean {
@@ -438,6 +438,8 @@ export function createConversationRunController({
           '用户问题',
           text,
         ].join('\n')
+      // Codex may keep the IPC call open until the entire turn finishes.
+      pendingSends.set(conversationId, runId)
       const result = await agentApi.sendMessage(conversationId, payload)
       if (!result.success) {
         const error = result.error ?? 'Agent 拒绝接收消息'
@@ -498,7 +500,7 @@ export function createConversationRunController({
     const ownsGuard = !pendingSends.has(conversationId)
     let settle: (() => void) | undefined
     if (ownsGuard) {
-      pendingSends.add(conversationId)
+      pendingSends.set(conversationId, null)
       pendingAcceptance.set(
         conversationId,
         new Promise<void>((done) => {

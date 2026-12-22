@@ -1,4 +1,5 @@
 import { app, BrowserWindow } from 'electron'
+import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import { isOwnerConversationId } from '../../shared/owner/profile'
 import type { UpdateInstallImpact } from '../../shared/update'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
@@ -14,7 +15,20 @@ export function createUpdateInstallLifecycle(
       const acknowledgement = await runtime.rendererWorkspaceStateFlush?.requestInstallReadiness()
       if (!acknowledgement?.success || !acknowledgement.updateInstallImpacts)
         throw new Error('Renderer readiness unavailable')
-      return [...acknowledgement.updateInstallImpacts, ...(await inspectMainUpdateImpacts(runtime))]
+      const main = await inspectMainUpdateImpacts(runtime)
+      const renderer = acknowledgement.updateInstallImpacts.filter((impact) => {
+        // Never treat a renderer-supplied impact as authority to terminate anything.
+        if (impact.run || impact.terminal) throw new Error('Invalid renderer impact')
+        const send = impact.pendingSend
+        return !(
+          impact.kind === 'agent' &&
+          send &&
+          main.some(
+            ({ run }) => run?.conversationId === send.conversationId && run.runId === send.runId,
+          )
+        )
+      })
+      return [...renderer, ...main]
     },
     acquire: () => {
       const agent = runtime.agentBridge
@@ -71,13 +85,29 @@ export async function inspectMainUpdateImpacts(
   }
   if (BrowserWindow.getAllWindows().filter((window) => !window.isDestroyed()).length > 1)
     block('editor', '还有独立工作台或辅助窗口', '请先保存并关闭其他窗口，避免遗失工作现场。')
+  const terminals = await inspectTerminalImpacts(runtime, listProcesses)
+  const scheduled = runtime.scheduledTaskService?.getRuntimeStatus()
   const runs = runtime.agentRuntimeStateStore?.activeRuns() ?? []
   for (const run of runs) {
-    const source = run.conversationId.startsWith('scheduled-task:')
-      ? '定时任务'
-      : isOwnerConversationId(run.conversationId)
-        ? 'Bot'
-        : 'Agent'
+    const { conversationId, runId, startedAt, workspaceKey, status } = run
+    if (status !== 'running' && status !== 'cancelling') continue
+    const source = conversationId.startsWith('scheduled-task:')
+      ? 'scheduled'
+      : isOwnerConversationId(conversationId)
+        ? 'bot'
+        : ordinaryAgentChat(conversationId)
+          ? 'chat'
+          : 'other'
+    const eligible =
+      source === 'chat' ||
+      conversationId.startsWith('owner-desk-') ||
+      (source === 'scheduled' &&
+        scheduled?.runningRunId === runId &&
+        conversationId === 'scheduled-task:' + runId &&
+        !!workspaceKey)
+    const canStop =
+      eligible && status === 'running' && !!runtime.agentBridge?.canAbortRun(conversationId, runId)
+    const kind = source === 'scheduled' ? '定时任务' : source === 'bot' ? 'Bot' : 'Agent'
     const project = run.workspaceKey
       ? workspaceRefLabel({ kind: 'local', path: run.workspaceKey })
       : '未归档'
@@ -86,13 +116,19 @@ export async function inspectMainUpdateImpacts(
       run.status === 'cancelling'
         ? '正在停止，请稍后重试。'
         : '正在运行，请等任务结束或在对应项目中停止。'
-    block('agent', (source + ' · ' + project).slice(0, 256), started + ' 开始，' + state)
+    impacts.push({
+      kind: 'agent',
+      severity: 'blocked',
+      label: (kind + ' · ' + project).slice(0, 256),
+      detail: started + ' 开始，' + state,
+      run: { conversationId, runId, workspaceKey, startedAt, status, source, canStop },
+    })
   }
   if (!runs.length && runtime.agentBridge?.hasActiveWork())
     block('agent', 'Agent 正在切换或收尾', '请稍后重试安装。')
   if (runtime.cclinkRemoteService?.hasActiveWork())
     block('agent', '远程任务或上传尚未结束', '请等待远程操作结束后再安装。')
-  impacts.push(...(await inspectTerminalImpacts(runtime, listProcesses)))
+  impacts.push(...terminals)
   if (
     runtime.browserTaskRuntime
       ?.listTasks()
@@ -105,7 +141,6 @@ export async function inspectMainUpdateImpacts(
       .some((download) => ['pending', 'downloading'].includes(download.status))
   )
     block('browser', '浏览器正在下载文件', '请等待下载完成，或自行取消。')
-  const scheduled = runtime.scheduledTaskService?.getRuntimeStatus()
   if (
     scheduled?.queuedCount ||
     (scheduled?.runningRunId &&

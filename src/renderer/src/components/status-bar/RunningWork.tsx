@@ -10,7 +10,7 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { openWorkspaceRef } from '../../features/workspace-open/workspace-open-controller'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { visitConversation } from '../../features/agent-conversations/visit-conversation'
-import { createScheduledTaskTab } from '../../features/scheduled-tasks/scheduled-task-view-model'
+import { visitScheduledTask } from '../../features/scheduled-tasks/visit-scheduled-task'
 import { runningAffairTab } from '../../features/running-work/workspace-work'
 import {
   classifyWork,
@@ -82,8 +82,8 @@ async function visit({ target, path }: WorkRow) {
       runId: lastRunId,
     })
   }
+  if ('task' in target) return visitScheduledTask(path, target.task)
   const ref = await openWorkspaceRef({ kind: 'local', path })
-  if ('task' in target) useTabStore.getState().openTab(createScheduledTaskTab(path, target.task))
   if ('web' in target) useTabStore.getState().openTab(runningAffairTab(ref, target.web))
 }
 

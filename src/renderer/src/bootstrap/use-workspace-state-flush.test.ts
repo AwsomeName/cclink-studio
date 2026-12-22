@@ -46,7 +46,14 @@ describe('update readiness in the workbench', () => {
     const pending = controller.send('测试')
     await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledOnce())
     expect(inspectRendererUpdateImpacts()).toEqual([
-      expect.objectContaining({ kind: 'agent', severity: 'blocked' }),
+      expect.objectContaining({
+        kind: 'agent',
+        severity: 'blocked',
+        pendingSend: {
+          conversationId,
+          runId: useAgentStore.getState().conversations[conversationId].activeRunId,
+        },
+      }),
     ])
     reject(new Error('未发送'))
     await expect(pending).resolves.toMatchObject({ status: 'failed' })

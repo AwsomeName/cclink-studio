@@ -1,4 +1,12 @@
 import { isAutomaticInstallPhase } from '@shared/update'
+import {
+  canStopTasks,
+  preparePanel,
+  stopSelectedTasks,
+  verifySelection,
+  type PanelPreparation,
+} from '../features/update/update-tasks'
+import { getWorkspaceOwnerRevision } from '../utils/workspace-state'
 import { create } from 'zustand'
 import type { UpdateCommandResult, UpdateSnapshot, UpdateInstallPreparation } from '@shared/update'
 
@@ -21,11 +29,12 @@ interface UpdateState {
   hydrated: boolean
   manualInstallerBusy: boolean
   manualInstallerError: string | null
-  installPreparation: UpdateInstallPreparation | null
+  installPreparation: PanelPreparation | null
   installBusy: boolean
   installAndRestart: () => Promise<void>
   /** Ends exactly the terminals listed in the panel, then installs without asking again. */
   endTerminalsAndInstall: () => Promise<void>
+  stopTasksAndInstall: () => Promise<void>
   setSnapshot: (snapshot: UpdateSnapshot) => void
   openPanel: () => void
   closePanel: () => void
@@ -43,6 +52,118 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
   const apply = (result: UpdateCommandResult): UpdateCommandResult => {
     set({ snapshot: result.snapshot })
     return result
+  }
+  const install = async (action: 'check' | 'tasks' | 'terminals') => {
+    const { snapshot, installBusy, manualInstallerBusy, installPreparation: shown } = get()
+    if (
+      snapshot.phase !== 'readyToInstall' ||
+      !snapshot.canInstallAutomatically ||
+      installBusy ||
+      manualInstallerBusy
+    )
+      return
+    const owner = getWorkspaceOwnerRevision()
+    const matches = (s: UpdateSnapshot) =>
+      s.phase === 'readyToInstall' &&
+      s.canInstallAutomatically &&
+      s.operationId === snapshot.operationId &&
+      owner === getWorkspaceOwnerRevision()
+    const sessionIds = endableTerminalIds(shown)
+    if (action === 'tasks' && !canStopTasks(shown)) return
+    if (action === 'terminals' && !sessionIds.length) return
+    if (action !== 'check' && (!shown || !matches(shown.snapshot))) {
+      set({ installPreparation: null, manualInstallerError: '更新已变化，请重新检查' })
+      return
+    }
+    set({
+      installBusy: true,
+      manualInstallerError: null,
+      ...(action === 'check' ? { panelOpen: false, installPreparation: null } : {}),
+    })
+    let failure = '安装请求失败，请稍后重试'
+    const show = (p: PanelPreparation, message: string | null = null) => {
+      set({
+        panelOpen: true,
+        snapshot: p.snapshot,
+        installPreparation: p,
+        manualInstallerError: message,
+      })
+    }
+    try {
+      if (action === 'tasks' && shown?.tasks) {
+        failure = '未能确认任务状态，请重新检查'
+        const fresh = await preparePanel()
+        const verified = await verifySelection(shown.tasks, fresh)
+        if (!matches(fresh.snapshot) || !matches(get().snapshot)) {
+          set({
+            installPreparation: null,
+            manualInstallerError: '更新或工作空间已变化，请重新检查',
+          })
+          return
+        }
+        if (!verified) {
+          show(fresh, '工作现场已变化，请重新确认')
+          return
+        }
+        if (
+          fresh.tasks?.length &&
+          !(await stopSelectedTasks(fresh.tasks, (tasks) =>
+            set({ installPreparation: { ...fresh, tasks } }),
+          ))
+        ) {
+          set({ manualInstallerError: '部分任务未确认停止，已暂停安装' })
+          return
+        }
+      }
+      if (action === 'terminals') {
+        failure = '有终端没能结束，请点“查看”处理后重试'
+        for (const sessionId of sessionIds) {
+          const result = await window.cclinkStudio.terminal.terminatePty(sessionId)
+          if (!result.success) throw Error(result.error)
+        }
+      }
+      failure = '安装请求失败，请稍后重试'
+      let token =
+        action === 'check' && shown && matches(shown.snapshot) ? shown.confirmationToken : null
+      if (!token) {
+        const p = await preparePanel()
+        if (action === 'check' && !p.ok) {
+          show(p)
+          return
+        }
+        if (!matches(p.snapshot) || !matches(get().snapshot)) {
+          set({
+            panelOpen: true,
+            installPreparation: null,
+            manualInstallerError: '更新或工作空间已变化，请重新检查',
+          })
+          return
+        }
+        if (!p.ok || p.impacts.length) {
+          show(p, action === 'tasks' ? '复查发现还有待处理事项，已暂停安装' : null)
+          return
+        }
+        token = p.confirmationToken
+      }
+      if (!token) {
+        set({ panelOpen: true, manualInstallerError: '安装检查未获得确认，请重试' })
+        return
+      }
+      set({ panelOpen: false, installPreparation: null })
+      const result = await window.cclinkStudio.update.installAndRestart({
+        confirmationToken: token,
+      })
+      set({
+        snapshot: result.snapshot,
+        panelOpen: !result.ok,
+        manualInstallerError:
+          result.ok || result.snapshot.error ? null : '安装确认已过期或条件已变化，请重新确认',
+      })
+    } catch {
+      set({ panelOpen: true, manualInstallerError: failure })
+    } finally {
+      set({ installBusy: false })
+    }
   }
   return {
     snapshot: initialSnapshot,
@@ -71,79 +192,9 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
         if (hadConfirmation) void window.cclinkStudio.update.defer().catch(() => undefined)
       }
     },
-    endTerminalsAndInstall: async () => {
-      const { installPreparation, installBusy, manualInstallerBusy } = get()
-      const sessionIds = endableTerminalIds(installPreparation)
-      if (!installPreparation || sessionIds.length === 0 || installBusy || manualInstallerBusy)
-        return
-      set({ installBusy: true, manualInstallerError: null })
-      try {
-        for (const sessionId of sessionIds) {
-          const result = await window.cclinkStudio.terminal.terminatePty(sessionId)
-          if (!result.success) throw new Error(result.error)
-        }
-        const preparation = await window.cclinkStudio.update.prepareInstall()
-        set({ snapshot: preparation.snapshot, installPreparation: preparation })
-        if (!preparation.ok || preparation.impacts.length > 0) return
-      } catch {
-        set({ manualInstallerError: '有终端没能结束，请点“查看”处理后重试' })
-        return
-      } finally {
-        set({ installBusy: false })
-      }
-      await get().installAndRestart()
-    },
-    installAndRestart: async () => {
-      const { snapshot, installBusy, manualInstallerBusy, installPreparation } = get()
-      if (
-        snapshot.phase !== 'readyToInstall' ||
-        !snapshot.canInstallAutomatically ||
-        installBusy ||
-        manualInstallerBusy
-      )
-        return
-      set({
-        panelOpen: false,
-        installBusy: true,
-        installPreparation: null,
-        manualInstallerError: null,
-      })
-      try {
-        let token =
-          installPreparation?.snapshot.operationId === snapshot.operationId
-            ? installPreparation?.confirmationToken
-            : null
-        if (!token) {
-          const preparation = await window.cclinkStudio.update.prepareInstall()
-          if (!preparation.ok || preparation.impacts.length > 0) {
-            set({
-              panelOpen: true,
-              snapshot: preparation.snapshot,
-              installPreparation: preparation,
-            })
-            return
-          }
-          token = preparation.confirmationToken
-        }
-        if (!token) {
-          set({ panelOpen: true, manualInstallerError: '安装检查未获得确认，请重试' })
-          return
-        }
-        const result = await window.cclinkStudio.update.installAndRestart({
-          confirmationToken: token,
-        })
-        set({
-          snapshot: result.snapshot,
-          panelOpen: !result.ok,
-          manualInstallerError:
-            result.ok || result.snapshot.error ? null : '安装确认已过期或条件已变化，请重新确认',
-        })
-      } catch {
-        set({ panelOpen: true, manualInstallerError: '安装请求失败，请稍后重试' })
-      } finally {
-        set({ installBusy: false })
-      }
-    },
+    endTerminalsAndInstall: () => install('terminals'),
+    stopTasksAndInstall: () => install('tasks'),
+    installAndRestart: () => install('check'),
     hydrate: async () => {
       const previous = get().snapshot
       const snapshot = await window.cclinkStudio.update.getSnapshot()

@@ -55,19 +55,56 @@ describe('update installation work protection', () => {
     await expect(lifecycle.inspect()).resolves.toEqual([])
   })
 
+  it('matches an outstanding send only to its own live run and trusts only main for stop targets', async () => {
+    const runtime = createRuntimeState(false)
+    const ledger = new AgentRuntimeStateStore()
+    runtime.agentRuntimeStateStore = ledger
+    const conversationId = 'agent-1-alpha'
+    const runId = 'live'
+    await ledger.beginRun({ conversationId, runId, workspaceKey: '/shop' })
+    const pending = {
+      kind: 'agent',
+      severity: 'blocked',
+      label: '发送',
+      detail: '',
+      pendingSend: { conversationId, runId },
+    }
+    const impacts: unknown[] = [
+      pending,
+      { ...pending, pendingSend: { conversationId, runId: 'other' } },
+    ]
+    runtime.rendererWorkspaceStateFlush = {
+      requestInstallReadiness: async () => ({ success: true, updateInstallImpacts: impacts }),
+    } as never
+    runtime.agentBridge = { canAbortRun: vi.fn(() => true) } as never
+    const lifecycle = createUpdateInstallLifecycle(runtime)
+    expect(await lifecycle.inspect()).toMatchObject([
+      impacts[1],
+      { run: { conversationId, runId, workspaceKey: '/shop', source: 'chat', canStop: true } },
+    ])
+    await ledger.markCancelling(conversationId, runId)
+    expect((await lifecycle.inspect())[1].run?.canStop).toBe(false)
+    impacts.push({ ...pending, run: { canStop: true } })
+    await expect(lifecycle.inspect()).rejects.toThrow('Invalid renderer impact')
+  })
+
   it('reports a scheduled run once and keeps independent queued tasks protected', async () => {
     const runtime = createRuntimeState(false)
     const ledger = new AgentRuntimeStateStore()
     runtime.agentRuntimeStateStore = ledger
     await ledger.beginRun({
       conversationId: 'scheduled-task:job',
-      runId: 'task',
+      runId: 'job',
       workspaceKey: '/private/我的空间',
     })
+    runtime.agentBridge = { canAbortRun: () => true } as never
     const status = { runningRunId: 'job', queuedCount: 0 }
     runtime.scheduledTaskService = { getRuntimeStatus: () => status } as never
     await expect(inspectMainUpdateImpacts(runtime)).resolves.toEqual([
-      expect.objectContaining({ label: '定时任务 · 我的空间' }),
+      expect.objectContaining({
+        label: '定时任务 · 我的空间',
+        run: expect.objectContaining({ source: 'scheduled', canStop: true }),
+      }),
     ])
     status.queuedCount = 1
     expect((await inspectMainUpdateImpacts(runtime)).map((i) => i.kind)).toEqual([

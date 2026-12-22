@@ -6,6 +6,10 @@ import { useFloatingSurfaceRegistration } from '../common/floating-surface-regis
 import { endableTerminalIds, useUpdateStore } from '../../stores/update-store'
 import { viewTerminalSession } from '../../features/terminal/view-terminal-session'
 import { useToastStore } from '../common/Toast'
+import { canStopTasks } from '../../features/update/update-tasks'
+import { useTabStore } from '../../stores/tab-store'
+import { activateOrFocusTab, revealTabFromConversation } from '../../utils/activate-or-focus-tab'
+import { UpdateTaskList } from './UpdateTaskList'
 import './update-panel-terminals.css'
 
 export function UpdatePanel(): React.ReactElement | null {
@@ -25,6 +29,15 @@ export function UpdatePanel(): React.ReactElement | null {
   const installBusy = useUpdateStore((state) => state.installBusy)
   const installAndRestart = useUpdateStore((state) => state.installAndRestart)
   const endTerminalsAndInstall = useUpdateStore((state) => state.endTerminalsAndInstall)
+  const stopTasksAndInstall = useUpdateStore((state) => state.stopTasksAndInstall)
+  const tasks = snapshot.phase === 'readyToInstall' ? preparation?.tasks : undefined
+  const retry =
+    !installBusy &&
+    tasks?.some((t) => t.state === '未确认停止' || t.state === '已停止' || t.state === '已结束')
+  const dirty =
+    tasks &&
+    preparation?.impacts.some((i) => i.kind === 'editor') &&
+    useTabStore.getState().tabs.find((tab) => tab.dirty)
   const installing = isUpdateFinalizing(snapshot.phase)
   const endableCount = endableTerminalIds(preparation).length
 
@@ -54,7 +67,7 @@ export function UpdatePanel(): React.ReactElement | null {
   return (
     <div className="update-panel-overlay" onMouseDown={close}>
       <section
-        className="update-panel"
+        className={tasks ? 'update-panel update-panel-with-tasks' : 'update-panel'}
         role="dialog"
         aria-modal="true"
         aria-labelledby="update-panel-title"
@@ -64,8 +77,14 @@ export function UpdatePanel(): React.ReactElement | null {
           <div>
             <h2 id="update-panel-title">CCLink Studio 更新</h2>
             <p>
-              当前版本 v{snapshot.currentVersion} ·{' '}
-              {snapshot.track === 'beta' ? '测试通道' : '稳定通道'}
+              {tasks && release ? (
+                `v${snapshot.currentVersion}　→　v${release.version}　·　安装包已校验`
+              ) : (
+                <>
+                  当前版本 v{snapshot.currentVersion} ·{' '}
+                  {snapshot.track === 'beta' ? '测试通道' : '稳定通道'}
+                </>
+              )}
             </p>
           </div>
           <button
@@ -104,7 +123,7 @@ export function UpdatePanel(): React.ReactElement | null {
             <UpdateMessage title="正在检查更新" detail="正在读取公开 Release 和更新清单…" />
           )}
 
-          {release && (
+          {release && !tasks && (
             <div className="update-release">
               <div className="update-release-title">
                 <IconCloud size={18} />
@@ -162,7 +181,7 @@ export function UpdatePanel(): React.ReactElement | null {
             <UpdateMessage title="正在校验下载文件" detail="正在核对文件大小和 SHA-256…" />
           )}
 
-          {snapshot.phase === 'readyToInstall' && (
+          {snapshot.phase === 'readyToInstall' && !tasks && (
             <UpdateMessage
               title="更新已下载并通过校验"
               detail={
@@ -175,15 +194,27 @@ export function UpdatePanel(): React.ReactElement | null {
 
           {preparation && snapshot.phase === 'readyToInstall' && (
             <div role="status">
-              <strong>
-                {preparation.ok ? '请确认以下安装影响' : '请先处理以下事项，再重试安装'}
-              </strong>
-              <p>
-                {preparation.ok
-                  ? '将保存工作台状态并正常退出。若新版启动失败，会恢复旧版。'
-                  : '当前版本不会退出。'}
-              </p>
+              {tasks ? (
+                <UpdateTaskList
+                  tasks={tasks}
+                  busy={installBusy}
+                  close={close}
+                  otherWork={preparation.impacts.some((i) => !i.run)}
+                />
+              ) : (
+                <>
+                  <strong>
+                    {preparation.ok ? '请确认以下安装影响' : '请先处理以下事项，再重试安装'}
+                  </strong>
+                  <p>
+                    {preparation.ok
+                      ? '将保存工作台状态并正常退出。若新版启动失败，会恢复旧版。'
+                      : '当前版本不会退出。'}
+                  </p>
+                </>
+              )}
               {preparation.impacts.map((impact, index) => {
+                if (tasks && impact.run) return null
                 const terminal = impact.terminal
                 if (!terminal)
                   return (
@@ -280,17 +311,63 @@ export function UpdatePanel(): React.ReactElement | null {
           )}
           {snapshot.phase === 'readyToInstall' && (
             <>
+              {tasks && !retry && (
+                <button
+                  type="button"
+                  className="update-task-recheck"
+                  disabled={installBusy || manualInstallerBusy}
+                  onClick={() => void installAndRestart()}
+                >
+                  重新检查
+                </button>
+              )}
               <button type="button" disabled={manualInstallerBusy || installBusy} onClick={close}>
                 稍后安装
               </button>
-              <button
-                type="button"
-                className={snapshot.canInstallAutomatically ? undefined : 'primary'}
-                disabled={manualInstallerBusy || installBusy}
-                onClick={() => void openManualInstaller()}
-              >
-                {manualInstallerBusy ? '正在安全检查…' : '打开安装包'}
-              </button>
+              {!tasks && (
+                <button
+                  type="button"
+                  className={snapshot.canInstallAutomatically ? undefined : 'primary'}
+                  disabled={manualInstallerBusy || installBusy}
+                  onClick={() => void openManualInstaller()}
+                >
+                  {manualInstallerBusy ? '正在安全检查…' : '打开安装包'}
+                </button>
+              )}
+              {dirty ? (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={installBusy}
+                  onClick={() => {
+                    close()
+                    void activateOrFocusTab(dirty.id, revealTabFromConversation)
+                  }}
+                >
+                  查看文档
+                </button>
+              ) : retry ? (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={installBusy}
+                  onClick={() => void installAndRestart()}
+                >
+                  重新检查
+                </button>
+              ) : (
+                tasks &&
+                snapshot.canInstallAutomatically && (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={manualInstallerBusy || installBusy || !canStopTasks(preparation)}
+                    onClick={() => void stopTasksAndInstall()}
+                  >
+                    {installBusy ? '正在核实…' : `停止 ${tasks.length} 项并重启`}
+                  </button>
+                )
+              )}
               {snapshot.canInstallAutomatically && endableCount > 0 && (
                 <button
                   type="button"
@@ -300,7 +377,7 @@ export function UpdatePanel(): React.ReactElement | null {
                   结束这些命令并安装
                 </button>
               )}
-              {snapshot.canInstallAutomatically && (
+              {snapshot.canInstallAutomatically && !tasks && (
                 <button
                   type="button"
                   className="primary"

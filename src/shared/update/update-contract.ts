@@ -233,12 +233,32 @@ export const updateManualInstallerResultSchema = z
     }
   })
 
+const sendRefSchema = z
+  .object({
+    conversationId: z.string().min(1).max(512),
+    runId: z.string().min(1).max(512),
+  })
+  .strict()
+
+const updateRunSchema = sendRefSchema.extend({
+  workspaceKey: z.string().min(1).max(32768).nullable(),
+  startedAt: z.number().finite(),
+  status: z.enum(['running', 'cancelling']),
+  source: z.enum(['chat', 'scheduled', 'bot', 'other']),
+  canStop: z.boolean(),
+})
+
+export type UpdateRun = z.infer<typeof updateRunSchema>
+
 export const installImpactSchema = z
   .object({
     kind: z.enum(['editor', 'agent', 'terminal', 'browser', 'long_task']),
     severity: z.enum(['attention', 'blocked']),
     label: z.string().min(1).max(256),
     detail: z.string().max(2_000),
+    /** Only main can provide a running task. Renderer may report an unacknowledged send. */
+    run: updateRunSchema.optional(),
+    pendingSend: sendRefSchema.optional(),
     /** Lets the panel open this terminal, and end it when the user chooses to. */
     terminal: z
       .object({ sessionId: z.string().min(1).max(256), canEnd: z.boolean() })

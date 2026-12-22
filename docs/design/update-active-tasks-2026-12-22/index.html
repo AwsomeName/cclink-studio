@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>停止任务并重启 · CCLink Studio 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #e2e4e9;
+      background: #111215;
+      color-scheme: dark;
+      font:
+        13px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    button,
+    select {
+      border: 1px solid #42454d;
+      color: inherit;
+      background: #2e3036;
+      font: inherit;
+      border-radius: 5px;
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+    button:hover {
+      filter: brightness(1.22);
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 2px solid #78bfff;
+      outline-offset: 2px;
+    }
+    .demo,
+    header,
+    footer,
+    .row,
+    .actions,
+    .bar,
+    .meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .demo {
+      padding: 12px 18px;
+      background: #24262b;
+      border-bottom: 1px solid #34373d;
+      flex-wrap: wrap;
+      position: relative;
+      z-index: 2;
+    }
+    .demo strong {
+      margin-right: auto;
+    }
+    .demo small,
+    .muted,
+    small,
+    .meta {
+      color: #a9aeb8;
+      font-size: 12px;
+    }
+    main {
+      position: relative;
+      display: grid;
+      min-height: calc(100dvh - 60px);
+      grid-template-rows: 36px 1fr 26px;
+    }
+    header {
+      font-size: 12px;
+      justify-content: center;
+      background: #202126;
+      color: #abb0ba;
+    }
+    .lights {
+      position: absolute;
+      left: 16px;
+      border-radius: 50%;
+      width: 11px;
+      height: 11px;
+      background: #ff675f;
+      box-shadow:
+        19px 0 #ecb348,
+        38px 0 #39c85c;
+    }
+    .work {
+      display: grid;
+      grid-template-columns: 190px 1fr 255px;
+      min-height: 460px;
+    }
+    aside {
+      background: #191b1f;
+      padding: 14px 16px;
+      color: #aeb2bd;
+      border-inline: 1px solid #303137;
+    }
+    aside p {
+      padding: 6px 10px;
+      margin: 7px -6px;
+    }
+    .sel {
+      background: #2a3746;
+      color: #eee;
+      border-radius: 4px;
+    }
+    article {
+      padding: 30px;
+      min-width: 0;
+    }
+    article h2 {
+      font-size: 20px;
+    }
+    article p {
+      line-height: 2;
+      color: #bbc0cb;
+    }
+    footer {
+      background: #22252a;
+      padding: 0 15px;
+      color: #c3c6ce;
+      font-size: 12px;
+    }
+    footer button {
+      margin-left: auto;
+    }
+    .link {
+      padding: 2px 4px;
+      color: #88c7ff;
+      border: none;
+      background: transparent;
+      white-space: nowrap;
+    }
+    .primary {
+      background: #0875cd;
+      border-color: #1884e2;
+      color: white;
+      font-weight: 500;
+    }
+    #shade {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: #05070b99;
+      padding: 22px 14px;
+    }
+    #shade[hidden] {
+      display: none;
+    }
+    .panel {
+      background: #202126;
+      width: min(580px, 100%);
+      box-shadow: 0 20px 75px #0009;
+      border-radius: 9px;
+      border: 1px solid #41434a;
+      overflow: hidden;
+      max-height: calc(100dvh - 104px);
+      overflow-y: auto;
+    }
+    .bar {
+      padding: 16px 20px;
+      border-bottom: 1px solid #363840;
+      justify-content: space-between;
+    }
+    .bar strong {
+      font-size: 15px;
+    }
+    .bar button {
+      color: #c7cbd4;
+      font-size: 19px;
+    }
+    .bar small {
+      display: block;
+      margin-top: 2px;
+    }
+    .body {
+      padding: 18px 20px;
+    }
+    h1 {
+      font-size: 17px;
+      margin: 0 0 6px;
+      font-weight: 600;
+    }
+    p {
+      margin: 0 0 12px;
+    }
+    .list {
+      border: 1px solid #3a3c45;
+      border-radius: 6px;
+      margin-top: 16px;
+      overflow: hidden;
+    }
+    .row {
+      padding: 13px;
+      background: #24262c;
+      gap: 12px;
+    }
+    .row + .row {
+      border-top: 1px solid #3a3c45;
+    }
+    .task {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .task strong {
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .meta {
+      gap: 6px;
+      margin-top: 4px;
+      flex-wrap: wrap;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      display: inline-block;
+      margin-right: 6px;
+      vertical-align: 2px;
+    }
+    .state {
+      color: #84c3ff;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .ok {
+      color: #77d6ac;
+    }
+    .warn {
+      color: #f7bb73;
+    }
+    .note {
+      color: #bbbbc5;
+      font-size: 12px;
+      margin: 13px 0 0;
+    }
+    .notice {
+      padding: 10px;
+      background: #392f27;
+      border-left: 2px solid #efb66a;
+      color: #ffd094;
+      margin-top: 12px;
+    }
+    .actions {
+      justify-content: flex-end;
+      padding: 13px 20px;
+      border-top: 1px solid #363840;
+      flex-wrap: wrap;
+    }
+    .actions .link {
+      margin-right: auto;
+    }
+    .progress {
+      height: 3px;
+      background: #3a414b;
+      overflow: hidden;
+      margin: 20px 0 6px;
+    }
+    .progress:before {
+      content: '';
+      display: block;
+      height: 100%;
+      width: 36%;
+      background: #62b6fd;
+      animation: wait 1s linear infinite;
+    }
+    @keyframes wait {
+      from {
+        transform: translateX(-100%);
+      }
+      to {
+        transform: translateX(300%);
+      }
+    }
+    @media (max-width: 760px) {
+      .work {
+        grid-template-columns: 1fr;
+      }
+      .work aside,
+      .demo small {
+        display: none;
+      }
+      .demo {
+        padding: 9px;
+      }
+      .demo strong {
+        font-size: 12px;
+      }
+      .panel {
+        max-height: none;
+      }
+      .bar,
+      .body,
+      .actions {
+        padding: 13px;
+      }
+      .row {
+        padding: 10px;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .task {
+        flex: 1 1 60%;
+      }
+      .meta {
+        font-size: 11px;
+      }
+      .actions {
+        gap: 6px;
+      }
+      .actions button {
+        padding: 6px 8px;
+      }
+      #shade {
+        position: relative;
+        grid-row: 2;
+        grid-column: 1;
+        align-self: stretch;
+      }
+      .work {
+        grid-row: 2;
+        grid-column: 1;
+      }
+      header {
+        grid-row: 1;
+      }
+      footer {
+        grid-row: 3;
+      }
+      .demo select {
+        max-width: 155px;
+      }
+    }
+    @media (max-width: 760px) {
+      .work aside.preview {
+        display: block;
+        grid-row: 1;
+      }
+    }
+  </style>
+  <div class="demo">
+    <strong>更新与重启 · 交互原型</strong><small>模拟数据，不会停止真实任务</small>
+    <select aria-label="演示场景" id="mode">
+      <option value="normal">两项任务运行中</option>
+      <option value="timeout">一项停止超时</option>
+      <option value="new">期间出现新任务</option>
+      <option value="dirty">有未保存文件</option>
+      <option value="stale">只有过期记录</option>
+    </select>
+    <button id="reset">重置</button>
+  </div>
+  <main>
+    <header><span class="lights"></span>工作笔记　—　CCLink Studio</header>
+    <div class="work" id="work">
+      <aside>
+        资源管理器
+        <p>⌄　工作笔记</p>
+        <p class="sel">　会议纪要.md</p>
+        <p>　阅读清单.md</p>
+        <p>　发布计划.md</p>
+      </aside>
+      <article id="document"></article>
+      <aside id="side"></aside>
+    </div>
+    <footer>
+      <span>⑂　main</span><button class="link" id="update">安装并重启</button
+      ><span id="version"></span>
+    </footer>
+    <div id="shade">
+      <section role="dialog" aria-labelledby="title" class="panel" id="panel"></section>
+    </div>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const example = [
+      {
+        name: '整理产品评审纪要',
+        project: '工作笔记',
+        kind: 'Agent 会话',
+        time: '10:24',
+        info: '正在提取会议中的决策和待办事项。',
+      },
+      {
+        name: '生成今日科技简报',
+        project: '我的空间',
+        kind: '定时任务',
+        time: '10:26',
+        info: '正在整理今天的科技新闻，生成简报草稿。',
+      },
+      {
+        name: '核对发布清单',
+        project: '桌面端',
+        kind: 'Agent 会话',
+        time: '10:28',
+        info: '正在比对本次更新的改动和验收项。',
+      },
+    ]
+    let rows,
+      fault,
+      dirty,
+      generation = 0,
+      busy,
+      done
+    const live = () => rows.filter((t) => t.state !== '已停止')
+    const btn = (label, action, cls = '') =>
+      '<button class="' + cls + '" data-action="' + action + '">' + label + '</button>'
+    function base(selected) {
+      $('version').textContent = done ? 'v0.3.32' : 'v0.3.31'
+      $('update').textContent = done ? '已是最新版本' : '安装并重启'
+      $('update').disabled = done
+      $('document').innerHTML =
+        '<small>工作笔记　/　会议纪要.md　' +
+        (dirty ? '● 未保存' : '已保存') +
+        '</small><h2>产品评审纪要</h2><p>本周目标</p><p>梳理更新流程。<br>核对重启后工作现场的恢复情况。</p>' +
+        (dirty ? btn('保存文档', 'save', 'primary') : '') +
+        (done ? '<p class="ok">已重新打开工作台 · 本次模拟升级完成</p>' : '')
+      $('side').classList.toggle('preview', !!selected)
+      $('side').innerHTML = selected
+        ? '<small>' +
+          selected.project +
+          '　/　' +
+          selected.kind +
+          '</small><h3>' +
+          selected.name +
+          '</h3><p>' +
+          selected.info +
+          '</p><p>' +
+          selected.time +
+          ' 开始 · ' +
+          selected.state +
+          '</p>' +
+          btn('返回更新面板', 'check', 'primary')
+        : '后台工作' +
+          rows.map((t) => '<p>' + t.name + '<br><small>' + t.state + '</small></p>').join('')
+    }
+    function panel(title, desc, actions, notice = '', progress = false) {
+      base()
+      $('update').disabled = true
+      $('work').inert = true
+      $('shade').hidden = false
+      $('panel').innerHTML =
+        '<div class="bar"><div><strong>更新 CCLink Studio</strong><small>v0.3.31　→　v0.3.32　·　安装包已校验</small></div>' +
+        (busy ? '' : '<button class="link" data-action="later" aria-label="关闭">×</button>') +
+        '</div><div class="body"><div aria-live="polite"><h1 id="title">' +
+        title +
+        '</h1><div class="muted">' +
+        desc +
+        '</div></div>' +
+        (progress
+          ? '<div class="progress"></div>'
+          : rows.length
+            ? '<div class="list">' +
+              rows
+                .map(
+                  (t, i) =>
+                    '<div class="row"><div class="task"><strong>' +
+                    t.name +
+                    '</strong><div class="meta">' +
+                    t.project +
+                    '　·　' +
+                    t.kind +
+                    '　·　' +
+                    t.time +
+                    ' 开始</div></div><span class="state ' +
+                    (t.state === '已停止' ? 'ok' : t.state === '未确认停止' ? 'warn' : '') +
+                    '"><i class="dot"></i>' +
+                    t.state +
+                    '</span>' +
+                    (busy || t.state === '已停止' ? '' : btn('查看', 'task' + i, 'link')) +
+                    '</div>',
+                )
+                .join('') +
+              '</div>'
+            : '') +
+        (notice ? '<div class="notice">' + notice + '</div>' : '') +
+        (!busy && live().length && !dirty
+          ? '<p class="note">会话记录保留，定时计划照常执行。已写入的文件不会回退。</p>'
+          : '') +
+        '</div>' +
+        (actions ? '<div class="actions">' + actions + '</div>' : '')
+    }
+    function back(selected) {
+      $('shade').hidden = true
+      $('panel').replaceChildren()
+      $('work').inert = false
+      base(selected)
+    }
+    function reset() {
+      generation++
+      busy = done = false
+      fault = $('mode').value
+      dirty = fault === 'dirty'
+      rows = example.slice(0, fault === 'stale' ? 0 : 2).map((t) => ({ ...t, state: '运行中' }))
+      check()
+    }
+    function check(notice = '') {
+      const n = live().length
+      if (!n) return install()
+      const later = btn('稍后安装', 'later')
+      if (dirty)
+        return panel(
+          '请先保存会议纪要.md',
+          '文件保存后可继续更新，下面的任务会照常运行。',
+          later + btn('查看文档', 'doc', 'primary'),
+        )
+      if (fault === 'retry')
+        return panel(
+          '还有 1 项未确认停止',
+          '本次重启已暂停。已停止的任务不会重复执行。',
+          later + btn('重新检查', 'retry', 'primary'),
+          '生成今日科技简报没有返回停止结果。可查看任务或重新检查。',
+        )
+      panel(
+        '还有 ' + n + ' 项任务正在运行',
+        '停止下列任务后，Studio 将保存工作现场并自动安装更新。',
+        btn('重新检查', 'check', 'link') +
+          later +
+          btn('停止 ' + n + ' 项并重启', 'stop', 'primary'),
+        notice,
+      )
+    }
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    async function stop() {
+      const token = ++generation
+      busy = true
+      const targets = live()
+      for (const t of targets) t.state = '正在停止'
+      const paint = () =>
+        panel(
+          '正在停止任务',
+          '已确认停止 ' +
+            (targets.length - live().length) +
+            ' / ' +
+            targets.length +
+            ' 项。全部结束后才会重启。',
+          '',
+        )
+      paint()
+      for (const t of targets) {
+        await wait(650)
+        if (token !== generation) return
+        if (fault === 'timeout' && t === rows[1]) {
+          t.state = '未确认停止'
+          busy = false
+          fault = 'retry'
+          return check()
+        }
+        t.state = '已停止'
+        paint()
+      }
+      await wait(300)
+      if (token !== generation) return
+      if (fault === 'new') {
+        fault = 'normal'
+        rows.push({ ...example[2], state: '运行中' })
+        busy = false
+        return check('刚启动的「核对发布清单」未被停止，请重新确认。')
+      }
+      install()
+    }
+    async function install() {
+      const token = ++generation
+      busy = true
+      for (const step of [
+        '正在复查工作现场',
+        '正在准备新版',
+        '正在保存工作台',
+        '正在重启 Studio',
+      ]) {
+        panel(step, '没有正在运行的本地任务。', '', '', true)
+        await wait(510)
+        if (token !== generation) return
+      }
+      busy = false
+      done = true
+      back()
+    }
+    $('mode').onchange = reset
+    $('reset').onclick = reset
+    $('update').onclick = () => check()
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !busy) back()
+    })
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-action]')?.dataset.action
+      if (!a || busy) return
+      if (a === 'stop') stop()
+      if (a === 'check') check()
+      if (a === 'retry') {
+        fault = 'normal'
+        live().forEach((t) => (t.state = '运行中'))
+        check()
+      }
+      if (a === 'later' || a === 'doc') back()
+      if (a === 'save') {
+        dirty = false
+        check()
+      }
+      if (a.startsWith('task')) back(rows[Number(a.slice(4))])
+    })
+    reset()
+  </script>
+</html>

@@ -30,7 +30,9 @@ const { useEscapeDismiss, useFloatingSurfaceRegistration, updateState } = vi.hoi
     openManualInstaller: vi.fn(),
     manualInstallerBusy: false,
     manualInstallerError: null,
-    installPreparation: null as import('@shared/update').UpdateInstallPreparation | null,
+    installPreparation: null as
+      | import('../../features/update/update-tasks').PanelPreparation
+      | null,
     installBusy: false,
     installAndRestart: vi.fn(),
     endTerminalsAndInstall: vi.fn(),
@@ -183,6 +185,68 @@ describe('UpdatePanel native browser occlusion', () => {
     expect(installing).toContain('update-input-guard')
     expect(useFloatingSurfaceRegistration).toHaveBeenLastCalledWith(true)
     expect(useEscapeDismiss).toHaveBeenLastCalledWith(false, updateState.closePanel)
+  })
+})
+
+describe('UpdatePanel active tasks', () => {
+  it('shows the scope of a single stop, and switches to recheck after a partial failure', () => {
+    updateState.panelOpen = true
+    updateState.snapshot = {
+      ...availableSnapshot(),
+      phase: 'readyToInstall',
+      canInstallAutomatically: true,
+    }
+    const tasks: import('../../features/update/update-tasks').UpdateTask[] = [
+      '整理纪要',
+      '科技简报',
+    ].map((title, i) => ({
+      title,
+      createdAt: 10,
+      owner: 1,
+      state: '运行中',
+      run: {
+        conversationId: 'agent-1-' + i,
+        runId: 'run-' + i,
+        startedAt: 12,
+        workspaceKey: '/test/project-' + i,
+        source: i ? 'scheduled' : 'chat',
+        status: 'running',
+        canStop: true,
+      },
+    }))
+    updateState.installPreparation = {
+      snapshot: updateState.snapshot,
+      ok: false,
+      confirmationToken: null,
+      tasks,
+      impacts: tasks.map(({ run }) => ({
+        kind: 'agent',
+        severity: 'blocked',
+        label: '重复拦截',
+        detail: '',
+        run,
+      })),
+    }
+    const render = () => renderToStaticMarkup(React.createElement(UpdatePanel))
+    const markup = render()
+    for (const text of [
+      '停止 2 项并重启',
+      '稍后安装',
+      '查看整理纪要',
+      '科技简报',
+      'project-0',
+      'project-1',
+      '定时任务',
+      '开始',
+    ])
+      expect(markup).toContain(text)
+    expect(markup).not.toContain('重复拦截')
+    expect(markup).not.toContain('Update notes')
+    tasks[0].state = '已停止'
+    tasks[1].state = '未确认停止'
+    expect(render()).toContain('还有 1 项未确认停止')
+    expect(render()).toContain('重新检查')
+    expect(render()).not.toContain('停止 2 项并重启')
   })
 })
 

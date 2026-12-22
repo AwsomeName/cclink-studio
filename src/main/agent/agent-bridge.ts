@@ -1162,6 +1162,21 @@ export class AgentBridge {
     return result
   }
 
+  canAbortRun(conversationId: string, runId: string): boolean {
+    if (this.preparingRuns.get(conversationId)?.runId === runId) return true
+    return (
+      this.runtime.getConversationIds().includes(conversationId) &&
+      !this.cancellationError(conversationId, runId)
+    )
+  }
+
+  private cancellationError(conversationId: string, runId: string): string | undefined {
+    if (this.runtime.getStatus(conversationId).runId !== runId)
+      return '目标 run 当前不由该 Runtime 执行'
+    if (!this.runtime.supportsExactCancellation(conversationId))
+      return 'cclink-agent HTTP/SSE 服务缺少按 request_id 精确取消接口；Studio 未把断开流伪装成取消完成'
+  }
+
   /** 精确取消指定 run；命令只发起取消，终态由 Runtime 结束确认后写入。 */
   async abort(
     conversationId: string,
@@ -1204,17 +1219,8 @@ export class AgentBridge {
       if (waitForCompletion) await cancellation
       return { accepted: true, run: cancelling }
     }
-    if (this.runtime.getStatus(conversationId).runId !== runId) {
-      return { accepted: false, run: existing, error: '目标 run 当前不由该 Runtime 执行' }
-    }
-    if (!this.runtime.supportsExactCancellation(conversationId)) {
-      return {
-        accepted: false,
-        run: existing,
-        error:
-          'cclink-agent HTTP/SSE 服务缺少按 request_id 精确取消接口；Studio 未把断开流伪装成取消完成',
-      }
-    }
+    const error = this.cancellationError(conversationId, runId)
+    if (error) return { accepted: false, run: existing, error }
 
     this.runtime.reserveCancellation(conversationId, runId)
     let cancelling: AgentRuntimeRunRecord | null

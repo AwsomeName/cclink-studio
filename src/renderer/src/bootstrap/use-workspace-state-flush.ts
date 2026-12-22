@@ -1,6 +1,6 @@
 import { dirtyExternalEditors, confirmExternalEditorsOnQuit } from '../utils/close-tab'
 import { useEffect } from 'react'
-import { hasPendingConversationSends } from '../features/agent-conversations/conversation-run-controller'
+import { pendingConversationSends } from '../features/agent-conversations/conversation-run-controller'
 import { flushAgentConversationWorkspaceState } from '../stores/agent-store'
 import { hasUnlistedTaskEdits } from '../features/scheduled-tasks/scheduled-task-draft-registry'
 import { useTabStore } from '../stores/tab-store'
@@ -49,15 +49,25 @@ export function inspectRendererUpdateImpacts(): UpdateInstallImpact[] {
   }
   // Restored conversations can still say "running" long after their runtime has exited.
   // Main checks live runs across all workspaces. Only pending sends originate here.
-  if (hasPendingConversationSends()) {
+  for (const { conversationId, runId } of pendingConversationSends()) {
     impacts.push({
       kind: 'agent',
       severity: 'blocked',
+      ...(runId ? { pendingSend: { conversationId, runId } } : {}),
       label: 'Agent 消息正在发送',
       detail: '请等消息发送完成后再试。',
     })
   }
-  return impacts.slice(0, 128)
+  if (impacts.length > 128)
+    return [
+      {
+        kind: 'long_task',
+        severity: 'blocked',
+        label: '待处理事项过多',
+        detail: '请先保存文档或等待任务结束后重试。',
+      },
+    ]
+  return impacts
 }
 
 /** 主进程关闭窗口前，确保 renderer 尚未送达的最终工作空间快照已经写盘。 */
