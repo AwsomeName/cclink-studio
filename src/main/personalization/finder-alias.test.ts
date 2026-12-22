@@ -37,6 +37,41 @@ describe.runIf(process.platform === 'darwin')('macFinderAlias', () => {
   })
   afterAll(() => rmSync(root, { recursive: true, force: true }))
 
+  it('does not leave a desktop file if the ownership record cannot be saved', async () => {
+    const path = join(desktop, '未记录')
+    await expect(
+      macFinderAlias.create({
+        app,
+        iconPath: null,
+        candidates: [path],
+        workDirectory: work,
+        beforePlace: async () => {
+          throw new Error('record unavailable')
+        },
+      }),
+    ).rejects.toThrow('record unavailable')
+    expect(existsSync(path)).toBe(false)
+    expect(readdirSync(work)).toEqual([])
+  }, 30_000)
+
+  it('preserves a file that appears just before placement and records the next name', async () => {
+    const path = join(desktop, '同名')
+    const pending: string[] = []
+    const created = await macFinderAlias.create({
+      app,
+      iconPath: null,
+      candidates: [path, path + ' 2'],
+      workDirectory: work,
+      beforePlace: async (location) => {
+        pending.push(location.path)
+        if (location.path === path) writeFileSync(path, '用户文件', { flag: 'wx' })
+      },
+    })
+    expect(pending).toEqual([path, path + ' 2'])
+    expect(created.path).toBe(path + ' 2')
+    expect(readFileSync(path, 'utf8')).toBe('用户文件')
+  }, 30_000)
+
   it('creates, updates, relocates and restores one alias without touching the app', async () => {
     const before = listApp()
     writeFileSync(join(desktop, '我的台'), '用户文件')
@@ -45,6 +80,10 @@ describe.runIf(process.platform === 'darwin')('macFinderAlias', () => {
       iconPath: icon,
       candidates: [join(desktop, '我的台'), join(desktop, '我的台 2')],
       workDirectory: work,
+      beforePlace: async ({ path }) => {
+        expect(path).toBe(join(desktop, '我的台 2'))
+        expect(existsSync(path)).toBe(false)
+      },
     })
     expect(created.path).toBe(join(desktop, '我的台 2'))
     expect(readFileSync(join(desktop, '我的台'), 'utf8')).toBe('用户文件')

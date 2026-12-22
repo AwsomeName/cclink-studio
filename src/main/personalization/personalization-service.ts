@@ -19,6 +19,8 @@ import {
 const MAX_NAME_ATTEMPTS = 50
 
 interface AliasRecord extends AliasLocation {
+  /** 已登记目标路径和归属，尚未拿到最终书签。 */
+  placementPending?: boolean
   /** 上次同步时由 Studio 决定的名称；用户自己在 Finder 里改的名不在此记录 */
   appliedName: string
   appliedIconFile: string
@@ -184,19 +186,17 @@ export class PersonalizationService {
   private syncAfterChange(action?: DesktopAliasAction): Promise<PersonalizationResult> {
     return this.enqueueAlias(async () => {
       const error = await this.applyAlias(action)
-      const verb = action === 'create' ? '创建' : '更新'
-      const warning = error ? `工作台设置已保存，但替身未${verb}：${error}` : undefined
       // 放在替身更新之后：更新过程还要读取图标文件。
       await this.enqueueSettings(() => this.removeUnusedIcons())
-      return this.result({ success: true, warning })
+      const result = await this.result({ success: true })
+      if (!error) return result
+      const incomplete =
+        action === 'create' && result.alias?.status !== 'outdated' ? '未创建' : '未完成同步'
+      return { ...result, warning: `工作台设置已保存，但替身${incomplete}：${error}` }
     })
   }
 
-  private async result(base: {
-    success: boolean
-    error?: string
-    warning?: string
-  }): Promise<PersonalizationResult> {
+  private async result(base: { success: boolean; error?: string }): Promise<PersonalizationResult> {
     return { ...base, appearance: this.getAppearance(), alias: await this.aliasState() }
   }
 
@@ -212,8 +212,9 @@ export class PersonalizationService {
     if (!record) return { supported: true, status: 'none' }
     try {
       const path = await alias.find(record)
-      if (!path) return { supported: true, status: 'missing' }
+      if (!path) return { supported: true, status: record.placementPending ? 'none' : 'missing' }
       const current =
+        !record.placementPending &&
         record.appliedName === this.desiredAliasName() &&
         record.appliedIconFile === this.loadedIconFile &&
         (await alias.target(path)) === appBundlePath
@@ -243,6 +244,14 @@ export class PersonalizationService {
       iconPath: iconFile ? this.iconPath(iconFile) : null,
       candidates: candidatePaths(this.options.desktopDirectory, name),
       workDirectory: this.options.directory,
+      // 移动成功而最终写入中断时，仍可凭归属标记找回原件并补齐书签。
+      beforePlace: (pending) =>
+        this.writeRecord({
+          ...pending,
+          placementPending: true,
+          appliedName: name,
+          appliedIconFile: iconFile,
+        }),
     })
     await this.writeRecord({
       ...location,
@@ -261,7 +270,7 @@ export class PersonalizationService {
     const name = this.desiredAliasName()
     const iconFile = this.loadedIconFile
     const location = await alias.update({
-      location: { ...record, path },
+      location: { id: record.id, reference: record.reference, path },
       app: appBundlePath,
       retarget: (await alias.target(path)) !== appBundlePath,
       iconPath: iconFile ? this.iconPath(iconFile) : null,
@@ -299,6 +308,7 @@ export class PersonalizationService {
         id: value.id,
         path: value.path,
         reference: typeof value.reference === 'string' ? value.reference : null,
+        placementPending: value.placementPending === true,
         appliedName: String(value.appliedName ?? ''),
         appliedIconFile: String(value.appliedIconFile ?? ''),
       }

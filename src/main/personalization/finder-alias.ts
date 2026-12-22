@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { rm } from 'node:fs/promises'
+import { lstat, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { assertFolderReadable, assertFolderWritable } from '../runtime/protected-folder'
@@ -41,7 +41,7 @@ function move(from, to) {
 }
 function moveToFree(from, candidates) {
   for (const to of candidates) if (from === to || move(from, to)) return to
-  throw new Error('no free name')
+  return null
 }
 function reference(path) {
   const data = fileUrl(path).bookmarkDataWithOptionsIncludingResourceValuesForKeysRelativeToURLError(0, $(), $(), $())
@@ -58,6 +58,10 @@ const commands = {
   },
   place(input) {
     const path = moveToFree(input.path, input.candidates)
+    if (!path) {
+      if (input.allowCollision) return null
+      throw new Error('no free name')
+    }
     $.NSWorkspace.sharedWorkspace.noteFileSystemChanged(path)
     return { path, reference: reference(path) }
   },
@@ -73,7 +77,7 @@ const commands = {
   },
 }
 function run(argv) {
-  return JSON.stringify(commands[argv[0]](JSON.parse(argv[1])) || {})
+  return JSON.stringify(commands[argv[0]](JSON.parse(argv[1])) || null)
 }
 `
 
@@ -135,6 +139,8 @@ export interface FinderAliasAdapter {
     /** 按顺序尝试的最终路径，已被占用就用下一个 */
     candidates: string[]
     workDirectory: string
+    /** 先记录将要使用的归属标记和确切路径，再把替身移出临时目录。 */
+    beforePlace(location: AliasLocation): Promise<void>
   }): Promise<AliasLocation>
   /** 返回仍由 Studio 拥有的替身当前路径；已删除、在废纸篓或被换成别的文件时返回 null。 */
   find(location: AliasLocation): Promise<string | null>
@@ -150,7 +156,7 @@ export interface FinderAliasAdapter {
 }
 
 export const macFinderAlias: FinderAliasAdapter = {
-  async create({ app, iconPath, candidates, workDirectory }) {
+  async create({ app, iconPath, candidates, workDirectory, beforePlace }) {
     const id = randomUUID()
     // 先确认桌面授权，权限问题才能给出准确提示。
     await assertFolderWritable(dirname(candidates[0]))
@@ -159,11 +165,23 @@ export const macFinderAlias: FinderAliasAdapter = {
     try {
       await invoke('build', { app, path: draft, icon: iconPath })
       await claim(draft, id)
-      const placed = await invoke<{ path: string; reference: string | null }>('place', {
-        path: draft,
-        candidates,
-      })
-      return { id, ...placed }
+      for (const path of candidates) {
+        try {
+          await lstat(path)
+          continue
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        }
+        await beforePlace({ id, path, reference: null })
+        // 检查后仍可能重名。只有系统明确返回目标被占用时才尝试下一个名字。
+        const placed = await invoke<Omit<AliasLocation, 'id'> | null>('place', {
+          path: draft,
+          candidates: [path],
+          allowCollision: true,
+        })
+        if (placed) return { id, ...placed }
+      }
+      throw new Error('no free name')
     } finally {
       await rm(draft, { force: true })
     }

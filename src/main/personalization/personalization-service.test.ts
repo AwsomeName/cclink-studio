@@ -17,13 +17,16 @@ function fakeDesktop() {
   }
   let nextId = 0
   const adapter: FinderAliasAdapter = {
-    create: vi.fn(async ({ app, iconPath, candidates }) => {
+    create: vi.fn(async ({ app, iconPath, candidates, beforePlace }) => {
       const id = `alias-${++nextId}`
       const path = place(null, candidates)
+      await beforePlace({ id, path, reference: null })
       files.set(path, { owner: id, target: app, icon: iconPath })
-      return { id, path, reference: null }
+      return { id, path, reference: id }
     }),
     find: vi.fn(async (location: AliasLocation) => {
+      if (files.get(location.path)?.owner === location.id) return location.path
+      if (!location.reference) return null
       for (const [path, file] of files) if (file.owner === location.id) return path
       return null
     }),
@@ -133,6 +136,57 @@ describe('PersonalizationService', () => {
     expect(result.success).toBe(false)
     expect(desktop.adapter.create).not.toHaveBeenCalled()
     expect(settings.workbenchName).toBe('')
+  })
+
+  it('recovers the numbered alias after placement was interrupted before the final record write', async () => {
+    desktop.files.set('/Desktop/开物', { owner: null, target: 'user', icon: null })
+    const place = vi.mocked(desktop.adapter.create).getMockImplementation()!
+    vi.mocked(desktop.adapter.create).mockImplementationOnce(async (input) => {
+      await place(input)
+      throw new Error('lost placement response')
+    })
+    const result = await create().save({
+      name: '开物',
+      icon: { kind: 'keep' },
+      aliasAction: 'create',
+    })
+    expect(result.warning).toContain('未完成同步')
+    expect(result.alias).toMatchObject({ status: 'outdated', fileName: '开物 2' })
+    expect(names()).toEqual(['开物', '开物 2'])
+    const restarted = create()
+    await restarted.load()
+    await restarted.repairDesktopAlias()
+    expect(await restarted.getDesktopAlias()).toMatchObject({
+      status: 'synced',
+      fileName: '开物 2',
+    })
+    const retry = await restarted.createDesktopAlias('create')
+    expect(retry.alias).toMatchObject({ status: 'synced', fileName: '开物 2' })
+    expect(desktop.adapter.create).toHaveBeenCalledTimes(1)
+    expect(names()).toEqual(['开物', '开物 2'])
+  })
+
+  it('does not claim a colliding file or report a deletion after interrupted preparation', async () => {
+    const service = create()
+    vi.mocked(desktop.adapter.create).mockImplementationOnce(
+      async ({ candidates, beforePlace }) => {
+        await beforePlace({ id: 'pending', path: candidates[0], reference: null })
+        desktop.files.set(candidates[0], { owner: null, target: 'user', icon: null })
+        throw new Error('placement interrupted')
+      },
+    )
+    const result = await service.save({
+      name: '开物',
+      icon: { kind: 'keep' },
+      aliasAction: 'create',
+    })
+    expect(result.alias?.status).toBe('none')
+    expect(result.warning).toContain('未创建')
+    await service.repairDesktopAlias()
+    expect(desktop.adapter.update).not.toHaveBeenCalled()
+    const retry = await service.createDesktopAlias('create')
+    expect(retry.alias?.fileName).toBe('开物 2')
+    expect(desktop.files.get('/Desktop/开物')?.target).toBe('user')
   })
 
   it('retries a denied creation without having to save or select the picture again', async () => {
