@@ -11,6 +11,7 @@ import type { InstallProgress, InstallReceipt, UserAppRelease } from './user-app
 
 export interface ExternalToolProbeResult {
   state: 'ready' | 'missing' | 'unusable'
+  installAction?: ExternalToolStatus['installAction']
   path?: string | null
   version?: string | null
   detail?: string | null
@@ -74,12 +75,13 @@ export class ExternalToolService {
 
   /** Last known status of every tool; tools never checked are detected now. */
   async list(): Promise<ExternalToolStatus[]> {
-    return Promise.all(
-      EXTERNAL_TOOL_IDS.map(async (id) => {
-        if (!this.statuses.has(id)) await (this.inFlight.get(id) ?? this.check(id))
-        return this.view(id)
-      }),
+    await Promise.all(
+      EXTERNAL_TOOL_IDS.map((id) =>
+        this.statuses.has(id) ? undefined : (this.inFlight.get(id) ?? this.check(id)),
+      ),
     )
+    // A focused card may already have started installing while slower tools were probed.
+    return EXTERNAL_TOOL_IDS.map((id) => this.view(id))
   }
 
   async check(id: ExternalToolId): Promise<ExternalToolStatus> {
@@ -102,8 +104,14 @@ export class ExternalToolService {
     const release = await installer?.release(id)
     if (!installer || !release) throw new Error('这个工具不支持一键安装，请打开官网手动安装')
     if (this.isBusy(id)) return this.view(id)
-    if (!this.statuses.has(id)) await this.check(id)
-    if (this.isBusy(id) || this.statuses.get(id)?.state === 'ready') return this.view(id)
+    if (!this.statuses.has(id) || this.statuses.get(id)?.installAction) await this.check(id)
+    const current = this.view(id)
+    if (
+      this.isBusy(id) ||
+      current.installAction === 'blocked' ||
+      (current.state === 'ready' && current.installAction !== 'update')
+    )
+      return current
     const controller = new AbortController()
     this.controllers.set(id, controller)
     // A paused download resumes from its kept bytes; show them until the installer reports.
@@ -134,7 +142,10 @@ export class ExternalToolService {
         this.receipts.set(id, this.displayPath(receipt.path))
         // Re-check before clearing the install: the card polls only while an install is active,
         // so its last poll must already carry the new status.
-        await this.check(id).catch(() => undefined)
+        await this.inFlight.get(id)
+        const verified = await this.check(id)
+        if (verified.state !== 'ready')
+          throw new Error(verified.detail || '安装完成后复检未通过，请重新检测')
         this.installs.delete(id)
       })
       .catch((error: unknown) => {
@@ -226,6 +237,7 @@ export class ExternalToolService {
         message: error instanceof Error ? error.message : String(error),
       })
     }
+    await this.inFlight.get(id)
     return this.check(id)
   }
 
@@ -267,8 +279,18 @@ export class ExternalToolService {
       detail: result.detail ? this.displayPath(result.detail).slice(0, 400) : null,
       checkedAt: this.now(),
     }
-    this.statuses.set(id, status)
     const receipt = await this.options.installer?.readReceipt(id).catch(() => null)
+    if (id === 'codexhost') {
+      status.installAction = result.installAction ?? 'blocked'
+      if (status.installAction === 'repair') {
+        if (!receipt) {
+          status.installAction = 'blocked'
+          status.detail = '组件目录缺少有效的安装记录，已保留原文件。'
+        } else if (receipt.version !== EXTERNAL_TOOLS[id].oneClickInstall?.version)
+          status.installAction = 'update'
+      }
+    }
+    this.statuses.set(id, status)
     this.receipts.set(id, receipt ? this.displayPath(receipt.path) : null)
     return status
   }

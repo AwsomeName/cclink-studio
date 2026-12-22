@@ -9,7 +9,9 @@ import './studio-pairing.css'
 
 export function StudioPairingPanel({
   onRequestChange,
+  onManageHost,
 }: {
+  onManageHost?: () => void
   onRequestChange?: (pending: boolean) => void
 }) {
   const api = window.cclinkStudio.studioPairing
@@ -19,6 +21,7 @@ export function StudioPairingPanel({
   const [remember, setRemember] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [needsHost, setNeedsHost] = useState(false)
   const [copied, setCopied] = useState(false)
   const generation = useRef(0)
   const open = useRef(false)
@@ -45,12 +48,14 @@ export function StudioPairingPanel({
   async function act(action: PairAction) {
     const seq = ++generation.current
     setBusy(true)
+    setNeedsHost(false)
     setError('')
     try {
       const result = await api(action)
       if (generation.current !== seq) return
       setState(result.state)
       setError(result.error ?? '')
+      setNeedsHost(action.action === 'allowAI' && !!result.error)
       if (action.action === 'copy') setCopied(true)
     } catch {
       if (generation.current === seq) setError('操作失败，请重试。')
@@ -208,6 +213,7 @@ export function StudioPairingPanel({
       {!mode && notice && (
         <p role="status" className="sp-warning">
           {notice}
+          {needsHost && onManageHost && <button onClick={onManageHost}>去组件管理 →</button>}
         </p>
       )}
       {devices.length > 0 && <h4>已配对的电脑</h4>}

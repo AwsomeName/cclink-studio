@@ -5,6 +5,7 @@
 
 export const EXTERNAL_TOOL_IDS = [
   'codex',
+  'codexhost',
   'agy',
   'git',
   'ffmpeg',
@@ -45,6 +46,14 @@ export const EXTERNAL_TOOLS: Record<ExternalToolId, ExternalToolInfo> = {
     website: 'https://developers.openai.com/codex/cli',
     installCommand: 'npm install -g @openai/codex',
     pathConfigurable: false,
+  },
+  codexhost: {
+    id: 'codexhost',
+    name: 'CodexHost',
+    purpose: '共享本机 Codex 桌面，供其他电脑连接。包含独立运行环境，安装不会开启远程访问。',
+    website: 'https://github.com/BytePioneer-AI/codex-host',
+    pathConfigurable: false,
+    oneClickInstall: { version: '0.55.0', sizeBytes: 92_374_654 },
   },
   agy: {
     id: 'agy',
@@ -152,6 +161,8 @@ export interface ExternalToolStatus {
   /** Why it is missing or unusable, or a note about a ready tool (e.g. not logged in). */
   detail: string | null
   checkedAt: number | null
+  /** Explicit policy for tools with managed updates or a blocked installation. */
+  installAction?: 'install' | 'repair' | 'update' | 'blocked'
   /** The running or last one-click install / uninstall, if any. */
   install?: ExternalToolInstall | null
   /** Where Studio installed its own copy (shown as `~/...`); only that copy can be uninstalled. */

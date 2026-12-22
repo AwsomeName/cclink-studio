@@ -121,3 +121,21 @@
   border-color: var(--accent);
   color: var(--text-primary);
 }
+
+.external-tool-card:focus {
+  outline: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-secondary));
+}
+
+.external-tool-link {
+  align-self: flex-start;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  color: var(--text-accent);
+  padding: 3px 0;
+}
+
+.external-tool-link:hover {
+  text-decoration: underline;
+}

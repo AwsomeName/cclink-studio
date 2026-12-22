@@ -1,3 +1,4 @@
+import { requireIdleHost } from '../codexhost/codexhost-desktop-install'
 import { signedFreeroutingRelease } from './freerouting-component'
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
@@ -35,6 +36,7 @@ export function createStudioExternalToolService(
   const installer = new UserAppInstaller({
     stateDir: join(app.getPath('userData'), 'external-tools'),
     studioDir: app.getPath('userData'),
+    beforeReplace: (_id, path) => requireIdleHost(path),
     trash: (path) => shell.trashItem(path),
   })
   return new ExternalToolService({

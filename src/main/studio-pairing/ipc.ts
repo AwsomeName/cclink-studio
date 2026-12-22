@@ -52,7 +52,7 @@ export function registerPairing(get: () => StudioPairing | null, guard: TrustedR
       } catch {
         const error =
           action.action === 'allowAI'
-            ? '本机 CodexHost 尚未就绪。请在下方「CodexHost 主机」检查本机安装和启动状态，再点「允许本次 AI 访问」重试。Studio 仅使用本机已安装的 CodexHost，不会自动安装或重启。文件仍可浏览。'
+            ? '本机 CodexHost 尚未就绪。请在「组件管理」检查安装，到「CodexHost」检查服务。就绪后重新点「允许本次 AI 访问」。文件仍可浏览。'
             : action.action === 'choose'
               ? '该目录不可共享，请选择可读取的具体项目文件夹。'
               : action.action === 'reconnect'

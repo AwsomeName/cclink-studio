@@ -1,3 +1,4 @@
+import { hostRelease } from './codexhost-bundle'
 import type { ExternalToolId } from '../../shared/external-tools'
 import { EXTERNAL_TOOLS } from '../../shared/external-tools'
 import { join } from 'node:path'
@@ -14,6 +15,7 @@ const GITHUB_RELEASE_HOSTS = [
  * together, and keep the shared catalog's `oneClickInstall.version` in step.
  */
 const RELEASES: Partial<Record<ExternalToolId, UserAppRelease>> = {
+  codexhost: hostRelease,
   blender: {
     toolId: 'blender',
     version: '5.3.0',

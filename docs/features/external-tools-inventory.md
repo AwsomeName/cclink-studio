@@ -251,3 +251,13 @@ KiCad 10.0.8 已由用户用 brew 装好（需要管理员密码，用户自己�
 - **adb“用到时”卡片**：Android 面板缺 adb 时显示同一张卡片（目前只在设置页）。
 - FFmpeg 卡片就绪时不显示位置（视频模块的状态里没有路径），第一刀遗留。
 - Windows / Linux：只做检测与引导。
+
+## CodexHost
+
+在 Apple 芯片 Mac 上，组件管理的「外部工具」中只有一张 CodexHost 管理卡，位于 Codex 下方。用户可直接进入或从「允许访问本机」定位到卡片。两个页面通过同一组 runtimeComponents 接口读取 ExternalToolService 的任务和结果。安装、暂停、继续、修复、更新和卸载都从该卡发起。已安装的兼容版本优先复用。运行中的服务与安装不匹配时禁止替换。
+
+- [组件清单和校验](../../src/main/external-tools/codexhost-bundle.ts)固定 macOS arm64 的 @codexhost/cli 与配套平台包 0.55.0，以及 Node 24.24.0 的可执行文件、许可和 npm 文件。安装位置为当前 Studio 的 userData/external-tools/codexhost，不修改全局 npm、PATH 或登录项。
+- 复用 UserAppInstaller 的下载续传、校验、暂存与收据。逐个核对固定 SHA-256，两个 npm 包再按 [npm 注册表签名规范](https://docs.npmjs.com/cli/v11/commands/npm-audit/#audit-signatures)用固定公钥校验包名、版本和实际 SHA-512。注册表签名证明包与注册表发布记录一致。CodexHost 原生程序为本地签名，另用 codesign 验证完整性。Node 使用[官方摘要](https://nodejs.org/dist/v24.24.0/SHASUMS256.txt)、Apple 信任链和 Team ID。原有其他组件的签名要求保持不变。
+- 沿用受限 tar 解包，不执行 npm 安装脚本。拒绝路径越界、链接和超限数据。完整树摘要按相对路径排序，每行依次写入路径、NUL、文件 SHA-256 小写十六进制及换行，再做 SHA-256。升级目录时同步核对包名、版本、大小、原始签名、摘要、文件数及启动器兼容性。桌面、Web 和登录项复用同一安装解析，每次使用受管版本前重新核验。
+- 修复和升级只替换收据所指的同一目录，运行中或登录项尚在时保留现场。卸载移至废纸篓，保留用户的 CodexHost 数据。更新以 Studio 固定目录为准，不跟随 npm latest。
+- 在已构建的开发版运行 `node scripts/codexhost-desktop-smoke.mjs` 检查入口和自装版本。加 `CCLINK_HOST_DOWNLOAD_SMOKE=1` 可在隔离目录验证真实下载和安装，不退出用户的 Codex。[原型与验收记录](../design/codexhost-component-2026-12-22/README.md)。

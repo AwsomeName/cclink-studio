@@ -90,7 +90,7 @@ export class LoginStartup {
       } else {
         const { launcher, conflict } = await this.ops.inspect()
         if (!launcher || conflict || launcher.cli.includes('/_npx/'))
-          return unavailable('请使用与当前服务一致、支持登录自启的全局 CodexHost 安装。')
+          return unavailable('请在组件管理中检查 CodexHost，登录自启需要与当前服务一致的持久安装。')
         read = async () => {
           const value = await this.ops.cli(launcher, 'status', signal)
           if (value !== 'on' && value !== 'off')

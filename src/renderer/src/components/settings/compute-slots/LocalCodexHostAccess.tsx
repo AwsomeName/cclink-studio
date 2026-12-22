@@ -6,7 +6,7 @@ import { IconMonitor, IconClipboard } from '../../common/Icons'
 
 const routes = { relay: '官方加密中转', lan: '可信局域网' }
 const labels: Record<AccessStatus['state'], string> = {
-  missing: '未找到受支持的 CodexHost。请安装 macOS 版 @codexhost/cli 后重新检测。',
+  missing: '等待本机 CodexHost 组件就绪。',
   conflict: '安装版本或已有网络设置冲突。请先在本机 CodexHost 的「连接设备」核对配置。',
   idle: '两个入口可以同时开启。复制所需的登录链接，在另一台 Mac 添加本机。',
   unchecked: '检测到 Web 服务。检查访问状态后可复制已有链接或开启远程访问。',

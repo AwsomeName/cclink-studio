@@ -1,8 +1,9 @@
+import { inspectServices, managedHostPath, safeFile } from '../codexhost/codexhost-desktop-install'
 import { probeFreerouting } from './freerouting-component'
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
 import { access } from 'node:fs/promises'
-import { delimiter, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { ExternalToolId } from '../../shared/external-tools'
 import { resolveCodexExecutable } from '../agent-core/backends/codex-app-server'
@@ -29,6 +30,56 @@ export function createExternalToolProbes(
 ): Record<ExternalToolId, ExternalToolProbe> {
   return {
     freerouting: probeFreerouting,
+    codexhost: async () => {
+      if (process.platform !== 'darwin')
+        return { state: 'unusable', installAction: 'blocked', detail: '本机启动仅支持 macOS' }
+      const inspection = await inspectServices().catch(() => null)
+      if (!inspection)
+        return {
+          state: 'unusable',
+          installAction: 'blocked',
+          detail: '未能核验本机进程或服务记录，请重新检测。',
+        }
+      const { launcher, conflict, damaged } = inspection
+      if (conflict)
+        return {
+          state: 'unusable',
+          installAction: 'blocked',
+          detail: '运行中的服务与启动器来源不一致，请先检查现有 CodexHost。',
+        }
+      if (launcher) {
+        const web = await safeFile(join(dirname(launcher.runtime), 'web-server.mjs')).catch(
+          () => null,
+        )
+        if (!web)
+          return {
+            state: 'unusable',
+            installAction: 'blocked',
+            detail: '已有启动器缺少可核验的 Web 服务文件，请检查本机安装。',
+          }
+        const managed = launcher.node === join(managedHostPath() ?? '', 'bin/node')
+        return {
+          state: 'ready',
+          version: launcher.version,
+          path: launcher.binary,
+          detail: managed ? '使用 Studio 管理的版本' : '使用本机已有安装，由你自行管理。',
+          installAction: 'blocked',
+        }
+      }
+      if (process.arch !== 'arm64')
+        return {
+          state: 'missing',
+          installAction: 'blocked',
+          detail: '一键安装仅支持 Apple 芯片的 Mac。',
+        }
+      if (damaged)
+        return {
+          state: 'unusable',
+          installAction: 'repair',
+          detail: '受管组件文件缺失或版本不匹配。',
+        }
+      return { state: 'missing', installAction: 'install', detail: '未检测到可用的本机启动器。' }
+    },
     codex: async (signal) => {
       let executable: string
       try {

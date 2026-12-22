@@ -13,11 +13,15 @@ import { LoginStartupRow } from './LoginStartupRow'
 export function RemoteDevicesSection({
   service,
   onOpenQuota,
+  initialIncoming = false,
+  onManageHost,
 }: {
   service: 'cclink' | 'codexhost' | 'studio-pairing'
   onOpenQuota: () => void
+  initialIncoming?: boolean
+  onManageHost?: () => void
 }) {
-  const [incoming, setIncoming] = useState(false)
+  const [incoming, setIncoming] = useState(initialIncoming)
   const [pair, setPair] = useState(false)
   const [requested, setRequested] = useState(false)
   if (service === 'studio-pairing')
@@ -28,7 +32,7 @@ export function RemoteDevicesSection({
         </h2>
         <p>Studio 电脑配对 · 6 位数字码 {requested && <strong>有 AI 访问请求待确认</strong>}</p>
         <div className="rd-card rd-lan">
-          <StudioPairingPanel onRequestChange={setRequested} />
+          <StudioPairingPanel onManageHost={onManageHost} onRequestChange={setRequested} />
         </div>
       </section>
     )
@@ -54,7 +58,11 @@ export function RemoteDevicesSection({
         ))}
       </div>
       {!cc ? (
-        <CodexHostHostsPanel incoming={incoming} onOpenQuota={onOpenQuota} />
+        <CodexHostHostsPanel
+          incoming={incoming}
+          onManageHost={onManageHost}
+          onOpenQuota={onOpenQuota}
+        />
       ) : incoming ? (
         <>
           <div className="rd-card rd-access">

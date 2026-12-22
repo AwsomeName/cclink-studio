@@ -1,3 +1,5 @@
+import { getUserDataPathDiagnostics } from '../runtime/user-data-path'
+import { hostTarget, verifyHostTree } from '../external-tools/codexhost-bundle'
 import { execFile } from 'node:child_process'
 import { access, lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { constants } from 'node:fs'
@@ -219,7 +221,36 @@ export function sameInstallation(launcher: Launcher, host?: Service, web?: Servi
   )
 }
 
-async function inspectServices() {
+// Several settings rows inspect the same installation on mount. Share only in-flight
+// verification, never a previous result across an install, replacement or launch.
+let pending: Promise<Launcher | undefined> | undefined
+export function managedHostPath() {
+  const root = getUserDataPathDiagnostics()?.fixedUserDataPath
+  return root ? join(root, hostTarget) : undefined
+}
+async function managedLauncher(root: string) {
+  await verifyHostTree(root)
+  const launcher = await readLauncher(join(root, 'lib/node_modules'), join(root, 'bin/node'))
+  if (!launcher) throw new Error('无法核验受管的 CodexHost 启动器')
+  return launcher
+}
+
+export async function requireIdleHost(target: string) {
+  const rows = await desktopProcesses()
+  if (rows.some((row) => row.file.startsWith(target + '/')))
+    throw new Error('CodexHost 正在使用中，请先正常退出再试')
+  const item = join(homedir(), 'Library/LaunchAgents/ai.bytepioneer.codexhost.autostart.plist')
+  const registered = await lstat(item).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return false
+      throw new Error('未能确认 CodexHost 登录项，请检查系统设置后重试')
+    },
+  )
+  if (registered) throw new Error('请先在 CodexHost 设置中关闭登录自启，再更新或卸载')
+}
+
+export async function inspectServices() {
   const home = homedir()
   const rows = await desktopProcesses()
   const [host, web] = await Promise.all([
@@ -227,8 +258,30 @@ async function inspectServices() {
     readService(home, 'web-service', rows),
   ])
   const launchers = await candidates(home, host ?? web)
+  const root = managedHostPath()
+  let damaged = false
+  if (
+    root &&
+    (await lstat(root).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return false
+        throw error
+      },
+    ))
+  ) {
+    try {
+      pending ??= managedLauncher(root).finally(() => {
+        pending = undefined
+      })
+      const installed = await pending
+      if (installed) launchers.push(installed)
+    } catch {
+      damaged = true
+    }
+  }
   const launcher = launchers.find((l) => sameInstallation(l, host, web))
-  return { launcher, rows, host, web, conflict: !launcher && launchers.length > 0 }
+  return { launcher, rows, host, web, damaged, conflict: !launcher && !!(host || web) }
 }
 
 export async function inspectWebInstallation() {

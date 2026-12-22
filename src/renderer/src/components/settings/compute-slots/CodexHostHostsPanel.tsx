@@ -1,3 +1,4 @@
+import { ExternalToolCard } from '../../external-tools/ExternalToolCard'
 import { useOpenProjectsStore } from '../../../stores/open-projects-store'
 import { useCodexHostSessionStore } from '../../../features/codexhost-workspace/codexhost-session-store'
 import { LoginStartupRow } from '../LoginStartupRow'
@@ -27,9 +28,11 @@ import './compute-slots.css'
 export function CodexHostHostsPanel({
   onOpenQuota,
   incoming = false,
+  onManageHost,
 }: {
   onOpenQuota: () => void
   incoming?: boolean
+  onManageHost?: () => void
 }): React.ReactElement {
   const api = window.cclinkStudio.computeSlots
   const board = useRuntimeQuotaStore((s) => s.board)
@@ -41,6 +44,7 @@ export function CodexHostHostsPanel({
   const [connecting, setConnecting] = useState<CodexHostDialogMode | null>(null)
   const [removing, setRemoving] = useState<ComputeSlotNode | null>(null)
   const [completed, setCompleted] = useState<string | null>(null)
+  const [installed, setInstalled] = useState(0)
   const [desktopCheck, setDesktopCheck] = useState(0)
   const [importing, setImporting] = useState(false)
 
@@ -60,9 +64,21 @@ export function CodexHostHostsPanel({
     <div className="compute-slots cs-hosts">
       {incoming ? (
         <>
+          {onManageHost && (
+            <ExternalToolCard
+              toolId="codexhost"
+              summary
+              link={{ label: '去组件管理 →', action: onManageHost }}
+              onReady={() => {
+                setInstalled((i) => i + 1)
+                setDesktopCheck((i) => i + 1)
+              }}
+            />
+          )}
           <div className="rd-card">
             <LocalCodexDesktop computer={local?.endpointSummary} refresh={desktopCheck} />
             <LocalCodexHostAccess
+              key={installed}
               onReady={() => {
                 setDesktopCheck((i) => i + 1)
                 void store().discoverLocal()

@@ -1,3 +1,4 @@
+import { bundleParts, hostTarget, unpackHost, verifyHostTree } from './codexhost-bundle'
 import { verifyFreeroutingApp } from './freerouting-component'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -30,12 +31,15 @@ const execFileAsync = promisify(execFile)
  * - `dmg-app`: one `.app` in a disk image, copied to `~/Applications/<name>`;
  * - `dmg-folder`: a folder of apps in a disk image (KiCad), copied whole to `~/Applications/<name>`;
  *   `apps` are the real bundles to check; links beside them must point inside the folder;
+ * - npm-bundle: registry-signed packages plus the pinned Node distribution. Only Node is
+ *   authenticated by its Apple Developer ID. The complete tree is checked before promotion.
  * - `zip`: command-line tools; `source` inside the archive is copied to `target` under Studio's
  *   user data directory, and every listed binary must carry the publisher's signature.
  */
 export type InstallLayout =
   | { kind: 'dmg-app'; source: string }
   | { kind: 'dmg-folder'; source: string; apps: string[] }
+  | { kind: 'npm-bundle'; source: '.'; target: string; binaries: string[] }
   | { kind: 'zip'; source: string; target: string; binaries: string[] }
 
 /** One pinned official build Studio may install. */
@@ -50,7 +54,7 @@ export interface UserAppRelease {
   /** Roughly the size once installed, for the free-space check. */
   installedBytes: number
   layout: InstallLayout
-  /** Apple Developer Team ID everything installed must be signed by. */
+  /** Required Apple Developer Team ID for app bundles and layout.binaries. */
   teamId: string
   /** Oldest macOS major version the build runs on. */
   minimumMacos?: number
@@ -77,6 +81,7 @@ export interface InstallReceipt {
   path: string
   sha256: string
   installedAt: string
+  directoryId?: string
 }
 
 export type RunCommand = (
@@ -96,6 +101,7 @@ export interface UserAppInstallerOptions {
   freeBytes?: (path: string) => Promise<number>
   /** Moves a path to the Trash (Electron `shell.trashItem`). */
   trash: (path: string) => Promise<void>
+  beforeReplace?: (toolId: ExternalToolId, target: string) => Promise<void>
   now?: () => Date
   /** Defaults to this process; tests pass darwin/arm64. */
   platform?: { os: NodeJS.Platform; arch: string; macosMajor?: number }
@@ -138,7 +144,7 @@ export class UserAppInstaller {
   }
 
   targetPath(release: UserAppRelease): string {
-    return release.layout.kind === 'zip'
+    return 'target' in release.layout
       ? join(this.options.studioDir, release.layout.target)
       : join(this.applicationsDir, basename(release.layout.source))
   }
@@ -146,6 +152,16 @@ export class UserAppInstaller {
   async readReceipt(toolId: ExternalToolId): Promise<InstallReceipt | null> {
     try {
       const receipt = JSON.parse(await readFile(this.receiptPath(toolId), 'utf8')) as InstallReceipt
+      if (toolId === 'codexhost') {
+        if (receipt.path !== join(this.options.studioDir, hostTarget)) return null
+        const directory = await lstat(receipt.path)
+        if (
+          !directory.isDirectory() ||
+          directory.ino.toString() !== receipt.directoryId ||
+          (await realpath(receipt.path)) !== receipt.path
+        )
+          return null
+      }
       return receipt.toolId === toolId && typeof receipt.path === 'string' ? receipt : null
     } catch {
       return null
@@ -179,8 +195,23 @@ export class UserAppInstaller {
     // another publisher's (a half-copied or partly deleted install). Anything that runs, or that
     // someone else signed, is the user's and is never touched. Checked again just before the
     // swap, since a download can take minutes.
+    const bundle = release.layout.kind === 'npm-bundle'
+    const owned = async () => {
+      const receipt = await this.readReceipt(release.toolId)
+      if (
+        !receipt ||
+        receipt.path !== target ||
+        (await realpath(target)) !== target ||
+        !(await lstat(target)).isDirectory()
+      )
+        throw new InstallError('目标目录未通过安装记录核验，已保留原文件')
+      await this.options.beforeReplace?.(release.toolId, target)
+      return true
+    }
     const replaceDamaged = (await present(target))
-      ? await this.assessExisting(target, release, signal)
+      ? bundle
+        ? await owned()
+        : await this.assessExisting(target, release, signal)
       : false
     if (replaceDamaged) await this.refuseIfRunning(target)
     const parent = dirname(target)
@@ -193,24 +224,41 @@ export class UserAppInstaller {
       throw new InstallError(`磁盘空间不足：需要约 ${gb(needed)}，当前可用 ${gb(free)}`)
     }
 
-    const archive = await this.download(release, signal, onProgress)
-    onProgress({
-      phase: 'verifying',
-      receivedBytes: release.sizeBytes,
-      totalBytes: release.sizeBytes,
-    })
-    if ((await sha256(archive)) !== release.sha256) {
-      await rm(archive, { force: true })
-      throw new InstallError('安装包 SHA-256 与官方公布的不一致，已删除，请重试')
+    const archives: string[] = []
+    let received = 0
+    for (const part of bundle ? bundleParts : [release]) {
+      const item = { ...release, ...part }
+      const archive = await this.download(
+        item,
+        signal,
+        (progress) =>
+          onProgress({
+            ...progress,
+            receivedBytes: received + progress.receivedBytes,
+            totalBytes: release.sizeBytes,
+          }),
+        'name' in part ? '-' + part.name : '',
+      )
+      archives.push(archive)
+      received += item.sizeBytes
+      if ((await sha256(archive)) !== item.sha256) {
+        await rm(archive, { force: true })
+        throw new InstallError('安装包 SHA-256 与官方公布的不一致，已删除，请重试')
+      }
+      signal.throwIfAborted()
     }
-    signal.throwIfAborted()
-
+    const archive = archives[0]
+    onProgress({ phase: 'verifying', receivedBytes: received, totalBytes: release.sizeBytes })
     const scratch = await mkdtemp(join(tmpdir(), 'cclink-tool-'))
     const unpacked = join(scratch, 'contents')
     await mkdir(unpacked, { mode: 0o700 })
     let mounted = false
+    const backup = join(parent, '.' + basename(target) + '.previous')
+    let backedUp = false
     try {
-      if (release.layout.kind === 'zip') {
+      if (bundle) {
+        await unpackHost(archives, unpacked)
+      } else if (release.layout.kind === 'zip') {
         await this.runCommand('/usr/bin/ditto', ['-x', '-k', archive, unpacked]).catch((error) => {
           throw new InstallError(`无法解压安装包：${message(error)}`)
         })
@@ -250,7 +298,14 @@ export class UserAppInstaller {
         await this.verify(partial, release)
         signal.throwIfAborted()
         let trashedOld = false
-        if (await present(target)) {
+        if (bundle && (await present(target))) {
+          if (!replaceDamaged || (await present(backup)))
+            throw new InstallError('安装目录已变化，已保留现有文件，请重新检测')
+          await owned()
+          signal.throwIfAborted()
+          await rename(target, backup)
+          backedUp = true
+        } else if (await present(target)) {
           if (!replaceDamaged || !(await this.assessExisting(target, release, signal))) {
             throw new InstallError('安装过程中目标位置出现了另一份，已停止，没有改动它')
           }
@@ -266,7 +321,8 @@ export class UserAppInstaller {
             path: target,
           })
         }
-        await rename(partial, target).catch((error) => {
+        await rename(partial, target).catch(async (error) => {
+          if (backedUp) await rename(backup, target)
           throw new InstallError(
             trashedOld
               ? `新副本没能放到位：${message(error)}；损坏的旧副本在废纸篓里，可以放回`
@@ -295,12 +351,25 @@ export class UserAppInstaller {
       path: target,
       sha256: release.sha256,
       installedAt: this.now().toISOString(),
+      ...(bundle ? { directoryId: (await lstat(target)).ino.toString() } : {}),
     }
-    await mkdir(this.receiptsDir(), { recursive: true, mode: 0o700 })
-    await writeFile(this.receiptPath(release.toolId), JSON.stringify(receipt, null, 2), {
-      mode: 0o600,
-    })
-    await rm(archive, { force: true })
+    const record = this.receiptPath(release.toolId)
+    try {
+      await mkdir(this.receiptsDir(), { recursive: true, mode: 0o700 })
+      await writeFile(record + '.tmp', JSON.stringify(receipt, null, 2), { mode: 0o600 })
+      await rename(record + '.tmp', record)
+    } catch (error) {
+      if (bundle) {
+        await rm(target, { recursive: true, force: true })
+        if (backedUp) await rename(backup, target)
+      }
+      throw error
+    }
+    if (backedUp)
+      await this.options.trash(backup).catch(() => {
+        console.warn('[ExternalToolInstall] 上一版本暂未移入废纸篓', release.toolId)
+      })
+    await Promise.all(archives.map((file) => rm(file, { force: true })))
     return receipt
   }
 
@@ -308,7 +377,15 @@ export class UserAppInstaller {
   async uninstall(toolId: ExternalToolId): Promise<void> {
     const receipt = await this.readReceipt(toolId)
     if (!receipt) throw new InstallError('没有 Studio 安装的副本；你自己安装的版本请自行卸载')
-    if (await exists(receipt.path)) {
+    if (await present(receipt.path)) {
+      if (toolId === 'codexhost') {
+        if (
+          !(await lstat(receipt.path)).isDirectory() ||
+          (await realpath(receipt.path)) !== receipt.path
+        )
+          throw new InstallError('安装目录已变化，已停止卸载')
+        await this.options.beforeReplace?.(toolId, receipt.path)
+      }
       if (await this.isRunning(receipt.path)) {
         throw new InstallError(
           toolId === 'adb'
@@ -326,10 +403,15 @@ export class UserAppInstaller {
     release: UserAppRelease,
     signal: AbortSignal,
     onProgress: (progress: InstallProgress) => void,
+    suffix = '',
   ): Promise<string> {
     const url = allowedUrl(release.url, release)
-    const extension = release.layout.kind === 'zip' ? 'zip' : 'dmg'
-    const image = join(this.downloadsDir(), `${release.toolId}-${release.version}.${extension}`)
+    const extension =
+      release.layout.kind === 'npm-bundle' ? 'tgz' : release.layout.kind === 'zip' ? 'zip' : 'dmg'
+    const image = join(
+      this.downloadsDir(),
+      `${release.toolId}-${release.version}${suffix}.${extension}`,
+    )
     const partial = `${image}.part`
     if ((await size(image)) === release.sizeBytes) return image
 
@@ -475,7 +557,7 @@ export class UserAppInstaller {
       }
     }
     const signed =
-      layout.kind === 'zip'
+      'binaries' in layout
         ? layout.binaries.map((binary) => join(installed, binary))
         : layout.kind === 'dmg-app'
           ? [installed]
@@ -542,6 +624,24 @@ export class UserAppInstaller {
         }
       }
       return
+    }
+    if (layout.kind === 'npm-bundle') {
+      await verifyHostTree(installed)
+      await this.runCommand('/usr/bin/codesign', [
+        '--verify',
+        '--strict',
+        '-R=anchor apple generic and certificate leaf[subject.OU] = "' + release.teamId + '"',
+        join(installed, 'bin/node'),
+      ])
+      const payload = join(installed, 'lib/node_modules/@codexhost/cli-darwin-arm64')
+      for (const file of [
+        'bin/codexhost',
+        'libexec/codexhost-shim',
+        'libexec/codexhost-updater',
+        'libexec/CodexHost.app/Contents/MacOS/CodexHost',
+      ]) {
+        await this.runCommand('/usr/bin/codesign', ['--verify', '--strict', join(payload, file)])
+      }
     }
     for (const binary of layout.binaries) {
       await this.verifyBinary(join(installed, binary), release.teamId)

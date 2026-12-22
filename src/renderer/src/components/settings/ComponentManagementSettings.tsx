@@ -238,7 +238,10 @@ function runtimeResourceRow(
   }
 }
 
-export function ComponentManagementSettings(): React.ReactElement {
+export function ComponentManagementSettings({
+  focusHost,
+  onHost,
+}: { focusHost?: boolean; onHost?: () => void } = {}): React.ReactElement {
   const loadSettings = useSettingsStore((state) => state.loadSettings)
   const [claudeStatus, setClaudeStatus] = useState<ClaudeRuntimeStatus | null>(null)
   const [managedClaudeStatus, setManagedClaudeStatus] = useState<ManagedClaudeRuntimeStatus | null>(
@@ -645,7 +648,7 @@ export function ComponentManagementSettings(): React.ReactElement {
         </table>
       </div>
       {installMessage && <p className="settings-description">{installMessage}</p>}
-      <ExternalToolsSection />
+      <ExternalToolsSection focusHost={focusHost} onHost={onHost} />
     </section>
   )
 }

@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CodexHost · Studio 组件管理原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --blue: #56b8ff;
+      --line: #414141;
+      --hint: #aaa;
+      --green: #63c995;
+    }
+    body {
+      margin: 0;
+      background: #1f1f1f;
+      color: #ddd;
+      font:
+        14px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    header,
+    nav,
+    .row,
+    .actions,
+    .title,
+    .group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      background: #151515;
+      padding: 10px 22px;
+      border-bottom: 1px solid #353535;
+      font-size: 13px;
+      color: #bbb;
+    }
+    header b {
+      color: #9fd4ff;
+    }
+    label {
+      margin-left: auto;
+    }
+    button,
+    select {
+      font: inherit;
+      font-size: 13px;
+      color: #dedede;
+      background: #383838;
+      border: 1px solid #474747;
+      border-radius: 5px;
+      padding: 5px 12px;
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover {
+      background: #484848;
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--blue);
+    }
+    .primary {
+      background: #0e639c;
+      border-color: #1677b9;
+      color: white;
+    }
+    .primary:hover {
+      background: #1177bb;
+    }
+    .danger {
+      color: #ff9f96;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 210px minmax(0, 1fr);
+      min-height: calc(100vh - 56px);
+    }
+    aside {
+      background: #242424;
+      border-right: 1px solid #343434;
+      padding: 23px 12px;
+    }
+    aside strong {
+      display: block;
+      font-size: 18px;
+      padding-left: 12px;
+      margin-bottom: 28px;
+    }
+    aside small {
+      display: block;
+      color: #999;
+      margin: 24px 12px 8px;
+    }
+    aside button {
+      display: block;
+      width: 100%;
+      text-align: left;
+      padding: 8px 12px;
+      border: 0;
+      background: none;
+      font-size: 14px;
+    }
+    aside .active {
+      background: #193b51;
+      color: #c6e8ff;
+    }
+    main {
+      padding: 30px clamp(18px, 4vw, 68px);
+      width: 100%;
+      max-width: 1360px;
+      margin: 0 auto;
+    }
+    h1 {
+      font-size: 22px;
+      margin: 0;
+    }
+    h2 {
+      font-size: 16px;
+      margin: 24px 0 10px;
+    }
+    p {
+      margin: 4px 0;
+      color: #aaa;
+      font-size: 13px;
+    }
+    .title svg {
+      background: #21333d;
+      padding: 9px;
+      width: 42px;
+      height: 42px;
+      border-radius: 7px;
+      stroke: #94b8cc;
+      fill: none;
+      stroke-width: 1.6;
+    }
+    nav {
+      border-bottom: 1px solid #3a3a3a;
+      margin: 18px 0 22px;
+      gap: 22px;
+    }
+    nav button {
+      border: 0;
+      background: none;
+      border-radius: 0;
+      padding: 8px 0;
+      color: #aaa;
+      font-size: 14px;
+    }
+    nav .active {
+      color: var(--blue);
+      border-bottom: 2px solid var(--blue);
+    }
+    .row {
+      justify-content: space-between;
+      padding: 16px 18px;
+      background: #2c2c2c;
+      border: 1px solid #3c3c3c;
+      border-radius: 7px;
+      margin-bottom: 9px;
+    }
+    .group {
+      justify-content: space-between;
+      margin: 24px 0 12px;
+    }
+    .group h2 {
+      margin: 0;
+    }
+    .actions {
+      gap: 7px;
+    }
+    .content {
+      flex: 1 1 290px;
+      min-width: 0;
+    }
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: #bdbdbd;
+      margin-left: 12px;
+    }
+    .status:before {
+      content: '';
+      width: 7px;
+      height: 7px;
+      background: var(--dot, #dda641);
+      border-radius: 50%;
+    }
+    .focus {
+      border-color: #438cc1;
+      background: #27333b;
+      outline: none;
+    }
+    .link {
+      padding: 4px 0;
+      color: #77c8ff;
+      border: 0;
+      background: transparent;
+    }
+    .link:hover {
+      background: none;
+      text-decoration: underline;
+    }
+    .note {
+      color: #e9b873;
+    }
+    progress {
+      display: block;
+      width: min(360px, 100%);
+      height: 6px;
+      accent-color: #4aa8ed;
+      margin-top: 10px;
+    }
+    dialog {
+      width: min(90%, 440px);
+      padding: 22px;
+      background: #262626;
+      color: #ddd;
+      border: 1px solid #505050;
+      border-radius: 9px;
+    }
+    dialog::backdrop {
+      background: #0008;
+    }
+    dialog h2 {
+      margin: 0;
+    }
+    dialog .actions {
+      margin-top: 24px;
+      justify-content: end;
+    }
+    @media (max-width: 740px) {
+      .layout {
+        display: block;
+      }
+      aside {
+        display: flex;
+        gap: 6px;
+        padding: 8px;
+      }
+      aside button {
+        width: auto;
+      }
+      aside strong,
+      aside small {
+        display: none;
+      }
+      label {
+        margin-left: 0;
+      }
+      main {
+        padding: 18px;
+      }
+      .row {
+        align-items: start;
+      }
+      .actions {
+        flex-basis: 100%;
+      }
+    }
+  </style>
+  <header>
+    <b>交互原型</b>仅模拟操作，不会下载或启动程序
+    <label
+      >演示场景　<select id="scene">
+        <option value="missing">未安装 · Codex 已打开</option>
+        <option value="closed">未安装 · Codex 未打开</option>
+        <option value="external">已有可用版本</option>
+        <option value="update">Studio 版本可更新</option>
+        <option value="broken">Studio 版本损坏</option>
+        <option value="fail">首次下载中断</option>
+        <option value="conflict">运行服务与安装不一致</option>
+        <option value="unsigned">缺少可信安装包</option>
+      </select></label
+    ><button id="reset">重置</button>
+  </header>
+  <div class="layout">
+    <aside>
+      <strong>设置</strong><small>资源管理</small><button data-do="host">CodexHost</button
+      ><small>AI 与服务</small><button data-do="tools">组件管理</button>
+    </aside>
+    <main></main>
+  </div>
+  <dialog>
+    <h2></h2>
+    <p></p>
+    <div class="actions">
+      <button data-do="cancel">取消</button><button class="primary" id="confirm"></button>
+    </div>
+  </dialog>
+  <script>
+    const $ = (s) => document.querySelector(s)
+    const scene = $('#scene'),
+      main = $('main'),
+      dialog = $('dialog')
+    const labels = {
+      missing: '未安装',
+      external: '就绪',
+      ready: '就绪',
+      update: '可更新',
+      broken: '不可用',
+      down: '下载中',
+      paused: '已暂停',
+      verify: '校验中',
+      install: '安装中',
+      check: '复检中',
+      fail: '下载中断',
+      conflict: '安装冲突',
+      unsigned: '暂无可用安装包',
+    }
+    const btn = (id, name, style = '') =>
+      `<button data-do="${id}" class="${style}">${name}</button>`
+    const dot = (name, color) => `<span class="status" style="--dot:${color}">${name}</span>`
+    const row = (name, info, actions = '', cls = '') =>
+      `<section class="row ${cls}" ${cls ? 'tabindex="-1"' : ''}><div class="content"><strong>${name}</strong>${info}</div><div class="actions">${actions}</div></section>`
+    let page, state, desktop, timer, progress, interrupt, checking, referring
+    function reset() {
+      clearInterval(timer)
+      desktop = scene.value === 'closed' ? 'closed' : 'open'
+      interrupt = scene.value === 'fail'
+      state = ['closed', 'fail'].includes(scene.value) ? 'missing' : scene.value
+      progress = 0
+      page = 'host'
+      checking = false
+      referring = false
+      render()
+    }
+    function render() {
+      const tools = page === 'tools'
+      document
+        .querySelectorAll('aside button')
+        .forEach((b) => b.classList.toggle('active', b.dataset.do === (tools ? 'tools' : 'host')))
+      const ready = ['ready', 'external', 'update'].includes(state)
+      const busy = ['down', 'verify', 'install', 'check'].includes(state)
+      const status = dot(
+        labels[state] + (state === 'down' || state === 'paused' ? ' ' + progress + '%' : ''),
+        ready
+          ? 'var(--green)'
+          : busy
+            ? 'var(--blue)'
+            : ['fail', 'broken', 'conflict'].includes(state)
+              ? '#fc827b'
+              : '#dfa644',
+      )
+      const detail = {
+        missing: '安装后可用 CodexHost 打开本机 Codex，或设置其他电脑的访问权限。',
+        external: '0.55.0 · 使用本机已有安装，由你自行管理。',
+        ready: '0.55.0 · 由 Studio 管理。',
+        update: '0.54.0 · 由 Studio 管理，可更新至 0.55.0。',
+        broken: '由 Studio 管理的启动器缺少文件，可在组件管理中修复。',
+        down: '正在下载 CodexHost 和所需运行环境，切换页面不影响下载。',
+        paused: '已保留下载进度。',
+        fail: '网络连接中断，请检查网络后继续安装。',
+        verify: '正在核验安装包和发布者。',
+        install: '正在安装到当前用户的组件目录。',
+        check: '正在检查启动器和配套文件。',
+        conflict: '当前服务与启动器来自不同安装。请先核对正在使用的版本，Studio 已保留原安装。',
+        unsigned: '安装包缺少可验证的发布者签名，已停止安装。',
+      }[state]
+      const info = `<p class="${['fail', 'conflict', 'unsigned', 'broken'].includes(state) ? 'note' : ''}">${detail}</p>${['down', 'paused'].includes(state) ? '<progress max="100" value="' + progress + '" aria-label="下载进度"></progress>' : ''}`
+      if (tools) {
+        const action = {
+          missing: '一键安装',
+          update: '更新',
+          broken: '修复',
+          paused: '继续安装',
+          fail: '重试',
+        }[state]
+        const controls =
+          (busy ? '' : btn('recheck', checking ? '检测中…' : '重新检测')) +
+          (action ? btn('install', action, 'primary') : '') +
+          (state === 'down' ? btn('pause', '暂停') : '') +
+          (['ready', 'broken', 'update'].includes(state) ? btn('remove', '卸载', 'danger') : '')
+        const other = (name, description) =>
+          row(name + dot('就绪', 'var(--green)'), '<p>' + description + '</p>')
+        main.innerHTML = `<h1>组件管理</h1>
+<div class="group"><div><h2>外部工具</h2><p>按需安装，仅影响使用这些工具的功能。</p></div>${btn('recheck', checking ? '检测中…' : '全部重新检测')}</div>
+${other('Codex', '本地默认 Agent')}
+${row('CodexHost' + status, '<p>共享本机 Codex 桌面，供其他电脑连接</p>' + info + btn('host', referring ? '← 返回本机设置' : '前往 CodexHost 设置 →', 'link'), controls, 'focus')}
+${other('Antigravity CLI（agy）', '可选的本地 Agent')}
+${other('Git', '项目同步、备份和文章来源')}
+${other('FFmpeg', '视频成片导出')}
+${other('FreeCAD', 'CAD 修改与产品造型核验')}`
+        return
+      }
+      const managed = desktop === 'managed'
+      const operation =
+        ready && !managed
+          ? btn(
+              'open',
+              desktop === 'closed' ? '用 CodexHost 打开' : '用 CodexHost 重启…',
+              'primary',
+            )
+          : ''
+      const desktopInfo = ready
+        ? `<p>${managed ? '已由本机 CodexHost 启动。' : desktop === 'closed' ? 'Codex 未打开。' : 'Codex 已独立打开。请先保存工作，再重启。'}</p>`
+        : ''
+      main.innerHTML = `<div class="title"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M7 21h10"/></svg><div><h1>CodexHost</h1><p>免登录 · 只读浏览远程文件，使用远程 AI 对话。</p></div></div>
+<nav>${btn('out', '我连接的主机', page === 'out' ? 'active' : '')}${btn('host', '允许访问本机', page === 'host' ? 'active' : '')}</nav>
+${page === 'out' ? row('我连接的其他电脑', '<p>连接其他主机无需在本机安装 CodexHost。</p>') : row('本机 CodexHost' + status, info + desktopInfo, btn('locate', '去组件管理 →', ready ? 'link' : 'primary') + operation) + row('允许其他电脑连接本机', '<p>可信局域网和官方加密中转均未开启。</p>', ready ? '未开启' : '等待组件就绪') + '<h2>重启后恢复访问</h2>' + row('登录系统后自动启动 CodexHost', '<p>安装组件不会更改登录项。</p>', ready ? '已关闭' : '等待组件就绪')}`
+    }
+    function start() {
+      if (!['paused', 'fail'].includes(state)) {
+        progress = 0
+      }
+      state = 'down'
+      render()
+      timer = setInterval(() => {
+        if (state === 'down') {
+          progress += 5
+          if (interrupt && progress === 40) {
+            interrupt = false
+            state = 'fail'
+            clearInterval(timer)
+          } else if (progress >= 100) state = 'verify'
+        } else if (state === 'verify') state = 'install'
+        else if (state === 'install') state = 'check'
+        else {
+          state = 'ready'
+          clearInterval(timer)
+        }
+        render()
+      }, 300)
+    }
+    function ask(title, body, action, label) {
+      $('dialog h2').textContent = title
+      $('dialog p').textContent = body
+      $('#confirm').textContent = label
+      $('#confirm').dataset.do = action
+      dialog.showModal()
+    }
+    document.addEventListener('click', (e) => {
+      const id = e.target.dataset.do
+      if (!id) return
+      dialog.close()
+      if (['tools', 'out', 'host', 'locate'].includes(id)) {
+        referring = id === 'locate'
+        page = referring ? 'tools' : id
+        render()
+        if (referring) {
+          $('.focus').focus()
+          $('.focus').scrollIntoView({ block: 'center' })
+        }
+        return
+      }
+      if (id === 'install') return start()
+      if (id === 'pause') {
+        clearInterval(timer)
+        state = 'paused'
+      }
+      if (id === 'recheck') {
+        checking = true
+        setTimeout(() => {
+          checking = false
+          render()
+        }, 700)
+      }
+      if (id === 'remove') {
+        if (desktop === 'managed')
+          return ask(
+            'CodexHost 正在使用中',
+            '请先保存工作并正常退出受管的 Codex，再复检。',
+            'cancel',
+            '知道了',
+          )
+        return ask(
+          '卸载 CodexHost？',
+          '只移除由 Studio 安装的副本。保留用户数据和自行安装的版本。',
+          'removed',
+          '确认卸载',
+        )
+      }
+      if (id === 'removed') state = 'missing'
+      if (id === 'open' && desktop === 'open')
+        return ask(
+          '用 CodexHost 重启 Codex？',
+          '先保存所有窗口的内容。确认后，请保留这个页面，在两分钟内从 Codex 菜单正常退出。',
+          'wait',
+          '退出后用 CodexHost 打开',
+        )
+      if (id === 'wait')
+        return ask(
+          '等待你退出 Codex',
+          '原型中可模拟正常退出，Studio 随后复检并尝试打开一次。',
+          'openAfterQuit',
+          '模拟已退出',
+        )
+      if (id === 'open' || id === 'openAfterQuit') desktop = 'managed'
+      render()
+    })
+    scene.onchange = reset
+    $('#reset').onclick = reset
+    reset()
+  </script>
+</html>

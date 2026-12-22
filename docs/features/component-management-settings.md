@@ -27,9 +27,8 @@
   managed Runtime，即使文件已损坏或探测失败也不能卸载，必须先切换来源。
 - OCCT 转换和 scrcpy JAR 推送持有短期使用租约；租约释放前，安装、修复和卸载会返回“组件正在使用”。
 - 业务路径发现受管资源损坏时，组件页立即记录本次完整性错误，不继续展示历史下载错误。
-- 在页面底部“外部工具”查看 Codex、agy、Git、FFmpeg、FreeCAD、Blender、adb 的真实检测结果
-  （状态、版本、位置），逐项重新检测、复制安装命令、打开官网；FreeCAD 可选择路径。Studio 只检测
-  和引导，不下载、不安装。详见 [第三方工具盘点](external-tools-inventory.md)。
+- 在页面底部「外部工具」查看 Codex、CodexHost、agy、Git、FFmpeg、FreeCAD、Blender、KiCad、FreeRouting 和 adb 的状态、版本和位置。不同工具按支持情况提供安装、重新检测、选择路径或打开官网。详见[第三方工具盘点](external-tools-inventory.md)。
+- 在 Apple 芯片 Mac 上，搜索「安装 CodexHost」，或从「CodexHost → 允许访问本机」点「去组件管理」，直接定位到 Codex 下方的 CodexHost。安装包含独立的 Node 和 npm 文件。已核验的本机安装继续使用，Studio 只管理自己安装的副本。桌面重开、远程访问和登录自启仍需另外操作。
 
 ## 用户现在还不能做什么
 

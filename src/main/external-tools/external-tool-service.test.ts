@@ -1,3 +1,4 @@
+import { hostRelease } from './codexhost-bundle'
 import { describe, expect, it, vi } from 'vitest'
 import { EXTERNAL_TOOL_IDS, type ExternalToolId } from '../../shared/external-tools'
 import { ExternalToolService, type ExternalToolProbe } from './external-tool-service'
@@ -199,6 +200,48 @@ describe('ExternalToolService', () => {
       install: null,
       installedByStudio: '~/Applications/Blender.app',
     })
+  })
+
+  it('keeps CodexHost in one lifecycle and rechecks ownership before every action', async () => {
+    let result: Awaited<ReturnType<ExternalToolProbe>> = {
+      state: 'missing',
+      installAction: 'install',
+    }
+    let version = ''
+    const install = vi.fn(async () => {
+      throw new Error('unexpected install')
+    })
+    const service = new ExternalToolService({
+      probes: probes({ codexhost: async () => result }),
+      openWebsite: async () => {},
+      installer: {
+        release: () => hostRelease,
+        install,
+        uninstall: async () => {},
+        readReceipt: async () =>
+          version
+            ? {
+                toolId: 'codexhost',
+                path: '/studio/codexhost',
+                version,
+                sha256: hostRelease.sha256,
+                installedAt: 'now',
+              }
+            : null,
+      },
+    })
+    expect((await service.check('codexhost')).installAction).toBe('install')
+    result = { state: 'ready', installAction: 'blocked', path: '/external' }
+    expect((await service.install('codexhost')).installedByStudio).toBeNull()
+    result = { state: 'unusable', installAction: 'blocked', detail: '版本冲突' }
+    expect((await service.install('codexhost')).detail).toBe('版本冲突')
+    result = { state: 'unusable', installAction: 'repair' }
+    expect((await service.install('codexhost')).installAction).toBe('blocked')
+    expect(install).not.toHaveBeenCalled()
+    version = '0.41.0'
+    expect((await service.check('codexhost')).installAction).toBe('update')
+    version = hostRelease.version
+    expect((await service.check('codexhost')).installAction).toBe('repair')
   })
 
   it('keeps a paused install as cancelled so the next click resumes it', async () => {

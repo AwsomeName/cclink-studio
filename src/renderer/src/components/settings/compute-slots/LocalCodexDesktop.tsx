@@ -4,8 +4,7 @@ import type { DesktopAction, LocalDesktopStatus } from '@shared/codexhost-deskto
 const labels: Record<LocalDesktopStatus['state'], string> = {
   unsupported: '仅支持 macOS',
   'no-desktop': '未找到官方 Codex。请检查「应用程序」中的 Codex 或 ChatGPT。',
-  'no-launcher':
-    '未找到可核验的 CodexHost 启动器。请检查本机的 CodexHost 安装，只有 Web 服务不能打开 Codex。',
+  'no-launcher': '未找到可核验的 CodexHost 启动器。请在组件管理中检查安装。',
   conflict: '启动器与运行中的服务版本或安装位置不匹配。为避免中断任务，已停止启动。',
   unknown: '无法核实本机应用、服务或进程状态。未操作 Codex，请重新检测。',
   closed: 'Codex 未打开。将使用本机 CodexHost 启动，不会更改默认打开方式或开启远程访问。',

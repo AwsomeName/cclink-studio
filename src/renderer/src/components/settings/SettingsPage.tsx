@@ -146,6 +146,7 @@ const SETTINGS_SECTIONS: Array<{
 ]
 
 const SETTINGS_SEARCH_INDEX: Array<{
+  focusHost?: boolean
   sectionId: SettingsSectionId
   label: string
   description: string
@@ -290,6 +291,13 @@ const SETTINGS_SEARCH_INDEX: Array<{
     label: '更新通道',
     description: '选择只接收正式版，或同时接收公开测试版。',
     keywords: ['update', 'release', 'beta', '更新', '测试版', '预发布'],
+  },
+  {
+    sectionId: 'components',
+    label: '安装 CodexHost',
+    description: '在组件管理的外部工具中安装、修复或更新本机 CodexHost。',
+    keywords: ['codexhost', '一键安装', '外部工具', '安装 codexhost'],
+    focusHost: true,
   },
   {
     sectionId: 'components',
@@ -479,6 +487,7 @@ function normalizeSection(section?: string): SettingsSectionId {
 }
 
 interface SettingsLocation {
+  hostTarget?: 'component' | 'incoming'
   section: SettingsSectionId
   service: ConnectionServiceId
   provider?: ModelProvider
@@ -975,11 +984,13 @@ export function SettingsPage({
     section: SettingsSectionId,
     service = connectionService,
     provider?: ModelProvider,
+    hostTarget?: SettingsLocation['hostTarget'],
   ): boolean => {
     if (section === 'connections' && service === 'opencode') section = 'agent-models'
     if (section === 'connections' && service === 'web-search') section = 'search-service'
     if (
       section === activeSection &&
+      hostTarget === location.hostTarget &&
       provider === focusProvider &&
       (!['connections', 'agent-models'].includes(section) || service === connectionService)
     )
@@ -996,7 +1007,7 @@ export function SettingsPage({
     }
     setConnectionDirty(false)
     if (section === 'agent-models' && service !== 'claude') service = 'opencode'
-    setLocation({ section, service, provider })
+    setLocation({ section, service, provider, hostTarget })
     // 外部定位或搜索切换时重置表单，页内选择则沿用表单自身的清理与确认流程。
     setFormKey((key) => key + 1)
     return true
@@ -1027,7 +1038,12 @@ export function SettingsPage({
                 disabled={activeSection === 'connections' && connectionsBusy}
                 onClick={() => {
                   if (
-                    navigateSettings(result.sectionId, result.service ?? 'claude', result.provider)
+                    navigateSettings(
+                      result.sectionId,
+                      result.service ?? 'claude',
+                      result.provider,
+                      result.focusHost ? 'component' : undefined,
+                    )
                   )
                     setSearchQuery('')
                 }}
@@ -1139,6 +1155,8 @@ export function SettingsPage({
           <RemoteDevicesSection
             key={activeSection}
             service={activeSection}
+            initialIncoming={location.hostTarget === 'incoming'}
+            onManageHost={() => navigateSettings('components', undefined, undefined, 'component')}
             onOpenQuota={() => navigateSettings('compute-slots')}
           />
         )}
@@ -1258,7 +1276,12 @@ export function SettingsPage({
             <OwnerSettings />
           </div>
         )}
-        {activeSection === 'components' && <ComponentManagementSettings />}
+        {activeSection === 'components' && (
+          <ComponentManagementSettings
+            focusHost={location.hostTarget === 'component'}
+            onHost={() => navigateSettings('codexhost', undefined, undefined, 'incoming')}
+          />
+        )}
         {activeSection === 'compute-slots' && (
           <>
             <ComputeSlotsSettings onOpenModelUsage={() => navigateSettings('model-usage')} />

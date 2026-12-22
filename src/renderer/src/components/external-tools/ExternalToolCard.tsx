@@ -19,6 +19,9 @@ const STATE_LABEL: Record<ExternalToolStatus['state'], string> = {
 
 interface ExternalToolCardProps {
   toolId: ExternalToolId
+  summary?: boolean
+  focused?: boolean
+  link?: { label: string; action: () => void }
   /** Given by a list that already detected every tool; otherwise the card detects its own tool. */
   status?: ExternalToolStatus | null
   onStatus?: (status: ExternalToolStatus) => void
@@ -33,16 +36,27 @@ interface ExternalToolCardProps {
  */
 export function ExternalToolCard({
   toolId,
+  summary = false,
+  focused = false,
+  link,
   status: given,
   onStatus,
   onReady,
 }: ExternalToolCardProps): React.ReactElement {
   const info = EXTERNAL_TOOLS[toolId]
+  const card = useRef<HTMLDivElement>(null)
   const [own, setOwn] = useState<ExternalToolStatus | null>(null)
   const [busy, setBusy] = useState<'check' | 'path' | 'install' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const showToast = useToastStore((state) => state.show)
   const status = given !== undefined ? given : own
+  const loaded = !!status
+  useEffect(() => {
+    if (focused && loaded) {
+      card.current?.focus({ preventScroll: true })
+      card.current?.scrollIntoView({ block: 'center' })
+    }
+  }, [focused, loaded])
   const callbacks = useRef({ onStatus, onReady })
   callbacks.current = { onStatus, onReady }
 
@@ -73,7 +87,7 @@ export function ExternalToolCard({
     void window.cclinkStudio.runtimeComponents
       .checkExternalTool(toolId)
       .then((next) => {
-        if (!cancelled) accept(next, false)
+        if (!cancelled) accept(next, summary)
       })
       .catch((cause) => {
         if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause))
@@ -81,7 +95,7 @@ export function ExternalToolCard({
     return () => {
       cancelled = true
     }
-  }, [accept, standalone, toolId])
+  }, [accept, standalone, toolId, summary])
 
   const choosePath = async (): Promise<void> => {
     setBusy('path')
@@ -145,133 +159,165 @@ export function ExternalToolCard({
   }
 
   const state = busy === 'check' || !status ? 'checking' : status.state
+  const action = status?.installAction
+  const canInstall = action ? action !== 'blocked' : state !== 'ready'
   return (
-    <div className={`external-tool-card ${state}`} data-tool={toolId}>
+    <div
+      className={`external-tool-card ${state}`}
+      ref={card}
+      tabIndex={focused ? -1 : undefined}
+      data-tool={toolId}
+    >
       <div className="external-tool-main">
         <div className="external-tool-title">
           <strong>{info.name}</strong>
           <span className={`external-tool-state ${state}`}>
             <span />
-            {STATE_LABEL[state]}
+            {installing ? '处理中' : action === 'update' ? '可更新' : STATE_LABEL[state]}
           </span>
         </div>
         <small className="external-tool-purpose">{info.purpose}</small>
         {status?.version && <small className="external-tool-fact">版本 {status.version}</small>}
-        {status?.path && <small className="external-tool-fact">位置 {status.path}</small>}
-        {status?.detail && status.state !== 'ready' && (
+        {!summary && status?.path && (
+          <small className="external-tool-fact">位置 {status.path}</small>
+        )}
+        {status?.detail && !installing && status.state !== 'ready' && (
           <small className="external-tool-detail">{status.detail}</small>
         )}
-        {status?.detail && status.state === 'ready' && (
+        {status?.detail && !installing && status.state === 'ready' && (
           <small className="external-tool-fact">{status.detail}</small>
         )}
         {status?.install && <InstallLine install={status.install} />}
-        {status?.installedByStudio && !installing && (
+        {!summary && status?.installedByStudio && !installing && (
           <small className="external-tool-fact">由 Studio 安装在 {status.installedByStudio}</small>
+        )}
+        {link && !summary && (
+          <button type="button" className="external-tool-link" onClick={link.action}>
+            {link.label}
+          </button>
         )}
         {error && <small className="external-tool-detail">{error}</small>}
       </div>
-      <div className="external-tool-actions">
-        <button
-          type="button"
-          className="settings-secondary-btn"
-          disabled={busy !== null}
-          onClick={() => void check()}
-        >
-          {busy === 'check' ? '检测中' : '重新检测'}
-        </button>
-        {info.oneClickInstall && installing && status?.install?.phase === 'downloading' && (
-          <button
-            type="button"
-            className="settings-secondary-btn"
-            disabled={busy !== null}
-            onClick={() => void runInstall('cancelExternalToolInstall')}
-          >
-            暂停
-          </button>
-        )}
-        {info.oneClickInstall && !installing && status && status.state !== 'ready' && (
+      {summary ? (
+        link && (
           <button
             type="button"
             className="settings-secondary-btn external-tool-install-btn"
-            disabled={busy !== null || state === 'checking'}
-            title={`下载官方 ${info.name} ${info.oneClickInstall.version}，校验哈希和发布者签名后安装，不需要管理员密码`}
-            onClick={() => void runInstall('installExternalTool')}
+            onClick={link.action}
           >
-            {status.install?.phase === 'cancelled' || status.install?.phase === 'failed'
-              ? '继续安装'
-              : `一键安装（约 ${megabytes(info.oneClickInstall.sizeBytes)}）`}
+            {link.label}
           </button>
-        )}
-        {info.systemInstall && installing && (
+        )
+      ) : (
+        <div className="external-tool-actions">
           <button
             type="button"
             className="settings-secondary-btn"
             disabled={busy !== null}
-            onClick={() => void runInstall('cancelExternalToolInstall')}
+            onClick={() => void check()}
           >
-            停止等待
+            {busy === 'check' ? '检测中' : '重新检测'}
           </button>
-        )}
-        {info.systemInstall && !installing && status && status.state !== 'ready' && (
-          <button
-            type="button"
-            className="settings-secondary-btn external-tool-install-btn"
-            disabled={busy !== null || state === 'checking'}
-            title="打开 Apple 自带的安装窗口，在窗口里确认后安装"
-            onClick={() => void runInstall('installExternalTool')}
-          >
-            {info.systemInstall.label}
-          </button>
-        )}
-        {status?.installedByStudio && !installing && (
-          <button
-            type="button"
-            className="settings-danger-btn"
-            disabled={busy !== null}
-            onClick={() => void runInstall('uninstallExternalTool')}
-          >
-            卸载
-          </button>
-        )}
-        {info.pathConfigurable && (
+          {info.oneClickInstall && installing && status?.install?.phase === 'downloading' && (
+            <button
+              type="button"
+              className="settings-secondary-btn"
+              disabled={busy !== null}
+              onClick={() => void runInstall('cancelExternalToolInstall')}
+            >
+              暂停
+            </button>
+          )}
+          {info.oneClickInstall && !installing && status && canInstall && (
+            <button
+              type="button"
+              className="settings-secondary-btn external-tool-install-btn"
+              disabled={busy !== null || state === 'checking'}
+              title={`下载官方 ${info.name} ${info.oneClickInstall.version}，校验文件摘要和发行签名后安装，不需要管理员密码`}
+              onClick={() => void runInstall('installExternalTool')}
+            >
+              {status.install?.phase === 'cancelled'
+                ? '继续安装'
+                : status.install?.phase === 'failed'
+                  ? '重试'
+                  : action === 'update'
+                    ? '更新'
+                    : action === 'repair'
+                      ? '修复'
+                      : `一键安装（约 ${megabytes(info.oneClickInstall.sizeBytes)}）`}
+            </button>
+          )}
+          {info.systemInstall && installing && (
+            <button
+              type="button"
+              className="settings-secondary-btn"
+              disabled={busy !== null}
+              onClick={() => void runInstall('cancelExternalToolInstall')}
+            >
+              停止等待
+            </button>
+          )}
+          {info.systemInstall && !installing && status && status.state !== 'ready' && (
+            <button
+              type="button"
+              className="settings-secondary-btn external-tool-install-btn"
+              disabled={busy !== null || state === 'checking'}
+              title="打开 Apple 自带的安装窗口，在窗口里确认后安装"
+              onClick={() => void runInstall('installExternalTool')}
+            >
+              {info.systemInstall.label}
+            </button>
+          )}
+          {status?.installedByStudio && !installing && (
+            <button
+              type="button"
+              className="settings-danger-btn"
+              disabled={busy !== null}
+              onClick={() => void runInstall('uninstallExternalTool')}
+            >
+              卸载
+            </button>
+          )}
+          {info.pathConfigurable && (
+            <button
+              type="button"
+              className="settings-secondary-btn"
+              disabled={busy !== null}
+              onClick={() => void choosePath()}
+            >
+              选择路径
+            </button>
+          )}
+          {status?.state !== 'ready' && info.installCommand && (
+            <button
+              type="button"
+              className="settings-secondary-btn"
+              title={info.installCommand}
+              onClick={() => void copyCommand()}
+            >
+              复制安装命令
+            </button>
+          )}
           <button
             type="button"
             className="settings-secondary-btn"
-            disabled={busy !== null}
-            onClick={() => void choosePath()}
+            onClick={() =>
+              void window.cclinkStudio.runtimeComponents
+                .openExternalToolWebsite(toolId)
+                .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))
+            }
           >
-            选择路径
+            打开官网
           </button>
-        )}
-        {status?.state !== 'ready' && info.installCommand && (
-          <button
-            type="button"
-            className="settings-secondary-btn"
-            title={info.installCommand}
-            onClick={() => void copyCommand()}
-          >
-            复制安装命令
-          </button>
-        )}
-        <button
-          type="button"
-          className="settings-secondary-btn"
-          onClick={() =>
-            void window.cclinkStudio.runtimeComponents
-              .openExternalToolWebsite(toolId)
-              .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))
-          }
-        >
-          打开官网
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   )
 }
 
 const PHASE_LABEL: Record<ExternalToolInstall['phase'], string> = {
   downloading: '下载中',
-  verifying: '校验 SHA-256 与发布者签名',
+  verifying: '校验文件摘要与发行签名',
   installing: '安装中',
   uninstalling: '移到废纸篓',
   failed: '安装失败',

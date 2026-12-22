@@ -4,7 +4,10 @@ import { useSettingsStore } from '../../stores/settings-store'
 import { ExternalToolCard } from './ExternalToolCard'
 
 /** 设置 > 组件管理 › 外部工具: every third-party program, detected once and re-checked on demand. */
-export function ExternalToolsSection(): React.ReactElement {
+export function ExternalToolsSection({
+  focusHost,
+  onHost,
+}: { focusHost?: boolean; onHost?: () => void } = {}): React.ReactElement {
   const loadSettings = useSettingsStore((state) => state.loadSettings)
   const [statuses, setStatuses] = useState<ExternalToolStatus[] | null>(null)
   const [checkingAll, setCheckingAll] = useState(false)
@@ -51,7 +54,7 @@ export function ExternalToolsSection(): React.ReactElement {
           <strong>外部工具</strong>
           <p className="settings-description">
             {
-              'Studio 会用到、但不随安装包提供的程序。缺少某个工具时只有对应功能不可用；标有“一键安装”的，在你点击后下载官方版本、校验哈希与发布者签名后安装，其余只检测和引导；Studio 不会替你输入密码。'
+              'Studio 会用到、但不随安装包提供的程序。缺少某个工具时只有对应功能不可用；标有“一键安装”的，在你点击后下载官方版本、校验文件摘要和相应的发行签名后安装，其余只检测和引导；Studio 不会替你输入密码。'
             }
           </p>
         </div>
@@ -69,7 +72,19 @@ export function ExternalToolsSection(): React.ReactElement {
         <ExternalToolCard
           key={id}
           toolId={id}
-          status={checkingAll ? null : (statuses?.find((item) => item.id === id) ?? null)}
+          focused={id === 'codexhost' && focusHost}
+          link={
+            id === 'codexhost' && onHost
+              ? { label: focusHost ? '← 返回本机设置' : '前往 CodexHost 设置 →', action: onHost }
+              : undefined
+          }
+          status={
+            !statuses && focusHost && id === 'codexhost'
+              ? undefined
+              : checkingAll
+                ? null
+                : (statuses?.find((item) => item.id === id) ?? null)
+          }
           onStatus={(next) => {
             replace(next)
             // FreeCAD's chosen path lives in settings; keep the CAD settings page in step.
