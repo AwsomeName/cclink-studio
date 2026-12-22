@@ -329,6 +329,28 @@ describe('registerAgentIpc', () => {
     expect(issueMachineAccess).not.toHaveBeenCalled()
   })
 
+  it('checks the Hub workspace before handing off and permits manual local changes', async () => {
+    const deps = createDeps()
+    const handoff = vi.fn().mockResolvedValue({ target: 'claude-local', skipped: [] })
+    registerAgentIpc({
+      ...deps,
+      getHubWorkspacePath: () => '/tmp/project',
+      getAgentBridge: () => ({ ...deps.agentBridge, handoff }),
+    } as never)
+    const switchTo = (targets: string[], quotaRunId?: string) =>
+      mockIpcMain.handlers.get('agent:handoff')!({ sender: 'trusted' }, 'agent-default', {
+        from: 'codex',
+        targets,
+        quotaRunId,
+        workspaceRef: { kind: 'local', path: '/tmp/project' },
+      })
+    await expect(switchTo(['claude-local', 'codexhost'])).rejects.toThrow('项目管理')
+    await expect(switchTo(['opencode'])).rejects.toThrow('项目管理')
+    await expect(switchTo(['claude-local'], 'run-1')).rejects.toThrow('项目管理')
+    await expect(switchTo(['claude-local'])).resolves.toMatchObject({ target: 'claude-local' })
+    expect(handoff).toHaveBeenCalledOnce()
+  })
+
   it('rejects a renderer workspace that is not the main-process current workspace', async () => {
     const deps = createDeps()
     registerAgentIpc(deps as never)

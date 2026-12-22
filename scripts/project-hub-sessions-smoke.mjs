@@ -41,6 +41,14 @@ try {
       assert.match(await panel.innerText(), /只读问答/)
       assert.doesNotMatch(await panel.innerText(), /挂载文件|完全访问/)
     }
+    await panel.locator('[data-agent-action="runtime"]').click()
+    const menu = page.locator('.agent-runtime-menu:visible')
+    const choices = await menu.innerText()
+    assert.match(choices, /本机 Claude/)
+    if (reading) assert.doesNotMatch(choices, /CodexHost|借用远端|自动接手/)
+    else assert.match(choices, /借用远端/)
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden' })
     // Generate an image in memory. Do not read or replace the user's clipboard.
     const code = String(Math.floor(Math.random() * 900000) + 100000)
     const png = await page.evaluate((code) => {

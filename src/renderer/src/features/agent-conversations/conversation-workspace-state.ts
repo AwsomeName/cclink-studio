@@ -161,7 +161,8 @@ export function normalizeConversationSnapshot(
       ? conversation.updatedAt
       : Date.now() + index
     const createdAt = Number.isFinite(conversation.createdAt) ? conversation.createdAt : updatedAt
-    const grant = remoteGrantSchema.safeParse(conversation.handoff?.remote).data
+    const hubSource = restoredHubSource(conversation)
+    const grant = !hubSource && remoteGrantSchema.safeParse(conversation.handoff?.remote).data
     const ref = workspaceRef ?? conversation.runtime?.workspaceRef
     const origin = importedFromSchema.safeParse(conversation.importedFrom).data
     const allowed =
@@ -179,9 +180,9 @@ export function normalizeConversationSnapshot(
     conversations[id] = {
       ...conversation,
       deskBaseDraft: undefined,
-      hubSource: restoredHubSource(conversation),
+      hubSource,
       handoff: allowed ? { remote: grant, auto: conversation.handoff?.auto === true } : undefined,
-      remoteReview: reviewSchema.safeParse(conversation.remoteReview).data,
+      remoteReview: hubSource ? undefined : reviewSchema.safeParse(conversation.remoteReview).data,
       handoffOrder: handoffOrderSchema.safeParse(conversation.handoffOrder).data,
       importedFrom: origin,
       createdAt,

@@ -1,6 +1,6 @@
 import { MAX_AGENT_IMAGES } from '@shared/agent-image-limits'
-import { ordinaryAgentChat, type RemoteGrant } from '@shared/agent-handoff'
-import { onRemoteQuota } from './handoff'
+import type { RemoteGrant } from '@shared/agent-handoff'
+import { canHandoff, onRemoteQuota } from './handoff'
 import { conversationBusyStatus } from './conversation-state'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import type { CodexHostMachine } from '@shared/codexhost-workspace'
@@ -55,10 +55,8 @@ export function manualReturnRefs(c: AgentConversationState, count: number) {
     grant.active ||
     !grant.localImageIds?.length ||
     c.runtimeBinding?.kind !== 'codex' ||
-    !ordinaryAgentChat(c.id) ||
+    !canHandoff(c, 'codexhost') ||
     grant.conversationId !== c.id ||
-    c.runtime.location !== 'local' ||
-    c.runtime.workspaceRef?.kind === 'remote' ||
     grant.workspaceKey !== (c.runtime.workspaceRef ? workspaceRefKey(c.runtime.workspaceRef) : null)
   )
     return []
@@ -162,10 +160,8 @@ export async function sendRemote(c: AgentConversationState, prompt: string) {
   }
   if (
     !grant?.active ||
-    !ordinaryAgentChat(id) ||
+    !canHandoff(c, 'codexhost') ||
     grant.conversationId !== id ||
-    c.runtime.location !== 'local' ||
-    c.runtime.workspaceRef?.kind === 'remote' ||
     grant.workspaceKey !== (c.runtime.workspaceRef ? workspaceRefKey(c.runtime.workspaceRef) : null)
   )
     return fail('工作空间或主机授权已变化，请重新选择算力位。')
@@ -250,8 +246,7 @@ export async function dispatchReview(
     const now = store().conversations[id]
     const last = now?.messages.findLast((m) => m.role === 'user')
     if (
-      !now ||
-      now.archivedAt ||
+      !canHandoff(now, 'codexhost') ||
       !now.handoff?.switching ||
       now.remoteReview ||
       now.activeRunId ||

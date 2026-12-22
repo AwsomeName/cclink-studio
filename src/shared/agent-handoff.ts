@@ -6,6 +6,12 @@ const localKinds = ['codex', 'claude-local', 'claude-code'] as const
 export const localHandoffKindSchema = z.enum([...localKinds, 'opencode'])
 export const handoffKinds = [...localKinds, 'codexhost'] as const
 export type HandoffKind = (typeof handoffKinds)[number] | 'opencode'
+// Reading turns must retain their selected references and disabled tools. A manual
+// local switch keeps the same composer. Quota replay cannot reconstruct that scope.
+export function allowsHandoffTarget(reading: boolean, target: HandoffKind, automatic = false) {
+  return !reading || (!automatic && target !== 'codexhost' && target !== 'opencode')
+}
+
 export const handoffKindSchema = z.enum([...handoffKinds, 'opencode'])
 export const handoffOrderSchema = z
   .array(z.enum(handoffKinds))

@@ -1,5 +1,6 @@
 import { isOpenCode, OPEN_CODE_BINDING } from '@shared/agent-runtime'
 import {
+  allowsHandoffTarget,
   handoffKinds,
   handoffLabels,
   ordinaryAgentChat,
@@ -32,10 +33,11 @@ export interface HandoffOptions {
   localImageRunId?: string
   attempts?: { messageId: string; exhausted: HandoffKind[]; withImages?: boolean }
 }
-export function canHandoff(c?: AgentConversationState) {
+export function canHandoff(c?: AgentConversationState, target?: HandoffKind) {
   return (
     !!c &&
     ordinaryAgentChat(c.id) &&
+    (!target || allowsHandoffTarget(!!c.hubSource, target)) &&
     c.runtime.location === 'local' &&
     c.runtime.workspaceRef?.kind !== 'remote' &&
     !c.archivedAt &&
@@ -58,7 +60,7 @@ export async function startReview(id: string, machine: CodexHostMachine, materia
   const text = material.trim()
   if (
     !text ||
-    !canHandoff(c) ||
+    !canHandoff(c, 'codexhost') ||
     c.remoteReview ||
     c.handoff?.remote?.active ||
     c.handoff?.switching ||
@@ -85,6 +87,12 @@ export async function switchAgent(
     ? 'opencode'
     : (c?.runtimeBinding?.kind ?? 'claude-code')
   if (!canHandoff(c) || c.remoteReview || from === 'acp' || c.handoff?.switching) return
+  if (
+    targets.some(
+      (target) => !allowsHandoffTarget(!!c.hubSource, target, !!quotaRunId || !!remoteQuota),
+    )
+  )
+    return
   if (c.queuedMessageDispatchId || conversationBusyStatus(c, store().pendingConfirmations)) {
     store().addSystemMessage('还有任务或审批未结束，请确认后再切换。', id)
     return
@@ -261,7 +269,7 @@ export async function switchAgent(
 
 export async function scheduleHandoff(id: string, targets: HandoffKind[], stop: boolean) {
   const c = store().conversations[id]
-  if (!canHandoff(c) || !c.activeRunId) return
+  if (!canHandoff(c) || !c.activeRunId || targets.some((target) => !canHandoff(c, target))) return
   changeHandoff(id, { pending: { runId: c.activeRunId, targets, stop } })
   if (!stop) {
     store().addSystemMessage('已安排本轮结束后交接，可在算力位菜单取消。', id)
@@ -306,6 +314,7 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
         store().addSystemMessage('已交接。请核对中断前的操作，发送「继续」接手剩余任务。', id)
     }
   } else if (
+    !c.hubSource &&
     c.handoff?.auto &&
     record.status === 'failed' &&
     (record.errorCode === 'quota_exhausted' || record.errorCode === 'quota_exhausted_review')
@@ -385,7 +394,7 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
 
 function canResumeRemote(c: AgentConversationState, messageId: string, grant: RemoteGrant) {
   return (
-    canHandoff(c) &&
+    canHandoff(c, 'codexhost') &&
     c.handoff?.auto &&
     c.handoff.remote === grant &&
     !c.remoteReview &&

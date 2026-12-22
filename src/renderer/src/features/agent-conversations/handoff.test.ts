@@ -5,7 +5,13 @@ import {
   buildAgentConversationWorkspaceSnapshot,
   normalizeConversationSnapshot,
 } from './conversation-workspace-state'
-import { changeHandoff, onHandoffTerminal, scheduleHandoff, switchAgent } from './handoff'
+import {
+  changeHandoff,
+  onHandoffTerminal,
+  scheduleHandoff,
+  startReview as requestReview,
+  switchAgent,
+} from './handoff'
 import { createConversationRunController } from './conversation-run-controller'
 import { quotaMaterial } from './remote-review'
 import {
@@ -218,6 +224,32 @@ function submit(text: string, code?: string) {
   store().applyRuntimeRunStatus(run)
   return run
 }
+it('keeps Hub questions and their images local even with a legacy remote grant', async () => {
+  const { machine, startReview, material } = prepareRemote()
+  const snapshot = buildAgentConversationWorkspaceSnapshot(store(), null)
+  snapshot.conversations[id].hubSource = 'demo/hub'
+  snapshot.conversations[id].remoteReview = {
+    machineId: machine.id,
+    name: 'Mac',
+    sessionId: 'review',
+    digest: '0'.repeat(64),
+  }
+  const restored = normalizeConversationSnapshot(snapshot)!.conversations[id]
+  expect(restored.handoff).toBeUndefined()
+  expect(restored.remoteReview).toBeUndefined()
+  useAgentStore.setState({ conversations: { [id]: { ...chat(), hubSource: 'demo/hub' } } })
+  await requestReview(id, machine, material.text)
+  await switchAgent(id, ['codexhost'])
+  await switchAgent(id, ['opencode'])
+  const run = submit(material.prompt)
+  await onHandoffTerminal(run)
+  expect(handoff).not.toHaveBeenCalled()
+  expect(startReview).not.toHaveBeenCalled()
+  expect(sendMessage).not.toHaveBeenCalled()
+  await switchAgent(id, ['claude-local'])
+  expect(handoff).toHaveBeenCalledOnce()
+})
+
 it('dispatches a single approved text snapshot, retains the local session and never retries a lost receipt', async () => {
   const { machine, material, startReview, readSession } = prepareRemote()
   store().setSessionId('native', id, '0'.repeat(64))

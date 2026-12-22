@@ -6,6 +6,7 @@
  * - 旧 Playwright 兼容入口（无项目归属，保留协议但禁用执行）
  */
 
+import { allowsHandoffTarget } from '../../shared/agent-handoff'
 import { supportsAgentImages } from '../../shared/agent-runtime'
 import type { MachineAccessGrant } from '../agent-core/tools/types'
 import { ClaudeRuntimeUnavailableError } from '../agent-core/backends/claude-runtime-unavailable-error'
@@ -604,6 +605,15 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
       id,
       input.workspaceRef,
     )
+    const reading =
+      workspaceRef.kind === 'local' && workspaceRef.path === deps.getHubWorkspacePath()
+    if (
+      input.targets.some(
+        (target) =>
+          !allowsHandoffTarget(reading, target, !!input.quotaRunId || !!input.returningFromHost),
+      )
+    )
+      throw Error('项目管理仅支持手动切换本机 Codex 或 Claude。')
     const generation = deps.getActiveLocalWorkspace().generation
     return bridge.handoff(
       id,

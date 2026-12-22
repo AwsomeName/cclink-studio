@@ -20,6 +20,7 @@ import { useOpenCode } from '../../components/settings/opencode-settings'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useAgentStore } from '../../stores/agent-store'
 import {
+  canHandoff,
   changeHandoff,
   nextTargets,
   scheduleHandoff,
@@ -94,7 +95,10 @@ export function HandoffMenu({
     close()
     useAppPageStore.getState().openSettings('connections:opencode')
   }
-  const order: readonly HandoffKind[] = c.handoffOrder ?? handoffKinds
+  const remoteAllowed = canHandoff(c, 'codexhost')
+  const order: readonly HandoffKind[] = (c.handoffOrder ?? handoffKinds).filter((kind) =>
+    canHandoff(c, kind),
+  )
   const api = {
     provider: settings.provider,
     modelName: settings.modelName,
@@ -407,7 +411,7 @@ export function HandoffMenu({
         {view === 'main' && (
           <>
             <section>
-              {slot('opencode', -1)}
+              {canHandoff(c, 'opencode') && slot('opencode', -1)}
               {c.handoff?.pending ? (
                 <button onClick={() => changeHandoff(id, { pending: undefined })}>
                   取消预定交接
@@ -427,34 +431,37 @@ export function HandoffMenu({
                 </button>
               )}
             </section>
-            {c.remoteReview ? (
-              <RemoteReview c={c} disabled={blocked} close={close} />
-            ) : (
-              !grant?.active && (
-                <section>
-                  <div className="handoff-caption">其他操作</div>
-                  <button disabled={blocked} onClick={() => setPage('connection')}>
-                    <i>
-                      <IconPlus size={14} />
-                    </i>
-                    用其他连接新建会话
-                    <IconChevronRight size={13} />
-                  </button>
-                  <button disabled={blocked} onClick={() => setPage('review')}>
-                    <i>
-                      <IconMonitor size={14} />
-                    </i>
-                    借用远端 Codex<em>文字问答与评审</em>
-                    <IconChevronRight size={13} />
-                  </button>
-                </section>
-              )
-            )}
+            {remoteAllowed &&
+              (c.remoteReview ? (
+                <RemoteReview c={c} disabled={blocked} close={close} />
+              ) : (
+                !grant?.active && (
+                  <section>
+                    <div className="handoff-caption">其他操作</div>
+                    <button disabled={blocked} onClick={() => setPage('connection')}>
+                      <i>
+                        <IconPlus size={14} />
+                      </i>
+                      用其他连接新建会话
+                      <IconChevronRight size={13} />
+                    </button>
+                    <button disabled={blocked} onClick={() => setPage('review')}>
+                      <i>
+                        <IconMonitor size={14} />
+                      </i>
+                      借用远端 Codex<em>文字问答与评审</em>
+                      <IconChevronRight size={13} />
+                    </button>
+                  </section>
+                )
+              ))}
             <footer>
-              <button onClick={() => setPage('rules')}>
-                自动接手<small>{c.handoff?.auto ? '已开启' : '已关闭'}</small>
-                <IconChevronRight size={13} />
-              </button>
+              {!c.hubSource && (
+                <button onClick={() => setPage('rules')}>
+                  自动接手<small>{c.handoff?.auto ? '已开启' : '已关闭'}</small>
+                  <IconChevronRight size={13} />
+                </button>
+              )}
               <button onClick={() => setPage('details')}>
                 额度与设置
                 <IconChevronRight size={13} />
@@ -480,7 +487,7 @@ export function HandoffMenu({
             }}
           />
         )}
-        {(view === 'host' || view === 'review') && (
+        {remoteAllowed && (view === 'host' || view === 'review') && (
           <RemoteReview c={c} disabled={blocked} close={close} automatic={view === 'host'} />
         )}
         {view === 'connection' && (

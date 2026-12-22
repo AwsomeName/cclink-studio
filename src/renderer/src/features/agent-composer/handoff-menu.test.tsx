@@ -86,6 +86,17 @@ it('does not wrap the local shortcut or include an unapproved API', async () => 
   expect(button('下一个本机算力位').disabled).toBe(true)
   expect(button('本机 Claude').disabled).toBe(false)
 })
+it('keeps manual local choices but omits unsupported handoff actions for reading', async () => {
+  useAgentStore.setState({
+    conversations: { [id]: { ...state().conversations[id], hubSource: 'demo/hub' } },
+  })
+  await show()
+  expect(button('本机 Claude').disabled).toBe(false)
+  expect(container.textContent).not.toMatch(/借用远端|CodexHost|自动接手|OpenCode/)
+  await click('排序')
+  expect(container.textContent).not.toContain('CodexHost')
+  expect(listMachines).not.toHaveBeenCalled()
+})
 it('requires fresh consent when changing a host and leaves text-only review separate', async () => {
   listMachines.mockResolvedValue({
     success: true,
