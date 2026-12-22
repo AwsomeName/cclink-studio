@@ -49,6 +49,7 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 | Terminal        | `terminal`                      | `WorkbenchContent.tsx`                                         | 复制、粘贴、查找、清屏、挂载和生命周期     |
 | Agent Thread    | `thread`                        | `local-session-sidebar.tsx` / `session-sidebar-primitives.tsx` / `ConversationQuickSwitcher.tsx` | 切换、在 Workbench 打开、重命名、停止、诊断和关闭             |
 | CCLink 会话 | `remote-thread` | `ConversationQuickSwitcher.tsx` | 打开、在中间 Tab 打开、归档 |
+| 项目会话列表 | `thread` / `remote-thread` / `codexhost-thread` | `project-sessions-dock.tsx` | 行与「更多操作」按钮通过 `sessionRowActions` 复用对应会话菜单和命令权限 |
 | CodexHost 会话 | `codexhost-thread` | `codexhost-session-list.tsx` 复用 `local-session-sidebar.tsx` 的行菜单 | 打开、重命名、停止指定轮次、归档和恢复 |
 | Agent Message   | `message`                       | `ConversationMessageRenderer.tsx`                              | 复制、Markdown、引用到 Composer            |
 | Agent 文本选区  | `conversation-selection`        | `use-conversation-selection-menu.ts`                           | 只复制选区                                 |
