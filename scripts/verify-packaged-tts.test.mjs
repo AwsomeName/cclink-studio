@@ -12,7 +12,11 @@ const manifest = require('../package.json')
 
 test('native dependency validation and actual signed-app playback gate precede release assets', async () => {
   const builder = await readFile(new URL('../electron-builder.yml', import.meta.url), 'utf8')
-  assert.match(builder, /^afterPack: scripts\/verify-packaged-tts\.cjs$/m)
+  assert.match(builder, /^afterPack: scripts\/after-pack\.cjs$/m)
+  await assert.rejects(
+    require('./after-pack.cjs')({ appOutDir: '/missing', electronPlatformName: 'win32', arch: 1 }),
+    /Packaged TTS engine incomplete/,
+  )
   const workflow = await readFile(
     new URL('../.github/workflows/release-oss.yml', import.meta.url),
     'utf8',

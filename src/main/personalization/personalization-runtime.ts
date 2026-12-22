@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, nativeImage, shell } from 'electron'
+import { app, BrowserWindow, dialog, nativeImage, shell, systemPreferences } from 'electron'
 import { join, resolve } from 'node:path'
 import { personalizationIpcContracts } from '../../shared/ipc/personalization-contract'
 import {
@@ -27,6 +27,17 @@ export function createPersonalizationService(
     appBundlePath,
     aliasUnsupportedReason: aliasUnsupportedReason(process.platform, appBundlePath),
     alias: macFinderAlias,
+    dockTile: appBundlePath
+      ? {
+          resize: (png) =>
+            nativeImage
+              .createFromBuffer(png)
+              .resize({ width: 512, height: 512, quality: 'best' })
+              .toPNG(),
+          notify: () =>
+            systemPreferences.postNotification('com.cclink.studio.dock-icon-changed', {}, true),
+        }
+      : undefined,
     renderIcon: renderIconFromFile,
     toDataUrl: (png) => {
       const image = nativeImage.createFromBuffer(png)

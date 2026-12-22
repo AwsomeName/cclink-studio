@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type {
   DesktopAliasAction,
@@ -55,6 +55,8 @@ export interface PersonalizationServiceOptions {
   toDataUrl(png: Buffer): string
   /** 把名称和图标应用到窗口标题与运行时 Dock */
   apply(appearance: { name: string; iconPng: Buffer | null }): void
+  /** 仅 macOS 安装版。插件只读固定图片，通知不携带图片和路径。 */
+  dockTile?: { resize(png: Buffer): Buffer; notify(): void }
 }
 
 /** 工作台名称、图标与桌面替身的唯一所有者；名称和图标文件名存放在 settings.json。 */
@@ -81,6 +83,36 @@ export class PersonalizationService {
         console.warn('[Personalization] 自定义图标读取失败，使用默认图标:', error)
       }
     }
+    await this.syncDockTile()
+  }
+
+  /** 启动、保存成功及重置共用。插件缓存可随时重建，不能影响工作台或替身。 */
+  private async syncDockTile(): Promise<string | undefined> {
+    const dock = this.options.dockTile
+    if (!dock) return
+    const path = this.iconPath('dock.png')
+    let failed = false
+    try {
+      if (this.icon) {
+        const png = dock.resize(this.icon.png)
+        if (!png.length || png.length > 2 * 1024 * 1024) throw new Error('Dock 图标大小异常')
+        await this.writeAtomically(path, png)
+      } else {
+        await rm(path, { force: true })
+      }
+    } catch (error) {
+      console.warn('[Personalization] 固定 Dock 图标写入失败:', error)
+      failed = true
+      // 新图写入失败时尽量避免继续展示上一次的图片。
+      await unlink(path).catch(() => undefined)
+    }
+    try {
+      dock.notify()
+    } catch (error) {
+      console.warn('[Personalization] 固定 Dock 图标刷新通知失败:', error)
+      failed = true
+    }
+    if (failed) return '固定在 Dock 的图标可能未更新，请重新打开 Studio。'
   }
 
   getAppearance(): WorkbenchAppearance {
@@ -135,7 +167,8 @@ export class PersonalizationService {
       if (this.draft === draft) this.draft = null
       // 直接使用已验证的预览，持久化成功后不再重新解码图片。
       this.icon = icon
-      return { success: true, warning: this.applyAppearance() } as const
+      const warnings = [this.applyAppearance(), await this.syncDockTile()]
+      return { success: true, warning: warnings.filter(Boolean).join(' ') } as const
     })
     if (!saved.success) return saved
     const result = await this.syncAfterChange(input.aliasAction)
@@ -357,7 +390,7 @@ export class PersonalizationService {
     await mkdir(this.options.directory, { recursive: true, mode: 0o700 })
     const temporary = `${path}.tmp-${randomUUID()}`
     try {
-      await writeFile(temporary, content, { mode: 0o600 })
+      await writeFile(temporary, content, { mode: 0o600, flag: 'wx', flush: true })
       await rename(temporary, path)
     } finally {
       await rm(temporary, { force: true })

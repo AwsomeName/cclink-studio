@@ -26,7 +26,7 @@ const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-personalization
 const copy = join(root, 'Studio.app')
 const home = join(root, 'home')
 const desktop = join(home, 'Desktop')
-const profile = join(root, 'profile')
+const profile = join(home, 'Library/Application Support/CCLink Studio')
 const alias = () =>
   JSON.parse(readFileSync(join(profile, 'personalization/desktop-alias.json'), 'utf8')).path
 const pids = () =>
@@ -78,12 +78,28 @@ try {
   await copyFile(photo, join(root, 'photo' + extname(photo)))
   await copyFile(artwork, join(root, 'artwork' + extname(artwork)))
   await prepareFixtureCopy(appPath, copy, 'personalization')
+  const host = join(root, 'dock-tile-host')
+  execFileSync('/usr/bin/clang', [
+    '-fobjc-arc',
+    '-framework',
+    'AppKit',
+    join(import.meta.dirname, 'dock-tile-host.m'),
+    '-o',
+    host,
+  ])
   for (let n = 1; n <= 6; n++) {
     if (n === 6) {
       assert.equal(alias(), join(desktop, 'CCLink Studio 开源版'))
       await rm(alias())
     }
     await run(n)
+    if (n === 1 || n === 4) {
+      execFileSync(host, [appPath, n === 1 ? 'custom' : 'default'], {
+        env: { HOME: home, CFFIXED_USER_HOME: home, TMPDIR: root },
+        stdio: 'inherit',
+        timeout: 20000,
+      })
+    }
   }
   assert.equal(appDigest(), digestBefore)
   for (const app of [copy, appPath])

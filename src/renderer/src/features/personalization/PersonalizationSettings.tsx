@@ -281,9 +281,9 @@ function PersonalizationForm(): React.ReactElement {
         </div>
       )}
       <p className="settings-description">
-        在 macOS 上，Studio 运行时 Dock 会显示自定义图标。退出后固定在 Dock 的图标、Dock
-        悬停名称、左上角菜单里的应用名，以及「应用程序」里的 Studio 仍是原来的样子，这些由 macOS
-        按应用包显示，不能在应用内修改。
+        在 macOS 安装版中，保存的图标也用于 Dock。将 Studio 保留在 Dock
+        后，退出时由系统加载插件继续显示。 Dock 悬停名称、左上角菜单里的应用名和「应用程序」里的
+        Studio 保持原样。
       </p>
     </section>
   )

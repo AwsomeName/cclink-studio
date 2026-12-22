@@ -16,7 +16,8 @@ assert.match(basename(root), /^studio-personalization-[a-zA-Z0-9]{6}$/)
 assert(app.isPackaged && !process.send)
 const home = join(root, 'home')
 const desktop = join(home, 'Desktop')
-const userData = join(root, 'profile')
+const userData = join(home, 'Library/Application Support/CCLink Studio')
+const dockImage = join(userData, 'personalization/dock.png')
 const shotDirectory = join(root, 'shots')
 const names = { first: '临时工作台甲', second: '临时工作台乙', taken: '临时工作台丙' }
 const defaultName = 'CCLink Studio 开源版'
@@ -128,6 +129,7 @@ async function check(page, win) {
     await section.getByText('未保存').waitFor()
     await section.getByLabel('名称').fill(names.first)
     assert.equal(await brand(page).count(), 0)
+    assert(!existsSync(dockImage))
     await page.screenshot({ path: join(shotDirectory, '2-preview.png') })
     await section.getByRole('button', { name: '保存并创建桌面替身', exact: true }).click()
     await brand(page).getByText(names.first).waitFor()
@@ -141,6 +143,8 @@ async function check(page, win) {
     assert(!onDesktop(defaultName))
     assert.equal(await section.getByRole('button', { name: '创建桌面替身' }).count(), 0)
     const firstIcon = storedIcon(first)
+    const firstDock = readFileSync(dockImage)
+    assert.equal(firstDock.readUInt32BE(16), 512)
     assert(firstIcon?.length > 1_000)
     await page.screenshot({ path: join(shotDirectory, '3-created.png') })
     ok('桌面出现真正的 Finder 替身，名称正确')
@@ -155,6 +159,7 @@ async function check(page, win) {
     await waitStatus(section, 'synced')
     assert(!onDesktop(names.first) && onDesktop(names.second))
     const secondIcon = storedIcon(second)
+    assert(!readFileSync(dockImage).equals(firstDock))
     assert(secondIcon && !secondIcon.equals(firstIcon))
     ok('修改名称和图标后，原替身被同步，没有多出第二个')
 
@@ -215,6 +220,7 @@ async function check(page, win) {
     assert(!onDesktop(names.second))
     assert(restored.startsWith(join(desktop, defaultName)))
     assert.equal(storedIcon(restored), null)
+    assert(!existsSync(dockImage))
     assert.equal(await title(), defaultName)
     await page.screenshot({ path: join(shotDirectory, '6-restored.png') })
   } else if (stage === 5) {

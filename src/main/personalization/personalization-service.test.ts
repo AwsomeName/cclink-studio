@@ -47,6 +47,10 @@ describe('PersonalizationService', () => {
   let settings: { workbenchName: string; workbenchIconFile: string }
   let desktop: ReturnType<typeof fakeDesktop>
   const apply = vi.fn()
+  const dockTile = {
+    resize: vi.fn((png: Buffer) => Buffer.from('512:' + png.toString())),
+    notify: vi.fn(),
+  }
 
   const renderIcon = async (path: string): Promise<Buffer> => Buffer.from(`png:${path}`)
   const create = (app: string | null = '/Applications/Studio.app', render = renderIcon) =>
@@ -63,6 +67,7 @@ describe('PersonalizationService', () => {
       appBundlePath: app,
       aliasUnsupportedReason: app ? null : '不支持',
       alias: desktop.adapter,
+      dockTile: app ? dockTile : undefined,
       renderIcon: render,
       toDataUrl: (png) => {
         if (!png.length) throw new Error('damaged')
@@ -77,6 +82,8 @@ describe('PersonalizationService', () => {
     settings = { workbenchName: '', workbenchIconFile: '' }
     desktop = fakeDesktop()
     apply.mockClear()
+    dockTile.notify.mockClear()
+    dockTile.resize.mockClear()
   })
   afterEach(() => rm(directory, { recursive: true, force: true }))
 
@@ -108,6 +115,54 @@ describe('PersonalizationService', () => {
       name: '我的 工作台',
       iconDataUrl: 'data:png:/pictures/a.png',
     })
+  })
+
+  it('projects only the saved icon into the pinned Dock and repairs it at startup', async () => {
+    const service = create()
+    const path = join(directory, 'dock.png')
+    const { draftId } = await service.prepareIcon('/blue.png')
+    expect(dockTile.notify).not.toHaveBeenCalled()
+    await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    await service.save({ name: '开物', icon: { kind: 'draft', draftId } })
+    expect(await readFile(path, 'utf8')).toBe('512:png:/blue.png')
+    await service.prepareIcon('/unsaved.png')
+    await service.save({ name: '甲', icon: { kind: 'draft', draftId: 'expired' } })
+    expect(dockTile.notify).toHaveBeenCalledTimes(1)
+    await writeFile(path, 'bad')
+    const restarted = create()
+    await restarted.load()
+    expect(await readFile(path, 'utf8')).toBe('512:png:/blue.png')
+    settings = { workbenchName: '', workbenchIconFile: '' }
+    await restarted.handleSettingsReset()
+    await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(dockTile.notify).toHaveBeenCalledTimes(3)
+  })
+
+  it('removes stale Dock data and keeps the saved appearance and alias if resizing fails', async () => {
+    const service = create()
+    const path = join(directory, 'dock.png')
+    await writeFile(path, 'old')
+    const { draftId, previewDataUrl } = await service.prepareIcon('/blue.png')
+    dockTile.resize.mockReturnValueOnce(Buffer.alloc(2 * 1024 * 1024 + 1))
+    const result = await service.save({
+      name: '开物',
+      icon: { kind: 'draft', draftId },
+      aliasAction: 'create',
+    })
+    expect(result.success).toBe(true)
+    expect(result.warning).toContain('固定在 Dock')
+    expect(result.appearance?.iconDataUrl).toBe(previewDataUrl)
+    expect(result.alias).toMatchObject({ status: 'synced' })
+    await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(dockTile.notify).toHaveBeenCalledOnce()
+  })
+
+  it('does not publish to the packaged Dock from development or other platforms', async () => {
+    const service = create(null)
+    const { draftId } = await service.prepareIcon('/blue.png')
+    await service.save({ name: '开发', icon: { kind: 'draft', draftId } })
+    await expect(readFile(join(directory, 'dock.png'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(dockTile.notify).not.toHaveBeenCalled()
   })
 
   it('creates from the committed draft and updates the same file on repeated creation', async () => {

@@ -11,7 +11,8 @@ files:
   # 建模内核只使用单线程 wasm，多线程版本不进安装包
   - '!node_modules/replicad-opencascadejs/dist/replicad_multi.*'
 asar: true
-afterPack: scripts/verify-packaged-tts.cjs
+afterPack: scripts/after-pack.cjs
+afterSign: scripts/after-sign.cjs
 asarUnpack:
   - out/main/mac-quit.node
   # sherpa native addon and its sibling ONNX libraries must share real paths.
@@ -52,6 +53,7 @@ mac:
   entitlements: resources/entitlements.mac.plist
   entitlementsInherit: resources/entitlements.mac.plist
   extendInfo:
+    NSDockTilePlugIn: CCLinkStudioDockTile.plugin
     CFBundleDocumentTypes:
       - CFBundleTypeName: Markdown
         CFBundleTypeRole: Editor

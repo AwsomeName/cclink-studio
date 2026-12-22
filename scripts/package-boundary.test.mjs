@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import afterPack from './after-pack.cjs'
+import afterSign from './after-sign.cjs'
 import { extname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -84,6 +87,45 @@ test('macOS packaging produces DMG only and forbids ZIP targets', () => {
   assert.match(localPackageScript, /--config\.mac\.target=dmg/)
   assert.doesNotMatch(localPackageScript, /for TARGET in dmg zip/)
 })
+
+test(
+  'the pinned Dock plug-in is a separately signed universal bundle without Electron entitlements',
+  {
+    skip: process.platform !== 'darwin',
+  },
+  async () => {
+    const appOutDir = mkdtempSync(join(tmpdir(), 'studio-dock-sign-'))
+    const contents = join(appOutDir, 'Studio.app/Contents')
+    try {
+      const name = builderConfig.match(/^    NSDockTilePlugIn: (\S+)$/m)?.[1]
+      assert.equal(name, 'CCLinkStudioDockTile.plugin')
+      assert.match(builderConfig, /^afterSign: scripts\/after-sign\.cjs$/m)
+      const packager = {
+        appInfo: { productFilename: 'Studio' },
+        platformSpecificBuildOptions: { identity: '-' },
+      }
+      const context = { electronPlatformName: 'darwin', appOutDir, packager }
+      await afterPack.packageDockTile(contents, packager)
+      const appInfo = join(contents, 'Info.plist')
+      execFileSync('/usr/bin/plutil', ['-create', 'xml1', appInfo])
+      execFileSync('/usr/bin/plutil', ['-insert', 'NSDockTilePlugIn', '-string', name, appInfo])
+      const plugin = join(contents, 'PlugIns', name)
+      const plist = join(plugin, 'Contents/Info.plist')
+      const read = (key) =>
+        execFileSync('/usr/bin/plutil', ['-extract', key, 'raw', plist], {
+          encoding: 'utf8',
+        }).trim()
+      assert.equal(read('NSPrincipalClass'), 'CCLinkStudioDockTile')
+      await afterSign(context)
+      packager.platformSpecificBuildOptions.identity = 'Fixture (0123456789)'
+      await assert.rejects(afterSign(context), /codesign/)
+      packager.platformSpecificBuildOptions.identity = 'Fixture'
+      await assert.rejects(afterSign(context), /Missing Developer ID team/)
+    } finally {
+      rmSync(appOutDir, { recursive: true, force: true })
+    }
+  },
+)
 
 test('desktop packages keep Claude Runtime out of the app bundle', () => {
   assert.doesNotMatch(builderConfig, /from: \.agent-runtime-staging/)
