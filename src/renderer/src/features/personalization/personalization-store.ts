@@ -1,12 +1,18 @@
+import { productName } from '../../../../../package.json'
 import { create } from 'zustand'
 import type {
+  DesktopAliasAction,
   DesktopAliasState,
   PersonalizationResult,
   PersonalizationSaveInput,
   WorkbenchAppearance,
 } from '@shared/ipc/personalization'
 
-const DEFAULT_APPEARANCE: WorkbenchAppearance = { name: '', iconDataUrl: null }
+const DEFAULT_APPEARANCE: WorkbenchAppearance = {
+  defaultName: productName,
+  name: '',
+  iconDataUrl: null,
+}
 
 interface PersonalizationState {
   /** null＝尚未从主进程读到；启动页据此避免先闪一下默认名称 */
@@ -15,7 +21,7 @@ interface PersonalizationState {
   load: () => Promise<void>
   loadAlias: () => Promise<void>
   save: (input: PersonalizationSaveInput) => Promise<PersonalizationResult>
-  createDesktopAlias: () => Promise<PersonalizationResult>
+  createDesktopAlias: (action: DesktopAliasAction) => Promise<PersonalizationResult>
 }
 
 /** 主进程个性化状态的只读投影；写入一律走 IPC。 */
@@ -52,6 +58,7 @@ export const usePersonalizationStore = create<PersonalizationState>((set) => {
       }
     },
     save: (input) => accept(window.cclinkStudio.personalization.save(input)),
-    createDesktopAlias: () => accept(window.cclinkStudio.personalization.createDesktopAlias()),
+    createDesktopAlias: (action) =>
+      accept(window.cclinkStudio.personalization.createDesktopAlias(action)),
   }
 })

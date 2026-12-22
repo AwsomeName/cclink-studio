@@ -80,7 +80,11 @@ describe('PersonalizationService', () => {
     const service = create()
     await service.load()
     await service.repairDesktopAlias()
-    expect(service.getAppearance()).toEqual({ name: '', iconDataUrl: null })
+    expect(service.getAppearance()).toEqual({
+      defaultName: DEFAULT_NAME,
+      name: '',
+      iconDataUrl: null,
+    })
     expect(await service.getDesktopAlias()).toEqual({ supported: true, status: 'none' })
     expect(names()).toEqual([])
   })
@@ -94,9 +98,79 @@ describe('PersonalizationService', () => {
     const restarted = create()
     await restarted.load()
     expect(restarted.getAppearance()).toEqual({
+      defaultName: DEFAULT_NAME,
       name: '我的 工作台',
       iconDataUrl: 'data:png:/pictures/a.png',
     })
+  })
+
+  it('creates from the committed draft and updates the same file on repeated creation', async () => {
+    const service = create()
+    const { draftId } = await service.prepareIcon('/blue.png')
+    const result = await service.save({
+      name: ' 开物 ',
+      icon: { kind: 'draft', draftId },
+      aliasAction: 'create',
+    })
+    expect(result.appearance).toMatchObject({ name: '开物', iconDataUrl: 'data:png:/blue.png' })
+    expect(result.alias).toMatchObject({ status: 'synced', fileName: '开物' })
+    expect(desktop.files.get('/Desktop/开物')?.icon).toBe(
+      join(directory, settings.workbenchIconFile),
+    )
+    await service.save({ name: '开物二', icon: { kind: 'keep' }, aliasAction: 'create' })
+    expect(names()).toEqual(['开物二'])
+    expect(desktop.adapter.create).toHaveBeenCalledTimes(1)
+    expect(desktop.adapter.update).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not create with stale settings if the icon draft expired', async () => {
+    const service = create()
+    const result = await service.save({
+      name: '开物',
+      icon: { kind: 'draft', draftId: 'expired' },
+      aliasAction: 'create',
+    })
+    expect(result.success).toBe(false)
+    expect(desktop.adapter.create).not.toHaveBeenCalled()
+    expect(settings.workbenchName).toBe('')
+  })
+
+  it('retries a denied creation without having to save or select the picture again', async () => {
+    const service = create()
+    vi.mocked(desktop.adapter.create).mockRejectedValueOnce(
+      Object.assign(new Error('denied'), { code: 'EACCES' }),
+    )
+    const { draftId } = await service.prepareIcon('/blue.png')
+    const result = await service.save({
+      name: '开物',
+      icon: { kind: 'draft', draftId },
+      aliasAction: 'create',
+    })
+    expect(result).toMatchObject({ success: true, alias: { status: 'none' } })
+    expect(result.warning).toContain('隐私与安全性')
+    expect(names()).toEqual([])
+    const retry = await service.createDesktopAlias('create')
+    expect(retry.alias).toMatchObject({ status: 'synced', fileName: '开物' })
+    expect(desktop.files.get('/Desktop/开物')?.icon).toBe(
+      join(directory, settings.workbenchIconFile),
+    )
+    expect(apply).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not recreate a deleted alias during save-and-update or update retry', async () => {
+    const service = create()
+    await service.createDesktopAlias()
+    desktop.files.clear()
+    const result = await service.save({
+      name: '开物',
+      icon: { kind: 'keep' },
+      aliasAction: 'update',
+    })
+    expect(result).toMatchObject({ success: true, alias: { status: 'missing' } })
+    expect(result.warning).toContain('没有找到原替身')
+    expect((await service.createDesktopAlias('update')).success).toBe(false)
+    expect(names()).toEqual([])
+    expect(desktop.adapter.create).toHaveBeenCalledTimes(1)
   })
 
   it('updates the existing alias instead of creating another one', async () => {
@@ -107,7 +181,12 @@ describe('PersonalizationService', () => {
     const { draftId } = await service.prepareIcon('/b.png')
     const result = await service.save({ name: '乙', icon: { kind: 'draft', draftId } })
     expect(names()).toEqual(['乙'])
-    expect(result.alias).toEqual({ supported: true, status: 'synced', fileName: '乙' })
+    expect(result.alias).toEqual({
+      supported: true,
+      status: 'synced',
+      fileName: '乙',
+      appliedName: '乙',
+    })
     expect(desktop.adapter.create).toHaveBeenCalledTimes(1)
   })
 
@@ -236,7 +315,11 @@ describe('PersonalizationService', () => {
     await writeFile(join(directory, settings.workbenchIconFile), '')
     const service = create()
     await service.load()
-    expect(service.getAppearance()).toEqual({ name: '甲', iconDataUrl: null })
+    expect(service.getAppearance()).toEqual({
+      defaultName: DEFAULT_NAME,
+      name: '甲',
+      iconDataUrl: null,
+    })
   })
 
   it('rejects an expired picture and falls back when the stored icon is gone', async () => {
@@ -248,7 +331,11 @@ describe('PersonalizationService', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     await service.load()
     warn.mockRestore()
-    expect(service.getAppearance()).toEqual({ name: '甲', iconDataUrl: null })
+    expect(service.getAppearance()).toEqual({
+      defaultName: DEFAULT_NAME,
+      name: '甲',
+      iconDataUrl: null,
+    })
   })
 
   it('ignores a damaged alias record', async () => {

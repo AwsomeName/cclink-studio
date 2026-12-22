@@ -6,6 +6,6 @@ export const personalizationApi: PersonalizationApiContract = {
   getDesktopAlias: () => invokeIpcContract(personalizationIpc.getDesktopAlias),
   chooseIcon: () => invokeIpcContract(personalizationIpc.chooseIcon),
   save: (input) => invokeIpcContract(personalizationIpc.save, input),
-  createDesktopAlias: () => invokeIpcContract(personalizationIpc.createDesktopAlias),
+  createDesktopAlias: (action) => invokeIpcContract(personalizationIpc.createDesktopAlias, action),
   revealDesktopAlias: () => invokeIpcContract(personalizationIpc.revealDesktopAlias),
 }

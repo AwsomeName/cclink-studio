@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { aliasFileName, normalizeWorkbenchName } from './workbench-name'
+import { aliasFileName, normalizeWorkbenchName } from '../../shared/workbench-name'
 import { composeIconBitmap, cornersAreOpaque } from './icon-image'
 
 vi.mock('electron', () => ({ nativeImage: {} }))

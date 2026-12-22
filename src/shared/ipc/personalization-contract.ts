@@ -2,9 +2,12 @@ import { z } from 'zod'
 import { bindIpcParser, bindNoArgsIpc, ipcArgs } from './contract'
 import { personalizationIpc, WORKBENCH_NAME_MAX_LENGTH } from './personalization'
 
+const aliasAction = z.enum(['create', 'update'])
+const aliasArgs = z.tuple([aliasAction])
 const saveArgs = z.tuple([
   z
     .object({
+      aliasAction: aliasAction.optional(),
       name: z.string().max(WORKBENCH_NAME_MAX_LENGTH * 4),
       icon: z.discriminatedUnion('kind', [
         z.object({ kind: z.literal('keep') }).strict(),
@@ -24,6 +27,8 @@ export const personalizationIpcContracts = {
     (args) => ipcArgs(saveArgs.parse(args)[0]),
     async () => ({ success: false, error: '个性化参数无效' }),
   ),
-  createDesktopAlias: bindNoArgsIpc(personalizationIpc.createDesktopAlias),
+  createDesktopAlias: bindIpcParser(personalizationIpc.createDesktopAlias, (args) =>
+    aliasArgs.parse(args),
+  ),
   revealDesktopAlias: bindNoArgsIpc(personalizationIpc.revealDesktopAlias),
 } as const

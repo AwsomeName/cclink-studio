@@ -5,7 +5,7 @@ import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { basename, dirname, join, extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync, readdirSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, writeFileSync, readdirSync } from 'node:fs'
 import { execFileSync as fixtureCommand } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { PlaywrightViewConnection } from '../src/main/playwright/playwright-view-connection'
@@ -115,6 +115,11 @@ async function check(page, win) {
     assert.equal(await brand(page).count(), 0)
     let section = await openAppearance(page)
     await waitStatus(section, 'none')
+    const preview = section.locator('.personalization-preview')
+    await preview.getByText(defaultName, { exact: true }).waitFor()
+    const defaultSrc = await preview.locator('img').getAttribute('src')
+    assert(defaultSrc && !defaultSrc.startsWith('data:'))
+    await section.getByRole('button', { name: '创建桌面替身', exact: true }).waitFor()
     await page.screenshot({ path: join(shotDirectory, '1-default.png') })
     ok('未配置：标题和顶栏与原来一致，桌面没有新增文件')
 
@@ -124,15 +129,17 @@ async function check(page, win) {
     await section.getByLabel('名称').fill(names.first)
     assert.equal(await brand(page).count(), 0)
     await page.screenshot({ path: join(shotDirectory, '2-preview.png') })
-    await section.getByRole('button', { name: '保存', exact: true }).click()
+    await section.getByRole('button', { name: '保存并创建桌面替身', exact: true }).click()
     await brand(page).getByText(names.first).waitFor()
     assert.equal(await title(), names.first)
     ok('选择图片只预览；保存后顶栏和窗口标题改变')
 
-    await section.getByRole('button', { name: '一键创建桌面替身' }).click()
+    await preview.getByText('未保存').waitFor({ state: 'detached' })
     await waitStatus(section, 'synced')
     const first = join(desktop, names.first)
     assert(isAlias(first))
+    assert(!onDesktop(defaultName))
+    assert.equal(await section.getByRole('button', { name: '创建桌面替身' }).count(), 0)
     const firstIcon = storedIcon(first)
     assert(firstIcon?.length > 1_000)
     await page.screenshot({ path: join(shotDirectory, '3-created.png') })
@@ -142,7 +149,8 @@ async function check(page, win) {
     await section.getByRole('button', { name: '选择图片…' }).click()
     await section.getByText('未保存').waitFor()
     await section.getByLabel('名称').fill(names.second)
-    await section.getByRole('button', { name: '保存', exact: true }).click()
+    await section.getByText('将原替身改名为「' + names.second + '」').waitFor()
+    await section.getByRole('button', { name: '保存并更新替身', exact: true }).click()
     await brand(page).getByText(names.second).waitFor()
     await waitStatus(section, 'synced')
     assert(!onDesktop(names.first) && onDesktop(names.second))
@@ -151,13 +159,13 @@ async function check(page, win) {
     ok('修改名称和图标后，原替身被同步，没有多出第二个')
 
     await section.getByLabel('名称').fill(names.taken)
-    await section.getByRole('button', { name: '保存', exact: true }).click()
+    await section.getByRole('button', { name: '保存并更新替身', exact: true }).click()
     await brand(page).getByText(names.taken).waitFor()
     assert(onDesktop(names.taken + ' 2'))
     await section.getByText(`${names.taken} 2`).waitFor()
     assert.equal(readFileSync(join(desktop, names.taken), 'utf8'), '用户自己的文件')
     await section.getByLabel('名称').fill(names.second)
-    await section.getByRole('button', { name: '保存', exact: true }).click()
+    await section.getByRole('button', { name: '保存并更新替身', exact: true }).click()
     await brand(page).getByText(names.second).waitFor()
     ok('与用户文件重名时自动编号，用户文件内容不变')
 
@@ -221,6 +229,22 @@ async function check(page, win) {
     await sleep(1_000)
     assert(!onDesktop(names.first))
     ok('用户删掉替身后，修改设置不会擅自重建')
+
+    await section.getByLabel('名称').fill(names.second)
+    chmodSync(desktop, 0o555)
+    try {
+      await section.getByRole('button', { name: '保存并创建桌面替身' }).click()
+      await brand(page).getByText(names.second).waitFor()
+      await section.getByText('工作台设置已保存，但替身未创建').waitFor()
+      assert(!onDesktop(names.second))
+    } finally {
+      chmodSync(desktop, 0o755)
+    }
+    await section.getByRole('button', { name: '重试创建' }).click()
+    await waitStatus(section, 'synced')
+    assert(isAlias(second))
+    assert.equal(storedIcon(second), null)
+    ok('临时桌面不可写时保留新设置，恢复权限后重试创建成功')
   } else throw Error('Unexpected personalization launch')
 }
 

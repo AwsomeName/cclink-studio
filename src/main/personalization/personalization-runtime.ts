@@ -101,8 +101,10 @@ export function registerPersonalizationIpc(
       return { success: false, error: '保存失败，原来的名称和图标没有改变' }
     }
   })
-  registerTrustedIpcContract(personalizationIpcContracts.createDesktopAlias, guard, () =>
-    service.createDesktopAlias(),
+  registerTrustedIpcContract(
+    personalizationIpcContracts.createDesktopAlias,
+    guard,
+    (_event, action) => service.createDesktopAlias(action),
   )
   registerTrustedIpcContract(personalizationIpcContracts.revealDesktopAlias, guard, async () => {
     const path = await service.locateDesktopAlias().catch(() => null)

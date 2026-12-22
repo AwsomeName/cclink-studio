@@ -4,6 +4,7 @@ export const WORKBENCH_NAME_MAX_LENGTH = 40
 
 /** 当前生效的外观；未配置时 name 为空串、iconDataUrl 为 null，界面保持原样。 */
 export interface WorkbenchAppearance {
+  defaultName: string
   name: string
   iconDataUrl: string | null
 }
@@ -20,6 +21,8 @@ export interface DesktopAliasState {
   reason?: string
   status: DesktopAliasStatus
   fileName?: string
+  /** 原替身上次同步的基础名，区别于 Finder 自定义文件名。 */
+  appliedName?: string
 }
 
 export type WorkbenchIconChange =
@@ -27,7 +30,11 @@ export type WorkbenchIconChange =
   | { kind: 'default' }
   | { kind: 'draft'; draftId: string }
 
+export type DesktopAliasAction = 'create' | 'update'
+
 export interface PersonalizationSaveInput {
+  /** 只有显式创建允许补建。普通保存只同步已有替身。 */
+  aliasAction?: DesktopAliasAction
   name: string
   icon: WorkbenchIconChange
 }
@@ -54,8 +61,8 @@ export interface PersonalizationApiContract {
   getDesktopAlias(): Promise<DesktopAliasState>
   chooseIcon(): Promise<WorkbenchIconChoice>
   save(input: PersonalizationSaveInput): Promise<PersonalizationResult>
-  /** 创建桌面替身；已有替身时更新原来那一个，不重复创建 */
-  createDesktopAlias(): Promise<PersonalizationResult>
+  /** 更新时找不到原件就停止，不自动创建。 */
+  createDesktopAlias(action: DesktopAliasAction): Promise<PersonalizationResult>
   revealDesktopAlias(): Promise<PersonalizationResult>
 }
 
@@ -64,7 +71,7 @@ export const personalizationIpc = {
   getDesktopAlias: defineIpcCall<[], DesktopAliasState>('personalization:getDesktopAlias'),
   chooseIcon: defineIpcCall<[], WorkbenchIconChoice>('personalization:chooseIcon'),
   save: defineIpcCall<[PersonalizationSaveInput], PersonalizationResult>('personalization:save'),
-  createDesktopAlias: defineIpcCall<[], PersonalizationResult>(
+  createDesktopAlias: defineIpcCall<[DesktopAliasAction], PersonalizationResult>(
     'personalization:createDesktopAlias',
   ),
   revealDesktopAlias: defineIpcCall<[], PersonalizationResult>(

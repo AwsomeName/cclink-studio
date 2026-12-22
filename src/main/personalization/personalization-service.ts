@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type {
+  DesktopAliasAction,
   DesktopAliasState,
   PersonalizationResult,
   PersonalizationSaveInput,
@@ -13,7 +14,7 @@ import {
   aliasFileNameCandidate,
   normalizeWorkbenchName,
   WORKBENCH_ICON_FILE_PATTERN,
-} from './workbench-name'
+} from '../../shared/workbench-name'
 
 const MAX_NAME_ATTEMPTS = 50
 
@@ -72,6 +73,7 @@ export class PersonalizationService {
 
   getAppearance(): WorkbenchAppearance {
     return {
+      defaultName: this.options.defaultName,
       name: this.options.settings.getAll().workbenchName,
       iconDataUrl: this.iconDataUrl,
     }
@@ -116,7 +118,7 @@ export class PersonalizationService {
       this.applyAppearance()
       return null
     })
-    return failure ?? this.syncAfterChange()
+    return failure ?? this.syncAfterChange(input.aliasAction)
   }
 
   /**
@@ -137,17 +139,13 @@ export class PersonalizationService {
     return this.enqueueAlias(() => this.aliasState())
   }
 
-  createDesktopAlias(): Promise<PersonalizationResult> {
+  createDesktopAlias(action: DesktopAliasAction = 'create'): Promise<PersonalizationResult> {
     return this.enqueueAlias(async () => {
       const { appBundlePath, aliasUnsupportedReason } = this.options
       if (!appBundlePath || aliasUnsupportedReason)
         return { success: false, error: aliasUnsupportedReason ?? '当前环境不支持桌面替身' }
-      try {
-        if (!(await this.syncAlias())) await this.createAlias(appBundlePath)
-      } catch (error) {
-        return this.result({ success: false, error: aliasError(error) })
-      }
-      return this.result({ success: true })
+      const error = await this.applyAlias(action)
+      return this.result(error ? { success: false, error } : { success: true })
     })
   }
 
@@ -168,17 +166,26 @@ export class PersonalizationService {
     })
   }
 
-  private syncAfterChange(): Promise<PersonalizationResult> {
+  /** 在替身队列内重新核对原件。普通保存与更新重试都不能补建。 */
+  private async applyAlias(action?: DesktopAliasAction): Promise<string | undefined> {
+    const { appBundlePath, aliasUnsupportedReason } = this.options
+    if (!appBundlePath || aliasUnsupportedReason)
+      return action ? (aliasUnsupportedReason ?? '当前环境不支持桌面替身') : undefined
+    try {
+      if (await this.syncAlias()) return
+      if (action === 'update') return '没有找到原替身，可重新创建'
+      if (action === 'create') await this.createAlias(appBundlePath)
+    } catch (error) {
+      console.warn('[Personalization] 桌面替身操作失败:', error)
+      return aliasError(error)
+    }
+  }
+
+  private syncAfterChange(action?: DesktopAliasAction): Promise<PersonalizationResult> {
     return this.enqueueAlias(async () => {
-      let warning: string | undefined
-      if (this.options.appBundlePath && !this.options.aliasUnsupportedReason) {
-        try {
-          await this.syncAlias()
-        } catch (error) {
-          console.warn('[Personalization] 桌面替身同步失败:', error)
-          warning = `名称和图标已保存，但桌面替身没有更新：${aliasError(error)}`
-        }
-      }
+      const error = await this.applyAlias(action)
+      const verb = action === 'create' ? '创建' : '更新'
+      const warning = error ? `工作台设置已保存，但替身未${verb}：${error}` : undefined
       // 放在替身更新之后：更新过程还要读取图标文件。
       await this.enqueueSettings(() => this.removeUnusedIcons())
       return this.result({ success: true, warning })
@@ -214,10 +221,16 @@ export class PersonalizationService {
         supported: true,
         status: current ? 'synced' : 'outdated',
         fileName: basename(path),
+        appliedName: record.appliedName,
       }
     } catch (error) {
       console.warn('[Personalization] 桌面替身状态读取失败:', error)
-      return { supported: true, status: 'outdated', fileName: basename(record.path) }
+      return {
+        supported: true,
+        status: 'outdated',
+        fileName: basename(record.path),
+        appliedName: record.appliedName,
+      }
     }
   }
 

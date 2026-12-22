@@ -22,7 +22,7 @@ function LoadingScreen(): React.ReactElement {
                 <DefaultStudioLogo />
               )}
             </div>
-            <div className="loading-title">{appearance.name || 'CCLink Studio'}</div>
+            <div className="loading-title">{appearance.name || appearance.defaultName}</div>
           </>
         )}
         <div className="loading-spinner">

@@ -27,10 +27,7 @@ import type { SettingsSecretKey } from '../../shared/ipc/settings'
 import type { SettingsSecretStatus } from '../../shared/ipc/settings'
 import type { ClaudeConnectionInput } from '../../shared/ipc/settings'
 import { parseClaudeConnectionInput } from '../../shared/ipc/settings-schema'
-import {
-  normalizeWorkbenchName,
-  WORKBENCH_ICON_FILE_PATTERN,
-} from '../personalization/workbench-name'
+import { normalizeWorkbenchName, WORKBENCH_ICON_FILE_PATTERN } from '../../shared/workbench-name'
 import { CredentialService } from '../credentials/credential-service'
 import type { AgentRoleRef } from '../../shared/agent-role'
 import { normalizeKeybindingOverrides } from '../../shared/keybindings'

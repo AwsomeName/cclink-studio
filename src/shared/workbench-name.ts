@@ -1,4 +1,4 @@
-import { WORKBENCH_NAME_MAX_LENGTH } from '../../shared/ipc/personalization'
+import { WORKBENCH_NAME_MAX_LENGTH } from './ipc/personalization'
 
 /** 图标文件名由内容哈希决定，读取设置时据此拒绝任何路径。 */
 export const WORKBENCH_ICON_FILE_PATTERN = /^icon-[0-9a-f]{16}\.png$/

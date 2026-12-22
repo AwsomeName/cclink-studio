@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>工作台个性化 · 桌面替身交互稿</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      color-scheme: dark;
+      background: #161718;
+      color: #ddd;
+      font:
+        14px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        sans-serif;
+      margin: 0;
+      padding: 5vh 4vw;
+    }
+    main {
+      margin: auto;
+      max-width: 1120px;
+    }
+    header,
+    .row,
+    .actions,
+    .preview,
+    .tools {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header,
+    .row {
+      justify-content: space-between;
+    }
+    header {
+      margin-bottom: 18px;
+    }
+    .tools {
+      color: #bbb;
+      font-size: 13px;
+    }
+    article {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 270px;
+      gap: 16px;
+    }
+    section,
+    aside {
+      border: 1px solid #353638;
+      border-radius: 10px;
+      background: #1e1e1e;
+      padding: 26px;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 21px;
+    }
+    h2 {
+      font-size: 16px;
+      margin-bottom: 16px;
+    }
+    p,
+    small,
+    footer {
+      color: #aaa;
+      font-size: 13px;
+    }
+    .row {
+      margin: 22px 0;
+    }
+    .row > div:first-child {
+      flex: 1 1 245px;
+    }
+    .preview {
+      border-radius: 6px;
+      background: #2b2d2e;
+      padding: 12px;
+      gap: 14px;
+    }
+    .preview strong {
+      font-size: 16px;
+      overflow-wrap: anywhere;
+      flex: 1;
+    }
+    .preview img {
+      width: 64px;
+      height: 64px;
+      object-fit: contain;
+    }
+    #state {
+      color: #f0c179;
+    }
+    input,
+    select,
+    button {
+      color: inherit;
+      font: inherit;
+      font-size: 13px;
+      padding: 6px 12px;
+      border: 1px solid #454647;
+      border-radius: 4px;
+      background: #333435;
+    }
+    input[type='text'] {
+      background: #242526;
+      width: min(230px, 100%);
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button:hover {
+      background: #434547;
+    }
+    button:disabled {
+      opacity: 0.48;
+      cursor: default;
+    }
+    .primary {
+      background: #0074be;
+      border-color: #0074be;
+      color: white;
+    }
+    .primary:hover {
+      background: #1081ce;
+    }
+    :focus-visible {
+      outline: 2px solid #67baff;
+      outline-offset: 2px;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #383838;
+      margin: 26px 0 0;
+    }
+    #note {
+      color: #94d7b1;
+      overflow-wrap: anywhere;
+    }
+    #note.error {
+      color: #ffad94;
+    }
+    aside {
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+    }
+    .desktop {
+      background: linear-gradient(145deg, #234559, #336567 75%, #476e72);
+      min-height: 224px;
+      flex: 1;
+      display: grid;
+      align-content: center;
+      justify-items: center;
+      gap: 10px;
+      text-align: center;
+      padding: 16px;
+      border-radius: 6px;
+      color: #fff;
+    }
+    #file {
+      max-width: 165px;
+      overflow-wrap: anywhere;
+      line-height: 1.4;
+      font-size: 13px;
+      font-weight: 600;
+      text-shadow: 0 1px 3px #000;
+    }
+    .tile {
+      position: relative;
+      width: 88px;
+      height: 88px;
+      margin: 0 auto 6px;
+    }
+    .tile img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    .tile:after {
+      content: '↗';
+      position: absolute;
+      bottom: 4px;
+      left: 2px;
+      border-radius: 50%;
+      width: 19px;
+      color: #23282b;
+      background: #eee;
+      text-shadow: none;
+    }
+    #file.focus span {
+      background: #136dc8;
+      border-radius: 3px;
+      padding: 2px 4px;
+    }
+    aside p {
+      margin: 14px 0 0;
+    }
+    #live {
+      color: #eee;
+      overflow-wrap: anywhere;
+    }
+    footer {
+      margin: 14px 0;
+    }
+    label {
+      cursor: pointer;
+    }
+    input[type='checkbox'] {
+      accent-color: #168ce4;
+      vertical-align: middle;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    #desc {
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 850px) {
+      article {
+        grid-template-columns: 1fr;
+      }
+      section {
+        padding: 18px;
+      }
+      .desktop {
+        min-height: 160px;
+      }
+      body {
+        padding: 20px 3vw;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <h1>外观</h1>
+      <div class="tools">
+        <label
+          >演示场景
+          <select id="scene">
+            <option value="old">已创建默认替身</option>
+            <option value="new">首次创建</option>
+            <option value="taken">桌面已有同名文件</option>
+            <option value="renamed">Finder 已手动改名</option>
+            <option value="deleted">替身已删除</option>
+          </select></label
+        >
+        <label><input type="checkbox" id="deny" />拒绝桌面访问</label>
+        <button id="sample">试用蓝色图标</button>
+        <button id="restart">重置演示</button>
+      </div>
+    </header>
+    <article>
+      <section>
+        <h2>工作台个性化</h2>
+        <div class="preview">
+          <img id="preview" alt="" /><strong id="draft"></strong><small id="state">未保存</small>
+        </div>
+        <div class="row">
+          <div>
+            <label for="name">名称</label>
+            <p>用于启动页、工作台顶部和窗口标题。</p>
+          </div>
+          <input id="name" type="text" maxlength="40" placeholder="CCLink Studio 开源版" />
+        </div>
+        <div class="row">
+          <div>
+            图标
+            <p id="iconHelp"></p>
+          </div>
+          <div class="actions">
+            <input hidden id="upload" type="file" accept="image/png,image/jpeg,image/webp" />
+            <button id="choose">选择图片…</button><button id="resetIcon">用默认图标</button>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="primary" id="save"></button><button id="restore">恢复默认</button>
+        </div>
+        <hr />
+        <div class="row">
+          <div>
+            桌面替身
+            <p id="desc"></p>
+          </div>
+          <div class="actions">
+            <button id="alias"></button><button id="finder">在 Finder 中显示</button>
+          </div>
+        </div>
+        <p role="status" id="note"></p>
+      </section>
+      <aside>
+        <h2>模拟桌面</h2>
+        <div class="desktop">
+          <div id="other">📄 开物</div>
+          <div id="empty">还没有替身</div>
+          <div id="file">
+            <div class="tile"><img id="actual" alt="" /></div>
+            <span id="filename"></span>
+          </div>
+        </div>
+        <p>当前生效的工作台名称</p>
+        <strong id="live"></strong>
+      </aside>
+    </article>
+    <footer>
+      交互原型 · 右侧模拟 Finder 结果。图片仅在本页预览，不会上传或写入桌面。刷新后重置。
+    </footer>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const defaultName = 'CCLink Studio 开源版'
+    const defaultIcon = '../../../resources/icon.png'
+    const blue =
+      'data:image/svg+xml,' +
+      encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 -6 60 60"><rect width="48" height="48" rx="12" fill="#0078d4"/><path d="M14 24a10 10 0 0 1 20 0v10H24a10 10 0 0 1-10-10" fill="#fff"/><circle cx="24" cy="24" r="4" fill="#0078d4"/></svg>',
+      )
+    let saved, icon, file, failed, deleted
+    function draft() {
+      const name = $('name').value.trim().replace(/\s+/g, ' ') || defaultName
+      return { name, icon }
+    }
+    function dirty() {
+      return saved.name !== draft().name || saved.icon !== icon
+    }
+    function aliasBase(name) {
+      return (
+        name
+          .replace(/[/:]/g, '-')
+          .replace(/^\.+/, '')
+          .replace(/(\.app)+$/i, '')
+          .trim() || defaultName
+      )
+    }
+    function target(name) {
+      const base = aliasBase(name)
+      if (file && file.base === base) return file.name
+      return $('scene').value === 'taken' && base === '开物' ? '开物 2' : base
+    }
+    function note(message = '', error = false) {
+      $('note').textContent = message
+      $('note').classList.toggle('error', error)
+      $('file').classList.remove('focus')
+    }
+    function draw() {
+      const d = draft(),
+        changed = dirty(),
+        next = target(d.name)
+      $('draft').textContent = d.name
+      $('preview').src = icon
+      $('state').hidden = !changed
+      $('iconHelp').textContent =
+        icon === defaultIcon ? '正在使用应用自带图标。' : '工作台和替身将使用这张图片。'
+      $('resetIcon').hidden = icon === defaultIcon
+      $('live').textContent = saved.name
+      $('other').hidden = $('scene').value !== 'taken'
+      $('empty').hidden = !!file
+      $('file').hidden = !file
+      $('finder').hidden = !file
+      if (file) {
+        $('actual').src = file.icon
+        $('filename').textContent = file.name
+      }
+      $('save').disabled = !changed
+      $('save').textContent = file && changed ? '保存并更新替身' : '保存'
+      $('restore').disabled = !changed && saved.icon === defaultIcon && saved.name === defaultName
+      $('alias').hidden = !!file && (changed || !failed)
+      $('alias').textContent = file
+        ? '重试更新'
+        : changed
+          ? '保存并创建桌面替身'
+          : failed
+            ? '重试创建'
+            : deleted
+              ? '重新创建桌面替身'
+              : '创建桌面替身'
+      $('alias').classList.toggle('primary', !file)
+      if (file) {
+        $('desc').textContent =
+          changed || failed
+            ? '当前为「' +
+              file.name +
+              '」。' +
+              (next === file.name ? '更新时保留此文件名。' : '将原替身改名为「' + next + '」。')
+            : '已创建「' + file.name + '」。'
+      } else {
+        $('desc').textContent =
+          (deleted ? '原替身已删除。' : '') +
+          (changed ? '保存并创建会同时应用上方设置。' : '') +
+          '将创建「' +
+          next +
+          '」。' +
+          (next !== d.name ? '工作台名称保持不变。' : '')
+      }
+    }
+    function change() {
+      note()
+      draw()
+    }
+    function init() {
+      const scene = $('scene').value
+      $('deny').checked = false
+      $('name').value = scene === 'renamed' ? '' : '开物'
+      icon = defaultIcon
+      saved = { name: defaultName, icon }
+      file = ['old', 'renamed'].includes(scene)
+        ? { name: scene === 'old' ? defaultName : '我的快捷入口', base: defaultName, icon }
+        : null
+      deleted = scene === 'deleted'
+      failed = false
+      change()
+    }
+    function apply(create = false) {
+      const commit = dirty()
+      if (commit) saved = draft()
+      $('name').value = saved.name === defaultName ? '' : saved.name
+      const prefix = commit ? '工作台设置已保存。' : ''
+      if (file || create) {
+        const action = file ? '更新' : '创建'
+        failed = $('deny').checked
+        if (failed) {
+          note(
+            prefix +
+              '替身未' +
+              action +
+              '。请在系统设置的「隐私与安全性 → 文件与文件夹」中允许 Studio 访问桌面，再重试。',
+            true,
+          )
+        } else {
+          const name = target(saved.name)
+          const base = aliasBase(saved.name)
+          file = { name, base, icon: saved.icon }
+          deleted = false
+          note(prefix + '已' + action + '替身「' + name + '」。')
+        }
+      } else note(prefix)
+      draw()
+    }
+    $('scene').onchange = init
+    $('restart').onclick = init
+    $('name').oninput = change
+    $('save').onclick = () => apply()
+    $('alias').onclick = () => apply(!file)
+    $('restore').onclick = () => {
+      $('name').value = ''
+      icon = defaultIcon
+      apply()
+    }
+    $('finder').onclick = () => {
+      $('file').classList.add('focus')
+    }
+    $('resetIcon').onclick = () => {
+      icon = defaultIcon
+      change()
+    }
+    $('sample').onclick = () => {
+      icon = blue
+      change()
+    }
+    $('choose').onclick = () => $('upload').click()
+    $('upload').onchange = async (event) => {
+      const source = event.target.files[0]
+      if (!source) return
+      event.target.value = ''
+      try {
+        if (
+          source.size > 30 * 1024 * 1024 ||
+          !['image/png', 'image/jpeg', 'image/webp'].includes(source.type)
+        )
+          throw Error()
+        const image = await createImageBitmap(source)
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 256
+        const ctx = canvas.getContext('2d')
+        const w = image.width,
+          h = image.height
+        ctx.drawImage(image, 0, 0, 256, 256)
+        const transparent = [
+          [0, 0],
+          [255, 0],
+          [0, 255],
+          [255, 255],
+        ].some(([x, y]) => ctx.getImageData(x, y, 1, 1).data[3] < 250)
+        ctx.clearRect(0, 0, 256, 256)
+        if (!transparent) {
+          ctx.beginPath()
+          ctx.roundRect(25, 25, 206, 206, 46)
+          ctx.clip()
+        }
+        const ratio = transparent ? 256 / Math.max(w, h) : 206 / Math.min(w, h)
+        ctx.drawImage(image, (256 - w * ratio) / 2, (256 - h * ratio) / 2, w * ratio, h * ratio)
+        image.close()
+        icon = canvas.toDataURL()
+        change()
+      } catch {
+        note('请选择 30 MB 以内的 PNG、JPEG 或 WebP 图片。', true)
+      }
+    }
+    init()
+  </script>
+</html>
