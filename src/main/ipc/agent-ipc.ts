@@ -6,6 +6,7 @@
  * - 旧 Playwright 兼容入口（无项目归属，保留协议但禁用执行）
  */
 
+import { supportsAgentImages } from '../../shared/agent-runtime'
 import type { MachineAccessGrant } from '../agent-core/tools/types'
 import { ClaudeRuntimeUnavailableError } from '../agent-core/backends/claude-runtime-unavailable-error'
 import type { IpcMainInvokeEvent } from 'electron'
@@ -44,6 +45,7 @@ import {
 import { legacyAgentProfileRefToRoleRef } from '../../shared/agent-profile'
 
 interface AgentIpcDeps {
+  getHubWorkspacePath: () => string | undefined
   messageImageRoot?: string
   trustedRendererGuard: TrustedRendererGuard
   getAgentBridge: () => AgentBridge | null
@@ -91,6 +93,7 @@ function normalizeSendMessageInput(input: AgentSendMessageInput): AgentSendMessa
   return {
     message: input.message,
     toolAccess: input.toolAccess,
+    inputMode: input.inputMode,
     runtimeBinding: input.runtimeBinding,
     runId: typeof input.runId === 'string' && input.runId.trim() ? input.runId.trim() : undefined,
     resources: Array.isArray(input.resources) ? input.resources : undefined,
@@ -292,18 +295,25 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
         error: '远程工作区不能交给本地 Agent IPC 执行；请从该项目的远程会话面板发送。',
       }
     }
+    const reading = payload.inputMode === 'project-reading'
+    const noTools = payload.toolAccess === 'none'
+    if (reading && (!noTools || !conversationId || payload.workspaceRef?.kind !== 'local'))
+      return { success: false, error: '研发问答需要禁用工具的本地项目管理会话。' }
     if (
-      payload.toolAccess === 'none' &&
+      noTools &&
       (!payload.runtimeBinding ||
         (payload.runtimeBinding.kind === 'acp' &&
           payload.runtimeBinding.implementationId !== 'agy') ||
         payload.resources?.length ||
-        payload.images?.length ||
+        (payload.images?.length &&
+          (!reading || !supportsAgentImages(payload.runtimeBinding, noTools))) ||
         payload.skills?.length)
     ) {
       return {
         success: false,
-        error: '纯文本回合需要 Claude Code、Codex 或 Antigravity（agy），并且只能携带文本。',
+        error: reading
+          ? '研发问答不支持挂载资源或技能，发送图片请选择 Codex 或 Claude Code。'
+          : '纯文本回合需要 Claude Code、Codex 或 Antigravity（agy），并且只能携带文本。',
       }
     }
     const resolvedConversationId =
@@ -317,6 +327,12 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
         resolvedConversationId,
         payload.workspaceRef,
       )
+      if (
+        reading &&
+        (trustedWorkspaceRef.kind !== 'local' ||
+          trustedWorkspaceRef.path !== deps.getHubWorkspacePath())
+      )
+        throw Error('项目管理工作空间已变化，请返回原会话核对后重试。')
       if (resources?.some((r) => r.kind === 'owner-affair')) {
         const invalidAffairIds: string[] = []
         let referenceError = ''
@@ -355,17 +371,16 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     if (payload.images?.length) {
       console.info(`[AgentIPC] 图片附件已接收: ${formatImageAttachmentDiagnostics(payload.images)}`)
     }
-    const machineAccess = await deps.issueMachineAccess?.(
-      resolvedConversationId,
-      trustedWorkspaceRef,
-    )
+    const machineAccess = noTools
+      ? undefined
+      : await deps.issueMachineAccess?.(resolvedConversationId, trustedWorkspaceRef)
     let configurationReceipt: Awaited<ReturnType<typeof agentBridge.sendMessage>>
     try {
       configurationReceipt = await agentBridge.sendMessage(
         payload.message,
         typeof conversationId === 'string' ? conversationId : undefined,
         {
-          ...(payload.toolAccess === 'none' ? { allowedTools: [], disableBuiltinTools: true } : {}),
+          ...(noTools ? { allowedTools: [], disableBuiltinTools: true } : {}),
           ...(trustedWorkspaceRef.kind === 'local' || trustedWorkspaceRef.kind === 'global'
             ? { interactiveLocalMessage: true }
             : {}),

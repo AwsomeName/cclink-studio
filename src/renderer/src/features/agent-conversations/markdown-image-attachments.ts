@@ -89,7 +89,7 @@ export async function attachMarkdownImages(input: {
     return {
       ...result,
       pathOnly: result.pathOnly + plan.local.length,
-      unavailable: '研发问答只接受文字',
+      unavailable: '研发问答不自动读取文档图片，请在输入框中手动添加',
     }
   }
   if (

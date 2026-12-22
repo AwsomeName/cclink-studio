@@ -230,10 +230,14 @@ function CompactResourceSkillCluster({
           title={unavailableReason ?? '输入 @ 或点击此处挂载文件、Tab 或任务资源'}
           onClick={onOpenResourceMenu}
         >
-          <span className="agent-resource-at-glyph" aria-hidden="true">
-            @
+          {!unavailableReason && (
+            <span className="agent-resource-at-glyph" aria-hidden="true">
+              @
+            </span>
+          )}
+          <span className="agent-resource-empty-text">
+            {unavailableReason ?? '挂载文件、Tab 或任务资源'}
           </span>
-          <span className="agent-resource-empty-text">挂载文件、Tab 或任务资源</span>
         </button>
       </div>
     )

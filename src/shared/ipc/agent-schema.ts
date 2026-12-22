@@ -228,6 +228,7 @@ export const agentSendMessageInputSchema = z.union([
   z
     .object({
       toolAccess: z.literal('none').optional(),
+      inputMode: z.literal('project-reading').optional(),
       message: boundedTextSchema(MAX_MESSAGE_LENGTH).trim().min(1),
       runtimeBinding: agentRuntimeBindingSchema.optional(),
       runId: boundedIdentifierSchema().optional(),

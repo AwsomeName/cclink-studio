@@ -259,6 +259,7 @@ interface AgentState {
     conversationId?: string,
     supplementContextKey?: string,
     imageDraftResources?: AgentMountedResource[],
+    imageDraftText?: string,
   ) => string
   startStreamingMessage: (messageId: string, conversationId?: string, runId?: string) => void
   stopStreamingMessage: (conversationId?: string) => void
@@ -2141,7 +2142,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     ),
 
-  beginRun: (conversationId, supplementContextKey, imageDraftResources) => {
+  beginRun: (conversationId, supplementContextKey, imageDraftResources, imageDraftText) => {
     const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const now = Date.now()
     // Capture queue identity before dispatch removes the row. Mounts remain in the
@@ -2181,6 +2182,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             ? {
                 runId,
                 messageId: conversation.messages.at(-1)!.id,
+                text: imageDraftText,
                 contextKey: conversationQueueContextKey(conversation),
                 mountedResources: imageDraftResources ?? conversation.mountedResources,
                 queueOrigin: queued && {

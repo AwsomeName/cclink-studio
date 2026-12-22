@@ -210,7 +210,6 @@ describe('mounted project conversation', () => {
     expect(edit().disabled).toBe(false)
   })
   it.each([
-    ['reading', '研发问答只接受文字'],
     ['reply', '当前问题只接收文字回复'],
     ['disabled', '当前会话暂不可编辑'],
   ] as const)('rejects image input consistently when %s', async (mode, reason) => {
@@ -238,99 +237,106 @@ describe('mounted project conversation', () => {
     expect(document.body.textContent).toContain(reason)
   })
 
-  it.each(['send', 'edit', 'cancel', 'error', 'switch', 'add', 'remove', 'offline'] as const)(
-    'rechecks pending image-only submissions after %s',
-    async (action) => {
-      const data = session()
-      data.input.running = false
-      data.input.value = ''
-      const scope = 'local:paste'
-      const image = (id: string): AgentImageAttachment => ({
-        id,
-        name: id + '.png',
-        size: 3,
-        mediaType: 'image/png',
-        data: 'AQID',
+  it.each([
+    'send',
+    'edit',
+    'cancel',
+    'error',
+    'switch',
+    'add',
+    'remove',
+    'offline',
+    'reading-scope',
+  ] as const)('rechecks pending image-only submissions after %s', async (action) => {
+    const data = session()
+    data.input.running = false
+    data.input.value = ''
+    data.input.reading = action === 'reading-scope'
+    if (data.input.reading) data.input.imageContext = () => 'all'
+    const scope = 'local:paste'
+    const image = (id: string): AgentImageAttachment => ({
+      id,
+      name: id + '.png',
+      size: 3,
+      mediaType: 'image/png',
+      data: 'AQID',
+    })
+    let items = action === 'remove' ? [image('old')] : []
+    const get = () => items
+    const add = (next: AgentImageAttachment[]) => {
+      items = [...items, ...next]
+    }
+    function View({ target }: { target: string }) {
+      return (
+        <ProjectConversation
+          session={{
+            ...data,
+            timelineKey: target,
+            input: {
+              ...data.input,
+              images: { scope: target, items, getImages: get, accept: add, onRemove: vi.fn() },
+            },
+          }}
+        />
+      )
+    }
+    const render = (target = scope) => React.act(async () => root.render(<View target={target} />))
+    const enter = () =>
+      React.act(async () => {
+        host
+          .querySelector('textarea')!
+          .dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+          )
       })
-      let items = action === 'remove' ? [image('old')] : []
-      const get = () => items
-      const add = (next: AgentImageAttachment[]) => {
-        items = [...items, ...next]
-      }
-      function View({ target }: { target: string }) {
-        return (
-          <ProjectConversation
-            session={{
-              ...data,
-              timelineKey: target,
-              input: {
-                ...data.input,
-                images: { scope: target, items, getImages: get, accept: add, onRemove: vi.fn() },
-              },
-            }}
-          />
-        )
-      }
-      const render = (target = scope) =>
-        React.act(async () => root.render(<View target={target} />))
-      const enter = () =>
-        React.act(async () => {
-          host
-            .querySelector('textarea')!
-            .dispatchEvent(
-              new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
-            )
+    await render()
+    let finish!: () => void
+    let done!: Promise<number>
+    await React.act(async () => {
+      done = startImageImport(scope, [], get, add, async () => {
+        await new Promise<void>((resolve) => {
+          finish = resolve
         })
-      await render()
-      let finish!: () => void
-      let done!: Promise<number>
+        return action === 'error'
+          ? { attachments: [], errors: ['broken.png'] }
+          : { attachments: [image('one')], errors: [] }
+      })
+    })
+    await enter()
+    await enter()
+    expect(host.textContent).toContain('将自动发送')
+    expect(data.input.onSubmit).not.toHaveBeenCalled()
+    if (action === 'edit') data.input.value = 'later'
+    if (action === 'reading-scope') data.input.imageContext = () => 'project:example'
+    if (action === 'offline') data.input.available = false
+    if (action === 'remove') items = []
+    if (action === 'add')
       await React.act(async () => {
-        done = startImageImport(scope, [], get, add, async () => {
-          await new Promise<void>((resolve) => {
-            finish = resolve
-          })
-          return action === 'error'
-            ? { attachments: [], errors: ['broken.png'] }
-            : { attachments: [image('one')], errors: [] }
-        })
+        void startImageImport(scope, [], get, add, async () => ({
+          attachments: [image('two')],
+          errors: [],
+        }))
       })
-      await enter()
-      await enter()
-      expect(host.textContent).toContain('将自动发送')
-      expect(data.input.onSubmit).not.toHaveBeenCalled()
-      if (action === 'edit') data.input.value = 'later'
-      if (action === 'offline') data.input.available = false
-      if (action === 'remove') items = []
-      if (action === 'add')
-        await React.act(async () => {
-          void startImageImport(scope, [], get, add, async () => ({
-            attachments: [image('two')],
-            errors: [],
-          }))
-        })
-      if (action === 'cancel')
-        await React.act(async () =>
-          host.querySelector<HTMLButtonElement>('.agent-image-preparation button')!.click(),
-        )
-      await render(action === 'switch' ? 'local:other' : scope)
-      await React.act(async () => {
-        finish()
-        await done
-      })
+    if (action === 'cancel')
+      await React.act(async () =>
+        host.querySelector<HTMLButtonElement>('.agent-image-preparation button')!.click(),
+      )
+    await render(action === 'switch' ? 'local:other' : scope)
+    await React.act(async () => {
+      finish()
+      await done
+    })
+    await render()
+    expect(data.input.onSubmit).toHaveBeenCalledTimes(action === 'send' ? 1 : 0)
+    if (action === 'error') {
+      expect(host.textContent).toContain('知道了')
+      await render('local:other')
       await render()
-      expect(data.input.onSubmit).toHaveBeenCalledTimes(action === 'send' ? 1 : 0)
-      if (action === 'error') {
-        expect(host.textContent).toContain('知道了')
-        await render('local:other')
-        await render()
-        expect(host.textContent).toContain('broken.png')
-        expect(host.querySelector<HTMLButtonElement>('[data-agent-action=send]')!.disabled).toBe(
-          true,
-        )
-      }
-      await React.act(async () => cancelImageImport(scope))
-    },
-  )
+      expect(host.textContent).toContain('broken.png')
+      expect(host.querySelector<HTMLButtonElement>('[data-agent-action=send]')!.disabled).toBe(true)
+    }
+    await React.act(async () => cancelImageImport(scope))
+  })
   it.each(['local', 'remote'] as const)(
     'restores only the same %s request after a history-only snapshot without input',
     async (runtime) => {
@@ -676,11 +682,13 @@ describe('mounted project conversation', () => {
       expect(submit.mock.calls).toEqual([[answer], [answer]])
     },
   )
-  it.each(['local', 'remote'] as const)(
-    'uses identical IME, history, input, drop and queue behavior for %s',
+  it.each(['local', 'remote', 'reading'] as const)(
+    'uses identical IME, history, paste, picker and drop behavior for %s',
     async (runtime) => {
       const data = session()
-      data.runtime = runtime
+      data.runtime = runtime === 'reading' ? 'local' : runtime
+      data.input.reading = runtime === 'reading'
+      data.input.running = !data.input.reading
       const importer = vi.spyOn(attachments, 'importAgentImageFiles').mockResolvedValue({
         attachments: [],
         errors: [],

@@ -48,6 +48,18 @@ describe('image draft recovery on asynchronous Runtime failure', () => {
     expect(current().activeImageDraft).toBeUndefined()
   })
 
+  it('recovers the original question without appending the previous scope to a retry', () => {
+    const store = useAgentStore.getState()
+    const id = store.activeConversationId
+    store.addUserMessage('查图\n\n〔资料 · 示例〕', id, transientMessageResources([], [image]))
+    const runId = store.beginRun(id, undefined, undefined, '查图')
+    store.cancelStreaming(id, 'error', runId)
+    expect(useAgentStore.getState().conversations[id]).toMatchObject({
+      input: '查图',
+      pendingImages: [image],
+    })
+  })
+
   it('keeps the previous run separate even before a new paste has decoded', async () => {
     const { id, runId, current } = sent()
     const store = useAgentStore.getState()

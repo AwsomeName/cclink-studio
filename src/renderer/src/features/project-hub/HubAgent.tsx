@@ -110,7 +110,7 @@ function ReadingPanel({
     </div>
   )
   return (
-    <ReadingContext.Provider value={{ ...reading, source, conversationId: id }}>
+    <ReadingContext.Provider value={{ ...reading, scope, source, conversationId: id }}>
       {children(header)}
     </ReadingContext.Provider>
   )

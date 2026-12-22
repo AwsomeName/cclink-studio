@@ -1715,6 +1715,7 @@ export async function bootstrapMainProcessServices(
   await runtime.mcpClientMgr.loadFromConfig()
 
   registerAgentIpc({
+    getHubWorkspacePath: () => runtime.workspaceStateService?.getFixedSpaces().hub?.workspacePath,
     messageImageRoot: join(app.getPath('userData'), 'agent-message-images'),
     trustedRendererGuard: runtime.trustedRendererGuard,
     getAgentBridge: () => runtime.agentBridge,

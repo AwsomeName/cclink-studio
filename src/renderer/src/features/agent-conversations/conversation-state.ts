@@ -136,6 +136,7 @@ export interface AgentConversationState {
   activeImageDraft?: PendingMessageResources & {
     runId: string
     messageId: string
+    text?: string
     contextKey: string
     queueOrigin?: Pick<QueuedAgentMessage, 'id' | 'createdAt' | 'content' | 'afterCancellation'>
   }

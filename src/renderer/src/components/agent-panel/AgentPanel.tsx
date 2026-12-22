@@ -56,7 +56,11 @@ import { useStudioPermission } from '../../features/agent-composer/use-studio-pe
 import type { BrowserActionLog, BrowserTaskRun } from '@shared/ipc/browser'
 import type { AgentCapabilityStatus } from '@shared/agent-protocol'
 import type { AgentRoleSummary, AgentSkillRef } from '@shared/agent-role'
-import { DEFAULT_AGENT_RUNTIME_BINDING, supportsManualCompaction } from '@shared/agent-runtime'
+import {
+  DEFAULT_AGENT_RUNTIME_BINDING,
+  supportsAgentImages,
+  supportsManualCompaction,
+} from '@shared/agent-runtime'
 import { followUpUnavailableReason } from '../../features/agent-conversations/follow-up-actions'
 import { isAgentConfirmationVisible } from '../../utils/workspace-resource-visibility'
 import {
@@ -515,9 +519,9 @@ export function LocalAgentPanelController({
   const handleInputChange = useCallback(
     (text: string) => {
       setInput(text, activeConversationId)
-      updateMentionQueryFromInput(text)
+      if (!reading) updateMentionQueryFromInput(text)
     },
-    [activeConversationId, setInput, updateMentionQueryFromInput],
+    [activeConversationId, reading, setInput, updateMentionQueryFromInput],
   )
   const handleMountResource = useCallback(
     (resource: AgentResourceCandidate) => {
@@ -934,11 +938,12 @@ export function LocalAgentPanelController({
   const activeRole = roles.find(
     (role) => role.roleId === activeRoleRef?.roleId && role.version === activeRoleRef.version,
   )
-  const imageUnavailableReason =
-    activeConversation?.runtimeBinding?.kind === 'acp' &&
-    activeConversation.runtimeBinding.implementationId !== 'opencode'
-      ? '当前 ACP 运行时暂不支持图片，请新建 Claude Code 或 Codex 会话'
-      : undefined
+  const imageUnavailableReason = !supportsAgentImages(
+    activeConversation?.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
+    !!reading,
+  )
+    ? '当前运行时不支持图片，请使用 Claude Code 或 Codex 会话'
+    : undefined
   const savedQueries = useMemo(
     () => Object.values(savedQueriesBySourceId).flat(),
     [savedQueriesBySourceId],
@@ -1320,30 +1325,33 @@ export function LocalAgentPanelController({
               mountedResources.map((item) => item.id),
               activeConversation.handoff?.remote?.active,
               activeTabId,
+              reading,
             ]),
-          followUp: {
-            target: {
-              kind: 'thread',
-              conversationId: activeConversationId,
-              activeRunId: activeConversation.activeRunId,
-              workspaceKey: workspaceRefKey(
-                activeConversation.runtime.workspaceRef ?? activeWorkspaceRef,
-              ),
-            },
-            unavailable: (action) => followUpUnavailableReason(activeConversation, action),
-            onError: (message) => showToast(message, 'error'),
-            steerSupported: Boolean(
-              activeConversation.supplementSupported || activeConversation.supplementViaRestart,
-            ),
-            restart: activeConversation.supplementViaRestart ? 'required' : undefined,
-          },
+          followUp: reading
+            ? undefined
+            : {
+                target: {
+                  kind: 'thread',
+                  conversationId: activeConversationId,
+                  activeRunId: activeConversation.activeRunId,
+                  workspaceKey: workspaceRefKey(
+                    activeConversation.runtime.workspaceRef ?? activeWorkspaceRef,
+                  ),
+                },
+                unavailable: (action) => followUpUnavailableReason(activeConversation, action),
+                onError: (message) => showToast(message, 'error'),
+                steerSupported: Boolean(
+                  activeConversation.supplementSupported || activeConversation.supplementViaRestart,
+                ),
+                restart: activeConversation.supplementViaRestart ? 'required' : undefined,
+              },
           queue: localMessageQueueModel(activeConversation, runController, (error) =>
             showToast(error, 'error'),
           ),
           textareaRef: inputRef,
           value: input,
           onChange: handleInputChange,
-          onSubmit: handleSubmit,
+          onSubmit: reading ? handleSend : handleSubmit,
           onStop: handleAbort,
           available: Boolean(activeRole && (!reading || reading.materials)),
           hasContent: Boolean(
@@ -1359,7 +1367,7 @@ export function LocalAgentPanelController({
               : { state: 'hidden' },
           enhancements: {
             resourceCandidates: {
-              open: resourceQuery !== null,
+              open: !reading && resourceQuery !== null,
               items: resourceCandidates,
               selectedIndex: mentionSelectedIndex,
               onActiveIndexChange: setMentionSelectedIndex,
@@ -1368,7 +1376,7 @@ export function LocalAgentPanelController({
                 setPicker((current) => (current?.kind === 'resource' ? null : current)),
             },
             skillCandidates: {
-              open: skillQuery !== null,
+              open: !reading && skillQuery !== null,
               items: skillCandidates,
               selectedIndex: mentionSelectedIndex,
               onActiveIndexChange: setMentionSelectedIndex,
@@ -1415,6 +1423,7 @@ export function LocalAgentPanelController({
             roles,
             onRoleChange: (role) => void handleRoleChange(role),
             ...permission,
+            readOnly: Boolean(reading),
             activePermissionMode:
               activeConversation.runPermission?.runId === activeConversation.activeRunId
                 ? activeConversation.runPermission?.mode
@@ -1425,14 +1434,18 @@ export function LocalAgentPanelController({
             contextCompaction,
             canCompact: canCompactConversation,
             onCompactContext: handleCompactContext,
-            onOpenResourceMenu: () => {
-              setPicker(RESOURCE_BUTTON_PICKER)
-              setMentionSelectedIndex(0)
-            },
-            onOpenSkillMenu: () => {
-              setPicker({ kind: 'skill', query: '', includeCommands: slashAtStart })
-              setMentionSelectedIndex(0)
-            },
+            onOpenResourceMenu: reading
+              ? undefined
+              : () => {
+                  setPicker(RESOURCE_BUTTON_PICKER)
+                  setMentionSelectedIndex(0)
+                },
+            onOpenSkillMenu: reading
+              ? undefined
+              : () => {
+                  setPicker({ kind: 'skill', query: '', includeCommands: slashAtStart })
+                  setMentionSelectedIndex(0)
+                },
             menuRequest: toolbarMenuRequest,
           },
         },

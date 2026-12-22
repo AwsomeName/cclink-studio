@@ -107,7 +107,6 @@ export interface ProjectSession extends Pick<
 
 function imageRestriction(input: InputFacts) {
   if (input.disabled) return '当前会话暂不可编辑'
-  if (input.reading) return '研发问答只接受文字'
   if (input.reply) return '当前问题只接收文字回复'
   return input.images?.unavailableReason
 }
@@ -155,7 +154,9 @@ export function composerPresentation(
       : reading
         ? running
           ? '本轮结束后可继续提问'
-          : '根据所选资料提问，仅发送文字…'
+          : images && !imageRestriction(input)
+            ? '根据所选资料提问，或粘贴图片…'
+            : '根据所选资料提问…'
         : enqueue
           ? ['Enter 加入队列', shortcut && shortcut + ' 改变方向', 'Shift+Enter 换行']
               .filter(Boolean)
@@ -208,6 +209,7 @@ function queuePresentation(
       hasTransientResources: input.enhancements?.mountedResources?.items.some(isTransientMount),
     })
   const resumeDisabledReason =
+    (input.reading ? '研发问答请移回输入框，核对资料后发送' : undefined) ||
     input.unavailable ||
     (input.stopping
       ? '正在等待停止确认'
@@ -400,7 +402,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
           images: { items: images.items, onRemove: images.onRemove, preparation },
         }
       : input.enhancements,
-    followUps: input.running ? followUpActions(followUp) : undefined,
+    followUps: input.running && !input.reading ? followUpActions(followUp) : undefined,
     onKeyDownBeforeSubmit: history,
     onPaste: (event) => {
       const files = Array.from(event.clipboardData.files).filter((file) =>
@@ -424,6 +426,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
         event.preventDefault()
         const attach = async () => {
           if (fileFormat(path) !== 'image') {
+            if (input.reading) throw Error('研发问答仅支持拖入图片')
             if (!input.localAttachmentConversationId)
               throw Error('此会话仅支持拖入图片，请通过附件入口上传其他文件')
             return attachLocalEntry(path, input.localAttachmentConversationId)

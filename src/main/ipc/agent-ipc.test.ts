@@ -284,6 +284,51 @@ describe('registerAgentIpc', () => {
     expect(deps.agentBridge.sendMessage).toHaveBeenCalledTimes(1)
   })
 
+  it('accepts native images only for tool-free reading in the verified hub, never other text turns', async () => {
+    const deps = createDeps()
+    const issueMachineAccess = vi.fn()
+    let hub = '/tmp/project'
+    registerAgentIpc({ ...deps, issueMachineAccess, getHubWorkspacePath: () => hub } as never)
+    const input = {
+      message: '分析截图',
+      inputMode: 'project-reading',
+      toolAccess: 'none',
+      workspaceRef: { kind: 'local', path: hub },
+      runtimeBinding: { kind: 'codex' },
+      images: [{ id: 'image-1', name: 'image.png', mediaType: 'image/png', data: 'AQID', size: 3 }],
+    }
+    const send = (patch: object) =>
+      mockIpcMain.handlers.get('agent:sendMessage')!({ sender: 'trusted' }, 'hub-session', {
+        ...input,
+        ...patch,
+      })
+    for (const kind of ['codex', 'claude-code', 'claude-local']) {
+      await expect(send({ runtimeBinding: { kind } })).resolves.toMatchObject({ success: true })
+      expect(deps.agentBridge.sendMessage).toHaveBeenLastCalledWith(
+        input.message,
+        'hub-session',
+        expect.objectContaining({
+          images: input.images,
+          allowedTools: [],
+          disableBuiltinTools: true,
+        }),
+      )
+    }
+    for (const patch of [
+      { inputMode: undefined },
+      { toolAccess: undefined },
+      { workspaceRef: { kind: 'global' } },
+      { runtimeBinding: { kind: 'acp', implementationId: 'agy' } },
+      { runtimeBinding: { kind: 'acp', implementationId: 'opencode' } },
+      { skills: [{ skillId: 'example', version: 1 }] },
+    ])
+      await expect(send(patch)).resolves.toMatchObject({ success: false })
+    hub = '/tmp/different'
+    await expect(send({})).resolves.toMatchObject({ success: false })
+    expect(deps.agentBridge.sendMessage).toHaveBeenCalledTimes(3)
+    expect(issueMachineAccess).not.toHaveBeenCalled()
+  })
+
   it('rejects a renderer workspace that is not the main-process current workspace', async () => {
     const deps = createDeps()
     registerAgentIpc(deps as never)

@@ -1,4 +1,4 @@
-// Exercise both real session lists without contacting a remote repository or sending a message.
+// Offline by default. --real-images uses the installed Codex login with synthetic data only.
 import assert from 'node:assert/strict'
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6,12 +6,16 @@ import { join } from 'node:path'
 import { firstUse, makeHome } from './diary-acceptance-lib.mjs'
 
 process.env.DIARY_BUILD ??= 'out'
+const realImages = process.argv.includes('--real-images')
 const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-hub-sessions-')))
 console.log('Isolated profile:', root)
 let session
 try {
   session = await makeHome(root, 'test', { browserAutomationMode: 'legacy-cdp' })
-  const env = { HOME: session.home, GH_CONFIG_DIR: join(session.home, 'empty-gh') }
+  const env = {
+    ...(realImages ? {} : { HOME: session.home }),
+    GH_CONFIG_DIR: join(session.home, 'empty-gh'),
+  }
   const source = join(root, 'hub')
   await mkdir(join(source, 'projects'), { recursive: true })
   await mkdir(join(source, 'changes'))
@@ -28,6 +32,93 @@ try {
   const dock = () => page.locator('.project-sessions-dock')
   const rows = () => dock().locator('.dock-session-open')
   const composer = () => page.locator('textarea[aria-label="对话消息"]:visible')
+  const thumbnails = () => page.locator('.agent-image-attachment:visible')
+  async function checkImages(reading) {
+    const input = composer()
+    const panel = page.locator('[data-agent-landmark="composer"]:visible')
+    if (reading) {
+      assert.match(await input.getAttribute('placeholder'), /粘贴图片/)
+      assert.match(await panel.innerText(), /只读问答/)
+      assert.doesNotMatch(await panel.innerText(), /挂载文件|完全访问/)
+    }
+    // Generate an image in memory. Do not read or replace the user's clipboard.
+    const code = String(Math.floor(Math.random() * 900000) + 100000)
+    const png = await page.evaluate((code) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 480
+      canvas.height = 180
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, 480, 180)
+      ctx.fillStyle = '#000'
+      ctx.font = 'bold 80px monospace'
+      ctx.fillText(code, 80, 115)
+      return canvas.toDataURL()
+    }, code)
+    for (const type of ['paste', 'drop']) {
+      await input.evaluate(
+        (el, { type, png }) => {
+          const data = new DataTransfer()
+          data.items.add(
+            new File(
+              [Uint8Array.from(atob(png.split(',')[1]), (char) => char.charCodeAt(0))],
+              type + '.png',
+              { type: 'image/png' },
+            ),
+          )
+          el.dispatchEvent(
+            type === 'paste'
+              ? new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true })
+              : new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }),
+          )
+        },
+        { type, png },
+      )
+      await thumbnails()
+        .nth(type === 'paste' ? 0 : 1)
+        .waitFor()
+    }
+    await panel.locator('input[type=file][accept*="image/png"]').setInputFiles({
+      name: 'pick.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(png.split(',')[1], 'base64'),
+    })
+    await thumbnails().nth(2).waitFor()
+    await thumbnails().first().locator('img').click()
+    await page.getByRole('button', { name: '关闭图片预览' }).click()
+    while ((await thumbnails().count()) > 1)
+      await thumbnails().last().locator('.agent-image-remove').click()
+    await panel.locator('[data-agent-action="send"]:enabled').waitFor()
+    if (reading && realImages) {
+      await page.evaluate(() => {
+        window.imageTest = { text: '', errors: [], done: false }
+        const api = window.cclinkStudio.agent
+        api.onStreamEvent(({ event }) => {
+          if (event?.type === 'text-delta') window.imageTest.text += event.text
+        })
+        api.onError((e) => window.imageTest.errors.push(e.message))
+        api.onComplete(() => {
+          window.imageTest.done = true
+        })
+      })
+      await input.fill('请读出截图上的六位数字，并给出本轮资料里登记的项目 ID。')
+      await input.press('Enter')
+      await page.waitForFunction(
+        () => window.imageTest.done || window.imageTest.errors.length,
+        null,
+        { timeout: 120000 },
+      )
+      const result = await page.evaluate(() => window.imageTest)
+      assert.deepEqual(result.errors, [])
+      assert.ok(result.text.includes(code) && result.text.includes('sample'), result.text)
+      console.log('PASS: Codex identified both image-only digits and the referenced project ID')
+    } else await thumbnails().first().locator('.agent-image-remove').click()
+    assert.equal(await thumbnails().count(), 0)
+    console.log(
+      'PASS: paste, drop, pick, preview, remove and image-only send availability',
+      reading ? 'hub' : 'local',
+    )
+  }
   async function expand() {
     const heading = dock().locator('.dock-heading')
     await heading.waitFor()
@@ -47,6 +138,7 @@ try {
     )
   }
   await page.locator('.app-topbar-new').click()
+  await checkImages(false)
   await composer().fill('个人草稿')
   await expand()
   const personal = await ids(rows())
@@ -100,6 +192,7 @@ try {
   await page.locator('.hub-context').getByRole('button', { name: '收起', exact: true }).click()
   await tools.getByRole('button', { name: '首页' }).click()
   assert.equal(await page.getByText('允许自动模式访问全机？').count(), 0)
+  await checkImages(true)
   await composer().fill('研发草稿')
   await dock().getByRole('button', { name: '新建项目会话', exact: true }).click()
   await expectDraft('')
@@ -148,6 +241,7 @@ try {
   assert.deepEqual(await ids(rows()), research)
   await rows().filter({ hasText: '研发总览' }).click()
   await expectDraft('研发草稿')
+  if (realImages) await page.getByRole('button', { name: /预览消息图片 paste.png/ }).waitFor()
   console.log('PASS: same thread IDs and research draft after restart')
 
   await page.locator('.app-topbar-conversation-list').click()

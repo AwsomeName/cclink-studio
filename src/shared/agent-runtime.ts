@@ -19,6 +19,10 @@ export function isOpenCode(
 ): binding is typeof OPEN_CODE_BINDING & { selection?: ModelSelection } {
   return binding?.kind === 'acp' && binding.implementationId === 'opencode'
 }
+export function supportsAgentImages(binding: AgentRuntimeBinding, toolsDisabled = false) {
+  return binding.kind !== 'acp' || (!toolsDisabled && isOpenCode(binding))
+}
+
 export const DEFAULT_AGENT_RUNTIME_BINDING: AgentRuntimeBinding = { kind: 'claude-code' }
 /** Default for new local chats and the preferred engine of automatic tasks. Legacy data remains Claude. */
 export const NEW_LOCAL_AGENT_RUNTIME_BINDING: AgentRuntimeBinding = { kind: 'codex' }

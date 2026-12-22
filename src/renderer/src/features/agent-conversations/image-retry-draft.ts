@@ -95,6 +95,7 @@ export function recoverFailedImageDraft(
     }
   }
   const content =
+    retry.text ??
     message.rawText ??
     message.content
       .filter((block) => block.type === 'text')

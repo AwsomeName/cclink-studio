@@ -404,8 +404,16 @@ describe('conversation-run-controller', () => {
   })
 
   it('attaches reading references only on the explicit text turn and leaves them out of the user transcript', async () => {
-    const { controller, store, agentApi } = createHarness(createConversation())
-    const reference = { materials: '{"source":"registry.json"}', label: '示例产品' }
+    const { controller, store, agentApi } = createHarness(
+      createConversation({ hubSource: 'example/hub' }),
+    )
+    const reference = {
+      scope: 'all',
+      source: 'example/hub',
+      conversationId: 'agent-1',
+      materials: '{"source":"registry.json"}',
+      label: '示例产品',
+    }
     await expect(controller.send('查阅资料', reference)).resolves.toMatchObject({
       status: 'accepted',
     })
@@ -419,6 +427,74 @@ describe('conversation-run-controller', () => {
     expect(store.setInput).toHaveBeenCalledWith('', 'agent-1')
     expect(store.addUserMessage.mock.calls[0][0]).toBe('查阅资料\n\n〔资料 · 示例产品〕')
     expect(store.enqueueMessage).not.toHaveBeenCalled()
+  })
+
+  const reference = {
+    scope: 'all',
+    source: 'example/hub',
+    conversationId: 'agent-1',
+    materials: '{"record":"sample"}',
+    label: '示例',
+  }
+  const screenshot = {
+    id: 'image-1',
+    name: 'sample.png',
+    mediaType: 'image/png' as const,
+    data: 'AQID',
+    size: 3,
+  }
+  it.each(['', '核对截图'])(
+    'sends reading images with the shared message assets and scope for "%s"',
+    async (text) => {
+      const { controller, store, agentApi } = createHarness(
+        createConversation({ hubSource: reference.source, pendingImages: [screenshot] }),
+      )
+      await expect(controller.send(text, reference)).resolves.toMatchObject({ status: 'accepted' })
+      expect(agentApi.saveMessageImages).toHaveBeenCalledWith('agent-1', [screenshot])
+      expect(store.clearTransientResources).toHaveBeenCalledWith('agent-1', [screenshot.id])
+      expect(store.addUserMessage).toHaveBeenCalledWith(
+        (text || '请查看我发送的图片。') + '\n\n〔资料 · 示例〕',
+        'agent-1',
+        [expect.objectContaining({ kind: 'image' })],
+      )
+      expect(agentApi.sendMessage).toHaveBeenCalledWith(
+        'agent-1',
+        expect.objectContaining({
+          message: expect.stringContaining(reference.materials),
+          toolAccess: 'none',
+          inputMode: 'project-reading',
+          images: [screenshot],
+        }),
+      )
+      expect(store.enqueueMessage).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps images in place for stale or missing references, unsupported runtimes, file mounts and text-only research', async () => {
+    const { controller, store, agentApi } = createHarness(
+      createConversation({ pendingImages: [screenshot] }),
+    )
+    await expect(controller.send('调研', 'text-only-now')).resolves.toMatchObject({
+      status: 'failed',
+    })
+    const current = store.conversations['agent-1']
+    current.hubSource = reference.source
+    for (const scope of [
+      undefined,
+      { ...reference, source: 'other' },
+      { ...reference, conversationId: 'other' },
+    ])
+      await expect(controller.send('问', scope)).resolves.toMatchObject({ status: 'failed' })
+    current.runtimeBinding = { kind: 'acp', implementationId: 'agy' }
+    await expect(controller.send('问', reference)).resolves.toMatchObject({ status: 'failed' })
+    current.runtimeBinding = { kind: 'codex' }
+    current.mountedResources = [
+      { id: 'file', kind: 'file', label: 'example', ref: { type: 'file', path: '/example' } },
+    ]
+    await expect(controller.send('问', reference)).resolves.toMatchObject({ status: 'failed' })
+    expect(store.clearTransientResources).not.toHaveBeenCalled()
+    expect(agentApi.sendMessage).not.toHaveBeenCalled()
+    expect(agentApi.saveMessageImages).not.toHaveBeenCalled()
   })
 
   it('refuses a text-only dispatch during running work instead of queuing a detached job', async () => {

@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; img-src blob: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+  />
+  <title>项目管理 · 看图提问</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #111315;
+      color: #e2e6ec;
+      font:
+        14px/1.6 system-ui,
+        sans-serif;
+      color-scheme: dark;
+    }
+    main {
+      width: min(720px, 100%);
+      margin: auto;
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      padding: 16px;
+      gap: 12px;
+    }
+    header,
+    nav,
+    footer,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header,
+    footer {
+      font-size: 13px;
+      color: #a6b0ba;
+    }
+    button,
+    select,
+    textarea {
+      font: inherit;
+      color: inherit;
+      border: 0;
+    }
+    button,
+    select {
+      cursor: pointer;
+      padding: 6px 10px;
+      background: #2a3036;
+      border-radius: 5px;
+    }
+    button:hover:enabled,
+    select:hover {
+      background: #39434d;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    .push {
+      margin-left: auto;
+    }
+    article {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+      background: #191d21;
+      border: 1px solid #33393e;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    nav,
+    .row {
+      padding: 12px 16px;
+      border-bottom: 1px solid #30363c;
+    }
+    nav select {
+      flex: 1;
+      min-width: 110px;
+    }
+    #refs {
+      padding: 12px 18px;
+      color: #bec9d4;
+      background: #222931;
+    }
+    b {
+      border-left: 4px solid #5eadff;
+      padding-left: 9px;
+    }
+    small {
+      color: #9daab5;
+      font-size: 12px;
+    }
+    #log {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    #empty {
+      text-align: center;
+      margin: auto;
+      color: #a9b3be;
+      padding: 12px;
+    }
+    h2 {
+      color: #e3eaf1;
+      font-size: 19px;
+      margin: 0;
+    }
+    #sample {
+      margin-top: 16px;
+      color: #85c7ff;
+      background: #203448;
+    }
+    section {
+      margin: 0 12px 12px;
+      background: #23282e;
+      border: 1px solid #444e58;
+      border-radius: 10px;
+      padding: 12px;
+    }
+    section:focus-within,
+    section.over {
+      border-color: #88caff;
+    }
+    section.over {
+      background: #1b354d;
+    }
+    textarea {
+      display: block;
+      width: 100%;
+      resize: none;
+      background: transparent;
+      outline: none;
+      min-height: 76px;
+      padding: 2px 0 8px;
+      font-size: 15px;
+    }
+    textarea::placeholder {
+      color: #a1adb8;
+    }
+    .pics {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pics:not(:empty) {
+      padding: 6px 0 12px;
+    }
+    figure {
+      position: relative;
+      margin: 0;
+    }
+    figure button {
+      padding: 0;
+      display: block;
+    }
+    figure img {
+      display: block;
+      object-fit: cover;
+      width: 84px;
+      height: 64px;
+      border: 1px solid #515e6c;
+      border-radius: 6px;
+    }
+    .remove {
+      position: absolute;
+      top: -6px;
+      right: -6px;
+      width: 21px;
+      height: 21px;
+      background: #10151b;
+      border: 1px solid #626a74;
+      line-height: 18px;
+      border-radius: 50%;
+    }
+    #send {
+      background: #1678c5;
+      color: white;
+    }
+    #send:hover:enabled {
+      background: #2689db;
+    }
+    #attach {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    #warning {
+      color: #ffbd73;
+      font-size: 13px;
+    }
+    #warning:not(:empty) {
+      margin-bottom: 8px;
+    }
+    .message {
+      margin-left: auto;
+      padding: 12px 16px;
+      max-width: 95%;
+      background: #203449;
+      border-radius: 10px;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+    .message small {
+      display: block;
+      margin-top: 6px;
+      color: #a4c7e6;
+    }
+    dialog {
+      border: 1px solid #475261;
+      border-radius: 10px;
+      background: #191d21;
+    }
+    dialog::backdrop {
+      background: #000b;
+    }
+    dialog img {
+      max-width: 85vw;
+      max-height: 72vh;
+      display: block;
+      margin: 12px auto;
+    }
+    @media (max-height: 570px) {
+      main {
+        min-height: 560px;
+      }
+    }
+    @media (max-width: 500px) {
+      main {
+        padding: 6px;
+        gap: 6px;
+      }
+      nav,
+      .row {
+        padding: 8px;
+      }
+      #empty {
+        padding: 0;
+      }
+      section {
+        margin: 6px;
+        padding: 8px;
+      }
+      figure img {
+        width: 58px;
+        height: 47px;
+      }
+      footer {
+        gap: 6px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      项目管理 / Agent 对话 · 交互原型
+      <label class="push"><input id="limited" type="checkbox" /> 模拟不支持图片</label>
+      <button id="clear">重置</button>
+    </header>
+    <article>
+      <nav>
+        <select id="scope" aria-label="资料范围">
+          <option>跟随页面 · 全公司研发</option>
+          <option>当前项目 · 桌面端</option></select
+        ><button id="preview" aria-expanded="false">引用预览</button>
+      </nav>
+      <div hidden id="refs"></div>
+      <div class="row"><b>研发总览 · 示例项目</b><small class="push">只读问答</small></div>
+      <div id="log" role="log">
+        <div id="empty">
+          <h2>结合研发资料看截图</h2>
+          <div>粘贴或拖入图片，提问时会带上所选资料。</div>
+          <button id="sample">试用示例截图</button>
+        </div>
+      </div>
+      <section id="composer">
+        <div id="pics" class="pics"></div>
+        <textarea
+          id="question"
+          autofocus
+          placeholder="根据所选资料提问，或粘贴图片…"
+          aria-label="提问"
+        ></textarea>
+        <div id="warning" role="alert"></div>
+        <footer>
+          <input
+            type="file"
+            hidden
+            id="files"
+            multiple
+            accept="image/png,image/jpeg,image/webp,image/gif"
+          />
+          <button id="attach">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+            >
+              <path
+                d="M21 11 11 21a6 6 0 0 1-8-9L14 2a4 4 0 0 1 6 6L9 18a2 2 0 0 1-3-3L16 5"
+              /></svg
+            >图片
+          </button>
+          <span id="count">0 / 5</span>
+          <span class="push" id="model">本机 Codex</span>
+          <button id="send">发送 ↑</button>
+        </footer>
+      </section>
+    </article>
+    <footer>
+      仅在此页演示，不上传图片或调用模型。<span class="push">Enter 发送 · Shift + Enter 换行</span>
+    </footer>
+  </main>
+  <dialog id="zoom">
+    <form method="dialog">
+      <footer><span id="filename"></span><button class="push">关闭</button></footer>
+      <img id="full" alt="图片预览" />
+    </form>
+  </dialog>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const q = $('question'),
+      limit = $('limited'),
+      log = $('log'),
+      scope = $('scope')
+    let draft = [],
+      error = ''
+    function thumb(item, editable) {
+      const fig = document.createElement('figure'),
+        button = document.createElement('button'),
+        img = new Image()
+      img.alt = item.name
+      img.src = item.url
+      button.title = '预览 ' + item.name
+      button.append(img)
+      button.onclick = () => {
+        $('full').src = item.url
+        $('filename').textContent = item.name
+        $('zoom').showModal()
+      }
+      fig.append(button)
+      if (editable) {
+        const remove = document.createElement('button')
+        remove.textContent = '×'
+        remove.className = 'remove'
+        remove.setAttribute('aria-label', '移除 ' + item.name)
+        remove.onclick = () => {
+          draft = draft.filter((x) => x !== item)
+          URL.revokeObjectURL(item.url)
+          error = ''
+          render()
+          q.focus()
+        }
+        fig.append(remove)
+      }
+      return fig
+    }
+    function render() {
+      $('pics').replaceChildren(...draft.map((item) => thumb(item, true)))
+      $('count').textContent = draft.length + ' / 5'
+      $('model').textContent = limit.checked ? '仅文字' : '本机 Codex'
+      $('warning').textContent = limit.checked
+        ? '当前运行时不支持图片。请切换运行时或移除图片。'
+        : error
+      if (error && !limit.checked) {
+        const dismiss = document.createElement('button')
+        dismiss.textContent = '保留当前草稿'
+        dismiss.onclick = () => {
+          error = ''
+          render()
+          q.focus()
+        }
+        $('warning').append(dismiss)
+      }
+      $('attach').disabled = $('sample').disabled = limit.checked || draft.length >= 5
+      $('send').disabled =
+        !!error || (!q.value.trim() && !draft.length) || (limit.checked && draft.length > 0)
+      q.placeholder = limit.checked ? '根据所选资料提问…' : '根据所选资料提问，或粘贴图片…'
+      $('refs').textContent = scope.selectedIndex
+        ? '桌面端周报 · 构建异常仍在排查。'
+        : '研发日报 · 桌面端构建异常，云服务检查通过。'
+    }
+    function add(files) {
+      if (limit.checked) return
+      error = ''
+      for (const file of files) {
+        if (draft.length >= 5) {
+          error = '每次最多发送 5 张。请移除图片或分批发送。'
+          break
+        }
+        if (
+          !file.size ||
+          file.size > 100 * 1024 * 1024 ||
+          !/^image\/(png|jpeg|gif|webp)$/.test(file.type)
+        ) {
+          error = '请添加有效的 PNG、JPEG、GIF 或 WebP 图片，单张不超过 100 MB。'
+          continue
+        }
+        const item = { name: file.name, url: URL.createObjectURL(file) }
+        draft.push(item)
+      }
+      render()
+      q.focus()
+    }
+    $('attach').onclick = () => $('files').click()
+    $('files').onchange = (e) => {
+      add(e.target.files)
+      e.target.value = ''
+    }
+    document.onpaste = (e) => {
+      if (!$('zoom').open && e.clipboardData.files.length) {
+        e.preventDefault()
+        add(e.clipboardData.files)
+      }
+    }
+    document.ondragover = (e) => {
+      e.preventDefault()
+      $('composer').classList.add('over')
+    }
+    document.ondragleave = () => $('composer').classList.remove('over')
+    document.ondrop = (e) => {
+      e.preventDefault()
+      $('composer').classList.remove('over')
+      if (!$('zoom').open) add(e.dataTransfer.files)
+    }
+    $('sample').onclick = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 800
+      canvas.height = 360
+      const c = canvas.getContext('2d')
+      c.fillStyle = '#101820'
+      c.fillRect(0, 0, 800, 360)
+      c.font = 'bold 30px system-ui'
+      c.fillStyle = '#e4efff'
+      c.fillText('桌面端  /  构建记录    #128', 38, 60)
+      c.font = '26px system-ui'
+      ;['✓   依赖安装', '✓   类型检查', '×   构建安装包'].forEach((text, i) => {
+        c.fillStyle = i === 2 ? '#40252d' : '#1c3034'
+        c.fillRect(36, 94 + 80 * i, 728, 68)
+        c.fillStyle = i === 2 ? '#ff9c97' : '#70ddbb'
+        c.fillText(text, 58, 138 + 80 * i)
+        c.fillText(['12 秒', '29 秒', '失败'][i], 620, 138 + 80 * i)
+      })
+      canvas.toBlob((blob) => add([new File([blob], '构建记录.png', { type: 'image/png' })]))
+    }
+    $('preview').onclick = (e) => {
+      $('refs').hidden = !$('refs').hidden
+      e.currentTarget.setAttribute('aria-expanded', String(!$('refs').hidden))
+    }
+    $('clear').onclick = () => location.reload()
+    limit.onchange = () => {
+      error = ''
+      render()
+    }
+    scope.onchange = render
+    q.oninput = () => {
+      render()
+    }
+    q.onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault()
+        $('send').click()
+      }
+    }
+    $('send').onclick = () => {
+      $('empty').hidden = true
+      const msg = document.createElement('div'),
+        pics = document.createElement('div'),
+        meta = document.createElement('small')
+      pics.className = 'pics'
+      pics.append(...draft.map((item) => thumb(item, false)))
+      meta.textContent = '模拟发送 · ' + scope.value + ' · ' + draft.length + ' 张图片'
+      msg.className = 'message'
+      msg.append(pics, q.value.trim() || '请查看我发送的图片。', meta)
+      log.append(msg)
+      log.scrollTop = log.scrollHeight
+      draft = []
+      q.value = ''
+      render()
+      q.focus()
+    }
+    render()
+  </script>
+</html>
