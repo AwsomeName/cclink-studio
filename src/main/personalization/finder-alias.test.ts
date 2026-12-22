@@ -12,7 +12,7 @@ import { existsSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { macFinderAlias } from './finder-alias'
+import { macFinderAlias, type AliasLocation } from './finder-alias'
 
 // 真实调用 macOS 生成替身；不 mock 系统行为。
 describe.runIf(process.platform === 'darwin')('macFinderAlias', () => {
@@ -36,6 +36,53 @@ describe.runIf(process.platform === 'darwin')('macFinderAlias', () => {
     mkdirSync(work)
   })
   afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  it('can find a renamed alias from the record saved before placement', async () => {
+    const path = join(desktop, '刚创建')
+    const renamed = join(desktop, '改名后')
+    const pending: AliasLocation[] = []
+    await macFinderAlias.create({
+      app,
+      iconPath: null,
+      candidates: [path],
+      workDirectory: work,
+      beforePlace: async (location) => {
+        pending.push(location)
+      },
+    })
+    renameSync(path, renamed)
+    writeFileSync(path, '原位置的新文件')
+    expect(await macFinderAlias.find(pending[0])).toBe(renamed)
+    expect(readFileSync(path, 'utf8')).toBe('原位置的新文件')
+  }, 30_000)
+
+  it('stops an update when a different file replaces the located alias', async () => {
+    const path = join(desktop, '更新前')
+    const created = await macFinderAlias.create({
+      app,
+      iconPath: null,
+      candidates: [path],
+      workDirectory: work,
+      beforePlace: async () => undefined,
+    })
+    expect(await macFinderAlias.find(created)).toBe(path)
+    const moved = join(desktop, '用户移走的替身')
+    renameSync(path, moved)
+    writeFileSync(path, '用户文件')
+    const before = attributes(path)
+    await expect(
+      macFinderAlias.update({
+        location: created,
+        app,
+        iconPath: icon,
+        retarget: false,
+        candidates: [join(desktop, '新名字')],
+      }),
+    ).rejects.toThrow()
+    expect(readFileSync(path, 'utf8')).toBe('用户文件')
+    expect(attributes(path)).toBe(before)
+    expect(await macFinderAlias.find(created)).toBe(moved)
+  }, 30_000)
 
   it('does not leave a desktop file if the ownership record cannot be saved', async () => {
     const path = join(desktop, '未记录')

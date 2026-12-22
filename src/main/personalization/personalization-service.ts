@@ -17,6 +17,10 @@ import {
 } from '../../shared/workbench-name'
 
 const MAX_NAME_ATTEMPTS = 50
+const RECORD_UNAVAILABLE =
+  '无法读取本机的桌面替身记录。请检查文件权限或恢复 desktop-alias.json 后重新打开外观设置。'
+
+class AliasRecordError extends Error {}
 
 interface AliasRecord extends AliasLocation {
   /** 已登记目标路径和归属，尚未拿到最终书签。 */
@@ -163,7 +167,6 @@ export class PersonalizationService {
   repairDesktopAlias(): Promise<void> {
     return this.enqueueAlias(async () => {
       if (!this.options.appBundlePath || this.options.aliasUnsupportedReason) return
-      if (!(await this.readRecord())) return
       if ((await this.aliasState()).status === 'outdated') await this.syncAlias()
     })
   }
@@ -208,7 +211,13 @@ export class PersonalizationService {
         reason: aliasUnsupportedReason ?? '当前环境不支持桌面替身',
         status: 'none',
       }
-    const record = await this.readRecord()
+    let record: AliasRecord | null
+    try {
+      record = await this.readRecord()
+    } catch (error) {
+      console.warn('[Personalization] 替身记录不可用:', error)
+      return { supported: false, status: 'none', reason: RECORD_UNAVAILABLE }
+    }
     if (!record) return { supported: true, status: 'none' }
     try {
       const path = await alias.find(record)
@@ -303,7 +312,13 @@ export class PersonalizationService {
   private async readRecord(): Promise<AliasRecord | null> {
     try {
       const value = JSON.parse(await readFile(this.recordPath, 'utf8')) as Partial<AliasRecord>
-      if (typeof value?.id !== 'string' || typeof value.path !== 'string') return null
+      if (
+        typeof value?.id !== 'string' ||
+        !value.id ||
+        typeof value.path !== 'string' ||
+        !value.path
+      )
+        throw new Error('替身记录缺少归属或路径')
       return {
         id: value.id,
         path: value.path,
@@ -312,8 +327,9 @@ export class PersonalizationService {
         appliedName: String(value.appliedName ?? ''),
         appliedIconFile: String(value.appliedIconFile ?? ''),
       }
-    } catch {
-      return null
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw new AliasRecordError(RECORD_UNAVAILABLE, { cause: error })
     }
   }
 
@@ -359,6 +375,7 @@ function candidatePaths(directory: string, name: string): string[] {
 }
 
 function aliasError(error: unknown): string {
+  if (error instanceof AliasRecordError) return RECORD_UNAVAILABLE
   const code = (error as NodeJS.ErrnoException | null)?.code
   if (code === 'EPERM' || code === 'EACCES')
     return '没有桌面文件夹的访问权限。请在「系统设置 → 隐私与安全性 → 文件与文件夹」中允许 Studio 访问桌面，再重试'

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { lstat, rm } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { assertFolderReadable, assertFolderWritable } from '../runtime/protected-folder'
 
@@ -21,6 +21,14 @@ ObjC.import('AppKit')
 const fm = $.NSFileManager.defaultManager
 const fileUrl = (path) => $.NSURL.fileURLWithPath(path)
 const text = (value) => ObjC.unwrap(value)
+function fileNumber(path) {
+  const attrs = fm.attributesOfItemAtPathError(path, $())
+  if (attrs.isNil()) throw new Error('alias missing')
+  return text(attrs.objectForKey($.NSFileSystemFileNumber).stringValue)
+}
+function checkFile(input) {
+  if (fileNumber(input.path) !== input.fileNumber) throw new Error('alias changed')
+}
 function writeAlias(app, path) {
   const data = fileUrl(app).bookmarkDataWithOptionsIncludingResourceValuesForKeysRelativeToURLError(1 << 10, $(), $(), $())
   if (data.isNil()) throw new Error('bookmark failed')
@@ -51,19 +59,28 @@ const commands = {
   build(input) {
     writeAlias(input.app, input.path)
     setIcon(input.path, input.icon)
+    return { reference: reference(input.path) }
+  },
+  retarget(input) {
+    checkFile(input)
+    writeAlias(input.app, input.path)
+    return fileNumber(input.path)
   },
   update(input) {
-    if (input.retarget) writeAlias(input.app, input.path)
+    checkFile(input)
     setIcon(input.path, input.icon)
   },
   place(input) {
+    checkFile(input)
     const path = moveToFree(input.path, input.candidates)
     if (!path) {
       if (input.allowCollision) return null
       throw new Error('no free name')
     }
     $.NSWorkspace.sharedWorkspace.noteFileSystemChanged(path)
-    return { path, reference: reference(path) }
+    // 保留仍指向原件的书签。改用桌面路径新建书签后，同名文件可能干扰改名恢复。
+    const keep = input.reference && commands.locate(input).path === path
+    return { path, reference: keep ? input.reference : reference(path) }
   },
   locate(input) {
     const data = $.NSData.alloc.initWithBase64EncodedStringOptions(input.reference, 0)
@@ -104,10 +121,19 @@ async function assertReadable(directory: string): Promise<void> {
 
 async function ownerOf(path: string): Promise<string | null> {
   try {
-    const { stdout } = await run('/usr/bin/xattr', ['-p', OWNER_ATTRIBUTE, path])
+    const { stdout } = await run('/usr/bin/xattr', ['-sp', OWNER_ATTRIBUTE, path])
     return stdout.trim()
-  } catch {
-    return null
+  } catch (error) {
+    // 只在文件或标记确实不存在时返回空，读取失败时不能据此另建替身。
+    try {
+      await lstat(path)
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw cause
+    }
+    const { stdout } = await run('/usr/bin/xattr', ['-s', path])
+    if (!stdout.split('\n').includes(OWNER_ATTRIBUTE)) return null
+    throw error
   }
 }
 
@@ -122,7 +148,14 @@ async function hasCustomIcon(path: string): Promise<boolean> {
 }
 
 async function claim(path: string, id: string): Promise<void> {
-  await run('/usr/bin/xattr', ['-w', OWNER_ATTRIBUTE, id, path])
+  await run('/usr/bin/xattr', ['-sw', OWNER_ATTRIBUTE, id, path])
+}
+
+/** 核对归属，并让系统脚本在真正写入前复核文件编号，防止路径已被其他文件占用。 */
+async function ownedFileNumber(path: string, id: string): Promise<string> {
+  const file = await lstat(path, { bigint: true })
+  if (!file.isFile() || (await ownerOf(path)) !== id) throw new Error('替身已更换')
+  return String(file.ino)
 }
 
 export interface AliasLocation {
@@ -163,8 +196,13 @@ export const macFinderAlias: FinderAliasAdapter = {
     // 先在数据目录里做完整，再一次移到桌面：失败时桌面上不会留下半成品。
     const draft = join(workDirectory, `alias-${id}`)
     try {
-      await invoke('build', { app, path: draft, icon: iconPath })
+      const { reference } = await invoke<{ reference: string | null }>('build', {
+        app,
+        path: draft,
+        icon: iconPath,
+      })
       await claim(draft, id)
+      const fileNumber = await ownedFileNumber(draft, id)
       for (const path of candidates) {
         try {
           await lstat(path)
@@ -172,10 +210,12 @@ export const macFinderAlias: FinderAliasAdapter = {
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
         }
-        await beforePlace({ id, path, reference: null })
+        await beforePlace({ id, path, reference })
         // 检查后仍可能重名。只有系统明确返回目标被占用时才尝试下一个名字。
         const placed = await invoke<Omit<AliasLocation, 'id'> | null>('place', {
           path: draft,
+          fileNumber,
+          reference,
           candidates: [path],
           allowCollision: true,
         })
@@ -195,6 +235,8 @@ export const macFinderAlias: FinderAliasAdapter = {
       reference: location.reference,
     })
     if (!path || path.includes('/.Trash/') || path.includes('/.Trashes/')) return null
+    // 如果移动前退出，书签仍指向临时文件，不能把它当作已创建的桌面替身。
+    if (basename(path) === `alias-${location.id}`) return null
     return (await ownerOf(path)) === location.id ? path : null
   },
 
@@ -204,18 +246,22 @@ export const macFinderAlias: FinderAliasAdapter = {
 
   async update({ location, app, retarget, iconPath, candidates }) {
     await assertFolderWritable(dirname(location.path))
-    try {
-      await invoke('update', { app, path: location.path, icon: iconPath, retarget })
-    } catch (error) {
-      // 中途失败也要补回归属标记，否则下次会找不到它而重复创建。
-      await claim(location.path, location.id).catch(() => undefined)
-      throw error
+    const { path, id } = location
+    let fileNumber = await ownedFileNumber(path, id)
+    if (retarget) {
+      // 只为刚刚重写成功的书签恢复标记，失败时不接管同名文件。
+      const rewritten = await invoke<string>('retarget', { app, path, fileNumber })
+      const file = await lstat(path, { bigint: true })
+      if (!file.isFile() || String(file.ino) !== rewritten) throw new Error('替身已更换')
+      await claim(path, id)
+      fileNumber = await ownedFileNumber(path, id)
     }
-    // 重写书签可能替换文件并丢掉扩展属性，重新标记归属。
-    await claim(location.path, location.id)
+    await invoke('update', { path, icon: iconPath, fileNumber })
     if (!iconPath && (await hasCustomIcon(location.path))) throw new Error('替身图标没有恢复默认')
     const placed = await invoke<{ path: string; reference: string | null }>('place', {
       path: location.path,
+      fileNumber: await ownedFileNumber(path, id),
+      reference: retarget ? null : location.reference,
       candidates: candidates.length ? candidates : [location.path],
     })
     return { id: location.id, ...placed }

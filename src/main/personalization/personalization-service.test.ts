@@ -392,10 +392,30 @@ describe('PersonalizationService', () => {
     })
   })
 
-  it('ignores a damaged alias record', async () => {
-    await writeFile(join(directory, 'desktop-alias.json'), '{broken')
-    expect((await create().getDesktopAlias()).status).toBe('none')
-    expect(await readFile(join(directory, 'desktop-alias.json'), 'utf8')).toBe('{broken')
+  it('does not overwrite an unreadable record or create a duplicate while saving', async () => {
+    const service = create()
+    const path = join(directory, 'desktop-alias.json')
+    await service.createDesktopAlias()
+    const original = await readFile(path, 'utf8')
+    await writeFile(path, '{broken')
+    const state = await service.getDesktopAlias()
+    expect(state.supported).toBe(false)
+    expect(state.reason).toContain('替身记录')
+    const result = await service.save({
+      name: '开物',
+      icon: { kind: 'keep' },
+      aliasAction: 'create',
+    })
+    expect(result.success).toBe(true)
+    expect(result.warning).toContain('替身记录')
+    expect(settings.workbenchName).toBe('开物')
+    expect((await service.createDesktopAlias()).success).toBe(false)
+    expect(await readFile(path, 'utf8')).toBe('{broken')
+    expect(names()).toEqual([DEFAULT_NAME])
+    await writeFile(path, original)
+    await service.repairDesktopAlias()
+    expect(names()).toEqual(['开物'])
+    expect(desktop.adapter.create).toHaveBeenCalledTimes(1)
   })
 
   it('explains why aliases are unavailable in development', async () => {
