@@ -1,3 +1,4 @@
+import { CloudProposal } from '../../features/cloud-services/CloudProposal'
 import {
   usePromptSuggestion,
   type SuggestionSource,
@@ -478,7 +479,10 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
         ) : (
           <>
             {model.composer.reviewConversationId && (
-              <AiReviews conversationId={model.composer.reviewConversationId} />
+              <>
+                <AiReviews conversationId={model.composer.reviewConversationId} />
+                <CloudProposal conversation={model.composer.reviewConversationId} />
+              </>
             )}
             <ComposerFrame
               key={model.timelineKey}

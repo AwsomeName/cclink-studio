@@ -1,4 +1,4 @@
-import { workspaceDirectoryIdentity } from '../workspace/workspace-output'
+import { captureCloudScope } from './scope'
 import {
   cloudSettingsInput,
   cloudWorkspaceInput,
@@ -47,23 +47,14 @@ export function registerCloudServicesIpc(
     service.settings(input),
   )
   registerTrustedIpcContract(cloudServicesIpcContracts.workspace, guard, (event, root, input) => {
-    const generation = guard.workspaceActivation?.().generation
-    const directory = workspaceDirectoryIdentity(root)
-    if (!directory || generation === undefined || !isProject(root))
-      return { ok: false as const, code: 'workspace', error: '请打开本地项目后再使用云服务' }
-    const current = captureForegroundWorkspace(guard, event)
-    return service.workspace(
-      {
-        root,
-        generation,
-        directory,
-        current: () =>
-          current() && isProject(root) && workspaceDirectoryIdentity(root) === directory,
-        checkOrigin: async () => {
-          await guard.assertWorkspaceOrigin?.(root)
-        },
-      },
-      input,
+    const scope = captureCloudScope(
+      guard,
+      root,
+      isProject,
+      captureForegroundWorkspace(guard, event),
     )
+    if (!scope)
+      return { ok: false as const, code: 'workspace', error: '请打开本地项目后再使用云服务' }
+    return service.workspace(scope, input)
   })
 }

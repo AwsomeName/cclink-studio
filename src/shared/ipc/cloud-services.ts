@@ -52,13 +52,21 @@ export const cloudWorkspaceInput = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('discover'), account }),
   z.strictObject({ action: z.literal('pipeline'), target: draft }),
   z.strictObject({ action: z.literal('bind'), target: draft }),
-  ...(['status', 'unbind', 'review'] as const).map((action) =>
+  z.strictObject({ action: z.literal('review'), id, rollback: id.optional() }),
+  z.strictObject({
+    action: z.literal('proposal'),
+    conversation: z.string().min(1).max(256),
+    run: z.string().min(1).max(256),
+  }),
+  z.strictObject({ action: z.literal('cancel'), ticket: id }),
+  ...(['status', 'unbind', 'usage', 'logs', 'versions'] as const).map((action) =>
     z.strictObject({ action: z.literal(action), id }),
   ),
   z.strictObject({ action: z.literal('deploy'), ticket: id }),
 ])
 export const deploymentSchema = z.strictObject({
   operation: id,
+  rollback: id.optional(),
   sha,
   started: z.number(),
   run: z.number().int().positive().optional(),
@@ -104,7 +112,24 @@ export const observationSchema = z.strictObject({
 })
 export type Observation = z.infer<typeof observationSchema>
 export type CloudItem = CloudBinding & { last?: Observation; history: Deployment[] }
-export type Review = { ticket: string; sha: string; version: string; binding: CloudBinding }
+export type CloudLog = { at: number; level: 'INFO' | 'WARN' | 'ERROR'; text: string }
+export type CloudMetrics = {
+  source: string
+  checked: number
+  logs?: CloudLog[]
+  series?: { time: string; values: number[] }[]
+  labels?: string[]
+}
+export type HistoricalVersion = { version: string; at: string }
+export type Review = {
+  rollback?: string
+  proposedBy?: string
+  proposedRun?: string
+  ticket: string
+  sha: string
+  version: string
+  binding: CloudBinding
+}
 export type CloudSnapshot = {
   accounts: CloudAccount[]
   items: CloudItem[]
@@ -112,6 +137,8 @@ export type CloudSnapshot = {
   warnings?: string[]
   pipeline?: Pipeline
   review?: Review
+  metrics?: CloudMetrics
+  versions?: HistoricalVersion[]
 }
 export type CloudResult =
   | { ok: true; value: CloudSnapshot }

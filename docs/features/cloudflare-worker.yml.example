@@ -8,6 +8,7 @@ on:
       operation: { required: true, type: string }
       sha: { required: true, type: string }
       previous: { required: true, type: string }
+      rollback: { required: false, type: string }
 permissions:
   contents: read
 env:
@@ -38,17 +39,24 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           OPERATION: ${{ inputs.operation }}
           PREVIOUS: ${{ inputs.previous }}
+          ROLLBACK: ${{ inputs.rollback }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$OPERATION" =~ ^[a-f0-9-]{36}$ ]]
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          curl --fail --silent --show-error --max-time 20 \
-            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$WORKER/deployments" |
-            jq -e --arg v "$PREVIOUS" '.success and (.result.deployments[0].versions | length == 1 and .[0].version_id == $v and .[0].percentage == 100)' >/dev/null
-          ./node_modules/.bin/wrangler deploy --env "$STAGE" --name "$WORKER" \
-            --message "CCLink $OPERATION $GITHUB_SHA"
+          endpoint="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$WORKER/deployments"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          live=$(curl --fail --silent --show-error --max-time 20 -H "$auth" "$endpoint")
+          jq -e --arg v "$PREVIOUS" '.success and (.result.deployments[0].versions | length == 1 and .[0].version_id == $v and .[0].percentage == 100)' <<<"$live" >/dev/null
+          if [[ -n "$ROLLBACK" ]]; then
+            [[ "$ROLLBACK" =~ ^[a-f0-9-]{36}$ && "$ROLLBACK" != "$PREVIOUS" ]]
+            jq -e --arg v "$ROLLBACK" 'any(.result.deployments[1:100][]; .versions | length == 1 and .[0].version_id == $v and .[0].percentage == 100)' <<<"$live" >/dev/null
+            payload=$(jq -nc --arg v "$ROLLBACK" --arg m "CCLink $OPERATION $GITHUB_SHA" '{strategy:"percentage",versions:[{version_id:$v,percentage:100}],annotations:{"workers/message":$m}}')
+            curl --fail --silent --show-error --max-time 30 -H "$auth" -H 'Content-Type: application/json' --data "$payload" "$endpoint" | jq -e '.success' >/dev/null
+          else
+            ./node_modules/.bin/wrangler deploy --env "$STAGE" --name "$WORKER" --message "CCLink $OPERATION $GITHUB_SHA"
+          fi
       - name: CCLink health
         shell: bash
         run: |

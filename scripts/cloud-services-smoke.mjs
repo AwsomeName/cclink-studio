@@ -37,11 +37,46 @@ try {
     await s.app.evaluate(({}, content) => {
       const account = 'a'.repeat(32),
         sha = 'c'.repeat(40)
-      let op
+      let op, rollback
       globalThis.postCount = 0
       globalThis.fetch = async (url, init = {}) => {
         const api = String(url)
         const cf = (result) => Response.json({ success: true, result })
+        if (api === 'https://api.cloudflare.com/client/v4/graphql')
+          return Response.json({
+            data: {
+              viewer: {
+                accounts: [
+                  {
+                    rows: [
+                      {
+                        dimensions: { key: 'demo-api', time: '2026-12-22T00:00:00Z' },
+                        sum: { requests: 100, errors: 2 },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          })
+        if (api.endsWith('/workers/observability/telemetry/query'))
+          return cf({
+            events: {
+              events: [
+                {
+                  timestamp: Date.now() - 1000,
+                  dataset: 'cloudflare-workers',
+                  $metadata: {
+                    service: 'demo-api',
+                    level: 'error',
+                    statusCode: 503,
+                    message: 'secret-do-not-render',
+                  },
+                  $workers: { scriptName: 'demo-api', eventType: 'fetch', outcome: 'exception' },
+                },
+              ],
+            },
+          })
         if (api.startsWith('https://api.cloudflare.com/client/v4/accounts/' + account + '/')) {
           if (api.endsWith('workers/scripts')) return cf([{ id: 'demo-api' }])
           if (api.endsWith('/deployments'))
@@ -51,14 +86,26 @@ try {
                   created_on: '2026-12-22',
                   versions: [
                     {
-                      version_id: op
-                        ? '12345678-1234-4321-8123-123456789abc'
-                        : '12345678-1234-4321-8123-123456789abd',
+                      version_id:
+                        rollback ||
+                        (op
+                          ? '12345678-1234-4321-8123-123456789abc'
+                          : '12345678-1234-4321-8123-123456789abd'),
                       percentage: 100,
                     },
                   ],
                   annotations: { 'workers/message': 'CCLink ' + op + ' ' + sha },
                 },
+                ...(op
+                  ? [
+                      {
+                        created_on: '2026-12-21',
+                        versions: [
+                          { version_id: '12345678-1234-4321-8123-123456789abd', percentage: 100 },
+                        ],
+                      },
+                    ]
+                  : []),
               ],
             })
           return cf([])
@@ -70,6 +117,7 @@ try {
           if (api.includes('/contents/')) return Response.json({ content, encoding: 'base64' })
           if (api.endsWith('/dispatches')) {
             op = JSON.parse(init.body).inputs.operation
+            rollback = JSON.parse(init.body).inputs.rollback
             globalThis.postCount++
             return Response.json({ workflow_run_id: 76 })
           }
@@ -134,8 +182,27 @@ try {
     await page.locator('.studio-cloud').getByText('已验证', { exact: true }).first().waitFor()
     assert.equal(await s.app.evaluate(() => globalThis.postCount), 1)
 
+    const panel = page.locator('.studio-cloud')
+    await button('用量').click()
+    await panel.getByText(/错误率 2.00%/).waitFor()
+    await button('日志').click()
+    await panel.getByText(/HTTP 503/).waitFor()
+    assert.doesNotMatch(await panel.innerText(), /secret-do-not-render/)
+    await button('INFO').click()
+    await panel.getByText('没有匹配的日志').waitFor()
+    await button('回滚').click()
+    await button('请 Agent 提议回滚').click()
+    const draft = page.locator('[data-agent-landmark="composer"] textarea:visible').last()
+    await draft.waitFor()
+    assert.match(await draft.inputValue(), /propose_rollback.*12345678-1234-4321-8123-123456789abd/)
+    assert.equal(await s.app.evaluate(() => globalThis.postCount), 1)
+    await button('回滚到此版本').click()
+    await button('确认回滚到测试').click()
+    await button('重查原部署').click()
+    await panel.getByText('回滚 · 已验证').waitFor()
+    assert.equal(await s.app.evaluate(() => globalThis.postCount), 2)
     console.log(
-      'PASS Electron: settings -> add -> review/cancel -> dispatch -> verified (mock providers), 1 POST',
+      'PASS Electron: connect, bind, cancel, deploy, usage, filtered logs, Agent draft, verified rollback (mock providers), 2 dispatches',
     )
   } finally {
     await s.close()

@@ -8,6 +8,10 @@ import type { CclinkStudioRuntimeState } from './app-runtime'
 const MODULE_CATALOG: Record<string, { label: string; description: string }> = {
   browser: { label: '浏览器自动化', description: '读取和操作内嵌浏览器、页面、下载与网络请求。' },
   editor: { label: '编辑器与文件', description: '读取目录和文档，并写入、追加、插入或保存内容。' },
+  'cloud-services': {
+    label: '项目云服务',
+    description: '查看已关联服务的状态、用量和脱敏日志。部署与回滚仅能提案，需在项目页确认。',
+  },
   'data-source': { label: '数据源', description: '查询本机配置的数据源、集合、记录和保存的查询。' },
   hardware: { label: '硬件工作区', description: '管理硬件项目结构、生产资料和工程工作流。' },
   cad: { label: 'CAD', description: '检测、转换和检查 STEP/STP 等结构件模型。' },
@@ -174,6 +178,10 @@ function getModuleAvailability(
       return runtime.editorModule && runtime.fileService
         ? { available: true }
         : { available: false, reason: '编辑器或文件服务未就绪' }
+    case 'cloud-services':
+      return runtime.cloudService
+        ? { available: true }
+        : { available: false, reason: '云服务未就绪' }
     case 'data-source':
       return runtime.dataSourceService
         ? { available: true }

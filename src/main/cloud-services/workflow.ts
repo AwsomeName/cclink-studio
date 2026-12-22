@@ -65,7 +65,18 @@ export class Actions {
       'run-name': z.literal('CCLink ${{ inputs.operation }}'),
       on: z.object({
         workflow_dispatch: z.object({
-          inputs: z.object({ operation: required, sha: required, previous: required }),
+          inputs: z.object({
+            operation: required,
+            sha: required,
+            previous: required,
+            rollback: z
+              .object({
+                required: z.literal(false),
+                type: z.literal('string'),
+                default: z.literal('').optional(),
+              })
+              .optional(),
+          }),
         }),
       }),
       env: z.object({
@@ -84,7 +95,13 @@ export class Actions {
             "github.ref == 'refs/heads/main' && github.sha == inputs.sha && github.run_attempt == 1",
           ),
           environment: z.literal(target.environment),
-          steps: z.array(z.object({ name: z.string().optional() })),
+          steps: z.array(
+            z.object({
+              name: z.string().optional(),
+              env: z.unknown().optional(),
+              run: z.unknown().optional(),
+            }),
+          ),
         }),
       }),
     })
@@ -101,12 +118,29 @@ export class Actions {
         target.pipeline.health !== pipeline.health)
     )
       throw new CloudError('drift', '部署配置已变化，请重新关联')
-    return { pipeline, sha: commit }
+    return {
+      pipeline,
+      sha: commit,
+      supportsRollback:
+        !!parsed.data.on.workflow_dispatch.inputs.rollback &&
+        parsed.data.jobs.deploy.steps.some(
+          (step) =>
+            z.object({ ROLLBACK: z.literal('${{ inputs.rollback }}') }).safeParse(step.env)
+              .success &&
+            typeof step.run === 'string' &&
+            step.run.includes('$ROLLBACK'),
+        ),
+    }
   }
   async dispatch(pipeline: Pipeline, op: Deployment, previous: string) {
     const data = await this.api('actions/workflows/' + pipeline.workflow + '/dispatches', {
       ref: 'main',
-      inputs: { operation: op.operation, sha: op.sha, previous },
+      inputs: {
+        operation: op.operation,
+        sha: op.sha,
+        previous,
+        ...(op.rollback ? { rollback: op.rollback } : {}),
+      },
     })
     return z.object({ workflow_run_id: z.number().int().positive() }).parse(data).workflow_run_id
   }
@@ -154,6 +188,11 @@ export class Actions {
       return
     }
     if (!live.version || live.traffic !== 100 || receipt !== 'current') return
+    if (op.rollback && op.rollback !== live.version) {
+      op.phase = 'checking'
+      op.result = '回滚版本不匹配，请核对流量并重查'
+      return
+    }
     op.version = live.version
     const jobs = z
       .object({

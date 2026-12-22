@@ -2,6 +2,7 @@ import { z } from 'zod'
 import {
   resourceSchema,
   type CloudResource,
+  type HistoricalVersion,
   type Observation,
 } from '../../shared/ipc/cloud-services'
 
@@ -20,7 +21,11 @@ export function reason(error: unknown) {
 // Only our two fixed API origins may receive credentials. Never echo response bodies.
 export async function request(url: string, token: string, body?: object): Promise<unknown> {
   const github = url.startsWith('https://api.github.com/repos/')
-  if (!github && !url.startsWith('https://api.cloudflare.com/client/v4/accounts/'))
+  if (
+    !github &&
+    url !== 'https://api.cloudflare.com/client/v4/graphql' &&
+    !url.startsWith('https://api.cloudflare.com/client/v4/accounts/')
+  )
     throw new CloudError('origin', '服务地址无效')
   const provider = github ? 'GitHub' : 'Cloudflare'
   try {
@@ -169,15 +174,20 @@ export class Cloudflare {
     if (!access.length) throw new CloudError('access', warnings.join('；'))
     return { warnings, resources, access }
   }
+  async assertResource(target: CloudResource) {
+    const row = (await this.list(target.kind)).find(
+      ({ resource: r }) => r.key === target.key && r.name === target.name,
+    )
+    if (!row) throw new CloudError('missing', '资源已改名、移除或不可访问，请核对关联')
+    return row
+  }
+  history: HistoricalVersion[] = []
   receipt?: 'current' | 'superseded'
   async inspect(
     target: CloudResource,
     operation?: { operation: string; sha: string },
   ): Promise<Observation> {
-    const row = (await this.list(target.kind)).find(
-      ({ resource: r }) => r.key === target.key && r.name === target.name,
-    )
-    if (!row) throw new CloudError('missing', '资源已改名、移除或不可访问，请核对关联')
+    const row = await this.assertResource(target)
     const checked = Date.now()
     if (target.kind === 'D1')
       return { checked, summary: '数据库可读取元数据', bytes: row.data.file_size }
@@ -195,6 +205,7 @@ export class Cloudflare {
     const response = z
       .object({ success: z.literal(true), result: versions })
       .parse(await this.get('workers/scripts/' + target.key + '/deployments'))
+    this.history = []
     this.receipt = undefined
     if (operation) {
       const index = response.result.deployments.findIndex(
@@ -206,6 +217,13 @@ export class Cloudflare {
     }
     const live = response.result.deployments[0]
     if (!live?.versions.length) return { checked, summary: '暂无流量版本' }
+    const seen = new Set(live.versions.map((v) => v.version_id))
+    for (const { versions, created_on } of response.result.deployments.slice(1, 100)) {
+      const v = versions[0]
+      if (versions.length !== 1 || v.percentage !== 100 || seen.has(v.version_id)) continue
+      seen.add(v.version_id)
+      this.history.push({ version: v.version_id, at: created_on })
+    }
     const current = live.versions[0]
     return {
       checked: Date.now(),

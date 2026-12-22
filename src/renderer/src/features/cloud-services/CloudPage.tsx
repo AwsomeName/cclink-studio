@@ -1,3 +1,6 @@
+import { CloudInsights } from './CloudInsights'
+import { askCloudAgent, useCloudLink } from './CloudProposal'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useEffect, useState, useRef, useCallback } from 'react'
 import {
   pending,
@@ -20,7 +23,7 @@ const phases: Record<Deployment['phase'], string> = {
   failed: '流水线失败或已取消',
   checking: '待核验版本、流量与健康',
   verified: '已验证',
-  abnormal: '已生效，健康检查失败',
+  abnormal: '线上版本或健康检查异常',
   superseded: '已被覆盖',
 }
 function History({ item }: { item: CloudItem }) {
@@ -31,9 +34,17 @@ function History({ item }: { item: CloudItem }) {
         ? '暂无通过 Studio 发起的部署'
         : item.history.map((op) => (
             <div key={op.operation} className="cloud-run">
-              <b>{phases[op.phase]}</b> · {new Date(op.started).toLocaleString()} · {op.result}
+              <b>
+                {op.rollback ? '回滚' : '部署'} · {phases[op.phase]}
+              </b>
+              {op.rollback && (
+                <div>
+                  目标版本 <code>{op.rollback}</code>
+                </div>
+              )}{' '}
+              · {new Date(op.started).toLocaleString()} · {op.result}
               <div>
-                提交 <code>{op.sha}</code>
+                {op.rollback ? '流水线提交' : '提交'} <code>{op.sha}</code>
               </div>
               {op.version && (
                 <div>
@@ -60,7 +71,9 @@ export function CloudPage({ root }: { root: string }) {
   const page = useAppPageStore((s) => s.page)
   const [data, update] = useState<CloudSnapshot>({ items: [], accounts: [] })
   const [selected, select] = useState('')
-  const [view, show] = useState<'list' | 'add' | 'remove' | 'history'>('list')
+  const [view, show] = useState<
+    'list' | 'add' | 'remove' | 'history' | 'logs' | 'usage' | 'versions'
+  >('list')
   const [review, setReview] = useState<Review>()
   const [filter, filterBy] = useState('all')
   const [busy, setBusy] = useState(false)
@@ -76,6 +89,8 @@ export function CloudPage({ root }: { root: string }) {
   const connected = !!account?.verified
   const operation = item?.history[0]
   const waiting = pending(operation)
+  const blocked =
+    busy || !connected || !!waiting || verified !== item?.id || item?.last?.traffic !== 100
   const call = useCallback(
     async (input: CloudWorkspaceInput) => {
       const n = ++epoch.current
@@ -115,7 +130,43 @@ export function CloudPage({ root }: { root: string }) {
     }
   }, [call, page])
   const id = item?.id
-  const details = view === 'list' || view === 'history'
+  const details = view !== 'remove' && view !== 'add'
+  const link = useCloudLink((s) => s.request)
+  useEffect(() => {
+    if (!link || link.root !== root || page !== 'workbench' || busy || !loaded) return
+    useCloudLink.setState({ request: undefined })
+    if (link.generation !== useWorkspaceStore.getState().generation) return
+    if (!details || review) {
+      notify('请先完成当前操作，再让 Agent 重新提案')
+      return
+    }
+    const token = ++epoch.current
+    setBusy(true)
+    void window.cclinkStudio.cloudServices
+      .workspace(root, { action: 'proposal', conversation: link.conversation, run: link.run })
+      .then(
+        (response) => {
+          if (token !== epoch.current) return
+          setBusy(false)
+          const found = response.ok ? response.value.review : undefined
+          if (!found || found.ticket !== link.ticket) {
+            notify('Agent 提案已失效，请重新发起')
+            return
+          }
+          filterBy('all')
+          select(found.binding.id)
+          setReview(found)
+          notify('')
+        },
+        () => {
+          if (token === epoch.current) {
+            setBusy(false)
+            notify('提案读取失败')
+          }
+        },
+      )
+    // The request is consumed once. Dispatch still rechecks workspace generation and binding.
+  }, [link, root, page, busy, loaded, details, review])
   useEffect(() => {
     if (
       page === 'workbench' &&
@@ -123,18 +174,34 @@ export function CloudPage({ root }: { root: string }) {
       connected &&
       details &&
       !review &&
+      !link &&
       verified !== id &&
       !message &&
       !busy
     )
       void call({ action: 'status', id })
-  }, [id, connected, details, page, call, review, busy, message, verified])
+  }, [id, connected, details, page, call, review, busy, message, verified, link])
   useEffect(() => {
-    if (page !== 'workbench' || !waiting || busy || !id || !connected || !details || message) return
+    if (
+      link ||
+      review ||
+      page !== 'workbench' ||
+      !waiting ||
+      busy ||
+      !id ||
+      !connected ||
+      !details ||
+      message
+    )
+      return
     const timer = setTimeout(() => void call({ action: 'status', id }), 8000)
     return () => clearTimeout(timer)
-  }, [waiting, busy, id, connected, details, message, page, call])
+  }, [waiting, busy, id, connected, details, message, page, call, link, review])
   function back() {
+    if (review)
+      void window.cclinkStudio.cloudServices
+        .workspace(root, { action: 'cancel', ticket: review.ticket })
+        .catch(() => {})
     show('list')
     setReview(undefined)
     resumeAt('')
@@ -194,7 +261,10 @@ export function CloudPage({ root }: { root: string }) {
     return (
       <div className="studio-cloud">
         <header>
-          <h2>审查部署 · {environment[review.binding.environment]}</h2>
+          <h2>
+            {review.proposedBy ? 'Agent 提案 · ' : ''}审查{review.rollback ? '回滚' : '部署'} ·{' '}
+            {environment[review.binding.environment]}
+          </h2>
         </header>
         <main>
           <section>
@@ -203,14 +273,28 @@ export function CloudPage({ root }: { root: string }) {
             <dl>
               <dt>当前流量版本</dt>
               <dd>{review.version}</dd>
-              <dt>目标提交 · main</dt>
+              {review.rollback && (
+                <>
+                  <dt>回滚目标版本</dt>
+                  <dd>{review.rollback}</dd>
+                </>
+              )}
+              <dt>{review.rollback ? '工作流提交' : '目标提交'} · main</dt>
               <dd>{review.sha}</dd>
             </dl>
           </section>
-          <p>
-            将触发一次 GitHub Actions，目标为该 Worker
-            的全部流量。只发布上方已推送的提交，不包含本机改动。请核对项目流水线和审批规则。
-          </p>
+          {review.rollback ? (
+            <div role="alert">
+              将通过项目工作流把 100%
+              流量切换到历史版本，并恢复对应配置。请核对绑定、资源和数据兼容性。D1、KV、R2
+              数据不会回滚。
+            </div>
+          ) : (
+            <p>
+              将触发一次 GitHub Actions，目标为该 Worker
+              的全部流量。只发布上方已推送的提交，不包含本机改动。请核对项目流水线和审批规则。
+            </p>
+          )}
           {feedback}
         </main>
         <footer>
@@ -227,7 +311,7 @@ export function CloudPage({ root }: { root: string }) {
               if (!result) mark('')
             }}
           >
-            确认部署到{environment[review.binding.environment]}
+            确认{review.rollback ? '回滚' : '部署'}到{environment[review.binding.environment]}
           </button>
         </footer>
       </div>
@@ -314,18 +398,17 @@ export function CloudPage({ root }: { root: string }) {
               {item.pipeline && (
                 <button
                   className="primary"
-                  disabled={
-                    busy ||
-                    !connected ||
-                    !!waiting ||
-                    verified !== item.id ||
-                    item.last?.traffic !== 100
-                  }
+                  disabled={blocked}
                   onClick={async () =>
                     setReview((await call({ action: 'review', id: item.id }))?.review)
                   }
                 >
                   部署更新
+                </button>
+              )}
+              {item.pipeline && (
+                <button disabled={blocked} onClick={() => show('versions')}>
+                  回滚
                 </button>
               )}
               <button disabled={busy || !!waiting} onClick={() => show('remove')}>
@@ -357,15 +440,54 @@ export function CloudPage({ root }: { root: string }) {
               </p>
             )}
             <nav>
-              <button aria-pressed={view !== 'history'} onClick={() => show('list')}>
+              <button aria-pressed={view === 'list'} onClick={() => show('list')}>
                 概览与运行
+              </button>
+              <button aria-pressed={view === 'usage'} onClick={() => show('usage')}>
+                用量
+              </button>
+              <button aria-pressed={view === 'logs'} onClick={() => show('logs')}>
+                日志
               </button>
               <button aria-pressed={view === 'history'} onClick={() => show('history')}>
                 版本与发布
               </button>
+              <span className="spacer" />
+              <button
+                disabled={!connected}
+                onClick={() =>
+                  askCloudAgent(
+                    root,
+                    item,
+                    view === 'usage' || view === 'logs' || view === 'versions' ? view : 'status',
+                  )
+                }
+              >
+                请 Agent 分析
+              </button>
             </nav>
-            {view === 'history' ? (
-              <History item={item} />
+            {view === 'logs' || view === 'usage' || view === 'versions' ? (
+              connected && (
+                <CloudInsights
+                  key={item.id + view}
+                  root={root}
+                  item={item}
+                  action={view}
+                  blocked={blocked || !item.pipeline}
+                  rollback={async (rollback) =>
+                    setReview((await call({ action: 'review', id: item.id, rollback }))?.review)
+                  }
+                />
+              )
+            ) : view === 'history' ? (
+              <>
+                {item.pipeline && (
+                  <button disabled={blocked} onClick={() => askCloudAgent(root, item, 'deploy')}>
+                    请 Agent 提议部署
+                  </button>
+                )}
+                <History item={item} />
+              </>
             ) : (
               <div className="cloud-grid">
                 <section>

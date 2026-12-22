@@ -172,3 +172,41 @@
   background: color-mix(in srgb, #de9231 10%, transparent);
   user-select: text;
 }
+.studio-cloud .cloud-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.studio-cloud .cloud-stats button {
+  padding: 12px;
+  text-align: left;
+}
+.studio-cloud .cloud-stats strong {
+  display: block;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.studio-cloud .cloud-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 124px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-workbench);
+  padding: 12px 8px 0;
+}
+.studio-cloud .cloud-chart span {
+  flex: 1;
+  background: var(--accent);
+  border-radius: 3px 3px 0 0;
+}
+.studio-cloud .cloud-run [data-level='ERROR'] {
+  color: #ef7575;
+}
+.studio-cloud .cloud-run [data-level='WARN'] {
+  color: #da993b;
+}
+.studio-cloud nav button {
+  white-space: nowrap;
+}

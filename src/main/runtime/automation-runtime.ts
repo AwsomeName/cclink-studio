@@ -1,3 +1,5 @@
+import { cloudModule } from '../mcp/modules/cloud-services'
+import { isFixedSpacePath } from '../../shared/fixed-spaces'
 import { pdfReadModule } from '../pdf/pdf-read-module'
 import { terminalReadModule } from '../terminal/terminal-mounts'
 import { EdaToolModule } from '../mcp/modules/eda'
@@ -77,6 +79,15 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
 
   if (!runtime.toolHost) return
 
+  runtime.toolHost.registerModule(
+    cloudModule(
+      runtime.trustedRendererGuard,
+      () => runtime.cloudService,
+      (root) =>
+        !!runtime.workspaceStateService &&
+        !isFixedSpacePath(runtime.workspaceStateService.getFixedSpaces(), root),
+    ),
+  )
   const articlePublishingBrowserPolicy =
     runtime.webAffairService && runtime.workspaceStateService
       ? new ArticlePublishingBrowserPolicy(

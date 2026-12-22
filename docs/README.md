@@ -175,7 +175,7 @@
 
 ### 项目、个人与公司
 
-- [项目云服务 · Cloudflare 接入与验收](features/cloud-services.md) · [产品逻辑](design/cloud-services-2026-12-22/README.md) · [项目工作台](design/cloud-services-2026-12-22/index.html) · [能力入口](design/cloud-services-2026-12-22/index.html#capabilities) · [设置管理](design/cloud-services-2026-12-22/index.html#settings) · [添加服务](design/cloud-services-2026-12-22/index.html#add) · [部署审查](design/cloud-services-2026-12-22/index.html#deploy)。第四版已确认。已接入连接、项目关联、服务状态与 Worker 工作流，待真实账户验收。
+- [项目云服务 · Cloudflare 接入与验收](features/cloud-services.md) · [产品逻辑](design/cloud-services-2026-12-22/README.md) · [项目工作台](design/cloud-services-2026-12-22/index.html) · [能力入口](design/cloud-services-2026-12-22/index.html#capabilities) · [设置管理](design/cloud-services-2026-12-22/index.html#settings) · [添加服务](design/cloud-services-2026-12-22/index.html#add) · [部署审查](design/cloud-services-2026-12-22/index.html#deploy)。第四版已确认。已接入连接、项目关联、状态、日志、用量、Agent 提案与 Worker 部署和回滚，待真实账户验收。
 - [项目首页产品逻辑](features/project-home-product-logic.md)：已实现（v0.2.78）。[项目首页重设计](features/project-home-redesign.md) 是另一份未实现的提案，两者取舍待定。
 - [多 Mac 同步提案（我的空间、账号偏好、远程打开）](design/mac-sync-2026-12-18/README.md) · [双机交互原型](design/mac-sync-2026-12-18/index.html)：待确认，尚未接入应用或业务云。
 - [直接添加 CCLink 主机](design/cclink-host-pairing/README.md) · [双机配对原型](design/cclink-host-pairing/index.html)（已接入 Studio 源码，待双机实测）。

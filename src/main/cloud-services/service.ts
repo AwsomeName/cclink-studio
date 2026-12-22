@@ -1,3 +1,4 @@
+import { observe } from './observability'
 import { randomUUID } from 'node:crypto'
 import { readFile, writeFile, rename, unlink } from 'node:fs/promises'
 import { z } from 'zod'
@@ -33,7 +34,8 @@ type Credentials = Pick<
   CredentialService,
   'resolveCredential' | 'listMetadata' | 'setCredential' | 'removeCredential'
 >
-type Scope = {
+export type CloudScope = {
+  agent?: { conversation: string; run: string }
   directory: string
   root: string
   generation: number
@@ -41,6 +43,7 @@ type Scope = {
   checkOrigin: () => Promise<void>
 }
 type Ticket = Review & {
+  directory: string
   root: string
   generation: number
   expires: number
@@ -49,7 +52,7 @@ type Ticket = Review & {
 function same(a: CloudResource, b: CloudResource) {
   return a.account === b.account && a.kind === b.kind && a.key === b.key
 }
-function assertCurrent(scope: Scope) {
+function assertCurrent(scope: CloudScope) {
   if (!scope.current()) throw new CloudError('inactive', '项目已切换，请重新操作')
 }
 
@@ -114,11 +117,14 @@ export class CloudService {
       }
     })
   }
-  private cf(account: string) {
+  private token(account: string) {
     const fields = this.credentials.resolveCredential(prefix + account)
     if (!fields?.verified || !fields.token)
       throw new CloudError('disconnected', '请在 Studio 设置中验证 Cloudflare 连接')
-    return new Cloudflare(account, fields.token)
+    return fields.token
+  }
+  private cf(account: string) {
+    return new Cloudflare(account, this.token(account))
   }
   private github(repository: string) {
     const token = this.credentials.resolveCredential('git:github')?.token
@@ -162,7 +168,39 @@ export class CloudService {
       return { accounts: this.accounts(rows), items: [], warnings }
     })
   }
-  workspace(scope: Scope, input: CloudWorkspaceInput) {
+  async workspace(scope: CloudScope, input: CloudWorkspaceInput): Promise<CloudResult> {
+    if (
+      scope.agent &&
+      !['list', 'status', 'review', 'versions', 'usage', 'logs'].includes(input.action)
+    )
+      return { ok: false, code: 'permission', error: 'Agent 只能读取和提出建议' }
+    if (input.action === 'proposal' || input.action === 'cancel') {
+      const value: CloudSnapshot = { items: [], accounts: [] }
+      for (const [key, t] of this.tickets) {
+        if (t.expires <= Date.now()) {
+          this.tickets.delete(key)
+          continue
+        }
+        if (
+          t.root !== scope.root ||
+          t.generation !== scope.generation ||
+          t.directory !== scope.directory ||
+          !scope.current()
+        )
+          continue
+        if (input.action === 'cancel') {
+          if (key === input.ticket) this.tickets.delete(key)
+        } else if (
+          t.proposedBy === input.conversation &&
+          t.proposedRun === input.run &&
+          this.revision(t.binding.account) === t.credentialRevision
+        ) {
+          const { ticket, sha, binding, version, rollback, proposedBy, proposedRun } = t
+          value.review = { ticket, sha, binding, version, rollback, proposedBy, proposedRun }
+        }
+      }
+      return { ok: true, value }
+    }
     return this.transact(async (rows) => {
       assertCurrent(scope)
       const { root, generation, directory } = scope
@@ -217,13 +255,28 @@ export class CloudService {
       if (!row) throw new CloudError('stale', '关联或部署确认已失效，请重新选择服务')
       const b = row.binding
       const op = row.history[0]
+      if (input.action === 'logs' || input.action === 'usage') {
+        const token = this.token(b.account)
+        await this.cf(b.account).assertResource(b)
+        assertCurrent(scope)
+        const metrics = await observe(b, token, input.action)
+        if (this.token(b.account) !== token)
+          throw new CloudError('disconnected', '连接已更换，请刷新')
+        return view({ metrics })
+      }
       if (input.action === 'unbind') {
         if (pending(op)) throw new CloudError('pending', '请先核验原部署')
+        for (const [key, t] of this.tickets) if (t.binding.id === b.id) this.tickets.delete(key)
         rows.splice(rows.indexOf(row), 1)
         await this.persist(rows)
         return view()
       }
       const cf = this.cf(b.account)
+      if (input.action === 'versions') {
+        if (b.kind !== 'Worker') throw new CloudError('kind', '仅 Worker 支持回滚')
+        row.last = await cf.inspect(b)
+        return view({ versions: cf.history })
+      }
       if (input.action === 'status') {
         const warnings: string[] = []
         row.last = await cf.inspect(b, op)
@@ -245,18 +298,40 @@ export class CloudService {
         throw new CloudError('blocked', '服务仅查看或已有未决部署，请先核验')
       const revision = this.revision(b.account)
       const actions = this.github(await this.repo(root))
-      const { sha } = await actions.match(b)
+      const { sha, supportsRollback } = await actions.match(b)
       const live = await cf.inspect(b)
       if (!live.version || live.traffic !== 100)
         throw new CloudError('traffic', '需确认当前 Worker 有唯一的 100% 流量版本')
       const version = live.version
+      const rollback = input.action === 'review' ? input.rollback : ticket?.rollback
+      if (rollback && !supportsRollback)
+        throw new CloudError('unsupported', '请先按新版工作流样例接入 rollback 输入和回滚步骤')
+      if (rollback && !cf.history.some((v) => v.version === rollback))
+        throw new CloudError('version', '请选择该 Worker 当前可核对的历史全量版本')
+      assertCurrent(scope)
       const now = Date.now()
       for (const [key, t] of this.tickets)
-        if (t.expires < now || t.binding.id === id) this.tickets.delete(key)
+        if (
+          t.expires <= now ||
+          (input.action === 'review' && !scope.agent && !t.proposedBy && t.binding.id === id)
+        )
+          this.tickets.delete(key)
       if (input.action === 'review') {
-        const review = { ticket: randomUUID(), binding: b, sha, version }
+        const review = {
+          ticket: randomUUID(),
+          binding: b,
+          sha,
+          version,
+          rollback,
+          proposedBy: scope.agent?.conversation,
+          proposedRun: scope.agent?.run,
+        }
+        if (scope.agent)
+          for (const [k, t] of this.tickets)
+            if (t.proposedBy === scope.agent.conversation) this.tickets.delete(k)
         this.tickets.set(review.ticket, {
           ...review,
+          directory,
           root,
           generation,
           expires: now + 300000,
@@ -268,13 +343,21 @@ export class CloudService {
       const valid = () =>
         ticket &&
         ticket.root === root &&
+        ticket.directory === directory &&
         ticket.generation === generation &&
         ticket.expires > Date.now() &&
         ticket.sha === sha &&
         ticket.version === version &&
         ticket.credentialRevision === this.revision(b.account)
       if (!valid()) throw new CloudError('drift', '项目、密钥或版本已变化，请重新审查')
-      const operation: Deployment = { operation: randomUUID(), sha, phase: 'unknown', started: now }
+      for (const [key, t] of this.tickets) if (t.binding.id === id) this.tickets.delete(key)
+      const operation: Deployment = {
+        operation: randomUUID(),
+        sha,
+        rollback,
+        phase: 'unknown',
+        started: now,
+      }
       row.history = [operation, ...row.history].slice(0, 20)
       // Journal before sending. A lost response must never cause a second POST.
       await this.persist(rows)

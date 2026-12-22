@@ -1,8 +1,11 @@
 import { it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdtemp, rm, readFile } from 'node:fs/promises'
-import { CloudService } from './service'
+import { mkdtemp, rm, readFile, realpath } from 'node:fs/promises'
+import { cloudModule } from '../mcp/modules/cloud-services'
+import { captureCloudScope } from './scope'
+import type { TrustedRendererGuard } from '../ipc/trusted-renderer-guard'
+import { CloudService, type CloudScope } from './service'
 import { CredentialService } from '../credentials/credential-service'
 import {
   cloudWorkspaceInput,
@@ -42,6 +45,7 @@ const path = '.github/workflows/' + file
 const old = '12345678-1234-4321-8123-123456789abc'
 const fresh = '12345678-1234-4321-8123-123456789abd'
 let creds: CredentialService, service: CloudService, workflow: string
+let history: { version_id: string; percentage: number }[][], rollbackInput: string | undefined
 let sha: string,
   version: string,
   operation: string,
@@ -57,7 +61,7 @@ function ok(result: CloudResult) {
   return result.value
 }
 beforeEach(async () => {
-  paths.dir = await mkdtemp(join(tmpdir(), 'cloud-test-'))
+  paths.dir = await realpath(await mkdtemp(join(tmpdir(), 'cloud-test-')))
   workflow = await readFile('docs/features/cloudflare-worker.yml.example', 'utf8')
   creds = new CredentialService()
   await creds.load()
@@ -69,6 +73,8 @@ beforeEach(async () => {
   health = 'success'
   posts = 0
   lose = false
+  history = []
+  rollbackInput = undefined
   percentage = 100
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const auth = new Headers(init.headers).get('Authorization')
@@ -90,6 +96,7 @@ beforeEach(async () => {
                 'workers/message': version === old ? 'previous' : 'CCLink ' + operation + ' ' + sha,
               },
             },
+            ...history.map((versions) => ({ created_on: '2026-12-19', versions })),
           ],
         })
     }
@@ -116,6 +123,7 @@ beforeEach(async () => {
       const body = JSON.parse(String(init.body))
       if (body.ref !== 'main' || body.inputs.sha !== sha || body.inputs.previous !== old)
         throw Error('wrong target')
+      rollbackInput = body.inputs.rollback
       operation = body.inputs.operation
       if (lose) throw Error('connection lost')
       return Response.json({ workflow_run_id: 72 })
@@ -131,11 +139,11 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   await rm(paths.dir, { recursive: true, force: true })
 })
-async function bind() {
+async function bind(project: CloudScope = scope) {
   ok(await service.settings(setup))
-  const pipeline = ok(await service.workspace(scope, { action: 'pipeline', target })).pipeline!
+  const pipeline = ok(await service.workspace(project, { action: 'pipeline', target })).pipeline!
   const { items } = ok(
-    await service.workspace(scope, { action: 'bind', target: { ...target, pipeline } }),
+    await service.workspace(project, { action: 'bind', target: { ...target, pipeline } }),
   )
   return items[0].id
 }
@@ -244,4 +252,111 @@ it('rejects arbitrary deployment parameters and extra secrets', () => {
     cloudWorkspaceInput.safeParse({ action: 'bind', target: { ...target, token: 'demoToken' } })
       .success,
   ).toBe(false)
+})
+
+const historic = '12345678-1234-4321-8123-123456789abe'
+const full = (version_id: string) => [{ version_id, percentage: 100 }]
+it('filters out split and active versions, and revalidates the rollback before dispatch', async () => {
+  const id = await bind()
+  history = [
+    full(old),
+    [
+      { version_id: historic, percentage: 50 },
+      { version_id: fresh, percentage: 50 },
+    ],
+    full(fresh),
+    full(fresh),
+  ]
+  expect(
+    ok(await service.workspace(scope, { action: 'versions', id })).versions?.map((v) => v.version),
+  ).toEqual([fresh])
+  const propose = (rollback: string) => service.workspace(scope, { action: 'review', id, rollback })
+  expect(await propose(historic)).toMatchObject({ ok: false, code: 'version' })
+  const ticket = ok(await propose(fresh)).review!.ticket
+  history = []
+  expect(await service.workspace(scope, { action: 'deploy', ticket })).toMatchObject({
+    ok: false,
+    code: 'version',
+  })
+  history = [full(fresh)]
+  workflow = workflow.replace('ROLLBACK:', 'UNUSED:')
+  expect(await propose(fresh)).toMatchObject({ ok: false, code: 'unsupported' })
+  workflow = workflow.replace(/ +rollback: .+\n/, '')
+  expect(await propose(fresh)).toMatchObject({ ok: false, code: 'unsupported' })
+  expect(await review(id)).toBeTruthy()
+  expect(posts).toBe(0)
+})
+
+it('checks actual traffic against the rollback receipt, including after a restart', async () => {
+  const id = await bind()
+  history = [full(historic)]
+  const ticket = ok(await service.workspace(scope, { action: 'review', id, rollback: historic }))
+    .review!.ticket
+  ok(await service.workspace(scope, { action: 'deploy', ticket }))
+  expect(rollbackInput).toBe(historic)
+  const check = async () =>
+    ok(await create().workspace(scope, { action: 'status', id })).items[0].history[0]
+  version = fresh
+  expect(await check()).toMatchObject({ phase: 'checking', rollback: historic })
+  expect((await service.workspace(scope, { action: 'review', id })).ok).toBe(false)
+  version = historic
+  expect(await check()).toMatchObject({ phase: 'verified', version: historic, rollback: historic })
+  expect(posts).toBe(1)
+})
+
+it('scopes Agent proposals to an interactive local run and keeps execution tickets out of tools', async () => {
+  const root = paths.dir
+  let active = root
+  const guard = {
+    workspaceActivation: () => ({ workspacePath: active, generation: 2 }),
+  } as unknown as TrustedRendererGuard
+  const local = captureCloudScope(
+    guard,
+    root,
+    () => true,
+    () => true,
+  )!
+  const id = await bind(local)
+  const mod = cloudModule(
+    guard,
+    () => service,
+    () => true,
+  )
+  const ctx = {
+    agentRunId: 'run',
+    conversationId: 'chat',
+    trustedWorkspace: { kind: 'local' as const, rootPath: root, workspaceKey: root },
+  }
+  const call = (action: string, extra: Record<string, string> = {}) =>
+    mod.execute('cloud_service', { action, ...extra }, ctx)
+  expect(mod.isVisible!(ctx)).toBe(true)
+  expect(mod.isVisible!({ ...ctx, ownerExecutionId: 'owner' })).toBe(false)
+  expect(mod.isVisible!({ ...ctx, trustedWorkspace: undefined })).toBe(false)
+  const list = await call('list')
+  expect(list).toMatchObject([{ id, canPropose: true }])
+  expect(JSON.stringify(list)).not.toContain(account)
+  await expect(call('deploy', { id })).rejects.toThrow()
+  await expect(call('propose_rollback', { id })).rejects.toThrow()
+  history = [full(historic)]
+  const proposal = await call('propose_rollback', { id, version: historic })
+  expect(proposal).toMatchObject({ rollback: historic })
+  expect(JSON.stringify(proposal)).not.toMatch(/ticket|demoToken|gitToken/)
+  const lookup = async (conversation = 'chat', run = 'run') =>
+    ok(await service.workspace(local, { action: 'proposal', conversation, run })).review
+  expect(await lookup('other')).toBeUndefined()
+  expect(await lookup('chat', 'different')).toBeUndefined()
+  const ticket = (await lookup())!.ticket
+  const agent = { conversation: 'chat', run: 'run' }
+  expect(await service.workspace({ ...local, agent }, { action: 'deploy', ticket })).toMatchObject({
+    ok: false,
+    code: 'permission',
+  })
+  ok(await service.workspace(local, { action: 'cancel', ticket }))
+  expect(await lookup()).toBeUndefined()
+  expect((await service.workspace(local, { action: 'deploy', ticket })).ok).toBe(false)
+  await call('propose_deploy', { id })
+  expect((await lookup())!.rollback).toBeUndefined()
+  active = '/else'
+  await expect(call('list')).rejects.toThrow()
+  expect(posts).toBe(0)
 })

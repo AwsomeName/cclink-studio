@@ -2,6 +2,14 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { it, expect, vi } from 'vitest'
+import { useTabStore } from '../../stores/tab-store'
+import { useUIStore } from '../../stores/ui-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useAgentStore } from '../../stores/agent-store'
+import { localWorkspaceRef } from '@shared/workspace-ref'
+import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
+import { CloudProposal, useCloudLink } from './CloudProposal'
+import { CloudInsights } from './CloudInsights'
 import { CloudPage } from './CloudPage'
 import { CloudflareSettings } from '../../components/settings/CloudflareSettings'
 import { useAppPageStore } from '../../stores/app-page-store'
@@ -126,6 +134,138 @@ it('returns from Settings to the wizard, binds without publishing and reviews a 
       app.unmount()
     })
     useAppPageStore.getState().showWorkbench()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('opens the shared rollback review from the completed Agent run without triggering a deployment', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const prevAgent = useAgentStore.getState()
+  const prevWorkspace = useWorkspaceStore.getState()
+  const prevTabs = useTabStore.getState()
+  const prevUi = useUIStore.getState()
+  const ref = localWorkspaceRef('/app')
+  const binding: CloudItem = {
+    id: 'id',
+    account: 'a'.repeat(32),
+    key: 'demo',
+    name: 'demo',
+    alias: 'Demo',
+    environment: 'staging',
+    kind: 'Worker',
+    history: [],
+    pipeline: {
+      repository: 'test/demo',
+      workflow: 'worker.yml',
+      health: 'https://demo.example.com/health',
+    },
+  }
+  const review = {
+    binding,
+    version: 'live',
+    rollback: 'previous',
+    ticket: 'once',
+    proposedBy: 'chat',
+    proposedRun: 'run',
+    sha: 'commit',
+  }
+  const workspace = vi.fn(async (_path: string, input: CloudWorkspaceInput) => {
+    const value: CloudSnapshot = {
+      items: [binding],
+      accounts: [
+        {
+          account: binding.account,
+          alias: 'Demo',
+          access: ['Worker'],
+          projects: 1,
+          configured: true,
+          verified: 'today',
+        },
+      ],
+    }
+    if (input.action === 'proposal' && input.run === 'run' && input.conversation === 'chat')
+      value.review = review
+    return { ok: true, value }
+  })
+  vi.stubGlobal('cclinkStudio', { cloudServices: { workspace } })
+  const host = document.createElement('div')
+  const app = createRoot(host)
+  try {
+    useWorkspaceStore.setState({ generation: 2, activeWorkspaceRef: ref })
+    const session = {
+      ...prevAgent.conversations[prevAgent.activeConversationId],
+      id: 'chat',
+      runtime: createConversationRuntimeForWorkspace(ref),
+      lastRunId: 'run',
+    }
+    useAgentStore.setState({ activeConversationId: 'chat', conversations: { chat: session } })
+    await act(async () => app.render(<CloudProposal conversation="chat" />))
+    expect(host.textContent).toContain('回滚提案')
+    await act(async () => host.querySelector('button')!.click())
+    expect(useCloudLink.getState().request?.ticket).toBe('once')
+    await act(async () => app.render(<CloudPage root="/app" />))
+    expect(host.textContent).toContain('Agent 提案')
+    expect(host.textContent).toContain('previous')
+    expect(host.textContent).toContain('确认回滚到测试')
+    await act(async () => host.querySelector<HTMLButtonElement>('footer button')!.click())
+    expect(workspace).toHaveBeenCalledWith('/app', { action: 'cancel', ticket: 'once' })
+    expect(workspace.mock.calls.some(([, req]) => req.action === 'deploy')).toBe(false)
+  } finally {
+    await act(async () => app.unmount())
+    useCloudLink.setState({ request: undefined })
+    useTabStore.setState(prevTabs)
+    useUIStore.setState(prevUi)
+    useAgentStore.setState(prevAgent)
+    useWorkspaceStore.setState(prevWorkspace)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('keeps daily D1 activity and usage on the same UTC date', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const appRoot = document.createElement('div')
+  const app = createRoot(appRoot)
+  const item: CloudItem = {
+    id: 'test',
+    kind: 'D1',
+    name: 'db',
+    key: 'db',
+    alias: 'db',
+    account: 'a'.repeat(32),
+    environment: 'staging',
+    history: [],
+  }
+  const time = '2026-12-01T00:00:00.000Z'
+  const metrics = {
+    source: 'D1',
+    checked: Date.now(),
+    series: [{ time, values: [12] }],
+    labels: ['读取行数'],
+    logs: [{ at: Date.parse(time), level: 'INFO', text: '读取行数 12' }],
+  }
+  vi.stubGlobal('cclinkStudio', {
+    cloudServices: { workspace: async () => ({ ok: true, value: { metrics, items: [item] } }) },
+  })
+  try {
+    for (const action of ['usage', 'logs'] as const) {
+      await act(async () =>
+        app.render(
+          <CloudInsights
+            key={action}
+            root="/demo"
+            item={item}
+            action={action}
+            blocked
+            rollback={() => {}}
+          />,
+        ),
+      )
+      expect(appRoot.textContent).toContain('2026-12-01 UTC')
+    }
+  } finally {
+    await act(async () => app.unmount())
     vi.unstubAllGlobals()
   }
 })
