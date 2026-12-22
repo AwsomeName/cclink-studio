@@ -131,9 +131,12 @@ export function CloudPage({ root }: { root: string }) {
   }, [call, page])
   const id = item?.id
   const details = view !== 'remove' && view !== 'add'
-  const link = useCloudLink((s) => s.request)
+  const generation = useWorkspaceStore((s) => s.generation)
+  const link = useCloudLink((s) =>
+    s.request?.root === root && s.request.generation === generation ? s.request : undefined,
+  )
   useEffect(() => {
-    if (!link || link.root !== root || page !== 'workbench' || busy || !loaded) return
+    if (!link || page !== 'workbench' || busy || !loaded) return
     useCloudLink.setState({ request: undefined })
     if (link.generation !== useWorkspaceStore.getState().generation) return
     if (!details || review) {

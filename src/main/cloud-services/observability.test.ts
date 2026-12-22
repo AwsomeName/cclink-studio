@@ -96,6 +96,9 @@ it('keeps Pages preview separate from production, without raw build output', asy
     success: true,
     result: [
       {
+        project_id: target.key,
+        project_name: target.name,
+        id: 'preview-one',
         environment: 'preview',
         created_on: '2026-12-01T00:00:00Z',
         latest_stage: { name: 'build', status: 'failure', text: 'private' },
@@ -136,4 +139,21 @@ it('summarizes D1 activity without SQL or credentials', async () => {
     expect(url).toBe('https://api.cloudflare.com/client/v4/graphql')
     expect(String(init.body)).not.toMatch(/sql|secret/i)
   }
+})
+
+it('rejects a recreated Pages project that reused the same name', async () => {
+  respond({
+    success: true,
+    result: [
+      {
+        project_id: 'different',
+        project_name: target.name,
+        id: 'new-deployment',
+        environment: 'preview',
+        created_on: '2026-12-01T00:00:00Z',
+        latest_stage: { name: 'deploy', status: 'success' },
+      },
+    ],
+  })
+  await expect(observe({ ...target, kind: 'Pages' }, 'secret', 'logs')).rejects.toThrow()
 })

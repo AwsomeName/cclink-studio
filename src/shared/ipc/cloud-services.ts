@@ -104,6 +104,7 @@ export type CloudAccount = {
 }
 export const observationSchema = z.strictObject({
   checked: z.number(),
+  pagesEnvironment: z.enum(['preview', 'production']).optional(),
   summary: z.string().max(256),
   version: z.string().max(256).optional(),
   traffic: z.number().optional(),

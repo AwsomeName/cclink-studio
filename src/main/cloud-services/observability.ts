@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { CloudBinding, CloudLog, CloudMetrics } from '../../shared/ipc/cloud-services'
-import { CloudError, request } from './provider'
+import { CloudError, pagesDeployments, request } from './provider'
 
 const hour = 3600000
 const date = (time: number) => new Date(time).toISOString().slice(0, 10)
@@ -172,40 +172,8 @@ async function workerLogs(
     source: 'Workers Logs · 近 1 小时，最多 100 条 · 仅显示结构化字段',
   }
 }
-async function pages(
-  base: string,
-  b: CloudBinding,
-  token: string,
-  checked: number,
-): Promise<CloudMetrics> {
-  if (!/^[a-z0-9-]+$/i.test(b.name)) throw new CloudError('scope', 'Pages 项目名称无效')
-  const env = b.environment === 'production' ? 'production' : 'preview'
-  const reply = await request(
-    base +
-      'pages/projects/' +
-      encodeURIComponent(b.name) +
-      '/deployments?env=' +
-      env +
-      '&per_page=10',
-    token,
-  )
-  const rows = z
-    .object({
-      success: z.literal(true),
-      result: z
-        .array(
-          z.object({
-            environment: z.literal(env),
-            created_on: z.string().datetime({ offset: true }),
-            latest_stage: z.object({
-              name: z.enum(['queued', 'initialize', 'clone_repo', 'build', 'deploy']),
-              status: z.enum(['success', 'failure', 'active', 'canceled', 'idle', 'skipped']),
-            }),
-          }),
-        )
-        .max(10),
-    })
-    .parse(reply).result
+async function pages(b: CloudBinding, token: string, checked: number): Promise<CloudMetrics> {
+  const { env, rows } = await pagesDeployments(b, token)
   const series = new Map<string, number[]>()
   const logs = rows.map(({ created_on, latest_stage }): CloudLog => {
     const at = Date.parse(created_on)
@@ -241,7 +209,7 @@ export async function observe(
 ): Promise<CloudMetrics> {
   const checked = Date.now()
   const base = 'https://api.cloudflare.com/client/v4/accounts/' + b.account + '/'
-  if (b.kind === 'Pages') return pages(base, b, token, checked)
+  if (b.kind === 'Pages') return pages(b, token, checked)
   if (action === 'logs' && b.kind === 'Worker') return workerLogs(base, b, token, checked)
   const data = await usage(b, token, checked)
   if (action === 'usage') return data

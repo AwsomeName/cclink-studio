@@ -269,3 +269,41 @@ it('keeps daily D1 activity and usage on the same UTC date', async () => {
     vi.unstubAllGlobals()
   }
 })
+
+it('still checks the foreground project when a proposal link was left in another workspace', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const app = createRoot(document.createElement('div'))
+  const old = useWorkspaceStore.getState()
+  const workspace = vi.fn(async () => ({
+    ok: true,
+    value: {
+      items: [
+        {
+          id: 'target',
+          account: 'acct',
+          environment: 'staging',
+          alias: 'Worker',
+          kind: 'Worker',
+          history: [],
+        },
+      ],
+      accounts: [{ account: 'acct', verified: 'today' }],
+    },
+  }))
+  vi.stubGlobal('cclinkStudio', { cloudServices: { workspace } })
+  try {
+    useWorkspaceStore.setState({ generation: 3, activeWorkspaceRef: localWorkspaceRef('/new') })
+    useCloudLink.setState({
+      request: { root: '/old', generation: 2, ticket: 'once', run: 'old', conversation: 'old' },
+    })
+    await act(async () => app.render(<CloudPage root="/new" />))
+    expect(workspace).toHaveBeenCalledWith('/new', { action: 'status', id: 'target' })
+    expect(workspace).toHaveBeenCalledTimes(2)
+  } finally {
+    await act(async () => app.unmount())
+    useCloudLink.setState({ request: undefined })
+    useWorkspaceStore.setState(old)
+    vi.unstubAllGlobals()
+  }
+})

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import {
   resourceSchema,
   type CloudResource,
+  type CloudDraft,
   type HistoricalVersion,
   type Observation,
 } from '../../shared/ipc/cloud-services'
@@ -79,6 +80,48 @@ export async function request(url: string, token: string, body?: object): Promis
   }
 }
 
+export const pagesEnvironment = (binding: CloudDraft) =>
+  binding.environment === 'production' ? 'production' : 'preview'
+
+export async function pagesDeployments(b: CloudDraft, token: string) {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(b.name)) throw new CloudError('scope', 'Pages 项目名称无效')
+  const env = pagesEnvironment(b)
+  const reply = await request(
+    'https://api.cloudflare.com/client/v4/accounts/' +
+      b.account +
+      '/' +
+      'pages/projects/' +
+      encodeURIComponent(b.name) +
+      '/deployments?env=' +
+      env +
+      '&per_page=10',
+    token,
+  )
+  const rows = z
+    .object({
+      success: z.literal(true),
+      result: z
+        .array(
+          z.object({
+            project_id: z.literal(b.key),
+            project_name: z.literal(b.name),
+            environment: z.literal(env),
+            id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+            modified_on: z.string().datetime({ offset: true }).optional(),
+            created_on: z.string().datetime({ offset: true }),
+            latest_stage: z.object({
+              name: z.enum(['queued', 'initialize', 'clone_repo', 'build', 'deploy']),
+              status: z.enum(['success', 'failure', 'active', 'canceled', 'idle', 'skipped']),
+            }),
+          }),
+        )
+        .max(10),
+    })
+    .parse(reply).result
+  rows.sort((a, b) => Date.parse(b.created_on) - Date.parse(a.created_on))
+  return { env, rows } as const
+}
+
 const paths = { Worker: 'workers/scripts', Pages: 'pages/projects', D1: 'd1/database' }
 type Kind = CloudResource['kind']
 const record = z.object({
@@ -87,15 +130,6 @@ const record = z.object({
   name: z.string().optional(),
   modified_on: z.string().optional(),
   file_size: z.number().optional(),
-  canonical_deployment: z
-    .object({
-      id: z.string(),
-      latest_stage: z
-        .object({ status: z.string(), ended_on: z.string().nullable().optional() })
-        .optional(),
-    })
-    .nullable()
-    .optional(),
 })
 const page = z.object({
   success: z.literal(true),
@@ -184,7 +218,7 @@ export class Cloudflare {
   history: HistoricalVersion[] = []
   receipt?: 'current' | 'superseded'
   async inspect(
-    target: CloudResource,
+    target: CloudDraft,
     operation?: { operation: string; sha: string },
   ): Promise<Observation> {
     const row = await this.assertResource(target)
@@ -192,14 +226,22 @@ export class Cloudflare {
     if (target.kind === 'D1')
       return { checked, summary: '数据库可读取元数据', bytes: row.data.file_size }
     if (target.kind === 'Pages') {
-      const deployment = row.data.canonical_deployment
+      const { env, rows } = await pagesDeployments(target, this.token)
+      const deployment = rows[0]
+      const label = env === 'production' ? '生产' : '预览'
       return {
-        checked,
+        checked: Date.now(),
+        pagesEnvironment: env,
         summary: deployment
-          ? '最近生产部署 · ' + (deployment.latest_stage?.status ?? '状态未知')
-          : '暂无生产部署',
+          ? '最近' +
+            label +
+            '部署 · ' +
+            deployment.latest_stage.name +
+            ' · ' +
+            deployment.latest_stage.status
+          : '暂无' + label + '部署',
         version: deployment?.id,
-        updated: deployment?.latest_stage?.ended_on ?? undefined,
+        updated: deployment?.modified_on ?? deployment?.created_on,
       }
     }
     const response = z

@@ -182,14 +182,16 @@ export class Actions {
       op.result = '提交已变化'
       return
     }
-    op.phase = run.conclusion === 'success' ? 'checking' : 'failed'
     if (receipt === 'superseded') {
       op.phase = 'superseded'
       return
     }
-    if (!live.version || live.traffic !== 100 || receipt !== 'current') return
+    // A run can fail after traffic moves. A missing jobs response must not
+    // release the deployment lock or erase previously observed live evidence.
+    op.phase =
+      run.conclusion === 'success' || receipt === 'current' || op.version ? 'checking' : 'failed'
+    if (receipt !== 'current' || !live.version || live.traffic !== 100) return
     if (op.rollback && op.rollback !== live.version) {
-      op.phase = 'checking'
       op.result = '回滚版本不匹配，请核对流量并重查'
       return
     }
@@ -206,8 +208,9 @@ export class Actions {
       })
       .parse(await this.api('actions/runs/' + op.run + '/jobs?per_page=100'))
     const health = jobs.jobs.flatMap((j) => j.steps ?? []).filter((s) => s.name === healthStep)
-    if (health.length === 1 && health[0].conclusion === 'success' && run.conclusion === 'success')
-      op.phase = 'verified'
-    else if (health.some((s) => s.conclusion === 'failure')) op.phase = 'abnormal'
+    if (health.length !== 1 || !health[0].conclusion) return
+    if (health[0].conclusion === 'success' && run.conclusion === 'success') op.phase = 'verified'
+    else if (health[0].conclusion === 'failure' || run.conclusion !== 'success')
+      op.phase = 'abnormal'
   }
 }

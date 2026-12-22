@@ -17,7 +17,7 @@ import {
   type CloudResource,
 } from '../../shared/ipc/cloud-services'
 import type { CredentialService } from '../credentials/credential-service'
-import { Cloudflare, CloudError, reason } from './provider'
+import { Cloudflare, CloudError, pagesEnvironment, reason } from './provider'
 import { Actions, workspaceRepo } from './workflow'
 
 const prefix = 'extension:cloudflare:'
@@ -66,7 +66,13 @@ export class CloudService {
   ) {}
   private async read(): Promise<Row[]> {
     try {
-      return fileSchema.parse(JSON.parse(await readFile(this.file, 'utf8'))).rows
+      const rows = fileSchema.parse(JSON.parse(await readFile(this.file, 'utf8'))).rows
+      // Older snapshots used the production deployment for every Pages binding.
+      for (const row of rows) {
+        if (row.binding.kind !== 'Pages') continue
+        if (row.last?.pagesEnvironment !== pagesEnvironment(row.binding)) row.last = undefined
+      }
+      return rows
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []
       throw new CloudError('storage', '云服务记录无法读取，已停止写入')

@@ -1,7 +1,7 @@
 import { it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdtemp, rm, readFile, realpath } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, realpath, writeFile } from 'node:fs/promises'
 import { cloudModule } from '../mcp/modules/cloud-services'
 import { captureCloudScope } from './scope'
 import type { TrustedRendererGuard } from '../ipc/trusted-renderer-guard'
@@ -49,6 +49,7 @@ let history: { version_id: string; percentage: number }[][], rollbackInput: stri
 let sha: string,
   version: string,
   operation: string,
+  jobsUnavailable: boolean | 'empty',
   health: string,
   posts: number,
   lose: boolean,
@@ -70,6 +71,7 @@ beforeEach(async () => {
   sha = 'b'.repeat(40)
   version = old
   operation = ''
+  jobsUnavailable = false
   health = 'success'
   posts = 0
   lose = false
@@ -83,7 +85,27 @@ beforeEach(async () => {
       if (auth !== 'Bearer demoToken') return new Response('invalidToken', { status: 403 })
       const cf = (result: unknown) => Response.json({ success: true, result })
       if (url.endsWith('/workers/scripts')) return cf([{ id: 'demo-api' }])
-      if (url.includes('/pages/projects?')) return cf([{ id: 'demo-site', name: 'website' }])
+      if (url.includes('/pages/projects?'))
+        return cf([
+          {
+            id: 'demo-site',
+            name: 'website',
+            canonical_deployment: { id: 'production-live', latest_stage: { status: 'success' } },
+          },
+        ])
+      if (url.includes('/pages/projects/website/deployments?')) {
+        const environment = new URL(url).searchParams.get('env')
+        return cf([
+          {
+            id: environment + '-latest',
+            project_id: 'demo-site',
+            project_name: 'website',
+            environment,
+            created_on: '2026-12-02T00:00:00Z',
+            latest_stage: { name: 'build', status: 'failure' },
+          },
+        ])
+      }
       if (url.includes('/d1/database?'))
         return cf([{ uuid: 'db-uuid', name: 'my db', file_size: 40 }])
       if (url.endsWith('/workers/scripts/demo-api/deployments'))
@@ -130,6 +152,10 @@ beforeEach(async () => {
     }
     if (url.endsWith('/actions/runs/72')) return Response.json(run)
     if (url.includes(file + '/runs?')) return Response.json({ workflow_runs: [run] })
+    if (jobsUnavailable === 'empty' && url.includes('/runs/72/jobs?'))
+      return Response.json({ jobs: [] })
+    if (jobsUnavailable && url.includes('/runs/72/jobs?'))
+      return new Response(null, { status: 503 })
     if (url.endsWith('/actions/runs/72/jobs?per_page=100'))
       return Response.json({ jobs: [{ steps: [{ name: 'CCLink health', conclusion: health }] }] })
     throw Error('unexpected request')
@@ -359,4 +385,68 @@ it('scopes Agent proposals to an interactive local run and keeps execution ticke
   active = '/else'
   await expect(call('list')).rejects.toThrow()
   expect(posts).toBe(0)
+})
+
+it.each(['staging', 'production'] as const)(
+  'uses the same Pages environment for %s status and logs',
+  async (environment) => {
+    ok(await service.settings(setup))
+    const pages: CloudDraft = {
+      ...target,
+      kind: 'Pages',
+      key: 'demo-site',
+      name: 'website',
+      environment,
+    }
+    const env = environment === 'staging' ? 'preview' : 'production'
+    const row = ok(await service.workspace(scope, { action: 'bind', target: pages })).items[0]
+    expect(row.last?.version).toBe(env + '-latest')
+    const status = ok(await service.workspace(scope, { action: 'status', id: row.id })).items[0]
+      .last
+    expect(status?.summary).toContain('failure')
+    expect(status?.version).toBe(env + '-latest')
+    const logs = ok(await service.workspace(scope, { action: 'logs', id: row.id })).metrics?.logs
+    expect(logs?.[0].text).toBe(env + ' · build · failure')
+  },
+)
+
+it('keeps a deployed but failed run pending while health evidence is unavailable', async () => {
+  const id = await bind()
+  ok(await service.workspace(scope, { action: 'deploy', ticket: await review(id) }))
+  health = 'failure'
+  version = fresh
+  jobsUnavailable = true
+  const observed = ok(await service.workspace(scope, { action: 'status', id }))
+  expect(observed.warnings?.[0]).toContain('503')
+  expect(observed.items[0].history[0]).toMatchObject({ phase: 'checking', run: 72, version: fresh })
+  const next = create()
+  expect(await next.workspace(scope, { action: 'review', id })).toMatchObject({
+    ok: false,
+    code: 'blocked',
+  })
+  jobsUnavailable = 'empty'
+  expect(ok(await next.workspace(scope, { action: 'status', id })).items[0].history[0].phase).toBe(
+    'checking',
+  )
+  jobsUnavailable = false
+  expect(ok(await next.workspace(scope, { action: 'status', id })).items[0].history[0].phase).toBe(
+    'abnormal',
+  )
+  expect(posts).toBe(1)
+})
+
+it('withholds legacy production-only Pages snapshots until the selected environment refreshes', async () => {
+  ok(await service.settings(setup))
+  const pages: CloudDraft = { ...target, kind: 'Pages', key: 'demo-site', name: 'website' }
+  const { id } = ok(await service.workspace(scope, { action: 'bind', target: pages })).items[0]
+  const file = join(paths.dir, 'state.json')
+  const state = JSON.parse(await readFile(file, 'utf8'))
+  state.rows[0].last = { summary: '最近生产部署 · success', checked: Date.now(), version: 'prod' }
+  await writeFile(file, JSON.stringify(state))
+  const next = create()
+  expect(ok(await next.workspace(scope, { action: 'list' })).items[0].last).toBeUndefined()
+  ok(await next.workspace(scope, { action: 'status', id }))
+  expect(ok(await create().workspace(scope, { action: 'list' })).items[0].last?.version).toBe(
+    'preview-latest',
+  )
 })
