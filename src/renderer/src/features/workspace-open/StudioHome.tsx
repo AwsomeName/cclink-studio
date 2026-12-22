@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { studioHomeFile } from '@shared/studio-home'
-import { creationEnded, draftKey, putDraft, readRemoteHome, useRemoteHomes } from './remote-home'
+import { useRemoteRecovery } from '../cclink-remote/remote-recovery'
+import {
+  HomeTransportError,
+  creationEnded,
+  draftKey,
+  putDraft,
+  readRemoteHome,
+  useRemoteHomes,
+} from './remote-home'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -77,7 +85,16 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
   const pending = remoteDraft?.pending
   const [source, setSource] = useState<string | null>()
   const [evidence, setEvidence] = useState<string[]>()
-  const [failed, setFailed] = useState(false)
+  const [failure, setFailure] = useState<HomeTransportError | 'unreadable' | null>(null)
+  const failed = failure !== null
+  // Invalidate both the home document and its brief fallback, without remounting drafts.
+  useRemoteRecovery(workspace.kind === 'remote' ? workspace : null, () => {
+    useWorkspaceStore.setState((s) =>
+      workspaceRefKey(s.activeWorkspaceRef) === workspaceRefKey(workspace)
+        ? { homeRevision: s.homeRevision + 1 }
+        : s,
+    )
+  })
   const [message, setMessage] = useState('')
   const [legacy, setLegacy] = useState(false)
   const sequence = useRef(0)
@@ -102,7 +119,7 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
       const text = result?.text ?? null
       setSource(text)
       setEvidence(result?.evidence)
-      setFailed(false)
+      setFailure(null)
       if (text === null) {
         setLegacy(false)
         setMessage('')
@@ -129,8 +146,9 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
         })
       } else if (!receipt.sessionId && receipt.pending === 'verify')
         putDraft(key, { ...receipt, pending: 'uncertain' })
-    } catch {
-      if (sequence.current === seq) setFailed(true)
+    } catch (error) {
+      if (sequence.current === seq)
+        setFailure(error instanceof HomeTransportError ? error : 'unreadable')
     }
   }, [workspace, key])
   useEffect(() => {
@@ -179,14 +197,27 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
   }
   const retry = failed ? (
     <div className="studio-home-alert" role="alert">
-      无法读取 {studioHomeFile}，请检查{workspace.kind === 'remote' ? '远程连接、' : ''}
-      权限和文件格式（UTF-8，最大 128 KB）。
+      {failure instanceof HomeTransportError ? (
+        failure.message
+      ) : (
+        <>
+          无法读取 {studioHomeFile}，请检查{workspace.kind === 'remote' ? '远程连接、' : ''}
+          权限和文件格式（UTF-8，最大 128 KB）。
+        </>
+      )}
       {source != null && '当前显示上次读取的内容。'}{' '}
       <button onClick={() => void reload()}>重新读取</button>
     </div>
   ) : null
-  if (source === undefined && !failed && workspace.kind === 'local')
-    return <main className="studio-home" aria-busy="true" />
+  if (source === undefined && !remoteDraft && failure !== 'unreadable')
+    return (
+      <main className="studio-home" aria-busy={!failed}>
+        {retry ??
+          (workspace.kind === 'remote' && (
+            <p>{progress ? '正在读取项目进度…' : '正在读取项目首页…'}</p>
+          ))}
+      </main>
+    )
   async function saveDate(stage: HomeData['plans'][number], date: string) {
     if (workspace.kind !== 'local' || !source || failed) throw Error('请先重新读取首页')
     const path = workspace.path + '/' + studioHomeFile

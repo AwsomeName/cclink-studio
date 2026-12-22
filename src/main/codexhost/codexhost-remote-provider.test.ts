@@ -121,6 +121,38 @@ describe('CodexHostRemoteProvider', () => {
     })
   })
 
+  it('does not create a file scope on disconnect and can borrow the same Thread after recovery', async () => {
+    const path = '/w/proj/STUDIO_HOME.md'
+    const client = fakeClient({
+      threadIds: ['old', 'recent'],
+      files: {
+        recent: {
+          'workspaceFiles/list': rootListing,
+          'workspaceFiles/stat': ({ path }) => ({
+            ok: true,
+            value: { absolutePath: '/w/proj/' + path, bytes: 3 },
+          }),
+          'workspaceFiles/read': () => ({
+            ok: true,
+            value: { absolutePath: path, text: '# A', eof: true },
+          }),
+        },
+      },
+    })
+    const files = provider(client)
+    client.call.mockRejectedValueOnce(new CodexHostError('not-ready', 'CH is disconnected'))
+    await expect(files.readFile({ ref, path })).resolves.toMatchObject({
+      success: false,
+      remoteError: { layer: 'transport' },
+    })
+    expect(client.call).toHaveBeenCalledTimes(1)
+    await expect(files.readFile({ ref, path })).resolves.toMatchObject({
+      success: true,
+      file: { content: '# A' },
+    })
+    expect(client.startScopeThread).not.toHaveBeenCalled()
+  })
+
   it('borrows a historical Thread whose root is the workspace and hides symlinks', async () => {
     const client = fakeClient({
       threadIds: ['old', 'recent'],

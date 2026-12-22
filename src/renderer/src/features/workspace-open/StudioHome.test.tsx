@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
 import { StudioHome } from './StudioHome'
 import { draftKey, putDraft, readRemoteHome, useRemoteHomes } from './remote-home'
 vi.mock('../../components/sidebar/FileTree', () => ({ openFileTreeNode: vi.fn() }))
@@ -21,6 +22,7 @@ let root: ReturnType<typeof createRoot>
 afterEach(async () => {
   if (root) await act(async () => root.unmount())
   useWorkspaceStore.setState(original)
+  useCodexHostSessionStore.setState({ links: {}, fileRevisions: {} })
   useRemoteHomes.setState({ drafts: {} })
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -62,8 +64,8 @@ async function mount(ref = host) {
   const el = document.createElement('div')
   root = createRoot(el)
   async function show(workspace = ref) {
-    useWorkspaceStore.setState({ activeWorkspaceRef: workspace })
-    await act(async () =>
+    await act(async () => {
+      useWorkspaceStore.setState({ activeWorkspaceRef: workspace })
       root.render(
         <StudioHome
           key={workspaceRefKey(workspace)}
@@ -71,8 +73,8 @@ async function mount(ref = host) {
           name="测试"
           electronics={false}
         />,
-      ),
-    )
+      )
+    })
   }
   const button = (name: string) =>
     [...el.querySelectorAll('button')].find((b) => b.textContent === name)
@@ -195,6 +197,32 @@ it('verifies the byte-based preview when the Host line reader omits the trailing
   await show(host)
   expect(el.textContent).toContain('内容与确认稿一致')
   expect(remote.preview).toHaveBeenCalledWith({ ref: host, path: '/w/STUDIO_HOME.md' })
+})
+it('recovers home immediately on reconnect or reset without reading a second brief or blaming the file', async () => {
+  vi.useFakeTimers()
+  const { remote, show, el, write, api } = await mount(cc)
+  const store = useCodexHostSessionStore
+  store.setState({ links: { mac: 'reconnecting' } })
+  const remoteError = {
+    code: 'REMOTE_TRANSPORT_UNAVAILABLE',
+    message: '连接中断',
+    layer: 'transport',
+  }
+  remote.readFile.mockClear().mockResolvedValueOnce({ success: false, remoteError })
+  await show(host)
+  expect(remote.readFile).toHaveBeenCalledTimes(1)
+  expect(el.textContent).toContain('远程连接不可用')
+  expect(el.textContent).not.toMatch(/文件格式|用模板创建/)
+  write('# 恢复后的首页')
+  await act(async () => store.setState({ links: { mac: 'online' } }))
+  expect(el.textContent).toContain('恢复后的首页')
+  expect(el.textContent).not.toContain('远程连接不可用')
+  write('# 重置后的首页')
+  await act(async () => store.setState({ fileRevisions: { other: 1 } }))
+  expect(remote.readFile).toHaveBeenCalledTimes(2)
+  await act(async () => store.setState({ fileRevisions: { mac: 1 } }))
+  expect(el.textContent).toContain('重置后的首页')
+  expect(api.createSession).not.toHaveBeenCalled()
 })
 it('expires the verification message when the next read goes offline', async () => {
   vi.useFakeTimers()

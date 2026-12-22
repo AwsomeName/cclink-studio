@@ -733,7 +733,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       .readSession({ sessionId })
       .catch(() => ({
         success: false as const,
-        error: { message: '远端消息刷新失败，请重新刷新会话' },
+        error: { code: 'FAILED', message: '远端消息刷新失败，请重新刷新会话' },
       }))
     if ((readsLanded.get(sessionId) ?? 0) > ticket) return
     readsLanded.set(sessionId, ticket)
@@ -765,6 +765,22 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
           }
         : { viewErrors: { ...state.viewErrors, [sessionId]: result.error.message } },
     )
+    // A read can time out while events stay healthy. There may be no further events for
+    // a finished turn. Retry only the selected projection, never the operation that failed.
+    if (!result.success && result.error.code === 'OFFLINE') {
+      const selectedOnline = () => {
+        const { workspaces, links } = get()
+        return [...workspaceRefs].some(
+          ([key, ref]) =>
+            workspaces[key]?.selectedSessionId === sessionId && links[ref.endpointId] === 'online',
+        )
+      }
+      if (selectedOnline())
+        setTimeout(() => {
+          if (readsStarted.get(sessionId) === ticket && selectedOnline())
+            void get().loadSession(sessionId)
+        }, 5000).unref?.()
+    }
     await get().advance(sessionId)
   },
 }))

@@ -1117,6 +1117,57 @@ describe('CodexHostSessionService', () => {
     }
   })
 
+  it('reopens the stream only for the current Host disconnect, not a single read timeout or an old reply', async () => {
+    vi.useFakeTimers()
+    try {
+      store.upsert({
+        id: 'th1',
+        harness: 'codex',
+        workspacePath: ref.path,
+        machineId: MACHINE,
+        title: 'test',
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      client.openEvents.mockImplementation(
+        async () =>
+          new ReadableStream({
+            start(c) {
+              c.enqueue(
+                new TextEncoder().encode('{"type":"hello","cursor":{"epoch":"e","sequence":1}}\n'),
+              )
+            },
+          }),
+      )
+      service.watch([MACHINE])
+      await vi.advanceTimersByTimeAsync(0)
+      client.call.mockRejectedValueOnce(new CodexHostError('timeout', 'slow'))
+      await expect(service.readSession('th1')).rejects.toThrow('请求超时')
+      expect(events.at(-1)?.link).toBe('online')
+      let rejectOld!: (reason: Error) => void
+      client.call.mockReturnValueOnce(
+        new Promise((_, reject) => {
+          rejectOld = reject
+        }),
+      )
+      const old = service.readSession('th1')
+      client.call.mockRejectedValueOnce(new CodexHostError('not-ready', 'CH is disconnected'))
+      await expect(service.readSession('th1')).rejects.toMatchObject({ code: 'OFFLINE' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(events.at(-1)?.link).toBe('reconnecting')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(events.at(-1)).toMatchObject({ link: 'online', sessionIds: 'all', refreshFiles: true })
+      rejectOld(new CodexHostError('not-ready', 'CH is disconnected'))
+      await expect(old).rejects.toThrow('尚未就绪')
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(client.openEvents).toHaveBeenCalledTimes(2)
+      expect(client.chat).not.toHaveBeenCalled()
+    } finally {
+      service.dispose()
+      vi.useRealTimers()
+    }
+  })
+
   it('requests a file refresh when the service changes epoch without losing its event stream', async () => {
     let send!: (epoch: string) => void
     client.openEvents.mockResolvedValueOnce(
@@ -1396,7 +1447,10 @@ describe('CodexHostSessionService', () => {
     expect((await service.readSession('th1')).removed).toBe(true)
     expect(service.connectionBusy(MACHINE)).toBe(false)
     client.snapshot.mockRejectedValueOnce(new CodexHostError('unreachable', 'thread not found'))
-    await expect(service.readSession('th1')).rejects.toThrow('离线')
+    await expect(service.readSession('th1')).rejects.toMatchObject({
+      code: 'OFFLINE',
+      message: '本次请求未能连接到 CodexHost',
+    })
   })
 
   it('ignores a stale missing-thread reply after changing credentials', async () => {

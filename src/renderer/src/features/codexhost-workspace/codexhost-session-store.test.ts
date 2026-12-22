@@ -48,6 +48,35 @@ afterEach(() => {
 })
 
 describe('CodexHost session store', () => {
+  it('retries only the selected read after an online timeout, without re-sending anything', async () => {
+    vi.useFakeTimers()
+    try {
+      const { readSession, sendMessage, current } = activeSession()
+      const state = useCodexHostSessionStore.getState
+      const listSessions = vi.fn().mockResolvedValue({
+        success: true,
+        value: state().workspaces[workspaceRefKey(ref)!]!.data,
+      })
+      Object.assign(window.cclinkStudio.codexHostWorkspace, { listSessions })
+      const failure = { success: false, error: { code: 'OFFLINE', message: '读取超时' } }
+      readSession.mockResolvedValueOnce(failure)
+      await state().loadWorkspace(ref)
+      expect(state().viewErrors.th1).toBe('读取超时')
+      expect(state().views.th1).toBe(current)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(state().viewErrors.th1).toBeUndefined()
+      expect(state().drafts.th1?.text).toBe('D')
+      expect(sendMessage).not.toHaveBeenCalled()
+      readSession.mockResolvedValueOnce(failure)
+      await state().loadSession('th1')
+      state().select(ref, null)
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(readSession).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('rejects a reply for a different session', async () => {
     const readSession = vi.fn().mockResolvedValue({ success: true, value: view(1) })
     vi.stubGlobal('window', { cclinkStudio: { codexHostWorkspace: { readSession } } })

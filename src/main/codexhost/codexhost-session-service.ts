@@ -88,6 +88,7 @@ export interface CodexHostSessionServiceOptions {
 }
 
 interface MachineLink {
+  attempt?: AbortController
   retries: number
   state: CodexHostLinkState
   controller: AbortController
@@ -808,7 +809,9 @@ export class CodexHostSessionService {
     const session = this.session(sessionId)
     const connection = this.connection(session.machineId)
     const client = this.createClient(connection)
-    const link = this.links.get(connection.id)?.state ?? 'idle'
+    const watched = this.links.get(connection.id)
+    const attempt = watched?.attempt
+    const link = watched?.state ?? 'idle'
     if (link === 'auth-failed')
       throw new CodexHostSessionError('FAILED', '令牌失效，请更新登录链接')
     const key = sessionKey(session)
@@ -859,7 +862,7 @@ export class CodexHostSessionService {
         this.clearRuntime(key)
         return { session, link, turns: [], interactions: [], removed: true }
       }
-      throw this.mapError(error, connection)
+      throw this.mapError(error, connection, attempt)
     }
     if (runtime.generation !== generation || this.runtimes.get(key) !== runtime)
       throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
@@ -1482,14 +1485,19 @@ export class CodexHostSessionService {
   }
 
   private async remote<T>(connection: CodexHostConnection, call: () => Promise<T>): Promise<T> {
+    const attempt = this.links.get(connection.id)?.attempt
     try {
       return await call()
     } catch (error) {
-      throw this.mapError(error, connection)
+      throw this.mapError(error, connection, attempt)
     }
   }
 
-  private mapError(error: unknown, connection: CodexHostConnection): Error {
+  private mapError(
+    error: unknown,
+    connection: CodexHostConnection,
+    attempt?: AbortController,
+  ): Error {
     if (error instanceof CodexHostSessionError) return error
     if (error instanceof CodexHostError) {
       if (error.code === 'auth' || error.code === 'local-token-rejected') {
@@ -1507,13 +1515,19 @@ export class CodexHostSessionService {
         }
         return new CodexHostSessionError('FAILED', '令牌失效，请更新登录链接')
       }
-      if (['unreachable', 'timeout', 'not-ready'].includes(error.code)) {
-        return new CodexHostSessionError('OFFLINE', 'CodexHost 当前离线，无法完成操作')
+      if (error.code === 'not-ready' || /CH is disconnected/i.test(error.message)) {
+        // The Web endpoint can still answer while its Host has disconnected. Reuse runLink's
+        // backoff and hello recovery. A late response must never tear down a newer stream.
+        const link = this.links.get(connection.id)
+        if (link?.state === 'online' && attempt && link.attempt === attempt) attempt.abort()
+        return new CodexHostSessionError('OFFLINE', '请求时 CodexHost 尚未就绪')
       }
+      if (error.code === 'timeout' || error.code === 'unreachable')
+        return new CodexHostSessionError(
+          'OFFLINE',
+          error.code === 'timeout' ? '本次 CodexHost 请求超时' : '本次请求未能连接到 CodexHost',
+        )
       if (heldElsewhere(error.message)) return busyElsewhere()
-      if (/CH is disconnected/i.test(error.message)) {
-        return new CodexHostSessionError('OFFLINE', 'CodexHost 正在重连，请稍后再试')
-      }
       return new CodexHostSessionError(
         'FAILED',
         error.message.replaceAll(connection.token, '[已隐藏]'),
@@ -1618,6 +1632,7 @@ export class CodexHostSessionService {
       }
       let rateWait = 0
       const attempt = new AbortController()
+      link.attempt = attempt
       const abortAttempt = () => attempt.abort()
       link.controller.signal.addEventListener('abort', abortAttempt, { once: true })
       const kind = parseCodexHostOrigin(connection.origin).kind
@@ -1659,6 +1674,7 @@ export class CodexHostSessionService {
           return
         }
       } finally {
+        link.attempt = undefined
         clearInterval(monitor)
         link.controller.signal.removeEventListener('abort', abortAttempt)
       }

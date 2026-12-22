@@ -14,6 +14,8 @@ function pathOf(ref: RemoteWorkspaceRef) {
   if (!path) throw Error('项目路径无效')
   return path
 }
+export class HomeTransportError extends Error {}
+
 export async function readRemoteHome(ref: RemoteWorkspaceRef, verify = false) {
   const path = pathOf(ref)
   const result = await window.cclinkStudio.remote.readFile({ ref, path })
@@ -31,6 +33,12 @@ export async function readRemoteHome(ref: RemoteWorkspaceRef, verify = false) {
           )))
     )
       return null
+    if (result.remoteError?.layer === 'transport')
+      throw new HomeTransportError(
+        code === REMOTE_ERROR_CODE.REQUEST_TIMEOUT
+          ? '读取远程首页超时。'
+          : '读取首页时远程连接不可用。',
+      )
     throw Error('远程首页暂不可读')
   }
   const { content, complete } = result.file

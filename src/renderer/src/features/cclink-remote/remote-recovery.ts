@@ -58,19 +58,19 @@ export function watchOpenRemoteProjects() {
 }
 
 /** Reuse the same edge for directory and document refresh. Never replace an edited document. */
-export function useRemoteRecovery(ref: RemoteWorkspaceRef, refresh: () => void) {
+export function useRemoteRecovery(ref: RemoteWorkspaceRef | null, refresh: () => void) {
   const host = useCodexHostSessionStore((s) =>
-    ref.transport === 'codexhost' ? s.links[ref.endpointId] : undefined,
+    ref?.transport === 'codexhost' ? s.links[ref.endpointId] : undefined,
   )
   const revision = useCodexHostSessionStore((s) =>
-    ref.transport === 'codexhost' ? s.fileRevisions[ref.endpointId] : undefined,
+    ref?.transport === 'codexhost' ? s.fileRevisions[ref.endpointId] : undefined,
   )
   const agent = useCclinkStore((s) =>
-    ref.transport === 'cclink' && s.realtime.state === 'online'
+    ref?.transport === 'cclink' && s.realtime.state === 'online'
       ? s.servers.find((x) => x.id === ref.endpointId)?.status
       : undefined,
   )
-  const key = workspaceRefKey(ref),
+  const key = ref && workspaceRefKey(ref),
     online = (host ?? agent) === 'online'
   const last = useRef({ key, online, revision })
   useEffect(() => {

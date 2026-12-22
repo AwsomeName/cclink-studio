@@ -1024,7 +1024,17 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         // Not `snapshot`: it would take the Thread's writer away from Codex Desktop (ADR 0058 §3).
         const read = await client
           .call('thread/read', { threadId: candidate.threadId, includeTurns: false })
-          .catch(() => null)
+          .catch((error) => {
+            // A transport failure says nothing about the Thread. Do not walk the rest
+            // of the history or start a scope Thread while the Host is reconnecting.
+            if (
+              error instanceof CodexHostError &&
+              error.code !== 'remote-error' &&
+              error.code !== 'incompatible'
+            )
+              throw error
+            return null
+          })
         if (record(record(read)['thread'])['cwd'] !== root) continue
       }
       const scope = await this.tryScope(
