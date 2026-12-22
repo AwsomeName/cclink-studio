@@ -8,6 +8,7 @@ import {
   type TaskSearchChoice,
   type SearchProviderId,
 } from '../../../../shared/web-search/web-search-types'
+import { publicUrl } from '../../../web-search/providers'
 import { WebSearchError, type WebSearchService } from '../../../web-search/web-search-service'
 
 export const WEB_SEARCH_TOOL_NAMES = ['web_search', 'web_fetch'] as const
@@ -189,10 +190,20 @@ export class WebSearchToolModule implements ToolModule {
             note: '尚未修改。请用户在联网搜索设置的问 Agent 面板展开工具结果并确认。',
           }
         }
-        const selected = choice.data.providers || choice.data.strategy ? choice.data : turn?.choice
-        if (turn && selected && turn.choice !== selected) {
-          turn.choice = selected
-          turn.origins.clear()
+        // Preserve the same choice object across repeated and concurrent queries.
+        // Its identity also prevents late responses from a superseded choice leaking in.
+        let selected = turn?.choice
+        const { strategy, providers } = choice.data
+        if (
+          (providers || strategy) &&
+          (selected?.strategy !== strategy ||
+            selected?.providers?.join(',') !== providers?.join(','))
+        ) {
+          selected = choice.data
+          if (turn) {
+            turn.choice = selected
+            turn.origins.clear()
+          }
         }
         if (this.service.getStatus().policy.strategy === 'agent' && !selected)
           throw new WebSearchError(
@@ -238,7 +249,7 @@ export class WebSearchToolModule implements ToolModule {
       if (toolName === 'web_fetch') {
         const id = provider.optional().safeParse(params.provider)
         if (!id.success) throw new WebSearchError('INVALID_INPUT', '请指定有效的网页读取服务')
-        const url = String(params.url ?? '')
+        const url = publicUrl(String(params.url ?? ''))
         const selected = id.data ?? turn?.origins.get(url)
         const page = await this.service.fetchPage(
           { url },

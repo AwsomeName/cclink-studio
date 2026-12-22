@@ -14,10 +14,8 @@ process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await realpath(
   await mkdtemp(join(tmpdir(), 'studio-video-folder-')),
 )
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(46500 + Math.floor(Math.random() * 1000))
-const studio = createDevelopmentSmoke(
-  import.meta.url,
-  process.env.CCLINK_MEDIA_FFMPEG_SMOKE ? { requires: 'components' } : {},
-)
+const smokeOptions = process.env.CCLINK_MEDIA_FFMPEG_SMOKE ? { requires: 'components' } : {}
+const studio = createDevelopmentSmoke(import.meta.url, smokeOptions)
 const { runDir } = studio
 const workspace = await mkdtemp(join(studio.home, '.cclink-studio-video-folder-smoke-'))
 const userData = join(runDir, 'user-data')

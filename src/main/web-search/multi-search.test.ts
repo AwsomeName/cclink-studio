@@ -239,6 +239,58 @@ it('falls through failures in configured order, returns partial results, and res
   expect(service.getStatus().state).toBe('limit-reached')
 })
 
+it.each(['priority', 'parallel'])(
+  'reports incomplete %s searches when no service found results',
+  async (strategy) => {
+    await enable('tavily')
+    await enable('exa')
+    mock.mockResolvedValueOnce(json({ results: [] })).mockResolvedValueOnce(json({}, 429))
+    expect(await search({ strategy })).toMatchObject({
+      success: false,
+      code: 'UPSTREAM',
+      error: expect.stringContaining('429'),
+    })
+    mock.mockResolvedValueOnce(json({ results: [] })).mockResolvedValueOnce(json({ results: [] }))
+    expect(await search({ strategy })).toMatchObject({ success: true, resultCount: 0 })
+  },
+)
+
+it('keeps earlier page origins for repeated choices but drops them when the task changes providers', async () => {
+  await enable('tavily')
+  await enable('exa')
+  const turn = { ...ctx, sessionEndSignal: new AbortController().signal }
+  const ask = (query: string) =>
+    tools.execute('web_search', { query, strategy: 'priority', providers: ['tavily', 'exa'] }, turn)
+  mock
+    .mockResolvedValueOnce(json({}, 429))
+    .mockResolvedValueOnce(json({ results: [{ url: 'https://example.org/' }] }))
+  expect(await ask('first')).toMatchObject({ results: [{ providers: ['exa'] }] })
+  expect(await ask('second')).toMatchObject({ provider: 'Tavily' })
+  const read = () => tools.execute('web_fetch', { url: 'https://example.org' }, turn)
+  expect(await read()).toMatchObject({ provider: 'Exa' })
+  await tools.execute(
+    'web_search',
+    { query: 'new', strategy: 'single', providers: ['tavily'] },
+    turn,
+  )
+  expect(await read()).toMatchObject({ provider: 'Tavily' })
+})
+
+it('preserves the connection after credential removal fails, including after a restart', async () => {
+  await enable('exa')
+  const remove = vi.spyOn(keys, 'delete').mockImplementationOnce(() => {
+    throw Error('read only')
+  })
+  try {
+    await expect(service.provider({ action: 'clear', id: 'exa' })).rejects.toThrow('read only')
+  } finally {
+    remove.mockRestore()
+  }
+  expect(await search()).toMatchObject({ provider: 'Exa' })
+  await restart()
+  expect(await search()).toMatchObject({ provider: 'Exa' })
+})
+
 it('bounds simultaneous tasks and cancels pending providers', async () => {
   for (const id of SEARCH_IDS) await enable(id)
   await save({ strategy: 'parallel', concurrency: 2 })

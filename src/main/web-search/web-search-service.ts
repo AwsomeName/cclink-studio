@@ -266,10 +266,20 @@ export class WebSearchService {
   }
   isAvailableFor(agent: keyof WebSearchBackendAccess): boolean {
     const s = this.getStatus()
-    return !this.verifying && s.state === 'ready' && s.backends[agent]
+    return !this.changing && !this.verifying && s.state === 'ready' && s.backends[agent]
   }
-  private async commit(next: State) {
+  private async commit(next: State, updateCredential?: () => Promise<unknown>) {
+    // Keep the previous key until the new settings are durable. While changing,
+    // no searches can start. Roll back the settings if the credential store fails.
     await this.persist(next)
+    if (updateCredential) {
+      try {
+        await updateCredential()
+      } catch (error) {
+        await this.persist(this.state)
+        throw error
+      }
+    }
     this.state = next
   }
   async saveSettings(input: WebSearchSettingsInput) {
@@ -321,12 +331,14 @@ export class WebSearchService {
         if (!this.deps.credentials) throw Error('凭证服务尚未就绪')
         delete connections[id]
         const enabled = this.rows().some((r) => r.id !== id && r.enabled)
-        await this.commit({
-          ...this.state,
-          connections,
-          settings: { ...this.state.settings, enabled },
-        })
-        await this.deps.credentials.removeCredential(SEARCH_CREDENTIAL_PREFIX + id)
+        await this.commit(
+          {
+            ...this.state,
+            connections,
+            settings: { ...this.state.settings, enabled },
+          },
+          () => this.deps.credentials!.removeCredential(SEARCH_CREDENTIAL_PREFIX + id),
+        )
       } else {
         const fields = this.credential(id)
         const key = action.keyless ? '' : (action.key ?? fields?.apiKey)
@@ -336,26 +348,30 @@ export class WebSearchService {
         if (!verified.success) throw Error(verified.message)
         const revision = action.key || action.keyless ? randomUUID() : fields?.revision
         if (!revision) throw Error('请重新填写密钥')
-        if (action.key)
-          await this.deps.credentials!.setCredential({
-            id: SEARCH_CREDENTIAL_PREFIX + id,
-            kind: 'api-key',
-            fields: { apiKey: action.key, revision },
-          })
-        else if (action.keyless && fields)
-          await this.deps.credentials!.removeCredential(SEARCH_CREDENTIAL_PREFIX + id)
         connections[id] = {
           enabled: true,
           verifiedAt: this.now().toISOString(),
           keyless: !!action.keyless,
           revision,
         }
-        await this.commit({
-          ...this.state,
-          connections,
-          settings: { ...this.state.settings, enabled: true },
-          deepseekEnabled: !!this.state.deepseekEnabled,
-        })
+        await this.commit(
+          {
+            ...this.state,
+            connections,
+            settings: { ...this.state.settings, enabled: true },
+            deepseekEnabled: !!this.state.deepseekEnabled,
+          },
+          async () => {
+            if (action.key)
+              await this.deps.credentials!.setCredential({
+                id: SEARCH_CREDENTIAL_PREFIX + id,
+                kind: 'api-key',
+                fields: { apiKey: action.key, revision },
+              })
+            else if (action.keyless && fields)
+              await this.deps.credentials!.removeCredential(SEARCH_CREDENTIAL_PREFIX + id)
+          },
+        )
       }
       return this.getStatus()
     } finally {
@@ -499,12 +515,12 @@ export class WebSearchService {
     }
     if (options.signal?.aborted) throw new WebSearchError('CANCELLED', '已取消')
     const groups = outcomes.flatMap((o) => (o.items ? [o.items] : []))
-    if (!groups.length) {
-      const first = outcomes[0].error!
+    const errors = outcomes.flatMap((o) => (o.error ? [o.error] : []))
+    if (errors.length && !groups.some((group) => group.length)) {
       throw new WebSearchError(
-        first.code,
-        outcomes.map((o) => o.error?.message).join('，'),
-        first.status,
+        errors[0].code,
+        errors.map((error) => error.message).join('，'),
+        errors[0].status,
       )
     }
     return {
