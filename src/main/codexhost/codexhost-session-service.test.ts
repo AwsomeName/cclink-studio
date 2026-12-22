@@ -1042,6 +1042,60 @@ describe('CodexHostSessionService', () => {
     ])
   })
 
+  it.each([
+    ['relay-v2://' + 'a'.repeat(26) + '@ws.chost.dev', false],
+    ['https://office.r.chost.dev', true],
+  ] as const)('reserves setup time for Relay v2 only (%s)', async (origin, abortEarly) => {
+    vi.useFakeTimers()
+    const isolated = new CodexHostSessionService({
+      store,
+      connections: { list: () => [], get: () => ({ ...connection, origin }) },
+      emit: (event) => events.push(event),
+      createClient: () => client as unknown as CodexHostClient,
+    })
+    try {
+      client.openEvents.mockImplementationOnce(
+        (_cursor: unknown, signal: AbortSignal) =>
+          new Promise<ReadableStream<Uint8Array>>((resolve, reject) => {
+            const timer = setTimeout(
+              () =>
+                resolve(
+                  new ReadableStream({
+                    start(controller) {
+                      controller.enqueue(
+                        new TextEncoder().encode(
+                          '{"type":"hello","cursor":{"epoch":"e","sequence":1}}\n',
+                        ),
+                      )
+                    },
+                  }),
+                ),
+              9000,
+            )
+            signal.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(timer)
+                reject(signal.reason)
+              },
+              { once: true },
+            )
+          }),
+      )
+      isolated.watch([MACHINE])
+      await vi.advanceTimersByTimeAsync(5001)
+      expect(client.openEvents.mock.calls[0][1].aborted).toBe(abortEarly)
+      if (!abortEarly) {
+        await vi.advanceTimersByTimeAsync(4000)
+        expect(events.at(-1)?.link).toBe('online')
+        expect(client.openEvents).toHaveBeenCalledOnce()
+      }
+    } finally {
+      isolated.dispose()
+      vi.useRealTimers()
+    }
+  })
+
   it('releases the old connection when a watched host is removed, without entering connecting again', async () => {
     let saved = true
     const removedEvents: CodexHostSessionChangedEvent[] = []
@@ -1335,12 +1389,25 @@ describe('CodexHostSessionService', () => {
       new CodexHostError('remote-error', 'model gpt-x not found'),
     )
     await expect(service.readSession('th1')).rejects.toThrow('model gpt-x not found')
+    expect(service.connectionBusy(MACHINE)).toBe(true)
     client.snapshot.mockRejectedValueOnce(
       new CodexHostError('remote-error', 'CodexHost：no rollout found for thread id th1'),
     )
     expect((await service.readSession('th1')).removed).toBe(true)
+    expect(service.connectionBusy(MACHINE)).toBe(false)
     client.snapshot.mockRejectedValueOnce(new CodexHostError('unreachable', 'thread not found'))
     await expect(service.readSession('th1')).rejects.toThrow('离线')
+  })
+
+  it('ignores a stale missing-thread reply after changing credentials', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'x' })
+    await service.readSession('th1', false, false)
+    client.snapshot.mockRejectedValueOnce(new CodexHostError('remote-error', 'thread not found'))
+    const pending = service.readSession('th1')
+    service.credentialsChanged(MACHINE)
+    await expect(pending).rejects.toMatchObject({ code: 'STALE' })
+    expect(service.connectionBusy(MACHINE)).toBe(true)
   })
 
   it('treats a second stop as already stopped', async () => {
@@ -1367,6 +1434,40 @@ describe('CodexHostSessionService', () => {
     await expect(
       service.respond({ sessionId: 'th1', requestId: 'r1', actionId: 'accept' }),
     ).rejects.toThrow('已重启')
+  })
+
+  it('rechecks a background session on completion before allowing a connection switch', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'x' })
+    await service.readSession('th1', false, false)
+    service.permissionsChanged(MACHINE)
+    expect(service.connectionBusy(MACHINE)).toBe(true)
+    let send!: (event: unknown) => void
+    client.openEvents.mockResolvedValueOnce(
+      new ReadableStream({
+        start(controller) {
+          send = (event) =>
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(event) + '\n'))
+        },
+      }),
+    )
+    service.watch([MACHINE])
+    send({ type: 'hello', cursor: { epoch: 'e1', sequence: 3 } })
+    await vi.waitFor(() => expect(client.snapshot).toHaveBeenCalledTimes(2))
+    expect(service.connectionBusy(MACHINE)).toBe(true)
+    client.snapshot.mockResolvedValueOnce({
+      cursor: { epoch: 'e1', sequence: 4 },
+      turnsPage: { data: [{ id: 't1', status: 'completed', items: [] }] },
+      interactions: [],
+    })
+    send({
+      type: 'changed',
+      method: 'turn/completed',
+      threadId: 'th1',
+      cursor: { epoch: 'e1', sequence: 4 },
+    })
+    await vi.waitFor(() => expect(service.connectionBusy(MACHINE)).toBe(false))
+    expect(client.respond).not.toHaveBeenCalled()
   })
 
   it('turns change notifications of its own sessions into renderer refreshes', async () => {

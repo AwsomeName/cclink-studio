@@ -34,6 +34,17 @@ const fileSchema = z
   })
   .strict()
 
+// A user can fill each partition independently by running an older Studio.
+const combinedSchema = fileSchema.extend({
+  connections: z
+    .array(connectionSchema)
+    .max(MAX_CONNECTIONS * 2)
+    .refine((rows) => {
+      const relayCount = rows.filter((row) => row.origin.startsWith('relay-v2:')).length
+      return relayCount <= MAX_CONNECTIONS && rows.length - relayCount <= MAX_CONNECTIONS
+    }),
+})
+
 export type CodexHostConnection = z.infer<typeof connectionSchema> & {
   /** In-memory adapter only. Studio peers never enter this store. */
   studioPeer?: true
@@ -245,19 +256,39 @@ export class CodexHostConnectionStore {
     }
   }
 
-  private load(): CodexHostConnection[] {
+  private recoverSwitch() {
     // An interrupted cross-format switch rolls back before any card is used.
     if (existsSync(this.rollbackFile)) {
-      const previous = fileSchema.parse(JSON.parse(readFileSync(this.rollbackFile, 'utf8')))
+      const previous = combinedSchema.parse(JSON.parse(readFileSync(this.rollbackFile, 'utf8')))
       this.writePartition(previous.connections, false)
       this.writePartition(previous.connections, true)
       unlinkSync(this.rollbackFile)
     }
+  }
+
+  private load(): CodexHostConnection[] {
+    this.recoverSwitch()
     const direct = this.partition(this.filePath, false)
     const relay = this.partition(this.relayFile, true)
-    if (relay.some((r) => direct.some((d) => d.id === r.id || d.remoteNodeId === r.remoteNodeId)))
-      throw new Error('存在重复的主机身份，已保留原连接文件，请核对后再试')
-    return [...direct, ...relay]
+    const all = [...direct, ...relay]
+    // A v1-only Studio can add the same machine again. Keep the explicit v1
+    // addition, without silently rebinding the v2 card or reviving it on removal.
+    // If the card ID itself is ambiguous neither record may inherit its projects.
+    const conflicts = all.filter(
+      (card) =>
+        all.some((other) => other !== card && other.id === card.id) ||
+        (card.origin.startsWith('relay-v2:') &&
+          direct.some((other) => other.remoteNodeId === card.remoteNodeId)),
+    )
+    if (!conflicts.length) return all
+    const valid = all.filter((card) => !conflicts.includes(card))
+    writePrivateJson(this.relayFile + '.invalid-' + randomUUID(), {
+      schemaVersion: 1,
+      connections: conflicts,
+    })
+    this.save(all, valid)
+    for (const id of new Set(conflicts.map((card) => card.id))) this.changed(id)
+    return valid
   }
 
   private writePartition(all: CodexHostConnection[], relay: boolean) {
@@ -266,13 +297,17 @@ export class CodexHostConnectionStore {
   }
 
   private save(before: CodexHostConnection[], connections: CodexHostConnection[]): void {
-    const result = fileSchema.safeParse({ schemaVersion: 1, connections })
+    const result = combinedSchema.safeParse({ schemaVersion: 1, connections })
     if (!result.success) throw new Error('主机连接配置无效')
     for (const c of connections) {
       if (c.origin.startsWith('relay-v2:') && !c.remoteNodeId)
         throw new Error('Relay v2 主机未提供设备标识')
       if (
         c.remoteNodeId &&
+        !before.some(
+          (old) =>
+            old.id === c.id && old.remoteNodeId === c.remoteNodeId && old.origin === c.origin,
+        ) &&
         connections.some((other) => other.id !== c.id && other.remoteNodeId === c.remoteNodeId)
       )
         throw new Error('这台主机已经添加过')
@@ -289,7 +324,7 @@ export class CodexHostConnectionStore {
       for (const relay of changed) this.writePartition(result.data.connections, relay)
       if (changed.length > 1) unlinkSync(this.rollbackFile)
     } catch {
-      if (changed.length > 1) this.load()
+      if (changed.length > 1) this.recoverSwitch()
       throw new Error('连接未能保存，请检查本地存储')
     }
   }

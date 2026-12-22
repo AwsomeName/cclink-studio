@@ -32,6 +32,7 @@ import {
 import type { TransientImageAttachment } from '../../shared/image-attachment'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import {
+  CODEXHOST_REQUEST_TIMEOUT_MS,
   CodexHostClient,
   CodexHostIdentityError,
   CodexHostError,
@@ -377,6 +378,13 @@ export class CodexHostSessionService {
     runtime.automaticTurn = undefined
     clearTimeout(runtime.refresh)
     runtime.refresh = undefined
+  }
+
+  private clearRuntime(id: string) {
+    const runtime = this.runtimes.get(id)
+    if (!runtime) return
+    this.invalidate(runtime)
+    this.runtimes.delete(id)
   }
 
   permissionsChanged(machineId?: string) {
@@ -803,6 +811,9 @@ export class CodexHostSessionService {
     const link = this.links.get(connection.id)?.state ?? 'idle'
     if (link === 'auth-failed')
       throw new CodexHostSessionError('FAILED', '令牌失效，请更新登录链接')
+    const key = sessionKey(session)
+    const runtime = this.runtime(key)
+    const generation = runtime.generation
     let snapshot: Record<string, unknown>
     let elsewhere: string | undefined
     try {
@@ -811,7 +822,6 @@ export class CodexHostSessionService {
       const cursor = text(page['nextCursor'])
       if (includeHistory && cursor) {
         const epoch = text(record(snapshot['cursor'])['epoch']) ?? ''
-        const runtime = this.runtime(sessionKey(session))
         let history = runtime.history
         if (
           !history ||
@@ -839,10 +849,20 @@ export class CodexHostSessionService {
         }
       }
     } catch (error) {
-      if (threadGone(error)) return { session, link, turns: [], interactions: [], removed: true }
+      if (threadGone(error)) {
+        if (
+          runtime.starting ||
+          runtime.generation !== generation ||
+          this.runtimes.get(key) !== runtime
+        )
+          throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
+        this.clearRuntime(key)
+        return { session, link, turns: [], interactions: [], removed: true }
+      }
       throw this.mapError(error, connection)
     }
-    const runtime = this.runtime(sessionKey(session))
+    if (runtime.generation !== generation || this.runtimes.get(key) !== runtime)
+      throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
     const epoch = text(record(snapshot['cursor'])['epoch'])
     // A turn that was running under an older epoch was interrupted by the Host restarting.
     if (epoch && runtime.activeTurn && runtime.activeTurn.epoch !== epoch) {
@@ -962,8 +982,7 @@ export class CodexHostSessionService {
   removeSession(sessionId: string): void {
     sessionId = sessionKey(this.session(sessionId))
     this.options.store.annotate(sessionId, { hidden: true })
-    this.invalidate(this.runtime(sessionId))
-    this.runtimes.delete(sessionId)
+    this.clearRuntime(sessionId)
   }
 
   async forgetRemoved(sessionId: string): Promise<void> {
@@ -972,8 +991,7 @@ export class CodexHostSessionService {
     sessionId = sessionKey(view.session)
     this.options.store.forget(sessionId)
     this.directory.forget(sessionId)
-    this.invalidate(this.runtime(sessionId))
-    this.runtimes.delete(sessionId)
+    this.clearRuntime(sessionId)
   }
 
   async steer(input: CodexHostSteerInput): Promise<CodexHostSteerResult> {
@@ -1268,18 +1286,25 @@ export class CodexHostSessionService {
       replies: new Map(),
     }
     // A fast Host may have emitted the first approval before turn/start returned.
-    this.scheduleApprovalRead(sessionKey(session))
+    this.schedulePendingRead(sessionKey(session))
   }
 
-  private scheduleApprovalRead(id: string) {
+  private schedulePendingRead(id: string, sourceMachineId?: string) {
     const runtime = this.runtimes.get(id)
     const turn = runtime?.automaticTurn
-    if (!runtime || !turn || runtime.refresh || this.links.get(turn.machineId)?.state !== 'online')
+    if (!runtime || runtime.refresh || !(turn || runtime.hasPendingWork || runtime.stopping.size))
+      return
+    const machineId = turn?.machineId ?? this.machineOf(id)
+    if (
+      !machineId ||
+      (sourceMachineId && machineId !== sourceMachineId) ||
+      this.links.get(machineId)?.state !== 'online'
+    )
       return
     runtime.refresh = setTimeout(() => {
       runtime.refresh = undefined
       if (!this.disposed && runtime.automaticTurn === turn)
-        void this.readSession(id, false).catch(() => {
+        void this.readSession(id, false, !!turn).catch(() => {
           /* The next Host invalidation re-reads the facts. */
         })
     }, 250)
@@ -1595,14 +1620,17 @@ export class CodexHostSessionService {
       const attempt = new AbortController()
       const abortAttempt = () => attempt.abort()
       link.controller.signal.addEventListener('abort', abortAttempt, { once: true })
+      const kind = parseCodexHostOrigin(connection.origin).kind
       const monitor =
-        this.options.networkOnline && parseCodexHostOrigin(connection.origin).kind !== 'loopback'
+        this.options.networkOnline && kind !== 'loopback'
           ? setInterval(() => {
               if (!this.options.networkOnline!()) attempt.abort()
             }, 1000)
           : undefined
       try {
-        const connecting = setTimeout(() => attempt.abort(), 5000)
+        // Relay v2 verifies the manifest first, including any pre-handshake node fallback.
+        const openTimeout = 5000 + (kind === 'relay-v2' ? CODEXHOST_REQUEST_TIMEOUT_MS : 0)
+        const connecting = setTimeout(() => attempt.abort(), openTimeout)
         const stream = await this.createClient(connection)
           .openEvents(link.cursor, attempt.signal)
           .finally(() => clearTimeout(connecting))
@@ -1731,8 +1759,7 @@ export class CodexHostSessionService {
         reset || link.state !== 'online' ? 'all' : [],
         refreshFiles,
       )
-      for (const [id, runtime] of this.runtimes)
-        if (runtime.automaticTurn?.machineId === machineId) this.scheduleApprovalRead(id)
+      for (const id of this.runtimes.keys()) this.schedulePendingRead(id, machineId)
       return
     }
     if (event['type'] !== 'changed') return
@@ -1742,9 +1769,12 @@ export class CodexHostSessionService {
     this.directory.noteEvent(machineId, text(event['method']))
     if (threadId && this.owners(threadId, machineId).length) {
       if (event.method === 'turn/completed') this.options.onTurnSettled?.(machineId)
-      if (/approval|interaction|request|question/i.test(text(event.method) ?? ''))
+      if (
+        event.method === 'turn/completed' ||
+        /approval|interaction|request|question/i.test(text(event.method) ?? '')
+      )
         for (const row of this.owners(threadId, machineId))
-          this.scheduleApprovalRead(sessionKey(row))
+          this.schedulePendingRead(sessionKey(row))
       this.options.emit({ machineId, link: link.state, sessionIds: [threadId] })
     }
   }

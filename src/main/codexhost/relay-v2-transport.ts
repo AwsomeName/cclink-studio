@@ -226,7 +226,12 @@ export class RelayV2Transport {
           if (this.pong && body.subarray(-this.pong.length).equals(this.pong)) this.pong = undefined
         } else if (kind !== frame.ack) {
           if (this.channel.supportsAck) this.send(frame.ack, 0, this.channel.ack())
-          this.receive(kind, id, body)
+          // A malformed HTTP reply belongs to just this authenticated stream.
+          try {
+            this.receive(kind, id, body)
+          } catch {
+            this.cancel(id, 'protocol')
+          }
         }
       } catch {
         this.fail('protocol')
@@ -285,18 +290,23 @@ export class RelayV2Transport {
         (status >= 300 && status < 400)
       )
         throw new RelayFailure('protocol')
+      let sink!: ReadableStreamDefaultController<Uint8Array>
       const content = new ReadableStream<Uint8Array>(
         {
           start(controller) {
-            stream.sink = controller
+            sink = controller
           },
           cancel: () => this.cancel(id),
         },
         new ByteLengthQueuingStrategy({ highWaterMark: 4 * 1024 * 1024 }),
       )
-      stream.resolve(
-        new Response([204, 205, 304].includes(status) ? null : content, { status, headers }),
-      )
+      // Response validates headers and can throw. Until then finish() must reject fetch().
+      const response = new Response([204, 205].includes(status) ? null : content, {
+        status,
+        headers,
+      })
+      stream.sink = sink
+      stream.resolve(response)
     } else if (kind === frame.data && stream.sink) {
       if ((stream.sink.desiredSize ?? 0) < body.length) return this.cancel(id)
       stream.sink.enqueue(body)
@@ -304,7 +314,7 @@ export class RelayV2Transport {
     else throw new RelayFailure('protocol')
   }
 
-  private cancel(id: number) {
+  private cancel(id: number, reason: RelayFailure['reason'] = 'closed') {
     if (!this.streams.has(id)) return
     if (this.channel) {
       try {
@@ -313,7 +323,7 @@ export class RelayV2Transport {
         return this.fail('closed')
       }
     }
-    this.finish(id, new RelayFailure('closed'))
+    this.finish(id, new RelayFailure(reason))
   }
 
   private finish(id: number, error?: Error) {

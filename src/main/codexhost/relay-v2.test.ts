@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseCodexHostConnection } from './codexhost-connection-input'
@@ -131,6 +131,55 @@ describe('Relay v2 machine identity', () => {
     store.replaceConnection(card.id, legacy)
     expect(store.list()).toEqual([card])
   })
+  it.each(['device', 'card', 'corrupt'])(
+    'isolates only the affected records after downgrade (%s)',
+    (scenario) => {
+      const root = temp()
+      const store = new CodexHostConnectionStore(root)
+      const direct = store.add(legacy)
+      const relay = store.add({ name: 'Relay', origin, token, remoteNodeId: 'second' })
+      const other = store.add({
+        name: 'Other',
+        origin: parse(compact + '&r=custom.example').origin,
+        token,
+        remoteNodeId: 'third',
+      })
+      const dir = join(root, 'codexhost')
+      const file = join(dir, 'connections.json')
+      const v2 = join(dir, 'connections-relay-v2.json')
+      const old = JSON.parse(readFileSync(file, 'utf8'))
+      if (scenario === 'corrupt') {
+        writeFileSync(v2, '{')
+      } else {
+        old.connections.push({
+          ...old.connections[0],
+          name: 'Downgrade',
+          origin: 'https://other.r.chost.dev',
+          id: scenario === 'card' ? relay.id : '82049b75-ace0-4b7e-bdaa-140fcb9c33b3',
+          remoteNodeId: scenario === 'card' ? 'unrelated' : 'second',
+        })
+        writeFileSync(file, JSON.stringify(old))
+      }
+      const before = readFileSync(file)
+      const restored = new CodexHostConnectionStore(root)
+      expect(restored.get(relay.id)).toBeNull()
+      expect(restored.get(direct.id)).toMatchObject(legacy)
+      const backup = readdirSync(dir).find((name) =>
+        name.startsWith('connections-relay-v2.json.invalid-'),
+      )!
+      expect(statSync(join(dir, backup)).mode & 0o777).toBe(0o600)
+      if (scenario !== 'card') expect(readFileSync(file)).toEqual(before)
+      if (scenario === 'device') {
+        const added = old.connections[1]
+        expect(restored.findByRemoteNodeId('second')?.id).toBe(added.id)
+        expect(restored.remove(added.id)).toBe(true)
+      }
+      const expected = scenario === 'corrupt' ? [direct] : [direct, other]
+      expect(new CodexHostConnectionStore(root).list()).toEqual(expected)
+      expect(restored.rename(direct.id, 'New').name).toBe('New')
+    },
+  )
+
   it('restores the old connection if a switch was interrupted', () => {
     const root = temp()
     const store = new CodexHostConnectionStore(root)
@@ -262,6 +311,19 @@ it('multiplexes a manifest, RPC and incremental NDJSON on one socket, and resets
       '/api/ch/v1/rpc',
     ])
     expect(JSON.parse(requests[3].body.toString()).method).toBe('thread/list')
+    const malformed = client.manifest()
+    push(19, 4, JSON.stringify({ status: 200, headers: { 'bad header': 'invalid' } }))
+    await expect(malformed).rejects.toMatchObject({ code: 'protocol' })
+    const unavailable = client.manifest()
+    push(19, 5, '{"status":503}')
+    await expect(unavailable).rejects.toMatchObject({ code: 'not-ready' })
+    expect(
+      sent
+        .splice(0)
+        .map((p) => peer.decode(p))
+        .filter((f) => f.kind === 22)
+        .map((f) => f.id),
+    ).toEqual([4, 5])
     for (const stream of [2, 1, 3]) push(19, stream, '{"status":200,"headers":{}}')
     push(20, 1, '{"sequence":4}\n')
     const reader = (await events).getReader()

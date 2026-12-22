@@ -142,7 +142,7 @@ export interface CodexHostRequestOptions {
   signal?: AbortSignal
 }
 
-const DEFAULT_TIMEOUT_MS = 15_000
+export const CODEXHOST_REQUEST_TIMEOUT_MS = 15_000
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 /** A snapshot cannot be paged, and a running turn's tool output comes untruncated. */
 const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
@@ -168,7 +168,7 @@ export class CodexHostClient {
       if (!options.relayTransport) throw new CodexHostError('incompatible', '缺少 Relay v2 连接')
       this.fetchImpl = options.relayTransport.fetch
     } else this.fetchImpl = options.fetchImpl ?? fetch
-    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    this.timeoutMs = options.timeoutMs ?? CODEXHOST_REQUEST_TIMEOUT_MS
   }
 
   /** Buffer only a bounded peer response, including multipart framing; never surface its error body. */
@@ -601,6 +601,7 @@ export class CodexHostClient {
       }
       throw new CodexHostError('auth', '访问令牌无效或已被重新生成')
     }
+    if ([429, 404, 503].includes(response.status)) await response.body?.cancel().catch(() => {})
     if (response.status === 429) {
       const retryAfterSec = retryAfterOf(response)
       throw new CodexHostError(
