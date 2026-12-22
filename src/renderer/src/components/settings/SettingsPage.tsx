@@ -1053,6 +1053,8 @@ export function SettingsPage({
                     className={`settings-nav-item ${activeSection === section.id ? 'active' : ''}`}
                     disabled={activeSection === 'connections' && connectionsBusy}
                     onClick={() => {
+                      // 重复点击当前栏目时保留已选服务和正在编辑的表单。
+                      if (section.id === activeSection) return
                       navigateSettings(
                         section.id,
                         section.id === 'connections' ? 'meshy' : connectionService,
