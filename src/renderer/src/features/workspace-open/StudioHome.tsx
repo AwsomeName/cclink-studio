@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
-import { studioHomeFile } from '@shared/studio-home'
+import { studioHomeFile, studioHomeRules } from '@shared/studio-home'
 import { useRemoteRecovery } from '../cclink-remote/remote-recovery'
 import {
   HomeTransportError,
@@ -7,6 +7,7 @@ import {
   draftKey,
   putDraft,
   readRemoteHome,
+  readRemoteRules,
   useRemoteHomes,
 } from './remote-home'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -17,7 +18,9 @@ import { openDefaultBrowserTab } from '../web-resources/open-default-browser-tab
 import { openRemoteFile, refreshRemoteTree } from '../cclink-remote/remote-file-navigation'
 import { revealInFileTree } from './diary-files'
 import { WorkspaceBriefHome } from './WorkspaceBriefHome'
-import { parseStudioHome } from './studio-home-document'
+import { MarkdownHome } from '../project-home/MarkdownHome'
+import { homeLayout } from '../project-home/home-layout'
+import { parseStudioHome, isLegacyHome } from './studio-home-document'
 import { hasV2Header, readProjectHome, type ProjectHome as HomeData } from '@shared/project-home-v2'
 import { useEditorStore } from '../../stores/editor-store'
 import { ProjectHome } from '../project-home/ProjectHome'
@@ -29,7 +32,7 @@ import './studio-home.css'
 type Props = ComponentProps<typeof WorkspaceBriefHome>
 type Ref = Props['workspace']
 const verifiedMessage = '已重新读取 STUDIO_HOME.md，内容与确认稿一致。'
-async function readHome(workspace: Ref) {
+async function readHome(workspace: Ref, verify = false) {
   if (workspace.kind === 'local') {
     const result = await window.cclinkStudio.workspaceState.homeFile(workspace.path, {
       action: 'read',
@@ -38,8 +41,10 @@ async function readHome(workspace: Ref) {
     if (result.status !== 'read') throw Error()
     return result
   }
-  const text = await readRemoteHome(workspace)
-  return text === null ? null : { text, evidence: undefined }
+  const text = await readRemoteHome(workspace, verify)
+  if (text === null) return null
+  const rules = /^# [^\n]+$/.test(text.trim()) ? undefined : await readRemoteRules(workspace)
+  return { text, evidence: undefined, rules }
 }
 
 async function openTarget(workspace: Ref, target: string) {
@@ -84,6 +89,7 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
   const remoteDraft = useRemoteHomes((s) => s.drafts[key])
   const pending = remoteDraft?.pending
   const [source, setSource] = useState<string | null>()
+  const [ruleText, setRuleText] = useState<string | null>()
   const [evidence, setEvidence] = useState<string[]>()
   const [failure, setFailure] = useState<HomeTransportError | 'unreadable' | null>(null)
   const failed = failure !== null
@@ -111,14 +117,12 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
         workspace.kind === 'remote' &&
         (await creationEnded(workspace, receipt.sessionId))
       if (sequence.current !== seq) return
-      const result =
-        verifying && workspace.kind === 'remote'
-          ? { text: await readRemoteHome(workspace, true), evidence: undefined }
-          : await readHome(workspace)
+      const result = await readHome(workspace, !!verifying)
       if (sequence.current !== seq) return
       const text = result?.text ?? null
       setSource(text)
       setEvidence(result?.evidence)
+      setRuleText(result?.rules)
       setFailure(null)
       if (text === null) {
         setLegacy(false)
@@ -185,10 +189,12 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
     () => (source && hasV2Header(source) ? readProjectHome(source, new Set(evidence)) : undefined),
     [source, evidence],
   )
-  const doc = useMemo(
-    () => (typeof source === 'string' && !v2 ? parseStudioHome(source) : undefined),
-    [source, v2],
-  )
+  const { doc, dynamic } = useMemo(() => {
+    if (typeof source !== 'string' || v2) return {}
+    if (progress || (ruleText == null && isLegacyHome(source)))
+      return { doc: parseStudioHome(source) }
+    return { dynamic: homeLayout(ruleText, source) }
+  }, [source, ruleText, v2, progress])
   function open(target: string) {
     setMessage('')
     void openTarget(workspace, target).catch(() =>
@@ -271,11 +277,19 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
           <ProjectHome
             key={v2.home.meta.project}
             doc={v2.home}
+            ruleText={ruleText}
             initial={progress ? '研发进度' : undefined}
             raw={source ?? ''}
             open={open}
             origin={workspace.path}
             source={() => open(studioHomeFile)}
+            actions={
+              ruleText != null && (
+                <button className="ph-link" onClick={() => open(studioHomeRules)}>
+                  {workspace.kind === 'local' ? '编辑展示规则' : '查看展示规则'}
+                </button>
+              )
+            }
             saveDate={workspace.kind === 'local' ? saveDate : undefined}
           />
         ) : (
@@ -293,11 +307,36 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
       </main>
     )
   }
+  if (dynamic && !legacy && !drafting && !remoteDraft)
+    return (
+      <main className="studio-home ph-host">
+        {retry}
+        {props.settingsError && <p role="alert">{props.settingsError}</p>}
+        <div className="sh-bar">
+          <button onClick={() => open(studioHomeFile)}>
+            {workspace.kind === 'local' ? '编辑原文' : '查看原文'}
+          </button>
+          {ruleText != null && (
+            <button onClick={() => open(studioHomeRules)}>
+              {workspace.kind === 'local' ? '编辑展示规则' : '查看展示规则'}
+            </button>
+          )}
+        </div>
+        <MarkdownHome layout={dynamic} open={open} />
+        {message && <p role="status">{message}</p>}
+        <HomeActions
+          workspace={workspace}
+          electronics={props.electronics}
+          onLegacy={() => setLegacy(true)}
+        />
+      </main>
+    )
   if (doc && !legacy && !drafting && !remoteDraft)
     return (
       <main className="studio-home">
         {retry}
         {props.settingsError && <p role="alert">{props.settingsError}</p>}
+        {ruleText === null && <p role="alert">无法读取 STUDIO_HOME.rules.md，已用默认展示。</p>}
         <HomeContents
           doc={doc}
           name={props.name}
@@ -329,7 +368,7 @@ export function StudioHome({ progress, ...props }: Props & { progress?: boolean 
               failed={failed}
               onView={() => open(studioHomeFile)}
             />
-          ) : (doc || v2) && !drafting ? (
+          ) : (doc || dynamic || v2) && !drafting ? (
             <button className="studio-home-back" onClick={() => setLegacy(false)}>
               返回 {studioHomeFile} 首页
             </button>

@@ -12,7 +12,7 @@ import { workspaceDirectoryIdentity } from './workspace-output'
 import { fixedSpaceRefs, isFixedSpacePath, type FixedSpaceRole } from '../../shared/fixed-spaces'
 import { bodyChars, ConversationText, decodePart } from './conversation-json-file'
 import { AppChoice } from '../personal-app/personal-project'
-import { studioHomeFile } from '../../shared/studio-home'
+import { studioHomeFile, studioHomeRules } from '../../shared/studio-home'
 import { isMacPackagePath, packageOpenError } from '../../shared/local-open'
 import { imageInventory, readHubImage } from './project-hub-image'
 import { readHubOverview, readHubBinding } from './project-hub'
@@ -1368,7 +1368,7 @@ export class WorkspaceStateService {
     const changed = () => {
       if (this.activeLocalWorkspace.generation === generation) this.briefChanged?.(workspacePath)
     }
-    const files = [file, join(workspacePath, studioHomeFile)]
+    const files = [file, join(workspacePath, studioHomeFile), join(workspacePath, studioHomeRules)]
     for (const path of files) watchFile(path, { interval: 500, persistent: false }, changed)
     this.unwatchBrief = () => {
       for (const path of files) unwatchFile(path, changed)

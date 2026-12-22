@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { openHomeProject } from './studio-home-acceptance.mjs'
 import { makeHome } from './diary-acceptance-lib.mjs'
 process.env.DIARY_BUILD ??= 'out'
 const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-home-check-')))
@@ -11,20 +12,12 @@ const project = join(session.home, 'CCLink Studio')
 const file = join(project, 'STUDIO_HOME.md')
 try {
   await mkdir(project)
-  const settings = join(session.profile, 'settings.json')
-  await writeFile(
-    settings,
-    JSON.stringify({
-      ...JSON.parse(await readFile(settings, 'utf8')),
-      lastWorkspacePath: project,
-      recentWorkspacePaths: [project],
-    }),
-  )
   await writeFile(join(project, 'README.md'), '# CCLink Studio\n\n用于本地验收的样例。')
   const page = await session.launch()
   await session.app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setSize(1620, 1020),
   )
+  await openHomeProject(session, project)
   const home = page.locator('.studio-home')
   const ai = page.getByRole('button', { name: 'AI 生成首页' })
   await ai.waitFor()
@@ -80,16 +73,7 @@ try {
     join(other, 'README.md'),
     '# 潮汐观测站\n通过传感器采集水位。下一阶段准备在三座码头校准读数，逐项比较人工记录，输出误差报告。',
   )
-  await session.pickDirectory(other)
-  await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
-  await page
-    .getByRole('button', { name: /打开文件夹/ })
-    .first()
-    .click()
-  await page
-    .locator('.project-strip-item[data-project-path="' + other + '"][aria-current="page"]')
-    .first()
-    .waitFor()
+  await openHomeProject(session, other)
   await ai.waitFor()
   const realAI = process.argv.includes('--ai')
   if (realAI) await ai.click()
@@ -99,7 +83,9 @@ try {
   await assert.rejects(readFile(importedFile), { code: 'ENOENT' })
   assert.match(await draft.inputValue(), /^---\nschema: studio-home\/v2/)
   if (!realAI)
-    await draft.fill('# 本地新项目\n\n手动保存。\n\n## 开发计划\n\n### 待排期 · 校准\n\n- 核对记录')
+    await draft.fill(
+      '# 本地新项目\n\n手动保存。\n\n## 现场记录\n\n- [x] 核对记录\n\n## 交付日历\n\n- 2027-01-01 · 校准',
+    )
   const expected = await draft.inputValue()
   const tools = page.getByRole('group', { name: '项目首页工具栏' })
   await tools.getByRole('button', { name: '刷新项目' }).click()
@@ -114,6 +100,11 @@ try {
   await assert.rejects(readFile(file), { code: 'ENOENT' })
   if (realAI) assert.match(expected, /潮汐|水位|码头/)
   assert.ok(expected.startsWith(realAI ? '---\nschema: studio-home/v2' : '# '))
+  if (!realAI) {
+    await home.getByText('1 / 1 已勾选').waitFor()
+    await home.getByRole('button', { name: '交付日历' }).click()
+    await home.locator('.ph-timeline').getByText('2027-01-01').waitFor()
+  }
   console.log(realAI ? 'model' : 'manual', 'draft / explicit creation passed')
   await writeFile(join(other, 'STUDIO_HOME.md'), '# 第二个项目\n\n另一个首页')
   await home.getByText('另一个首页').waitFor()

@@ -698,6 +698,7 @@ export function HubDetails({
         <ProjectHome
           key={JSON.stringify([p.id, focus, data.readAt])}
           doc={p.home}
+          ruleText={data.documents[path.replace(/STUDIO_HOME\.md$/, 'STUDIO_HOME.rules.md')]}
           raw={data.documents[path]}
           initial={focus}
           actions={controls}

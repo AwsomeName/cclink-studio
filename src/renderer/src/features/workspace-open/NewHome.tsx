@@ -10,7 +10,7 @@ import { useFsStore } from '../../stores/fs-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useHomeRefresh } from './home-refresh'
 import { homeErrorReason } from './home-error'
-import { parseStudioHome } from './studio-home-document'
+import { parseStudioHome, isLegacyHome } from './studio-home-document'
 
 export function NewHome({
   root,
@@ -79,7 +79,9 @@ export function NewHome({
       if (!draft || existing || failed) return
       const error = hasV2Header(draft)
         ? readProjectHome(draft).error
-        : parseStudioHome(draft).warnings.join('；')
+        : isLegacyHome(draft)
+          ? parseStudioHome(draft).warnings.join('；')
+          : undefined
       if (error) {
         setError(error)
         return

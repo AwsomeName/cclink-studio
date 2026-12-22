@@ -4,6 +4,7 @@ import { lstat, realpath } from 'node:fs/promises'
 import { z } from 'zod'
 import {
   studioHomeFile,
+  studioHomeRules,
   studioHomeLimit,
   type HomeFileRequest,
   type HomeFileResult,
@@ -125,6 +126,17 @@ export async function workspaceHomeFile(
       })
     if (text.includes('\0')) throw Error('请使用 UTF-8 文本')
     check()
+    const rulesPath = join(root, studioHomeRules)
+    let rules: string | null | undefined
+    try {
+      const stat = await lstat(rulesPath)
+      if (!stat.isFile() || stat.size > studioHomeLimit) throw Error()
+      rules = await files.readBoundedUtf8(rulesPath, studioHomeLimit)
+      if (rules.includes('\0')) rules = null
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') rules = null
+    }
+    check()
     if (hasV2Header(text)) {
       const doc = readProjectHome(text).home
       if (doc) {
@@ -149,10 +161,10 @@ export async function workspaceHomeFile(
           )
         }
         check()
-        return { status: 'read', text, evidence }
+        return { status: 'read', text, evidence, rules }
       }
     }
-    return { status: 'read', text }
+    return { status: 'read', text, rules }
   }
   if (info) throw Error('首页文件已存在，未覆盖')
   if (request.action === 'create') {

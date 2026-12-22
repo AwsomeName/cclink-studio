@@ -1,3 +1,4 @@
+import { homeHeadings } from './home-markdown'
 import { z } from 'zod'
 import { hubRepo } from './project-hub'
 import { studioHomeLimit, validHomePath } from './studio-home'
@@ -110,6 +111,22 @@ export function parseProjectHome(raw: string, available?: ReadonlySet<string>) {
   const lines = raw.replace(/^\uFEFF/, '').split(/\r?\n/)
   const end = lines.indexOf('---', 1)
   if (lines[0] !== '---' || end < 1 || end > 20) invalid('请检查首页文件头')
+  const body = lines.slice(end + 1)
+  const pages = homeHeadings(body.join('\n')).map(
+    ({ name, key, label, start, end: after, until }) => {
+      const builtin = homeTabs.find((t) => t === name)
+      if (builtin) {
+        // Normalize only the heading, preserving the original row numbers for source links.
+        lines[end + 1 + start] = '## ' + builtin
+        lines.fill('', end + 2 + start, end + 1 + after)
+        return { name, key, label, builtin }
+      }
+      // Extra sections remain Markdown. Never shift a business record or date edit to another line.
+      const markdown = body.slice(after, until).join('\n')
+      lines.fill('', end + 1 + start, end + 1 + (until ?? body.length))
+      return { name, key, label, markdown }
+    },
+  )
   const header = new Map<string, string>()
   for (let i = 1; i < end; i++) {
     const m = /^([a-z]+):\s*(.+)$/.exec(lines[i])
@@ -325,6 +342,7 @@ export function parseProjectHome(raw: string, available?: ReadonlySet<string>) {
     invalid('工作项、测试或依据过多，请归档历史记录')
   return {
     meta,
+    pages,
     phase,
     title,
     summary,

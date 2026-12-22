@@ -1,7 +1,8 @@
 import { ReportHome } from './ReportHome'
-import { useState, useRef, useEffect, type ReactNode } from 'react'
+import { HomeTabs, HomeBlocks } from './MarkdownHome'
+import { homeLayout } from './home-layout'
+import { Fragment, useMemo, useState, useRef, useEffect, type ReactNode } from 'react'
 import {
-  homeTabs,
   homeStates,
   phaseNames,
   projectLink,
@@ -21,6 +22,7 @@ import logo from '../../../../../resources/icon.png'
 import './project-home.css'
 
 type Props = {
+  ruleText?: string | null
   doc: Document
   raw: string
   open: (path: string) => void
@@ -98,9 +100,12 @@ export function ProjectHome({
   origin,
   actions,
   saveDate,
-  initial = '项目概览',
+  initial,
+  ruleText,
 }: Props) {
-  const [focus, select] = useState<HomeFocus>(initial)
+  const layout = useMemo(() => homeLayout(ruleText, d), [ruleText, d])
+  const [selected, select] = useState<string | undefined>(initial)
+  const focus = selected ?? layout.pages[0]?.key ?? '项目概览'
   const [pending, onlyPending] = useState(false)
   const [search, query] = useState('')
   const [chosen, choose] = useState('')
@@ -112,12 +117,17 @@ export function ProjectHome({
   const empty = <small>未登记</small>
   const stage =
     d.plans.find((p) => p.name === chosen) ?? d.plans.find((p) => p.current) ?? d.plans[0]
-  const tab =
+  const targetTab =
     focus === 'done' || focus === 'todo' || focus === 'risk'
       ? '研发进度'
       : focus === 'daily' || focus === 'releases'
         ? '研发动态'
         : focus
+  const tab =
+    layout.pages.length && !layout.pages.some((p) => p.key === targetTab)
+      ? layout.pages[0]?.key
+      : targetTab
+  const custom = layout.pages.find((p) => p.key === tab)?.blocks
   const filter = pending
     ? 'pending'
     : focus === 'done' || focus === 'todo' || focus === 'risk'
@@ -132,7 +142,7 @@ export function ProjectHome({
   const groups = { done, todo, risk, all: d.work, pending: todo.filter((w) => w.status === 'done') }
   const color = (w: HomeWork) =>
     w.status === 'verified' ? 'green' : w.status === 'done' ? 'blue' : w.risk ? 'amber' : ''
-  function go(dest: HomeFocus) {
+  function go(dest: string) {
     select(dest)
     onlyPending(false)
     query('')
@@ -398,6 +408,27 @@ export function ProjectHome({
         ))
       : empty
   }
+  const modules = {
+    当前重点: d.info.get('当前重点') && (
+      <p>
+        <strong className="blue">当前重点　</strong>
+        {d.info.get('当前重点')}
+      </p>
+    ),
+    进度统计: stats,
+    开发计划: plan,
+    精选待办: (
+      <Panel title="精选待办" action={next('研发进度', '全部进度')}>
+        {pins.length ? pins.map((w) => pick(w)) : '暂无精选待办'}
+      </Panel>
+    ),
+    最近进展: events,
+    项目资料: about,
+    版本与上线: versions,
+    常用资料: files,
+  }
+  const renderColumn = (keys: (keyof typeof modules)[]) =>
+    keys.map((k) => <Fragment key={k}>{modules[k]}</Fragment>)
   const stageLabel = d.meta.reviewed ? phaseNames[d.phase] : '待核实'
   const visible = groups[filter].filter((w) =>
     (w.id + ' ' + w.title + ' ' + (w.next ?? ''))
@@ -425,39 +456,25 @@ export function ProjectHome({
           </button>
         )}
       </div>
-      <nav aria-label="项目详情" className="ph-nav">
-        {homeTabs.map((t) => (
-          <button key={t} aria-pressed={t === tab} onClick={() => go(t)}>
-            {t}
-          </button>
-        ))}
-      </nav>
+      <HomeTabs layout={layout} active={tab} select={go} />
+      {custom && <HomeBlocks blocks={custom} open={open} />}
       {d.warnings.length > 0 && (
         <p role="alert" className="amber">
           {d.warnings.slice(0, 3).join(' · ')}
         </p>
       )}
       {tab === '项目概览' && (
-        <div className="ph-layout">
-          <div className="ph-stack">
-            {d.info.get('当前重点') && (
-              <p>
-                <strong className="blue">当前重点　</strong>
-                {d.info.get('当前重点')}
-              </p>
-            )}
-            {stats}
-            {plan}
-            <Panel title="精选待办" action={next('研发进度', '全部进度')}>
-              {pins.length ? pins.map((w) => pick(w)) : '暂无精选待办'}
-            </Panel>
-            {events}
-          </div>
-          <aside className="ph-stack">
-            {about}
-            {versions}
-            {files}
-          </aside>
+        <div
+          className={
+            layout.columns.主栏.length && layout.columns.侧栏.length ? 'ph-layout' : 'ph-stack'
+          }
+        >
+          {layout.columns.主栏.length > 0 && (
+            <div className="ph-stack">{renderColumn(layout.columns.主栏)}</div>
+          )}
+          {layout.columns.侧栏.length > 0 && (
+            <aside className="ph-stack">{renderColumn(layout.columns.侧栏)}</aside>
+          )}
         </div>
       )}
       {tab === '研发进度' && (

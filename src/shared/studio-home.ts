@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 export const studioHomeFile = 'STUDIO_HOME.md'
+export const studioHomeRules = 'STUDIO_HOME.rules.md'
 export const studioHomeLimit = 128 * 1024
 
 export const homeFileRequest = z.discriminatedUnion('action', [
@@ -22,7 +23,7 @@ export const homeFileRequest = z.discriminatedUnion('action', [
 export type HomeFileRequest = z.infer<typeof homeFileRequest>
 export type HomeFileResult =
   | { status: 'missing' }
-  | { status: 'read' | 'draft'; text: string; evidence?: string[] }
+  | { status: 'read' | 'draft'; text: string; evidence?: string[]; rules?: string | null }
   | { status: 'file' | 'directory' }
 
 export function validHomePath(value: string) {

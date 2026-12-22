@@ -276,3 +276,33 @@ it('retains the draft if a remote thread stops without creating the file', async
   expect(button('确认创建首页')?.disabled).toBe(false)
   expect(el.textContent).toContain('尚未创建首页')
 })
+
+it('reads the project rules through the same remote workspace and degrades to a table on failure', async () => {
+  vi.useFakeTimers()
+  const { remote, show, write, el } = await mount(cc)
+  write('# 站点\n\n## 动态\n\n| 类别 | 数量 |\n| --- | --- |\n| 新闻 | 2 |')
+  const read = remote.readFile.getMockImplementation()!
+  remote.readFile.mockImplementation(async ({ path }) =>
+    path === '/w/STUDIO_HOME.rules.md'
+      ? {
+          success: true,
+          file: {
+            path,
+            complete: true,
+            content:
+              '| 页签 | 小节 | 内容 | 显示为 |\n| --- | --- | --- | --- |\n| 动态 | * | 表格 | 卡片 |',
+          },
+        }
+      : read({ path }),
+  )
+  await show(host)
+  expect(remote.readFile).toHaveBeenCalledWith({ ref: host, path: '/w/STUDIO_HOME.rules.md' })
+  expect(el.querySelector('.ph-cards')?.textContent).toContain('新闻')
+  remote.readFile.mockImplementation(async ({ path }) => {
+    if (path.endsWith('.rules.md')) throw Error('offline')
+    return read({ path })
+  })
+  await act(async () => vi.advanceTimersByTimeAsync(30000))
+  expect(el.querySelector('table')?.textContent).toContain('新闻')
+  expect(el.textContent).toContain('已用默认展示')
+})

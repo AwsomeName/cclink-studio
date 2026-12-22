@@ -1,3 +1,4 @@
+import { homeHeadings } from '@shared/home-markdown'
 import MarkdownIt from 'markdown-it'
 import { validHomePath } from '@shared/studio-home'
 
@@ -30,7 +31,12 @@ export function homeTarget(raw: string) {
   }
 }
 
-const sections = ['开发计划', '项目待办', '常用资料', '项目约定', '快捷入口']
+const legacyHomeSections = ['开发计划', '项目待办', '常用资料', '项目约定', '快捷入口']
+export function isLegacyHome(text: string) {
+  const pages = homeHeadings(text)
+  return pages.length > 0 && pages.every((p) => legacyHomeSections.includes(p.label))
+}
+
 /** Read only the agreed blocks. No HTML rendering, image loads or executable directives. */
 export function parseStudioHome(source: string) {
   const tokens = markdown.parse(source, {})
@@ -79,7 +85,7 @@ export function parseStudioHome(source: string) {
     if (tag === 'h2') {
       stage = undefined
       section = text
-      if (!sections.includes(section)) warn(line, '未识别的栏目，请查看原文')
+      if (!legacyHomeSections.includes(section)) warn(line, '未识别的栏目，请查看原文')
       continue
     }
     if (!section) {

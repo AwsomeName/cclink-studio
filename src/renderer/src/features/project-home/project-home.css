@@ -380,3 +380,76 @@
     font-size: 20px;
   }
 }
+
+.ph2 .ph-markdown {
+  margin: 14px 0;
+  & ul,
+  & ol {
+    padding-inline-start: 1.5em;
+    list-style: revert;
+  }
+  & .ph-text {
+    overflow: auto;
+    min-width: 0;
+  }
+  & h3 {
+    font-size: 16px;
+    margin: 4px 0 0;
+  }
+  & table {
+    border-collapse: collapse;
+    width: 100%;
+  }
+  & th,
+  & td {
+    text-align: left;
+    padding: 8px 12px;
+    border: 1px solid var(--ph-line);
+  }
+  & th {
+    background: var(--ph-surface);
+  }
+  & blockquote {
+    margin: 0;
+    padding: 12px 16px;
+    border-left: 3px solid var(--ph-blue);
+    background: var(--ph-surface);
+  }
+  & pre {
+    padding: 12px;
+    overflow: auto;
+    background: var(--ph-surface);
+  }
+  & progress {
+    accent-color: var(--ph-blue);
+  }
+  & s {
+    color: var(--text-secondary);
+  }
+  & .ph-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+    gap: 12px;
+  }
+  & dl.ph-card {
+    display: grid;
+    gap: 8px;
+  }
+  & dl.ph-card > div {
+    grid-template-columns: minmax(48px, 35%) minmax(0, 1fr);
+    margin: 0;
+  }
+  & dl.ph-card > div:first-child dd {
+    font-weight: 600;
+    font-size: 15px;
+  }
+  & .ph-timeline > div {
+    border-left: 2px solid var(--ph-line);
+    padding: 8px 16px;
+  }
+  & time {
+    display: block;
+    color: var(--ph-blue);
+    font-size: 12px;
+  }
+}

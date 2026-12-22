@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, realpath, readFile, writeFile, rm, copyFile } from 'nod
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
+import { openHomeProject } from './studio-home-acceptance.mjs'
 import { makeHome } from './diary-acceptance-lib.mjs'
 process.env.DIARY_BUILD ??= 'out'
 const root = await realpath(await mkdtemp(join(tmpdir(), 'home-v2-')))
@@ -26,6 +27,9 @@ try {
     await copyFile(path, join(project, path))
   }
   await writeFile(file, raw)
+  const rulesPath = join(project, 'STUDIO_HOME.rules.md')
+  const rules = await readFile('STUDIO_HOME.rules.md', 'utf8')
+  await writeFile(rulesPath, rules)
   const hub = process.argv[2] ?? join(root, 'hub')
   const dest = join(hub, 'projects/cclink-studio')
   if (!process.argv[2]) {
@@ -45,6 +49,7 @@ try {
       }),
     )
     await writeFile(join(dest, 'STUDIO_HOME.md'), raw)
+    await writeFile(join(dest, 'STUDIO_HOME.rules.md'), rules)
     await writeFile(
       join(dest, 'STUDIO_HOME.receipt.json'),
       JSON.stringify({
@@ -58,17 +63,9 @@ try {
     )
   }
   assert.equal(await readFile(join(dest, 'STUDIO_HOME.md'), 'utf8'), raw)
-  const settings = join(s.profile, 'settings.json')
-  await writeFile(
-    settings,
-    JSON.stringify({
-      ...JSON.parse(await readFile(settings, 'utf8')),
-      lastWorkspacePath: project,
-      recentWorkspacePaths: [project],
-    }),
-  )
   const p = await s.launch({ HOME: s.home, GH_CONFIG_DIR: join(s.home, 'no-gh') })
   await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1630, 1010))
+  await openHomeProject(s, project)
   const ui = p.locator('.ph2:visible').first()
   const click = async (name) => ui.getByRole('button', { name, exact: true }).first().click()
   const nav = ui.locator('.ph-nav button')
@@ -90,7 +87,41 @@ try {
     return content
   }
   const local = await collect()
-  if (process.env.HOME_SHOT) await ui.screenshot({ path: process.env.HOME_SHOT, scale: 'css' })
+  const capture = async (path) => {
+    if (!path) return
+    await p.mouse.move(10, 10)
+    await p.locator('.studio-home.ph-host:visible').first().screenshot({ path, scale: 'css' })
+  }
+  await capture(process.env.HOME_SHOT)
+  const side = ui.locator('aside .ph-card h2').first()
+  assert.equal(await side.innerText(), '项目资料')
+  await writeFile(
+    rulesPath,
+    rules.replace('精选待办 | 概览模块 | 主栏', '精选待办 | 概览模块 | 侧栏'),
+  )
+  await ui.locator('aside h2').filter({ hasText: '精选待办' }).waitFor()
+  await rm(rulesPath)
+  await ui.locator('aside h2').filter({ hasText: '精选待办' }).waitFor({ state: 'detached' })
+  assert.deepEqual(await collect(), local)
+  const custom =
+    '\n## 市场推广\n\n### 渠道\n\n| 平台 | 篇数 |\n| --- | --- |\n| 周刊 | 3 |\n\n- [x] 草稿\n- [ ] 复核\n'
+  const cards = '| 市场推广 | 渠道 | 表格 | 卡片 |\n'
+  await writeFile(file, raw + custom)
+  await nav.filter({ hasText: '市场推广' }).click()
+  await ui.locator('table').waitFor()
+  await ui.getByText('1 / 2 已勾选').waitFor()
+  await writeFile(rulesPath, rules + cards)
+  await ui.locator('.ph-cards').getByText('周刊').waitFor()
+  await capture(process.env.HOME_CUSTOM_SHOT)
+  await writeFile(rulesPath, rules + cards.replace('卡片', '地图'))
+  await ui.getByText(/展示规则第.*行无效/).waitFor()
+  await ui.locator('table').waitFor()
+  await writeFile(rulesPath, rules)
+  await writeFile(file, raw)
+  await ui.locator('[data-count=risk]').waitFor()
+  console.log(
+    'Layout: reorder, fallback, custom v2 tab, table, cards, task counts and invalid rules passed',
+  )
   await ui.locator('[data-count=risk]').click()
   await ui.locator('input[type=search]').fill('S11')
   await ui.locator('.ph-pick').click()

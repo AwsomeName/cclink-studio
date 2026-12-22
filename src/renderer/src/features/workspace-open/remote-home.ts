@@ -3,21 +3,35 @@ import { create } from 'zustand'
 import { REMOTE_ERROR_CODE } from '@shared/remote-error'
 import { resolveRemoteWorkspaceFilePath } from '@shared/remote-file-path'
 import { createRemoteMutationIdentity } from '@shared/remote-mutation-identity'
-import { studioHomeFile, studioHomeLimit } from '@shared/studio-home'
+import { studioHomeFile, studioHomeLimit, studioHomeRules } from '@shared/studio-home'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
 
-function pathOf(ref: RemoteWorkspaceRef) {
-  const path = resolveRemoteWorkspaceFilePath(ref, studioHomeFile)
+function pathOf(
+  ref: RemoteWorkspaceRef,
+  file: typeof studioHomeFile | typeof studioHomeRules = studioHomeFile,
+) {
+  const path = resolveRemoteWorkspaceFilePath(ref, file)
   if (!path) throw Error('项目路径无效')
   return path
 }
 export class HomeTransportError extends Error {}
 
 export async function readRemoteHome(ref: RemoteWorkspaceRef, verify = false) {
-  const path = pathOf(ref)
+  return readHomeText(ref, pathOf(ref), verify)
+}
+
+export async function readRemoteRules(ref: RemoteWorkspaceRef) {
+  try {
+    return (await readHomeText(ref, pathOf(ref, studioHomeRules), false)) ?? undefined
+  } catch {
+    return null
+  }
+}
+
+async function readHomeText(ref: RemoteWorkspaceRef, path: string, verify: boolean) {
   const result = await window.cclinkStudio.remote.readFile({ ref, path })
   if (!result.success || !result.file) {
     const code = result.remoteError?.code

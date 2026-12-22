@@ -121,3 +121,16 @@ it('explains malformed model output in plain words instead of raw parser errors'
   expect(() => homeDraft('x', [], 'not json')).toThrow('模型没有按要求返回 JSON')
   expect(() => homeDraft('x', [], JSON.stringify({ rules: [] }))).toThrow('（summary）')
 })
+
+it('loads optional rule text without following symlinks or failing the whole home', async () => {
+  const read = () => workspaceHomeFile(root, { action: 'read' }, files, check)
+  const rules = join(root, 'STUDIO_HOME.rules.md')
+  await writeFile(file, '# 本地项目')
+  await writeFile(rules, '示例')
+  expect(await read()).toMatchObject({ text: '# 本地项目', rules: '示例' })
+  await writeFile(rules, 'a'.repeat(studioHomeLimit + 1))
+  expect(await read()).toMatchObject({ rules: null })
+  await rm(rules)
+  await symlink(file, rules)
+  expect(await read()).toMatchObject({ status: 'read', rules: null })
+})
