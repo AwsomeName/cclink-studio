@@ -84,6 +84,36 @@ describe.runIf(process.platform === 'darwin')('macFinderAlias', () => {
     expect(await macFinderAlias.find(created)).toBe(moved)
   }, 30_000)
 
+  it('leaves the alias intact when an update expires during access checks', async () => {
+    const path = join(desktop, '取消前')
+    const location = await macFinderAlias.create({
+      app,
+      iconPath: null,
+      candidates: [path],
+      workDirectory: work,
+      beforePlace: async () => undefined,
+    })
+    const before = readFileSync(path)
+    const attrs = attributes(path)
+    const renamed = join(desktop, '取消后')
+    await expect(
+      macFinderAlias.update({
+        location,
+        app: work,
+        retarget: true,
+        iconPath: icon,
+        candidates: [renamed],
+        assertCurrent: () => {
+          throw new Error('reset')
+        },
+      }),
+    ).rejects.toThrow('reset')
+    expect(readFileSync(path)).toEqual(before)
+    expect(attributes(path)).toBe(attrs)
+    expect(existsSync(renamed)).toBe(false)
+    expect(await macFinderAlias.target(path)).toBe(app)
+  }, 30_000)
+
   it('does not leave a desktop file if the ownership record cannot be saved', async () => {
     const path = join(desktop, '未记录')
     await expect(

@@ -31,7 +31,8 @@ function fakeDesktop() {
       return null
     }),
     target: vi.fn(async (path: string) => files.get(path)?.target ?? null),
-    update: vi.fn(async ({ location, app, iconPath, candidates }) => {
+    update: vi.fn(async ({ location, app, iconPath, candidates, assertCurrent }) => {
+      assertCurrent?.()
       const file = files.get(location.path)!
       files.delete(location.path)
       const path = candidates.length ? place(null, candidates) : location.path
@@ -493,6 +494,95 @@ describe('PersonalizationService', () => {
       true,
     )
   })
+
+  it.each(['create', 'save and create'])(
+    'cancels %s if Desktop access is granted only after a reset',
+    async (action) => {
+      const service = create()
+      const entered = deferred()
+      const gate = deferred()
+      const place = vi.mocked(desktop.adapter.create).getMockImplementation()!
+      vi.mocked(desktop.adapter.create).mockImplementationOnce(async (input) => {
+        entered.resolve()
+        await gate.promise
+        return place(input)
+      })
+      const pending =
+        action === 'create'
+          ? service.createDesktopAlias()
+          : service.save({ name: '旧', icon: { kind: 'keep' }, aliasAction: 'create' })
+      await entered.promise
+      await service.handleSettingsReset(reset)
+      gate.resolve()
+      expect((await pending).success).toBe(false)
+      const state = await service.getDesktopAlias()
+      expect(names()).toEqual([])
+      expect(state.status).toBe('none')
+      await expect(readFile(join(directory, 'desktop-alias.json'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      })
+      expect((await service.createDesktopAlias()).success).toBe(true)
+      expect(names()).toEqual([DEFAULT_NAME])
+    },
+  )
+
+  it('does not recreate a deleted alias if the lookup finishes after a reset', async () => {
+    const service = create()
+    await service.createDesktopAlias()
+    desktop.files.clear()
+    const entered = deferred()
+    const gate = deferred()
+    vi.mocked(desktop.adapter.find).mockImplementationOnce(async () => {
+      entered.resolve()
+      await gate.promise
+      return null
+    })
+    const pending = service.createDesktopAlias()
+    await entered.promise
+    await service.handleSettingsReset(reset)
+    gate.resolve()
+    expect((await pending).success).toBe(false)
+    expect((await service.getDesktopAlias()).status).toBe('missing')
+    expect(desktop.adapter.create).toHaveBeenCalledTimes(1)
+    expect(names()).toEqual([])
+  })
+
+  it.each(['target', 'update'] as const)(
+    'preserves a Finder rename if %s is delayed past reset',
+    async (step) => {
+      const service = create()
+      await service.createDesktopAlias()
+      const [file] = desktop.files.values()
+      desktop.files.clear()
+      desktop.files.set('/Desktop/用户改名', file)
+      const entered = deferred()
+      const gate = deferred()
+      const wait = async () => {
+        entered.resolve()
+        await gate.promise
+      }
+      if (step === 'target') {
+        vi.mocked(desktop.adapter.target).mockImplementationOnce(async () => {
+          await wait()
+          return file.target
+        })
+      } else {
+        const update = vi.mocked(desktop.adapter.update).getMockImplementation()!
+        vi.mocked(desktop.adapter.update).mockImplementationOnce(async (input) => {
+          await wait()
+          return update(input)
+        })
+      }
+      const pending = service.save({ name: '旧', icon: { kind: 'keep' } })
+      await entered.promise
+      await service.handleSettingsReset(reset)
+      gate.resolve()
+      expect((await pending).success).toBe(false)
+      expect((await service.getDesktopAlias()).status).toBe('synced')
+      expect(names()).toEqual(['用户改名'])
+      expect(desktop.adapter.update).toHaveBeenCalledTimes(step === 'target' ? 1 : 2)
+    },
+  )
 
   it('does not return an old snapshot when Finder finishes after a reset', async () => {
     const service = create()

@@ -231,7 +231,7 @@ export class PersonalizationService {
   repairDesktopAlias(): Promise<void> {
     return this.enqueueAlias(async () => {
       if (!this.options.appBundlePath || this.options.aliasUnsupportedReason) return
-      if ((await this.aliasState()).status === 'outdated') await this.syncAlias()
+      if ((await this.aliasState()).status === 'outdated') await this.applyAlias()
     })
   }
 
@@ -240,11 +240,18 @@ export class PersonalizationService {
     const { appBundlePath, aliasUnsupportedReason } = this.options
     if (!appBundlePath || aliasUnsupportedReason)
       return action ? (aliasUnsupportedReason ?? '当前环境不支持桌面替身') : undefined
+    // Finder 可能长时间等待授权。每次准备修改桌面时都要确认操作仍然有效。
+    const revision = this.resetRevision
+    const assertCurrent = (): void => {
+      if (revision !== this.resetRevision) throw new Error('设置已恢复默认，替身操作已失效')
+    }
     try {
-      if (await this.syncAlias()) return
+      if (await this.syncAlias(assertCurrent)) return
+      assertCurrent()
       if (action === 'update') return '没有找到原替身，可重新创建'
-      if (action === 'create') await this.createAlias(appBundlePath)
+      if (action === 'create') await this.createAlias(appBundlePath, assertCurrent)
     } catch (error) {
+      if (revision !== this.resetRevision) return
       console.warn('[Personalization] 桌面替身操作失败:', error)
       return aliasError(error)
     }
@@ -279,6 +286,7 @@ export class PersonalizationService {
     base: { success: boolean; error?: string },
     revision: number,
   ): Promise<PersonalizationResult> {
+    if (revision !== this.resetRevision) return this.superseded()
     const alias = await this.aliasState()
     if (revision !== this.resetRevision) return this.superseded()
     return { ...base, appearance: this.getAppearance(), alias }
@@ -325,8 +333,9 @@ export class PersonalizationService {
     }
   }
 
-  private async createAlias(app: string): Promise<void> {
+  private async createAlias(app: string, assertCurrent: () => void): Promise<void> {
     await mkdir(this.options.directory, { recursive: true, mode: 0o700 })
+    assertCurrent()
     const name = this.desiredAliasName()
     const iconFile = this.loadedIconFile
     const location = await this.options.alias.create({
@@ -335,13 +344,16 @@ export class PersonalizationService {
       candidates: candidatePaths(this.options.desktopDirectory, name),
       workDirectory: this.options.directory,
       // 移动成功而最终写入中断时，仍可凭归属标记找回原件并补齐书签。
-      beforePlace: (pending) =>
-        this.writeRecord({
+      beforePlace: async (pending) => {
+        assertCurrent()
+        await this.writeRecord({
           ...pending,
           placementPending: true,
           appliedName: name,
           appliedIconFile: iconFile,
-        }),
+        })
+        assertCurrent()
+      },
     })
     await this.writeRecord({
       ...location,
@@ -351,18 +363,22 @@ export class PersonalizationService {
   }
 
   /** 更新已有替身；没有可更新的替身时返回 false。 */
-  private async syncAlias(): Promise<boolean> {
+  private async syncAlias(assertCurrent: () => void): Promise<boolean> {
     const record = await this.readRecord()
     if (!record) return false
     const { alias, appBundlePath } = this.options
     const path = await alias.find(record)
     if (!path || !appBundlePath) return false
+    assertCurrent()
+    const retarget = (await alias.target(path)) !== appBundlePath
+    assertCurrent()
     const name = this.desiredAliasName()
     const iconFile = this.loadedIconFile
     const location = await alias.update({
       location: { id: record.id, reference: record.reference, path },
       app: appBundlePath,
-      retarget: (await alias.target(path)) !== appBundlePath,
+      retarget,
+      assertCurrent,
       iconPath: iconFile ? this.iconPath(iconFile) : null,
       // 只有 Studio 里的名称变了才改文件名，用户在 Finder 里自己改的名保持不动。
       candidates: name === record.appliedName ? [] : candidatePaths(dirname(path), name),

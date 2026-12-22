@@ -182,6 +182,8 @@ export interface FinderAliasAdapter {
     location: AliasLocation
     app: string
     retarget: boolean
+    /** 权限或归属检查期间设置可能已重置，动原件前再次确认。 */
+    assertCurrent?: () => void
     iconPath: string | null
     /** 需要改名时的候选路径；空数组表示保留当前文件名 */
     candidates: string[]
@@ -244,11 +246,12 @@ export const macFinderAlias: FinderAliasAdapter = {
     return (await invoke<{ path: string | null }>('target', { path })).path
   },
 
-  async update({ location, app, retarget, iconPath, candidates }) {
+  async update({ location, app, retarget, iconPath, candidates, assertCurrent }) {
     await assertFolderWritable(dirname(location.path))
     const { path, id } = location
     let fileNumber = await ownedFileNumber(path, id)
     if (retarget) {
+      assertCurrent?.()
       // 只为刚刚重写成功的书签恢复标记，失败时不接管同名文件。
       const rewritten = await invoke<string>('retarget', { app, path, fileNumber })
       const file = await lstat(path, { bigint: true })
@@ -256,11 +259,14 @@ export const macFinderAlias: FinderAliasAdapter = {
       await claim(path, id)
       fileNumber = await ownedFileNumber(path, id)
     }
+    assertCurrent?.()
     await invoke('update', { path, icon: iconPath, fileNumber })
     if (!iconPath && (await hasCustomIcon(location.path))) throw new Error('替身图标没有恢复默认')
+    fileNumber = await ownedFileNumber(path, id)
+    assertCurrent?.()
     const placed = await invoke<{ path: string; reference: string | null }>('place', {
       path: location.path,
-      fileNumber: await ownedFileNumber(path, id),
+      fileNumber,
       reference: retarget ? null : location.reference,
       candidates: candidates.length ? candidates : [location.path],
     })
