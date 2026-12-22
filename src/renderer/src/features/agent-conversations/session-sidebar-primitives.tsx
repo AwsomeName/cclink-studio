@@ -158,10 +158,13 @@ export function SessionSidebarRow({
   )
 }
 
+export function sessionTimeMs(timestamp: number): number {
+  return timestamp < 10_000_000_000 ? timestamp * 1000 : timestamp
+}
+
 export function formatRelativeSessionTime(timestamp: number): string {
   if (!timestamp) return '未知'
-  const normalized = timestamp < 10_000_000_000 ? timestamp * 1000 : timestamp
-  const diff = Date.now() - normalized
+  const diff = Date.now() - sessionTimeMs(timestamp)
   if (diff < 60_000) return '刚刚'
   if (diff < 3_600_000) return `${Math.max(1, Math.floor(diff / 60_000))} 分钟前`
   if (diff < 86_400_000) return `${Math.max(1, Math.floor(diff / 3_600_000))} 小时前`

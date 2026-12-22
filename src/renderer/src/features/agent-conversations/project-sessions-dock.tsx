@@ -5,12 +5,8 @@ import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-sessi
 import { SidebarHeightSash } from '../../components/sidebar/SidebarHeightSash'
 import { MIN_LEFT_SESSIONS_HEIGHT } from '../../stores/ui-store'
 import {
-  IconArchive,
   IconClose,
-  IconConversation,
   IconDownload,
-  IconHistory,
-  IconStop,
   IconChevronDown,
   IconChevronRight,
   IconPlus,
@@ -24,7 +20,7 @@ import {
   sessionRowActions,
   SESSION_ACTIVITY_LABELS,
 } from './local-session-sidebar'
-import { formatRelativeSessionTime } from './session-sidebar-primitives'
+import { formatRelativeSessionTime, sessionTimeMs } from './session-sidebar-primitives'
 import { CodexRecoveryDialog } from './codex-recovery-dialog'
 import { useRemoteSessionRows, remoteThreadTargetFor } from '../cclink-remote/remote-session-rows'
 import { writeRemoteConversationDragData } from './conversation-workbench'
@@ -68,7 +64,7 @@ export function sortedSessionRows<T extends SessionSortFields>(rows: T[]): T[] {
         a.id.localeCompare(b.id)
       )
     }
-    return b.updatedAt - a.updatedAt
+    return sessionTimeMs(b.updatedAt) - sessionTimeMs(a.updatedAt)
   })
 }
 
@@ -87,10 +83,77 @@ export interface DockSession {
   detail?: string
 }
 
+// Use calendar boundaries even on days when the local UTC offset changes.
+export function sessionCalendar(now: Date) {
+  const boundary = (offset: number) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset).getTime()
+  const today = boundary(0)
+  const yesterday = boundary(-1)
+  const week = boundary(-6)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return (timestamp: number) => {
+    const ms = sessionTimeMs(timestamp)
+    const date = new Date(ms)
+    if (!ms || !Number.isFinite(date.getTime())) return { day: '更早', time: '未知' }
+    const day = ms >= today ? '今天' : ms >= yesterday ? '昨天' : ms >= week ? '过去 7 天' : '更早'
+    const time =
+      ms >= yesterday
+        ? pad(date.getHours()) + ':' + pad(date.getMinutes())
+        : pad(date.getMonth() + 1) + '/' + pad(date.getDate())
+    return { day, time }
+  }
+}
+
+function SessionRows({
+  rows,
+  afterOpen,
+}: {
+  rows: DockSession[]
+  afterOpen: (archived: boolean) => void
+}) {
+  const [today, setToday] = useState(() => new Date())
+  useEffect(() => {
+    const refresh = () => setToday(new Date())
+    const midnight = new Date(today).setHours(24, 0, 0, 0)
+    const timer = window.setTimeout(refresh, Math.max(0, midnight - Date.now()))
+    window.addEventListener('focus', refresh)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [today])
+  const calendar = sessionCalendar(today)
+  const counts = { 待确认: 0, 运行中: 0 }
+  for (const { badge } of rows) {
+    if (badge === '待确认' || badge === '运行中') counts[badge]++
+  }
+  let previous = ''
+  return rows.map((row) => {
+    const stamp = calendar(row.updatedAt)
+    const busy = row.badge === '待确认' || row.badge === '运行中' ? row.badge : null
+    const group = busy ?? stamp.day
+    const heading = previous !== group
+    previous = group
+    return (
+      <React.Fragment key={row.id}>
+        {heading && (
+          <div className="dock-group">
+            {group}
+            {busy && <span>{counts[busy]}</span>}
+          </div>
+        )}
+        <CompactSessionRow session={row} afterOpen={afterOpen} stamp={stamp} />
+      </React.Fragment>
+    )
+  })
+}
+
 function CompactSessionRow({
   session: { id, title, badge, updatedAt, active, actions, archived, detail },
   afterOpen,
+  stamp,
 }: {
+  stamp: { day: string; time: string }
   session: DockSession
   afterOpen: (archived: boolean) => void
 }): React.ReactElement {
@@ -128,7 +191,8 @@ function CompactSessionRow({
   )
   const context = { source: 'toolbar' as const, target }
   const allowed = stopCommand?.enabled?.(context)
-  const stop =
+  // Invalidate the open menu when a pending action changes stop availability.
+  const canStop =
     !pendingHostAction &&
     !!stopCommand &&
     stopCommand.visible?.(context) !== false &&
@@ -146,7 +210,7 @@ function CompactSessionRow({
       const menu = useContextMenuStore.getState()
       if (element && menu.rowAnchor?.element === element) menu.hide('target-invalidated')
     }
-  }, [id, badge, runId, epoch, stop, archived])
+  }, [id, badge, runId, epoch, canStop, archived])
   const [opening, setOpening] = useState(false)
   const execute = async (command: string, inputValue?: string) => {
     if (opening) return
@@ -162,10 +226,7 @@ function CompactSessionRow({
     }
   }
   const time = formatRelativeSessionTime(updatedAt)
-  const compact = time.replace(' 分钟前', 'm').replace(' 小时前', 'h').replace(' 天前', 'd')
-  const tooltip = [title, archived ? '已归档，点击恢复' : badge, detail, time]
-    .filter(Boolean)
-    .join(' · ')
+  const tooltip = [title, archived ? '已归档' : badge, detail, time].filter(Boolean).join(' · ')
   const status = badge ? statusClass[badge] : ''
   return (
     <div
@@ -210,68 +271,43 @@ function CompactSessionRow({
             className="dock-session-open"
             data-conversation-id={id}
             aria-current={active || undefined}
-            title={tooltip}
-            aria-label={tooltip}
+            title={archived ? tooltip + ' · 点击恢复' : tooltip}
+            aria-label={archived ? tooltip + ' · 点击恢复' : tooltip}
             draggable={Boolean(rowProps.onDragStart)}
             {...rowProps}
             disabled={opening}
             onClick={() => void execute(openId)}
           >
-            <span aria-hidden="true" className={'dock-track ' + status}>
-              {archived ? (
-                <IconArchive size={14} />
-              ) : badge ? (
-                <i />
-              ) : (
-                <IconConversation size={13} />
-              )}
-            </span>
             <span className="dock-session-title">{title}</span>
-            {!stop && (
-              <span className={'dock-session-meta ' + status}>
-                {badge ?? (
-                  <>
-                    <span className="dock-time">{time.replace('前', '')}</span>
-                    <span className="dock-short-time">{compact}</span>
-                  </>
-                )}
-              </span>
-            )}
           </button>
-          {stop && (
-            <button
-              type="button"
-              className="dock-stop"
-              title="停止运行"
-              aria-label={title + ' · 停止运行'}
-              onClick={() => void execute(commands.stop)}
-            >
-              <IconStop size={14} />
-            </button>
-          )}
-          {archived && (
-            <button
-              type="button"
-              className="dock-restore"
-              title="恢复会话"
-              aria-label={title + ' · 恢复会话'}
-              disabled={opening}
-              onClick={() => void execute(openId)}
-            >
-              <IconHistory size={14} />
-            </button>
-          )}
           <button
             type="button"
             className="dock-more"
-            title="更多会话操作"
-            aria-label={title + '的更多操作'}
+            title={tooltip + ' · 更多会话操作'}
+            aria-label={tooltip + ' · 更多操作'}
+            onContextMenu={rowProps.onContextMenu}
+            onKeyDown={rowProps.onKeyDown}
             aria-haspopup="menu"
             disabled={opening}
             aria-expanded={menuOpen}
             onClick={(event) => showMore(event.currentTarget)}
           >
-            ⋯
+            {badge ? (
+              <span aria-hidden="true" className={'dock-track ' + status}>
+                <i />
+              </span>
+            ) : (
+              <span aria-hidden="true" className="dock-time">
+                {stamp.day === '昨天' ? (
+                  <>
+                    <span className="dock-yesterday">{stamp.time}</span>
+                    <span className="dock-short-time">昨天</span>
+                  </>
+                ) : (
+                  stamp.time
+                )}
+              </span>
+            )}
           </button>
         </>
       )}
@@ -569,7 +605,7 @@ function DockContent({
                 }
                 onClick={() => setFilter(label)}
               >
-                {label}
+                {label === '已归档' ? '归档' : label}
                 {label === '待关注' ? (
                   count
                 ) : label === '已归档' ? (
@@ -608,10 +644,35 @@ function DockContent({
               </button>
             </div>
           )}
-          <div className="dock-session-list">
-            {rows.map((row) => (
-              <CompactSessionRow key={row.id} session={row} afterOpen={afterOpen} />
-            ))}
+          <div
+            className="dock-session-list"
+            onKeyDown={(event) => {
+              if (
+                !['ArrowDown', 'ArrowUp'].includes(event.key) ||
+                event.altKey ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey
+              )
+                return
+              const target = event.target
+              if (
+                !(target instanceof HTMLButtonElement) ||
+                !target.matches('.dock-session-open,.dock-more')
+              )
+                return
+              const buttons = Array.from(
+                event.currentTarget.querySelectorAll<HTMLButtonElement>('.dock-session-open'),
+              )
+              const index = buttons.findIndex(
+                (button) => button.parentElement === target.parentElement,
+              )
+              if (index < 0) return
+              event.preventDefault()
+              buttons[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus()
+            }}
+          >
+            <SessionRows rows={rows} afterOpen={afterOpen} />
             {notice && (
               <div className="dock-empty" role="status">
                 {notice}

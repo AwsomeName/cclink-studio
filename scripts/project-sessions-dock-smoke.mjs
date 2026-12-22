@@ -9,7 +9,7 @@ process.env.DIARY_BUILD ??= 'out'
 const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-session-dock-')))
 let session
 try {
-  session = await makeHome(root, 'studio')
+  session = await makeHome(root, 'studio', { background: true })
   const project = join(session.home, 'project')
   await mkdir(project)
   await writeFile(
@@ -121,7 +121,7 @@ try {
   await input.fill('检查侧栏')
   await dock.getByText(/查看已归档中的/).click()
   await target.hover()
-  await target.locator('..').locator('.dock-restore').click()
+  await target.click()
   await input.waitFor({ state: 'detached' })
   assert.equal(await target.getAttribute('aria-current'), 'true')
   assert.equal(await filter('全部').getAttribute('aria-pressed'), 'true')
@@ -131,7 +131,14 @@ try {
   await input.press('Escape')
   await target.waitFor()
   const shell = page.locator('#workspace-sidebar')
-  for (const width of [320, 257, 200, 160]) {
+  await rows.first().press('ArrowDown')
+  assert(await rows.nth(1).evaluate((el) => document.activeElement === el))
+  await rows.first().press('Enter')
+  await dock
+    .locator('.dock-session-row .dock-more .dock-time')
+    .first()
+    .waitFor({ state: 'attached' })
+  for (const width of [320, 273, 200, 160]) {
     const sash = await page.getByRole('separator', { name: '侧栏宽度', exact: true }).boundingBox()
     const x = sash.x + sash.width / 2,
       y = sash.y + sash.height / 2
@@ -149,7 +156,7 @@ try {
     await active.hover()
     const title = target.locator('.dock-session-title')
     const before = (await title.boundingBox()).width
-    await target.hover()
+    await more.hover()
     assert.equal((await title.boundingBox()).width, before)
     await more.click()
     await menu.waitFor()
@@ -193,7 +200,11 @@ try {
   const runningOrder = [second.conversationId, first.conversationId]
   await sendStatus(first)
   await sendStatus(second)
-  await run.locator('..').locator('.dock-stop').waitFor()
+  await run.locator('..').locator('.dock-more .dock-track.running').waitFor({ state: 'attached' })
+  assert.equal(
+    await dock.locator('.dock-stop,.dock-restore,.dock-session-open .dock-track').count(),
+    0,
+  )
   assert.deepEqual((await order()).slice(0, 2), runningOrder)
   await sendStatus({ ...first, updatedAt: Date.now() })
   await session.app.evaluate(({ BrowserWindow }, conversationId) => {
@@ -210,10 +221,37 @@ try {
   assert.deepEqual((await order()).slice(0, 3), [waiting, ...runningOrder])
   const completedAt = Date.now()
   await sendStatus({ ...first, status: 'succeeded', updatedAt: completedAt, completedAt })
-  await active.locator('.dock-track.completed').waitFor()
+  await active
+    .locator('..')
+    .locator('.dock-more .dock-track.completed')
+    .waitFor({ state: 'attached' })
+  await wait.locator('..').locator('.dock-more .dock-track.waiting').waitFor({ state: 'attached' })
+  assert.deepEqual((await dock.locator('.dock-group').allTextContents()).slice(0, 3), [
+    '待确认1',
+    '运行中1',
+    '今天',
+  ])
+  await run.locator('..').locator('.dock-more').click()
+  assert(await opt('停止运行').isEnabled())
+  await page.keyboard.press('Escape')
   console.log('PASS session dock: concurrent runs keep start order across updates')
   await page.mouse.move(450, 180)
+  await run.focus()
+  const spinner = run.locator('..').locator('.dock-track.running i')
+  await spinner.waitFor()
+  assert.equal(await dock.locator('.dock-track:visible').count(), 3)
   await shot('busy-160')
+  const files = page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true })
+  await files.click()
+  if ((await heading.getAttribute('aria-expanded')) === 'false') await heading.click()
+  await spinner.waitFor()
+  assert((await dock.boundingBox()).height <= 260)
+  assert.equal(await dock.locator('.dock-group:visible').count(), 0)
+  assert.equal(await dock.locator('.dock-track:visible').count(), 3)
+  await shot('compact-160')
+  await files.click()
+  await spinner.waitFor()
+  console.log('PASS session dock: focus return, indicators and compact layout')
   for (const busy of [run, wait]) {
     await busy.click({ button: 'right' })
     assert(await menu.locator('[data-context-action="thread.archive"]').isDisabled())
@@ -230,9 +268,10 @@ try {
   await dock.locator('.dock-badge').filter({ hasText: '2' }).waitFor()
   assert.equal(await rows.count(), 2)
   await filter('全部').click()
+  await active.locator('..').locator('.dock-more .dock-time').waitFor({ state: 'attached' })
   await target.press('Shift+F10')
   await opt('归档会话').click()
-  await filter('已归档').click()
+  await filter('归档').click()
   await target.click({ button: 'right' })
   await opt('恢复会话').click()
   await dock

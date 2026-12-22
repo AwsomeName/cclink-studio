@@ -104,17 +104,22 @@ it('renders only this CCLink project, disables archive and delete during a run, 
   expect(useContextMenuStore.getState().rowAnchor?.element).toBe(bySelector('.dock-session-row'))
   act(() => useCclinkStore.setState({ sessions: [{ ...remote, status: 'active' }] }))
   expect(bySelector('[role=menu]')).toBeNull()
-  await click('.dock-stop')
-  expect(stopAgentRun).toHaveBeenCalledWith(remoteWorkspaceRef(ref), 'one')
-  expect(bySelector('.dock-stop')).toBeTruthy()
+  expect(bySelector('.dock-stop')).toBeNull()
+  expect(bySelector('.dock-more .dock-track.running')).toBeTruthy()
   await click('.dock-more')
-  expect(menu()[0]).toBe('停止运行')
+  expect(stopAgentRun).not.toHaveBeenCalled()
+  expect(menu().at(-1)).toBe('停止运行')
   expect(
     Array.from(
       host.querySelectorAll('[role=menuitem][aria-disabled=true]'),
       (item) => item.textContent,
     ),
   ).toEqual(['归档会话请先结束本轮任务', '删除远程会话请先结束本轮任务'])
+  await click('[data-context-action="remote-thread.stop"]')
+  expect(stopAgentRun).toHaveBeenCalledWith(remoteWorkspaceRef(ref), 'one')
+  expect(bySelector('.dock-more .dock-track.running')).toBeTruthy()
+  act(() => useCclinkStore.setState({ sessions: [remote] }))
+  expect(bySelector('.dock-more .dock-time')).toBeTruthy()
 })
 it('uses the same row menu and inline editor on CodexHost, without local-only commands', async () => {
   const updateSession = vi.fn().mockResolvedValue(undefined)
@@ -160,11 +165,8 @@ it('keeps a newer CodexHost selection when restoring an archived thread takes ti
       }),
   })
   mount(hostWorkspace)
-  const archived = Array.from(host.querySelectorAll('button')).find((item) =>
-    item.textContent?.includes('已归档'),
-  )!
-  await act(async () => archived.click())
-  await click('.dock-restore')
+  await click('.dock-filters [aria-label="已归档 1"]')
+  await click('.dock-session-open')
   act(() => store.getState().select(hostWorkspace, 'two'))
   await act(async () => done())
   expect(store.getState().workspaces[key].selectedSessionId).toBe('two')

@@ -16,7 +16,7 @@ import {
   buildAgentConversationWorkspaceSnapshot,
   normalizeConversationSnapshot,
 } from './conversation-workspace-state'
-import { ProjectSessionsDock, sortedSessionRows } from './project-sessions-dock'
+import { ProjectSessionsDock, sessionCalendar, sortedSessionRows } from './project-sessions-dock'
 
 const initial = useAgentStore.getState()
 const base = initial.conversations[initial.activeConversationId]
@@ -35,6 +35,18 @@ afterEach(() => {
 })
 
 describe('project session dock', () => {
+  it('uses local calendar days for both seconds and milliseconds, including across years', () => {
+    const stamp = sessionCalendar(new Date(2027, 0, 1, 0, 3))
+    expect(stamp(new Date(2027, 0, 1, 0, 1).getTime())).toEqual({ day: '今天', time: '00:01' })
+    expect(stamp(new Date(2026, 11, 31, 23, 59).getTime() / 1000)).toEqual({
+      day: '昨天',
+      time: '23:59',
+    })
+    expect(stamp(new Date(2026, 11, 26).getTime())).toEqual({ day: '过去 7 天', time: '12/26' })
+    expect(stamp(new Date(2026, 11, 25, 23, 59).getTime())).toEqual({ day: '更早', time: '12/25' })
+    expect(stamp(0)).toEqual({ day: '更早', time: '未知' })
+  })
+
   it('keeps concurrent runs in start order through alternating deltas, then releases finished rows', () => {
     const store = useAgentStore.getState()
     const runtime = { ...base.runtime, workspaceRef: workspace }

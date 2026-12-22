@@ -5,7 +5,7 @@ import {
   IconHistory,
   IconPanelRight,
   IconPencil,
-  IconStop,
+  IconClose,
   IconTrash,
 } from '../../../components/common/Icons'
 import type { CommandContext, ContextTarget } from '../context-target'
@@ -75,9 +75,9 @@ export function sessionMenu(
   add(
     kind === 'thread' ? 'stop-run' : 'stop',
     commands.stop,
-    '05-run',
+    '95-run',
     10,
-    IconStop,
+    IconClose,
     kind === 'remote-thread' ? { when: inDock } : {},
   )
   add('open', commands.open, '10-open', 10, IconArrowRight)
