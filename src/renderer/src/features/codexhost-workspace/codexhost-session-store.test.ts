@@ -146,6 +146,31 @@ describe('CodexHost session store', () => {
     expect(get().awaitingRead.th1).toBeUndefined()
     expect(sendMessage).not.toHaveBeenCalled()
   })
+  it('does not reinstate a manually resolved receipt when an older read lands late', async () => {
+    const { readSession, sendMessage, current } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    const held = { messageId: 'old' }
+    get().hold('th1', held)
+    Object.assign(window.cclinkStudio.codexHostWorkspace, {
+      resolveDelivery: vi.fn().mockResolvedValue({ success: true }),
+    })
+    let reply!: (result: unknown) => void
+    readSession.mockReturnValueOnce(
+      new Promise((resolve) => {
+        reply = resolve
+      }),
+    )
+    const late = get().loadSession('th1', true)
+    await get().resolveHeld('th1', held, false)
+    reply({
+      success: true,
+      value: { ...current, delivery: { state: 'unknown', messageId: 'old' } },
+    })
+    await late
+    expect(get().held.th1).toBeUndefined()
+    expect(get().drafts.th1?.text).toBe('D')
+    expect(sendMessage).not.toHaveBeenCalled()
+  })
   it('matches only the pending queue item and keeps the other items paused with the new draft', async () => {
     const { sendMessage, readSession, stopped } = activeSession()
     const get = useCodexHostSessionStore.getState

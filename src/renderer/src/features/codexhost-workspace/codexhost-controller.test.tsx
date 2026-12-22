@@ -170,6 +170,33 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     await act(async () => useCodexHostSessionStore.setState({ links: { mac: 'online' } }))
     expect(model.header.status.label).toBe('已连接')
     expect(model.composer.value).toBe('continue')
+    // An earlier submission may still be pending in main after the renderer reopens.
+    api.sendMessage.mockResolvedValueOnce({
+      success: false,
+      error: { code: 'DELIVERY_UNKNOWN', message: 'previous' },
+    } as never)
+    api.readSession.mockResolvedValueOnce(
+      ok({
+        session,
+        turns: [],
+        interactions: [],
+        epoch: 'epoch',
+        delivery: { state: 'unknown', messageId: 'previous' },
+      }) as never,
+    )
+    await act(async () => model.composer.onSubmit())
+    expect(model.composer.value).toBe('continue')
+    expect(model.composer.canSubmit).toBe(false)
+    const store = useCodexHostSessionStore.getState()
+    expect(store.held.s?.submitted).toBeUndefined()
+    const resolveDelivery = vi.fn().mockResolvedValue({ success: true })
+    Object.assign(api, { resolveDelivery })
+    await act(async () => store.resolveHeld('s', store.held.s!, true))
+    expect(resolveDelivery).toHaveBeenCalledWith({ sessionId: 's', messageId: 'previous' })
+    expect(model.composer.value).toBe('continue')
+    expect(model.composer.canSubmit).toBe(true)
+    expect(api.sendMessage).toHaveBeenCalledTimes(1)
+    api.sendMessage.mockClear()
     api.sendMessage.mockResolvedValueOnce({
       success: false,
       error: { code: 'DELIVERY_UNKNOWN', message: 'lost', pendingMessageId: 'receipt' },

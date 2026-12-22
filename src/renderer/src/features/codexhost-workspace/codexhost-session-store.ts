@@ -392,7 +392,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   },
   async resolveHeld(id, message, retry) {
     if (get().held[id] !== message) return
-    if (retry && !message.queueId && get().drafts[id])
+    if (retry && message.submitted && !message.queueId && get().drafts[id])
       throw new Error('请先移走当前草稿，原消息仍保留')
     if (message.messageId) {
       const result = await window.cclinkStudio.codexHostWorkspace.resolveDelivery({
@@ -406,6 +406,16 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       }
     }
     if (get().held[id] !== message) return
+    if (message.messageId) {
+      // A response already in transit can still say 'unknown' after manual resolution.
+      const started = readsStarted.get(id) ?? 0
+      if (started > (readsLanded.get(id) ?? 0)) {
+        readsLanded.set(id, started + 1)
+        const machine = get().views[id]?.session.machineId
+        if (get().restoring[id] || (machine && get().links[machine] === 'online'))
+          void get().loadSession(id, true)
+      }
+    }
     if (retry && !message.queueId && message.submitted) {
       if (get().drafts[id]) {
         set((state) => ({ held: { ...state.held, [id]: { ...message, messageId: '' } } }))
@@ -959,11 +969,18 @@ export async function sendToCodexHostSession(
     ...(images.length ? { images } : {}),
   }
   const api = window.cclinkStudio.codexHostWorkspace
-  const result = await api.sendMessage(input)
-  if (result.success || result.error.code !== 'UNATTENDED' || !canConfirm?.()) return result
-  if (!window.confirm(result.error.message + '。\n\n仍要在这个会话里继续？')) return result
-  if (!canConfirm()) return result
-  return api.sendMessage({ ...input, allowUnattended: true })
+  let result = await api.sendMessage(input)
+  if (
+    !result.success &&
+    result.error.code === 'UNATTENDED' &&
+    canConfirm?.() &&
+    window.confirm(result.error.message + '。\n\n仍要在这个会话里继续？') &&
+    canConfirm()
+  )
+    result = await api.sendMessage({ ...input, allowUnattended: true })
+  if (!result.success && result.error.code === 'DELIVERY_UNKNOWN' && !result.error.pendingMessageId)
+    await useCodexHostSessionStore.getState().loadSession(sessionId, true)
+  return result
 }
 
 function syncNotice(

@@ -840,10 +840,12 @@ export class CodexHostSessionService {
     const link = this.links.get(connection.id)
     const attempt = link?.attempt
     const resets = link?.resets
+    // Only the call which actually submitted a turn may claim its pending ID.
     if (runtime.delivery?.state === 'unknown')
-      throw new CodexHostSessionError('DELIVERY_UNKNOWN', '上一条消息送达待核对，请先核对原会话', {
-        pendingMessageId: runtime.delivery.messageId,
-      })
+      throw new CodexHostSessionError(
+        'DELIVERY_UNKNOWN',
+        '上一条消息送达待核对，本条未发送，请先核对原会话',
+      )
     if (runtime.submitting || runtime.starting)
       throw new CodexHostSessionError('STALE', '消息正在提交，请勿重复发送')
     this.assertSendConnection(connection, attempt)
@@ -912,6 +914,8 @@ export class CodexHostSessionService {
     if (heldElsewhere(text(thread['nativeSendError']))) throw busyElsewhere()
     if (text(snapshot['activeTurnId']))
       throw new CodexHostSessionError('BUSY', '这个会话正在执行，请等它结束后再发送')
+    if (snapshot.activeTurnId != null || !Array.isArray(record(snapshot.turnsPage).data))
+      throw new CodexHostSessionError('FAILED', '远端会话快照不完整，消息未发送，请刷新会话')
     if (afterStop) {
       const runtime = this.runtime(sessionKey(session))
       const latest = projectSnapshot(snapshot, runtime).turns.at(-1)
@@ -994,6 +998,8 @@ export class CodexHostSessionService {
         ? await client.snapshot(session.id, { knownTurns: [] })
         : await client.snapshot(session.id)
       await this.requireOwnCwd(session, record(snapshot.thread))
+      if (!Array.isArray(record(snapshot.turnsPage).data))
+        throw new CodexHostSessionError('FAILED', '远端会话快照不完整，请刷新会话')
       return { snapshot }
     }
     const page = await readTurnPage(client, session.id, includeHistory ? RECENT_TURNS : 1)

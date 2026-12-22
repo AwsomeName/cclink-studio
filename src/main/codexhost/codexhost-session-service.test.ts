@@ -417,7 +417,10 @@ describe('CodexHostSessionService', () => {
       }),
     )
     expect(session.title).toBe('图片')
-    client.snapshot.mockResolvedValue({ cursor: { epoch: 'e1', sequence: 4 } })
+    client.snapshot.mockResolvedValue({
+      cursor: { epoch: 'e1', sequence: 4 },
+      turnsPage: { data: [] },
+    })
     await service.sendMessage({ sessionId: 'th1', text: '看图', images: [image] })
     expect(client.chat).toHaveBeenLastCalledWith(
       'turn/start',
@@ -1310,6 +1313,16 @@ describe('CodexHostSessionService', () => {
       vi.useRealTimers()
     }
   })
+  it('does not infer a free thread from a missing snapshot', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const created = await service.createSession({ ref, harness: 'codex', text: 'first' })
+    client.chat.mockClear()
+    client.snapshot.mockResolvedValue({})
+    await expect(
+      service.sendMessage({ sessionId: sessionKey(created), text: 'next' }),
+    ).rejects.toThrow('未发送')
+    expect(client.chat).not.toHaveBeenCalled()
+  })
   it('separates preflight, lost receipt, and missing turn ID without blind resends', async () => {
     service.setChatEnabled(MACHINE, true)
     store.upsert({
@@ -1329,7 +1342,9 @@ describe('CodexHostSessionService', () => {
     client.chat.mockRejectedValueOnce(new CodexHostError('timeout', 'slow'))
     await expect(send()).rejects.toMatchObject({ code: 'DELIVERY_UNKNOWN' })
     const id = client.chat.mock.calls[0][1].clientUserMessageId
-    await expect(send()).rejects.toMatchObject({ code: 'DELIVERY_UNKNOWN' })
+    const blocked = send()
+    await expect(blocked).rejects.toMatchObject({ code: 'DELIVERY_UNKNOWN' })
+    await expect(blocked).rejects.not.toHaveProperty('delivery.pendingMessageId')
     expect(client.chat).toHaveBeenCalledOnce()
     const receipt = (clientId: string) => ({
       cursor: { epoch: 'e' },

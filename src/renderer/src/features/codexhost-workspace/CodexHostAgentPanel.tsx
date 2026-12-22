@@ -500,7 +500,11 @@ function CodexHostController({
       if (
         !isCurrent() ||
         (retry &&
-          !window.confirm('原消息可能已送达。再次发送可能导致重复执行，仍要恢复为待发送内容吗？'))
+          !window.confirm(
+            held.submitted
+              ? '原消息可能已送达。再次发送可能导致重复执行，仍要恢复为待发送内容吗？'
+              : '原消息可能已送达。再次发送可能导致重复执行，仍要解除暂停吗？',
+          ))
       )
         return
       void useCodexHostSessionStore
@@ -535,15 +539,11 @@ function CodexHostController({
         ...(sessionId
           ? [{ id: 'seen', label: '已在远端看到', onInvoke: () => resolve(false) }]
           : []),
-        ...(held.submitted
-          ? [
-              {
-                id: 'restore',
-                label: held.queueId ? '恢复待发队列' : '取回原稿',
-                onInvoke: () => resolve(true),
-              },
-            ]
-          : []),
+        {
+          id: 'restore',
+          label: held.queueId ? '恢复待发队列' : held.submitted ? '取回原稿' : '确认解除暂停',
+          onInvoke: () => resolve(true),
+        },
       ],
     })
   }
