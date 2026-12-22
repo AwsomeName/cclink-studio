@@ -1031,7 +1031,7 @@ function FailureView(props: {
       ]
       break
     case 'not-ready':
-      title = '对方 CodexHost 正在启动（503）'
+      title = '对方 CodexHost 尚未就绪'
       steps = ['等几秒后重试']
       break
     default:

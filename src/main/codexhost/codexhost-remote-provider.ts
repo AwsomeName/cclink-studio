@@ -35,6 +35,7 @@ import type { CodexHostLinkState } from '../../shared/codexhost-session'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import {
   CodexHostClient,
+  verifyCodexHostRpc,
   OfficePreviewError,
   CodexHostError,
   type CodexHostManifestDetails,
@@ -175,9 +176,16 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     })
   }
 
+  private async onlineManifest(connection: CodexHostConnection, fresh: boolean) {
+    const manifest = await this.manifest(connection, fresh)
+    if (!connection.studioPeer) await verifyCodexHostRpc(this.createClient(connection))
+    this.checkCurrent(connection)
+    return manifest
+  }
+
   async listProjects(machineId: string): Promise<CodexHostProjectList> {
     const connection = this.connection(machineId)
-    const manifest = await this.manifest(connection, true)
+    const manifest = await this.onlineManifest(connection, true)
     return {
       machineId,
       machineName: connection.name,
@@ -696,7 +704,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     }
     try {
       const connection = this.connection(ref.endpointId)
-      const manifest = await this.manifest(connection, false)
+      const manifest = await this.onlineManifest(connection, false)
       return {
         ...base,
         state: 'online',
@@ -893,6 +901,12 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     return connection
   }
 
+  private checkCurrent(connection: CodexHostConnection): void {
+    const current = this.connection(connection.id)
+    if (current.origin !== connection.origin || current.token !== connection.token)
+      throw new CodexHostError('cancelled', '主机连接已更新，请重新检查')
+  }
+
   private async manifest(
     connection: CodexHostConnection,
     fresh: boolean,
@@ -901,9 +915,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     const cached = this.manifests.get(connection.id)
     if (!fresh && cached && this.now() - cached.at < MANIFEST_TTL_MS) return cached.value
     const value = await this.createClient(connection).manifestDetails()
-    const current = this.connection(connection.id)
-    if (current.origin !== connection.origin || current.token !== connection.token)
-      throw new CodexHostError('cancelled', '主机连接已更新，请重新检查')
+    this.checkCurrent(connection)
     if (cached && cached.value.epoch !== value.epoch) {
       this.reset(connection.id)
     }
@@ -1233,7 +1245,7 @@ function mapPrepareConnectionError(
         return {
           ok: false,
           code: 'NOT_READY',
-          message: `“${cleanName}”上的 CodexHost 正在启动，请稍等几秒后重试。`,
+          message: `“${cleanName}”上的 CodexHost 尚未就绪，请稍后重试。`,
         }
       case 'auth':
         return {

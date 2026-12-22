@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CodexHostSessionChangedEvent } from '../../shared/codexhost-session'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
-import { CodexHostError, type CodexHostClient } from './codexhost-client'
+import { CodexHostError, CodexHostClient } from './codexhost-client'
 import type { CodexHostConnection } from './codexhost-connection-store'
 import { CodexHostSessionService } from './codexhost-session-service'
 import { CodexHostSessionStore } from './codexhost-session-store'
@@ -55,6 +55,7 @@ class FakeHost {
 
   call = vi.fn(async (method: string, params: Record<string, unknown>) => {
     if (this.failure) throw this.failure
+    if (method === 'codexhost/harness/plugins/list') return { plugins: [] }
     if (method === 'thread/list') {
       const at = params['cursor'] ? Number(String(params['cursor']).split(':')[1]) : 0
       if (Number.isNaN(at))
@@ -358,8 +359,69 @@ describe('CodexHost remote Threads', () => {
     expect(await ids()).toEqual(['a', 'new'])
     service.watch([MACHINE], [])
     host.call.mockClear()
-    await vi.advanceTimersByTimeAsync(120_000)
+    // The machine is still watched. Keep its stream alive while no project needs polling.
+    await vi.advanceTimersByTimeAsync(60_000)
+    host.events!.enqueue(new TextEncoder().encode('\n'))
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(host.call).not.toHaveBeenCalled()
+  })
+
+  it('rejects replayed hello while RPC is disconnected, then restores lists and files once', async () => {
+    let disconnected = false
+    let opens = 0
+    const methods: string[] = []
+    const fetchImpl: typeof fetch = async (url, init) => {
+      if (String(url).includes('/events')) {
+        opens++
+        return new Response(await host.openEvents())
+      }
+      const { method } = JSON.parse(String(init?.body))
+      methods.push(method)
+      if (disconnected)
+        return Response.json(
+          { error: { message: 'CH is disconnected; reconnect before submitting an operation' } },
+          { status: 400 },
+        )
+      return Response.json({ result: method === 'thread/list' ? { data: [] } : { plugins: [] } })
+    }
+    service.dispose()
+    service = new CodexHostSessionService({
+      connections: {
+        list: () => [],
+        get: () => ({
+          id: MACHINE,
+          name: 'Mac',
+          origin: 'http://127.0.0.1:4410',
+          token: 'example',
+          addedAt: 1,
+        }),
+      },
+      store,
+      emit: (event) => events.push(event),
+      createClient: (connection, onHostDisconnected) =>
+        new CodexHostClient({ ...connection, fetchImpl, onHostDisconnected }),
+    })
+    service.watch([MACHINE], [ref])
+    await service.listWorkspace(ref)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(service.linkDiagnostics(MACHINE).state).toBe('online')
+    // No conversation selected: the directory poll alone has to invalidate the live stream.
+    disconnected = true
+    events.length = 0
+    await vi.advanceTimersByTimeAsync(20_100)
+    expect(service.linkDiagnostics(MACHINE).state).toBe('offline')
+    expect(events.some((e) => e.link === 'online' || e.refreshFiles)).toBe(false)
+    expect(opens).toBe(5) // Initial stream and retries after 1, 2, 4 and 8 seconds.
+    const previous = methods.length
+    await ids()
+    expect(methods).toHaveLength(previous)
+    disconnected = false
+    await vi.advanceTimersByTimeAsync(10_100)
+    expect(events.filter((e) => e.refreshFiles)).toEqual([
+      expect.objectContaining({ link: 'online', sessionIds: 'all' }),
+    ])
+    expect(methods.slice(previous)).toEqual(['codexhost/harness/plugins/list', 'thread/list'])
+    expect((await service.listWorkspace(ref)).listError).toBeUndefined()
   })
 
   it('reads the list again soon after an event of a Thread it does not know', async () => {

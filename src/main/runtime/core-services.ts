@@ -688,7 +688,8 @@ export async function bootstrapMainProcessServices(
     })
     runtime.codexHostSessionService = codexHostSessions
     runtime.codexHostRemoteProvider = new CodexHostRemoteProvider({
-      ...workspaceConnections,
+      connections: workspaceConnections.connections,
+      createClient: codexHostSessions.createClient,
       checkAccess: (id) => codexHostSessions.checkAccess(id),
       studioScopeThread: (ref) => codexHostSessions.studioScopeThread(ref),
       convertStep: (bytes, fileName) =>

@@ -35,6 +35,7 @@ import {
   CODEXHOST_REQUEST_TIMEOUT_MS,
   CodexHostClient,
   CodexHostIdentityError,
+  verifyCodexHostRpc,
   CodexHostError,
   record,
   text,
@@ -80,7 +81,10 @@ export interface CodexHostSessionServiceOptions {
   /** Where the last known remote lists are kept for offline use; omitted: memory only. */
   userDataPath?: string
   emit: (event: CodexHostSessionChangedEvent) => void
-  createClient?: (connection: CodexHostConnection) => CodexHostClient
+  createClient?: (
+    connection: CodexHostConnection,
+    onHostDisconnected: () => void,
+  ) => CodexHostClient
   invalidateFileAccess?: (machineId: string) => void
   onTurnSettled?: (machineId: string) => void
   networkOnline?: () => boolean
@@ -163,19 +167,32 @@ export class CodexHostSessionService {
   private readonly links = new Map<string, MachineLink>()
   private readonly runtimes = new Map<string, SessionRuntime>()
   private readonly directory: CodexHostThreadDirectory
-  private readonly createClient: (connection: CodexHostConnection) => CodexHostClient
+  /** File, directory and conversation calls all report a broken Web → Host channel here. */
+  readonly createClient = (connection: CodexHostConnection): CodexHostClient => {
+    const attempt = this.links.get(connection.id)?.attempt
+    const onHostDisconnected = () => this.disconnectAttempt(connection.id, attempt)
+    return (
+      this.options.createClient?.(connection, onHostDisconnected) ??
+      new CodexHostClient({ ...connection, onHostDisconnected })
+    )
+  }
+
+  private disconnectAttempt(machineId: string, attempt?: AbortController): void {
+    const link = this.links.get(machineId)
+    if (attempt && link?.attempt === attempt && link.state === 'online') attempt.abort()
+  }
+
   private readonly now: () => number
   private disposed = false
 
   constructor(private readonly options: CodexHostSessionServiceOptions) {
-    this.createClient = options.createClient ?? ((connection) => new CodexHostClient(connection))
     this.now = options.now ?? Date.now
     this.directory = new CodexHostThreadDirectory({
       userDataPath: options.userDataPath,
       now: this.now,
       client: (machineId) => this.createClient(this.connection(machineId)),
       reachable: (machineId) =>
-        !['offline', 'identity-mismatch', 'auth-failed'].includes(
+        !['reconnecting', 'offline', 'identity-mismatch', 'auth-failed'].includes(
           this.links.get(machineId)?.state ?? 'idle',
         ),
       changed: (machineId, sessionIds) =>
@@ -1516,10 +1533,7 @@ export class CodexHostSessionService {
         return new CodexHostSessionError('FAILED', '令牌失效，请更新登录链接')
       }
       if (error.code === 'not-ready' || /CH is disconnected/i.test(error.message)) {
-        // The Web endpoint can still answer while its Host has disconnected. Reuse runLink's
-        // backoff and hello recovery. A late response must never tear down a newer stream.
-        const link = this.links.get(connection.id)
-        if (link?.state === 'online' && attempt && link.attempt === attempt) attempt.abort()
+        this.disconnectAttempt(connection.id, attempt)
         return new CodexHostSessionError('OFFLINE', '请求时 CodexHost 尚未就绪')
       }
       if (error.code === 'timeout' || error.code === 'unreachable')
@@ -1646,13 +1660,19 @@ export class CodexHostSessionService {
         // Relay v2 verifies the manifest first, including any pre-handshake node fallback.
         const openTimeout = 5000 + (kind === 'relay-v2' ? CODEXHOST_REQUEST_TIMEOUT_MS : 0)
         const connecting = setTimeout(() => attempt.abort(), openTimeout)
-        const stream = await this.createClient(connection)
+        const client = this.createClient(connection)
+        const stream = await client
           .openEvents(link.cursor, attempt.signal)
           .finally(() => clearTimeout(connecting))
-        if (attempt.signal.aborted || this.links.get(machineId) !== link) {
-          await stream.cancel().catch(() => {})
+        // Don't consume even the first hello or reset backoff until the Host answers.
+        // Studio peers have their own status handshake and may share files without AI.
+        try {
           attempt.signal.throwIfAborted()
-          return
+          if (!connection.studioPeer) await verifyCodexHostRpc(client, attempt.signal)
+          attempt.signal.throwIfAborted()
+        } catch (error) {
+          await stream.cancel().catch(() => {})
+          throw error
         }
         await this.consume(machineId, link, stream, attempt, () => {
           backoff = 1000

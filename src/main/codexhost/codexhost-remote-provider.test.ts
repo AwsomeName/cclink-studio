@@ -45,7 +45,9 @@ type Files = Record<
 function fakeClient(options: { threadIds?: string[]; files: Files; workspaceFiles?: boolean }) {
   const scopeThreads: string[] = []
   const client = {
-    call: vi.fn(async () => ({ thread: { cwd: ref.path } })),
+    call: vi.fn(async (method: string) =>
+      method === 'codexhost/harness/plugins/list' ? { plugins: [] } : { thread: { cwd: ref.path } },
+    ),
     manifestDetails: vi.fn(async () => ({
       version: '0.37.1',
       officePreview: true,
@@ -352,6 +354,20 @@ describe('CodexHostRemoteProvider', () => {
     forgotten = true
     expect((await instance.listFileTree({ ref })).success).toBe(true)
     expect(client.startScopeThread).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not report online from a live manifest when Web has lost its Host', async () => {
+    const client = fakeClient({ files: {} })
+    const files = provider(client)
+    const failure = new CodexHostError('not-ready', 'CH is disconnected')
+    client.call.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure)
+    await expect(files.listProjects(MACHINE)).rejects.toBe(failure)
+    expect(await files.getStatus(ref)).toMatchObject({
+      state: 'offline',
+      remoteError: { layer: 'transport' },
+    })
+    expect((await files.getStatus(ref)).state).toBe('online')
+    expect(client.startScopeThread).not.toHaveBeenCalled()
   })
 
   it('reports read-only capabilities and never exposes the token', async () => {

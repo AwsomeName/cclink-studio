@@ -47,7 +47,7 @@ export const NODE_STATUS: Record<ComputeSlotNodeStatus, { label: string; tone: T
   offline: { label: '离线', tone: 'muted' },
   unreachable: { label: '不可达', tone: 'bad' },
   timeout: { label: '超时', tone: 'warn' },
-  'not-ready': { label: '启动中', tone: 'info' },
+  'not-ready': { label: '尚未就绪', tone: 'info' },
   'auth-failed': { label: '认证失败', tone: 'bad' },
   'host-key-failed': { label: '主机指纹未信任', tone: 'bad' },
   incompatible: { label: '版本不兼容', tone: 'bad' },

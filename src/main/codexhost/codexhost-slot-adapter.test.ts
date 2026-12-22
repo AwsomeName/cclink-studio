@@ -150,6 +150,30 @@ describe('mapCodexHostSnapshot', () => {
     ])
   })
 
+  it('Web 可达但所有 Host 请求都未就绪时不标为在线', () => {
+    const snapshot = {
+      observedAt: 1,
+      machine: { version: '1', hostname: 'host', platform: 'linux' },
+      runtimes: [],
+      accounts: [],
+      errors: (['accounts', 'runtimes', 'codex-account'] as const).map((step) => ({
+        step,
+        code: 'not-ready',
+        message: '尚未就绪',
+      })),
+    }
+    expect(mapCodexHostSnapshot(DESCRIPTOR, snapshot)).toMatchObject({
+      online: false,
+      status: 'not-ready',
+      errorCode: 'NOT_READY',
+      observedAt: null,
+      detail: '尚未就绪',
+    })
+    expect(
+      mapCodexHostSnapshot(DESCRIPTOR, { ...snapshot, errors: snapshot.errors.slice(1) }),
+    ).toMatchObject({ online: true, status: 'degraded' })
+  })
+
   it('错误码映射与对齐表一致', () => {
     expect(
       [

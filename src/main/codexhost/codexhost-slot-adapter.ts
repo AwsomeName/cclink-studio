@@ -459,14 +459,19 @@ export function mapCodexHostSnapshot(
       else runtimes.push(retained)
     }
   }
+  // Web can still serve the manifest when every Host RPC reports a disconnect.
+  // Preserve previously observed quota windows while marking the machine unavailable.
+  const notReady = ['runtimes', 'accounts', 'codex-account'].every((step) =>
+    diagnostics.some((item) => item.step === step && item.errorCode === 'NOT_READY'),
+  )
   const partial = snapshot.errors.length > 0
   return {
     source: 'codexhost',
     nodeId: descriptor.nodeId,
     name: descriptor.name,
-    online: true,
-    status: partial ? 'degraded' : 'online',
-    observedAt: probedAt,
+    online: !notReady,
+    status: notReady ? 'not-ready' : partial ? 'degraded' : 'online',
+    observedAt: notReady ? null : probedAt,
     probedAt,
     endpointSummary: `${descriptor.endpointSummary} · ${snapshot.machine.hostname}`,
     thisMachine: descriptor.thisMachine,
@@ -474,8 +479,8 @@ export function mapCodexHostSnapshot(
     sourceVersion: snapshot.machine.version,
     capabilities: descriptor.capabilities,
     runtimes,
-    errorCode: partial ? 'PARTIAL_FAILURE' : null,
-    detail: partial ? snapshot.errors.map((error) => error.message).join('；') : null,
+    errorCode: notReady ? 'NOT_READY' : partial ? 'PARTIAL_FAILURE' : null,
+    detail: partial ? [...new Set(snapshot.errors.map((error) => error.message))].join('；') : null,
     diagnostics,
   }
 }

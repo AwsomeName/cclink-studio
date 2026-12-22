@@ -33,11 +33,11 @@ export function withStudioDevices(native: CodexHostConnections, service: StudioP
   }
   return {
     connections,
-    createClient: (connection: CodexHostConnection) => {
+    createClient: (connection: CodexHostConnection, onHostDisconnected?: () => void) => {
       const device = devices().find((d) => d.id === connection.id)
       if (device) return new StudioClient(service, device)
       if (connection.studioPeer) throw new Error('设备已移除')
-      return new CodexHostClient(connection)
+      return new CodexHostClient({ ...connection, onHostDisconnected })
     },
   }
 }

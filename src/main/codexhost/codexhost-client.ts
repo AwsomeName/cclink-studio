@@ -133,6 +133,8 @@ export interface CodexHostClientOptions {
   origin: string
   token: string
   timeoutMs?: number
+  /** Bound to the current event stream, never to the lifetime of the machine. */
+  onHostDisconnected?: () => void
   fetchImpl?: typeof fetch
   relayTransport?: RelayV2Transport
 }
@@ -534,7 +536,9 @@ export class CodexHostClient {
       const error = record(body['error'])
       const code = typeof error['code'] === 'number' ? error['code'] : undefined
       if (code === -32601) {
-        throw new CodexHostError('incompatible', `CodexHost 不支持 ${method}，请升级 CodexHost`)
+        throw new CodexHostError('incompatible', `CodexHost 不支持 ${method}，请升级 CodexHost`, {
+          rpcCode: code,
+        })
       }
       throw new CodexHostError('remote-error', text(error['message']) ?? `${method} 调用失败`, {
         rpcCode: code,
@@ -572,7 +576,11 @@ export class CodexHostClient {
       })
       return await this.parseReply(response, maxBytes)
     } catch (error) {
-      if (error instanceof CodexHostError) throw error
+      if (error instanceof CodexHostError) {
+        if (error.code === 'not-ready' && !options.signal?.aborted)
+          this.options.onHostDisconnected?.()
+        throw error
+      }
       if (options.signal?.aborted) throw cancelled()
       if (controller.signal.aborted) {
         throw new CodexHostError('timeout', `连接 CodexHost 超时（${this.timeoutMs / 1000} 秒）`)
@@ -638,6 +646,21 @@ export class CodexHostClient {
     } catch {
       throw new CodexHostError('protocol', 'CodexHost 响应不是 JSON')
     }
+  }
+}
+
+/**
+ * A Web manifest or a replayed hello can outlive the Web → Host channel. Check it with
+ * a read that neither opens a Thread nor needs chat permission or an account refresh.
+ */
+export async function verifyCodexHostRpc(client: CodexHostClient, signal?: AbortSignal) {
+  try {
+    const result = record(await client.call('codexhost/harness/plugins/list', {}, { signal }))
+    if (!Array.isArray(result.plugins))
+      throw new CodexHostError('protocol', 'CodexHost 未返回运行环境列表')
+  } catch (error) {
+    // A method-not-found reply from an older Host also confirms the round trip.
+    if (!(error instanceof CodexHostError && error.detail.rpcCode === -32601)) throw error
   }
 }
 

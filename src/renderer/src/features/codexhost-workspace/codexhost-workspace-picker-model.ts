@@ -214,12 +214,12 @@ export function describeProbeError(
       return {
         isAuthError,
         rateWaitSec,
-        pillLabel: '⟳ 正在启动',
+        pillLabel: '⟳ 尚未就绪',
         pillTone: 'warn',
-        cardReason: '这台电脑上的 CodexHost 正在启动，请稍等几秒后重试',
-        recoveryTitle: `“${cleanMachineName}”上的 CodexHost 正在启动`,
-        recoveryDescription: '服务还没准备好，请稍等几秒后重试。',
-        detail: '错误类型：not-ready (HTTP 503)',
+        cardReason: '这台电脑上的 CodexHost 尚未就绪，请稍等几秒后重试',
+        recoveryTitle: `“${cleanMachineName}”上的 CodexHost 尚未就绪`,
+        recoveryDescription: '请稍后重试。若持续失败，请检查 CodexHost Web 与 Host 的连接。',
+        detail: '错误类型：not-ready',
       }
     case 'timeout':
       return {
@@ -339,9 +339,9 @@ export function buildInlineOpenError(
     case 'NOT_READY':
       return {
         code: result.code,
-        title: `“${cleanMachineName}”上的 CodexHost 正在启动`,
-        body: '服务还没准备好，请稍等几秒后重试。',
-        detail: '错误类型：not-ready (HTTP 503)',
+        title: `“${cleanMachineName}”上的 CodexHost 尚未就绪`,
+        body: '请稍后重试。若持续失败，请检查 CodexHost Web 与 Host 的连接。',
+        detail: '错误类型：not-ready',
         retryPath: requestedPath,
         retryName: explicitName,
       }
