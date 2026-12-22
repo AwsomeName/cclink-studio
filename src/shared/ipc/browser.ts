@@ -169,6 +169,8 @@ export interface BrowserTaskRun {
     /** 登记账号任务专用。模型只能看到 accountId，不能看到 profileId。 */
     accountId?: string
     allowedOrigins?: string[]
+    /** 仅本地交互任务可沿用登记站点的登录。人工确认的其他来源仍只允许精确匹配。 */
+    allowedSiteKey?: string
     affairId?: string
     affairNodeId?: string
     affairAttemptId?: string

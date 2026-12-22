@@ -15,3 +15,19 @@ export function browserSiteKey(rawUrl: string | null | undefined): string | null
     return null
   }
 }
+
+/** Never infer a whole site from a one-off confirmation or an affair's exact origins. */
+export function allowsAccountNavigation(
+  scope: { allowedOrigins?: string[]; allowedSiteKey?: string; affairId?: string },
+  rawUrl: string,
+): boolean {
+  const url = URL.parse(rawUrl)
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+    return false
+  return Boolean(
+    scope.allowedOrigins?.includes(url.origin) ||
+    (!scope.affairId &&
+      scope.allowedSiteKey &&
+      browserSiteKey(url.origin) === scope.allowedSiteKey),
+  )
+}

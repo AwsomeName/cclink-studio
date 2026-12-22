@@ -1,3 +1,7 @@
+import {
+  allowsAccountNavigation,
+  browserSiteKey,
+} from '../../../../shared/web-resources/browser-site-key'
 import type { ToolExecutionContext } from '../../types'
 import type { BrowserManager } from '../../../browser/browser-manager'
 import type { WebResourceService } from '../../../web-resources/web-resource-service'
@@ -22,6 +26,15 @@ export function interactiveBrowserWorkspace(context?: ToolExecutionContext) {
   )
     return
   return workspace
+}
+
+export function accountNavigationScope(entryUrl: string, interactive: boolean) {
+  const origin = new URL(entryUrl).origin
+  const site = interactive && browserSiteKey(origin)
+  return {
+    allowedOrigins: accountNavigationOrigins(origin),
+    ...(site && { allowedSiteKey: site }),
+  }
 }
 
 export async function resolveAgentSiteLogin(
@@ -70,7 +83,7 @@ export async function resolveAgentSiteLogin(
   const launch = service.resolveLaunch(binding.accountId)
   if (!launch.success || launch.data.browserProfileId !== profileId)
     throw new Error('默认账号已归档或登录环境已改变')
-  if (!accountNavigationOrigins(new URL(launch.data.entryUrl).origin).includes(origin))
+  if (!allowsAccountNavigation(accountNavigationScope(launch.data.entryUrl, true), origin))
     throw new Error('目标网址超出登记账号边界，请挂载已登录的目标网页')
   return { profileId, accountId: binding.accountId }
 }

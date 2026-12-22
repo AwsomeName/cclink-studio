@@ -190,7 +190,7 @@ async function main(onTransaction) {
     )
     fs.writeFileSync(
       path.join(app, 'fixture-renderer.cjs'),
-      "const {ipcRenderer}=require('electron');ipcRenderer.on('browser:requestOpenTab',(_,payload)=>ipcRenderer.send('fixture:tab', payload.newTabId))",
+      "const {ipcRenderer}=require('electron');ipcRenderer.on('browser:requestOpenTab',(_,payload)=>ipcRenderer.send('fixture:tab', payload.newTabId, payload.profileId, payload.accountId))",
     )
     fs.cpSync(
       path.dirname(require.resolve('playwright-core/package.json')),
@@ -377,6 +377,16 @@ async function main(onTransaction) {
           return s.end(
             '<!doctype html><title>Overflow</title><style>body{margin:0}</style><div style="width:2110px;height:800px">wide</div>',
           )
+        if (mode === 'lifecycle-tasks' && r.url === '/site-login') {
+          s.setHeader('Set-Cookie', 'fixture=active; Domain=example.com.cn; Path=/; HttpOnly')
+          return s.end('<title>Registered</title>')
+        }
+        if (mode === 'lifecycle-tasks' && r.url === '/site-home') {
+          const loggedIn = r.headers.cookie?.includes('fixture=active')
+          return s.end(
+            `<title>${loggedIn ? 'Signed in' : 'Guest'}</title><input id="edit"><button type="button" id="read" onclick="document.title=document.querySelector('#edit').value">Read</button>`,
+          )
+        }
         if (!user) {
           s.writeHead(401)
           return s.end('signed out')
@@ -494,7 +504,11 @@ async function main(onTransaction) {
         '--disable-component-update',
         '--disable-sync',
         '--no-proxy-server',
-        '--host-resolver-rules=MAP localhost 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+        '--host-resolver-rules=MAP localhost 127.0.0.1, ' +
+          (mode === 'lifecycle-tasks'
+            ? 'MAP register.example.com.cn 127.0.0.1, MAP www.example.com.cn 127.0.0.1, '
+            : '') +
+          'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
         ...(mode.startsWith('lifecycle-pages') ? ['--site-per-process'] : []),
       ]
       if (!packaged) args.push(app)

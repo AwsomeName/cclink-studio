@@ -1323,12 +1323,29 @@ describe('BrowserToolModule 可视浏览器同步', () => {
         ).toThrow('另一个 Agent')
       }
     })
-    it('目标超出账号允许来源时不发请求', async () => {
+    it('挂载登记页后派生同站官网，保留来源账号和登录环境', async () => {
+      const { tools, context, manager, runtime } = setup(true)
+      const url = 'https://www.example.com/'
+      await tools.execute('browser_new_tab', { url }, context)
+      expect(manager.openWorkspaceTab).toHaveBeenCalledWith(context.workspaceKey, url, undefined, {
+        sourceTabId: 'mounted',
+        profileId: 'p',
+        accountId: 'account',
+      })
+      expect(runtime.getActiveTaskForConversation('chat')?.correlation?.allowedSiteKey).toBe(
+        'https://example.com',
+      )
+    })
+    it('挂载页派生另一个站点不传递原账号', async () => {
       const { tools, context, manager } = setup(true)
       await expect(
-        tools.execute('browser_new_tab', { url: 'https://other.example.com/' }, context),
-      ).rejects.toThrow('账号边界')
-      expect(manager.openWorkspaceTab).not.toHaveBeenCalled()
+        tools.execute('browser_new_tab', { url: 'https://www.example.com.evil.net/' }, context),
+      ).rejects.toThrow('账号归属')
+      expect(manager.openWorkspaceTab).toHaveBeenCalledWith(
+        context.workspaceKey,
+        'https://www.example.com.evil.net/',
+        undefined,
+      )
     })
     it('派生途中 Profile 变化不替换原任务', async () => {
       const { tools, context, manager, runtime, original, url } = setup(false)

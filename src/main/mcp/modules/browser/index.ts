@@ -23,9 +23,15 @@ import {
 } from '../../../browser/browser-task-runtime'
 import { browserTaskGoal } from '../../../browser/browser-task-goal'
 import type { BrowserTaskRun } from '../../../../shared/ipc/browser'
-import { browserSiteKey } from '../../../../shared/web-resources/browser-site-key'
-import { interactiveBrowserWorkspace, resolveAgentSiteLogin } from './site-login'
-import { accountNavigationOrigins } from '../../../web-resources/account-navigation-origins'
+import {
+  allowsAccountNavigation,
+  browserSiteKey,
+} from '../../../../shared/web-resources/browser-site-key'
+import {
+  accountNavigationScope,
+  interactiveBrowserWorkspace,
+  resolveAgentSiteLogin,
+} from './site-login'
 import type { WebResourceService } from '../../../web-resources/web-resource-service'
 import type { ArticlePublishingBrowserPolicy } from '../../../article-publishing/article-publishing-browser-policy'
 import type { FileService } from '../../../fs/file-service'
@@ -179,7 +185,7 @@ const BROWSER_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'browser_navigate',
     description:
-      '在已绑定的任务页内导航，保留该页的登录环境。本地交互任务未绑定时按项目同站默认登录打开后台页。要操作原页请用户挂载，要切换账号用 web_account_open 打开用户明确指定的已保存账号。',
+      '本地交互任务可直接打开普通网页。同站导航保留当前登录，未绑定或跨站时按项目同站默认登录打开后台页。要操作原页请用户挂载，要切换账号用 web_account_open 打开用户明确指定的已保存账号。',
     inputSchema: {
       type: 'object',
       properties: { url: { type: 'string', description: '目标 URL' } },
@@ -508,7 +514,7 @@ const BROWSER_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'browser_new_tab',
     description:
-      '在后台新建独立任务页并将后续操作切到新页，不改变用户当前标签。本地交互任务另开同站页面时沿用已绑定页的登录环境。未绑定时沿用项目同站默认登录，可用 web_account_open 打开用户明确指定的已保存账号。',
+      '在后台新建独立任务页并将后续操作切到新页，不改变用户当前标签。本地交互任务另开同站页面时沿用已绑定页的登录环境。未绑定或跨站时沿用目标站点的项目同站默认登录，可用 web_account_open 打开用户明确指定的已保存账号。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -820,21 +826,23 @@ export class BrowserToolModule implements ToolModule {
         ? this.browserManager?.getAgentBlankDraftId(previous.tabId, previous.id)
         : undefined
     const url = String(params.url ?? '')
-    // A run can visit a search page first. Opening another site must resolve that site's
-    // default, never inherit the search page's profile or consult the user's active tab.
+    // An explicit cross-site request needs the destination's own partition, even when the
+    // pinned page has a saved account. Never navigate the source profile into another site.
+    const destination =
+      useSiteLogin && (actionType === 'navigate' || actionType === 'newTab')
+        ? browserSiteKey(url)
+        : null
     const anotherSite =
-      useSiteLogin &&
-      actionType === 'newTab' &&
+      destination &&
       previous &&
-      !context?.forceVisibleBrowser &&
-      !previous.correlation?.accountId &&
-      browserSiteKey(url) &&
-      this.browserManager?.isAgentCreatedTab(previous.tabId, previous.id) &&
-      browserSiteKey(this.browserManager.getCurrentURL(previous.tabId)) !== browserSiteKey(url)
+      !previous.correlation?.affairId &&
+      !blankDraftId &&
+      this.needsIndependentSite(previous, destination)
     const openingSite =
       useSiteLogin &&
-      ((actionType === 'navigate' && (!visibleTabId || blankDraftId) && browserSiteKey(url)) ||
-        (actionType === 'newTab' && (!previous || anotherSite)))
+      (anotherSite ||
+        (actionType === 'navigate' && (!visibleTabId || blankDraftId) && destination) ||
+        (actionType === 'newTab' && !previous))
     if (openingSite && workspace && context) {
       if (context.forceVisibleBrowser && !previous) throw new Error('挂载的网页已失效，请重新挂载')
       const opened = await this.openSiteTask(
@@ -1356,7 +1364,7 @@ export class BrowserToolModule implements ToolModule {
     }
     if (registered && actionType === 'navigate') {
       const url = String(params.url ?? '')
-      if (!this.isAllowedAccountUrl(task, url)) {
+      if (!this.isAllowedAccountUrl(task, url, context)) {
         await this.pauseForTakeover(
           task,
           context,
@@ -1504,13 +1512,17 @@ export class BrowserToolModule implements ToolModule {
     return sanitized
   }
 
-  private isAllowedAccountUrl(task: BrowserTaskRun, rawUrl: string): boolean {
-    try {
-      const origin = new URL(rawUrl).origin
-      return task.correlation?.allowedOrigins?.includes(origin) === true
-    } catch {
-      return false
-    }
+  private isAllowedAccountUrl(
+    task: BrowserTaskRun,
+    rawUrl: string,
+    context?: ToolExecutionContext,
+  ): boolean {
+    const scope = task.correlation
+    if (!scope) return false
+    return allowsAccountNavigation(
+      interactiveBrowserWorkspace(context) ? scope : { allowedOrigins: scope.allowedOrigins },
+      rawUrl,
+    )
   }
 
   private async assertAccountOrigin(
@@ -1524,7 +1536,7 @@ export class BrowserToolModule implements ToolModule {
     const currentUrl = this.browserManager?.getCurrentURL(tabId) ?? ''
     // A blank child has no origin yet. The navigate guard checks its destination before dispatch.
     if (phase === 'before' && actionType === 'navigate' && currentUrl === 'about:blank') return
-    if (!currentUrl || this.isAllowedAccountUrl(task, currentUrl)) return
+    if (!currentUrl || this.isAllowedAccountUrl(task, currentUrl, context)) return
     await this.pauseForTakeover(
       task,
       context,
@@ -1701,6 +1713,15 @@ export class BrowserToolModule implements ToolModule {
     return { tabId, workspaceKey, hasWorkspaceContext }
   }
 
+  private needsIndependentSite(task: BrowserTaskRun, destination: string): boolean {
+    const current = this.browserManager?.getCurrentURL(task.tabId)
+    const site = browserSiteKey(current)
+    // The source may be a derived blank with a pinned account, pending its first navigation.
+    const source =
+      site ?? (current === 'about:blank' ? task.correlation?.allowedSiteKey : undefined)
+    return Boolean(source && source !== destination)
+  }
+
   private async openSiteTask(
     workspace: NonNullable<ReturnType<typeof interactiveBrowserWorkspace>>,
     url: string,
@@ -1715,6 +1736,8 @@ export class BrowserToolModule implements ToolModule {
     const { workspaceKey, rootPath } = workspace
     if (!manager || !tasks || !service || !this.resolveWorkspaceId)
       throw new Error('网站账号服务不可用，未打开网页')
+    const destination = browserSiteKey(url)
+    const sourceAccount = previous && manager.getViewAccountId(previous.tabId)
     const assertCurrent = () => {
       context.abortSignal?.throwIfAborted()
       const task = tasks.getActiveTaskForConversation(
@@ -1727,13 +1750,14 @@ export class BrowserToolModule implements ToolModule {
         (task &&
           (task.status !== 'running' ||
             task.reobservationRequired ||
-            task.correlation?.accountId ||
             task.correlation?.affairId ||
             task.correlation?.agentRunId !== context.agentRunId ||
+            task.correlation?.accountId !== previous?.correlation?.accountId ||
+            manager.getViewAccountId(task.tabId) !== sourceAccount ||
+            (task.correlation?.accountId && task.correlation.accountId !== sourceAccount) ||
             (blankDraftId
               ? manager.getAgentBlankDraftId(task.tabId, task.id) !== blankDraftId
-              : toolName !== 'browser_new_tab' ||
-                !manager.isAgentCreatedTab(task.tabId, task.id)) ||
+              : !destination || !this.needsIndependentSite(task, destination)) ||
             manager.getViewWorkspaceKey(task.tabId) !== workspaceKey ||
             manager.getViewProfileId(task.tabId) !== task.correlation?.profileId))
       )
@@ -1760,6 +1784,8 @@ export class BrowserToolModule implements ToolModule {
       binding.profileId === previous.correlation?.profileId
     )
       return previous
+    if (previous && !blankDraftId && previous.correlation?.profileId === binding.profileId)
+      throw new Error('跨站新页不能沿用来源网页的登录环境')
     if (binding.accountId) tasks.assertAccountAvailable(binding.accountId)
     const unassigned = !url || url === 'about:blank'
     const tabId = await manager.openWorkspaceTab(
@@ -1786,6 +1812,7 @@ export class BrowserToolModule implements ToolModule {
         context,
         previous?.id,
         binding.accountId,
+        Boolean(previous && !blankDraftId),
       )
       if (!task) throw new Error('新标签未绑定任务')
       opened = task
@@ -1856,11 +1883,10 @@ export class BrowserToolModule implements ToolModule {
       const launch = this.webResourceService.resolveLaunch(accountId)
       if (!launch.success || launch.data.browserProfileId !== profileId)
         throw new Error('来源账号已归档或登录环境失效')
-      const origins = accountNavigationOrigins(new URL(launch.data.entryUrl).origin)
-      const allowed = (value: string) => {
-        const origin = new URL(value).origin
-        return origins.includes(origin) && (!c.allowedOrigins || c.allowedOrigins.includes(origin))
-      }
+      const scope = accountNavigationScope(launch.data.entryUrl, true)
+      const allowed = (value: string) =>
+        allowsAccountNavigation(scope, value) &&
+        (!c.allowedOrigins || allowsAccountNavigation(c, value))
       if (!site || !allowed(from) || (!blank && !allowed(url)))
         throw new Error('新页或来源网页超出登记账号边界')
       // A mounted account can open a child as the very first action. Acquire its lease before load.
@@ -1875,6 +1901,7 @@ export class BrowserToolModule implements ToolModule {
     context?: ToolExecutionContext,
     replacingTaskId?: string,
     inheritedAccountId?: string,
+    independentSite = false,
   ): BrowserTaskRun | undefined {
     const conversationId = context?.conversationId
     if (!conversationId || !this.browserTaskRuntime) return
@@ -1908,7 +1935,10 @@ export class BrowserToolModule implements ToolModule {
       accountBinding = {
         accountId,
         profileId,
-        allowedOrigins: accountNavigationOrigins(new URL(launch.data.entryUrl).origin),
+        ...accountNavigationScope(
+          launch.data.entryUrl,
+          !task?.correlation?.affairId && Boolean(interactiveBrowserWorkspace(context)),
+        ),
       }
       if (task) return this.browserTaskRuntime.updateCorrelation(task.id, accountBinding)
     }
@@ -1919,7 +1949,7 @@ export class BrowserToolModule implements ToolModule {
       : null
     const started = this.browserTaskRuntime.startTask({
       tabId,
-      ...(replacingTaskId && { sourceTaskId: replacingTaskId }),
+      ...(replacingTaskId && { sourceTaskId: replacingTaskId, independentSite }),
       goal: browserTaskGoal(context.agentGoal, `Agent 调用 ${toolName}`),
       correlation: {
         workspaceKey: context.workspaceKey ?? null,
@@ -2076,21 +2106,29 @@ export class BrowserToolModule implements ToolModule {
     if (!page) {
       throw new Error('可视浏览器页面尚未就绪，请稍后自动重试')
     }
-    if (beforeDispatch && actionType === 'click' && typeof params.selector === 'string') {
-      // Check actionability before recording a dispatch. A fixed footer outside
-      // a narrow viewport must remain a rejected preparation, not an unknown send.
-      // trial may scroll, but never clicks; the current permission is checked again below.
-      await page.locator(params.selector).click({ trial: true, timeout: 5_000 })
+    const releaseFrames =
+      signal && tabId && ['click', 'hover', 'check', 'uncheck', 'dragDrop'].includes(actionType)
+        ? this.browserManager?.keepActionFrames?.(tabId, signal)
+        : undefined
+    try {
+      if (beforeDispatch && actionType === 'click' && typeof params.selector === 'string') {
+        // Check actionability before recording a dispatch. A fixed footer outside
+        // a narrow viewport must remain a rejected preparation, not an unknown send.
+        // trial may scroll, but never clicks; the current permission is checked again below.
+        await page.locator(params.selector).click({ trial: true, timeout: 5_000 })
+      }
+      await beforeDispatch?.()
+      onDispatch?.()
+      return await executePlaywrightAction(
+        page,
+        { ...params, type: actionType },
+        this.playwrightBridge,
+        onDispatch,
+        trustedBodyHtml,
+      )
+    } finally {
+      releaseFrames?.()
     }
-    await beforeDispatch?.()
-    onDispatch?.()
-    return executePlaywrightAction(
-      page,
-      { ...params, type: actionType },
-      this.playwrightBridge,
-      onDispatch,
-      trustedBodyHtml,
-    )
   }
 
   private async confirmAutomationBinding(

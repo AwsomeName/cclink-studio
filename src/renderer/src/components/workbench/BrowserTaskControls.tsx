@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { allowsAccountNavigation } from '@shared/web-resources/browser-site-key'
 import type { BrowserTaskRun } from '@shared/ipc/browser'
 import { useBrowserTaskStore } from '../../stores/browser-task-store'
 import { useTabStore, currentTabWorkspace } from '../../stores/tab-store'
@@ -69,10 +70,7 @@ export function BrowserTaskControls({
         title: '网页事务',
         icon: '🌐',
       })
-    } else if (
-      task.correlation?.accountId &&
-      !task.correlation.allowedOrigins?.includes(origin ?? '')
-    )
+    } else if (task.correlation?.accountId && !allowsAccountNavigation(task.correlation, url))
       setPanel('resume')
     else void run('resumeTask')
   }

@@ -97,12 +97,18 @@ export class BrowserTaskRuntime {
         source.status !== 'running' ||
         source.reobservationRequired ||
         source.correlation.affairId ||
-        (source.correlation.accountId && source.correlation.accountId !== accountId) ||
+        (source.correlation.accountId &&
+          !this.isTaskAccountLeaseOwner(source.correlation.accountId, source.id)) ||
+        (options.independentSite
+          ? !options.correlation?.profileId ||
+            source.correlation.profileId === options.correlation.profileId ||
+            (source.correlation.accountId && source.correlation.accountId === accountId)
+          : source.correlation.accountId &&
+            (source.correlation.accountId !== accountId ||
+              source.correlation.profileId !== options.correlation?.profileId)) ||
         source.correlation.workspaceKey !== root ||
         source.correlation.conversationId !== options.correlation?.conversationId ||
-        source.correlation.agentRunId !== options.correlation?.agentRunId ||
-        (source.correlation.accountId &&
-          source.correlation.profileId !== options.correlation?.profileId))
+        source.correlation.agentRunId !== options.correlation?.agentRunId)
     )
       throw Error('来源任务的工作空间或账号租约发生变化，未切换操作目标')
     const origin = source ? this.outputOrigins.get(source) : workspaceDirectoryIdentity(root)
@@ -127,8 +133,13 @@ export class BrowserTaskRuntime {
         throw new Error('该账号正在恢复原网页事务，请等待恢复完成或取消后重试')
       }
       const leasedTask = owner?.kind === 'task' ? this.tasks.get(owner.taskRunId) : undefined
-      // A blank draft can acquire its first account, but cannot displace an existing lease.
-      if (source && (source.correlation?.accountId ? leasedTask !== source : leasedTask))
+      // Only a same-account child can inherit a lease. An independent site needs a free account.
+      if (
+        source &&
+        (source.correlation?.accountId && !options.independentSite
+          ? leasedTask !== source
+          : leasedTask)
+      )
         throw new Error('来源任务的账号租约发生变化，未切换操作目标')
       if (leasedTask && !FINAL_STATUSES.has(leasedTask.status)) {
         if (leasedTask.correlation?.workspaceKey !== root)

@@ -1,4 +1,4 @@
-import { accountNavigationOrigins } from '../../../web-resources/account-navigation-origins'
+import { accountNavigationScope, interactiveBrowserWorkspace } from '../browser/site-login'
 import { browserTaskGoal } from '../../../browser/browser-task-goal'
 import type { WebResourceService } from '../../../web-resources/web-resource-service'
 import type { BrowserManager } from '../../../browser/browser-manager'
@@ -257,7 +257,12 @@ export class WebResourceToolModule implements ToolModule {
         agentSessionRef: null,
         profileId: launch.data.browserProfileId,
         accountId,
-        allowedOrigins: articleOrigins ?? accountNavigationOrigins(origin),
+        ...(articleOrigins
+          ? { allowedOrigins: articleOrigins }
+          : accountNavigationScope(
+              launch.data.entryUrl,
+              !affairId && Boolean(interactiveBrowserWorkspace(context)),
+            )),
         ...(affairId && attemptId ? { affairId, affairAttemptId: attemptId } : {}),
       },
     })
@@ -313,4 +318,4 @@ export class WebResourceToolModule implements ToolModule {
 }
 
 /** Only explicitly verified first-party account and publishing entry points. */
-export { accountNavigationOrigins }
+export { accountNavigationOrigins } from '../../../web-resources/account-navigation-origins'

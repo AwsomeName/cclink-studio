@@ -303,6 +303,7 @@ interface ViewEntry {
   ownsBackgroundViewport?: boolean
   clearTaskViewport?: () => void
   backgroundFrameGeneration?: number
+  releaseActionFrames?: () => void
   deferredAuthUrl?: string
   /** 仅 popup View 存在；普通工作台 View 为 null。 */
   popup: {
@@ -2256,6 +2257,7 @@ export class BrowserManager {
   private resumeDetachedFrames(entry: ViewEntry): void {
     if (
       process.platform !== 'darwin' ||
+      entry.releaseActionFrames ||
       entry.backgroundFrameGeneration === entry.fitDocumentGeneration
     )
       return
@@ -2295,7 +2297,50 @@ export class BrowserManager {
       entry.backgroundFrameGeneration = entry.fitDocumentGeneration
   }
 
+  // On macOS even an initialized, unthrottled view can stop producing frames as soon
+  // as it is detached. Keep it hidden and outside the window during actionability checks.
+  keepActionFrames(tabId: string, signal: AbortSignal): (() => void) | undefined {
+    if (process.platform !== 'darwin' || signal.aborted) return
+    const entry = this.views.get(tabId)
+    if (!entry || !this.playwrightBridge?.getGrantedViewBinding(tabId, signal)) return
+    const host = this.hostForEntry(entry)
+    const parent = host?.nativeWindow.contentView
+    const { view } = entry
+    if (
+      !host ||
+      !parent ||
+      host.activeViewId === tabId ||
+      view.getVisible() ||
+      parent.children.includes(view) ||
+      entry.releaseActionFrames
+    )
+      return
+    const clip = new View()
+    clip.setBounds({ x: -2, y: -2, width: 1, height: 1 })
+    const release = () => {
+      if (entry.releaseActionFrames !== release) return
+      entry.releaseActionFrames = undefined
+      signal.removeEventListener('abort', release)
+      try {
+        clip.removeChildView(view)
+      } finally {
+        if (!host.nativeWindow.isDestroyed()) parent.removeChildView(clip)
+      }
+    }
+    entry.releaseActionFrames = release
+    signal.addEventListener('abort', release, { once: true })
+    try {
+      parent.addChildView(clip, 0)
+      clip.addChildView(view)
+      return release
+    } catch (error) {
+      release()
+      throw error
+    }
+  }
+
   private releaseBackgroundViewport(entry: ViewEntry): void {
+    entry.releaseActionFrames?.()
     entry.backgroundFrameGeneration = undefined
     entry.clearTaskViewport?.()
     entry.clearTaskViewport = undefined
@@ -2544,6 +2589,7 @@ export class BrowserManager {
     if (!source || !sourceWindow) throw new Error(`Browser source host 不可用: ${sourceWindowId}`)
     if (!target || !targetWindow) throw new Error(`Browser target host 不可用: ${targetWindowId}`)
 
+    entry.releaseActionFrames?.()
     sourceWindow.contentView.removeChildView(entry.view)
     if (source.activeViewId === tabId) source.activeViewId = null
     try {

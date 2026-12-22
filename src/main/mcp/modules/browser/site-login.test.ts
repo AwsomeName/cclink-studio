@@ -27,6 +27,7 @@ function setup(binding: SiteLoginBinding) {
     isDestroyed: () => false,
     webContents: { send: vi.fn() },
   } as never)
+  const urls = new Map<string, string>()
   let current = 'about:blank'
   const profiles = new Map<string, { profileId: string; accountId?: string; draftId?: string }>()
   const manager = {
@@ -35,15 +36,17 @@ function setup(binding: SiteLoginBinding) {
     isAgentCreatedTab: (id: string) => profiles.has(id),
     getViewAccountId: (id: string) => profiles.get(id)?.accountId ?? null,
     getViewProfileId: (id: string) => profiles.get(id)?.profileId,
-    getAgentBlankDraftId: (id: string) => (id === 'first' ? profiles.get(id)?.draftId : undefined),
+    getAgentBlankDraftId: (id: string) =>
+      id === 'first' && current === 'about:blank' ? profiles.get(id)?.draftId : undefined,
     getDraftAdoptionProfileId: (id: string) => profiles.get(id)?.profileId,
-    getCurrentURL: () => current,
+    getCurrentURL: (id: string) => urls.get(id),
     getTitle: () => '用户中心',
     chooseAgentSiteAccount: vi.fn(async (): Promise<string | undefined> => 'A'),
     openWorkspaceTab: vi.fn(
       async (_key: string, initial: string, _signal: unknown, ref: { profileId: string }) => {
         const id = profiles.size ? 'second' : 'first'
         profiles.set(id, ref)
+        urls.set(id, initial)
         current = initial
         return id
       },
@@ -52,6 +55,7 @@ function setup(binding: SiteLoginBinding) {
       expect(tasks.getActiveTaskForTab(id)?.correlation?.accountId).toBe(
         profiles.get(id)?.accountId,
       )
+      urls.set(id, destination)
       current = destination
     }),
     ensurePlaywrightPage: vi.fn(),
@@ -90,6 +94,71 @@ function setup(binding: SiteLoginBinding) {
   return { tasks, manager, service, tools, page }
 }
 describe('未挂载时按项目站点解析 Agent 登录', () => {
+  it.each(['browser_navigate', 'browser_new_tab'])(
+    '%s 从登记账号打开官网，再跳转到同站用户中心',
+    async (name) => {
+      const { tools, manager, service, tasks } = setup(saved)
+      service.resolveLaunch.mockReturnValue({
+        success: true,
+        data: { browserProfileId: 'profile', entryUrl: 'https://register.ccopyright.com.cn/' },
+      })
+      const home = 'https://www.ccopyright.com.cn/'
+      await tools.execute(name, { url: home }, context)
+      expect(manager.navigate).toHaveBeenCalledExactlyOnceWith('first', home)
+      const next = 'https://user.ccopyright.com.cn/list'
+      await tools.execute('browser_navigate', { url: next }, context)
+      expect(manager.navigate).toHaveBeenLastCalledWith('first', next)
+      expect(manager.openWorkspaceTab).toHaveBeenCalledOnce()
+      expect(tasks.getActiveTaskForConversation('chat')?.correlation).toMatchObject({
+        accountId: 'A',
+        allowedSiteKey: 'https://ccopyright.com.cn',
+      })
+    },
+  )
+
+  it.each(['browser_navigate', 'browser_new_tab'])(
+    '%s 从账号页打开无关普通网站，独立解析并保留原页',
+    async (name) => {
+      const { tools, manager, service, tasks } = setup(saved)
+      await tools.execute('browser_navigate', { url }, context)
+      const first = tasks.getActiveTaskForConversation('chat')!
+      service.resolveSiteLogin.mockResolvedValueOnce({
+        success: true,
+        data: { kind: 'draft', draftId: 'public', browserProfileId: 'separate' },
+      })
+      const other = 'https://www.example.com.evil.net/news'
+      await tools.execute(name, { url: other }, context)
+      expect(manager.getCurrentURL('first')).toBe(url)
+      expect(manager.navigate).toHaveBeenLastCalledWith('second', other)
+      expect(manager.getViewAccountId('second')).toBeNull()
+      expect(manager.getViewProfileId('second')).toBe('separate')
+      expect(tasks.getTask(first.id)?.status).toBe('completed')
+      tasks.assertAccountAvailable('A')
+    },
+  )
+
+  it('跨站选择取消保留原任务与账号租约', async () => {
+    const { tools, manager, service, tasks } = setup(saved)
+    await tools.execute('browser_navigate', { url }, context)
+    const first = tasks.getActiveTaskForConversation('chat')!
+    service.resolveSiteLogin.mockResolvedValueOnce({ success: true, data: choice })
+    manager.chooseAgentSiteAccount.mockResolvedValueOnce(undefined)
+    await expect(
+      tools.execute('browser_new_tab', { url: 'https://other.net/' }, context),
+    ).rejects.toThrow('取消')
+    expect(tasks.getActiveTaskForConversation('chat')?.id).toBe(first.id)
+    expect(() => tasks.assertAccountAvailable('A')).toThrow('另一个 Agent')
+    expect(manager.openWorkspaceTab).toHaveBeenCalledOnce()
+  })
+
+  it('账号服务返回不同站点时不在错误的登录环境发出请求', async () => {
+    const { tools, manager } = setup(saved)
+    await expect(
+      tools.execute('browser_navigate', { url: 'https://example.com.other.net/' }, context),
+    ).rejects.toThrow('账号边界')
+    expect(manager.openWorkspaceTab).not.toHaveBeenCalled()
+  })
+
   it('首个页面提交晚于 Electron 时等待原绑定页面，不重复导航', async () => {
     const { tools, manager, page } = setup(draft)
     page.url.mockReturnValueOnce('about:blank')

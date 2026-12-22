@@ -110,6 +110,7 @@ describe('WebResourceToolModule', () => {
     const context = {
       conversationId: 'conversation',
       agentRunId: 'run',
+      workspaceKey: '/workspace',
       trustedWorkspace: {
         kind: 'local' as const,
         rootPath: '/workspace',
@@ -125,6 +126,7 @@ describe('WebResourceToolModule', () => {
           profileId: 'original-profile',
           conversationId: 'conversation',
           agentRunId: 'run',
+          allowedSiteKey: 'https://bilibili.com',
           allowedOrigins: [
             'https://passport.bilibili.com',
             'https://t.bilibili.com',

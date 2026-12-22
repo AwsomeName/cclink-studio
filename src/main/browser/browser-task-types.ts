@@ -21,6 +21,8 @@ export interface StartBrowserTaskOptions {
   goal: string
   /** Main-only handoff from the pinned source page to its derived tab. */
   sourceTaskId?: string
+  /** Target account and profile were resolved independently for another site. */
+  independentSite?: boolean
   correlation?: BrowserTaskRun['correlation']
 }
 

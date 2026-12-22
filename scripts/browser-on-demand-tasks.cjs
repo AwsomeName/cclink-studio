@@ -19,8 +19,18 @@ module.exports = async function testTasks({ fixture, runtime, host, a, b, tabs, 
     return nativeDialog.call(this, details, answer)
   })
   const files = new fixture.FileService({ getActiveWorkspace: () => PROFILE })
-  const service = { resolveAccountIdByProfile: () => null }
-  const module = new fixture.BrowserToolModule(bridge, tasks, manager, service, null, files)
+  const project = '11111111-1111-4111-8111-111111111111'
+  const service = new fixture.WebResourceService()
+  await service.load()
+  const module = new fixture.BrowserToolModule(
+    bridge,
+    tasks,
+    manager,
+    service,
+    null,
+    files,
+    async () => project,
+  )
   let confirmFixture = false
   const tools = new fixture.McpToolHost({
     needsConfirmation: () => false,
@@ -78,11 +88,11 @@ module.exports = async function testTasks({ fixture, runtime, host, a, b, tabs, 
   const refuse = (name, args) => call(ta, name, args, true)
   const working = (task, action) =>
     tasks.listActionLogs(task.id).some((l) => l.action === action && l.status === 'started')
-  const receive = (event, id) => {
+  const receive = (event, id, profileId, accountId) => {
     assert(event.sender === host.webContents)
     console.log('Received isolated renderer request')
     assert.match(id, /^browser-request-/)
-    tabs.push({ tabId: id, profileId: 'test-A' })
+    tabs.push({ tabId: id, profileId: profileId ?? 'test-A', accountId })
     manager.reconcileViews({ workspaceKey: PROFILE, views: tabs, activeTabId: 'A' })
   }
   ipcMain.on('fixture:tab', receive)
@@ -92,6 +102,62 @@ module.exports = async function testTasks({ fixture, runtime, host, a, b, tabs, 
     const unbound = session('unbound')
     assert.equal((await call(unbound, 'list_tabs')).tabs.length, 2)
     await call(unbound, 'title', {}, true)
+    // Both sibling hosts are pinned to the local HTTP fixture, with a synthetic domain login.
+    const register = ORIGIN.replace('127.0.0.1', 'register.example.com.cn')
+    const home = ORIGIN.replace('127.0.0.1', 'www.example.com.cn')
+    const draft = await service.resolveSiteLogin(project, { origin: register })
+    assert.equal(draft.data.kind, 'draft')
+    const first = await call(session('registration'), 'navigate', { url: register + '/site-login' })
+    const profileId = manager.getViewProfileId(first.tabId)
+    assert.equal(profileId, draft.data.browserProfileId)
+    const savedAccount = await service.saveDraft(
+      project,
+      {
+        workspaceRef: { kind: 'local', path: PROFILE },
+        tabId: first.tabId,
+        draftId: draft.data.draftId,
+        displayName: 'Test account',
+      },
+      { url: manager.getCurrentURL(first.tabId), title: 'Registered', profileId },
+    )
+    assert(savedAccount.success, savedAccount.error?.message)
+    const accountId = savedAccount.data.account.id
+    tabs.find((t) => t.tabId === first.tabId).accountId = accountId
+    manager.reconcileViews({ workspaceKey: PROFILE, views: tabs, activeTabId: 'A' })
+    tasks.finishTask(tasks.getActiveTaskForConversation('registration').id)
+    const local = session('site')
+    const homepage = await call(local, 'navigate', { url: home + '/site-home' })
+    assert.equal(manager.getViewAccountId(homepage.tabId), accountId)
+    assert.equal((await call(local, 'title')).title, 'Signed in')
+    await call(local, 'fill', { selector: '#edit', value: 'checked' })
+    const beforeClick = [...host.contentView.children]
+    const beforeFocus = webContents.getFocusedWebContents()
+    await call(local, 'click', { selector: '#read' })
+    assert.equal((await call(local, 'title')).title, 'checked')
+    assert.deepEqual(host.contentView.children, beforeClick)
+    assert.equal(webContents.getFocusedWebContents(), beforeFocus)
+    assert(!manager.isViewVisible(homepage.tabId))
+    const childPage = await call(local, 'new_tab', { url: register + '/site-home' })
+    assert.equal(manager.getViewProfileId(childPage.tabId), profileId)
+    assert.equal((await call(local, 'title')).title, 'Signed in')
+    const publicPage = await call(local, 'navigate', { url: ORIGIN + '/site-home' })
+    assert.notEqual(manager.getViewProfileId(publicPage.tabId), profileId)
+    assert.equal(manager.getViewAccountId(publicPage.tabId), null)
+    assert.equal((await call(local, 'title')).title, 'Guest')
+    assert.equal(manager.getCurrentURL(childPage.tabId), register + '/site-home')
+    assert.equal(manager.getActiveViewId(), 'A')
+    tasks.assertAccountAvailable(accountId)
+    const siteTask = tasks.getActiveTaskForConversation('site')
+    const pendingHover = call(local, 'hover', { selector: '#missing' }, true)
+    await until(() => working(siteTask, 'hover'), 'hover not waiting')
+    await tools.cancelToolSession(local)
+    await pendingHover
+    assert.deepEqual(host.contentView.children, beforeClick)
+    assert.equal(manager.getActiveViewId(), 'A')
+    tasks.cancelTask(siteTask.id)
+    console.log(
+      'PASS saved subdomain login → sibling title/fill/click → child → separate public site',
+    )
     const taskA = start('A'),
       taskB = start('B')
     const stale = session('A', 'old')
@@ -341,9 +407,9 @@ module.exports = async function testTasks({ fixture, runtime, host, a, b, tabs, 
     await act('close_tab', { tabId: fresh.tabId })
     console.log('PASS close tab')
     assert.equal(bridge.getConnectionDiagnostics().pageCount, 0)
-    const newlyBound = await call(unbound, 'navigate', { url: ORIGIN + '/other' })
+    const newlyBound = await call(unbound, 'navigate', { url: ORIGIN + '/site-home' })
     assert.notEqual(newlyBound.tabId, 'A')
-    assert.equal((await call(unbound, 'title')).title, 'Other page')
+    assert.equal((await call(unbound, 'title')).title, 'Guest')
     const running = tasks.getActiveTaskForConversation('unbound')
     const pending = call(
       unbound,

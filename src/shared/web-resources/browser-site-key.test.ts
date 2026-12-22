@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { browserSiteKey } from './browser-site-key'
+import { allowsAccountNavigation, browserSiteKey } from './browser-site-key'
 
 describe('browserSiteKey', () => {
   it('groups subdomains of the same registrable domain', () => {
@@ -34,5 +34,30 @@ describe('browserSiteKey', () => {
     expect(browserSiteKey('file:///tmp/a.html')).toBeNull()
     expect(browserSiteKey('not a url')).toBeNull()
     expect(browserSiteKey(undefined)).toBeNull()
+  })
+})
+
+describe('账号导航范围', () => {
+  const allowedOrigins = ['https://register.example.com', 'https://confirmed.other.net']
+  const scope = { allowedOrigins, allowedSiteKey: 'https://example.com' }
+  it('同站范围只适用于普通任务，人工确认的其他来源保持精确匹配', () => {
+    expect(allowsAccountNavigation(scope, 'https://www.example.com/')).toBe(true)
+    expect(allowsAccountNavigation({ allowedOrigins }, 'https://www.example.com/')).toBe(false)
+    expect(
+      allowsAccountNavigation({ ...scope, affairId: 'article' }, 'https://www.example.com/'),
+    ).toBe(false)
+    expect(allowsAccountNavigation(scope, 'https://confirmed.other.net/')).toBe(true)
+    expect(allowsAccountNavigation(scope, 'https://user.other.net/')).toBe(false)
+  })
+  it.each([
+    'http://www.example.com/',
+    'https://www.example.com:8443/',
+    'https://www.example.com.evil.net/',
+    'https://user:password@register.example.com/',
+    'blob:https://register.example.com/id',
+    'about:blank',
+    'wrong',
+  ])('不为 %s 复用登录', (url) => {
+    expect(allowsAccountNavigation(scope, url)).toBe(false)
   })
 })
