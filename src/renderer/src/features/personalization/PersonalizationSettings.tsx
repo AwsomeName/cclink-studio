@@ -44,9 +44,26 @@ function aliasDescription(
 }
 
 export function PersonalizationSettings(): React.ReactElement {
+  const revision = usePersonalizationStore((state) => state.appearance?.resetRevision ?? 0)
+  const load = usePersonalizationStore((state) => state.load)
+  const loadAlias = usePersonalizationStore((state) => state.loadAlias)
+
+  useEffect(() => {
+    void load()
+    void loadAlias()
+    // 用户可能刚在 Finder 里删除或改名，回到窗口时重新检查。
+    const refresh = (): void => void loadAlias()
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [load, loadAlias])
+
+  // 仅在主进程确认重置后丢弃草稿和旧的重试提示，普通刷新保留编辑状态。
+  return <PersonalizationForm key={revision} />
+}
+
+function PersonalizationForm(): React.ReactElement {
   const appearance = usePersonalizationStore((state) => state.appearance)
   const alias = usePersonalizationStore((state) => state.alias)
-  const load = usePersonalizationStore((state) => state.load)
   const loadAlias = usePersonalizationStore((state) => state.loadAlias)
   const save = usePersonalizationStore((state) => state.save)
   const createDesktopAlias = usePersonalizationStore((state) => state.createDesktopAlias)
@@ -57,15 +74,6 @@ export function PersonalizationSettings(): React.ReactElement {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [retryCreate, setRetryCreate] = useState(false)
-
-  useEffect(() => {
-    void load()
-    void loadAlias()
-    // 用户可能刚在 Finder 里删除或改名，回到窗口时重新检查。
-    const refresh = (): void => void loadAlias()
-    window.addEventListener('focus', refresh)
-    return () => window.removeEventListener('focus', refresh)
-  }, [load, loadAlias])
 
   const defaultName = appearance?.defaultName ?? ''
   const savedName = appearance?.name ?? ''

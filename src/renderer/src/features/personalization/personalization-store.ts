@@ -10,6 +10,7 @@ import type {
 
 const DEFAULT_APPEARANCE: WorkbenchAppearance = {
   defaultName: productName,
+  resetRevision: 0,
   name: '',
   iconDataUrl: null,
 }

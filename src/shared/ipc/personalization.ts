@@ -5,6 +5,8 @@ export const WORKBENCH_NAME_MAX_LENGTH = 40
 /** 当前生效的外观；未配置时 name 为空串、iconDataUrl 为 null，界面保持原样。 */
 export interface WorkbenchAppearance {
   defaultName: string
+  /** 本次运行中实际恢复所有设置的次数，重置前的编辑草稿随之失效。 */
+  resetRevision: number
   name: string
   iconDataUrl: string | null
 }

@@ -61,6 +61,7 @@ export interface PersonalizationServiceOptions {
 export class PersonalizationService {
   private icon: WorkbenchIcon | null = null
   private draft: { id: string; icon: WorkbenchIcon } | null = null
+  private resetRevision = 0
   /** 名称、图标的写入 */
   private settingsQueue: Promise<unknown> = Promise.resolve()
   /** 替身操作单独排队：macOS 询问桌面权限时会一直等用户回答，不能堵住设置保存 */
@@ -85,6 +86,7 @@ export class PersonalizationService {
   getAppearance(): WorkbenchAppearance {
     return {
       defaultName: this.options.defaultName,
+      resetRevision: this.resetRevision,
       name: this.options.settings.getAll().workbenchName,
       iconDataUrl: this.icon?.dataUrl ?? null,
     }
@@ -104,7 +106,9 @@ export class PersonalizationService {
   }
 
   async prepareIcon(sourcePath: string): Promise<{ draftId: string; previewDataUrl: string }> {
+    const revision = this.resetRevision
     const png = await this.options.renderIcon(sourcePath)
+    if (revision !== this.resetRevision) throw new Error('工作台已恢复默认，请重新选择图片')
     const previewDataUrl = this.options.toDataUrl(png)
     const file = `icon-${createHash('sha256').update(png).digest('hex').slice(0, 16)}.png`
     this.draft = { id: randomUUID(), icon: { file, png, dataUrl: previewDataUrl } }
@@ -146,6 +150,8 @@ export class PersonalizationService {
    */
   async handleSettingsReset(): Promise<void> {
     await this.enqueueSettings(async () => {
+      this.resetRevision++
+      this.draft = null
       await this.load()
       this.applyAppearance()
     })

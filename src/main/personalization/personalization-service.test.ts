@@ -48,7 +48,8 @@ describe('PersonalizationService', () => {
   let desktop: ReturnType<typeof fakeDesktop>
   const apply = vi.fn()
 
-  const create = (app: string | null = '/Applications/Studio.app') =>
+  const renderIcon = async (path: string): Promise<Buffer> => Buffer.from(`png:${path}`)
+  const create = (app: string | null = '/Applications/Studio.app', render = renderIcon) =>
     new PersonalizationService({
       settings: {
         getAll: () => settings,
@@ -62,7 +63,7 @@ describe('PersonalizationService', () => {
       appBundlePath: app,
       aliasUnsupportedReason: app ? null : '不支持',
       alias: desktop.adapter,
-      renderIcon: async (path) => Buffer.from(`png:${path}`),
+      renderIcon: render,
       toDataUrl: (png) => {
         if (!png.length) throw new Error('damaged')
         return `data:${png.toString()}`
@@ -85,6 +86,7 @@ describe('PersonalizationService', () => {
     await service.repairDesktopAlias()
     expect(service.getAppearance()).toEqual({
       defaultName: DEFAULT_NAME,
+      resetRevision: 0,
       name: '',
       iconDataUrl: null,
     })
@@ -102,6 +104,7 @@ describe('PersonalizationService', () => {
     await restarted.load()
     expect(restarted.getAppearance()).toEqual({
       defaultName: DEFAULT_NAME,
+      resetRevision: 0,
       name: '我的 工作台',
       iconDataUrl: 'data:png:/pictures/a.png',
     })
@@ -382,6 +385,42 @@ describe('PersonalizationService', () => {
     expect(desktop.adapter.create).toHaveBeenCalledTimes(1)
   })
 
+  it('invalidates an unsaved icon on global reset before any alias can use it', async () => {
+    const service = create()
+    const { draftId } = await service.prepareIcon('/unsaved.png')
+    expect(service.getAppearance().resetRevision).toBe(0)
+    await service.handleSettingsReset()
+    expect(service.getAppearance().resetRevision).toBe(1)
+    const result = await service.save({
+      name: '过期预览',
+      icon: { kind: 'draft', draftId },
+      aliasAction: 'create',
+    })
+    expect(result.success).toBe(false)
+    expect(settings).toEqual({ workbenchName: '', workbenchIconFile: '' })
+    expect(desktop.adapter.create).not.toHaveBeenCalled()
+  })
+
+  it('does not let a delayed image from before reset replace a newer selection', async () => {
+    let finish = (): void => undefined
+    const oldPicture = new Promise<Buffer>((resolve) => {
+      finish = () => resolve(Buffer.from('old'))
+    })
+    const service = create(undefined, (path) =>
+      path === '/old.png' ? oldPicture : renderIcon(path),
+    )
+    const pending = service.prepareIcon('/old.png')
+    await service.handleSettingsReset()
+    const fresh = await service.prepareIcon('/new.png')
+    finish()
+    await expect(pending).rejects.toThrow('已恢复默认')
+    const result = await service.save({
+      name: '开物',
+      icon: { kind: 'draft', draftId: fresh.draftId },
+    })
+    expect(result.appearance?.iconDataUrl).toBe(fresh.previewDataUrl)
+  })
+
   it('finishes a settings reset while macOS is still asking for Desktop access', async () => {
     const service = create()
     await service.save({ name: '甲', icon: { kind: 'keep' } })
@@ -409,6 +448,7 @@ describe('PersonalizationService', () => {
     await service.load()
     expect(service.getAppearance()).toEqual({
       defaultName: DEFAULT_NAME,
+      resetRevision: 0,
       name: '甲',
       iconDataUrl: null,
     })
@@ -425,6 +465,7 @@ describe('PersonalizationService', () => {
     warn.mockRestore()
     expect(service.getAppearance()).toEqual({
       defaultName: DEFAULT_NAME,
+      resetRevision: 0,
       name: '甲',
       iconDataUrl: null,
     })

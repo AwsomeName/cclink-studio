@@ -245,6 +245,37 @@ async function check(page, win) {
     assert(isAlias(second))
     assert.equal(storedIcon(second), null)
     ok('临时桌面不可写时保留新设置，恢复权限后重试创建成功')
+
+    // 仅在临时副本的独立资料中验证全局重置，不操作真实设置。
+    assert.equal(app.getPath('userData'), userData)
+    await pick(photo)
+    await section.getByRole('button', { name: '选择图片…' }).click()
+    await section.getByText('未保存').waitFor()
+    await section.getByLabel('名称').fill(names.first)
+    const preview = section.locator('.personalization-preview')
+    const resetAll = async (confirm) => {
+      const answer = page.waitForEvent('dialog', { timeout: 10000 }).then((prompt) => {
+        assert.equal(prompt.type(), 'confirm')
+        assert.match(prompt.message(), /^把所有设置恢复为默认值/)
+        return confirm ? prompt.accept() : prompt.dismiss()
+      })
+      await Promise.all([
+        answer,
+        page.getByRole('button', { name: '恢复所有设置', exact: true }).click(),
+      ])
+    }
+    await resetAll(false)
+    assert.equal(await section.getByLabel('名称').inputValue(), names.first)
+    assert((await preview.locator('img').getAttribute('src')).startsWith('data:image'))
+    await resetAll(true)
+    await preview.getByText(defaultName, { exact: true }).waitFor({ timeout: 30000 })
+    await section.getByText(`已创建「${defaultName}」`).waitFor()
+    assert.equal(await section.getByLabel('名称').inputValue(), '')
+    assert.equal(await section.getByText('未保存').count(), 0)
+    assert.equal(await section.getByRole('button', { name: '用默认图标' }).count(), 0)
+    assert(!onDesktop(names.first) && !onDesktop(names.second))
+    assert(isAlias(join(desktop, defaultName)))
+    ok('取消全局重置保留外观草稿，确认后预览和原替身都恢复默认')
   } else throw Error('Unexpected personalization launch')
 }
 
