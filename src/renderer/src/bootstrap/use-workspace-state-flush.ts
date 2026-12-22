@@ -1,6 +1,7 @@
 import { dirtyExternalEditors, confirmExternalEditorsOnQuit } from '../utils/close-tab'
 import { useEffect } from 'react'
-import { flushAgentConversationWorkspaceState, useAgentStore } from '../stores/agent-store'
+import { hasPendingConversationSends } from '../features/agent-conversations/conversation-run-controller'
+import { flushAgentConversationWorkspaceState } from '../stores/agent-store'
 import { hasUnlistedTaskEdits } from '../features/scheduled-tasks/scheduled-task-draft-registry'
 import { useTabStore } from '../stores/tab-store'
 import type { UpdateInstallImpact } from '@shared/update'
@@ -26,6 +27,39 @@ function personalSpaceDirty(): boolean {
     .tabs.some((tab) => tab.dirty && !!tab.filePath && tab.filePath.startsWith(root + '/'))
 }
 
+export function inspectRendererUpdateImpacts(): UpdateInstallImpact[] {
+  const impacts: UpdateInstallImpact[] = []
+  const { tabs } = useTabStore.getState()
+  if (hasUnlistedTaskEdits(tabs)) {
+    impacts.push({
+      kind: 'editor',
+      severity: 'blocked',
+      label: '定时任务有未保存的修改',
+      detail: '请返回对应项目保存或自行关闭任务草稿，再安装更新。',
+    })
+  }
+  for (const tab of tabs) {
+    if (tab.dirty)
+      impacts.push({
+        kind: 'editor',
+        severity: 'blocked',
+        label: tab.title.slice(0, 256) || '未保存文档',
+        detail: '请先保存或自行关闭未保存的文档，再安装更新。',
+      })
+  }
+  // Restored conversations can still say "running" long after their runtime has exited.
+  // Main checks live runs across all workspaces. Only pending sends originate here.
+  if (hasPendingConversationSends()) {
+    impacts.push({
+      kind: 'agent',
+      severity: 'blocked',
+      label: 'Agent 消息正在发送',
+      detail: '请等消息发送完成后再试。',
+    })
+  }
+  return impacts.slice(0, 128)
+}
+
 /** 主进程关闭窗口前，确保 renderer 尚未送达的最终工作空间快照已经写盘。 */
 export function useWorkspaceStateFlush(): void {
   useEffect(() => {
@@ -40,42 +74,10 @@ export function useWorkspaceStateFlush(): void {
     window.addEventListener('beforeunload', flushBeforeUnload)
     const unsubscribe = window.cclinkStudio.workspaceState.onFlushRequest((requestId) => {
       if (requestId.startsWith('update-inspect:')) {
-        const impacts: UpdateInstallImpact[] = []
-        const { tabs } = useTabStore.getState()
-        if (hasUnlistedTaskEdits(tabs)) {
-          impacts.push({
-            kind: 'editor',
-            severity: 'blocked',
-            label: '定时任务有未保存的修改',
-            detail: '请返回对应项目保存或自行关闭任务草稿，再安装更新。',
-          })
-        }
-        for (const tab of tabs) {
-          if (tab.dirty)
-            impacts.push({
-              kind: 'editor',
-              severity: 'blocked',
-              label: tab.title.slice(0, 256) || '未保存文档',
-              detail: '请先保存或自行关闭未保存的文档，再安装更新。',
-            })
-        }
-        for (const conversation of Object.values(useAgentStore.getState().conversations)) {
-          if (
-            ['starting', 'running', 'cancelling'].includes(conversation.runStatus ?? '') ||
-            ['connecting', 'streaming'].includes(conversation.backendState)
-          ) {
-            impacts.push({
-              kind: 'agent',
-              severity: 'blocked',
-              label: 'Agent 任务尚未结束',
-              detail: '请等待任务完成，或自行停止后重试。',
-            })
-          }
-        }
         window.cclinkStudio.workspaceState.acknowledgeFlush({
           requestId,
           success: true,
-          updateInstallImpacts: impacts.slice(0, 128),
+          updateInstallImpacts: inspectRendererUpdateImpacts(),
         })
         return
       }

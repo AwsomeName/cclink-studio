@@ -91,6 +91,16 @@ const context = {
 }
 
 describe('main-owned automatic Agent tasks', () => {
+  it('does not count the update guard itself as work and rejects new compaction during it', async () => {
+    expect(bridge.beginConfigurationChange()).toBe(true)
+    expect(bridge.hasActiveWork()).toBe(false)
+    await expect(
+      bridge.compactConversation('chat', { sessionId: 'session' } as never),
+    ).rejects.toThrow('配置正在切换')
+    expect(state.hasActiveRuns()).toBe(false)
+    bridge.endConfigurationChange()
+  })
+
   it('does not give an unbound task the foreground project', async () => {
     await bridge.sendMessage('legacy', 'legacy', { automaticRuntime: true })
     expect(select).toHaveBeenLastCalledWith(expect.objectContaining({ workspacePath: undefined }))
@@ -332,6 +342,7 @@ describe('main-owned automatic Agent tasks', () => {
       const pending = bridge.sendMessage('execute', 'task', context)
       const rejected = expect(pending).rejects.toThrow(/取消|退出/)
       await vi.waitFor(() => expect(select).toHaveBeenCalledOnce())
+      expect(bridge.hasActiveWork()).toBe(true)
       expect(bridge.beginConfigurationChange()).toBe(false)
       expect(bridge.isBusy('task')).toBe(true)
       await expect(

@@ -158,6 +158,11 @@ export function waitForSendAcceptance(id: string) {
   return pendingAcceptance.get(id)
 }
 
+/** Includes image preparation before the main process can register a run. */
+export function hasPendingConversationSends(): boolean {
+  return pendingSends.size > 0
+}
+
 export function isConversationSendPending(conversationId: string): boolean {
   return pendingSends.has(conversationId)
 }

@@ -1000,6 +1000,7 @@ export class AgentBridge {
     conversationId: string,
     payload: AgentCompactConversationPayload,
   ): Promise<void> {
+    if (this.configurationChangePending) throw new Error('Agent 配置正在切换，请稍后重试')
     this.checkOwnerRoleChange(conversationId)
     if (conversationId.startsWith('owner-desk-') && !this.ownerIdentity)
       throw Error('Bot 身份服务尚未就绪')
@@ -1350,17 +1351,17 @@ export class AgentBridge {
     )
   }
 
-  beginConfigurationChange(): boolean {
-    if (
-      this.configurationChangePending ||
+  hasActiveWork(): boolean {
+    return (
       this.switching.size > 0 ||
+      this.preparingRuns.size > 0 ||
       this.runtimeStateStore.hasActiveRuns() ||
-      this.runtime
-        .getConversationIds()
-        .some((conversationId) => this.runtime.isBusy(conversationId))
-    ) {
-      return false
-    }
+      this.runtime.getConversationIds().some((id) => this.runtime.isBusy(id))
+    )
+  }
+
+  beginConfigurationChange(): boolean {
+    if (this.configurationChangePending || this.hasActiveWork()) return false
     this.configurationChangePending = true
     return true
   }

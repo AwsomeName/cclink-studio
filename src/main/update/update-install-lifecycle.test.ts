@@ -7,6 +7,7 @@ vi.mock('electron', () => ({
 }))
 import { createUpdateInstallLifecycle, inspectMainUpdateImpacts } from './update-install-lifecycle'
 import { UpdateInstallFlushError } from './update-installer'
+import { AgentRuntimeStateStore } from '../agent/agent-runtime-state-store'
 import { createRuntimeState } from '../runtime/app-runtime'
 
 const PROCESSES = [
@@ -26,6 +27,65 @@ const terminal = (sessionId: string, processId: number): object => ({
 })
 
 describe('update installation work protection', () => {
+  it('only blocks live work across projects, including cancellation until confirmed', async () => {
+    const runtime = createRuntimeState(false)
+    const ledger = new AgentRuntimeStateStore()
+    runtime.agentRuntimeStateStore = ledger
+    const lifecycle = createUpdateInstallLifecycle(runtime)
+    runtime.rendererWorkspaceStateFlush = {
+      requestInstallReadiness: async () => ({ success: true, updateInstallImpacts: [] }),
+    } as never
+    await ledger.beginRun({ conversationId: 'chat', runId: 'old', workspaceKey: '/private/other' })
+    await ledger.finishRun('chat', 'old', 'succeeded')
+    await expect(lifecycle.inspect()).resolves.toEqual([])
+    await ledger.beginRun({ conversationId: 'chat', runId: 'live', workspaceKey: '/private/shop' })
+    await expect(lifecycle.inspect()).resolves.toEqual([
+      expect.objectContaining({
+        kind: 'agent',
+        severity: 'blocked',
+        label: 'Agent · shop',
+        detail: expect.stringContaining('正在运行'),
+      }),
+    ])
+    await ledger.markCancelling('chat', 'live')
+    await expect(lifecycle.inspect()).resolves.toEqual([
+      expect.objectContaining({ detail: expect.stringContaining('正在停止') }),
+    ])
+    await ledger.finishRun('chat', 'live', 'cancelled')
+    await expect(lifecycle.inspect()).resolves.toEqual([])
+  })
+
+  it('reports a scheduled run once and keeps independent queued tasks protected', async () => {
+    const runtime = createRuntimeState(false)
+    const ledger = new AgentRuntimeStateStore()
+    runtime.agentRuntimeStateStore = ledger
+    await ledger.beginRun({
+      conversationId: 'scheduled-task:job',
+      runId: 'task',
+      workspaceKey: '/private/我的空间',
+    })
+    const status = { runningRunId: 'job', queuedCount: 0 }
+    runtime.scheduledTaskService = { getRuntimeStatus: () => status } as never
+    await expect(inspectMainUpdateImpacts(runtime)).resolves.toEqual([
+      expect.objectContaining({ label: '定时任务 · 我的空间' }),
+    ])
+    status.queuedCount = 1
+    expect((await inspectMainUpdateImpacts(runtime)).map((i) => i.kind)).toEqual([
+      'agent',
+      'long_task',
+    ])
+  })
+
+  it('keeps backend cleanup and remote work independent from the local ledger', async () => {
+    const runtime = createRuntimeState(false)
+    runtime.agentBridge = { hasActiveWork: () => true } as never
+    runtime.cclinkRemoteService = { hasActiveWork: () => true } as never
+    expect((await inspectMainUpdateImpacts(runtime)).map((i) => i.label)).toEqual([
+      'Agent 正在切换或收尾',
+      '远程任务或上传尚未结束',
+    ])
+  })
+
   it('blocks live terminals, browser downloads and background tasks rather than cancelling them', async () => {
     const runtime = createRuntimeState(false)
     runtime.terminalSessionRegistry = { list: () => [terminal('busy', 100)] } as never

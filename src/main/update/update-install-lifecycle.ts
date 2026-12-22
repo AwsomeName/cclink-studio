@@ -1,4 +1,5 @@
 import { app, BrowserWindow } from 'electron'
+import { isOwnerConversationId } from '../../shared/owner/profile'
 import type { UpdateInstallImpact } from '../../shared/update'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
 import { inspectTerminalActivities, type ListProcesses } from '../terminal/terminal-activity'
@@ -70,8 +71,25 @@ export async function inspectMainUpdateImpacts(
   }
   if (BrowserWindow.getAllWindows().filter((window) => !window.isDestroyed()).length > 1)
     block('editor', '还有独立工作台或辅助窗口', '请先保存并关闭其他窗口，避免遗失工作现场。')
-  if (runtime.agentRuntimeStateStore?.hasActiveRuns())
-    block('agent', 'Agent 仍在运行', '请等待或自行停止所有 Agent 任务。')
+  const runs = runtime.agentRuntimeStateStore?.activeRuns() ?? []
+  for (const run of runs) {
+    const source = run.conversationId.startsWith('scheduled-task:')
+      ? '定时任务'
+      : isOwnerConversationId(run.conversationId)
+        ? 'Bot'
+        : 'Agent'
+    const project = run.workspaceKey
+      ? workspaceRefLabel({ kind: 'local', path: run.workspaceKey })
+      : '未归档'
+    const started = new Date(run.startedAt).toLocaleTimeString('zh-CN', { hour12: false })
+    const state =
+      run.status === 'cancelling'
+        ? '正在停止，请稍后重试。'
+        : '正在运行，请等任务结束或在对应项目中停止。'
+    block('agent', (source + ' · ' + project).slice(0, 256), started + ' 开始，' + state)
+  }
+  if (!runs.length && runtime.agentBridge?.hasActiveWork())
+    block('agent', 'Agent 正在切换或收尾', '请稍后重试安装。')
   if (runtime.cclinkRemoteService?.hasActiveWork())
     block('agent', '远程任务或上传尚未结束', '请等待远程操作结束后再安装。')
   impacts.push(...(await inspectTerminalImpacts(runtime, listProcesses)))
@@ -88,7 +106,11 @@ export async function inspectMainUpdateImpacts(
   )
     block('browser', '浏览器正在下载文件', '请等待下载完成，或自行取消。')
   const scheduled = runtime.scheduledTaskService?.getRuntimeStatus()
-  if (scheduled?.runningRunId || scheduled?.queuedCount)
+  if (
+    scheduled?.queuedCount ||
+    (scheduled?.runningRunId &&
+      !runs.some((run) => run.conversationId === 'scheduled-task:' + scheduled.runningRunId))
+  )
     block('long_task', '定时任务正在执行或排队', '请等任务结束后重试。')
   if (
     runtime.mediaProjectService?.hasActiveWork() ||
