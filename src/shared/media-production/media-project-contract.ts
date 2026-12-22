@@ -1,3 +1,5 @@
+import { previewSchema, type PreviewInput, type PreviewResult } from './video-creation'
+import { videoVoiceSchema, type VideoVoiceInput } from './video-creation'
 import { bindIpcParser, defineIpcCall, ipcArgs } from '../ipc/contract'
 import { generateNarrationInputSchema, type GenerateNarrationInput } from './narration-script'
 import {
@@ -31,6 +33,10 @@ import type {
 } from './media-project-types'
 
 export const mediaProjectsIpc = {
+  voiceover: defineIpcCall<[VideoVoiceInput], MediaProjectOperationResult>(
+    'mediaProjects:voiceover',
+  ),
+  preview: defineIpcCall<[PreviewInput], PreviewResult>('mediaProjects:preview'),
   generateNarration: defineIpcCall<[GenerateNarrationInput], MediaProjectOperationResult>(
     'mediaProjects:generateNarration',
   ),
@@ -133,6 +139,22 @@ const invalidSearch = async (error: unknown): Promise<MediaSearchResult> => ({
 })
 
 export const mediaProjectsIpcContracts = {
+  voiceover: bindIpcParser(
+    mediaProjectsIpc.voiceover,
+    (args) => {
+      requireArgs(args, 1, mediaProjectsIpc.voiceover.channel)
+      return ipcArgs(videoVoiceSchema.parse(args[0]))
+    },
+    invalidOperation,
+  ),
+  preview: bindIpcParser(
+    mediaProjectsIpc.preview,
+    (args) => {
+      requireArgs(args, 1, mediaProjectsIpc.preview.channel)
+      return ipcArgs(previewSchema.parse(args[0]))
+    },
+    async () => null,
+  ),
   generateNarration: bindIpcParser(
     mediaProjectsIpc.generateNarration,
     (args) => {

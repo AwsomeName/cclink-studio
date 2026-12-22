@@ -345,6 +345,51 @@ try {
       '重启未恢复选段',
     )
     step('7 重启后从工程切换恢复实录剪辑')
+    if (process.env.CCLINK_VIDEO_CAPTURE_SMOKE === '1') {
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      await button('录屏').click()
+      await button('1×').click()
+      await button('开始录制').click()
+      await button('停止录制').waitFor({ timeout: 15000 })
+      await page.waitForTimeout(900)
+      await page.locator('.video-timeline button').first().click()
+      await page.waitForTimeout(1200)
+      await button('停止录制').click()
+      await button('剪成演示视频').waitFor({ timeout: 15000 })
+      const capture = await page.evaluate(() =>
+        window.cclinkStudio.window.recording({ action: 'status' }),
+      )
+      assert(capture.phase === 'saved' && capture.frames > 0, '录屏失败')
+      const trackPath = join(workspace, '录屏', capture.fileName.slice(0, -4) + '.studio-rec.jsonl')
+      const marks = (await readFile(trackPath, 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+      assert(
+        marks[0]?.kind === 'start' && marks.some((m) => m.kind === 'click'),
+        '未记录点击 ' + JSON.stringify(marks),
+      )
+      assert(
+        marks.every((m) => Object.keys(m).sort().join(',') === 'at,kind'),
+        '事件包含额外字段',
+      )
+      assert(
+        !git('status', '--porcelain', '--untracked-files=all').includes('studio-rec.jsonl'),
+        '录屏标记未排除',
+      )
+      await button('剪成演示视频').click()
+      await page.locator('.video-recordings button[aria-pressed=true]').waitFor({ timeout: 10000 })
+      assert(
+        (await page.locator('.video-recordings button[aria-pressed=true]').innerText()).includes(
+          capture.fileName,
+        ),
+        '未带入刚录的素材',
+      )
+      step('8 窗口录屏、脱敏点击标记和直接带入原片', {
+        frames: capture.frames,
+        events: marks.length,
+      })
+    }
   }
 
   const result = { ok: true, workspace, runDir, observed }

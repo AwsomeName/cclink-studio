@@ -11,14 +11,6 @@ import { useTabStore } from '../../stores/tab-store'
 import { registerMediaProjectDraft } from './media-project-draft-registry'
 import './video-creation.css'
 
-const stages = ['稿件与口播', '分镜与素材', '声音与节奏', '预览与导出']
-const descriptions = [
-  '把文章变成好讲的故事',
-  '逐镜组织画面 · 页面骨架',
-  '配音与节奏对齐 · 页面骨架',
-  '检查并输出成片 · 页面骨架',
-]
-
 function withNarration(project: MediaProject): MediaProject & { narration: NarrationScript } {
   return {
     ...project,
@@ -40,7 +32,6 @@ export function VideoCreationWorkspace({
   const [directory, setDirectory] = useState<string | null>(null)
   const [draft, setDraft] = useState<ReturnType<typeof withNarration> | null>(null)
   const [missing, setMissing] = useState<string[]>([])
-  const [stage, setStage] = useState(0)
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -51,13 +42,9 @@ export function VideoCreationWorkspace({
   const saved = useRef<MediaProject | null>(null)
   const lock = useRef(false)
   const mounted = useRef(true)
-  const contentRef = useRef<HTMLElement>(null)
   const dialogRef = useRef<HTMLDialogElement>(null)
   const updateDirty = useTabStore((s) => s.updateTabDirty)
   const updateTitle = useTabStore((s) => s.updateTabTitle)
-  useEffect(() => {
-    contentRef.current?.scrollTo({ top: 0 })
-  }, [stage])
   useEffect(() => {
     if (consent) dialogRef.current?.showModal()
   }, [consent])
@@ -218,7 +205,7 @@ export function VideoCreationWorkspace({
         narration: { ...written.narration, confirmedRevision: written.narration.revision },
       })
       setError(null)
-      setNotice('口播已确认并保存。下一步仅供查看页面布局，尚不生成分镜。')
+      setNotice('口播已确认。进入剪辑后，每一段口播都可单独配画面和声音。')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '确认失败，请重试')
     } finally {
@@ -261,6 +248,26 @@ export function VideoCreationWorkspace({
     }
   }
 
+  const voiceover = async () => {
+    if (!workspacePath || !projectId || !draft || lock.current || dirty) return
+    lock.current = true
+    setBusy(true)
+    try {
+      const result = await window.cclinkStudio.mediaProjects.voiceover({
+        workspacePath,
+        projectId,
+        expectedRevision: draft.revision,
+      })
+      if (!result.success) throw Error(result.error.message)
+      accept(result.project)
+      setError(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '本地配音失败')
+    } finally {
+      lock.current = false
+      if (mounted.current) setBusy(false)
+    }
+  }
   if (!draft) return <div className="media-production-state">{error ?? '正在打开视频创作…'}</div>
   if (draft.video && directory)
     return (
@@ -272,6 +279,7 @@ export function VideoCreationWorkspace({
         busy={busy}
         error={error ?? projectionWarning}
         save={save}
+        voiceover={voiceover}
         update={(next, commit = true) => {
           if (lock.current) return
           mutate((prev) => ({ ...prev, ...next, narration: prev.narration }))
@@ -280,6 +288,52 @@ export function VideoCreationWorkspace({
       />
     )
   const script = draft.narration
+  const enterEditor = async () => {
+    if (!draft || lock.current || !script.segments.every((s) => s.text.trim())) return
+    lock.current = true
+    setBusy(true)
+    try {
+      const scenes = script.segments.map(({ id, text }, order) => {
+        const old = draft.scenes[order]
+        return {
+          id,
+          order,
+          durationSeconds: Math.max(1, Math.ceil(text.length / 4)),
+          clip: { start: 0, focus: 0.5, locked: false },
+          narration: text,
+          subtitle: text.slice(0, 1000),
+          visualDescription: old?.visualDescription || text,
+          searchTerms: old?.searchTerms ?? [],
+          generationPrompt: old?.generationPrompt ?? '',
+          materialKind: old?.materialKind ?? ('unassigned' as const),
+          assetId: old?.assetId ?? null,
+        }
+      })
+      const platform = draft.brief.platform
+      await persist({
+        ...draft,
+        scenes,
+        versions: [{ label: '原稿分镜', scenes: draft.scenes }],
+        brief: {
+          ...draft.brief,
+          aspectRatio: platform === 'bilibili' || platform === 'web' ? '16:9' : '9:16',
+        },
+        video: {
+          kind: 'outline',
+          selectedScene: 0,
+          stage: 'storyboard',
+          platforms: [platform],
+          mutedCopy: false,
+        },
+      })
+      setError(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '进入剪辑失败')
+    } finally {
+      lock.current = false
+      if (mounted.current) setBusy(false)
+    }
+  }
   const disabled = busy || running
   const characters = script.segments.reduce((sum, s) => sum + s.text.replace(/\s/g, '').length, 0)
   const estimate = Math.ceil(characters / 4)
@@ -289,7 +343,7 @@ export function VideoCreationWorkspace({
   const proposalStale = proposal && (dirty || proposal.baseNarrationRevision !== script.revision)
 
   return (
-    <div className="video-creation-workspace" data-stage={stage}>
+    <div className="video-creation-workspace" data-stage={0}>
       <header className="vc-header">
         <div>
           <span className="vc-eyebrow">视频创作 / 从一篇稿件开始</span>
@@ -319,22 +373,6 @@ export function VideoCreationWorkspace({
           </button>
         </div>
       </header>
-      <nav className="vc-stages" aria-label="视频制作阶段">
-        {stages.map((name, index) => (
-          <button
-            key={name}
-            className={stage === index ? 'active' : ''}
-            aria-current={stage === index ? 'step' : undefined}
-            onClick={() => setStage(index)}
-          >
-            <b>{String(index + 1).padStart(2, '0')}</b>
-            <span>
-              {name}
-              <small>{descriptions[index]}</small>
-            </span>
-          </button>
-        ))}
-      </nav>
       {(error || script.generation?.error) && (
         <div className="vc-error" role="alert">
           {error ?? script.generation?.error}
@@ -353,277 +391,263 @@ export function VideoCreationWorkspace({
       {running && !busy && (
         <div className="vc-notice">口播任务正在运行，可切换查看页面；完成后自动显示候选。</div>
       )}
-      <main className="vc-content" ref={contentRef}>
-        {stage === 0 ? (
-          <>
-            <div className="vc-script-layout">
-              <section className="vc-card vc-source">
-                <div className="vc-card-title">
-                  <h2>原稿</h2>
-                  <span className="vc-pill">只读快照</span>
-                </div>
-                <div className="vc-file">▤ {draft.source.path.split(/[\\/]/).at(-1)}</div>
-                <pre>{draft.source.snapshot}</pre>
-                <p className="vc-muted">不修改原文件 · AI 只参考前 60,000 字符</p>
-              </section>
-              <section className="vc-card vc-editor">
-                <div className="vc-card-title">
-                  <h2>口播稿</h2>
-                  <span className={`vc-pill ${confirmed ? 'success' : ''}`}>
-                    {confirmed ? '已确认' : '待确认'}
-                  </span>
-                </div>
-                <p className="vc-muted">
-                  {script.segments.length} 段 · {characters} 字符 · 估算 {estimate} 秒（每秒 4
-                  字符，仅供参考）
-                </p>
-                {estimate > draft.brief.targetDurationSeconds && (
-                  <p className="vc-warning">
-                    超出目标约 {estimate - draft.brief.targetDurationSeconds}{' '}
-                    秒，可精简口播。这里尚未生成声音。
-                  </p>
-                )}
-                <fieldset disabled={disabled}>
-                  {script.segments.map((segment, index) => (
-                    <article className="vc-segment" key={segment.id}>
-                      <div className="vc-card-title">
-                        <strong>
-                          {String(index + 1).padStart(2, '0')} /{' '}
-                          {index === 0
-                            ? '开场'
-                            : index === script.segments.length - 1
-                              ? '收尾'
-                              : '展开'}
-                        </strong>
-                        <div className="vc-actions">
-                          <button
-                            aria-label={`上移第 ${index + 1} 段`}
-                            disabled={index === 0}
-                            onClick={() =>
-                              editScript((s) => {
-                                const segments = [...s.segments]
-                                ;[segments[index - 1], segments[index]] = [
-                                  segments[index],
-                                  segments[index - 1],
-                                ]
-                                return { ...s, segments }
-                              })
-                            }
-                          >
-                            ↑
-                          </button>
-                          <button
-                            aria-label={`下移第 ${index + 1} 段`}
-                            disabled={index === script.segments.length - 1}
-                            onClick={() =>
-                              editScript((s) => {
-                                const segments = [...s.segments]
-                                ;[segments[index + 1], segments[index]] = [
-                                  segments[index],
-                                  segments[index + 1],
-                                ]
-                                return { ...s, segments }
-                              })
-                            }
-                          >
-                            ↓
-                          </button>
-                          <button
-                            aria-label={`删除第 ${index + 1} 段`}
-                            disabled={script.segments.length === 1}
-                            onClick={() =>
-                              editScript((s) => ({
-                                ...s,
-                                segments: s.segments.filter((x) => x.id !== segment.id),
-                              }))
-                            }
-                          >
-                            删除
-                          </button>
-                        </div>
-                      </div>
-                      <textarea
-                        aria-label={`第 ${index + 1} 段口播`}
-                        value={segment.text}
-                        maxLength={4000}
-                        placeholder="直接写下想讲的话，或让 AI 从左侧原稿生成初稿…"
-                        onChange={(e) =>
+      <main className="vc-content">
+        <div className="vc-script-layout">
+          <section className="vc-card vc-source">
+            <div className="vc-card-title">
+              <h2>原稿</h2>
+              <span className="vc-pill">只读快照</span>
+            </div>
+            <div className="vc-file">▤ {draft.source.path.split(/[\\/]/).at(-1)}</div>
+            <pre>{draft.source.snapshot}</pre>
+            <p className="vc-muted">不修改原文件 · AI 只参考前 60,000 字符</p>
+          </section>
+          <section className="vc-card vc-editor">
+            <div className="vc-card-title">
+              <h2>口播稿</h2>
+              <span className={`vc-pill ${confirmed ? 'success' : ''}`}>
+                {confirmed ? '已确认' : '待确认'}
+              </span>
+            </div>
+            <p className="vc-muted">
+              {script.segments.length} 段 · {characters} 字符 · 估算 {estimate} 秒（每秒 4
+              字符，仅供参考）
+            </p>
+            {estimate > draft.brief.targetDurationSeconds && (
+              <p className="vc-warning">
+                超出目标约 {estimate - draft.brief.targetDurationSeconds}{' '}
+                秒，可精简口播。这里尚未生成声音。
+              </p>
+            )}
+            <fieldset disabled={disabled}>
+              {script.segments.map((segment, index) => (
+                <article className="vc-segment" key={segment.id}>
+                  <div className="vc-card-title">
+                    <strong>
+                      {String(index + 1).padStart(2, '0')} /{' '}
+                      {index === 0
+                        ? '开场'
+                        : index === script.segments.length - 1
+                          ? '收尾'
+                          : '展开'}
+                    </strong>
+                    <div className="vc-actions">
+                      <button
+                        aria-label={`上移第 ${index + 1} 段`}
+                        disabled={index === 0}
+                        onClick={() =>
+                          editScript((s) => {
+                            const segments = [...s.segments]
+                            ;[segments[index - 1], segments[index]] = [
+                              segments[index],
+                              segments[index - 1],
+                            ]
+                            return { ...s, segments }
+                          })
+                        }
+                      >
+                        ↑
+                      </button>
+                      <button
+                        aria-label={`下移第 ${index + 1} 段`}
+                        disabled={index === script.segments.length - 1}
+                        onClick={() =>
+                          editScript((s) => {
+                            const segments = [...s.segments]
+                            ;[segments[index + 1], segments[index]] = [
+                              segments[index],
+                              segments[index + 1],
+                            ]
+                            return { ...s, segments }
+                          })
+                        }
+                      >
+                        ↓
+                      </button>
+                      <button
+                        aria-label={`删除第 ${index + 1} 段`}
+                        disabled={script.segments.length === 1}
+                        onClick={() =>
                           editScript((s) => ({
                             ...s,
-                            segments: s.segments.map((x) =>
-                              x.id === segment.id ? { ...x, text: e.target.value } : x,
-                            ),
+                            segments: s.segments.filter((x) => x.id !== segment.id),
                           }))
                         }
-                      />
-                    </article>
-                  ))}
-                  <button
-                    className="vc-add"
-                    disabled={script.segments.length >= 30}
-                    onClick={() =>
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </div>
+                  <textarea
+                    aria-label={`第 ${index + 1} 段口播`}
+                    value={segment.text}
+                    maxLength={4000}
+                    placeholder="直接写下想讲的话，或让 AI 从左侧原稿生成初稿…"
+                    onChange={(e) =>
                       editScript((s) => ({
                         ...s,
-                        segments: [...s.segments, { id: crypto.randomUUID(), text: '' }],
+                        segments: s.segments.map((x) =>
+                          x.id === segment.id ? { ...x, text: e.target.value } : x,
+                        ),
                       }))
                     }
-                  >
-                    ＋ 添加段落
-                  </button>
-                </fieldset>
-              </section>
-              <aside className="vc-card vc-settings">
-                <h2>创作设置</h2>
-                <fieldset disabled={disabled}>
-                  <label>
-                    画面比例
-                    <select
-                      aria-label="画面比例"
-                      value={draft.brief.aspectRatio}
-                      onChange={(e) =>
-                        mutate((p) => ({
-                          ...p,
-                          brief: { ...p.brief, aspectRatio: e.target.value as MediaAspectRatio },
-                          narration: { ...p.narration, confirmedRevision: null },
-                        }))
-                      }
-                    >
-                      <option>9:16</option>
-                      <option>16:9</option>
-                      <option>1:1</option>
-                    </select>
-                  </label>
-                  <label>
-                    目标时长
-                    <select
-                      aria-label="目标时长"
-                      value={draft.brief.targetDurationSeconds}
-                      onChange={(e) =>
-                        mutate((p) => ({
-                          ...p,
-                          brief: { ...p.brief, targetDurationSeconds: Number(e.target.value) },
-                          narration: { ...p.narration, confirmedRevision: null },
-                        }))
-                      }
-                    >
-                      {Array.from(
-                        new Set([15, 30, 45, 60, 90, 120, 180, draft.brief.targetDurationSeconds]),
-                      )
-                        .sort((a, b) => a - b)
-                        .map((seconds) => (
-                          <option key={seconds} value={seconds}>
-                            {seconds} 秒
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  <label>
-                    改写要求
-                    <textarea
-                      aria-label="改写要求"
-                      value={script.instructions}
-                      maxLength={2000}
-                      placeholder="例如：第一人称、自然克制、不夸大功能，结尾邀请体验。"
-                      onChange={(e) => editScript((s) => ({ ...s, instructions: e.target.value }))}
-                    />
-                  </label>
-                  <button className="vc-primary" onClick={() => setConsent('generate')}>
-                    ✦ AI 生成口播
-                  </button>
-                  <div className="vc-settings-actions">
-                    <button disabled={!characters} onClick={() => setConsent('shorten')}>
-                      精简口播
-                    </button>
-                    <button disabled={!characters} onClick={() => setConsent('rewrite')}>
-                      按要求改写
-                    </button>
-                  </div>
-                </fieldset>
-                <p className="vc-muted">
-                  使用当前 Agent 生成文字，可能产生模型用量。生成结果先作为候选，不直接替换。
-                </p>
-                <div className="vc-storage">
-                  <strong>已在独立工程目录保存</strong>
-                  <p>
-                    工程在 {directory ?? '（位置未知）'}，口播可读副本在
-                    script/narration.md。副本外部修改不会自动导入。
-                  </p>
-                  <button
-                    disabled={dirty || busy || !directory}
-                    onClick={() =>
-                      void window.cclinkStudio.fs
-                        .openPath(directory!)
-                        .catch(() => setError('无法打开工程目录'))
-                    }
-                  >
-                    打开工程文件夹
-                  </button>
-                </div>
-              </aside>
-            </div>
-            {proposal && (
-              <section className="vc-card vc-proposal" aria-label="AI 口播候选">
-                <div className="vc-card-title">
-                  <h2>AI 候选 · {proposalAdopted ? '已采用' : '尚未采用'}</h2>
-                  <span className="vc-pill">依据口播 v{proposal.baseNarrationRevision}</span>
-                </div>
-                <p>
-                  {proposalAdopted
-                    ? '此候选已采用。可继续编辑正文，下面保留生成时的内容供参考。'
-                    : proposalStale
-                      ? '正文或要求已修改。请先保存；旧版本候选不可直接采用，可参考后手工修改或重新生成。'
-                      : '先检查事实、语气与长度；采用会替换当前口播，旧分镜不变。'}
-                </p>
-                <ol>
-                  {proposal.segments.map((s) => (
-                    <li key={s.id}>{s.text}</li>
-                  ))}
-                </ol>
-                <button
-                  className="vc-primary"
-                  disabled={disabled || !!proposalStale || proposalAdopted}
-                  onClick={() => {
-                    editScript((s) => ({
-                      ...s,
-                      segments: proposal.segments,
-                      appliedProposalId: proposal.id,
+                  />
+                </article>
+              ))}
+              <button
+                className="vc-add"
+                disabled={script.segments.length >= 30}
+                onClick={() =>
+                  editScript((s) => ({
+                    ...s,
+                    segments: [...s.segments, { id: crypto.randomUUID(), text: '' }],
+                  }))
+                }
+              >
+                ＋ 添加段落
+              </button>
+            </fieldset>
+          </section>
+          <aside className="vc-card vc-settings">
+            <h2>创作设置</h2>
+            <fieldset disabled={disabled}>
+              <label>
+                画面比例
+                <select
+                  aria-label="画面比例"
+                  value={draft.brief.aspectRatio}
+                  onChange={(e) =>
+                    mutate((p) => ({
+                      ...p,
+                      brief: { ...p.brief, aspectRatio: e.target.value as MediaAspectRatio },
+                      narration: { ...p.narration, confirmedRevision: null },
                     }))
-                    setNotice('已采用候选到编辑区，请保存并确认。')
-                  }}
+                  }
                 >
-                  采用这份口播
+                  <option>9:16</option>
+                  <option>16:9</option>
+                  <option>1:1</option>
+                </select>
+              </label>
+              <label>
+                目标时长
+                <select
+                  aria-label="目标时长"
+                  value={draft.brief.targetDurationSeconds}
+                  onChange={(e) =>
+                    mutate((p) => ({
+                      ...p,
+                      brief: { ...p.brief, targetDurationSeconds: Number(e.target.value) },
+                      narration: { ...p.narration, confirmedRevision: null },
+                    }))
+                  }
+                >
+                  {Array.from(
+                    new Set([15, 30, 45, 60, 90, 120, 180, draft.brief.targetDurationSeconds]),
+                  )
+                    .sort((a, b) => a - b)
+                    .map((seconds) => (
+                      <option key={seconds} value={seconds}>
+                        {seconds} 秒
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                改写要求
+                <textarea
+                  aria-label="改写要求"
+                  value={script.instructions}
+                  maxLength={2000}
+                  placeholder="例如：第一人称、自然克制、不夸大功能，结尾邀请体验。"
+                  onChange={(e) => editScript((s) => ({ ...s, instructions: e.target.value }))}
+                />
+              </label>
+              <button className="vc-primary" onClick={() => setConsent('generate')}>
+                ✦ AI 生成口播
+              </button>
+              <div className="vc-settings-actions">
+                <button disabled={!characters} onClick={() => setConsent('shorten')}>
+                  精简口播
                 </button>
-              </section>
-            )}
-          </>
-        ) : (
-          <VideoStageSkeleton stage={stage} script={script} />
+                <button disabled={!characters} onClick={() => setConsent('rewrite')}>
+                  按要求改写
+                </button>
+              </div>
+            </fieldset>
+            <p className="vc-muted">
+              使用当前 Agent 生成文字，可能产生模型用量。生成结果先作为候选，不直接替换。
+            </p>
+            <div className="vc-storage">
+              <strong>已在独立工程目录保存</strong>
+              <p>
+                工程在 {directory ?? '（位置未知）'}，口播可读副本在
+                script/narration.md。副本外部修改不会自动导入。
+              </p>
+              <button
+                disabled={dirty || busy || !directory}
+                onClick={() =>
+                  void window.cclinkStudio.fs
+                    .openPath(directory!)
+                    .catch(() => setError('无法打开工程目录'))
+                }
+              >
+                打开工程文件夹
+              </button>
+            </div>
+          </aside>
+        </div>
+        {proposal && (
+          <section className="vc-card vc-proposal" aria-label="AI 口播候选">
+            <div className="vc-card-title">
+              <h2>AI 候选 · {proposalAdopted ? '已采用' : '尚未采用'}</h2>
+              <span className="vc-pill">依据口播 v{proposal.baseNarrationRevision}</span>
+            </div>
+            <p>
+              {proposalAdopted
+                ? '此候选已采用。可继续编辑正文，下面保留生成时的内容供参考。'
+                : proposalStale
+                  ? '正文或要求已修改。请先保存；旧版本候选不可直接采用，可参考后手工修改或重新生成。'
+                  : '先检查事实、语气与长度；采用会替换当前口播，旧分镜不变。'}
+            </p>
+            <ol>
+              {proposal.segments.map((s) => (
+                <li key={s.id}>{s.text}</li>
+              ))}
+            </ol>
+            <button
+              className="vc-primary"
+              disabled={disabled || !!proposalStale || proposalAdopted}
+              onClick={() => {
+                editScript((s) => ({
+                  ...s,
+                  segments: proposal.segments,
+                  appliedProposalId: proposal.id,
+                }))
+                setNotice('已采用候选到编辑区，请保存并确认。')
+              }}
+            >
+              采用这份口播
+            </button>
+          </section>
         )}
       </main>
       <footer className="vc-footer">
-        <span>
-          {stage === 0
-            ? '先讲好故事，再选择画面。口播文字不等于配音。'
-            : '本页仅为布局骨架，未启动任何生成、上传或导出任务。'}
-        </span>
+        <span>确认口播后可逐段选择素材，合成配音并导出。</span>
         <div className="vc-actions">
-          {stage === 0 ? (
-            <>
-              <button
-                disabled={disabled || !script.segments.every((s) => s.text.trim())}
-                className="vc-primary"
-                onClick={() => void confirmScript()}
-              >
-                {confirmed ? '再次确认并保存' : '确认口播并保存'}
-              </button>
-              <button onClick={() => setStage(1)}>查看分镜页骨架 →</button>
-            </>
-          ) : (
-            <>
-              <button onClick={() => setStage(stage - 1)}>← 上一步</button>
-              {stage < 3 && <button onClick={() => setStage(stage + 1)}>下一页骨架 →</button>}
-            </>
-          )}
+          <button
+            disabled={disabled || !script.segments.every((s) => s.text.trim())}
+            onClick={() => void confirmScript()}
+          >
+            {confirmed ? '再次确认并保存' : '确认口播并保存'}
+          </button>
+          <button
+            className="vc-primary"
+            disabled={disabled || !confirmed || dirty}
+            onClick={() => void enterEditor()}
+          >
+            进入剪辑工作台 →
+          </button>
         </div>
       </footer>
       {consent && (
@@ -652,153 +676,5 @@ export function VideoCreationWorkspace({
         </dialog>
       )}
     </div>
-  )
-}
-
-function VideoStageSkeleton({
-  stage,
-  script,
-}: {
-  stage: number
-  script: NarrationScript
-}): React.ReactElement {
-  return (
-    <section className="vc-skeleton" aria-label={`${stages[stage]}页面骨架`}>
-      <div className="vc-skeleton-heading">
-        <div>
-          <span className="vc-eyebrow">COMING NEXT / 后续阶段</span>
-          <h2>{stages[stage]}</h2>
-        </div>
-        <span className="vc-pill">页面骨架 · 未实现</span>
-      </div>
-      {stage === 1 && (
-        <>
-          <div className="vc-skeleton-grid">
-            <aside className="vc-card">
-              <h3>口播参考</h3>
-              <p className="vc-muted">以下是口播段落，不是已生成的镜头。</p>
-              {script.segments.map((s, i) => (
-                <div className="vc-reference" key={s.id}>
-                  <b>{String(i + 1).padStart(2, '0')}</b>
-                  <p>{s.text || '尚未填写口播'}</p>
-                </div>
-              ))}
-              <button disabled>生成分镜（待开发）</button>
-            </aside>
-            <div className="vc-card vc-empty">
-              <div className="vc-frame">
-                ▧<span>镜头预览</span>
-                <small>还没有镜头与画面素材</small>
-              </div>
-            </div>
-            <aside className="vc-card">
-              <h3>镜头与素材</h3>
-              <fieldset disabled>
-                <label>
-                  画面说明
-                  <textarea placeholder="生成分镜后编辑画面目标" />
-                </label>
-                <label>
-                  镜头时长
-                  <input placeholder="尚未设置" />
-                </label>
-                <button>导入本地素材</button>
-                <button>搜索素材</button>
-                <button>AI 生成视频</button>
-              </fieldset>
-              <p className="vc-muted">素材来源、候选与采用结果将在这里展示。</p>
-            </aside>
-          </div>
-          <div className="vc-card vc-empty-track">场景序列 · 尚无镜头</div>
-        </>
-      )}
-      {stage === 2 && (
-        <>
-          <div className="vc-skeleton-grid">
-            <aside className="vc-card">
-              <h3>配音与音乐</h3>
-              <fieldset disabled>
-                <label>
-                  音色
-                  <select>
-                    <option>尚未选择</option>
-                  </select>
-                </label>
-                <button>AI 配音（待开发）</button>
-                <button>导入旁白</button>
-                <label>
-                  背景音乐
-                  <input placeholder="尚未添加" />
-                </label>
-                <button>选择音乐</button>
-              </fieldset>
-            </aside>
-            <div className="vc-card vc-empty">
-              <div className="vc-frame">
-                ♫<span>声音预览</span>
-                <small>尚未生成或导入音频</small>
-              </div>
-            </div>
-            <aside className="vc-card">
-              <h3>节奏检查</h3>
-              <p className="vc-muted">有真实音频后才能检查时长，当前未执行对齐。</p>
-              <div className="vc-reference">旁白时长：—</div>
-              <div className="vc-reference">画面时长：—</div>
-              <button disabled>对齐镜头（待开发）</button>
-              <h3>字幕样式</h3>
-              <button disabled>设置字幕</button>
-            </aside>
-          </div>
-          <div className="vc-card vc-tracks">
-            {['画面', '旁白', '音乐'].map((name) => (
-              <div key={name}>
-                <span>{name}</span>
-                <div>尚无轨道内容</div>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-      {stage === 3 && (
-        <>
-          <div className="vc-export-grid">
-            <div className="vc-card vc-empty">
-              <div className="vc-frame">
-                ▷<span>整片预览</span>
-                <small>尚未合成视频</small>
-              </div>
-              <button disabled>播放预览</button>
-            </div>
-            <aside className="vc-card">
-              <h3>导出前检查</h3>
-              {['镜头素材', '音画对齐', '字幕检查'].map((name) => (
-                <div className="vc-reference" key={name}>
-                  <span>○ {name}</span>
-                  <span className="vc-muted">尚未检查</span>
-                </div>
-              ))}
-              <h3>输出设置</h3>
-              <fieldset disabled>
-                <label>
-                  视频格式
-                  <select>
-                    <option>MP4 · 待接入</option>
-                  </select>
-                </label>
-                <label>
-                  导出目录
-                  <input placeholder="工程 / exports" />
-                </label>
-                <button>导出视频（待开发）</button>
-              </fieldset>
-            </aside>
-          </div>
-          <div className="vc-card">
-            <h3>导出记录</h3>
-            <p className="vc-muted">暂无记录。本轮只交付口播文字，不提供新版成片导出。</p>
-          </div>
-        </>
-      )}
-    </section>
   )
 }

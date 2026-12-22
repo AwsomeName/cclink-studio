@@ -368,3 +368,52 @@
 .video-sidebar .promotional-video-project-item {
   overflow-wrap: anywhere;
 }
+
+.video-frame video.video-source {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.video-frame canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.video-frame span.middle {
+  bottom: 50%;
+  transform: translateY(50%);
+  font-size: clamp(8px, 1.2vh, 18px);
+}
+.video-frame span.lower {
+  bottom: 3%;
+}
+.video-frame.portrait span.lower {
+  bottom: 1%;
+  font-size: clamp(8px, 1.1vh, 16px);
+}
+.video-safe {
+  position: absolute;
+  inset: 8% 16% 18% 5%;
+  border: 1px dashed #ffb15a;
+  box-shadow: 0 0 0 200px #ff93202e;
+  font-size: 10px;
+  color: #ffc47d;
+  pointer-events: none;
+}
+.video-settings {
+  padding: 6px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.video-settings summary {
+  cursor: pointer;
+}
+.video-cue {
+  display: grid;
+  grid-template-columns: auto 76px minmax(120px, 1fr) auto auto;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+.video-cue input {
+  min-width: 0;
+}

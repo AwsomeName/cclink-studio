@@ -1,3 +1,4 @@
+import { RecordingTools, recordingTools } from './recording-tools'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { FileService } from '../../../fs/file-service'
@@ -24,6 +25,7 @@ export const VIDEO_UPDATE_STORYBOARD_TOOL = 'video_update_storyboard'
 const MAX_SCENES = 30
 
 const TOOLS: ToolDefinition[] = [
+  ...recordingTools,
   {
     name: VIDEO_UPDATE_STORYBOARD_TOOL,
     description: `修改一个视频工程的分镜（不调用任何付费生成）。先用 Read 读 <projectDir>/${VIDEO_PROJECT_FILE} 了解现有镜头（scenes[].id、durationSeconds、narration、subtitle、visualDescription、assetId）。每个 scenes 项按 sceneId 修改一个已有镜头，只写要改的字段；assetPath 是项目内的本地图片或视频，新视频工程引用项目内素材。带 clip 的视频可修改 startSeconds（原片入点）和 durationSeconds，锁定片段不可修改。加工录屏可提供 ranges 以多个按原片时间排列的片段替代一个镜头，保留操作前后过程。只依据可核验的画面写字幕，不能确认时保留原文。保存后在 Studio 预览。`,
@@ -147,13 +149,30 @@ export class VideoToolModule implements ToolModule {
   readonly name = 'video'
   readonly tools = TOOLS
 
+  private readonly recordings: RecordingTools
   constructor(
     private readonly projects: MediaProjectService,
     private readonly assets: MediaAssetService,
     private readonly files: FileService,
-  ) {}
+  ) {
+    this.recordings = new RecordingTools(projects, files)
+  }
 
   getExecutionPolicy(toolName: string): ToolExecutionPolicy | null {
+    if (toolName === 'video_propose_cut')
+      return {
+        requireConfirmation: true,
+        riskLevel: 'write',
+        allowAlways: true,
+        reason: '保存新剪辑版本，保留上一版和锁定片段。',
+      }
+    if (toolName === 'video_extract_frames')
+      return {
+        requireConfirmation: true,
+        riskLevel: 'read',
+        allowAlways: true,
+        reason: '提取所选录屏画面给当前 Agent，可能包含对话与项目内容。',
+      }
     if (toolName !== VIDEO_UPDATE_STORYBOARD_TOOL) return null
     return {
       requireConfirmation: true,
@@ -168,13 +187,16 @@ export class VideoToolModule implements ToolModule {
     params: Record<string, unknown>,
     context?: ToolExecutionContext,
   ): Promise<unknown> {
-    if (toolName !== VIDEO_UPDATE_STORYBOARD_TOOL) throw new Error(`未知工具：${toolName}`)
+    if (!TOOLS.some((t) => t.name === toolName)) throw new Error(`未知工具：${toolName}`)
     if (context?.trustedWorkspace?.kind !== 'local')
       throw new Error('LOCAL_WORKSPACE_REQUIRED: 只能修改当前本地项目里的视频工程')
     const root = context.trustedWorkspace.rootPath
     return this.files.withAccess(
       { trustedWorkspace: context.trustedWorkspace, ownerDeskFiles: context.ownerDeskFiles },
-      () => this.updateStoryboard(params, root, !!context.ownerDeskFiles),
+      () =>
+        toolName === VIDEO_UPDATE_STORYBOARD_TOOL
+          ? this.updateStoryboard(params, root, !!context.ownerDeskFiles)
+          : this.recordings.execute(toolName, params, root, context),
     )
   }
 
@@ -270,7 +292,10 @@ export class VideoToolModule implements ToolModule {
       }
       if (patch.durationSeconds !== undefined) scene.durationSeconds = patch.durationSeconds
       if (patch.narration !== undefined) scene.narration = patch.narration
-      if (patch.subtitle !== undefined) scene.subtitle = patch.subtitle
+      if (patch.subtitle !== undefined) {
+        scene.subtitle = patch.subtitle
+        if (scene.clip) scene.clip = { ...scene.clip, cues: [] }
+      }
       if (patch.visualDescription !== undefined) scene.visualDescription = patch.visualDescription
       if (patch.assetPath) {
         const source = isAbsolute(patch.assetPath)
@@ -303,7 +328,11 @@ export class VideoToolModule implements ToolModule {
           ? {
               versions: [
                 ...(project.versions ?? []),
-                { label: '修改前 · ' + brief.slice(0, 200), scenes: project.scenes },
+                {
+                  label: '修改前 · ' + brief.slice(0, 200),
+                  scenes: project.scenes,
+                  settings: project.video,
+                },
               ].slice(-20),
             }
           : {}),

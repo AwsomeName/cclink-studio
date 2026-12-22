@@ -1,3 +1,9 @@
+import { createVoiceover, type VideoVoiceFactory } from './video-voiceover'
+import { constants } from 'node:fs'
+import { open, stat, realpath } from 'node:fs/promises'
+import { extname } from 'node:path'
+import { mediaMimeTypeForExtension, isVideoFileExtension } from '../../shared/file-types'
+import { projectMedia } from '../fs/media-streams'
 import type { BrowserWindow } from 'electron'
 import {
   mediaProjectsIpcContracts as mediaProjectsIpc,
@@ -21,7 +27,95 @@ export function registerMediaProjectIpc(
   assetService?: MediaAssetService,
   imageGenerationService?: MediaImageGenerationService,
   searchService?: MediaSearchService,
+  voiceFactory?: VideoVoiceFactory,
 ): () => void {
+  let voicing = false
+  registerTrustedIpcContract(
+    mediaProjectsIpc.voiceover,
+    trustedRendererGuard,
+    async (_event, input) => {
+      if (!voiceFactory || !assetService || voicing)
+        return {
+          success: false as const,
+          error: {
+            code: 'MEDIA_PROJECT_INVALID' as const,
+            message: voicing ? '正在合成旁白，请稍后再试' : '本地配音尚未就绪',
+          },
+        }
+      voicing = true
+      try {
+        return await createVoiceover(service, assetService, input, voiceFactory)
+      } catch (error) {
+        return {
+          success: false as const,
+          error: {
+            code: 'MEDIA_PROJECT_INVALID' as const,
+            message: error instanceof Error ? error.message : '本地配音失败',
+          },
+        }
+      } finally {
+        voicing = false
+      }
+    },
+  )
+  const wc = mainWindow?.webContents
+  const owner = wc?.id
+  const close = () => {
+    if (owner !== undefined) projectMedia.close(owner)
+  }
+  wc?.on('destroyed', close)
+  wc?.on('render-process-gone', close)
+  wc?.on('did-start-navigation', close)
+  registerTrustedIpcContract(
+    mediaProjectsIpc.preview,
+    trustedRendererGuard,
+    async (event, input) => {
+      if (!wc || event.sender !== wc || owner === undefined) return null
+      if (input.action === 'close') {
+        projectMedia.close(owner, input.id)
+        return null
+      }
+      const result = await service.get(input.workspacePath, input.projectId)
+      if (!result.success || result.missingAssetIds?.includes(input.assetId)) return null
+      const asset = result.project.assets?.find((a) => a.id === input.assetId)
+      if (
+        !asset ||
+        asset.kind !== 'video' ||
+        !isVideoFileExtension(extname(asset.path).toLowerCase())
+      )
+        return null
+      const mime = mediaMimeTypeForExtension(extname(asset.path).toLowerCase())
+      if (!mime || !mime.startsWith('video/')) return null
+      const path = await realpath(asset.path)
+      const before = await stat(path)
+      if (!before.isFile() || before.size !== asset.sizeBytes || wc.isDestroyed()) return null
+      return projectMedia.open(
+        input.projectId,
+        owner,
+        before.size,
+        mime,
+        async ({ offset, length }) => {
+          const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+          try {
+            const now = await handle.stat()
+            if (
+              before.dev !== now.dev ||
+              before.ino !== now.ino ||
+              before.size !== now.size ||
+              before.mtimeMs !== now.mtimeMs
+            )
+              throw Error('视频已变化，请重新打开')
+            const chunk = Buffer.alloc(length)
+            const { bytesRead } = await handle.read(chunk, 0, length, offset)
+            if (!bytesRead) throw Error('视频读取中断')
+            return chunk.subarray(0, bytesRead)
+          } finally {
+            await handle.close()
+          }
+        },
+      )
+    },
+  )
   registerTrustedIpcContract(
     mediaProjectsIpc.generateNarration,
     trustedRendererGuard,
@@ -134,9 +228,16 @@ export function registerMediaProjectIpc(
       }),
   )
   if (!mainWindow) return () => undefined
-  return service.onChanged((workspacePath) => {
+  const unsubscribe = service.onChanged((workspacePath) => {
     if (!mainWindow.isDestroyed()) {
       mainWindow.webContents.send(mediaProjectsIpcEvents.changed, workspacePath)
     }
   })
+  return () => {
+    unsubscribe()
+    close()
+    wc?.off('destroyed', close)
+    wc?.off('render-process-gone', close)
+    wc?.off('did-start-navigation', close)
+  }
 }

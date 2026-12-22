@@ -1,4 +1,9 @@
-import { footageDuration, initialShots, reserveVideoFolder } from './video-start'
+import {
+  recordingExecutable,
+  footageDuration,
+  initialShots,
+  reserveVideoFolder,
+} from './video-start'
 import { videoFolderName } from '../../shared/media-production/video-creation'
 import { randomUUID } from 'node:crypto'
 import {
@@ -82,6 +87,9 @@ export class MediaProjectService {
       mediaAssetService ?? new MediaAssetService(workspaceStateService, now, locator)
   }
 
+  recordingExecutable() {
+    return recordingExecutable(this.studioExecutable)
+  }
   /** Where a project lives, for the renderer and other services; null when it is not found. */
   async locate(workspacePath: string, projectId: string): Promise<MediaProjectLocation | null> {
     const workspace = await this.resolveWorkspace(workspacePath, false)
@@ -415,6 +423,18 @@ export class MediaProjectService {
           updatedAt: this.now(),
           scenes: input.project.scenes.map((scene, order) => ({ ...scene, order })),
         })
+        if (!current.video && project.video && project.video.kind !== 'outline')
+          throw new MediaProjectServiceError('MEDIA_PROJECT_INVALID', '稿件工程只可转入大纲剪辑')
+        if (
+          current.video?.kind === 'outline' &&
+          project.renderSettings?.narrationAssetId &&
+          project.renderSettings.narrationAssetId === current.renderSettings?.narrationAssetId
+        ) {
+          const audioTiming = (p: MediaProject) =>
+            JSON.stringify(p.scenes.map((s) => [s.narration, s.durationSeconds]))
+          if (audioTiming(project) !== audioTiming(current))
+            project.renderSettings.narrationAssetId = null
+        }
         if (current.video) {
           if (!project.video || project.video.kind !== current.video.kind)
             throw new MediaProjectServiceError('MEDIA_PROJECT_INVALID', '不能变更工程来源')
@@ -438,9 +458,11 @@ export class MediaProjectService {
                 '片段超出原片范围，请调整入点或时长',
               )
           }
+        }
+        if (project.video)
           project.brief.targetDurationSeconds =
             Math.round(project.scenes.reduce((total, s) => total + s.durationSeconds, 0) * 10) / 10
-        }
+
         if (project.brief.targetDurationSeconds > 86400)
           throw new MediaProjectServiceError('MEDIA_PROJECT_INVALID', '总时长超出范围')
         const missingAssetIds = await this.mediaAssetService.missingAssets(workspacePath, project)

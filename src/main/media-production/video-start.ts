@@ -53,38 +53,46 @@ export async function reserveVideoFolder(workspace: string, input: VideoStart) {
 }
 
 // Read duration from the selected local stream. No guessed length or looped placeholder video.
-export async function footageDuration(path: string, studioExecutable?: string) {
-  const source = await realpath(path)
-  if (!isVideoFileExtension(extname(source).toLowerCase()) || !(await stat(source)).isFile())
-    throw new Error('请选择可读取的视频文件')
-  const executables = [
+export async function recordingExecutable(studioExecutable?: string) {
+  for (const exe of [
     process.env.CCLINK_FFMPEG_PATH,
     studioExecutable,
     'ffmpeg',
     '/opt/homebrew/bin/ffmpeg',
     '/usr/local/bin/ffmpeg',
-  ]
-  for (const exe of executables) {
-    if (!exe) continue
-    const report = await new Promise<string | null>((resolveReport) => {
-      execFile(
-        exe,
-        ['-nostdin', '-hide_banner', '-protocol_whitelist', 'file', '-i', source],
-        { timeout: 15000, maxBuffer: 1024 * 1024 },
-        (err, _out, stderr) => {
-          resolveReport(err?.code === 'ENOENT' ? null : stderr)
-        },
-      )
-    })
-    if (report === null) continue
-    const duration = report.match(/Duration:\s*(\d+):(\d+):([\d.]+)/)
-    if (!duration || !report.includes('Video:'))
-      throw new Error('无法读取视频画面或时长，请检查原文件')
-    const seconds = Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3])
-    if (!(seconds >= 0.1 && seconds <= 86400)) throw new Error('视频时长须在 0.1 秒至 24 小时之间')
-    return Math.round(seconds * 10) / 10
+  ]) {
+    if (
+      exe &&
+      (await new Promise<boolean>((ok) =>
+        execFile(exe, ['-version'], { timeout: 5000 }, (err) => ok(!err)),
+      ))
+    )
+      return exe
   }
-  throw new Error('需要 FFmpeg 读取原片时长，请在外部工具中安装后重试')
+  throw Error('请在组件管理中安装 FFmpeg')
+}
+export async function footageDuration(path: string, studioExecutable?: string) {
+  const source = await realpath(path)
+  if (!isVideoFileExtension(extname(source).toLowerCase()) || !(await stat(source)).isFile())
+    throw new Error('请选择可读取的视频文件')
+  const exe = await recordingExecutable(studioExecutable)
+  const report = await new Promise<string | null>((resolveReport) => {
+    execFile(
+      exe,
+      ['-nostdin', '-hide_banner', '-protocol_whitelist', 'file', '-i', source],
+      { timeout: 15000, maxBuffer: 1024 * 1024 },
+      (err, _out, stderr) => {
+        resolveReport(err?.code === 'ENOENT' ? null : stderr)
+      },
+    )
+  })
+  if (report === null) throw Error('FFmpeg 不可用')
+  const duration = report.match(/Duration:\s*(\d+):(\d+):([\d.]+)/)
+  if (!duration || !report.includes('Video:'))
+    throw new Error('无法读取视频画面或时长，请检查原文件')
+  const seconds = Number(duration[1]) * 3600 + Number(duration[2]) * 60 + Number(duration[3])
+  if (!(seconds >= 0.1 && seconds <= 86400)) throw new Error('视频时长须在 0.1 秒至 24 小时之间')
+  return Math.round(seconds * 10) / 10
 }
 
 export function initialShots(

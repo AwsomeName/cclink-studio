@@ -619,6 +619,7 @@ export class McpToolHost {
       // makes clients truncate it and leaves the Agent unable to inspect the page.
       if (
         (moduleName === 'browser' && toolName === 'browser_screenshot') ||
+        (moduleName === 'video' && toolName === 'video_extract_frames') ||
         (moduleName === 'pdf' && toolName === 'pdf_render')
       ) {
         const screenshot = (result as { screenshot?: unknown } | null)?.screenshot

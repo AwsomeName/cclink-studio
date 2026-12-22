@@ -27,11 +27,48 @@ export const videoStartSchema = z
   .strict()
 export type VideoStart = z.infer<typeof videoStartSchema>
 
+export const regionSchema = z.enum(['画面', '工作区', '检查栏', '对话', '输入区'])
+export const cueSchema = z
+  .object({
+    at: z.number().finite().min(0).max(86400),
+    text: z.string().trim().min(1).max(120),
+    region: regionSchema,
+    checked: z.boolean().default(false),
+  })
+  .strict()
+export type VideoCue = z.infer<typeof cueSchema>
+const percent = z.number().finite().min(0).max(100)
+const boxSchema = z
+  .object({ left: percent, top: percent, right: percent, bottom: percent })
+  .strict()
+  .refine((b) => b.right - b.left >= 2 && b.bottom - b.top >= 2, '请留出有效的画面范围')
+export const frameSchema = z
+  .object({ box: boxSchema, split: percent.optional(), mask: boxSchema.optional() })
+  .strict()
+  .refine(
+    (f) => f.split === undefined || (f.split >= f.box.left + 5 && f.split <= f.box.right - 5),
+    '分栏线应在画面内',
+  )
+export type VideoFrame = z.infer<typeof frameSchema>
+export const fullFrame: VideoFrame = { box: { left: 0, top: 0, right: 100, bottom: 100 } }
+export function frameRegions(f: VideoFrame, portrait: boolean) {
+  const b = f.box
+  if (!portrait || !f.split) return [b]
+  return [
+    { ...b, right: f.split },
+    { ...b, left: f.split },
+  ]
+}
+
 export const videoSettingsSchema = z
   .object({
     kind: z.enum(['footage', 'outline']),
     platforms: targets,
     mutedCopy: z.boolean(),
+    frame: frameSchema.optional(),
+    ambient: z.boolean().optional(),
+    summary: z.string().max(1200).optional(),
+    reviewTimes: z.array(z.number().finite().min(0).max(86400)).max(48).optional(),
     sourceSeconds: z.number().min(0.1).max(86400).optional(),
     coverAt: z.number().min(0).max(86400).optional(),
     selectedScene: z.number().int().min(0).max(99),
@@ -43,6 +80,8 @@ export const clipSchema = z
   .object({
     start: z.number().finite().min(0).max(86400),
     locked: z.boolean(),
+    cues: z.array(cueSchema).max(30).optional(),
+    reason: z.string().max(200).optional(),
     focus: z.number().min(0).max(1),
   })
   .strict()
@@ -75,3 +114,26 @@ export function videoAspects(platforms: VideoSettings['platforms']) {
     ),
   ]
 }
+
+export const previewSchema = z.discriminatedUnion('action', [
+  z
+    .object({
+      action: z.literal('open'),
+      workspacePath: path,
+      projectId: z.string().uuid(),
+      assetId: z.string().uuid(),
+    })
+    .strict(),
+  z.object({ action: z.literal('close'), id: z.string().uuid() }).strict(),
+])
+export type PreviewInput = z.infer<typeof previewSchema>
+export type PreviewResult = { id: string; url: string } | null
+
+export const videoVoiceSchema = z
+  .object({
+    workspacePath: path,
+    projectId: z.string().uuid(),
+    expectedRevision: z.number().int().positive(),
+  })
+  .strict()
+export type VideoVoiceInput = z.infer<typeof videoVoiceSchema>

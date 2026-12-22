@@ -1,3 +1,4 @@
+import { speechSegments } from './tts-text'
 import type { IpcMainInvokeEvent } from 'electron'
 import { localTtsIpcContracts } from '../../shared/local-tts-contract'
 import {
@@ -35,22 +36,42 @@ export function createLocalTtsRuntime(runtime: CclinkStudioRuntimeState): Runtim
         if (!runtime.runtimeComponentManager) throw new Error('语音资源安装器暂不可用')
         return runtime.runtimeComponentManager
       }
+      const createEngine = async () => {
+        const lease = await manager().acquireRuntimeResource('kokoro-tts-model')
+        if (!lease) throw new Error('语音资源缺失或损坏，请重新安装')
+        try {
+          return new SherpaTtsEngine(lease.root, lease.release)
+        } catch (error) {
+          lease.release()
+          throw error
+        }
+      }
+      runtime.videoVoiceFactory = async () => {
+        const engine = await createEngine()
+        const dispose = () => {
+          engine.dispose()
+          cleanups = cleanups.filter((f) => f !== dispose)
+        }
+        cleanups.push(dispose)
+        return {
+          dispose,
+          speak: async (text) => {
+            const parts: Buffer[] = []
+            for (const segment of speechSegments(text)) {
+              const audio = await engine.generate(segment, 3)
+              parts.push(Buffer.from(audio.base64, 'base64'))
+            }
+            return parts
+          },
+        }
+      }
       const current = new LocalTtsService({
         resource: () =>
           runtime.runtimeComponentManager
             ?.listRuntimeResources()
             .find((s) => s.componentId === 'kokoro-tts-model') ?? null,
         install: () => manager().installRuntimeResource('kokoro-tts-model'),
-        createEngine: async () => {
-          const lease = await manager().acquireRuntimeResource('kokoro-tts-model')
-          if (!lease) throw new Error('语音资源缺失或损坏，请重新安装')
-          try {
-            return new SherpaTtsEngine(lease.root, lease.release)
-          } catch (error) {
-            lease.release()
-            throw error
-          }
-        },
+        createEngine,
         resolveInput: async (input) => {
           const browser = runtime.browserManager
           if (browser && input.source.workspaceKey !== browser.getHostWorkspaceKey('main'))
@@ -125,6 +146,7 @@ export function createLocalTtsRuntime(runtime: CclinkStudioRuntimeState): Runtim
       }
     },
     stop: () => {
+      runtime.videoVoiceFactory = undefined
       cleanups.forEach((cleanup) => cleanup())
       cleanups = []
       registrations?.dispose()

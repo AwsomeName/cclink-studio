@@ -178,6 +178,7 @@ export interface CclinkStudioRuntimeState {
   publishingTaskFollower:
     | import('../work-task/publishing-task-follower').PublishingTaskFollower
     | null
+  videoVoiceFactory?: import('../media-production/video-voiceover').VideoVoiceFactory
   mediaProjectService: MediaProjectService | null
   mediaAssetService: MediaAssetService | null
   videoGenerationService: VideoGenerationService | null

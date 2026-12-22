@@ -1,4 +1,4 @@
-import { link, lstat, mkdir, open, realpath, unlink } from 'node:fs/promises'
+import { link, lstat, mkdir, open, realpath, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 export function recordingName(time: Date): string {
@@ -69,6 +69,16 @@ export async function openRecordingFile(root: string, id: string, date: Date) {
         await check(path)
         return {
           name,
+          async writeMarkers(
+            rows: readonly { at: number; kind: 'click' | 'confirm' | 'switch' | 'start' }[],
+          ) {
+            await check(path)
+            await writeFile(
+              path.slice(0, -4) + '.studio-rec.jsonl',
+              rows.map(({ at, kind }) => JSON.stringify({ at, kind })).join('\n') + '\n',
+              { flag: 'wx', mode: 0o600 },
+            )
+          },
           async revealPath() {
             if (
               (await identity(root, true)) !== project ||

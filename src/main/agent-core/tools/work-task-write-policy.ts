@@ -29,6 +29,7 @@ const TARGET_DIR_TOOLS: Record<string, { key: string; hint: string }> = {
     key: 'partDir',
     hint: '零件修改短工作里请用 partDir 指向可写的零件目录，结果会原地替换该零件。',
   },
+  video_propose_cut: { key: 'projectDir', hint: '请只剪辑短工作授权的视频工程。' },
   video_update_storyboard: {
     key: 'projectDir',
     hint: 'AI 视频短工作里请用 projectDir 指向可写的视频工程文件夹。',

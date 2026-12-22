@@ -38,6 +38,11 @@ describe('recording file ownership', () => {
       expect(await readFile(first, 'utf8')).toBe('old')
       const path = await result.revealPath()
       expect(await readFile(path, 'utf8')).toBe('new')
+      const mark = { at: 1.5, kind: 'confirm' as const, value: 'private text' }
+      await result.writeMarkers([mark])
+      const track = path.slice(0, -4) + '.studio-rec.jsonl'
+      expect(await readFile(track, 'utf8')).toBe('{"at":1.5,"kind":"confirm"}\n')
+      await expect(result.writeMarkers([])).rejects.toMatchObject({ code: 'EEXIST' })
       await rename(path, path + '.bak')
       await writeFile(path, 'different')
       await expect(result.revealPath()).rejects.toThrow()

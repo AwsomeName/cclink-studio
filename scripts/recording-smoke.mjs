@@ -8,6 +8,7 @@ import {
   mkdtemp,
   realpath,
   readdir,
+  readFile,
   rename,
   rm,
   writeFile,
@@ -134,6 +135,15 @@ try {
     assert.equal(info.workspacePath, path)
     assert.equal(info.message, undefined)
     const file = join(path, '录屏', info.fileName)
+    const marks = (await readFile(file.slice(0, -4) + '.studio-rec.jsonl', 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    assert.deepEqual(marks[0], { at: 0, kind: 'start' })
+    for (const m of marks) {
+      assert.deepEqual(Object.keys(m).sort(), ['at', 'kind'])
+      assert.ok(['start', 'click', 'switch', 'confirm'].includes(m.kind) && Number.isFinite(m.at))
+    }
     const probe = JSON.parse(
       execFileSync('ffprobe', [
         '-v',
@@ -224,8 +234,8 @@ try {
   await start(60)
   await page.waitForTimeout(extended ? 59500 : 4500)
   await stop(cad, 60)
-  assert.equal((await readdir(join(pcb, '录屏'))).length, 2)
-  assert.equal((await readdir(join(cad, '录屏'))).length, 1)
+  assert.equal((await readdir(join(pcb, '录屏'))).length, 4)
+  assert.equal((await readdir(join(cad, '录屏'))).length, 2)
   await start(2)
   await s.app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setContentSize(1000, 670),
@@ -281,8 +291,8 @@ try {
   await page.waitForTimeout(1000)
   await s.close()
   const files = await readdir(join(cad, '录屏'))
-  assert.equal(files.length, before.length + 1)
-  const finalFile = files.find((file) => !before.includes(file))
+  assert.equal(files.length, before.length + 2)
+  const finalFile = files.find((file) => !before.includes(file) && file.endsWith('.mp4'))
   execFileSync('ffmpeg', [
     '-v',
     'error',
@@ -293,7 +303,7 @@ try {
     'null',
     '-',
   ])
-  assert.ok(files.every((file) => file.endsWith('.mp4')))
+  assert.ok(files.every((file) => file.endsWith('.mp4') || file.endsWith('.studio-rec.jsonl')))
   console.log('PASS recording, time lapse, workspace switch, Git excludes and MP4 decode')
 } catch (error) {
   if (s?.page && !s.page.isClosed()) {

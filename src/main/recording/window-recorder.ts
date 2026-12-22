@@ -99,6 +99,24 @@ export class WindowRecorder {
     let file: Awaited<ReturnType<typeof openRecordingFile>> | undefined
     let encoder: ReturnType<typeof createEncoder> | undefined
     let message = '无法创建录屏文件，请检查启动项目的写权限、目录和磁盘空间'
+    const markers: { at: number; kind: 'click' | 'confirm' | 'switch' | 'start' }[] = [
+      { at: 0, kind: 'start' },
+    ]
+    const mark = (kind: 'click' | 'confirm' | 'switch') => {
+      if (s.phase !== 'recording' || markers.length >= 5000) return
+      const at = Math.round((s.frames * 1000) / recordingFps) / 1000
+      if (markers.at(-1)?.at !== at) markers.push({ at, kind })
+    }
+    const click = (_: unknown, e: Electron.MouseInputEvent) => {
+      if (e.type === 'mouseDown') mark('click')
+    }
+    const key = (_: unknown, e: Electron.Input) => {
+      if (e.type !== 'keyDown' || e.isAutoRepeat) return
+      if (e.key === 'Enter' && !e.shift) mark('confirm')
+      if (e.key === 'Tab' && (e.control || e.meta)) mark('switch')
+    }
+    this.contents.on('before-mouse-event', click)
+    this.contents.on('before-input-event', key)
     let samples = 0
     try {
       file = await openRecordingFile(s.workspacePath, s.id, time)
@@ -190,6 +208,9 @@ export class WindowRecorder {
       await encoder.verify(file.temp)
       message = '保存失败，请检查启动项目是否移动或录屏目录是否可写'
       const result = await file.publish()
+      await result.writeMarkers(markers).catch(() => {
+        s.message = '视频已保存，操作标记未保存，可按画面分析'
+      })
       this.revealPath = result.revealPath
       s.fileName = result.name
       s.phase = 'saved'
@@ -204,6 +225,8 @@ export class WindowRecorder {
         message: partial ? message + '。可尝试恢复 ' + file!.temp : message,
       }
     } finally {
+      this.contents.off('before-mouse-event', click)
+      this.contents.off('before-input-event', key)
       await file?.close().catch(() => undefined)
       console.info('[WindowRecorder]', {
         id: s.id,

@@ -3,7 +3,7 @@ import { fsIpcEvents } from '../shared/ipc/fs'
 import { app, BrowserWindow, protocol, dialog } from 'electron'
 import { initializeBrowserAutomationMode } from './playwright/browser-automation-mode'
 import { DOCUMENT_SCHEME } from '../shared/ipc/remote'
-import { MEDIA_SCHEME } from './codexhost/codexhost-media'
+import { MEDIA_SCHEME, projectMedia } from './fs/media-streams'
 import { join } from 'path'
 import { createRequire } from 'node:module'
 import {
@@ -185,11 +185,11 @@ function startMainApplication(): void {
   }
 
   const startup = app.whenReady().then(async () => {
-    protocol.handle(
-      MEDIA_SCHEME,
-      (request) =>
-        runtime.codexHostRemoteProvider?.media.respond(request) ??
-        new Response(null, { status: 404 }),
+    protocol.handle(MEDIA_SCHEME, (request) =>
+      request.url.startsWith(MEDIA_SCHEME + '://video/')
+        ? projectMedia.respond(request)
+        : (runtime.codexHostRemoteProvider?.media.respond(request) ??
+          new Response(null, { status: 404 })),
     )
     if (check) await seedCheck(check)
     await bootstrapRuntime(runtime, windowOptions)

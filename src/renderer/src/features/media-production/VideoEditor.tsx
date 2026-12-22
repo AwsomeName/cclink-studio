@@ -1,3 +1,5 @@
+import { ScreenPreview, FrameControls, Evidence } from './VideoFraming'
+import type { VideoCue } from '@shared/media-production/video-creation'
 import { videoAspects } from '@shared/media-production/video-creation'
 import { useEffect, useState, useRef } from 'react'
 import type {
@@ -6,7 +8,14 @@ import type {
   MediaProjectScene,
 } from '@shared/media-production/media-project-types'
 import type { MediaRenderTask } from '@shared/media-production/media-render-types'
-import { chooseMaterial, citeFile, shortPath, useVideoRail, VideoTargets } from './video-navigation'
+import {
+  suggestRecordingCut,
+  chooseMaterial,
+  citeFile,
+  shortPath,
+  useVideoRail,
+  VideoTargets,
+} from './video-navigation'
 import { useUIStore } from '../../stores/ui-store'
 import './video-studio.css'
 
@@ -17,6 +26,7 @@ interface Props {
   dirty: boolean
   busy: boolean
   error: string | null
+  voiceover: () => Promise<void>
   save: () => Promise<boolean>
   update: (next: Partial<MediaProject>, commit?: boolean) => void
 }
@@ -25,12 +35,37 @@ const duration = (scenes: MediaProjectScene[]) =>
 const rounded = (seconds: number) => Math.round(seconds * 10) / 10
 const clipDefault = { start: 0, focus: 0.5, locked: false }
 
-function usePreview(asset?: MediaProjectAsset) {
+function usePreview(workspacePath: string, projectId: string, asset?: MediaProjectAsset) {
   const [result, setResult] = useState<{ path: string; url?: string; error?: string }>()
-  const path = asset?.path
+  const path = asset?.path,
+    assetId = asset?.id,
+    kind = asset?.kind
   useEffect(() => {
     if (!path) return
     let obsolete = false
+    if (kind === 'video' && assetId) {
+      let id: string | undefined
+      const release = () => {
+        if (id)
+          void window.cclinkStudio.mediaProjects.preview({ action: 'close', id }).catch(() => {})
+      }
+      void window.cclinkStudio.mediaProjects
+        .preview({ action: 'open', workspacePath, projectId, assetId })
+        .then((stream) => {
+          id = stream?.id
+          if (obsolete) return release()
+          setResult(
+            stream ? { path, url: stream.url } : { path, error: '无法打开视频，请重新关联素材' },
+          )
+        })
+        .catch(() => {
+          if (!obsolete) setResult({ path, error: '无法读取视频' })
+        })
+      return () => {
+        obsolete = true
+        release()
+      }
+    }
     void window.cclinkStudio.fs
       .renderFile(path)
       .then((file) => {
@@ -45,7 +80,7 @@ function usePreview(asset?: MediaProjectAsset) {
     return () => {
       obsolete = true
     }
-  }, [path])
+  }, [path, workspacePath, projectId, kind, assetId])
   return result?.path === path ? result : undefined
 }
 
@@ -57,6 +92,7 @@ export function VideoEditor({
   busy,
   error,
   save,
+  voiceover,
   update,
 }: Props) {
   const root = p.workspaceRef.path
@@ -68,6 +104,7 @@ export function VideoEditor({
   const [playhead, seek] = useState(0)
   const [playing, play] = useState(false)
   const [previewIndex, setPreviewIndex] = useState<number | null>(null)
+  const [safe, setSafe] = useState(false)
   const [showDirectory, setShowDirectory] = useState(false)
   const video = useRef<HTMLVideoElement>(null)
   const disabled = busy || pending
@@ -78,7 +115,23 @@ export function VideoEditor({
   const clip = scene.clip ?? clipDefault
   const asset = assets.find((a) => a.id === scene.assetId)
   const offline = asset && missing.includes(asset.id)
-  const view = usePreview(offline ? undefined : asset)
+  const view = usePreview(root, p.id, offline ? undefined : asset)
+  const cues: VideoCue[] = scene.clip?.cues ?? []
+  const review = (s: MediaProjectScene) => {
+    const start = s.clip?.start ?? 0
+    return (options.reviewTimes ?? []).filter(
+      (t) =>
+        t >= start &&
+        t < start + s.durationSeconds &&
+        s.assetId === assets.find((a) => a.path === p.source.path)?.id,
+    )
+  }
+  const caption = cues.filter((c) => c.at <= playhead).at(-1)?.text ?? scene.subtitle
+  const jump = (at: number) => {
+    play(false)
+    if (video.current) video.current.currentTime = at
+    seek(at)
+  }
   const before = duration(p.scenes.slice(0, index))
   const ratio = p.brief.aspectRatio
   const ratios = videoAspects(options.platforms)
@@ -91,15 +144,40 @@ export function VideoEditor({
   const remember = () =>
     [
       ...history,
-      { label: '版本 ' + p.revision + ' · ' + duration(p.scenes) + ' 秒', scenes: p.scenes },
+      {
+        label: '版本 ' + p.revision + ' · ' + duration(p.scenes) + ' 秒',
+        scenes: p.scenes,
+        settings: options,
+      },
     ].slice(-20)
-  const replaceShots = (scenes: MediaProjectScene[], selected: number) => {
+  const replaceShots = (
+    scenes: MediaProjectScene[],
+    selected: number,
+    restore?: typeof options,
+  ) => {
     play(false)
     setPreviewIndex(null)
     update({
       versions: remember(),
       scenes: scenes.map((s, order) => ({ ...s, order })),
-      video: { ...options, selectedScene: selected },
+      video: {
+        ...options,
+        ...(restore
+          ? {
+              summary: restore.summary,
+              frame: options.frame?.mask
+                ? {
+                    box: { left: 0, top: 0, right: 100, bottom: 100 },
+                    ...restore.frame,
+                    mask: options.frame.mask,
+                  }
+                : restore.frame,
+              coverAt: restore.coverAt,
+              reviewTimes: restore.reviewTimes,
+            }
+          : {}),
+        selectedScene: selected,
+      },
     })
   }
   const material = async (old?: MediaProjectAsset) => {
@@ -151,6 +229,20 @@ export function VideoEditor({
   const exportPackage = async () => {
     setPending(true)
     try {
+      const unchecked = p.scenes
+        .flatMap((s) => s.clip?.cues ?? [])
+        .filter((c) => !c.checked && /\d/.test(c.text))
+      if (
+        options.summary &&
+        !window.confirm(
+          (p.scenes.some((s) => review(s).length)
+            ? '时间线上标有画面突变，请核对是否包含切屏或弹窗。'
+            : '') +
+            (unchecked.length ? unchecked.length + ' 条数字字幕待核对。' : '') +
+            '请检查对话、弹窗与输入区有无隐私，确认导出到本地？',
+        )
+      )
+        return
       const stamp = Date.now()
       for (const aspectRatio of ratios) {
         const path =
@@ -179,6 +271,24 @@ export function VideoEditor({
       setPending(false)
     }
   }
+  useEffect(() => {
+    if (!playing || !video.current) return
+    const v = video.current
+    let id = 0
+    const step = () => {
+      if (!v.paused) {
+        seek(v.currentTime)
+        if (v.currentTime >= clip.start + scene.durationSeconds) {
+          v.pause()
+          next()
+          return
+        }
+      }
+      id = v.requestVideoFrameCallback(step)
+    }
+    id = v.requestVideoFrameCallback(step)
+    return () => v.cancelVideoFrameCallback(id)
+  }, [playing, index, clip.start, scene.durationSeconds, view?.url])
   const next = () => {
     if (index + 1 < p.scenes.length) setPreviewIndex(index + 1)
     else {
@@ -215,16 +325,22 @@ export function VideoEditor({
   const cursor = Math.max(0, Math.min(scene.durationSeconds, rounded(playhead - clip.start)))
   const split = () => {
     const rest = rounded(scene.durationSeconds - cursor)
+    const cut = rounded(clip.start + cursor)
     if (cursor < 0.1 || rest < 0.1) return
     replaceShots(
       [
         ...p.scenes.slice(0, index),
-        { ...scene, durationSeconds: cursor },
+        {
+          ...scene,
+          durationSeconds: cursor,
+          clip: { ...clip, cues: cues.filter((c) => c.at < cut) },
+        },
         {
           ...scene,
           id: crypto.randomUUID(),
           durationSeconds: rest,
-          clip: { ...clip, start: rounded(playhead) },
+          subtitle: cues.filter((c) => c.at < cut).at(-1)?.text ?? scene.subtitle,
+          clip: { ...clip, start: cut, cues: cues.filter((c) => c.at >= cut) },
         },
         ...p.scenes.slice(index + 1),
       ],
@@ -266,6 +382,7 @@ export function VideoEditor({
                 [...p.scenes, ...history.flatMap((v) => v.scenes)].some(
                   (s) => s.assetId === a.id,
                 ) ||
+                p.renderSettings?.narrationAssetId === a.id ||
                 p.renderSettings?.musicAssetId === a.id ||
                 a.path === p.source.path
               const absent = missing.includes(a.id)
@@ -319,7 +436,7 @@ export function VideoEditor({
                 key={i}
                 className="video-version"
                 disabled={dirty}
-                onClick={() => replaceShots(v.scenes, 0)}
+                onClick={() => replaceShots(v.scenes, 0, v.settings)}
               >
                 {v.label} ↶
               </button>
@@ -358,6 +475,19 @@ export function VideoEditor({
           <strong>{p.title}</strong> <small>{duration(p.scenes)} 秒</small>
         </div>
         <div>
+          {options.kind === 'footage' && (
+            <button
+              disabled={disabled || dirty || !!missing.length}
+              onClick={() => void suggestRecordingCut(root, directory, !!options.summary)}
+            >
+              {options.summary ? '让 Agent 缩短' : '让 Agent 粗剪'}
+            </button>
+          )}
+          {options.kind === 'outline' && (
+            <button disabled={disabled || dirty} onClick={() => void voiceover()}>
+              {p.renderSettings?.narrationAssetId ? '重新配音' : '本地配音'}
+            </button>
+          )}
           {options.kind === 'outline' && (
             <button
               disabled={disabled}
@@ -406,6 +536,11 @@ export function VideoEditor({
                   {r === '16:9' ? '横屏' : '竖屏'} {r}
                 </button>
               ))}
+              {ratio === '9:16' && (
+                <button aria-pressed={safe} onClick={() => setSafe(!safe)}>
+                  安全区
+                </button>
+              )}
               <button
                 disabled={!view?.url}
                 onClick={() =>
@@ -435,6 +570,7 @@ export function VideoEditor({
                         ) : (
                           <video
                             ref={video}
+                            className={options.frame ? 'video-source' : ''}
                             src={view.url}
                             playsInline
                             style={{ objectPosition: clip.focus * 100 + '% center' }}
@@ -452,7 +588,27 @@ export function VideoEditor({
                             onError={() => info('视频解码失败，请检查原文件或转码为 MP4')}
                           />
                         )}
-                        {scene.subtitle && <span>{scene.subtitle}</span>}
+                        {options.frame && asset.kind === 'video' && (
+                          <ScreenPreview
+                            video={video}
+                            frame={options.frame}
+                            portrait={ratio === '9:16'}
+                            safe={safe}
+                          />
+                        )}
+                        {caption && (
+                          <span
+                            className={
+                              options.frame
+                                ? ratio === '9:16' && options.frame.split
+                                  ? 'middle'
+                                  : 'lower'
+                                : ''
+                            }
+                          >
+                            {caption}
+                          </span>
+                        )}
                       </div>
                     )))}
             </div>
@@ -491,12 +647,42 @@ export function VideoEditor({
               </button>
             </div>
           )}
+          {options.kind === 'footage' && (
+            <FrameControls
+              frame={options.frame}
+              set={(frame) => update({ video: { ...options, frame } }, false)}
+            />
+          )}
+          {options.summary && (
+            <details className="video-settings">
+              <summary>Agent 剪辑说明与删减记录</summary>
+              <p>{options.summary}</p>
+              {p.scenes.map((s, i) => {
+                const prev = p.scenes[i - 1],
+                  end = prev ? (prev.clip?.start ?? 0) + prev.durationSeconds : 0
+                const start = s.clip?.start ?? 0
+                return (
+                  <p key={s.id}>
+                    {start - end > 0.05 && (
+                      <small>
+                        略去 {rounded(end)}–{start} 秒 ·{' '}
+                      </small>
+                    )}
+                    {start}–{rounded(start + s.durationSeconds)} 秒 · {s.clip?.reason}
+                  </p>
+                )
+              })}
+            </details>
+          )}
           <div className="video-timeline">
             {p.scenes.map((s, i) => (
               <button key={s.id} aria-pressed={i === index} onClick={() => pickScene(i)}>
+                {review(s).length > 0 && <span title="画面突变，检查弹窗或切屏">⚠ </span>}
                 {s.clip?.locked ? '🔒 ' : ''}
                 {i + 1} · {s.durationSeconds}s
-                <small>{s.subtitle || s.visualDescription || '片段'}</small>
+                <small>
+                  {s.clip?.cues?.[0]?.text || s.subtitle || s.visualDescription || '片段'}
+                </small>
               </button>
             ))}
           </div>
@@ -520,6 +706,51 @@ export function VideoEditor({
               移除片段
             </button>
           </div>
+          {review(scene).length > 0 && (
+            <div className="video-controls">
+              检查切屏或弹窗
+              {review(scene).map((t) => (
+                <button key={t} onClick={() => jump(t)}>
+                  原片 {t}s
+                </button>
+              ))}
+            </div>
+          )}
+          {scene.clip?.reason && <p>{scene.clip.reason}</p>}
+          <Evidence
+            cues={cues}
+            locked={clip.locked}
+            seek={jump}
+            change={(next) => editScene({ clip: { ...clip, cues: next } })}
+          />
+          {options.kind === 'footage' && (
+            <button
+              disabled={
+                clip.locked ||
+                cues.length >= 30 ||
+                cursor >= scene.durationSeconds ||
+                cues.some((c) => c.at === rounded(playhead))
+              }
+              onClick={() =>
+                editScene({
+                  clip: {
+                    ...clip,
+                    cues: [
+                      ...cues,
+                      {
+                        at: rounded(playhead),
+                        text: '新字幕',
+                        region: '画面' as const,
+                        checked: false,
+                      },
+                    ].sort((a, b) => a.at - b.at),
+                  },
+                })
+              }
+            >
+              在此处加字幕
+            </button>
+          )}
           <fieldset className="video-fields" disabled={clip.locked}>
             <label>
               画面
@@ -530,7 +761,7 @@ export function VideoEditor({
                     {
                       assetId: e.target.value || null,
                       materialKind: e.target.value ? 'workspace' : 'unassigned',
-                      clip: { ...clip, start: 0 },
+                      clip: { ...clip, start: 0, cues: [] },
                     },
                     true,
                   )
@@ -569,17 +800,19 @@ export function VideoEditor({
                 onChange={(e) => editScene({ durationSeconds: Number(e.target.value) })}
               />
             </label>
-            <label>
-              取景位置
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
-                value={clip.focus}
-                onChange={(e) => editScene({ clip: { ...clip, focus: Number(e.target.value) } })}
-              />
-            </label>
+            {!options.frame && (
+              <label>
+                取景位置
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={clip.focus}
+                  onChange={(e) => editScene({ clip: { ...clip, focus: Number(e.target.value) } })}
+                />
+              </label>
+            )}
             {options.kind === 'outline' && (
               <label className="wide">
                 口播
@@ -591,7 +824,7 @@ export function VideoEditor({
               </label>
             )}
             <label className="wide">
-              字幕
+              {cues.length ? '片段开头字幕（首条证据字幕前）' : '字幕'}
               <input
                 placeholder="输入这一段的字幕"
                 value={scene.subtitle}
@@ -603,14 +836,19 @@ export function VideoEditor({
             <label>
               配乐{' '}
               <select
-                value={p.renderSettings?.musicAssetId ?? ''}
+                value={options.ambient ? 'ambient' : (p.renderSettings?.musicAssetId ?? '')}
                 onChange={(e) =>
                   update({
-                    renderSettings: { ...p.renderSettings!, musicAssetId: e.target.value || null },
+                    video: { ...options, ambient: e.target.value === 'ambient' },
+                    renderSettings: {
+                      ...p.renderSettings!,
+                      musicAssetId: e.target.value === 'ambient' ? null : e.target.value || null,
+                    },
                   })
                 }
               >
                 <option value="">无</option>
+                <option value="ambient">轻拨弦 · 本地合成</option>
                 {assets
                   .filter((a) => a.kind === 'audio')
                   .map((a) => (

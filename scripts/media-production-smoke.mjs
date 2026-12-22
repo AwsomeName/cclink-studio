@@ -102,8 +102,6 @@ try {
     useUIStore.getState().setAgentPanelMode('hidden')
   })
   await page.setViewportSize({ width: 1680, height: 1050 })
-  const newStages = page.getByRole('navigation', { name: '视频制作阶段' })
-  assert((await newStages.getByRole('button').count()) === 4, 'new four-page navigation missing')
   await page.getByLabel('第 1 段口播', { exact: true }).fill('如果有一天，还能与未来的自己对话呢？')
   await page.getByRole('button', { name: '添加段落' }).click()
   await page
@@ -192,16 +190,10 @@ try {
     useUIStore.getState().showPanel('video-creation')
   })
   await page.screenshot({ path: join(runDir, 'video-creation-01-script.png') })
-  for (const [index, label] of ['分镜与素材', '声音与节奏', '预览与导出'].entries()) {
-    await newStages.getByRole('button', { name: new RegExp(label) }).click()
-    const skeleton = page.getByRole('region', { name: `${label}页面骨架` })
-    assert(await skeleton.isVisible(), `missing skeleton: ${label}`)
-    const buttons = skeleton.getByRole('button')
-    for (let i = 0; i < (await buttons.count()); i++)
-      assert(await buttons.nth(i).isDisabled(), 'skeleton business action must be disabled')
-    await page.screenshot({ path: join(runDir, `video-creation-0${index + 2}.png`) })
-  }
-  await newStages.getByRole('button', { name: /稿件与口播/ }).click()
+  assert(
+    await page.getByRole('button', { name: /进入剪辑工作台/ }).isEnabled(),
+    '确认口播后无法进入剪辑',
+  )
   await page.setViewportSize({ width: 960, height: 900 })
   assert(
     !(await page
@@ -355,7 +347,7 @@ try {
     .evaluate((el) => el.scrollWidth > el.clientWidth + 2)
   assert(!overflow, 'workflow overflows its pane')
   console.log(
-    `Media workflow smoke passed: independent narration edit/reorder/delete/confirm/reopen, persisted candidate fixture adoption/staleness, 3 disabled skeleton pages, responsive screenshots, and legacy media regression. No live model call. Screenshots: ${runDir}`,
+    `Media workflow smoke passed: independent narration edit/reorder/delete/confirm/reopen, persisted candidate fixture adoption/staleness, unified editor entry, responsive screenshots, and legacy media regression. No live model call. Screenshots: ${runDir}`,
   )
 } catch (error) {
   const failedPage = browser?.page

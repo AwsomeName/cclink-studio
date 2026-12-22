@@ -30,6 +30,7 @@ export const CCLINK_STUDIO_EXCLUDE_RULES = [
   '/提醒/本机/',
   // Only Studio's output names. Existing tracked clips and unrelated assets stay untouched.
   '/录屏/????-??-??_??-??-??*.mp4',
+  '/录屏/????-??-??_??-??-??*.studio-rec.jsonl',
   '/录屏/.studio-recording-*.part',
   // Project journal (docs/features/project-journal.md): one Markdown file per day.
   '!/.cclink-studio/shared/journal/',

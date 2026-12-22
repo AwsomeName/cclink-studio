@@ -14,7 +14,7 @@ export interface MediaProjectBrand {
 export interface MediaProjectScene {
   id: string
   order: number
-  clip?: { start: number; locked: boolean; focus: number }
+  clip?: import('zod').infer<typeof import('./video-creation').clipSchema>
   durationSeconds: number
   narration: string
   subtitle: string
@@ -68,7 +68,7 @@ export interface MediaProject {
     brand: MediaProjectBrand
   }
   video?: VideoSettings
-  versions?: { label: string; scenes: MediaProjectScene[] }[]
+  versions?: { label: string; scenes: MediaProjectScene[]; settings?: VideoSettings }[]
   scenes: MediaProjectScene[]
   narration?: NarrationScript
   assets?: MediaProjectAsset[]
@@ -280,6 +280,12 @@ export type MediaSearchResult =
     }
 
 export interface MediaProjectsApiContract {
+  voiceover: (
+    input: import('./video-creation').VideoVoiceInput,
+  ) => Promise<MediaProjectOperationResult>
+  preview: (
+    input: import('./video-creation').PreviewInput,
+  ) => Promise<import('./video-creation').PreviewResult>
   generateNarration: (input: GenerateNarrationInput) => Promise<MediaProjectOperationResult>
   list: (workspacePath: string) => Promise<MediaProjectListResult>
   get: (workspacePath: string, projectId: string) => Promise<MediaProjectOperationResult>

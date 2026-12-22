@@ -233,7 +233,7 @@ export function parseMediaProject(value: unknown): MediaProject {
   const history = Array.isArray(versions)
     ? versions.map((raw) => {
         const version = requireRecord(raw, '剪辑版本无效')
-        assertAllowedKeys(version, ['label', 'scenes'], '剪辑版本包含未知字段')
+        assertAllowedKeys(version, ['label', 'scenes', 'settings'], '剪辑版本包含未知字段')
         if (!Array.isArray(version.scenes) || !version.scenes.length || version.scenes.length > 100)
           throw new Error('版本镜头数量无效')
         const scenes = version.scenes.map(parseScene)
@@ -242,10 +242,26 @@ export function parseMediaProject(value: unknown): MediaProject {
           new Set(scenes.map((s) => s.id)).size !== scenes.length
         )
           throw new Error('版本镜头引用无效')
-        return { label: requireString(version.label, '版本名称无效', 300), scenes }
+        return {
+          label: requireString(version.label, '版本名称无效', 300),
+          scenes,
+          ...(version.settings ? { settings: videoSettingsSchema.parse(version.settings) } : {}),
+        }
       })
     : undefined
   const scenes = input.scenes.map(parseScene)
+  for (const scene of scenes) {
+    const clip = scene.clip
+    if (
+      clip?.cues?.some(
+        (cue, i, all) =>
+          cue.at < clip.start ||
+          cue.at >= clip.start + scene.durationSeconds ||
+          (i > 0 && cue.at <= all[i - 1].at),
+      )
+    )
+      throw Error('字幕证据时刻须在片段内且按时间递增，请调整字幕或剪辑范围')
+  }
   const sceneIds = new Set(scenes.map((scene) => scene.id))
   if (sceneIds.size !== scenes.length) throw new Error('工程场景 ID 重复')
   scenes.forEach((scene, index) => {

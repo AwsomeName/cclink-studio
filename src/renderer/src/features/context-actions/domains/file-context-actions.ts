@@ -295,6 +295,26 @@ export function createFileContextCommands(): Command[] {
       },
     },
     {
+      id: 'fileTree.editRecording',
+      label: '剪成演示视频',
+      contextOnly: true,
+      category: '文件',
+      visible: (context) => {
+        const target = fileTarget(context)
+        return !!(
+          target?.fileType === 'file' &&
+          target.workspaceKey &&
+          /\.(mp4|mov|m4v|webm)$/i.test(target.path) &&
+          useFsStore.getState().workspacePath === target.workspaceKey
+        )
+      },
+      action: async (context) => {
+        const t = requireFileTarget(context)
+        if (t.workspaceKey && useFsStore.getState().workspacePath === t.workspaceKey)
+          await openVideo(t.workspaceKey, undefined, t.path)
+      },
+    },
+    {
       id: 'fileTree.openVideoProject',
       label: '打开视频工程',
       contextOnly: true,
@@ -766,6 +786,14 @@ export const fileMenuContributions: MenuContribution[] = [
     order: 20,
     commandId: 'fileTree.openHtmlAsText',
     icon: '</>',
+  },
+  {
+    id: 'file.edit-recording',
+    targetKinds: ['file'],
+    group: '30-edit',
+    order: 3,
+    commandId: 'fileTree.editRecording',
+    icon: '🎬',
   },
   {
     id: 'file.open-video-project',

@@ -1,3 +1,4 @@
+import { openVideo } from '../../features/media-production/video-navigation'
 import { createPortal } from 'react-dom'
 import { useRecordingSlot } from './recording-slot'
 import { useEffect, useRef, useState } from 'react'
@@ -255,6 +256,24 @@ export function RecordingStatusItem({
               )}
               {'message' in snapshot && snapshot.message && <p role="alert">{snapshot.message}</p>}
               {locationError && <p role="alert">{locationError}</p>}
+              {snapshot.phase === 'saved' &&
+                snapshot.fileName &&
+                snapshot.workspacePath === workspacePath && (
+                  <button
+                    className="recording-primary"
+                    onClick={() => {
+                      slot?.revealWorkbench()
+                      setPanel(null)
+                      void openVideo(
+                        snapshot.workspacePath,
+                        undefined,
+                        snapshot.workspacePath + '/录屏/' + snapshot.fileName,
+                      )
+                    }}
+                  >
+                    剪成演示视频
+                  </button>
+                )}
               <div className="recording-heading">
                 {snapshot.phase === 'saved' && (
                   <button

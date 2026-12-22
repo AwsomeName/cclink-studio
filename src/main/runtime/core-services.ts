@@ -1291,6 +1291,10 @@ export async function bootstrapMainProcessServices(
         return ''
       }
     }),
+    async () => {
+      if (!runtime.videoVoiceFactory) throw Error('请在组件管理中安装 Kokoro 本地朗读')
+      return runtime.videoVoiceFactory()
+    },
   )
   console.log('[CCLink Studio] 宣发视频工程 IPC 已注册')
 

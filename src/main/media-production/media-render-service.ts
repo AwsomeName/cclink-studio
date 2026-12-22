@@ -1,3 +1,5 @@
+import { frameRegions, type VideoFrame } from '../../shared/media-production/video-creation'
+import { cropFilter } from './recording-analysis'
 import { videoAspects } from '../../shared/media-production/video-creation'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
@@ -228,6 +230,7 @@ export class MediaRenderService {
         project.renderSettings?.transition ?? 'cut',
         asset.kind === 'image',
         scene.clip?.focus,
+        project.video?.frame,
       )
       const args =
         asset.kind === 'image'
@@ -294,7 +297,13 @@ export class MediaRenderService {
     )
     await this.dependencies.run(
       executable,
-      buildCompositeArgs(project, concatenated, companion.subtitle, temporaryOutput),
+      buildCompositeArgs(
+        project,
+        concatenated,
+        companion.subtitle,
+        temporaryOutput,
+        dimensions.width < dimensions.height,
+      ),
     )
     currentTask = await this.setProgress(currentTask, 'exporting', 96)
     if (project.video) {
@@ -332,7 +341,28 @@ export class MediaRenderService {
         [
           '# ' + project.title,
           '',
-          ...project.scenes.map((s) => s.subtitle || s.narration).filter(Boolean),
+          ...project.video.platforms.flatMap((platform) => {
+            const label = {
+              bilibili: 'B 站',
+              douyin: '抖音',
+              'wechat-video': '视频号',
+              web: '官网',
+              xiaohongshu: '小红书',
+            }[platform]
+            const lines = project.scenes
+              .flatMap((s) => [
+                s.subtitle || s.narration,
+                ...(s.clip?.cues ?? []).map((c) => c.text),
+              ])
+              .filter(Boolean)
+            const selected =
+              platform === 'douyin'
+                ? lines.slice(0, 2)
+                : platform === 'wechat-video'
+                  ? [lines[0], lines.at(-1)]
+                  : lines
+            return ['## ' + label, project.title, ...new Set(selected.filter(Boolean)), '']
+          }),
         ].join('\n'),
         'utf-8',
       )
@@ -527,7 +557,43 @@ function buildSceneFilter(
   transition: 'cut' | 'fade',
   animateImage: boolean,
   focus = 0.5,
+  frame?: VideoFrame,
 ): string {
+  if (frame) {
+    const parts = frameRegions(frame, width < height)
+    const m = frame.mask
+    const mask = m
+      ? 'drawbox=x=iw*' +
+        m.left / 100 +
+        ':y=ih*' +
+        m.top / 100 +
+        ':w=iw*' +
+        (m.right - m.left) / 100 +
+        ':h=ih*' +
+        (m.bottom - m.top) / 100 +
+        ':color=black:t=fill,'
+      : ''
+    const pad = (part: VideoFrame['box'], h: number) =>
+      cropFilter(part) +
+      ',scale=' +
+      width +
+      ':' +
+      h +
+      ':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,setsar=1,pad=' +
+      width +
+      ':' +
+      h +
+      ':(ow-iw)/2:(oh-ih)/2:black'
+    const layout =
+      parts.length === 2
+        ? 'split=2[a][b];[a]' +
+          pad(parts[0], 880) +
+          ',pad=1080:1040:0:0:black[upper];[b]' +
+          pad(parts[1], 880) +
+          '[lower];[upper][lower]vstack=inputs=2'
+        : pad(parts[0], height - 128) + ',pad=' + width + ':' + height + ':0:0:black'
+    return mask + layout + ',fps=30,setsar=1,format=yuv420p'
+  }
   const normalized = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}:(iw-ow)*${focus}:(ih-oh)/2`
   const motion = animateImage
     ? `zoompan=z='min(zoom+0.0005,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${Math.ceil(durationSeconds * 30)}:s=${width}x${height}:fps=30`
@@ -543,6 +609,7 @@ function buildCompositeArgs(
   inputPath: string,
   subtitlePath: string,
   outputPath: string,
+  portrait = false,
 ): string[] {
   const assets = new Map((project.assets ?? []).map((asset) => [asset.id, asset]))
   const logo = project.renderSettings?.logoAssetId
@@ -568,13 +635,41 @@ function buildCompositeArgs(
     musicInput = nextInput++
     args.push('-stream_loop', '-1', '-i', music.path)
   }
+  if (!music && project.video?.ambient) {
+    musicInput = nextInput++
+    // Original four-bar plucked chord cycle.
+    const notes = [
+      220, 329.63, 440, 554.37, 174.61, 261.63, 349.23, 440, 196, 293.66, 392, 493.88, 164.81,
+      246.94, 329.63, 392,
+    ]
+    const tone = notes
+      .map((f, i) => 'eq(mod(floor(t/0.625),16),' + i + ')*sin(2*PI*' + f + '*t)')
+      .join('+')
+    args.push(
+      '-f',
+      'lavfi',
+      '-i',
+      "aevalsrc='(" +
+        tone +
+        ")*exp(-4*mod(t,0.625))*min(1,mod(t,0.625)*80)*0.6+0.1*sin(2*PI*110*t)':s=48000:d=" +
+        totalDuration,
+    )
+  }
   if (narration) {
     narrationInput = nextInput
     args.push('-i', narration.path)
   }
+  const placement = project.video?.frame
+    ? portrait && project.video.frame.split
+      ? 'Alignment=10,FontSize=8,MarginV=0'
+      : portrait
+        ? 'Alignment=2,FontSize=8,MarginV=4'
+        : 'Alignment=2,FontSize=14,MarginV=7'
+    : 'FontSize=22,MarginV=48'
   const filters = [
-    project.scenes.some((scene) => scene.subtitle.trim()) || project.brief.brand.callToAction.trim()
-      ? `[0:v]subtitles='${escapeFilterPath(subtitlePath)}':force_style='FontName=Arial,FontSize=22,Outline=2,Shadow=0,MarginV=48'[captioned]`
+    project.scenes.some((scene) => scene.subtitle.trim() || scene.clip?.cues?.length) ||
+    project.brief.brand.callToAction.trim()
+      ? `[0:v]subtitles='${escapeFilterPath(subtitlePath)}':force_style='FontName=${process.platform === 'darwin' ? 'PingFang SC' : process.platform === 'win32' ? 'Microsoft YaHei' : 'sans-serif'},${placement},Outline=1,Shadow=0'[captioned]`
       : '[0:v]null[captioned]',
   ]
   let videoOutput = 'captioned'
@@ -626,17 +721,33 @@ function buildCompositeArgs(
   return args
 }
 
-function createSrt(project: MediaProject): string {
-  let currentSeconds = 0
-  const cues = project.scenes.map((scene, index) => {
-    const start = formatSrtTime(currentSeconds)
-    currentSeconds += scene.durationSeconds
-    const end = formatSrtTime(currentSeconds)
-    const cta = index === project.scenes.length - 1 ? project.brief.brand.callToAction.trim() : ''
-    const text = [scene.subtitle.trim(), cta].filter(Boolean).join('\n') || ' '
-    return `${index + 1}\n${start} --> ${end}\n${text}\n`
-  })
-  return `${cues.join('\n')}\n`
+export function createSrt(project: MediaProject): string {
+  let position = 0
+  const cues: string[] = []
+  for (const [i, s] of project.scenes.entries()) {
+    const start = s.clip?.start ?? 0
+    const events = [{ at: start, text: s.subtitle }, ...(s.clip?.cues ?? [])]
+    for (const [j, c] of events.entries()) {
+      const end = events[j + 1]?.at ?? start + s.durationSeconds
+      if (end <= c.at) continue
+      const cta = i === project.scenes.length - 1 ? project.brief.brand.callToAction.trim() : ''
+      const text = [c.text.trim(), cta].filter(Boolean).join('\n')
+      if (text)
+        cues.push(
+          cues.length +
+            1 +
+            '\n' +
+            formatSrtTime(position + c.at - start) +
+            ' --> ' +
+            formatSrtTime(position + end - start) +
+            '\n' +
+            text +
+            '\n',
+        )
+    }
+    position += s.durationSeconds
+  }
+  return cues.join('\n') + '\n'
 }
 
 function createSources(project: MediaProject): string {
