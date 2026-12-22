@@ -151,3 +151,5 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0082 工作台浏览整个本机磁盘](0082-local-disk-browsing.md) 已接受。可信主窗口整盘只读浏览，macOS 权限与项目外保存由用户决定，排除 Studio 自身数据。
 
 - [0083 项目能力共用侧栏入口与布局偏好](0083-workspace-capabilities.md) proposed。仅提议统一入口和编排，不改变任务文件与执行权限。
+
+- [0084 新建 CodexHost 会话按轮使用本机网页](0084-codexhost-web-tab.md) proposed。先验证两个隔离端之间的请求归属、撤销和结果回传。

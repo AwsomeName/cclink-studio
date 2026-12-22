@@ -1,0 +1,1249 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>远程 Agent 使用本机网页 · Studio 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #121519;
+      color: #dfe4eb;
+      font:
+        14px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      --blue: #67bcff;
+      --line: #353b43;
+      --dim: #a2abb7;
+      --mint: #6cdcc0;
+    }
+    button,
+    select,
+    textarea {
+      font: inherit;
+      color: inherit;
+    }
+    button,
+    select {
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+      background: transparent;
+      padding: 6px 10px;
+      white-space: nowrap;
+    }
+    button:hover {
+      background: #ffffff12;
+    }
+    button:focus-visible,
+    textarea:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--blue);
+    }
+    button:disabled {
+      opacity: 0.48;
+      cursor: default;
+    }
+    b,
+    strong {
+      font-weight: 600;
+    }
+    small,
+    .small {
+      font-size: 12px;
+      color: var(--dim);
+    }
+    svg {
+      width: 16px;
+      height: 16px;
+      vertical-align: -3px;
+      flex: none;
+    }
+    svg + span {
+      margin-left: 6px;
+    }
+    .row,
+    header,
+    nav,
+    footer,
+    .bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .push {
+      margin-left: auto;
+    }
+    .blue {
+      color: var(--blue);
+    }
+    .green {
+      color: var(--mint);
+    }
+    .amber {
+      color: #ffcb79;
+    }
+    .dim {
+      color: var(--dim);
+    }
+    .solid {
+      background: #1678d2;
+      color: white;
+      font-weight: 550;
+      padding: 7px 14px;
+    }
+    .solid:hover {
+      background: #2289e5;
+    }
+    .outline,
+    select {
+      border: 1px solid #515964;
+      background: #262b31;
+    }
+    .wrap {
+      flex-wrap: wrap;
+    }
+    #app {
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      padding: 10px 18px;
+      background: #101418;
+      border-bottom: 1px solid var(--line);
+      flex-wrap: wrap;
+    }
+    header b {
+      font-size: 15px;
+    }
+    header small {
+      margin-right: auto;
+    }
+    header .badge {
+      color: #9fcaff;
+      background: #20364d;
+      font-size: 11px;
+      padding: 3px 7px;
+      border-radius: 4px;
+    }
+    select {
+      font-size: 13px;
+      padding: 5px 8px;
+    }
+    nav {
+      background: #202328;
+      border-bottom: 1px solid #101115;
+      height: 43px;
+      padding: 0 16px;
+      font-size: 13px;
+    }
+    nav b {
+      background: #30363e;
+      border-bottom: 2px solid #369ef9;
+      padding: 7px 13px;
+    }
+    nav .dim {
+      padding: 0 10px;
+    }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1.43fr) minmax(415px, 1fr);
+      min-height: 640px;
+    }
+    article,
+    aside {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    article {
+      border-right: 1px solid #090b0e;
+    }
+    .tabs {
+      background: #26292e;
+      padding-left: 9px;
+      gap: 0;
+    }
+    .tabs button {
+      color: #adb4be;
+      font-size: 13px;
+      padding: 10px 15px;
+      border-radius: 0;
+      border-top: 2px solid transparent;
+    }
+    .tabs .selected {
+      background: #1b1e22;
+      border-color: #459fff;
+      color: white;
+    }
+    .tabs .x {
+      padding: 10px 9px;
+      margin-left: auto;
+    }
+    .url {
+      background: #1b1e22;
+      padding: 8px 12px;
+      color: #afb7bf;
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+    .address {
+      background: #2a2e33;
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      padding: 5px 10px;
+      border-radius: 6px;
+      min-width: 135px;
+    }
+    .task {
+      font-size: 12px;
+      gap: 2px;
+      background: #143d39;
+      color: #82e5cc;
+      border-radius: 5px;
+      padding-left: 9px;
+    }
+    .task.hold {
+      background: #483822;
+      color: #ffcc80;
+    }
+    .task button {
+      padding: 5px 7px;
+    }
+    .cloud {
+      background: #f3f5f8;
+      color: #1d2733;
+      flex: 1;
+      font-size: 13px;
+    }
+    .cloudtop {
+      padding: 0 18px;
+      height: 47px;
+      background: #191c21;
+      color: white;
+      font-size: 13px;
+    }
+    .cloudtop b {
+      font-size: 17px;
+    }
+    .cloudtop svg {
+      color: #45aaff;
+      width: 24px;
+      height: 24px;
+      vertical-align: -6px;
+    }
+    .cloudtop span:last-child {
+      color: #bdc5ce;
+      font-size: 12px;
+    }
+    .cloudbody {
+      display: grid;
+      grid-template-columns: 135px minmax(0, 1fr);
+      min-height: calc(100% - 47px);
+    }
+    .side {
+      background: #25292f;
+      color: #c6cbd2;
+      padding: 20px 9px;
+    }
+    .side strong {
+      color: white;
+      font-size: 15px;
+      display: block;
+      margin: 0 6px 22px;
+    }
+    .side p {
+      padding-left: 11px;
+      font-size: 12px;
+      color: #939fad;
+      margin: 20px 0 6px;
+    }
+    .side span {
+      display: block;
+      padding: 8px 12px;
+    }
+    .side .here {
+      color: white;
+      background: #343f58;
+      border-left: 2px solid #408fff;
+    }
+    .side .target {
+      box-shadow: inset 0 0 0 2px #4dacf7;
+      background: #30435d;
+      color: #fff;
+    }
+    .work {
+      min-width: 0;
+      padding: 0 17px 20px;
+    }
+    .work h2 {
+      font-size: 18px;
+      margin: 20px 0 16px;
+    }
+    .work h2 span {
+      font-size: 12px;
+      color: #555e6b;
+      font-weight: 400;
+      margin-left: 16px;
+    }
+    .sheet {
+      padding: 17px 18px;
+      background: white;
+      box-shadow: 0 1px 4px #15295217;
+      margin-bottom: 14px;
+    }
+    .sheet strong {
+      display: block;
+      font-size: 14px;
+      margin-bottom: 14px;
+    }
+    .sheet small {
+      color: #6b7481;
+    }
+    .facts {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    .facts div {
+      display: grid;
+      gap: 3px;
+    }
+    .state {
+      color: #00896b;
+    }
+    .facts b {
+      font-size: 14px;
+    }
+    .sheet .metric {
+      font-size: 23px;
+    }
+    .chart {
+      display: block;
+      width: 100%;
+      height: 104px;
+      margin: 16px 0 4px;
+    }
+    .chartlabels {
+      justify-content: space-between;
+      color: #929ca8;
+      font-size: 11px;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      text-align: left;
+      font-size: 12px;
+    }
+    td,
+    th {
+      padding: 11px 6px;
+      border-bottom: 1px solid #ecedf1;
+    }
+    th {
+      background: #f6f8fb;
+      color: #617086;
+    }
+    td:first-child {
+      color: #126bd5;
+    }
+    .localnote {
+      color: #747f8c;
+      text-align: right;
+      font-size: 12px;
+    }
+    .sheet button {
+      border: 1px solid #aacaf1;
+      color: #136fcb;
+      margin-top: 20px;
+    }
+    aside {
+      background: #1a1d21;
+      border-left: 1px solid var(--line);
+    }
+    .head {
+      padding: 10px 16px;
+      min-height: 42px;
+      border-bottom: 1px solid #2a3036;
+      background: #171a1e;
+    }
+    .head b {
+      border-left: 3px solid #57aaff;
+      padding-left: 10px;
+    }
+    .chat {
+      flex: 1;
+      padding: 20px 20px 12px;
+    }
+    .user {
+      margin-left: auto;
+      width: fit-content;
+      max-width: 91%;
+      padding: 11px 15px;
+      background: #303840;
+      border-radius: 10px 10px 3px 10px;
+    }
+    .speaker {
+      margin: 20px 0 9px;
+      font-size: 12px;
+      color: #b2c3d3;
+    }
+    .chat p {
+      margin: 7px 0 13px;
+      line-height: 1.75;
+    }
+    .log {
+      font-size: 13px;
+      padding: 11px 13px;
+      border: 1px solid #3b444e;
+      background: #21262c;
+      border-radius: 8px;
+      margin-top: 12px;
+    }
+    .log .entry {
+      padding: 6px 0;
+      gap: 9px;
+      align-items: baseline;
+    }
+    .entry span:last-child {
+      flex: 1;
+    }
+    .log .row:first-child {
+      padding-bottom: 5px;
+    }
+    .warn {
+      border-color: #705b36;
+      background: #302a21;
+    }
+    .log .buttons {
+      margin-top: 11px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .compose {
+      margin: auto 13px 13px;
+      position: relative;
+    }
+    .input,
+    .picker {
+      border-radius: 10px;
+      border: 1px solid #47505b;
+      background: #23272c;
+    }
+    .input {
+      overflow: hidden;
+    }
+    .input:focus-within {
+      border-color: #579cdb;
+    }
+    .inputtop {
+      padding: 5px 8px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+    }
+    .chip {
+      background: #193b55;
+      color: #a3d8ff;
+      padding: 5px 9px;
+    }
+    .input textarea {
+      width: 100%;
+      background: transparent;
+      resize: none;
+      border: 0;
+      outline: none;
+      padding: 13px 14px;
+      min-height: 68px;
+      display: block;
+    }
+    .tools {
+      padding: 7px 11px;
+      font-size: 12px;
+      color: #adb6c1;
+      flex-wrap: wrap;
+    }
+    .tools .solid {
+      font-size: 13px;
+    }
+    .picker {
+      padding: 12px;
+      box-shadow: 0 8px 26px #0004;
+      margin-bottom: 8px;
+    }
+    .picker > strong {
+      display: block;
+      font-size: 13px;
+      margin: 0 4px 9px;
+    }
+    .choice {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      text-align: left;
+      white-space: normal;
+      padding: 9px 10px;
+    }
+    .choice span {
+      display: block;
+    }
+    .choice small {
+      display: block;
+      overflow-wrap: anywhere;
+    }
+    .chosen {
+      background: #253e56;
+      box-shadow: inset 0 0 0 1px #46769c;
+    }
+    .choice svg {
+      color: var(--blue);
+    }
+    .scope {
+      padding: 11px 6px 8px;
+      color: #c3cbd5;
+      font-size: 13px;
+    }
+    .scope label {
+      display: block;
+      margin: 7px 0;
+      cursor: pointer;
+    }
+    .scope input {
+      accent-color: #439efa;
+      margin: 0 5px 0 0;
+    }
+    .note {
+      font-size: 12px;
+      color: #adb7c3;
+      line-height: 1.65;
+      padding: 3px 4px 9px;
+    }
+    .noaccess {
+      padding: 8px 3px;
+      color: #f2bf77;
+      font-size: 13px;
+    }
+    .summary {
+      padding: 8px 13px 0;
+      color: #b8c7d6;
+      font-size: 12px;
+    }
+    footer {
+      padding: 3px 13px;
+      background: #106fb5;
+      font-size: 12px;
+      color: white;
+    }
+    dialog {
+      color: #dce5ed;
+      background: #22282e;
+      border-radius: 10px;
+      border: 1px solid #546271;
+      max-width: min(420px, 90vw);
+      padding: 22px;
+    }
+    dialog::backdrop {
+      background: #080b1099;
+    }
+    dialog p {
+      color: #bac4cf;
+    }
+    dialog button.danger {
+      background: #b44040;
+    }
+    @media (max-width: 1050px) {
+      .side {
+        display: none;
+      }
+      .cloudbody {
+        grid-template-columns: 1fr;
+      }
+      .work {
+        padding: 0 12px 12px;
+      }
+      .chat {
+        padding: 13px;
+      }
+      .hide {
+        display: none;
+      }
+      .cloudtop {
+        padding: 0 10px;
+      }
+    }
+    @media (max-width: 820px) {
+      main {
+        display: flex;
+        flex-direction: column;
+      }
+      aside {
+        order: -1;
+        min-height: 480px;
+      }
+      article {
+        border-top: 2px solid #4c5966;
+      }
+      .cloudbody {
+        grid-template-columns: 112px minmax(0, 1fr);
+      }
+      .side {
+        display: block;
+      }
+      .side strong {
+        font-size: 13px;
+      }
+      .head {
+        margin-top: 0;
+      }
+      header {
+        gap: 6px;
+        padding: 8px 12px;
+      }
+      header small {
+        width: 100%;
+        order: 2;
+      }
+      nav {
+        height: 37px;
+      }
+      .chat {
+        padding: 12px 14px;
+      }
+      .speaker {
+        margin-top: 10px;
+      }
+      .tabs button {
+        font-size: 12px;
+        padding: 8px;
+      }
+      .compose {
+        margin: 6px 10px 11px;
+      }
+      .sheet {
+        padding: 14px 10px;
+      }
+    }
+    @media (max-width: 560px) {
+      .side {
+        display: none;
+      }
+      .cloudbody {
+        display: block;
+      }
+      header b {
+        font-size: 14px;
+      }
+      header select {
+        max-width: 155px;
+      }
+      .head {
+        font-size: 13px;
+      }
+      .cloudtop {
+        font-size: 12px;
+      }
+      .tools {
+        gap: 6px;
+      }
+      .chat {
+        font-size: 13px;
+      }
+      .work h2 span {
+        margin-left: 6px;
+      }
+      .url {
+        gap: 4px;
+      }
+      footer {
+        font-size: 11px;
+      }
+      .tabs button {
+        max-width: 47%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    }
+  </style>
+  <div id="app"></div>
+  <dialog id="stop">
+    <strong>终止本页的网页任务？</strong>
+    <p>立即撤销本轮网页授权。已发给远端的内容无法收回，远端会话仍可继续。</p>
+    <div class="row">
+      <button class="outline push" data-do="cancel">取消</button
+      ><button class="danger" data-do="confirm">终止并撤销</button>
+    </div>
+  </dialog>
+  <script>
+    const $ = (s) => document.querySelector(s)
+    const icons = {
+      pc: 'M3 4h18v13H3z M12 17v4 M8 21h8',
+      web: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M2 12h20 M12 2c-6 5-6 15 0 20 6-5 6-15 0-20',
+      cloud: 'M6 19a5 5 0 1 1 0-10 7 7 0 0 1 13 2 4 4 0 1 1 0 8z',
+      ok: 'M4 12l5 5L20 6',
+      pause: 'M8 5v14M16 5v14',
+      stop: 'M5 5h14v14H5z',
+      play: 'M6 4l13 8-13 8z',
+      reset: 'M3 4v6h6 M3 10a9 9 0 1 1 1 7',
+      bot: 'M4 7h16v13H4z M12 3v4 M9 12v2 M15 12v2 M2 12v3 M22 12v3',
+      lock: 'M5 10h14v11H5z M8 10V7a4 4 0 1 1 8 0v3',
+      arrow: 'M5 12h14 M13 6l6 6-6 6',
+    }
+    function i(name) {
+      return (
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
+        icons[name] +
+        '"/></svg>'
+      )
+    }
+    const btn = (key, body, cls = '', tip = '') =>
+      '<button data-do="' +
+      key +
+      '" class="' +
+      cls +
+      '" ' +
+      (tip ? 'title="' + tip + '" aria-label="' + tip + '"' : '') +
+      '>' +
+      body +
+      '</button>'
+    const text = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    const examples = {
+      pick: '新会话 · 挂载网页',
+      run: '远端操作中',
+      manual: '下载需接管',
+      offline: '操作中断线',
+      legacy: '主机不支持',
+    }
+    const names = ['云开发 · 环境概览', '腾讯云 · 产品文档'],
+      origins = ['console.cloud.tencent.com', 'cloud.tencent.com']
+    const question =
+      '查看当前页面。若是云开发控制台，进入云函数列表，核对函数名和版本，不修改配置。'
+    let created,
+      state,
+      scene,
+      mode,
+      tab,
+      chosen,
+      attached,
+      list,
+      draft,
+      asked,
+      pausedAt,
+      menu,
+      active,
+      read,
+      closed
+    function start(s) {
+      created = !['pick', 'legacy'].includes(s)
+      scene = s
+      state = s
+      mode = 'act'
+      tab = chosen = 0
+      attached = false
+      list = s === 'manual'
+      draft = question
+      asked = question
+      menu = false
+      pausedAt = ''
+      read = ['run', 'manual', 'offline'].includes(s)
+      closed = -1
+      if (['run', 'manual', 'offline'].includes(s)) draft = ''
+      render()
+    }
+    function page() {
+      const facts = (a, b, c, d) =>
+        '<div class="facts">' +
+        [a, b, c, d]
+          .map(([k, v]) => '<div><small>' + k + '</small><b>' + v + '</b></div>')
+          .join('') +
+        '</div>'
+      const table =
+        '<div class="sheet"><strong>云函数列表　<small>共 3 个</small></strong><table><thead><tr><th>函数名</th><th>版本</th><th>状态</th></tr></thead><tbody>' +
+        ['demo-login', 'demo-sync', 'demo-notify']
+          .map(
+            (n, j) =>
+              '<tr><td>' +
+              n +
+              '</td><td>' +
+              ['v12', 'v8', 'v3'][j] +
+              '</td><td class="state">正常</td></tr>',
+          )
+          .join('') +
+        '</tbody></table>' +
+        (state === 'manual' ? btn('download', '由我在本机下载（模拟）') : '') +
+        '</div>'
+      const report =
+        '<div class="sheet"><strong>业务指标　<small>最近 24 小时</small></strong><small>函数调用次数</small><div class="metric">1,284</div><svg class="chart" preserveAspectRatio="none" viewBox="0 0 520 106"><defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#408af6" stop-opacity=".26"/><stop offset="1" stop-color="#408af6" stop-opacity=".02"/></linearGradient></defs><path stroke="#e6ebf1" d="M0 10H520M0 40H520M0 70H520M0 100H520"/><path fill="url(#fill)" stroke="#2276dc" stroke-width="2" d="M0 92L26 80 52 86 78 72 104 80 130 58 156 61 182 69 208 35 234 56 260 51 286 65 312 31 338 44 364 19 390 35 416 49 442 33 468 40 494 17 520 29V106H0" /></svg><div class="row chartlabels"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div></div>'
+      return (
+        '<div class="cloud"><div class="row cloudtop"><b>' +
+        i('cloud') +
+        ' 腾讯云</b>　' +
+        (tab ? '文档中心' : '控制台') +
+        '<span class="push">示例账号 · 演示</span></div><div class="cloudbody"><div class="side"><strong>云开发 CloudBase</strong><p>环境</p><span class="' +
+        (!list && !tab ? 'here' : '') +
+        '">环境概览</span><span>资源包</span><span>登录授权</span><span>安全配置</span><p>服务</p><span>用户管理</span><span>数据库</span><span>云存储</span><span class="' +
+        (list && !tab ? 'here' : state === 'run' && !tab ? 'target' : '') +
+        '">云函数</span><span>静态托管</span></div><div class="work">' +
+        (tab
+          ? '<h2>产品文档</h2><div class="sheet"><strong>云开发快速入门</strong>创建环境、管理用户、部署云函数。<p>这是另一个本机标签页。</p></div>'
+          : '<h2>' +
+            (list ? '云函数' : '环境概览') +
+            '<span>上海　 /　 demo-dev</span></h2><div class="sheet"><strong>环境基础信息</strong>' +
+            facts(
+              ['环境名称', 'demo-dev'],
+              ['计费方式', '包年包月'],
+              ['运行状态', '<span class="state">正常</span>'],
+              ['地域', '上海'],
+            ) +
+            '</div>' +
+            (list ? table : report)) +
+        '<div class="localnote">虚构数据 · 未连接真实服务</div></div></div></div>'
+      )
+    }
+    function browser() {
+      const hold = state === 'paused' || state === 'manual'
+      const controls =
+        active && tab === chosen
+          ? '<div class="task row ' +
+            (hold ? 'hold' : '') +
+            '">' +
+            (hold ? '已暂停' : '● 示例-Air 操作中') +
+            (state === 'manual'
+              ? ''
+              : btn(
+                  hold ? 'resume' : 'pause',
+                  i(hold ? 'play' : 'pause'),
+                  '',
+                  hold ? '继续任务' : '暂停任务',
+                )) +
+            btn('stop', i('stop'), '', '终止网页任务') +
+            '</div>'
+          : ''
+      return (
+        '<article><div class="tabs row">' +
+        names
+          .map((n, j) =>
+            closed === j
+              ? ''
+              : btn(
+                  'tab' + j,
+                  i('cloud') +
+                    ' ' +
+                    (list && !j ? '云开发 · 云函数' : n) +
+                    (active && chosen === j ? '　●' : ''),
+                  tab === j ? 'selected' : '',
+                ),
+          )
+          .join('') +
+        (closed < 0 ? btn('close', '×', 'x', '关闭当前标签页') : '') +
+        '</div>' +
+        (menu
+          ? '<div class="bar url">' +
+            btn('mount', '发送到当前会话', 'outline') +
+            btn('dismiss', '取消') +
+            '</div>'
+          : '') +
+        '<div class="bar url"><span class="hide">←　→　↻</span><div class="address">' +
+        i('lock') +
+        '　' +
+        origins[tab] +
+        (tab ? '/document' : list ? '/tcb/functions' : '/tcb/env/overview') +
+        '</div>' +
+        controls +
+        '</div>' +
+        page() +
+        '</article>'
+      )
+    }
+    const scope = () => (mode === 'read' ? '仅查看' : '允许操作')
+    function picker() {
+      return (
+        '<div class="picker"><strong>本机网页 <small>　当前项目 · 选择一个标签页</small></strong>' +
+        names
+          .map((n, j) =>
+            closed === j
+              ? ''
+              : btn(
+                  'pick' + j,
+                  i('web') +
+                    '<span>' +
+                    (!j && list ? '云开发 · 云函数' : n) +
+                    '<small>' +
+                    origins[j] +
+                    (j === tab ? ' · 当前页' : '') +
+                    '</small></span>' +
+                    (chosen === j ? '<b class="push blue">' + i('ok') + '</b>' : ''),
+                  'choice ' + (chosen === j ? 'chosen' : ''),
+                ),
+          )
+          .join('') +
+        '<div class="scope">' +
+        [
+          ['read', '仅查看', '读取当前页可见文字，不点击'],
+          ['act', '允许操作', '可在原站点点击、滚动和填写'],
+        ]
+          .map(
+            ([m, label, desc]) =>
+              '<label><input type="radio" name="mode" value="' +
+              m +
+              '" ' +
+              (mode === m ? 'checked' : '') +
+              '>' +
+              label +
+              '　<small>' +
+              desc +
+              '</small></label>',
+          )
+          .join('') +
+        '</div><div class="note">仅限本轮。所需的可见文字可能包含业务信息，会发给示例-Air 的 Codex，可能留在远端会话中。登录凭证留在本机。</div><div class="row">' +
+        btn('back', '取消', 'push') +
+        btn('attach', '挂载网页', 'solid') +
+        '</div></div>'
+      )
+    }
+    function compose() {
+      const unsupported = state === 'legacy',
+        pick = state === 'pick'
+      const top =
+        attached && !pick
+          ? btn(
+              'change',
+              i('web') + ' ' + (chosen ? '产品文档' : '云开发') + ' · ' + scope(),
+              'chip',
+            ) +
+            btn('remove', '×', '', '移除网页') +
+            '<small class="push">仅本轮</small>'
+          : unsupported
+            ? '<span class="amber">本机网页不可用</span>'
+            : btn('open', '@　挂载本机网页', 'blue')
+      return (
+        '<div class="compose">' +
+        (pick ? picker() : '') +
+        '<div class="input"><div class="row inputtop">' +
+        top +
+        '</div>' +
+        (attached && !pick
+          ? '<div class="summary">' + origins[chosen] + ' · 所需的页面文字将发给示例-Air</div>'
+          : '') +
+        '<textarea id="draft" aria-label="消息" placeholder="继续提问…">' +
+        text(draft) +
+        '</textarea><div class="row tools"><span>Codex</span>　<span>权限 · 完全访问</span><button class="push solid" data-do="send" ' +
+        (pick || !draft.trim() ? 'disabled' : '') +
+        '>' +
+        (attached && !pick ? '授权并发送' : '仅发文字') +
+        ' ' +
+        i('arrow') +
+        '</button></div></div></div>'
+      )
+    }
+    function chat() {
+      const idle = ['idle', 'pick', 'legacy'].includes(state)
+      const card = (title, desc, buttons = '', warn = false) =>
+        '<div class="log ' +
+        (warn ? 'warn' : '') +
+        '"><strong class="' +
+        (warn ? 'amber' : 'blue') +
+        '">' +
+        title +
+        '</strong><p>' +
+        desc +
+        '</p>' +
+        (buttons ? '<div class="buttons">' + buttons + '</div>' : '') +
+        '</div>'
+      const user = scene === 'manual' ? '核对函数版本，再下载 demo-login 部署包。' : text(asked)
+      const log =
+        read || state === 'manual' || state === 'done' || state === 'run' || state === 'paused'
+      const record = log
+        ? '<div class="log"><div class="row"><b>' +
+          i('web') +
+          '　本机网页 · ' +
+          scope() +
+          '</b><small class="push">' +
+          (active ? '仅本轮有效' : '授权已结束') +
+          '</small></div><div class="row entry green">' +
+          i('ok') +
+          '<span>已读取' +
+          (chosen ? '产品文档' : list && mode === 'read' ? '云函数列表' : '环境概览') +
+          '</span></div>' +
+          (!chosen && list && ['done', 'manual', 'downloaded'].includes(state)
+            ? '<div class="row entry green">' + i('ok') + '<span>已核对 3 条版本记录</span></div>'
+            : '') +
+          '<details class="small"><summary style="cursor:pointer">查看本轮已发送的网页内容</summary>' +
+          (chosen
+            ? '云开发快速入门 · 创建环境、管理用户、部署云函数。'
+            : '环境 demo-dev，状态正常。可用入口「云函数」。' +
+              (list ? ' demo-login v12、demo-sync v8、demo-notify v3。' : '')) +
+          '</details></div>'
+        : ''
+      const again = btn('again', '重新挂载', 'outline')
+      const focus = tab !== chosen && active ? btn('focus', '定位授权页', 'outline') : ''
+      let reply = ''
+      switch (state) {
+        case 'legacy':
+          reply = card(
+            '此主机暂不支持本机网页',
+            '示例-Air 未提供网页工具通道。可以继续文字对话，或确认内容后手动分享脱敏截图。完全访问不改变这一限制。',
+            '',
+            true,
+          )
+          break
+        case 'idle':
+        case 'pick':
+          reply = attached
+            ? '网页已选好。点击「授权并发送」后，远程 Agent 才能访问所选标签页。'
+            : created
+              ? '本轮没有网页授权。用 <b class="blue">@ 挂载本机网页</b> 可重新选择。'
+              : '新会话将在示例-Air 上运行。你可以先发文字，随时通过 <b class="blue">@</b> 挂载本机网页。只有授权的这一轮能访问所选页面。'
+          break
+        case 'text':
+          reply = '这条消息只包含文字，未授权访问本机网页。'
+          break
+        case 'run':
+          reply = card(
+            '下一步 · 打开「云函数」',
+            '目标为 console.cloud.tencent.com 的原标签页。切换标签不会改变操作目标。',
+            focus +
+              btn('next', '演示下一步 ' + i('arrow'), 'solid') +
+              btn('pause', '暂停并接管', 'outline') +
+              btn('stop', '撤销'),
+          )
+          break
+        case 'paused':
+          reply = card(
+            '已暂停 · 现在由你操作',
+            '暂停期间不再读取或操作网页。继续时会重新检查原页、账号和任务。',
+            focus + btn('resume', '继续任务', 'solid') + btn('stop', '终止并撤销', 'outline'),
+            true,
+          )
+          break
+        case 'manual':
+          reply = card(
+            '已暂停 · 部署包需要你下载',
+            '文件可能包含源码和配置。本次授权不含下载或传输文件。请在左侧网页自行下载，文件仅留在本机。',
+            focus + btn('stop', '终止并撤销', 'outline'),
+            true,
+          )
+          break
+        case 'offline':
+          reply = card(
+            '连接中断 · 网页授权已撤销',
+            '上次点击结果未知。重连后只恢复会话，不自动重试点击。请核对原页再挂载。',
+            btn('reconnect', '模拟重连', 'outline'),
+            true,
+          )
+          break
+        case 'stopped':
+          reply = card(
+            '已撤销网页授权',
+            '不再向远端提供新的网页内容。已发送的内容仍可能保留在远端。',
+            again,
+          )
+          break
+        case 'closed':
+          reply = card(
+            '授权页已关闭',
+            '已撤销授权，没有切换到其他网页。',
+            btn('reset', '重新演示', 'outline'),
+            true,
+          )
+          break
+        case 'done':
+          reply = chosen
+            ? '当前页是「云开发快速入门」文档，没有控制台的函数版本。未访问其他标签。'
+            : mode === 'read' && !list
+              ? '当前环境是 demo-dev，状态正常。概览中没有版本信息。本轮仅查看，未点击「云函数」。'
+              : 'demo-dev 共 3 个云函数，demo-login 为 v12、demo-sync 为 v8、demo-notify 为 v3。未修改配置。'
+          break
+        case 'downloaded':
+          reply = '已模拟在本机保存部署包。没有把文件发给远端，网页授权已结束。'
+          break
+      }
+      return (
+        '<aside><div class="head row"><b>' +
+        (created ? '核对云函数版本' : '新会话') +
+        '</b><span class="push small">' +
+        i('pc') +
+        ' 示例-Air　' +
+        (state === 'offline' ? '离线' : '远程') +
+        '</span></div><div class="chat" aria-live="polite">' +
+        (created ? '<div class="user">' + user + '</div>' : '') +
+        '<div class="speaker">' +
+        i('bot') +
+        (idle || state === 'text' ? '　Studio · 网页授权</div>' : '　远程 Codex</div>') +
+        record +
+        '<div style="margin-top:10px">' +
+        reply +
+        '</div></div>' +
+        (idle
+          ? compose()
+          : '<div class="compose row wrap small">' +
+            (active ? '网页操作由本机 Studio 执行' : '本轮未保留本机网页权限') +
+            (active
+              ? btn('disconnect', '模拟断线', 'push outline')
+              : state === 'offline'
+                ? ''
+                : ['text', 'done'].includes(state) && scene !== 'legacy'
+                  ? btn('follow', '同一会话继续提问', 'push outline')
+                  : btn('reset', '返回挂载演示', 'push outline')) +
+            '</div>') +
+        '</aside>'
+      )
+    }
+    function render() {
+      active = ['run', 'manual', 'paused'].includes(state)
+      $('#app').innerHTML =
+        '<header><span class="badge">交互原型</span><b>远程 Agent 使用本机网页</b><small>仅新建会话 · 模拟数据</small><select aria-label="演示场景">' +
+        Object.entries(examples)
+          .map(
+            ([k, v]) =>
+              '<option value="' +
+              k +
+              '" ' +
+              (scene === k ? 'selected' : '') +
+              '>' +
+              v +
+              '</option>',
+          )
+          .join('') +
+        '</select>' +
+        btn('reset', i('reset') + ' 重置') +
+        '</header><nav><span class="dim">CCLink Studio</span><b>' +
+        i('pc') +
+        '　demo-cloud</b><span class="dim hide">工作台</span><small class="push">示例-Air · CodexHost</small></nav><main>' +
+        browser() +
+        chat() +
+        '</main><footer>' +
+        i('pc') +
+        ' 远程项目　 ·　 本机网页<span class="push">' +
+        (active ? '已授权 1 个标签 · 仅本轮' : '无网页授权') +
+        '</span></footer>'
+    }
+    document.addEventListener('input', (e) => {
+      if (e.target.id === 'draft') {
+        draft = e.target.value
+        $('[data-do="send"]').disabled = !draft.trim() || state === 'pick'
+      }
+    })
+    document.addEventListener('change', (e) => {
+      if (e.target.tagName === 'SELECT') start(e.target.value)
+      else if (e.target.name === 'mode') mode = e.target.value
+    })
+    document.addEventListener('contextmenu', (e) => {
+      const el = e.target.closest('[data-do^="tab"]')
+      if (!el || !['pick', 'idle'].includes(state)) return
+      e.preventDefault()
+      tab = Number(el.dataset.do.slice(-1))
+      menu = true
+      render()
+    })
+    document.addEventListener('click', (e) => {
+      const key = e.target.closest('button')?.dataset.do
+      if (!key) return
+      menu = false
+      switch (key) {
+        case 'reset':
+          return start('pick')
+        case 'tab0':
+        case 'tab1':
+          tab = Number(key.slice(-1))
+          break
+        case 'mount':
+        case 'open':
+        case 'again':
+          if (!draft && key === 'again') draft = question
+          chosen = tab
+          attached = false
+          state = 'pick'
+          scene = 'pick'
+          read = false
+          break
+        case 'change':
+          state = 'pick'
+          attached = false
+          break
+        case 'pick0':
+        case 'pick1':
+          chosen = Number(key.slice(-1))
+          break
+        case 'back':
+        case 'remove':
+          attached = false
+          state = 'idle'
+          break
+        case 'attach':
+          attached = true
+          state = 'idle'
+          break
+        case 'follow':
+          state = 'idle'
+          read = false
+          mode = 'read'
+          draft = list ? '再看一下当前页面上的版本。' : question
+          break
+        case 'send':
+          created = true
+          asked = draft
+          draft = ''
+          read = attached
+          state = attached ? (chosen || list || mode === 'read' ? 'done' : 'run') : 'text'
+          if (attached) tab = chosen
+          attached = false
+          break
+        case 'pause':
+          pausedAt = state
+          state = 'paused'
+          break
+        case 'resume':
+          state = pausedAt
+          break
+        case 'focus':
+          tab = chosen
+          break
+        case 'next':
+          list = true
+          read = true
+          state = 'done'
+          break
+        case 'download':
+          read = true
+          state = 'downloaded'
+          break
+        case 'disconnect':
+          state = 'offline'
+          break
+        case 'reconnect':
+          state = 'stopped'
+          break
+        case 'stop':
+          $('#stop').showModal()
+          return
+        case 'cancel':
+          $('#stop').close()
+          return
+        case 'confirm':
+          $('#stop').close()
+          state = 'stopped'
+          break
+        case 'close':
+          if (tab === chosen && (active || attached)) {
+            state = 'closed'
+            attached = false
+          }
+          closed = tab
+          tab = 1 - tab
+          if (state === 'pick') chosen = tab
+          break
+      }
+      render()
+    })
+    start('pick')
+  </script>
+</html>
