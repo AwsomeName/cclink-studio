@@ -20,7 +20,7 @@ import {
 } from '../network/network-routing'
 import { createProxyCoreService } from '../network/proxy-core-factory'
 import { registerNetworkProxyIpc } from '../network/network-proxy-ipc'
-import { app, dialog, net, shell, type Event } from 'electron'
+import { app, dialog, net, powerMonitor, shell, type Event } from 'electron'
 import { basename, join, resolve } from 'node:path'
 import {
   companySyncHooks,
@@ -672,13 +672,26 @@ export async function bootstrapMainProcessServices(
       runtime.codexHostSessionService?.credentialsChanged(id)
     })
     const workspaceConnections = withStudioDevices(codexHostConnections, runtime.studioPairing)
-    const codexHostAdapter = new CodexHostSlotAdapter(codexHostConnections)
+    const codexHostAdapter = new CodexHostSlotAdapter(
+      codexHostConnections,
+      fetch,
+      Date.now,
+      process.platform,
+      (connection) =>
+        codexHostSessions.canProbe(connection.id)
+          ? codexHostSessions.createClient(connection)
+          : null,
+    )
     // ADR 0045: same connection store; the provider is the only reader of tokens for files.
     const codexHostSessions = new CodexHostSessionService({
       permissionMode: () => runtime.permissionManager?.getMode(),
       authorize: (input) =>
         runtime.toolHost?.authorizeRemoteTurn(input) ?? Promise.resolve({ behavior: 'confirm' }),
       networkOnline: () => net.isOnline(),
+      onResume: (wake) => {
+        powerMonitor.on('resume', wake)
+        return () => powerMonitor.removeListener('resume', wake)
+      },
       invalidateFileAccess: (id) => runtime.codexHostRemoteProvider?.reset(id),
       onTurnSettled: (id) => runtime.computeSlotService?.noteAgentRunSettled(`codexhost:${id}`),
       ...workspaceConnections,
@@ -695,6 +708,7 @@ export async function bootstrapMainProcessServices(
       connections: workspaceConnections.connections,
       createClient: codexHostSessions.createClient,
       checkAccess: (id) => codexHostSessions.checkAccess(id),
+      verifyProjects: (connection) => codexHostSessions.verifyProjects(connection),
       studioScopeThread: (ref) => codexHostSessions.studioScopeThread(ref),
       convertStep: (bytes, fileName) =>
         convertRemoteStep(runtime.cadConversionService, bytes, fileName),

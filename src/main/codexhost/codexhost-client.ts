@@ -134,7 +134,7 @@ export interface CodexHostClientOptions {
   token: string
   timeoutMs?: number
   /** Bound to the current event stream, never to the lifetime of the machine. */
-  onHostFailure?: (code: 'not-ready' | 'timeout' | 'unreachable') => void
+  onHostFailure?: (failure: CodexHostError) => void
   fetchImpl?: typeof fetch
   relayTransport?: RelayV2Transport
 }
@@ -161,7 +161,17 @@ export class CodexHostTooLargeError extends CodexHostError {
   }
 }
 
+export interface CodexHostKnownTurn {
+  id: string
+  fingerprint: string
+}
+
 export class CodexHostClient {
+  private streamVersion?: string
+  // Only negotiate fingerprints for the protocol version verified on the event connection.
+  get supportsKnownTurns() {
+    return this.streamVersion === '0.55.0'
+  }
   private readonly fetchImpl: typeof fetch
   private readonly timeoutMs: number
 
@@ -432,6 +442,12 @@ export class CodexHostClient {
       throw new CodexHostError(
         'remote-error',
         text(record(body['error'])['message']) ?? `${method} 调用失败`,
+        {
+          rpcCode:
+            typeof record(body.error).code === 'number'
+              ? (record(body.error).code as number)
+              : undefined,
+        },
       )
     }
     return record(body['result'])
@@ -440,13 +456,17 @@ export class CodexHostClient {
   /** Absolute state of one Thread (`/api/ch/v1/snapshot`). */
   async snapshot(
     threadId: string,
-    options: CodexHostRequestOptions = {},
+    options: CodexHostRequestOptions & { knownTurns?: CodexHostKnownTurn[] } = {},
   ): Promise<Record<string, unknown>> {
     const body = record(
       await this.request(
         'POST',
         '/api/ch/v1/snapshot',
-        { threadId, truncateToolOutput: true },
+        {
+          threadId,
+          truncateToolOutput: true,
+          ...(options.knownTurns ? { knownTurns: options.knownTurns } : {}),
+        },
         options,
         MAX_SNAPSHOT_BYTES,
       ),
@@ -482,7 +502,7 @@ export class CodexHostClient {
     cursor: CodexHostEventCursor | undefined,
     signal: AbortSignal,
   ): Promise<ReadableStream<Uint8Array>> {
-    if (this.options.remoteNodeId) await this.manifest({ signal })
+    if (this.options.remoteNodeId) this.streamVersion = (await this.manifest({ signal })).version
     const query = cursor
       ? `?epoch=${encodeURIComponent(cursor.epoch)}&after=${cursor.sequence}`
       : ''
@@ -516,7 +536,11 @@ export class CodexHostClient {
     if (!response.ok || !response.body) {
       await response.body?.cancel().catch(() => {})
       throw new CodexHostError(
-        response.status === 503 ? 'not-ready' : 'remote-error',
+        response.status === 404
+          ? 'incompatible'
+          : response.status === 503
+            ? 'not-ready'
+            : 'remote-error',
         `CodexHost 事件流不可用（HTTP ${response.status}）`,
       )
     }
@@ -579,11 +603,14 @@ export class CodexHostClient {
       if (options.signal?.aborted) throw cancelled()
       const failure = this.requestError(error, controller.signal.aborted)
       if (
+        failure.code === 'rate-limited' ||
+        failure.code === 'auth' ||
+        failure.code === 'local-token-rejected' ||
         failure.code === 'not-ready' ||
         failure.code === 'timeout' ||
         failure.code === 'unreachable'
       )
-        this.options.onHostFailure?.(failure.code)
+        this.options.onHostFailure?.(failure)
       throw failure
     } finally {
       clearTimeout(timer)
@@ -638,7 +665,7 @@ export class CodexHostClient {
       const { message, rpcCode } = response.status === 400 ? rpcErrorOf(raw) : {}
       // While the Host restarts, the Web keeps answering but reports every operation as
       // "CH is disconnected": the computer is reconnecting, not missing the folder.
-      if (message && /\bCH is disconnected\b/iu.test(message)) {
+      if (message && /\b(CH is disconnected|Host generation changed)\b/iu.test(message)) {
         throw new CodexHostError('not-ready', 'CodexHost 正在重新连接，请稍后再试')
       }
       throw new CodexHostError(
@@ -648,8 +675,13 @@ export class CodexHostClient {
       )
     }
     try {
-      return JSON.parse(raw) as unknown
-    } catch {
+      const value: unknown = JSON.parse(raw)
+      const error = record(record(value).error)
+      if (/\b(CH is disconnected|Host generation changed)\b/i.test(text(error.message) ?? ''))
+        throw new CodexHostError('not-ready', 'CodexHost 正在重新连接，请稍后再试')
+      return value
+    } catch (error) {
+      if (error instanceof CodexHostError) throw error
       throw new CodexHostError('protocol', 'CodexHost 响应不是 JSON')
     }
   }

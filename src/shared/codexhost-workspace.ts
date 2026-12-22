@@ -5,6 +5,9 @@ import type { CodexHostOriginKind } from './compute-slots'
 export interface CodexHostWorkspaceError {
   code: string
   message: string
+  /** Only the Studio-scoped session key and an opaque submission ID. */
+  createdSessionId?: string
+  pendingMessageId?: string
   /** Sanitized network code (e.g. `ECONNREFUSED`), never a URL or token. */
   networkCode?: string
   retryAfterSec?: number

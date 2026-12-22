@@ -116,6 +116,7 @@ describe('CodexHostSessionService', () => {
     fullAccess = false
     authorize.mockReset().mockResolvedValue({ behavior: 'allow' })
     service = new CodexHostSessionService({
+      random: () => 0.5,
       authorize,
       onTurnSettled: onTurnSettled.mockClear(),
       permissionMode: () => (fullAccess ? 'full' : 'auto'),
@@ -1048,6 +1049,7 @@ describe('CodexHostSessionService', () => {
   ] as const)('reserves setup time for Relay v2 only (%s)', async (origin, abortEarly) => {
     vi.useFakeTimers()
     const isolated = new CodexHostSessionService({
+      random: () => 0.5,
       store,
       connections: { list: () => [], get: () => ({ ...connection, origin }) },
       emit: (event) => events.push(event),
@@ -1100,6 +1102,7 @@ describe('CodexHostSessionService', () => {
     let saved = true
     const removedEvents: CodexHostSessionChangedEvent[] = []
     const isolated = new CodexHostSessionService({
+      random: () => 0.5,
       store,
       connections: { list: () => [], get: () => (saved ? connection : null) },
       emit: (event) => removedEvents.push(event),
@@ -1115,6 +1118,240 @@ describe('CodexHostSessionService', () => {
     } finally {
       isolated.dispose()
     }
+  })
+
+  it('stops LAN attempts while this machine is offline, shares wake and checks, and honors Retry-After', async () => {
+    vi.useFakeTimers()
+    let online = false
+    let resume!: () => void
+    const offResume = vi.fn()
+    const isolated = new CodexHostSessionService({
+      connections: {
+        list: () => [],
+        get: () => ({ ...connection, origin: 'http://192.168.1.20:4410' }),
+      },
+      networkOnline: () => online,
+      onResume: (cb) => {
+        resume = cb
+        return offResume
+      },
+      random: () => 0.5,
+      store,
+      emit: (event) => events.push(event),
+      createClient: () => client as unknown as CodexHostClient,
+    })
+    try {
+      client.openEvents.mockRejectedValueOnce(
+        new CodexHostError('rate-limited', 'slow', { retryAfterSec: 30 }),
+      )
+      isolated.watch([MACHINE])
+      resume()
+      await vi.advanceTimersByTimeAsync(120000)
+      expect(client.openEvents).not.toHaveBeenCalled()
+      expect(events.at(-1)).toMatchObject({ link: 'offline', localOffline: true })
+      online = true
+      await vi.advanceTimersByTimeAsync(1000)
+      resume()
+      expect(() => isolated.retryConnection(MACHINE)).toThrow('限流')
+      await vi.advanceTimersByTimeAsync(29999)
+      expect(client.openEvents).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(client.openEvents).toHaveBeenCalledTimes(2)
+      isolated.retryConnection(MACHINE)
+      resume()
+      expect(client.openEvents).toHaveBeenCalledTimes(2)
+    } finally {
+      isolated.dispose()
+      vi.useRealTimers()
+    }
+    expect(offResume).toHaveBeenCalledOnce()
+  })
+  it('bounds ten minutes of hello then EOF flapping with two workspaces on one machine', async () => {
+    vi.useFakeTimers()
+    try {
+      client.openEvents.mockImplementation(
+        async () =>
+          new ReadableStream({
+            start(c) {
+              c.enqueue(
+                new TextEncoder().encode('{"type":"hello","cursor":{"epoch":"e","sequence":1}}\n'),
+              )
+              setTimeout(() => c.close(), 3000)
+            },
+          }),
+      )
+      service.watch([MACHINE, MACHINE])
+      await vi.advanceTimersByTimeAsync(600_000)
+      const diagnostics = service.linkDiagnostics(MACHINE)
+      expect(diagnostics.retries).toBeLessThanOrEqual(16)
+      expect(diagnostics.retries).toBe(11)
+      expect(events.filter((event) => event.refreshFiles)).toHaveLength(2)
+      expect(
+        events.filter((event) => event.link === 'online' && event.deferBackground),
+      ).toHaveLength(9)
+      expect(client.openEvents).toHaveBeenCalledTimes(diagnostics.retries + 1)
+      expect(diagnostics).toMatchObject({ lastDisconnect: 'stream-eof' })
+      service.watch([])
+      const count = client.openEvents.mock.calls.length
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(client.openEvents).toHaveBeenCalledTimes(count)
+    } finally {
+      service.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops pagination on disconnect and never treats an incomplete history as a lost thread', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'hi' })
+    const page = {
+      ...approvalSnapshot(),
+      turnsPage: { ...approvalSnapshot().turnsPage, nextCursor: 'more' },
+    }
+    client.snapshot.mockResolvedValue(page)
+    client.call.mockImplementation(async (method: string) => {
+      if (method === 'thread/turns/list') throw new CodexHostError('timeout', 'old page')
+      return { plugins: [] }
+    })
+    expect(await service.readSession('th1')).toMatchObject({
+      historyIncomplete: true,
+      activeTurnId: 't1',
+    })
+    service.watch([MACHINE])
+    let started!: () => void
+    const pending = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    client.call.mockImplementation(
+      async (method: string, _params: unknown, options?: { signal: AbortSignal }) => {
+        if (method !== 'thread/turns/list') return { plugins: [] }
+        started()
+        return new Promise((_, reject) =>
+          options!.signal.addEventListener('abort', () =>
+            reject(new CodexHostError('cancelled', 'cancelled')),
+          ),
+        )
+      },
+    )
+    const history = service.readSession('th1')
+    await pending
+    expect((await service.readSession('th1', false)).activeTurnId).toBe('t1')
+    service.watch([])
+    await expect(history).rejects.toThrow('cancelled')
+  })
+
+  it('keeps a confirmed thread on a lost first receipt and only releases the matching message', async () => {
+    service.setChatEnabled(MACHINE, true)
+    client.chat
+      .mockResolvedValueOnce({ thread: { id: 'th1', cwd: ref.path } })
+      .mockRejectedValueOnce(new CodexHostError('timeout', 'lost'))
+    const create = service.createSession({ ref, harness: 'codex', text: 'hi' })
+    await expect(create).rejects.toMatchObject({
+      code: 'DELIVERY_UNKNOWN',
+      delivery: {
+        createdSessionId: expect.stringMatching(/^ch1:/),
+        pendingMessageId: expect.any(String),
+      },
+    })
+    const row = store.list(MACHINE, ref.path)[0]!
+    const key = sessionKey(row)
+    const messageId = client.chat.mock.calls[1][1].clientUserMessageId
+    expect(() => service.resolveDelivery(key, 'wrong')).toThrow('状态已变化')
+    await expect(service.sendMessage({ sessionId: key, text: 'hi' })).rejects.toMatchObject({
+      code: 'DELIVERY_UNKNOWN',
+    })
+    service.resolveDelivery(key, messageId)
+    expect(client.chat).toHaveBeenCalledTimes(2)
+    client.snapshot.mockResolvedValue({
+      thread: { id: row.id, cwd: ref.path },
+      turnsPage: { data: [] },
+    })
+    await service.sendMessage({ sessionId: key, text: 'hi' })
+    expect(client.snapshot).toHaveBeenCalledWith('th1')
+    expect(client.chat.mock.calls.map((row) => row[0])).toEqual([
+      'thread/start',
+      'turn/start',
+      'turn/start',
+    ])
+    expect(client.chat.mock.calls[2][1].clientUserMessageId).not.toBe(messageId)
+  })
+
+  it('resumes background reads once and restores the first retry delay after a stable connection', async () => {
+    vi.useFakeTimers()
+    let close!: () => void
+    client.openEvents.mockImplementation(
+      async () =>
+        new ReadableStream({
+          start(c) {
+            c.enqueue(
+              new TextEncoder().encode(
+                JSON.stringify({ type: 'hello', cursor: { epoch: 'e', sequence: 1 } }) + '\n',
+              ),
+            )
+            close = () => c.close()
+          },
+        }),
+    )
+    try {
+      service.watch([MACHINE])
+      await vi.advanceTimersByTimeAsync(0)
+      for (const wait of [1000, 2000, 30000]) {
+        close()
+        await vi.advanceTimersByTimeAsync(wait)
+      }
+      expect(events.at(-1)).toMatchObject({ link: 'online', deferBackground: true })
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(events.at(-1)).toMatchObject({ link: 'online', refreshFiles: true })
+      close()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(events.at(-1)?.retryAt).toBe(Date.now() + 1000)
+    } finally {
+      service.dispose()
+      vi.useRealTimers()
+    }
+  })
+  it('separates preflight, lost receipt, and missing turn ID without blind resends', async () => {
+    service.setChatEnabled(MACHINE, true)
+    store.upsert({
+      id: 'th1',
+      harness: 'codex',
+      workspacePath: ref.path,
+      machineId: MACHINE,
+      title: 'test',
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    const send = () => service.sendMessage({ sessionId: 'th1', text: 'same' })
+    client.snapshot.mockResolvedValue({ cursor: { epoch: 'e' }, turnsPage: { data: [] } })
+    client.snapshot.mockRejectedValueOnce(new CodexHostError('timeout', 'slow'))
+    await expect(send()).rejects.toThrow('未发送')
+    expect(client.chat).not.toHaveBeenCalled()
+    client.chat.mockRejectedValueOnce(new CodexHostError('timeout', 'slow'))
+    await expect(send()).rejects.toMatchObject({ code: 'DELIVERY_UNKNOWN' })
+    const id = client.chat.mock.calls[0][1].clientUserMessageId
+    await expect(send()).rejects.toMatchObject({ code: 'DELIVERY_UNKNOWN' })
+    expect(client.chat).toHaveBeenCalledOnce()
+    const receipt = (clientId: string) => ({
+      cursor: { epoch: 'e' },
+      turnsPage: {
+        data: [
+          {
+            id: 'turn2',
+            status: 'completed',
+            items: [
+              { type: 'userMessage', id: 'u', clientId, content: [{ type: 'text', text: 'same' }] },
+            ],
+          },
+        ],
+      },
+    })
+    client.snapshot.mockResolvedValueOnce(receipt('different'))
+    expect((await service.readSession('th1')).delivery?.state).toBe('unknown')
+    client.snapshot.mockResolvedValueOnce(receipt(id))
+    expect((await service.readSession('th1')).delivery?.state).toBe('accepted')
+    client.chat.mockResolvedValueOnce({})
+    await expect(send()).rejects.toMatchObject({ code: 'DELIVERY_UNKNOWN' })
+    expect(client.chat).toHaveBeenCalledTimes(2)
   })
 
   it('reopens the stream only for the current Host disconnect, not a single read timeout or an old reply', async () => {
@@ -1288,7 +1525,7 @@ describe('CodexHostSessionService', () => {
           },
         }),
       )
-      await vi.advanceTimersByTimeAsync(10000)
+      await vi.advanceTimersByTimeAsync(16000)
       expect(client.openEvents).toHaveBeenLastCalledWith(
         { epoch: 'e', sequence: 2 },
         expect.anything(),

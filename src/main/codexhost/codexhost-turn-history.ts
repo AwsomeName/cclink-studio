@@ -28,17 +28,21 @@ export async function readTurnPage(
   client: TurnClient,
   threadId: string,
   limit: number,
-  options: { cursor?: string; summary?: boolean } = {},
+  options: { cursor?: string; summary?: boolean; signal?: AbortSignal } = {},
 ): Promise<Record<string, unknown>> {
   try {
     return record(
-      await client.call('thread/turns/list', {
-        threadId,
-        ...(options.cursor ? { cursor: options.cursor } : {}),
-        limit,
-        sortDirection: 'desc',
-        itemsView: options.summary ? 'summary' : 'full',
-      }),
+      await client.call(
+        'thread/turns/list',
+        {
+          threadId,
+          ...(options.cursor ? { cursor: options.cursor } : {}),
+          limit,
+          sortDirection: 'desc',
+          itemsView: options.summary ? 'summary' : 'full',
+        },
+        ...(options.signal ? [{ signal: options.signal }] : []),
+      ),
     )
   } catch (error) {
     if (!(error instanceof CodexHostTooLargeError)) throw error
@@ -54,6 +58,7 @@ export async function readOlderTurns(
   client: TurnClient,
   threadId: string,
   cursor: string,
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown>[]> {
   const turns = new Map<string, Record<string, unknown>>()
   const seen = new Set<string>()
@@ -61,12 +66,14 @@ export async function readOlderTurns(
   let limit = RECENT_TURNS
   let remaining = FULL_BYTES
   while (next) {
+    signal?.throwIfAborted()
     if (seen.has(next) || seen.size >= MAX_PAGES)
       throw new CodexHostError('protocol', '历史分页异常或过长，请在 CodexHost Web 查看')
     seen.add(next)
     const summary = remaining <= 0
     const page = await readTurnPage(client, threadId, summary ? MAX_PAGE_TURNS : limit, {
       cursor: next,
+      signal,
       summary,
     })
     const data = page['data']

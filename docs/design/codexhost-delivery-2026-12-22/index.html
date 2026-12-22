@@ -1,0 +1,830 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CodexHost · 断线与消息恢复</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #101216;
+      color: #e4e9ef;
+      font:
+        14px/1.65 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      --muted: #9ca9b9;
+      --line: #30363f;
+      --blue: #87bdff;
+      --warn: #f2bd76;
+      --ok: #6fd7ad;
+      color-scheme: dark;
+    }
+    main {
+      width: min(1180px, 95%);
+      margin: 30px auto;
+    }
+    header,
+    .row,
+    nav,
+    footer,
+    .between,
+    .status,
+    .bottom {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .between,
+    header,
+    footer,
+    .bottom {
+      justify-content: space-between;
+    }
+    header {
+      margin-bottom: 20px;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 24px;
+      letter-spacing: 0.5px;
+    }
+    h2 {
+      font-size: 16px;
+    }
+    h3 {
+      font-size: 14px;
+    }
+    small,
+    footer,
+    .dim {
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .brand {
+      font:
+        600 12px/2.5 ui-monospace,
+        monospace;
+      letter-spacing: 1.6px;
+      color: var(--blue);
+    }
+    button,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+    }
+    button,
+    select {
+      border: 1px solid #404957;
+      background: #292f39;
+      border-radius: 6px;
+      padding: 6px 13px;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled),
+    select:hover {
+      background: #364353;
+    }
+    button:disabled {
+      opacity: 0.44;
+      cursor: default;
+    }
+    button.primary {
+      border-color: #338cff;
+      background: #196ccf;
+      color: white;
+      font-weight: 500;
+    }
+    button.primary:hover:not(:disabled) {
+      background: #297bdf;
+    }
+    button:focus-visible,
+    textarea:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+    }
+    nav {
+      gap: 6px;
+      margin: 0 0 16px;
+    }
+    nav button {
+      background: transparent;
+      border: 1px solid transparent;
+      color: #adb7c3;
+      padding: 6px 12px;
+    }
+    nav button[aria-pressed='true'] {
+      background: #1a314e;
+      border-color: #355981;
+      color: #aed4ff;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 0.87fr 1.4fr;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+      background: #191d23;
+      min-height: 568px;
+    }
+    aside,
+    article {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    aside {
+      background: #15191f;
+      border-right: 1px solid var(--line);
+    }
+    .bar {
+      min-height: 58px;
+      padding: 14px 20px;
+      background: #1d222a;
+      border-bottom: 1px solid var(--line);
+    }
+    .bar small {
+      font-size: 12px;
+    }
+    .pad {
+      padding: 22px;
+    }
+    .status {
+      display: inline-flex;
+      font-size: 13px;
+      gap: 7px;
+      font-weight: 500;
+    }
+    .status:before {
+      content: '';
+      height: 7px;
+      width: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .warn {
+      color: var(--warn);
+    }
+    .ok {
+      color: var(--ok);
+    }
+    .info {
+      color: var(--blue);
+    }
+    .data {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 9px 18px;
+      padding: 18px 0;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 19px;
+    }
+    .data span:nth-child(odd) {
+      color: var(--muted);
+    }
+    .data span:nth-child(even) {
+      text-align: right;
+    }
+    ul {
+      list-style: none;
+      margin: 13px 0 0;
+      padding: 0;
+    }
+    li {
+      display: flex;
+      gap: 16px;
+      align-items: baseline;
+      color: #bac4d0;
+      font-size: 13px;
+      line-height: 1.6;
+      padding: 5px 0;
+    }
+    li time {
+      font:
+        12px ui-monospace,
+        monospace;
+      color: #8596aa;
+      white-space: nowrap;
+    }
+    li:last-child {
+      color: #e0edff;
+    }
+    li:last-child time {
+      color: var(--blue);
+    }
+    .sim {
+      margin: auto 20px 20px;
+      border: 1px dashed #3f536b;
+      background: #19232f;
+      padding: 14px;
+      border-radius: 8px;
+    }
+    .sim p {
+      margin: 5px 0 12px;
+      font-size: 13px;
+      color: #cbd6e3;
+    }
+    .sim button {
+      border-color: #436695;
+      color: #b7d8ff;
+      background: #20354f;
+      font-size: 13px;
+    }
+    .notice {
+      padding: 13px 16px;
+      background: #302922;
+      border: 1px solid #534435;
+      border-radius: 7px;
+      margin: 18px 20px 0;
+    }
+    .notice.ok {
+      background: #18302b;
+      border-color: #284b41;
+    }
+    .notice.info {
+      background: #1c2c41;
+      border-color: #30496a;
+    }
+    .notice p {
+      font-size: 13px;
+      color: #c6ced8;
+      margin-top: 3px;
+    }
+    .notice .row:not(:empty) {
+      margin-top: 10px;
+    }
+    .notice button {
+      font-size: 13px;
+      padding: 4px 11px;
+      color: #f1f4fa;
+    }
+    .chat {
+      padding: 20px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      overflow-wrap: anywhere;
+    }
+    .bubble {
+      max-width: 88%;
+      border-radius: 10px 10px 2px 10px;
+      padding: 9px 14px;
+      background: #293d56;
+      align-self: flex-end;
+      white-space: pre-wrap;
+    }
+    .answer {
+      display: flex;
+      gap: 12px;
+    }
+    .icon {
+      flex: none;
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      background: #263749;
+      color: #aad6ff;
+      border-radius: 7px;
+      font:
+        600 12px ui-monospace,
+        monospace;
+    }
+    .answer p {
+      margin: 3px 0 0;
+      color: #d0d7e1;
+    }
+    .receipt {
+      font-size: 12px;
+      margin-top: 5px;
+    }
+    .composer {
+      margin: 0 18px 18px;
+      border: 1px solid #455366;
+      border-radius: 9px;
+      background: #212731;
+      overflow: hidden;
+    }
+    textarea {
+      resize: vertical;
+      display: block;
+      border: none;
+      background: transparent;
+      padding: 13px;
+      width: 100%;
+      min-height: 80px;
+      outline: 0 !important;
+    }
+    .composer:focus-within {
+      border-color: #689ddb;
+    }
+    .bottom {
+      padding: 9px 12px;
+      border-top: 1px solid var(--line);
+    }
+    footer {
+      margin-top: 15px;
+    }
+    a {
+      color: var(--blue);
+    }
+    button.danger {
+      background: #814234;
+      border-color: #ac5c45;
+    }
+    @media (max-width: 790px) {
+      .layout {
+        display: flex;
+        flex-direction: column;
+      }
+      aside {
+        border: none;
+        border-bottom: 1px solid var(--line);
+      }
+      main {
+        margin: 12px auto;
+      }
+      .pad {
+        padding: 14px 18px;
+      }
+      .bar {
+        padding: 10px 16px;
+        min-height: 48px;
+      }
+      .sim {
+        margin: 0 16px 16px;
+      }
+      h1 {
+        font-size: 21px;
+      }
+      nav {
+        gap: 4px;
+      }
+      nav button {
+        padding: 5px 7px;
+      }
+      .notice {
+        margin: 15px 12px 0;
+      }
+      .composer {
+        margin: 0 12px 12px;
+      }
+      .chat {
+        padding: 15px;
+      }
+      .data {
+        padding: 10px 0;
+      }
+      .bar small {
+        display: none;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div>
+        <div class="brand">CCLINK STUDIO　/　CODEXHOST</div>
+        <h1>断线后，接着原来的对话</h1>
+      </div>
+      <div class="row">
+        <small>交互原型 · 全部为模拟数据</small><button id="reset">↺　重置场景</button>
+      </div>
+    </header>
+    <nav id="tabs" aria-label="切换模拟情境"></nav>
+    <div class="layout">
+      <aside>
+        <div class="bar between">
+          <h2>开发用 MacBook Air</h2>
+          <div id="host" class="status"></div>
+        </div>
+        <div class="pad">
+          <div class="between">
+            <h3>连接详情</h3>
+            <small>同机 2 个项目</small>
+          </div>
+          <div id="data" class="data"></div>
+          <div class="between">
+            <h3>恢复记录</h3>
+            <small>模拟时间</small>
+          </div>
+          <ul id="log"></ul>
+        </div>
+        <div class="sim">
+          <h3 class="info">模拟控制</h3>
+          <p id="guide"></p>
+          <div class="row" id="controls"></div>
+        </div>
+      </aside>
+      <article>
+        <div class="bar between">
+          <div class="row">
+            <h2>评估一下本项目</h2>
+            <small>demo-cloud</small>
+          </div>
+          <div class="status" id="status"></div>
+        </div>
+        <div class="notice" id="notice" aria-live="polite">
+          <h3 id="title"></h3>
+          <p id="desc"></p>
+          <div class="row" id="actions"></div>
+        </div>
+        <div class="chat" id="chat"></div>
+        <div class="composer">
+          <textarea
+            id="draft"
+            aria-label="消息草稿"
+            maxlength="3000"
+            placeholder="输入消息，断线时也可编辑"
+          ></textarea>
+          <div class="bottom">
+            <small id="hint"></small><button class="primary" id="send">发送 ↑</button>
+          </div>
+        </div>
+      </article>
+    </div>
+    <footer>
+      <span>切换场景会重置示例。不会连接真实设备、发送消息或保存输入。</span
+      ><a href="README.md">查看方案与验收步骤 ↗</a>
+    </footer>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const cases = [
+      '频繁重连',
+      '发送前超时',
+      '回执丢失',
+      '回复同步失败',
+      '仅文件超时',
+      '本机断网',
+      '服务限流',
+      '授权失效',
+    ]
+    const example = '确认一下 Git 同步的情况。'
+    let scene,
+      phase,
+      t,
+      log,
+      wait,
+      tries,
+      submits,
+      pending,
+      fileRestored,
+      manual,
+      history,
+      stable,
+      deadline
+    function el(tag, txt, cls = '') {
+      const e = document.createElement(tag)
+      e.textContent = txt
+      e.className = cls
+      return e
+    }
+    function btn(id, txt, fn, cls = '') {
+      const b = el('button', txt, cls)
+      b.onclick = fn
+      $(id).append(b)
+      return b
+    }
+    function record(msg) {
+      log.push([t, msg])
+    }
+    function go(next, msg, seconds = 0) {
+      t += seconds
+      phase = next
+      record(msg)
+      draw()
+    }
+    function init(n) {
+      scene = n
+      t = 0
+      tries = 0
+      wait = 0
+      submits = 0
+      pending = ''
+      log = []
+      manual = false
+      history = []
+      stable = false
+      deadline = 0
+      fileRestored = false
+      $('draft').value = example
+      phase = ['drop', 'pre', 'unknown', 'sync', 'file', 'offline', 'limit', 'auth'][n]
+      record('打开原项目与会话')
+      if (n === 0) {
+        wait = 1
+        record('连接 3 秒后中断，保留当前内容')
+      }
+      if (n === 1) {
+        t = 15
+        record('会话快照超时，未提交消息')
+      }
+      if (n === 2 || n === 3) {
+        submits = 1
+        pending = example
+        $('draft').value = ''
+        record('会话校验通过，提交一次')
+        t = 15
+        record(n === 2 ? '未收到提交回执' : '已收到轮次回执，回复读取超时')
+      }
+      if (n === 4) record('首页超时，只读请求复查通过')
+      if (n === 5) record('本机无网络，停止跨机尝试')
+      if (n === 6) {
+        wait = 45
+        record('服务要求等待 45 秒')
+      }
+      if (n === 7) record('授权被拒绝，停止连接')
+      draw()
+    }
+    function attempt(ok, now = false) {
+      const d = now ? 0 : wait
+      t += d
+      wait = 0
+      tries++
+      if (now) deadline = t + 10
+      record('第 ' + tries + ' 次连接，握手与只读检查通过')
+      if (!ok) {
+        t += 3
+        wait = [2, 30, 60][Math.min(tries - 1, 2)]
+        go('drop', '连接仅维持 3 秒，保留退避档位')
+        return
+      }
+      go('verify', '开始核对原项目和会话')
+    }
+    function ready() {
+      wait = 0
+      go('ready', '原会话可用，可以手动发送', 1)
+    }
+    function sent() {
+      if (!['ready', 'file', 'done'].includes(phase) || !$('draft').value.trim()) return
+      manual = false
+      pending = $('draft').value
+      $('draft').value = ''
+      submits++
+      record('提交前核验通过，仅提交一次')
+      go('accepted', '远端已接收，等待回复', 1)
+    }
+    function finish(reply) {
+      history.push([pending, reply])
+      pending = ''
+      go('done', '已在原会话收到回复', 2)
+    }
+    function draw() {
+      for (const id of ['tabs', 'log', 'data', 'actions', 'controls', 'chat'])
+        $(id).replaceChildren()
+      cases.forEach((c, i) =>
+        btn('tabs', c, () => init(i)).setAttribute('aria-pressed', i === scene),
+      )
+      const control = (txt, fn) => btn('controls', txt, fn)
+      const action = (txt, fn, cls) => btn('actions', txt, fn, cls)
+      let host = '已连接',
+        label = '可发送',
+        tone = 'ok',
+        title = '原会话已恢复',
+        desc = '请核对草稿后发送。恢复连接不会自动提交消息。',
+        guide = '在右侧编辑并发送，观察远端接收和回复两个阶段。',
+        rpc = '正常',
+        file = scene === 4 ? '首页读取失败' : '已就绪',
+        next = '无需重试'
+      switch (phase) {
+        case 'drop':
+          host = t >= 15 ? '离线 · 仍在重试' : '重连中'
+          tone = 'warn'
+          label = '暂不能发送'
+          title = '连接中断，' + wait + ' 秒后重试'
+          desc = '原会话和草稿已保留。可继续输入，恢复后再发送。'
+          rpc = '等待重连'
+          file = '上次读取'
+          next = wait + ' 秒后'
+          guide =
+            '点「再次闪断」模拟刚连上又断开。观察等待间隔变长，再选「主机恢复」。示例取整，省略随机偏移。'
+          control('再次闪断', () => attempt(false))
+          control('主机恢复', () => attempt(true))
+          action(t < deadline ? '检查冷却中' : '立即检查', () => attempt(false, true)).disabled =
+            t < deadline
+          break
+        case 'pre':
+          tone = 'warn'
+          label = '未发送'
+          title = '核验会话超时，消息未提交'
+          desc = '主机可达。已保留草稿，核验通过后可以重新发送。'
+          guide = '点「重新核验」，再点发送。提交次数只在真正提交时增加。'
+          action('重新核验', ready, 'primary')
+          control('会话仍被占用', () => go('busy', '另一端正在写入此会话'))
+          break
+        case 'busy':
+          tone = 'warn'
+          label = '会话被占用'
+          title = '另一客户端正在写入'
+          desc = '请先在另一端结束占用，再重新核验。其他会话不受影响。'
+          guide = '释放占用后回到原会话，不另建线程。'
+          control('另一端释放占用', ready)
+          break
+        case 'unknown':
+        case 'manual':
+        case 'confirm':
+          tone = 'warn'
+          label = '送达待核对'
+          title = '消息可能已送达，已暂停后续发送'
+          desc = '先查看原会话。未收到回执前，Studio 不会自动重发。'
+          guide = '选择远端证据。仅有相同文字时仍需用户判断。可先输入下一条，验证新草稿得到保留。'
+          if (phase === 'unknown') {
+            control('找到对应轮次回执', () => go('accepted', '确认原提交已接收，未重发', 2))
+            action('核对原会话', () => go('manual', '回读成功，缺少唯一关联证据', 1), 'primary')
+          } else if (phase === 'manual') {
+            title = '远端记录没有可核对的唯一标识'
+            desc = '请到原会话比对。相同文字不能证明这次提交成功。'
+            action('我已在远端看到', () => {
+              history.push([pending, '已由你核对远端记录。'])
+              pending = ''
+              manual = true
+              go('done', '用户确认已看到，未生成系统回执')
+            })
+            action('仍要重新发送', () => go('confirm', '等待重复发送风险确认'))
+          } else {
+            title = '重发可能导致重复执行'
+            desc = '这会重新提交待核对的原消息。请先确认可以接受重复执行的风险。'
+            action('取消', () => go('manual', '取消重发'))
+            action(
+              '确认重新发送',
+              () => {
+                submits++
+                go('accepted', '复核通过，按用户确认重新提交', 1)
+              },
+              'danger',
+            )
+          }
+          break
+        case 'sync':
+        case 'accepted':
+          tone = 'info'
+          label = '已接收'
+          title = phase === 'sync' ? '远端已接收，正在同步回复' : '消息已接收，等待远端回复'
+          desc = '已确认原轮次。只读取回复，不重复发起任务。'
+          guide =
+            '点「' + (phase === 'sync' ? '重新同步' : '收到回复') + '」，核对提交次数保持不变。'
+          if (phase === 'sync') action('重新同步', () => finish('已恢复该轮回复。'), 'primary')
+          else control('收到回复', () => finish('已收到这条消息，原会话可以继续。'))
+          break
+        case 'file':
+          title = '项目首页暂时无法读取，对话可用'
+          desc = '只重试首页文件，不中断当前会话。'
+          guide = '直接发送消息，或单独恢复文件。两项操作均不会重拨主机。'
+          action('重新读取首页', () => {
+            sceneFileRestored()
+          })
+          break
+        case 'offline':
+          tone = 'warn'
+          host = '本机无网络'
+          label = '草稿已保留'
+          title = '等待本机联网'
+          desc = '已暂停跨机重试。恢复网络后自动检查原主机。'
+          rpc = '已暂停'
+          file = '上次读取'
+          next = '网络恢复时'
+          guide = '模拟本机联网与唤醒同时发生，两个项目共用一次连接。'
+          control('联网并唤醒', () => {
+            t += 90
+            attempt(true)
+          })
+          break
+        case 'limit':
+          tone = 'warn'
+          host = '服务限流'
+          label = '等待重试'
+          title = '服务要求等待 ' + wait + ' 秒'
+          desc = '设置、项目刷新和对话共用等待时间。手动操作不能提前重试。'
+          rpc = '受限'
+          file = '上次读取'
+          next = wait + ' 秒后'
+          guide = '推进模拟时间。限流结束后只发起一次连接。'
+          control('等待期结束', () => attempt(true))
+          break
+        case 'auth':
+          tone = 'warn'
+          host = '授权失效'
+          label = '已停止重试'
+          title = '请在原主机记录中更新连接'
+          desc = '保留项目和草稿。只有身份一致、授权有效才能恢复。'
+          rpc = '授权被拒绝'
+          file = '上次读取'
+          next = '已停止'
+          guide = '只模拟核验结果，无需输入真实链接。'
+          control('身份不符', () => go('mismatch', '拒绝覆盖已有主机'))
+          control('原主机授权已更新', () => attempt(true))
+          break
+        case 'mismatch':
+          tone = 'warn'
+          host = '身份不符'
+          label = '已阻止连接'
+          title = '这条链接指向另一台电脑'
+          desc = '没有覆盖原记录，也没有将消息送往其他主机。'
+          rpc = '未通过'
+          file = '上次读取'
+          next = '已停止'
+          guide = '请核对原主机上的登录链接。'
+          control('换回原主机并验证', () => attempt(true))
+          break
+        case 'verify':
+          tone = 'info'
+          label = '核对会话中'
+          title = '主机已连接，正在恢复原会话'
+          desc = '正在读取最新轮次和待审批事项，暂不能发送。'
+          file = '独立刷新中'
+          guide = '模拟远端返回会话状态。实际使用时自动核对，无需人工点击。'
+          control('会话核验通过', ready)
+          control('会话被占用', () => go('busy', '其他客户端占用当前会话'))
+          break
+        case 'ready':
+          if (!stable && scene === 0) {
+            control('稳定运行 60 秒', () => {
+              stable = true
+              go('ready', '只读复查成功，连续失败计数清零', 60)
+            })
+            guide = '现在就能发送。稳定观察只影响下次重试的等待时间。'
+          }
+          break
+        case 'done':
+          title = manual ? '已按你的核对结果解除暂停' : '已同步原会话的回复'
+          desc = manual ? '已保留你的判断，没有自动补发。' : '可继续在同一会话发送消息。'
+          guide = '可继续输入，或重置后尝试另一种故障。'
+          break
+      }
+      $('host').textContent = host
+      $('host').className = 'status ' + (host === '已连接' ? 'ok' : 'warn')
+      $('status').textContent = label
+      $('status').className = 'status ' + tone
+      $('notice').className = 'notice ' + tone
+      $('title').textContent = title
+      $('desc').textContent = desc
+      $('guide').textContent = guide
+      for (const [k, v] of Object.entries({
+        请求通道: rpc,
+        项目文件: scene === 4 && fileRestored ? '已就绪' : file,
+        自动检查: next,
+        '连接尝试（恢复期间）': tries + ' 次',
+        消息提交: submits + ' 次',
+      }))
+        $('data').append(el('span', k), el('span', v))
+      for (const [sec, msg] of log.slice(-4)) {
+        const li = el('li', '')
+        li.append(el('time', '+' + sec + ' s'), el('span', msg))
+        $('log').append(li)
+      }
+      const answer = (txt) => {
+        const row = el('div', '', 'answer')
+        row.append(el('span', 'CH', 'icon'), el('p', txt))
+        $('chat').append(row)
+      }
+      $('chat').append(el('div', '评估一下本项目。', 'bubble'))
+      answer('已完成项目检查。可以继续核对 Git 同步情况。')
+      for (const [msg, res] of history) {
+        $('chat').append(el('div', msg, 'bubble'))
+        answer(res)
+      }
+      if (pending) {
+        const b = el('div', pending, 'bubble')
+        b.append(
+          el(
+            'div',
+            tone === 'warn' ? '送达待核对 · 队列已暂停' : '已接收 · 原轮次',
+            'receipt ' + tone,
+          ),
+        )
+        $('chat').append(b)
+      }
+      $('send').textContent = scene === 1 && phase === 'ready' ? '重新发送 ↑' : '发送 ↑'
+      $('hint').textContent = pending ? '可编辑下一条草稿' : 'Codex　·　原会话'
+      update()
+    }
+    function sceneFileRestored() {
+      fileRestored = true
+      go('ready', '首页文件已恢复，保持原连接', 1)
+    }
+    function update() {
+      $('send').disabled = !['ready', 'file', 'done'].includes(phase) || !$('draft').value.trim()
+    }
+    $('draft').oninput = update
+    $('send').onclick = sent
+    $('reset').onclick = () => init(scene)
+    $('draft').onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault()
+        sent()
+      }
+    }
+    init(0)
+  </script>
+</html>

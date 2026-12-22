@@ -59,6 +59,7 @@ const LINK_TEXT: Record<CodexHostLinkState, string> = {
   offline: '离线',
   'auth-failed': '令牌失效',
   'identity-mismatch': '身份不符',
+  incompatible: '版本不兼容',
 }
 
 const TURN_TEXT: Record<CodexHostTurnView['state'], string> = {
@@ -226,7 +227,14 @@ function CodexHostController({
   const stopping = lastTurn?.state === 'stopping' || pendingAction?.kind === 'stop'
   const active =
     Boolean(view?.activeTurnId) || (lastTurn ? ACTIVE_STATES.has(lastTurn.state) : false)
-  const connected = link === 'online'
+  const awaitingRead = useCodexHostSessionStore((state) => state.awaitingRead[draftKey])
+  const held = useCodexHostSessionStore((state) => state.held[draftKey])
+  const restoring = useCodexHostSessionStore((state) => sessionId && state.restoring[sessionId])
+  const schedule = useCodexHostSessionStore((state) => state.retries[workspaceRef.endpointId])
+  const localOffline = useCodexHostSessionStore(
+    (state) => state.localOffline[workspaceRef.endpointId],
+  )
+  const connected = link === 'online' && !restoring
   const queue = useCodexHostSessionStore((state) =>
     sessionId ? state.outboxes[sessionId] : undefined,
   )
@@ -242,6 +250,8 @@ function CodexHostController({
           (option.verified || acknowledged.current.has(option.id)),
       )) &&
     connected &&
+    !held &&
+    !viewError &&
     (!enqueue || (entry?.data?.chatEnabled && !viewError && !stopping)) &&
     !busy &&
     !view?.removed
@@ -255,7 +265,14 @@ function CodexHostController({
   const send = async (chatConfirmed = false): Promise<void> => {
     const store = useCodexHostSessionStore.getState()
     if (!isCurrent() || store.links[workspaceRef.endpointId] !== 'online') return
-    if (store.pendingActions[draftKey] || store.drafts[draftKey] !== sourceDraft) return
+    if (
+      store.viewErrors[draftKey] ||
+      store.held[draftKey] ||
+      store.restoring[draftKey] ||
+      store.pendingActions[draftKey] ||
+      store.drafts[draftKey] !== sourceDraft
+    )
+      return
     const message = draft.trim()
     const attached = images
     // A receipt owns only the submitted attachments. The composer stays editable in flight.
@@ -332,11 +349,21 @@ function CodexHostController({
           if (!result.success && result.error.code === 'BUSY') {
             // Another client started a turn meanwhile: send after it, not into it.
             cancel()
-            await store.loadSession(sessionId)
+            await store.loadSession(sessionId, true)
             if (!isCurrent()) return
             const latest = useCodexHostSessionStore.getState().views[sessionId]
             enqueueCodexHostMessage(sessionId, message, attached, latest)
             clearDraft()
+            return
+          }
+          if (!result.success && result.error.pendingMessageId) {
+            cancel()
+            store.hold(sessionId, {
+              messageId: result.error.pendingMessageId,
+              submitted: sourceDraft,
+            })
+            clearDraft()
+            await store.loadSession(sessionId, true)
             return
           }
           if (!result.success) throw new Error(result.error.message)
@@ -345,7 +372,7 @@ function CodexHostController({
           throw error
         }
         clearDraft()
-        await store.loadSession(sessionId)
+        await store.readAfterSend(sessionId)
       } else {
         const result = await api.createSession({
           ref: workspaceRef,
@@ -353,15 +380,36 @@ function CodexHostController({
           text: message,
           ...withImages,
         })
-        if (!result.success) throw new Error(result.error.message)
+        if (!result.success) {
+          const created = result.error.createdSessionId
+          if (created) {
+            if (result.error.pendingMessageId)
+              store.hold(created, {
+                messageId: result.error.pendingMessageId,
+                submitted: sourceDraft,
+              })
+            else store.updateDraft(created, () => sourceDraft)
+            clearDraft()
+            if (isCurrent()) store.select(workspaceRef, created)
+            await store.loadWorkspace(workspaceRef, true)
+            return
+          }
+          if (result.error.code === 'THREAD_UNKNOWN') {
+            store.hold(draftKey, { messageId: '', submitted: sourceDraft })
+            clearDraft()
+            await store.loadWorkspace(workspaceRef)
+            return
+          }
+          throw new Error(result.error.message)
+        }
         store.trackLocalSend(result.value.id, message)
         const openCreated =
           isCurrent() &&
           useCodexHostSessionStore.getState().drafts[draftKey] === sourceDraft &&
           !imageImportBlockReason(imageScope)
         clearDraft()
-        if (openCreated) store.select(workspaceRef, result.value.id)
-        await store.loadWorkspace(workspaceRef)
+        if (openCreated) store.select(workspaceRef, result.value.id, true)
+        await store.loadWorkspace(workspaceRef, true)
       }
     } catch (sendError) {
       if (isCurrent()) setError(sendError instanceof Error ? sendError.message : String(sendError))
@@ -447,6 +495,86 @@ function CodexHostController({
         ? { detail: steering.content }
         : {}),
     })
+  if (held) {
+    const resolve = (retry: boolean) => {
+      if (
+        !isCurrent() ||
+        (retry &&
+          !window.confirm('原消息可能已送达。再次发送可能导致重复执行，仍要恢复为待发送内容吗？'))
+      )
+        return
+      void useCodexHostSessionStore
+        .getState()
+        .resolveHeld(draftKey, held, retry)
+        .catch((e) => {
+          if (isCurrent()) setError(String(e))
+        })
+    }
+    notices.push({
+      id: 'delivery',
+      tone: 'warning',
+      title: sessionId
+        ? '送达待核对，后续发送已暂停'
+        : '创建会话未确认，首句未发送。请先核对会话列表。',
+      detail: [
+        held.submitted?.text.slice(0, 300),
+        held.submitted?.images.length ? held.submitted.images.length + ' 张图片' : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      actions: [
+        {
+          id: 'check',
+          label: sessionId ? '核对原会话' : '刷新列表',
+          disabled: !connected,
+          onInvoke: () =>
+            void (sessionId
+              ? useCodexHostSessionStore.getState().loadSession(sessionId, true)
+              : useCodexHostSessionStore.getState().loadWorkspace(workspaceRef)),
+        },
+        ...(sessionId
+          ? [{ id: 'seen', label: '已在远端看到', onInvoke: () => resolve(false) }]
+          : []),
+        ...(held.submitted
+          ? [
+              {
+                id: 'restore',
+                label: held.queueId ? '恢复待发队列' : '取回原稿',
+                onInvoke: () => resolve(true),
+              },
+            ]
+          : []),
+      ],
+    })
+  }
+  if (viewError && sessionId && connected && !held)
+    notices.push({
+      id: 'retry-read',
+      tone: 'warning',
+      title: awaitingRead
+        ? '远端已接收，正在同步回复。请只刷新会话。'
+        : '暂时无法核对会话，草稿已保留。',
+      actions: [
+        {
+          id: 'read',
+          label: '刷新会话',
+          onInvoke: () => void useCodexHostSessionStore.getState().loadSession(sessionId, true),
+        },
+      ],
+    })
+  if (view?.historyIncomplete && connected && !viewError && sessionId)
+    notices.push({
+      id: 'history',
+      tone: 'info',
+      title: '已显示最近的消息。',
+      actions: [
+        {
+          id: 'older',
+          label: '加载更早的历史',
+          onInvoke: () => void useCodexHostSessionStore.getState().loadSession(sessionId),
+        },
+      ],
+    })
   if (lastTurn?.state === 'running-elsewhere')
     notices.push({
       id: 'elsewhere',
@@ -456,14 +584,16 @@ function CodexHostController({
         machineName +
         ' 的另一个程序里执行，内容会自动更新。结束后可以在这里继续。',
     })
-  if (link === 'auth-failed' || link === 'identity-mismatch')
+  if (link === 'auth-failed' || link === 'identity-mismatch' || link === 'incompatible')
     notices.push({
       id: 'auth',
       tone: 'error',
       title:
-        link === 'identity-mismatch'
-          ? machineName + ' 的身份已变化，已停止连接。'
-          : machineName + ' 的登录凭据已失效。',
+        link === 'incompatible'
+          ? '该入口不支持当前协议，请核对连接地址和 CodexHost 版本。'
+          : link === 'identity-mismatch'
+            ? machineName + ' 的身份已变化，已停止连接。'
+            : machineName + ' 的登录凭据已失效。',
       actions: [
         {
           id: 'update',
@@ -477,9 +607,32 @@ function CodexHostController({
     notices.push({
       id: 'offline',
       tone: 'warning',
-      title:
-        machineName + ' 的 CodexHost ' + LINK_TEXT[link] + '，仍在自动重试，当前仅读取已加载内容。',
+      title: localOffline
+        ? '本机已断网，联网后自动恢复。草稿已保留。'
+        : machineName +
+          ' 的 CodexHost ' +
+          LINK_TEXT[link] +
+          '，草稿已保留。' +
+          (schedule
+            ? (schedule.limited ? '主机限流，' : '') +
+              '下次检查 ' +
+              new Date(schedule.at).toLocaleTimeString()
+            : '正在检查连接。'),
       actions: [
+        ...(!localOffline && !schedule?.limited
+          ? [
+              {
+                id: 'retry',
+                label: '立即检查',
+                onInvoke: () =>
+                  void window.cclinkStudio.computeSlots
+                    .refresh({ nodeId: 'codexhost:' + workspaceRef.endpointId })
+                    .then((result) => {
+                      if (!result.success && isCurrent()) setError(result.error.message)
+                    }),
+              },
+            ]
+          : []),
         {
           id: 'manage',
           label: '排查连接 ↗',
@@ -627,11 +780,21 @@ function CodexHostController({
     },
     status: {
       tone: connected
-        ? 'ready'
-        : link === 'connecting' || link === 'checking'
+        ? held || viewError
+          ? 'unavailable'
+          : 'ready'
+        : restoring || link === 'connecting' || link === 'checking'
           ? 'connecting'
           : 'unavailable',
-      label: LINK_TEXT[link],
+      label: localOffline
+        ? '本机断网'
+        : restoring
+          ? '核对会话中'
+          : connected && held
+            ? '待核对'
+            : connected && viewError
+              ? '会话读取失败'
+              : LINK_TEXT[link],
       detail: machineName,
     },
     diagnostics,
@@ -658,7 +821,8 @@ function CodexHostController({
               ...queue,
               sendNow: {
                 reason: (id) => {
-                  if (!target || !view || queue.epoch !== view.epoch) return '请先核对远端会话状态'
+                  if (held || restoring || !target || !view || queue.epoch !== view.epoch)
+                    return '请先核对远端会话状态'
                   if (queue.items.some((item) => item.afterCancellation))
                     return '请先处理停止后执行的消息'
                   if (active) return codexHostSteerReason(target, 'supplement', id)
@@ -686,9 +850,13 @@ function CodexHostController({
                 void useCodexHostSessionStore.getState().advance(sessionId, isCurrent),
             }
           : undefined,
-      unavailable: connected
-        ? undefined
-        : machineName + ' 的 CodexHost ' + LINK_TEXT[link] + '，暂不能发送',
+      unavailable: held
+        ? '先核对上一条消息，可以编辑下一条草稿'
+        : restoring
+          ? '正在核对原会话'
+          : connected
+            ? undefined
+            : machineName + ' 的 CodexHost ' + LINK_TEXT[link] + '，暂不能发送',
       available: Boolean(
         canSend && !(steering?.status === 'pending' && steering.content === draft.trim()),
       ),

@@ -96,6 +96,7 @@ export interface CodexHostConnections {
 export interface CodexHostRemoteProviderOptions {
   connections: CodexHostConnections
   checkAccess?: (machineId: string) => void
+  verifyProjects?: (connection: CodexHostConnection) => Promise<void>
   createClient?: (connection: CodexHostConnection) => CodexHostClient
   /** Most recently active Studio session Thread of a workspace (ADR 0045 §4, first choice). */
   studioScopeThread?: (ref: RemoteWorkspaceRef) => string | undefined
@@ -155,6 +156,9 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       state: CodexHostLinkState
       epoch?: string
       retries: number
+      lastDisconnect?: string
+      lastSend?: string
+      resets?: number
     },
   ) {
     return this.options.connections.list().map(({ id }, index) => {
@@ -172,13 +176,19 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         `workspaceFiles=${manifest?.workspaceFiles ?? '?'}`,
         `officePreview=${manifest?.officePreview ?? '?'}`,
         `reconnectAttempts=${link.retries}`,
+        `resets=${link.resets ?? 0}`,
+        `disconnect=${link.lastDisconnect ?? '-'}`,
+        `send=${link.lastSend ?? '-'}`,
       ].join(' · ')
     })
   }
 
   private async onlineManifest(connection: CodexHostConnection, fresh: boolean) {
     const manifest = await this.manifest(connection, fresh)
-    if (!connection.studioPeer) await verifyCodexHostRpc(this.createClient(connection))
+    if (!connection.studioPeer) {
+      if (this.options.verifyProjects) await this.options.verifyProjects(connection)
+      else await verifyCodexHostRpc(this.createClient(connection))
+    }
     this.checkCurrent(connection)
     return manifest
   }

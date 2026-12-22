@@ -32,6 +32,13 @@ let restarting = false
 let rejectedWhileStarting = 0
 let events
 let treeReads = 0
+const turns = []
+const thread = { id: 'smoke-thread', cwd: project }
+let compactPreflights = 0
+let failReadback = false
+let rejectSnapshot = false
+let loseReceipt = false
+let showReceipt = false
 
 const json = (res, value) =>
   res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value))
@@ -53,7 +60,7 @@ const peer = createServer(async (req, res) => {
   }
   if (req.url === '/api/peer/v1/manifest')
     return json(res, {
-      version: '0.35.1',
+      version: '0.55.0',
       hostname: 'Demo-Air',
       platform: 'darwin',
       nodeId: 'test-machine-air',
@@ -63,11 +70,61 @@ const peer = createServer(async (req, res) => {
     })
   let body = ''
   for await (const part of req) body += part
-  const { method, payload } = JSON.parse(body || '{}')
+  const { method, payload, params, knownTurns } = JSON.parse(body || '{}')
+  if (req.url === '/api/ch/v1/snapshot') {
+    if (failReadback) return res.writeHead(500).end()
+    if (rejectSnapshot) return res.writeHead(503).end()
+    return json(res, {
+      result: {
+        thread,
+        cursor: { epoch, sequence: 1 },
+        turnsPage: {
+          data: turns.map((turn) => {
+            const fingerprint = epoch + '-' + turn.id + '-' + showReceipt
+            if (knownTurns?.some((row) => row.id === turn.id && row.fingerprint === fingerprint)) {
+              compactPreflights++
+              return { id: turn.id, status: turn.status, items: [], unchanged: true, fingerprint }
+            }
+            return {
+              ...turn,
+              ...(knownTurns ? { fingerprint } : {}),
+              items: turn.items.map((item) =>
+                showReceipt ? item : { ...item, clientId: undefined },
+              ),
+            }
+          }),
+        },
+        interactions: [],
+      },
+    })
+  }
   if (req.url === '/api/ch/v1/rpc') {
+    if (method === 'turn/start') {
+      assert.equal(params.threadId, thread.id)
+      const n = turns.length + 1
+      const turn = {
+        id: 'turn-' + n,
+        status: 'completed',
+        startedAt: n,
+        items: [
+          {
+            id: 'user-' + n,
+            type: 'userMessage',
+            content: params.input,
+            clientId: params.clientUserMessageId,
+          },
+          { id: 'answer-' + n, type: 'agentMessage', text: 'fixture-answer-' + n },
+        ],
+      }
+      turns.unshift(turn)
+      if (loseReceipt) return res.destroy()
+      if (n === 3) failReadback = true
+      return json(res, { result: { turn: { id: turn.id } } })
+    }
     const results = {
       'thread/list': { data: [], nextCursor: null },
-      'thread/start': { thread: { id: 'scope', cwd: project } },
+      'thread/start': { thread },
+      'thread/read': { thread },
       'codexhost/harness/plugins/list': { plugins: [] },
       'codexhost/account/list': { phase: 'ready', accounts: [], currentAccountId: null },
     }
@@ -402,6 +459,63 @@ try {
   await b.p.getByText(marker, { exact: false }).first().waitFor()
   assert.ok(treeReads > beforeReset.treeReads && readmeReads > beforeReset.readmeReads)
   console.log('PASS epoch change on an open stream refreshes both directory and README')
+  const panel = b.p.locator('.chs-panel')
+  const input = panel.getByRole('textbox', { name: '对话消息', exact: true })
+  const send = button(panel.locator('[data-agent-landmark="action-bar"]'), '发送')
+  await input.fill('fixture first')
+  await send.click()
+  const consent = b.p.getByRole('dialog', { name: /开启.*CodexHost 对话/ })
+  await consent.getByRole('checkbox').check()
+  await button(consent, '确认开启并发送').click()
+  await panel.getByText('fixture-answer-1', { exact: true }).first().waitFor()
+  assert.equal(turns.length, 1)
+  await input.fill('fixture next')
+  rejectSnapshot = true
+  await send.click()
+  await panel
+    .getByText(/消息未发送/)
+    .first()
+    .waitFor()
+  assert.equal(turns.length, 1)
+  assert.ok(
+    (await input.innerText()).includes('fixture next') ||
+      (await input.inputValue()) === 'fixture next',
+  )
+  rejectSnapshot = false
+  await panel.getByText('已连接', { exact: true }).first().waitFor({ timeout: 45000 })
+  console.log('PASS preflight failure submits zero turns and retains the draft on reconnect')
+  loseReceipt = true
+  await send.click()
+  await button(panel, '核对原会话').waitFor()
+  assert.equal(turns.length, 2)
+  await input.fill('later draft')
+  assert.ok(await send.isDisabled())
+  showReceipt = true
+  loseReceipt = false
+  await button(panel, '核对原会话').click()
+  await button(panel, '核对原会话').waitFor({ state: 'hidden' })
+  await panel.getByText('fixture-answer-2', { exact: true }).first().waitFor()
+  assert.ok(
+    (await input.innerText()).includes('later draft') ||
+      (await input.inputValue()) === 'later draft',
+  )
+  assert.equal(turns.length, 2)
+  await send.click()
+  await panel
+    .getByText(/远端已接收，正在同步回复/)
+    .first()
+    .waitFor()
+  assert.equal(turns.length, 3)
+  failReadback = false
+  await button(panel, '刷新会话').first().click()
+  await panel.getByText('fixture-answer-3', { exact: true }).first().waitFor()
+  assert.ok(compactPreflights >= 2)
+  console.log('PASS preflight skips unchanged turns while full readback still shows the reply')
+  console.log('PASS confirmed submission survives failed readback and refresh without resending')
+  assert.equal(turns.length, 3)
+  console.log(
+    'PASS lost receipt reconciles by exact ID, no replay, later draft sent in same thread',
+  )
   await a.p.bringToFront()
   await openRelay.click()
   await enable.click()

@@ -63,6 +63,9 @@ export function useRemoteRecovery(ref: RemoteWorkspaceRef | null, refresh: () =>
   const host = useCodexHostSessionStore((s) =>
     ref?.transport === 'codexhost' ? s.links[ref.endpointId] : undefined,
   )
+  const deferred = useCodexHostSessionStore(
+    (s) => ref?.transport === 'codexhost' && s.deferBackground[ref.endpointId],
+  )
   const revision = useCodexHostSessionStore((s) =>
     ref?.transport === 'codexhost' ? s.fileRevisions[ref.endpointId] : undefined,
   )
@@ -72,7 +75,7 @@ export function useRemoteRecovery(ref: RemoteWorkspaceRef | null, refresh: () =>
       : undefined,
   )
   const key = ref && workspaceRefKey(ref),
-    online = hasCodexHostStream(host) || agent === 'online'
+    online = (!deferred && hasCodexHostStream(host)) || agent === 'online'
   const last = useRef({ key, online, revision })
   useEffect(() => {
     const before = last.current

@@ -40,6 +40,7 @@ export type CodexHostLinkState =
   | 'online'
   | 'reconnecting'
   | 'offline'
+  | 'incompatible'
   | 'identity-mismatch'
   | 'auth-failed'
 
@@ -164,7 +165,14 @@ export interface CodexHostInteractionView {
   actions: CodexHostInteractionAction[]
 }
 
+export interface CodexHostDelivery {
+  messageId: string
+  state: 'unknown' | 'accepted'
+}
+
 export interface CodexHostSessionView {
+  historyIncomplete?: boolean
+  delivery?: CodexHostDelivery
   approval?: { mode: string; owned: boolean; outcome: string; notice?: string }
   epoch?: string
   session: CodexHostSessionSummary
@@ -182,6 +190,9 @@ export interface CodexHostSessionChangedEvent {
   link: CodexHostLinkState
   /** The provider invalidated its file scopes after a reset or a reconnect. */
   refreshFiles?: boolean
+  /** During rapid drops, refresh the selected conversation before background files and lists. */
+  deferBackground?: boolean
+  localOffline?: boolean
   /** Only present during a scheduled backoff. */
   retryAt?: number
   rateLimited?: boolean
@@ -201,6 +212,7 @@ export function parseCodexHostSessionChangedEvent(
     'online',
     'reconnecting',
     'offline',
+    'incompatible',
     'identity-mismatch',
     'auth-failed',
   ]
@@ -220,6 +232,8 @@ export function parseCodexHostSessionChangedEvent(
     ...(hasCodexHostStream(event['link'] as CodexHostLinkState) && event['refreshFiles'] === true
       ? { refreshFiles: true }
       : {}),
+    ...(event['deferBackground'] === true ? { deferBackground: true } : {}),
+    ...(event['localOffline'] === true ? { localOffline: true } : {}),
     ...(event['rateLimited'] === true ? { rateLimited: true } : {}),
   }
 }

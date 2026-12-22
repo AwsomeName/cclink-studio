@@ -91,6 +91,11 @@ export interface CodexHostWorkspaceApiContract {
     /** Sent as data-URL image input; never persisted by Studio. */
     images?: TransientImageAttachment[]
   }): Promise<CodexHostWorkspaceResult<CodexHostSessionSummary>>
+  /** User has reviewed the original thread. Does not send or acknowledge anything on the Host. */
+  resolveDelivery(input: {
+    sessionId: string
+    messageId: string
+  }): Promise<CodexHostWorkspaceResult<null>>
   sendMessage(input: {
     sessionId: string
     text: string
@@ -178,6 +183,10 @@ export const codexHostWorkspaceIpc = {
     ],
     CodexHostWorkspaceResult<CodexHostSessionSummary>
   >('codexhost-workspace:create-session'),
+  resolveDelivery: defineIpcCall<
+    [{ sessionId: string; messageId: string }],
+    CodexHostWorkspaceResult<null>
+  >('codexhost-workspace:resolve-delivery'),
   sendMessage: defineIpcCall<
     [
       {

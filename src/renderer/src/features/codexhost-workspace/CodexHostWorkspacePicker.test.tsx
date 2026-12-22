@@ -12,6 +12,7 @@ import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
+import { useCodexHostSessionStore } from './codexhost-session-store'
 import { CodexHostWorkspacePicker } from './CodexHostWorkspacePicker'
 
 vi.mock('../workspace-open/workspace-open-controller', () => ({
@@ -300,6 +301,27 @@ describe('CodexHostWorkspacePicker', () => {
     expect(onOpened).toHaveBeenCalledTimes(1)
   })
 
+  it('shares the watched host cooldown and refreshes projects only on recovery', async () => {
+    const opened = remoteWorkspaceRef(
+      { endpointId: STUDY_ID, workspaceId: '/w', path: '/w', label: 'work' },
+      'codexhost',
+    )
+    useOpenProjectsStore.setState({ openRemoteWorkspaceRefs: [opened] })
+    const set = useCodexHostSessionStore.setState
+    set({
+      links: { [STUDY_ID]: 'reconnecting' },
+      retries: { [STUDY_ID]: { at: Date.now() + 10000, limited: false } },
+    })
+    try {
+      await mountPicker()
+      expect(api.listProjects).not.toHaveBeenCalled()
+      expect(container.textContent).toContain('下次检查')
+      await act(async () => set({ links: { [STUDY_ID]: 'online' } }))
+      expect(api.listProjects).toHaveBeenCalledOnce()
+    } finally {
+      await act(async () => set({ links: {}, retries: {} }))
+    }
+  })
   it('pins Studio recent items above full manifest project list and marks opened items', async () => {
     const openedRef = remoteWorkspaceRef(
       {

@@ -248,9 +248,13 @@ function CodexHostCard({
   const schedule = useCodexHostSessionStore((s) =>
     watching && machineId ? s.retries[machineId] : undefined,
   )
+  const localOffline = useCodexHostSessionStore(
+    (s) => watching && machineId && s.localOffline[machineId],
+  )
   const live = link && link !== 'idle' ? link : undefined
   const online = live ? live === 'online' : node.online
   const blocked =
+    live === 'incompatible' ||
     live === 'identity-mismatch' ||
     live === 'auth-failed' ||
     (!live && (node.status === 'auth-failed' || node.status === 'incompatible'))
@@ -263,7 +267,8 @@ function CodexHostCard({
             online: '在线',
             connecting: '连接中',
             checking: '检查连接中',
-            offline: '离线 · 仍在重试',
+            incompatible: '版本不兼容',
+            offline: localOffline ? '本机断网' : '离线 · 仍在重试',
             reconnecting: '正在重连',
             'auth-failed': '授权被拒绝',
             'identity-mismatch': '主机身份不符',

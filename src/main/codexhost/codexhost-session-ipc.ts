@@ -54,7 +54,10 @@ export function registerCodexHostSessionIpc(
     } catch (error) {
       const code = error instanceof CodexHostSessionError ? error.code : 'FAILED'
       const message = error instanceof Error ? error.message : '操作失败'
-      return { success: false, error: { code, message } }
+      return {
+        success: false,
+        error: { code, message, ...(error instanceof CodexHostSessionError ? error.delivery : {}) },
+      }
     }
   }
   const one =
@@ -164,6 +167,19 @@ export function registerCodexHostSessionIpc(
     ),
     guard,
     (_event, input) => result((service) => service.createSession(input).then(projectSession)),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.resolveDelivery,
+      one(z.object({ sessionId: ownedSession, messageId: z.string().uuid() }).strict()),
+      invalid,
+    ),
+    guard,
+    (_event, input) =>
+      result((service) => {
+        service.resolveDelivery(input.sessionId, input.messageId)
+        return null
+      }),
   )
   registerTrustedIpcContract(
     bindIpcParser(

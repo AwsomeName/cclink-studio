@@ -69,6 +69,12 @@ export interface CodexHostSessionActivity {
   removed?: boolean
 }
 
+interface HeldMessage {
+  messageId: string
+  submitted?: Draft
+  queueId?: string
+}
+
 interface Draft {
   text: string
   images: TransientImageAttachment[]
@@ -91,6 +97,13 @@ interface CodexHostSessionState {
 
   /** Unsent input per session (or per workspace for a new one). In memory only. */
   drafts: Record<string, Draft>
+  awaitingRead: Record<string, boolean>
+  readAfterSend(id: string): Promise<void>
+  held: Record<string, HeldMessage>
+  hold(id: string, message: HeldMessage): void
+  resolveHeld(id: string, message: HeldMessage, retry: boolean): Promise<void>
+  restoring: Record<string, boolean>
+  localOffline: Record<string, boolean>
   /** In-flight composer requests survive a panel remount. Never persisted. */
   pendingActions: Record<string, { kind: 'submit' | 'stop'; questionKey?: string }>
   beginAction(key: string, kind?: 'submit' | 'stop', questionKey?: string): (() => void) | undefined
@@ -112,15 +125,16 @@ interface CodexHostSessionState {
   views: Record<string, CodexHostSessionView>
   viewErrors: Record<string, string>
   links: Record<string, CodexHostLinkState>
+  deferBackground: Record<string, boolean>
   fileRevisions: Record<string, number>
   retries: Record<string, { at: number; limited: boolean } | undefined>
-  loadWorkspace(ref: RemoteWorkspaceRef): Promise<void>
+  loadWorkspace(ref: RemoteWorkspaceRef, listOnly?: boolean): Promise<void>
   /** Older sessions of that computer, one page at a time. */
   loadMore(ref: RemoteWorkspaceRef): Promise<void>
-  select(ref: RemoteWorkspaceRef, sessionId: string | null): void
+  select(ref: RemoteWorkspaceRef, sessionId: string | null, afterSend?: boolean): void
   trackLocalSend(sessionId: string, text: string): () => void
   forgetView(sessionId: string): void
-  loadSession(sessionId: string): Promise<void>
+  loadSession(sessionId: string, recent?: boolean): Promise<void>
 }
 
 const workspaceRefs = new Map<string, RemoteWorkspaceRef>()
@@ -360,6 +374,47 @@ function leaveSession(sessionId: string): void {
 
 export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get) => ({
   drafts: {},
+  restoring: {},
+  awaitingRead: {},
+  async readAfterSend(id) {
+    set((state) => ({ awaitingRead: { ...state.awaitingRead, [id]: true } }))
+    await get().loadSession(id, true)
+  },
+  localOffline: {},
+  held: {},
+  hold(id, message) {
+    const prior = get().held[id]
+    if (prior && (prior.messageId !== message.messageId || prior.submitted || !message.submitted))
+      return
+    set((state) => ({ held: { ...state.held, [id]: message } }))
+    if (get().outboxes[id])
+      get().updateOutbox(id, (b) => ({ ...b, pauseReason: '送达待核对，队列已暂停' }))
+  },
+  async resolveHeld(id, message, retry) {
+    if (get().held[id] !== message) return
+    if (retry && !message.queueId && get().drafts[id])
+      throw new Error('请先移走当前草稿，原消息仍保留')
+    if (message.messageId) {
+      const result = await window.cclinkStudio.codexHostWorkspace.resolveDelivery({
+        sessionId: id,
+        messageId: message.messageId,
+      })
+      if (!result.success) {
+        await get().loadSession(id, true)
+        if (get().held[id] === message) throw new Error(result.error.message)
+        return
+      }
+    }
+    if (get().held[id] !== message) return
+    if (retry && !message.queueId && message.submitted) {
+      if (get().drafts[id]) {
+        set((state) => ({ held: { ...state.held, [id]: { ...message, messageId: '' } } }))
+        throw new Error('请先移走当前草稿，原消息仍保留')
+      }
+      get().updateDraft(id, () => message.submitted!)
+    }
+    finishHeld(id, message, !retry)
+  },
   pendingActions: {},
   beginAction(key, kind = 'submit', questionKey) {
     if (get().pendingActions[key]) return
@@ -410,6 +465,8 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   },
   async refreshActivities(ref, force = false) {
     const key = workspaceRefKey(ref)!
+    const link = get().links[ref.endpointId]
+    if (link && link !== 'online') return
     const sessions = get().workspaces[key]?.data?.sessions ?? []
     const pass = {}
     activityPasses.set(key, pass)
@@ -449,7 +506,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   changeQueuedMessage(id, messageId, action) {
     const state = get()
     const box = state.outboxes[id]
-    if (!box) return false
+    if (!box || state.held[id]?.queueId === messageId) return false
     const change = changeWaiting(box, messageId, action, state.drafts[id] ?? EMPTY_DRAFT)
     if (!change) return false
     set({
@@ -479,7 +536,13 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     if (resumeIfCurrent && !resumeIfCurrent()) return
     const state = get()
     const box = state.outboxes[id]
-    if (!box || (resume && state.pendingActions[id]?.kind === 'stop')) return
+    if (
+      state.held[id] ||
+      state.restoring[id] ||
+      !box ||
+      (resume && state.pendingActions[id]?.kind === 'stop')
+    )
+      return
     if (
       selectedId &&
       (!resume ||
@@ -590,7 +653,17 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
           }),
         replacement ? { turnId: turnId!, epoch: view.epoch! } : undefined,
       )
-      if (!result.success) throw new Error(result.error.message)
+      if (!result.success) {
+        if (result.error.pendingMessageId) {
+          state.hold(id, {
+            messageId: result.error.pendingMessageId,
+            queueId: item.id,
+            submitted: { text: item.content, images: item.pendingImages },
+          })
+          void state.loadSession(id, true)
+        }
+        throw new Error(result.error.message)
+      }
     } catch (error) {
       cancel()
       state.updateOutbox(id, (b) =>
@@ -609,7 +682,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       previousTurn: turnId,
       epoch: view.epoch,
     }))
-    await get().loadSession(id)
+    await get().readAfterSend(id)
   },
   workspaces: {},
   syncNotices: {},
@@ -617,8 +690,9 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   viewErrors: {},
   links: {},
   fileRevisions: {},
+  deferBackground: {},
   retries: {},
-  async loadWorkspace(ref) {
+  async loadWorkspace(ref, listOnly = false) {
     const key = workspaceRefKey(ref)!
     workspaceRefs.set(key, ref)
     const current = listTicket(key)
@@ -658,7 +732,8 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     })
     const selected = get().workspaces[key]?.selectedSessionId
     if (result.success) void get().refreshActivities(ref)
-    if (selected) await get().loadSession(selected)
+    if (!listOnly && selected && hasCodexHostStream(get().links[ref.endpointId]))
+      await get().loadSession(selected, !!get().views[selected])
   },
   async loadMore(ref) {
     const key = workspaceRefKey(ref)!
@@ -670,7 +745,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     setWorkspaceData(key, result.value)
     await get().refreshActivities(ref)
   },
-  select(ref, sessionId) {
+  select(ref, sessionId, afterSend = false) {
     const known = sessionId ? get().views[sessionId]?.session : undefined
     if (known && !belongsToRef(known, ref)) return
     const before = get().workspaces[workspaceRefKey(ref)!]?.selectedSessionId
@@ -683,7 +758,10 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         [key]: { ...state.workspaces[key], selectedSessionId: sessionId },
       },
     }))
-    if (sessionId) void get().loadSession(sessionId)
+    if (sessionId) {
+      if (afterSend) void get().readAfterSend(sessionId)
+      else void get().loadSession(sessionId)
+    }
   },
   trackLocalSend(sessionId, text) {
     const queue = localSends.get(sessionId) ?? new Set<LocalSend>()
@@ -711,6 +789,9 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     readsStarted.set(sessionId, ticket)
     readsLanded.set(sessionId, ticket)
     set((state) => ({
+      held: omit(state.held, sessionId),
+      awaitingRead: omit(state.awaitingRead, sessionId),
+      restoring: omit(state.restoring, sessionId),
       steering: omit(state.steering, sessionId),
       drafts: omit(state.drafts, sessionId),
       pendingActions: omit(state.pendingActions, sessionId),
@@ -722,19 +803,30 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       seenTurns: omit(state.seenTurns, sessionId),
     }))
   },
-  async loadSession(sessionId) {
+  async loadSession(sessionId, recent = false) {
     // Reads overlap (notifications, sends, approvals). A reply older than the one on screen is
     // dropped, or it could bring back an approval that was already answered. Newer replies always
     // land, so a steady stream of reads cannot starve the view.
     const ticket = (readsStarted.get(sessionId) ?? 0) + 1
     readsStarted.set(sessionId, ticket)
     const activityTicket = ++activityReads
-    const result = await window.cclinkStudio.codexHostWorkspace
-      .readSession({ sessionId })
-      .catch(() => ({
-        success: false as const,
-        error: { code: 'FAILED', message: '远端消息刷新失败，请重新刷新会话' },
-      }))
+    const read = (tail: boolean) =>
+      window.cclinkStudio.codexHostWorkspace
+        .readSession({ sessionId, ...(tail ? { recent: true } : {}) })
+        .catch(() => ({
+          success: false as const,
+          error: { code: 'FAILED', message: '远端消息刷新失败，请重新刷新会话' },
+        }))
+    let result = await read(recent)
+    // A simultaneous observation can retire the active turn and invalidate this read.
+    // Re-read once, only while still current. Never repeat a write.
+    if (
+      !result.success &&
+      result.error.code === 'STALE' &&
+      readsStarted.get(sessionId) === ticket &&
+      (readsLanded.get(sessionId) ?? 0) < ticket
+    )
+      result = await read(true)
     if ((readsLanded.get(sessionId) ?? 0) > ticket) return
     readsLanded.set(sessionId, ticket)
     if (result.success) {
@@ -748,10 +840,39 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       )
         return
     }
+    // A recent read replaces the tail only if the same thread generation overlaps.
+    // Never splice across a gap, an epoch change or a reset.
+    const previous = get().views[sessionId]
+    if (
+      result.success &&
+      result.value.historyIncomplete &&
+      previous?.epoch &&
+      !get().restoring[sessionId] &&
+      previous.epoch === result.value.epoch
+    ) {
+      const index = previous.turns.findIndex((turn) => turn.id === result.value.turns[0]?.id)
+      if (index >= 0)
+        result.value = {
+          ...result.value,
+          turns: [...previous.turns.slice(0, index), ...result.value.turns],
+          historyIncomplete: previous.historyIncomplete,
+        }
+    }
+    if (result.success && result.value.delivery) {
+      const held = get().held[sessionId]
+      const delivery = result.value.delivery
+      if (delivery.state === 'accepted' && held?.messageId === delivery.messageId)
+        finishHeld(sessionId, held, true)
+      if (delivery.state === 'unknown' && !held)
+        get().hold(sessionId, { messageId: delivery.messageId })
+    }
+    if (get().restoring[sessionId])
+      set((state) => ({ restoring: omit(state.restoring, sessionId) }))
     set((state) =>
       result.success
         ? {
             ...landActivity(state, activityTicket, result.value),
+            awaitingRead: omit(state.awaitingRead, sessionId),
             syncNotices: {
               ...state.syncNotices,
               [sessionId]: syncNotice(
@@ -775,15 +896,38 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
             workspaces[key]?.selectedSessionId === sessionId && links[ref.endpointId] === 'online',
         )
       }
-      if (selectedOnline())
-        setTimeout(() => {
-          if (readsStarted.get(sessionId) === ticket && selectedOnline())
-            void get().loadSession(sessionId)
-        }, 5000).unref?.()
+      const retryRead = () => {
+        if (readsStarted.get(sessionId) !== ticket) return
+        if (
+          [...workspaceRefs].some(
+            ([key, ref]) =>
+              get().workspaces[key]?.selectedSessionId === sessionId &&
+              get().links[ref.endpointId] === 'checking',
+          )
+        ) {
+          setTimeout(retryRead, 5000).unref?.()
+          return
+        }
+        if (selectedOnline()) void get().loadSession(sessionId, true)
+      }
+      setTimeout(retryRead, 5000).unref?.()
     }
     await get().advance(sessionId)
   },
 }))
+
+function finishHeld(id: string, held: HeldMessage, received: boolean) {
+  const store = useCodexHostSessionStore.getState()
+  if (store.held[id] !== held) return
+  if (held.queueId && store.outboxes[id])
+    store.updateOutbox(id, (b) => ({
+      ...b,
+      items: received ? b.items.filter((row) => row.id !== held.queueId) : b.items,
+      pauseReason: '请核对后手动继续队列',
+      dispatchId: undefined,
+    }))
+  useCodexHostSessionStore.setState((state) => ({ held: omit(state.held, id) }))
+}
 
 function setWorkspaceData(key: string, data: CodexHostWorkspaceSessions): void {
   useCodexHostSessionStore.setState((state) => ({
@@ -876,12 +1020,18 @@ function omit<T>(record: Record<string, T>, key: string): Record<string, T> {
 
 let started = false
 const pending = new Map<string, ReturnType<typeof setTimeout>>()
+const refreshing = new Set<string>()
+const dirty = new Set<string>()
 
 /**
  * Re-reads an opened session at most every 150 ms, and one only listed at most every second;
  * CodexHost notifications are invalidations only.
  */
 function scheduleSessionRefresh(sessionId: string): void {
+  if (refreshing.has(sessionId)) {
+    dirty.add(sessionId)
+    return
+  }
   if (pending.has(sessionId)) return
   const opened = (): boolean => {
     const { views, workspaces } = useCodexHostSessionStore.getState()
@@ -896,7 +1046,15 @@ function scheduleSessionRefresh(sessionId: string): void {
       () => {
         pending.delete(sessionId)
         const store = useCodexHostSessionStore.getState()
-        void (opened() ? store.loadSession(sessionId) : store.refreshActivity(sessionId))
+        const machine = store.views[sessionId]?.session.machineId
+        if (machine && !hasCodexHostStream(store.links[machine])) return
+        refreshing.add(sessionId)
+        void (
+          opened() ? store.loadSession(sessionId, true) : store.refreshActivity(sessionId)
+        ).finally(() => {
+          refreshing.delete(sessionId)
+          if (dirty.delete(sessionId)) scheduleSessionRefresh(sessionId)
+        })
       },
       opened() ? 150 : 1000,
     ),
@@ -922,7 +1080,33 @@ export function startCodexHostSessionSync(): void {
   })
   window.cclinkStudio.codexHostWorkspace.onSessionChanged((event) => {
     const store = useCodexHostSessionStore.getState()
+    const recovering =
+      hasCodexHostStream(event.link) &&
+      event.sessionIds === 'all' &&
+      (!hasCodexHostStream(store.links[event.machineId]) ||
+        event.refreshFiles ||
+        event.deferBackground)
+    const selectedOnMachine = [...workspaceRefs.entries()].flatMap(([key, ref]) => {
+      const id = store.workspaces[key]?.selectedSessionId
+      return ref.endpointId === event.machineId && id ? [id] : []
+    })
+    if (!hasCodexHostStream(event.link)) {
+      for (const [key, ref] of workspaceRefs)
+        if (ref.endpointId === event.machineId) activityPasses.delete(key)
+      for (const id of selectedOnMachine) {
+        clearTimeout(pending.get(id))
+        pending.delete(id)
+        readsLanded.set(id, (readsStarted.get(id) ?? 0) + 1)
+      }
+    }
     useCodexHostSessionStore.setState((state) => ({
+      deferBackground: { ...state.deferBackground, [event.machineId]: !!event.deferBackground },
+      localOffline: { ...state.localOffline, [event.machineId]: !!event.localOffline },
+      restoring: !hasCodexHostStream(event.link)
+        ? { ...state.restoring, ...Object.fromEntries(selectedOnMachine.map((id) => [id, false])) }
+        : recovering
+          ? { ...state.restoring, ...Object.fromEntries(selectedOnMachine.map((id) => [id, true])) }
+          : state.restoring,
       links: { ...state.links, [event.machineId]: event.link },
       fileRevisions: event.refreshFiles
         ? {
@@ -932,11 +1116,13 @@ export function startCodexHostSessionSync(): void {
         : state.fileRevisions,
       retries: {
         ...state.retries,
-        [event.machineId]: event.retryAt
-          ? { at: event.retryAt, limited: !!event.rateLimited }
-          : event.link === 'offline' || event.link === 'reconnecting'
-            ? state.retries[event.machineId]
-            : undefined,
+        [event.machineId]: event.localOffline
+          ? undefined
+          : event.retryAt
+            ? { at: event.retryAt, limited: !!event.rateLimited }
+            : event.link === 'offline' || event.link === 'reconnecting'
+              ? state.retries[event.machineId]
+              : undefined,
       },
     }))
     if (!hasCodexHostStream(event.link) && event.link !== store.links[event.machineId])
@@ -953,18 +1139,26 @@ export function startCodexHostSessionSync(): void {
         .map((entry) => entry.selectedSessionId)
         .filter((id): id is string => Boolean(id)),
     )
-    const selectedOnMachine = [...workspaceRefs.entries()].flatMap(([key, ref]) => {
-      const id = store.workspaces[key]?.selectedSessionId
-      return ref.endpointId === event.machineId && id ? [id] : []
-    })
+    if (recovering)
+      for (const id of selectedOnMachine) {
+        clearTimeout(pending.get(id))
+        pending.delete(id)
+        readsLanded.set(id, (readsStarted.get(id) ?? 0) + 1)
+        void store.loadSession(id, true)
+      }
     const ids =
       event.sessionIds === 'all'
-        ? new Set([
-            ...selectedOnMachine,
-            ...Object.values(store.views)
-              .filter((view) => view.session.machineId === event.machineId)
-              .map((view) => view.session.id),
-          ])
+        ? Object.values(store.views)
+            .filter(
+              (view) =>
+                view.session.machineId === event.machineId &&
+                (!recovering || !selectedOnMachine.includes(view.session.id)) &&
+                (selectedOnMachine.includes(view.session.id) ||
+                  view.activeTurnId ||
+                  view.interactions.length ||
+                  store.held[view.session.id]),
+            )
+            .map((view) => view.session.id)
         : event.sessionIds
     const listed = new Set(
       Object.values(store.workspaces).flatMap(
@@ -973,7 +1167,11 @@ export function startCodexHostSessionSync(): void {
     )
     for (const id of ids)
       if (shown.has(id) || store.views[id] || listed.has(id)) scheduleSessionRefresh(id)
-    if (event.sessionIds !== 'all' && event.sessionIds.length === 0) return
+    if (
+      event.deferBackground ||
+      (event.sessionIds !== 'all' && event.sessionIds.length === 0 && !event.refreshFiles)
+    )
+      return
     for (const [key, ref] of workspaceRefs) {
       if (ref.endpointId === event.machineId && store.workspaces[key]) {
         const current = listTicket(key)
@@ -989,7 +1187,7 @@ export function startCodexHostSessionSync(): void {
             )
               return
             setWorkspaceData(key, result.value)
-            void latest.refreshActivities(ref, event.sessionIds === 'all')
+            void latest.refreshActivities(ref, false)
           })
           .catch(() => {
             /* Keep the prior projection until the next refresh. */

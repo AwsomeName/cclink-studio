@@ -16,7 +16,7 @@ export function registerComputeSlotsIpc(
   getService: () => ComputeSlotService | null,
   guard: TrustedRendererGuard,
   mainWindow?: BrowserWindow | null,
-  retryConnection?: (machineId: string) => void,
+  retryConnection?: (machineId: string) => boolean | void,
 ): void {
   const service = getService()
   if (service && mainWindow) {
@@ -49,8 +49,11 @@ export function registerComputeSlotsIpc(
   )
   registerTrustedIpcContract(computeSlotsIpc.refresh, guard, (_event, input) =>
     result((service) => {
-      if (input.nodeId?.startsWith('codexhost:'))
+      if (
+        input.nodeId?.startsWith('codexhost:') &&
         retryConnection?.(input.nodeId.slice('codexhost:'.length))
+      )
+        return service.getBoard()
       return service.refresh(input.nodeId, input.scope)
     }),
   )

@@ -16,6 +16,7 @@ export function codexHostSteerReason(
   const { workspaceKey, sessionId: id, turnId, epoch } = target
   const state = useCodexHostSessionStore.getState()
   const entry = state.workspaces[workspaceKey]
+  if (state.held[id] || state.restoring[id]) return '请先核对远端会话和消息送达状态'
   const view = state.views[id]
   if (!view || view.removed || view.session.archivedAt || entry?.selectedSessionId !== id)
     return '会话已切换或不可用'

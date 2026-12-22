@@ -35,6 +35,7 @@ import {
   type ParsedCodexHost,
 } from './codexhost-connection-input'
 import type {
+  CodexHostConnection,
   CodexHostConnectionStore,
   CodexHostConnectionSummary,
 } from './codexhost-connection-store'
@@ -73,6 +74,7 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     private readonly fetchImpl: typeof fetch = fetch,
     private readonly now: () => number = Date.now,
     private readonly platform: NodeJS.Platform = process.platform,
+    private readonly probeClient?: (connection: CodexHostConnection) => CodexHostClient | null,
   ) {}
 
   async getSourceStatus(): Promise<ComputeSlotSourceStatus> {
@@ -95,10 +97,13 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     const id = connectionIdOf(nodeId)
     const connection = id ? this.store.get(id) : null
     if (!connection) return null
-    const client = new CodexHostClient({
-      ...connection,
-      fetchImpl: this.fetchImpl,
-    })
+    const client = this.probeClient
+      ? this.probeClient(connection)
+      : new CodexHostClient({
+          ...connection,
+          fetchImpl: this.fetchImpl,
+        })
+    if (!client) return null
     const snapshot = await probeCodexHost(client, { signal: options.signal, now: this.now })
     if (options.signal.aborted) {
       if (options.signal.reason?.name !== 'TimeoutError') return null

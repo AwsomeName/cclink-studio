@@ -133,6 +133,44 @@ describe('CodexHost session store', () => {
     }
     return { sendMessage, interrupt, target, readSession, stopped, current }
   }
+  it('refreshes once when a competing read has already retired the turn', async () => {
+    const { readSession, sendMessage } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    readSession.mockResolvedValueOnce({
+      success: false,
+      error: { code: 'STALE', message: 'retired' },
+    })
+    await get().readAfterSend('th1')
+    expect(readSession).toHaveBeenCalledTimes(2)
+    expect(get().viewErrors.th1).toBeUndefined()
+    expect(get().awaitingRead.th1).toBeUndefined()
+    expect(sendMessage).not.toHaveBeenCalled()
+  })
+  it('matches only the pending queue item and keeps the other items paused with the new draft', async () => {
+    const { sendMessage, readSession, stopped } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    const item = get().outboxes.th1!.items[0]!
+    get().hold('th1', {
+      messageId: 'wanted',
+      queueId: item.id,
+      submitted: { text: item.content, images: [] },
+    })
+    await get().advance('th1', () => true)
+    for (const messageId of ['different', 'wanted']) {
+      readSession.mockResolvedValueOnce({
+        success: true,
+        value: { ...stopped, delivery: { state: 'accepted', messageId } },
+      })
+      await get().loadSession('th1', true)
+      expect(get().outboxes.th1!.items.map((row) => row.content)).toEqual(
+        messageId === 'wanted' ? ['C'] : ['B', 'C'],
+      )
+    }
+    expect(get().drafts.th1!.text).toBe('D')
+    expect(get().held.th1).toBeUndefined()
+    expect(get().outboxes.th1!.pauseReason).toBeTruthy()
+    expect(sendMessage).not.toHaveBeenCalled()
+  })
   it('steers with only the selected row and leaves draft and pause intact', async () => {
     const { target, sendMessage } = activeSession()
     const store = useCodexHostSessionStore.getState

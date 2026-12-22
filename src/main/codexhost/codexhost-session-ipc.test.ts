@@ -68,6 +68,11 @@ it('limits steering to the selected CodexHost workspace, exact turn, epoch and p
     messageId: 'f7bd09ac-b7e9-49b8-97ce-083c77f206f3',
     content: 'hello',
   }
+  const resolve = contracts.get(codexHostWorkspaceIpc.resolveDelivery.channel)!.parseArgs
+  const receipt = { sessionId: input.sessionId, messageId: input.messageId }
+  expect(resolve([receipt])).toEqual([receipt])
+  for (const patch of [{ sessionId: 'raw-thread' }, { messageId: 'bad' }, { accepted: true }])
+    expect(() => resolve([{ ...receipt, ...patch }])).toThrow()
   const interrupt = contracts.get(codexHostWorkspaceIpc.interrupt.channel)!.parseArgs
   const stop = { ref, sessionId: input.sessionId, turnId: 't', epoch: 'e' }
   expect(interrupt([stop])).toEqual([stop])

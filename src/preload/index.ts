@@ -560,6 +560,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     setChatEnabled: (input) => invokeIpcContract(codexHostWorkspaceIpc.setChatEnabled, input),
     startReview: (input) => invokeIpcContract(codexHostWorkspaceIpc.startReview, input),
     createSession: (input) => invokeIpcContract(codexHostWorkspaceIpc.createSession, input),
+    resolveDelivery: (input) => invokeIpcContract(codexHostWorkspaceIpc.resolveDelivery, input),
     sendMessage: (input) => invokeIpcContract(codexHostWorkspaceIpc.sendMessage, input),
     readSession: (input) => invokeIpcContract(codexHostWorkspaceIpc.readSession, input),
     updateSession: (input) => invokeIpcContract(codexHostWorkspaceIpc.updateSession, input),

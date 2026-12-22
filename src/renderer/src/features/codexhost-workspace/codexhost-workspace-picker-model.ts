@@ -24,6 +24,7 @@ export type MachineProbeState =
       code: string
       networkCode?: string
       retryAfterUntil?: number
+      recovery?: string
     }
 
 export interface PendingOpenState {
@@ -163,6 +164,18 @@ export function describeProbeError(
       ? Math.max(0, probe.retryAfterUntil - nowSec)
       : 0
 
+  if (probe.recovery)
+    return {
+      isAuthError: probe.code === 'identity-mismatch',
+      rateWaitSec,
+      pillLabel:
+        probe.code === 'identity-mismatch' ? '身份不符' : rateWaitSec ? '主机限流' : '连接中断',
+      pillTone: probe.code === 'identity-mismatch' ? 'bad' : 'warn',
+      cardReason: probe.recovery,
+      recoveryTitle: cleanMachineName + ' 暂不可用',
+      recoveryDescription: probe.recovery,
+      detail: probe.code,
+    }
   switch (probe.category) {
     case 'auth':
       return {

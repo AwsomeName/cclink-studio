@@ -170,6 +170,30 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     await act(async () => useCodexHostSessionStore.setState({ links: { mac: 'online' } }))
     expect(model.header.status.label).toBe('已连接')
     expect(model.composer.value).toBe('continue')
+    api.sendMessage.mockResolvedValueOnce({
+      success: false,
+      error: { code: 'DELIVERY_UNKNOWN', message: 'lost', pendingMessageId: 'receipt' },
+    } as never)
+    await act(async () => model.composer.onSubmit())
+    expect(model.header.status.label).toBe('待核对')
+    await act(async () => model.composer.onChange('later draft'))
+    expect(model.composer.canSubmit).toBe(false)
+    await act(async () => model.composer.onSubmit())
+    api.readSession.mockResolvedValueOnce(
+      ok({
+        session,
+        turns: [],
+        interactions: [],
+        epoch: 'epoch',
+        delivery: { state: 'accepted', messageId: 'receipt' },
+      }) as never,
+    )
+    await act(async () => useCodexHostSessionStore.getState().loadSession('s', true))
+    expect(model.composer.value).toBe('later draft')
+    expect(model.composer.canSubmit).toBe(true)
+    expect(api.sendMessage).toHaveBeenCalledTimes(1)
+    api.sendMessage.mockClear()
+    await act(async () => model.composer.onChange('continue'))
     await act(async () => model.composer.onSubmit())
     expect(api.sendMessage).toHaveBeenCalledWith({ sessionId: 's', text: 'continue' })
     expect(model.composer.submitting).toBe(true)

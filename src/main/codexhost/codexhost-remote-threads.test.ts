@@ -103,7 +103,9 @@ class FakeHost {
     turnsPage: { data: this.turns[id] ?? [] },
     ...this.snapshotExtra,
   }))
-  chat = vi.fn(async (_method: string, _params: Record<string, unknown>) => ({}))
+  chat = vi.fn(async (_method: string, _params: Record<string, unknown>) => ({
+    turn: { id: 'new' },
+  }))
   respond = vi.fn()
   openEvents = vi.fn(
     async () =>
@@ -136,6 +138,7 @@ describe('CodexHost remote Threads', () => {
   })
   const start = (fetchImpl?: typeof fetch): CodexHostSessionService =>
     new CodexHostSessionService({
+      random: () => 0.5,
       connections: {
         list: () => [],
         get: (id) => (hosts.has(id) ? connection(id) : null),
@@ -411,6 +414,29 @@ describe('CodexHost remote Threads', () => {
     expect(methods.filter((method) => method === 'turn/start')).toHaveLength(1)
   })
 
+  it('recognizes a disconnected RPC inside HTTP 200 and stops repeated manual retries', async () => {
+    service.dispose()
+    service = start(async (url) => {
+      if (String(url).includes('/events')) return new Response(await host.openEvents())
+      if (String(url).includes('/snapshot'))
+        return Response.json({ error: { code: -32090, message: 'CH is disconnected' } })
+      return Response.json({ result: { plugins: [] } })
+    })
+    service.watch([MACHINE])
+    await vi.advanceTimersByTimeAsync(0)
+    for (let i = 0; i < 2; i++) {
+      await expect(
+        service.createClient(connection(MACHINE)).snapshot('desk'),
+      ).rejects.toMatchObject({ code: 'not-ready' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(service.linkDiagnostics(MACHINE).state).toBe('reconnecting')
+      service.retryConnection(MACHINE)
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    expect(host.openEvents).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(host.openEvents).toHaveBeenCalledTimes(3)
+  })
   it('honors Retry-After when the check after a network failure is rate-limited', async () => {
     let limited = false
     service.dispose()
@@ -473,7 +499,7 @@ describe('CodexHost remote Threads', () => {
     await ids()
     expect(methods).toHaveLength(previous)
     disconnected = false
-    await vi.advanceTimersByTimeAsync(10_100)
+    await vi.advanceTimersByTimeAsync(16_100)
     expect(events.filter((e) => e.refreshFiles)).toEqual([
       expect.objectContaining({ link: 'online', sessionIds: 'all' }),
     ])
