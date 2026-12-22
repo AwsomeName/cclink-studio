@@ -1808,12 +1808,7 @@ export async function bootstrapMainProcessServices(
     },
     (settings) => applyNetworkRouting(settings),
     () => runtime.browserDownloadStore,
-    async () => {
-      // 外观恢复失败不能中断后面的权限模式等重置。
-      await runtime.personalizationService
-        ?.handleSettingsReset()
-        .catch((error) => console.warn('[Personalization] 恢复默认失败:', error))
-    },
+    runtime.personalizationService?.handleSettingsReset.bind(runtime.personalizationService),
   )
   registerNetworkProxyIpc(runtime.trustedRendererGuard, () => runtime.settingsService!.getAll())
   console.log('[CCLink Studio] 设置 IPC 已注册')

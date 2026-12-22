@@ -26,14 +26,22 @@ interface PersonalizationState {
 }
 
 /** 主进程个性化状态的只读投影；写入一律走 IPC。 */
-export const usePersonalizationStore = create<PersonalizationState>((set) => {
+export const usePersonalizationStore = create<PersonalizationState>((set, get) => {
+  let aliasRequest = 0
+  // 重置前的 IPC 响应可能晚于新的外观和 Finder 查询返回。
+  const publish = (appearance: WorkbenchAppearance, alias?: DesktopAliasState): void => {
+    const previous = get().appearance
+    if (previous && appearance.resetRevision < previous.resetRevision) return
+    const reset = previous && appearance.resetRevision > previous.resetRevision
+    if (reset || alias) aliasRequest++
+    set({ appearance, alias: alias ?? (reset ? null : get().alias) })
+  }
   const accept = async (
     operation: Promise<PersonalizationResult>,
   ): Promise<PersonalizationResult> => {
     try {
       const result = await operation
-      if (result.appearance) set({ appearance: result.appearance })
-      if (result.alias) set({ alias: result.alias })
+      if (result.appearance) publish(result.appearance, result.alias)
       return result
     } catch (error) {
       console.error('[Personalization] 操作失败:', error)
@@ -45,15 +53,17 @@ export const usePersonalizationStore = create<PersonalizationState>((set) => {
     alias: null,
     load: async () => {
       try {
-        set({ appearance: await window.cclinkStudio.personalization.getAppearance() })
+        publish(await window.cclinkStudio.personalization.getAppearance())
       } catch (error) {
         console.warn('[Personalization] 读取失败，使用默认外观:', error)
         set((state) => ({ appearance: state.appearance ?? DEFAULT_APPEARANCE }))
       }
     },
     loadAlias: async () => {
+      const request = ++aliasRequest
       try {
-        set({ alias: await window.cclinkStudio.personalization.getDesktopAlias() })
+        const alias = await window.cclinkStudio.personalization.getDesktopAlias()
+        if (request === aliasRequest) set({ alias })
       } catch (error) {
         console.warn('[Personalization] 替身状态读取失败:', error)
       }

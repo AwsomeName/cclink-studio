@@ -962,10 +962,9 @@ export function SettingsPage({
     )
       return
     await resetSettings()
-    await Promise.all([
-      usePersonalizationStore.getState().load(),
-      usePersonalizationStore.getState().loadAlias(),
-    ])
+    await usePersonalizationStore.getState().load()
+    // 先应用重置后的外观，再查询替身。桌面权限弹窗不应挡住其他设置刷新。
+    void usePersonalizationStore.getState().loadAlias()
 
     await refreshSecretStatus()
     await refreshCredentialStatus()

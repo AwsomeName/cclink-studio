@@ -19,4 +19,12 @@ describe('desktop alias intent', () => {
     expect(() => ipc.createDesktopAlias.parseArgs([])).toThrow()
     expect(() => ipc.createDesktopAlias.parseArgs(['update', '/tmp'])).toThrow()
   })
+
+  it('only accepts nonnegative integer reset revisions', () => {
+    const request = { ...input, resetRevision: 2 }
+    expect(ipc.save.parseArgs([request])).toEqual([request])
+    for (const resetRevision of [-1, 1.5, '1', Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => ipc.save.parseArgs([{ ...input, resetRevision }])).toThrow()
+    }
+  })
 })

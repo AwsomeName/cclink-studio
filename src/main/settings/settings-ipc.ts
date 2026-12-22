@@ -71,7 +71,11 @@ export function registerSettingsIpc(
   applyUpdateTrack: (track: 'stable' | 'beta') => Promise<void> = async () => undefined,
   applyNetworkProxy: (settings: AppSettings) => Promise<unknown> = async () => undefined,
   getDownloadStore: () => BrowserDownloadStore | null = () => null,
-  applyPersonalizationReset: () => Promise<void> = async () => undefined,
+  withPersonalizationReset: (
+    reset: () => Promise<AppSettings>,
+  ) => Promise<{ settings: AppSettings; warning?: string }> = async (reset) => ({
+    settings: await reset(),
+  }),
 ): AgentCredentialMutation {
   let modelConnectionTestPending = false
 
@@ -343,11 +347,10 @@ export function registerSettingsIpc(
       const selection = selectionFromSettings(settingsService.getAll(), true)
       // 默认运行时（Studio 管理版本）可能尚未安装；恢复默认照常完成，运行时以失败状态呈现。
       const probe = runtimeManager ? await runtimeManager.probe(selection) : null
-      const settings = await settingsService.reset()
+      const { settings, warning } = await withPersonalizationReset(() => settingsService.reset())
       await applyUpdateTrack(settings.updateTrack)
       applyAppZoomLevel(settings.appZoomLevel)
       await applyNetworkProxy(settings)
-      await applyPersonalizationReset()
       // 重置权限模式为默认值
       permissionManager.setMode(settings.permissionMode)
       applyToolModuleSettings(getToolHost(), settings.disabledAgentToolModules)
@@ -361,7 +364,7 @@ export function registerSettingsIpc(
         await recoverAgentRuntime()
       }
 
-      return { success: true, settings }
+      return { success: true, settings, warning }
     } catch (err) {
       console.error('[SettingsIPC] 设置重置失败:', err)
       return { success: false, error: settingsIpcError(err) }

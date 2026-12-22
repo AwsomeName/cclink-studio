@@ -7,6 +7,7 @@ const aliasArgs = z.tuple([aliasAction])
 const saveArgs = z.tuple([
   z
     .object({
+      resetRevision: z.number().int().nonnegative().safe().optional(),
       aliasAction: aliasAction.optional(),
       name: z.string().max(WORKBENCH_NAME_MAX_LENGTH * 4),
       icon: z.discriminatedUnion('kind', [

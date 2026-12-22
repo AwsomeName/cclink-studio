@@ -35,6 +35,8 @@ export type WorkbenchIconChange =
 export type DesktopAliasAction = 'create' | 'update'
 
 export interface PersonalizationSaveInput {
+  /** 编辑时看到的重置次数，未传时仅在首次重置前有效。 */
+  resetRevision?: number
   /** 只有显式创建允许补建。普通保存只同步已有替身。 */
   aliasAction?: DesktopAliasAction
   name: string

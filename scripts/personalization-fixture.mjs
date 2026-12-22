@@ -282,6 +282,30 @@ async function check(page, win) {
     assert(!onDesktop(names.first) && !onDesktop(names.second))
     assert(isAlias(join(desktop, defaultName)))
     ok('取消全局重置保留外观草稿，确认后预览和原替身都恢复默认')
+
+    // 只限制临时副本的外观目录，settings.json 仍然可写。
+    await pick(artwork)
+    await section.getByRole('button', { name: '选择图片…' }).click()
+    await section.getByText('未保存').waitFor()
+    await section.getByRole('button', { name: '保存并更新替身' }).click()
+    await section.getByText('未保存').waitFor({ state: 'detached' })
+    await waitStatus(section, 'synced')
+    assert(existsSync(dockImage))
+    const warning = page.locator('.settings-error').filter({ hasText: '固定在 Dock' })
+    chmodSync(dirname(dockImage), 0o555)
+    try {
+      await resetAll(true)
+      await warning.waitFor()
+      await section.getByRole('button', { name: '用默认图标' }).waitFor({ state: 'detached' })
+      assert(existsSync(dockImage))
+    } finally {
+      chmodSync(dirname(dockImage), 0o700)
+    }
+    await resetAll(true)
+    await warning.waitFor({ state: 'detached' })
+    assert(!existsSync(dockImage))
+    await waitStatus(section, 'synced')
+    ok('固定 Dock 图片无法删除时显示警告，恢复写权限后重置清除旧图和警告')
   } else throw Error('Unexpected personalization launch')
 }
 

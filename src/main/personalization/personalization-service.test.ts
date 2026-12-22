@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -42,6 +42,14 @@ function fakeDesktop() {
   return { files, adapter }
 }
 
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
 describe('PersonalizationService', () => {
   let directory: string
   let settings: { workbenchName: string; workbenchIconFile: string }
@@ -52,14 +60,19 @@ describe('PersonalizationService', () => {
     notify: vi.fn(),
   }
 
+  const persist = vi.fn(async (workbenchName: string, workbenchIconFile: string) => {
+    settings = { workbenchName, workbenchIconFile }
+  })
+  const reset = async () => {
+    settings = { workbenchName: '', workbenchIconFile: '' }
+    return settings
+  }
   const renderIcon = async (path: string): Promise<Buffer> => Buffer.from(`png:${path}`)
   const create = (app: string | null = '/Applications/Studio.app', render = renderIcon) =>
     new PersonalizationService({
       settings: {
         getAll: () => settings,
-        saveWorkbenchAppearance: async (workbenchName, workbenchIconFile) => {
-          settings = { workbenchName, workbenchIconFile }
-        },
+        saveWorkbenchAppearance: persist,
       },
       directory,
       desktopDirectory: '/Desktop',
@@ -132,8 +145,7 @@ describe('PersonalizationService', () => {
     const restarted = create()
     await restarted.load()
     expect(await readFile(path, 'utf8')).toBe('512:png:/blue.png')
-    settings = { workbenchName: '', workbenchIconFile: '' }
-    await restarted.handleSettingsReset()
+    await restarted.handleSettingsReset(reset)
     await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(dockTile.notify).toHaveBeenCalledTimes(3)
   })
@@ -440,18 +452,108 @@ describe('PersonalizationService', () => {
     expect(desktop.adapter.create).toHaveBeenCalledTimes(1)
   })
 
+  it('serializes the persisted reset behind a slow save and rejects queued pre-reset edits', async () => {
+    const service = create()
+    const { draftId } = await service.prepareIcon('/before.png')
+    const entered = deferred()
+    const gate = deferred()
+    persist.mockImplementationOnce(async (workbenchName, workbenchIconFile) => {
+      entered.resolve()
+      await gate.promise
+      settings = { workbenchName, workbenchIconFile }
+    })
+    const saving = service.save({ name: '旧', icon: { kind: 'draft', draftId } })
+    await entered.promise
+    const resetting = service.handleSettingsReset(reset)
+    const stale = service.save({ name: '旧草稿', icon: { kind: 'keep' }, resetRevision: 0 })
+    gate.resolve()
+    await Promise.all([saving, resetting])
+    const outdated = await stale
+    await service.getDesktopAlias()
+    expect(outdated.success).toBe(false)
+    expect(settings).toEqual({ workbenchName: '', workbenchIconFile: '' })
+    expect(service.getAppearance()).toMatchObject({ resetRevision: 1, name: '', iconDataUrl: null })
+    await expect(readFile(join(directory, 'dock.png'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(
+      (await service.save({ name: '新', icon: { kind: 'keep' }, resetRevision: 1 })).success,
+    ).toBe(true)
+  })
+
+  it('keeps the draft and appearance if the global reset cannot be persisted', async () => {
+    const service = create()
+    await service.save({ name: '原名', icon: { kind: 'keep' } })
+    const { draftId } = await service.prepareIcon('/draft.png')
+    await expect(
+      service.handleSettingsReset(async () => {
+        throw new Error('disk full')
+      }),
+    ).rejects.toThrow('disk full')
+    expect(service.getAppearance()).toMatchObject({ resetRevision: 0, name: '原名' })
+    expect((await service.save({ name: '新', icon: { kind: 'draft', draftId } })).success).toBe(
+      true,
+    )
+  })
+
+  it('does not return an old snapshot when Finder finishes after a reset', async () => {
+    const service = create()
+    await service.createDesktopAlias()
+    const { draftId } = await service.prepareIcon('/before.png')
+    const entered = deferred()
+    const gate = deferred()
+    vi.mocked(desktop.adapter.find)
+      .mockImplementationOnce(async (record) => record.path)
+      .mockImplementationOnce(async (record) => {
+        entered.resolve()
+        await gate.promise
+        return record.path
+      })
+    const pending = service.save({ name: '旧', icon: { kind: 'draft', draftId } })
+    await entered.promise
+    await service.handleSettingsReset(reset)
+    gate.resolve()
+    const result = await pending
+    const currentAlias = await service.getDesktopAlias()
+    expect(result.appearance).toEqual(service.getAppearance())
+    expect(result.alias).toBeUndefined()
+    expect(currentAlias).toMatchObject({ status: 'synced', fileName: DEFAULT_NAME })
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'warns when a read-only folder retains the old Dock icon and repairs it on restart',
+    async () => {
+      const service = create()
+      const { draftId } = await service.prepareIcon('/private.png')
+      await service.save({ name: '旧', icon: { kind: 'draft', draftId } })
+      const path = join(directory, 'dock.png')
+      await chmod(directory, 0o555)
+      try {
+        const result = await service.handleSettingsReset(reset)
+        await service.getDesktopAlias()
+        expect(await readFile(path, 'utf8')).toBe('512:png:/private.png')
+        expect(result.warning).toContain('Dock')
+        expect(service.getAppearance().iconDataUrl).toBeNull()
+      } finally {
+        await chmod(directory, 0o700)
+      }
+      await create().load()
+      await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    },
+  )
+
   it('invalidates an unsaved icon on global reset before any alias can use it', async () => {
     const service = create()
     const { draftId } = await service.prepareIcon('/unsaved.png')
     expect(service.getAppearance().resetRevision).toBe(0)
-    await service.handleSettingsReset()
+    await service.handleSettingsReset(reset)
     expect(service.getAppearance().resetRevision).toBe(1)
     const result = await service.save({
       name: '过期预览',
+      resetRevision: service.getAppearance().resetRevision,
       icon: { kind: 'draft', draftId },
       aliasAction: 'create',
     })
     expect(result.success).toBe(false)
+    expect(result.error).toContain('所选图片已失效')
     expect(settings).toEqual({ workbenchName: '', workbenchIconFile: '' })
     expect(desktop.adapter.create).not.toHaveBeenCalled()
   })
@@ -465,12 +567,13 @@ describe('PersonalizationService', () => {
       path === '/old.png' ? oldPicture : renderIcon(path),
     )
     const pending = service.prepareIcon('/old.png')
-    await service.handleSettingsReset()
+    await service.handleSettingsReset(reset)
     const fresh = await service.prepareIcon('/new.png')
     finish()
     await expect(pending).rejects.toThrow('已恢复默认')
     const result = await service.save({
       name: '开物',
+      resetRevision: service.getAppearance().resetRevision,
       icon: { kind: 'draft', draftId: fresh.draftId },
     })
     expect(result.appearance?.iconDataUrl).toBe(fresh.previewDataUrl)
@@ -486,8 +589,7 @@ describe('PersonalizationService', () => {
     vi.mocked(desktop.adapter.find).mockImplementationOnce(
       () => new Promise((resolve) => (answer = () => resolve(path))),
     )
-    settings = { workbenchName: '', workbenchIconFile: '' }
-    await service.handleSettingsReset()
+    await service.handleSettingsReset(reset)
     expect(apply).toHaveBeenLastCalledWith({ name: '', iconPng: null })
     expect(names()).toEqual(['甲'])
     await vi.waitFor(() => expect(desktop.adapter.find).toHaveBeenCalled())

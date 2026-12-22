@@ -134,7 +134,7 @@ function PersonalizationForm(): React.ReactElement {
   const commit = (input: PersonalizationSaveInput | null, aliasAction?: DesktopAliasAction): void =>
     void run(async () => {
       const result = input
-        ? await save({ ...input, aliasAction })
+        ? await save({ ...input, aliasAction, resetRevision: appearance?.resetRevision ?? 0 })
         : await createDesktopAlias(action)
       if (result.success && input) {
         setNameDraft(null)

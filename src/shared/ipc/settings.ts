@@ -27,6 +27,8 @@ import { defineIpcCall } from './contract'
 export interface SettingsOperationResult {
   success: boolean
   error?: string
+  /** 设置已落盘，部分系统外观未能同步。 */
+  warning?: string
   settings?: AppSettings
 }
 

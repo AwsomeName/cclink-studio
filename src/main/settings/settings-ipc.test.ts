@@ -315,6 +315,41 @@ describe('registerSettingsIpc', () => {
     expect(bridge.reconfigure).not.toHaveBeenCalled()
   })
 
+  it('runs the actual reset inside the appearance queue and returns warnings without skipping permissions', async () => {
+    const settingsService = createSettingsService()
+    const permissions = createPermissionManager()
+    const warning = '固定在 Dock 的图标可能仍显示旧图片。'
+    const order: string[] = []
+    settingsService.reset.mockImplementationOnce(async () => {
+      order.push('reset')
+      return { ...DEFAULT_SETTINGS }
+    })
+    registerSettingsIpc(
+      settingsService as never,
+      createGuard('trusted') as never,
+      permissions as never,
+      () => null,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async (reset) => {
+        order.push('start')
+        const settings = await reset()
+        order.push('finish')
+        return { settings, warning }
+      },
+    )
+    const result = await mockIpcMain.handlers.get('settings:reset')?.({ sender: 'trusted' })
+    expect(order).toEqual(['start', 'reset', 'finish'])
+    expect(result).toMatchObject({ success: true, settings: DEFAULT_SETTINGS, warning })
+    expect(permissions.setMode).toHaveBeenCalledWith(DEFAULT_SETTINGS.permissionMode)
+  })
+
   it('applies persisted app zoom changes for set and reset paths', async () => {
     const settingsService = createSettingsService()
     const applyAppZoomLevel = vi.fn()

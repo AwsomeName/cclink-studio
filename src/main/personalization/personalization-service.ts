@@ -72,7 +72,7 @@ export class PersonalizationService {
   constructor(private readonly options: PersonalizationServiceOptions) {}
 
   /** 启动时调用；图标丢失或损坏时退回默认图标，不影响启动。 */
-  async load(): Promise<void> {
+  async load(): Promise<string | undefined> {
     const file = this.options.settings.getAll().workbenchIconFile
     this.icon = null
     if (file) {
@@ -83,7 +83,7 @@ export class PersonalizationService {
         console.warn('[Personalization] 自定义图标读取失败，使用默认图标:', error)
       }
     }
-    await this.syncDockTile()
+    return this.syncDockTile()
   }
 
   /** 启动、保存成功及重置共用。插件缓存可随时重建，不能影响工作台或替身。 */
@@ -112,7 +112,7 @@ export class PersonalizationService {
       console.warn('[Personalization] 固定 Dock 图标刷新通知失败:', error)
       failed = true
     }
-    if (failed) return '固定在 Dock 的图标可能未更新，请重新打开 Studio。'
+    if (failed) return '固定在 Dock 的图标可能仍显示旧图片。请检查文件权限后重新打开 Studio。'
   }
 
   getAppearance(): WorkbenchAppearance {
@@ -148,7 +148,9 @@ export class PersonalizationService {
   }
 
   async save(input: PersonalizationSaveInput): Promise<PersonalizationResult> {
+    const revision = input.resetRevision ?? 0
     const saved = await this.enqueueSettings(async () => {
+      if (revision !== this.resetRevision) return this.superseded()
       const name = normalizeWorkbenchName(input.name)
       const draft = this.draft
       let icon = this.icon
@@ -171,26 +173,34 @@ export class PersonalizationService {
       return { success: true, warning: warnings.filter(Boolean).join(' ') } as const
     })
     if (!saved.success) return saved
-    const result = await this.syncAfterChange(input.aliasAction)
+    const result = await this.syncAfterChange(input.aliasAction, revision)
+    if (revision !== this.resetRevision) return this.superseded()
     if (!saved.warning) return result
     const message = result.warning ?? '工作台设置已保存'
     return { ...result, warning: `${message}。${saved.warning}` }
   }
 
   /**
-   * “恢复所有设置”已把名称和图标清空后，同步界面、Dock 和替身。
+   * 把重置落盘和保存外观放进同一队列，落盘失败时保留当前外观和草稿。
    * 替身在后台更新：它可能在等用户回答桌面权限，不能挡住其余设置的恢复。
    */
-  async handleSettingsReset(): Promise<void> {
-    await this.enqueueSettings(async () => {
+  async handleSettingsReset<T>(
+    reset: () => Promise<T>,
+  ): Promise<{ settings: T; warning?: string }> {
+    const result = await this.enqueueSettings(async () => {
+      const settings = await reset()
       this.resetRevision++
       this.draft = null
-      await this.load()
-      this.applyAppearance()
+      const warnings = [await this.load(), this.applyAppearance()].filter(Boolean)
+      return {
+        settings,
+        warning: warnings.length ? '设置已恢复默认。' + warnings.join(' ') : undefined,
+      }
     })
     void this.syncAfterChange().catch((error) =>
       console.warn('[Personalization] 恢复默认后的清理失败:', error),
     )
+    return result
   }
 
   getDesktopAlias(): Promise<DesktopAliasState> {
@@ -198,12 +208,14 @@ export class PersonalizationService {
   }
 
   createDesktopAlias(action: DesktopAliasAction = 'create'): Promise<PersonalizationResult> {
+    const revision = this.resetRevision
     return this.enqueueAlias(async () => {
+      if (revision !== this.resetRevision) return this.superseded()
       const { appBundlePath, aliasUnsupportedReason } = this.options
       if (!appBundlePath || aliasUnsupportedReason)
         return { success: false, error: aliasUnsupportedReason ?? '当前环境不支持桌面替身' }
       const error = await this.applyAlias(action)
-      return this.result(error ? { success: false, error } : { success: true })
+      return this.result(error ? { success: false, error } : { success: true }, revision)
     })
   }
 
@@ -238,21 +250,38 @@ export class PersonalizationService {
     }
   }
 
-  private syncAfterChange(action?: DesktopAliasAction): Promise<PersonalizationResult> {
+  private syncAfterChange(
+    action?: DesktopAliasAction,
+    revision = this.resetRevision,
+  ): Promise<PersonalizationResult> {
     return this.enqueueAlias(async () => {
+      if (revision !== this.resetRevision) return this.superseded()
       const error = await this.applyAlias(action)
       // 放在替身更新之后：更新过程还要读取图标文件。
       await this.enqueueSettings(() => this.removeUnusedIcons())
-      const result = await this.result({ success: true })
-      if (!error) return result
+      const result = await this.result({ success: true }, revision)
+      if (!result.success || !error) return result
       const incomplete =
         action === 'create' && result.alias?.status !== 'outdated' ? '未创建' : '未完成同步'
       return { ...result, warning: `工作台设置已保存，但替身${incomplete}：${error}` }
     })
   }
 
-  private async result(base: { success: boolean; error?: string }): Promise<PersonalizationResult> {
-    return { ...base, appearance: this.getAppearance(), alias: await this.aliasState() }
+  private superseded() {
+    return {
+      success: false,
+      error: '设置已恢复默认，原操作已失效。',
+      appearance: this.getAppearance(),
+    } as const
+  }
+
+  private async result(
+    base: { success: boolean; error?: string },
+    revision: number,
+  ): Promise<PersonalizationResult> {
+    const alias = await this.aliasState()
+    if (revision !== this.resetRevision) return this.superseded()
+    return { ...base, appearance: this.getAppearance(), alias }
   }
 
   private async aliasState(): Promise<DesktopAliasState> {

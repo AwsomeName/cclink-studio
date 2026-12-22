@@ -65,7 +65,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     try {
       const result = await window.cclinkStudio.settings.reset()
       if (result.success && result.settings) {
-        set({ settings: result.settings, error: null })
+        set({ settings: result.settings, error: result.warning ?? null })
         return
       }
       set({ error: result.error ?? '未知错误' })
