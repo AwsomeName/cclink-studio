@@ -52,6 +52,8 @@ export interface ToolExecutionContext {
     savedHash?: string
     paused?: boolean
   }
+  /** Only explicit resources attached to this local run, never tool arguments. */
+  pdfMounts?: readonly { ref: string; path: string; workspaceKey: string }[]
   terminalMounts?: readonly { ref: string; tabId: string; key: string }[]
   /** Issued only for an interactive, sandboxed local Codex run. */
   workspaceCommands?: {

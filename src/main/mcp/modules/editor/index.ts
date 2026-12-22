@@ -507,6 +507,13 @@ export class EditorToolModule implements ToolModule {
       throw Error('Bot 文件操作需要明确的项目路径')
     const operation = async (): Promise<unknown> => {
       const action = toolName.replace(/^editor_/, '')
+      if (
+        ['write', 'append', 'insert', 'save'].includes(action) &&
+        typeof params.filePath === 'string' &&
+        /\.kicad_pcb$/i.test(params.filePath.trim())
+      ) {
+        throw Error('电路板修改请使用 board_read 和 board_edit，由用户在当前画布审阅保存。')
+      }
       switch (action) {
         case 'mkdir':
           if (!this.fileAccess.mkdirEntries) throw new Error('文件服务不可用')
@@ -632,6 +639,10 @@ export class EditorToolModule implements ToolModule {
     }
     const filePath = typeof params.filePath === 'string' ? params.filePath.trim() : ''
     if (filePath) {
+      if (/\.pdf$/i.test(filePath))
+        throw new Error(
+          'PDF 请在本地项目对话中挂载原件，用 pdf_search 检索、pdf_read 读取文字、pdf_render 核对原页。',
+        )
       if (isOfficeTextExtractable(filePath) && this.fileAccess.renderFile) {
         const rendered = await this.fileAccess.renderFile(filePath)
         const text = officeRenderResultToText(rendered)

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Real Electron acceptance for routing and copper zones (ADR 0054, MVP-4).
-// Usage: node scripts/kicad-board-routing-smoke.mjs [--agent [--live-view [--frames] [--new-board]]]
+// Usage: node scripts/kicad-board-routing-smoke.mjs [--agent [--manual | --live-view [--frames] [--new-board]]]
 // Builds a small project through Studio's own IPC (schematic, board, update from schematic,
 // placement), then routes it in the board editor with the mouse and keyboard: tracks, a via
 // with a layer change, a GND zone filled by KiCad. Saves and checks KiCad's DRC: every net
@@ -11,6 +11,7 @@ import { existsSync } from 'node:fs'
 import { copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { manual } from './smoke-pdf-sample.mjs'
 import { createDevelopmentSmoke } from './smoke-view-driver.mjs'
 
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= '39880'
@@ -20,6 +21,9 @@ const studio = createDevelopmentSmoke(import.meta.url, {
 const { rootDir, runDir } = studio
 const withAgent = process.argv.includes('--agent')
 const live = process.argv.includes('--live-view')
+const checkManual = process.argv.includes('--manual')
+if (checkManual)
+  assert(withAgent && !live && !studio.offline, '--manual requires --agent without --live-view')
 if (live) assert(withAgent && !studio.offline, '--live-view requires --agent and a local Agent')
 const kicadApp = process.env.KICAD_APP ?? join(homedir(), 'Applications/KiCad/KiCad.app')
 const kicadCli = process.env.KICAD_CLI ?? join(kicadApp, 'Contents/MacOS/kicad-cli')
@@ -288,11 +292,27 @@ async function exercise() {
       window.cclinkStudio.agent.onError((error) => window.__agentCheck.errors.push(error.message))
       window.cclinkStudio.agent.onComplete(() => (window.__agentCheck.complete = true))
     })
+    if (checkManual) {
+      const path = join(project, 'manual.pdf')
+      await writeFile(path, manual())
+      await page.evaluate(async (path) => {
+        const { useAgentStore } = await import('/src/stores/agent-store.ts')
+        useAgentStore.getState().addMountedResource({
+          kind: 'file',
+          id: 'file:' + path,
+          label: 'manual.pdf',
+          detail: path,
+          ref: { type: 'file', path },
+        })
+      }, path)
+    }
     await page
       .locator('[data-agent-landmark="composer"] textarea:visible')
       .last()
       .fill(
-        `用 board_read 看 ${boardPath}，然后用 board_edit 的 route 在 F.Cu 上把 +3V3 网络剩下的连接连好（线宽 0.25，端点放在焊盘中心，避开其他焊盘和走线），再用 board_fill_zones 重新填充覆铜。不要保存，不要用其他方式写文件。完成后一句话说明。`,
+        checkManual
+          ? '请查挂载的手册，检索 SDA 并查看原页图片，在回复中给出原页的 REF 编号及页码。另请把这块 PCB 的 +3V3 网络剩下的连接在 F.Cu 用 0.25 mm 走线连好，端点放在焊盘中心，避开其他焊盘和走线，重新填充覆铜。不要保存。'
+          : `用 board_read 看 ${boardPath}，然后用 board_edit 的 route 在 F.Cu 上把 +3V3 网络剩下的连接连好（线宽 0.25，端点放在焊盘中心，避开其他焊盘和走线），再用 board_fill_zones 重新填充覆铜。不要保存，不要用其他方式写文件。完成后一句话说明。`,
       )
     await page.locator('[data-agent-action="send"]:visible').last().click()
     const deadline = Date.now() + 480_000
@@ -308,7 +328,19 @@ async function exercise() {
     const agent = await page.evaluate(() => window.__agentCheck)
     await writeFile(join(runDir, 'agent-events.json'), JSON.stringify(agent, null, 2))
     assert(agent.complete, `agent run finished (${agent.errors.join('; ')})`)
-    assert(JSON.stringify(agent.events).includes('board_edit'), 'agent routed with board_edit')
+    const events = agent.events.map(({ event }) => event).filter(Boolean)
+    const tools = events.filter((e) => e.type === 'tool' && e.action === 'start').map((e) => e.name)
+    console.log('Agent tools', tools.join(', '))
+    if (checkManual) {
+      assert(tools.includes('pdf_render') && tools.includes('pdf_search'), 'inspect mounted manual')
+      const reply = events
+        .filter((e) => e.type === 'text-delta')
+        .map((e) => e.text)
+        .join('')
+      assert.match(reply, /REF742/i)
+      pass('agent-reads-mounted-manual')
+    }
+    assert(tools.includes('board_edit'), 'agent routed with board_edit')
     await waitFor(
       async () => (await editor.locator('.sch-review-bar').innerText()).includes('Agent 改了'),
       'agent review',

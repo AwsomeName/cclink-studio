@@ -94,6 +94,7 @@ async function prepare(directory, origin, integration, scenario) {
         'login',
         'project-tools',
         'terminal-output',
+        'pdf-read',
         'active-check',
       ].includes(scenario),
     )

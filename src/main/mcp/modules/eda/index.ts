@@ -172,10 +172,14 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'board_read',
     description:
-      '读取 KiCad 电路板（.kicad_pcb）的结构化事实：板框范围、每个封装的位号、值、封装名、所在面、位置与角度、尺寸、每个焊盘的网络和坐标，以及还没连上的飞线（哪两个焊盘之间缺连接）。读取的是 Studio 中正在打开的版本（含未保存的改动）。坐标单位 mm，Y 轴向下。只读。',
+      '读取 KiCad 电路板（.kicad_pcb）的结构化事实：板框范围、每个封装的位号、值、封装名、所在面、位置与角度、尺寸、每个焊盘的网络和坐标，以及还没连上的飞线（哪两个焊盘之间缺连接）。读取 Studio 文档服务的当前版本和磁盘冲突、审阅状态。发现冲突请在现有标签比较，保留草稿，不要要求关闭重开。可用 check 只读检查当前版本。坐标单位 mm，Y 轴向下。只读。',
     inputSchema: {
       type: 'object',
       properties: {
+        check: {
+          type: 'boolean',
+          description: '使用 KiCad 检查当前板面，不保存。返回规则、未连接和原理图一致性摘要。',
+        },
         lengths: {
           type: 'boolean',
           description: '包含各网络走线、过孔、封装内长度、目标和规则来源，以及可调走线的 uuid。',
@@ -512,10 +516,59 @@ export class EdaToolModule implements ToolModule {
           await observeBoard(snapshot.path, snapshot.revision)
           report(snapshot.path, snapshot.revision, 'ready', '已读取电路板')
         }
+        const inspection =
+          params.check === true && !snapshot.externalChange
+            ? await this.documents.drc(snapshot.path)
+            : undefined
+        if (inspection) await this.documents.checkDisk(snapshot.path, access)
+        const status = {
+          revision: snapshot.revision,
+          externalChange: snapshot.externalChange,
+          diskChanges: snapshot.diskChanges,
+          review: snapshot.review?.origin ?? null,
+          mixedReview: !!snapshot.mixedReview,
+          ...(snapshot.externalChange
+            ? { nextAction: '保留草稿，请用户在原标签比较版本。不要关闭或直接覆盖。' }
+            : snapshot.review?.origin === 'external'
+              ? { nextAction: '外部改动已载入，等待用户审阅。无需重开。' }
+              : {}),
+          ...(inspection
+            ? {
+                check:
+                  inspection.status === 'ok'
+                    ? {
+                        status: inspection.status,
+                        revision: inspection.revision,
+                        kicadVersion: inspection.kicadVersion,
+                        errors: inspection.violations.filter((v) => v.severity === 'error').length,
+                        unconnected: inspection.unconnected.length,
+                        parity: inspection.parity?.length ?? null,
+                        sample: [
+                          ...inspection.violations,
+                          ...inspection.unconnected,
+                          ...(inspection.parity ?? []),
+                        ]
+                          .slice(0, 20)
+                          .map((item) => ({
+                            description: item.description.slice(0, 300),
+                            location: item.items[0],
+                          })),
+                      }
+                    : inspection,
+              }
+            : {}),
+        }
+        const assertCurrent = () => {
+          if (this.documents.snapshot(snapshot.path).revision !== snapshot.revision)
+            throw Error('检查期间板面已变化，请重新调用 board_read')
+        }
+        assertCurrent()
         if (params.lengths === true) {
           const source = await this.documents.rulesSource(snapshot.path, access)
+          assertCurrent()
           const board = this.documents.board(snapshot.path)
           return {
+            ...status,
             ...describeBoard(board, this.documents.snapshot(snapshot.path).dirty),
             lengths: [
               ...measureLengths(board, parseBoardRules(source.project, source.dru)).values(),
@@ -529,7 +582,7 @@ export class EdaToolModule implements ToolModule {
             })),
           }
         }
-        return describeBoard(this.documents.board(snapshot.path), snapshot.dirty)
+        return { ...status, ...describeBoard(this.documents.board(snapshot.path), snapshot.dirty) }
       }
       case 'board_edit':
       case 'board_fill_zones':
@@ -537,12 +590,15 @@ export class EdaToolModule implements ToolModule {
         const snapshot = await this.documents.attach(filePath, access)
         const { path } = snapshot
         let revision = snapshot.revision
+        if (snapshot.externalChange || snapshot.review?.origin === 'external')
+          throw Error(
+            '请先在打开的电路板中处理外部修改，再用 board_read 读取。当前草稿已保留，无需关闭重开。',
+          )
         if (
           target &&
           (target.path !== path ||
             target.revision !== revision ||
-            target.savedHash !== this.documents.savedHash(path) ||
-            snapshot.review?.origin === 'external')
+            target.savedHash !== this.documents.savedHash(path))
         )
           throw Error('请先用 board_read 读取当前板面，存在外部修改时请用户先审阅')
         if (
@@ -639,7 +695,8 @@ export class EdaToolModule implements ToolModule {
             applied: completed,
             changed: completed > 0,
             saved: false,
-            note: '改动已在 Studio 电路板中高亮，等待用户审阅。用户按 ⌘S 保存。',
+            revision,
+            note: '改动保留在当前画布，请先审阅并保留，再按 ⌘S 保存。无需关闭或重开标签。',
           }
         } catch (error) {
           report(

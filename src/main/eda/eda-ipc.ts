@@ -104,14 +104,22 @@ export function registerEdaIpc(
     guard,
     (_event, path, revision?: number) => send(documents.redo(path), revision),
   )
-  registerTrustedIpcContract(edaIpcContracts.saveDocument, guard, (event, path, force) =>
-    documents.save(path, force, access(event)).then(withSnapshot),
+  registerTrustedIpcContract(
+    edaIpcContracts.saveDocument,
+    guard,
+    (event, path, force, revision?: number) =>
+      documents.save(path, force, access(event), revision).then(withSnapshot),
   )
-  registerTrustedIpcContract(edaIpcContracts.reloadDocument, guard, (event, path) =>
-    documents.reload(path, access(event)).then(record),
+  registerTrustedIpcContract(
+    edaIpcContracts.reloadDocument,
+    guard,
+    (event, path, revision?: number) =>
+      documents.reload(path, access(event), revision).then(record),
   )
-  registerTrustedIpcContract(edaIpcContracts.reviewDocument, guard, (_event, path, action) =>
-    record(documents.review(path, action)),
+  registerTrustedIpcContract(
+    edaIpcContracts.reviewDocument,
+    guard,
+    (_event, path, action, revision?: number) => record(documents.review(path, action, revision)),
   )
   registerTrustedIpcContract(edaIpcContracts.pollDocument, guard, async (event, path, revision) => {
     const next = await documents.poll(path, revision, access(event))

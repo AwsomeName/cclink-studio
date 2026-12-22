@@ -54,6 +54,7 @@ function createBridge(
   apiKey = 'test-key',
   send = vi.fn(),
   openCode?: import('../runtime-components/opencode-manager').OpenCodeManager,
+  pdfEnabled = true,
 ): AgentBridge {
   return new AgentBridge(
     {
@@ -63,6 +64,7 @@ function createBridge(
     null,
     {
       getPort: () => 39876,
+      isModuleEnabled: (name: string) => name !== 'pdf' || pdfEnabled,
       getAllTools: () => [],
       getToolsVisibleTo: () => [],
       createToolSession: vi.fn(() => 'mcp-session'),
@@ -93,6 +95,45 @@ describe('AgentBridge main-process Claude session trust', () => {
     queryMock.mockReset()
   })
 
+  it.each([
+    [true, true],
+    [false, true],
+    [true, false],
+  ])(
+    'keeps board editing available and limits PDF tools (mount=%s, enabled=%s)',
+    async (mount, enabled) => {
+      const bridge = createBridge(undefined, undefined, undefined, undefined, enabled)
+      const send = vi.spyOn(LocalCodexBackend.prototype, 'sendMessage').mockResolvedValue()
+      const path = '/workspace/manual.pdf'
+      try {
+        await bridge.sendMessage('复刻这块 PCB', 'agent-default', {
+          workspaceRef: { kind: 'local', path: '/workspace' },
+          interactiveLocalMessage: true,
+          runtimeBinding: { kind: 'codex' },
+          resources: mount
+            ? [{ id: 'manual', kind: 'file', label: '手册', ref: { type: 'file', path } }]
+            : [],
+        })
+        const [message, options] = send.mock.calls[0]
+        expect(options?.disableBuiltinTools).toBe(true)
+        expect(options?.allowedTools).toContain('board_edit')
+        expect(options?.allowedTools).not.toContain('editor_write')
+        if (mount && enabled) {
+          expect(options?.pdfMounts).toEqual([{ ref: 'pdf1', path, workspaceKey: '/workspace' }])
+          expect(options?.allowedTools).toContain('pdf_render')
+          expect(message).toContain('pdf_search')
+          expect(message).toContain('pdf1')
+        } else {
+          expect(message).not.toContain('pdf_search')
+          expect(options?.allowedTools).not.toContain('pdf_render')
+          expect(options?.pdfMounts).toBeUndefined()
+        }
+      } finally {
+        send.mockRestore()
+        await bridge.destroy()
+      }
+    },
+  )
   it('retains the board scope on restart and refuses fallback even after a failed startup', async () => {
     const file = join(claudeConfigDir, randomUUID())
     const store = new AgentRuntimeStateStore(file)

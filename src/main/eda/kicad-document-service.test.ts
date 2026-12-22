@@ -51,6 +51,7 @@ function setup(check: KicadCheckResult = { status: 'ok', version: '10.0.8' }) {
   )
   return {
     service,
+    files,
     kicad,
     writes,
     events,
@@ -289,13 +290,100 @@ describe('KicadDocumentService disk polling', () => {
 })
 
 describe('KicadDocumentService on boards', () => {
+  const board = '/workspace/board/conflict.kicad_pcb'
+  it('retains a good canvas and blocks automation on missing or half-written files', async () => {
+    const { service, files, setDisk, writes } = setup()
+    const initial = blankBoard()
+    setDisk(initial)
+    await service.open(board, access)
+    vi.spyOn(files, 'readTextDocument').mockRejectedValueOnce(new Error('ENOENT'))
+    const absent = await service.checkDisk(board, access)
+    expect(absent).toMatchObject({ text: initial, externalChange: true, diskUnavailable: true })
+    await expect(service.save(board, true, access, absent.revision)).rejects.toThrow('比较')
+    setDisk('(kicad_pcb')
+    const partial = await service.checkDisk(board, access)
+    expect(partial).toMatchObject({ text: initial, externalChange: true })
+    expect(() =>
+      service.edit(
+        board,
+        [{ op: 'add_board_outline', x: 0, y: 0, width: 20, height: 10 }],
+        'agent',
+      ),
+    ).toThrow('磁盘冲突')
+    setDisk(initial)
+    const restored = await service.checkDisk(board, access)
+    expect(restored.diskUnavailable).toBeUndefined()
+    expect((await service.reload(board, access, restored.revision)).externalChange).toBe(false)
+    expect(writes).toHaveLength(0)
+
+    setDisk('(kicad_pcb')
+    expect(await service.checkDisk(board, access)).toMatchObject({
+      text: initial,
+      externalChange: true,
+    })
+  })
+
+  it('never treats an overwrite as review and binds it to the compared disk version', async () => {
+    const { service, setDisk, disk, writes } = setup()
+    const initial = blankBoard()
+    setDisk(initial)
+    await service.open(board, access)
+    const draft = service.edit(
+      board,
+      [{ op: 'add_board_outline', x: 0, y: 0, width: 20, height: 10 }],
+      'agent',
+    ).snapshot
+    await expect(service.save(board, false, access, draft.revision)).rejects.toThrow('审阅')
+    setDisk(initial + ' ')
+    const conflict = await service.checkDisk(board, access)
+    expect(conflict).toMatchObject({
+      externalChange: true,
+      dirty: true,
+      review: { origin: 'agent' },
+    })
+    expect(conflict.diskChanges).toContain('磁盘')
+    await expect(service.save(board, true, access, conflict.revision)).rejects.toThrow('审阅')
+    expect(() => service.review(board, 'accept', draft.revision)).toThrow('重新审阅')
+    const kept = service.review(board, 'accept', conflict.revision)
+    expect(writes).toHaveLength(0)
+    await expect(service.save(board, true, access, conflict.revision)).rejects.toThrow('最新版本')
+    setDisk(initial + '  ')
+    const refused = await service.save(board, true, access, kept.revision)
+    expect(refused.status).toBe('conflict')
+    expect(refused.snapshot.revision).toBeGreaterThan(kept.revision)
+    expect(disk()).toBe(initial + '  ')
+    expect(writes).toHaveLength(0)
+    const saved = await service.save(board, true, access, refused.snapshot.revision)
+    expect(saved.status).toBe('saved')
+    expect(disk()).toBe(draft.text)
+  })
+  it('rejects loading a newer disk version and preserves draft after repeated changes', async () => {
+    const { service, setDisk } = setup()
+    const initial = blankBoard()
+    setDisk(initial)
+    await service.open(board, access)
+    const draft = service.edit(
+      board,
+      [{ op: 'add_board_outline', x: 0, y: 0, width: 20, height: 10 }],
+      'user',
+    ).snapshot
+    setDisk(initial + ' ')
+    const conflict = await service.checkDisk(board, access)
+    setDisk(initial + '  ')
+    await expect(service.reload(board, access, conflict.revision)).rejects.toThrow('再次变化')
+    expect(service.snapshot(board).text).toBe(draft.text)
+    expect((await service.reload(board, access, service.snapshot(board).revision)).text).toBe(
+      initial + '  ',
+    )
+  })
+
   it('drops a zone fill computed for a board that changed meanwhile', async () => {
     const BOARD = '/workspace/board/small.kicad_pcb'
     let release: () => void = () => undefined
     const files: KicadDocumentFileAccess = {
       withAccess: (_context, operation) => operation(),
       readTextDocument: async () => ({ ...snapshotOf(blankBoard()), path: BOARD }),
-      saveTextDocument: async () => ({ status: 'saved', snapshot: snapshotOf(blankBoard()) }),
+      saveTextDocument: async ({ content }) => ({ status: 'saved', snapshot: snapshotOf(content) }),
     }
     const service = new KicadDocumentService(
       files,
@@ -320,7 +408,7 @@ describe('KicadDocumentService on boards', () => {
 
     // Saving meanwhile does not change the text: that fill still applies.
     const again = service.fillZones(BOARD, 'user')
-    await service.save(BOARD, true, access)
+    expect((await service.save(BOARD, false, access)).status).toBe('saved')
     release()
     await expect(again).resolves.toMatchObject({ zones: 0 })
   })

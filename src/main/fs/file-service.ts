@@ -814,6 +814,22 @@ export class FileService {
     )
   }
 
+  async readBoundedPdf(filePath: string) {
+    const { path, buffer, fileStat } = await this.readAuthorizedFile(filePath, 32 * 1024 * 1024)
+    if (
+      extname(path).toLowerCase() !== '.pdf' ||
+      buffer.subarray(0, 5).toString('ascii') !== '%PDF-'
+    )
+      throw Error('不是有效的 PDF 文件')
+    return {
+      path,
+      buffer,
+      version: [fileStat.dev, fileStat.ino, fileStat.size, fileStat.mtimeMs, fileStat.ctimeMs].join(
+        '/',
+      ),
+    }
+  }
+
   async readBoundedUtf8(filePath: string, maxBytes: number): Promise<string> {
     const { buffer } = await this.readAuthorizedFile(filePath, maxBytes)
     return new TextDecoder('utf-8', { fatal: true }).decode(buffer)

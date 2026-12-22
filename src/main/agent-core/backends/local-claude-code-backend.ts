@@ -717,6 +717,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       workspaceKey,
       trustedWorkspace: createTrustedWorkspaceContext(options, workspacePath, workspaceKey),
       agentRunId: options?.runId ?? null,
+      pdfMounts: options?.pdfMounts,
       terminalMounts: options?.terminalMounts,
       permissionMode: options?.permissionMode,
       ownerAllowedTools: options?.ownerSession?.affairId

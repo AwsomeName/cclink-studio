@@ -152,6 +152,7 @@ export class OpenCodeBackend implements IAgentBackend {
         agentBackend: 'opencode',
         conversationId: id,
         agentRunId: o.runId,
+        pdfMounts: o.pdfMounts,
         terminalMounts: o.terminalMounts,
         permissionMode: o.permissionMode,
         agentGoal: o.agentGoal,

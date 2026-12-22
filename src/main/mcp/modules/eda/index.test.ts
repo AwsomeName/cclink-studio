@@ -27,6 +27,7 @@ function setup(path = PATH, content = SMALL_SCHEMATIC) {
   const documents = new KicadDocumentService(files, {
     checkSchematic: vi.fn(),
     ercSchematic: vi.fn(),
+    drcBoard: async () => ({ status: 'missing' as const }),
   })
   const opened: WorkbenchOpenFileRequest[] = []
   const module = new EdaToolModule(documents, files, (request) => opened.push(request), {
@@ -126,6 +127,44 @@ describe('EDA tools for the Agent', () => {
 describe('PCB live view', () => {
   const filePath = '/workspace/live.kicad_pcb'
   const outline = { op: 'add_outline', x: 100, y: 80, width: 32, height: 24 }
+  it('reports unsaved edits, review and DRC availability without saving', async () => {
+    const { module, ctx, documents, files } = live()
+    await documents.open(filePath, { rendererId: 1 })
+    const { snapshot } = documents.edit(
+      filePath,
+      [{ op: 'add_board_outline', x: 10, y: 10, width: 10, height: 10 }],
+      'agent',
+    )
+    await expect(
+      module.execute('board_read', { filePath, check: true }, ctx),
+    ).resolves.toMatchObject({
+      revision: snapshot.revision,
+      unsaved: true,
+      externalChange: false,
+      review: 'agent',
+      check: { status: 'missing' },
+    })
+    expect(files.saveTextDocument).not.toHaveBeenCalled()
+  })
+
+  it('rejects checks when an external write lands during inspection', async () => {
+    const { module, ctx, documents, files } = live()
+    const read = files.readTextDocument
+    vi.spyOn(documents, 'drc').mockImplementationOnce(async () => {
+      const original = await read()
+      files.readTextDocument = async () => ({
+        ...original,
+        content: original.content + '\n',
+        hash: 'next',
+      })
+      return { status: 'missing' }
+    })
+    await expect(module.execute('board_read', { filePath, check: true }, ctx)).rejects.toThrow(
+      '板面已变化',
+    )
+    expect(documents.snapshot(filePath).review?.origin).toBe('external')
+  })
+
   function live() {
     const session = new AbortController()
     const app = setup(filePath, blankBoard())

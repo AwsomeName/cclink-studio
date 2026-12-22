@@ -1,3 +1,4 @@
+import { diffBoards } from '../../shared/eda/kicad-schematic-diff'
 import { BoardViewSignals } from './board-view-signals'
 import { exportDsn, importSes, type AutorouteOptions } from '../../shared/eda/kicad-specctra'
 import { parseBoardRules } from '../../shared/eda/kicad-rules'
@@ -190,6 +191,8 @@ interface OpenDocument {
   /** The user edited while Agent changes were waiting for review. */
   editedDuringReview: boolean
   externalChange: boolean
+  conflictHash?: string
+  diskChanges?: string
   lastSave: KicadDocumentSnapshot['lastSave']
   views: number
   /** `${size}:${mtime}` of the file as last read or written; null when unknown. */
@@ -933,6 +936,12 @@ export class KicadDocumentService {
     change: TextChange,
     origin: 'user' | 'agent' | 'autorouter',
   ): KicadEditOutcome {
+    if (
+      document.kind === 'board' &&
+      origin !== 'user' &&
+      (document.externalChange || document.writing || document.review?.origin === 'external')
+    )
+      throw new KicadDocumentError('请先处理磁盘冲突或外部修改，当前草稿已保留')
     if (next === document.text) return { snapshot: this.toSnapshot(document), changed: false }
     if (origin !== 'user' && !document.review) {
       document.review = { origin, baselineText: document.text }
@@ -995,8 +1004,14 @@ export class KicadDocumentService {
     return this.toSnapshot(document)
   }
 
-  review(path: string, action: 'accept' | 'revert'): KicadDocumentSnapshot {
+  review(
+    path: string,
+    action: 'accept' | 'revert',
+    expectedRevision?: number,
+  ): KicadDocumentSnapshot {
     const document = this.require(path)
+    if (expectedRevision !== undefined && expectedRevision !== document.revision)
+      throw new KicadDocumentError('文档已变化，请重新审阅')
     const review = document.review
     if (!review) return this.toSnapshot(document)
     const group = this.reviewPeers.get(review)
@@ -1037,8 +1052,68 @@ export class KicadDocumentService {
     return this.toSnapshot(document)
   }
 
-  async save(path: string, force: boolean, access: FileAccessContext): Promise<KicadSaveResult> {
+  /** Compare against the disk version the user actually saw. A second external write
+   * invalidates the comparison even when the local text did not change. */
+  private recordConflict(document: OpenDocument, disk: FsTextDocumentSnapshot | null): void {
+    const board = document.kind === 'board'
+    if (document.externalChange && (!board || document.conflictHash === disk?.hash)) return
+    document.externalChange = true
+    if (board) {
+      document.conflictHash = disk?.hash
+      document.diskChanges = !disk
+        ? '磁盘文件暂时不可读，请检查文件是否存在及访问权限。'
+        : '磁盘文件已更改，文件较大，未展开对象明细。'
+      if (disk && Math.max(disk.size, document.savedText.length) <= 4 * 1024 * 1024) {
+        try {
+          const before = parseKicadBoard(document.savedText),
+            after = parseKicadBoard(disk.content)
+          const diff = diffBoards(before, document.savedText, after, disk.content)
+          const refs = new Set([...diff.added, ...diff.modified, ...diff.removed])
+          const names = [
+            ...new Set(
+              [...after.footprints, ...before.footprints]
+                .filter((fp) => refs.has(fp.uuid))
+                .map((fp) => fp.reference),
+            ),
+          ].slice(0, 8)
+          document.diskChanges =
+            '磁盘相对上次保存 · 新增 ' +
+            diff.added.length +
+            '、修改 ' +
+            diff.modified.length +
+            '、删除 ' +
+            diff.removed.length +
+            ' 个带标识的对象' +
+            (names.length ? ' · ' + names.join('、') : '')
+        } catch {
+          document.diskChanges = '磁盘内容暂时无法解析，已保留当前草稿。'
+        }
+      }
+    }
+    this.bump(document, null)
+  }
+
+  async save(
+    path: string,
+    force: boolean,
+    access: FileAccessContext,
+    expectedRevision?: number,
+  ): Promise<KicadSaveResult> {
     const document = this.require(path)
+    const board = document.kind === 'board'
+    if (expectedRevision !== undefined && document.revision !== expectedRevision)
+      throw new KicadDocumentError('文档已变化，请确认最新版本后保存')
+    if (board && document.review)
+      throw new KicadDocumentError('请先保留或撤销待审阅的修改，再保存电路板')
+    if (
+      board &&
+      force &&
+      (!document.externalChange || !document.conflictHash || expectedRevision !== document.revision)
+    )
+      throw new KicadDocumentError('请先比较最新的磁盘版本和草稿')
+    if (board && document.externalChange && !force)
+      return { status: 'conflict', snapshot: this.toSnapshot(document) }
+    const comparedHash = board && force ? document.conflictHash : undefined
     const { text, revision, savedHash, externalChange } = document
     // KiCad must be able to read the result before anything is written.
     const check =
@@ -1080,8 +1155,8 @@ export class KicadDocumentService {
         this.files.saveTextDocument({
           filePath: document.path,
           content: text,
-          expectedHash: savedHash,
-          force,
+          expectedHash: comparedHash ?? savedHash,
+          force: force && !board,
         }),
       )
     } finally {
@@ -1092,16 +1167,15 @@ export class KicadDocumentService {
     // on a forced save. Keep the last verified baseline and local history.
     if (result.status === 'conflict' || result.snapshot.content !== text) {
       document.diskStamp = null
-      if (!document.externalChange) {
-        document.externalChange = true
-        this.bump(document, null)
-      }
+      this.recordConflict(document, result.status === 'conflict' ? result.current : result.snapshot)
       return { status: 'conflict', snapshot: this.toSnapshot(document) }
     }
     document.savedText = text
     document.savedHash = result.snapshot.hash
     document.diskStamp = `${result.snapshot.size}:${result.snapshot.modifiedAt}`
     document.externalChange = false
+    document.conflictHash = undefined
+    document.diskChanges = undefined
     document.lastSave = {
       at: this.now(),
       validation: check.status === 'ok' ? 'kicad' : 'unchecked',
@@ -1112,8 +1186,17 @@ export class KicadDocumentService {
     return { status: 'saved', snapshot: this.toSnapshot(document) }
   }
 
-  async reload(path: string, access: FileAccessContext): Promise<KicadDocumentSnapshot> {
+  async reload(
+    path: string,
+    access: FileAccessContext,
+    expectedRevision?: number,
+  ): Promise<KicadDocumentSnapshot> {
     const document = this.require(path)
+    if (
+      (expectedRevision !== undefined && expectedRevision !== document.revision) ||
+      (document.kind === 'board' && document.externalChange && expectedRevision === undefined)
+    )
+      throw new KicadDocumentError('版本已变化，请重新比较后载入')
     const revision = document.revision
     // A newer write between stat and read must trigger another poll.
     const stamp = await this.stamp(document.path, access)
@@ -1124,6 +1207,14 @@ export class KicadDocumentService {
       document.writing
     )
       throw new KicadDocumentError('文档已变化或正在保存，请重新加载')
+    if (
+      document.kind === 'board' &&
+      document.externalChange &&
+      disk.hash !== document.conflictHash
+    ) {
+      this.recordConflict(document, disk)
+      throw new KicadDocumentError('磁盘版本再次变化，请重新比较后载入')
+    }
     // As with disk polling, retain the good text, review and undo history
     // if a file was only partially written or cannot be parsed.
     parseDocument(document.kind, disk.content)
@@ -1134,6 +1225,8 @@ export class KicadDocumentService {
     document.savedText = disk.content
     document.savedHash = disk.hash
     document.externalChange = false
+    document.conflictHash = undefined
+    document.diskChanges = undefined
     document.review = null
     document.editedDuringReview = false
     document.revision += 1
@@ -1267,26 +1360,28 @@ export class KicadDocumentService {
     try {
       disk = await this.read(document.path, access)
     } catch {
+      if (document.kind === 'board' && !document.writing && revision === document.revision) {
+        document.diskStamp = null
+        this.recordConflict(document, null)
+      }
       return this.toSnapshot(document)
     }
     if (document.writing || revision !== document.revision) return this.toSnapshot(document)
     document.diskStamp = stamp
-    if (disk.hash === document.savedHash) return this.toSnapshot(document)
+    if (disk.hash === document.savedHash && !document.externalChange)
+      return this.toSnapshot(document)
     // Undo can return to the saved baseline while a conflict is unresolved.
     // A poll must not adopt the other writer's text and erase local redo.
     // Only an explicit reload or successful save resolves the conflict.
     if (document.externalChange || document.text !== document.savedText) {
-      if (!document.externalChange) {
-        document.externalChange = true
-        document.revision += 1
-        this.notify({ path: document.path, revision: document.revision })
-      }
+      this.recordConflict(document, disk)
       return this.toSnapshot(document)
     }
     try {
       parseDocument(document.kind, disk.content)
     } catch {
-      // Half-written or broken: keep showing the last good text until it settles.
+      // Do not allow another automated edit against a half-written board.
+      if (document.kind === 'board') this.recordConflict(document, disk)
       return this.toSnapshot(document)
     }
     if (!document.review) {
@@ -1414,6 +1509,11 @@ export class KicadDocumentService {
       canRedo: document.redo.length > 0,
       review: document.review,
       externalChange: document.externalChange,
+      ...(document.diskChanges ? { diskChanges: document.diskChanges } : {}),
+      ...(document.kind === 'board' && document.externalChange && !document.conflictHash
+        ? { diskUnavailable: true }
+        : {}),
+      ...(document.review && document.editedDuringReview ? { mixedReview: true } : {}),
       lastSave: document.lastSave,
     }
   }

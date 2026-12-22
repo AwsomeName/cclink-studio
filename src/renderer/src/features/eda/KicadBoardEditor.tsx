@@ -160,6 +160,8 @@ export function KicadBoardEditor({
   const [ratsnestOn, setRatsnestOn] = useState(true)
   const [autoroute, setAutoroute] = useState(false)
   const [showUnrouted, setShowUnrouted] = useState(false)
+  const [comparison, setComparison] = useState<number | null>(null)
+  const drcRequest = useRef(0)
   const [drc, setDrc] = useState<DrcState>({ status: 'idle' })
   const [dockTab, setDockTab] = useState<'drc' | 'changes'>('drc')
   const [update, setUpdate] = useState<{ running: boolean; summary: BoardUpdateSummary | null }>({
@@ -592,10 +594,12 @@ export function KicadBoardEditor({
 
   const runDrc = useCallback(async () => {
     if (!snapshot) return
+    const request = ++drcRequest.current
     setDrc({ status: 'running' })
     setDockTab('drc')
     try {
       const result = await eda.drcBoard(snapshot.path)
+      if (request !== drcRequest.current) return
       if (result.status === 'ok') {
         setDrc({
           status: 'done',
@@ -608,13 +612,19 @@ export function KicadBoardEditor({
       } else if (result.status === 'missing') setDrc({ status: 'missing', problem: result.problem })
       else setDrc({ status: 'failed', message: result.message })
     } catch (error) {
+      if (request !== drcRequest.current) return
       setDrc({ status: 'failed', message: error instanceof Error ? error.message : String(error) })
     }
   }, [eda, snapshot])
 
   const save = useCallback(
     async (force = false) => {
+      if (doc.snapshot?.externalChange && !force) {
+        setComparison(doc.snapshot.revision)
+        return
+      }
       if (await doc.save(force)) void runDrc()
+      else if (force) setComparison(null)
     },
     [doc, runDrc],
   )
@@ -1006,7 +1016,8 @@ export function KicadBoardEditor({
   const moving = hiddenWhileDragging
   const line = view ? Math.max(0.05, 1.5 / view.scale) : 0.1
   const selected = selectedFootprints.length === 1 ? selectedFootprints[0] : null
-  const drcStale = drc.status === 'done' && drc.revision !== snapshot.revision
+  const drcStale =
+    drc.status === 'done' && (drc.revision !== snapshot.revision || snapshot.externalChange)
   const matches = search.query.trim()
     ? board.footprints.filter((fp) =>
         `${fp.reference} ${fp.value}`.toLowerCase().includes(search.query.trim().toLowerCase()),
@@ -1419,28 +1430,57 @@ export function KicadBoardEditor({
       )}
       {snapshot.externalChange && (
         <div className="sch-banner warn">
-          文件在 Studio 之外被修改过，而这里还有未保存的修改。
-          <button type="button" onClick={() => void doc.reload()}>
-            载入磁盘上的版本（丢弃这里的修改）
-          </button>
-          <button type="button" onClick={() => void save(true)}>
-            用这里的版本覆盖
-          </button>
-        </div>
-      )}
-      {doc.banner && (
-        <div className={`sch-banner ${doc.banner.kind === 'invalid' ? 'error' : 'warn'}`}>
-          {doc.banner.message}
-          {doc.banner.kind === 'conflict' && (
+          <span>
+            {snapshot.diskUnavailable ? '磁盘文件暂时不可读' : '磁盘文件已变化'}，草稿 v
+            {snapshot.revision} 已保留。
+            {snapshot.review ? '还有待审阅的修改，请先保留或撤销再覆盖。' : ''}
+          </span>
+          {comparison !== snapshot.revision ? (
+            <button type="button" onClick={() => setComparison(snapshot.revision)}>
+              比较版本
+            </button>
+          ) : (
             <>
-              <button type="button" onClick={() => void doc.reload()}>
-                载入磁盘上的版本
+              <span>
+                {snapshot.diskChanges} · 当前画布 {model.board.footprints.length} 个封装、
+                {model.board.tracks.length} 段走线、{model.board.vias.length} 个过孔
+              </span>
+              <button
+                type="button"
+                disabled={doc.saving || snapshot.diskUnavailable}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      '载入磁盘版本将替换当前草稿' +
+                        (snapshot.review ? '和未审阅的修改' : '') +
+                        '。确定载入？',
+                    )
+                  )
+                    void doc.reload()
+                }}
+              >
+                载入磁盘版本
               </button>
-              <button type="button" onClick={() => void save(true)}>
-                用这里的版本覆盖
+              <button
+                type="button"
+                disabled={!!snapshot.review || doc.saving || snapshot.diskUnavailable}
+                onClick={() => {
+                  if (window.confirm('用当前草稿覆盖磁盘上的外部修改？此操作将写入文件。'))
+                    void save(true)
+                }}
+              >
+                用草稿覆盖
+              </button>
+              <button type="button" onClick={() => setComparison(null)}>
+                取消
               </button>
             </>
           )}
+        </div>
+      )}
+      {doc.banner?.kind === 'invalid' && (
+        <div className="sch-banner error">
+          {doc.banner.message}
           <button type="button" onClick={() => doc.setBanner(null)}>
             关闭
           </button>
@@ -1609,6 +1649,7 @@ export function KicadBoardEditor({
               />
             ))}
             {drc.status === 'done' &&
+              !drcStale &&
               [...drc.violations, ...drc.unconnected].flatMap((violation, index) =>
                 violation.items
                   .slice(0, 1)
@@ -1623,7 +1664,7 @@ export function KicadBoardEditor({
                   )),
               )}
           </svg>
-          {review && review.count > 0 && (
+          {review && (
             <div
               className={
                 review.origin === 'autorouter' ? 'sch-review-bar pcb-auto-review' : 'sch-review-bar'
@@ -1651,9 +1692,15 @@ export function KicadBoardEditor({
               <button type="button" onClick={() => void doc.review('accept')}>
                 全部保留
               </button>
-              <button type="button" onClick={() => void doc.review('revert')}>
-                全部撤销
-              </button>
+              {snapshot.mixedReview ? (
+                <button type="button" disabled={!snapshot.canUndo} onClick={() => void doc.undo()}>
+                  含手动修改，逐步撤销
+                </button>
+              ) : (
+                <button type="button" onClick={() => void doc.review('revert')}>
+                  全部撤销
+                </button>
+              )}
             </div>
           )}
           {trackDrag && (
@@ -1793,7 +1840,7 @@ export function KicadBoardEditor({
           {drc.status === 'done' && (
             <span className="muted">
               KiCad {drc.kicadVersion}
-              {drcStale ? ' · 电路板已修改，结果可能过期' : ''}
+              {drcStale ? ' · 结果已过期，请重新检查' : ''}
             </span>
           )}
         </div>
@@ -1827,6 +1874,7 @@ export function KicadBoardEditor({
                 type="button"
                 key={index}
                 className="sch-row"
+                disabled={drcStale}
                 onClick={() => {
                   const at = item.items[0]
                   if (!at) return
@@ -1845,6 +1893,7 @@ export function KicadBoardEditor({
               </button>
             ))}
           {drc.status === 'done' &&
+            !drcStale &&
             !drc.violations.length &&
             !drc.unconnected.length &&
             !(drc.parity ?? []).length && (

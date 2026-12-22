@@ -67,6 +67,10 @@ export interface KicadDocumentSnapshot {
   review: { origin: 'agent' | 'external' | 'autorouter'; baselineText: string } | null
   /** The file changed on disk while there were unsaved edits here. */
   externalChange: boolean
+  /** Main-process summary of the disk version compared with the saved baseline. */
+  diskChanges?: string
+  diskUnavailable?: boolean
+  mixedReview?: boolean
   lastSave: { at: number; validation: 'kicad' | 'unchecked'; kicadVersion?: string } | null
   /**
    * Set (with `text` empty) when the view said it holds `baseRevision`: the current text is
@@ -185,11 +189,15 @@ export interface EdaApiContract {
   /** `revision`: the revision the view holds, so the answer can be a patch. */
   undoDocument: (path: string, revision?: number) => Promise<KicadDocumentSnapshot>
   redoDocument: (path: string, revision?: number) => Promise<KicadDocumentSnapshot>
-  saveDocument: (path: string, force: boolean) => Promise<KicadSaveResult>
+  saveDocument: (path: string, force: boolean, revision?: number) => Promise<KicadSaveResult>
   /** Drops unsaved edits and loads the file from disk. */
-  reloadDocument: (path: string) => Promise<KicadDocumentSnapshot>
+  reloadDocument: (path: string, revision?: number) => Promise<KicadDocumentSnapshot>
   /** Keep (`accept`) or undo (`revert`) the changes under review. */
-  reviewDocument: (path: string, action: 'accept' | 'revert') => Promise<KicadDocumentSnapshot>
+  reviewDocument: (
+    path: string,
+    action: 'accept' | 'revert',
+    revision?: number,
+  ) => Promise<KicadDocumentSnapshot>
   /** Picks up changes another program wrote to the file. */
   checkDocumentDisk: (path: string) => Promise<KicadDocumentSnapshot>
   /** The view's periodic check: null when the document is still at `revision`. */
@@ -243,9 +251,9 @@ export const edaIpc = {
   editDocument: defineIpcCall<[KicadEditRequest], KicadDocumentSnapshot>('eda:editDocument'),
   undoDocument: defineIpcCall<[string, number?], KicadDocumentSnapshot>('eda:undoDocument'),
   redoDocument: defineIpcCall<[string, number?], KicadDocumentSnapshot>('eda:redoDocument'),
-  saveDocument: defineIpcCall<[string, boolean], KicadSaveResult>('eda:saveDocument'),
-  reloadDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:reloadDocument'),
-  reviewDocument: defineIpcCall<[string, 'accept' | 'revert'], KicadDocumentSnapshot>(
+  saveDocument: defineIpcCall<[string, boolean, number?], KicadSaveResult>('eda:saveDocument'),
+  reloadDocument: defineIpcCall<[string, number?], KicadDocumentSnapshot>('eda:reloadDocument'),
+  reviewDocument: defineIpcCall<[string, 'accept' | 'revert', number?], KicadDocumentSnapshot>(
     'eda:reviewDocument',
   ),
   checkDocumentDisk: defineIpcCall<[string], KicadDocumentSnapshot>('eda:checkDocumentDisk'),

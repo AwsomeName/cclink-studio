@@ -7,6 +7,10 @@ describe('PCB design intent and atomic geometry', () => {
   it.each([
     '根据原理图帮我画块板',
     '设计PCB',
+    '复刻这块 PCB',
+    '把厂商的 Gerber 还原成可编辑的 KiCad 工程',
+    '导入厂商铜层',
+    '请帮我抄板',
     '直接用脚本生成整个 PCB',
     '电路板上把芯片摆好',
     '帮忙画一块轨迹球板',
@@ -26,6 +30,9 @@ describe('PCB design intent and atomic geometry', () => {
     expect(requestsBoardDesign('设计 PCB 录屏功能')).toBe(false)
     expect(requestsBoardDesign('请解释 PCB 布线规则')).toBe(false)
     expect(requestsBoardDesign('画 KiCad 原理图')).toBe(false)
+    expect(requestsBoardDesign('查看厂商 Gerber')).toBe(false)
+    expect(requestsBoardDesign('帮我实现 Gerber 铜层导入功能')).toBe(false)
+    expect(requestsBoardDesign('评估一下复刻这块 PCB 的难度')).toBe(false)
     expect(requestsBoardDesign('设计一个看板')).toBe(false)
   })
   const a = { x: 1, y: 2 },

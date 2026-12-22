@@ -93,6 +93,7 @@ export interface AgentSendOptions {
   boardDesign?: import('../tools/types').ToolExecutionContext['boardDesign']
   /** Main-issued only for an interactive message from the local workbench. */
   interactiveLocalMessage?: true
+  pdfMounts?: import('../tools/types').ToolExecutionContext['pdfMounts']
   terminalMounts?: import('../tools/types').ToolExecutionContext['terminalMounts']
   /** Bound by main to the source run. Predictions can arrive after its terminal event. */
   promptSuggestion?: { signal: AbortSignal; publish(text: string): void }

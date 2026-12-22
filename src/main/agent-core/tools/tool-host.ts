@@ -49,7 +49,8 @@ interface JsonRpcRequest {
 type McpRequestContext = ToolExecutionContext
 
 function permittedInRun(context: ToolExecutionContext, name: string): boolean {
-  if (context.boardDesign && !boardDesignTools.some((tool) => tool === name)) return false
+  if (context.boardDesign && !boardDesignTools(context.pdfMounts).some((tool) => tool === name))
+    return false
   return !context.ownerAllowedTools || context.ownerAllowedTools.includes(name)
 }
 
@@ -616,14 +617,17 @@ export class McpToolHost {
       }
       // Browser screenshots are visual evidence. Serializing the PNG as JSON text
       // makes clients truncate it and leaves the Agent unable to inspect the page.
-      if (moduleName === 'browser' && toolName === 'browser_screenshot') {
+      if (
+        (moduleName === 'browser' && toolName === 'browser_screenshot') ||
+        (moduleName === 'pdf' && toolName === 'pdf_render')
+      ) {
         const screenshot = (result as { screenshot?: unknown } | null)?.screenshot
         if (
           typeof screenshot !== 'string' ||
           screenshot.length > 24 * 1024 * 1024 ||
           !/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/u.test(screenshot)
         ) {
-          throw new Error('浏览器截图没有返回有效且大小受限的 PNG，不能作为图像核验')
+          throw new Error('工具没有返回有效且大小受限的 PNG，不能作为图像核验')
         }
         return {
           content: [{ type: 'image' as const, data: screenshot, mimeType: 'image/png' as const }],

@@ -284,6 +284,7 @@ export class LocalCodexBackend implements IAgentBackend {
       conversationId: options.conversationId,
       agentRunId: options.runId,
       ...(options.boardDesign ? { boardDesign: options.boardDesign } : {}),
+      pdfMounts: options.pdfMounts,
       terminalMounts: options.terminalMounts,
       permissionMode: options.permissionMode,
       agentGoal: operation === 'message' ? options.agentGoal : undefined,
@@ -558,8 +559,8 @@ export class LocalCodexBackend implements IAgentBackend {
       this.allowedStudioTools = new Set(tools.map((tool) => tool.name))
       if (
         options.boardDesign &&
-        (this.allowedStudioTools.size !== boardDesignTools.length ||
-          boardDesignTools.some((name) => !this.allowedStudioTools.has(name)))
+        (this.allowedStudioTools.size !== boardDesignTools(options.pdfMounts).length ||
+          boardDesignTools(options.pdfMounts).some((name) => !this.allowedStudioTools.has(name)))
       ) {
         throw new Error('逐步绘板工具不可用，请检查 Studio 的电路板和文件工具设置。')
       }

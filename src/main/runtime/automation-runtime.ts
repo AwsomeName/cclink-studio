@@ -1,3 +1,4 @@
+import { pdfReadModule } from '../pdf/pdf-read-module'
 import { terminalReadModule } from '../terminal/terminal-mounts'
 import { EdaToolModule } from '../mcp/modules/eda'
 import { edaIpcEvents } from '../../shared/ipc/eda'
@@ -62,6 +63,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
     runtime.toolHost.registerModule(ownerCodexCommand)
     runtime.toolHost.registerModule(workspaceCommandModule)
     runtime.toolHost.registerModule(terminalReadModule(runtime))
+    runtime.toolHost.registerModule(pdfReadModule(runtime.fileService))
     runtime.cclinkRemoteService?.setToolAuthorizationHost(runtime.toolHost)
   } catch (error) {
     runtime.toolHost = null

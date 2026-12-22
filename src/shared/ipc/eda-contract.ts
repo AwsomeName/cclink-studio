@@ -68,11 +68,22 @@ export const edaIpcContracts = {
   }),
   undoDocument: pathAndKnownRevision(edaIpc.undoDocument),
   redoDocument: pathAndKnownRevision(edaIpc.redoDocument),
-  saveDocument: pathAndFlag(edaIpc.saveDocument),
-  reloadDocument: pathOnly(edaIpc.reloadDocument),
+  saveDocument: bindIpcParser(edaIpc.saveDocument, (args) => {
+    if (args.length < 2 || args.length > 3) throw Error('保存需要路径、覆盖标记和可选版本')
+    return ipcArgs(
+      fsPathSchema.parse(args[0]),
+      z.boolean().parse(args[1]),
+      z.number().int().positive().optional().parse(args[2]),
+    )
+  }),
+  reloadDocument: pathAndKnownRevision(edaIpc.reloadDocument),
   reviewDocument: bindIpcParser(edaIpc.reviewDocument, (args) => {
-    if (args.length !== 2) throw new Error('IPC eda:reviewDocument 需要 2 个参数')
-    return ipcArgs(fsPathSchema.parse(args[0]), kicadReviewActionSchema.parse(args[1]))
+    if (args.length < 2 || args.length > 3) throw new Error('审阅需要路径、动作和可选版本')
+    return ipcArgs(
+      fsPathSchema.parse(args[0]),
+      kicadReviewActionSchema.parse(args[1]),
+      z.number().int().positive().optional().parse(args[2]),
+    )
   }),
   checkDocumentDisk: pathOnly(edaIpc.checkDocumentDisk),
   pollDocument: bindIpcParser(edaIpc.pollDocument, (args) => {

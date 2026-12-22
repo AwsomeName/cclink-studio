@@ -270,6 +270,42 @@ try {
   }
   pass('kicad-agrees-parity-and-ratsnest')
 
+  if (!withAgent) {
+    // A valid external change should appear in the same tab. Keep it under
+    // review, add a local edit, then replace the file a second time.
+    const baseline = await readFile(boardPath, 'utf8')
+    await writeFile(boardPath, baseline + '\n')
+    await waitFor(async () => (await docText()) === baseline + '\n', 'external refresh')
+    const instance = (await footprints()).find((fp) => fp.reference === 'R1')
+    const draft = await page.evaluate(
+      async ({ path, uuid }) => {
+        const eda = window.cclinkStudio.eda
+        const { revision } = await eda.checkDocumentDisk(path)
+        const result = await eda.editDocument({
+          path,
+          revision,
+          ops: [{ op: 'move_footprint', uuids: [uuid], dx: 1, dy: 0 }],
+        })
+        return result.text
+      },
+      { path: boardPath, uuid: instance.uuid },
+    )
+    const external = baseline + '\n\n'
+    await writeFile(boardPath, external)
+    assert.equal(await docText(), draft)
+    const compare = editor.getByRole('button', { name: '比较版本' })
+    await compare.click()
+    const overwrite = editor.getByRole('button', { name: '用草稿覆盖' })
+    assert(await overwrite.isDisabled(), 'review blocks overwrite')
+    await editor.locator('.sch-banner').getByRole('button', { name: '取消', exact: true }).click()
+    assert.equal(await docText(), draft)
+    await editor.getByRole('button', { name: '全部保留' }).click()
+    await compare.click()
+    await waitFor(() => overwrite.isEnabled(), 'explicit review permits comparison')
+    assert.equal(await readFile(boardPath, 'utf8'), external)
+    pass('refresh-and-protect-mixed-review-on-disk-change')
+  }
+
   // 6. The Agent places parts too, for review.
   if (withAgent) {
     await page.evaluate(async () => {

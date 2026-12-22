@@ -476,7 +476,7 @@ export class AgentBridge {
     const workspaceKey = context?.workspaceRef ? workspaceRefKey(context.workspaceRef) : null
     const previous = this.runtimeStateStore.getSession(conversationId)
     const continuingBoard = this.runtimeStateStore.hasBoardDesign(conversationId, workspaceKey)
-    const boardDesign = !!(
+    const ordinaryLocalTools =
       context?.interactiveLocalMessage &&
       context.workspaceRef?.kind === 'local' &&
       ordinaryAgentChat(conversationId) &&
@@ -486,13 +486,30 @@ export class AgentBridge {
       !context.allowedTools &&
       !context.disableBuiltinTools &&
       !context.articlePublishingPolicy &&
-      !context.imageResearchPolicy &&
+      !context.imageResearchPolicy
+    const boardDesign = !!(
+      ordinaryLocalTools &&
       (continuingBoard ||
         requestsBoardDesign(
           message,
-          context.resources?.some((r) => /\.kicad_pcb$/i.test(r.ref.path ?? '')),
+          context?.resources?.some((r) => /\.kicad_pcb$/i.test(r.ref.path ?? '')),
         ))
     )
+    const pdfMounts =
+      ordinaryLocalTools && this.runtime.getScope(conversationId).kind === 'all' && workspaceKey
+        ? context?.resources
+            ?.slice(0, 20)
+            .flatMap((r, i) =>
+              r.kind === 'file' &&
+              r.ref.type === 'file' &&
+              r.ref.path &&
+              /\.pdf$/i.test(r.ref.path) &&
+              this.deps.toolHost.isModuleEnabled('pdf') &&
+              (!r.ref.workspaceKey || r.ref.workspaceKey === workspaceKey)
+                ? [{ ref: 'pdf' + (i + 1), path: r.ref.path, workspaceKey }]
+                : [],
+            )
+        : undefined
     if (continuingBoard && !boardDesign)
       throw Error('绘板会话仅支持本机 Codex 项目对话。其他任务请新建会话。')
     if (boardDesign) {
@@ -506,7 +523,11 @@ export class AgentBridge {
         this.getMountedBrowserTabId(context, workspaceKey)
       )
         throw new Error('绘板需要本地工程作用域，请先解除其他操作目标。')
-      context = { ...context, allowedTools: [...boardDesignTools], disableBuiltinTools: true }
+      context = {
+        ...context,
+        allowedTools: [...boardDesignTools(pdfMounts)],
+        disableBuiltinTools: true,
+      }
     }
     this.conversationWorkspaceKeys.set(conversationId, workspaceKey)
     let runtimeSessionMode: AgentRunConfigurationReceipt['runtimeSessionMode'] = 'new'
@@ -681,6 +702,7 @@ export class AgentBridge {
       await this.runtime.sendMessage(
         buildAgentMessageWithContext(studioContext ? `${studioContext}\n${message}` : message, {
           boardDesign,
+          pdfMounts,
           resources: context?.resources,
           terminalMounts,
           reviewContext:
@@ -726,6 +748,7 @@ export class AgentBridge {
                 },
               }
             : {}),
+          ...(pdfMounts?.length ? { pdfMounts } : {}),
           ...(terminalMounts?.length ? { terminalMounts } : {}),
           permissionMode: startedRun.permissionMode,
           ...(context?.interactiveLocalMessage && !context.automaticRuntime

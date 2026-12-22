@@ -61,6 +61,17 @@ function createFixture(
 }
 
 describe('EditorToolModule file access', () => {
+  it.each(['editor_write', 'editor_insert', 'editor_append', 'editor_save'])(
+    'refuses %s on a board before dispatch',
+    async (tool) => {
+      const { module, fileAccess, send } = createFixture()
+      await expect(
+        module.execute(tool, { filePath: '/project/RING.KICAD_PCB', content: 'x' }),
+      ).rejects.toThrow('board_edit')
+      expect(fileAccess.saveTextDocument).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
+    },
+  )
   it('把 Run 启动时固定的工作空间传给统一 FileService owner', async () => {
     const { module, fileAccess } = createFixture()
     const trustedWorkspace = {
@@ -140,6 +151,14 @@ describe('EditorToolModule file access', () => {
       ],
     })
     expect(fileAccess.readDir).toHaveBeenCalledWith('/project', { showHiddenFiles: true })
+  })
+
+  it('引导挂载手册，避免通用文本工具读取 PDF', async () => {
+    const { module, fileAccess } = createFixture()
+    await expect(module.execute('editor_read', { filePath: '/project/手册.PDF' })).rejects.toThrow(
+      'pdf_render',
+    )
+    expect(fileAccess.readFile).not.toHaveBeenCalled()
   })
 
   it('读取二进制文件时给出明确错误', async () => {

@@ -180,6 +180,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve(__dirname, 'src/main/index.ts'),
+          'pdf-reader-worker': resolve(__dirname, 'src/main/pdf/pdf-reader-worker.ts'),
           'model-usage-worker': resolve(__dirname, 'src/main/usage/model-usage-worker.ts'),
           'altium-preview-worker': resolve(__dirname, 'src/main/altium/altium-preview-worker.ts'),
           'cad-script-worker': resolve(__dirname, 'src/main/cad/cad-script/cad-script-worker.ts'),

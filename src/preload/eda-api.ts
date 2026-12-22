@@ -22,9 +22,11 @@ export const edaApi: EdaApiContract = {
     invokeIpcContract(edaIpc.undoDocument, path, ...(revision === undefined ? [] : [revision])),
   redoDocument: (path, revision) =>
     invokeIpcContract(edaIpc.redoDocument, path, ...(revision === undefined ? [] : [revision])),
-  saveDocument: (path, force) => invokeIpcContract(edaIpc.saveDocument, path, force),
-  reloadDocument: (path) => invokeIpcContract(edaIpc.reloadDocument, path),
-  reviewDocument: (path, action) => invokeIpcContract(edaIpc.reviewDocument, path, action),
+  saveDocument: (path, force, revision) =>
+    invokeIpcContract(edaIpc.saveDocument, path, force, revision),
+  reloadDocument: (path, revision) => invokeIpcContract(edaIpc.reloadDocument, path, revision),
+  reviewDocument: (path, action, revision) =>
+    invokeIpcContract(edaIpc.reviewDocument, path, action, revision),
   checkDocumentDisk: (path) => invokeIpcContract(edaIpc.checkDocumentDisk, path),
   pollDocument: (path, revision) => invokeIpcContract(edaIpc.pollDocument, path, revision),
   ercSchematic: (path, sheet) =>

@@ -136,7 +136,7 @@ export function useKicadDocument(filePath: string, tabId: string, sheet?: Schema
       if (!snapshot || saving) return false
       setSaving(true)
       try {
-        const result = await eda.saveDocument(snapshot.path, force)
+        const result = await eda.saveDocument(snapshot.path, force, snapshot.revision)
         accept(result.snapshot)
         if (result.status === 'saved') {
           setBanner(null)
@@ -167,7 +167,7 @@ export function useKicadDocument(filePath: string, tabId: string, sheet?: Schema
   const reload = useCallback(async () => {
     if (!snapshot) return
     try {
-      accept(await eda.reloadDocument(snapshot.path))
+      accept(await eda.reloadDocument(snapshot.path, snapshot.revision))
       setBanner(null)
     } catch (error) {
       fail(error)
@@ -178,7 +178,7 @@ export function useKicadDocument(filePath: string, tabId: string, sheet?: Schema
     async (action: 'accept' | 'revert') => {
       if (!snapshot) return
       try {
-        accept(await eda.reviewDocument(snapshot.path, action))
+        accept(await eda.reviewDocument(snapshot.path, action, snapshot.revision))
       } catch (error) {
         fail(error)
       }

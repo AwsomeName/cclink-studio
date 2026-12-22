@@ -1,0 +1,2293 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Ring · PCB 协作 | CCLink Studio 交互原型</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #101316;
+        --bar: #1b1f24;
+        --panel: #181c20;
+        --border: #30363e;
+        --muted: #9ca8b5;
+        --text: #e3e9f0;
+        --hi: #67e0c6;
+        --amber: #f8c16b;
+        --blue: #88befc;
+        --mono: ui-monospace, Menlo, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          13px/1.6 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          'Microsoft Yahei',
+          sans-serif;
+      }
+      button,
+      input {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        padding: 6px 11px;
+        border: 1px solid #3a434d;
+        border-radius: 6px;
+        background: #252b32;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        transition: background 0.14s;
+        white-space: nowrap;
+      }
+      button:hover:not(:disabled) {
+        background: #343e46;
+        color: white;
+      }
+      button:disabled {
+        opacity: 0.42;
+        cursor: default;
+      }
+      button:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--hi);
+        outline-offset: 2px;
+      }
+      button.pri {
+        background: var(--hi);
+        color: #092b26;
+        border-color: transparent;
+        font-weight: 600;
+      }
+      button.pri:hover:not(:disabled) {
+        color: #092b26;
+        background: #99f6df;
+      }
+      button.flat {
+        background: transparent;
+        border-color: transparent;
+        padding: 4px 7px;
+        color: #c7d0da;
+      }
+      button.link {
+        border: 0;
+        background: transparent;
+        color: var(--blue);
+        padding: 1px 3px;
+      }
+      button.dim {
+        color: var(--muted);
+      }
+      button.danger {
+        background: #813f38;
+      }
+      button.wide {
+        width: 100%;
+      }
+      svg.i {
+        width: 16px;
+        height: 16px;
+        flex: none;
+        vertical-align: middle;
+      }
+      header,
+      nav,
+      .row,
+      .tabs,
+      .tools,
+      footer,
+      .status,
+      .line,
+      .group,
+      .head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .row {
+        flex-wrap: wrap;
+      }
+      .group {
+        gap: 5px;
+      }
+      .sp {
+        flex: 1;
+      }
+      .muted,
+      small {
+        color: var(--muted);
+      }
+      small,
+      .small {
+        font-size: 12px;
+      }
+      .mono {
+        font: 12px var(--mono);
+      }
+      .good {
+        color: var(--hi);
+      }
+      .warn {
+        color: var(--amber);
+      }
+      .blue {
+        color: var(--blue);
+      }
+      .sep {
+        height: 16px;
+        width: 1px;
+        background: #3c454e;
+        margin: 0 4px;
+      }
+      #root {
+        height: 100dvh;
+        display: grid;
+        grid-template-rows: 46px 51px minmax(0, 1fr) 26px;
+        min-height: 640px;
+      }
+      header {
+        padding: 0 19px;
+        gap: 12px;
+        background: #14171b;
+        border-bottom: 1px solid var(--border);
+      }
+      header strong {
+        font-size: 14px;
+        letter-spacing: -0.2px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .badge {
+        border: 1px solid #485058;
+        color: #c1cbd5;
+        padding: 2px 7px;
+        border-radius: 5px;
+        font-size: 11px;
+      }
+      nav {
+        padding: 0 18px;
+        gap: 20px;
+        overflow-x: auto;
+        border-bottom: 1px solid var(--border);
+        background: var(--bar);
+      }
+      nav button {
+        background: none;
+        color: #aab4bf;
+        height: 100%;
+        border: 0;
+        border-radius: 0;
+        gap: 9px;
+        padding: 0 6px;
+        position: relative;
+        font-weight: 500;
+      }
+      nav button.on {
+        color: var(--hi);
+        box-shadow: inset 0 -2px var(--hi);
+      }
+      nav em {
+        font: 11px var(--mono);
+        color: #8e9aa6;
+      }
+      nav .on em {
+        color: var(--hi);
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) clamp(338px, 28vw, 420px);
+        min-height: 0;
+      }
+      section {
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .tabs {
+        height: 39px;
+        gap: 0;
+        background: #121518;
+        overflow-x: auto;
+        flex: none;
+      }
+      .tabs button {
+        height: 100%;
+        border-width: 0 1px 0 0;
+        border-radius: 0;
+        border-color: var(--border);
+        background: transparent;
+        color: var(--muted);
+        padding: 0 16px;
+      }
+      .tabs button.sel {
+        color: white;
+        background: #20252a;
+        box-shadow: inset 0 2px var(--hi);
+      }
+      .tools {
+        background: #20252a;
+        padding: 7px 12px;
+        gap: 7px;
+        flex: none;
+        min-height: 46px;
+        border-bottom: 1px solid var(--border);
+        overflow-x: auto;
+        white-space: nowrap;
+        font-size: 12px;
+      }
+      .tools button {
+        padding: 4px 8px;
+      }
+      .tools input {
+        background: #101417;
+        border: 1px solid #48505a;
+        border-radius: 4px;
+        padding: 4px 10px;
+        min-width: 100px;
+        max-width: 240px;
+        width: 25vw;
+      }
+      #canvas {
+        position: relative;
+        flex: 1;
+        min-height: 120px;
+        overflow: hidden;
+        background-color: #10151a;
+        background-image: radial-gradient(#30373f 0.85px, transparent 0.95px);
+        background-size: 18px 18px;
+      }
+      #board {
+        width: 100%;
+        height: 100%;
+        display: block;
+        user-select: none;
+        touch-action: none;
+        cursor: grab;
+      }
+      #board:active {
+        cursor: grabbing;
+      }
+      #board [data-a] {
+        cursor: pointer;
+      }
+      #board [data-a]:hover {
+        filter: brightness(1.45);
+      }
+      .float {
+        position: absolute;
+        display: flex;
+        gap: 5px;
+        align-items: center;
+        left: 14px;
+        top: 13px;
+        padding: 4px;
+        border: 1px solid #343b42;
+        border-radius: 7px;
+        background: #161b20ee;
+        font-size: 12px;
+      }
+      .float button {
+        padding: 3px 7px;
+        background: transparent;
+        border-color: transparent;
+        color: #d3dbe0;
+      }
+      .float i {
+        width: 9px;
+        height: 9px;
+        border-radius: 2px;
+      }
+      .off {
+        text-decoration: line-through;
+        opacity: 0.52;
+      }
+      .zoom {
+        left: auto;
+        top: auto;
+        right: 14px;
+        bottom: 14px;
+        gap: 2px;
+      }
+      .scale {
+        position: absolute;
+        bottom: 16px;
+        left: 18px;
+        color: #b1bdc7;
+        font: 11px var(--mono);
+      }
+      .scale div {
+        border: 1px solid #9daab4;
+        border-top: 0;
+        height: 5px;
+        margin-bottom: 5px;
+      }
+      .notice {
+        background: #17302d;
+        border-bottom: 1px solid #30534e;
+        padding: 8px 14px;
+        font-size: 12px;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        flex-wrap: wrap;
+      }
+      .notice button {
+        padding: 3px 9px;
+      }
+      .notice.alert,
+      .box.alert {
+        color: #ffd192;
+        background: #362b1e;
+        border-color: #604727;
+      }
+      aside {
+        background: var(--panel);
+        border-left: 1px solid var(--border);
+        min-width: 0;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .head {
+        padding: 0 17px;
+        font-weight: 600;
+        border-bottom: 1px solid var(--border);
+        height: 40px;
+        flex: none;
+      }
+      .head small {
+        font-weight: 400;
+      }
+      .side {
+        overflow: auto;
+        padding: 20px;
+        flex: 1;
+      }
+      .dock {
+        padding: 10px 20px;
+        border-top: 1px solid var(--border);
+        background: var(--panel);
+      }
+      .side h2 {
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: 0.3px;
+        line-height: 1.45;
+        margin: 7px 0 10px;
+      }
+      .side p,
+      dialog p {
+        line-height: 1.78;
+        color: #c4cdd6;
+        margin: 8px 0 15px;
+      }
+      .eyebrow {
+        font-size: 12px;
+        color: var(--hi);
+        display: flex;
+        gap: 7px;
+        align-items: center;
+      }
+      .box {
+        background: #20252b;
+        border: 1px solid #363e47;
+        padding: 13px;
+        border-radius: 8px;
+        margin: 14px 0;
+      }
+      .box p {
+        font-size: 12px;
+        margin: 4px 0;
+      }
+      .box .line:last-child {
+        padding-bottom: 0;
+      }
+      .line {
+        padding: 5px 0;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .line span:first-child {
+        color: var(--muted);
+      }
+      .box .row {
+        margin-top: 9px;
+      }
+      .box b {
+        font-weight: 550;
+      }
+      .side h4 {
+        margin: 19px 0 7px;
+        font-size: 12px;
+        color: var(--muted);
+        font-weight: 500;
+      }
+      .side .pri.wide {
+        height: 37px;
+      }
+      .side .wide + .wide {
+        margin-top: 8px;
+      }
+      .bottom {
+        border-top: 1px solid var(--border);
+        padding: 12px 17px;
+        background: #1b2025;
+      }
+      .bottom button {
+        color: var(--hi);
+        background: transparent;
+        border: 0;
+        padding: 3px 1px;
+      }
+      .dot {
+        display: inline-block;
+        border-radius: 50%;
+        width: 7px;
+        height: 7px;
+        background: currentColor;
+      }
+      .log {
+        background: #171b1f;
+        border-top: 1px solid var(--border);
+        flex: none;
+      }
+      .log .row {
+        padding: 0 13px;
+        border-bottom: 1px solid var(--border);
+        gap: 16px;
+      }
+      .log .row button {
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        padding: 7px 2px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .log .row button.sel {
+        color: #fff;
+        box-shadow: inset 0 -2px var(--hi);
+      }
+      .logbody {
+        overflow: auto;
+        height: 99px;
+        padding: 5px 14px 8px;
+      }
+      .event {
+        display: flex;
+        align-items: center;
+        gap: 13px;
+        font-size: 12px;
+        min-height: 28px;
+      }
+      .event .mono {
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .event b {
+        min-width: 42px;
+        font-weight: 500;
+      }
+      .event button {
+        padding: 0 3px;
+      }
+      .status,
+      footer {
+        font-size: 11.5px;
+        gap: 13px;
+        border-top: 1px solid var(--border);
+        color: #a9b6c0;
+        padding: 0 14px;
+        background: #191e22;
+        white-space: nowrap;
+        overflow-x: auto;
+      }
+      .status {
+        min-height: 29px;
+      }
+      footer {
+        background: #111619;
+      }
+      .opt {
+        cursor: pointer;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 10px 0;
+        border-bottom: 1px solid #323940;
+      }
+      .opt:last-child {
+        border: none;
+      }
+      .opt input {
+        accent-color: var(--hi);
+        margin: 0;
+        width: 15px;
+        height: 15px;
+      }
+      .opt small {
+        display: block;
+        margin-top: 3px;
+      }
+      .opt b {
+        font-weight: 500;
+      }
+      .box label:last-child {
+        padding-bottom: 2px;
+      }
+      button.result {
+        text-align: left;
+        white-space: normal;
+        justify-content: flex-start;
+        display: flex;
+        width: 100%;
+        margin: 7px 0;
+        background: #20252b;
+        padding: 10px 12px;
+      }
+      button.result strong {
+        font-size: 13px;
+        font-weight: 550;
+      }
+      button.result small {
+        display: block;
+        margin-top: 3px;
+      }
+      button.active {
+        background: #17362f !important;
+        border-color: #418b7b !important;
+        color: #9ce9d7 !important;
+      }
+      #paper {
+        background: #363c43;
+        overflow: auto;
+        flex: 1;
+        padding: 22px;
+      }
+      .page {
+        width: min(100%, 720px);
+        margin: auto;
+        min-height: 680px;
+        background: #f9faf9;
+        color: #212e39;
+        padding: 5% 6%;
+        font:
+          14px/1.65 Arial,
+          sans-serif;
+        box-shadow: 0 4px 20px #1116;
+      }
+      .page h1 {
+        letter-spacing: -0.5px;
+        font-size: 24px;
+        color: #164775;
+        margin: 22px 0 8px;
+      }
+      .page h3 {
+        margin-top: 22px;
+        color: #164775;
+      }
+      .page table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      .page th,
+      .page td {
+        border: 1px solid #a5b2be;
+        padding: 8px;
+        text-align: left;
+      }
+      .page th {
+        background: #e2e8ec;
+      }
+      .page .row {
+        border-bottom: 2px solid #29608a;
+        padding-bottom: 9px;
+        color: #235679;
+      }
+      .page tr.hl {
+        background: #ffedab;
+      }
+      .crop {
+        margin: 10px 0;
+        padding: 5px;
+        background: #f9faf9;
+        border-radius: 4px;
+        color: #222;
+      }
+      .crop svg,
+      .page svg {
+        width: 100%;
+        display: block;
+      }
+      .scan {
+        filter: grayscale(1);
+        user-select: none;
+      }
+      .check {
+        display: flex;
+        gap: 10px;
+        padding: 12px 0;
+        border-bottom: 1px solid var(--border);
+        align-items: flex-start;
+      }
+      .check button {
+        margin-left: auto;
+        font-size: 12px;
+      }
+      .check small {
+        display: block;
+      }
+      .check svg {
+        margin-top: 3px;
+      }
+      dialog {
+        background: var(--panel);
+        border: 1px solid #45505b;
+        border-radius: 12px;
+        color: var(--text);
+        width: min(92vw, 480px);
+        padding: 24px;
+        box-shadow: 0 15px 90px #0008;
+      }
+      dialog::backdrop {
+        background: #05080bc4;
+      }
+      dialog h2 {
+        margin: 0 0 10px;
+        font-size: 18px;
+      }
+      #toast {
+        position: fixed;
+        z-index: 4;
+        bottom: 38px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 10px 18px;
+        border-radius: 8px;
+        background: #23463f;
+        border: 1px solid #477a6e;
+        color: #ddfff7;
+        box-shadow: 0 5px 30px #0006;
+        max-width: 90%;
+      }
+      @media (max-width: 1050px) {
+        nav {
+          gap: 10px;
+        }
+        .side {
+          padding: 15px;
+        }
+        .extra {
+          display: none;
+        }
+        .tabs button {
+          padding: 0 11px;
+        }
+        .tools {
+          gap: 3px;
+        }
+        .tools button {
+          padding: 4px 6px;
+        }
+      }
+      @media (max-height: 810px) {
+        .logbody {
+          height: 66px;
+        }
+        #root {
+          grid-template-rows: 40px 44px minmax(0, 1fr) 23px;
+        }
+        .side {
+          padding-top: 14px;
+        }
+        .box {
+          margin: 11px 0;
+        }
+      }
+      @media (max-width: 780px) {
+        #root {
+          height: auto;
+          min-height: 100dvh;
+          grid-template-rows: 42px 45px auto 26px;
+        }
+        main {
+          display: block;
+        }
+        section {
+          height: 68dvh;
+          min-height: 482px;
+        }
+        aside {
+          border-left: 0;
+        }
+        .side {
+          padding: 16px;
+        }
+        .side,
+        .bottom {
+          overflow: visible;
+        }
+        header {
+          padding: 0 10px;
+          gap: 6px;
+        }
+        header .muted,
+        header .sep,
+        .scale,
+        .hideSm {
+          display: none;
+        }
+        .float {
+          left: 6px;
+          top: 6px;
+        }
+        .zoom {
+          top: auto;
+          left: auto;
+          bottom: 6px;
+          right: 6px;
+        }
+        .logbody {
+          height: 59px;
+        }
+        .page {
+          font-size: 12px;
+        }
+        .event {
+          white-space: nowrap;
+        }
+        .notice {
+          padding: 4px 8px;
+          gap: 4px;
+        }
+        #paper {
+          padding: 7px;
+        }
+        .page td {
+          padding: 3px;
+        }
+        .tabs button {
+          padding: 0 8px;
+        }
+        .log .row {
+          gap: 9px;
+        }
+        nav {
+          padding: 0 9px;
+        }
+        .tools {
+          padding: 5px;
+        }
+        .tools input {
+          min-width: 120px;
+        }
+        .status {
+          gap: 8px;
+          padding: 0 8px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <dialog id="dlg"></dialog>
+    <div id="toast" role="status" hidden></div>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const paths = {
+        pcb: 'M3 3h18v18H3z M7 7h4v4H7z M15 7h2v4h-2 M7 16h5v1H7z M16 15h1v2h-1z',
+        doc: 'M5 2h9l5 5v15H5z M14 2v6h5 M8 12h8 M8 16h6',
+        layers: 'M2 8l10-5 10 5-10 5z M2 12l10 5 10-5 M2 16l10 5 10-5',
+        undo: 'M3 10h11a6 6 0 0 1 0 12h-3 M9 4l-6 6 6 6',
+        save: 'M3 3h14l4 4v15H3z M7 3v6h9V3 M7 21v-8h10v8',
+        reset: 'M3 5v6h6 M3 11a9 9 0 1 1 2 7',
+        arrow: 'M4 12h16m-6-6 6 6-6 6',
+        zoom: 'M3 9V3h6 M15 3h6v6 M3 15v6h6 M15 21h6v-6',
+        minus: 'M5 12h14',
+        plus: 'M5 12h14 M12 5v14',
+        move: 'M12 2v20 M2 12h20 M9 5l3-3 3 3 M9 19l3 3 3-3 M5 9l-3 3 3 3 M19 9l3 3-3 3',
+        check: 'M4 12l5 5 11-11',
+        search: 'M10 3a7 7 0 1 0 0 14 7 7 0 1 0 0-14 M15 15l6 6',
+        star: 'M11 3Q11 12 2 13Q11 14 11 23Q12 14 21 13Q12 12 11 3Z M19 1v6 M16 4h6',
+        warn: 'M12 3L1 21h22z M12 9v5 M12 17v.3',
+        play: 'M7 4l13 8-13 8z',
+        down: 'M5 9l7 7 7-7',
+        up: 'M5 15l7-7 7 7',
+        clock: 'M12 3a9 9 0 1 0 .01 0 M12 7v5l3 2',
+        eye: 'M1 12Q12 -3 23 12Q12 27 1 12Z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+      }
+      const i = (k) =>
+        '<svg aria-hidden="true" class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="' +
+        paths[k] +
+        '"/></svg>'
+      const b = (a, label, c = '', icon = '', dis = false, title = '') =>
+        '<button data-a="' +
+        a +
+        '" class="' +
+        c +
+        '" ' +
+        (dis ? 'disabled ' : '') +
+        (title ? 'title="' + title + '" aria-label="' + title + '"' : '') +
+        '>' +
+        (icon ? i(icon) : '') +
+        label +
+        '</button>'
+      const ln = (k, v) => '<div class="line"><span>' + k + '</span><span>' + v + '</span></div>',
+        sp = '<span class="sp"></span>',
+        sep = '<span class="sep"></span>',
+        box = (body, cls = '') => '<div class="box ' + cls + '">' + body + '</div>',
+        esc = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
+      const scenes = ['协同绘板', '查阅手册', '板级检查', '铜层重建', '联合验收']
+      const init = () => ({
+        scene: 0,
+        tab: 0,
+        rev: 15,
+        disk: 15,
+        base: 15,
+        board: { move: 0, route: false, external: false, traces: false, vias: false },
+        saved: { move: 0, route: false, external: false, traces: false, vias: false },
+        hist: [],
+        review: null,
+        read: 15,
+        stale: false,
+        conflict: false,
+        grant: false,
+        offline: false,
+        page: 12,
+        query: 'SDA',
+        evidence: false,
+        disputed: '',
+        revoked: false,
+        input: 1,
+        failVia: false,
+        receipt: '',
+        drc: null,
+        drill: true,
+        ref: true,
+        sel: { traces: true, vias: true },
+        zoom: 1,
+        x: 0,
+        y: 0,
+        focus: '',
+        front: true,
+        back: true,
+        l: 0,
+        mini: false,
+        events: [
+          [15, 'Studio', '已读取 ring.kicad_pcb，画布与磁盘一致'],
+          [15, 'Agent', '已定位未连接的 SDA · U1.6 → R15.1'],
+        ],
+        verified: 0,
+      })
+      let s = init(),
+        timer
+      function toast(msg) {
+        clearTimeout(timer)
+        $('toast').textContent = msg
+        $('toast').hidden = false
+        timer = setTimeout(() => ($('toast').hidden = true), 3000)
+      }
+      function log(who, text) {
+        s.events.push([s.rev, who, text])
+        s.l = 0
+        s.mini = false
+      }
+      const dirty = () => Object.keys(s.board).some((k) => s.board[k] !== s.saved[k]),
+        checkKey = () => [s.rev, s.disk, s.input].join('/'),
+        fresh = () => s.drc === s.rev && s.drcKey === checkKey() && !s.conflict,
+        reviewTitle = () => (s.review.kind === 'route' ? 'Agent 连接了 SDA' : s.review.label),
+        selected = () =>
+          ['traces', 'vias'].filter((k) => s.sel[k] && !s.board[k] && (k !== 'vias' || s.drill))
+      function fit() {
+        s.zoom = 1
+        s.x = s.y = 0
+        s.focus = ''
+      }
+      function go(n) {
+        s.scene = n
+        s.tab = n === 1 ? 1 : n === 3 ? 2 : 0
+        fit()
+        s.l = n === 2 ? 1 : 0
+        s.mini = false
+      }
+      function modal(title, body, actions) {
+        $('dlg').innerHTML =
+          '<h2>' +
+          title +
+          '</h2>' +
+          body +
+          '<div class="row">' +
+          sp +
+          b('cancel', '取消') +
+          actions +
+          '</div>'
+        $('dlg').showModal()
+      }
+      function eventLog() {
+        return s.events
+          .slice()
+          .reverse()
+          .map(
+            ([r, who, t]) =>
+              '<div class="event"><span class="mono">v' +
+              r +
+              '</span><b class="' +
+              (who === 'Agent' ? 'good' : who === '我' ? 'blue' : 'muted') +
+              '">' +
+              who +
+              '</b>' +
+              t +
+              '</div>',
+          )
+          .join('')
+      }
+
+      const rep = (n, f) => Array.from({ length: n }, (_, j) => f(j)).join('')
+      const rect = (x, y, w, h, fill, r = 2) =>
+        '<rect x="' +
+        x +
+        '" y="' +
+        y +
+        '" width="' +
+        w +
+        '" height="' +
+        h +
+        '" rx="' +
+        r +
+        '" fill="' +
+        fill +
+        '"/>'
+      const pad = (x, y, w, h) => rect(x - w / 2, y - h / 2, w, h, 'url(#gold)', 2)
+      const circle = (x, y, r, c) =>
+        '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + c + '"/>'
+      const via = (x, y) => circle(x, y, 6, '#dfa954') + circle(x, y, 3, '#081415')
+      const path = (d, c, w = 4, extra = '') =>
+        '<path d="' +
+        d +
+        '" stroke="' +
+        c +
+        '" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="' +
+        w +
+        '" ' +
+        extra +
+        '/>'
+      const txt = (x, y, t, size = 12, c = '#dcebe0', anchor = 'middle') =>
+        '<text x="' +
+        x +
+        '" y="' +
+        y +
+        '" fill="' +
+        c +
+        '" text-anchor="' +
+        anchor +
+        '" font-size="' +
+        size +
+        '" font-family="Menlo,monospace">' +
+        t +
+        '</text>'
+      const cap = (x, y, name, rotate = 0) =>
+        '<g transform="translate(' +
+        x +
+        ',' +
+        y +
+        ') rotate(' +
+        rotate +
+        ')">' +
+        rect(-24, -12, 48, 24, '#bfd9cb') +
+        rect(-23, -11, 46, 22, '#174035') +
+        pad(-15, 0, 13, 17) +
+        pad(15, 0, 13, 17) +
+        rect(-10, -8, 20, 16, name.startsWith('C') ? '#ae7850' : '#252a30') +
+        txt(0, -17, name, 11) +
+        '</g>'
+      const boardPos = () => [557 + s.board.move * 26, 191]
+      function svgBoard() {
+        let { move, route, external, traces, vias } = s.board,
+          [rx, ry] = boardPos(),
+          show = s.tab === 2 && s.ref,
+          red = '#ee6256',
+          blue = '#4294ea',
+          ice = '#64eed4',
+          yellow = '#ffcf76'
+        let under = [
+          'M137 193H188L239 244V340L269 370H405L442 333V294L476 260H526L546 280V339L575 368H715',
+          'M137 220H179L225 266V353L253 381H412L454 339V298L480 272H510',
+          'M137 275H176L200 299V359',
+          'M157 147H247L270 124H487L538 175H622L650 147H744',
+          'M340 179V157L364 133H476L508 165V196L467 237V305L507 345H624L655 314V267H760',
+          'M288 278L257 309V329L287 359H370L400 329',
+          'M385 196V233L427 275V309',
+          'M596 320V286L623 259H724L755 228',
+        ]
+        let top = [
+          'M137 193H175L206 162H297L327 192V219',
+          'M137 220H194L215 199H256L288 231H310',
+          'M137 247H182L209 220H239L263 244H293',
+          'M137 274H191L217 248H232L254 270H294',
+          'M137 301H204L221 284H254L266 296H307',
+          'M137 328H231L266 363H351L370 344V318',
+          'M315 282L294 303H271L238 336H198',
+          'M326 318V338L308 356H278',
+          'M341 318V338L332 347',
+          'M356 319V344',
+          'M385 321V347L404 366H516L550 332V295L586 259H614',
+          'M400 318V331L425 356H501L537 320V284L572 249H610',
+          'M427 267H464L486 289H502',
+          'M427 254H473L501 226H536L563 253',
+          'M427 215H460L479 196V175L441 137H419',
+          'M427 202H454L466 190V181L430 145H396L385 156V178',
+          'M400 180V163H435',
+          'M371 179V158L336 123H260',
+          'M356 178V159L332 135H251',
+          'M341 179V164L323 146H297',
+          'M640 223V185L672 153H699',
+          'M699 223V196L732 163',
+          'M682 303V320L715 353H760',
+          'M668 303V329L705 366H741',
+          'M653 303V321L621 353H584',
+          'M713 302L742 331H768',
+          'M714 227L749 192H765',
+          'M199 117H222L237 132',
+          'M611 181H587',
+          'M529 141H573L598 166H623',
+        ]
+        let D = 'M445 228H' + (rx - 54) + 'L' + (rx - 17) + ' 191H' + rx
+        let gtracks =
+          rep(
+            6,
+            (j) => 'M' + (475 + j * 9) + ' 116V' + (133 - j * 4) + ' l32 32 h' + (33 - j * 3),
+          ) +
+          ' M725 246H750L775 271V305 M723 257H743L763 277V304 M724 268H738L751 281V304 M725 279H734L740 285V304 M480 292H501L520 311V347 M470 307H486L506 327V343'
+        let holes = [
+          [480, 292],
+          [520, 347],
+          [775, 305],
+          [507, 165],
+        ]
+        let components = rep(
+          6,
+          (j) => pad(132, 193 + j * 27, 48, 15) + txt(164, 197 + j * 27, '' + (j + 1), 9),
+        )
+        components +=
+          rect(302, 185, 126, 126, '#c2d9cc', 5) + rect(304, 187, 122, 122, '#214333', 4)
+        components += rep(
+          8,
+          (j) =>
+            pad(299, 202 + j * 13, 28, 8) +
+            pad(431, 202 + j * 13, 28, 8) +
+            pad(311 + j * 15, 182, 8, 28) +
+            pad(311 + j * 15, 314, 8, 28),
+        )
+        components +=
+          rect(311, 194, 108, 108, '#101115', 7) +
+          rect(314, 197, 102, 102, '#252b30', 5) +
+          rect(317, 200, 96, 96, '#1c2127', 4) +
+          circle(327, 211, 4, '#aeb5b9') +
+          txt(365, 244, 'MX32', 17, '#c4cbd0') +
+          txt(365, 263, 'A04 • 26', 10, '#849299') +
+          txt(282, 179, 'U1', 14)
+        components +=
+          rep(7, (j) => pad(626 + j * 15, 224, 9, 26) + pad(626 + j * 15, 302, 9, 26)) +
+          rect(609, 230, 123, 66, '#111419', 4) +
+          rect(612, 233, 117, 60, '#282d31', 4) +
+          circle(623, 244, 3, '#cad1d2') +
+          txt(670, 268, 'AX 104', 14, '#b9c6c7') +
+          txt(606, 214, 'U2', 13)
+        components += [
+          [235, 146, 'C1'],
+          [399, 124, 'C2'],
+          [516, 242, 'R8'],
+          [519, 279, 'C4'],
+          [592, 353, 'C7'],
+          [251, 321, 'R3', 90],
+          [727, 150, 'C8'],
+          [229, 194, 'R2'],
+          [213, 354, 'C6'],
+          [462, 303, 'R4', 90],
+          [200, 120, 'R1'],
+        ]
+          .map((v) => cap(...v))
+          .join('')
+        components +=
+          '<g data-a="move"><title>手动移动 R15</title>' + cap(rx + 15, ry, 'R15') + '</g>'
+        components +=
+          rect(424, 367, 57, 28, '#9e9a8e', 7) +
+          rect(427, 370, 51, 22, '#e2d6b6', 6) +
+          txt(452, 385, '16.0', 11, '#5a5344') +
+          txt(413, 385, 'Y1', 11)
+        components +=
+          txt(636, 399, 'RING    /    REV A', 14, '#d1e0d4') +
+          txt(295, 402, 'CC   •   02', 11, '#99b9ab')
+        let h = [
+          [140, 136],
+          [760, 136],
+          [140, 374],
+          [760, 374],
+        ]
+          .map(
+            ([x, y]) =>
+              circle(x, y, 22, '#bee3c6') +
+              circle(x, y, 20, '#225349') +
+              circle(x, y, 16, 'url(#gold)') +
+              circle(x, y, 11, '#0d1418'),
+          )
+          .join('')
+        let details = [
+          [206, 162],
+          [137, 247],
+          [442, 333],
+          [157, 147],
+          [297, 162],
+          [251, 135],
+          [213, 274],
+          [287, 359],
+          [385, 347],
+          [404, 366],
+          [454, 190],
+          [464, 267],
+          [546, 280],
+          [526, 260],
+          [623, 259],
+          [741, 366],
+          [715, 353],
+          [744, 147],
+          [768, 331],
+          [655, 314],
+          [232, 248],
+          [539, 175],
+          [351, 344],
+          [550, 332],
+          [238, 336],
+          [502, 289],
+          [425, 356],
+          [486, 289],
+          [400, 329],
+          [501, 226],
+        ]
+          .map((v) => via(...v))
+          .join('')
+        let refColor = show ? '#c89bff' : 'transparent'
+        return (
+          '<defs><linearGradient id="gold" x2=".3" y2="1"><stop stop-color="#ffe5a0"/><stop offset=".5" stop-color="#efbc5f"/><stop offset="1" stop-color="#bb8237"/></linearGradient><linearGradient id="pcb" x2=".3" y2="1"><stop stop-color="#164d41"/><stop offset="1" stop-color="#0c302b"/></linearGradient></defs>' +
+          '<rect x="92" y="91" width="716" height="328" rx="62" fill="url(#pcb)" stroke="#ead284" stroke-width="2"/><rect x="100" y="99" width="700" height="312" rx="56" stroke="#66896e" fill="none" stroke-dasharray="3 4"/>' +
+          (s.back ? under.map((d) => path(d, blue, 5, 'opacity=".86"')).join('') : '') +
+          (s.front
+            ? top.map((d) => path(d, red, 4.5)).join('') +
+              (route ? path(D, red, 5) : '') +
+              (external ? path('M272 389H335L370 354', red) : '') +
+              (traces ? path(gtracks, red, 3) : '')
+            : '') +
+          details +
+          h +
+          components +
+          (vias ? holes.map((v) => via(...v)).join('') : '') +
+          (show
+            ? (!traces ? path(gtracks, refColor, 3, 'stroke-dasharray="5 4"') : '') +
+              (!vias && s.drill
+                ? holes
+                    .map(([x, y]) => circle(x, y, 6, refColor) + circle(x, y, 3, '#10202d'))
+                    .join('')
+                : '') +
+              path(
+                'M190 283H226L281 338 M180 289H219L273 343',
+                yellow,
+                3,
+                'stroke-dasharray="4 4"',
+              ) +
+              txt(208, 313, '?', 15, yellow)
+            : '') +
+          (!route ? path('M445 228L' + rx + ' 191', yellow, 2, 'stroke-dasharray="5 5"') : '') +
+          (s.focus === 'ref'
+            ? '<rect x="461" y="102" width="137" height="74" rx="10" stroke="' +
+              ice +
+              '" fill="none" stroke-width="2"/>'
+            : '') +
+          (s.focus === 'manual'
+            ? '<circle cx="' +
+              (rx + 15) +
+              '" cy="191" r="32" fill="none" stroke="' +
+              ice +
+              '" stroke-width="2"/>'
+            : '') +
+          ((s.tab !== 2 && s.scene !== 4) || s.focus === 'SDA'
+            ? '<g data-a="locate"><title>定位 SDA</title>' +
+              [
+                [445, 228],
+                [rx, 191],
+              ]
+                .map(
+                  ([x, y]) =>
+                    '<circle cx="' +
+                    x +
+                    '" cy="' +
+                    y +
+                    '" r="10" stroke="' +
+                    (route ? ice : yellow) +
+                    '" stroke-width="2.5" fill="none"/>',
+                )
+                .join('') +
+              path('M502 201V73H529', route ? ice : yellow, 1.4) +
+              rect(528, 59, route ? 125 : 148, 28, '#202931', 5) +
+              txt(
+                route ? 591 : 602,
+                78,
+                route ? 'SDA  ·  已连接' : 'SDA  ·  待连接',
+                13,
+                route ? ice : yellow,
+              ) +
+              '</g>'
+            : '') +
+          path('M92 445v12m0-6h716m0-6v12', '#768896', 1) +
+          rect(405, 438, 90, 26, '#11161b') +
+          txt(450, 455, '32.00 mm', 12, '#a6b4c1')
+        )
+      }
+      function boardView() {
+        return (
+          '<div id="canvas"><svg id="board" role="img" aria-label="Ring 示例电路板，拖动平移，滚轮缩放" viewBox="0 0 900 510"><g id="geom">' +
+          svgBoard() +
+          '</g></svg><div class="float">' +
+          ['front', 'back']
+            .map((k, j) =>
+              b(
+                k,
+                '<i style="background:' +
+                  (j ? '#4294ea' : '#ee6256') +
+                  '"></i>' +
+                  (j ? 'B.Cu' : 'F.Cu'),
+                s[k] ? '' : 'off',
+              ),
+            )
+            .join('') +
+          (s.tab === 2
+            ? b('ref', '<i style="background:#c89bff"></i>参考层', s.ref ? '' : 'off')
+            : '') +
+          '</div><div class="float zoom">' +
+          b('out', '', '', 'minus', false, '缩小') +
+          b('fit', '<span id="percent"></span>', '', '', false, '恢复全板') +
+          b('in', '', '', 'plus', false, '放大') +
+          sep +
+          b('fit', '', '', 'zoom', false, '适合窗口') +
+          '</div></div>'
+        )
+      }
+      function transform() {
+        if (!$('geom')) return
+        $('geom').setAttribute(
+          'transform',
+          'translate(' +
+            (450 + s.x) +
+            ' ' +
+            (255 + s.y) +
+            ') scale(' +
+            s.zoom +
+            ') translate(-450 -255)',
+        )
+        $('percent').textContent = Math.round(s.zoom * 100) + '%'
+      }
+      function focus(k) {
+        s.focus = k
+        s.zoom = k === 'ref' ? 1.85 : 2.1
+        s.x = k === 'ref' ? -140 : -120
+        s.y = k === 'ref' ? 170 : 85
+      }
+
+      const pins = () =>
+        '<svg viewBox="0 0 400 152">' +
+        rect(127, 14, 146, 124, '#e4edf3') +
+        rect(130, 17, 140, 118, '#f7fafb') +
+        txt(200, 73, 'MX32', 17, '#244764') +
+        txt(200, 91, 'TOP VIEW', 11, '#64798b') +
+        rep(4, (j) => {
+          let y = 36 + j * 26
+          return (
+            (j === 2 ? rect(242, y - 14, 151, 22, '#ffe692') : '') +
+            path('M92 ' + y + 'h37M271 ' + y + 'h37', '#405872', 1.5) +
+            txt(81, y + 4, ['VDD', 'GND', 'EN', 'INT'][j], 13, '#203741', 'end') +
+            txt(148, y + 4, j + 1, 12, '#26495c') +
+            txt(256, y + 4, 8 - j, 12, '#26495c') +
+            txt(316, y + 4, ['VIO', 'SCL', 'SDA', 'RST'][j], 13, '#203741', 'start')
+          )
+        }) +
+        '</svg>'
+      const pages = {
+        12: ['Pin assignment', '引脚定义 · Pin 6 / SDA / I²C 数据线、SCL 时钟、VDD GND'],
+        18: ['Interface circuit', '接口参考电路 · SDA SCL / I²C 上拉，扫描页'],
+      }
+      function pdfView() {
+        return (
+          '<div id="paper"><article class="page ' +
+          (s.page === 18 ? 'scan' : '') +
+          '"><div class="row"><strong>MX LABS</strong>' +
+          sp +
+          'MX32 &nbsp; / &nbsp; SAMPLE DATASHEET</div><h1>' +
+          (s.page === 12 ? '3.1  Pin assignment' : '4.2  Interface circuit') +
+          '</h1>' +
+          (s.page === 12
+            ? '<p>Figure 3. Selected signals · Simplified pin diagram</p>' +
+              pins() +
+              '<h3>Table 4. Pin descriptions</h3><table><tr><th>Pin</th><th>Signal</th><th>Type</th><th>Function</th></tr><tr><td>5</td><td>RST</td><td>Input</td><td>Reset</td></tr><tr class="hl"><td>6</td><td>SDA</td><td>I/O</td><td>I²C serial data</td></tr><tr><td>7</td><td>SCL</td><td>Input</td><td>I²C clock</td></tr><tr><td>8</td><td>VIO</td><td>Power</td><td>I/O supply</td></tr></table>'
+            : '<p>Figure 8. Serial bus connection · Scanned sample</p><svg viewBox="0 0 420 240">' +
+              rect(22, 107, 79, 96, '#e0e6eb') +
+              rect(311, 107, 79, 96, '#e0e6eb') +
+              txt(60, 161, 'MX32', 15, '#304254') +
+              txt(350, 161, 'SENSOR', 15, '#304254') +
+              path(
+                'M100 132H311 M100 178H311 M160 132V85h-5v-40h10v40h-5M160 45V25H245V45h-5v40h10v-40h-5M245 85V178',
+                '#32414e',
+                2,
+              ) +
+              txt(202, 18, 'VIO', 12, '#203550') +
+              txt(127, 126, 'SDA', 12, '#203550') +
+              txt(127, 173, 'SCL', 12, '#203550') +
+              circle(160, 132, 4, '#32414e') +
+              circle(245, 178, 4, '#32414e') +
+              '</svg><h3>Scanned page</h3><p>图像示例 · 此页没有可搜索的正文。请按图核对连接。</p>') +
+          '<p style="border-top:1px solid #b3c3cf;padding-top:12px;color:#677583;font-size:12px">仅供交互演示 · 虚构器件，不能作为设计依据 <span style="float:right">' +
+          s.page +
+          ' / 32</span></p></article></div>'
+        )
+      }
+      function pdfPanel() {
+        let hits = Object.keys(pages).filter((k) =>
+          (k + ' ' + pages[k][0] + (k === '12' ? pages[k][1] : ' 扫描页'))
+            .toLowerCase()
+            .includes(s.query.toLowerCase()),
+        )
+        return (
+          '<div class="eyebrow">' +
+          i('doc') +
+          '手册核对</div><h2>U1 的数据脚接在哪里？</h2>' +
+          (!s.grant
+            ? (s.revoked
+                ? box(
+                    (s.evidence
+                      ? '已撤权 · 保留人工核对记录。'
+                      : s.disputed
+                        ? '已撤权 · ' + s.disputed
+                        : '已撤权 · 新请求已停用。') + b('locate', '定位 U1.6', 'link'),
+                  )
+                : '') +
+              '<p>你可以预览这份文件。Agent 需要你授权，才能检索和查看示例页。</p>' +
+              box(
+                '<b>MX32.pdf</b>' + ln('范围', '仅本会话 · 只读') + ln('可用样页', '第 12、18 页'),
+              ) +
+              b('grant', '允许查阅这份手册', 'pri wide') +
+              (s.revoked && s.evidence ? b('changedFile', '模拟手册改版后重新授权', 'wide') : '') +
+              b('deny', '暂不授权', 'flat wide')
+            : (s.disputed
+                ? box(s.disputed + ' · 暂停依赖此引脚的 Agent 修改。重新核对后才能解除。', 'alert')
+                : '') +
+              '<div class="line small"><span>MX32.pdf · 本会话只读</span>' +
+              b('revoke', '撤销授权', 'link') +
+              '</div><h4>检索结果 · ' +
+              esc(s.query || '全部') +
+              '</h4>' +
+              (hits
+                .map((k) =>
+                  b(
+                    'page' + k,
+                    '<span><strong>第 ' +
+                      k +
+                      ' 页 · ' +
+                      pages[k][0] +
+                      '</strong><small>' +
+                      pages[k][1] +
+                      '</small></span>',
+                    'result ' + (+k === s.page ? 'active' : ''),
+                    'doc',
+                  ),
+                )
+                .join('') || '<p>示例没有匹配文字。扫描页可按页查看。</p>') +
+              (s.page === 12
+                ? box(
+                    '<div class="row"><b>U1.6 → SDA</b>' +
+                      sp +
+                      b('page12', '原页 ↗', 'link') +
+                      '</div><div class="crop">' +
+                      pins() +
+                      '</div><small>第 12 页 · 图 3 和表 4 均标为 SDA。示例原理图的 U1.6 也接 SDA。</small>',
+                  ) +
+                  b(
+                    'confirmPin',
+                    s.evidence ? '已核对 · 回到板上定位' : '核对无误，定位到 U1.6',
+                    'pri wide',
+                    'check',
+                  ) +
+                  b('dispute', '存疑或不符', 'wide') +
+                  b('page18', '查看扫描页示例 · 第 18 页', 'flat wide')
+                : '<p>第 18 页没有文字层。支持看图的模型可按页查看，不能从图片确定的连接须保留疑问。</p>' +
+                  b('page12', '回到引脚定义 · 第 12 页', 'wide'))) +
+          '<h4>读图边界</h4><small>原型仅含两张虚构样页，搜索限定在示例文字和目录。核对只记录依据，不改电路板。</small>'
+        )
+      }
+      function reviewBar() {
+        const conflictBar = s.conflict
+          ? '<div class="notice alert">' +
+            i('warn') +
+            '磁盘已变更。草稿已保留，Agent 暂停写入。' +
+            sp +
+            b('compare', '查看冲突') +
+            '</div>'
+          : ''
+        if (!s.review) return conflictBar
+        return (
+          conflictBar +
+          ('<div class="notice">' +
+            i('eye') +
+            reviewTitle() +
+            (s.review.rev !== s.rev ? ' · 另有手动修改，请逐步撤销' : ' · 待审阅') +
+            sp +
+            b('undo', s.review.rev !== s.rev ? '逐步撤销' : '撤销本次', '', '', !s.hist.length) +
+            b('keep', '全部保留', 'pri') +
+            '</div>')
+        )
+      }
+      function collab() {
+        let blocked = s.conflict
+        return (
+          '<div class="eyebrow">' +
+          i('star') +
+          '本机 Codex · 受控绘板</div><h2>' +
+          (s.conflict
+            ? '磁盘和画布都有改动'
+            : s.stale
+              ? '旧版本修改已拦截'
+              : s.review
+                ? '检查画布上的改动'
+                : s.board.route
+                  ? 'SDA 已连接'
+                  : '连接 U1 与 R15') +
+          '</h2><p>' +
+          (s.conflict
+            ? '当前草稿仍在。先比较两个版本，再决定是否载入磁盘版本。'
+            : s.stale
+              ? '你移动了 R15。Agent 的旧路径没有落板，重新读取后将按新的焊盘位置布线。'
+              : s.review
+                ? s.review.rev === s.rev
+                  ? '本次修改仍在内存中。你可以保留或撤销，保存由你决定。'
+                  : '你在审阅时又移动了器件。为保护手动修改，已禁用整体撤销。可以逐步撤销，或一起保留。'
+                : s.board.route
+                  ? '画布已更新，无需重新打开。可以查手册，或直接检查当前版本。'
+                  : s.disputed
+                    ? '请返回手册核对 U1.6，当前不会连接 SDA。'
+                    : '我已在板上标出 SDA 两端。可以直接布线，也可以先移动 R15，试试你和 Agent 同时改板时会发生什么。') +
+          '</p>' +
+          box(
+            '<div class="row" style="margin:0"><span class="good">' +
+              i('pcb') +
+              '</span><b>ring.kicad_pcb</b>' +
+              sp +
+              b('locate', '定位', 'link', 'search') +
+              '</div>' +
+              ln(
+                '画布版本',
+                'v' + s.rev + ' · ' + (s.conflict ? '冲突' : dirty() ? '未保存' : '已同步'),
+              ) +
+              ln(
+                'Agent 读取版本',
+                '<span class="' + (s.read === s.rev ? 'good' : 'warn') + '">v' + s.read + '</span>',
+              ) +
+              ln(
+                '磁盘版本',
+                s.disk === s.base
+                  ? 'v' + s.disk
+                  : '<span class="warn">v' + s.disk + ' · 外部修改</span>',
+              ),
+          ) +
+          (s.conflict
+            ? b('compare', '比较并处理冲突', 'pri wide')
+            : s.disputed
+              ? b('pin', '重新核对 U1.6', 'pri wide', 'doc')
+              : s.review
+                ? b('keep', '保留全部修改', 'pri wide', 'check')
+                : s.board.route
+                  ? b('go2', '检查当前板面', 'pri wide', 'search')
+                  : s.stale
+                    ? b('read', '重新读取画布', 'pri wide', 'reset')
+                    : b(
+                        'route',
+                        s.read === s.rev ? '让 Agent 连接 SDA' : '尝试提交原路径',
+                        'pri wide',
+                        'play',
+                      )) +
+          (s.disputed
+            ? box('U1.6 · ' + s.disputed + '。已阻止关联布线，现有走线仅保留待核对。', 'alert')
+            : '') +
+          '<h4>模拟其他操作</h4>' +
+          b('move', s.board.move ? '手动移回 R15' : '手动移动 R15', 'wide', 'move', blocked) +
+          b('external', '模拟外部修改文件', 'wide', 'doc', s.conflict) +
+          b('bypass', '尝试绕过画布写文件', 'flat wide', '', s.conflict) +
+          '<small>可在下方「操作记录」查看每次请求的版本和处理结果。</small>'
+        )
+      }
+      function drcResult() {
+        if (!s.drc) return '<span class="muted">尚未检查 · 可直接检查未保存的画布。</span>'
+        return (
+          '<div class="event"><b class="' +
+          (fresh() ? 'good' : 'warn') +
+          '">v' +
+          s.drc +
+          ' ' +
+          (fresh() ? '有效' : '已过期') +
+          '</b>规则错误 0 · 未连接 ' +
+          (s.oldRoute ? 0 : 1) +
+          ' · 原理图差异 0</div>' +
+          (!s.oldRoute
+            ? '<div class="event warn">' +
+              i('warn') +
+              'SDA　U1.6 → R15.1 ' +
+              (fresh() ? b('locate', '定位', 'link') : '· 需重查') +
+              '</div>'
+            : '')
+        )
+      }
+      function checkPanel() {
+        return (
+          '<div class="eyebrow">' +
+          i('search') +
+          'KiCad DRC · 模拟结果</div><h2>检查当前画布</h2><p>以 v' +
+          s.rev +
+          ' 的临时副本执行检查，不改变磁盘文件。保存前也能定位问题。</p>' +
+          (s.offline ? box('未找到 KiCad。保留画布，暂时不能出具新报告。', 'alert') : '') +
+          box(drcResult(), s.drc && !fresh() ? 'alert' : '') +
+          b(
+            'check',
+            s.drc ? '重新检查 v' + s.rev : '运行检查',
+            'pri wide',
+            'play',
+            s.conflict || s.offline,
+          ) +
+          (fresh() && !s.board.route ? b('go0', '回到协同绘板，修复 SDA', 'wide') : '') +
+          '<h4>对照依据</h4>' +
+          b(
+            s.revoked ? 'go1' : 'pin',
+            '<span><strong>MX32.pdf · 第 12 页</strong><small>' +
+              (s.revoked
+                ? '已撤权 · 前往重新授权'
+                : s.disputed || (s.evidence ? '已核对 U1.6 对应 SDA' : '核对数据脚定义')) +
+              '</small></span>',
+            'result',
+            'doc',
+          ) +
+          b(
+            'locate',
+            '<span><strong>ring.kicad_sch · SDA</strong><small>原理图预期连接 U1.6 与 R15.1</small></span>',
+            'result',
+            'pcb',
+          ) +
+          '<h4>试试版本变化</h4>' +
+          b('move', '移动 R15，查看旧报告', 'wide', 'move', s.conflict) +
+          b('rules', '模拟工程规则变化', 'wide', 'reset') +
+          b('offline', s.offline ? '恢复 KiCad' : '模拟未安装 KiCad', 'flat wide') +
+          '<p class="small">检查只覆盖示例网络和规则。未核实的参考图形不计入电气检查。</p>'
+        )
+      }
+      function gerberPanel() {
+        return (
+          '<div class="eyebrow">' +
+          i('layers') +
+          '制造资料 · 示例包</div><h2>重建可核实的铜层</h2><p>紫色虚线仅作参考，点击参考层切换对比。</p>' +
+          box(
+            '<b>ring-fab.zip</b>' +
+              ln('对齐基准', '板框 + 4 个安装孔') +
+              ln('网络依据', '原理图与焊盘匹配') +
+              '<label class="opt"><input type="checkbox" id="drill" ' +
+              (s.drill ? 'checked' : '') +
+              ' ' +
+              (s.board.vias ? 'disabled' : '') +
+              '>包含钻孔文件 PTH.drl</label>',
+          ) +
+          '<div class="line"><b>可重建对象</b>' +
+          b('gfocus', '查看局部', 'link', 'zoom') +
+          '</div>' +
+          ['traces', 'vias']
+            .map((k, j) => {
+              let done = s.board[k],
+                ok = !j || s.drill
+              return (
+                '<label class="opt"><input type="checkbox" id="' +
+                k +
+                '" ' +
+                (done || (s.sel[k] && ok) ? 'checked' : '') +
+                ' ' +
+                (done || !ok ? 'disabled' : '') +
+                '><span>' +
+                (j ? '4 个过孔' : '12 段顶层走线') +
+                '<small>' +
+                (done
+                  ? '已加入画布'
+                  : ok
+                    ? j
+                      ? '孔位、孔径与网络已核对'
+                      : 'F.Cu · 网络已匹配'
+                    : '缺钻孔文件，只保留参考') +
+                '</small></span></label>'
+              )
+            })
+            .join('') +
+          (!s.board.vias && s.drill
+            ? b('failVia', s.failVia ? '恢复孔位匹配' : '模拟过孔组失败', 'flat wide')
+            : '') +
+          (s.receipt && !s.board.vias
+            ? box(s.receipt + b('gfocus', '定位失败组', 'link'), 'alert')
+            : '') +
+          box(
+            '<div class="line"><b>2 处仅供参考</b>' +
+              b('amb', '查看位置', 'link') +
+              '</div><p>左侧铜线的网络归属不明，需补充网表。</p>',
+            'alert',
+          )
+        )
+      }
+      function importButton() {
+        const n = selected().length
+        return (
+          '<div class="dock">' +
+          b(
+            'import',
+            s.review
+              ? '先审阅当前修改'
+              : n
+                ? s.read !== s.rev
+                  ? '重新读取并核对板面'
+                  : '将选中对象加入画布'
+                : '没有可新增的对象',
+            'pri wide',
+            'layers',
+            !n || s.conflict || !!s.review,
+          ) +
+          '</div>'
+        )
+      }
+      function checklist() {
+        const rows = [
+          [s.board.route, '连接 SDA', '连接并检查版本冲突', 'go0'],
+          [
+            s.evidence,
+            '核对芯片手册',
+            s.disputed || (s.revoked ? '已撤权 · 仅保留核对记录' : 'MX32.pdf 第 12 页'),
+            'pin',
+          ],
+          [
+            s.board.traces && s.drill && s.board.vias,
+            '审阅制造资料',
+            !s.drill
+              ? '缺钻孔文件，过孔未建模'
+              : !s.board.traces || !s.board.vias
+                ? '待加入可信走线或过孔'
+                : '已建模 · 另有 2 处歧义',
+            'go3',
+          ],
+          [
+            !s.conflict && !s.review,
+            '处理待审阅修改',
+            s.conflict ? '存在磁盘冲突' : s.review ? '请保留或撤销' : '无待处理冲突',
+            'go0',
+          ],
+          [
+            fresh() && s.oldRoute,
+            '检查最新版本',
+            fresh()
+              ? 'v' + s.rev + ' · ' + (s.oldRoute ? '示例无错误' : 'SDA 未连接')
+              : '需要检查 v' + s.rev,
+            'go2',
+          ],
+          [!dirty() && s.board.route, '保存已核对的修改', '保存后复核磁盘版本', 'save'],
+        ]
+        const ready = rows.every((r) => r[0]) && !s.offline,
+          done = ready && s.verified === checkKey()
+        return (
+          '<div class="eyebrow">' +
+          i('check') +
+          '已建模范围 · ' +
+          rows.filter((v) => v[0]).length +
+          ' / 6</div><h2>' +
+          (done ? '已复核建模部分' : '核对本次修改') +
+          '</h2><small>仅检查示例目标。仍有 2 处歧义，不代表整板完成。</small>' +
+          rows
+            .map(
+              ([ok, t, d, a]) =>
+                '<div class="check"><span class="' +
+                (ok ? 'good' : 'muted') +
+                '">' +
+                i(ok ? 'check' : 'clock') +
+                '</span><div>' +
+                t +
+                '<small>' +
+                d +
+                '</small></div>' +
+                (!ok
+                  ? b(
+                      a,
+                      a === 'save' ? '保存' : '前往',
+                      '',
+                      '',
+                      a === 'save' && (!dirty() || s.conflict || !!s.review),
+                    )
+                  : '') +
+                '</div>',
+            )
+            .join('') +
+          (s.offline ? b('go2', 'KiCad 不可用 · 前往检查', 'wide') : '<br>') +
+          b(
+            'verify',
+            done ? 'v' + s.rev + ' 已建模部分一致' : '模拟 KiCad 独立复核',
+            'pri wide',
+            'check',
+            !ready || done,
+          ) +
+          box(
+            '2 处歧义仍未还原' +
+              (!s.drill ? '，过孔缺少依据' : '') +
+              '。此处只核验已建模的示例内容，不能据此投产。',
+            'alert',
+          )
+        )
+      }
+
+      function render(scroll = false) {
+        let prev = document.querySelector('.side')?.scrollTop || 0
+        let pdf = s.tab === 1
+        $('root').innerHTML =
+          '<header><span class="brand"><svg viewBox="0 0 26 26" width="24" height="24"><path d="M18 4H9L3 13l6 9h9M23 8h-9l-3 5 3 5h9" stroke="#67e0c6" fill="none" stroke-width="3" stroke-linejoin="round"/></svg><strong>CCLink Studio</strong></span>' +
+          sep +
+          '<span class="muted">Ring &nbsp; / &nbsp; PCB 协作</span>' +
+          sp +
+          '<span class="badge">交互原型 · 模拟数据</span>' +
+          b('reset', '重置', 'flat small', 'reset') +
+          '</header>' +
+          '<nav>' +
+          scenes
+            .map((t, j) => b('go' + j, '<em>0' + (j + 1) + '</em>' + t, s.scene === j ? 'on' : ''))
+            .join('') +
+          sp +
+          b('help', '演示说明', 'flat small hideSm') +
+          '</nav>' +
+          '<main><section><div class="tabs">' +
+          ['ring.kicad_pcb' + (dirty() ? ' •' : ''), 'MX32.pdf', 'ring-fab.zip']
+            .map((t, j) => b('tab' + j, t, j === s.tab ? 'sel' : '', ['pcb', 'doc', 'layers'][j]))
+            .join('') +
+          '</div>' +
+          (pdf
+            ? '<form class="tools" id="search"><input aria-label="搜索手册" id="query" maxlength="64" value="' +
+              esc(s.query) +
+              '" placeholder="搜索示例手册">' +
+              b('find', '搜索', '', 'search', !s.grant) +
+              sp +
+              b('page12', '第 12 页', s.page === 12 ? 'active' : '') +
+              b('page18', '第 18 页', s.page === 18 ? 'active' : '') +
+              '</form>'
+            : '<div class="tools">' +
+              b('move', s.board.move ? '移回 R15' : '移动 R15', 'flat', 'move', s.conflict) +
+              b('undo', '撤销', 'flat', 'undo', !s.hist.length || (s.conflict && !s.review)) +
+              sep +
+              b('check', '运行检查', 'flat', 'play', s.conflict) +
+              sp +
+              '<span class="mono muted">v' +
+              s.rev +
+              '</span>' +
+              b('save', '保存', '', 'save', !dirty() || s.conflict || !!s.review) +
+              '</div>') +
+          reviewBar() +
+          (pdf ? pdfView() : boardView()) +
+          '<div class="status"><span class="' +
+          (dirty() || s.conflict ? 'warn' : 'good') +
+          '">● ' +
+          (s.conflict ? '磁盘冲突' : dirty() ? '有未保存修改' : '磁盘已同步') +
+          '</span><span>画布 v' +
+          s.rev +
+          '</span><span>磁盘 v' +
+          s.disk +
+          '</span>' +
+          sp +
+          '<span>' +
+          (s.board.route ? 'SDA 已连接' : 'SDA 未连接') +
+          '</span><span class="extra">32.00 × 14.66 mm</span></div>' +
+          '<div class="log"><div class="row">' +
+          ['操作记录', '检查结果' + (s.drc && !fresh() ? ' · 已过期' : ''), '文档状态']
+            .map((k, j) => b('log' + j, k, j === s.l ? 'sel' : ''))
+            .join('') +
+          sp +
+          b('mini', '', '', s.mini ? 'up' : 'down', false, s.mini ? '展开' : '收起') +
+          '</div>' +
+          (s.mini
+            ? ''
+            : '<div class="logbody">' +
+              [
+                eventLog(),
+                drcResult(),
+                '<div class="event">画布 v' +
+                  s.rev +
+                  '　Agent v' +
+                  s.read +
+                  '　磁盘 v' +
+                  s.disk +
+                  '　草稿基于 v' +
+                  s.base +
+                  '</div><div class="event">操作入口　board_edit　·　' +
+                  (s.conflict
+                    ? '写入暂停'
+                    : s.review
+                      ? '待审阅'
+                      : s.stale
+                        ? '需要重新读取'
+                        : '当前板已绑定') +
+                  '</div><div class="event">示例记录仅描述本次演示，不能证明历史会话用过脚本。</div>',
+              ][s.l] +
+              '</div>') +
+          '</div></section>' +
+          '<aside><div class="head"><span class="good">' +
+          i('star') +
+          '</span>Agent' +
+          sp +
+          '<small>Ring · 本地工作空间</small></div><div class="side">' +
+          [collab, pdfPanel, checkPanel, gerberPanel, checklist][s.scene]() +
+          '</div>' +
+          (s.scene === 3 ? importButton() : '') +
+          '<div class="bottom row"><small>0' +
+          (s.scene + 1) +
+          ' / 05</small>' +
+          sp +
+          (s.scene === 4
+            ? b('reset', '重新演示', '', 'reset')
+            : b('go' + (s.scene + 1), '下一步　' + scenes[s.scene + 1] + '　' + i('arrow'))) +
+          '</div></aside></main>' +
+          '<footer><span class="good">●　离线演示</span><span>不读写真实工程</span>' +
+          sp +
+          '<span class="hideSm">拖动画布平移 · 滚轮缩放 · 点击 SDA 定位</span><span>KiCad · 模拟</span></footer>'
+        transform()
+        if (scroll) document.querySelector('.side').scrollTop = prev
+        if ($('search'))
+          $('search').onsubmit = (e) => {
+            e.preventDefault()
+            act('find')
+          }
+        if ($('board')) {
+          let drag
+          $('board').onpointerdown = (e) => {
+            if (e.target.closest('[data-a]')) return
+            drag = [e.clientX, e.clientY, s.x, s.y]
+            $('board').setPointerCapture(e.pointerId)
+          }
+          $('board').onpointermove = (e) => {
+            if (!drag) return
+            let k = $('board').getScreenCTM().a
+            s.x = drag[2] + (e.clientX - drag[0]) / k
+            s.y = drag[3] + (e.clientY - drag[1]) / k
+            transform()
+          }
+          $('board').onlostpointercapture = () => (drag = null)
+          $('board').onwheel = (e) => {
+            e.preventDefault()
+            zoom(e.deltaY > 0 ? 0.9 : 1.1)
+          }
+        }
+      }
+      function zoom(k) {
+        let next = Math.max(0.6, Math.min(5, s.zoom * k))
+        s.x *= next / s.zoom
+        s.y *= next / s.zoom
+        s.zoom = next
+        transform()
+      }
+      function bump() {
+        s.rev = Math.max(s.rev, s.disk) + 1
+        s.verified = 0
+      }
+      function edit(kind, patch, msg) {
+        if (s.conflict || (s.review && kind !== 'manual')) {
+          toast('请先处理当前的冲突或审阅')
+          return
+        }
+        s.hist.push({ board: { ...s.board }, kind, review: s.review?.rev })
+        Object.assign(s.board, patch)
+        bump()
+        if (kind !== 'manual') {
+          s.review = { kind, rev: s.rev, label: msg.split('，')[0] }
+          s.read = s.rev
+          s.stale = false
+        }
+        log(kind === 'manual' ? '我' : 'Agent', msg)
+      }
+      function act(a) {
+        let inDialog = $('dlg').open
+        if (inDialog) $('dlg').close()
+        if (a === 'cancel') return
+        if (['load', 'write', 'loadAsk', 'writeAsk'].includes(a) && s.compared !== checkKey())
+          return act('compare')
+        let old = s.scene
+        if (/^go\d/.test(a)) {
+          go(+a[2])
+        }
+        if (a.startsWith('tab')) go([0, 1, 3][+a[3]])
+        if (a.startsWith('log')) {
+          s.l = +a[3]
+          s.mini = false
+        }
+        switch (a) {
+          case 'help':
+            return modal(
+              '试走一次协作流程',
+              '<p>① 手动移动 R15，尝试提交旧路径，重新读取后连接 SDA 并保留。</p><p>② 同意查阅手册，点开第 12 页核对。③ 运行检查。④ 对比参考层，将可信对象加入画布并保留。⑤ 按清单重查、保存、复核。</p><p>想看冲突时，在有草稿的情况下模拟外部改盘。所有动作仅改变此页内存，刷新即可还原。</p>',
+              b('go0', '从绘板开始', 'pri'),
+            )
+          case 'reset':
+            return modal(
+              '重置演示？',
+              '<p>清空原型内的修改和记录，回到示例板 v15。</p>',
+              b('restart', '重置', 'pri'),
+            )
+          case 'restart':
+            s = init()
+            break
+          case 'fit':
+            fit()
+            break
+          case 'mini':
+            s.mini = !s.mini
+            break
+          case 'in':
+            return zoom(1.25)
+          case 'out':
+            return zoom(0.8)
+          case 'front':
+          case 'back':
+          case 'ref':
+            s[a] = !s[a]
+            break
+          case 'locate':
+            if (s.tab === 1) go(0)
+            focus('SDA')
+            break
+          case 'gfocus':
+            s.ref = true
+            focus('ref')
+            break
+          case 'amb':
+            s.ref = true
+            focus('amb')
+            s.x = 475
+            s.y = -105
+            break
+          case 'move':
+            if (s.conflict) return toast('请先处理冲突')
+            edit(
+              'manual',
+              { move: 1 - s.board.move },
+              '手动移动 R15' + (s.board.route ? '，走线跟随' : ''),
+            )
+            s.focus = 'manual'
+            break
+          case 'route':
+            if (s.disputed) return toast('U1.6 存疑，不能提交该路径')
+            if (s.read !== s.rev) {
+              s.stale = true
+              log('Studio', '拒绝旧请求 v' + s.read + '，画布未被覆盖')
+              break
+            }
+            edit('route', { route: true }, 'board_edit · 已连接 SDA，等待审阅')
+            s.front = true
+            fit()
+            break
+          case 'read':
+            s.read = s.rev
+            s.stale = false
+            log('Agent', 'board_read · 已按最新焊盘位置更新路径')
+            break
+          case 'bypass':
+            log('Studio', '已拒绝直接写入 ring.kicad_pcb，画布未变')
+            toast('受控绘板仅允许通过文档服务修改')
+            break
+          case 'external':
+            s.disk = Math.max(s.rev, s.disk) + 1
+            s.verified = 0
+            s.outside = { ...s.saved, external: !s.saved?.external }
+            if (dirty()) {
+              s.conflict = true
+              s.mini = false
+              log('Studio', '检测到外部改盘 v' + s.disk + '，草稿已保留')
+              go(0)
+            } else {
+              loadDisk()
+              toast('已自动载入有效外部版本，无需重开')
+            }
+            break
+          case 'compare':
+            s.compared = checkKey()
+            return modal(
+              '选择要保留的版本',
+              box(
+                '<b>当前草稿 · v' +
+                  s.rev +
+                  '</b>' +
+                  ln('SDA', s.board.route ? '已连接' : '未连接') +
+                  ln('R15', s.board.move ? '已移动' : '原位置') +
+                  ln('铜层重建', s.board.traces || s.board.vias ? '有' : '无'),
+              ) +
+                box(
+                  '<b>外部文件 · v' +
+                    s.disk +
+                    '</b>' +
+                    ln('测试走线 TP1', s.outside.external ? '新增一段' : '移除一段') +
+                    ln('SDA', s.outside.route ? '已连接' : '未连接'),
+                ) +
+                (s.review
+                  ? box(
+                      '待审阅 · ' + reviewTitle() + '。请先返回画布保留或撤销，才能用草稿覆盖。',
+                      'alert',
+                    )
+                  : '') +
+                '<p>取消可保留现场。选择其一会再次确认，两个版本不会自动合并。</p>',
+              b('loadAsk', '载入磁盘版本') + b('writeAsk', '用草稿覆盖', '', '', !!s.review),
+            )
+          case 'loadAsk':
+          case 'writeAsk':
+            return modal(
+              a === 'loadAsk' ? '确定丢弃未保存的修改？' : '确定覆盖外部修改？',
+              '<p>' +
+                (a === 'loadAsk'
+                  ? '将载入磁盘 v' +
+                    s.disk +
+                    ' 并清除当前撤销历史。' +
+                    (s.review ? '同时丢弃待审阅修改。' : '')
+                  : '将用画布 v' + s.rev + ' 替换磁盘 v' + s.disk + '，外部修改会丢失。') +
+                '</p>',
+              b(
+                a === 'loadAsk' ? 'load' : 'write',
+                '确认' + (a === 'loadAsk' ? '载入' : '覆盖'),
+                'danger',
+              ),
+            )
+          case 'load':
+            loadDisk()
+            break
+          case 'write':
+            if (s.review || !s.conflict) return toast('不能覆盖，请先处理审阅')
+            bump()
+            s.conflict = false
+            s.stale = false
+            save()
+            break
+          case 'undo': {
+            if (s.conflict && !s.review) return
+            let prev = s.hist.pop()
+            if (!prev) return
+            s.board = prev.board
+            s.stale = false
+            bump()
+            if (prev.kind !== 'manual') s.review = null
+            else if (s.review && prev.review === s.review.rev && s.hist.at(-1)?.kind !== 'manual')
+              s.review.rev = s.rev
+
+            log('我', '已撤销上一步，其他修改保留')
+            break
+          }
+          case 'keep':
+            if (!s.review) return
+            s.review = null
+            log('我', '已保留修改，尚未保存')
+            break
+          case 'save':
+            if (!s.conflict && !s.review && dirty()) save()
+            break
+          case 'changedFile':
+          case 'grant':
+            if (a === 'changedFile') {
+              s.disputed = '手册版本变化，请重新核对'
+              s.evidence = false
+              s.verified = 0
+              s.input++
+              log('Studio', '手册版本变化，旧核对已失效，保留现有走线')
+            }
+            s.grant = true
+            s.revoked = false
+            log('我', '已授权本会话只读查阅 MX32.pdf')
+            break
+          case 'deny':
+            log('我', '未授权手册，Agent 未读取')
+            toast('仍可自行翻看样页')
+            break
+          case 'revoke':
+            s.grant = false
+            s.revoked = true
+            s.page = 12
+            s.query = 'SDA'
+            log('我', '已撤销手册授权，保留人工核对状态')
+            break
+          case 'find':
+            if (!s.grant) return toast('需先授权 Agent 查阅手册')
+            s.query = $('query').value.trim()
+            break
+          case 'page12':
+          case 'page18':
+            s.page = +a.slice(4)
+            break
+          case 'pin':
+            go(1)
+            s.page = 12
+            break
+          case 'dispute':
+            return modal(
+              '标记引脚存疑',
+              '<p>已上板的内容不会自动删除。请重新核对后再继续相关修改。</p>',
+              b('wrongPart', '型号或封装不符') + b('wrongDir', '方向不确定'),
+            )
+          case 'wrongPart':
+          case 'wrongDir':
+            s.input++
+            s.evidence = false
+            s.verified = 0
+            s.disputed = a === 'wrongPart' ? '型号或封装不符' : '方向不确定'
+            log('我', 'U1.6 · ' + s.disputed)
+            go(0)
+            break
+          case 'confirmPin':
+            if (!s.grant || s.page !== 12) return
+            if (!s.evidence) s.input++
+            s.disputed = ''
+            s.evidence = true
+            log('我', '核对 U1.6 · MX32.pdf 第 12 页')
+            go(0)
+            focus('SDA')
+            break
+          case 'rules':
+            s.input++
+            log('Studio', '规则已更新，需重查')
+            s.l = 1
+            break
+          case 'offline':
+            s.offline = !s.offline
+            s.input++
+            log('Studio', s.offline ? 'KiCad 不可用' : 'KiCad 已恢复')
+            break
+          case 'check':
+            if (s.conflict) return
+            if (s.offline) {
+              go(2)
+              break
+            }
+            s.drcKey = checkKey()
+            s.drc = s.rev
+            s.oldRoute = s.board.route
+            log('Studio', '已检查 v' + s.rev + ' 临时副本')
+            s.l = 1
+            s.mini = false
+            if (s.scene !== 4 && s.scene !== 2) go(2)
+            break
+          case 'failVia':
+            s.failVia = !s.failVia
+            if (!s.failVia) s.receipt = ''
+            break
+          case 'import': {
+            if (s.read !== s.rev) {
+              s.read = s.rev
+              s.stale = false
+              log('Agent', '已重新读取当前板面，需再次确认导入')
+              toast('已刷新板面，请核对后再加入')
+              break
+            }
+            let ks = selected()
+            if (s.failVia && ks.includes('vias')) {
+              s.receipt = '4 个过孔未提交 · 孔位偏移。请核对并恢复匹配。'
+              log('Studio', s.receipt)
+              ks = ks.filter((k) => k !== 'vias')
+            }
+            if (!ks.length) return
+            edit(
+              'import',
+              Object.fromEntries(ks.map((k) => [k, true])),
+              '加入' +
+                ks.map((k) => (k === 'traces' ? ' 12 段走线' : ' 4 个过孔')).join('和') +
+                '，跳过歧义项',
+            )
+            s.front = true
+            fit()
+            break
+          }
+          case 'verify':
+            s.verified = checkKey()
+            log('Studio', '模拟重新打开磁盘副本，已建模内容与画布一致')
+            break
+        }
+        render(
+          old === s.scene && !['restart', 'route', 'read', 'external', 'load', 'write'].includes(a),
+        )
+        if (old !== s.scene) {
+          document.querySelector('nav .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+          if (innerWidth <= 780) window.scrollTo(0, 0)
+        }
+      }
+      function save() {
+        s.verified = 0
+        s.disk = s.base = s.rev
+        s.saved = { ...s.board }
+        log('我', '已保存示例板 v' + s.rev)
+        if (s.offline) {
+          s.drc = null
+          log('Studio', 'KiCad 不可用，未验证')
+          toast('已模拟保存 · 未经 KiCad 校验')
+          return
+        }
+        s.drcKey = checkKey()
+        s.drc = s.rev
+        s.oldRoute = s.board.route
+        log('Studio', '保存后已复查示例板 v' + s.rev)
+        toast('已模拟保存并复查')
+      }
+      function loadDisk() {
+        s.saved = { ...s.outside }
+        s.board = { ...s.saved }
+        s.base = s.rev = s.disk
+        s.hist = []
+        s.review = null
+        s.stale = false
+        s.conflict = false
+        log('Studio', '已载入磁盘版本，Agent 写入前需重新读取')
+      }
+      document.addEventListener('click', (e) => {
+        let a = e.target.closest('button[data-a],g[data-a]')
+        if (a && !a.disabled) {
+          e.preventDefault()
+          act(a.dataset.a)
+        }
+      })
+      document.addEventListener('change', (e) => {
+        let { id, checked } = e.target
+        if (id === 'drill') {
+          s.drill = checked
+          s.failVia = false
+          s.receipt = ''
+          s.verified = 0
+        } else if (id in s.sel) s.sel[id] = checked
+        else return
+        render(true)
+      })
+      document.addEventListener('keydown', (e) => {
+        if ($('dlg').open || e.target.tagName === 'INPUT') return
+        if (e.key === 'Escape') act('fit')
+        if ((e.metaKey || e.ctrlKey) && !e.shiftKey && ['s', 'z'].includes(e.key)) {
+          e.preventDefault()
+          let k = e.key === 's' ? 'save' : 'undo'
+          document.querySelector('button[data-a="' + k + '"]:enabled')?.click()
+        }
+      })
+      render()
+    </script>
+  </body>
+</html>
