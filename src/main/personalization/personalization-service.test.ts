@@ -304,6 +304,24 @@ describe('PersonalizationService', () => {
     expect((await moved.getDesktopAlias()).status).toBe('synced')
   })
 
+  it('still creates from the saved preview if the native appearance fails to refresh', async () => {
+    const service = create()
+    const { draftId, previewDataUrl } = await service.prepareIcon('/blue.png')
+    apply.mockImplementationOnce(() => {
+      throw new Error('Dock unavailable')
+    })
+    const result = await service.save({
+      name: '开物',
+      icon: { kind: 'draft', draftId },
+      aliasAction: 'create',
+    })
+    expect(result.success).toBe(true)
+    expect(result.warning).toContain('Dock')
+    expect(result.appearance).toMatchObject({ name: '开物', iconDataUrl: previewDataUrl })
+    expect(result.alias).toMatchObject({ status: 'synced', fileName: '开物' })
+    expect(names()).toEqual(['开物'])
+  })
+
   it('reports an alias failure without losing the saved settings', async () => {
     const service = create()
     await service.createDesktopAlias()
@@ -315,6 +333,26 @@ describe('PersonalizationService', () => {
     expect(result.warning).toContain('隐私与安全性')
     expect(result.alias?.status).toBe('outdated')
     expect(settings.workbenchName).toBe('甲')
+  })
+
+  it('preserves the alias retry reason alongside a native refresh warning', async () => {
+    const service = create()
+    apply.mockImplementationOnce(() => {
+      throw new Error('Dock unavailable')
+    })
+    vi.mocked(desktop.adapter.create).mockRejectedValueOnce(
+      Object.assign(new Error('denied'), { code: 'EACCES' }),
+    )
+    const result = await service.save({
+      name: '开物',
+      icon: { kind: 'keep' },
+      aliasAction: 'create',
+    })
+    expect(result).toMatchObject({ success: true, alias: { status: 'none' } })
+    expect(result.warning).toContain('隐私与安全性')
+    expect(result.warning).toContain('Dock')
+    expect((await service.createDesktopAlias('create')).alias?.fileName).toBe('开物')
+    expect(names()).toEqual(['开物'])
   })
 
   it('applies the saved name while macOS is still asking for Desktop access', async () => {

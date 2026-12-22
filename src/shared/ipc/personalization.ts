@@ -42,7 +42,7 @@ export interface PersonalizationSaveInput {
 export interface PersonalizationResult {
   success: boolean
   error?: string
-  /** 设置已保存，但替身没有同步成功 */
+  /** 设置已保存，原生外观或替身同步仍有问题 */
   warning?: string
   appearance?: WorkbenchAppearance
   alias?: DesktopAliasState

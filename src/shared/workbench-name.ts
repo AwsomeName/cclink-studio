@@ -18,8 +18,8 @@ export function aliasFileName(name: string, fallback: string): string {
   const clean = (value: string): string =>
     value
       .replace(/[/:]/g, '-')
-      .replace(/^\.+/, '')
-      .replace(/(\.app)+$/i, '')
+      .replace(/^[.\s]+/, '')
+      .replace(/(?:\.app\s*)+$/i, '')
       .trim()
   return clean(name) || clean(fallback)
 }

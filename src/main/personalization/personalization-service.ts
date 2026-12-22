@@ -22,6 +22,12 @@ const RECORD_UNAVAILABLE =
 
 class AliasRecordError extends Error {}
 
+interface WorkbenchIcon {
+  file: string
+  png: Buffer
+  dataUrl: string
+}
+
 interface AliasRecord extends AliasLocation {
   /** 已登记目标路径和归属，尚未拿到最终书签。 */
   placementPending?: boolean
@@ -53,10 +59,8 @@ export interface PersonalizationServiceOptions {
 
 /** 工作台名称、图标与桌面替身的唯一所有者；名称和图标文件名存放在 settings.json。 */
 export class PersonalizationService {
-  private iconPng: Buffer | null = null
-  private iconDataUrl: string | null = null
-  private loadedIconFile = ''
-  private draft: { id: string; png: Buffer } | null = null
+  private icon: WorkbenchIcon | null = null
+  private draft: { id: string; icon: WorkbenchIcon } | null = null
   /** 名称、图标的写入 */
   private settingsQueue: Promise<unknown> = Promise.resolve()
   /** 替身操作单独排队：macOS 询问桌面权限时会一直等用户回答，不能堵住设置保存 */
@@ -67,10 +71,11 @@ export class PersonalizationService {
   /** 启动时调用；图标丢失或损坏时退回默认图标，不影响启动。 */
   async load(): Promise<void> {
     const file = this.options.settings.getAll().workbenchIconFile
-    this.setIcon('', null)
+    this.icon = null
     if (file) {
       try {
-        this.setIcon(file, await readFile(this.iconPath(file)))
+        const png = await readFile(this.iconPath(file))
+        this.icon = { file, png, dataUrl: this.options.toDataUrl(png) }
       } catch (error) {
         console.warn('[Personalization] 自定义图标读取失败，使用默认图标:', error)
       }
@@ -81,50 +86,58 @@ export class PersonalizationService {
     return {
       defaultName: this.options.defaultName,
       name: this.options.settings.getAll().workbenchName,
-      iconDataUrl: this.iconDataUrl,
+      iconDataUrl: this.icon?.dataUrl ?? null,
     }
   }
 
   /** 重新应用到当前窗口和 Dock（启动、窗口重建时调用）。 */
-  applyAppearance(): void {
-    this.options.apply({
-      name: this.options.settings.getAll().workbenchName,
-      iconPng: this.iconPng,
-    })
+  applyAppearance(): string | undefined {
+    try {
+      this.options.apply({
+        name: this.options.settings.getAll().workbenchName,
+        iconPng: this.icon?.png ?? null,
+      })
+    } catch (error) {
+      console.warn('[Personalization] 窗口标题或 Dock 刷新失败:', error)
+      return '窗口标题或 Dock 图标未能刷新，请重新打开 Studio。'
+    }
   }
 
   async prepareIcon(sourcePath: string): Promise<{ draftId: string; previewDataUrl: string }> {
     const png = await this.options.renderIcon(sourcePath)
     const previewDataUrl = this.options.toDataUrl(png)
-    this.draft = { id: randomUUID(), png }
+    const file = `icon-${createHash('sha256').update(png).digest('hex').slice(0, 16)}.png`
+    this.draft = { id: randomUUID(), icon: { file, png, dataUrl: previewDataUrl } }
     return { draftId: this.draft.id, previewDataUrl }
   }
 
   async save(input: PersonalizationSaveInput): Promise<PersonalizationResult> {
-    const failure = await this.enqueueSettings(async () => {
+    const saved = await this.enqueueSettings(async () => {
       const name = normalizeWorkbenchName(input.name)
-      let iconFile = this.loadedIconFile
-      let png = this.iconPng
+      const draft = this.draft
+      let icon = this.icon
       if (input.icon.kind === 'default') {
-        iconFile = ''
-        png = null
+        icon = null
       } else if (input.icon.kind === 'draft') {
-        if (this.draft?.id !== input.icon.draftId)
-          return { success: false, error: '所选图片已失效，请重新选择' }
-        png = this.draft.png
-        iconFile = `icon-${createHash('sha256').update(png).digest('hex').slice(0, 16)}.png`
-        await this.writeAtomically(this.iconPath(iconFile), png)
+        if (draft?.id !== input.icon.draftId)
+          return { success: false, error: '所选图片已失效，请重新选择' } as const
+        icon = draft.icon
+        await this.writeAtomically(this.iconPath(icon.file), icon.png)
       }
       await this.options.settings.saveWorkbenchAppearance(
         name === this.options.defaultName ? '' : name,
-        iconFile,
+        icon?.file ?? '',
       )
-      this.draft = null
-      this.setIcon(iconFile, png)
-      this.applyAppearance()
-      return null
+      if (this.draft === draft) this.draft = null
+      // 直接使用已验证的预览，持久化成功后不再重新解码图片。
+      this.icon = icon
+      return { success: true, warning: this.applyAppearance() } as const
     })
-    return failure ?? this.syncAfterChange(input.aliasAction)
+    if (!saved.success) return saved
+    const result = await this.syncAfterChange(input.aliasAction)
+    if (!saved.warning) return result
+    const message = result.warning ?? '工作台设置已保存'
+    return { ...result, warning: `${message}。${saved.warning}` }
   }
 
   /**
@@ -294,11 +307,8 @@ export class PersonalizationService {
     return aliasFileName(this.options.settings.getAll().workbenchName, this.options.defaultName)
   }
 
-  private setIcon(file: string, png: Buffer | null): void {
-    // 先转换：图片损坏时会抛错，不能留下一半的状态。
-    this.iconDataUrl = png ? this.options.toDataUrl(png) : null
-    this.loadedIconFile = file
-    this.iconPng = png
+  private get loadedIconFile(): string {
+    return this.icon?.file ?? ''
   }
 
   private iconPath(file: string): string {

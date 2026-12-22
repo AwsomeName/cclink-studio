@@ -15,6 +15,15 @@ describe('workbench name', () => {
     expect(aliasFileName('../a:b/c.app', '默认')).toBe('-a-b-c')
     expect(aliasFileName('...', '默认')).toBe('默认')
   })
+
+  it.each([
+    ['. .开物', '开物'],
+    ['. ..', '默认'],
+    ['开物.app .APP', '开物'],
+    ['开物.app 笔记', '开物.app 笔记'],
+  ])('keeps the Finder name visible and extension-free at the edges of %s', (name, expected) => {
+    expect(aliasFileName(normalizeWorkbenchName(name), '默认')).toBe(expected)
+  })
 })
 
 describe('icon composition', () => {

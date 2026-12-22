@@ -134,7 +134,14 @@ export function PersonalizationSettings(): React.ReactElement {
       }
       const target = result.alias
       const problem = result.warning ?? result.error
-      if (aliasAction === 'create') setRetryCreate(Boolean(problem && (!input || result.success)))
+      if (aliasAction === 'create')
+        setRetryCreate(
+          Boolean(
+            problem &&
+            target?.supported &&
+            (target.status === 'none' || target.status === 'missing'),
+          ),
+        )
       if (problem || !result.success) throw new Error(problem ?? '操作失败，请重试')
       if (aliasAction) {
         if (target?.status !== 'synced') {
