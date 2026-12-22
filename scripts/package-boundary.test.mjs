@@ -225,6 +225,7 @@ test('workbench CI and original package checks need no debugging listener or dis
     /DevToolsActivePort|connectOverCDP|remote-debugging-(port|pipe)|smoke-view-host|startSmokeHost|process\.on\(['"]message|executeJavaScript\(/,
   )
   assert.match(source('.github/workflows/ci.yml'), /^ +- run: pnpm verify$/m)
+  assert.match(packageJson.scripts['verify:mac'], /release\/verify-mac\.mjs$/)
   assert.match(packageJson.scripts.verify, /&& pnpm test:browser-on-demand$/)
   assert.match(
     packageJson.scripts['test:browser-on-demand'],

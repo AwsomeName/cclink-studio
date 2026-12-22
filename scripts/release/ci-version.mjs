@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { assertSourceChecks, command } from './source-checks.mjs'
 import { appendFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -6,11 +6,10 @@ import {
   compareStableVersions,
   isVersionOnlyPackageChange,
   resolveRemoteTagCommit,
-  selectSuccessfulWorkflowRun,
 } from '../oss-release.mjs'
 
 // Only the release script's atomic main + tag push may reuse its parent's full CI.
-// Any missing proof (including an unavailable GitHub API) means running both Mac jobs.
+// Any missing proof (including an unavailable GitHub API) means running the Linux checks.
 export function canReuseSourceCi(env, run = command) {
   const { GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_SHA, PUSH_BEFORE, GITHUB_REPOSITORY } = env
   if (GITHUB_EVENT_NAME !== 'push' || GITHUB_REF !== 'refs/heads/main') return false
@@ -34,21 +33,12 @@ export function canReuseSourceCi(env, run = command) {
   const refs = git('ls-remote', '--tags', 'origin', `refs/tags/${tag}`, `refs/tags/${tag}^{}`)
   if (resolveRemoteTagCommit(refs, tag) !== GITHUB_SHA) return false
 
-  const api = (path) => JSON.parse(run('gh', ['api', `repos/${GITHUB_REPOSITORY}/actions/${path}`]))
-  const { workflow_runs } = api(
-    `workflows/ci.yml/runs?branch=main&event=push&head_sha=${parent}&per_page=50`,
-  )
-  const source = selectSuccessfulWorkflowRun(workflow_runs, parent)
-  if (!source) return false
-  // A green version check with skipped Mac jobs cannot itself authorize another skip.
-  const { jobs } = api(`runs/${source.id}/jobs?filter=latest&per_page=100`)
-  return ['verify', 'smoke'].every((name) =>
-    jobs.some((job) => job.name === name && job.conclusion === 'success'),
-  )
-}
-
-function command(file, args) {
-  return execFileSync(file, args, { encoding: 'utf8', timeout: 30_000 })
+  try {
+    assertSourceChecks(GITHUB_REPOSITORY, parent, run)
+    return true
+  } catch {
+    return false
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -17,7 +17,6 @@ import {
   prepareReleaseVersion,
   resolveRemoteTagCommit,
   resolveSourceCiState,
-  selectSuccessfulWorkflowRun,
 } from './oss-release.mjs'
 
 const gitignore = readFileSync(new URL('../.gitignore', import.meta.url), 'utf8')
@@ -223,8 +222,9 @@ test('reuses only a successful main push CI run for the exact source commit', ()
     expected,
   ]
 
-  assert.equal(selectSuccessfulWorkflowRun(runs, sourceSha), expected)
-  assert.equal(selectSuccessfulWorkflowRun(runs, 'b'.repeat(40)), undefined)
+  assert.equal(resolveSourceCiState(runs, sourceSha).state, 'failed')
+  assert.equal(resolveSourceCiState(runs.slice(1), sourceSha).run, expected)
+  assert.equal(resolveSourceCiState(runs, 'b'.repeat(40)).run, undefined)
 })
 
 test('waits for the exact main CI and fails closed when that run completes unsuccessfully', () => {

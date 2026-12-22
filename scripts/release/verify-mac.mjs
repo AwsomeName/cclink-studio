@@ -1,0 +1,233 @@
+import { spawn } from 'node:child_process'
+import {
+  createWriteStream,
+  mkdirSync,
+  openSync,
+  closeSync,
+  rmSync,
+  copyFileSync,
+  existsSync,
+} from 'node:fs'
+import { finished } from 'node:stream/promises'
+import { basename, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { command, groups, macContext, macDescription, macPassed } from './source-checks.mjs'
+import { withReleaseWorktree } from './worktree.mjs'
+
+const repo = 'AwsomeName/cclink-studio'
+const git = (...args) => command('git', args).trim()
+
+export function macSteps(root) {
+  return [
+    { name: 'install', args: ['install', '--frozen-lockfile'], minutes: 15 },
+    {
+      name: 'verify',
+      args: ['verify'],
+      minutes: 30,
+      env: { NODE_OPTIONS: '--max-old-space-size=6144' },
+    },
+    ...groups.map((group) => {
+      const dir = join(root, group)
+      return {
+        name: group,
+        args: ['smoke:' + group],
+        minutes: 30,
+        env: {
+          CCLINK_STUDIO_RUN_DIR: dir,
+          CCLINK_STUDIO_LOG_FILE: join(dir, 'cclink-studio-dev.log'),
+          CCLINK_STUDIO_SCREEN_NAME: 'studio-' + basename(root) + '-' + group,
+          CCLINK_AUTH_SMOKE_PROFILE_ONLY: group === 'auth-window' ? '1' : '',
+        },
+      }
+    }),
+  ]
+}
+
+export async function runMacSteps(root, execute) {
+  const failures = []
+  for (const step of macSteps(root)) {
+    try {
+      await execute(step)
+    } catch (error) {
+      if (step.name === 'install' || error.name === 'AbortError') throw error
+      failures.push(step.name)
+      console.error(error.message)
+    }
+  }
+  if (failures.length) throw new Error('Mac 检查失败 ' + failures.join(', '))
+}
+
+async function runStep(source, root, step) {
+  const dir = join(root, step.name)
+  mkdirSync(dir, { recursive: true })
+  const log = createWriteStream(join(dir, 'check.log'), { mode: 0o600 })
+  // Do not forward GitHub, signing, profile or smoke overrides into test processes.
+  const env = { CI: 'true', TMPDIR: root, ...step.env }
+  for (const key of [
+    'PATH',
+    'HOME',
+    'USER',
+    'LOGNAME',
+    'LANG',
+    'LC_ALL',
+    'SHELL',
+    'PNPM_HOME',
+    'DEVELOPER_DIR',
+  ]) {
+    if (process.env[key]) env[key] = process.env[key]
+  }
+  console.log('Mac · pnpm ' + step.args.join(' '))
+  const child = spawn('/usr/bin/caffeinate', ['-di', 'pnpm', ...step.args], {
+    cwd: source,
+    env,
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let aborted = false
+  let timedOut = false
+  const kill = (signal) => {
+    if (!child.pid) return
+    try {
+      process.kill(-child.pid, signal)
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error
+    }
+  }
+  const abort = () => {
+    aborted = true
+    kill('SIGKILL')
+  }
+  const timer = setTimeout(() => {
+    timedOut = true
+    kill('SIGKILL')
+  }, step.minutes * 60_000)
+  process.on('SIGTERM', abort)
+  process.on('SIGINT', abort)
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.pipe(log, { end: false })
+    stream.pipe(process.stdout, { end: false })
+  }
+  try {
+    const code = await new Promise((accept, reject) => {
+      child.once('error', reject)
+      child.once('close', accept)
+    })
+    if (aborted) throw new DOMException('Mac 检查中断', 'AbortError')
+    if (timedOut || code !== 0)
+      throw new Error(step.name + (timedOut ? ' 超时' : ' 退出码 ' + code))
+  } finally {
+    clearTimeout(timer)
+    process.off('SIGTERM', abort)
+    process.off('SIGINT', abort)
+    log.end()
+    await finished(log)
+  }
+}
+
+function publish(sha, state) {
+  command('gh', [
+    'api',
+    '--method',
+    'POST',
+    'repos/' + repo + '/statuses/' + sha,
+    '-f',
+    'context=' + macContext,
+    '-f',
+    'state=' + state,
+    '-f',
+    'description=' + macDescription(sha),
+  ])
+}
+
+export async function verifyMac(sha, report = false) {
+  if (!/^[0-9a-f]{40}$/.test(sha) || git('rev-parse', 'HEAD') !== sha)
+    throw new Error('源码 SHA 已变化')
+  if (report && macPassed(repo, sha)) {
+    console.log('复用 Mac 完整检查 ' + sha)
+    return
+  }
+  if (
+    process.platform !== 'darwin' ||
+    process.arch !== 'arm64' ||
+    process.versions.node.split('.')[0] !== '22'
+  )
+    throw new Error('完整检查需要 Apple Silicon Mac 和 Node 22')
+  if (report) {
+    if (command('gh', ['api', 'user', '--jq', '.login']).trim() !== repo.split('/')[0])
+      throw new Error('仅仓库所有者可以登记 Mac 验证')
+    if (
+      git(
+        'diff',
+        '--name-only',
+        'HEAD',
+        '--',
+        'scripts/release',
+        'scripts/oss-release.mjs',
+        'package.json',
+      )
+    )
+      throw new Error('验证脚本存在未提交改动')
+  }
+  const locks = resolve(git('rev-parse', '--git-common-dir'))
+  const lock = join(locks, 'studio-mac-' + sha + '.lock')
+  const deadline = Date.now() + 60 * 60_000
+  while (true) {
+    try {
+      closeSync(openSync(lock, 'wx', 0o600))
+      break
+    } catch (error) {
+      if (error.code !== 'EEXIST' || Date.now() > deadline) throw error
+      await delay(5000)
+    }
+  }
+  try {
+    if (report && macPassed(repo, sha)) return
+    if (report) publish(sha, 'pending')
+    try {
+      await withReleaseWorktree(sha, async (source, root) => {
+        const checkSource = () => {
+          if (
+            git('-C', source, 'rev-parse', 'HEAD') !== sha ||
+            git('-C', source, 'diff', '--name-only', 'HEAD')
+          )
+            throw new Error('隔离源码被修改')
+        }
+        checkSource()
+        try {
+          await runMacSteps(root, async (step) => {
+            await runStep(source, root, step)
+            checkSource()
+          })
+        } catch (error) {
+          const evidence = join(locks, 'studio-mac-logs', sha)
+          mkdirSync(evidence, { recursive: true, mode: 0o700 })
+          for (const step of macSteps(root)) {
+            const path = join(root, step.name, 'check.log')
+            if (existsSync(path)) copyFileSync(path, join(evidence, step.name + '.log'))
+          }
+          console.error('本机失败日志 ' + evidence)
+          throw error
+        }
+      })
+      if (report) publish(sha, 'success')
+      console.log('Mac 完整检查通过 ' + sha)
+    } catch (error) {
+      if (report)
+        try {
+          publish(sha, 'failure')
+        } catch {
+          console.error('未能登记失败，之前的 pending 仍阻止发布')
+        }
+      throw error
+    }
+  } finally {
+    rmSync(lock, { force: true })
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2).filter((arg) => arg !== '--')
+  if (args.some((arg) => arg !== '--report')) throw new Error('仅支持 --report')
+  await verifyMac(git('rev-parse', 'HEAD'), args.includes('--report'))
+}

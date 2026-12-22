@@ -1,5 +1,15 @@
 import { createHash } from 'node:crypto'
-import { copyFile, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
@@ -127,11 +137,24 @@ describe('AgentPackageStore', () => {
     await store.install(await store.latest(), () => undefined)
     const helper = join(root, 'helper')
     await copyFile('/bin/echo', helper)
-    const missing = await placeHostComponents(store, '1.2.3', {
+    const components = {
       nodePtyRoot: join(process.cwd(), 'node_modules/node-pty'),
       claudeAgentSdkRoot: join(root, 'absent'),
       fileHelper: helper,
-    })
+    }
+    if (process.platform === 'linux') {
+      // node-pty builds spawn-helper only on Mac. Check the real missing part,
+      // then exercise the complete package layout without changing node_modules.
+      expect(await placeHostComponents(store, '1.2.3', components)).toEqual(['终端', 'Claude'])
+      const fixture = join(root, 'pty')
+      await mkdir(join(fixture, 'build/Release'), { recursive: true })
+      for (const part of ['package.json', 'lib', 'build/Release/pty.node']) {
+        await cp(join(components.nodePtyRoot, part), join(fixture, part), { recursive: true })
+      }
+      await copyFile(helper, join(fixture, 'build/Release/spawn-helper'))
+      components.nodePtyRoot = fixture
+    }
+    const missing = await placeHostComponents(store, '1.2.3', components)
     expect(missing).toEqual(['Claude'])
     const spawnHelper = join(store.modulesRoot('1.2.3'), 'node-pty/build/Release/spawn-helper')
     expect((await stat(spawnHelper)).mode & 0o111).not.toBe(0)

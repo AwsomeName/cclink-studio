@@ -23,7 +23,7 @@ description: 在 CCLink Studio 开发会话完成功能或修复后提交并推�
 2. 按下方同步流程检查仓库、发布锁和远端差异。只暂存本会话已验证的代码、测试和配套文档，复核暂存差异及目标远端分支尚未包含的全部提交。排除私人笔记、缓存、凭证和其他会话的修改。已有暂存内容、同文件修改或领先提交无法安全分离时，保留现场并报告具体阻塞，不代推。
 3. 在 `main` 上推送至 `origin/main`。在开发分支上只推送已明确的目标分支，不自行并入 `main`。提交前和推送前重新核对锁与提交范围，按已核对的 SHA 正常推送。遇到远端前进先重新同步，禁止强推。
 4. 核实远端包含本次 SHA，用 `gh run list --workflow ci.yml --event push --branch <分支> --commit <SHA>` 查对应运行。若尚未出现，短暂重查，仍未触发则报告原因或待确认状态，不用空提交重触发。当前 [普通 CI](../../../.github/workflows/ci.yml) 的推送触发范围是 `main` 和 `codex/**`。
-5. 回报分支、提交 SHA、本地验证结果和 CI 链接及状态。默认确认触发后让 CI 后台运行，已失败则说明失败项。仅开发收尾到此结束，不改版本或创建 Tag。分支 CI、旧 SHA 或已取消的运行均不能替代正式发版所需的精确 `main` 源码 CI。
+5. 对自己已核对并推送的可信提交，在本机 Apple Silicon Mac 执行 `pnpm verify:mac --report`，与 Ubuntu CI 并行。只允许仓库所有者登记该 SHA 的结果，不能自动执行外部 PR。回报分支、提交 SHA、本机完整检查结果和 CI 链接及状态。默认确认触发后让 CI 后台运行，已失败则说明失败项。仅开发收尾到此结束，不改版本或创建 Tag。分支 CI、旧 SHA 或已取消的运行均不能替代正式发版所需的精确 `main` 源码 CI。
 
 ## 同步代码
 
@@ -36,7 +36,7 @@ description: 在 CCLink Studio 开发会话完成功能或修复后提交并推�
 发版门禁见仓库根目录 [AGENTS.md 的发版执行效率](../../../AGENTS.md#发版执行效率)。[正式脚本](../../../scripts/oss-release.mjs) 负责版本提交、Tag、推送及调度。
 
 1. 确认本地 `main` 与 `origin/main` 一致，记录源码 SHA、当前版本和目标 Tag。若有其他会话正在提交或本地 HEAD 已发生漂移，用本次专用的临时 clone 从该远端 SHA 建立 `main`；普通发布直接用现有工作区。隔离只保护本地 HEAD，远端前进时须重新同步并核验新 SHA。已有发布运行时继续跟踪，避免从另一副本重复发布。
-2. 默认执行 `pnpm release -- --patch --yes`；用户指定版本时执行 `pnpm release -- --version X.Y.Z --yes`。让脚本等待**源码 SHA** 的普通 CI 并复用绿色结果。常规发布跳过重复本地验证、打包和 DMG 下载。需额外验证时按 AGENTS.md 的例外说明原因和价值。
+2. 默认执行 `pnpm release -- --patch --yes`；用户指定版本时执行 `pnpm release -- --version X.Y.Z --yes`。脚本要求同一源码 SHA 的 Linux CI 和本机 Mac 完整检查都成功。缺少 Mac 结果时自动补跑，已有结果直接复用。正式发布仅签名打包作业申请 GitHub Mac，不重复本地打包或下载 DMG。需额外验证时按 AGENTS.md 的例外说明原因和价值。
 3. 跟踪 `release-oss.yml` 到终态。核对该次运行的提交与远端 Tag 对应的**版本提交 SHA**，以及同 Tag 的 Release 已公开且为稳定版。按[工作流](../../../.github/workflows/release-oss.yml)核对资产，包括 arm64 DMG、构建记录、校验和及更新 Manifest。从 Release 资产读取 DMG 下载地址。
 4. 回报版本、源码与版本提交、Release 页面和直接下载链接。使用临时 clone 时，回到原工作区核对与远端的同步情况；并行产生的后续提交与本次 Tag 分开报告。临时目录在创建时就安排 `trap` 或 `finally` 清理并按 AGENTS.md 核实回收结果。
 

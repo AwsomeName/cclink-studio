@@ -1,8 +1,16 @@
 import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MacDmgVerifier, UpdateAssetVerificationError } from './mac-dmg-verifier'
 
 const cleanupPaths: string[] = []
+
+async function createStage() {
+  const stage = await fs.mkdtemp(join(await fs.realpath(tmpdir()), 'cclink-verifier-stage-'))
+  cleanupPaths.push(stage)
+  return stage
+}
 
 afterEach(async () => {
   await Promise.all(
@@ -113,8 +121,7 @@ describe('MacDmgVerifier', () => {
         }
         return original(executable, args)
       })
-      const root = await fs.mkdtemp('/private/tmp/cclink-verifier-stage-')
-      cleanupPaths.push(root)
+      const root = await createStage()
       await expect(
         fixture.verifier.stage(fixture.input, `${root}/candidate.app`),
       ).rejects.toMatchObject({
@@ -129,8 +136,7 @@ describe('MacDmgVerifier', () => {
 
   it('reports copy and verification at the actual ditto boundary', async () => {
     const fixture = createFixture()
-    const root = await fs.mkdtemp('/private/tmp/cclink-verifier-stage-')
-    cleanupPaths.push(root)
+    const root = await createStage()
     const onStage = vi.fn()
     await fixture.verifier.stage({ ...fixture.input, onStage }, `${root}/candidate.app`)
     expect(onStage.mock.calls).toEqual([['copyingUpdate'], ['verifyingUpdate']])
@@ -153,8 +159,7 @@ describe('MacDmgVerifier', () => {
       }
       return result
     })
-    const root = await fs.mkdtemp('/private/tmp/cclink-verifier-stage-')
-    cleanupPaths.push(root)
+    const root = await createStage()
     await expect(
       fixture.verifier.stage(fixture.input, `${root}/candidate.app`),
     ).rejects.toMatchObject({
@@ -166,8 +171,7 @@ describe('MacDmgVerifier', () => {
 
   it('copies the verified mounted app and verifies the copied signature, version and architecture before detaching', async () => {
     const fixture = createFixture()
-    const stage = await fs.mkdtemp('/private/tmp/cclink-verifier-stage-')
-    cleanupPaths.push(stage)
+    const stage = await createStage()
     const destination = `${stage}/candidate.app`
     expect(await fixture.verifier.stage(fixture.input, destination)).toBe('TEAM123456')
     expect(fixture.calls).toContainEqual({

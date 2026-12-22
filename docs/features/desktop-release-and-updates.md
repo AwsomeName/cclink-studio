@@ -312,7 +312,7 @@ pnpm release -- --version 0.1.13
 
 固定流程：
 
-1. 复用当前 `main` 精确 SHA 的普通 CI；CI 正在运行时有界等待，失败、超时或源码漂移时停止。
+1. 复用当前 `main` 精确 SHA 的 Linux CI 和本机 Mac 完整检查，缺少 Mac 结果时自动补跑。CI 正在运行时有界等待，失败、超时或源码漂移时停止。
 2. 写入目标版本；只有显式要求本地产物时才生成同版本 ad-hoc arm64 DMG。
 3. 创建版本提交和 annotated Tag。
 4. 原子推送 `main` 与 Tag。

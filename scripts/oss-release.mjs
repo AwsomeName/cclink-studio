@@ -5,17 +5,20 @@ import {
   closeSync,
   copyFileSync,
   mkdirSync,
-  mkdtempSync,
   openSync,
   readFileSync,
   readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { assertSourceChecks, resolveSourceCiState } from './release/source-checks.mjs'
+import { verifyMac } from './release/verify-mac.mjs'
+import { withReleaseWorktree } from './release/worktree.mjs'
+import { dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
+
+export { resolveSourceCiState }
 
 const repository = {
   owner: 'AwsomeName',
@@ -200,29 +203,6 @@ export function prepareReleaseVersion(packagePath, targetVersion, mutationRunner
   }
 }
 
-export function selectSuccessfulWorkflowRun(runs, sourceSha) {
-  return runs.find(
-    (run) =>
-      run.head_sha === sourceSha &&
-      run.head_branch === 'main' &&
-      run.event === 'push' &&
-      run.status === 'completed' &&
-      run.conclusion === 'success',
-  )
-}
-
-export function resolveSourceCiState(runs, sourceSha) {
-  const run = runs.find(
-    (candidate) =>
-      candidate.head_sha === sourceSha &&
-      candidate.head_branch === 'main' &&
-      candidate.event === 'push',
-  )
-  if (!run) return { state: 'waiting', run: undefined }
-  if (run.status !== 'completed') return { state: 'waiting', run }
-  return run.conclusion === 'success' ? { state: 'success', run } : { state: 'failed', run }
-}
-
 export function isVersionOnlyPackageChange(before, after, targetVersion) {
   if (after.version !== targetVersion || before.version === targetVersion) return false
   return JSON.stringify(after) === JSON.stringify({ ...before, version: targetVersion })
@@ -366,7 +346,7 @@ function assertRemoteTag(tag) {
 async function confirmRelease(tag, dispatchOnly, skipConfirmation) {
   const action = dispatchOnly
     ? `重新触发 ${tag} 的签名、公证和正式 Release`
-    : `复用 main 的绿色 CI、创建 ${tag}、原子推送 main + Tag，并触发正式 Release`
+    : `核对 main 的 Linux CI 和本机 Mac 完整检查、创建 ${tag}、原子推送 main + Tag，并触发正式 Release`
   console.log(`\n即将执行: ${action}`)
   console.log('全部自动门禁通过后会公开稳定 Release。')
   if (skipConfirmation) return
@@ -450,7 +430,7 @@ async function waitForSuccessfulSourceCi(sourceSha, token) {
   let previousState = ''
   while (Date.now() < deadline) {
     const response = await githubRequest(
-      `/repos/${repository.owner}/${repository.name}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=50`,
+      `/repos/${repository.owner}/${repository.name}/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${sourceSha}&per_page=50`,
       token,
     )
     const result = resolveSourceCiState(response.workflow_runs ?? [], sourceSha)
@@ -479,25 +459,6 @@ async function waitForSuccessfulSourceCi(sourceSha, token) {
     `等待 main 当前源码 CI 超时，不能发布:\nSHA=${sourceSha}\n` +
       `https://github.com/${repository.owner}/${repository.name}/actions/workflows/ci.yml`,
   )
-}
-
-function withReleaseWorktree(ref, callback) {
-  const temporaryRoot = mkdtempSync(join(tmpdir(), 'cclink-studio-release-'))
-  const worktreePath = join(temporaryRoot, 'source')
-  let worktreeAdded = false
-  try {
-    git(['worktree', 'add', '--detach', worktreePath, ref])
-    worktreeAdded = true
-    return callback(worktreePath)
-  } finally {
-    if (worktreeAdded) {
-      git(['worktree', 'remove', '--force', worktreePath], {
-        allowFailure: true,
-        quiet: true,
-      })
-    }
-    rmSync(temporaryRoot, { recursive: true, force: true })
-  }
 }
 
 function copyLocalArtifacts(worktreePath) {
@@ -590,8 +551,11 @@ async function release(options) {
     assertTagAvailable(tag)
     await confirmRelease(tag, false, options.yes)
 
+    await verifyMac(sourceSha, true)
+    assertCurrentSourceLease(sourceSha)
     const token = getGitHubToken()
     await waitForSuccessfulSourceCi(sourceSha, token)
+    assertSourceChecks(repository.owner + '/' + repository.name, sourceSha)
     assertCurrentSourceLease(sourceSha)
 
     const packagePath = resolve(projectRoot, 'package.json')
@@ -623,7 +587,7 @@ async function release(options) {
       throw new Error('版本提交修改了 package.json.version 以外的字段')
     }
     git(['tag', '-a', tag, '-m', `CCLink Studio 开源版 ${tag}`])
-    withReleaseWorktree(releaseSha, (worktreePath) => {
+    await withReleaseWorktree(releaseSha, (worktreePath) => {
       run(
         process.execPath,
         ['scripts/oss-release-preflight.mjs', '--source-dir', '.', '--tag', tag, '--mode', 'plan'],
@@ -659,6 +623,8 @@ async function dispatchOnly(options) {
   const tag = options.dispatchOnly
   const sourceSha = assertRemoteTag(tag)
   await confirmRelease(tag, true, options.yes)
+  const parent = git(['rev-parse', sourceSha + '^'], { capture: true, quiet: true }).stdout
+  assertSourceChecks(repository.owner + '/' + repository.name, parent)
   const token = getGitHubToken()
   const startedAt = Date.now()
   await dispatchWorkflow(tag, token)

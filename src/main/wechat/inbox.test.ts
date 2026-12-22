@@ -1,4 +1,7 @@
 import { EventEmitter } from 'node:events'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { WebContents } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RuntimeResourceStatus } from '../../shared/ipc/runtime-components'
@@ -17,7 +20,7 @@ afterEach(() => {
 const sender = () =>
   Object.assign(new EventEmitter(), { id: 17, isDestroyed: () => false }) as unknown as WebContents
 
-function setup(health: RuntimeResourceStatus['health'] = 'healthy') {
+function setup(health: RuntimeResourceStatus['health'] = 'healthy', executable = process.execPath) {
   const release = vi.fn()
   const resource: RuntimeResourceStatus = {
     componentId: 'wechat-readonly',
@@ -36,7 +39,7 @@ function setup(health: RuntimeResourceStatus['health'] = 'healthy') {
     componentId: resource.componentId,
     root: '',
     version: '1',
-    files: { 'wechat-readonly': process.execPath },
+    files: { 'wechat-readonly': executable },
     release,
   }))
   const reader = new InboxReader({ listRuntimeResources: () => [resource], acquireRuntimeResource })
@@ -79,8 +82,23 @@ describe('WeChat component and consent', () => {
     const result = await new InboxReader().request(sender(), { action: 'locate' })
     expect(result).toMatchObject({ kind: 'error' })
   })
-  it('releases the verified component on cancelled confirmation, reload or disconnect', async () => {
-    const { reader, release } = setup()
+  it('releases the verified component on cancelled confirmation, reload or disconnect', async ({
+    onTestFinished,
+  }) => {
+    // The runner's Node executable can be world-writable. Control both permission cases.
+    const dir = await mkdtemp(join(tmpdir(), 'inbox-consent-'))
+    onTestFinished(() => rm(dir, { recursive: true, force: true }))
+    const executable = join(dir, 'reader')
+    await writeFile(executable, '')
+    await chmod(executable, 0o777)
+    const unsafe = setup('healthy', executable)
+    expect(await unsafe.reader.request(sender(), { action: 'connect' })).toMatchObject({
+      kind: 'error',
+    })
+    expect(unsafe.release).toHaveBeenCalledOnce()
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+    await chmod(executable, 0o700)
+    const { reader, release } = setup('healthy', executable)
     const window = sender()
     dialog.showMessageBox.mockResolvedValueOnce({ response: 0 }).mockResolvedValue({ response: 1 })
     expect(await reader.request(window, { action: 'connect' })).toEqual({ kind: 'cancelled' })

@@ -10,7 +10,7 @@ pnpm release -- --patch
 pnpm release -- --version 0.2.0
 ```
 
-该命令要求当前 `main` 源码已有成功或正在运行的普通 CI；正在运行时会有界等待同一 SHA，
+该命令核对同一份 `main` 源码的本机 Mac 完整检查和 Linux 普通 CI。缺少 Mac 结果时自动补跑，Linux 检查仍在进行时有界等待，
 成功后只创建修改 `package.json.version` 的版本提交和不可变 Tag，原子推送并触发
 GitHub Actions，等待签名、公证和正式 Release。CI 失败、超时或远端 `main` 漂移时停止。
 全部自动门禁通过后，工作流直接公开稳定 Release；真实用户安装与更新反馈属于发布后测试。
@@ -28,7 +28,7 @@ GitHub Actions，等待签名、公证和正式 Release。CI 失败、超时或�
 2. 运行 `pnpm release -- --patch` 或指定更高的稳定版本。
 3. 等待 `release-oss.yml` 完成，并确认公开稳定 Release 包含规定的四项 arm64 资产。
 
-精确匹配的绿色普通 CI 是源码验证的唯一事实源。常规发版不得默认再次在本地运行
+同一源码 SHA 的 Linux CI 与本机 Mac 完整检查均通过后，常规发版不得默认再次在本地运行
 `pnpm verify`、`pnpm test`、`pnpm build` 或 smoke，不得默认增加 `--local-artifacts`，也
 不得下载远端 DMG 重复执行工作流已经完成的哈希、签名、公证、Gatekeeper 或 Manifest
 检查。远端工作流运行期间只监控状态，不用等待时间扩张验证范围。
@@ -39,18 +39,40 @@ GitHub Actions，等待签名、公证和正式 Release。CI 失败、超时或�
 
 ## Mac 运行机调度
 
-正常发版从一次源码推送到公开共申请 3 台次 Mac。排队取消、失败重试和额外推送另计。
+普通推送和 PR 只申请 Ubuntu。正式发布中仅 `package` 使用一台受 `studio-release` 保护的
+`macos-15` 运行机，执行正式构建、签名、公证、安装包自检。校验和公开由 Ubuntu 完成。
+重新调度失败的打包任务会再次申请运行机。
 
-1. 普通 CI 在两台 Mac 上并行执行 `verify` 和 `smoke`。前者运行完整的 `pnpm verify`。
-   后者只安装一次依赖，依次运行 local、ui、workflow、restore、update-recovery、auth-window。
-   各组独立使用运行目录和日志，登录窗口仍只检查配置持久化。依赖安装成功后，单组失败
-   会保留失败状态和日志，其他组继续执行。重跑失败的 `smoke` 作业会重跑六组。
-2. 正式脚本把版本提交和 Tag 一起推送后，普通 CI 用 Linux 核对 `main` 的单次版本递增、
-   远端 Tag 指向、文件差异和父提交。只有父提交与推送前的 `main` 一致，且同一 SHA 的
-   `main` push CI 成功、`verify` 和 `smoke` 都实际通过，才跳过这两台 Mac。仅提交标题匹配
-   不足以跳过检查。缺少证据或查询异常时回到完整 CI。PR 和开发分支始终走完整 CI。
-3. `release-oss.yml` 独立检查版本提交和父提交的绿色 CI。正式打包、签名、公证和安装包
-   自检仍在受保护的第三台 Mac 上执行。Manifest 校验通过后才公开。
+### 本机完整检查
+
+1. 在可交互的 Apple Silicon Mac 上使用 Node 22 和仓库固定的 pnpm。仅验证自己确认过的可信提交，
+   不把开发机注册为公开仓库的自托管 runner。外部 PR 在人工审阅后再用独立检出验证。
+2. 推送后立即执行 `pnpm verify:mac --report`，与 Linux CI 同时运行。普通开发者可运行
+   `pnpm verify:mac` 做同一套检查，不写 GitHub 状态。两者均针对已提交的 HEAD。
+3. 脚本用独立工作树安装锁定依赖，执行完整 `pnpm verify`，再依次运行 local、ui、workflow、
+   restore、update-recovery 和 auth-window 六组 smoke。每组有单独的日志、运行目录和超时，
+   登录窗口维持原 CI 的配置持久化范围。测试失败仍运行后续组，任一项失败都阻止通过。
+   失败日志仅保存在 Git 公共目录下的 `studio-mac-logs/<SHA>/`，不随状态上传。
+4. `--report` 通过 GitHub CLI 给该提交写入 `studio/mac-coverage-v1` 状态。仓库所有者
+   是本机验证的可信报告人。状态记录平台、Node 主版本、检查范围和完整 SHA，不提供硬件证明。
+   只接受所有者账号最新的同名成功记录。失败、未完成、错误账号、缺组和其他 SHA 均不放行。
+   同一 SHA 已通过时复用，源码有任何提交变更都要重新验证。运行中的同一 SHA 在本仓库共用锁。
+5. 正式脚本创建版本前、版本推送复用判断和远端 `validate` 共用
+   `scripts/release/source-checks.mjs`。除了 Mac 结果，还要求目标 SHA 的最新 main push CI
+   完成且 `linux-verify` 实际成功。只有纯版本递增、父提交和远端 Tag 一致、两端证据齐全，
+   才能跳过版本提交的 Linux 重跑。查询异常时版本检查回退到 Linux 全检，正式发布停止。
+   手动触发和 `--dispatch-only` 同样核验版本提交的父提交。
+
+### Ubuntu 验证范围
+
+[基线分项实测](https://github.com/AwsomeName/cclink-studio/actions/runs/51134907840)
+在 Ubuntu 检出 `d94cfc1a`，分别运行锁定安装、浏览器清单、六项边界与发布检查、格式、
+ESLint、类型检查、Electron 构建、Vitest 和浏览器按需测试。初次全量 Vitest 发现 9 项失败，
+集中在 DMG 临时目录、终端组件布局及授权用例依赖的宿主文件权限。
+[单独复测](https://github.com/AwsomeName/cclink-studio/actions/runs/51137081147)使用系统临时目录，
+在 Linux 验证缺失组件后再验证完整布局，并明确测试文件权限。
+普通 CI 与本机共用原有 `pnpm verify`。Mac 保留 Linux 上跳过的 Finder、Dock、
+原生更新助手和退出模块等测试或编译步骤。
 
 ## 一次性准备
 
@@ -72,7 +94,7 @@ APPLE_API_ISSUER
 
 - 推送 `main` 和新 Tag。
 - 触发与读取 `release-oss.yml`。
-- 读取 Actions 和 Release 状态。
+- 读取 Actions 和 Release 状态。GitHub CLI 需要读取提交状态，登记时还需以仓库所有者身份写入状态。
 
 细粒度 GitHub Token 只授权 `AwsomeName/cclink-studio`，最小权限为
 `Contents: Read and write`、`Actions: Read and write`。Token 交给系统 Git
@@ -112,7 +134,7 @@ release vX.Y.Z
 
 确认后依次执行：
 
-1. 校验当前 `main` 与 `origin/main` 一致，并查找或等待该 SHA 的 CI 成功。
+1. 校验当前 `main` 与 `origin/main` 一致，复用或补跑 Mac 完整检查，并等待该 SHA 的 Linux CI 成功。
 2. 仅更新 `package.json.version`。
 3. 使用 `git commit --only package.json` 创建 `chore: prepare vX.Y.Z` 提交。
 4. 创建 annotated `vX.Y.Z` Tag。
@@ -123,8 +145,8 @@ release vX.Y.Z
 8. 触发并等待 `release-oss.yml`。
 9. 自动公开稳定 Release，并输出公开地址和远程资产清单。
 
-普通 CI 是源码验证的唯一事实源。Release workflow 会再次证明版本提交只修改了
-`package.json.version`，并核对其父提交存在准确匹配的成功 `main` CI，然后才允许
+Release workflow 会再次证明版本提交只修改了
+`package.json.version`，并核对其父提交存在准确匹配的成功 Linux CI 和 Mac 完整检查，然后才允许
 进入正式签名和公证。只有这些门禁全部通过，GitHub Release 才会公开。
 
 `--no-wait` 只跳过本地等待，不改变远端自动公开策略。用户已经明确要求发布时，Codex
@@ -134,7 +156,7 @@ release vX.Y.Z
 
 GitHub Actions 必须全部通过：
 
-- `validate`：验证不可变 Tag、纯版本提交及其父提交的绿色 CI，不重复跑完整测试
+- `validate`：验证不可变 Tag、纯版本提交及其父提交的 Linux CI 和 Mac 完整检查，不重复跑完整测试
 - `package`，固定 `macos-15` 和 arm64
 - `publish`
 
@@ -162,7 +184,7 @@ pnpm verify:update-manifest -- \
 
 ## 存储与保留策略
 
-- Actions 上传的发布中转安装包和 smoke 失败日志均设置 `retention-days: 14`。
+- Actions 上传的发布中转安装包设置 `retention-days: 14`。
   该设置只影响新上传的 artifact，不缩短仓库级 CI 检查、工作流运行记录或日志的保留期。
 - 清理既有发布中转副本时，只删除创建时间超过 14 天、对应发布工作流成功，且公开正式
   Release 的构建记录能确认来自同一工作流运行的 artifact；无法核实或失败的副本保留。
@@ -242,7 +264,7 @@ pnpm release -- --dispatch-only vX.Y.Z
 - 禁止删除、移动或复用已推送 Tag。
 - 禁止把 P12、P12 密码、P8 或 GitHub Token 写入仓库。
 - 禁止把 `pnpm package:local` 产物当正式安装包上传。
-- 禁止绕过源码 CI 的 `verify`/smoke，以及正式包的签名、公证、staple、Gatekeeper
+- 禁止绕过 Linux CI、本机 `verify` 和六组 smoke，以及正式包的签名、公证、staple、Gatekeeper
   或 Manifest 检查。
 - 禁止让 Studio 工作流调用 `cclink-dev` 遗留 overlay 或共享其 Release 状态。
 

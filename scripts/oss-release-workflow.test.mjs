@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync, chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import test from 'node:test'
 import { tmpdir } from 'node:os'
 import { parse } from 'yaml'
+import { macPassed, macDescription, macContext } from './release/source-checks.mjs'
+import { macSteps, runMacSteps } from './release/verify-mac.mjs'
 import { canReuseSourceCi } from './release/ci-version.mjs'
 
 const workflow = readFileSync(resolve('.github/workflows/release-oss.yml'), 'utf8')
@@ -28,84 +30,124 @@ test('release validation reuses exact successful main CI without rerunning the f
   assert.match(validateSection, /git -C source rev-parse HEAD\^/)
   assert.match(validateSection, /Release commit must modify only package\.json/)
   assert.match(validateSection, /package\.json fields other than version/)
-  assert.match(validateSection, /actions\/workflows\/ci\.yml\/runs/)
-  assert.match(validateSection, /event=push&head_sha=\$source_sha/)
-  assert.doesNotMatch(validateSection, /[?&]status=/)
-  assert.match(validateSection, /\.head_sha == \$sha/)
-  assert.match(validateSection, /\.head_branch == "main"/)
-  assert.match(validateSection, /\.event == "push"/)
-  assert.match(validateSection, /\.status == "completed"/)
-  assert.match(validateSection, /\.conclusion == "success"/)
+  assert.ok(
+    validateSection.includes('node release-tools/scripts/release/source-checks.mjs "$source_sha"'),
+  )
+  assert.equal(parse(workflow).permissions.statuses, 'read')
+  assert.equal(parse(workflow).jobs.package.needs, 'validate')
+  const cli = readFileSync('scripts/oss-release.mjs', 'utf8')
+  const verify = cli.indexOf('await verifyMac(sourceSha, true)')
+  const check = cli.indexOf('assertSourceChecks(', verify)
+  assert.ok(
+    verify > 0 &&
+      check > verify &&
+      check < cli.indexOf('prepareReleaseVersion(packagePath, targetVersion, ()'),
+  )
+  assert.match(
+    cli,
+    /async function dispatchOnly[\s\S]*assertSourceChecks\([\s\S]*await dispatchWorkflow/,
+  )
   assert.doesNotMatch(validateSection, /pnpm --dir source verify/)
   assert.doesNotMatch(validateSection, /pnpm --dir source smoke:standalone/)
 })
 
 const groups = ['local', 'ui', 'workflow', 'restore', 'update-recovery', 'auth-window']
-const action = parse(readFileSync('.github/actions/ci-smoke/action.yml', 'utf8'))
-const { version, verify, smoke } = parse(ciWorkflow).jobs
+const { version, 'linux-verify': verify } = parse(ciWorkflow).jobs
 
-test('ordinary CI uses two parallel Macs, version pushes only skip on positive proof', () => {
+test('only the protected release job requests a hosted Mac', () => {
+  for (const job of Object.values(parse(ciWorkflow).jobs))
+    assert.equal(job['runs-on'], 'ubuntu-latest')
+  assert.deepEqual(
+    Object.entries(parse(workflow).jobs)
+      .filter(([, j]) => j['runs-on'].startsWith('macos'))
+      .map(([name]) => name),
+    ['package'],
+  )
+  assert.equal(parse(workflow).jobs.package.environment, 'studio-release')
+  assert.equal(version.permissions.statuses, 'read')
   assert.equal(version['runs-on'], 'ubuntu-latest')
   assert.equal(version.permissions.actions, 'read')
   assert.match(version.if, /github.event_name == 'push' && github.ref == 'refs\/heads\/main'/)
   assert.equal(version.steps[0].with['fetch-depth'], 2)
   assert.equal(version.steps[1].run, 'node scripts/release/ci-version.mjs')
   assert.equal(version.outputs.reuse, '${{ steps.check.outputs.reuse }}')
-  assert.equal(
-    Object.values(parse(ciWorkflow).jobs).filter((j) => j['runs-on'].startsWith('macos')).length,
-    2,
-  )
-  for (const job of [verify, smoke]) {
-    assert.equal(job['runs-on'], 'macos-latest')
-    assert.equal(job.needs, 'version')
-    assert.equal(job.if, "${{ !cancelled() && needs.version.outputs.reuse != 'true' }}")
-    assert.equal(job.strategy, undefined)
-    assert.equal(
-      job.steps.filter((step) => step.run === 'pnpm install --frozen-lockfile').length,
-      1,
-    )
-  }
-  assert.ok(verify.steps.some((step) => step.run === 'pnpm verify'))
-  const checks = smoke.steps.slice(smoke.steps.findIndex((step) => step.id === 'install') + 1)
+  assert.equal(verify.needs, 'version')
+  assert.equal(verify.if, "${{ !cancelled() && needs.version.outputs.reuse != 'true' }}")
   assert.deepEqual(
-    checks.map((step) => step.with.group),
-    groups,
+    verify.steps.filter((s) => s.run).map((s) => s.run),
+    ['pnpm install --frozen-lockfile', 'pnpm verify'],
   )
-  for (const check of checks) {
-    assert.equal(check.uses, './.github/actions/ci-smoke')
-    assert.equal(check.if, "${{ !cancelled() && steps.install.outcome == 'success' }}")
-    assert.equal(check['continue-on-error'], undefined)
-  }
+  const { scripts } = JSON.parse(readFileSync('package.json', 'utf8'))
+  assert.equal(
+    scripts.verify,
+    'pnpm smoke:browser-on-demand-inventory && pnpm verify:oss-boundary && pnpm verify:package-boundary && pnpm verify:credential-boundary && pnpm verify:claude-scheduling-boundary && pnpm verify:context-actions && pnpm verify:release && pnpm format:check && pnpm lint && pnpm test && pnpm build && pnpm test:browser-on-demand',
+  )
 })
 
-test('smoke action isolates evidence and propagates failures through tee', (t) => {
-  const [run, upload] = action.runs.steps
-  for (const key of ['RUN_DIR', 'LOG_FILE', 'SCREEN_NAME'])
-    assert.match(run.env['CCLINK_STUDIO_' + key], /inputs\.group/)
-  assert.equal(
-    run.env.CCLINK_AUTH_SMOKE_PROFILE_ONLY,
-    "${{ inputs.group == 'auth-window' && '1' || '' }}",
+test('Mac runs the original verify and all six isolated smoke groups, failing closed', async () => {
+  const steps = macSteps('/tmp/suite')
+  assert.deepEqual(
+    steps.map((s) => s.args),
+    [['install', '--frozen-lockfile'], ['verify'], ...groups.map((g) => ['smoke:' + g])],
   )
-  assert.equal(upload.if, "failure() && steps.test.outcome == 'failure'")
-  assert.equal(upload.with['retention-days'], 14)
-  assert.match(upload.with.name, /inputs\.group/)
-  assert.equal(upload.with.path, run.env.CCLINK_STUDIO_RUN_DIR)
-  const dir = mkdtempSync(resolve(tmpdir(), 'studio-ci-smoke-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const result = spawnSync(
-    'bash',
-    [
-      '-e',
-      '-c',
-      `pnpm() { echo "$1"; return 7; }
-${run.run}`,
-    ],
-    {
-      env: { ...process.env, GROUP: 'ui', CCLINK_STUDIO_RUN_DIR: dir },
-    },
+  for (const step of steps.slice(2)) {
+    const dir = '/tmp/suite/' + step.name
+    assert.equal(step.env.CCLINK_STUDIO_RUN_DIR, dir)
+    assert.equal(step.env.CCLINK_STUDIO_LOG_FILE, dir + '/cclink-studio-dev.log')
+    assert.ok(step.env.CCLINK_STUDIO_SCREEN_NAME.endsWith('-' + step.name))
+    assert.equal(step.env.CCLINK_AUTH_SMOKE_PROFILE_ONLY, step.name === 'auth-window' ? '1' : '')
+    assert.equal(step.minutes, 30)
+  }
+  const visited = []
+  await assert.rejects(
+    runMacSteps('/tmp/suite', async (step) => {
+      visited.push(step.name)
+      if (['verify', 'ui', 'restore'].includes(step.name)) throw Error('fixture ' + step.name)
+    }),
+    /verify, ui, restore/,
   )
-  assert.equal(result.status, 7)
-  assert.equal(readFileSync(resolve(dir, 'smoke.log'), 'utf8').trim(), 'smoke:ui')
+  assert.deepEqual(visited, ['install', 'verify', ...groups])
+  const install = []
+  await assert.rejects(
+    runMacSteps('/tmp/suite', async (step) => {
+      install.push(step.name)
+      throw Error('failed install')
+    }),
+    /failed install/,
+  )
+  assert.deepEqual(install, ['install'])
+})
+
+const proof = (sha) => ({
+  context: macContext,
+  state: 'success',
+  creator: { login: 'owner', type: 'User' },
+  description: macDescription(sha),
+})
+test('Mac evidence is owner-only and bound to the exact source, environment, scope and latest attempt', () => {
+  const sha = 'a'.repeat(40)
+  const accepts = (...items) =>
+    macPassed('owner/repo', sha, (cmd, args) => {
+      assert.equal(cmd, 'gh')
+      assert.equal(args[1], 'repos/owner/repo/commits/' + sha + '/statuses?per_page=100')
+      return JSON.stringify(items)
+    })
+  const pass = proof(sha)
+  assert.equal(accepts(pass), true)
+  assert.equal(accepts({ ...pass, context: 'another' }, pass), true)
+  assert.equal(accepts(), false)
+  assert.equal(accepts(proof('b'.repeat(40))), false)
+  assert.equal(accepts({ ...pass, context: 'another' }), false)
+  for (const change of [
+    { creator: { login: 'contributor', type: 'User' } },
+    { creator: { login: 'owner', type: 'Bot' } },
+    { state: 'failure' },
+    { state: 'pending' },
+    { state: 'error' },
+    { description: pass.description.replace('darwin', 'linux') },
+    { description: pass.description.replace('auth-window', '') },
+  ])
+    assert.equal(accepts({ ...pass, ...change }, pass), false)
 })
 
 test('only a tagged version bump directly on a fully tested main push reuses CI', (t) => {
@@ -152,8 +194,8 @@ test('only a tagged version bump directly on a fully tested main push reuses CI'
     status: 'completed',
     conclusion: 'success',
   }
-  const jobs = ['verify', 'smoke'].map((name) => ({ name, conclusion: 'success' }))
-  function check(overrides = {}, run = source, checks = jobs) {
+  const jobs = ['linux-verify'].map((name) => ({ name, conclusion: 'success' }))
+  function check(overrides = {}, run = source, checks = jobs, statuses = [proof(parent)]) {
     return canReuseSourceCi({ ...env, ...overrides }, (cmd, args) => {
       if (cmd === 'git') return git(...args)
       assert.equal(cmd, 'gh')
@@ -162,6 +204,7 @@ test('only a tagged version bump directly on a fully tested main push reuses CI'
         assert.ok(args[1].includes('head_sha=' + parent))
         return JSON.stringify({ workflow_runs: [run] })
       }
+      if (args[1].includes('/statuses?')) return JSON.stringify(statuses)
       assert.match(args[1], /runs\/123\/jobs/)
       return JSON.stringify({ jobs: checks })
     })
@@ -184,7 +227,9 @@ test('only a tagged version bump directly on a fully tested main push reuses CI'
   ]) {
     assert.equal(check({}, { ...source, ...change }), false)
   }
-  assert.equal(check({}, source, [jobs[0], { name: 'smoke', conclusion: 'skipped' }]), false)
+  assert.equal(check({}, source, [{ name: 'linux-verify', conclusion: 'skipped' }]), false)
+  assert.equal(check({}, source, []), false)
+  assert.equal(check({}, source, jobs, []), false)
   git('tag', '-f', 'v1.2.4', parent)
   assert.equal(check(), false)
   env.PUSH_BEFORE = sha

@@ -24,6 +24,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      statuses: read
     outputs:
       reuse: ${{ steps.check.outputs.reuse }}
     steps:
@@ -36,10 +37,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PUSH_BEFORE: ${{ github.event.before }}
 
-  verify:
+  linux-verify:
     needs: version
     if: ${{ !cancelled() && needs.version.outputs.reuse != 'true' }}
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -54,57 +55,3 @@ jobs:
       - run: pnpm verify
         env:
           NODE_OPTIONS: --max-old-space-size=6144
-
-  smoke:
-    needs: version
-    if: ${{ !cancelled() && needs.version.outputs.reuse != 'true' }}
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11.5.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'pnpm'
-      - id: install
-        run: pnpm install --frozen-lockfile
-      # Keep running later checks after a failure without masking any failed step.
-      - name: Run local smoke
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        timeout-minutes: 30
-        uses: ./.github/actions/ci-smoke
-        with:
-          group: local
-      - name: Run ui smoke
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        timeout-minutes: 30
-        uses: ./.github/actions/ci-smoke
-        with:
-          group: ui
-      - name: Run workflow smoke
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        timeout-minutes: 30
-        uses: ./.github/actions/ci-smoke
-        with:
-          group: workflow
-      - name: Run restore smoke
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        timeout-minutes: 30
-        uses: ./.github/actions/ci-smoke
-        with:
-          group: restore
-      - name: Run update-recovery smoke
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        timeout-minutes: 30
-        uses: ./.github/actions/ci-smoke
-        with:
-          group: update-recovery
-      - name: Run auth-window smoke
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        timeout-minutes: 30
-        uses: ./.github/actions/ci-smoke
-        with:
-          group: auth-window
