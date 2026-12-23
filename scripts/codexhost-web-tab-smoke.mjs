@@ -9,7 +9,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -18,12 +17,11 @@ import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { createServer as tlsServer } from 'node:tls'
-import { setTimeout as wait } from 'node:timers/promises'
 import { generate } from 'selfsigned'
 import { z } from 'zod'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { endSmokeProcesses } from './codexhost-smoke-processes.mjs'
+import { endSmokeProcesses, startSmokeHost } from './codexhost-smoke-processes.mjs'
 
 const require = createRequire(import.meta.url)
 const esbuild = createRequire(require.resolve('vite'))('esbuild')
@@ -39,7 +37,6 @@ const env = {
   PATH: [cli, dirname(process.execPath), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'),
   TMPDIR: root,
   LANG: 'en_US.UTF-8',
-  SSH_CONNECTION: '127.0.0.1 1111 127.0.0.1 2222',
   NO_PROXY: '127.0.0.1,localhost',
 }
 let browser,
@@ -269,31 +266,7 @@ supports_websockets=false
 trust_level="trusted"
 `,
   )
-  const reserve = createServer()
-  const base = await listen(reserve)
-  const port = new URL(base).port
-  await new Promise((resolve) => reserve.close(resolve))
-  const host = spawn('codexhost', ['web', '--data', data, '--host', '127.0.0.1', '--port', port], {
-    env,
-    cwd,
-    stdio: 'ignore',
-  })
-  let launchError
-  host.on('error', (error) => {
-    launchError = error
-  })
-  for (let i = 0; i < 100; i++) {
-    if (launchError) throw launchError
-    await wait(150)
-    try {
-      const { token } = JSON.parse(readFileSync(join(data, 'web/auth.json'), 'utf8'))
-      await fetch(base, { signal: AbortSignal.timeout(350) })
-      return { origin: base, token }
-    } catch {
-      /* Waiting for the disposable Host. */
-    }
-  }
-  throw Error('Isolated codexhost web failed to start')
+  return startSmokeHost(root, { env, cwd })
 }
 async function run() {
   console.log('Temporary root', root)

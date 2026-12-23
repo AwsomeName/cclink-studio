@@ -1,16 +1,13 @@
 // Real CodexHost on loopback, with its own disposable data directory and Studio profile.
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { _electron as electron } from 'playwright-core'
 
-import { endSmokeProcesses } from './codexhost-smoke-processes.mjs'
+import { endSmokeProcesses, startSmokeHost } from './codexhost-smoke-processes.mjs'
 
 const local = process.argv.includes('--local')
 const auto = local || process.argv.includes('--auto')
@@ -32,7 +29,7 @@ const project = join(root, 'project'),
   profile = join(root, 'profile'),
   data = join(root, 'host')
 const machineId = randomUUID()
-let app, host
+let app
 try {
   for (const dir of [project, join(profile, 'codexhost'), data])
     await mkdir(dir, { recursive: true })
@@ -61,26 +58,7 @@ try {
     assert.equal(git('rev-list', '--left-right', '--count', 'HEAD...origin/main'), '0\t2')
   }
   if (!local) {
-    const socket = createServer().listen(0, '127.0.0.1')
-    await once(socket, 'listening')
-    const port = socket.address().port
-    await new Promise((resolve) => socket.close(resolve))
-    const origin = 'http://127.0.0.1:' + port
-    host = spawn(
-      'codexhost',
-      ['web', '--data', data, '--host', '127.0.0.1', '--port', String(port)],
-      { stdio: 'ignore', detached: true },
-    )
-    let token
-    for (let i = 0; i < 100 && !token; i++) {
-      await sleep(200)
-      try {
-        const auth = JSON.parse(await readFile(join(data, 'web', 'auth.json'), 'utf8'))
-        await fetch(origin, { signal: AbortSignal.timeout(500) })
-        token = auth.token
-      } catch {}
-    }
-    assert.ok(token, 'isolated CodexHost not ready')
+    const { origin, token } = await startSmokeHost(root)
     await writeFile(
       join(profile, 'codexhost', 'connections.json'),
       JSON.stringify({
@@ -296,14 +274,7 @@ try {
   )
 } finally {
   await app?.close().catch(() => {})
-  if (host?.pid) {
-    try {
-      process.kill(-host.pid, 'SIGTERM')
-    } catch {}
-    if (host.exitCode === null && host.signalCode === null)
-      await Promise.race([once(host, 'exit'), sleep(3000)])
-    await endSmokeProcesses(root)
-  }
+  if (!local) await endSmokeProcesses(root)
   await rm(root, { recursive: true, force: true, maxRetries: 5 })
   await assert.rejects(stat(root), { code: 'ENOENT' })
 }
