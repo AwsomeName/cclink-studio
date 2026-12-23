@@ -1,6 +1,6 @@
 // Run against an isolated build. Only CCLINK_TEST_YOU_FREE=1 sends a public query to You.com.
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { makeHome } from './diary-acceptance-lib.mjs'
@@ -9,12 +9,92 @@ process.env.DIARY_BUILD ??= 'out'
 const root = await realpath(await mkdtemp(join(tmpdir(), 'cclink-search-profile-')))
 console.log('Search smoke profile', root)
 let session
+const offline = process.env.CCLINK_TEST_YOU_FREE !== '1'
+const now = new Date()
+const month = (offset) => {
+  const d = new Date(now.getFullYear(), now.getMonth() + offset, 1)
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+}
+async function seedUsage(profile) {
+  const dir = join(profile, 'web-search')
+  await mkdir(dir, { recursive: true })
+  await writeFile(
+    join(dir, 'state.json'),
+    JSON.stringify({
+      version: 1,
+      settings: {
+        enabled: false,
+        keySource: 'agent',
+        monthlyLimit: 5000,
+        resultCount: 10,
+        backends: { codex: true, claudeCode: false, owner: true },
+      },
+      usage: [
+        {
+          month: month(0),
+          search: 3013,
+          fetch: 642,
+          failed: 0,
+          bySource: {},
+          byProvider: {
+            you: { search: 1, fetch: 1, failed: 0 },
+            deepseek: { search: 3012, fetch: 641, failed: 0 },
+          },
+        },
+        {
+          month: month(-1),
+          search: 3471,
+          fetch: 709,
+          failed: 0,
+          bySource: {},
+          byProvider: {
+            you: { search: 9, fetch: 5, failed: 0 },
+            deepseek: { search: 3410, fetch: 682, failed: 0 },
+            tavily: { search: 52, fetch: 22, failed: 0 },
+          },
+        },
+      ],
+    }),
+  )
+}
+async function checkMonths(page, rows) {
+  const footer = page.locator('.ws-rows tfoot')
+  const periods = page.locator('.ws-months button')
+  assert.match(await footer.innerText(), /剩 1,345 次/)
+  const layout = await rows.evaluateAll((items) =>
+    items.map((row) => [
+      row.offsetHeight,
+      ...[...row.querySelectorAll('.ws-num')].map((cell) => cell.offsetLeft),
+    ]),
+  )
+  assert.equal(new Set(layout.map((row) => JSON.stringify(row))).size, 1)
+  assert.equal(layout[0][0], 48)
+  await periods.last().click()
+  await footer.getByText('4,180').waitFor()
+  assert.doesNotMatch(await footer.innerText(), /剩|上限|重置/)
+  assert.deepEqual(await rows.filter({ hasText: 'Tavily' }).locator('.ws-num').allTextContents(), [
+    '52',
+    '22',
+    '74',
+  ])
+  await periods.first().click()
+  await footer.getByText('3,655').waitFor()
+  assert.equal(await page.getByLabel('Exa API Key').inputValue(), 'fixture-not-submitted')
+  await page.getByRole('button', { name: '计次口径' }).click()
+  await page.locator('.ws-pop:popover-open').waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'DeepSeek 更多操作' }).click()
+  await page.locator('.ws-pop:popover-open').getByText('添加密钥').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.ws-pop:popover-open').waitFor({ state: 'hidden' })
+}
 try {
   session = await makeHome(root, 'isolated', {
     background: true,
     browserAutomationMode: 'legacy-cdp',
     launchTimeout: 30000,
   })
+  if (offline) await seedUsage(session.profile)
   const page = await session.launch({ HOME: session.home, CODEX_HOME: join(root, 'codex') })
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -48,6 +128,7 @@ try {
   assert.equal(await rows.count(), 5)
   assert.equal((await status()).state, 'disabled')
   await page.getByLabel('Exa API Key').fill('fixture-not-submitted')
+  if (offline) await checkMonths(page, rows)
   assert.equal((await status()).providers.find((r) => r.id === 'exa').configured, false)
   await page.getByLabel('Exa API Key').fill('')
   if (process.env.CCLINK_TEST_YOU_FREE === '1') {
@@ -77,6 +158,26 @@ try {
   assert.equal(policy.strategy, 'parallel')
   assert.equal(policy.concurrency, 3)
   assert.equal(policy.order[0], 'you')
+  if (offline) {
+    assert.equal(await rows.first().locator('.ws-total').innerText(), '2')
+    const limit = page.getByLabel('本月总上限（0 不限）')
+    const summary = page.locator('.ws-summary')
+    for (const [value, expected] of [
+      ['3000', '剩 0 次'],
+      ['0', '本机不限次数'],
+      ['5000', '剩 1,345 次'],
+    ]) {
+      const before = await summary.innerText()
+      await limit.fill(value)
+      assert.equal(await summary.innerText(), before)
+      await button('保存全局设置').click()
+      await summary.getByText(expected, { exact: true }).waitFor()
+    }
+  }
+  if (offline && process.env.SEARCH_USAGE_SCREENSHOT)
+    await page
+      .locator('.ws-services')
+      .screenshot({ path: process.env.SEARCH_USAGE_SCREENSHOT, scale: 'css' })
   await button('问 Agent').click()
   await page.locator('.ws-agent .agent-workspace').waitFor()
   assert.equal(await page.locator('.agent-workspace').count(), 1)
@@ -94,6 +195,18 @@ try {
   )
   await page.locator('.settings-nav-item').filter({ hasText: '模型用量' }).click()
   await page.locator('.web-search-usage').waitFor()
+  if (offline) {
+    const usage = page.locator('.web-search-usage')
+    await usage.getByText(/本月 3,655 \/ 5,000 次上限/).waitFor()
+    await page.getByLabel('联网搜索月份').fill(month(-1))
+    await usage.locator('tr').filter({ hasText: 'Tavily' }).waitFor()
+    assert.deepEqual(
+      (
+        await usage.locator('tr').filter({ hasText: 'Tavily' }).locator('td').allTextContents()
+      ).slice(1, 3),
+      ['52', '22'],
+    )
+  }
   assert.deepEqual(errors, [])
   console.log(
     'PASS five rows, isolated key draft, persisted policy and priority, Agent drawer, narrow layout, usage',

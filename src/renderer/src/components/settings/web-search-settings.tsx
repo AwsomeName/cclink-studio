@@ -14,18 +14,12 @@ import {
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { SearchProposalContext, type SearchProposal } from './search-proposal'
+import { SearchProviderTable } from './search-provider-table'
 import './search-providers.css'
 
 const AgentWorkspace = lazy(() =>
   import('../agent-panel/agent-workspace').then((m) => ({ default: m.AgentWorkspace })),
 )
-const hints = {
-  deepseek: '复用或关联本机密钥',
-  you: 'MCP · 可免密钥',
-  tavily: 'Basic · 搜索和提取',
-  exa: 'Lite · 最多 10 条',
-  doubao: 'Custom · 按量后付费 Key',
-}
 const descriptions = {
   single: '不可用时停止',
   priority: '失败或无结果时顺延',
@@ -47,6 +41,8 @@ function describe(p: SearchPolicy) {
 export function WebSearchConnectionForm({
   status,
   accountPicker,
+  accountActions,
+  searchFailed,
   managed,
   onChanged,
   onBusyChange,
@@ -54,6 +50,8 @@ export function WebSearchConnectionForm({
 }: {
   status: WebSearchStatus | null
   accountPicker: React.ReactNode
+  accountActions: React.ReactNode
+  searchFailed: boolean
   managed: boolean
   onChanged: () => Promise<void>
   onBusyChange: (b: boolean) => void
@@ -63,7 +61,6 @@ export function WebSearchConnectionForm({
   const [keys, setKeys] = useState<Partial<Record<SearchProviderId, string>>>({})
   const [busy, setBusy] = useState('')
   const [notice, setNotice] = useState<{ error?: boolean; text: string }>()
-  const [drag, setDrag] = useState<SearchProviderId>()
   const [mode, setMode] = useState<'free' | 'key'>()
   const drawer = useAppPageStore((s) => s.searchAgentOpen)
   const local = useWorkspaceStore((s) => s.activeWorkspaceRef.kind === 'local')
@@ -78,6 +75,12 @@ export function WebSearchConnectionForm({
     return () => onDirtyChange(false)
   }, [dirty, hasInput, onDirtyChange])
   useEffect(() => () => useAppPageStore.setState({ searchAgentOpen: false }), [])
+  if (!status && searchFailed)
+    return (
+      <p role="alert">
+        联网搜索读取失败 <button onClick={onChanged}>重试</button>
+      </p>
+    )
   if (!status) return <p role="status">正在读取联网搜索服务…</p>
   const { enabled, keySource, monthlyLimit, resultCount, backends } = status
   const policy = draft.policy ?? status.policy
@@ -169,165 +172,36 @@ export function WebSearchConnectionForm({
   return (
     <>
       <fieldset disabled={!!busy} className="search-config">
-        <div className="mc-row">
-          <h2>
-            搜索服务{' '}
-            <small>
-              {status.providers.filter((r) => r.enabled && r.verifiedAt).length} 家可用 ·
-              拖动或用箭头调整顺序
-            </small>
-          </h2>
-          {target && (
-            <button
-              type="button"
-              disabled={!local}
-              title={local ? '打开当前项目会话' : '请先打开本地项目'}
-              onClick={() => useAppPageStore.setState({ searchAgentOpen: !drawer })}
-            >
-              {drawer ? '收起 Agent' : '问 Agent'}
-            </button>
-          )}
-        </div>
-        <small>
-          密钥只保存在本机。验证会真实搜索一次并读取一页，通过后保存并启用。更换失败时保留原连接。
-        </small>
-        <div className="ws-rows">
-          {policy.order.map((id, i) => {
-            const row = status.providers.find((r) => r.id === id)!
-            const name = SEARCH_NAMES[id]
-            const free = id === 'you' && (mode ? mode === 'free' : !row.configured)
-            const key = keys[id]?.trim()
-            const changed = !!key || (id === 'you' && !!row.verifiedAt && free !== row.keyless)
-            const used = status.usage.byProvider?.[id]
-            return (
-              <div
-                className="ws-row"
-                key={id}
-                onDragOver={(e) => {
-                  if (drag) e.preventDefault()
-                }}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  if (drag) move(drag, i)
-                  setDrag(undefined)
-                }}
+        <SearchProviderTable
+          status={status}
+          order={policy.order}
+          move={move}
+          accountPicker={accountPicker}
+          accountActions={accountActions}
+          failed={searchFailed}
+          refresh={onChanged}
+          agent={
+            target && (
+              <button
+                type="button"
+                disabled={!local}
+                title={local ? '打开当前项目会话' : '请先打开本地项目'}
+                onClick={() => useAppPageStore.setState({ searchAgentOpen: !drawer })}
               >
-                <div className="ws-order">
-                  <b
-                    draggable={!busy}
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData('text/plain', id)
-                      setDrag(id)
-                    }}
-                    onDragEnd={() => setDrag(undefined)}
-                  >
-                    ⠿ {i + 1}
-                  </b>
-                  <button aria-label={'上移 ' + name} disabled={!i} onClick={() => move(id, i - 1)}>
-                    ↑
-                  </button>
-                  <button
-                    aria-label={'下移 ' + name}
-                    disabled={i === policy.order.length - 1}
-                    onClick={() => move(id, i + 1)}
-                  >
-                    ↓
-                  </button>
-                </div>
-                <div>
-                  <strong>{name}</strong>
-                  <small>{hints[id]}</small>
-                </div>
-                <div className="ws-input">
-                  {id === 'deepseek' ? (
-                    <fieldset disabled={dirty || hasInput}>{accountPicker}</fieldset>
-                  ) : (
-                    <>
-                      {id === 'you' && (
-                        <select
-                          aria-label="You.com 连接方式"
-                          value={free ? 'free' : 'key'}
-                          onChange={(e) => {
-                            setMode(e.target.value === 'free' ? 'free' : 'key')
-                            setKeys({ ...keys, you: '' })
-                          }}
-                        >
-                          <option value="free">免密钥</option>
-                          <option value="key">API Key</option>
-                        </select>
-                      )}
-                      {!free ? (
-                        <input
-                          aria-label={name + ' API Key'}
-                          type="password"
-                          maxLength={8192}
-                          spellCheck={false}
-                          autoComplete="off"
-                          value={keys[id] ?? ''}
-                          placeholder={row.configured ? '已保存 · 输入新密钥替换' : '输入 API Key'}
-                          onChange={(e) => {
-                            setKeys({ ...keys, [id]: e.target.value })
-                            setNotice(undefined)
-                          }}
-                        />
-                      ) : (
-                        <small>
-                          {row.configured ? '验证后移除原密钥' : '无需注册 · 有调用限制'}
-                        </small>
-                      )}
-                    </>
-                  )}
-                </div>
-                <div className="ws-actions">
-                  <button
-                    disabled={
-                      dirty || (id === 'deepseek' ? !managed : !free && !row.configured && !key)
-                    }
-                    onClick={() => {
-                      if (id === 'deepseek') void action(id)
-                      else if (
-                        !free ||
-                        !row.configured ||
-                        window.confirm('切换到免密钥模式？验证成功后将移除本机 You.com 密钥。')
-                      )
-                        void action({ id, action: 'verify', key: key || undefined, keyless: free })
-                    }}
-                  >
-                    {busy === id
-                      ? '处理中…'
-                      : changed && (row.verifiedAt || row.configured)
-                        ? '验证并替换'
-                        : row.verifiedAt
-                          ? '重新验证'
-                          : '验证启用'}
-                  </button>
-                  {id !== 'deepseek' && (row.configured || row.verifiedAt) && (
-                    <button
-                      className="mc-remove"
-                      aria-label={'清除 ' + name}
-                      onClick={() => {
-                        if (window.confirm('清除 ' + name + ' 本机连接并停用？'))
-                          void action({ id, action: 'clear' })
-                      }}
-                    >
-                      清除
-                    </button>
-                  )}
-                  <button
-                    role="switch"
-                    aria-label={'启用 ' + name}
-                    aria-checked={row.enabled && !!row.verifiedAt}
-                    disabled={!row.verifiedAt || changed}
-                    onClick={() => void action({ action: 'toggle', id, enabled: !row.enabled })}
-                  >
-                    {row.verifiedAt ? (row.enabled ? '已启用' : '已停用') : '未验证'}
-                  </button>
-                  {used && <small>本月 {used.search + used.fetch} 次</small>}
-                </div>
-              </div>
+                {drawer ? '收起 Agent' : '问 Agent'}
+              </button>
             )
-          })}
-        </div>
+          }
+          setMode={setMode}
+          setKeys={setKeys}
+          clearNotice={() => setNotice(undefined)}
+          mode={mode}
+          keysByProvider={keys}
+          busy={busy}
+          dirty={dirty}
+          managed={managed}
+          action={action}
+        />
         {notice && (
           <p
             className={notice.error ? 'mc-warn' : 'mc-note'}

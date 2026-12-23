@@ -15,7 +15,7 @@ import {
   optionsFor,
   type GoUsage,
 } from '@shared/model-connections'
-import type { WebSearchStatus } from '@shared/web-search/web-search-types'
+import { useWebSearchStatus } from './use-web-search-usage'
 import { startModelConversation } from '../../features/agent-composer/start-model-conversation'
 import { Controls, useOpenCode } from './opencode-settings'
 import { WebSearchConnectionForm } from './web-search-settings'
@@ -72,7 +72,11 @@ export function ProviderSettings({
   onDirty,
 }: Props) {
   const [state, setState] = useState<ConnectionState>()
-  const [search, setSearch] = useState<WebSearchStatus | null>(null)
+  const {
+    status: search,
+    failed: searchFailed,
+    refresh: refreshSearch,
+  } = useWebSearchStatus(section === 'search-service')
   const [selectedId, setSelectedId] = useState('')
   const [running, setRunning] = useState<ConnectionAction['action']>()
   const busy = running !== undefined
@@ -106,10 +110,6 @@ export function ProviderSettings({
     quota && Object.values(quota).some((w) => w.status === 'rate-limited' || w.percent >= 100)
   const binding = item?.bindings[feature]
   const invalidModel = binding && item && !web && !item.models.includes(binding.model)
-  const refreshSearch = async () => {
-    const result = await window.cclinkStudio.webSearch.getStatus()
-    if (result.success && mounted.current) setSearch(result.data)
-  }
   useEffect(() => {
     mounted.current = true
     const load = async () => {
@@ -118,9 +118,6 @@ export function ProviderSettings({
         if (!mounted.current) return
         if (r.success) setState(r.state)
         else setError(r.error)
-        await refreshSearch().catch(() => {
-          if (web && mounted.current) setError('联网搜索暂不可用')
-        })
       } catch {
         if (mounted.current) setError('读取连接失败，请检查凭证服务')
       }
@@ -326,33 +323,18 @@ export function ProviderSettings({
           ))}
         </select>
       </label>
-      {web && linked && (
-        <button
-          onClick={() => {
-            if (window.confirm('解除 DeepSeek 的搜索关联？其他用途保留。'))
-              void run(
-                { action: 'unlink', id: linked.id, version, consumer: 'search' },
-                '已解除搜索关联',
-              )
-          }}
-        >
-          解除
-        </button>
-      )}
-      {web && <button onClick={() => edit('add')}>添加密钥</button>}
-      {!accounts.length ? (
-        web ? null : (
+      {!web &&
+        (!accounts.length ? (
           <button onClick={() => navigate('provider-keys', undefined, provider)}>
             添加 {providerNames[provider]} 密钥 →
           </button>
-        )
-      ) : (
-        !linked && (
-          <button className="mc-primary" onClick={() => begin(accounts[0], feature)}>
-            关联「{accounts[0].label}」
-          </button>
-        )
-      )}
+        ) : (
+          !linked && (
+            <button className="mc-primary" onClick={() => begin(accounts[0], feature)}>
+              关联「{accounts[0].label}」
+            </button>
+          )
+        ))}
     </div>
   )
   const prior = pending && accounts.find((c) => c.bindings[pending.f])
@@ -714,6 +696,32 @@ export function ProviderSettings({
                 <WebSearchConnectionForm
                   key={linked?.rev + ':' + binding?.generation}
                   accountPicker={accountPicker}
+                  searchFailed={searchFailed}
+                  accountActions={
+                    <>
+                      <button onClick={() => edit('add')}>添加密钥</button>
+                      {linked ? (
+                        <button
+                          className="mc-remove"
+                          onClick={() => {
+                            if (window.confirm('解除 DeepSeek 的搜索关联？其他用途保留。'))
+                              void run(
+                                { action: 'unlink', id: linked.id, version, consumer: 'search' },
+                                '已解除搜索关联',
+                              )
+                          }}
+                        >
+                          解除搜索关联
+                        </button>
+                      ) : (
+                        accounts.length > 0 && (
+                          <button onClick={() => begin(accounts[0], feature)}>
+                            关联「{accounts[0].label}」
+                          </button>
+                        )
+                      )}
+                    </>
+                  }
                   managed={!!linked}
                   status={search}
                   onChanged={refreshSearch}

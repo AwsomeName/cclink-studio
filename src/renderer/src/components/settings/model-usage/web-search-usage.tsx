@@ -1,18 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   SEARCH_IDS,
   SEARCH_NAMES,
   WEB_SEARCH_PRICE_PER_CALL_USD,
   WEB_SEARCH_SOURCE_LABELS,
-  type WebSearchMonthUsage,
   type WebSearchSource,
-  type WebSearchStatus,
 } from '@shared/web-search/web-search-types'
 
-const thisMonth = () => {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-}
+import { countingNote, useWebSearchStatus, useWebSearchUsage } from '../use-web-search-usage'
+
 const usd = (calls: number) => '$' + (calls * WEB_SEARCH_PRICE_PER_CALL_USD).toFixed(2)
 
 /** Monthly Studio Search/Fetch counts recorded by the main-process web search service. */
@@ -21,26 +17,12 @@ export function WebSearchUsageSection({
 }: {
   onOpenSettings: () => void
 }): React.ReactElement | null {
-  const [month, setMonth] = useState(thisMonth)
-  const [usage, setUsage] = useState<WebSearchMonthUsage | null>(null)
-  const [status, setStatus] = useState<WebSearchStatus | null>(null)
-  useEffect(() => {
-    void window.cclinkStudio.webSearch.getStatus().then((result) => {
-      if (result.success) setStatus(result.data)
-    })
-  }, [])
-  useEffect(() => {
-    void window.cclinkStudio.webSearch.getUsage(month).then((result) => {
-      if (result.success) setUsage(result.data)
-    })
-  }, [month])
-  if (!status) return null
-  const billable = (usage?.search ?? 0) + (usage?.fetch ?? 0)
-  const limit = status.monthlyLimit
-  const providers = usage?.byProvider ?? {
-    deepseek: { search: usage?.search ?? 0, fetch: usage?.fetch ?? 0, failed: usage?.failed ?? 0 },
-  }
-  const ds = providers.deepseek
+  const { status, failed, refresh } = useWebSearchStatus()
+  const [selected, setMonth] = useState<string>()
+  const month = selected ?? status?.usage.month
+  const { data, failed: historyFailed, retry } = useWebSearchUsage(status, month)
+  const { usage, total: billable, providers, limit, percent } = data ?? {}
+  const ds = providers?.deepseek
 
   const sources = Object.entries(usage?.bySource ?? {}) as Array<
     [WebSearchSource, { search: number; fetch: number }]
@@ -52,14 +34,23 @@ export function WebSearchUsageSection({
         <div className="mu-actions">
           <input
             type="month"
-            value={month}
+            value={month ?? ''}
             aria-label="联网搜索月份"
-            onChange={(event) => event.target.value && setMonth(event.target.value)}
+            onChange={(event) =>
+              event.target.value &&
+              setMonth(event.target.value === status?.usage.month ? undefined : event.target.value)
+            }
           />
           <button onClick={onOpenSettings}>设置上限</button>
         </div>
       </div>
-      {!status.enabled && !billable && !usage?.failed ? (
+      {failed || historyFailed ? (
+        <p role="alert">
+          用量读取失败 <button onClick={failed ? refresh : retry}>重试</button>
+        </p>
+      ) : !status || !data || !providers || !usage ? (
+        <p role="status">正在读取用量…</p>
+      ) : !status.enabled && !billable && !usage?.failed ? (
         <p className="mu-note">联网搜索未启用。启用后这里按服务显示搜索与网页读取用量。</p>
       ) : (
         <>
@@ -81,20 +72,17 @@ export function WebSearchUsageSection({
               <strong>{usd((ds?.search ?? 0) + (ds?.fetch ?? 0))}</strong>
             </div>
           </div>
-          {limit > 0 && month === thisMonth() && (
+          {percent != null && limit != null && (
             <>
               <div className="web-search-bar" aria-hidden="true">
-                <i style={{ width: `${Math.min(100, (billable / limit) * 100)}%` }} />
+                <i style={{ width: `${percent}%` }} />
               </div>
               <p className="mu-note">
-                本月 {billable.toLocaleString()} / {limit.toLocaleString()} 次上限。
+                本月 {data.total.toLocaleString()} / {limit.toLocaleString()} 次上限。
               </p>
             </>
           )}
-          <p className="mu-note">
-            DeepSeek
-            只统计成功调用，其他服务按发出请求计入上限，含失败或空结果。费用以各家账单为准。
-          </p>
+          <p className="mu-note">{countingNote}费用以各家账单为准。</p>
           <div className="mu-table-wrap">
             <table>
               <thead>
