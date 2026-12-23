@@ -346,7 +346,8 @@ export function delivery(
               : queue.some((job) => job.sha === sha)
                 ? 'queued'
                 : mac?.state,
-          failures: mac?.failures,
+          // Older superseded records used the last visited step as a failure.
+          failures: mac?.state === 'superseded' && !mac.supersededAt ? undefined : mac?.failures,
           ci: ci?.conclusion || ci?.status,
         }
       })
@@ -408,7 +409,7 @@ export function printDeliveryStatus(status) {
       entry.ci ?? '未记录',
       'Mac',
       entry.mac ?? '未记录',
-      entry.failures?.join(', ') ?? '',
+      entry.failures?.length ? '失败步骤 ' + entry.failures.join(', ') : '',
     )
   }
   console.log(

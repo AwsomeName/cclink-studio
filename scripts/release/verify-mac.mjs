@@ -48,7 +48,8 @@ export async function runMacSteps(root, execute) {
     try {
       await execute(step)
     } catch (error) {
-      if (step.name === 'install' || error.name === 'AbortError') throw error
+      if (error.name === 'AbortError') throw Object.assign(error, { failures })
+      if (step.name === 'install') throw error
       failures.push(step.name)
       console.error(error.message)
     }
@@ -216,7 +217,9 @@ export async function scheduledVerification(
       } catch (error) {
         const replaced = error === cancelled
         if (report) {
-          result.failures = error.failures ?? (result.step ? [result.step] : [])
+          // A completed step that yielded the desktop did not fail.
+          if (replaced) result.supersededAt = result.step
+          result.failures = error.failures ?? (!replaced && result.step ? [result.step] : [])
           try {
             setStatus(replaced ? 'error' : 'failure')
           } catch {

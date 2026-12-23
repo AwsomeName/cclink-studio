@@ -580,3 +580,30 @@ test('retry summaries preserve prior failure counts and both active sessions', (
   assert.deepEqual(summary[2].paths, ['b'])
   assert.deepEqual(taskSummary(attempts), summary)
 })
+
+test('superseding after a green UI group reports only actual earlier failures', async (t) => {
+  const common = queueFixture(t)
+  for (const fail of [true, false]) {
+    let newer = false
+    const sha = fail ? 'prior-failure' : 'no-failure'
+    const states = []
+    const outcome = await scheduledVerification(common, sha, {
+      report: true,
+      superseded: () => newer,
+      passed: () => false,
+      setStatus: (state) => states.push(state),
+      execute: (run) =>
+        runMacSteps(common, (step) =>
+          run(step.name, () => {
+            if (step.name === 'verify' && fail) throw Error('fixture timeout')
+            if (step.name === 'ui') newer = true
+          }),
+        ),
+    })
+    assert.equal(outcome, 'superseded')
+    const result = readRecord(macResultPath(common, sha))
+    assert.equal(result.supersededAt, 'ui')
+    assert.deepEqual(result.failures, fail ? ['verify'] : [])
+    assert.deepEqual(states, ['pending', 'error'])
+  }
+})
