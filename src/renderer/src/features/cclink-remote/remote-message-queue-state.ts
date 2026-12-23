@@ -20,6 +20,7 @@ import type { TransientImageAttachment } from '@shared/image-attachment'
 import type { CclinkRealtimeEvent, CclinkImageUploadProgress } from '@shared/ipc/cclink'
 import { remoteAgentComposerKey, sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import { sameWorkspaceIdentity, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { useTabStore } from '../../stores/tab-store'
 import type { CclinkState } from '../../stores/cclink-store'
 import {
   captureActiveWorkspaceTarget,
@@ -417,11 +418,13 @@ export const createRemoteMessageQueueSlice: StateCreator<
               ? [session, ...state.sessions.filter((entry) => entry.id !== session.id)]
               : state.sessions,
             selectedSessionId:
-              projectHere && state.selectedSessionId === selectedAtDispatch
+              projectHere && selectedAtDispatch === null && state.selectedSessionId === null
                 ? session.id
                 : state.selectedSessionId,
           }
         })
+        if (isWorkspaceTargetCurrent(target))
+          useTabStore.getState().bindRemoteDraft(queue.ref, sessionId, session.name)
         key = newKey
       }
       if (!isWorkspaceTargetCurrent(target))

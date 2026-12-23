@@ -573,9 +573,27 @@
   background: color-mix(in srgb, var(--chat-ink) 3%, transparent);
   color: var(--chat-muted);
 }
+.agent-chat-compact [data-agent-action='open-tab'][data-tab-open] {
+  color: var(--chat-blue);
+  border-color: color-mix(in srgb, currentColor 40%, transparent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
 .agent-chat-compact .agent-panel-diagnostics:focus-visible {
   outline: 2px solid var(--chat-blue);
   outline-offset: -1px;
+}
+@container agent-side (max-width: 480px) {
+  .agent-panel-header-actions .agent-input-location {
+    max-width: 15cqw;
+  }
+}
+@container agent-side (max-width: 410px) {
+  .agent-panel-header-actions .agent-input-location > span {
+    display: none;
+  }
+  .agent-panel-header-actions .agent-other-updates.is-segmented .agent-update-seg-text {
+    display: none;
+  }
 }
 @container agent-side (max-width: 320px) {
   .agent-chat-compact .agent-panel-status {

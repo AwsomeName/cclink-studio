@@ -134,7 +134,7 @@ export function RemoteAgentController({
   workspaceGeneration: number
   variant: AgentPanelVariant
   /** Workbench Tab 可锁定一个远程会话，不改写右侧 Agent 面板的全局选中态。 */
-  sessionId?: string
+  sessionId?: string | null
 }): React.ReactElement {
   const sessions = useCclinkStore((state) => state.sessions)
   const messages = useCclinkStore((state) => state.messages)
@@ -175,7 +175,8 @@ export function RemoteAgentController({
   const creating = useCclinkStore((state) =>
     Boolean(state.remoteMessageQueues[remoteAgentComposerKey(workspaceRef, null)]?.dispatchId),
   )
-  const activeSession = sessionId
+  const pinned = sessionId !== undefined
+  const activeSession = pinned
     ? (workspaceSessions.find((session) => session.id === sessionId) ?? null)
     : (workspaceSessions.find((session) => session.id === selectedSessionId) ??
       (creating ? null : workspaceSessions[0]) ??
@@ -222,6 +223,8 @@ export function RemoteAgentController({
     let cancelled = false
     setStatusError(null)
     setRemoteStatus(null)
+    // A pinned tab observes the project's connection, including recovery. It never starts one.
+    if (pinned && realtimeState !== 'online') return
     if (realtimeState === 'online' && hostPresence && hostPresence !== 'online') {
       setStatusError(
         hostPresence === 'missing'
@@ -232,10 +235,10 @@ export function RemoteAgentController({
     }
     void (async () => {
       try {
-        const connected = await connectRealtime()
-        if (!connected) {
+        if (!pinned && !(await connectRealtime())) {
           throw new Error(useCclinkStore.getState().error || 'CCLink 远程连接失败')
         }
+        if (cancelled) return
         const status = await window.cclinkStudio.remote.getStatus(workspaceRef)
         if (!cancelled) setRemoteStatus(status)
       } catch (statusFailure) {
@@ -251,6 +254,7 @@ export function RemoteAgentController({
     }
   }, [
     connectRealtime,
+    pinned,
     hostPresence,
     workspaceRef.endpointId,
     workspaceRef.path,
@@ -634,6 +638,7 @@ export function RemoteAgentController({
         variant,
         timelineKey: `remote:${remoteWorkspaceKey}:${activeSession?.id ?? 'pending'}`,
         title: activeSession?.name ?? 'Agent',
+        workbenchSessionId: activeSessionId,
         device: {
           name: machineName,
           detail: '在 ' + machineName + ' 上运行 · ' + workspaceRef.path,

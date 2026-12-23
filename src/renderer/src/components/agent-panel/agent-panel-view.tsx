@@ -98,6 +98,8 @@ export interface AgentPanelCapability {
 }
 
 export interface AgentPanelHeaderModel {
+  openTab?: () => void
+  tabOpen?: boolean
   editTitle?: { id: string; annotation?: string; save: (title: string, note: string) => void }
   title: string
   device?: { name: string; detail: string }
@@ -547,6 +549,31 @@ export function PanelHeader({
         <span className="agent-panel-status-dot" />
         <span>{model.status.label}</span>
       </div>
+      {compact && model.openTab && (
+        <button
+          type="button"
+          className="agent-panel-diagnostics"
+          data-agent-action="open-tab"
+          data-tab-open={model.tabOpen || undefined}
+          title="在中间 Tab 打开"
+          aria-label="在中间 Tab 打开"
+          onClick={model.openTab}
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 6V3a1 1 0 0 1 1-1h9v12H4v-2M4 5h10M8 2v3M10 9H1m3-3L1 9l3 3" />
+          </svg>
+        </button>
+      )}
       {model.diagnostics.state !== 'hidden' ? (
         <button
           type="button"

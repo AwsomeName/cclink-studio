@@ -1,3 +1,4 @@
+import { CodexHostAgentPanel } from '../../features/codexhost-workspace/CodexHostAgentPanel'
 import { CloudPage } from '../../features/cloud-services/CloudPage'
 import { closeTabWithDraftPolicy } from '../../utils/close-tab'
 import { openLocalFile } from '../../features/local-browse/open-local-path'
@@ -171,7 +172,7 @@ export function WorkbenchContent({
   }, [browserPreviewDataUrl, clearBrowserPreview, contextMenuOpen])
 
   return (
-    <div className="workbench-content" ref={contentRef}>
+    <div className="workbench-content" data-workbench-content-tab={activeTab?.id} ref={contentRef}>
       <ErrorBoundary
         fallback={(error, retry) => (
           <PanelErrorFallback error={error} retry={retry} title="Tab 内容" />
@@ -447,7 +448,15 @@ export function WorkbenchContent({
             )}
             {activeTab.type === 'remote-conversation' &&
               activeTab.remoteConversation &&
-              activeTab.workspaceRef?.kind === 'remote' && (
+              activeTab.workspaceRef?.kind === 'remote' &&
+              (activeTab.workspaceRef.transport === 'codexhost' ? (
+                <CodexHostAgentPanel
+                  workspaceRef={activeTab.workspaceRef}
+                  variant="center"
+                  pinnedSessionId={activeTab.remoteConversation.sessionId}
+                  tabId={activeTab.id}
+                />
+              ) : (
                 <RemoteAgentController
                   key={`${workspaceRefKey(activeTab.workspaceRef)}::${activeTab.remoteConversation.sessionId}`}
                   workspaceRef={activeTab.workspaceRef}
@@ -455,7 +464,7 @@ export function WorkbenchContent({
                   variant="center"
                   sessionId={activeTab.remoteConversation.sessionId}
                 />
-              )}
+              ))}
             {activeTab.type === 'hardware-gerber' && activeTab.hardwareGerber && (
               <GerberLayerPreview
                 key={`${activeTab.hardwareGerber.packagePath}:${activeTab.hardwareGerber.entry ?? ''}`}

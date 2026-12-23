@@ -23,7 +23,12 @@ import {
 import { appendBackgroundFileTab, syncWorkbenchTabProjection } from '../utils/workbench-tab-model'
 import { workspaceRefFromKey } from '../utils/conversation-workspace'
 import { isRemotePathWithin, sameRemoteWorkspace } from '@shared/remote-file-path'
-import { workspaceRefKey, type RemoteWorkspaceRef, type WorkspaceRef } from '@shared/workspace-ref'
+import {
+  sameWorkspaceIdentity,
+  workspaceRefKey,
+  type RemoteWorkspaceRef,
+  type WorkspaceRef,
+} from '@shared/workspace-ref'
 import { isHtmlFilePath } from '../utils/html-files'
 import { isValidBrowserTabMode } from '../features/browser/browser-tab-mode'
 import { isTabIdentityColor, normalizeTabShortName } from '../features/tab-identity/tab-identity'
@@ -189,12 +194,12 @@ function getConversationKey(tab: Pick<Tab, 'type' | 'conversation'>): string | n
   return null
 }
 
-function getRemoteConversationKey(
-  tab: Pick<Tab, 'type' | 'workspaceRef' | 'remoteConversation'>,
-): string | null {
-  if (tab.type !== 'remote-conversation' || !tab.remoteConversation) return null
-  const workspaceKey = workspaceRefKey(tab.workspaceRef ?? workspaceRefFromKey(null))
-  return `${workspaceKey ?? 'global'}:${tab.remoteConversation.sessionId}`
+export function isConversationTab(tab: Tab, ref: WorkspaceRef, id: string | null): boolean {
+  if (tab.workspaceRef ? !sameWorkspaceIdentity(tab.workspaceRef, ref) : ref.kind !== 'global')
+    return false
+  return ref.kind === 'remote'
+    ? tab.type === 'remote-conversation' && tab.remoteConversation?.sessionId === id
+    : tab.type === 'conversation' && tab.conversation?.sessionId === id
 }
 
 function getDataSourceQueryKey(query: Tab['dataSourceQuery']): string | null {
@@ -492,6 +497,7 @@ interface TabState {
   setDesktopDisplay: (id: string, display: NonNullable<Tab['desktopDisplay']>) => void
   /** 改远程桌面标签的简称 / 颜色；传 null 恢复自动。 */
   setDesktopIdentity: (id: string, identity: Tab['desktopIdentity'] | null) => void
+  bindRemoteDraft: (ref: RemoteWorkspaceRef, id: string, title?: string) => void
   updateTabTitle: (id: string, title: string) => void
   /** 更新 Tab dirty 状态 */
   setRemoteTextPreview: (id: string, available: boolean) => void
@@ -882,12 +888,9 @@ export const useTabStore = create<TabState>((set, get) => ({
             return { activeTabId: existing.id }
           }
         } else if (type === 'remote-conversation' && remoteConversation) {
-          const targetKey = getRemoteConversationKey({
-            type,
-            workspaceRef: resolvedWorkspaceRef,
-            remoteConversation,
-          })
-          const existing = scoped.find((tab) => getRemoteConversationKey(tab) === targetKey)
+          const existing = scoped.find((tab) =>
+            isConversationTab(tab, resolvedWorkspaceRef, remoteConversation.sessionId),
+          )
           if (existing) return { activeTabId: existing.id }
         } else if (type === 'hardware-gerber' && hardwareGerber) {
           const existing = scoped.find(
@@ -1055,6 +1058,26 @@ export const useTabStore = create<TabState>((set, get) => ({
       }
     })
     return accepted
+  },
+
+  // Only a create receipt can promote a draft. Never reopen a closed tab or change selection.
+  bindRemoteDraft: (ref, id, title) => {
+    const draft = get().tabs.find((tab) => isConversationTab(tab, ref, null))
+    if (!draft || !id) return
+    const existing = get().tabs.find((tab) => isConversationTab(tab, ref, id))
+    if (existing) {
+      const active = get().activeTabId === draft.id
+      get().closeTab(draft.id)
+      if (active) get().activateTab(existing.id)
+      return
+    }
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab === draft
+          ? { ...tab, title: title || tab.title, remoteConversation: { sessionId: id } }
+          : tab,
+      ),
+    }))
   },
 
   closeTab: (id) => {

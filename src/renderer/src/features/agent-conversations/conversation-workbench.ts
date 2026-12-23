@@ -9,6 +9,11 @@ import {
   captureActiveWorkspaceTarget,
   isWorkspaceTargetCurrent,
 } from '../../stores/workspace-store'
+import {
+  codexHostTabSession,
+  codexHostWorkspaceEntry,
+  useCodexHostSessionStore,
+} from '../codexhost-workspace/codexhost-session-store'
 import { belongsToProject } from './project-conversations'
 
 function dragReceipt() {
@@ -136,27 +141,37 @@ export function openConversationInWorkbench(conversationId: string): boolean {
 }
 
 export function openRemoteConversationInWorkbench(
-  sessionId: string,
+  sessionId: string | null,
   workspaceRef: RemoteWorkspaceRef,
 ): boolean {
-  const session = useCclinkStore
-    .getState()
-    .sessions.find(
-      (candidate) =>
-        candidate.id === sessionId &&
-        candidate.status !== 'archived' &&
-        sessionMatchesRemoteWorkspace(candidate, workspaceRef),
-    )
-  if (
-    !session ||
-    workspaceRef.transport !== 'cclink' ||
-    !sameWorkspaceIdentity(workspaceRef, currentTabWorkspace())
-  )
-    return false
+  if (!sameWorkspaceIdentity(workspaceRef, currentTabWorkspace())) return false
+  let title = '新会话'
+  if (workspaceRef.transport === 'codexhost') {
+    const state = useCodexHostSessionStore.getState()
+    if (sessionId === null) {
+      if (codexHostWorkspaceEntry(state, workspaceRef)?.selectedSessionId !== null) return false
+    } else {
+      const session = codexHostTabSession(state, workspaceRef, sessionId)
+      if (!session) return false
+      title = session.title
+    }
+  } else if (workspaceRef.transport !== 'cclink') return false
+  else if (sessionId !== null) {
+    const session = useCclinkStore
+      .getState()
+      .sessions.find(
+        (candidate) =>
+          candidate.id === sessionId &&
+          candidate.status !== 'archived' &&
+          sessionMatchesRemoteWorkspace(candidate, workspaceRef),
+      )
+    if (!session) return false
+    title = session.name
+  }
 
   useTabStore.getState().openTab({
     type: 'remote-conversation',
-    title: session.name,
+    title,
     icon: '☁️',
     workspaceRef,
     remoteConversation: { sessionId },

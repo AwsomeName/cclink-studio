@@ -1161,6 +1161,10 @@ export function LocalAgentPanelController({
           ? undefined
           : activeConversation.runtime.workspaceRef,
         pinned: Boolean(pinnedId),
+        workbenchSessionId:
+          !pinnedId && !activeConversation.hubSource && !activeConversation.archivedAt
+            ? activeConversationId
+            : undefined,
         variant,
         timelineKey,
         editTitle: {

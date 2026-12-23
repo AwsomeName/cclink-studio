@@ -8,6 +8,7 @@ import type { CclinkRemoteSession } from '@shared/cclink'
 import type { CclinkRealtimeEvent } from '@shared/ipc/cclink'
 import { remoteWorkspaceRef } from '@shared/workspace-ref'
 import { useCclinkStore } from '../../stores/cclink-store'
+import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { EDIT_PAUSE } from '../agent-conversations/conversation-queue'
 import { installRemoteMessageQueue } from './remote-message-queue'
@@ -378,6 +379,31 @@ describe('remote conversation message queue', () => {
     expect(queue().items).toEqual([])
     expect(queue().acceptedSubmission).toMatchObject({ text: 'first', accepted: true })
     expect(store().remoteAgentDrafts[key]).toBe('later')
+  })
+
+  it('binds a draft tab without selecting it over the session already open on the right', async () => {
+    const tabs = useTabStore.getState
+    const previous = tabs()
+    try {
+      tabs().openTab({
+        type: 'remote-conversation',
+        workspaceRef: ref,
+        title: '新会话',
+        icon: '☁️',
+        remoteConversation: { sessionId: null },
+      })
+      const tabId = tabs().activeTabId
+      useCclinkStore.setState({ sessions: [session('side')], selectedSessionId: 'side' })
+      expect(submit('first', null)).toBe(true)
+      await settle()
+      expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
+      expect(tabs().tabs.find((tab) => tab.id === tabId)?.remoteConversation?.sessionId).toBe(
+        'session-1',
+      )
+      expect(store().selectedSessionId).toBe('side')
+    } finally {
+      useTabStore.setState(previous, true)
+    }
   })
 
   it('creates a new session once while keeping its first direct submission out of the waiting list', async () => {

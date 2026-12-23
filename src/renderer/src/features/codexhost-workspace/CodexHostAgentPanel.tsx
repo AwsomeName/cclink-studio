@@ -32,9 +32,11 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import { useStudioPermission } from '../agent-composer/use-studio-permission'
 import { PERMISSION_MODE_OPTIONS } from '../agent-composer/composer-view-model'
 import { useWorkspaceStore, isWorkspaceTargetCurrent } from '../../stores/workspace-store'
+import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useConversationDiagnostics } from '../../components/agent-panel/use-conversation-diagnostics'
 import {
+  codexHostTabSession,
   codexHostWorkspaceEntry,
   EMPTY_DRAFT,
   enqueueCodexHostMessage,
@@ -93,26 +95,56 @@ const itemStatus = (status: string): string => ITEM_STATUS_TEXT[status] ?? statu
 
 const ACTIVE_STATES = new Set(['running', 'waiting-question', 'waiting-approval', 'stopping'])
 
-export function useWorkspaceEntry(workspaceRef: RemoteWorkspaceRef) {
+export function useWorkspaceEntry(workspaceRef: RemoteWorkspaceRef, pinned = false) {
   const entry = useCodexHostSessionStore((state) => codexHostWorkspaceEntry(state, workspaceRef))
   const link = useCodexHostSessionStore((state) => state.links[workspaceRef.endpointId])
   useEffect(() => {
     startCodexHostSessionSync()
-    void useCodexHostSessionStore.getState().loadWorkspace(workspaceRef)
-  }, [workspaceRef])
+    const store = useCodexHostSessionStore.getState()
+    if (!pinned || !codexHostWorkspaceEntry(store, workspaceRef)?.data)
+      void store.loadWorkspace(workspaceRef, pinned)
+  }, [workspaceRef, pinned])
   return { entry, link: link ?? entry?.data?.link ?? 'idle' }
 }
 
 export function CodexHostAgentPanel({
   workspaceRef,
   variant = 'side',
+  pinnedSessionId,
+  tabId,
 }: {
   workspaceRef: RemoteWorkspaceRef
   variant?: AgentPanelVariant
+  pinnedSessionId?: string | null
+  tabId?: string
 }): React.ReactElement {
+  const { entry, link } = useWorkspaceEntry(workspaceRef, pinnedSessionId !== undefined)
+  const pinned = useCodexHostSessionStore((state) =>
+    pinnedSessionId ? codexHostTabSession(state, workspaceRef, pinnedSessionId) : undefined,
+  )
+  const id = pinned?.id
+  useEffect(() => {
+    if (id && hasCodexHostStream(link)) {
+      const store = useCodexHostSessionStore.getState()
+      if (!store.views[id] && !store.awaitingRead[id] && !store.restoring[id])
+        void store.loadSession(id)
+    }
+  }, [id, link])
+  useEffect(() => {
+    if (tabId && pinned?.title) useTabStore.getState().updateTabTitle(tabId, pinned.title)
+  }, [tabId, pinned?.title])
+  if (pinnedSessionId !== undefined && pinnedSessionId !== null && !pinned)
+    return (
+      <div className="workbench-agent-empty">
+        {entry?.error || (entry?.data ? '此会话已不可用，请在项目会话中核对。' : '正在读取会话…')}
+      </div>
+    )
   return (
     <CodexHostController
-      key={workspaceRefKey(workspaceRef)}
+      key={JSON.stringify([workspaceRefKey(workspaceRef), workspaceRef.path, pinnedSessionId])}
+      pinnedSessionId={pinnedSessionId}
+      entry={entry}
+      link={link}
       workspaceRef={workspaceRef}
       variant={variant}
     />
@@ -122,12 +154,16 @@ export function CodexHostAgentPanel({
 function CodexHostController({
   workspaceRef,
   variant,
+  pinnedSessionId,
+  entry,
+  link,
 }: {
   workspaceRef: RemoteWorkspaceRef
   variant: AgentPanelVariant
-}): React.ReactElement {
-  const { entry, link } = useWorkspaceEntry(workspaceRef)
-  const sessionId = entry?.selectedSessionId ?? null
+  pinnedSessionId?: string | null
+} & ReturnType<typeof useWorkspaceEntry>): React.ReactElement {
+  const sessionId =
+    pinnedSessionId === undefined ? (entry?.selectedSessionId ?? null) : pinnedSessionId
   const generation = useWorkspaceStore((state) => state.generation)
   // A late receipt may settle its own draft, but must never navigate a newer view.
   const selection = useMemo(
@@ -144,8 +180,13 @@ function CodexHostController({
   const isCurrent = () =>
     live.current === selection &&
     isWorkspaceTargetCurrent(selection) &&
-    useCodexHostSessionStore.getState().workspaces[workspaceRefKey(workspaceRef)!]
-      ?.selectedSessionId === sessionId
+    (pinnedSessionId === undefined
+      ? codexHostWorkspaceEntry(useCodexHostSessionStore.getState(), workspaceRef)
+          ?.selectedSessionId === sessionId
+      : pinnedSessionId === null ||
+        Boolean(
+          codexHostTabSession(useCodexHostSessionStore.getState(), workspaceRef, pinnedSessionId),
+        ))
   const view = useCodexHostSessionStore((state) => (sessionId ? state.views[sessionId] : undefined))
   const notice = useCodexHostSessionStore((state) =>
     sessionId ? state.syncNotices?.[sessionId] : undefined,
@@ -153,7 +194,9 @@ function CodexHostController({
   const viewError = useCodexHostSessionStore((state) =>
     sessionId ? state.viewErrors[sessionId] : undefined,
   )
-  const chatVisible = useUIStore((state) => state.agentContentMode !== 'list')
+  const chatVisible = useUIStore(
+    (state) => pinnedSessionId !== undefined || state.agentContentMode !== 'list',
+  )
   const activity = useCodexHostSessionStore((state) =>
     sessionId ? state.activities[sessionId] : undefined,
   )
@@ -161,14 +204,17 @@ function CodexHostController({
     if (sessionId && activity && chatVisible)
       useCodexHostSessionStore.getState().markSeen(sessionId)
   }, [sessionId, activity, chatVisible])
-  const [harness, setHarness] = useState<CodexHostSessionHarness>('codex')
+  const workspaceKey = workspaceRefKey(workspaceRef)!
+  const choice = useCodexHostSessionStore((state) => state.draftHarness[workspaceKey])
+  const draftChoice = choice?.path === workspaceRef.path ? choice : undefined
+  const harness = draftChoice?.id ?? 'codex'
+  const acknowledged = draftChoice?.acknowledgedGeneration === generation
   const [probeRevision, setProbeRevision] = useState(0)
   const lastProbeRevision = useRef(0)
   const [external, setExternal] = useState<CodexHostHarnessOption[] | null>(null)
   const options: CodexHostHarnessOption[] = [NATIVE_CODEX_OPTION, ...(external ?? [])]
   const permission = useStudioPermission()
   const fullAccess = permission.permissionMode === 'full'
-  const acknowledged = useRef(new Set<string>())
   const [probeError, setProbeError] = useState('')
   const hasStream = hasCodexHostStream(link)
   useEffect(() => {
@@ -256,10 +302,7 @@ function CodexHostController({
   const canSend =
     (sessionId ||
       options.some(
-        (option) =>
-          option.id === harness &&
-          option.ready &&
-          (option.verified || acknowledged.current.has(option.id)),
+        (option) => option.id === harness && option.ready && (option.verified || acknowledged),
       )) &&
     connected &&
     !held &&
@@ -282,6 +325,7 @@ function CodexHostController({
       store.held[draftKey] ||
       store.restoring[draftKey] ||
       store.pendingActions[draftKey] ||
+      (!sessionId && store.draftHarness[workspaceKey] !== choice) ||
       store.drafts[draftKey] !== sourceDraft
     )
       return
@@ -321,6 +365,7 @@ function CodexHostController({
         const latest = useCodexHostSessionStore.getState()
         if (
           !isCurrent() ||
+          (!sessionId && latest.draftHarness[workspaceKey] !== choice) ||
           latest.drafts[draftKey] !== undefined ||
           imageImportBlockReason(imageScope)
         )
@@ -374,6 +419,27 @@ function CodexHostController({
           text: message,
           ...withImages,
         })
+        // Bind the workspace draft independently of the side selection. A late receipt
+        // cannot switch a newer selection or take over subsequent unsent input.
+        const createdId = result.success ? result.value.id : result.error.createdSessionId
+        const current = useCodexHostSessionStore.getState()
+        const bind =
+          createdId &&
+          !current.drafts[draftKey] &&
+          !imageImportBlockReason(imageScope) &&
+          isWorkspaceTargetCurrent(selection)
+        const selectCreated =
+          bind &&
+          isCurrent() &&
+          codexHostWorkspaceEntry(current, workspaceRef)?.selectedSessionId === null
+        if (bind) {
+          if (acknowledged && current.draftHarness[workspaceKey] === choice) {
+            const draftHarness = { ...current.draftHarness }
+            delete draftHarness[workspaceKey]
+            useCodexHostSessionStore.setState({ draftHarness })
+          }
+          useTabStore.getState().bindRemoteDraft(workspaceRef, createdId)
+        }
         if (!result.success) {
           const created = result.error.createdSessionId
           if (created) {
@@ -384,12 +450,7 @@ function CodexHostController({
                 submitted: sourceDraft,
               })
             } else submission.restore(created)
-            if (
-              isCurrent() &&
-              !useCodexHostSessionStore.getState().drafts[draftKey] &&
-              !imageImportBlockReason(imageScope)
-            )
-              store.select(workspaceRef, created)
+            if (selectCreated) store.select(workspaceRef, created)
             await store.loadWorkspace(workspaceRef, true)
             return
           }
@@ -402,11 +463,8 @@ function CodexHostController({
           throw new Error(result.error.message)
         }
         submission.accept(result.value.id, result.value.turnId)
-        const openCreated =
-          isCurrent() &&
-          !useCodexHostSessionStore.getState().drafts[draftKey] &&
-          !imageImportBlockReason(imageScope)
-        if (openCreated) store.select(workspaceRef, result.value.id, true)
+        if (selectCreated) store.select(workspaceRef, result.value.id, true)
+        else if (bind) void store.readAfterSend(result.value.id)
         await store.loadWorkspace(workspaceRef, true)
       }
     } catch (sendError) {
@@ -767,6 +825,8 @@ function CodexHostController({
     variant,
     timelineKey: JSON.stringify([workspaceRefKey(workspaceRef), sessionId]),
     title: session?.title ?? '新会话',
+    workbenchSessionId: entry && !session?.archivedAt && !view?.removed ? sessionId : undefined,
+    pinned: pinnedSessionId !== undefined,
     editTitle: session && {
       id: session.id,
       annotation: session.annotation,
@@ -963,7 +1023,8 @@ function CodexHostController({
                   onChange: (id: string) => {
                     const option = options.find((o) => o.id === id && o.ready)
                     if (!option) return
-                    if (!fullAccess && !option.verified && !acknowledged.current.has(id)) {
+                    let confirmed = id === harness && acknowledged
+                    if (!fullAccess && !option.verified && !confirmed) {
                       if (
                         !window.confirm(
                           '审批与提问行为未经 Studio 验证，可能卡在等待审批。继续使用 ' +
@@ -972,9 +1033,18 @@ function CodexHostController({
                         )
                       )
                         return
-                      acknowledged.current.add(id)
+                      confirmed = true
                     }
-                    setHarness(id)
+                    useCodexHostSessionStore.setState((state) => ({
+                      draftHarness: {
+                        ...state.draftHarness,
+                        [workspaceKey]: {
+                          id: option.id,
+                          path: workspaceRef.path,
+                          acknowledgedGeneration: confirmed ? generation : undefined,
+                        },
+                      },
+                    }))
                   },
                 },
                 action: {

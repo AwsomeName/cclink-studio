@@ -272,9 +272,9 @@ export interface Tab {
   }
   /** 通用会话 Tab 引用 */
   conversation?: ConversationTabRef
-  /** CCLink 远程会话 Tab 只保留远程 session 引用；消息与运行态仍由 cclink-store 拥有。 */
+  /** 远程会话由工作空间决定通道。null 仅指该空间尚未发送的新会话。 */
   remoteConversation?: {
-    sessionId: string
+    sessionId: string | null
   }
   /** 本项目内的独立前端标识 */
   frontendId?: string

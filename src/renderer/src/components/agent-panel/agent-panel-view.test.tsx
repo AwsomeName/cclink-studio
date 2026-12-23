@@ -213,6 +213,22 @@ describe('AgentPanelView product contract', () => {
     expect(html).toContain('data-agent-action="addContext"')
   })
 
+  it.each(['local', 'remote'] as const)(
+    'places the %s tab button between status and diagnostics only in the side panel',
+    (runtime) => {
+      const view = model(runtime, 'idle')
+      view.header.openTab = vi.fn()
+      const html = renderToStaticMarkup(<AgentPanelView model={view} />)
+      expect(html).toMatch(
+        /role="status".*data-agent-action="open-tab".*aria-label="在中间 Tab 打开".*data-agent-action="diagnostics"/s,
+      )
+      view.variant = 'center'
+      expect(renderToStaticMarkup(<AgentPanelView model={view} />)).not.toContain(
+        'data-agent-action="open-tab"',
+      )
+    },
+  )
+
   it('gives a CodexHost side chat the same compact chrome as a local chat', () => {
     const view = model('remote', 'idle')
     view.header.device = { name: 'Mac B', detail: '在 Mac B 上运行' }

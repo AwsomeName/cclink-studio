@@ -1,6 +1,7 @@
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
+import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
+import { localWorkspaceRef, remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { useAgentStore } from '../../stores/agent-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useTabStore } from '../../stores/tab-store'
@@ -20,6 +21,7 @@ const workspaceRef = localWorkspaceRef('/workspace/a')
 
 beforeEach(() => {
   useWorkspaceStore.getState().commitActiveWorkspace(workspaceRef)
+  useCodexHostSessionStore.setState(useCodexHostSessionStore.getInitialState(), true)
   vi.stubGlobal('localStorage', {
     getItem: vi.fn().mockReturnValue(null),
     setItem: vi.fn(),
@@ -141,6 +143,72 @@ describe('conversation workbench view', () => {
     useWorkspaceStore.getState().commitActiveWorkspace(rebound)
     expect(openRemoteConversationInWorkbench('remote-1', remoteRef)).toBe(false)
     expect(openRemoteConversationInWorkbench('remote-1', rebound)).toBe(false)
+  })
+
+  it.each(['codexhost', 'cclink'] as const)(
+    'promotes only the matching %s draft without changing focus',
+    (transport) => {
+      const ref = remoteWorkspaceRef(
+        { endpointId: 'machine', workspaceId: 'w', path: '/project' },
+        transport,
+      )
+      useWorkspaceStore.getState().commitActiveWorkspace(ref)
+      useCodexHostSessionStore.setState({
+        workspaces: { [workspaceRefKey(ref)!]: { selectedSessionId: null } },
+      })
+      expect(openRemoteConversationInWorkbench(null, ref)).toBe(true)
+      expect(openRemoteConversationInWorkbench(null, ref)).toBe(true)
+      const tabs = useTabStore.getState
+      expect(tabs().tabs).toHaveLength(1)
+      const draftId = tabs().activeTabId
+      tabs().openTab({ type: 'workspace-home', title: '首页', icon: 'home' })
+      const active = tabs().activeTabId
+      tabs().bindRemoteDraft({ ...ref, path: '/unrelated' }, 'wrong')
+      expect(tabs().tabs.find((t) => t.id === draftId)?.remoteConversation?.sessionId).toBeNull()
+      tabs().bindRemoteDraft(ref, 'created', '测试')
+      expect(tabs().activeTabId).toBe(active)
+      expect(tabs().tabs.find((t) => t.id === draftId)).toMatchObject({
+        title: '测试',
+        remoteConversation: { sessionId: 'created' },
+      })
+      tabs().closeTab(draftId!)
+      tabs().bindRemoteDraft(ref, 'late')
+      expect(tabs().tabs.some((tab) => tab.remoteConversation)).toBe(false)
+    },
+  )
+
+  it('keeps CodexHost pinned to the original session and rejects another machine or directory', () => {
+    const ref = remoteWorkspaceRef(
+      { endpointId: 'machine', workspaceId: 'w', path: '/project' },
+      'codexhost',
+    )
+    useWorkspaceStore.getState().commitActiveWorkspace(ref)
+    const session = {
+      id: 'a',
+      title: '当前',
+      machineId: ref.endpointId,
+      workspacePath: ref.path,
+      harness: 'codex' as const,
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    const host = useCodexHostSessionStore
+    host.setState({
+      workspaces: { [workspaceRefKey(ref)!]: { selectedSessionId: 'b' } },
+      views: { a: { session, link: 'offline', turns: [], interactions: [] } },
+    })
+    expect(openRemoteConversationInWorkbench('a', ref)).toBe(true)
+    expect(openRemoteConversationInWorkbench('a', ref)).toBe(true)
+    expect(host.getState().workspaces[workspaceRefKey(ref)!].selectedSessionId).toBe('b')
+    expect(useTabStore.getState().tabs).toHaveLength(1)
+    expect(openRemoteConversationInWorkbench(null, ref)).toBe(false)
+    for (const other of [
+      { ...ref, path: '/other' },
+      { ...ref, endpointId: 'other' },
+    ]) {
+      useWorkspaceStore.getState().commitActiveWorkspace(other)
+      expect(openRemoteConversationInWorkbench('a', other)).toBe(false)
+    }
   })
 
   it('writes and validates a workspace-scoped remote conversation drag payload', () => {

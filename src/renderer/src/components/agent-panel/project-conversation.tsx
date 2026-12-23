@@ -11,6 +11,11 @@ import {
 import { fileFormat } from '@shared/file-types'
 import { MAX_AGENT_SOURCE_IMAGE_BYTES } from '@shared/agent-image-limits'
 import { RemoteConversationTerminal } from '../../features/terminal/conversation-code-run-button'
+import {
+  openConversationInWorkbench,
+  openRemoteConversationInWorkbench,
+} from '../../features/agent-conversations/conversation-workbench'
+import { isConversationTab, useTabStore } from '../../stores/tab-store'
 import { useTerminalReason } from '../../features/workspace-open/project-tools'
 import { useConversationFileOpener } from '../../features/agent-conversations/use-conversation-file-opener'
 import { useTerminalConfirmationViewModels } from './terminal-confirmation-view-model'
@@ -101,6 +106,7 @@ export interface ProjectSession extends Pick<
 > {
   fileWorkspace?: WorkspaceRef | null
   pinned?: boolean
+  workbenchSessionId?: string | null
   terminalUnavailable?: string
   title: string
   device?: AgentPanelViewModel['header']['device']
@@ -286,7 +292,39 @@ function followUpActions(follow: InputFacts['followUp']) {
 
 /** One interaction policy. Providers retain ownership of drafts, receipts and dispatch. */
 export function ProjectConversation({ session }: { session: ProjectSession }) {
-  const { variant, timelineKey, status, submissions } = session
+  const { variant, timelineKey, status, submissions, workbenchSessionId } = session
+  const tabOpen = useTabStore(
+    (state) =>
+      variant === 'side' &&
+      workbenchSessionId !== undefined &&
+      state.tabs.some((tab) =>
+        isConversationTab(tab, session.context.activeWorkspaceRef, workbenchSessionId),
+      ),
+  )
+  const openTab =
+    variant === 'side' && workbenchSessionId !== undefined
+      ? () => {
+          const ref = session.context.activeWorkspaceRef
+          const opened =
+            ref.kind === 'remote'
+              ? openRemoteConversationInWorkbench(workbenchSessionId, ref)
+              : workbenchSessionId && openConversationInWorkbench(workbenchSessionId)
+          if (!opened) {
+            useToastStore.getState().show('会话已失效或项目已切换', 'error')
+            return
+          }
+          const { activeTabId } = useTabStore.getState()
+          if (!activeTabId) return
+          requestAnimationFrame(() => {
+            if (useTabStore.getState().activeTabId !== activeTabId) return
+            document
+              .querySelector<HTMLTextAreaElement>(
+                `[data-workbench-content-tab="${CSS.escape(activeTabId)}"] [data-agent-landmark="composer"] textarea`,
+              )
+              ?.focus()
+          })
+        }
+      : undefined
   const timeline = useMemo(() => {
     if (!submissions?.items.length) return session.timeline
     const { conversationId, workspaceKey, items } = submissions
@@ -558,6 +596,8 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
             editTitle: session.editTitle,
             device: session.device,
             runtimeLabel: toolbar.runtime.label,
+            openTab,
+            tabOpen,
             diagnostics: session.diagnostics,
             status: working ? { ...status, label, tone: 'working' } : status,
           },

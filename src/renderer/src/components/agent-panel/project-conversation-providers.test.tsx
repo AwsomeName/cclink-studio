@@ -993,6 +993,37 @@ it.each(['codexhost', 'cclink'] as const)(
   },
 )
 
+it.each([null, 'existing'])(
+  'opens an offline CCLink tab (%s) without initiating a connection',
+  async (id) => {
+    const workspace = { ...ref, transport: 'cclink' as const }
+    const connectRealtime = vi.fn(async () => false)
+    const getStatus = vi.spyOn(window.cclinkStudio.remote, 'getStatus')
+    useWorkspaceStore.getState().commitActiveWorkspace(workspace)
+    useCclinkStore.setState({
+      realtime: { state: 'offline' },
+      connectRealtime,
+      selectedSessionId: 'other',
+    })
+    await act(async () =>
+      root.render(
+        <RemoteAgentController
+          workspaceRef={workspace}
+          variant="center"
+          workspaceGeneration={useWorkspaceStore.getState().generation}
+          sessionId={id}
+        />,
+      ),
+    )
+    expect(connectRealtime).not.toHaveBeenCalled()
+    expect(getStatus).not.toHaveBeenCalled()
+    expect(useCclinkStore.getState().selectedSessionId).toBe('other')
+    await act(async () => useCclinkStore.setState({ realtime: { state: 'online' } }))
+    expect(getStatus).toHaveBeenCalledWith(workspace)
+    expect(connectRealtime).not.toHaveBeenCalled()
+  },
+)
+
 it.each(['stop', 'tool', 'file'] as const)(
   'locks %s in both CCLink windows and unlocks after failure',
   async (action) => {
