@@ -156,6 +156,39 @@ try {
   console.log(
     'PASS mixed file and image paste, cancel, confirmation, removal and file-only send enabled',
   )
+  // Delay the last file check in this disposable main process. Block model calls
+  // even if a regression lets the submission through after Stop.
+  await session.app.evaluate(({ ipcMain }) => {
+    globalThis.pasteSendCount = 0
+    ipcMain.removeHandler('agent:sendMessage')
+    ipcMain.handle('agent:sendMessage', () => {
+      globalThis.pasteSendCount++
+      return { success: false, error: 'Unexpected send during paste smoke' }
+    })
+    ipcMain.removeHandler('fs:resolveLocalFile')
+    ipcMain.handle(
+      'fs:resolveLocalFile',
+      (_event, path) =>
+        new Promise((resolve) => {
+          globalThis.releasePasteCheck = () => resolve({ path, size: 1, workspacePath: null })
+        }),
+    )
+  })
+  await field.fill('确认前停止')
+  await p.locator('[data-agent-action="send"]:visible').first().click()
+  const stop = p.locator('[data-agent-action="stop"]:visible').first()
+  await stop.waitFor()
+  assert.equal(await session.app.evaluate(() => typeof globalThis.releasePasteCheck), 'function')
+  await stop.click()
+  await attachments.first().waitFor()
+  assert.equal(await field.inputValue(), '确认前停止')
+  await session.app.evaluate(() => globalThis.releasePasteCheck())
+  await p.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  )
+  assert.equal(await session.app.evaluate(() => globalThis.pasteSendCount), 0)
+  assert.deepEqual(await attachments.allTextContents(), ['报价 单.pdf'])
+  console.log('PASS stop during preflight restores the file draft and prevents dispatch')
 } catch (e) {
   if (session?.page) console.log((await session.page.locator('body').innerText()).slice(-1000))
   throw e

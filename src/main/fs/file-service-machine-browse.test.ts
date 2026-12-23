@@ -1,6 +1,7 @@
 import {
   mkdir,
   mkdtemp,
+  open,
   readdir,
   readFile,
   realpath,
@@ -53,6 +54,56 @@ function service(confirm?: () => Promise<'once' | 'session' | false>) {
 }
 
 describe('Finder paste', () => {
+  it('keeps every copy when pastes race for the same file name', async () => {
+    const files = service()
+    const target = { targetWorkspacePath: workspace, targetDirectory: workspace }
+    const source = join(outside, 'note.md')
+    const paste = () =>
+      files.withAccess({ rendererId: 7 }, () => files.pasteFiles(target, { paths: [source] }))
+    const results = await Promise.all([paste(), paste(), paste()])
+    expect(results.flatMap((result) => result.errors)).toEqual([])
+    const paths = results.flatMap((result) => result.copied.map((entry) => entry.destinationPath))
+    expect(new Set(paths)).toEqual(
+      new Set(['note.md', 'note 副本.md', 'note 副本 2.md'].map((name) => join(workspace, name))),
+    )
+    for (const path of paths) expect(await readFile(path, 'utf8')).toBe('# note')
+  })
+  it.each(['file', 'screenshot'])(
+    'removes only the incomplete %s after a short write',
+    async (kind) => {
+      const files = service()
+      const target = { targetWorkspacePath: workspace, targetDirectory: workspace }
+      const source =
+        kind === 'file' ? { paths: [join(outside, 'note.md')] } : { png: Buffer.from('sample') }
+      const paste = () =>
+        files.withAccess({ rendererId: 7 }, () => files.pasteFiles(target, source))
+      const existing = join(workspace, 'note.md')
+      await writeFile(existing, 'keep')
+      const handle = await open(existing, 'r')
+      const prototype = Object.getPrototypeOf(handle) as typeof handle
+      await handle.close()
+      const fault = vi.spyOn(prototype, 'writeFile').mockImplementationOnce(async function (
+        this: typeof handle,
+      ) {
+        await this.write(Buffer.from('ab'))
+        throw Object.assign(Error('disk full'), { code: 'ENOSPC' })
+      })
+      try {
+        if (kind === 'file') expect((await paste()).errors).toHaveLength(1)
+        else await expect(paste()).rejects.toMatchObject({ code: 'ENOSPC' })
+        expect(fault).toHaveBeenCalledOnce()
+      } finally {
+        fault.mockRestore()
+      }
+      expect(await readdir(workspace)).toEqual(['note.md'])
+      expect(await readFile(existing, 'utf8')).toBe('keep')
+      const retry = await paste()
+      expect(retry.copied).toHaveLength(1)
+      expect(await readFile(retry.copied[0].destinationPath, 'utf8')).toBe(
+        kind === 'file' ? '# note' : 'sample',
+      )
+    },
+  )
   it('copies only ordinary files with exclusive names, rejects protected sources and outside writes', async () => {
     const files = service()
     const paste = (targetDirectory = workspace) =>

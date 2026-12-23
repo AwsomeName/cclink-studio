@@ -160,15 +160,21 @@ export interface ConversationRunController {
   compact: (instructions: string) => Promise<ConversationCommandResult>
 }
 
-const pendingSends = new Map<string, string | null>()
+// Before sendMessage the renderer owns cancellation. All views of a conversation
+// must stop the same preparation, even if the originating view has closed.
+type PreparingSend = { runId: string; stop: () => void }
+const pendingSends = new Map<string, string | PreparingSend | null>()
 const pendingAcceptance = new Map<string, Promise<void>>()
 export function waitForSendAcceptance(id: string) {
   return pendingAcceptance.get(id)
 }
 
-/** Includes image preparation before the main process can register a run. */
+/** Only runs handed to main can be stopped there during an update. */
 export function pendingConversationSends() {
-  return Array.from(pendingSends, ([conversationId, runId]) => ({ conversationId, runId }))
+  return Array.from(pendingSends, ([conversationId, pending]) => ({
+    conversationId,
+    runId: typeof pending === 'string' ? pending : null,
+  }))
 }
 
 export function isConversationSendPending(conversationId: string): boolean {
@@ -417,9 +423,9 @@ export function createConversationRunController({
       if (phase === 'preparing' && !latest.activeRunId)
         return { status: 'ignored', reason: 'no-active-run' }
     }
-    // A terminal event can consume the Run's image draft before sendMessage settles.
+    // A terminal event can consume the Run's attachment draft before sendMessage settles.
     // Never undo edits or deletion of that recovery when the receipt arrives later.
-    const imageRecoveryHandled = () => {
+    const attachmentRecoveryHandled = () => {
       const latest = getStore().conversations[conversationId]
       return (
         sendSnapshot.activeImageDraft?.runId === runId &&
@@ -430,11 +436,11 @@ export function createConversationRunController({
     }
     const pauseQueue = (reason: string): void => {
       store.setMessageQueuePauseReason(reason, conversationId)
-      if (queued && !imageRecoveryHandled())
+      if (queued && !attachmentRecoveryHandled())
         store.restoreQueuedMessage({ ...queued, ...liveDraft() }, conversationId)
     }
-    const restoreFailed = (invalidAffairIds?: string[]): void => {
-      if (resume || textOnly || imageRecoveryHandled()) return
+    const restoreDraft = (invalidAffairIds?: string[], stopped = false): void => {
+      if (resume || textOnly || attachmentRecoveryHandled()) return
       const draft = liveDraft()
       const restored = invalidAffairIds?.length
         ? {
@@ -453,19 +459,37 @@ export function createConversationRunController({
         return
       }
       store.setMessageQueuePauseReason(
-        invalidAffairIds?.length
-          ? '已移除失效的交办引用，请核对消息后重试'
-          : '发送失败，请检查后继续队列',
+        stopped
+          ? STOP_PAUSE
+          : invalidAffairIds?.length
+            ? '已移除失效的交办引用，请核对消息后重试'
+            : '发送失败，请检查后继续队列',
         conversationId,
       )
     }
 
+    // Interrupt the wait as well as the eventual send. A slow file check or image
+    // save may finish after a retry has already begun and must not touch it.
+    const stopped = new Promise<null>((resolve) => {
+      if (!files.length && !images.length) return
+      pendingSends.set(conversationId, {
+        runId,
+        stop: () => {
+          restoreDraft(undefined, true)
+          store.cancelStreaming(conversationId, 'cancelled', runId)
+          resolve(null)
+        },
+      })
+    })
     try {
       for (const file of files) {
         const path = file.ref.path
         const resolved =
           path &&
-          (await window.cclinkStudio.fs.resolveLocalFile(path, 'attachment').catch(() => null))
+          (await Promise.race([
+            window.cclinkStudio.fs.resolveLocalFile(path, 'attachment').catch(() => null),
+            stopped,
+          ]))
         const stale = settledResult('preparing')
         if (stale) return stale
         if (workspaceKey && !workspaceActive()) throw Error('工作空间已切换，未发送文件')
@@ -473,10 +497,14 @@ export function createConversationRunController({
           throw Error(file.label + ' 已失效或不可访问，请移除或重新添加')
       }
       if (!resume && images.length > 0) {
-        const saved = await agentApi.saveMessageImages(conversationId, images).catch(() => ({
-          success: false as const,
-          error: '图片附件保存失败，当前会话仍可预览，重启后可能无法恢复',
-        }))
+        const saved = await Promise.race([
+          agentApi.saveMessageImages(conversationId, images).catch(() => ({
+            success: false as const,
+            error: '图片附件保存失败，当前会话仍可预览，重启后可能无法恢复',
+          })),
+          stopped,
+        ])
+        if (!saved) return { status: 'ignored', reason: 'aborting' }
         const stale = settledResult('preparing')
         if (stale) return stale
         if (saved.success) store.setMessageImageAssets(conversationId, saved.assets)
@@ -518,7 +546,7 @@ export function createConversationRunController({
       if (stale) return stale
       if (!result.success) {
         const error = result.error ?? 'Agent 拒绝接收消息'
-        restoreFailed(result.invalidAffairIds)
+        restoreDraft(result.invalidAffairIds)
         store.cancelStreaming(conversationId, 'error', runId)
         if (claudeRuntimeFailureOffersManaged(result.runtimeErrorCode)) {
           store.addSystemMessage(`发送失败: ${error}`, conversationId, {
@@ -548,16 +576,20 @@ export function createConversationRunController({
         }
         return { status: 'failed', error, runId }
       }
-      if (images.length && getStore().conversations[conversationId]?.runStatus === 'failed') {
-        if (!imageRecoveryHandled()) pauseQueue('图片消息发送失败，请检查后重试')
-        return { status: 'failed', error: '图片消息发送失败，草稿已保留', runId }
+      if (
+        (images.length || files.length) &&
+        getStore().conversations[conversationId]?.runStatus === 'failed'
+      ) {
+        const reason = images.length ? '图片消息发送失败' : '文件消息发送失败'
+        if (!attachmentRecoveryHandled()) pauseQueue(reason + '，请检查后重试')
+        return { status: 'failed', error: reason + '，草稿已保留', runId }
       }
       return { status: 'accepted', runId }
     } catch (cause) {
       const stale = settledResult('rejected')
       if (stale) return stale
       const error = errorMessage(cause)
-      restoreFailed()
+      restoreDraft()
       store.cancelStreaming(conversationId, 'error', runId)
       store.addSystemMessage(`发送失败: ${error}`, conversationId)
       store.setBackendState('error', conversationId)
@@ -729,6 +761,11 @@ export function createConversationRunController({
       if (!conversation) return { status: 'ignored', reason: 'missing' }
       if (!conversation.activeRunId) return { status: 'ignored', reason: 'no-active-run' }
       const runId = conversation.activeRunId
+      const pending = pendingSends.get(conversationId)
+      if (pending && typeof pending !== 'string' && pending.runId === runId) {
+        pending.stop()
+        return { status: 'accepted', runId }
+      }
       if (conversation.queuedMessages?.length)
         store.setMessageQueuePauseReason(STOP_PAUSE, conversationId)
       try {

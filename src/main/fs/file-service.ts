@@ -931,12 +931,12 @@ export class FileService {
   async writeAuthorizedFile(
     filePath: string,
     content: string | Buffer,
-    options: { exclusive?: boolean } = {},
+    options: { exclusive?: boolean; createParents?: boolean } = {},
   ): Promise<string> {
     const safe = await this.validatePath(filePath, 'write')
     // Pin the authorized parent before creating/truncating anything through a directory link.
     const diskPath = await this.authorizedWriteTarget(safe)
-    await mkdir(dirname(diskPath), { recursive: true })
+    if (options.createParents !== false) await mkdir(dirname(diskPath), { recursive: true })
     await this.validatePath(safe, 'write')
     const parentBefore = await realpath(dirname(diskPath))
     const flags =
@@ -2216,10 +2216,12 @@ export class FileService {
     )
     if ('png' in source) {
       const name = '截图 ' + new Date().toISOString().replaceAll(':', '-').slice(0, 19) + '.png'
-      const destinationPath = await uniqueCopyPath(target.targetPath, name, false)
-      await this.validatePath(destinationPath, 'write')
-      check()
-      await writeFile(destinationPath, source.png, { flag: 'wx', mode: 0o600 })
+      const destinationPath = await this.writeClipboardCopy(
+        target.targetPath,
+        name,
+        source.png,
+        check,
+      )
       return { copied: [{ sourcePath: '', destinationPath }], errors: [] }
     }
     const result: ClipboardCopies = { copied: [], errors: [] }
@@ -2229,7 +2231,7 @@ export class FileService {
         const info = await this.inspectLocalFile(path, 'attachment')
         if (info.size > MAX_PASTE_FILE_BYTES) throw Error('单个文件超过粘贴上限 256 MiB')
         check()
-        result.copied.push(await this.copyValidatedEntry(info.path, target.targetPath, true))
+        result.copied.push(await this.copyValidatedEntry(info.path, target.targetPath, check))
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code
         const reason =
@@ -2244,6 +2246,28 @@ export class FileService {
       }
     }
     return result
+  }
+
+  private async writeClipboardCopy(
+    directory: string,
+    name: string,
+    bytes: Buffer,
+    check: () => void,
+  ): Promise<string> {
+    // Another paste can win the same name after lookup. Only exclusive creation
+    // decides ownership, including cleanup of an interrupted write.
+    while (true) {
+      const candidate = await uniqueCopyPath(directory, name, false)
+      check()
+      try {
+        return await this.writeAuthorizedFile(candidate, bytes, {
+          exclusive: true,
+          createParents: false,
+        })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      }
+    }
   }
 
   /** 复制文件或目录；目标同名时生成不覆盖的“副本”名称。 */
@@ -2264,16 +2288,16 @@ export class FileService {
       throw new Error('不能复制工作区根目录')
     }
 
-    return this.copyValidatedEntry(sourceScope.targetPath, targetScope.targetPath, false)
+    return this.copyValidatedEntry(sourceScope.targetPath, targetScope.targetPath)
   }
 
   private async copyValidatedEntry(
     sourcePath: string,
     targetDirectory: string,
-    external: boolean,
+    checkPaste?: () => void,
   ): Promise<FsCopyEntryResult> {
     const [sourceStat, targetStat] = await Promise.all([lstat(sourcePath), stat(targetDirectory)])
-    if (external && !sourceStat.isFile()) throw Error('仅支持粘贴普通文件')
+    if (checkPaste && !sourceStat.isFile()) throw Error('仅支持粘贴普通文件')
     if (!targetStat.isDirectory()) throw new Error('ENOTDIR: 粘贴目标不是文件夹')
     if (
       sourceStat.isDirectory() &&
@@ -2282,20 +2306,22 @@ export class FileService {
       throw new Error('EINVAL: 文件夹不能复制到自身或其子目录')
     }
 
-    const markdownDocument = !external && sourceStat.isFile() && isMarkdownDocumentPath(sourcePath)
+    if (checkPaste) {
+      checkPaste()
+      // Finder imports only the selected bytes, never a linked .assets directory.
+      const data = await this.readAuthorizedFile(sourcePath, MAX_PASTE_FILE_BYTES)
+      const destinationPath = await this.writeClipboardCopy(
+        targetDirectory,
+        basename(sourcePath),
+        data.buffer,
+        checkPaste,
+      )
+      return { sourcePath, destinationPath }
+    }
+    const markdownDocument = sourceStat.isFile() && isMarkdownDocumentPath(sourcePath)
     const destinationPath = markdownDocument
       ? await uniqueMarkdownCopyPath(targetDirectory, basename(sourcePath))
       : await uniqueCopyPath(targetDirectory, basename(sourcePath), sourceStat.isDirectory())
-    if (external) {
-      await this.validatePath(destinationPath, 'write')
-      this.accessContexts.getStore()?.assertCurrent?.()
-      // Finder imports only the selected bytes, never a linked .assets directory.
-      const data = await this.readAuthorizedFile(sourcePath, MAX_PASTE_FILE_BYTES)
-      this.accessContexts.getStore()?.assertCurrent?.()
-      await this.validatePath(destinationPath, 'write')
-      await writeFile(destinationPath, data.buffer, { flag: 'wx', mode: 0o600 })
-      return { sourcePath, destinationPath }
-    }
     if (markdownDocument) {
       const source = await this.readTextDocument(sourcePath)
       await this.saveMarkdownDocumentAs({

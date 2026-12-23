@@ -5,7 +5,7 @@ import { useTabStore } from '../../stores/tab-store'
 import { setWorkspaceStatePath } from '../../utils/workspace-state'
 import { createConversationRunController } from './conversation-run-controller'
 import { installConversationMessageQueue } from './conversation-message-queue'
-import { EDIT_PAUSE } from './conversation-queue'
+import { EDIT_PAUSE, STOP_PAUSE } from './conversation-queue'
 import {
   buildAgentConversationWorkspaceSnapshot,
   normalizeConversationSnapshot,
@@ -587,6 +587,154 @@ describe('message-only local files', () => {
     await controller.send('请核对')
     store.cancelStreaming(id, 'error', conversation().activeRunId!)
     expect(conversation().mountedResources).toEqual([attachment])
+  })
+  it.each(['direct', 'selected'] as const)(
+    'keeps a failed %s file message when a successful receipt arrives after failure',
+    async (mode) => {
+      const { controller, api } = harness()
+      const store = useAgentStore.getState()
+      if (mode === 'selected') await controller.send('上一轮')
+      store.addMountedResource(attachment, id)
+      if (mode === 'selected') {
+        await controller.send('核对附件')
+        store.setMessageQueuePauseReason('暂停', id)
+        store.finishStreamingMessage(id, conversation().activeRunId!)
+      }
+      const row = conversation().queuedMessages?.[0]
+      const accept = api.sendMessage.getMockImplementation()!
+      api.sendMessage.mockImplementationOnce(async (...args) => {
+        store.applyRuntimeRunStatus({
+          conversationId: id,
+          runId: conversation().activeRunId!,
+          status: 'failed',
+          workspaceKey: null,
+          startedAt: 1,
+          updatedAt: 2,
+          completedAt: 2,
+        })
+        return accept(...args)
+      })
+      const result = row
+        ? await controller.sendQueuedNow(row.id, null)
+        : await controller.send('核对附件')
+      if (row) {
+        expect(conversation().queuedMessages).toEqual([row])
+        expect(conversation().messageQueuePauseReason).toBeTruthy()
+        expect((await controller.sendQueuedNow(row.id, null)).status).toBe('accepted')
+        expect(conversation().queuedMessages).toEqual([])
+      } else {
+        expect(conversation().mountedResources).toEqual([attachment])
+        expect(conversation().input).toBe('核对附件')
+      }
+      expect(result.status).toBe('failed')
+    },
+  )
+  it.each(['direct', 'selected', 'auto'] as const)(
+    'stops the %s file check locally and keeps its draft despite a delayed result',
+    async (mode) => {
+      const { controller, api } = harness()
+      const store = useAgentStore.getState()
+      let finish!: () => void
+      resolveLocalFile.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ path: file.ref.path })
+          }),
+      )
+      if (mode !== 'direct') await controller.send('上一轮')
+      store.addMountedResource(attachment, id)
+      if (mode !== 'direct') {
+        await controller.send('核对附件')
+        if (mode === 'selected') store.setMessageQueuePauseReason('暂停', id)
+        store.finishStreamingMessage(id, conversation().activeRunId!)
+      }
+      api.sendMessage.mockClear()
+      const row = conversation().queuedMessages?.[0]
+      const sending =
+        mode === 'direct'
+          ? controller.send('核对附件')
+          : mode === 'selected'
+            ? controller.sendQueuedNow(row!.id, null)
+            : undefined
+      await settle()
+      expect(resolveLocalFile).toHaveBeenCalledOnce()
+      const otherView = createConversationRunController({ conversationId: id, agentApi: api })
+      const stop = await otherView.abort()
+      await settle()
+      const stopped = conversation().runStatus
+      finish()
+      if (sending) await sending
+      await settle()
+      expect(api.sendMessage).not.toHaveBeenCalled()
+      expect(api.abort).not.toHaveBeenCalled()
+      expect(stop.status).toBe('accepted')
+      expect(stopped).toBe('cancelled')
+      if (row) {
+        expect(conversation().queuedMessages).toEqual([row])
+        expect(conversation().messageQueuePauseReason).toBeTruthy()
+      } else {
+        expect(conversation().input).toBe('核对附件')
+        expect(conversation().mountedResources).toEqual([attachment])
+      }
+    },
+  )
+  it('pauses newer messages behind a cancelled mixed attachment and ignores late image saves', async () => {
+    const { controller, api } = harness()
+    const store = useAgentStore.getState()
+    const image = {
+      id: 'mixed',
+      name: 'mixed.png',
+      mediaType: 'image/png' as const,
+      data: 'AQID',
+      size: 3,
+    }
+    let finish!: () => void
+    api.saveMessageImages.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ success: true, assets: [] })
+        }),
+    )
+    store.addMountedResource(attachment, id)
+    store.addPendingImages([image], id)
+    const sending = controller.send('核对附件')
+    await settle()
+    expect(api.saveMessageImages).toHaveBeenCalledOnce()
+    expect((await controller.send('稍后处理')).status).toBe('queued')
+    await controller.abort()
+    await settle()
+    expect(conversation().messageQueuePauseReason).toBe(STOP_PAUSE)
+    expect(conversation().queuedMessages).toMatchObject([
+      { content: '核对附件', mountedResources: [attachment], pendingImages: [image] },
+      { content: '稍后处理', mountedResources: [], pendingImages: [] },
+    ])
+    finish()
+    await sending
+    await settle()
+    expect(api.sendMessage).not.toHaveBeenCalled()
+    expect(api.abort).not.toHaveBeenCalled()
+    expect(conversation().queuedMessages).toHaveLength(2)
+  })
+  it('hands cancellation to main as soon as the file message has been dispatched', async () => {
+    const { controller, api } = harness()
+    const accept = api.sendMessage.getMockImplementation()!
+    let finish!: () => void
+    api.sendMessage.mockImplementationOnce(
+      (...args) =>
+        new Promise((resolve) => {
+          finish = () => resolve(accept(...args))
+        }),
+    )
+    useAgentStore.getState().addMountedResource(attachment, id)
+    const sending = controller.send('已送出')
+    await settle()
+    expect(api.sendMessage).toHaveBeenCalledOnce()
+    const runId = conversation().activeRunId
+    await controller.abort()
+    expect(api.abort).toHaveBeenCalledWith(id, runId)
+    expect(conversation().mountedResources).toEqual([])
+    finish()
+    await sending
   })
 })
 
