@@ -1,8 +1,10 @@
+import { useSessionPins } from '../agent-conversations/session-pins'
+import { sessionRowActions } from '../agent-conversations/local-session-sidebar'
 import { useState } from 'react'
 import { type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { CclinkRemoteSession } from '@shared/cclink'
 import { useCclinkStore, useCommandStore } from '../../stores'
-import { IconSearch } from '../../components/common/Icons'
+import { IconSearch, IconPin } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
 import { writeRemoteConversationDragData } from '../agent-conversations/conversation-workbench'
 import { remoteThreadTargetFor, useRemoteSessionRows } from './remote-session-rows'
@@ -24,7 +26,9 @@ export function RemoteSessionsSidebar({
   const { rows, error, loading } = useRemoteSessionRows(workspaceRef)
   const [query, setQuery] = useState('')
   const [showArchived, setShowArchived] = useState(false)
+  const pins = useSessionPins(workspaceRef)
   const visible = rows.filter((row) => row.archived === showArchived && row.matches(query))
+  if (!showArchived) visible.sort(pins.compare)
   return (
     <div className="sidebar-section remote-sessions-sidebar">
       <label className="session-sidebar-search">
@@ -65,6 +69,7 @@ export function RemoteSessionsSidebar({
         visible.map(({ session, active, stopping, badge }) => (
           <RemoteSessionRow
             key={session.id}
+            pinned={!showArchived && !!pins.order(session)}
             session={session}
             workspaceRef={workspaceRef}
             active={active}
@@ -79,6 +84,7 @@ export function RemoteSessionsSidebar({
 }
 
 function RemoteSessionRow({
+  pinned,
   session,
   workspaceRef,
   active,
@@ -86,6 +92,7 @@ function RemoteSessionRow({
   busy,
   onOpened,
 }: {
+  pinned: boolean
   session: CclinkRemoteSession
   workspaceRef: RemoteWorkspaceRef
   onOpened?: () => void
@@ -147,6 +154,7 @@ function RemoteSessionRow({
     <div className={`remote-session-row ${active ? 'active' : ''}`} data-session-id={session.id}>
       <button
         type="button"
+        {...sessionRowActions(target).rowProps}
         className="remote-session-open"
         data-conversation-id={session.id}
         title={session.name}
@@ -161,7 +169,10 @@ function RemoteSessionRow({
         <span
           className={`session-sidebar-status ${running ? 'running' : archived ? 'closed' : 'idle'}`}
         />
-        <span className="remote-session-title">{session.name}</span>
+        <span className="remote-session-title">
+          {pinned && <IconPin size={13} className="dock-pin" />}
+          {session.name}
+        </span>
       </button>
       <div className="remote-session-footer">
         <span className="remote-session-meta">

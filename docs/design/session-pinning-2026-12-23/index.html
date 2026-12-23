@@ -1,0 +1,2264 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>项目会话置顶 · CCLink Studio 交互原型</title>
+    <style>
+      :root {
+        --bg: #0e1014;
+        --sidebar: #13161c;
+        --surface: #171b22;
+        --surface-2: #1c212b;
+        --hover: #1d222c;
+        --active: #1f2735;
+        --border: #232833;
+        --border-strong: #313847;
+        --text: #e6e9ef;
+        --text-2: #9aa3b2;
+        --text-3: #929bab;
+        --blue: #78b3ff;
+        --blue-hover: #649cf8;
+        --blue-bg: rgba(79, 143, 247, 0.13);
+        --blue-border: rgba(79, 143, 247, 0.36);
+        --amber: #e2a83b;
+        --amber-bg: rgba(226, 168, 59, 0.13);
+        --amber-border: rgba(226, 168, 59, 0.34);
+        --danger: #e06c75;
+        --font:
+          -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+          'Segoe UI', sans-serif;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html,
+      body {
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font);
+        font-size: 13px;
+        line-height: 1.45;
+        -webkit-font-smoothing: antialiased;
+        overflow: hidden;
+      }
+      button,
+      input {
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: none;
+        outline: none;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:disabled {
+        cursor: not-allowed;
+        opacity: 0.42;
+      }
+      svg {
+        display: block;
+        flex-shrink: 0;
+      }
+
+      .app {
+        display: flex;
+        height: 100dvh;
+        width: 100%;
+        overflow: hidden;
+      }
+
+      /* Mobile Header */
+      .mobile-bar {
+        display: none;
+        height: 46px;
+        padding: 0 12px;
+        background: var(--sidebar);
+        border-bottom: 1px solid var(--border);
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+      .mobile-tabs {
+        display: flex;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        padding: 2px;
+      }
+      .mobile-tab {
+        padding: 4px 12px;
+        border-radius: 5px;
+        font-size: 12px;
+        color: var(--text-2);
+        transition:
+          background 0.12s,
+          color 0.12s;
+      }
+      .mobile-tab.active {
+        background: var(--surface-2);
+        color: var(--text);
+      }
+
+      .icon-btn {
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        display: grid;
+        place-items: center;
+        color: var(--text-2);
+        border: 1px solid transparent;
+        transition:
+          background 0.12s,
+          color 0.12s,
+          border-color 0.12s;
+      }
+      .icon-btn:hover {
+        background: var(--hover);
+        color: var(--text);
+        border-color: var(--border);
+      }
+
+      .search-box {
+        padding: 0 6px;
+        gap: 4px;
+        display: flex;
+        align-items: center;
+        border: 1px solid transparent;
+      }
+      .search-box:focus-within {
+        border-color: var(--blue-border);
+      }
+      .search-box svg {
+        color: var(--text-3);
+      }
+      .search-box input {
+        flex: 1;
+        min-width: 0;
+        font-size: 12.5px;
+        color: var(--text);
+      }
+      .search-box input::placeholder {
+        color: var(--text-3);
+      }
+      .search-clear {
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        display: grid;
+        place-items: center;
+        color: var(--text-3);
+      }
+      .search-clear:hover {
+        background: var(--surface-2);
+        color: var(--text);
+      }
+
+      .spin {
+        color: var(--blue);
+        animation: spin 1.4s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .row-title {
+        flex: 1;
+        min-width: 0;
+        text-overflow: ellipsis;
+        overflow: hidden;
+        white-space: nowrap;
+        text-align: left;
+        line-height: inherit;
+      }
+      .row.flash {
+        animation: rowPulse 0.85s ease-out;
+      }
+      @keyframes rowPulse {
+        from {
+          box-shadow: inset 0 0 0 1px var(--blue);
+        }
+        to {
+          box-shadow: inset 0 0 0 1px transparent;
+        }
+      }
+      .pin-mark {
+        display: flex;
+      }
+      .sb-controls {
+        display: flex;
+        flex-direction: column;
+        flex-shrink: 0;
+        gap: 7px;
+      }
+      .sb-head {
+        display: flex;
+        align-items: center;
+        flex-shrink: 0;
+      }
+      .sb-brand {
+        display: flex;
+        align-items: center;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .sidebar {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        user-select: none;
+      }
+      .sb-list {
+        flex: 1;
+        overflow: auto;
+      }
+      .group-head {
+        display: flex;
+        align-items: center;
+      }
+      .empty-list {
+        padding: 36px 16px;
+        text-align: center;
+        color: var(--text-3);
+        font-size: 12px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .sb-mobile-dock {
+        display: none;
+        border-top: 1px solid var(--border);
+        background: var(--surface);
+        padding: 9px 12px;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-shrink: 0;
+      }
+      .dock-info {
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .dock-title {
+        font-size: 12.5px;
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      /* Right Stage */
+      .stage {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg);
+        height: 100%;
+      }
+      .stage-head {
+        height: 48px;
+        padding: 0 20px;
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-shrink: 0;
+      }
+      .stage-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
+      }
+      .stage-title {
+        font-size: 13.5px;
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 99px;
+        font-size: 11px;
+        font-weight: 500;
+        border: 1px solid var(--border);
+        color: var(--text-2);
+        background: var(--surface);
+        flex-shrink: 0;
+      }
+      .pill.approval {
+        color: var(--amber);
+        background: var(--amber-bg);
+        border-color: var(--amber-border);
+      }
+      .pill.running {
+        color: var(--blue);
+        background: var(--blue-bg);
+        border-color: var(--blue-border);
+      }
+      .pill.pinned {
+        color: var(--blue);
+        background: var(--blue-bg);
+        border-color: var(--blue-border);
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 30px;
+        padding: 0 11px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-2);
+        background: var(--surface);
+        border: 1px solid var(--border);
+        transition:
+          background 0.12s,
+          color 0.12s,
+          border-color 0.12s;
+        white-space: nowrap;
+      }
+      .btn:hover:not(:disabled) {
+        background: var(--surface-2);
+        color: var(--text);
+        border-color: var(--border-strong);
+      }
+      .btn.primary {
+        background: #2761af;
+        border-color: #4077ba;
+        color: #fff;
+      }
+      .btn.primary:hover:not(:disabled) {
+        background: var(--blue-hover);
+        border-color: var(--blue-hover);
+      }
+      .btn.active-blue {
+        background: var(--blue-bg);
+        border-color: var(--blue-border);
+        color: var(--blue);
+      }
+      .btn.active-amber {
+        background: var(--amber-bg);
+        border-color: var(--amber-border);
+        color: var(--amber);
+      }
+
+      .stage-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 20px;
+      }
+      .stage-inner {
+        max-width: 720px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .panel {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .panel-head {
+        padding: 11px 14px;
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .panel-label {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text);
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .panel-hint {
+        font-size: 11.5px;
+        color: var(--text-3);
+      }
+      .panel-body {
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .sim-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .sim-name {
+        font-size: 12px;
+        color: var(--text-2);
+        min-width: 72px;
+      }
+      .seg-group {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .metrics {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        border-top: 1px solid var(--border);
+        background: rgba(14, 16, 20, 0.45);
+      }
+      .metric {
+        padding: 10px 14px;
+        border-right: 1px solid var(--border);
+      }
+      .metric:last-child {
+        border-right: none;
+      }
+      .metric-k {
+        font-size: 11px;
+        color: var(--text-3);
+        margin-bottom: 3px;
+      }
+      .metric-v {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--text);
+        display: flex;
+        align-items: center;
+        gap: 5px;
+      }
+      .metric-v.blue {
+        color: var(--blue);
+      }
+      .metric-v.amber {
+        color: var(--amber);
+      }
+
+      /* Chat Preview */
+      .chat-feed {
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .msg {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .msg-meta {
+        font-size: 11px;
+        color: var(--text-3);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .msg-box {
+        padding: 10px 12px;
+        border-radius: 8px;
+        font-size: 12.8px;
+        color: var(--text-2);
+        background: var(--bg);
+        border: 1px solid var(--border);
+      }
+      .msg.user .msg-box {
+        background: var(--surface-2);
+        color: var(--text);
+      }
+      .action-banner {
+        padding: 10px 12px;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        border: 1px solid var(--border);
+        background: var(--bg);
+      }
+      .action-banner.approval {
+        background: var(--amber-bg);
+        border-color: var(--amber-border);
+      }
+      .action-banner.running {
+        background: var(--blue-bg);
+        border-color: var(--blue-border);
+      }
+      .banner-text {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12.5px;
+        color: var(--text);
+      }
+      .banner-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .stage-foot {
+        padding: 10px 20px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        font-size: 11.5px;
+        color: var(--text-3);
+        flex-shrink: 0;
+      }
+      .priority-chain {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .chain-item {
+        padding: 2px 7px;
+        border-radius: 4px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        color: var(--text-2);
+      }
+      .chain-item.c-approval {
+        color: var(--amber);
+        border-color: var(--amber-border);
+      }
+      .chain-item.c-pinned {
+        color: var(--blue);
+        border-color: var(--blue-border);
+      }
+
+      /* Context Menu */
+      .ctx-menu {
+        position: fixed;
+        z-index: 100;
+        min-width: 196px;
+        padding: 5px;
+        background: #1a1e27;
+        border: 1px solid var(--border-strong);
+        border-radius: 9px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+        display: none;
+      }
+      .ctx-menu.open {
+        display: block;
+      }
+      .ctx-item {
+        width: 100%;
+        height: 31px;
+        padding: 0 9px;
+        border-radius: 6px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 12.5px;
+        color: var(--text);
+        text-align: left;
+        transition: background 0.1s;
+      }
+      .ctx-item:hover:not(:disabled) {
+        background: var(--blue-bg);
+        color: var(--text);
+      }
+      .ctx-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .ctx-sub {
+        font-size: 11px;
+        color: var(--text-3);
+      }
+      .ctx-sep {
+        height: 1px;
+        background: var(--border);
+        margin: 4px 6px;
+      }
+
+      /* Toast */
+      .toast {
+        position: fixed;
+        right: 20px;
+        bottom: 58px;
+        z-index: 120;
+        background: #1c212c;
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        padding: 8px 10px 8px 12px;
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 12.5px;
+        color: var(--text);
+        opacity: 0;
+        transform: translateY(8px);
+        pointer-events: none;
+        transition:
+          opacity 0.16s,
+          transform 0.16s;
+      }
+      .toast.show {
+        opacity: 1;
+        transform: translateY(0);
+        pointer-events: none;
+      }
+      .toast-undo {
+        pointer-events: auto;
+        white-space: nowrap;
+        padding: 3px 9px;
+        border-radius: 5px;
+        background: var(--blue-bg);
+        border: 1px solid var(--blue-border);
+        color: var(--blue);
+        font-size: 12px;
+        font-weight: 500;
+      }
+      .toast-undo:hover {
+        background: #305faa;
+        color: #fff;
+      }
+
+      /* Narrow Screens */
+      @media (max-width: 780px) {
+        .app {
+          flex-direction: column;
+        }
+        .mobile-bar {
+          display: flex;
+        }
+        .sidebar,
+        .stage {
+          width: 100%;
+          min-width: 0;
+          height: calc(100dvh - 46px);
+          border-right: none;
+        }
+        .app[data-view='list'] .stage {
+          display: none;
+        }
+        .app[data-view='stage'] .sidebar {
+          display: none;
+        }
+        .sb-mobile-dock {
+          display: flex;
+        }
+        .stage-head {
+          padding: 0 14px;
+        }
+        .stage-body {
+          padding: 14px;
+        }
+        .stage-foot {
+          padding: 10px 14px;
+        }
+        .metrics {
+          grid-template-columns: 1fr;
+        }
+        .metric {
+          border-right: none;
+          border-bottom: 1px solid var(--border);
+        }
+        .metric:last-child {
+          border-bottom: none;
+        }
+        .toast {
+          left: 12px;
+          right: 12px;
+          bottom: 60px;
+          justify-content: space-between;
+        }
+      }
+      [hidden] {
+        display: none !important;
+      }
+      button:focus-visible,
+      .row:focus-visible,
+      select:focus-visible {
+        outline: 1px solid var(--blue);
+        outline-offset: -1px;
+      }
+      .sidebar {
+        width: var(--size, 273px);
+        min-width: 160px;
+        container-type: size;
+        color: #cdcdcd;
+        background: #1c1c1e;
+        border-color: #323235;
+        flex-shrink: 0;
+      }
+      .sb-head {
+        height: 41px;
+        padding: 0 9px;
+        border: 0;
+        justify-content: flex-start;
+      }
+      .sb-brand {
+        color: #ddd;
+        gap: 5px;
+        flex: 1;
+        text-align: left;
+        white-space: nowrap;
+      }
+      .sb-count {
+        color: #aaa;
+        background: none;
+        padding: 0;
+      }
+      .sb-controls {
+        padding: 0 11px 7px;
+        border: 0;
+      }
+      .search-box {
+        order: 1;
+        height: 26px;
+        border-radius: 4px;
+        background: #303033;
+      }
+      .filter-bar {
+        border-radius: 8px;
+        display: flex;
+        background: #19191a;
+        border: 0;
+        padding: 3px;
+        gap: 3px;
+      }
+      .filter-btn {
+        height: 25px;
+        border-radius: 5px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: 1 0 auto;
+        font-size: 12px;
+        color: #aaa;
+        gap: 6px;
+      }
+      .filter-btn:last-child {
+        flex: 0 0 auto;
+        min-width: 45px;
+      }
+      .filter-btn.active {
+        background: #353537;
+        color: #fff;
+      }
+      .filter-num {
+        font-family: inherit;
+        font-size: 11px;
+        color: #aaa;
+      }
+      .filter-btn[data-filter='attention'] .filter-num {
+        color: #78b3ff;
+      }
+      .sb-list {
+        padding: 0 7px 8px;
+        scrollbar-width: thin;
+      }
+      .group {
+        margin-bottom: 9px;
+      }
+      .group-head {
+        height: 25px;
+        padding: 0 8px;
+        gap: 7px;
+        margin-bottom: 2px;
+      }
+      .group-head::after {
+        content: '';
+        height: 1px;
+        flex: 1;
+        background: #303032;
+      }
+      .group-label,
+      .group-num {
+        color: #a7a7aa;
+        font: 400 11px var(--font);
+      }
+      .group-head.is-pinned .group-label,
+      .pin-mark {
+        color: #91bcf7;
+      }
+      .row {
+        display: flex;
+        cursor: pointer;
+        border-radius: 7px;
+        height: 32px;
+        align-items: center;
+        padding: 0 0 0 8px;
+        gap: 5px;
+        margin-bottom: 1px;
+        border: none;
+      }
+      .row:hover,
+      .row.menu-open {
+        background: #29292b;
+      }
+      .row.selected {
+        background: #35353a;
+        color: #fff;
+      }
+      .row:has(.spin, .dot-approval) {
+        color: #eee;
+      }
+      .row-title {
+        color: inherit;
+        font-size: 13px;
+        font-weight: 400;
+      }
+      .row.selected .row-title {
+        font-weight: 550;
+      }
+      .more-btn {
+        flex: none;
+        display: grid;
+        place-items: center;
+        width: 50px;
+        height: 28px;
+        border-radius: 5px;
+        color: #aaa;
+        font-size: 11px;
+      }
+      .more-btn:is(:hover, :focus-visible),
+      .row.menu-open .more-btn {
+        background: #ffffff0c;
+        color: #fff;
+      }
+      .more-btn .dots,
+      .more-btn:is(:hover, :focus-visible) .indicator,
+      .row.menu-open .more-btn .indicator {
+        display: none;
+      }
+      .more-btn:is(:hover, :focus-visible) .dots,
+      .row.menu-open .more-btn .dots {
+        display: block;
+      }
+      .indicator {
+        display: grid;
+        place-items: center;
+      }
+      .dot-approval,
+      .dot-done {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--amber);
+      }
+      .dot-done {
+        background: var(--blue);
+      }
+      .ctx-menu {
+        background: #252527;
+        border-color: #414143;
+        border-radius: 6px;
+        padding: 4px;
+        color: #ddd;
+        min-width: 210px;
+      }
+      .ctx-item {
+        min-height: 26px;
+        height: auto;
+        padding: 6px 8px;
+        border-radius: 4px;
+        font-size: 12px;
+      }
+      .ctx-item:hover:not(:disabled),
+      .ctx-item:focus-visible {
+        background: #2865b3;
+        color: white;
+      }
+      .ctx-item:disabled {
+        opacity: 0.58;
+      }
+      .ctx-sub {
+        font-size: 11px;
+        color: inherit;
+        max-width: 106px;
+      }
+      .ctx-sep {
+        background: #363639;
+      }
+      @container (max-width:239px) {
+        .sb-controls {
+          padding-inline: 6px;
+        }
+        .filter-btn:last-child .filter-num {
+          display: none;
+        }
+        .filter-btn:last-child {
+          min-width: 29px;
+        }
+        .filter-btn {
+          font-size: 11px;
+          gap: 3px;
+        }
+        .sb-head {
+          padding-inline: 4px;
+        }
+        .sb-brand {
+          gap: 2px;
+          font-size: 12px;
+        }
+        .sb-count {
+          display: none;
+        }
+        .sb-list {
+          padding-inline: 3px;
+        }
+        .row {
+          padding-left: 4px;
+          gap: 3px;
+        }
+        .row-title {
+          font-size: 12px;
+        }
+        .sb-head .icon-btn {
+          width: 22px;
+        }
+        .more-btn {
+          width: 42px;
+        }
+      }
+      @container (max-height:260px) {
+        .group-head {
+          display: none;
+        }
+        .group {
+          margin: 0;
+        }
+        .row {
+          height: 28px;
+        }
+        .sb-head {
+          height: 30px;
+        }
+        .sb-controls {
+          padding-bottom: 3px;
+        }
+      }
+      @media (max-width: 780px) {
+        .sidebar {
+          width: 100%;
+        }
+        .desktop-only {
+          display: none;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        .spin,
+        .row.flash {
+          animation: none;
+          transition: none;
+        }
+      }
+
+      .stage-head {
+        height: 52px;
+      }
+      .toast {
+        max-width: min(420px, 90vw);
+      }
+      .toast > span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ctx-menu {
+        max-height: calc(100dvh - 16px);
+        overflow-y: auto;
+      }
+      .stage-inner {
+        max-width: 680px;
+        gap: 18px;
+      }
+      .stage-body {
+        padding: clamp(18px, 4vw, 54px);
+      }
+      .intro {
+        display: flex;
+        align-items: center;
+        gap: 15px;
+        padding-bottom: 8px;
+      }
+      .emblem {
+        width: 48px;
+        height: 48px;
+        border: 1px solid var(--blue-border);
+        border-radius: 14px;
+        background: var(--blue-bg);
+        display: grid;
+        place-items: center;
+        color: var(--blue);
+        flex: none;
+      }
+      h1 {
+        font-size: 21px;
+        letter-spacing: 0.02em;
+        font-weight: 600;
+      }
+      .intro p {
+        margin-top: 4px;
+        color: var(--text-2);
+        font-size: 13px;
+        line-height: 1.65;
+      }
+      .panel-head,
+      .panel-body,
+      .chat-feed {
+        padding: 16px 19px;
+      }
+      .panel-label {
+        font-size: 13px;
+      }
+      .panel-body {
+        gap: 16px;
+      }
+      .panel-hint {
+        color: var(--text-2);
+      }
+      .metric {
+        padding: 13px 19px;
+      }
+      .metric-k,
+      .msg-meta {
+        color: var(--text-2);
+      }
+      .metric-v {
+        font-size: 13px;
+      }
+      .sim-name,
+      .btn {
+        font-size: 13px;
+      }
+      .btn {
+        height: 32px;
+      }
+      .stage-foot {
+        color: var(--text-2);
+      }
+      .controls {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .controls select {
+        color: var(--text);
+        font: inherit;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        padding: 5px;
+        border-radius: 5px;
+      }
+      .app[data-mode='compact'] .sidebar {
+        height: 246px;
+        border-bottom: 1px solid var(--border-strong);
+      }
+      .app[data-mode='compact'] {
+        background: #151519;
+      }
+      .sb-brand[aria-expanded='false'] svg {
+        transform: rotate(-90deg);
+      }
+      .sidebar.collapsed :is(.sb-controls, .sb-list) {
+        display: none;
+      }
+      .rename {
+        min-width: 0;
+        width: 100%;
+        box-shadow: 0 0 0 1px var(--blue);
+        background: #222;
+        padding: 4px;
+      }
+      @media (max-width: 780px) {
+        .app[data-mode='compact'] .sidebar {
+          height: calc(100dvh - 46px);
+        }
+        .stage-head #resetBtn {
+          display: none;
+        }
+        .stage-body {
+          padding: 14px;
+        }
+        .panel-head,
+        .panel-body,
+        .chat-feed {
+          padding: 12px;
+        }
+        .intro {
+          display: none;
+        }
+        .metrics {
+          grid-template-columns: 1fr 1fr;
+        }
+        .metric:last-child {
+          display: none;
+        }
+        .metric {
+          padding: 10px;
+        }
+        .stage-foot {
+          padding: 8px 12px;
+        }
+        .stage-foot > span {
+          display: none;
+        }
+        .more-btn {
+          width: 60px;
+          grid-template-columns: 1fr 22px;
+        }
+        .more-btn .dots {
+          display: block;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app" id="app" data-view="list">
+      <header class="mobile-bar">
+        <div class="mobile-tabs">
+          <button class="mobile-tab active" id="mTabList">会话侧栏</button>
+          <button class="mobile-tab" id="mTabStage">状态演示</button>
+        </div>
+        <button class="btn" id="mResetBtn"></button>
+      </header>
+
+      <aside class="sidebar" aria-label="会话侧栏">
+        <div class="sb-head">
+          <button class="sb-brand" id="collapse" aria-expanded="true">
+            <span id="brandIcon"></span>项目会话 <span class="sb-count" id="totalCount"></span>
+          </button>
+          <button
+            class="icon-btn"
+            id="searchToggle"
+            title="搜索项目会话"
+            aria-label="搜索项目会话"
+          ></button>
+          <button
+            class="icon-btn"
+            id="newChatBtn"
+            title="新建示例会话"
+            aria-label="新建会话"
+          ></button>
+        </div>
+
+        <div class="sb-controls">
+          <label class="search-box" id="searchBox" hidden>
+            <span id="searchIcon"></span>
+            <input id="searchInput" type="text" placeholder="搜索项目会话" autocomplete="off" />
+            <button class="search-clear" id="searchClear" aria-label="退出搜索"></button>
+          </label>
+          <div class="filter-bar" id="filterBar" role="tablist"></div>
+        </div>
+
+        <div class="sb-list" id="convList" role="listbox" aria-label="会话列表"></div>
+
+        <div class="sb-mobile-dock" id="mobileDock"></div>
+      </aside>
+
+      <main class="stage" aria-label="交互演示区">
+        <header class="stage-head" id="stageHead"></header>
+        <div class="stage-body">
+          <div class="stage-inner">
+            <div class="intro">
+              <span class="emblem" id="heroIcon"></span>
+              <div>
+                <h1>项目会话置顶</h1>
+                <p>
+                  右键会话或点击行尾的
+                  ⋯，选择「置顶会话」。它会排在列表最顶部，待确认和运行状态只改变行尾标记。
+                </p>
+              </div>
+            </div>
+          </div>
+          <div class="stage-inner" id="stageBody" style="margin-top: 14px"></div>
+        </div>
+        <footer class="stage-foot">
+          <div class="priority-chain">
+            <span>分组优先级</span>
+            <span class="chain-item c-pinned">置顶</span>
+            <span>→</span>
+            <span class="chain-item c-approval">待确认</span>
+            <span>→</span>
+            <span class="chain-item">运行中</span>
+            <span>→</span>
+            <span class="chain-item">按日期</span>
+          </div>
+          <div class="controls desktop-only">
+            <label for="mode">侧栏</label
+            ><select id="mode">
+              <option value="273">标准 · 273 px</option>
+              <option value="160">窄栏 · 160 px</option>
+              <option value="compact">紧凑 · 160 × 246</option>
+            </select>
+          </div>
+        </footer>
+      </main>
+    </div>
+
+    <div class="ctx-menu" id="ctxMenu" role="menu"></div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script>
+      ;(() => {
+        const SVG = {
+          edit: '<path d="M2 14l3-.6 9-9-2.4-2.4-9 9zM10 4l2 2"/>',
+          down: '<path d="M3 6l5 5 5-5"/>',
+          logo: '<path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h7A1.5 1.5 0 0 1 13 4.5v5a1.5 1.5 0 0 1-1.5 1.5H7.2L4.5 13v-2H4.5A1.5 1.5 0 0 1 3 9.5z"/>',
+          plus: '<path d="M8 3.2v9.6M3.2 8h9.6"/>',
+          search: '<circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.6 10.6 13.5 13.5"/>',
+          x: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
+          pin: '<path d="M9.6 2.6 13.4 6.4l-1.3 1.3-1.4-.4-2.1 2.1.4 1.6-1.1 1.1-2.2-2.2-2.8 2.8 2.8-2.8-2.2-2.2 1.1-1.1 1.6.4 2.1-2.1-.4-1.4z"/>',
+          unpin:
+            '<path d="M9.6 2.6 13.4 6.4l-1.3 1.3-1.4-.4-2.1 2.1.4 1.6-1.1 1.1-2.2-2.2-2.8 2.8M2.5 2.5l11 11"/>',
+          more: '<circle cx="3.5" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1" fill="currentColor" stroke="none"/>',
+          spin: '<path d="M8 2.5A5.5 5.5 0 1 1 2.8 9.9"/>',
+          alert: '<circle cx="8" cy="8" r="5.5"/><path d="M8 5.2v3.3M8 10.8h.01"/>',
+          archive:
+            '<rect x="2.5" y="3" width="11" height="2.6" rx=".8"/><path d="M3.6 5.6v6.6a1 1 0 0 0 1 1h6.8a1 1 0 0 0 1-1V5.6M6.5 8.6h3"/>',
+          restore: '<path d="M3.5 7.5a4.8 4.8 0 1 1 1.2 3.5"/><path d="M3.2 4.2v3.5h3.5"/>',
+          reset: '<path d="M3.2 6.8A5.2 5.2 0 1 1 4 11.4"/><path d="M2.8 3.5v3.5h3.5"/>',
+          check: '<path d="M3.5 8.4 6.6 11.4 12.6 4.8"/>',
+          sliders:
+            '<path d="M3 4.5h10M3 8h10M3 11.5h10"/><circle cx="6" cy="4.5" r="1.3" fill="var(--surface)"/><circle cx="10.2" cy="8" r="1.3" fill="var(--surface)"/><circle cx="7.4" cy="11.5" r="1.3" fill="var(--surface)"/>',
+          chevRight: '<path d="M6 3.8 10.2 8 6 12.2"/>',
+        }
+
+        function icon(name, size = 14, cls = '') {
+          return `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG[name] || ''}</svg>`
+        }
+
+        function esc(str) {
+          return String(str).replace(
+            /[&<>"']/g,
+            (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m],
+          )
+        }
+
+        const INITIAL_ITEMS = [
+          {
+            id: 'c1',
+            title: '数据库索引迁移方案',
+            snippet: '等待确认在只读副本执行回放脚本',
+            tag: '运维',
+            time: '刚刚',
+            status: 'needs_approval',
+            pinned: true,
+            pinnedAt: 700,
+            archived: false,
+            archivedAt: null,
+            updatedAt: 990,
+            userMsg: '请检查 orders 表复合索引迁移是否存在锁表风险，并准备预演命令。',
+            aiMsg:
+              '已完成锁分析，建议在只读副本先执行 pt-online-schema-change 预演，确认耗时与复制延迟后推进。',
+          },
+          {
+            id: 'c2',
+            title: '账单导出权限核对',
+            snippet: '需确认新增财务只读角色字段范围',
+            tag: '权限',
+            time: '3 分钟前',
+            status: 'needs_approval',
+            pinned: false,
+            pinnedAt: null,
+            archived: false,
+            archivedAt: null,
+            updatedAt: 960,
+            userMsg: '为审计组生成 Q3 账单只读导出权限补丁，屏蔽客户手机号。',
+            aiMsg: '已生成 RBAC 策略差异与脱敏字段映射，应用至生产策略前需你最终确认。',
+          },
+          {
+            id: 'c3',
+            title: '深色模式色阶规范',
+            snippet: '已整理中性灰与低对比度描边变量',
+            tag: '设计',
+            time: '10:46',
+            status: 'idle',
+            pinned: true,
+            pinnedAt: 900,
+            archived: false,
+            archivedAt: null,
+            updatedAt: 910,
+            userMsg: '梳理桌面端深色模式下的三级背景与 1px 描边对比度标准。',
+            aiMsg: '已输出 6 组表面色阶与蓝色交互态 Token，文本对比度均满足 AA 标准。',
+          },
+          {
+            id: 'c4',
+            title: '排查 iOS 冷启动耗时',
+            snippet: '正在比对 4.12 与 4.13 符号化堆栈',
+            tag: '性能',
+            time: '18 分钟前',
+            status: 'running',
+            pinned: true,
+            pinnedAt: 800,
+            archived: false,
+            archivedAt: null,
+            updatedAt: 930,
+            userMsg: '定位 4.13 版本冷启动 P95 上升 180ms 的根因。',
+            aiMsg: '正在拉取线上火焰图并对比动态库加载顺序，预计很快给出耗时 Top 3 模块。',
+          },
+          {
+            id: 'c5',
+            title: '工作区快捷键清单',
+            snippet: 'Cmd+K 与编辑器命令面板已做隔离',
+            tag: '交互',
+            time: '昨天',
+            status: 'idle',
+            pinned: true,
+            pinnedAt: 500,
+            archived: false,
+            archivedAt: null,
+            updatedAt: 640,
+            userMsg: '盘点 macOS 与 Windows 下侧栏切换和全局搜索的快捷键冲突。',
+            aiMsg: '已将侧栏折叠调整为 Cmd+\\，保留 Cmd+K 为全局跳转并补充焦点作用域规则。',
+          },
+          {
+            id: 'c6',
+            title: '检查一下最近几天的对话，整理待办',
+            snippet: '正在汇总讨论过的待办事项',
+            tag: '工程',
+            time: '25 分钟前',
+            status: 'running',
+            pinned: false,
+            pinnedAt: null,
+            archived: false,
+            archivedAt: null,
+            updatedAt: 920,
+            userMsg: '检查一下最近几天的对话，按优先级列出还没做完的事。',
+            aiMsg: '已整理出 6 条待办，正在核对哪些已经完成。',
+          },
+          {
+            id: 'c7',
+            title: '客服工单自动分类提示词迭代',
+            snippet: '退款与发票意图准确率提升至 94%',
+            tag: '模型',
+            time: '10:00',
+            status: 'idle',
+            pinned: false,
+            pinnedAt: null,
+            archived: false,
+            archivedAt: null,
+            updatedAt: 850,
+            userMsg: '优化边界工单的分类提示词，减少账单与退款两类的混淆。',
+            aiMsg: '新增 8 组负样本约束后，400 条回归集上宏平均 F1 提升 4.6 个百分点。',
+          },
+          {
+            id: 'c8',
+            title: '桌面端离线缓存清理策略',
+            snippet: '超过 30 天未访问附件自动回收',
+            tag: '客户端',
+            time: '昨天',
+            status: 'idle',
+            pinned: false,
+            pinnedAt: null,
+            archived: false,
+            archivedAt: null,
+            updatedAt: 720,
+            userMsg: '设计本地 SQLite 缩略图与大附件的 LRU 清理阈值。',
+            aiMsg: '建议默认上限 2GB，应用空闲时按最近访问时间分批回收并保留元数据索引。',
+          },
+          {
+            id: 'c9',
+            title: '年度安全审计日志留存规范',
+            snippet: '已完成脱敏字段清单与导出格式核对',
+            tag: '合规',
+            time: '12/18',
+            status: 'idle',
+            pinned: false,
+            pinnedAt: null,
+            archived: false,
+            archivedAt: null,
+            updatedAt: 580,
+            userMsg: '整理面向外部审计方的操作日志字段规范与压缩归档周期。',
+            aiMsg: '已按 180 天热存 + 3 年冷备形成字段表，并校验了时间戳统一为 UTC ISO-8601。',
+          },
+          {
+            id: 'c10',
+            title: '旧版消息搜索索引下线核对',
+            snippet: '已完成历史分片归档与只读切换',
+            tag: '检索',
+            time: '12/17',
+            status: 'idle',
+            pinned: false,
+            pinnedAt: null,
+            archived: true,
+            archivedAt: 880,
+            updatedAt: 520,
+            userMsg: '确认旧版搜索集群流量归零，并保留只读快照以备回溯。',
+            aiMsg: '最近 72 小时无读写命中，快照已归档至对象存储，可安全停用实例。',
+          },
+        ]
+
+        const GROUP_META = {
+          needs_approval: { label: '待确认', cls: 'is-approval', icon: 'alert' },
+          pinned: { label: '置顶', cls: 'is-pinned', icon: 'pin' },
+          running: { label: '运行中', cls: 'is-running', icon: 'spin' },
+          recent: { label: '今天' },
+          yesterday: { label: '昨天' },
+          older: { label: '过去 7 天' },
+          archived: { label: '已归档', cls: '', icon: 'archive' },
+        }
+
+        const STATUS_TEXT = {
+          needs_approval: '待确认',
+          running: '运行中',
+          done: '新完成',
+          idle: '空闲',
+        }
+
+        // 两个示例项目故意使用相同的会话 ID，便于检查置顶隔离。
+        const EXAMPLES = {
+          app: INITIAL_ITEMS,
+          web: [
+            '首页首屏文案',
+            '更新产品介绍页',
+            '导航栏移动端适配',
+            '站点地图检查',
+            '设计师访谈提纲',
+          ].map((title, i) => ({
+            ...INITIAL_ITEMS[i],
+            title,
+            snippet: title,
+            tag: '官网',
+            pinned: i === 2,
+            pinnedAt: i === 2 ? 800 : null,
+            status: i === 3 ? 'running' : 'idle',
+            userMsg: '请整理「' + title + '」的修改清单。',
+            aiMsg: '已整理初稿，可以逐条检查和调整。',
+          })),
+        }
+        const memory = new Map()
+        let project = 'app'
+        function key() {
+          return 'demo:session-pinning:v1:' + project
+        }
+        function saveDemo() {
+          const data = JSON.stringify({
+            items: state.items,
+            selectedId: state.selectedId,
+            seq,
+            newIndex,
+          })
+          memory.set(key(), data)
+          try {
+            localStorage.setItem(key(), data)
+          } catch {}
+        }
+        let state = {}
+        let seq = 1000
+        let newIndex = 1
+        let menuTargetId = null
+        let toastTimer = null
+        let flashTimer = null
+
+        const $ = (id) => document.getElementById(id)
+        const elApp = $('app')
+        const elList = $('convList')
+        const elFilterBar = $('filterBar')
+        const elSearch = $('searchInput')
+        const elSearchClear = $('searchClear')
+        const elStageHead = $('stageHead')
+        const elStageBody = $('stageBody')
+        const elCtxMenu = $('ctxMenu')
+        const elToast = $('toast')
+        const elMobileDock = $('mobileDock')
+
+        function nextSeq() {
+          seq += 1
+          return seq
+        }
+
+        function resetDemo(silent = false) {
+          $('searchBox').hidden = true
+          if (sidebar.classList.contains('collapsed')) $('collapse').click()
+          elList.scrollTop = 0
+          seq = 1000
+          newIndex = 1
+          state = {
+            items: EXAMPLES[project].map((item) => ({ ...item })),
+            selectedId: 'c4',
+            filter: 'all',
+            query: '',
+            flashId: null,
+            mobileView: 'list',
+          }
+          if (silent) {
+            try {
+              const saved = JSON.parse(memory.get(key()) || localStorage.getItem(key()))
+              if (
+                saved &&
+                saved.items?.length &&
+                saved.items.every(
+                  (c) => /^c\d+$|^new_\d+$/.test(c.id) && Object.hasOwn(STATUS_TEXT, c.status),
+                )
+              ) {
+                state.items = saved.items
+                state.selectedId = saved.selectedId
+                seq = saved.seq
+                newIndex = saved.newIndex
+              }
+            } catch {}
+          }
+          hideToast()
+          elSearch.value = ''
+          closeMenu()
+          syncMobileView()
+          render()
+          if (!silent) showToast('已重置当前示例项目')
+        }
+
+        function getItem(id) {
+          return state.items.find((c) => c.id === id)
+        }
+
+        function getGroupKey(item) {
+          if (item.archived) return 'archived'
+          if (item.pinned) return 'pinned'
+          if (item.status === 'needs_approval') return 'needs_approval'
+          if (item.status === 'running') return 'running'
+          return item.time === '昨天' ? 'yesterday' : item.time.includes('/') ? 'older' : 'recent'
+        }
+
+        function getPinnedRank(item) {
+          if (!item.pinned) return null
+          const pinnedList = state.items
+            .filter((c) => !c.archived && c.pinned)
+            .sort((a, b) => (b.pinnedAt || 0) - (a.pinnedAt || 0))
+          const idx = pinnedList.findIndex((c) => c.id === item.id)
+          return idx >= 0 ? idx + 1 : null
+        }
+
+        function getFilteredItems() {
+          const q = state.query.trim().toLowerCase()
+          return state.items.filter((c) => {
+            if (state.filter === 'archived') {
+              if (!c.archived) return false
+            } else {
+              if (c.archived) return false
+              if (state.filter === 'attention' && c.status === 'idle') return false
+            }
+            if (!q) return true
+            return (c.title + ' ' + c.snippet + ' ' + c.tag).toLowerCase().includes(q)
+          })
+        }
+
+        function buildGroups(items) {
+          const order =
+            state.filter === 'archived'
+              ? ['archived']
+              : ['pinned', 'needs_approval', 'running', 'recent', 'yesterday', 'older']
+          const map = {}
+          order.forEach((k) => (map[k] = []))
+          items.forEach((item) => {
+            const k = getGroupKey(item)
+            if (map[k]) map[k].push(item)
+          })
+
+          const sortBy = (key, arr) => {
+            if (key === 'pinned') return arr.sort((a, b) => (b.pinnedAt || 0) - (a.pinnedAt || 0))
+            if (key === 'archived')
+              return arr.sort((a, b) => (b.archivedAt || 0) - (a.archivedAt || 0))
+            return arr.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+          }
+
+          return order
+            .map((key) => ({ key, items: sortBy(key, map[key]) }))
+            .filter((g) => g.items.length > 0)
+        }
+
+        function triggerFlash(id) {
+          state.flashId = id
+          clearTimeout(flashTimer)
+          flashTimer = setTimeout(() => {
+            state.flashId = null
+            const node = elList.querySelector(`[data-id="${id}"]`)
+            if (node) node.classList.remove('flash')
+          }, 900)
+        }
+
+        function scrollToRow(id) {
+          requestAnimationFrame(() => {
+            const node = elList.querySelector(`[data-id="${id}"]`)
+            if (node) node.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+          })
+        }
+
+        function togglePin(id) {
+          const c = getItem(id)
+          if (!c || c.archived) return
+          if (c.pinned) {
+            c.pinned = false
+            c.pinnedAt = null
+            showToast(`已取消置顶「${c.title}」`)
+          } else {
+            c.pinned = true
+            c.pinnedAt = nextSeq()
+            showToast(`已置顶「${c.title}」`)
+          }
+          triggerFlash(id)
+          render()
+          if (c.pinned) elList.scrollTop = 0
+          else scrollToRow(id)
+        }
+
+        function setStatus(id, newStatus) {
+          const c = getItem(id)
+          if (!c || c.status === newStatus) return
+          if (c.archived) {
+            showToast('请先恢复会话再变更状态')
+            return
+          }
+          c.status = newStatus
+          c.updatedAt = nextSeq()
+          c.time = '刚刚'
+          triggerFlash(id)
+          render()
+          scrollToRow(id)
+        }
+
+        function archiveItem(id) {
+          const c = getItem(id)
+          if (!c || c.archived) return
+          if (busy(c)) {
+            showToast('请先结束本轮任务')
+            return
+          }
+          const originalPin = c.pinnedAt
+          c.pinned = false
+          c.pinnedAt = null
+          c.archived = true
+          c.archivedAt = nextSeq()
+          render()
+          showToast(`已归档「${c.title}」`, {
+            label: '撤销',
+            onClick: () => unarchiveItem(id, true, originalPin),
+          })
+        }
+
+        function unarchiveItem(id, fromUndo = false, originalPin = null) {
+          const c = getItem(id)
+          if (!c || !c.archived) return
+          c.pinnedAt = originalPin
+          c.pinned = originalPin != null
+          c.archived = false
+          c.archivedAt = null
+          if (!fromUndo || !getFilteredItems().includes(c)) {
+            state.filter = 'all'
+            state.query = elSearch.value = ''
+          }
+          state.selectedId = id
+          triggerFlash(id)
+          render()
+          scrollToRow(id)
+          const pinNote = c.pinned ? '，已保留原置顶顺位' : ''
+          showToast(`${fromUndo ? '已撤销归档' : '已恢复'}「${c.title}」${pinNote}`)
+        }
+
+        function createNewChat() {
+          if (sidebar.classList.contains('collapsed')) $('collapse').click()
+          const id = 'new_' + nextSeq()
+          const title = `新建工作会话 #${newIndex++}`
+          const item = {
+            id,
+            title,
+            snippet: '空白会话，可在右侧模拟状态或右键置顶',
+            tag: '通用',
+            time: '刚刚',
+            status: 'idle',
+            pinned: false,
+            pinnedAt: null,
+            archived: false,
+            archivedAt: null,
+            updatedAt: nextSeq(),
+            userMsg: '开始一个新的桌面端任务协作会话。',
+            aiMsg: '已就绪。你可以直接右键置顶该会话，或在上方控制区切换任务运行与待确认状态。',
+          }
+          state.items.unshift(item)
+          if (state.filter !== 'all') state.filter = 'all'
+          state.query = ''
+          elSearch.value = ''
+          state.selectedId = id
+          triggerFlash(id)
+          render()
+          scrollToRow(id)
+        }
+
+        function showToast(message, action = null) {
+          clearTimeout(toastTimer)
+          elToast.innerHTML = `<span>${esc(message)}</span>${action ? `<button class="toast-undo" id="toastAction">${esc(action.label)}</button>` : ''}`
+          if (action) {
+            $('toastAction').addEventListener('click', () => {
+              hideToast()
+              action.onClick()
+            })
+          }
+          elToast.classList.add('show')
+          toastTimer = setTimeout(hideToast, action ? 5200 : 2600)
+        }
+
+        function hideToast() {
+          clearTimeout(toastTimer)
+          elToast.classList.remove('show')
+          elToast.replaceChildren()
+        }
+
+        function busy(c) {
+          return ['running', 'needs_approval'].includes(c.status)
+        }
+        function openChat(id) {
+          const c = getItem(id)
+          if (c.archived) return unarchiveItem(id)
+          if (c.status === 'done') c.status = 'idle'
+          state.selectedId = id
+          render()
+          elList.querySelector('[data-id="' + id + '"]')?.focus({ preventScroll: true })
+        }
+        function rename(id) {
+          const c = getItem(id)
+          const row = elList.querySelector('[data-id="' + id + '"]')
+          const input = document.createElement('input')
+          input.value = c.title
+          input.className = 'rename'
+          input.setAttribute('aria-label', '重命名会话')
+          row.replaceChildren(input)
+          input.select()
+          input.onclick = (e) => e.stopPropagation()
+          input.onkeydown = (e) => {
+            e.stopPropagation()
+            if (e.isComposing) return
+            if (e.key === 'Escape') input.value = c.title
+            if (['Escape', 'Enter'].includes(e.key)) input.blur()
+          }
+          input.onblur = () => {
+            c.title = input.value.trim() || c.title
+            render()
+          }
+        }
+        function openMenu(id, x, y) {
+          const c = getItem(id)
+          if (!c) return
+          menuTargetId = id
+          const isRunning = busy(c)
+
+          if (c.archived) {
+            elCtxMenu.innerHTML = `
+        <button class="ctx-item" data-act="unarchive" role="menuitem">
+          <span class="ctx-left">${icon('restore', 14)}<span>恢复会话</span></span>
+
+        </button>
+      `
+          } else {
+            elCtxMenu.innerHTML = `
+        <button class="ctx-item" data-act="open" role="menuitem"><span class="ctx-left">${icon('chevRight')}打开会话</span></button>
+        <button class="ctx-item" data-act="pin" role="menuitem">
+          <span class="ctx-left">${icon(c.pinned ? 'unpin' : 'pin', 14)}<span>${c.pinned ? '取消置顶' : '置顶会话'}</span></span>
+        </button>
+        <div class="ctx-sep"></div>
+        <button class="ctx-item" data-act="rename" role="menuitem"><span class="ctx-left">${icon('edit')}重命名</span><span class="ctx-sub">F2</span></button>
+        <div class="ctx-sep"></div>
+        <button class="ctx-item" data-act="archive" role="menuitem" ${isRunning ? 'disabled' : ''}>
+          <span class="ctx-left">${icon('archive', 14)}<span>归档会话</span></span>
+          ${isRunning ? '<span class="ctx-sub">请先结束本轮任务</span>' : ''}
+        </button>
+        ${isRunning ? `<div class="ctx-sep"></div><button class="ctx-item" data-act="stop" role="menuitem" style="color:#ff947b"><span class="ctx-left">${icon('x')}停止运行</span></button>` : ''}
+      `
+          }
+
+          elCtxMenu.classList.add('open')
+          const mw = elCtxMenu.offsetWidth
+          const mh = elCtxMenu.offsetHeight
+          const left = Math.min(Math.max(8, x), window.innerWidth - mw - 8)
+          const top = Math.min(Math.max(8, y), window.innerHeight - mh - 8)
+          elCtxMenu.style.left = left + 'px'
+          elCtxMenu.style.top = top + 'px'
+
+          elList.querySelectorAll('.row.menu-open').forEach((r) => r.classList.remove('menu-open'))
+          const row = elList.querySelector(`[data-id="${id}"]`)
+          if (row) row.classList.add('menu-open')
+          elCtxMenu.querySelector('button').focus({ preventScroll: true })
+        }
+
+        function closeMenu() {
+          if (!menuTargetId) return
+          menuTargetId = null
+          elCtxMenu.classList.remove('open')
+          elList.querySelectorAll('.row.menu-open').forEach((r) => r.classList.remove('menu-open'))
+        }
+
+        function syncMobileView() {
+          elApp.dataset.view = state.mobileView
+          $('mTabList').classList.toggle('active', state.mobileView === 'list')
+          $('mTabStage').classList.toggle('active', state.mobileView === 'stage')
+        }
+
+        function renderFilters() {
+          const activeItems = state.items.filter((c) => !c.archived)
+          const counts = {
+            all: activeItems.length,
+            attention: activeItems.filter((c) => c.status !== 'idle').length,
+            archived: state.items.filter((c) => c.archived).length,
+          }
+          $('totalCount').textContent = counts.all
+
+          const tabs = [
+            { key: 'all', label: '全部' },
+            { key: 'attention', label: '待关注' },
+            { key: 'archived', label: '归档' },
+          ]
+          elFilterBar.innerHTML = tabs
+            .map(
+              (t) => `
+      <button class="filter-btn ${state.filter === t.key ? 'active' : ''}" data-filter="${t.key}" role="tab" aria-selected="${state.filter === t.key}">
+        <span>${t.label}</span>${t.key === 'all' ? '' : `<span class="filter-num">${counts[t.key]}</span>`}
+      </button>
+    `,
+            )
+            .join('')
+        }
+
+        function renderRowIcon(c) {
+          if (c.archived) return esc(c.time)
+          if (c.status === 'needs_approval')
+            return '<span class="dot-approval" title="待确认"></span>'
+          if (c.status === 'running') return icon('spin', 13, 'spin')
+          if (c.status === 'done') return '<span class="dot-done" title="新完成"></span>'
+          return esc(c.time)
+        }
+
+        function renderList() {
+          const filtered = getFilteredItems()
+          const groups = buildGroups(filtered)
+
+          if (!groups.length) {
+            elList.innerHTML = `
+        <div class="empty-list">
+          ${icon('search', 18)}
+          <span>${state.query ? '未找到匹配的会话' : '当前筛选下暂无会话'}</span>
+          ${state.query || state.filter !== 'all' ? '<button class="btn" id="clearFiltersBtn">查看全部会话</button>' : ''}
+        </div>
+      `
+            const btn = $('clearFiltersBtn')
+            if (btn)
+              btn.addEventListener('click', () => {
+                state.query = ''
+                state.filter = 'all'
+                elSearch.value = ''
+                render()
+              })
+            return
+          }
+
+          elList.innerHTML = groups
+            .map((g) => {
+              const meta = GROUP_META[g.key]
+              const rowsHtml = g.items
+                .map((c) => {
+                  const isSel = c.id === state.selectedId
+                  const isFlash = c.id === state.flashId
+                  const isMenu = c.id === menuTargetId
+                  const label = esc(
+                    [
+                      c.title,
+                      c.pinned ? '已置顶' : '',
+                      c.archived ? '已归档，点击恢复' : STATUS_TEXT[c.status],
+                    ]
+                      .filter(Boolean)
+                      .join(' · '),
+                  )
+                  return `<div class="row ${isSel ? 'selected' : ''} ${isFlash ? 'flash' : ''} ${isMenu ? 'menu-open' : ''}" data-id="${c.id}" role="option" aria-selected="${isSel}" tabindex="0" title="${label}" aria-label="${label}">
+          ${c.pinned ? `<span class="pin-mark" title="已置顶">${icon('pin', 14)}</span>` : ''}
+          <span class="row-title">${esc(c.title)}</span>
+          <button class="more-btn" data-more="${c.id}" title="更多操作" aria-label="${esc(c.title)} · 更多操作" aria-haspopup="menu">
+            <span class="indicator">${renderRowIcon(c)}</span><span class="dots">${icon('more', 16)}</span>
+          </button></div>`
+                })
+                .join('')
+
+              return `
+        <section class="group" data-group="${g.key}">
+          <div class="group-head ${meta.cls || ''}">
+            <span class="group-label"><span>${meta.label}</span></span>
+            ${meta.cls ? `<span class="group-num">${g.items.length}</span>` : ''}
+          </div>
+          ${rowsHtml}
+        </section>
+      `
+            })
+            .join('')
+        }
+
+        function renderStage() {
+          const c = getItem(state.selectedId) || state.items[0]
+          if (!c) return
+          state.selectedId = c.id
+
+          const groupKey = getGroupKey(c)
+          const groupLabel = GROUP_META[groupKey].label
+          const rank = getPinnedRank(c)
+          const isRunning = busy(c)
+
+          let statusPill = ''
+          if (c.archived) {
+            statusPill = `<span class="pill">${icon('archive', 12)}<span>已归档</span></span>`
+          } else if (c.status === 'needs_approval') {
+            statusPill = `<span class="pill approval">${icon('alert', 12)}<span>待确认</span></span>`
+          } else if (c.status === 'running') {
+            statusPill = `<span class="pill running">${icon('spin', 12, 'spin')}<span>运行中</span></span>`
+          } else if (c.status === 'done') {
+            statusPill = '<span class="pill running">新完成</span>'
+          } else {
+            statusPill = `<span class="pill"><span>空闲</span></span>`
+          }
+
+          elStageHead.innerHTML = `
+      <div class="stage-title-wrap">
+        <span class="stage-title">${esc(c.title)}</span>
+        ${statusPill}
+        ${c.pinned ? `<span class="pill pinned">${icon('pin', 11)}<span>已置顶</span></span>` : ''}
+      </div>
+      <button class="btn" id="resetBtn">${icon('reset', 13)}<span>重置示例</span></button>
+    `
+          $('resetBtn').addEventListener('click', () => resetDemo(false))
+
+          const pinMetric = c.pinned ? `第 ${rank} 位` : '未置顶'
+
+          let archiveMetric = '允许归档'
+          if (c.archived) archiveMetric = '已归档（可恢复）'
+          else if (isRunning) archiveMetric = '本轮结束后可归档'
+
+          let bannerHtml = ''
+          if (c.archived) {
+            bannerHtml = `
+        <div class="action-banner">
+          <div class="banner-text">${icon('archive', 14)}<span>该会话已归档，手动恢复后不再置顶。</span></div>
+          <div class="banner-actions">
+            <button class="btn primary" id="bannerRestore">${icon('restore', 13)}<span>恢复会话</span></button>
+          </div>
+        </div>
+      `
+          } else if (c.status === 'needs_approval') {
+            bannerHtml = `
+        <div class="action-banner approval">
+          <div class="banner-text">${icon('alert', 14)}<span>${c.pinned ? '等待确认，置顶位置保持不变。' : '确认后，会话将移到运行中组。'}</span></div>
+          <div class="banner-actions">
+            <button class="btn primary" id="bannerApprove">${icon('check', 13)}<span>批准并继续</span></button>
+            <button class="btn" id="bannerFinish">转为空闲</button>
+          </div>
+        </div>
+      `
+          } else if (c.status === 'running') {
+            bannerHtml = `
+        <div class="action-banner running">
+          <div class="banner-text">${icon('spin', 14, 'spin')}<span>任务运行中，仍可随时置顶或取消置顶。</span></div>
+          <div class="banner-actions">
+            <button class="btn" id="bannerNeedApproval">触发待确认</button>
+            <button class="btn" id="bannerFinish">模拟完成</button>
+          </div>
+        </div>
+      `
+          }
+
+          elStageBody.innerHTML = `
+      <section class="panel">
+        <div class="panel-head">
+          <span class="panel-label">${icon('sliders', 14)}<span>交互演示</span></span>
+          <label class="controls" style="color:var(--text-2);font-size:12px">示例项目<select id="project"><option value="app">桌面客户端</option><option value="web">产品官网</option></select></label>
+        </div>
+        <div class="panel-body">
+          <div class="sim-row">
+            <span class="sim-name">任务状态</span>
+            <div class="seg-group">
+              <button class="btn ${!c.archived && c.status === 'idle' ? 'active-blue' : ''}" data-set-status="idle" ${c.archived ? 'disabled' : ''}>空闲</button>
+              <button class="btn ${!c.archived && c.status === 'running' ? 'active-blue' : ''}" data-set-status="running" ${c.archived ? 'disabled' : ''}>${icon('spin', 12, !c.archived && c.status === 'running' ? 'spin' : '')}<span>运行中</span></button>
+              <button class="btn ${!c.archived && c.status === 'needs_approval' ? 'active-amber' : ''}" data-set-status="needs_approval" ${c.archived ? 'disabled' : ''}>${icon('alert', 12)}<span>待确认</span></button>
+            </div>
+          </div>
+          <div class="sim-row">
+            <span class="sim-name">会话操作</span>
+            <div class="seg-group">
+              <button class="btn ${c.pinned && !c.archived ? 'active-blue' : ''}" id="stagePinBtn" ${c.archived ? 'disabled' : ''}>
+                ${icon(c.pinned ? 'unpin' : 'pin', 13)}<span>${c.pinned ? '取消置顶' : '置顶会话'}</span>
+              </button>
+              ${
+                c.archived
+                  ? `<button class="btn primary" id="stageUnarchiveBtn">${icon('restore', 13)}<span>恢复会话</span></button>`
+                  : `<button class="btn" id="stageArchiveBtn" ${isRunning ? 'disabled' : ''} title="${isRunning ? '请先结束本轮任务' : '归档此会话'}">${icon('archive', 13)}<span>${isRunning ? '暂不可归档' : '归档会话'}</span></button>`
+              }
+            </div>
+          </div>
+        </div>
+        <div class="metrics">
+          <div class="metric">
+            <div class="metric-k">当前分组</div>
+            <div class="metric-v ${groupKey === 'needs_approval' ? 'amber' : groupKey === 'pinned' || groupKey === 'running' ? 'blue' : ''}">${groupLabel}</div>
+          </div>
+          <div class="metric">
+            <div class="metric-k">置顶顺序</div>
+            <div class="metric-v ${c.pinned ? 'blue' : ''}">${pinMetric}</div>
+          </div>
+          <div class="metric">
+            <div class="metric-k">归档状态</div>
+            <div class="metric-v">${archiveMetric}</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span class="panel-label">会话示例</span>
+          <span class="panel-hint">${esc(c.tag)} · ${esc(c.time)}</span>
+        </div>
+        <div class="chat-feed">
+          <div class="msg user">
+            <div class="msg-meta"><span>你</span></div>
+            <div class="msg-box">${esc(c.userMsg)}</div>
+          </div>
+          <div class="msg">
+            <div class="msg-meta"><span>助手</span><span>·</span><span>${STATUS_TEXT[c.status]}</span></div>
+            <div class="msg-box">${esc(c.aiMsg)}</div>
+          </div>
+          ${bannerHtml}
+        </div>
+      </section>
+    `
+
+          $('project').value = project
+          $('project').onchange = (e) => {
+            project = e.target.value
+            resetDemo(true)
+          }
+          elStageBody.querySelectorAll('[data-set-status]').forEach((btn) => {
+            btn.addEventListener('click', () => setStatus(c.id, btn.dataset.setStatus))
+          })
+          const pinBtn = $('stagePinBtn')
+          if (pinBtn) pinBtn.addEventListener('click', () => togglePin(c.id))
+          const archBtn = $('stageArchiveBtn')
+          if (archBtn) archBtn.addEventListener('click', () => archiveItem(c.id))
+          const unarchBtn = $('stageUnarchiveBtn')
+          if (unarchBtn) unarchBtn.addEventListener('click', () => unarchiveItem(c.id))
+
+          const bApprove = $('bannerApprove')
+          if (bApprove) bApprove.addEventListener('click', () => setStatus(c.id, 'running'))
+          const bFinish = $('bannerFinish')
+          if (bFinish)
+            bFinish.addEventListener('click', () =>
+              setStatus(c.id, c.status === 'running' ? 'done' : 'idle'),
+            )
+          const bNeed = $('bannerNeedApproval')
+          if (bNeed) bNeed.addEventListener('click', () => setStatus(c.id, 'needs_approval'))
+          const bRestore = $('bannerRestore')
+          if (bRestore) bRestore.addEventListener('click', () => unarchiveItem(c.id))
+
+          elMobileDock.innerHTML = `
+      <div class="dock-info">
+        ${renderRowIcon(c)}
+        <span class="dock-title">${esc(c.title)}</span>
+      </div>
+      <button class="btn active-blue" id="dockOpenStage"><span>模拟状态</span>${icon('chevRight', 13)}</button>
+    `
+          $('dockOpenStage').addEventListener('click', () => {
+            state.mobileView = 'stage'
+            syncMobileView()
+          })
+        }
+
+        function render() {
+          closeMenu()
+          renderFilters()
+          renderList()
+          renderStage()
+          saveDemo()
+        }
+
+        // Static icons init
+        $('brandIcon').innerHTML = icon('down', 13)
+        $('heroIcon').innerHTML = icon('pin', 28)
+        $('searchToggle').innerHTML = icon('search', 16)
+        const sidebar = document.querySelector('.sidebar')
+        $('collapse').onclick = () => {
+          $('collapse').setAttribute(
+            'aria-expanded',
+            String(!sidebar.classList.toggle('collapsed')),
+          )
+          closeMenu()
+        }
+        $('searchToggle').onclick = () => {
+          if (sidebar.classList.contains('collapsed')) $('collapse').click()
+          if (!$('searchBox').hidden) return elSearchClear.click()
+          $('searchBox').hidden = false
+          elSearch.focus()
+        }
+        $('mode').onchange = () => {
+          hideToast()
+          elApp.dataset.mode = $('mode').value
+          sidebar.style.setProperty('--size', $('mode').value === '273' ? '273px' : '160px')
+          closeMenu()
+          scrollToRow(state.selectedId)
+        }
+        elCtxMenu.addEventListener('keydown', (e) => {
+          const items = [...elCtxMenu.querySelectorAll('button:enabled')]
+          if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return
+          e.preventDefault()
+          items[
+            (items.indexOf(document.activeElement) +
+              (e.key === 'ArrowUp' ? -1 : 1) +
+              items.length) %
+              items.length
+          ]?.focus()
+        })
+        $('newChatBtn').innerHTML = icon('plus', 14)
+        $('searchIcon').innerHTML = icon('search', 13)
+        $('searchClear').innerHTML = icon('x', 12)
+        $('mResetBtn').innerHTML = `${icon('reset', 13)}<span>重置</span>`
+
+        // Event bindings
+        $('newChatBtn').addEventListener('click', createNewChat)
+        $('mResetBtn').addEventListener('click', () => resetDemo(false))
+        $('mTabList').addEventListener('click', () => {
+          state.mobileView = 'list'
+          syncMobileView()
+        })
+        $('mTabStage').addEventListener('click', () => {
+          state.mobileView = 'stage'
+          syncMobileView()
+        })
+
+        elSearch.addEventListener('input', (e) => {
+          state.query = e.target.value
+          renderList()
+        })
+        elSearchClear.addEventListener('click', () => {
+          state.query = ''
+          elSearch.value = ''
+          $('searchBox').hidden = true
+          $('searchToggle').focus()
+          renderList()
+        })
+
+        elFilterBar.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-filter]')
+          if (!btn) return
+          state.filter = btn.dataset.filter
+          elList.scrollTop = 0
+          closeMenu()
+          render()
+        })
+
+        elList.addEventListener('click', (e) => {
+          const moreBtn = e.target.closest('[data-more]')
+          if (moreBtn) {
+            e.stopPropagation()
+            const id = moreBtn.dataset.more
+            if (menuTargetId === id) {
+              closeMenu()
+              return
+            }
+            const rect = moreBtn.getBoundingClientRect()
+            openMenu(id, rect.right - 210, rect.bottom + 4)
+            return
+          }
+          const row = e.target.closest('.row')
+          if (!row) return
+          closeMenu()
+          openChat(row.dataset.id)
+        })
+
+        elList.addEventListener('contextmenu', (e) => {
+          const row = e.target.closest('.row')
+          if (!row) return
+          e.preventDefault()
+          openMenu(row.dataset.id, e.clientX, e.clientY)
+        })
+
+        elList.addEventListener('keydown', (e) => {
+          const row = e.target.closest('.row')
+          if (!row) return
+          if (e.key === 'F10' && e.shiftKey) {
+            e.preventDefault()
+            row.querySelector('.more-btn').click()
+            return
+          }
+          if (e.key === 'F2' && !getItem(row.dataset.id).archived) {
+            e.preventDefault()
+            rename(row.dataset.id)
+            return
+          }
+          if (e.target.closest('button')) return
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            openChat(row.dataset.id)
+          } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault()
+            const rows = [...elList.querySelectorAll('.row')]
+            const idx = rows.indexOf(row)
+            const next = rows[idx + (e.key === 'ArrowDown' ? 1 : -1)]
+            next?.focus()
+          }
+        })
+
+        elCtxMenu.addEventListener('click', (e) => {
+          const item = e.target.closest('[data-act]')
+          if (!item || item.disabled || !menuTargetId) return
+          const id = menuTargetId
+          const act = item.dataset.act
+          closeMenu()
+          if (act === 'open') openChat(id)
+          else if (act === 'rename') rename(id)
+          else if (act === 'stop') setStatus(id, 'idle')
+          else if (act === 'pin') {
+            togglePin(id)
+            elList.querySelector('[data-id="' + id + '"]')?.focus({ preventScroll: true })
+          } else if (act === 'archive') archiveItem(id)
+          else if (act === 'unarchive') unarchiveItem(id)
+        })
+
+        document.addEventListener('click', (e) => {
+          if (!elCtxMenu.contains(e.target) && !e.target.closest('[data-more]')) closeMenu()
+        })
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            if (menuTargetId) {
+              const row = elList.querySelector('[data-id="' + menuTargetId + '"]')
+              closeMenu()
+              row?.focus({ preventScroll: true })
+            } else if (!$('searchBox').hidden) elSearchClear.click()
+          }
+        })
+        elList.addEventListener('scroll', closeMenu, { passive: true })
+        window.addEventListener('resize', closeMenu)
+
+        resetDemo(true)
+      })()
+    </script>
+  </body>
+</html>

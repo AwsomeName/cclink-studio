@@ -205,6 +205,12 @@
   border-radius: inherit;
   text-align: left;
 }
+.dock-pin {
+  flex: none;
+  margin-right: 5px;
+  vertical-align: middle;
+  color: var(--dock-running, var(--text-accent));
+}
 .dock-session-title {
   flex: 1;
   overflow: hidden;

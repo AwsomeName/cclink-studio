@@ -64,6 +64,7 @@ export interface WorkspaceLayoutSnapshot {
   /** null follows the panel default (collapsed on the diary overview). */
   leftSessionsExpanded: boolean | null
   leftSessionsHeight: number
+  sessionPins: Record<string, number>
   /** Preferred shortcut viewport in px. null keeps the automatic row limit. */
   shortcutHeight: number | null
   /** Agent 面板宽度 (px) */
@@ -102,6 +103,7 @@ interface UIState extends WorkspaceLayoutSnapshot {
   setAgentPanelMode: (mode: AgentPanelMode, source?: AgentPanelModeSource) => void
   applySystemWorkContext: (context: WorkContext) => void
   resetAgentLayout: () => void
+  setSessionPin: (key: string, order: number | null) => void
   setLeftSessionsExpanded: (expanded: boolean) => void
   setLeftSessionsHeight: (height: number) => void
   setShortcutHeight: (height: number | null) => void
@@ -146,6 +148,7 @@ export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
   sidebarWidth: 250,
   leftSessionsExpanded: null,
   leftSessionsHeight: 220,
+  sessionPins: {},
   shortcutHeight: null,
   agentPanelWidth: 350,
   agentContentMode: 'chat',
@@ -278,6 +281,20 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
     agentPanelVisible: agentVisibleFromMode(mode),
     leftSessionsExpanded:
       typeof parsed.leftSessionsExpanded === 'boolean' ? parsed.leftSessionsExpanded : null,
+    sessionPins:
+      parsed.sessionPins &&
+      typeof parsed.sessionPins === 'object' &&
+      !Array.isArray(parsed.sessionPins)
+        ? Object.fromEntries(
+            Object.entries(parsed.sessionPins).filter(
+              ([key, order]) =>
+                key.startsWith('[') &&
+                Number.isSafeInteger(order) &&
+                order > 0 &&
+                order < Number.MAX_SAFE_INTEGER,
+            ),
+          )
+        : {},
     shortcutHeight: normalizeShortcutHeight(parsed.shortcutHeight),
     leftSessionsHeight: normalizePaneHeight(
       parsed.leftSessionsHeight,
@@ -543,6 +560,14 @@ export const useUIStore = create<UIState>((set) => ({
       agentDrawerOpen: false,
     }),
   setShortcutHeight: (height) => set({ shortcutHeight: normalizeShortcutHeight(height) }),
+  setSessionPin: (key, order) =>
+    set((state) => {
+      if ((state.sessionPins[key] ?? null) === order) return state
+      const sessionPins = { ...state.sessionPins }
+      if (order === null) delete sessionPins[key]
+      else sessionPins[key] = order
+      return { sessionPins }
+    }),
   setLeftSessionsExpanded: (leftSessionsExpanded) => set({ leftSessionsExpanded }),
   setLeftSessionsHeight: (height) =>
     set({
@@ -656,6 +681,21 @@ useUIStore.subscribe((state, previous) => {
   void persistCapturedWorkspaceLayout(captured).catch(() => {
     const current = () =>
       isWorkspaceTargetCurrent(captured.target) && captured.ownerKey === getWorkspaceStateOwnerKey()
+    if (
+      state.sessionPins !== previous.sessionPins &&
+      current() &&
+      state.sessionPins === useUIStore.getState().sessionPins
+    ) {
+      useToastStore.getState().show('会话置顶顺序未保存，当前窗口仍保留', 'error', {
+        action: {
+          label: '重试',
+          run: () => {
+            if (current()) useUIStore.setState((s) => ({ sessionPins: { ...s.sessionPins } }))
+          },
+        },
+      })
+      return
+    }
     if (
       state.capabilities === previous.capabilities ||
       !current() ||

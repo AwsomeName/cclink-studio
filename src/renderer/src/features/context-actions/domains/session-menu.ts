@@ -4,6 +4,7 @@ import {
   IconClipboard,
   IconHistory,
   IconPanelRight,
+  IconPin,
   IconPencil,
   IconClose,
   IconTrash,
@@ -20,6 +21,7 @@ export type SessionTarget = Extract<
 export const sessionCommands = {
   thread: {
     open: 'agent.openConversation',
+    pin: 'agent.toggleSessionPin',
     tab: 'agent.openConversationInWorkbench',
     stop: 'agent.stopConversationRun',
     rename: 'agent.renameConversation',
@@ -29,6 +31,7 @@ export const sessionCommands = {
   },
   'remote-thread': {
     open: 'remoteAgent.openConversation',
+    pin: 'remoteAgent.toggleSessionPin',
     tab: 'remoteAgent.openConversationInWorkbench',
     stop: 'remoteAgent.stopConversation',
     archive: 'remoteAgent.archiveConversation',
@@ -36,6 +39,7 @@ export const sessionCommands = {
   },
   'codexhost-thread': {
     open: 'codexHost.openConversation',
+    pin: 'codexHost.toggleSessionPin',
     stop: 'codexHost.stopConversation',
     rename: 'codexHost.renameConversation',
     archive: 'codexHost.archiveConversation',
@@ -81,6 +85,7 @@ export function sessionMenu(
     kind === 'remote-thread' ? { when: inDock } : {},
   )
   add('open', commands.open, '10-open', 10, IconArrowRight)
+  add('pin', commands.pin, '10-open', 15, IconPin)
   if ('tab' in commands)
     add('open-in-workbench', commands.tab, '10-open', 20, IconPanelRight, { icon: '▣' })
   if ('restore' in commands)

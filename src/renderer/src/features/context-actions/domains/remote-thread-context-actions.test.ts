@@ -188,7 +188,7 @@ describe('remote thread context actions', () => {
     })
   })
 
-  it('shows open, open-in-workbench, and close for an idle remote session', () => {
+  it('shows open, pin, open-in-workbench, and close for an idle remote session', () => {
     useCclinkStore.setState({ sessions: [session()] })
 
     const result = resolveContextMenu({
@@ -200,6 +200,7 @@ describe('remote thread context actions', () => {
     expect(result.failures).toEqual([])
     expect(result.items.map((item) => [item.label, item.enabled])).toEqual([
       ['打开会话', true],
+      ['置顶会话', true],
       ['在中间 Tab 打开', true],
       ['关闭会话', true],
     ])

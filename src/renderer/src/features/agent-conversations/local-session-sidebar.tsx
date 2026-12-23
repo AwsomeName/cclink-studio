@@ -1,3 +1,4 @@
+import { clearSessionPin, useSessionPins } from './session-pins'
 import {
   useProjectSessions,
   selectedProjectConversation,
@@ -175,6 +176,7 @@ export function LocalSessionsList({
   const filteredSessionGroups = activityFilter
     ? sessionGroups
     : filterConversationGroups(sessionGroups, query)
+  const pins = useSessionPins(workspaceRef)
   const visibleCount = filteredSessionGroups.current.length + filteredSessionGroups.closed.length
 
   return (
@@ -193,7 +195,8 @@ export function LocalSessionsList({
         <>
           <ConversationGroup
             title={workspaceRef.kind === 'global' ? '未归档' : '当前项目'}
-            conversations={filteredSessionGroups.current}
+            conversations={[...filteredSessionGroups.current].sort(pins.compare)}
+            rank={pins.order}
             activeConversationId={activeConversationId}
             onOpen={(conversation) => openProjectConversation(conversation, revealConversation)}
             onRename={renameConversation}
@@ -252,6 +255,7 @@ function ConversationGroup({
   collapsed = false,
   count,
   onToggleCollapsed,
+  rank,
   showTitle = true,
 }: {
   title: string
@@ -266,6 +270,7 @@ function ConversationGroup({
   collapsed?: boolean
   count?: number
   onToggleCollapsed?: () => void
+  rank?: (c: AgentConversationState) => number
   showTitle?: boolean
 }): React.ReactElement | null {
   const groupCount = count ?? conversations.length
@@ -283,6 +288,7 @@ function ConversationGroup({
         <ConversationRow
           key={conversation.id}
           conversation={conversation}
+          pinned={!!rank?.(conversation)}
           active={conversation.id === activeConversationId}
           muted={muted}
           onOpen={() => onOpen(conversation)}
@@ -357,6 +363,7 @@ export function sessionRowActions(
 }
 
 function ConversationRow({
+  pinned,
   conversation,
   active,
   muted,
@@ -367,6 +374,7 @@ function ConversationRow({
   onDelete,
 }: {
   conversation: AgentConversationState
+  pinned: boolean
   active: boolean
   muted: boolean
   onOpen: () => void
@@ -383,6 +391,8 @@ function ConversationRow({
   const badge = conversationActivityBadge(conversation, requests)
   return (
     <ManagedSessionRow
+      sessionId={conversation.id}
+      hubSource={conversation.hubSource}
       title={conversation.title}
       annotation={conversation.annotation}
       busy={badge === '运行中' || badge === '待确认'}
@@ -402,6 +412,7 @@ function ConversationRow({
         title={conversation.title}
         conversationId={conversation.id}
         {...rowProps}
+        pinned={pinned}
         rowTitle={conversation.title}
         statusKind={status.kind}
         active={active}
@@ -428,6 +439,8 @@ function ConversationRow({
 
 /** One list row with its edit, archive and delete tools; shared with CodexHost sessions. */
 export function ManagedSessionRow({
+  sessionId,
+  hubSource,
   title,
   annotation,
   busy,
@@ -441,6 +454,8 @@ export function ManagedSessionRow({
   title: string
   annotation?: string
   busy: boolean
+  sessionId: string
+  hubSource?: string | null
   removal: { label: string; question: string; consequence: string; confirm: string; done: string }
   onRename?: (title: string, note: string) => unknown
   onArchive?: () => unknown
@@ -455,7 +470,10 @@ export function ManagedSessionRow({
     if (!action || pending || busy) return
     setPending(true)
     try {
+      const workspace = captureActiveWorkspaceTarget()
       await action()
+      if (action === onArchive || action === onDelete)
+        clearSessionPin(workspace, sessionId, hubSource)
       if (action === onDelete) useToastStore.getState().show(removal.done, 'success')
       setConfirm(false)
     } catch (error) {

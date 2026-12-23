@@ -10,6 +10,7 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconPlus,
+  IconPin,
   IconSearch,
 } from '../../components/common/Icons'
 import {
@@ -42,6 +43,7 @@ import { useCommandStore } from '../../stores/command-store'
 import { useToastStore } from '../../components/common/Toast'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
 
+import { comparePinOrder, useSessionPins } from './session-pins'
 import './project-sessions-dock.css'
 
 type Badge = ReturnType<typeof conversationActivityBadge>
@@ -50,11 +52,13 @@ const priority = (badge: Badge) => (badge === '待确认' ? 0 : badge === '运�
 
 type SessionSortFields = Pick<
   DockSession,
-  'id' | 'badge' | 'createdAt' | 'lastRunStartedAt' | 'updatedAt'
+  'id' | 'pinOrder' | 'badge' | 'createdAt' | 'lastRunStartedAt' | 'updatedAt'
 >
 
 export function sortedSessionRows<T extends SessionSortFields>(rows: T[]): T[] {
   return [...rows].sort((a, b) => {
+    const pinned = comparePinOrder(a.pinOrder, b.pinOrder)
+    if (pinned) return pinned
     const group = priority(a.badge) - priority(b.badge)
     if (group) return group
     // Streaming updates change updatedAt on every delta. Remote rows may lack a run start.
@@ -73,6 +77,7 @@ export interface DockSession {
   id: string
   title: string
   badge: Badge
+  pinOrder?: number
   createdAt: number
   lastRunStartedAt?: number
   updatedAt: number
@@ -123,15 +128,18 @@ function SessionRows({
     }
   }, [today])
   const calendar = sessionCalendar(today)
-  const counts = { 待确认: 0, 运行中: 0 }
-  for (const { badge } of rows) {
-    if (badge === '待确认' || badge === '运行中') counts[badge]++
+  const counts = { 置顶: 0, 待确认: 0, 运行中: 0 }
+  const section = ({ pinOrder, badge }: DockSession) =>
+    pinOrder ? '置顶' : badge === '待确认' || badge === '运行中' ? badge : null
+  for (const row of rows) {
+    const name = section(row)
+    if (name) counts[name]++
   }
   let previous = ''
   return rows.map((row) => {
     const stamp = calendar(row.updatedAt)
-    const busy = row.badge === '待确认' || row.badge === '运行中' ? row.badge : null
-    const group = busy ?? stamp.day
+    const name = section(row)
+    const group = name ?? stamp.day
     const heading = previous !== group
     previous = group
     return (
@@ -139,7 +147,7 @@ function SessionRows({
         {heading && (
           <div className="dock-group">
             {group}
-            {busy && <span>{counts[busy]}</span>}
+            {name && <span>{counts[name]}</span>}
           </div>
         )}
         <CompactSessionRow session={row} afterOpen={afterOpen} stamp={stamp} />
@@ -149,7 +157,7 @@ function SessionRows({
 }
 
 function CompactSessionRow({
-  session: { id, title, badge, updatedAt, active, actions, archived, detail },
+  session: { id, title, pinOrder, badge, updatedAt, active, actions, archived, detail },
   afterOpen,
   stamp,
 }: {
@@ -165,7 +173,16 @@ function CompactSessionRow({
   const openId = archived && 'restore' in commands ? commands.restore : commands.open
   const workspace = captureActiveWorkspaceTarget()
   const onExecuted = (commandId: string) => {
-    if (commandId !== openId || !isWorkspaceTargetCurrent(workspace)) return
+    if (!isWorkspaceTargetCurrent(workspace)) return
+    if (commandId === commands.pin) {
+      const list = row.current?.closest('.dock-session-list')
+      if (!pinOrder && list) list.scrollTop = 0
+      row.current
+        ?.querySelector<HTMLButtonElement>('.dock-session-open')
+        ?.focus({ preventScroll: true })
+      return
+    }
+    if (commandId !== openId) return
     const selected =
       target.kind === 'remote-thread'
         ? useCclinkStore.getState().selectedSessionId
@@ -210,7 +227,7 @@ function CompactSessionRow({
       const menu = useContextMenuStore.getState()
       if (element && menu.rowAnchor?.element === element) menu.hide('target-invalidated')
     }
-  }, [id, badge, runId, epoch, canStop, archived])
+  }, [id, badge, runId, epoch, canStop, archived, pinOrder])
   const [opening, setOpening] = useState(false)
   const execute = async (command: string, inputValue?: string) => {
     if (opening) return
@@ -226,7 +243,9 @@ function CompactSessionRow({
     }
   }
   const time = formatRelativeSessionTime(updatedAt)
-  const tooltip = [title, archived ? '已归档' : badge, detail, time].filter(Boolean).join(' · ')
+  const tooltip = [title, pinOrder ? '已置顶' : null, archived ? '已归档' : badge, detail, time]
+    .filter(Boolean)
+    .join(' · ')
   const status = badge ? statusClass[badge] : ''
   return (
     <div
@@ -278,6 +297,7 @@ function CompactSessionRow({
             disabled={opening}
             onClick={() => void execute(openId)}
           >
+            {pinOrder ? <IconPin className="dock-pin" size={14} /> : null}
             <span className="dock-session-title">{title}</span>
           </button>
           <button
@@ -364,7 +384,16 @@ export function ProjectSessionsDock({
       <IconPlus size={14} />
     </button>
   )
-  const frame = { expanded, setExpanded, heading, newButton, newConversation, revealChatLayout }
+  const { order: pinOrder } = useSessionPins(workspace, hubSource)
+  const frame = {
+    pinOrder,
+    expanded,
+    setExpanded,
+    heading,
+    newButton,
+    newConversation,
+    revealChatLayout,
+  }
   const key = JSON.stringify([workspaceRefKey(workspace), hubSource])
   return (
     <>
@@ -394,6 +423,7 @@ export function ProjectSessionsDock({
 }
 
 interface DockFrame {
+  pinOrder: (row: DockSession) => number
   revealChatLayout: () => void
   setExpanded: (value: boolean) => void
   expanded: boolean
@@ -498,6 +528,7 @@ function CodexHostDockContent({
 }
 
 function DockContent({
+  pinOrder,
   expanded,
   setExpanded,
   heading,
@@ -519,7 +550,11 @@ function DockContent({
   const [filter, setFilter] = useState<'全部' | '待关注' | '已归档'>('全部')
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
-  const sorted = expanded ? sortedSessionRows(sessions) : sessions
+  const sorted = expanded
+    ? sortedSessionRows(
+        sessions.map((row) => (row.archived ? row : { ...row, pinOrder: pinOrder(row) })),
+      )
+    : sessions
   const current = sorted.filter((row) => !row.archived)
   const closed = sorted.filter((row) => row.archived)
   const closedCount = closed.length

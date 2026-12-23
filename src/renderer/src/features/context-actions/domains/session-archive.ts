@@ -48,12 +48,14 @@ export function offerArchiveUndo(
   workspace: WorkspaceTarget,
   restore: () => Promise<void>,
   reopen?: () => void,
+  restorePin?: () => void,
 ) {
   if (!isWorkspaceTargetCurrent(workspace)) return
   const undo = async () => {
     if (!isWorkspaceTargetCurrent(workspace))
       throw new Error('项目已切换，请在原项目的已归档列表中恢复')
     await restore()
+    restorePin?.()
     if (isWorkspaceTargetCurrent(workspace)) reopen?.()
   }
   useToastStore.getState().show(reopen ? '已归档并关闭关联标签页' : '已归档会话', 'info', {

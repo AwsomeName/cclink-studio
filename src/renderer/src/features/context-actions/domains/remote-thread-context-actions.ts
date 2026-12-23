@@ -1,3 +1,5 @@
+import { sessionPinCommand } from './session-pin-command'
+import { clearSessionPin } from '../../agent-conversations/session-pins'
 import { sessionMatchesRemoteWorkspace } from '@shared/cclink-runtime'
 import type { Command } from '../../../stores/command-store'
 import { useCclinkStore } from '../../../stores/cclink-store'
@@ -62,13 +64,19 @@ export async function deleteConfirmedRemoteThread(context: CommandContext) {
   const ref = currentRemoteWorkspace(context)
   const target = remoteThreadTarget(context)
   if (!ref || !target || !available(context).enabled) throw new Error('会话状态已变化，请重新确认')
+  const workspace = captureActiveWorkspaceTarget()
   const deleted = await useCclinkStore.getState().deleteSession(ref, target.sessionId)
   if (!deleted) throw new Error(useCclinkStore.getState().error || '远程会话删除失败')
+  clearSessionPin(workspace, target.sessionId)
   closeSessionTabs(target)
 }
 
 export function createRemoteThreadContextCommands(): Command[] {
   return [
+    sessionPinCommand('remote-thread', (ctx) => {
+      const session = currentRemoteThread(ctx)
+      return currentRemoteWorkspace(ctx) && session?.status !== 'archived' ? session : null
+    }),
     {
       id: 'remoteAgent.openConversation',
       label: '打开会话',
@@ -156,6 +164,7 @@ export function createRemoteThreadContextCommands(): Command[] {
         const selected = store.selectedSessionId === session.id
         if (!(await store.setSessionArchived(session.id, true)))
           throw new Error(useCclinkStore.getState().error || '归档失败')
+        const restorePin = clearSessionPin(workspace, session.id)
         const reopen = closeSessionTabs(target)
         if (!inDock(context)) return
         const fallback = useCclinkStore.getState().selectedSessionId
@@ -181,6 +190,7 @@ export function createRemoteThreadContextCommands(): Command[] {
               store.selectSession(session.id)
           },
           reopen && (() => reopen(() => openRemoteConversationInWorkbench(session.id, ref))),
+          restorePin,
         )
       },
     },

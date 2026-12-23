@@ -1,3 +1,5 @@
+import { sessionPinCommand } from './session-pin-command'
+import { clearSessionPin } from '../../agent-conversations/session-pins'
 import { offerArchiveUndo } from './session-archive'
 import type { Command } from '../../../stores/command-store'
 import { useUIStore } from '../../../stores/ui-store'
@@ -61,6 +63,10 @@ export async function openCodexHostSession(context?: CommandContext) {
 export function createCodexHostThreadContextCommands(): Command[] {
   const category = '远程会话'
   return [
+    sessionPinCommand('codexhost-thread', (ctx) => {
+      const session = current(ctx)?.session
+      return session?.archivedAt ? null : session
+    }),
     {
       id: 'codexHost.openConversation',
       label: '打开会话',
@@ -150,20 +156,26 @@ export function createCodexHostThreadContextCommands(): Command[] {
         await useCodexHostSessionStore
           .getState()
           .updateSession({ sessionId: session.id, archived: true })
+        const restorePin = clearSessionPin(workspace, session.id)
         const stamp = current(context)?.session.archivedAt
         if (!inDock(context) || !stamp) return
         const fallback = entry()?.selectedSessionId
-        offerArchiveUndo(workspace, async () => {
-          if (current(context)?.session.archivedAt !== stamp) throw new Error('归档记录已变化')
-          const store = useCodexHostSessionStore.getState()
-          await store.updateSession({ sessionId: session.id, archived: false })
-          if (
-            selected &&
-            isWorkspaceTargetCurrent(workspace) &&
-            entry()?.selectedSessionId === fallback
-          )
-            store.select(ref, session.id)
-        })
+        offerArchiveUndo(
+          workspace,
+          async () => {
+            if (current(context)?.session.archivedAt !== stamp) throw new Error('归档记录已变化')
+            const store = useCodexHostSessionStore.getState()
+            await store.updateSession({ sessionId: session.id, archived: false })
+            if (
+              selected &&
+              isWorkspaceTargetCurrent(workspace) &&
+              entry()?.selectedSessionId === fallback
+            )
+              store.select(ref, session.id)
+          },
+          undefined,
+          restorePin,
+        )
       },
     },
     {

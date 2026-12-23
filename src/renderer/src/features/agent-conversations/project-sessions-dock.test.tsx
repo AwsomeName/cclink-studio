@@ -90,7 +90,18 @@ describe('project session dock', () => {
     },
   )
 
-  it('pins confirmation before running, then sorts all other statuses together by activity', () => {
+  it('always keeps pinned rows above confirmations and preserves pin order across status changes', () => {
+    const baseRow = { createdAt: 1, updatedAt: 1 }
+    for (const badge of ['待确认', '运行中', '新完成', null] as const) {
+      const rows = sortedSessionRows([
+        { ...baseRow, id: 'waiting', badge: '待确认' as const },
+        { ...baseRow, id: 'old', badge, pinOrder: 1, updatedAt: 99999 },
+        { ...baseRow, id: 'new', badge: null, pinOrder: 2 },
+      ])
+      expect(rows.map((row) => row.id)).toEqual(['new', 'old', 'waiting'])
+    }
+  })
+  it('places confirmation before running, then sorts all other statuses together by activity', () => {
     const rows = [
       session('done', 20, { runStatus: 'completed', lastRunEventAt: 20 }),
       session('waiting', 1, { loading: true }),

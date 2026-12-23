@@ -1,3 +1,4 @@
+import { useSessionPins } from '../agent-conversations/session-pins'
 import { useMemo, useState } from 'react'
 import {
   CODEXHOST_HARNESS_LABEL,
@@ -153,6 +154,7 @@ export function CodexHostSessionsList({
   const { rows, loaded, error, notice, hasMore, machineName } =
     useCodexHostSessionRows(workspaceRef)
   const [query, setQuery] = useState('')
+  const pins = useSessionPins(workspaceRef)
   const visible = rows
     .filter(
       (row) =>
@@ -160,7 +162,9 @@ export function CodexHostSessionsList({
           ? row.badge === activityFilter && !row.active
           : Boolean(row.session.archivedAt) === archivedOnly) && row.matches(query),
     )
-    .sort((a, b) => b.session.updatedAt - a.session.updatedAt)
+    .sort(
+      (a, b) => (!archivedOnly && pins.compare(a, b)) || b.session.updatedAt - a.session.updatedAt,
+    )
   return (
     <div className="sidebar-section">
       <label className="session-sidebar-search" title="搜索项目会话标题、标注或摘要">
@@ -187,6 +191,7 @@ export function CodexHostSessionsList({
         return (
           <ManagedSessionRow
             key={session.id}
+            sessionId={session.id}
             title={session.title}
             annotation={session.annotation}
             busy={badge === '运行中' || badge === '待确认'}
@@ -211,6 +216,7 @@ export function CodexHostSessionsList({
             <SessionSidebarRow
               title={session.title}
               conversationId={session.id}
+              pinned={!archivedOnly && !!pins.order(session)}
               {...actions.rowProps}
               statusKind={status.kind}
               active={active}

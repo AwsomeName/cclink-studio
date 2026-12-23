@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { IconChevronDown } from '../../components/common/Icons'
+import { IconChevronDown, IconPin } from '../../components/common/Icons'
 
 export type SessionSidebarStatusKind = 'active' | 'running' | 'closed' | 'error' | 'idle'
 
@@ -62,6 +62,7 @@ export function SessionSidebarGroup({
 export function SessionSidebarRow({
   title,
   rowTitle,
+  pinned,
   statusKind,
   active = false,
   muted = false,
@@ -80,6 +81,7 @@ export function SessionSidebarRow({
 }: {
   title: string
   rowTitle?: string
+  pinned?: boolean
   statusKind: SessionSidebarStatusKind
   active?: boolean
   muted?: boolean
@@ -110,7 +112,10 @@ export function SessionSidebarRow({
       <span className={`session-sidebar-status ${statusKind}`} />
       <span className="session-sidebar-row-main">
         <span className="session-sidebar-row-head">
-          <span className="session-sidebar-row-title">{title}</span>
+          <span className="session-sidebar-row-title">
+            {pinned && <IconPin size={13} className="dock-pin" />}
+            {title}
+          </span>
           {compactStatus && (
             <span className="session-sidebar-row-compact-status" title={activityTitle}>
               {compactStatus}

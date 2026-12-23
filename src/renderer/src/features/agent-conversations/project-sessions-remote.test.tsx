@@ -6,6 +6,7 @@ import { afterEach, beforeEach, it, expect, vi } from 'vitest'
 import { remoteWorkspaceRef, workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useToastStore } from '../../components/common/Toast'
 import { useUIStore } from '../../stores/ui-store'
 import * as codex from '../codexhost-workspace/codexhost-session-store'
 import { ContextMenuHost } from '../context-actions/ContextMenuHost'
@@ -86,6 +87,7 @@ afterEach(() => {
   useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
   useUIStore.setState(useUIStore.getInitialState(), true)
   codex.useCodexHostSessionStore.setState(codex.useCodexHostSessionStore.getInitialState(), true)
+  useToastStore.getState().dismiss()
   reveal.mockClear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -100,7 +102,7 @@ it('renders only this CCLink project, disables archive and delete during a run, 
   expect(host.querySelectorAll('.dock-session-row')).toHaveLength(1)
   expect(bySelector('.dock-recover')).toBeNull()
   await click('.dock-more')
-  expect(menu()).toEqual(['打开会话', '在中间标签页打开', '归档会话', '删除远程会话'])
+  expect(menu()).toEqual(['打开会话', '置顶会话', '在中间标签页打开', '归档会话', '删除远程会话'])
   expect(useContextMenuStore.getState().rowAnchor?.element).toBe(bySelector('.dock-session-row'))
   act(() => useCclinkStore.setState({ sessions: [{ ...remote, status: 'active' }] }))
   expect(bySelector('[role=menu]')).toBeNull()
@@ -126,7 +128,7 @@ it('uses the same row menu and inline editor on CodexHost, without local-only co
   codex.useCodexHostSessionStore.setState({ updateSession })
   mount(hostWorkspace)
   await click('.dock-more')
-  expect(menu()).toEqual(['打开会话', '重命名F2', '归档会话'])
+  expect(menu()).toEqual(['打开会话', '置顶会话', '重命名F2', '归档会话'])
   const rename = Array.from(host.querySelectorAll<HTMLButtonElement>('[role=menuitem]')).find(
     (item) => item.textContent === '重命名F2',
   )!
@@ -172,3 +174,97 @@ it('keeps a newer CodexHost selection when restoring an archived thread takes ti
   expect(store.getState().workspaces[key].selectedSessionId).toBe('two')
   expect(reveal).not.toHaveBeenCalled()
 })
+
+it.each(['cclink', 'codexhost'] as const)(
+  'pins %s locally without selecting, dropping unloaded pins, or changing the remote session',
+  async (transport) => {
+    const workspace = remoteWorkspaceRef(ref, transport)
+    const kind = transport === 'cclink' ? 'remote-thread' : 'codexhost-thread'
+    const setSessionArchived = vi.fn()
+    const updateSession = vi.fn()
+    useCclinkStore.setState({ sessions: [remote], setSessionArchived })
+    codex.useCodexHostSessionStore.setState({ updateSession })
+    mount(workspace)
+    await click('.dock-more')
+    await click('[data-context-action="' + kind + '.pin"]')
+    expect(bySelector('.dock-pin')).toBeTruthy()
+    expect(bySelector('.dock-group').textContent).toBe('置顶1')
+    expect(reveal).not.toHaveBeenCalled()
+    expect(useCclinkStore.getState().selectedSessionId).toBeFalsy()
+    expect(codex.useCodexHostSessionStore.getState().workspaces[key].selectedSessionId).toBeNull()
+    const saved = useUIStore.getState().sessionPins
+    const entry = codex.useCodexHostSessionStore.getState().workspaces[key]
+    const load = (present: boolean) =>
+      act(() => {
+        useCclinkStore.setState({ sessions: present ? [remote] : [] })
+        codex.useCodexHostSessionStore.setState({
+          workspaces: {
+            [key]: { ...entry, data: { ...entry.data!, sessions: present ? [hostThread] : [] } },
+          },
+        })
+      })
+    load(false)
+    expect(bySelector('.dock-session-row')).toBeNull()
+    expect(useUIStore.getState().sessionPins).toEqual(saved)
+    load(true)
+    expect(bySelector('.dock-pin')).toBeTruthy()
+    await click('.dock-more')
+    expect(menu()[1]).toBe('取消置顶')
+    await click('[data-context-action="' + kind + '.pin"]')
+    expect(bySelector('.dock-pin')).toBeNull()
+    expect(setSessionArchived).not.toHaveBeenCalled()
+    expect(updateSession).not.toHaveBeenCalled()
+  },
+)
+
+it.each(['cclink', 'codexhost'] as const)(
+  'restores the original %s pin only on archive undo',
+  async (transport) => {
+    const workspace = remoteWorkspaceRef(ref, transport)
+    const kind = transport === 'cclink' ? 'remote-thread' : 'codexhost-thread'
+    const entry = codex.useCodexHostSessionStore.getState().workspaces[key]
+    useCclinkStore.setState({
+      sessions: [remote],
+      setSessionArchived: async (_, archived) => {
+        useCclinkStore.setState({
+          sessions: [{ ...remote, status: archived ? 'archived' : 'idle' }],
+        })
+        return true
+      },
+    })
+    codex.useCodexHostSessionStore.setState({
+      updateSession: async ({ archived }) => {
+        codex.useCodexHostSessionStore.setState({
+          workspaces: {
+            [key]: {
+              ...entry,
+              data: {
+                ...entry.data!,
+                sessions: [archived ? { ...hostThread, archivedAt: 10 } : hostThread],
+              },
+            },
+          },
+        })
+      },
+    })
+    mount(workspace)
+    const action = async (item: string) => {
+      await click('.dock-more')
+      await click('[data-context-action="' + kind + '.' + item + '"]')
+    }
+    await action('pin')
+    const saved = useUIStore.getState().sessionPins
+    await action('archive')
+    expect(useUIStore.getState().sessionPins).toEqual({})
+    await act(async () => {
+      useToastStore.getState().action!.run()
+    })
+    expect(useUIStore.getState().sessionPins).toEqual(saved)
+    expect(bySelector('.dock-pin')).toBeTruthy()
+    await action('archive')
+    await click('.dock-filters [aria-label="已归档 1"]')
+    await click('.dock-session-open')
+    expect(bySelector('.dock-pin')).toBeNull()
+    expect(useUIStore.getState().sessionPins).toEqual({})
+  },
+)

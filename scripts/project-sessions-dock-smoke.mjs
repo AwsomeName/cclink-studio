@@ -95,6 +95,12 @@ try {
   await opt('归档会话').waitFor()
   assert.equal(await active.getAttribute('aria-current'), 'true')
   await shot('menu')
+  await opt('置顶会话').click()
+  await target.locator('.dock-pin').waitFor()
+  assert.equal(await active.getAttribute('aria-current'), 'true')
+  assert.equal(await rows.first().textContent(), await target.textContent())
+  await more.click()
+  await opt('取消置顶').waitFor()
   await opt('重命名').click()
   await edit.fill('临时改名')
   await edit.press('Escape')
@@ -115,6 +121,7 @@ try {
   await tab.waitFor()
   await target.waitFor()
   assert.equal(await named('项目结构').getAttribute('aria-current'), 'true')
+  await target.locator('.dock-pin').waitFor()
   await archive()
   await dock.getByRole('button', { name: '搜索项目会话' }).click()
   const input = dock.locator('.dock-search input')
@@ -123,6 +130,7 @@ try {
   await target.hover()
   await target.click()
   await input.waitFor({ state: 'detached' })
+  assert.equal(await target.locator('.dock-pin').count(), 0)
   assert.equal(await target.getAttribute('aria-current'), 'true')
   assert.equal(await filter('全部').getAttribute('aria-pressed'), 'true')
   await dock.getByRole('button', { name: '搜索项目会话' }).click()
@@ -219,6 +227,25 @@ try {
   await menu.waitFor({ state: 'detached' })
   await dock.locator('.dock-badge.waiting').filter({ hasText: '3' }).waitFor()
   assert.deepEqual((await order()).slice(0, 3), [waiting, ...runningOrder])
+  const pin = async (button, label) => {
+    await button.press('Shift+F10')
+    await opt(label).click()
+    await button
+      .locator('.dock-pin')
+      .waitFor({ state: label === '置顶会话' ? 'visible' : 'detached' })
+  }
+  await pin(active, '置顶会话')
+  assert.deepEqual((await order()).slice(0, 3), [
+    first.conversationId,
+    waiting,
+    second.conversationId,
+  ])
+  await pin(wait, '置顶会话')
+  await pin(run, '置顶会话')
+  const pinned = [second.conversationId, waiting, first.conversationId]
+  assert.deepEqual((await order()).slice(0, 3), pinned)
+  assert.equal(await dock.locator('.dock-group').first().textContent(), '置顶3')
+  await shot('pinned')
   const completedAt = Date.now()
   await sendStatus({ ...first, status: 'succeeded', updatedAt: completedAt, completedAt })
   await active
@@ -226,6 +253,11 @@ try {
     .locator('.dock-more .dock-track.completed')
     .waitFor({ state: 'attached' })
   await wait.locator('..').locator('.dock-more .dock-track.waiting').waitFor({ state: 'attached' })
+  assert.deepEqual((await order()).slice(0, 3), pinned)
+  await pin(run, '取消置顶')
+  await pin(wait, '取消置顶')
+  await pin(active, '取消置顶')
+  console.log('PASS session pins: menu, selection, archive, undo, running, waiting and completion')
   assert.deepEqual((await dock.locator('.dock-group').allTextContents()).slice(0, 3), [
     '待确认1',
     '运行中1',
@@ -245,10 +277,12 @@ try {
   await files.click()
   if ((await heading.getAttribute('aria-expanded')) === 'false') await heading.click()
   await spinner.waitFor()
+  await pin(run, '置顶会话')
   assert((await dock.boundingBox()).height <= 260)
   assert.equal(await dock.locator('.dock-group:visible').count(), 0)
   assert.equal(await dock.locator('.dock-track:visible').count(), 3)
   await shot('compact-160')
+  await pin(run, '取消置顶')
   await files.click()
   await spinner.waitFor()
   console.log('PASS session dock: focus return, indicators and compact layout')
@@ -279,6 +313,17 @@ try {
     .filter({ hasText: '检查侧栏' })
     .waitFor()
   assert.equal(await filter('全部').getAttribute('aria-pressed'), 'true')
+  await pin(target, '置顶会话')
+  await session.close()
+  const restarted = await session.launch({
+    HOME: session.home,
+    CODEX_HOME: join(root, 'codex'),
+    TMPDIR: root,
+  })
+  const top = restarted.locator('#project-sessions .dock-session-open').first()
+  await top.locator('.dock-pin').waitFor()
+  assert.match(await top.textContent(), /检查侧栏/)
+  console.log('PASS session pins: restored after Electron restart')
   console.log('PASS session dock: stale menu, busy guard, collapse, attention and completion')
   console.log(
     'PASS session dock: rename, selection, tabs, archive/undo, restore, search and four widths',
