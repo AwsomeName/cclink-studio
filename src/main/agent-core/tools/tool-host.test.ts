@@ -638,6 +638,47 @@ describe('McpToolHost tool session context', () => {
     }
   })
 
+  it('only allows granted Studio search tools and rechecks access on direct calls', async () => {
+    const execute = vi.fn(async () => ({ success: true }))
+    host = new McpToolHost({ needsConfirmation: () => false, requestConfirmation: vi.fn() })
+    host.registerModule({
+      name: 'web-search',
+      tools: ['web_search', 'web_fetch'].map((name) => ({
+        name,
+        description: name,
+        inputSchema: { type: 'object', properties: {} },
+        annotations: { readOnlyHint: true, destructiveHint: false },
+      })),
+      execute,
+    })
+    const port = await host.start()
+    let allowed = true
+    const token = host.createToolSession({
+      conversationId: 'scheduled-task:run',
+      agentBackend: 'codex',
+      scheduledTaskPolicy: {
+        origin: 'scheduled-task',
+        taskId: 'task',
+        taskRevision: 1,
+        runId: 'run',
+        workspaceRoot: '/project',
+        readRoots: [],
+        allowedTools: ['web_search', 'web_fetch'],
+        webSearch: { isGranted: () => allowed, observe: vi.fn(), blocked: vi.fn() },
+      },
+    })
+    const invoke = async (name: string, args: Record<string, string>) =>
+      (await callMcp(port, token, 'tools/call', { name, arguments: args })).result
+    expect((await invoke('web_search', { query: 'test' })).isError).toBeUndefined()
+    expect((await invoke('web_fetch', { url: 'https://example.org' })).isError).toBeUndefined()
+    expect(
+      (await invoke('web_search', { query: 'test', suggestDefault: 'parallel' })).isError,
+    ).toBe(true)
+    allowed = false
+    expect((await invoke('web_search', { query: 'test' })).isError).toBe(true)
+    expect(execute).toHaveBeenCalledTimes(2)
+  })
+
   it('hard-limits scheduled task sessions independently from global auto mode', async () => {
     const root = await mkdtemp(join(tmpdir(), 'scheduled-tool-policy-'))
     const workspace = join(root, 'workspace')

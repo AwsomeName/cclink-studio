@@ -87,6 +87,52 @@ const save = (patch: Partial<SearchPolicy>, monthlyLimit = 2000) =>
   })
 const search = (choice = {}) => tools.execute('web_search', { query: 'MDN', ...choice }, ctx)
 
+it('reports real attempts for a scheduled run including fallback and fetch, without query text', async () => {
+  await enable('you')
+  await enable('deepseek')
+  await save({ strategy: 'priority', order: ['you', 'deepseek', 'tavily', 'exa', 'doubao'] })
+  const observe = vi.fn()
+  const policy = {
+    origin: 'scheduled-task' as const,
+    runId: 'run',
+    taskId: 'task',
+    taskRevision: 1,
+    workspaceRoot: '/project',
+    readRoots: [],
+    allowedTools: ['web_search', 'web_fetch'],
+  }
+  expect(tools.isVisible({ ...ctx, scheduledTaskPolicy: policy })).toBe(false)
+  let granted = true
+  const context = {
+    ...ctx,
+    scheduledTaskPolicy: {
+      ...policy,
+      webSearch: { observe, isGranted: () => granted, blocked: vi.fn() },
+    },
+  }
+  expect(tools.isVisible(context)).toBe(true)
+  expect(tools.tools[0].description).toContain('you, deepseek')
+  mock.mockClear()
+  mock.mockResolvedValueOnce(json({}, 500))
+  const result = await tools.execute('web_search', { query: 'MDN' }, context)
+  expect(result).toMatchObject({ success: true })
+  expect(observe.mock.calls).toEqual([
+    ['you', 'used'],
+    ['you', 'failed'],
+    ['deepseek', 'used'],
+    ['deepseek', 'succeeded'],
+  ])
+  expect(await tools.execute('web_fetch', { url, provider: 'deepseek' }, context)).toMatchObject({
+    success: true,
+  })
+  expect(observe).toHaveBeenCalledTimes(6)
+  granted = false
+  expect(await tools.execute('web_search', { query: 'MDN' }, context)).toMatchObject({
+    success: false,
+  })
+  expect(mock).toHaveBeenCalledTimes(3)
+})
+
 it('migrates existing DeepSeek use without enabling another connection or changing the cap', async () => {
   const month = service.getStatus().usage.month
   await writeFile(

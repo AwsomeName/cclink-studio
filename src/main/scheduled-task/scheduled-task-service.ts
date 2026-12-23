@@ -69,7 +69,17 @@ import {
   type BuiltInDailyFlow,
   type BuiltInDailyPlan,
 } from './built-in-daily-flow'
-import { computeScheduledTaskExecutionDigest } from './scheduled-task-definition-digest'
+import {
+  scheduledSearchSummary,
+  supportsScheduledSearch,
+  type ScheduledSearchReport,
+} from '../../shared/scheduled-task/scheduled-search'
+import type { WebSearchStatus } from '../../shared/web-search/web-search-types'
+import type { ScheduledSearchAccess } from '../mcp/types'
+import {
+  computeScheduledTaskExecutionDigest,
+  scheduledSearchDigest,
+} from './scheduled-task-definition-digest'
 import {
   composeDiaryInstruction,
   dailyDraftDirectory,
@@ -297,7 +307,12 @@ export class ScheduledTaskService {
     }
   }
 
-  async startRuntime(agentBridge: AgentBridge): Promise<void> {
+  private searchStatus?: () => WebSearchStatus | undefined
+
+  async startRuntime(
+    agentBridge: AgentBridge,
+    searchStatus?: () => WebSearchStatus | undefined,
+  ): Promise<void> {
     if (this.runtimeState === 'ready') return
     if (this.activationLoadError || this.runStoreLoadError) {
       this.runtimeState = 'degraded'
@@ -309,6 +324,7 @@ export class ScheduledTaskService {
       this.lastRuntimeErrorWorkspacePath = null
       return
     }
+    this.searchStatus = searchStatus
     this.runExecutor ??= new ScheduledTaskAgentRunner(agentBridge, {
       beforeDiaryDraft: this.beforeDiaryDraft,
       editorSessionState: this.editorSessionState,
@@ -681,6 +697,17 @@ export class ScheduledTaskService {
         const timestamp = this.now()
         const source = input.definitionSource ?? previous?.source ?? 'local'
         const instruction = this.resolveSavedInstruction(input, previous)
+        if (
+          input.allowWebSearch &&
+          (!supportsScheduledSearch(input) ||
+            normalizeInstruction(instruction) !== normalizeInstruction(input.instruction))
+        ) {
+          throw new ScheduledTaskServiceError(
+            'SCHEDULED_TASK_INVALID',
+            '任务内容已变化或该任务不支持联网搜索，未授权',
+            '请重新打开任务并核对内容',
+          )
+        }
         const content: StoredScheduledTaskDefinitionV2 = {
           schemaVersion: 2,
           id: previous?.id ?? randomUUID(),
@@ -722,6 +749,8 @@ export class ScheduledTaskService {
         await this.cancelQueuedRunsForChangedDefinition(definition)
 
         const activation = this.createActivation(definition, context.workspaceId, input.enable)
+        if (input.allowWebSearch === true)
+          activation.webSearchDigest = scheduledSearchDigest(definition)
         await this.persistActivation(activation)
         await this.refreshAfterActivation(definition, activation)
         return {
@@ -1485,6 +1514,9 @@ export class ScheduledTaskService {
       await this.updateRun(queued, {
         status: 'running',
         currentStep: 'Agent 正在执行任务',
+        ...(supportsScheduledSearch(latestDefinition)
+          ? { webSearch: this.searchReport(latestDefinition, latestActivation) }
+          : {}),
         startedAt: this.now(),
       })
       return latestDefinition
@@ -1507,6 +1539,9 @@ export class ScheduledTaskService {
     }
     try {
       const result = await this.runExecutor.run({
+        ...(runnable.webSearch && !runnable.webSearch.reason
+          ? { webSearch: this.searchAccess(runnable, definition) }
+          : {}),
         runId: run.id,
         conversationId: run.conversationId,
         definition,
@@ -1553,6 +1588,56 @@ export class ScheduledTaskService {
     } finally {
       if (this.currentRunId === run.id) this.currentRunId = null
       void this.processQueue()
+    }
+  }
+
+  private searchReport(
+    definition: ScheduledTaskDefinition,
+    activation?: ScheduledTaskActivation,
+  ): ScheduledSearchReport {
+    const report: ScheduledSearchReport = {
+      visible: [],
+      used: [],
+      failed: [],
+      empty: [],
+      succeeded: [],
+    }
+    if (!activation?.webSearchDigest) return { ...report, reason: 'off' }
+    if (activation.webSearchDigest !== scheduledSearchDigest(definition))
+      return { ...report, reason: 'changed' }
+    try {
+      const { visible, reason } = scheduledSearchSummary(this.searchStatus?.())
+      return { ...report, visible, reason }
+    } catch {
+      return { ...report, reason: 'unavailable' }
+    }
+  }
+
+  private searchAccess(
+    run: ScheduledTaskRun,
+    definition: ScheduledTaskDefinition,
+  ): ScheduledSearchAccess {
+    const key = activationKey(run.workspaceId, run.taskId)
+    const digest = scheduledSearchDigest(definition)
+    // Same ledger as cancellation and completion. Late replies cannot reopen a terminal run.
+    const record = (change: (report: ScheduledSearchReport) => ScheduledSearchReport) => {
+      const current = this.runStore.get(run.id)
+      if (current?.status !== 'running' || !current.webSearch) return
+      const next = change(current.webSearch)
+      if (next !== current.webSearch)
+        void this.updateRun(current, { webSearch: next }).catch((error) =>
+          console.warn('[ScheduledTask] 搜索记录写入失败', error),
+        )
+    }
+    return {
+      isGranted: () =>
+        this.runStore.get(run.id)?.status === 'running' &&
+        this.activationFile.activations[key]?.webSearchDigest === digest,
+      observe: (id, event) =>
+        record((report) =>
+          report[event].includes(id) ? report : { ...report, [event]: [...report[event], id] },
+        ),
+      blocked: (reason) => record((report) => (report.reason ? report : { ...report, reason })),
     }
   }
 
@@ -2449,7 +2534,10 @@ export class ScheduledTaskService {
     const existing = this.activationFile.activations[activationKey(workspaceId, definition.id)]
     return {
       definition,
-      activation: existing ?? this.createActivation(definition, workspaceId, false),
+      activation:
+        existing?.webSearchDigest && existing.webSearchDigest !== scheduledSearchDigest(definition)
+          ? { ...existing, webSearchDigest: undefined }
+          : (existing ?? this.createActivation(definition, workspaceId, false)),
       latestRun: this.latestRun(definition.workspaceRef.path, definition.id),
     }
   }
@@ -2470,6 +2558,10 @@ export class ScheduledTaskService {
         definition.source === 'shared' && enabled ? definition.executionDigest : null,
       suspensionReason: null,
       catchUpPolicy: { mode: 'latest-within-window', windowMinutes: 30 },
+      ...(previous?.webSearchDigest &&
+      previous.webSearchDigest === scheduledSearchDigest(definition)
+        ? { webSearchDigest: previous.webSearchDigest }
+        : {}),
       lastEvaluatedAt: previous?.lastEvaluatedAt ?? null,
       nextRunAt: enabled ? calculateNextRunAt(definition.schedule, this.now()) : null,
     }
@@ -2637,7 +2729,12 @@ function parseActivationFile(value: unknown): { file: ActivationFile; migrated: 
       'enabled',
       ...(migrated
         ? []
-        : ['confirmedTaskRevision', 'confirmedExecutionDigest', 'suspensionReason']),
+        : [
+            'confirmedTaskRevision',
+            'confirmedExecutionDigest',
+            'suspensionReason',
+            'webSearchDigest',
+          ]),
       'catchUpPolicy',
       'lastEvaluatedAt',
       'nextRunAt',
@@ -2657,6 +2754,9 @@ function parseActivationFile(value: unknown): { file: ActivationFile; migrated: 
       activation.workspaceRef?.kind !== 'local' ||
       typeof activation.workspaceRef.path !== 'string' ||
       typeof activation.enabled !== 'boolean' ||
+      (activation.webSearchDigest !== undefined &&
+        (typeof activation.webSearchDigest !== 'string' ||
+          !/^[0-9a-f]{64}$/.test(activation.webSearchDigest))) ||
       (activation.confirmedTaskRevision !== null &&
         (typeof activation.confirmedTaskRevision !== 'number' ||
           !Number.isSafeInteger(activation.confirmedTaskRevision))) ||

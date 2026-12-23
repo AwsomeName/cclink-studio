@@ -1,3 +1,4 @@
+export const WEB_SEARCH_TOOL_NAMES = ['web_search', 'web_fetch'] as const
 export const SEARCH_IDS = ['deepseek', 'you', 'tavily', 'exa', 'doubao'] as const
 export type SearchProviderId = (typeof SEARCH_IDS)[number]
 export const SEARCH_NAMES = {

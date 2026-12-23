@@ -250,7 +250,11 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
         })
       }
       runtime.capabilities.ready('agent-backend')
-      await runtime.scheduledTaskService?.startRuntime(runtime.agentBridge)
+      await runtime.scheduledTaskService?.startRuntime(runtime.agentBridge, () =>
+        runtime.toolHost?.isModuleEnabled('web-search')
+          ? runtime.webSearchService?.getStatus()
+          : undefined,
+      )
       console.log(`[CCLink Studio] Agent 后端就绪 (${settings.agentEngine}, ${runtimeLabel})`)
     } catch (error) {
       await runtime.agentBridge?.destroy({ waitForActiveRuns: false }).catch(() => undefined)

@@ -11,7 +11,8 @@ import {
 import { publicUrl } from '../../../web-search/providers'
 import { WebSearchError, type WebSearchService } from '../../../web-search/web-search-service'
 
-export const WEB_SEARCH_TOOL_NAMES = ['web_search', 'web_fetch'] as const
+export { WEB_SEARCH_TOOL_NAMES } from '../../../../shared/web-search/web-search-types'
+import { enabledSearchProviders } from '../../../../shared/web-search/search-plan'
 
 const provider = z.enum(SEARCH_IDS)
 const choiceSchema = z
@@ -100,9 +101,7 @@ export class WebSearchToolModule implements ToolModule {
   >()
   get tools() {
     const { policy, providers } = this.service.getStatus()
-    const ready = policy.order.filter((id) =>
-      providers.some((r) => r.id === id && r.verifiedAt && r.enabled),
-    )
+    const ready = enabledSearchProviders(policy, providers)
     const scope =
       ' 当前默认 ' +
       SEARCH_STRATEGIES[policy.strategy] +
@@ -121,6 +120,8 @@ export class WebSearchToolModule implements ToolModule {
    */
   isVisible(context?: ToolExecutionContext): boolean {
     if (!context || context.forceVisibleBrowser) return false
+    if (context.scheduledTaskPolicy && !context.scheduledTaskPolicy.webSearch?.isGranted())
+      return false
     const source = sourceOf(context)
     if (source === 'owner' || source === 'decision')
       return context.webSearchAllowed === true && this.service.isAvailableFor('owner')
@@ -142,6 +143,7 @@ export class WebSearchToolModule implements ToolModule {
     const source = sourceOf(context)
     if (!source || !this.isVisible(context))
       return { success: false, error: '联网搜索在这个任务中不可用。需要时请在可视浏览器里搜索。' }
+    const access = context?.scheduledTaskPolicy?.webSearch
     const session = context?.sessionEndSignal
     const signal =
       session && context?.abortSignal
@@ -222,7 +224,7 @@ export class WebSearchToolModule implements ToolModule {
             count: typeof params.count === 'number' ? Math.min(20, params.count) : undefined,
             needContent: params.needContent === true,
           },
-          { source, signal, choice: selected },
+          { source, signal, choice: selected, access },
         )
         if (turn && turn.choice === selected) {
           for (const hit of report.results)
@@ -256,6 +258,7 @@ export class WebSearchToolModule implements ToolModule {
           {
             source,
             signal,
+            access,
             choice: selected ? { strategy: 'single', providers: [selected] } : turn?.choice,
           },
         )
@@ -269,6 +272,11 @@ export class WebSearchToolModule implements ToolModule {
       }
       return { success: false, error: `未知工具 ${toolName}` }
     } catch (error) {
+      if (access && error instanceof WebSearchError) {
+        if (error.code === 'LIMIT_REACHED') access.blocked('limit')
+        else if (error.code === 'DISABLED' || error.code === 'MISSING_KEY')
+          access.blocked('blocked')
+      }
       return {
         success: false,
         error: error instanceof Error ? error.message : '联网搜索失败',

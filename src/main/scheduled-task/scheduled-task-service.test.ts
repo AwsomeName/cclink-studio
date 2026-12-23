@@ -1,3 +1,4 @@
+import { DEFAULT_POLICY, type WebSearchStatus } from '../../shared/web-search/web-search-types'
 import type { ScheduledTaskSnapshot } from '../../shared/scheduled-task/scheduled-task-types'
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { renderReminder } from '../../shared/scheduled-task/reminder'
@@ -56,6 +57,84 @@ function cleanupTask(task: ScheduledTaskSnapshot) {
 }
 
 describe('ScheduledTaskService', () => {
+  it('keeps grants on this device, refreshes services per run, and drops permission for externally edited instructions', async () => {
+    let now = Date.now()
+    const run = vi.fn(async (input: ScheduledTaskAgentRunInput) => {
+      if (input.webSearch) {
+        expect(input.webSearch.isGranted()).toBe(true)
+        input.webSearch.observe('deepseek', 'used')
+        input.webSearch.observe('deepseek', 'succeeded')
+      }
+      return { artifact: { relativePath: 'report.md', bytes: 12, sha256: 'abc' } }
+    })
+    const service = createService({ run, cancel: vi.fn() }, () => now)
+    await service.load()
+    const input = {
+      ...createInput(true),
+      definitionSource: 'shared' as const,
+      allowWebSearch: true,
+    }
+    const saved = await service.save(input)
+    const { id: taskId, instructionFile } = saved.task!.definition
+    expect(saved.task!.activation.webSearchDigest).toBeTruthy()
+    const portable = await readFile(
+      join(workspacePath, '.cclink-studio/shared/scheduled-tasks', taskId + '.json'),
+      'utf8',
+    )
+    expect(portable).not.toMatch(/webSearch|allowWebSearch/i)
+    const status = {
+      enabled: true,
+      state: 'ready',
+      backends: { codex: true },
+      policy: DEFAULT_POLICY,
+      providers: [
+        { id: 'you', enabled: true, verifiedAt: 'ok' },
+        { id: 'deepseek', enabled: true, verifiedAt: 'ok' },
+      ],
+    } as WebSearchStatus
+    await service.startRuntime({} as never, () => status)
+    async function execute() {
+      now += 1000
+      const result = await service.runNow({ workspacePath, taskId })
+      expect(result.success).toBe(true)
+      return vi.waitFor(async () => {
+        const history = await service.listRuns(workspacePath, taskId)
+        expect(history.runs[0]).toMatchObject({ status: 'completed', id: result.run!.id })
+        return history.runs[0].webSearch
+      })
+    }
+    try {
+      expect(await execute()).toMatchObject({
+        visible: ['deepseek', 'you'],
+        used: ['deepseek'],
+        succeeded: ['deepseek'],
+      })
+      expect(run.mock.calls[0][0].webSearch?.isGranted()).toBe(false)
+      status.providers[0].enabled = false
+      expect(await execute()).toMatchObject({ visible: ['deepseek'] })
+      status.state = 'limit-reached'
+      expect(await execute()).toMatchObject({ visible: [], used: [], reason: 'limit' })
+      expect(run.mock.calls[2][0].webSearch).toBeUndefined()
+      status.state = 'ready'
+      await writeFile(join(workspacePath, instructionFile!), '新的外部内容')
+      expect(
+        (await service.get(workspacePath, taskId)).task?.activation.webSearchDigest,
+      ).toBeUndefined()
+      expect(await execute()).toMatchObject({ visible: [], used: [], reason: 'changed' })
+      expect(run.mock.calls[3][0].webSearch).toBeUndefined()
+      expect(
+        (await service.save({ ...input, taskId, expectedInstruction: input.instruction })).success,
+      ).toBe(false)
+    } finally {
+      await service.stopRuntime()
+    }
+    const restored = createService()
+    await restored.load()
+    expect((await restored.listRuns(workspacePath, taskId)).runs.at(-1)?.webSearch?.used).toEqual([
+      'deepseek',
+    ])
+  })
+
   it.each([true, false])(
     'keeps the previous device state (%s) when the toggle cannot be persisted',
     async (enabled) => {

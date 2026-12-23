@@ -102,6 +102,7 @@ export interface WebSearchCallOptions {
   source: WebSearchSource
   signal?: AbortSignal
   choice?: TaskSearchChoice
+  access?: import('../mcp/types').ScheduledSearchAccess
 }
 
 /**
@@ -591,14 +592,22 @@ export class WebSearchService {
             : this.credential(id)?.apiKey)
       if (key == null) throw new WebSearchError('MISSING_KEY', '请重新验证搜索密钥')
       const kind = 'query' in input ? 'search' : 'fetch'
+      // A queued request can outlive a change of device permission.
+      if (options.access && !options.access.isGranted()) {
+        options.access.blocked('revoked')
+        throw new WebSearchError('DISABLED', '任务联网授权已失效')
+      }
       let response
+      options.access?.observe(id, 'used')
       try {
         response = await callProvider(this.fetchImpl, id, key, input, signal)
       } catch (error) {
+        options.access?.observe(id, 'failed')
         pending = this.record(id, source, kind, true)
         throw error
       }
       const empty = Array.isArray(response.value) && !response.value.length
+      options.access?.observe(id, empty ? 'empty' : 'succeeded')
       pending = this.record(id, source, kind, empty, response.credits)
       return response.value
     } finally {

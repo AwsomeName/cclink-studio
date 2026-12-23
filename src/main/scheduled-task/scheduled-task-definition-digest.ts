@@ -34,6 +34,14 @@ export function computeScheduledTaskExecutionDigest(definition: ExecutableDefini
   return createHash('sha256').update(JSON.stringify(canonical), 'utf8').digest('hex')
 }
 
+// The portable digest can contain a file pointer. Search grants must also
+// match the text that was actually shown when this computer authorized it.
+export function scheduledSearchDigest(definition: ScheduledTaskDefinition): string {
+  return createHash('sha256')
+    .update(JSON.stringify([definition.source, definition.executionDigest, definition.instruction]))
+    .digest('hex')
+}
+
 function canonicalSchedule(definition: ExecutableDefinition['schedule']): object {
   if (definition.kind === 'once') {
     return { kind: definition.kind, runAt: definition.runAt, timezone: definition.timezone }

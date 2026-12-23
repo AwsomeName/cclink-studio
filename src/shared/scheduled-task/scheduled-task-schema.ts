@@ -258,6 +258,7 @@ export function parseSaveScheduledTaskInput(value: unknown): SaveScheduledTaskIn
       'resources',
       'outputPolicy',
       'definitionSource',
+      'allowWebSearch',
       'enable',
     ],
     '定时任务保存参数包含未知字段',
@@ -284,6 +285,8 @@ export function parseSaveScheduledTaskInput(value: unknown): SaveScheduledTaskIn
       input.expectedInstruction.length > MAX_INSTRUCTION_LENGTH)
   )
     throw new Error('预期任务内容无效')
+  if (input.allowWebSearch !== undefined && typeof input.allowWebSearch !== 'boolean')
+    throw new Error('联网搜索授权无效')
   if (typeof input.enable !== 'boolean') throw new Error('本机启用状态无效')
   return {
     workspacePath: parseWorkspacePath(input.workspacePath),
@@ -301,6 +304,7 @@ export function parseSaveScheduledTaskInput(value: unknown): SaveScheduledTaskIn
     ...(input.definitionSource !== undefined
       ? { definitionSource: parseDefinitionSource(input.definitionSource) }
       : {}),
+    ...(input.allowWebSearch === true ? { allowWebSearch: true } : {}),
     enable: input.enable,
   }
 }

@@ -6,6 +6,10 @@ import {
   type TaskSearchChoice,
 } from './web-search-types'
 
+export function enabledSearchProviders(policy: SearchPolicy, rows: SearchProviderStatus[]) {
+  return policy.order.filter((id) => rows.some((r) => r.id === id && r.enabled && r.verifiedAt))
+}
+
 /** This plan is also used in Settings. Only main may execute it. */
 export function planSearch(
   policy: SearchPolicy,
@@ -16,9 +20,7 @@ export function planSearch(
   const strategy =
     choice.strategy ??
     (specified.length ? (specified.length === 1 ? 'single' : 'parallel') : policy.strategy)
-  const ready = policy.order.filter((id) =>
-    rows.some((r) => r.id === id && r.enabled && r.verifiedAt),
-  )
+  const ready = enabledSearchProviders(policy, rows)
   const order =
     strategy === 'single'
       ? [specified[0] ?? policy.single]

@@ -1,5 +1,6 @@
 import { copyFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { scheduledSearchReport } from '../../shared/scheduled-task/scheduled-search'
 import type { ScheduledTaskRun } from '../../shared/scheduled-task/scheduled-task-types'
 
 interface RunLedgerFile {
@@ -180,6 +181,7 @@ function parseRun(value: unknown, migrateV1: boolean): ScheduledTaskRun {
     'createdAt',
     'startedAt',
     'finishedAt',
+    'webSearch',
     'artifact',
     'error',
   ])
@@ -249,6 +251,9 @@ function parseRun(value: unknown, migrateV1: boolean): ScheduledTaskRun {
     createdAt: requireInteger(run.createdAt, '运行创建时间无效'),
     startedAt: parseNullableInteger(run.startedAt, '运行开始时间无效'),
     finishedAt: parseNullableInteger(run.finishedAt, '运行结束时间无效'),
+    ...(run.webSearch === undefined
+      ? {}
+      : { webSearch: scheduledSearchReport.parse(run.webSearch) }),
     ...(artifact ? { artifact } : {}),
     ...(error ? { error } : {}),
   }

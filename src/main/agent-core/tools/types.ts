@@ -42,6 +42,16 @@ export interface MachineAccessGrant {
   protectedRoots: readonly string[]
 }
 
+/** Only supplied by the host for an explicitly authorized run. */
+export interface ScheduledSearchAccess {
+  isGranted(): boolean
+  observe(
+    provider: import('../../../shared/web-search/web-search-types').SearchProviderId,
+    event: 'used' | 'failed' | 'empty' | 'succeeded',
+  ): void
+  blocked(reason: 'blocked' | 'limit' | 'revoked'): void
+}
+
 /** 单轮 MCP 调用的宿主归属；工具不得用当前可见项目覆盖这里的来源。 */
 export interface ToolExecutionContext {
   /** Main-issued, copied to the tool session and checked even on a direct tools/call. */
@@ -111,6 +121,7 @@ export interface ToolExecutionContext {
     runId: string
     workspaceRoot: string
     readRoots: string[]
+    webSearch?: ScheduledSearchAccess
     allowedTools: string[]
   }
   /**

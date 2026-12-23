@@ -13,6 +13,7 @@ export interface TaskForm {
   weekdays: number[]
   timezone: string
   resourcePaths: string
+  allowWebSearch: boolean
   resultMode: 'history' | 'workspace-file'
   outputDirectory: string
   fileNameTemplate: string

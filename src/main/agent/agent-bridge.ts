@@ -34,6 +34,8 @@ import {
   DEFAULT_CONVERSATION_ID,
   type AgentRuntimeEvent,
 } from '../agent-core/runtime/agent-runtime'
+import { WEB_SEARCH_TOOL_NAMES } from '../../shared/web-search/web-search-types'
+import type { ScheduledSearchAccess } from '../mcp/types'
 import type { McpToolHost } from '../mcp/tool-host'
 import type { McpClientManager } from '../mcp/client-manager'
 import type { PlaywrightBridge } from '../playwright/playwright-bridge'
@@ -848,6 +850,7 @@ export class AgentBridge {
     taskId: string
     taskRevision: number
     readRoots: string[]
+    webSearch?: ScheduledSearchAccess
   }): Promise<void> {
     if (this.configurationChangePending) {
       throw new Error('Agent 配置正在切换，请稍后重试')
@@ -868,11 +871,13 @@ export class AgentBridge {
       this.forwardRunStatus(startedRun)
       await this.prepareTaskRuntime(input.conversationId, preparation, input.workspacePath)
       this.finishRunPreparation(input.conversationId, preparation, true)
+      const allowedTools = ['editor_read', 'editor_list']
+      if (input.webSearch?.isGranted()) allowedTools.push(...WEB_SEARCH_TOOL_NAMES)
       await this.runtime.sendMessage(input.message, input.conversationId, {
         permissionMode: startedRun.permissionMode,
         runId: input.runId,
         workspacePath: input.workspacePath,
-        allowedTools: ['mcp__cclink_studio__editor_read', 'mcp__cclink_studio__editor_list'],
+        allowedTools: allowedTools.map((name) => 'mcp__cclink_studio__' + name),
         disableBuiltinTools: true,
         scheduledTaskPolicy: {
           origin: 'scheduled-task',
@@ -881,7 +886,8 @@ export class AgentBridge {
           runId: input.runId,
           workspaceRoot: input.workspacePath,
           readRoots: input.readRoots,
-          allowedTools: ['editor_read', 'editor_list'],
+          allowedTools,
+          ...(input.webSearch ? { webSearch: input.webSearch } : {}),
         },
       })
     } catch (error) {

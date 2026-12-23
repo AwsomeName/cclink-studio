@@ -1,3 +1,5 @@
+import { ScheduledTaskSearch, ScheduledTaskSearchHistory } from './ScheduledTaskSearch'
+import { supportsScheduledSearch } from '@shared/scheduled-task/scheduled-search'
 import { formatRunStatus } from './scheduled-task-view-model'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
@@ -78,8 +80,8 @@ const WEEKDAYS = [
 const EMPTY_TASKS: ScheduledTaskSnapshot[] = []
 
 /** Changes whenever the definition or the text in its Markdown file does. */
-const taskVersionKey = ({ definition }: ScheduledTaskSnapshot): string =>
-  `${definition.id}:${definition.revision}:${definition.executionDigest}:${definition.instructionProblem ?? ''}:${definition.instruction}`
+const taskVersionKey = ({ definition, activation }: ScheduledTaskSnapshot): string =>
+  `${activation.webSearchDigest ?? ''}:${definition.id}:${definition.revision}:${definition.executionDigest}:${definition.instructionProblem ?? ''}:${definition.instruction}`
 
 export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
   const workspacePath = tab.workspaceRef?.kind === 'local' ? tab.workspaceRef.path : null
@@ -271,6 +273,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
           resources: resourcesFromForm(form, workspacePath),
           outputPolicy: outputPolicyFromForm(form, workspacePath),
           definitionSource: form.definitionSource,
+          allowWebSearch: form.allowWebSearch,
           enable,
         })
         discardTaskEdits(tab)
@@ -754,6 +757,14 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
                 onChange={(event) => setForm({ ...form, resourcePaths: event.target.value })}
               />
             </label>
+            {!duty && (!task || supportsScheduledSearch(task.definition)) && (
+              <ScheduledTaskSearch
+                tabId={tab.id}
+                checked={form.allowWebSearch}
+                shared={form.definitionSource === 'shared'}
+                onChange={(allowWebSearch) => setForm({ ...form, allowWebSearch })}
+              />
+            )}
           </TaskSection>
 
           <TaskSection title="运行结果">
@@ -843,6 +854,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
                       </span>
                     </div>
                     <p>{run.currentStep}</p>
+                    {run.webSearch && <ScheduledTaskSearchHistory report={run.webSearch} />}
                     {run.error && <p className="scheduled-task-run-error">{run.error.message}</p>}
                     {run.error?.recovery && (
                       <p className="scheduled-task-run-error">建议：{run.error.recovery}</p>
@@ -982,6 +994,7 @@ function createDefaultForm(): TaskForm {
     weekdays: [1],
     timezone,
     resourcePaths: '',
+    allowWebSearch: false,
     resultMode: 'history',
     outputDirectory: 'docs/定时任务',
     fileNameTemplate: 'report-{date}.md',
@@ -1003,6 +1016,7 @@ function formFromTask(task: ScheduledTaskSnapshot): TaskForm {
         : toLocalDateTimeInput(new Date(Date.now() + 60 * 60 * 1000)),
     weekdays: schedule.kind === 'weekly' ? schedule.weekdays : [1],
     timezone: schedule.timezone,
+    allowWebSearch: !!task.activation.webSearchDigest,
     resourcePaths: task.definition.resources
       .filter(
         (resource): resource is Extract<ScheduledTaskResourceRef, { path: string }> =>

@@ -49,6 +49,8 @@ interface JsonRpcRequest {
 type McpRequestContext = ToolExecutionContext
 
 function permittedInRun(context: ToolExecutionContext, name: string): boolean {
+  if (context.scheduledTaskPolicy && !context.scheduledTaskPolicy.allowedTools.includes(name))
+    return false
   if (context.boardDesign && !boardDesignTools(context.pdfMounts).some((tool) => tool === name))
     return false
   return !context.ownerAllowedTools || context.ownerAllowedTools.includes(name)
@@ -435,7 +437,7 @@ export class McpToolHost {
 
         case 'tools/list':
           return jsonRpcResult(id, {
-            tools: this.getToolsForContext(context).map((t) => ({
+            tools: this.getToolsVisibleTo(context).map((t) => ({
               name: t.name,
               description: t.description,
               inputSchema: t.inputSchema,
@@ -685,14 +687,6 @@ export class McpToolHost {
     return visible
   }
 
-  private getToolsForContext(context: McpRequestContext): ToolDefinition[] {
-    const tools = this.getToolsVisibleTo(context)
-    const allowedTools = context.scheduledTaskPolicy?.allowedTools
-    if (!allowedTools) return tools
-    const allowlist = new Set(allowedTools)
-    return tools.filter((tool) => allowlist.has(tool.name))
-  }
-
   /**
    * 读取 HTTP 请求体
    */
@@ -760,6 +754,11 @@ async function validateScheduledTaskToolCall(
   }
   if (!policy.allowedTools.includes(toolName)) {
     return `定时任务不支持工具 "${toolName}"`
+  }
+  if (toolName === 'web_search' || toolName === 'web_fetch') {
+    if (!policy.webSearch?.isGranted()) return '定时任务未授权联网搜索'
+    if (args.suggestDefault !== undefined) return '定时任务不能调整全局设置'
+    return null
   }
   const pathValue =
     toolName === 'editor_read'

@@ -112,6 +112,8 @@ export interface StoredScheduledTaskDefinitionV2 {
 }
 
 export interface ScheduledTaskActivation {
+  /** Device grant bound to the task content. Never part of the portable definition. */
+  webSearchDigest?: string
   taskId: string
   workspaceId: string
   workspaceRef: LocalWorkspaceRef
@@ -157,6 +159,7 @@ export interface ScheduledTaskArtifact {
 }
 
 export interface ScheduledTaskRun {
+  webSearch?: import('./scheduled-search').ScheduledSearchReport
   handledAt?: number
   schemaVersion: 2
   id: string
@@ -179,6 +182,7 @@ export interface ScheduledTaskRun {
 }
 
 export interface SaveScheduledTaskInput {
+  allowWebSearch?: boolean
   workspacePath: string
   taskId?: string
   expectedRevision?: number
