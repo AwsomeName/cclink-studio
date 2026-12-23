@@ -192,16 +192,21 @@ try {
   check('bottom player preserves and reads actual Markdown selection')
 
   const oldSession = (await snap()).sessionId
-  await page.evaluate(async (url) => {
-    const { useTabStore } = await import('/src/stores/tab-store.ts')
-    useTabStore
-      .getState()
-      .openTab({ type: 'browser', title: '网页朗读验收', icon: '🌐', initialUrl: url })
-  }, url)
+  const tabId = await page.evaluate(
+    async ({ workspace, url }) => {
+      const { openDefaultBrowserTab } =
+        await import('/src/features/web-resources/open-default-browser-tab.ts')
+      const result = await openDefaultBrowserTab(
+        { kind: 'local', path: workspace },
+        { title: '网页朗读验收', initialUrl: url },
+      )
+      return result.tabId
+    },
+    { workspace, url },
+  )
+  assert(tabId)
   await page.getByLabel('浏览器地址', { exact: true }).waitFor()
   assert.equal(await page.getByLabel('朗读正文', { exact: true }).count(), 0)
-  const tabId = await page.evaluate(() => window.cclinkStudio.browser.getActiveViewId())
-  assert(tabId)
   const webPage = await browser.view(tabId, new URL(url).href)
   await webPage.waitForSelector('article p')
   assert.equal((await snap()).sessionId, oldSession)
@@ -268,6 +273,14 @@ try {
     a.addUserMessage('这是对话中的可见正文。只朗读这一条消息。', id)
     const state = useAgentStore.getState()
     const messages = [
+      ...state.conversations[id].messages,
+      {
+        id: 'short',
+        role: 'user',
+        timestamp: Date.now(),
+        rawText: '好',
+        content: [{ type: 'text', text: '好' }],
+      },
       {
         id: 'tts-assistant',
         role: 'assistant',
@@ -284,10 +297,46 @@ try {
       messages,
     })
 
-    useUIStore.getState().setAgentPanelMode('right')
+    useUIStore.getState().showAgentChat()
   })
-  await page.locator('.tts-message-action .tts-source-button').last().waitFor()
-  await page.locator('.tts-message-action .tts-source-button').last().click()
+  for (const mode of ['center', 'right']) {
+    await page.evaluate(async (mode) => {
+      const { useUIStore } = await import('/src/stores/ui-store.ts')
+      useUIStore.getState().setAgentPanelMode(mode, 'user')
+    }, mode)
+    const panel = page.locator(
+      mode === 'center' ? '.agent-panel-center:visible' : '.agent-chat-compact:visible',
+    )
+    const rows = panel.locator('.agent-message:has(.message-actions)')
+    await rows.nth(2).waitFor()
+    for (const row of await rows.all()) {
+      const body = row.locator('.agent-message-body')
+      const actions = row.locator('.message-actions')
+      await body.hover()
+      const before = await body.boundingBox()
+      await actions.locator('.tts-source-button').hover()
+      assert.deepEqual(await body.boundingBox(), before)
+      const rect = await actions.boundingBox()
+      assert(
+        rect.x + rect.width <= before.x + 1 ||
+          rect.x >= before.x + before.width - 1 ||
+          rect.y + rect.height <= before.y + 1,
+      )
+      assert.equal(
+        await actions.evaluate((el) =>
+          el.parentElement.closest('.agent-message').matches(':hover'),
+        ),
+        true,
+      )
+    }
+    await shot('message-actions-' + mode)
+    check(mode + ' message controls stay outside long and short text')
+  }
+  const assistant = page
+    .locator('.agent-chat-compact:visible .agent-message.assistant .tts-source-button')
+    .last()
+  await assistant.focus()
+  await assistant.press('Enter')
   await phase('playing')
   assert.equal((await snap()).source.kind, 'message')
   assert(!(await snap()).segments.join('').includes('内部思考'))
@@ -295,17 +344,39 @@ try {
   await shot('04-message-player')
   check('message button → same bottom player → actual audio')
   await page.getByLabel('收起朗读播放器').click()
+  await assistant.press('Space')
+  await phase('paused')
+  await page.locator('.tts-status-root').getByLabel('继续朗读', { exact: true }).click()
+  await phase('playing')
+  await page
+    .locator('.agent-chat-compact:visible .agent-message.user .tts-source-button')
+    .first()
+    .click()
+  await waitFor(
+    async () => (await snap()).source?.messageId !== 'tts-assistant',
+    'switch to user message',
+  )
+  await phase('playing')
+  assert((await snap()).segments.join('').includes('对话中的可见正文'))
+  assert.equal(await assistant.getAttribute('data-tts-action'), 'read')
+  check('message pause → status bar resume → switch to another message')
   await page.evaluate(async () => {
     const { useAgentStore } = await import('/src/stores/agent-store.ts')
     const state = useAgentStore.getState()
     const conversations = { ...state.conversations }
     delete conversations['tts-acceptance-message']
-    const button = document.querySelector('.tts-message-action .tts-source-button')
+    const button = document.querySelector(
+      '.agent-chat-compact .agent-message.assistant .tts-source-button',
+    )
     // Remove the fixture's backing record in the same event turn as clicking its
     // still-rendered button: speech must use the displayed text, not local lookup.
     useAgentStore.setState({ conversations })
     button.click()
   })
+  await waitFor(
+    async () => (await snap()).source?.messageId === 'tts-assistant',
+    'switch back to assistant',
+  )
   await phase('playing')
   assert((await snap()).segments.join('').includes('助手的可见正文'))
   assert(!(await snap()).segments.join('').includes('内部思考'))
@@ -316,31 +387,25 @@ try {
   await phase('paused')
   for (const width of [1440, 1024, 760]) {
     await page.setViewportSize({ width, height: 940 })
-    const layout = await page.evaluate(() => {
-      const bounds = (s) => {
-        const r = document.querySelector(s).getBoundingClientRect()
-        return { left: r.left, right: r.right, width: r.width }
-      }
-      return {
-        clock: bounds('.status-bar-center'),
-        git: bounds('.git-status-root'),
-        player: bounds('.tts-status-root'),
-        left: bounds('.status-bar-left'),
-        items: Array.from(document.querySelector('.status-bar-left').children).map((e) => ({
-          className: e.className,
-          right: e.getBoundingClientRect().right,
-        })),
-      }
+    await page.waitForFunction(() => {
+      const player = document.querySelector('.tts-status-root')
+      const clock = document.querySelector('.status-bar-center').getBoundingClientRect()
+      const left = document.querySelector('.status-bar-left').getBoundingClientRect()
+      const entry =
+        getComputedStyle(player).visibility === 'hidden'
+          ? document.querySelector('.status-more')
+          : player
+      const rect = entry.getBoundingClientRect()
+      return (
+        left.right <= clock.left + 1 &&
+        rect.width > 0 &&
+        rect.left >= clock.right - 1 &&
+        rect.right <= window.innerWidth + 1
+      )
     })
-    console.log('LAYOUT', width, JSON.stringify(layout))
-    assert(layout.player.left >= layout.git.right - 1)
-    assert(
-      layout.items.every((i) => i.right <= layout.clock.left + 1),
-      'left bar must not overlap clock',
-    )
     await shot(`layout-${width}`)
   }
-  check('player remains right of Git and left of clock at 1440/1024/760px')
+  check('player or its overflow entry stays clear of the clock at 1440/1024/760px')
   await page.setViewportSize({ width: 1440, height: 940 })
   await page.getByRole('button', { name: '播放', exact: true }).click()
   await phase('playing')

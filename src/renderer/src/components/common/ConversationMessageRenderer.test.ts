@@ -2,6 +2,8 @@ import * as React from 'react'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { messageTtsAction } from '../../features/local-tts/TtsButton'
+import type { TtsSnapshot } from '@shared/local-tts'
 import type { ContentBlock } from '../../types'
 import {
   ConversationMessageRenderer,
@@ -16,6 +18,79 @@ beforeAll(() => vi.stubGlobal('React', React))
 afterAll(() => vi.unstubAllGlobals())
 
 describe('ConversationMessageRenderer', () => {
+  it('only toggles transport for the current full message in this workspace and conversation', () => {
+    const target = {
+      kind: 'message' as const,
+      workspaceKey: 'w',
+      conversationId: 'c',
+      messageId: 'm',
+    }
+    const snapshot: TtsSnapshot = {
+      source: { ...target, title: '正文', selection: false },
+      phase: 'playing',
+      wantPlaying: true,
+      sessionId: 's',
+      revision: 1,
+      generation: 1,
+      segments: ['正文'],
+      index: 0,
+      voice: 3,
+      rate: 1,
+      volume: 1,
+      audioKey: 'clip',
+      error: null,
+      resource: null,
+    }
+    expect(messageTtsAction(snapshot, target)).toBe('pause')
+    expect(messageTtsAction({ ...snapshot, phase: 'paused', wantPlaying: false }, target)).toBe(
+      'resume',
+    )
+    for (const phase of ['failed', 'ended', 'stopped', 'needs-model', 'idle'] as const) {
+      expect(messageTtsAction({ ...snapshot, phase }, target)).toBe('read')
+    }
+    for (const patch of [
+      { workspaceKey: 'other' },
+      { conversationId: 'other' },
+      { messageId: 'other' },
+      { selection: true },
+    ]) {
+      expect(
+        messageTtsAction({ ...snapshot, source: { ...snapshot.source!, ...patch } }, target),
+      ).toBe('read')
+    }
+  })
+
+  it('groups message actions once, including the author row, and never reads incomplete or thinking-only blocks', () => {
+    const message = {
+      id: 'a',
+      role: 'assistant' as const,
+      rawText: '',
+      timestamp: 1,
+      content: [
+        { type: 'thinking' as const, thinking: '省略' },
+        { type: 'text' as const, text: '仅正文' },
+      ],
+    }
+    expect(getMessageCopyText(message)).toBe('仅正文')
+    for (const showAuthor of [true, false]) {
+      const render = (isStreaming: boolean, content: ContentBlock[] = message.content) =>
+        renderToStaticMarkup(
+          createElement(ConversationMessageRenderer, {
+            conversationId: 'c',
+            workspaceKey: null,
+            showAuthor,
+            message: { ...message, isStreaming, content },
+          }),
+        )
+      const html = render(false)
+      expect(html.match(/class="message-actions"/g)).toHaveLength(1)
+      expect(html).toContain('aria-label="朗读此消息"')
+      expect(html).toContain('aria-label="复制整条消息"')
+      expect(render(true)).not.toContain('tts-source-button')
+      expect(render(false, [message.content[0]])).not.toContain('tts-source-button')
+    }
+  })
+
   it('shows all contributing search providers without assuming a price or accepting malformed proposals', () => {
     const result = parseWebSearchResult(
       JSON.stringify({

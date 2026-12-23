@@ -9290,48 +9290,6 @@ summary.agent-panel-activity-heading {
   -webkit-user-select: text;
 }
 
-.agent-message-copy-btn {
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--bg-agent) 88%, transparent);
-  color: var(--text-muted);
-  cursor: pointer;
-  opacity: 0;
-  transition:
-    opacity var(--transition-fast),
-    background var(--transition-fast);
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.agent-message:hover > .agent-message-copy-btn,
-.agent-message:focus-within > .agent-message-copy-btn {
-  opacity: 1;
-}
-
-.agent-message-copy-btn:hover {
-  border-color: var(--border-color);
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.agent-message.user .agent-message-copy-btn {
-  background: color-mix(in srgb, var(--text-accent) 80%, #000);
-  color: rgba(255, 255, 255, 0.78);
-}
-
-.agent-message.user .agent-message-copy-btn:hover {
-  color: #fff;
-}
-
 .conversation-copy-surface,
 .conversation-copy-surface .agent-message,
 .conversation-copy-surface .content-text,
@@ -9412,19 +9370,6 @@ summary.agent-panel-activity-heading {
 
 .agent-message.user.has-images .agent-message-body:empty {
   display: none;
-}
-
-.agent-message.user.has-images > .agent-message-copy-btn {
-  position: static;
-  order: 1;
-  margin-top: -4px;
-  background: transparent;
-  color: var(--text-secondary);
-}
-
-.agent-message.user.has-images > .agent-message-copy-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
 }
 
 .agent-message.system {

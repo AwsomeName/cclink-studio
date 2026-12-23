@@ -1,5 +1,7 @@
 import { executeTtsCommand } from './tts-commands'
+import type { TtsSnapshot } from '@shared/local-tts'
 import type { CommandContext } from '../context-actions/context-target'
+import { controlTts, useTtsStore } from './tts-controller'
 
 export function TtsIcon(): React.ReactElement {
   return (
@@ -18,27 +20,55 @@ export function TtsIcon(): React.ReactElement {
   )
 }
 
+type MessageTarget = Extract<CommandContext['target'], { kind: 'message' }>
+
+export function messageTtsAction(snapshot: TtsSnapshot | null, target: MessageTarget) {
+  const source = snapshot?.source
+  if (
+    !snapshot?.sessionId ||
+    source?.kind !== 'message' ||
+    source.selection ||
+    source.workspaceKey !== target.workspaceKey ||
+    source.conversationId !== target.conversationId ||
+    source.messageId !== target.messageId ||
+    !['loading', 'generating', 'ready', 'playing', 'paused'].includes(snapshot.phase)
+  )
+    return 'read'
+  return snapshot.wantPlaying ? 'pause' : 'resume'
+}
+
 export function TtsButton({
-  selection = false,
-  context,
-  label,
+  target,
+  text,
 }: {
-  selection?: boolean
-  context?: CommandContext
-  label?: string
+  target: MessageTarget
+  text: string
 }): React.ReactElement {
-  const title = label ?? (selection ? '朗读选区' : '朗读')
+  const action = useTtsStore(({ snapshot }) => messageTtsAction(snapshot, target))
+  const title = { read: '朗读此消息', pause: '暂停朗读', resume: '继续朗读' }[action]
+  const handleClick = () => {
+    // A different message may have taken over since the last render.
+    const current = messageTtsAction(useTtsStore.getState().snapshot, target)
+    if (current !== 'read') return void controlTts(current)
+    void executeTtsCommand('tts.read', { source: 'toolbar', target, inputValue: text })
+  }
   return (
     <button
       type="button"
       className="tts-source-button"
+      data-tts-action={action}
       title={title}
       aria-label={title}
       onMouseDown={(event) => event.preventDefault()}
-      onClick={() => void executeTtsCommand(selection ? 'tts.readSelection' : 'tts.read', context)}
+      onClick={handleClick}
     >
-      <TtsIcon />
-      <span>{title}</span>
+      {action === 'read' ? (
+        <TtsIcon />
+      ) : (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d={action === 'pause' ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M6 3v18l14-9z'} />
+        </svg>
+      )}
     </button>
   )
 }

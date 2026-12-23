@@ -7,11 +7,12 @@ import {
   ConversationDocuments,
   type Documents,
 } from '../../features/agent-conversations/conversation-documents'
-import { memo, useState, useContext } from 'react'
+import { memo, useState, useContext, useEffect, useRef } from 'react'
 import { sameWorkspaceIdentity, workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { SyncRepositoryReply } from '../../features/project-sync/SyncRepositoryReply'
 import { ReminderFromReply } from '../../features/reminders/ReminderForm'
+import './message-actions.css'
 import { TtsButton } from '../../features/local-tts/TtsButton'
 import type { AgentMessage, ContentBlock } from '../../types'
 import { IconCheck, IconClipboard, IconRobot, IconError, IconThinking, IconTool } from './Icons'
@@ -113,14 +114,27 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
     </div>
   )
 
-  const handleCopyMessage = async (): Promise<void> => {
-    try {
-      await copyTextToClipboard(copyText)
-      useToastStore.getState().show('已复制整条消息', 'success')
-    } catch (error) {
-      useToastStore.getState().show(`复制失败: ${String(error)}`, 'error')
-    }
-  }
+  const speechText = message.isStreaming
+    ? ''
+    : message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n\n')
+  const hasAuthor = showAuthor && message.role === 'assistant'
+  const actions =
+    copyText || speechText.trim() ? (
+      <div className="message-actions" role="group" aria-label="消息操作">
+        {speechText.trim() && (
+          <TtsButton
+            target={{
+              kind: 'message',
+              workspaceKey: workspaceKey ?? activeWorkspaceKey,
+              conversationId,
+              messageId: message.id,
+            }}
+            text={speechText}
+          />
+        )}
+        {copyText && <CopyMessageButton text={copyText} />}
+      </div>
+    ) : null
 
   const replyText =
     !detached && !message.isStreaming && message.role === 'assistant'
@@ -155,7 +169,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
           )
       }}
     >
-      {showAuthor && message.role === 'assistant' && (
+      {hasAuthor && (
         <div className="agent-chat-author">
           {author ? (author.avatar ?? <IconRobot size={14} />) : <IconRobot size={14} />}
           {author?.name ?? '助手'}{' '}
@@ -167,39 +181,11 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
               })}
             </time>
           ) : null}
+          {actions}
         </div>
       )}
-      {copyText && (
-        <button
-          type="button"
-          className="agent-message-copy-btn"
-          onClick={() => void handleCopyMessage()}
-          title="复制整条消息"
-          aria-label="复制整条消息"
-        >
-          <IconClipboard size={12} />
-        </button>
-      )}
+      {!hasAuthor && actions}
       {isUserImageMessage && imageList}
-      {!message.isStreaming &&
-        message.content.some((block) => block.type === 'text' && block.text.trim()) && (
-          <div className="tts-message-action">
-            <TtsButton
-              context={{
-                source: 'toolbar',
-                inputValue: message.content
-                  .flatMap((block) => (block.type === 'text' ? [block.text] : []))
-                  .join('\n\n'),
-                target: {
-                  kind: 'message',
-                  workspaceKey: workspaceKey ?? activeWorkspaceKey,
-                  conversationId,
-                  messageId: message.id,
-                },
-              }}
-            />
-          </div>
-        )}
       <div className="agent-message-body">
         {message.supplement ? (
           <div className="agent-supplement-receipt" role="status">
@@ -288,6 +274,36 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
   )
 })
 
+function CopyMessageButton({ text }: { text: string }): React.ReactElement {
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  const handleCopy = async (): Promise<void> => {
+    try {
+      await copyTextToClipboard(text)
+      setCopied(true)
+      clearTimeout(timer.current)
+      timer.current = setTimeout(() => setCopied(false), 1500)
+      useToastStore.getState().show('已复制整条消息', 'success')
+    } catch (error) {
+      useToastStore.getState().show(`复制失败: ${String(error)}`, 'error')
+    }
+  }
+  const title = copied ? '已复制' : '复制整条消息'
+  return (
+    <button
+      type="button"
+      data-copied={copied}
+      onClick={() => void handleCopy()}
+      title={title}
+      aria-label={title}
+    >
+      {copied ? <IconCheck size={14} /> : <IconClipboard size={14} />}
+    </button>
+  )
+}
+
 export function getMessageCopyText(message: AgentMessage): string {
   if (message.rawText.trim()) return message.rawText
 
@@ -297,7 +313,7 @@ export function getMessageCopyText(message: AgentMessage): string {
         case 'text':
           return block.text
         case 'thinking':
-          return block.thinking
+          return ''
         case 'tool_use':
           return `${productToolLabel(block.name)}\n${formatToolInput(block.input)}`
         case 'tool_result':

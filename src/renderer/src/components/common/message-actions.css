@@ -1,0 +1,86 @@
+/* Keep both controls in the tab order and reserve their space before hover. */
+.agent-message .message-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.agent-message:is(:hover, :focus-within) .message-actions,
+.message-actions:has([data-tts-action='pause'], [data-tts-action='resume'], [data-copied='true']) {
+  opacity: 1;
+}
+
+.message-actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.message-actions > button:is(:hover, :focus-visible) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.message-actions > button:focus-visible {
+  outline: 1px solid var(--text-accent);
+}
+
+.message-actions
+  > button:is([data-tts-action='pause'], [data-tts-action='resume'], [data-copied='true']) {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-accent) 32%, transparent);
+}
+
+/* Two 24px targets, a 2px gap and a 6px bridge back to the bubble. */
+.agent-message.user:has(> .message-actions) {
+  max-width: min(90%, calc(100% - 56px));
+}
+
+.agent-panel-center .agent-message.user:has(> .message-actions) {
+  max-width: min(760px, 72%, calc(100% - 56px));
+}
+
+.agent-message.user.has-images:has(> .message-actions) {
+  max-width: min(760px, calc(100% - 56px));
+}
+
+.agent-message.user > .message-actions {
+  position: absolute;
+  right: 100%;
+  padding-right: 6px;
+  top: 5px;
+}
+
+.agent-message.assistant:has(> .message-actions),
+.agent-message.system:has(> .message-actions) {
+  display: grid;
+  grid-template-columns: fit-content(calc(100% - 56px)) max-content;
+  justify-content: start;
+  column-gap: 6px;
+  align-items: start;
+}
+
+.agent-message:is(.assistant, .system) > .message-actions {
+  grid-area: 1 / 2;
+}
+
+.agent-message .agent-chat-author .message-actions {
+  margin-left: auto;
+}
+
+.agent-chat-author .message-actions svg {
+  color: inherit;
+}
