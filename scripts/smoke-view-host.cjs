@@ -15,7 +15,8 @@ const send = (message) => {
 for (const key of ['home', 'appData', 'downloads', 'desktop', 'documents', 'crashDumps'])
   app.setPath(key, root)
 app.setAppLogsPath(root)
-if (!existsSync(join(__dirname, 'manual-integration'))) require('./offline.cjs')
+const offline = !existsSync(join(__dirname, 'manual-integration'))
+if (offline) require('./offline.cjs')
 const views = new Map()
 function bind(key, contents, register) {
   const client = contents.debugger
@@ -90,6 +91,10 @@ process.on('disconnect', () => app.exit())
 globalThis.startSmokeHost = (runtime, register) => {
   checkMode()
   assert(runtime.playwrightBridge?.availableOnDemand)
+  // macOS may stop animation frames when another app covers the test window.
+  // Playwright needs consecutive frames to verify that real click targets are stable.
+  if (offline && process.platform === 'darwin')
+    runtime.mainWindow.webContents.setBackgroundThrottling(false)
   const auxiliaries = () =>
     BrowserWindow.getAllWindows().filter(
       (w) =>
