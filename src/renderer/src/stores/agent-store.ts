@@ -164,6 +164,17 @@ interface AgentState {
 
   // --- 会话 Actions ---
   createConversation: (options?: {
+    branchSeed?: Pick<
+      AgentConversationState,
+      | 'branch'
+      | 'branchPoints'
+      | 'title'
+      | 'messages'
+      | 'configuration'
+      | 'sessionId'
+      | 'sessionCompatibilityFingerprint'
+      | 'scope'
+    >
     id?: string
     surface?: ConversationSurface
     hubSource?: string
@@ -275,7 +286,7 @@ interface AgentState {
   appendStreamDelta: (delta: string, conversationId?: string) => void
   settleStreamingToolInput: (conversationId?: string) => void
   appendContentBlock: (block: ContentBlock, conversationId?: string) => void
-  finishStreamingMessage: (conversationId?: string, runId?: string) => void
+  finishStreamingMessage: (conversationId?: string, runId?: string, branchReady?: boolean) => void
   markRunCancelling: (conversationId: string, runId: string) => void
   applyRuntimeRunStatus: (record: AgentRuntimeRunRecord) => void
   cancelStreaming: (
@@ -447,9 +458,11 @@ function appendUserMessage(conversation: AgentConversationState, message: AgentM
   return {
     ...conversation,
     title:
-      conversation.title === '新会话'
-        ? message.rawText.slice(0, 24) || conversation.title
-        : conversation.title,
+      conversation.branch?.initialTitle === conversation.title && message.rawText.trim()
+        ? '⑂ ' + message.rawText.trim().slice(0, 24)
+        : conversation.title === '新会话'
+          ? message.rawText.slice(0, 24) || conversation.title
+          : conversation.title,
     messages: [...conversation.messages, message],
     updatedAt: Date.now(),
   }
@@ -466,6 +479,8 @@ function updateConversation(
 
   let next = updater(current)
   if (next === current) return {}
+  if (current.branchPoints && current.sessionId !== next.sessionId)
+    next = { ...next, branchPoints: undefined }
   if (next.runPermission && next.runPermission.runId !== next.activeRunId)
     next = { ...next, runPermission: undefined }
   if (next.activeRunId && next.activeRunId !== next.lastRunId) {
@@ -1255,6 +1270,8 @@ function clearedConversation(current: AgentConversationState): AgentConversation
   return {
     ...current,
     messages: fresh.messages,
+    branch: undefined,
+    branchPoints: undefined,
     handoff: undefined,
     remoteReview: undefined,
     sessionId: null,
@@ -1496,7 +1513,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       if (options?.activate ?? true) get().switchConversation(existing.id)
       return existing.id
     }
-    const { id, ...conversationOptions } = options ?? {}
+    const { id, branchSeed, ...conversationOptions } = options ?? {}
     const workspace = useWorkspaceStore.getState()
     if (id && workspace.committingConversationIds?.has(id))
       throw Error('项目正在恢复这个会话，请切换后重试')
@@ -1504,7 +1521,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       conversationOptions.runtime = createConversationRuntimeForWorkspace(
         workspace.activeWorkspaceRef,
       )
-    const conversation = createConversation(id, conversationOptions)
+    const conversation = { ...createConversation(id, conversationOptions), ...branchSeed }
     set((state) => {
       const shouldActivate = (options?.activate ?? true) && canFocusConversation(conversation)
       return {
@@ -2350,7 +2367,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       }),
     ),
 
-  finishStreamingMessage: (conversationId, runId) =>
+  finishStreamingMessage: (conversationId, runId, branchReady) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) => {
         if (runId && conversation.activeRunId && conversation.activeRunId !== runId) {
@@ -2359,6 +2376,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         const now = Date.now()
         return {
           ...conversation,
+          ...(branchReady && runId && conversation.streamingMessageId
+            ? {
+                branchPoints: [
+                  ...(conversation.branchPoints ?? []),
+                  { messageId: conversation.streamingMessageId, runId },
+                ],
+              }
+            : {}),
           messages: conversation.messages.map((msg) =>
             msg.isStreaming ? { ...msg, isStreaming: false } : msg,
           ),

@@ -83,6 +83,7 @@ type AgentStreamEventPayload = {
 }
 
 type AgentCompletePayload = {
+  branchReady?: boolean
   conversationId?: string
   runId?: string
   operation?: 'message' | 'compact'
@@ -405,7 +406,8 @@ export function applyAgentCompleteToStore(
     store.finishContextCompaction(true, conversationId, result.runId)
     return
   }
-  store.finishStreamingMessage(conversationId, result.runId)
+  if (result.branchReady) store.finishStreamingMessage(conversationId, result.runId, true)
+  else store.finishStreamingMessage(conversationId, result.runId)
   if (result.total_cost_usd !== undefined) {
     store.setLastCost(result.total_cost_usd, conversationId)
   }

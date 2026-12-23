@@ -171,7 +171,18 @@ export interface AgentErrorEvent {
   operation?: 'message' | 'compact'
 }
 
+export interface BranchRequest {
+  workspaceRef: WorkspaceRef
+  sessionId: string
+  fingerprint: string
+  runId: string
+}
+export type BranchResult =
+  | { success: true; conversationId: string; sessionId: string }
+  | { success: false; error: string }
+
 export interface AgentApiContract extends Omit<CoreAgentApiContract, 'sendMessage'> {
+  branchConversation(id: string, input: BranchRequest): Promise<BranchResult>
   handoff(conversationId: string, input: HandoffRequest): Promise<HandoffResult>
   saveMessageImages: (
     conversationId: string,
@@ -202,6 +213,9 @@ export interface AgentApiContract extends Omit<CoreAgentApiContract, 'sendMessag
 }
 
 export const agentIpc = {
+  branchConversation: defineIpcCall<[string, BranchRequest], BranchResult>(
+    'agent:branchConversation',
+  ),
   handoff: defineIpcCall<[string, HandoffRequest], HandoffResult>('agent:handoff'),
   saveMessageImages: defineIpcCall<
     [conversationId: string, images: AgentImageAttachment[]],

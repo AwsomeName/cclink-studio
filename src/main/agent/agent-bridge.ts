@@ -4,6 +4,8 @@ import {
   type HandoffRequest,
   type HandoffResult,
 } from '../../shared/agent-handoff'
+import { forkNativeConversation } from './conversation-branch'
+import type { BranchRequest, BranchResult } from '../../shared/ipc/agent'
 import { boardDesignTools, requestsBoardDesign } from '../eda/board-design'
 import { retainMachineAccess } from './personal-space-access'
 import { detectLocalClaudeForOwnLogin } from './claude-code-detector'
@@ -1394,6 +1396,60 @@ export class AgentBridge {
   }
 
   private readonly switching = new Set<string>()
+  private readonly claudeReplies = new Map<string, { runId: string; uuid: string }>()
+
+  async branchConversation(
+    id: string,
+    input: BranchRequest,
+    current: () => boolean,
+  ): Promise<BranchResult> {
+    const source = this.runtimeStateStore.getSession(id)
+    if (
+      !ordinaryAgentChat(id) ||
+      input.workspaceRef.kind !== 'local' ||
+      !source ||
+      source.boardDesign ||
+      source.workspaceKey !== input.workspaceRef.path ||
+      source.sessionId !== input.sessionId ||
+      source.compatibilityFingerprint !== input.fingerprint ||
+      !source.branchPoints?.some((p) => p.runId === input.runId) ||
+      !this.resolveRestorableSessionId(id, input.sessionId, input.fingerprint, source.workspaceKey)
+    )
+      return { success: false, error: '此回复缺少匹配的原生会话位置，无法精确分支' }
+    if (this.isBusy(id) || this.runtimeStateStore.getActiveRun(id))
+      return { success: false, error: '请等待当前任务结束' }
+    this.switching.add(id)
+    try {
+      if (!current()) return { success: false, error: '项目已切换，未创建分支' }
+      const fork = await forkNativeConversation(source, input.runId, this.claudeConfigDir)
+      const conversationId = 'agent-' + Date.now() + '-' + randomUUID().replaceAll('-', '')
+      if (!current() || this.runtimeStateStore.getSession(id)?.sessionId !== source.sessionId)
+        return { success: false, error: '项目或会话已经变化，未切换到分支' }
+      const child: TrustedAgentSessionRecord = {
+        ...source,
+        conversationId,
+        sessionId: fork.sessionId,
+        branchPoints: fork.points,
+        updatedAt: Date.now(),
+      }
+      try {
+        await this.runtimeStateStore.rememberSession(child)
+        if (!current()) throw Error()
+      } catch {
+        await this.runtimeStateStore.clearSession(conversationId)
+        return { success: false, error: '项目已切换或分支保存失败，原会话已保留' }
+      }
+      this.runtime.setScope(structuredClone(this.runtime.getScope(id)), conversationId)
+      return { success: true, conversationId, sessionId: child.sessionId }
+    } catch {
+      return {
+        success: false,
+        error: '无法核验原生分支，请检查运行时版本及本机历史记录。原会话已保留。',
+      }
+    } finally {
+      this.switching.delete(id)
+    }
+  }
 
   async handoff(
     id: string,
@@ -1836,6 +1892,7 @@ export class AgentBridge {
     this.conversationWorkspaceKeys.clear()
     this.conversationFileScopes.clear()
     this.cancellingRuns.clear()
+    this.claudeReplies.clear()
     this.trustedClaudeSessions.clear()
   }
 
@@ -1904,6 +1961,21 @@ export class AgentBridge {
   }
 
   private handleRuntimeEvent(event: AgentRuntimeEvent): void {
+    const data = event.data as { type?: string; uuid?: string; parent_tool_use_id?: string } | null
+    if (
+      event.type === 'stream' &&
+      event.runId &&
+      ordinaryAgentChat(event.conversationId) &&
+      data?.type === 'assistant' &&
+      !data.parent_tool_use_id &&
+      typeof data.uuid === 'string'
+    )
+      this.claudeReplies.set(event.conversationId, { runId: event.runId, uuid: data.uuid })
+    if (
+      event.type === 'error' ||
+      (event.type === 'system' && (event.data as { subtype?: string })?.subtype === 'init')
+    )
+      this.claudeReplies.delete(event.conversationId)
     if (
       event.type === 'system' &&
       typeof event.data === 'object' &&
@@ -1944,6 +2016,29 @@ export class AgentBridge {
     let terminal: AgentRuntimeRunRecord | null = null
     try {
       const failed = terminalEvent.type === 'error' || this.isErrorResult(terminalEvent.data)
+      const id = event.conversationId
+      const reply = this.claudeReplies.get(id)
+      this.claudeReplies.delete(id)
+      const data = terminalEvent.data as
+        | { branchTurnId?: string; operation?: string; session_id?: string }
+        | undefined
+      const source = this.runtimeStateStore.getSession(id)
+      const nativeId =
+        source?.runtimeBindingKey === 'codex'
+          ? data?.branchTurnId
+          : reply?.runId === event.runId
+            ? reply?.uuid
+            : undefined
+      const branch =
+        ordinaryAgentChat(id) &&
+        source?.workspaceKey &&
+        source.sessionId === data?.session_id &&
+        !source.boardDesign &&
+        data.operation !== 'compact' &&
+        typeof nativeId === 'string' &&
+        nativeId
+          ? { sessionId: source.sessionId, nativeId }
+          : undefined
       terminal = await this.runtimeStateStore.finishRun(
         terminalEvent.conversationId,
         terminalEvent.runId!,
@@ -1954,6 +2049,7 @@ export class AgentBridge {
               message: this.extractErrorMessage(terminalEvent.data),
             }
           : undefined,
+        branch,
       )
     } catch (error) {
       console.error(
@@ -2379,6 +2475,12 @@ export class AgentBridge {
             conversationConfiguration: this.getConversationConfiguration(conversationId),
           }
     if (type === 'complete') {
+      Reflect.deleteProperty(payload, 'branchTurnId')
+      if (
+        runId &&
+        this.runtimeStateStore.getSession(conversationId)?.branchPoints?.at(-1)?.runId === runId
+      )
+        Object.assign(payload, { branchReady: true })
       this.mainWindow.webContents.send(agentIpcEvents.complete, payload)
     } else if (type === 'error') {
       this.mainWindow.webContents.send(agentIpcEvents.error, payload)
@@ -2433,6 +2535,11 @@ export class AgentBridge {
       prior?.boardDesign &&
       prior.workspaceKey === this.conversationWorkspaceKeys.get(conversationId)
     const record: TrustedAgentSessionRecord = {
+      ...(prior?.sessionId === sessionId &&
+      prior.workspaceKey === this.conversationWorkspaceKeys.get(conversationId) &&
+      prior.branchPoints
+        ? { branchPoints: prior.branchPoints }
+        : {}),
       ...(active?.boardDesign || sameBoard ? { boardDesign: true as const } : {}),
       ...(sameBoard && prior.boardPath ? { boardPath: prior.boardPath } : {}),
       conversationId,

@@ -93,6 +93,7 @@ export type ContextTarget =
       workspaceKey: string | null
       conversationId: string
       messageId: string
+      branchSurface?: 'side' | 'center'
       panelId?: string
       remoteCommandWorkspace?: import('@shared/workspace-ref').RemoteWorkspaceRef
       codeBlock?: Pick<

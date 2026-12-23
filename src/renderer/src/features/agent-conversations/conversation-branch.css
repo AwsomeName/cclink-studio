@@ -1,0 +1,93 @@
+.agent-message.assistant:has(> .message-actions [aria-label='更多消息操作']) {
+  grid-template-columns: fit-content(calc(100% - 82px)) max-content;
+}
+.branch-origin,
+.branch-links,
+.branch-boundary {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  min-width: 0;
+}
+.branch-origin {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  gap: 6px;
+  padding: 4px 6px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-color);
+}
+.branch-origin small,
+.branch-links small {
+  flex: none;
+  font-size: 11px;
+}
+.branch-origin button,
+.branch-links button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 4px 6px;
+  font-size: 12px;
+  color: var(--text-accent);
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.branch-origin button:disabled {
+  color: var(--text-secondary);
+  cursor: default;
+}
+.branch-origin button span,
+.branch-links button span {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.branch-origin svg,
+.branch-links svg {
+  flex: none;
+}
+.branch-links {
+  margin-top: 6px;
+}
+.branch-origin button:enabled:hover,
+.branch-links button:hover {
+  background: var(--bg-hover);
+}
+.branch-list {
+  padding: 4px;
+  margin-top: 4px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+}
+.branch-list button {
+  width: 100%;
+  color: var(--text-primary);
+}
+.branch-list button span {
+  flex: 1;
+  text-align: left;
+}
+.branch-boundary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 12px 0;
+}
+.branch-boundary::before,
+.branch-boundary::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: var(--border-color);
+}

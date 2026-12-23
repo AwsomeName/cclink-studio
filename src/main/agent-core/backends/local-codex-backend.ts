@@ -232,6 +232,7 @@ export class LocalCodexBackend implements IAgentBackend {
     })
     let exhausted = false
     let succeeded = false
+    let completedTurnId: string | null = null
     this.cancelled = false
     this.currentText = ''
     this.finalText = ''
@@ -853,6 +854,7 @@ export class LocalCodexBackend implements IAgentBackend {
       if (this.cancelled) return
       await completed
       if (!this.cancelled) {
+        completedTurnId = this.turnId
         server.markRunSucceeded()
         this.diagnostic = server.getDiagnostic()
         succeeded = true
@@ -926,6 +928,7 @@ export class LocalCodexBackend implements IAgentBackend {
         protocol: 'studio-agent-event-v1',
         event: { type: 'complete', sessionId: this.sessionId, text: this.currentText },
         result: this.finalText || this.currentText,
+        branchTurnId: completedTurnId,
         session_id: this.sessionId,
         is_error: false,
       })

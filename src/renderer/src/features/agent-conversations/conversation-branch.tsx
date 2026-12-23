@@ -1,0 +1,334 @@
+import { useState } from 'react'
+import { useTabStore } from '../../stores/tab-store'
+import { readHistoryImages } from './handoff-images'
+import { ordinaryAgentChat } from '@shared/agent-handoff'
+import { sameWorkspaceIdentity } from '@shared/workspace-ref'
+import { useToastStore } from '../../components/common/Toast'
+import { useAgentStore, persistConversationWorkspaceByKey } from '../../stores/agent-store'
+import {
+  captureActiveWorkspaceTarget,
+  isWorkspaceTargetCurrent,
+  useWorkspaceStore,
+} from '../../stores/workspace-store'
+import { conversationBusyStatus, type AgentConversationState } from './conversation-state'
+import { selectProjectConversation, belongsToProject } from './project-conversations'
+import { openConversationInWorkbench } from './conversation-workbench'
+import './conversation-branch.css'
+
+type Surface = 'center' | 'side'
+const pending = new Set<string>()
+const store = () => useAgentStore.getState()
+
+type Points = NonNullable<AgentConversationState['branchPoints']>
+const messageIds = new WeakMap<Points, Set<string>>()
+function hasPoint(points: Points | undefined, id: string) {
+  if (!points) return false
+  let keys = messageIds.get(points)
+  if (!keys) {
+    keys = new Set(points.map((p) => p.messageId))
+    messageIds.set(points, keys)
+  }
+  return keys.has(id)
+}
+
+export function canBranchHere(c: AgentConversationState | undefined, messageId: string) {
+  return (
+    !!c &&
+    ordinaryAgentChat(c.id) &&
+    !c.archivedAt &&
+    !c.hubSource &&
+    c.runtime.location === 'local' &&
+    c.runtime.workspaceRef?.kind === 'local' &&
+    !c.handoff?.remote?.active &&
+    !c.handoff?.switching &&
+    !c.remoteReview &&
+    ['codex', 'claude-local', 'claude-code'].includes(c.runtimeBinding?.kind ?? '') &&
+    !!c.sessionId &&
+    !!c.sessionCompatibilityFingerprint &&
+    hasPoint(c.branchPoints, messageId)
+  )
+}
+
+function navigate(id: string, surface: Surface, messageId?: string) {
+  const ref = useWorkspaceStore.getState().activeWorkspaceRef
+  const target = store().conversations[id]
+  if (
+    !target ||
+    !belongsToProject(target, ref) ||
+    !ordinaryAgentChat(id) ||
+    target.archivedAt ||
+    !(surface === 'center'
+      ? openConversationInWorkbench(id)
+      : selectProjectConversation(ref, undefined, id))
+  ) {
+    useToastStore.getState().show('会话已归档或不在当前项目中', 'warning')
+    return
+  }
+  // The timeline restores its saved scroll position on mount. Reveal the
+  // requested reply after that layout, in the originating surface only.
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const row = Array.from(
+        document.querySelectorAll<HTMLElement>('.agent-panel-' + surface + ' [data-branch-chat]'),
+      ).find(
+        (el) =>
+          el.dataset.branchChat === id &&
+          (!messageId || el.dataset.branchMessage === messageId) &&
+          el.getClientRects().length,
+      )
+      if (!row) return
+      if (!messageId) {
+        row.closest('.agent-panel')?.querySelector<HTMLTextAreaElement>('.agent-input')?.focus()
+        return
+      }
+      row.scrollIntoView({ block: 'center' })
+      row.focus({ preventScroll: true })
+      row.animate?.(
+        [
+          { backgroundColor: 'color-mix(in srgb, var(--text-accent) 24%, transparent)' },
+          { backgroundColor: 'transparent' },
+        ],
+        2200,
+      )
+    }),
+  )
+}
+
+export async function createBranch(id: string, messageId: string, surface: Surface) {
+  const c = store().conversations[id]
+  const ref = c?.runtime.workspaceRef
+  if (
+    !canBranchHere(c, messageId) ||
+    !c.sessionId ||
+    !c.sessionCompatibilityFingerprint ||
+    ref?.kind !== 'local' ||
+    !sameWorkspaceIdentity(ref, useWorkspaceStore.getState().activeWorkspaceRef)
+  )
+    throw Error('该回复暂不支持精确分支')
+  if (pending.has(id)) return
+  if (
+    conversationBusyStatus(c, store().pendingConfirmations) ||
+    c.queuedMessages?.length ||
+    c.queuedMessageDispatchId
+  )
+    throw Error('请等待任务、审批和待发送消息处理完毕')
+  const index = c.messages.findIndex((m) => m.id === messageId)
+  const point = c.branchPoints?.find((p) => p.messageId === messageId)
+  const message = c.messages[index]
+  if (
+    !point ||
+    message?.role !== 'assistant' ||
+    message.isStreaming ||
+    c.messages.some((m, i) => i !== index && m.id === messageId)
+  )
+    throw Error('已找不到唯一的原回复')
+  const workspace = captureActiveWorkspaceTarget()
+  const activeTab = useTabStore.getState().activeTabId
+  pending.add(id)
+  try {
+    const result = await window.cclinkStudio.agent.branchConversation(id, {
+      workspaceRef: ref,
+      runId: point.runId,
+      sessionId: c.sessionId,
+      fingerprint: c.sessionCompatibilityFingerprint,
+    })
+    if (!result.success) throw Error(result.error)
+    const messages = structuredClone(c.messages.slice(0, index + 1))
+    // Historical images are scoped to the owning conversation. Reuse only
+    // verified Studio assets and never attach them as a new outgoing draft.
+    const copied = new Set<string>()
+    let missingImage = false
+    for (const m of messages)
+      for (const image of m.resources ?? []) {
+        const asset = image.ref.imageAssetId
+        if (image.kind !== 'image' || !asset || copied.has(asset)) continue
+        if (!isWorkspaceTargetCurrent(workspace)) throw Error('项目已切换')
+        try {
+          const saved = await window.cclinkStudio.agent.saveMessageImages(
+            result.conversationId,
+            await readHistoryImages(id, [image]),
+          )
+          if (!saved.success || saved.assets[0]?.assetId !== asset) throw Error()
+          copied.add(asset)
+        } catch {
+          missingImage = true
+        }
+      }
+    const live = store().conversations[id]
+    if (
+      !isWorkspaceTargetCurrent(workspace) ||
+      !live ||
+      live.sessionId !== c.sessionId ||
+      live.messages[index]?.id !== messageId ||
+      live.archivedAt ||
+      store().conversations[result.conversationId] ||
+      result.sessionId === c.sessionId
+    )
+      throw Error('原会话已变化，请重新选择回复')
+    const count = Object.values(store().conversations).filter(
+      (child) => child.branch?.sourceId === id && child.branch.messageId === messageId,
+    ).length
+    const title = '⑂ ' + c.title.replace(/^⑂ /, '').slice(0, 48) + ' · 分支 ' + (count + 1)
+    const child = store().createConversation({
+      id: result.conversationId,
+      activate: false,
+      runtime: { ...c.runtime },
+      runtimeBinding: c.runtimeBinding,
+      mountedSkills: structuredClone(c.mountedSkills),
+      branchSeed: {
+        title,
+        messages,
+        scope: structuredClone(c.scope),
+        configuration: structuredClone(c.configuration),
+        sessionId: result.sessionId,
+        sessionCompatibilityFingerprint: c.sessionCompatibilityFingerprint,
+        branch: { sourceId: id, messageId, initialTitle: title },
+        branchPoints: c.branchPoints?.slice(0, c.branchPoints.indexOf(point) + 1),
+      },
+    })
+    if (
+      surface === 'center'
+        ? useTabStore.getState().activeTabId === activeTab
+        : store().activeConversationId === id
+    )
+      navigate(child, surface)
+    if (missingImage) useToastStore.getState().show('分支已创建，部分历史图片无法预览', 'warning')
+    await persistConversationWorkspaceByKey(ref.path)
+  } finally {
+    pending.delete(id)
+  }
+}
+
+export function BranchIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      aria-hidden="true"
+    >
+      <circle cx="4" cy="3" r="1.7" />
+      <circle cx="12" cy="4" r="1.7" />
+      <circle cx="4" cy="13" r="1.7" />
+      <path d="M4 5v6m8-5c0 4-8 1-8 5" />
+    </svg>
+  )
+}
+
+type Row = { id: string; messageId: string; surface: Surface }
+
+export function BranchOrigin({ id, messageId, surface }: Row) {
+  const branch = useAgentStore((s) => {
+    const c = s.conversations[id]
+    return c?.branch && c.messages.find((m) => m.id !== 'welcome')?.id === messageId
+      ? c.branch
+      : undefined
+  })
+  const source = useAgentStore((s) => {
+    if (!branch) return
+    const parent = s.conversations[branch.sourceId],
+      ref = s.conversations[id]?.runtime.workspaceRef
+    if (
+      ref &&
+      parent &&
+      !parent.archivedAt &&
+      belongsToProject(parent, ref) &&
+      ordinaryAgentChat(parent.id) &&
+      parent.messages.some((m) => m.id === branch.messageId)
+    )
+      return parent.title
+  })
+  if (!branch) return null
+  return (
+    <div className="branch-origin">
+      <button
+        type="button"
+        disabled={!source}
+        title={source ? '返回原回复' : '原会话已归档或原回复已移除'}
+        onClick={() => navigate(branch.sourceId, surface, branch.messageId)}
+      >
+        <BranchIcon />
+        <span>{source ? '分支自 · ' + source : '原回复不可用'}</span> ↩
+      </button>
+      <small>项目文件仍共享</small>
+    </div>
+  )
+}
+
+const empty: string[] = []
+type Chats = Record<string, AgentConversationState>
+type Index = Map<string, Map<string, string[]>>
+const indexes = new WeakMap<Chats, Index>()
+// Derive navigation once per immutable collection, not once per visible message.
+function childIndex(chats: Chats) {
+  const previous = indexes.get(chats)
+  if (previous) return previous
+  const index: Index = new Map()
+  for (const child of Object.values(chats)) {
+    if (!child.branch || child.archivedAt || !ordinaryAgentChat(child.id)) continue
+    const { sourceId, messageId } = child.branch
+    const ref = chats[sourceId]?.runtime.workspaceRef
+    if (!ref || ref.kind !== 'local' || !belongsToProject(child, ref)) continue
+    let messages = index.get(sourceId)
+    if (!messages) {
+      messages = new Map()
+      index.set(sourceId, messages)
+    }
+    const ids = messages.get(messageId) ?? []
+    ids.push(child.id)
+    messages.set(messageId, ids)
+  }
+  indexes.set(chats, index)
+  return index
+}
+
+export function BranchLinks({ id, messageId, surface }: Row) {
+  const [open, setOpen] = useState(false)
+  const boundary = useAgentStore((s) => s.conversations[id]?.branch?.messageId === messageId)
+  const ids = useAgentStore((s) => {
+    const c = s.conversations[id],
+      ref = c?.runtime.workspaceRef
+    if (!ref) return empty
+    return childIndex(s.conversations).get(id)?.get(messageId) ?? empty
+  })
+  if (!boundary && !ids.length) return null
+  return (
+    <div className="branch-links">
+      {!!ids.length && (
+        <>
+          <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <BranchIcon />
+            {ids.length} 个分支 {open ? '⌃' : '⌄'}
+          </button>
+          {open && (
+            <div className="branch-list">
+              {ids.map((key) => (
+                <BranchItem key={key} id={key} surface={surface} />
+              ))}
+            </div>
+          )}
+        </>
+      )}
+      {boundary && (
+        <div className="branch-boundary">
+          <BranchIcon />
+          从这里开始新分支
+        </div>
+      )}
+    </div>
+  )
+}
+function BranchItem({ id, surface }: { id: string; surface: Surface }) {
+  const c = useAgentStore((s) => s.conversations[id])
+  if (!c) return null
+  return (
+    <button type="button" onClick={() => navigate(id, surface)}>
+      <BranchIcon />
+      <span>{c.title.replace(/^⑂ /, '')}</span>
+      {c.input.trim() && <small>草稿</small>} →
+    </button>
+  )
+}

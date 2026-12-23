@@ -63,6 +63,21 @@ function mapCommandParseError(error: unknown): AgentCommandResult {
 }
 
 export const agentIpcContracts = {
+  branchConversation: bindIpcParser(agentIpc.branchConversation, (args) => {
+    requireArgs(args, 2, agentIpc.branchConversation.channel)
+    return ipcArgs(
+      agentConversationIdSchema.parse(args[0]),
+      z
+        .object({
+          workspaceRef: workspaceRefSchema,
+          runId: boundedIdentifierSchema(),
+          sessionId: boundedIdentifierSchema(),
+          fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+        })
+        .strict()
+        .parse(args[1]),
+    )
+  }),
   handoff: bindIpcParser(agentIpc.handoff, (args) => {
     requireArgs(args, 2, agentIpc.handoff.channel)
     return ipcArgs(

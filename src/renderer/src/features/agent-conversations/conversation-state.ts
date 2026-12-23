@@ -80,7 +80,15 @@ export function conversationQueueContextKey(conversation: AgentConversationState
   ])
 }
 
+export interface ConversationBranch {
+  sourceId: string
+  messageId: string
+  initialTitle: string
+}
+
 export interface AgentConversationState {
+  branch?: ConversationBranch
+  branchPoints?: { messageId: string; runId: string }[]
   id: string
   title: string
   annotation?: string

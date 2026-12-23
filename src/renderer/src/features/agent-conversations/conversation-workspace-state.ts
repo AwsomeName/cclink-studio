@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { isTransientMount } from './payload'
 import { hubRepo } from '@shared/project-hub'
 import { reviewSchema, remoteGrantSchema } from '@shared/agent-handoff'
@@ -26,6 +27,14 @@ import {
   DEFAULT_CONVERSATION_ID,
   type AgentConversationState,
 } from './conversation-state'
+
+const branchId = z.string().min(1).max(512)
+const branchSchema = z.object({
+  sourceId: branchId,
+  messageId: branchId,
+  initialTitle: z.string().max(80),
+})
+const branchPointsSchema = z.array(z.object({ messageId: branchId, runId: branchId }))
 
 export interface AgentConversationCollection {
   conversations: Record<string, AgentConversationState>
@@ -180,6 +189,10 @@ export function normalizeConversationSnapshot(
     conversations[id] = {
       ...conversation,
       deskBaseDraft: undefined,
+      branch: branchSchema.safeParse(conversation.branch).data,
+      branchPoints: invalidPersistedSession
+        ? undefined
+        : branchPointsSchema.safeParse(conversation.branchPoints).data,
       hubSource,
       handoff: allowed ? { remote: grant, auto: conversation.handoff?.auto === true } : undefined,
       remoteReview: hubSource ? undefined : reviewSchema.safeParse(conversation.remoteReview).data,

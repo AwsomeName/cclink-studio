@@ -595,6 +595,35 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     return agentBridge.getScope(conversationId)
   })
 
+  handle(
+    agentIpc.branchConversation,
+    async (_event, id, input): Promise<import('../../shared/ipc/agent').BranchResult> => {
+      const bridge = requireAgentBridge()
+      if (!bridge || input.workspaceRef.kind !== 'local')
+        return { success: false, error: '仅支持本地项目对话' }
+      try {
+        const ref = await bindTrustedConversationWorkspace(
+          deps,
+          conversationWorkspaceBindings,
+          id,
+          input.workspaceRef,
+        )
+        if (ref.kind !== 'local' || ref.path === deps.getHubWorkspacePath())
+          return { success: false, error: '此工作空间不支持会话分支' }
+        const generation = deps.getActiveLocalWorkspace().generation
+        const result = await bridge.branchConversation(
+          id,
+          { ...input, workspaceRef: ref },
+          () => deps.getActiveLocalWorkspace().generation === generation,
+        )
+        if (result.success) conversationWorkspaceBindings.set(result.conversationId, ref)
+        return result
+      } catch {
+        return { success: false, error: '项目已变化或不可用，请重新打开原会话' }
+      }
+    },
+  )
+
   // 保留工作空间绑定，显式开始新原生会话段。
   handle(agentIpc.handoff, async (_event, id, input) => {
     const bridge = requireAgentBridge()

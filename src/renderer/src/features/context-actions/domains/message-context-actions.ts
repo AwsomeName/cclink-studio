@@ -1,3 +1,8 @@
+import {
+  BranchIcon,
+  canBranchHere,
+  createBranch,
+} from '../../agent-conversations/conversation-branch'
 import { resolvePanelMessage } from '../message-panel-target'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import type { AgentMessage } from '../../../types'
@@ -46,6 +51,30 @@ function messageText(message: AgentMessage): string {
 
 export function createMessageContextCommands(): Command[] {
   return [
+    {
+      id: 'agent.branchConversation',
+      label: '从这里新建分支',
+      contextOnly: true,
+      category: '会话消息',
+      enabled: (context) => {
+        const item = resolveMessage(context)
+        return (
+          !!item &&
+          context?.target?.kind === 'message' &&
+          !!context.target.branchSurface &&
+          canBranchHere(
+            useAgentStore.getState().conversations[item.conversationId],
+            item.message.id,
+          )
+        )
+      },
+      action: async (context) => {
+        const item = resolveMessage(context)
+        if (!item || context?.target?.kind !== 'message' || !context.target.branchSurface)
+          throw Error('原消息已不可用')
+        await createBranch(item.conversationId, item.message.id, context.target.branchSurface)
+      },
+    },
     {
       id: 'agent.copyMessage',
       label: '复制消息',
@@ -117,6 +146,15 @@ export function createMessageContextCommands(): Command[] {
 }
 
 export const messageMenuContributions: MenuContribution[] = [
+  {
+    id: 'message.branch',
+    targetKinds: ['message'],
+    group: '20-branch',
+    order: 10,
+    commandId: 'agent.branchConversation',
+    rowIcon: BranchIcon,
+    when: (context) => context.target?.kind === 'message' && !!context.target.branchSurface,
+  },
   {
     id: 'message.copy',
     targetKinds: ['message'],

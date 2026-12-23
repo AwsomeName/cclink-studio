@@ -95,6 +95,77 @@ describe('AgentBridge main-process Claude session trust', () => {
     queryMock.mockReset()
   })
 
+  it('branches only an idle, trusted session in its active project, never a sibling or a Bot', async () => {
+    const store = new AgentRuntimeStateStore()
+    const bridge = createBridge(store)
+    const native = await import('./conversation-branch')
+    const fork = vi
+      .spyOn(native, 'forkNativeConversation')
+      .mockResolvedValue({ sessionId: 'child', points: [{ runId: 'r1', nativeId: 'first' }] })
+    const id = 'agent-default'
+    const workspaceRef = { kind: 'local' as const, path: '/project' }
+    const configuration = createDefaultAgentConversationConfiguration()
+    try {
+      await bridge.restoreConversation(id, null, configuration, null, [], { kind: 'codex' })
+      const fingerprint = bridge.getStatus(id).sessionCompatibilityFingerprint!
+      const request = { workspaceRef, sessionId: 'parent', runId: 'r1', fingerprint }
+      await store.rememberSession({
+        conversationId: id,
+        workspaceKey: workspaceRef.path,
+        runtimeBindingKey: 'codex',
+        compatibilityFingerprint: fingerprint,
+        sessionId: 'parent',
+        updatedAt: 1,
+      })
+      await store.beginRun({ conversationId: id, runId: 'r1', workspaceKey: workspaceRef.path })
+      await store.finishRun(id, 'r1', 'succeeded', undefined, {
+        sessionId: 'parent',
+        nativeId: 'first',
+      })
+      await store.beginRun({ conversationId: id, runId: 'r2', workspaceKey: workspaceRef.path })
+      await expect(bridge.branchConversation(id, request, () => true)).resolves.toMatchObject({
+        success: false,
+      })
+      await store.finishRun(id, 'r2', 'failed', undefined, {
+        sessionId: 'parent',
+        nativeId: 'failed',
+      })
+      for (const override of [
+        { sessionId: 'other' },
+        { fingerprint: 'b'.repeat(64) },
+        { runId: 'r2' },
+        { workspaceRef: { ...workspaceRef, path: '/elsewhere' } },
+      ]) {
+        await expect(
+          bridge.branchConversation(id, { ...request, ...override }, () => true),
+        ).resolves.toMatchObject({ success: false })
+      }
+      await expect(
+        bridge.branchConversation('owner-desk-1', request, () => true),
+      ).resolves.toMatchObject({ success: false })
+      await expect(bridge.branchConversation(id, request, () => false)).resolves.toMatchObject({
+        success: false,
+      })
+      expect(fork).not.toHaveBeenCalled()
+      const result = await bridge.branchConversation(id, request, () => true)
+      expect(result.success).toBe(true)
+      if (!result.success) throw Error(result.error)
+      expect(store.getSession(result.conversationId)).toMatchObject({
+        sessionId: 'child',
+        branchPoints: [{ runId: 'r1', nativeId: 'first' }],
+      })
+      expect(store.getSession(id)?.sessionId).toBe('parent')
+      const changed = vi.fn().mockReturnValueOnce(true).mockReturnValue(false)
+      await expect(bridge.branchConversation(id, request, changed)).resolves.toMatchObject({
+        success: false,
+      })
+      expect(fork).toHaveBeenCalledTimes(2)
+    } finally {
+      fork.mockRestore()
+      await bridge.destroy()
+    }
+  })
+
   it.each([
     [true, true],
     [false, true],

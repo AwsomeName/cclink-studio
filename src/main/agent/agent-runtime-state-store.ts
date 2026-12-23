@@ -7,6 +7,7 @@ const SCHEMA_VERSION = 1
 const MAX_RUNS = 500
 
 export interface TrustedAgentSessionRecord {
+  branchPoints?: import('./conversation-branch').BranchPoint[]
   boardDesign?: true
   boardPath?: string
   conversationId: string
@@ -142,6 +143,7 @@ export class AgentRuntimeStateStore {
     runId: string,
     status: Extract<AgentRuntimeRunStatus, 'succeeded' | 'failed' | 'cancelled'>,
     failure?: { code?: string; message?: string },
+    branch?: { sessionId: string; nativeId: string },
   ): Promise<AgentRuntimeRunRecord | null> {
     this.assertLoaded()
     const current = this.runs.get(runKey(conversationId, runId))
@@ -153,6 +155,16 @@ export class AgentRuntimeStateStore {
     current.status = status
     current.updatedAt = now
     current.completedAt = now
+    const session = this.sessions.get(conversationId)
+    if (
+      status === 'succeeded' &&
+      session &&
+      branch &&
+      session.sessionId === branch.sessionId &&
+      session.workspaceKey === current.workspaceKey
+    ) {
+      session.branchPoints = [...(session.branchPoints ?? []), { runId, nativeId: branch.nativeId }]
+    }
     if (failure?.code) current.errorCode = failure.code.slice(0, 128)
     if (failure?.message) current.errorMessage = failure.message.slice(0, 2_000)
     await this.persist()
@@ -305,6 +317,15 @@ function isTrustedSessionRecord(value: unknown): value is TrustedAgentSessionRec
   if (!value || typeof value !== 'object') return false
   const record = value as Partial<TrustedAgentSessionRecord>
   return (
+    (record.branchPoints === undefined ||
+      (Array.isArray(record.branchPoints) &&
+        record.branchPoints.every(
+          (point) =>
+            typeof point?.runId === 'string' &&
+            !!point.runId &&
+            typeof point.nativeId === 'string' &&
+            !!point.nativeId,
+        ))) &&
     (record.boardPath === undefined || typeof record.boardPath === 'string') &&
     typeof record.conversationId === 'string' &&
     typeof record.sessionId === 'string' &&

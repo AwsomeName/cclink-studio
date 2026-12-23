@@ -13,6 +13,11 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { SyncRepositoryReply } from '../../features/project-sync/SyncRepositoryReply'
 import { ReminderFromReply } from '../../features/reminders/ReminderForm'
 import './message-actions.css'
+import {
+  BranchLinks,
+  BranchOrigin,
+  canBranchHere,
+} from '../../features/agent-conversations/conversation-branch'
 import { TtsButton } from '../../features/local-tts/TtsButton'
 import type { AgentMessage, ContentBlock } from '../../types'
 import { IconCheck, IconClipboard, IconRobot, IconError, IconThinking, IconTool } from './Icons'
@@ -90,6 +95,23 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
     const conversation = state.conversations[conversationId]
     return supportsConversationCommands(conversation) && workspaceKey === activeWorkspaceKey
   })
+  const surface = showAuthor ? ('side' as const) : ('center' as const)
+  const local = !!panelId && !detached && workspaceKey === activeWorkspaceKey
+  const branchable = useAgentStore(
+    (s) =>
+      local &&
+      message.role === 'assistant' &&
+      !message.isStreaming &&
+      canBranchHere(s.conversations[conversationId], message.id),
+  )
+  const target = {
+    kind: 'message' as const,
+    workspaceKey,
+    conversationId,
+    messageId: message.id,
+    panelId,
+    branchSurface: branchable ? surface : undefined,
+  }
   const copyText = getMessageCopyText(message)
   const imageResources = (message.resources ?? []).filter((resource) => resource.kind === 'image')
   const chipResources = (message.resources ?? []).filter((resource) => resource.kind !== 'image')
@@ -133,6 +155,21 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
           />
         )}
         {copyText && <CopyMessageButton text={copyText} />}
+        {branchable && (
+          <button
+            type="button"
+            title="更多操作（从这里新建分支）"
+            aria-label="更多消息操作"
+            aria-haspopup="menu"
+            onClick={(event) =>
+              useContextMenuStore
+                .getState()
+                .show(buildKeyboardContextMenuInput(target, event.currentTarget))
+            }
+          >
+            •••
+          </button>
+        )}
       </div>
     ) : null
 
@@ -141,136 +178,139 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
       ? message.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n')
       : undefined
   return (
-    <div
-      className={`agent-message ${message.role} ${message.isStreaming ? 'streaming' : ''}${isUserImageMessage ? ' has-images' : ''}`}
-      tabIndex={0}
-      onContextMenu={(event) => {
-        if (event.target instanceof HTMLImageElement) return
-        if (detached && !panelId) return
-        event.preventDefault()
-        event.stopPropagation()
-        useContextMenuStore.getState().show({
-          target: { kind: 'message', workspaceKey, conversationId, messageId: message.id, panelId },
-          x: event.clientX,
-          y: event.clientY,
-          focusReturn: event.currentTarget,
-        })
-      }}
-      onKeyDown={(event) => {
-        if ((detached && !panelId) || !isContextMenuKeyboardEvent(event.nativeEvent)) return
-        event.preventDefault()
-        useContextMenuStore
-          .getState()
-          .show(
-            buildKeyboardContextMenuInput(
-              { kind: 'message', workspaceKey, conversationId, messageId: message.id, panelId },
-              event.currentTarget,
-            ),
-          )
-      }}
-    >
-      {hasAuthor && (
-        <div className="agent-chat-author">
-          {author ? (author.avatar ?? <IconRobot size={14} />) : <IconRobot size={14} />}
-          {author?.name ?? '助手'}{' '}
-          {message.timestamp > 0 ? (
-            <time>
-              {new Date(message.timestamp).toLocaleTimeString('zh-CN', {
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
-            </time>
-          ) : null}
-          {actions}
-        </div>
-      )}
-      {!hasAuthor && actions}
-      {isUserImageMessage && imageList}
-      <div className="agent-message-body">
-        {message.supplement ? (
-          <div className="agent-supplement-receipt" role="status">
-            补充当前任务 ·{' '}
-            {
+    <>
+      {local && <BranchOrigin id={conversationId} messageId={message.id} surface={surface} />}
+      <div
+        data-branch-chat={local ? conversationId : undefined}
+        data-branch-message={local ? message.id : undefined}
+        className={`agent-message ${message.role} ${message.isStreaming ? 'streaming' : ''}${isUserImageMessage ? ' has-images' : ''}`}
+        tabIndex={0}
+        onContextMenu={(event) => {
+          if (event.target instanceof HTMLImageElement) return
+          if (detached && !panelId) return
+          event.preventDefault()
+          event.stopPropagation()
+          useContextMenuStore.getState().show({
+            target,
+            x: event.clientX,
+            y: event.clientY,
+            focusReturn: event.currentTarget,
+          })
+        }}
+        onKeyDown={(event) => {
+          if ((detached && !panelId) || !isContextMenuKeyboardEvent(event.nativeEvent)) return
+          event.preventDefault()
+          useContextMenuStore
+            .getState()
+            .show(buildKeyboardContextMenuInput(target, event.currentTarget))
+        }}
+      >
+        {hasAuthor && (
+          <div className="agent-chat-author">
+            {author ? (author.avatar ?? <IconRobot size={14} />) : <IconRobot size={14} />}
+            {author?.name ?? '助手'}{' '}
+            {message.timestamp > 0 ? (
+              <time>
+                {new Date(message.timestamp).toLocaleTimeString('zh-CN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </time>
+            ) : null}
+            {actions}
+          </div>
+        )}
+        {!hasAuthor && actions}
+        {isUserImageMessage && imageList}
+        <div className="agent-message-body">
+          {message.supplement ? (
+            <div className="agent-supplement-receipt" role="status">
+              补充当前任务 ·{' '}
               {
-                pending: '待接收',
-                received: '已接收',
-                rejected: '发送失败',
-                unknown: '接收状态未确认',
-              }[message.supplement.status]
-            }
-            {message.supplement.error ? <div>{message.supplement.error}</div> : null}
-          </div>
-        ) : null}
-        <ConversationDocuments.Provider value={documents}>
-          {units.map((unit, index) => (
-            <ContentRenderUnitRenderer
-              key={index}
-              workspaceKey={workspaceKey}
-              unit={unit}
-              isStreaming={message.isStreaming === true}
-              renderMarkdown={message.role === 'assistant'}
-              onOpenFilePath={onOpenFilePath}
-              partLinkEnv={activePartLinkEnv}
-              partLinkBudget={messagePartLinkBudget}
-              commandContext={
-                canRunCommands && commandKey && unit.type === 'block'
-                  ? {
-                      conversationId,
-                      messageId: message.id,
-                      workspaceKey: commandKey,
-                      remote,
-                      contentIndex: message.content.indexOf(unit.block),
-                      isStreaming: message.isStreaming === true,
-                    }
-                  : undefined
+                {
+                  pending: '待接收',
+                  received: '已接收',
+                  rejected: '发送失败',
+                  unknown: '接收状态未确认',
+                }[message.supplement.status]
               }
-            />
-          ))}
-        </ConversationDocuments.Provider>
-        {!isUserImageMessage && imageList}
-        {replyText && workspaceKey && /git|仓库|同步|origin|https:\/\//i.test(replyText) && (
-          <SyncRepositoryReply
-            text={replyText}
-            workspace={workspaceKey}
-            conversation={conversationId}
-          />
-        )}
-        {replyText !== undefined && (
-          <ReminderFromReply
-            text={replyText}
-            workspace={workspaceKey}
-            conversation={conversationId}
-          />
-        )}
-        {chipResources.length > 0 && (
-          <div className="message-resource-list">
-            {chipResources.map((resource) => (
-              <button
-                key={resource.id}
-                type="button"
-                className="message-resource-chip"
-                onClick={() => openMountedResource(resource)}
-                title={resource.detail}
-              >
-                {resource.kind === 'image' ? `图片：${resource.label}` : resource.label}
-              </button>
+              {message.supplement.error ? <div>{message.supplement.error}</div> : null}
+            </div>
+          ) : null}
+          <ConversationDocuments.Provider value={documents}>
+            {units.map((unit, index) => (
+              <ContentRenderUnitRenderer
+                key={index}
+                workspaceKey={workspaceKey}
+                unit={unit}
+                isStreaming={message.isStreaming === true}
+                renderMarkdown={message.role === 'assistant'}
+                onOpenFilePath={onOpenFilePath}
+                partLinkEnv={activePartLinkEnv}
+                partLinkBudget={messagePartLinkBudget}
+                commandContext={
+                  canRunCommands && commandKey && unit.type === 'block'
+                    ? {
+                        conversationId,
+                        messageId: message.id,
+                        workspaceKey: commandKey,
+                        remote,
+                        contentIndex: message.content.indexOf(unit.block),
+                        isStreaming: message.isStreaming === true,
+                      }
+                    : undefined
+                }
+              />
             ))}
-          </div>
-        )}
-        {message.role === 'system' && message.remedy === 'enable-managed-claude' && (
-          <div className="agent-message-remedy">
-            <button
-              type="button"
-              className="agent-message-remedy-btn"
-              onClick={() => useAppPageStore.getState().openSettings('components')}
-            >
-              启用 Studio 管理版本
-            </button>
-          </div>
-        )}
-        {message.isStreaming && <span className="streaming-cursor" />}
+          </ConversationDocuments.Provider>
+          {!isUserImageMessage && imageList}
+          {replyText && workspaceKey && /git|仓库|同步|origin|https:\/\//i.test(replyText) && (
+            <SyncRepositoryReply
+              text={replyText}
+              workspace={workspaceKey}
+              conversation={conversationId}
+            />
+          )}
+          {replyText !== undefined && (
+            <ReminderFromReply
+              text={replyText}
+              workspace={workspaceKey}
+              conversation={conversationId}
+            />
+          )}
+          {chipResources.length > 0 && (
+            <div className="message-resource-list">
+              {chipResources.map((resource) => (
+                <button
+                  key={resource.id}
+                  type="button"
+                  className="message-resource-chip"
+                  onClick={() => openMountedResource(resource)}
+                  title={resource.detail}
+                >
+                  {resource.kind === 'image' ? `图片：${resource.label}` : resource.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {message.role === 'system' && message.remedy === 'enable-managed-claude' && (
+            <div className="agent-message-remedy">
+              <button
+                type="button"
+                className="agent-message-remedy-btn"
+                onClick={() => useAppPageStore.getState().openSettings('components')}
+              >
+                启用 Studio 管理版本
+              </button>
+            </div>
+          )}
+          {message.isStreaming && <span className="streaming-cursor" />}
+          {local && message.role === 'assistant' && (
+            <BranchLinks id={conversationId} messageId={message.id} surface={surface} />
+          )}
+        </div>
       </div>
-    </div>
+    </>
   )
 })
 
