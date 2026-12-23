@@ -154,7 +154,16 @@ try {
           diagnostics: { state: 'disabled', label: '诊断', onInvoke() {} },
           context: { activeWorkspaceRef: { kind: 'global' }, scope: { kind: 'all' } },
           notices: [],
-          activities: [],
+          activities: [
+            {
+              id: 'tool',
+              title: '正在执行工具',
+              status: 'Bash',
+              tone: 'info',
+              rows: [],
+              actions: [],
+            },
+          ],
           permissions: [],
           timeline: [
             {
@@ -233,6 +242,31 @@ try {
   })
   const card = page.locator('#project-chat-smoke .agent-question-card')
   await card.waitFor()
+  const host = page.locator('#project-chat-smoke')
+  for (const width of [2360, 960, 360]) {
+    const layout = await host.evaluate((node, width) => {
+      node.style.width = width + 'px'
+      const bounds = (selector) => {
+        const { left, right } = node.querySelector(selector).getBoundingClientRect()
+        return [left, right]
+      }
+      const list = node.querySelector('.agent-messages')
+      return {
+        reply: bounds('.agent-message.assistant'),
+        userRight: bounds('.agent-message.user')[1],
+        activity: bounds('.agent-panel-activity'),
+        input: bounds('.agent-input-card'),
+        overflow: list.scrollWidth > list.clientWidth,
+      }
+    }, width)
+    const inset = Math.max(16, (width - 960) / 2)
+    assert.deepEqual(layout.reply, [inset, width - inset], 'centered reply at ' + width)
+    assert.equal(layout.userRight, layout.reply[1])
+    assert.deepEqual(layout.activity, layout.reply)
+    assert.deepEqual(layout.input, layout.reply)
+    assert.equal(layout.overflow, false)
+  }
+  await host.evaluate((node) => (node.style.width = ''))
   const answers = []
   for (const runtime of ['local', 'remote']) {
     await page.evaluate((source) => window.questionSmoke.restart(source, 'run-' + source), runtime)
@@ -572,6 +606,7 @@ try {
         ok: true,
         remoteWasStubbed: true,
         checked: [
+          'centered message, tool progress and composer alignment at 2360, 960 and 360 px',
           'single toolbar at 320, 420 and 820 px',
           'local and remote action positions match',
           'history navigation restores the draft and preserves edited history',
