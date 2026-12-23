@@ -209,6 +209,13 @@ export interface BrowserActionLog {
   failureReason?: BrowserTaskFailureReason
 }
 
+export interface BrowserAccountWait {
+  workspaceKey: string
+  conversationId: string
+  agentRunId: string
+  waiting: boolean
+}
+
 export interface BrowserTaskChangedPayload {
   task: BrowserTaskRun
 }
@@ -476,6 +483,8 @@ export interface BrowserRuntimeDiagnosticSummary {
 }
 
 export interface BrowserUrlChangedPayload {
+  projectOwner?: string
+  workspaceKey?: string | null
   tabId: string
   url: string
   history?: string[]
@@ -483,6 +492,8 @@ export interface BrowserUrlChangedPayload {
 }
 
 export interface BrowserPageMetaChangedPayload {
+  projectOwner?: string
+  workspaceKey?: string | null
   tabId: string
   title?: string
   faviconUrl?: string | null
@@ -491,6 +502,7 @@ export interface BrowserPageMetaChangedPayload {
 export type BrowserViewStateChangedPayload = BrowserViewState & { tabId: string }
 
 export interface BrowserOpenTabRequest {
+  projectOwner?: string
   initialUrl?: string
   /** 发起浏览器任务的项目；renderer 只能在同一项目内响应。 */
   workspaceKey: string | null
@@ -517,6 +529,7 @@ export type BrowserPopupDisposition =
 
 /** BrowserManager 已创建、等待 renderer 接纳为可见工作台 Tab 的 popup。 */
 export interface BrowserPopupCreatedPayload {
+  projectOwner?: string
   tabId: string
   /** 创建此 popup 的工作台 Browser Tab；renderer 用它继承账号/草稿投影。 */
   sourceTabId: string
@@ -535,6 +548,7 @@ export const browserRuntimeCloseReasons = [
 
 /** 只有已接纳的网页未经关闭请求直接销毁，才需要工作台补记恢复记录。 */
 export interface BrowserRuntimeTabClosedPayload {
+  projectOwner?: string
   tabId: string
   workspaceKey: string | null
   reason: (typeof browserRuntimeCloseReasons)[number]
@@ -621,6 +635,9 @@ export function parseBrowserUrlChangedPayload(value: unknown): BrowserUrlChanged
   const payload = parseBrowserEventRecord<Record<string, unknown>>(value)
   const history = payload?.['history']
   return payload &&
+    isOptionalBrowserString(payload['projectOwner'], 512) &&
+    (payload['workspaceKey'] === undefined ||
+      isNullableBrowserString(payload['workspaceKey'], 32_768)) &&
     isBoundedBrowserEventString(payload['tabId'], 512) &&
     isBoundedBrowserEventString(payload['url'], 32_768, { allowEmpty: true }) &&
     (history === undefined ||
@@ -639,6 +656,9 @@ export function parseBrowserPageMetaChangedPayload(
 ): BrowserPageMetaChangedPayload | null {
   const payload = parseBrowserEventRecord<Record<string, unknown>>(value)
   return payload &&
+    isOptionalBrowserString(payload['projectOwner'], 512) &&
+    (payload['workspaceKey'] === undefined ||
+      isNullableBrowserString(payload['workspaceKey'], 32_768)) &&
     isBoundedBrowserEventString(payload['tabId'], 512) &&
     isOptionalBrowserString(payload['title'], 8_192) &&
     (payload['faviconUrl'] === null || isOptionalBrowserString(payload['faviconUrl'], 32_768))
@@ -649,6 +669,7 @@ export function parseBrowserPageMetaChangedPayload(
 export function parseBrowserOpenTabRequest(value: unknown): BrowserOpenTabRequest | null {
   const payload = parseBrowserEventRecord<Record<string, unknown>>(value)
   return payload &&
+    isOptionalBrowserString(payload['projectOwner'], 512) &&
     isOptionalBrowserString(payload['initialUrl'], 32_768) &&
     isNullableBrowserString(payload['workspaceKey'], 32_768) &&
     (payload['profileId'] === undefined || isNullableBrowserString(payload['profileId'], 128)) &&
@@ -674,6 +695,7 @@ export function parseBrowserPopupCreatedPayload(value: unknown): BrowserPopupCre
   if (!parseBrowserEventRecord(value)) return null
   const payload = value as Partial<BrowserPopupCreatedPayload>
   if (
+    !isOptionalBrowserString(payload.projectOwner, 512) ||
     !isBoundedBrowserEventString(payload.tabId, 512) ||
     !isBoundedBrowserEventString(payload.sourceTabId, 512) ||
     !isBoundedBrowserEventString(payload.url, 32_768) ||
@@ -693,6 +715,7 @@ export function parseBrowserRuntimeTabClosedPayload(
   if (!parseBrowserEventRecord(value)) return null
   const payload = value as Partial<BrowserRuntimeTabClosedPayload>
   if (
+    !isOptionalBrowserString(payload.projectOwner, 512) ||
     !isBoundedBrowserEventString(payload.tabId, 512) ||
     !browserRuntimeCloseReasons.some((reason) => reason === payload.reason) ||
     (payload.workspaceKey !== null && !isBoundedBrowserEventString(payload.workspaceKey, 32_768))
@@ -737,6 +760,17 @@ const browserDownloadStatuses = new Set([
   'failed',
   'cancelled',
 ])
+
+export function parseBrowserAccountWait(value: unknown): BrowserAccountWait | null {
+  const data = parseBrowserEventRecord<Record<string, unknown>>(value)
+  return data &&
+    isBoundedBrowserEventString(data['workspaceKey'], 4096) &&
+    isBoundedBrowserEventString(data['conversationId'], 512) &&
+    isBoundedBrowserEventString(data['agentRunId'], 512) &&
+    typeof data['waiting'] === 'boolean'
+    ? (value as BrowserAccountWait)
+    : null
+}
 
 export function parseBrowserTaskChangedPayload(value: unknown): BrowserTaskChangedPayload | null {
   const payload = parseBrowserEventRecord<{ task?: Record<string, unknown> }>(value)
@@ -956,6 +990,7 @@ export interface BrowserApiContract {
   cancelTask: (taskRunId: string) => Promise<BrowserTaskRun>
   finishTask: (taskRunId: string) => Promise<BrowserTaskRun>
   listActionLogs: (taskRunId: string) => Promise<BrowserActionLog[]>
+  onAccountWait: (callback: (payload: BrowserAccountWait) => void) => () => void
   onTaskChanged: (callback: (payload: BrowserTaskChangedPayload) => void) => () => void
   onActionLogChanged: (callback: (payload: BrowserActionLogChangedPayload) => void) => () => void
 
@@ -1080,6 +1115,7 @@ export const browserIpcEvents = {
   nativeContextMenuOpened: 'browser:nativeContextMenuOpened',
   contextAgentRequest: 'browser:contextAgentRequest',
   viewStateChanged: 'browser:viewStateChanged',
+  accountWait: 'browserTask:accountWait',
   taskChanged: 'browserTask:changed',
   actionLogChanged: 'browserActionLog:changed',
   imageCopied: 'browser:imageCopied',

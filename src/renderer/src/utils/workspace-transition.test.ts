@@ -770,7 +770,13 @@ it('preserves a background open arriving after the target snapshot was read', as
     getProjection.mockResolvedValue(projection)
     return { success: true, projection }
   })
-  Object.assign(window.cclinkStudio, { workbenchTabs: { getProjection, applyDelta } })
+  Object.assign(window.cclinkStudio, {
+    workbenchTabs: {
+      getProjection,
+      applyDelta,
+      getBrowserProjection: vi.fn().mockResolvedValue({ tabs: {} }),
+    },
+  })
   const { openAgentFileTab } = await import('../stores/tab-store')
   openAgentFileTab(
     { type: 'model', title: 'late.step', icon: 'M', filePath: ref.path + '/late.step' },
@@ -920,4 +926,61 @@ it('finishes the accepted projection without writing back a partial view if a tr
     expect.anything(),
     expect.anything(),
   )
+})
+
+it('合并快照读取后到达的网页和导航记录，保留选中项并排除旧身份', async () => {
+  const ref = localWorkspaceRef('/workspace/b')
+  const transition = await prepareWorkspaceRuntimeTransition(ref)
+  const current = { id: 'original', type: 'browser', title: '原页', icon: 'B', workspaceRef: ref }
+  const target = { workspaceKey: ref.path, ownerKey: 'local:owner-1' }
+  const getProjection = vi
+    .fn()
+    .mockResolvedValue({ ...target, revision: 1, tabs: [current], activeTabId: current.id })
+  const applyDelta = vi.fn(async (delta) => {
+    const projection = {
+      ...target,
+      revision: 2,
+      tabs: [current, ...delta.upserts],
+      activeTabId: delta.activeTabId,
+    }
+    getProjection.mockResolvedValue(projection)
+    return { success: true, projection }
+  })
+  const getBrowserProjection = vi.fn().mockResolvedValue({ ...target, revision: 1, tabs: {} })
+  const applyBrowserDelta = vi.fn(async (delta) => {
+    const projection = { ...target, revision: 2, tabs: { late: delta.upserts[0].projection } }
+    getBrowserProjection.mockResolvedValue(projection)
+    return { success: true, projection }
+  })
+  Object.assign(window.cclinkStudio, {
+    workbenchTabs: { getProjection, applyDelta, getBrowserProjection, applyBrowserDelta },
+  })
+  const { openRequestedBrowserTab } = await import('../bootstrap/use-browser-open-requests')
+  const { patchBackgroundBrowser } = await import('./workbench-browser-state')
+  const request = {
+    workspaceKey: ref.path,
+    projectOwner: target.ownerKey,
+    profileId: 'profile',
+    draftId: 'draft',
+    forceNew: true,
+    newTabId: 'late',
+  }
+  await openRequestedBrowserTab({ ...request, projectOwner: 'old' })
+  expect(applyDelta).not.toHaveBeenCalled()
+  await openRequestedBrowserTab(request)
+  const url = 'https://example.test/detail'
+  patchBackgroundBrowser(ref.path, target.ownerKey, 'late', {
+    url,
+    urlInput: url,
+    history: [url],
+    historyIndex: 0,
+  })
+  expect(useTabStore.getState().activeTabId).toBe('browser-a')
+  expect(await applyWorkspaceRuntimeTransition(transition, { flush: false })).toBe(true)
+  expect(useTabStore.getState().activeTabId).toBe(current.id)
+  expect(useTabStore.getState().tabs.find((t) => t.id === 'late')).toMatchObject({
+    browserProfile: 'profile',
+    workspaceRef: ref,
+  })
+  expect(useBrowserStore.getState().tabs.late).toMatchObject({ url, history: [url] })
 })

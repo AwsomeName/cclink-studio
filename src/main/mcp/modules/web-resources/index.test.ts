@@ -73,8 +73,10 @@ describe('WebResourceToolModule', () => {
   })
 
   it('binds B站 navigation scope to the selected account and its exact visible Profile', async () => {
-    const startTask = vi.fn().mockReturnValue({ id: 'task' })
-    const waitForViewBinding = vi.fn().mockResolvedValue(true)
+    const startTask = vi.fn().mockReturnValue({ id: 'task', tabId: 'visible-tab' })
+    const profile = vi.fn().mockReturnValue('original-profile')
+    const navigate = vi.fn()
+    const openWorkspaceTab = vi.fn().mockResolvedValue('visible-tab')
     const module = new WebResourceToolModule(
       {
         resolveLaunch: () => ({
@@ -99,11 +101,22 @@ describe('WebResourceToolModule', () => {
         launchCoordinator: {
           requestLaunch: vi.fn().mockResolvedValue({ tabId: 'visible-tab' }),
         } as never,
-        browserManager: { waitForViewBinding } as never,
+        browserManager: {
+          openWorkspaceTab,
+          getViewWorkspaceKey: () => '/workspace',
+          getCurrentURL: () => 'about:blank',
+          getViewAccountId: () => 'selected-account',
+          getViewProfileId: profile,
+          bindProjectTask: vi.fn(),
+          navigate,
+          closeAgentView: vi.fn().mockResolvedValue(undefined),
+        } as never,
         browserTaskRuntime: {
           getActiveTaskForConversation: vi.fn(() => null),
           cancelTaskForConversation: vi.fn(),
           startTask,
+          assertAccountAvailable: vi.fn(),
+          getActiveTaskForTab: vi.fn(),
         } as never,
       },
     )
@@ -136,11 +149,17 @@ describe('WebResourceToolModule', () => {
       }),
     )
     startTask.mockClear()
-    waitForViewBinding.mockResolvedValue(false)
+    expect(openWorkspaceTab).toHaveBeenCalledWith('/workspace', 'about:blank', undefined, {
+      profileId: 'original-profile',
+      accountId: 'selected-account',
+    })
+    expect(navigate).toHaveBeenCalledOnce()
+    profile.mockReturnValue('wrong')
     await expect(
       module.execute('web_account_open', { accountId: 'selected-account' }, context),
     ).rejects.toThrow('隔离登录环境')
     expect(startTask).not.toHaveBeenCalled()
+    expect(navigate).toHaveBeenCalledOnce()
   })
   it('allows only the observed B站 login, dynamic and profile origins', () => {
     const origins = accountNavigationOrigins('https://passport.bilibili.com')

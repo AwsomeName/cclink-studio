@@ -43,6 +43,7 @@ import {
   browserIpcEvents,
   type BrowserBounds,
   type BrowserPopupDisposition,
+  type BrowserAccountWait,
   type BrowserRuntimeTabClosedPayload,
   type BrowserSessionDiagnosticSummary,
   type BrowserReconcileViewsOptions,
@@ -296,6 +297,8 @@ interface ViewEntry {
   contextMenuToken: string | null
   /** 首次加载早于 BrowserTask 建立，期间也避免弹窗和认证窗口置前。 */
   agentOpening?: boolean
+  projectOwner?: string
+  projectTaskId?: string
   /** 只记录原生 View 的创建来源，操作授权仍查询 BrowserTaskRuntime。 */
   agentCreatorTaskId?: string | null
   /** Only an untouched, site-less blank created by this task can be replaced on first navigation. */
@@ -451,10 +454,37 @@ export class BrowserManager {
   }
   private findShortcutTriggerSequence = 0
 
+  private readonly projectTabs?: {
+    owner(): string | null
+    verify(key: string, owner: string): Promise<string>
+    binding(
+      key: string,
+      owner: string,
+      id: string,
+    ):
+      | { tabId: string; profileId: string | null; accountId: string | null; draftId?: string }
+      | undefined
+  }
+
+  bindProjectTask(tabId: string, taskId: string, workspaceKey: string): void {
+    const entry = this.views.get(tabId)
+    const owner = this.projectTabs?.owner()
+    if (!owner || !entry || entry.workspaceKey !== workspaceKey) return
+    if (entry.projectOwner && entry.projectOwner !== owner) throw Error('原项目身份已变化')
+    entry.projectOwner = owner
+    entry.projectTaskId = taskId
+  }
+
   constructor(
     mainWindow: BrowserWindow,
-    defaults?: { zoomMode?: ZoomMode; viewMode?: ViewMode; loginTrace?: LoginTraceOptions },
+    defaults?: {
+      zoomMode?: ZoomMode
+      viewMode?: ViewMode
+      loginTrace?: LoginTraceOptions
+      projectTabs?: BrowserManager['projectTabs']
+    },
   ) {
+    this.projectTabs = defaults?.projectTabs
     if (defaults?.loginTrace)
       this.loginTrace = new BrowserLoginTrace(defaults.loginTrace, this.sessionDiagnostics)
     this.registerHost(MAIN_BROWSER_HOST_ID, mainWindow, null)
@@ -1625,6 +1655,13 @@ export class BrowserManager {
         ? (this.taskRuntime?.getActiveTaskForTab(sourceTabId)?.id ?? sourceEntry.agentCreatorTaskId)
         : undefined,
       workspaceKey: sourceEntry.workspaceKey,
+      projectOwner:
+        silent &&
+        (sourceEntry.agentOpening ||
+          (sourceEntry.projectTaskId &&
+            sourceEntry.projectTaskId === this.taskRuntime?.getActiveTaskForTab(sourceTabId)?.id))
+          ? sourceEntry.projectOwner
+          : undefined,
       contextMenuToken: null,
       popup: {
         sourceTabId,
@@ -1670,6 +1707,7 @@ export class BrowserManager {
       profileId: entry.profileId,
       disposition,
       activate: disposition !== 'background-tab',
+      projectOwner: entry.projectOwner,
     })
 
     // Electron 对 background-tab 可能延迟创建 WebContents；此分支需主动保留请求语义。
@@ -2119,6 +2157,8 @@ export class BrowserManager {
     if (entry)
       this.sendToOwner(entry, browserIpcEvents.urlChanged, {
         tabId,
+        workspaceKey: entry.workspaceKey,
+        projectOwner: entry.projectOwner,
         url,
         history: entry.history,
         historyIndex: entry.historyIndex,
@@ -2134,7 +2174,12 @@ export class BrowserManager {
   private emitPageMeta(tabId: string, meta: { title?: string; faviconUrl?: string | null }): void {
     const entry = this.views.get(tabId)
     if (!entry) return
-    this.sendToOwner(entry, browserIpcEvents.pageMetaChanged, { tabId, ...meta })
+    this.sendToOwner(entry, browserIpcEvents.pageMetaChanged, {
+      tabId,
+      workspaceKey: entry.workspaceKey,
+      projectOwner: entry.projectOwner,
+      ...meta,
+    })
   }
 
   /** 端口连接会等待所有 target 初始化。新标签由工作台绘制，隐藏的空 View
@@ -2393,9 +2438,26 @@ export class BrowserManager {
     if (!entry?.popup) throw new Error('待接纳 popup 不存在')
     if (entry.popup.adoptionState === 'adopted') return
     if (entry.workspaceKey !== this.hostForEntry(entry)?.workspaceKey) {
-      this.destroyView(tabId)
-      this.emitRuntimeTabClosed(tabId, entry, 'adoption-failed')
-      throw new Error('popup 来源工作空间已切换')
+      const source = this.views.get(entry.popup.sourceTabId)
+      const binding =
+        entry.workspaceKey && entry.projectOwner && entry.projectOwner === this.projectTabs?.owner()
+          ? this.projectTabs.binding(entry.workspaceKey, entry.projectOwner, tabId)
+          : undefined
+      if (
+        !binding ||
+        binding.profileId !== entry.profileId ||
+        binding.accountId !== entry.accountId ||
+        entry.popup.disposition !== 'background-tab' ||
+        !source ||
+        source.runtimeGeneration !== entry.popup.sourceRuntimeGeneration ||
+        source.workspaceKey !== entry.workspaceKey ||
+        source.profileId !== entry.profileId ||
+        source.accountId !== entry.accountId
+      ) {
+        this.destroyView(tabId)
+        this.emitRuntimeTabClosed(tabId, entry, 'adoption-failed')
+        throw new Error('popup 来源工作空间已切换')
+      }
     }
     entry.popup.adoptionState = 'adopted'
     for (const observe of this.popupObservers) observe(tabId, entry)
@@ -2450,6 +2512,7 @@ export class BrowserManager {
     rendererWindow.webContents.send(browserIpcEvents.runtimeTabClosed, {
       tabId,
       workspaceKey: entry.workspaceKey,
+      projectOwner: entry.projectOwner,
       reason,
     } satisfies BrowserRuntimeTabClosedPayload)
   }
@@ -3495,6 +3558,10 @@ export class BrowserManager {
     return this.activeViewId
   }
 
+  reportAccountWait(payload: BrowserAccountWait): void {
+    this.win()?.webContents.send(browserIpcEvents.accountWait, payload)
+  }
+
   async chooseAgentSiteAccount(
     workspaceKey: string,
     origin: string,
@@ -3536,7 +3603,16 @@ export class BrowserManager {
     unassignedBlank = false,
   ): Promise<string> {
     signal?.throwIfAborted()
-    if (this.getHostWorkspaceKey() !== workspaceKey) throw browserWorkspaceError('inactive')
+    // Only trusted interactive tools supply a resolved project profile. Other
+    // callers retain the foreground-only contract.
+    const projectOwner = (source && workspaceKey && this.projectTabs?.owner()) || undefined
+    if (!projectOwner && this.getHostWorkspaceKey() !== workspaceKey)
+      throw browserWorkspaceError('inactive')
+    const projectId =
+      projectOwner && workspaceKey
+        ? await this.projectTabs!.verify(workspaceKey, projectOwner)
+        : undefined
+    signal?.throwIfAborted()
     const initialUrl = url || 'about:blank'
     if (initialUrl !== 'about:blank' && !['http:', 'https:'].includes(new URL(initialUrl).protocol))
       throw new Error('新网页仅支持 HTTP 或 HTTPS 地址')
@@ -3560,8 +3636,33 @@ export class BrowserManager {
       newTabId,
       forceNew: true,
       ...source,
+      projectOwner,
     })
-    await this.prepareAgentView(newTabId, workspaceKey, initialUrl, signal, source)
+    try {
+      await this.prepareAgentView(
+        newTabId,
+        workspaceKey,
+        initialUrl,
+        signal,
+        source,
+        projectOwner,
+        projectId,
+      )
+    } catch (error) {
+      if (projectOwner) {
+        const failed = this.views.get(newTabId)
+        if (failed && failed.workspaceKey === workspaceKey && !this.isViewVisible(newTabId))
+          this.destroyView(newTabId)
+        if (!this.views.has(newTabId) && !win.isDestroyed())
+          win.webContents.send(browserIpcEvents.runtimeTabClosed, {
+            tabId: newTabId,
+            workspaceKey,
+            projectOwner,
+            reason: 'adoption-failed',
+          })
+      }
+      throw error
+    }
     const entry = this.views.get(newTabId)
     if (entry && blankSourceOrigin && this.getCurrentURL(newTabId) === 'about:blank')
       entry.agentBlankSourceOrigin = blankSourceOrigin
@@ -3590,18 +3691,33 @@ export class BrowserManager {
     workspaceKey: string | null,
     initialUrl: string,
     signal?: AbortSignal,
-    account?: { profileId: string; accountId?: string; sourceTabId?: string },
+    account?: { profileId: string; accountId?: string; sourceTabId?: string; draftId?: string },
+    projectOwner?: string,
+    projectId?: string,
   ): Promise<void> {
-    const binding = () =>
-      this.projection?.workspaceKey === workspaceKey
-        ? this.projection.views.find((view) => view.tabId === tabId)
-        : undefined
+    const binding = () => {
+      if (projectOwner && this.projectTabs?.owner() !== projectOwner) return
+      if (this.projection?.workspaceKey === workspaceKey)
+        return this.projection.views.find((view) => view.tabId === tabId)
+      if (!projectOwner || !workspaceKey) return
+      const declared = this.projectTabs?.binding(workspaceKey, projectOwner, tabId)
+      if (account?.draftId && account.draftId !== declared?.draftId) return
+      return declared
+    }
     const deadline = Date.now() + 8000
     while (!binding() && Date.now() < deadline) {
       signal?.throwIfAborted()
-      if (this.currentWorkspaceKey !== workspaceKey) throw browserWorkspaceError('switched')
+      if (!projectOwner && this.currentWorkspaceKey !== workspaceKey)
+        throw browserWorkspaceError('switched')
       await new Promise((resolve) => setTimeout(resolve, 50))
     }
+    signal?.throwIfAborted()
+    if (
+      projectOwner &&
+      workspaceKey &&
+      (await this.projectTabs!.verify(workspaceKey, projectOwner)) !== projectId
+    )
+      throw Error('项目身份已变化，已停止打开网页')
     signal?.throwIfAborted()
     const declared = binding()
     if (!declared) throw new Error('工作台未接纳后台网页')
@@ -3626,6 +3742,7 @@ export class BrowserManager {
       if (entry && !current && entry.ownerWindowId === MAIN_BROWSER_HOST_ID) this.destroyView(tabId)
       throw new Error('任务页已关闭或归属已改变')
     }
+    entry.projectOwner = projectOwner
     entry.accountId = declared.accountId ?? null
     signal?.throwIfAborted()
     entry.agentCreatorTaskId = null
@@ -3693,7 +3810,11 @@ export class BrowserManager {
     workspaceKey: string | null,
   ): Array<{ tabId: string; url: string; title: string }> {
     return [...this.views]
-      .filter(([, entry]) => entry.workspaceKey === workspaceKey)
+      .filter(
+        ([, entry]) =>
+          entry.workspaceKey === workspaceKey &&
+          (!entry.projectOwner || !entry.popup || entry.popup.adoptionState === 'adopted'),
+      )
       .map(([tabId, entry]) => ({
         tabId,
         url: entry.view.webContents.getURL() || entry.url || entry.pendingUrl,
@@ -4021,6 +4142,8 @@ export class BrowserManager {
       if (entry.url === 'about:blank' && entry.history.length === 1) entry.history = [entry.url]
       this.sendToOwner(entry, browserIpcEvents.urlChanged, {
         tabId,
+        workspaceKey: entry.workspaceKey,
+        projectOwner: entry.projectOwner,
         url: entry.url,
         history: entry.history,
         historyIndex: entry.historyIndex,
@@ -4282,6 +4405,10 @@ export class BrowserManager {
       : session.defaultSession
     this.sessionDiagnostics.observe(browserSession, normalizedProfileId)
     return this.sessionDiagnostics.describe(browserSession, normalizedProfileId, url)
+  }
+
+  hasProfileView(profileId: string) {
+    return [...this.views.values()].some((view) => view.profileId === profileId)
   }
 
   /** Clear all persisted login/session data owned by one isolated website-account profile. */

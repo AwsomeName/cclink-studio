@@ -253,6 +253,18 @@ function bootstrapBrowserWindowCapability(runtime: CclinkStudioRuntimeState): vo
   if (!mainWindow || !trustedRendererGuard) throw new Error('Browser 窗口依赖尚未初始化')
   const settings = runtime.settingsService!.getAll()
   runtime.browserManager = new BrowserManager(mainWindow, {
+    projectTabs: {
+      owner: () => runtime.localIdentityService?.currentOwnerKey ?? null,
+      verify: async (key, owner) => {
+        if (
+          !runtime.workspaceStateService ||
+          runtime.localIdentityService?.currentOwnerKey !== owner
+        )
+          throw Error('未能核实本机项目归属')
+        return (await runtime.workspaceStateService.registeredWorkIdentity(key, owner)).projectId
+      },
+      binding: (key, owner, id) => runtime.workbenchTabModel?.browserBinding(key, owner, id),
+    },
     zoomMode: settings.defaultZoomMode,
     viewMode: settings.defaultDeviceMode,
     loginTrace: {

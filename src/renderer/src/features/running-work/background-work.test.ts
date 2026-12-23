@@ -56,6 +56,46 @@ describe('后台工作', () => {
       ['pending', '确认'],
     ])
   })
+  it('只把同项目同轮网页接管请求合并到原会话', () => {
+    const c = conversation('running')
+    const conversations = [
+      { ...c, runtime: { ...c.runtime, workspaceRef: { kind: 'local' as const, path: '/a' } } },
+    ]
+    expect(
+      classifyWork({
+        ...empty,
+        conversations,
+        accountWaits: new Set([JSON.stringify(['/a', c.id, 'first'])]),
+      }),
+    ).toMatchObject([{ group: 'pending', title: expect.stringContaining('请选择网站账号') }])
+    const page = {
+      downloadIds: [],
+      id: 'page',
+      tabId: 'tab',
+      startedAt: 1,
+      goal: '网页',
+      status: 'paused' as const,
+      takeoverReason: '需验证',
+      correlation: {
+        workspaceKey: '/a',
+        conversationId: c.id,
+        agentRunId: 'first',
+        agentSessionRef: null,
+        profileId: null,
+      },
+    }
+    expect(classifyWork({ ...empty, conversations, browserTasks: [page] })).toMatchObject([
+      { group: 'pending' },
+    ])
+    for (const other of [{ workspaceKey: '/b' }, { agentRunId: 'old' }])
+      expect(
+        classifyWork({
+          ...empty,
+          conversations,
+          browserTasks: [{ ...page, correlation: { ...page.correlation, ...other } }],
+        }),
+      ).toMatchObject([{ group: 'running' }])
+  })
   it('excludes archived and Bot conversations, includes loading', () => {
     const states: AgentRunStatus[] = [
       'idle',

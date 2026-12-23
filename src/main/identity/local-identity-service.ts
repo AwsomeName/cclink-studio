@@ -18,6 +18,10 @@ export class LocalIdentityService {
     this.filePath = join(app.getPath('userData'), filename)
   }
 
+  get currentOwnerKey(): string | null {
+    return this.identity ? 'local:' + this.identity.localId : null
+  }
+
   async ensureIdentity(): Promise<LocalIdentity> {
     if (this.identity) return this.identity
 

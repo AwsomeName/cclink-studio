@@ -848,32 +848,15 @@ export class BrowserToolModule implements ToolModule {
       const manager = this.browserManager
       if (!manager || manager.getHostWorkspaceKey() === undefined)
         throw browserWorkspaceError('unavailable')
-      if (manager.getHostWorkspaceKey() !== workspaceKey) throw browserWorkspaceError('inactive')
-      // A → B → A during login selection must not revive the original open request.
-      const switched = new AbortController()
-      const unsubscribe = manager.onMainWorkspaceChanged((key) => {
-        if (key !== workspaceKey && !switched.signal.aborted)
-          switched.abort(browserWorkspaceError('switched'))
-      })
-      const signal = context.abortSignal
-        ? AbortSignal.any([context.abortSignal, switched.signal])
-        : switched.signal
-      let opened: BrowserTaskRun
-      try {
-        opened = await this.openSiteTask(
-          workspace,
-          url,
-          toolName,
-          { ...context, abortSignal: signal },
-          previous,
-          blankDraftId,
-        )
-        signal.throwIfAborted()
-      } finally {
-        unsubscribe()
-      }
-      // Replacing a blank may yield while disposing its draft. Never restart a stopped task.
-      if (manager.getHostWorkspaceKey() !== workspaceKey) throw browserWorkspaceError('switched')
+      const opened = await this.openSiteTask(
+        workspace,
+        url,
+        toolName,
+        context,
+        previous,
+        blankDraftId,
+      )
+      context.abortSignal?.throwIfAborted()
       const current = this.browserTaskRuntime?.getActiveTaskForConversation(
         context.conversationId!,
         context?.workspaceKey,
@@ -1003,6 +986,12 @@ export class BrowserToolModule implements ToolModule {
     }
     if (visibleTabId && actionType !== 'listTabs') {
       expectedTask = this.ensureAgentBrowserTask(visibleTabId, toolName, context)
+      if (workspace && expectedTask && !expectedTask.correlation?.affairId)
+        this.browserManager?.bindProjectTask?.(
+          visibleTabId,
+          expectedTask.id,
+          workspace.workspaceKey,
+        )
     }
     if (scoped && actionType !== 'listTabs') {
       if (
@@ -1763,7 +1752,7 @@ export class BrowserToolModule implements ToolModule {
     const sourceAccount = previous && manager.getViewAccountId(previous.tabId)
     const assertCurrent = () => {
       context.abortSignal?.throwIfAborted()
-      if (manager.getHostWorkspaceKey() !== workspaceKey) throw browserWorkspaceError('switched')
+      if (manager.getHostWorkspaceKey() === undefined) throw browserWorkspaceError('unavailable')
       const task = tasks.getActiveTaskForConversation(
         context.conversationId!,
         context?.workspaceKey,
@@ -1802,36 +1791,44 @@ export class BrowserToolModule implements ToolModule {
       url,
       blankDraftId,
       assertCurrent,
-      context.abortSignal,
+      (waiting) =>
+        manager.reportAccountWait?.({
+          workspaceKey,
+          conversationId: context.conversationId!,
+          agentRunId: context.agentRunId!,
+          waiting,
+        }),
+      context.sessionEndSignal ?? context.abortSignal,
     )
     const unassigned = !url || url === 'about:blank'
+    let tabId: string
     try {
       assertCurrent()
+      if (
+        previous &&
+        blankDraftId &&
+        binding.draftId === blankDraftId &&
+        binding.profileId === previous.correlation?.profileId
+      )
+        return previous
+      if (previous && !blankDraftId && previous.correlation?.profileId === binding.profileId)
+        throw new Error('跨站新页不能沿用来源网页的登录环境')
+      if (binding.accountId) tasks.assertAccountAvailable(binding.accountId)
+      tabId = await manager.openWorkspaceTab(
+        workspaceKey,
+        'about:blank',
+        context.abortSignal,
+        binding,
+        unassigned,
+      )
     } catch (error) {
-      // Only a fresh, unassigned blank has a private draft with no possible Tab owner yet.
-      if (unassigned && binding.draftId)
+      // Site drafts may be shared. Only reclaim a fresh, never-adopted blank.
+      if (unassigned && binding.draftId && !manager.hasProfileView(binding.profileId))
         await service.cancelDraft(workspaceId, binding.draftId, binding.profileId, (id) =>
           manager.clearProfileData(id),
         )
       throw error
     }
-    if (
-      previous &&
-      blankDraftId &&
-      binding.draftId === blankDraftId &&
-      binding.profileId === previous.correlation?.profileId
-    )
-      return previous
-    if (previous && !blankDraftId && previous.correlation?.profileId === binding.profileId)
-      throw new Error('跨站新页不能沿用来源网页的登录环境')
-    if (binding.accountId) tasks.assertAccountAvailable(binding.accountId)
-    const tabId = await manager.openWorkspaceTab(
-      workspaceKey,
-      'about:blank',
-      context.abortSignal,
-      binding,
-      unassigned,
-    )
     let opened: BrowserTaskRun
     try {
       assertCurrent()

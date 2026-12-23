@@ -32,6 +32,8 @@ function setup(binding: SiteLoginBinding) {
   const profiles = new Map<string, { profileId: string; accountId?: string; draftId?: string }>()
   const listeners = new Set<(key: string | null) => void>()
   const manager = {
+    reportAccountWait: vi.fn(),
+    hasProfileView: vi.fn(() => false),
     getHostWorkspaceKey: vi.fn(() => workspaceKey),
     onMainWorkspaceChanged(callback: (key: string | null) => void) {
       listeners.add(callback)
@@ -105,18 +107,17 @@ function setup(binding: SiteLoginBinding) {
 }
 describe('未挂载时按项目站点解析 Agent 登录', () => {
   it.each(['browser_new_tab', 'browser_navigate'])(
-    '%s 在另一项目中不解析登录或借用页面，切回后同一轮可重试',
+    '%s 在另一项目中按发起项目登录开页，不切回项目',
     async (name) => {
       const { tools, tasks, manager, service, listeners } = setup(draft)
       const params = name === 'browser_new_tab' ? {} : { url }
       manager.activate('/other')
-      await expect(tools.execute(name, params, context)).rejects.toThrow(/不在前台.*切回/)
-      expect(service.beginDraft).not.toHaveBeenCalled()
-      expect(service.resolveSiteLogin).not.toHaveBeenCalled()
-      expect(manager.openWorkspaceTab).not.toHaveBeenCalled()
-      expect(tasks.getActiveTaskForConversation('chat')).toBeNull()
-      manager.activate(workspaceKey)
       await tools.execute(name, params, context)
+      expect(manager.getHostWorkspaceKey()).toBe('/other')
+      expect(manager.openWorkspaceTab.mock.calls[0][0]).toBe(workspaceKey)
+      expect(
+        name === 'browser_new_tab' ? service.beginDraft : service.resolveSiteLogin,
+      ).toHaveBeenCalledOnce()
       expect(tasks.getActiveTaskForConversation('chat')?.correlation).toMatchObject({
         workspaceKey,
         agentRunId: 'run',
@@ -124,21 +125,58 @@ describe('未挂载时按项目站点解析 Agent 登录', () => {
       expect(listeners.size).toBe(0)
     },
   )
-  it('创建空白草稿期间切走又切回，旧请求停止并回收未绑定的草稿', async () => {
+  it.each([true, false])('开页失败时只回收无页面占用的新空白草稿，已占用=%s', async (retained) => {
+    const { tools, manager, service } = setup(draft)
+    manager.hasProfileView.mockReturnValue(retained)
+    manager.openWorkspaceTab.mockRejectedValueOnce(Error('未接纳'))
+    await expect(tools.execute('browser_new_tab', {}, context)).rejects.toThrow('未接纳')
+    expect(service.cancelDraft).toHaveBeenCalledTimes(retained ? 0 : 1)
+  })
+  it('创建空白草稿期间切走又切回，仍绑定原项目', async () => {
     const { tools, manager, service, listeners } = setup(draft)
     service.beginDraft.mockImplementationOnce(async () => {
       manager.activate('/other')
       manager.activate(workspaceKey)
       return { success: true, data: { draftId: 'blank', browserProfileId: 'empty' } }
     })
-    await expect(tools.execute('browser_new_tab', {}, context)).rejects.toThrow('期间已切换项目')
-    expect(manager.openWorkspaceTab).not.toHaveBeenCalled()
-    expect(service.cancelDraft).toHaveBeenCalledExactlyOnceWith(
-      'project',
-      'blank',
-      'empty',
-      expect.any(Function),
+    await tools.execute('browser_new_tab', {}, context)
+    expect(manager.openWorkspaceTab).toHaveBeenCalledOnce()
+    expect(service.cancelDraft).not.toHaveBeenCalled()
+    expect(listeners.size).toBe(0)
+  })
+  it.each([true, false])('后台无默认账号时等切回，取消=%s', async (cancel) => {
+    const { tools, manager, listeners } = setup(choice)
+    manager.activate('/other')
+    const abort = new AbortController()
+    const run = tools.execute(
+      'browser_navigate',
+      { url },
+      { ...context, abortSignal: abort.signal },
     )
+    await vi.waitFor(() => expect(listeners.size).toBe(1))
+    expect(manager.chooseAgentSiteAccount).not.toHaveBeenCalled()
+    expect(manager.navigate).not.toHaveBeenCalled()
+    expect(manager.reportAccountWait).toHaveBeenCalledWith({
+      workspaceKey,
+      conversationId: 'chat',
+      agentRunId: 'run',
+      waiting: true,
+    })
+    if (cancel) {
+      abort.abort()
+      await expect(run).rejects.toThrow()
+      expect(manager.openWorkspaceTab).not.toHaveBeenCalled()
+    } else {
+      manager.activate(workspaceKey)
+      await run
+      expect(manager.navigate).toHaveBeenCalledOnce()
+    }
+    expect(manager.reportAccountWait).toHaveBeenLastCalledWith({
+      workspaceKey,
+      conversationId: 'chat',
+      agentRunId: 'run',
+      waiting: false,
+    })
     expect(listeners.size).toBe(0)
   })
   it('选择账号期间切走又切回，不沿用旧选择或请求网站', async () => {
@@ -254,7 +292,7 @@ describe('未挂载时按项目站点解析 Agent 登录', () => {
       expect(manager.openWorkspaceTab).toHaveBeenCalledWith(
         workspaceKey,
         'about:blank',
-        expect.any(AbortSignal),
+        undefined,
         { profileId: 'profile', accountId: 'A' },
         false,
       )
@@ -317,7 +355,7 @@ describe('未挂载时按项目站点解析 Agent 登录', () => {
     expect(manager.openWorkspaceTab).toHaveBeenCalledWith(
       workspaceKey,
       'about:blank',
-      expect.any(AbortSignal),
+      undefined,
       { profileId: 'profile', draftId: 'D' },
       false,
     )

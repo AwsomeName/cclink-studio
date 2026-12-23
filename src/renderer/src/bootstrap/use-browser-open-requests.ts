@@ -1,3 +1,10 @@
+import {
+  changeBackgroundBrowserTab,
+  flushPendingWorkbenchTabWrites,
+} from '../utils/workbench-tab-model'
+import { patchBackgroundBrowser } from '../utils/workbench-browser-state'
+import { getWorkspaceStateOwnerKey, workspaceRestoreBlocked } from '../utils/workspace-state'
+import type { Tab } from '../types'
 import { captureWorkbenchIntent } from '../utils/workbench-intent'
 import { useEffect } from 'react'
 import type {
@@ -8,7 +15,7 @@ import type {
 } from '@shared/ipc/browser'
 import { localWorkspaceRef, workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../stores/tab-store'
-import { useWorkspaceStore } from '../stores/workspace-store'
+import { afterWorkspaceCommit, useWorkspaceStore } from '../stores/workspace-store'
 import { captureProjectOpening, useOpenProjectsStore } from '../stores/open-projects-store'
 import { useAgentStore } from '../stores/agent-store'
 import { useUIStore } from '../stores/ui-store'
@@ -69,7 +76,72 @@ async function activateBrowserRequestWorkspace(
   return activatedWorkspaceRef
 }
 
+async function adoptProjectPage(request: BrowserOpenTabRequest, popup = false): Promise<boolean> {
+  const { workspaceKey, projectOwner: ownerKey, newTabId: id, sourceTabId, profileId } = request
+  if (
+    !workspaceKey ||
+    !id ||
+    (!workspaceKey.startsWith('/') && !/^[A-Za-z]:[\\/]/u.test(workspaceKey))
+  )
+    return false
+  const active = () =>
+    workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) === workspaceKey
+  const valid = () =>
+    ownerKey
+      ? ownerKey === getWorkspaceStateOwnerKey() && !workspaceRestoreBlocked(workspaceKey, ownerKey)
+      : active()
+  while (useWorkspaceStore.getState().committing) await afterWorkspaceCommit()
+  if (!valid()) return false
+  let source: Tab | undefined
+  if (sourceTabId && ownerKey && !active()) {
+    const target = { workspaceKey, ownerKey }
+    await flushPendingWorkbenchTabWrites(target)
+    const snapshot = await window.cclinkStudio.workbenchTabs.getProjection(target)
+    source = snapshot.tabs.find((t) => t.id === sourceTabId) as unknown as Tab | undefined
+    while (useWorkspaceStore.getState().committing) await afterWorkspaceCommit()
+    if (!valid()) return false
+  }
+  const state = useTabStore.getState()
+  if (sourceTabId) {
+    if (active()) source = state.tabs.find((t) => t.id === sourceTabId)
+    if (
+      !source ||
+      source.type !== 'browser' ||
+      source.workspaceRef?.kind !== 'local' ||
+      source.workspaceRef.path !== workspaceKey ||
+      (source.browserProfile ?? null) !== profileId ||
+      (!active() && source.tabScope !== undefined) ||
+      getBrowserTabMode(source) === 'invalid' ||
+      (!popup && source.webResourceRef?.accountId !== request.accountId)
+    )
+      return false
+  } else if (!profileId || Boolean(request.accountId) === Boolean(request.draftId)) return false
+  const tab = {
+    id,
+    title: '浏览器',
+    initialUrl: request.initialUrl ?? 'about:blank',
+    browserProfile: profileId ?? null,
+    workspaceRef: localWorkspaceRef(workspaceKey),
+    tabScope: source?.tabScope,
+    browserSaveError: source?.browserSaveError,
+    webResourceRef:
+      source?.webResourceRef ?? (request.accountId ? { accountId: request.accountId } : undefined),
+    webResourceDraftRef:
+      source?.webResourceDraftRef ?? (request.draftId ? { draftId: request.draftId } : undefined),
+  }
+  if (getBrowserTabMode(tab) === 'invalid') return false
+  if (active()) return state.adoptBrowserRuntimeTab({ ...tab, activate: false })
+  if (!ownerKey) return false
+  await changeBackgroundBrowserTab(workspaceKey, ownerKey, { ...tab, type: 'browser', icon: '🌐' })
+  return valid()
+}
+
 export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): Promise<void> {
+  if (request.newTabId && request.profileId) {
+    if (!(await adoptProjectPage(request)))
+      recordRendererDiagnosticLog('warn', ['[Browser] 项目或来源页已改变'])
+    return
+  }
   // Only a user opening a link from a detached browser may bring its workspace forward.
   if (
     !(request.forceNew && request.sourceTabId && !request.newTabId) &&
@@ -132,21 +204,7 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
   }
 
   if (hasRequestedProfile && request.profileId) {
-    if (request.newTabId && !request.sourceTabId) {
-      if (Boolean(request.accountId) === Boolean(request.draftId)) return
-      tabState.adoptBrowserRuntimeTab({
-        id: request.newTabId,
-        title: '浏览器',
-        initialUrl: request.initialUrl ?? 'about:blank',
-        browserProfile: request.profileId,
-        webResourceRef: request.accountId ? { accountId: request.accountId } : undefined,
-        webResourceDraftRef: request.draftId ? { draftId: request.draftId } : undefined,
-        workspaceRef: activeWorkspaceRef,
-        activate: false,
-      })
-      return
-    }
-    if (request.accountId && !request.newTabId) {
+    if (request.accountId) {
       tabState.openTab({
         type: 'browser',
         title: '浏览器',
@@ -166,10 +224,7 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
       sourceTab.browserProfile === request.profileId &&
       Number(Boolean(sourceTab.webResourceRef)) + Number(Boolean(sourceTab.webResourceDraftRef)) ===
         1
-    if (
-      !sourceBindingIsValid ||
-      (request.newTabId && sourceTab.webResourceRef?.accountId !== request.accountId)
-    ) {
+    if (!sourceBindingIsValid) {
       useToastStore
         .getState()
         .show('未打开新页面：来源账号归属不完整，已阻止创建仅有登录 Profile 的 Tab', 'error')
@@ -183,16 +238,7 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
       webResourceDraftRef: sourceTab.webResourceDraftRef,
       workspaceRef: activeWorkspaceRef,
     }
-    if (request.newTabId) {
-      tabState.adoptBrowserRuntimeTab({
-        ...derived,
-        tabScope: sourceTab.tabScope,
-        id: request.newTabId,
-        activate: false,
-      })
-    } else {
-      tabState.openTab({ ...derived, type: 'browser', icon: '🌐', forceNew: true })
-    }
+    tabState.openTab({ ...derived, type: 'browser', icon: '🌐', forceNew: true })
     return
   }
 
@@ -222,6 +268,24 @@ export async function adoptRequestedBrowserPopup(
   } catch {
     useToastStore.getState().show('新页面已超时或失效，未切换项目', 'error')
     return false
+  }
+
+  if (payload.projectOwner && !payload.activate) {
+    try {
+      if (
+        !(await adoptProjectPage(
+          { ...payload, newTabId: payload.tabId, initialUrl: payload.url },
+          true,
+        ))
+      )
+        throw Error('后台子页来源已变化')
+      await window.cclinkStudio.browser.acceptPopup(payload.tabId)
+      return true
+    } catch {
+      await window.cclinkStudio.browser.rejectPopup(payload.tabId).catch(() => undefined)
+      closeRuntimeBrowserTab({ ...payload, reason: 'adoption-failed' })
+      return false
+    }
   }
 
   if (
@@ -286,6 +350,21 @@ export async function adoptRequestedBrowserPopup(
 }
 
 export function closeRuntimeBrowserTab(payload: BrowserRuntimeTabClosedPayload): void {
+  const { workspaceKey, projectOwner, tabId } = payload
+  if (projectOwner && workspaceKey) {
+    if (projectOwner !== getWorkspaceStateOwnerKey()) return
+    if (useWorkspaceStore.getState().committing) {
+      void afterWorkspaceCommit().then(() => closeRuntimeBrowserTab(payload))
+      return
+    }
+    if (workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !== workspaceKey) {
+      patchBackgroundBrowser(workspaceKey, projectOwner, tabId, null)
+      void changeBackgroundBrowserTab(workspaceKey, projectOwner, tabId).catch(() =>
+        recordRendererDiagnosticLog('warn', ['[Browser] 后台网页关闭未保存']),
+      )
+      return
+    }
+  }
   const tab = useTabStore.getState().tabs.find((item) => item.id === payload.tabId)
   if (
     tab?.type !== 'browser' ||
@@ -368,7 +447,9 @@ export function useBrowserOpenRequests(enabled: boolean): void {
   useEffect(() => {
     if (!enabled) return
     const offOpen = window.cclinkStudio.browser.onRequestOpenTab((request) => {
-      void openRequestedBrowserTab(request)
+      void openRequestedBrowserTab(request).catch(() =>
+        recordRendererDiagnosticLog('warn', ['[Browser] 未接纳项目网页']),
+      )
     })
     const offPopup = window.cclinkStudio.browser.onPopupCreated((payload) => {
       void adoptRequestedBrowserPopup(payload)

@@ -3,6 +3,7 @@ import {
   browserSiteKey,
 } from '../../../../shared/web-resources/browser-site-key'
 import type { ToolExecutionContext } from '../../types'
+import { browserWorkspaceError } from '../../../browser/browser-task-errors'
 import type { BrowserManager } from '../../../browser/browser-manager'
 import type { WebResourceService } from '../../../web-resources/web-resource-service'
 import { accountNavigationOrigins } from '../../../web-resources/account-navigation-origins'
@@ -13,6 +14,7 @@ export function interactiveBrowserWorkspace(context?: ToolExecutionContext) {
   if (
     workspace?.kind !== 'local' ||
     workspace.workspaceKey !== context?.workspaceKey ||
+    workspace.rootPath !== workspace.workspaceKey ||
     !context.conversationId ||
     !context.agentRunId ||
     context.scheduledTaskPolicy ||
@@ -45,6 +47,7 @@ export async function resolveAgentSiteLogin(
   url: string,
   blankDraftId: string | undefined,
   assertCurrent: () => void,
+  reportWait: (waiting: boolean) => void,
   signal?: AbortSignal,
 ) {
   assertCurrent()
@@ -63,20 +66,50 @@ export async function resolveAgentSiteLogin(
   assertCurrent()
   let binding = first.data
   if (binding.kind === 'choose') {
-    const selectedAccountId = await manager.chooseAgentSiteAccount(
-      workspaceKey,
-      origin,
-      binding.accounts,
-      signal,
-    )
-    assertCurrent()
-    if (!selectedAccountId) throw new Error('已取消选择账号，未打开网页')
-    const result = await service.resolveSiteLogin(workspaceId, { ...input, selectedAccountId })
-    if (!result.success) throw new Error(result.error.message)
-    assertCurrent()
-    binding = result.data
-    if (binding.kind !== 'account' || binding.accountId !== selectedAccountId)
-      throw new Error('所选账号已变化，未打开网页')
+    // Wait without prompting in a different project. Once shown, even A → B → A
+    // invalidates the choice. Ordinary opens do not depend on the foreground.
+    const switched = new AbortController()
+    const choiceSignal = signal ? AbortSignal.any([signal, switched.signal]) : switched.signal
+    let unsubscribe: (() => void) | undefined
+    try {
+      let ready = false
+      reportWait(true)
+      await new Promise<void>((resolve, reject) => {
+        choiceSignal.throwIfAborted()
+        const cancel = () => reject(choiceSignal.reason)
+        choiceSignal.addEventListener('abort', cancel, { once: true })
+        unsubscribe = manager.onMainWorkspaceChanged((key) => {
+          if (key === workspaceKey) {
+            ready = true
+            choiceSignal.removeEventListener('abort', cancel)
+            resolve()
+          } else if (ready) switched.abort(browserWorkspaceError('switched'))
+        })
+      })
+      assertCurrent()
+      choiceSignal.throwIfAborted()
+      const selectedAccountId = await manager.chooseAgentSiteAccount(
+        workspaceKey,
+        origin,
+        binding.accounts,
+        choiceSignal,
+      )
+      choiceSignal.throwIfAborted()
+      if (manager.getHostWorkspaceKey() !== workspaceKey) throw browserWorkspaceError('switched')
+      assertCurrent()
+      if (!selectedAccountId) throw new Error('已取消选择账号，未打开网页')
+      const result = await service.resolveSiteLogin(workspaceId, { ...input, selectedAccountId })
+      choiceSignal.throwIfAborted()
+      if (manager.getHostWorkspaceKey() !== workspaceKey) throw browserWorkspaceError('switched')
+      if (!result.success) throw new Error(result.error.message)
+      assertCurrent()
+      binding = result.data
+      if (binding.kind !== 'account' || binding.accountId !== selectedAccountId)
+        throw new Error('所选账号已变化，未打开网页')
+    } finally {
+      unsubscribe?.()
+      reportWait(false)
+    }
   }
   const profileId = binding.browserProfileId
   if (binding.kind === 'draft') return { profileId, draftId: binding.draftId }

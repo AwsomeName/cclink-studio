@@ -1,3 +1,4 @@
+import { noteBackgroundWrite } from './workbench-tab-model'
 import { workspaceRestoreBlocked } from './workspace-state'
 import type {
   WorkbenchBrowserBookmark,
@@ -7,6 +8,8 @@ import type {
 } from '@shared/ipc/workbench-tab-model'
 
 interface BrowserSyncInput {
+  patches?: Map<string, Partial<WorkbenchBrowserProjection> | null>
+  partial?: boolean
   workspaceKey: string | null
   ownerKey: string | null
   tabs: Record<string, unknown>
@@ -43,6 +46,28 @@ export function syncWorkbenchBrowserStateNow(input: BrowserSyncInput): Promise<v
     return Promise.reject(Error('原工作台状态未恢复，暂停写回'))
   const normalized = normalize<BrowserSyncInput>(input)
   return enqueue(browserQueues, normalized, drainBrowserQueue)
+}
+
+// A native background view only owns its own navigation and metadata. Never
+// diff a partial update as a complete workspace snapshot.
+export function patchBackgroundBrowser(
+  workspaceKey: string,
+  ownerKey: string,
+  tabId: string,
+  patch: Partial<WorkbenchBrowserProjection> | null,
+) {
+  if (workspaceRestoreBlocked(workspaceKey, ownerKey)) return
+  noteBackgroundWrite(workspaceKey, ownerKey)
+  const pending = browserQueues.get(queueKey(workspaceKey, ownerKey))?.pending?.input
+  const input: BrowserSyncInput = pending ?? { workspaceKey, ownerKey, tabs: {}, partial: true }
+  const changes = (input.patches ??= new Map())
+  const prior = changes.get(tabId)
+  if (prior === null) return
+  changes.set(tabId, patch && { ...prior, ...patch })
+  if (!pending)
+    void enqueue(browserQueues, input, drainBrowserQueue).catch((reject) =>
+      console.warn('[Browser] 后台网页状态未保存', reject),
+    )
 }
 
 export function syncWorkbenchBookmarks(input: BookmarkSyncInput): void {
@@ -161,7 +186,27 @@ async function drainBookmarkQueue(
 }
 
 function applyBrowserInput(projection: WorkbenchBrowserStateSnapshot, input: BrowserSyncInput) {
-  const tabs = input.tabs as Record<string, WorkbenchBrowserProjection & TransientBrowserState>
+  const tabs = { ...(input.partial ? projection.tabs : input.tabs) } as Record<
+    string,
+    WorkbenchBrowserProjection & TransientBrowserState
+  >
+  for (const [id, patch] of input.patches ?? []) {
+    if (!patch) delete tabs[id]
+    else {
+      const url = patch.url ?? 'about:blank'
+      const base: WorkbenchBrowserProjection = tabs[id] ?? {
+        url,
+        urlInput: url === 'about:blank' ? '' : url,
+        viewMode: 'desktop',
+        zoomMode: 'fit',
+        zoomFactor: 1,
+        history: [url],
+        historyIndex: 0,
+        ready: false,
+      }
+      tabs[id] = { ...base, ...patch }
+    }
+  }
   const upserts = Object.entries(tabs).flatMap(([tabId, candidate]) => {
     const current = projection.tabs[tabId]
     const persistentCandidate = toWorkbenchBrowserProjection(candidate)

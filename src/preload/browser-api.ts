@@ -17,6 +17,7 @@ import {
   parseBrowserPageMetaChangedPayload,
   parseBrowserPopupCreatedPayload,
   parseBrowserRuntimeTabClosedPayload,
+  parseBrowserAccountWait,
   parseBrowserTaskChangedPayload,
   parseBrowserUrlChangedPayload,
   parseBrowserViewStateChangedPayload,
@@ -161,6 +162,14 @@ export const browserApi: BrowserApiContract = {
   cancelTask: (taskRunId) => invokeIpcContract(browserTaskIpc.cancel, taskRunId),
   finishTask: (taskRunId) => invokeIpcContract(browserTaskIpc.finish, taskRunId),
   listActionLogs: (taskRunId) => invokeIpcContract(browserTaskIpc.listActionLogs, taskRunId),
+  onAccountWait: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const payload = parseBrowserAccountWait(value)
+      if (payload) callback(payload)
+    }
+    ipcRenderer.on(browserIpcEvents.accountWait, handler)
+    return () => ipcRenderer.removeListener(browserIpcEvents.accountWait, handler)
+  },
   onTaskChanged: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
       const payload = parseBrowserTaskChangedPayload(value)

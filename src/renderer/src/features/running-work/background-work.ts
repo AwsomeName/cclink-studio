@@ -1,3 +1,4 @@
+import type { BrowserTaskRun } from '@shared/ipc/browser'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import type { Affair } from '@shared/owner/affair'
@@ -76,6 +77,8 @@ export function rememberFailure(previous: string[], key: string) {
 export function classifyWork(
   input: {
     conversations: Conversation[]
+    browserTasks?: BrowserTaskRun[]
+    accountWaits?: ReadonlySet<string>
     projects: ProjectWork[]
     owners: OwnerItem[]
     bots: Bot[]
@@ -107,17 +110,45 @@ export function classifyWork(
         target: { repair: bot.id },
       })
   }
+  const pages = new Map<string, BrowserTaskRun>()
+  for (const task of input.browserTasks ?? []) {
+    const ref = task.correlation
+    if (ref?.agentRunId && !ref.affairId && (task.status === 'running' || task.status === 'paused'))
+      pages.set(JSON.stringify([ref.workspaceKey, ref.conversationId, ref.agentRunId]), task)
+  }
   for (const c of input.conversations) {
     if (c.archivedAt != null || isOwnerConversationId(c.id)) continue
     const failed = c.runStatus === 'failed' || c.runStatus === 'interrupted'
     if (!failed && !c.loading && !['starting', 'running', 'cancelling'].includes(c.runStatus ?? ''))
       continue
     const ref = c.runtime.workspaceRef
+    const choosing =
+      !failed &&
+      ref?.kind === 'local' &&
+      input.accountWaits?.has(JSON.stringify([ref.path, c.id, c.lastRunId]))
+    const page =
+      !failed && ref?.kind === 'local'
+        ? pages.get(JSON.stringify([ref.path, c.id, c.lastRunId]))
+        : undefined
+    const paused = page?.status === 'paused'
     const key = 'conversation:' + c.id
     rows.push({
       key,
-      group: failed ? 'failed' : 'running',
-      title: c.title,
+      group: failed
+        ? 'failed'
+        : choosing
+          ? 'pending'
+          : paused
+            ? page.takeoverReason
+              ? 'pending'
+              : 'paused'
+            : 'running',
+      title: choosing
+        ? c.title + ' · 请选择网站账号'
+        : page
+          ? c.title +
+            (paused ? (page.takeoverReason ? ' · 网页待处理' : ' · 网页已暂停') : ' · 正在操作网页')
+          : c.title,
       path: c.hubSource ? '项目管理' : ref && ref.kind !== 'global' ? ref.path : '未归档',
       time: c.updatedAt,
       failure: failed ? conversationOccurrence(c) : undefined,

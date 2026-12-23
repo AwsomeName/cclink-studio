@@ -11,7 +11,9 @@ const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-agent-backgroun
 const studio = createDevelopmentSmoke(import.meta.url, { directory: root, scenario: 'background' })
 const workspace = join(studio.home, 'workspace')
 let page
+const visits = []
 const server = createServer((req, res) => {
+  visits.push(req.url)
   res.setHeader('Content-Type', 'text/html;charset=utf-8')
   res.end(
     '<title>cs</title><input autofocus id=q><button id=b onclick="this.textContent=123;this.dataset.hits=Number(this.dataset.hits||0)+1">test</button><a id=link href="/child" target="_blank">查看详情</a><button id=pay>付款</button>',
@@ -113,19 +115,80 @@ try {
   const localTool = (name, params = {}) => fixture('invoke', { name, params, context: local })
   await switchTo(elsewhere)
   const otherTab = await current()
-  await assert.rejects(localTool('new_tab'), /切回/)
-  assert.equal(await current(), otherTab)
-  assert.deepEqual(await fixture('list', elsewhere), [])
-  await switchTo(workspace)
-  const beforeRetry = await current()
+  await input.fill('切换项目仍保留输入')
+  await input.evaluate((el) => {
+    el.focus()
+    el.setSelectionRange(1, 4)
+  })
+  const keepOther = async () => {
+    assert.equal(await current(), otherTab)
+    assert.deepEqual(
+      await input.evaluate((el) => [
+        el === document.activeElement,
+        el.value,
+        el.selectionStart,
+        el.selectionEnd,
+      ]),
+      [true, '切换项目仍保留输入', 1, 4],
+    )
+    assert.deepEqual(await fixture('list', elsewhere), [])
+  }
   const blank = await localTool('new_tab')
   assert.equal(blank.url, 'about:blank')
   const retry = await localTool('navigate', { url: url + '?retry' })
   await localTool('wait_for_selector', { selector: '#q' })
   assert.equal((await observe(retry.tabId, url + '?retry')).attached, false)
-  assert.equal(await current(), beforeRetry)
-  assert.deepEqual(await fixture('list', elsewhere), [])
-  console.log('PASS local project switch, rejected background open and explicit retry')
+  await keepOther()
+  const sibling = await localTool('new_tab', { url: url + '?sibling' })
+  await localTool('wait_for_selector', { selector: '#link' })
+  await localTool('click', { selector: '#link' })
+  let popup
+  for (let i = 0; i < 80 && !popup; i++) {
+    popup = (await status()).find((v) => v.url.endsWith('/child'))
+    if (!popup) await wait(100)
+  }
+  assert(popup)
+  await localTool('switch_tab', { tabId: popup.tabId })
+  await localTool('click', { selector: '#b' })
+  assert.equal((await localTool('extract', { selector: '#b' })).text, '123')
+  await keepOther()
+  const localB = {
+    ...local,
+    agentRunId: randomUUID(),
+    conversationId: randomUUID(),
+    workspaceKey: elsewhere,
+    trustedWorkspace: { kind: 'local', rootPath: elsewhere, workspaceKey: elsewhere },
+  }
+  const toolB = (name, params = {}) => fixture('invoke', { name, params, context: localB })
+  const [b] = await Promise.all([
+    toolB('navigate', { url: url + '?projectB' }),
+    localTool('fill', { selector: '#q', value: 'A 的内容' }),
+  ])
+  await toolB('fill', { selector: '#q', value: 'B 的内容' })
+  assert.equal((await observe(b.tabId, url + '?projectB')).input[0], 'B 的内容')
+  assert.equal((await observe(popup.tabId, new URL('/child', url).href)).input[0], 'A 的内容')
+  assert.equal((await fixture('list', elsewhere)).length, 1)
+  assert.equal(await current(), otherTab)
+  await fixture('finish', localB.conversationId)
+  await localTool('switch_tab', { tabId: sibling.tabId })
+  await localTool('close_tab', { tabId: popup.tabId })
+  await switchTo(workspace)
+  const restored = await page.evaluate(async () => {
+    const { useTabStore } = await import('/src/stores/tab-store.ts')
+    const { useBrowserStore } = await import('/src/stores/browser-store.ts')
+    return useTabStore
+      .getState()
+      .tabs.map((t) => [t.id, useBrowserStore.getState().tabs[t.id]?.url])
+  })
+  assert(
+    restored.some(([id, u]) => id === retry.tabId && u === url + '?retry'),
+    JSON.stringify(restored),
+  )
+  assert(restored.some(([id]) => id === sibling.tabId))
+  assert(!restored.some(([id]) => id === popup.tabId))
+  assert(![sibling.tabId, retry.tabId].includes(await current()))
+  assert.equal(visits.filter((v) => v === '/focus?retry').length, 1)
+  console.log('PASS background project open, navigation, sibling, popup, close and restore')
   await fixture('finish', local.conversationId)
   await input.click()
   await input.fill('测试输入')
@@ -261,6 +324,26 @@ try {
   await assert.rejects(invoke('navigate', { url: url + '?unwanted' }), /中断|失效|关闭/)
   assert.equal(await current(), first.tabId)
   assert.equal((await userWeb()).url, url + '?one')
+  // Start again in B. No automation is issued by this second process.
+  await switchTo(elsewhere)
+  const restarted = await studio.launch()
+  page = restarted.page
+  await switchTo(workspace)
+  const afterRestart = await page.evaluate(async () => {
+    const { useTabStore } = await import('/src/stores/tab-store.ts')
+    const { useBrowserStore } = await import('/src/stores/browser-store.ts')
+    return {
+      pages: useTabStore
+        .getState()
+        .tabs.map((t) => [t.id, useBrowserStore.getState().tabs[t.id]?.url]),
+      tasks: await window.cclinkStudio.browser.listTasks(),
+    }
+  })
+  assert(afterRestart.pages.some(([id, u]) => id === retry.tabId && u === url + '?retry'))
+  assert(!afterRestart.pages.some(([id]) => [popup.tabId, b.tabId, second.tabId].includes(id)))
+  assert(!afterRestart.tasks.some((t) => t.status === 'running'))
+  assert.equal(visits.filter((v) => v === '/focus?retry').length, 1)
+  console.log('PASS restart with inactive project, no action replay')
   console.log('PASS')
 } catch (e) {
   console.error(

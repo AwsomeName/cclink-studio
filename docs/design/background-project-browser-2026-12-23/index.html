@@ -1,0 +1,4002 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CCLink Studio — 多项目后台浏览器原型</title>
+<style>
+  :root {
+    --bg-app: #17191d;
+    --bg-chrome: #1b1d22;
+    --bg-topbar: #1e2025;
+    --bg-sidebar: #191b20;
+    --bg-elevated: #23262d;
+    --bg-hover: #292d36;
+    --bg-active: #2b2f38;
+    --bg-input: #202329;
+    --bg-popover: #22242a;
+    --border-subtle: #282b33;
+    --border-strong: #343844;
+    --text-primary: #e7e9ee;
+    --text-secondary: #9aa1ae;
+    --text-muted: #6c7382;
+    --accent-blue: #2b7de9;
+    --accent-blue-soft: rgba(43, 125, 233, 0.16);
+    --status-bar: #2b6fc7;
+    --status-bar-hover: rgba(255, 255, 255, 0.14);
+    --run-bg: #1b342d;
+    --run-border: #2a5a4b;
+    --run-fg: #4ade80;
+    --run-frame: rgba(52, 211, 153, 0.55);
+    --pause-bg: #3a2e1c;
+    --pause-border: #7a5b2b;
+    --pause-fg: #f59e0b;
+    --pause-frame: rgba(245, 158, 11, 0.65);
+    --stop-bg: #2d2023;
+    --stop-border: #553238;
+    --stop-fg: #e26d68;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-app);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  button, input, textarea {
+    font-family: inherit;
+    color: inherit;
+    outline: none;
+  }
+
+  button {
+    background: transparent;
+    border: none;
+    cursor: pointer;
+  }
+
+  button:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  /* Custom subtle scrollbars */
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.22);
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(148, 163, 184, 0.36);
+  }
+
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  /* ================= Prototype Control Strip ================= */
+  .proto-strip {
+    height: 31px;
+    flex-shrink: 0;
+    background: #121419;
+    border-bottom: 1px solid #242730;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    gap: 12px;
+    font-size: 12px;
+  }
+
+  .proto-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .proto-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 7px;
+    border-radius: 4px;
+    background: rgba(43, 125, 233, 0.16);
+    border: 1px solid rgba(43, 125, 233, 0.34);
+    color: #8abdf7;
+    font-size: 11px;
+    font-weight: 500;
+    flex-shrink: 0;
+  }
+
+  .proto-hint {
+    color: #c9d1de;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .proto-hint strong {
+    color: #ffffff;
+    font-weight: 600;
+  }
+
+  .proto-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .proto-btn {
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    color: #d4dae5;
+    background: #22252e;
+    border: 1px solid #323744;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+  }
+
+  .proto-btn:hover:not(:disabled) {
+    background: #2c313d;
+    border-color: #464d5e;
+    color: #ffffff;
+  }
+
+  .proto-btn.warn:hover:not(:disabled) {
+    background: #3b2f1d;
+    border-color: #7c5c2a;
+    color: #fbbf24;
+  }
+
+  .proto-btn.ok:hover:not(:disabled) {
+    background: #1b342d;
+    border-color: #2d6251;
+    color: #6ee7b7;
+  }
+
+  .proto-btn.reset {
+    color: #9aa1ae;
+    background: transparent;
+    border-color: #2b2f3a;
+  }
+
+  .proto-btn.reset:hover {
+    background: #232730;
+    color: #e7e9ee;
+  }
+
+  /* ================= Top Project Bar (studio.png) ================= */
+  .topbar {
+    height: 40px;
+    flex-shrink: 0;
+    background: var(--bg-topbar);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    gap: 10px;
+  }
+
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .icon-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    transition: background 0.12s, color 0.12s;
+    flex-shrink: 0;
+  }
+
+  .icon-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .icon-btn.active-blue {
+    background: var(--accent-blue);
+    color: #ffffff;
+  }
+
+  .nav-capsule {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px 5px;
+    border-radius: 9px;
+    background: #131519;
+    border: 1px solid #24272f;
+    flex-shrink: 0;
+  }
+
+  .nav-capsule-icon {
+    width: 24px;
+    height: 22px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #8b92a1;
+  }
+
+  .topbar-divider {
+    width: 1px;
+    height: 16px;
+    background: #30343f;
+    flex-shrink: 0;
+  }
+
+  .project-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .project-tab {
+    position: relative;
+    height: 30px;
+    padding: 0 13px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background 0.12s, color 0.12s;
+    white-space: nowrap;
+  }
+
+  .project-tab:hover {
+    background: rgba(255, 255, 255, 0.045);
+    color: #d5dae3;
+  }
+
+  .project-tab.active {
+    background: #2b2f37;
+    color: #ffffff;
+  }
+
+  .project-tab.active::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 1px;
+    height: 2.5px;
+    border-radius: 2px 2px 0 0;
+    background: var(--accent-blue);
+  }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .local-pill {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 6px;
+    background: #242830;
+    border: 1px solid #303542;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .local-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #4ade80;
+  }
+
+  /* ================= Main 3-Column Workspace ================= */
+  .workspace {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+    background: var(--bg-app);
+  }
+
+  /* --- Left Sidebar --- */
+  .left-sidebar {
+    width: 244px;
+    flex-shrink: 0;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .left-sidebar.collapsed {
+    display: none;
+  }
+
+  .left-mode-strip {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 4px;
+    padding: 8px 8px 6px;
+    border-bottom: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+  }
+
+  .mode-tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 6px 4px;
+    border-radius: 6px;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    border: 1px solid transparent;
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
+  }
+
+  .mode-tab:hover {
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-primary);
+  }
+
+  .mode-tab.active {
+    background: #202938;
+    border-color: rgba(43, 125, 233, 0.45);
+    color: #e9f1ff;
+  }
+
+  .left-panel-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .panel-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 11px 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #d6dbe5;
+    flex-shrink: 0;
+  }
+
+  .panel-sub-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 11px 4px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+
+  .text-link-btn {
+    font-size: 11px;
+    color: var(--text-muted);
+    padding: 1px 4px;
+    border-radius: 4px;
+  }
+
+  .text-link-btn:hover {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+  }
+
+  .sidebar-search-wrap {
+    padding: 4px 10px 8px;
+    flex-shrink: 0;
+  }
+
+  .sidebar-search {
+    width: 100%;
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 6px;
+    background: #15171c;
+    border: 1px solid #2b2f38;
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+
+  .sidebar-search:focus {
+    border-color: #3d6cb3;
+  }
+
+  .sidebar-search::placeholder {
+    color: var(--text-muted);
+  }
+
+  .sidebar-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 2px 6px 8px;
+  }
+
+  .sidebar-empty {
+    padding: 10px 10px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .file-item, .history-item {
+    width: 100%;
+    text-align: left;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 7px 8px;
+    border-radius: 6px;
+    color: var(--text-secondary);
+    transition: background 0.1s, color 0.1s;
+    margin-bottom: 2px;
+  }
+
+  .file-item:hover, .history-item:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .file-item.active {
+    background: var(--bg-active);
+    color: #ffffff;
+  }
+
+  .item-meta {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .item-title {
+    font-size: 12px;
+    color: inherit;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .item-sub {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 1px;
+  }
+
+  /* Bottom Sessions Section in Left Sidebar */
+  .sessions-section {
+    border-top: 1px solid var(--border-subtle);
+    padding: 8px 8px 10px;
+    flex-shrink: 0;
+    background: #181a1f;
+  }
+
+  .sessions-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 3px 6px;
+    font-size: 12px;
+    font-weight: 500;
+    color: #d6dbe5;
+  }
+
+  .sessions-filters {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 7px;
+  }
+
+  .filter-chip {
+    padding: 2px 8px;
+    border-radius: 5px;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+
+  .filter-chip:hover {
+    color: var(--text-primary);
+  }
+
+  .filter-chip.active {
+    background: #2b2f38;
+    color: #ffffff;
+  }
+
+  .session-row {
+    width: 100%;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 8px;
+    border-radius: 6px;
+    background: #252831;
+    color: #e7e9ee;
+    font-size: 12px;
+    border: 1px solid transparent;
+  }
+
+  .session-row:hover {
+    border-color: #363b47;
+  }
+
+  .session-row-title {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .session-row-time {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  /* Status Dots */
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: #6c7382;
+  }
+  .dot.running {
+    background: #3b82f6;
+    box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.22);
+    animation: pulseDot 1.8s infinite ease-in-out;
+  }
+  .dot.running-green {
+    background: #4ade80;
+    box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.2);
+  }
+  .dot.paused, .dot.needs_verification {
+    background: #f59e0b;
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.22);
+  }
+  .dot.completed {
+    background: #4ade80;
+  }
+  .dot.stopped {
+    background: #7c8494;
+  }
+
+  @keyframes pulseDot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.55; transform: scale(0.92); }
+  }
+
+  /* ================= Center Main Area ================= */
+  .center-pane {
+    flex: 1;
+    min-width: 480px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--bg-app);
+    position: relative;
+  }
+
+  /* Normal Tab Strip (05-task.png) */
+  .tab-strip {
+    height: 36px;
+    flex-shrink: 0;
+    background: var(--bg-chrome);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: stretch;
+    padding: 0 6px 0 0;
+    overflow: hidden;
+  }
+
+  .tab-list {
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
+    flex: 1;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .tab-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .work-tab {
+    position: relative;
+    height: 35px;
+    min-width: 138px;
+    max-width: 215px;
+    padding: 0 10px 0 11px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text-secondary);
+    background: transparent;
+    border-right: 1px solid #23262e;
+    font-size: 12px;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.1s, color 0.1s;
+  }
+
+  .work-tab:hover {
+    background: rgba(255, 255, 255, 0.035);
+    color: #d8dde6;
+  }
+
+  .work-tab.active {
+    background: #262931;
+    color: #ffffff;
+  }
+
+  .work-tab.active::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: var(--accent-blue);
+  }
+
+  .tab-favicon {
+    width: 15px;
+    height: 15px;
+    border-radius: 3px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .tab-favicon.shanyu {
+    background: #c87b32;
+    color: #fff8ed;
+  }
+
+  .tab-favicon.design {
+    background: #3d6db5;
+    color: #eef5ff;
+  }
+
+  .tab-favicon.note {
+    background: transparent;
+    color: #8b95a7;
+  }
+
+  .tab-title {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: left;
+  }
+
+  .tab-close {
+    width: 17px;
+    height: 17px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #7d8594;
+    flex-shrink: 0;
+  }
+
+  .tab-close:hover {
+    background: rgba(255, 255, 255, 0.11);
+    color: #ffffff;
+  }
+
+  .tab-strip-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding-left: 4px;
+    flex-shrink: 0;
+  }
+
+  /* Browser Address Toolbar (05-task.png / 05-paused.png) */
+  .browser-toolbar {
+    height: 38px;
+    flex-shrink: 0;
+    background: var(--bg-elevated);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    gap: 8px;
+    position: relative;
+  }
+
+  .browser-toolbar.hidden {
+    display: none;
+  }
+
+  .nav-btns {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .address-bar {
+    flex: 1;
+    min-width: 0;
+    height: 27px;
+    background: #2c3039;
+    border: 1px solid #363b47;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    padding: 0 4px 0 8px;
+    gap: 7px;
+  }
+
+  .proto-badge {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: #9ba3b2;
+    background: #23262e;
+    border: 1px solid #3a404d;
+    padding: 1px 5px;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+
+  .address-url {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    color: #cfd5df;
+    font-family: var(--font-mono);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Address-bar inline Agent Pill */
+  .agent-pill {
+    height: 21px;
+    padding: 0 6px 0 8px;
+    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 500;
+    flex-shrink: 0;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: filter 0.12s;
+  }
+
+  .agent-pill:hover {
+    filter: brightness(1.1);
+  }
+
+  .agent-pill.running {
+    background: var(--run-bg);
+    border-color: var(--run-border);
+    color: #d8f8e6;
+  }
+
+  .agent-pill.paused, .agent-pill.needs_verification {
+    background: var(--pause-bg);
+    border-color: var(--pause-border);
+    color: #fde6ba;
+  }
+
+  .pill-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #ffffff;
+  }
+
+  .pill-icon-btn {
+    width: 18px;
+    height: 17px;
+    border-radius: 3px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .agent-pill.running .pill-icon-btn {
+    color: var(--run-fg);
+  }
+  .agent-pill.running .pill-icon-btn:hover {
+    background: rgba(74, 222, 128, 0.16);
+  }
+
+  .agent-pill.paused .pill-icon-btn,
+  .agent-pill.needs_verification .pill-icon-btn {
+    color: var(--pause-fg);
+  }
+  .agent-pill.paused .pill-icon-btn:hover,
+  .agent-pill.needs_verification .pill-icon-btn:hover {
+    background: rgba(245, 158, 11, 0.18);
+  }
+
+  /* Floating Agent Popover anchored below address bar pill (05-task.png & 05-paused.png) */
+  .agent-popover {
+    position: absolute;
+    top: 40px;
+    right: 46px;
+    width: 266px;
+    background: var(--bg-popover);
+    border: 1px solid #373b46;
+    border-radius: 8px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+    padding: 12px 13px 11px;
+    z-index: 40;
+  }
+
+  .agent-popover.hidden {
+    display: none;
+  }
+
+  .popover-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #ffffff;
+    margin-bottom: 4px;
+  }
+
+  .popover-desc {
+    font-size: 12px;
+    color: #b4bccb;
+    margin-bottom: 2px;
+  }
+
+  .popover-sub {
+    font-size: 11.5px;
+    color: #848c9c;
+    margin-bottom: 11px;
+  }
+
+  .popover-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 7px;
+  }
+
+  .pop-btn {
+    height: 26px;
+    padding: 0 11px;
+    border-radius: 5px;
+    font-size: 12px;
+    background: #323640;
+    color: #e4e7ee;
+    border: 1px solid #3f4452;
+  }
+
+  .pop-btn:hover {
+    background: #3c414e;
+  }
+
+  .pop-btn.primary {
+    background: #2b7de9;
+    border-color: #3b8af0;
+    color: #ffffff;
+  }
+
+  .pop-btn.primary:hover {
+    background: #3586f0;
+  }
+
+  /* ================= Center Content Stage ================= */
+  .center-stage {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* Persistent Note Editor Views (NEVER destroyed on background ticks!) */
+  .note-view {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: #17191d;
+  }
+
+  .note-view.hidden {
+    display: none;
+  }
+
+  .note-toolbar {
+    height: 36px;
+    flex-shrink: 0;
+    padding: 0 22px;
+    border-bottom: 1px solid #242730;
+    background: #1b1d23;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+
+  .note-path {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #aeb5c4;
+  }
+
+  .note-meta-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--text-muted);
+  }
+
+  .note-editor-wrap {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 20px 34px 24px;
+    overflow-y: auto;
+  }
+
+  .note-doc-title {
+    font-size: 20px;
+    font-weight: 600;
+    color: #edf0f5;
+    margin-bottom: 6px;
+    letter-spacing: -0.01em;
+  }
+
+  .note-doc-sub {
+    font-size: 12px;
+    color: #7d8594;
+    margin-bottom: 14px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #252831;
+  }
+
+  .note-textarea {
+    flex: 1;
+    width: 100%;
+    min-height: 320px;
+    resize: none;
+    border: 1px solid #262a34;
+    border-radius: 8px;
+    background: #1c1f26;
+    color: #e4e8f0;
+    padding: 14px 16px;
+    font-size: 13.5px;
+    line-height: 1.75;
+    user-select: text;
+    transition: border-color 0.15s;
+  }
+
+  .note-textarea:focus {
+    border-color: #3668ad;
+    background: #1d2028;
+  }
+
+  .note-textarea::placeholder {
+    color: #676f7e;
+  }
+
+  /* Synthetic Webpage Viewport */
+  .web-view {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    background: #f8f7f3;
+    color: #222629;
+    user-select: text;
+    position: relative;
+    transition: box-shadow 0.18s;
+  }
+
+  .web-view.hidden {
+    display: none;
+  }
+
+  .web-view.frame-running {
+    box-shadow: inset 0 0 0 2px var(--run-frame);
+  }
+
+  .web-view.frame-paused,
+  .web-view.frame-needs_verification {
+    box-shadow: inset 0 0 0 2px var(--pause-frame);
+  }
+
+  /* Synthetic "山屿 / 自然笔记" Site Styling (matching 05-task.png) */
+  .shanyu-header {
+    background: #fbfaf7;
+    border-bottom: 1px solid #ebe8df;
+    padding: 14px 36px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .shanyu-brand {
+    font-size: 15px;
+    font-weight: 500;
+    color: #2a312e;
+    letter-spacing: 0.04em;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .shanyu-brand span.slash {
+    color: #9ba5a0;
+    font-weight: 400;
+  }
+
+  .shanyu-nav {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-size: 12.5px;
+    color: #5b6762;
+  }
+
+  .shanyu-nav-btn {
+    color: #5b6762;
+    font-size: 12.5px;
+    padding: 2px 4px;
+    border-bottom: 1.5px solid transparent;
+  }
+
+  .shanyu-nav-btn:hover {
+    color: #203630;
+  }
+
+  .shanyu-nav-btn.active {
+    color: #23493f;
+    font-weight: 600;
+    border-bottom-color: #3f6e62;
+  }
+
+  .shanyu-hero {
+    background: linear-gradient(135deg, #3b635a 0%, #5b8279 100%);
+    color: #f7faf8;
+    padding: 40px 36px 42px;
+  }
+
+  .shanyu-eyebrow {
+    font-size: 11.5px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: rgba(242, 248, 246, 0.8);
+    margin-bottom: 14px;
+    font-weight: 500;
+  }
+
+  .shanyu-h1 {
+    font-size: 32px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    line-height: 1.25;
+    margin-bottom: 14px;
+  }
+
+  .shanyu-byline {
+    font-size: 13.5px;
+    color: rgba(242, 248, 246, 0.86);
+  }
+
+  .shanyu-body {
+    padding: 28px 36px 46px;
+    max-width: 780px;
+  }
+
+  .shanyu-note-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 24px;
+  }
+
+  .shanyu-note-label {
+    font-size: 14px;
+    color: #2b3230;
+    font-weight: 500;
+  }
+
+  .shanyu-input {
+    width: 196px;
+    height: 31px;
+    padding: 0 10px;
+    border: 1px solid #9aa4a0;
+    border-radius: 3px;
+    background: #ffffff;
+    color: #222826;
+    font-size: 13px;
+  }
+
+  .shanyu-input:focus {
+    border-color: #3b635a;
+  }
+
+  .shanyu-p {
+    font-size: 14px;
+    line-height: 1.9;
+    color: #2b312f;
+    margin-bottom: 16px;
+  }
+
+  .shanyu-p strong {
+    color: #1f443b;
+    font-weight: 600;
+  }
+
+  .shanyu-card {
+    background: #ffffff;
+    border: 1px solid #e3e1d8;
+    border-radius: 8px;
+    padding: 16px 18px;
+    margin: 18px 0 22px;
+  }
+
+  .shanyu-card-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #214038;
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .shanyu-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  .shanyu-table th,
+  .shanyu-table td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid #efede6;
+  }
+
+  .shanyu-table th {
+    color: #63706b;
+    font-weight: 500;
+    font-size: 12px;
+    background: #faf9f5;
+  }
+
+  .shanyu-badge {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 500;
+  }
+  .shanyu-badge.open {
+    background: #e3f4ec;
+    color: #1f6b4b;
+  }
+  .shanyu-badge.limit {
+    background: #fef3dc;
+    color: #9a5b13;
+  }
+
+  /* Simulated Verification Card inside Webpage */
+  .verify-box {
+    background: #fffcf5;
+    border: 1.5px solid #d89b32;
+    border-radius: 8px;
+    padding: 16px 18px;
+    margin: 0 0 22px;
+    box-shadow: 0 6px 20px rgba(180, 120, 20, 0.08);
+  }
+
+  .verify-box.done {
+    background: #f3fbf7;
+    border-color: #3b9c6e;
+  }
+
+  .verify-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+  }
+
+  .verify-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #7b4a0d;
+  }
+
+  .verify-box.done .verify-title {
+    color: #1d6443;
+  }
+
+  .verify-desc {
+    font-size: 12.5px;
+    color: #555e5a;
+    margin-bottom: 12px;
+    line-height: 1.6;
+  }
+
+  .verify-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .verify-check-btn {
+    height: 30px;
+    padding: 0 12px;
+    border-radius: 5px;
+    background: #ffffff;
+    border: 1px solid #c9912e;
+    color: #6b410a;
+    font-size: 12.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .verify-check-btn:hover {
+    background: #fef7e8;
+  }
+
+  .verify-check-btn.checked {
+    background: #e5f7ee;
+    border-color: #3b9c6e;
+    color: #1a5c3d;
+  }
+
+  .verify-handback-btn {
+    height: 30px;
+    padding: 0 14px;
+    border-radius: 5px;
+    background: #2b7de9;
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+
+  .verify-handback-btn:hover:not(:disabled) {
+    background: #1f6fd8;
+  }
+
+  /* Synthetic B Design Spec Page */
+  .design-page {
+    background: #f5f6f9;
+    color: #1f2430;
+    min-height: 100%;
+    padding: 28px 36px;
+  }
+
+  .design-banner {
+    background: linear-gradient(135deg, #253552 0%, #39537d 100%);
+    color: #f4f7fc;
+    border-radius: 10px;
+    padding: 24px 26px;
+    margin-bottom: 20px;
+  }
+
+  .swatch-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin-top: 14px;
+  }
+
+  .swatch-card {
+    background: #ffffff;
+    border: 1px solid #e1e5ee;
+    border-radius: 8px;
+    padding: 12px;
+  }
+
+  .swatch-block {
+    height: 44px;
+    border-radius: 5px;
+    margin-bottom: 8px;
+  }
+
+  /* ================= Right Agent Session Panel (05-task.png) ================= */
+  .right-panel {
+    width: 332px;
+    flex-shrink: 0;
+    background: var(--bg-sidebar);
+    border-left: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .right-panel.collapsed {
+    display: none;
+  }
+
+  .right-header {
+    height: 38px;
+    flex-shrink: 0;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .right-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .right-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #eef1f6;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .right-status-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+
+  /* Agent Mini-Bar (Agent 小条) */
+  .agent-minibar-wrap {
+    padding: 10px 12px 6px;
+    flex-shrink: 0;
+  }
+
+  .agent-minibar {
+    min-height: 36px;
+    padding: 6px 9px;
+    border-radius: 7px;
+    background: #20232a;
+    border: 1px solid #303540;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    transition: border-color 0.15s, background 0.15s;
+  }
+
+  .agent-minibar.running {
+    border-color: #295244;
+    background: #1d2424;
+  }
+
+  .agent-minibar.paused,
+  .agent-minibar.needs_verification {
+    border-color: var(--pause-border);
+    background: #27221b;
+  }
+
+  .agent-minibar.completed {
+    border-color: #2a493c;
+  }
+
+  .minibar-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .minibar-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: #d6dce6;
+    white-space: nowrap;
+  }
+
+  .minibar-right {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .minibar-state-text {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    margin-right: 2px;
+    white-space: nowrap;
+  }
+
+  .agent-minibar.paused .minibar-state-text,
+  .agent-minibar.needs_verification .minibar-state-text {
+    color: #f6b74b;
+  }
+
+  .agent-minibar.running .minibar-state-text {
+    color: #7ee3ad;
+  }
+
+  .mini-btn {
+    height: 23px;
+    padding: 0 8px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    background: #2d313c;
+    border: 1px solid #3c4250;
+    color: #e4e8ef;
+    white-space: nowrap;
+  }
+
+  .mini-btn:hover {
+    background: #383e4c;
+  }
+
+  .mini-btn.blue {
+    background: rgba(43, 125, 233, 0.2);
+    border-color: rgba(43, 125, 233, 0.5);
+    color: #93c5fd;
+  }
+
+  .mini-btn.blue:hover {
+    background: rgba(43, 125, 233, 0.32);
+    color: #ffffff;
+  }
+
+  .mini-btn.amber {
+    background: rgba(245, 158, 11, 0.22);
+    border-color: rgba(245, 158, 11, 0.55);
+    color: #fcd34d;
+  }
+
+  .mini-btn.amber:hover {
+    background: rgba(245, 158, 11, 0.34);
+    color: #ffffff;
+  }
+
+  .mini-btn.danger {
+    background: var(--stop-bg);
+    border-color: var(--stop-border);
+    color: var(--stop-fg);
+  }
+
+  .mini-btn.danger:hover {
+    background: #3b2429;
+  }
+
+  /* Messages Stream */
+  .chat-stream {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .msg-bubble {
+    border-radius: 8px;
+    padding: 9px 11px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    user-select: text;
+  }
+
+  .msg-bubble.user {
+    background: #252b38;
+    border: 1px solid #323b4e;
+    color: #edf1f8;
+    align-self: flex-end;
+    max-width: 92%;
+  }
+
+  .msg-bubble.agent {
+    background: #1f2229;
+    border: 1px solid #2b2f39;
+    color: #cfd5e0;
+  }
+
+  .msg-bubble.trace {
+    background: #1a1d23;
+    border: 1px dashed #2e3340;
+    color: #9ca4b3;
+    font-size: 12px;
+    padding: 7px 10px;
+  }
+
+  .msg-bubble.warn {
+    background: #292218;
+    border: 1px solid #6b5025;
+    color: #f3d7a3;
+  }
+
+  .msg-bubble.result {
+    background: #1a2623;
+    border: 1px solid #2b5949;
+    color: #dcf7ea;
+  }
+
+  .msg-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 4px;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .msg-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    flex-wrap: wrap;
+  }
+
+  .result-list {
+    margin-top: 6px;
+    padding-left: 15px;
+    font-size: 12px;
+    line-height: 1.65;
+    color: #cbead9;
+  }
+
+  .b-starter-card {
+    background: #1e2128;
+    border: 1px solid #2c303b;
+    border-radius: 8px;
+    padding: 11px 12px;
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+
+  .b-starter-btn {
+    margin-top: 9px;
+    width: 100%;
+    text-align: left;
+    padding: 7px 9px;
+    border-radius: 6px;
+    background: #262b36;
+    border: 1px solid #363d4d;
+    color: #dbe4f5;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .b-starter-btn:hover {
+    background: #2d3444;
+    border-color: #465470;
+  }
+
+  /* Bottom Composer (05-task.png) */
+  .composer-wrap {
+    padding: 8px 12px 10px;
+    border-top: 1px solid var(--border-subtle);
+    flex-shrink: 0;
+  }
+
+  .composer-box {
+    background: var(--bg-input);
+    border: 1px solid #2f3440;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .composer-box:focus-within {
+    border-color: #3f6eb3;
+  }
+
+  .composer-top {
+    padding: 6px 10px;
+    border-bottom: 1px solid #272b35;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .composer-input {
+    width: 100%;
+    height: 54px;
+    resize: none;
+    background: transparent;
+    border: none;
+    padding: 8px 10px 4px;
+    font-size: 12.5px;
+    color: var(--text-primary);
+    user-select: text;
+  }
+
+  .composer-input::placeholder {
+    color: var(--text-muted);
+  }
+
+  .composer-foot {
+    padding: 5px 8px 7px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .send-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    background: #2f3542;
+    color: #dce2ee;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .send-btn:hover {
+    background: var(--accent-blue);
+    color: #ffffff;
+  }
+
+  /* ================= Bottom Blue Status Bar (05-task.png) ================= */
+  .status-bar {
+    height: 25px;
+    flex-shrink: 0;
+    background: var(--status-bar);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px 0 4px;
+    font-size: 11.5px;
+    position: relative;
+    z-index: 50;
+  }
+
+  .status-left, .status-right {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .status-btn {
+    height: 21px;
+    padding: 0 8px;
+    border-radius: 4px;
+    color: #ffffff;
+    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .status-btn:hover, .status-btn.open {
+    background: var(--status-bar-hover);
+  }
+
+  .bg-count-badge {
+    min-width: 16px;
+    height: 15px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .bg-count-badge.attention {
+    background: #f59e0b;
+    color: #1f1404;
+  }
+
+  .status-sep {
+    width: 1px;
+    height: 12px;
+    background: rgba(255, 255, 255, 0.28);
+    margin: 0 4px;
+  }
+
+  .status-text {
+    color: rgba(255, 255, 255, 0.88);
+    font-size: 11.5px;
+    padding: 0 5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Background Work Popover (anchored above bottom-left 后台工作) */
+  .bg-popover {
+    position: fixed;
+    left: 8px;
+    bottom: 31px;
+    width: 344px;
+    background: #1f2229;
+    border: 1px solid #353a47;
+    border-radius: 9px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.58);
+    z-index: 80;
+    overflow: hidden;
+  }
+
+  .bg-popover.hidden {
+    display: none;
+  }
+
+  .bg-pop-head {
+    padding: 10px 13px;
+    border-bottom: 1px solid #2b2f3a;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #eef1f7;
+  }
+
+  .bg-pop-body {
+    max-height: 310px;
+    overflow-y: auto;
+    padding: 8px;
+  }
+
+  .bg-group {
+    margin-bottom: 8px;
+  }
+
+  .bg-group:last-child {
+    margin-bottom: 0;
+  }
+
+  .bg-group-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #8890a0;
+    padding: 3px 7px 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .bg-row {
+    width: 100%;
+    text-align: left;
+    padding: 8px 9px;
+    border-radius: 6px;
+    background: #252831;
+    border: 1px solid #303542;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    transition: background 0.12s, border-color 0.12s;
+  }
+
+  .bg-row:hover {
+    background: #2c313d;
+    border-color: #465066;
+  }
+
+  .bg-row.attention {
+    border-color: #7c5c28;
+    background: #2a241b;
+  }
+
+  .bg-row.attention:hover {
+    background: #332b1f;
+  }
+
+  .bg-row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .bg-row-title {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: #edf0f6;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .bg-state-pill {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    flex-shrink: 0;
+    font-weight: 500;
+  }
+
+  .bg-state-pill.running {
+    background: var(--run-bg);
+    color: #7ee3ad;
+    border: 1px solid var(--run-border);
+  }
+  .bg-state-pill.paused, .bg-state-pill.needs_verification {
+    background: var(--pause-bg);
+    color: #fcd34d;
+    border: 1px solid var(--pause-border);
+  }
+  .bg-state-pill.completed {
+    background: #1c2f28;
+    color: #86efac;
+    border: 1px solid #295243;
+  }
+  .bg-state-pill.stopped {
+    background: #292d36;
+    color: #9aa1ae;
+    border: 1px solid #3a3f4c;
+  }
+
+  .bg-row-sub {
+    font-size: 11.5px;
+    color: #9ba3b2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .bg-row-cta {
+    color: #7eb6ff;
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+
+  @media (max-width: 1320px) {
+    .left-sidebar { width: 226px; }
+    .right-panel { width: 312px; }
+    .note-editor-wrap { padding: 16px 24px 18px; }
+    .shanyu-header, .shanyu-hero, .shanyu-body { padding-left: 26px; padding-right: 26px; }
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+
+  <!-- 1. Slim Prototype Control Strip -->
+  <div class="proto-strip" id="proto-strip">
+    <div class="proto-left">
+      <span class="proto-tag">原型控制</span>
+      <span class="proto-hint" id="proto-hint"></span>
+    </div>
+    <div class="proto-actions">
+      <button class="proto-btn" id="btn-open-subpage" title="在调研笔记后台再打开一个子页">再开一页</button>
+      <button class="proto-btn warn" id="btn-sim-verify" title="模拟调研笔记后台网页触发人工验证">模拟需验证</button>
+      <button class="proto-btn ok" id="btn-sim-complete" title="模拟任务完成，结果仅写入调研笔记会话并保留标签">完成任务</button>
+      <button class="proto-btn reset" id="btn-reset" title="重置全部状态重新演示">重置</button>
+    </div>
+  </div>
+
+  <!-- 2. Top Project Bar (studio.png) -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="icon-btn" id="btn-toggle-left" title="切换左侧栏">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+          <rect x="2" y="2.5" width="12" height="11" rx="2"/>
+          <line x1="6" y1="2.5" x2="6" y2="13.5"/>
+        </svg>
+      </button>
+
+      <div class="nav-capsule" aria-hidden="true">
+        <span class="nav-capsule-icon">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2.5 7.2 8 2.7l5.5 4.5v6a.8.8 0 0 1-.8.8h-9.4a.8.8 0 0 1-.8-.8v-6Z"/>
+          </svg>
+        </span>
+        <span class="nav-capsule-icon">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3.5" y="2.5" width="9" height="11" rx="1"/>
+            <path d="M6.5 5.5h3M6.5 8h3M7.2 13.5v-2.2h1.6v2.2"/>
+          </svg>
+        </span>
+        <span class="nav-capsule-icon">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+            <rect x="2.8" y="2.8" width="4.2" height="4.2" rx="1"/>
+            <rect x="9" y="2.8" width="4.2" height="4.2" rx="1"/>
+            <rect x="2.8" y="9" width="4.2" height="4.2" rx="1"/>
+            <rect x="9" y="9" width="4.2" height="4.2" rx="1"/>
+          </svg>
+        </span>
+      </div>
+
+      <span class="topbar-divider"></span>
+
+      <div class="project-tabs" id="project-tabs">
+        <button class="project-tab active" data-project="A">调研笔记</button>
+        <button class="project-tab" data-project="B">产品设计</button>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <span class="local-pill" title="本地项目隔离模式（无云端账号凭证）">
+        <span class="local-dot"></span>
+        <span>本地项目</span>
+      </span>
+      <button class="icon-btn active-blue" id="btn-toggle-right" title="切换右侧 Agent 会话栏">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 3.5h10a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H6.5L3.5 14v-2.3H3a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- 3. Main Three-Column Workspace -->
+  <div class="workspace">
+
+    <!-- Left Sidebar -->
+    <aside class="left-sidebar" id="left-sidebar">
+      <div class="left-mode-strip">
+        <button class="mode-tab active" data-leftmode="files" id="left-mode-files">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2.5 4.2A1.2 1.2 0 0 1 3.7 3h3l1.4 1.5h4.2a1.2 1.2 0 0 1 1.2 1.2v6.1a1.2 1.2 0 0 1-1.2 1.2H3.7a1.2 1.2 0 0 1-1.2-1.2V4.2Z"/>
+          </svg>
+          <span>文件</span>
+        </button>
+        <button class="mode-tab" data-leftmode="browser" id="left-mode-browser">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="2.8" width="12" height="10.4" rx="1.6"/>
+            <line x1="2" y1="6" x2="14" y2="6"/>
+            <circle cx="4.2" cy="4.4" r="0.6" fill="currentColor"/>
+            <circle cx="6.2" cy="4.4" r="0.6" fill="currentColor"/>
+          </svg>
+          <span>浏览器</span>
+        </button>
+      </div>
+
+      <div class="left-panel-body" id="left-panel-body"></div>
+
+      <div class="sessions-section">
+        <div class="sessions-head">
+          <span id="sessions-count-label">项目会话 1</span>
+        </div>
+        <div class="sessions-filters" id="sessions-filters">
+          <button class="filter-chip active" data-filter="all">全部</button>
+          <button class="filter-chip" data-filter="attention">待关注 <span id="attention-count">0</span></button>
+        </div>
+        <div id="sessions-list"></div>
+      </div>
+    </aside>
+
+    <!-- Center Main Area -->
+    <main class="center-pane" id="center-pane">
+      <!-- Regular Tab Strip -->
+      <div class="tab-strip">
+        <div class="tab-list" id="tab-list"></div>
+        <div class="tab-strip-actions">
+          <button class="icon-btn" id="btn-focus-note" title="返回当前项目笔记页">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 2.5h5.8L13 5.7V13a.8.8 0 0 1-.8.8H4a.8.8 0 0 1-.8-.8V3.3A.8.8 0 0 1 4 2.5Z"/>
+              <path d="M9.5 2.5V6H13"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Browser Toolbar (shown only on webpage tabs) -->
+      <div class="browser-toolbar hidden" id="browser-toolbar">
+        <div class="nav-btns">
+          <button class="icon-btn" id="btn-nav-back" title="切换到上一网页">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10 3.5 5.5 8 10 12.5"/>
+            </svg>
+          </button>
+          <button class="icon-btn" id="btn-nav-fwd" title="切换到下一网页">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 3.5 10.5 8 6 12.5"/>
+            </svg>
+          </button>
+          <button class="icon-btn" id="btn-nav-reload" title="重新读取页面">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13 8a5 5 0 1 1-1.4-3.5L13 6"/>
+              <path d="M13 3.2V6h-2.8"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="address-bar">
+          <span class="proto-badge" id="address-proto">HTTPS</span>
+          <span class="address-url" id="address-url"></span>
+          <div id="address-agent-pill-slot"></div>
+        </div>
+
+        <!-- Floating Agent Popover -->
+        <div class="agent-popover hidden" id="agent-popover"></div>
+      </div>
+
+      <!-- Center Content Stage -->
+      <div class="center-stage">
+        <!-- Persistent Project A Note View -->
+        <section class="note-view" id="note-view-A">
+          <div class="note-toolbar">
+            <div class="note-path">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+                <path d="M4 2.5h5.8L13 5.7V13a.8.8 0 0 1-.8.8H4a.8.8 0 0 1-.8-.8V3.3A.8.8 0 0 1 4 2.5Z"/>
+              </svg>
+              <span>调研笔记 / 调研笔记 · 秋季步道.md</span>
+            </div>
+            <div class="note-meta-right">
+              <span id="note-stat-A">本地草稿已同步</span>
+            </div>
+          </div>
+          <div class="note-editor-wrap">
+            <div class="note-doc-title">秋季山湖路线调研笔记</div>
+            <div class="note-doc-sub">本地文档 · 右侧 Agent 任务运行期间可随时切换项目或继续编辑</div>
+            <textarea class="note-textarea" id="note-input-A" spellcheck="false" placeholder="记录山湖步道调研要点..."></textarea>
+          </div>
+        </section>
+
+        <!-- Persistent Project B Note View (NEVER re-rendered by A's background events!) -->
+        <section class="note-view hidden" id="note-view-B">
+          <div class="note-toolbar">
+            <div class="note-path">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+                <path d="M4 2.5h5.8L13 5.7V13a.8.8 0 0 1-.8.8H4a.8.8 0 0 1-.8-.8V3.3A.8.8 0 0 1 4 2.5Z"/>
+              </svg>
+              <span>产品设计 / 交互草稿 · 后台浏览器.md</span>
+            </div>
+            <div class="note-meta-right">
+              <span id="note-stat-B">输入中不中断 · 本地草稿</span>
+            </div>
+          </div>
+          <div class="note-editor-wrap">
+            <div class="note-doc-title">后台浏览器交互设计草稿</div>
+            <div class="note-doc-sub">请在此直接输入中文或选中文本——右侧与顶部保持本项目的纯净上下文，后台项目新开页不会抢焦点或打断输入</div>
+            <textarea class="note-textarea" id="note-input-B" spellcheck="false" placeholder="在这里连续输入你的中文想法、修改草稿，观察后台项目静默打开网页时此输入框完全不受影响..."></textarea>
+          </div>
+        </section>
+
+        <!-- Synthetic Webpage Viewport (shown only when a webpage tab is active) -->
+        <section class="web-view hidden" id="web-view"></section>
+      </div>
+    </main>
+
+    <!-- Right Sidebar: Agent Session Panel -->
+    <aside class="right-panel" id="right-panel">
+      <div class="right-header">
+        <div class="right-title-wrap">
+          <span class="right-title" id="right-session-title"></span>
+        </div>
+        <div class="right-status-chip" id="right-status-chip"></div>
+      </div>
+
+      <div class="agent-minibar-wrap" id="agent-minibar-wrap"></div>
+
+      <div class="chat-stream" id="chat-stream"></div>
+
+      <div class="composer-wrap">
+        <div class="composer-box">
+          <div class="composer-top">
+            <span>@ 挂载当前项目文件或 Tab</span>
+            <span id="composer-scope-tag">仅限当前项目</span>
+          </div>
+          <textarea class="composer-input" id="composer-input" placeholder="继续提问，或输入本项目的指令..."></textarea>
+          <div class="composer-foot">
+            <span>本机 Agent · 项目隔离</span>
+            <button class="send-btn" id="btn-send-msg" title="发送到当前项目会话">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M8 12.5V3.5M4 7.5 8 3.5l4 4"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+  </div>
+
+  <!-- 4. Bottom Blue Status Bar (05-task.png) -->
+  <footer class="status-bar">
+    <div class="status-left">
+      <button class="status-btn" id="btn-bg-work" title="查看各项目后台工作状态">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2.5 5.5 8 2.5l5.5 3L8 8.5l-5.5-3Z"/>
+          <path d="M2.5 8.5 8 11.5l5.5-3"/>
+          <path d="M2.5 11.5 8 14.5l5.5-3"/>
+        </svg>
+        <span>后台工作</span>
+        <span class="bg-count-badge" id="bg-count-badge">0</span>
+      </button>
+      <span class="status-sep"></span>
+      <span class="status-text" id="status-context-text"></span>
+    </div>
+    <div class="status-right">
+      <span class="status-text" id="status-right-text">本地会话隔离 · CCLink Studio 原型</span>
+    </div>
+  </footer>
+
+  <!-- Floating Background Work Popover -->
+  <div class="bg-popover hidden" id="bg-popover">
+    <div class="bg-pop-head">
+      <span>后台工作（按项目）</span>
+      <button class="text-link-btn" id="btn-close-bg-pop">关闭</button>
+    </div>
+    <div class="bg-pop-body" id="bg-pop-body"></div>
+  </div>
+
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ==================== Mock Synthetic Web Pages ==================== */
+  const WEB_PAGES = {
+    'shanyu-main': {
+      site: 'shanyu',
+      faviconText: '山',
+      faviconClass: 'shanyu',
+      title: '山屿 · 山湖行记',
+      proto: 'HTTPS',
+      url: 'https://shanyu.trail/lake?q=field#top',
+      host: 'shanyu.trail',
+      eyebrow: 'FIELD NOTES  /  023',
+      h1: '雾散之前，去见山湖',
+      byline: '林越 · 秋日行记',
+      defaultNote: '保留输入',
+      navKey: 'journal'
+    },
+    'shanyu-hours': {
+      site: 'shanyu',
+      faviconText: '山',
+      faviconClass: 'shanyu',
+      title: '山湖步道 · 开放时间表',
+      proto: 'HTTPS',
+      url: 'https://shanyu.trail/lake/hours?season=autumn',
+      host: 'shanyu.trail',
+      eyebrow: 'TRAIL GUIDE  /  AUTUMN',
+      h1: '山湖步道秋季开放时间',
+      byline: '山屿营地公告 · 10 月至 11 月执行',
+      defaultNote: '优先查北坡环线',
+      navKey: 'hours'
+    },
+    'shanyu-shuttle': {
+      site: 'shanyu',
+      faviconText: '山',
+      faviconClass: 'shanyu',
+      title: '西岸观雾点 · 接驳与限流',
+      proto: 'HTTPS',
+      url: 'https://shanyu.trail/lake/shuttle#west',
+      host: 'shanyu.trail',
+      eyebrow: 'TRAIL ACCESS  /  WEST SHORE',
+      h1: '西岸观雾点接驳班次',
+      byline: '晨雾时段实行分批预约通行',
+      defaultNote: '首班车 05:50',
+      navKey: 'shuttle'
+    },
+    'design-contrast': {
+      site: 'design',
+      faviconText: '规',
+      faviconClass: 'design',
+      title: '设计规范 · 暗色对比度',
+      proto: 'LOCAL',
+      url: 'http://127.0.0.1:4120/tokens/dark-contrast',
+      host: '127.0.0.1:4120'
+    }
+  };
+
+  /* ==================== Initial State Factory ==================== */
+  const INITIAL_NOTE_A = [
+    '目标：确认秋季山湖步道各段开放时间、晨雾限流规则与周中维护时段。',
+    '',
+    '待核对问题：',
+    '- 东岸木栈道与北坡环线最早入园时间是否一致？',
+    '- 西岸观雾点 06:00–10:30 是否需要现场领号？',
+    '- 环湖接驳首末班时间是否覆盖日落返程？'
+  ].join('\n');
+
+  const INITIAL_NOTE_B = [
+    '需求备忘：多项目后台浏览器隔离原则',
+    '1. 后台项目 Agent 新开网页时，不能把焦点切离当前项目。',
+    '2. 当前项目标签条、地址栏、浏览记录和会话流均只展示当前项目。',
+    '3. 待处理事件通过底部「后台工作」静默提示，由用户主动切换。',
+    '',
+    '（请在这里继续输入你的修改意见，测试输入光标与中文输入法不被打断）'
+  ].join('\n');
+
+  let state = null;
+  let autoOpenTimer = null;
+  let bTaskTimer = null;
+  let bgPopoverOpen = false;
+  let leftCollapsed = false;
+  let rightCollapsed = false;
+
+  function nowTime() {
+    const d = new Date();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
+  }
+
+  function createInitialState() {
+    return {
+      activeProjectId: 'A',
+      hasVisitedB: false,
+      projects: {
+        A: {
+          id: 'A',
+          name: '调研笔记',
+          leftMode: 'files',
+          sessionFilter: 'all',
+          historyQuery: '',
+          activeTabId: 'a-note',
+          tabs: [
+            { id: 'a-note', type: 'note', title: '调研笔记 · 秋季步道' }
+          ],
+          history: [],
+          pageInputs: {},
+          task: {
+            id: 'task-a-1',
+            title: '查询山湖步道开放时间',
+            status: 'running', // running | paused | needs_verification | stopped | completed
+            currentTabId: null,
+            lastTabId: null,
+            openedPages: 0,
+            autoOpenedFirst: false,
+            handlingVerification: false,
+            verifiedByUser: false,
+            popoverOpen: false,
+            updatedAt: '刚刚'
+          },
+          messages: [
+            {
+              id: 'm-a-1',
+              role: 'user',
+              time: '刚刚',
+              text: '帮我查询山湖步道秋季开放时间，顺便确认西岸观雾点有没有晨雾限流。'
+            },
+            {
+              id: 'm-a-2',
+              role: 'agent',
+              time: '刚刚',
+              text: '已启动任务「查询山湖步道开放时间」。我会在后台打开山屿自然笔记查阅最新公告，你可以先切到「产品设计」继续写草稿。'
+            }
+          ]
+        },
+        B: {
+          id: 'B',
+          name: '产品设计',
+          leftMode: 'files',
+          sessionFilter: 'all',
+          historyQuery: '',
+          activeTabId: 'b-note',
+          tabs: [
+            { id: 'b-note', type: 'note', title: '交互草稿 · 后台浏览器' }
+          ],
+          history: [],
+          pageInputs: {},
+          task: {
+            id: 'task-b-1',
+            title: '新会话',
+            status: 'idle', // idle | running | paused | stopped | completed
+            currentTabId: null,
+            lastTabId: null,
+            openedPages: 0,
+            handlingVerification: false,
+            verifiedByUser: false,
+            popoverOpen: false,
+            updatedAt: '刚刚'
+          },
+          messages: []
+        }
+      }
+    };
+  }
+
+  /* ==================== DOM References ==================== */
+  const el = {
+    protoHint: document.getElementById('proto-hint'),
+    btnOpenSubpage: document.getElementById('btn-open-subpage'),
+    btnSimVerify: document.getElementById('btn-sim-verify'),
+    btnSimComplete: document.getElementById('btn-sim-complete'),
+    btnReset: document.getElementById('btn-reset'),
+    btnToggleLeft: document.getElementById('btn-toggle-left'),
+    btnToggleRight: document.getElementById('btn-toggle-right'),
+    projectTabs: document.getElementById('project-tabs'),
+    leftSidebar: document.getElementById('left-sidebar'),
+    leftModeFiles: document.getElementById('left-mode-files'),
+    leftModeBrowser: document.getElementById('left-mode-browser'),
+    leftPanelBody: document.getElementById('left-panel-body'),
+    sessionsCountLabel: document.getElementById('sessions-count-label'),
+    sessionsFilters: document.getElementById('sessions-filters'),
+    attentionCount: document.getElementById('attention-count'),
+    sessionsList: document.getElementById('sessions-list'),
+    tabList: document.getElementById('tab-list'),
+    btnFocusNote: document.getElementById('btn-focus-note'),
+    browserToolbar: document.getElementById('browser-toolbar'),
+    btnNavBack: document.getElementById('btn-nav-back'),
+    btnNavFwd: document.getElementById('btn-nav-fwd'),
+    btnNavReload: document.getElementById('btn-nav-reload'),
+    addressProto: document.getElementById('address-proto'),
+    addressUrl: document.getElementById('address-url'),
+    addressPillSlot: document.getElementById('address-agent-pill-slot'),
+    agentPopover: document.getElementById('agent-popover'),
+    noteViewA: document.getElementById('note-view-A'),
+    noteViewB: document.getElementById('note-view-B'),
+    noteInputA: document.getElementById('note-input-A'),
+    noteInputB: document.getElementById('note-input-B'),
+    noteStatA: document.getElementById('note-stat-A'),
+    noteStatB: document.getElementById('note-stat-B'),
+    webView: document.getElementById('web-view'),
+    rightPanel: document.getElementById('right-panel'),
+    rightSessionTitle: document.getElementById('right-session-title'),
+    rightStatusChip: document.getElementById('right-status-chip'),
+    agentMinibarWrap: document.getElementById('agent-minibar-wrap'),
+    chatStream: document.getElementById('chat-stream'),
+    composerInput: document.getElementById('composer-input'),
+    composerScopeTag: document.getElementById('composer-scope-tag'),
+    btnSendMsg: document.getElementById('btn-send-msg'),
+    btnBgWork: document.getElementById('btn-bg-work'),
+    bgCountBadge: document.getElementById('bg-count-badge'),
+    statusContextText: document.getElementById('status-context-text'),
+    bgPopover: document.getElementById('bg-popover'),
+    bgPopBody: document.getElementById('bg-pop-body'),
+    btnCloseBgPop: document.getElementById('btn-close-bg-pop')
+  };
+
+  /* ==================== Helpers ==================== */
+  function getActiveProject() {
+    return state.projects[state.activeProjectId];
+  }
+
+  function getProjectTab(project, tabId) {
+    return project.tabs.find(t => t.id === tabId) || null;
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function statusLabel(task) {
+    if (task.status === 'running') return '运行中';
+    if (task.status === 'paused') return '已暂停';
+    if (task.status === 'needs_verification') return task.handlingVerification ? '人工处理中' : '待处理';
+    if (task.status === 'completed') return '已完成';
+    if (task.status === 'stopped') return '已停止';
+    return '空闲';
+  }
+
+  function clearTimers() {
+    if (autoOpenTimer) {
+      clearTimeout(autoOpenTimer);
+      autoOpenTimer = null;
+    }
+    if (bTaskTimer) {
+      clearTimeout(bTaskTimer);
+      bTaskTimer = null;
+    }
+  }
+
+  /* ==================== Background-Safe Update Path ==================== */
+  // CRITICAL: When mutating a non-active project, ONLY call updateBackgroundOnly()
+  // so the active project's center editor, caret, selection, and IME are NEVER touched!
+  function updateBackgroundOnly() {
+    renderProtoStrip();
+    renderStatusBar();
+    if (bgPopoverOpen) {
+      renderBgPopover();
+    }
+  }
+
+  function updateProjectUI(projectId) {
+    if (state.activeProjectId === projectId) {
+      renderAll();
+    } else {
+      updateBackgroundOnly();
+    }
+  }
+
+  /* ==================== Core Domain Actions ==================== */
+  function openBackgroundWebTab(projectId, pageKey, reasonText) {
+    const proj = state.projects[projectId];
+    const page = WEB_PAGES[pageKey];
+    if (!proj || !page) return null;
+
+    // Check if page tab already exists
+    let tab = proj.tabs.find(t => t.type === 'web' && t.pageKey === pageKey);
+    if (!tab) {
+      const tabId = `${projectId.toLowerCase()}-web-${pageKey}`;
+      tab = {
+        id: tabId,
+        type: 'web',
+        pageKey: pageKey,
+        title: page.title
+      };
+      proj.tabs.push(tab);
+      proj.task.openedPages += 1;
+    }
+
+    // Record in THIS project's browser history only
+    const existingHistIdx = proj.history.findIndex(h => h.url === page.url);
+    if (existingHistIdx >= 0) {
+      proj.history.splice(existingHistIdx, 1);
+    }
+    proj.history.unshift({
+      pageKey,
+      title: page.title,
+      url: page.url,
+      host: page.host,
+      time: nowTime()
+    });
+
+    proj.task.currentTabId = tab.id;
+    proj.task.lastTabId = tab.id;
+    proj.task.updatedAt = nowTime();
+
+    if (reasonText) {
+      proj.messages.push({
+        id: 'm-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+        role: 'trace',
+        time: nowTime(),
+        text: reasonText,
+        showViewWeb: true
+      });
+    }
+
+    // NEVER change proj.activeTabId (stays on Note if user was on Note)
+    // NEVER switch activeProjectId
+    updateProjectUI(projectId);
+    return tab;
+  }
+
+  function scheduleAutoOpenInA() {
+    const projA = state.projects.A;
+    if (projA.task.autoOpenedFirst || projA.task.status !== 'running') return;
+    if (autoOpenTimer) return;
+
+    autoOpenTimer = setTimeout(() => {
+      autoOpenTimer = null;
+      // Only auto-open while user is actually staying in B and A is still running
+      if (state.activeProjectId === 'B' && projA.task.status === 'running' && !projA.task.autoOpenedFirst) {
+        projA.task.autoOpenedFirst = true;
+        openBackgroundWebTab(
+          'A',
+          'shanyu-main',
+          '已在后台打开网页「山屿 · 山湖行记」，正在读取路线与开放时间信息。'
+        );
+      }
+    }, 1600);
+  }
+
+  function switchProject(projectId) {
+    if (!state.projects[projectId]) return;
+    if (state.activeProjectId === projectId) {
+      closeBgPopover();
+      return;
+    }
+
+    const prevProj = state.projects[state.activeProjectId];
+    if (prevProj && prevProj.task.status === 'needs_verification') {
+      prevProj.task.handlingVerification = false;
+      prevProj.task.popoverOpen = false;
+    }
+
+    // If leaving B before timer fired, cancel pending auto-open timer
+    if (state.activeProjectId === 'B' && autoOpenTimer) {
+      clearTimeout(autoOpenTimer);
+      autoOpenTimer = null;
+    }
+
+    state.activeProjectId = projectId;
+    if (projectId === 'B') {
+      state.hasVisitedB = true;
+      scheduleAutoOpenInA();
+    }
+
+    closeBgPopover();
+    renderAll();
+
+    // If switching to B and B is on note, focus editor gently on first visit
+    if (projectId === 'B' && state.projects.B.activeTabId === 'b-note') {
+      // Do not clobber existing selection if user had one; just focus
+      el.noteInputB.focus({ preventScroll: true });
+    }
+  }
+
+  function activateTab(projectId, tabId, openPopoverIfTask) {
+    const proj = state.projects[projectId];
+    const tab = getProjectTab(proj, tabId);
+    if (!tab) return;
+    proj.activeTabId = tab.id;
+    if (proj.task.status === 'needs_verification' && tab.id !== proj.task.currentTabId) {
+      proj.task.handlingVerification = false;
+    }
+    if (openPopoverIfTask && tab.id === proj.task.currentTabId && ['running', 'paused', 'needs_verification'].includes(proj.task.status)) {
+      proj.task.popoverOpen = true;
+    } else if (tab.type !== 'web') {
+      proj.task.popoverOpen = false;
+    }
+    if (state.activeProjectId === projectId) {
+      renderAll();
+    }
+  }
+
+  function closeTab(projectId, tabId) {
+    const proj = state.projects[projectId];
+    const idx = proj.tabs.findIndex(t => t.id === tabId);
+    if (idx < 0) return;
+    const tab = proj.tabs[idx];
+    if (tab.type === 'note') return; // Primary project note stays pinned
+
+    const wasCurrentTaskTab =
+      proj.task.currentTabId === tabId &&
+      ['running', 'paused', 'needs_verification'].includes(proj.task.status);
+
+    proj.tabs.splice(idx, 1);
+
+    if (wasCurrentTaskTab) {
+      // CRITICAL RULE: Closing the current task tab stops the task immediately
+      // and NEVER borrows or hijacks any other open tab!
+      if (projectId === 'A' && autoOpenTimer) {
+        clearTimeout(autoOpenTimer);
+        autoOpenTimer = null;
+      }
+      if (projectId === 'B' && bTaskTimer) {
+        clearTimeout(bTaskTimer);
+        bTaskTimer = null;
+      }
+      proj.task.status = 'stopped';
+      proj.task.currentTabId = null;
+      proj.task.handlingVerification = false;
+      proj.task.popoverOpen = false;
+      proj.task.updatedAt = nowTime();
+      proj.messages.push({
+        id: 'm-' + Date.now(),
+        role: 'warn',
+        time: nowTime(),
+        text: `当前任务网页「${tab.title}」已关闭，Agent 任务已自动停止，未借用或接管其他已打开标签页。`
+      });
+    }
+
+    if (proj.task.lastTabId === tabId) {
+      const anotherWeb = proj.tabs.find(t => t.type === 'web');
+      proj.task.lastTabId = anotherWeb ? anotherWeb.id : null;
+    }
+
+    if (proj.activeTabId === tabId) {
+      const fallback = proj.tabs[Math.max(0, idx - 1)] || proj.tabs[0];
+      proj.activeTabId = fallback ? fallback.id : null;
+    }
+
+    updateProjectUI(projectId);
+  }
+
+  function pauseTask(projectId) {
+    const proj = state.projects[projectId];
+    if (proj.task.status !== 'running') return;
+    if (projectId === 'A' && autoOpenTimer) {
+      clearTimeout(autoOpenTimer);
+      autoOpenTimer = null;
+    }
+    proj.task.status = 'paused';
+    proj.task.updatedAt = nowTime();
+    proj.messages.push({
+      id: 'm-' + Date.now(),
+      role: 'trace',
+      time: nowTime(),
+      text: '任务已暂停。继续前将重新读取当前网页状态。'
+    });
+    updateProjectUI(projectId);
+  }
+
+  function resumeTask(projectId) {
+    const proj = state.projects[projectId];
+    if (proj.task.status !== 'paused') return;
+    proj.task.status = 'running';
+    proj.task.updatedAt = nowTime();
+    proj.messages.push({
+      id: 'm-' + Date.now(),
+      role: 'trace',
+      time: nowTime(),
+      text: '已重新读取网页，继续执行任务。'
+    });
+    if (projectId === 'A' && state.activeProjectId === 'B' && !proj.task.autoOpenedFirst) {
+      scheduleAutoOpenInA();
+    }
+    updateProjectUI(projectId);
+  }
+
+  function stopTask(projectId) {
+    const proj = state.projects[projectId];
+    if (!['running', 'paused', 'needs_verification'].includes(proj.task.status)) return;
+    if (projectId === 'A' && autoOpenTimer) {
+      clearTimeout(autoOpenTimer);
+      autoOpenTimer = null;
+    }
+    if (projectId === 'B' && bTaskTimer) {
+      clearTimeout(bTaskTimer);
+      bTaskTimer = null;
+    }
+    proj.task.status = 'stopped';
+    proj.task.currentTabId = null;
+    proj.task.handlingVerification = false;
+    proj.task.popoverOpen = false;
+    proj.task.updatedAt = nowTime();
+    proj.messages.push({
+      id: 'm-' + Date.now(),
+      role: 'trace',
+      time: nowTime(),
+      text: '任务已终止，已打开的网页标签已保留供手动查阅。'
+    });
+    updateProjectUI(projectId);
+  }
+
+  function triggerSubpageInA() {
+    const projA = state.projects.A;
+    if (projA.task.status !== 'running') return;
+
+    if (autoOpenTimer) {
+      clearTimeout(autoOpenTimer);
+      autoOpenTimer = null;
+    }
+
+    if (!projA.task.autoOpenedFirst || !getProjectTab(projA, 'a-web-shanyu-main')) {
+      projA.task.autoOpenedFirst = true;
+      openBackgroundWebTab(
+        'A',
+        'shanyu-main',
+        '已在后台打开网页「山屿 · 山湖行记」，开始读取路线信息。'
+      );
+      return;
+    }
+
+    if (!getProjectTab(projA, 'a-web-shanyu-hours')) {
+      openBackgroundWebTab(
+        'A',
+        'shanyu-hours',
+        '已在后台新开子页「山湖步道 · 开放时间表」，正在核对秋季各路段开放时段。'
+      );
+      return;
+    }
+
+    if (!getProjectTab(projA, 'a-web-shanyu-shuttle')) {
+      openBackgroundWebTab(
+        'A',
+        'shanyu-shuttle',
+        '已在后台新开子页「西岸观雾点 · 接驳与限流」，补充核对晨雾限流班次。'
+      );
+      return;
+    }
+
+    // If all 3 pages already exist, cycle active task tab to hours and log trace
+    projA.task.currentTabId = 'a-web-shanyu-hours';
+    projA.task.updatedAt = nowTime();
+    projA.messages.push({
+      id: 'm-' + Date.now(),
+      role: 'trace',
+      time: nowTime(),
+      text: '已复核「山湖步道 · 开放时间表」中的最新季节公告。'
+    });
+    updateProjectUI('A');
+  }
+
+  function triggerVerificationInA() {
+    const projA = state.projects.A;
+    const targetTab = projA.task.currentTabId ? getProjectTab(projA, projA.task.currentTabId) : null;
+    if (projA.task.status !== 'running' || !targetTab || targetTab.type !== 'web') return;
+
+    if (autoOpenTimer) {
+      clearTimeout(autoOpenTimer);
+      autoOpenTimer = null;
+    }
+
+    projA.task.status = 'needs_verification';
+    projA.task.handlingVerification = false;
+    projA.task.verifiedByUser = false;
+    projA.task.updatedAt = nowTime();
+
+    projA.messages.push({
+      id: 'm-' + Date.now(),
+      role: 'warn',
+      time: nowTime(),
+      text: `网页「${targetTab.title}」需要人工完成访客访问确认。Agent 已停止自动点击，等待你处理。`,
+      showHandleVerify: true
+    });
+
+    // If user is in B: NO popup, NO jump, NO re-render of B's editor!
+    updateProjectUI('A');
+  }
+
+  function startHandleVerification(projectId) {
+    const proj = state.projects[projectId];
+    if (proj.task.status !== 'needs_verification') return;
+    proj.task.handlingVerification = true;
+    proj.task.popoverOpen = false;
+    if (proj.task.currentTabId && getProjectTab(proj, proj.task.currentTabId)) {
+      proj.activeTabId = proj.task.currentTabId;
+    }
+    if (state.activeProjectId !== projectId) {
+      state.activeProjectId = projectId;
+    }
+    renderAll();
+    el.webView.scrollTop = 0;
+  }
+
+  function completeManualVerification(projectId) {
+    const proj = state.projects[projectId];
+    if (proj.task.status !== 'needs_verification') return;
+    proj.task.verifiedByUser = true;
+    proj.task.handlingVerification = true;
+    renderAll();
+  }
+
+  function handBackAndContinue(projectId) {
+    const proj = state.projects[projectId];
+    if (proj.task.status !== 'needs_verification') return;
+    if (!proj.task.verifiedByUser) {
+      // Guide user gently to check the simulated verification inside the webpage first
+      proj.task.handlingVerification = true;
+      if (proj.task.currentTabId) {
+        proj.activeTabId = proj.task.currentTabId;
+      }
+      renderAll();
+      return;
+    }
+    proj.task.status = 'running';
+    proj.task.handlingVerification = false;
+    proj.task.popoverOpen = false;
+    proj.task.updatedAt = nowTime();
+    proj.messages.push({
+      id: 'm-' + Date.now(),
+      role: 'trace',
+      time: nowTime(),
+      text: '人工验证已完成并交还控制权，Agent 已继续读取山湖步道开放时间。'
+    });
+    updateProjectUI(projectId);
+  }
+
+  function completeTaskInA() {
+    const projA = state.projects.A;
+    const targetTab = projA.task.currentTabId ? getProjectTab(projA, projA.task.currentTabId) : null;
+    if (projA.task.status !== 'running' || !targetTab || targetTab.type !== 'web') return;
+
+    if (autoOpenTimer) {
+      clearTimeout(autoOpenTimer);
+      autoOpenTimer = null;
+    }
+
+    projA.task.status = 'completed';
+    projA.task.currentTabId = null;
+    projA.task.handlingVerification = false;
+    projA.task.popoverOpen = false;
+    projA.task.updatedAt = nowTime();
+
+    projA.messages.push({
+      id: 'm-' + Date.now(),
+      role: 'result',
+      time: nowTime(),
+      title: '山湖步道秋季开放时间整理（模拟结果）',
+      bullets: [
+        '东岸木栈道：06:30 – 18:30（全段开放，18:00 停止入场）',
+        '北坡环线步道：07:00 – 17:30（雨雾预警时临时调整）',
+        '西岸观雾台：06:00 – 10:30 实行晨雾分批限流（120 人/批）',
+        '周二上午例行巡检维护，北坡段延至 09:00 开放；网页标签已保留。'
+      ],
+      showViewWeb: projA.tabs.some(t => t.type === 'web')
+    });
+
+    // Result writes ONLY to A's session; if user is in B, zero disturbance!
+    updateProjectUI('A');
+  }
+
+  /* Optional Independent Task in Project B */
+  function startIndependentTaskInB(customPrompt) {
+    const projB = state.projects.B;
+    const promptText = customPrompt || '打开本地设计规范，核对暗色表面与蓝底状态栏文字对比度。';
+    projB.task = {
+      id: 'task-b-' + Date.now(),
+      title: '核对暗色模式对比度规范',
+      status: 'running',
+      currentTabId: null,
+      lastTabId: null,
+      openedPages: 0,
+      handlingVerification: false,
+      verifiedByUser: false,
+      popoverOpen: false,
+      updatedAt: nowTime()
+    };
+    projB.messages.push({
+      id: 'm-b-' + Date.now(),
+      role: 'user',
+      time: nowTime(),
+      text: promptText
+    });
+    projB.messages.push({
+      id: 'm-b-' + (Date.now() + 1),
+      role: 'agent',
+      time: nowTime(),
+      text: '已在本项目（产品设计）启动独立任务，正在打开本地暗色对比度规范页，不会与「调研笔记」共享标签或上下文。'
+    });
+    updateProjectUI('B');
+
+    if (bTaskTimer) clearTimeout(bTaskTimer);
+    bTaskTimer = setTimeout(() => {
+      bTaskTimer = null;
+      if (projB.task.status === 'running') {
+        openBackgroundWebTab(
+          'B',
+          'design-contrast',
+          '已在「产品设计」项目内打开网页「设计规范 · 暗色对比度」。'
+        );
+      }
+    }, 900);
+  }
+
+  function handleSendMessage() {
+    const text = el.composerInput.value.trim();
+    if (!text) return;
+    const proj = getActiveProject();
+    el.composerInput.value = '';
+
+    if (proj.id === 'B' && (proj.task.status === 'idle' || proj.task.status === 'stopped' || proj.task.status === 'completed')) {
+      startIndependentTaskInB(text);
+      return;
+    }
+
+    proj.messages.push({
+      id: 'm-' + Date.now(),
+      role: 'user',
+      time: nowTime(),
+      text
+    });
+    proj.messages.push({
+      id: 'm-' + (Date.now() + 1),
+      role: 'agent',
+      time: nowTime(),
+      text: `已收到补充说明（仅作用于当前项目「${proj.name}」会话）。`
+    });
+    renderRightPanel();
+  }
+
+  /* ==================== Rendering ==================== */
+  function renderProtoStrip() {
+    const projA = state.projects.A;
+    const taskA = projA.task;
+    const inA = state.activeProjectId === 'A';
+    const inB = state.activeProjectId === 'B';
+    const activeTabA = getProjectTab(projA, projA.activeTabId);
+    const taskTabA = taskA.currentTabId ? getProjectTab(projA, taskA.currentTabId) : null;
+    const hasTaskPageA = !!(taskTabA && taskTabA.type === 'web');
+    const canMutateRunningTargetA = taskA.status === 'running' && hasTaskPageA;
+    const openWebCountA = projA.tabs.filter(t => t.type === 'web').length;
+    const isViewingVerifyTabA = !!(activeTabA && activeTabA.type === 'web' && activeTabA.id === taskA.currentTabId);
+
+    let hintText = '';
+    if (inA && taskA.status === 'running' && !hasTaskPageA) {
+      hintText = '点击下方项目栏的「产品设计」，在笔记里输入文字';
+    } else if (inB && taskA.status === 'running' && !hasTaskPageA) {
+      hintText = '在「产品设计」笔记里输入文字，「调研笔记」即将在后台打开网页';
+    } else if (inB && taskA.status === 'running' && hasTaskPageA) {
+      hintText = `「调研笔记」已在后台打开 ${openWebCountA} 个网页，可点右侧「再开一页」「模拟需验证」或左下「后台工作」`;
+    } else if (inB && taskA.status === 'needs_verification') {
+      hintText = '「调研笔记」需要人工验证，可点左下「后台工作」切回处理';
+    } else if (inA && taskA.status === 'needs_verification' && !isViewingVerifyTabA) {
+      hintText = '「调研笔记」等待人工验证，请点击右侧「去处理」打开验证网页';
+    } else if (inA && taskA.status === 'needs_verification' && !taskA.verifiedByUser) {
+      hintText = '请在网页中点击「点击完成模拟验证」，再点击「交还并继续」后才能完成任务';
+    } else if (inA && taskA.status === 'needs_verification' && taskA.verifiedByUser) {
+      hintText = '模拟验证已完成，请点击「交还并继续」恢复运行后再完成任务';
+    } else if (inA && taskA.status === 'running' && activeTabA && activeTabA.type === 'note' && hasTaskPageA) {
+      hintText = `「调研笔记」已打开 ${openWebCountA} 个网页，可点击右侧「查看网页」查看或控制任务`;
+    } else if (inA && taskA.status === 'running' && activeTabA && activeTabA.type === 'web') {
+      hintText = '可测试「暂停」「继续」「终止」，或关闭当前任务标签验证停止后不借用其他页';
+    } else if (taskA.status === 'paused') {
+      hintText = '「调研笔记」任务已暂停，可点击「继续」恢复运行后再操作，或点击「重置」';
+    } else if (taskA.status === 'stopped') {
+      hintText = '「调研笔记」任务已停止，可点击「重置」重新演示';
+    } else if (taskA.status === 'completed') {
+      hintText = inB
+        ? '「调研笔记」任务已完成，可点左下「后台工作」或下方「调研笔记」查看结果'
+        : '「调研笔记」任务已完成，网页标签已保留，可点击「重置」重新演示';
+    } else {
+      hintText = '可切换下方项目栏或点击「重置」重新演示';
+    }
+
+    el.protoHint.textContent = hintText;
+
+    el.btnOpenSubpage.disabled = taskA.status !== 'running';
+    el.btnSimVerify.disabled = !canMutateRunningTargetA;
+    el.btnSimComplete.disabled = !canMutateRunningTargetA;
+  }
+
+  function renderTopBar() {
+    el.projectTabs.querySelectorAll('.project-tab').forEach(btn => {
+      const pid = btn.getAttribute('data-project');
+      btn.classList.toggle('active', pid === state.activeProjectId);
+    });
+    el.btnToggleRight.classList.toggle('active-blue', !rightCollapsed);
+  }
+
+  function renderLeftSidebar() {
+    el.leftSidebar.classList.toggle('collapsed', leftCollapsed);
+    const proj = getActiveProject();
+
+    el.leftModeFiles.classList.toggle('active', proj.leftMode === 'files');
+    el.leftModeBrowser.classList.toggle('active', proj.leftMode === 'browser');
+
+    // Upper body: strictly scoped to active project!
+    if (proj.leftMode === 'files') {
+      const noteTab = proj.tabs.find(t => t.type === 'note');
+      const webTabs = proj.tabs.filter(t => t.type === 'web');
+      let html = `
+        <div class="panel-header-row">
+          <span>项目文件</span>
+          <span style="font-size:11px;color:var(--text-muted);font-weight:400;">${escapeHtml(proj.name)}</span>
+        </div>
+        <div class="sidebar-list">
+      `;
+      if (noteTab) {
+        const isActive = proj.activeTabId === noteTab.id;
+        html += `
+          <button class="file-item ${isActive ? 'active' : ''}" data-open-tab="${noteTab.id}">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" style="margin-top:2px;flex-shrink:0;">
+              <path d="M4 2.5h5.8L13 5.7V13a.8.8 0 0 1-.8.8H4a.8.8 0 0 1-.8-.8V3.3A.8.8 0 0 1 4 2.5Z"/>
+            </svg>
+            <div class="item-meta">
+              <div class="item-title">${escapeHtml(noteTab.title)}.md</div>
+              <div class="item-sub">本地可编辑笔记</div>
+            </div>
+          </button>
+        `;
+      }
+      html += `
+        <div class="panel-sub-row" style="margin-top:8px;">
+          <span>已打开网页 ${webTabs.length}</span>
+        </div>
+      `;
+      if (webTabs.length === 0) {
+        html += `<div class="sidebar-empty">当前项目暂无已打开网页</div>`;
+      } else {
+        webTabs.forEach(wt => {
+          const page = WEB_PAGES[wt.pageKey];
+          const isActive = proj.activeTabId === wt.id;
+          const isTaskTab = proj.task.currentTabId === wt.id && ['running', 'paused', 'needs_verification'].includes(proj.task.status);
+          html += `
+            <button class="file-item ${isActive ? 'active' : ''}" data-open-tab="${wt.id}">
+              <span class="tab-favicon ${page.faviconClass}" style="margin-top:1px;">${page.faviconText}</span>
+              <div class="item-meta">
+                <div class="item-title">${escapeHtml(wt.title)}</div>
+                <div class="item-sub">${escapeHtml(page.host)}${isTaskTab ? ' · 任务中' : ''}</div>
+              </div>
+            </button>
+          `;
+        });
+      }
+      html += `</div>`;
+      el.leftPanelBody.innerHTML = html;
+    } else {
+      const q = (proj.historyQuery || '').trim().toLowerCase();
+      const filtered = proj.history.filter(h =>
+        !q || h.title.toLowerCase().includes(q) || h.url.toLowerCase().includes(q)
+      );
+      let html = `
+        <div class="panel-header-row">
+          <span>浏览器</span>
+        </div>
+        <div class="panel-sub-row">
+          <span>项目收藏 0</span>
+        </div>
+        <div class="sidebar-empty" style="padding-top:2px;padding-bottom:6px;">暂无项目收藏</div>
+        <div class="panel-sub-row">
+          <span>浏览记录 ${proj.history.length}</span>
+          ${proj.history.length > 0 ? '<button class="text-link-btn" id="btn-clear-history">清空</button>' : ''}
+        </div>
+        <div class="sidebar-search-wrap">
+          <input class="sidebar-search" id="history-search-input" type="text" placeholder="搜索标题或网址" value="${escapeHtml(proj.historyQuery)}" />
+        </div>
+        <div class="sidebar-list">
+      `;
+      if (filtered.length === 0) {
+        html += `<div class="sidebar-empty">${proj.history.length === 0 ? '当前项目暂无浏览记录' : '无匹配记录'}</div>`;
+      } else {
+        filtered.forEach(h => {
+          html += `
+            <button class="history-item" data-reopen-page="${h.pageKey}">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" style="margin-top:2px;flex-shrink:0;color:var(--text-muted);">
+                <circle cx="8" cy="8" r="5.5"/>
+                <path d="M8 5v3.2l2 1.2"/>
+              </svg>
+              <div class="item-meta">
+                <div class="item-title">${escapeHtml(h.title)}</div>
+                <div class="item-sub">${escapeHtml(h.url)}</div>
+              </div>
+            </button>
+          `;
+        });
+      }
+      html += `</div>`;
+      el.leftPanelBody.innerHTML = html;
+
+      const searchInput = document.getElementById('history-search-input');
+      if (searchInput) {
+        searchInput.addEventListener('input', (e) => {
+          proj.historyQuery = e.target.value;
+          renderLeftSidebar();
+          const refreshed = document.getElementById('history-search-input');
+          if (refreshed) {
+            refreshed.focus();
+            refreshed.setSelectionRange(refreshed.value.length, refreshed.value.length);
+          }
+        });
+      }
+      const clearBtn = document.getElementById('btn-clear-history');
+      if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+          proj.history = [];
+          renderLeftSidebar();
+        });
+      }
+    }
+
+    // Bind left-panel item clicks
+    el.leftPanelBody.querySelectorAll('[data-open-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activateTab(proj.id, btn.getAttribute('data-open-tab'), false);
+      });
+    });
+    el.leftPanelBody.querySelectorAll('[data-reopen-page]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-reopen-page');
+        let tab = proj.tabs.find(t => t.type === 'web' && t.pageKey === key);
+        if (!tab) {
+          const p = WEB_PAGES[key];
+          tab = { id: `${proj.id.toLowerCase()}-web-${key}`, type: 'web', pageKey: key, title: p.title };
+          proj.tabs.push(tab);
+        }
+        activateTab(proj.id, tab.id, false);
+      });
+    });
+
+    // Project Sessions section (strictly current project only!)
+    const needsAttn = proj.task.status === 'needs_verification' ? 1 : 0;
+    el.sessionsCountLabel.textContent = '项目会话 1';
+    el.attentionCount.textContent = String(needsAttn);
+
+    el.sessionsFilters.querySelectorAll('.filter-chip').forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('data-filter') === proj.sessionFilter);
+    });
+
+    if (proj.sessionFilter === 'attention' && !needsAttn) {
+      el.sessionsList.innerHTML = `<div class="sidebar-empty" style="padding:6px 4px;">暂无待关注会话</div>`;
+    } else {
+      const dotClass =
+        proj.task.status === 'running' ? 'running' :
+        proj.task.status === 'paused' ? 'paused' :
+        proj.task.status === 'needs_verification' ? 'needs_verification' :
+        proj.task.status === 'completed' ? 'completed' : '';
+      el.sessionsList.innerHTML = `
+        <button class="session-row" id="active-session-row">
+          <span class="dot ${dotClass}"></span>
+          <span class="session-row-title">${escapeHtml(proj.task.title)}</span>
+          <span class="session-row-time">${escapeHtml(proj.task.updatedAt)}</span>
+        </button>
+      `;
+      const row = document.getElementById('active-session-row');
+      if (row) {
+        row.addEventListener('click', () => {
+          rightCollapsed = false;
+          renderTopBar();
+          renderRightPanel();
+        });
+      }
+    }
+  }
+
+  function renderTabsAndCenter() {
+    const proj = getActiveProject();
+    const activeTab = getProjectTab(proj, proj.activeTabId) || proj.tabs[0];
+    if (activeTab) proj.activeTabId = activeTab.id;
+
+    // Render regular tab strip (ONLY current project's tabs!)
+    el.tabList.innerHTML = proj.tabs.map(tab => {
+      const isActive = tab.id === proj.activeTabId;
+      const isTaskTab =
+        tab.type === 'web' &&
+        proj.task.currentTabId === tab.id &&
+        ['running', 'paused', 'needs_verification'].includes(proj.task.status);
+
+      let iconHtml = '';
+      if (tab.type === 'note') {
+        iconHtml = `
+          <span class="tab-favicon note">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+              <path d="M4 2.5h5.8L13 5.7V13a.8.8 0 0 1-.8.8H4a.8.8 0 0 1-.8-.8V3.3A.8.8 0 0 1 4 2.5Z"/>
+            </svg>
+          </span>`;
+      } else {
+        const page = WEB_PAGES[tab.pageKey];
+        iconHtml = `<span class="tab-favicon ${page.faviconClass}">${page.faviconText}</span>`;
+      }
+
+      const dotHtml = isTaskTab
+        ? `<span class="dot ${proj.task.status}" title="Agent 当前任务标签"></span>`
+        : '';
+
+      const closeHtml = tab.type === 'web'
+        ? `<button class="tab-close" data-close-tab="${tab.id}" title="关闭标签页">
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <path d="M3 3l6 6M9 3 3 9"/>
+            </svg>
+          </button>`
+        : '';
+
+      return `
+        <div class="work-tab ${isActive ? 'active' : ''}" data-tab-id="${tab.id}" role="tab">
+          ${iconHtml}
+          <span class="tab-title">${escapeHtml(tab.title)}</span>
+          ${dotHtml}
+          ${closeHtml}
+        </div>
+      `;
+    }).join('');
+
+    el.tabList.querySelectorAll('.work-tab').forEach(node => {
+      node.addEventListener('click', (e) => {
+        if (e.target.closest('.tab-close')) return;
+        activateTab(proj.id, node.getAttribute('data-tab-id'), false);
+      });
+    });
+
+    el.tabList.querySelectorAll('.tab-close').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeTab(proj.id, btn.getAttribute('data-close-tab'));
+      });
+    });
+
+    // Toggle Note Views vs Web View (persistent note DOM nodes!)
+    const showNoteA = proj.id === 'A' && activeTab && activeTab.type === 'note';
+    const showNoteB = proj.id === 'B' && activeTab && activeTab.type === 'note';
+    const showWeb = activeTab && activeTab.type === 'web';
+
+    el.noteViewA.classList.toggle('hidden', !showNoteA);
+    el.noteViewB.classList.toggle('hidden', !showNoteB);
+    el.webView.classList.toggle('hidden', !showWeb);
+    el.browserToolbar.classList.toggle('hidden', !showWeb);
+
+    if (showWeb) {
+      renderWebViewport(proj, activeTab);
+    }
+  }
+
+  function renderWebViewport(proj, tab) {
+    const page = WEB_PAGES[tab.pageKey];
+    const task = proj.task;
+    const isTaskTab =
+      task.currentTabId === tab.id &&
+      ['running', 'paused', 'needs_verification'].includes(task.status);
+
+    el.addressProto.textContent = page.proto;
+    el.addressUrl.textContent = page.url;
+
+    // Navigation buttons enable state across project web tabs
+    const webTabs = proj.tabs.filter(t => t.type === 'web');
+    const wIdx = webTabs.findIndex(t => t.id === tab.id);
+    el.btnNavBack.disabled = wIdx <= 0;
+    el.btnNavFwd.disabled = wIdx < 0 || wIdx >= webTabs.length - 1;
+
+    // Address-bar inline Agent Pill (05-task.png / 05-paused.png)
+    if (isTaskTab) {
+      let pillText = 'Agent 操作中';
+      let controlsHtml = '';
+      if (task.status === 'running') {
+        pillText = 'Agent 操作中';
+        controlsHtml = `
+          <button class="pill-icon-btn" id="pill-pause" title="暂停任务">
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor">
+              <rect x="2" y="1.5" width="2" height="7" rx="0.5"/>
+              <rect x="6" y="1.5" width="2" height="7" rx="0.5"/>
+            </svg>
+          </button>
+          <button class="pill-icon-btn" id="pill-stop" title="终止任务">
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4">
+              <rect x="2" y="2" width="6" height="6" rx="1"/>
+            </svg>
+          </button>
+        `;
+      } else if (task.status === 'paused') {
+        pillText = '已暂停';
+        controlsHtml = `
+          <button class="pill-icon-btn" id="pill-resume" title="继续任务">
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor">
+              <path d="M2.5 1.7 8.3 5 2.5 8.3V1.7Z"/>
+            </svg>
+          </button>
+          <button class="pill-icon-btn" id="pill-stop" title="终止任务">
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4">
+              <rect x="2" y="2" width="6" height="6" rx="1"/>
+            </svg>
+          </button>
+        `;
+      } else if (task.status === 'needs_verification') {
+        pillText = task.handlingVerification ? '人工处理中' : '需要验证';
+        controlsHtml = `
+          <button class="pill-icon-btn" id="pill-stop" title="终止任务">
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4">
+              <rect x="2" y="2" width="6" height="6" rx="1"/>
+            </svg>
+          </button>
+        `;
+      }
+
+      el.addressPillSlot.innerHTML = `
+        <div class="agent-pill ${task.status}" id="address-agent-pill" title="点击展开 Agent 任务浮层">
+          <span class="pill-dot"></span>
+          <span>${pillText}</span>
+          ${controlsHtml}
+        </div>
+      `;
+
+      const pill = document.getElementById('address-agent-pill');
+      pill.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        task.popoverOpen = !task.popoverOpen;
+        renderAgentPopover(proj, isTaskTab);
+      });
+
+      const pPause = document.getElementById('pill-pause');
+      if (pPause) pPause.addEventListener('click', (e) => { e.stopPropagation(); pauseTask(proj.id); });
+      const pResume = document.getElementById('pill-resume');
+      if (pResume) pResume.addEventListener('click', (e) => { e.stopPropagation(); resumeTask(proj.id); });
+      const pStop = document.getElementById('pill-stop');
+      if (pStop) pStop.addEventListener('click', (e) => { e.stopPropagation(); stopTask(proj.id); });
+    } else {
+      el.addressPillSlot.innerHTML = '';
+    }
+
+    renderAgentPopover(proj, isTaskTab);
+
+    // Viewport colored frame accent (05-task.png / 05-paused.png)
+    el.webView.classList.remove('frame-running', 'frame-paused', 'frame-needs_verification');
+    if (isTaskTab) {
+      el.webView.classList.add('frame-' + task.status);
+    }
+
+    // Synthetic Webpage HTML
+    if (page.site === 'shanyu') {
+      const savedNote = proj.pageInputs[tab.pageKey] !== undefined
+        ? proj.pageInputs[tab.pageKey]
+        : page.defaultNote;
+
+      let verifyHtml = '';
+      if (isTaskTab && task.status === 'needs_verification') {
+        const done = task.verifiedByUser;
+        verifyHtml = `
+          <div class="verify-box ${done ? 'done' : ''}">
+            <div class="verify-head">
+              <span class="verify-title">${done ? '访客访问确认已完成（模拟）' : '山屿自然笔记 · 访客访问确认（模拟验证）'}</span>
+            </div>
+            <div class="verify-desc">
+              ${done
+                ? '你已在页面内完成模拟人工核验，现在可以将网页控制权交还给 Agent 继续读取。'
+                : '检测到高频线路查询，需人工确认本地模拟访客核验后方可继续浏览完整公告。此步骤仅由人工点击完成。'}
+            </div>
+            <div class="verify-controls">
+              <button class="verify-check-btn ${done ? 'checked' : ''}" id="btn-page-verify-check">
+                <span>${done ? '✓ 已完成模拟验证' : '☐ 点击完成模拟验证'}</span>
+              </button>
+              <button class="verify-handback-btn" id="btn-page-handback" ${done ? '' : 'disabled'}>交还并继续</button>
+            </div>
+          </div>
+        `;
+      }
+
+      let bodyInner = '';
+      if (tab.pageKey === 'shanyu-main') {
+        bodyInner = `
+          <div class="shanyu-note-row">
+            <label class="shanyu-note-label" for="shanyu-field-input">湖边手记</label>
+            <input class="shanyu-input" id="shanyu-field-input" type="text" value="${escapeHtml(savedNote)}" />
+          </div>
+          <p class="shanyu-p"><strong>第1段</strong>　风从山谷深处吹来，把湖上的雾推向了东岸。清晨的颜色每一分钟都在变。</p>
+          <p class="shanyu-p"><strong>第2段</strong>　沿东岸木栈道步行约二十分钟即可抵达观雾台，秋季 06:30 起开放通行，18:00 后停止入园。</p>
+          <div class="shanyu-card">
+            <div class="shanyu-card-title">
+              <span>秋季山湖步道提示</span>
+              <span class="shanyu-badge open">今日正常开放</span>
+            </div>
+            <p class="shanyu-p" style="margin-bottom:0;font-size:13px;color:#4a5551;">
+              北坡环线开放时段为 <strong>07:00 – 17:30</strong>；每周二上午进行林间步道巡检维护，北坡段延至 09:00 开放。详细时段与西岸接驳可查阅下方子页。
+            </p>
+          </div>
+          <p class="shanyu-p"><strong>第3段</strong>　雾气散去前，水面像一块未被打磨的青灰石板，远处的松线只在风停的一瞬间清晰。</p>
+          <p class="shanyu-p"><strong>第4段</strong>　若计划清晨前往西岸观雾点，建议提前留意 06:00 – 10:30 的分批限流公告与首班接驳车时间。</p>
+        `;
+      } else if (tab.pageKey === 'shanyu-hours') {
+        bodyInner = `
+          <div class="shanyu-note-row">
+            <label class="shanyu-note-label" for="shanyu-field-input">行程备注</label>
+            <input class="shanyu-input" id="shanyu-field-input" type="text" value="${escapeHtml(savedNote)}" />
+          </div>
+          <div class="shanyu-card">
+            <div class="shanyu-card-title">
+              <span>山湖步道各路段开放时间（秋季执行）</span>
+              <span class="shanyu-badge open">2026 秋季</span>
+            </div>
+            <table class="shanyu-table">
+              <thead>
+                <tr><th>步道 / 点位</th><th>开放时间</th><th>说明</th><th>状态</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>东岸木栈道</strong></td>
+                  <td>06:30 – 18:30</td>
+                  <td>18:00 停止入场，平缓适合清晨慢行</td>
+                  <td><span class="shanyu-badge open">开放</span></td>
+                </tr>
+                <tr>
+                  <td><strong>北坡环线</strong></td>
+                  <td>07:00 – 17:30</td>
+                  <td>周二上午例行维护，延至 09:00 开放</td>
+                  <td><span class="shanyu-badge open">开放</span></td>
+                </tr>
+                <tr>
+                  <td><strong>西岸观雾台</strong></td>
+                  <td>06:00 – 10:30</td>
+                  <td>晨雾高峰限流 120 人/批，午后自由通行</td>
+                  <td><span class="shanyu-badge limit">分批限流</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="shanyu-p">如遇能见度低于 50 米的强浓雾天气，营地将在入口公告栏提前 30 分钟发布临时封闭提醒。</p>
+        `;
+      } else {
+        bodyInner = `
+          <div class="shanyu-note-row">
+            <label class="shanyu-note-label" for="shanyu-field-input">接驳备忘</label>
+            <input class="shanyu-input" id="shanyu-field-input" type="text" value="${escapeHtml(savedNote)}" />
+          </div>
+          <div class="shanyu-card">
+            <div class="shanyu-card-title">
+              <span>西岸观雾点接驳与晨雾限流</span>
+              <span class="shanyu-badge limit">06:00 – 10:30 限流</span>
+            </div>
+            <table class="shanyu-table">
+              <thead>
+                <tr><th>线路</th><th>首末班时间</th><th>发车间隔</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>营地北门 → 西岸观雾点</td><td>05:50 – 17:40</td><td>每 20 分钟一班</td></tr>
+                <tr><td>西岸观雾点 → 东岸栈道口</td><td>06:40 – 18:45</td><td>每 25 分钟一班</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="shanyu-p">晨雾时段单批限流 120 人，现场扫码领取模拟时段票即可有序进入观景木台。</p>
+        `;
+      }
+
+      el.webView.innerHTML = `
+        <div class="shanyu-header">
+          <div class="shanyu-brand">
+            <span>山屿</span><span class="slash">/</span><span>自然笔记</span>
+          </div>
+          <div class="shanyu-nav">
+            <button class="shanyu-nav-btn ${page.navKey === 'journal' ? 'active' : ''}" data-shanyu-nav="shanyu-main">山湖行记</button>
+            <button class="shanyu-nav-btn ${page.navKey === 'hours' ? 'active' : ''}" data-shanyu-nav="shanyu-hours">开放时间</button>
+            <button class="shanyu-nav-btn ${page.navKey === 'shuttle' ? 'active' : ''}" data-shanyu-nav="shanyu-shuttle">西岸接驳</button>
+          </div>
+        </div>
+        <div class="shanyu-hero">
+          <div class="shanyu-eyebrow">${page.eyebrow}</div>
+          <h1 class="shanyu-h1">${page.h1}</h1>
+          <div class="shanyu-byline">${page.byline}</div>
+        </div>
+        <div class="shanyu-body">
+          ${verifyHtml}
+          ${bodyInner}
+        </div>
+      `;
+
+      const fieldInput = document.getElementById('shanyu-field-input');
+      if (fieldInput) {
+        fieldInput.addEventListener('input', (e) => {
+          proj.pageInputs[tab.pageKey] = e.target.value;
+        });
+      }
+
+      el.webView.querySelectorAll('[data-shanyu-nav]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const targetKey = btn.getAttribute('data-shanyu-nav');
+          let t = proj.tabs.find(x => x.type === 'web' && x.pageKey === targetKey);
+          if (!t) {
+            const tp = WEB_PAGES[targetKey];
+            t = { id: `${proj.id.toLowerCase()}-web-${targetKey}`, type: 'web', pageKey: targetKey, title: tp.title };
+            proj.tabs.push(t);
+            proj.history.unshift({ pageKey: targetKey, title: tp.title, url: tp.url, host: tp.host, time: nowTime() });
+          }
+          activateTab(proj.id, t.id, false);
+        });
+      });
+
+      const vCheck = document.getElementById('btn-page-verify-check');
+      if (vCheck) {
+        vCheck.addEventListener('click', () => completeManualVerification(proj.id));
+      }
+      const vHandback = document.getElementById('btn-page-handback');
+      if (vHandback) {
+        vHandback.addEventListener('click', () => handBackAndContinue(proj.id));
+      }
+    } else if (page.site === 'design') {
+      el.webView.innerHTML = `
+        <div class="design-page">
+          <div class="design-banner">
+            <div style="font-size:11px;letter-spacing:0.1em;opacity:0.78;margin-bottom:6px;">LOCAL DESIGN TOKENS · 项目 B 独立页面</div>
+            <h2 style="font-size:22px;font-weight:700;margin-bottom:6px;">暗色工作台对比度规范</h2>
+            <div style="font-size:12.5px;opacity:0.86;">仅存在于「产品设计」项目内，与「调研笔记」完全隔离。</div>
+          </div>
+          <div class="swatch-grid">
+            <div class="swatch-card">
+              <div class="swatch-block" style="background:#1b1d22;"></div>
+              <div style="font-weight:600;font-size:12.5px;">工作区主壳 #1B1D22</div>
+              <div style="font-size:11.5px;color:#5c6475;">正文对比度 12.6 : 1</div>
+            </div>
+            <div class="swatch-card">
+              <div class="swatch-block" style="background:#2b6fc7;"></div>
+              <div style="font-weight:600;font-size:12.5px;">状态栏蓝 #2B6FC7</div>
+              <div style="font-size:11.5px;color:#5c6475;">纯白字对比度 5.2 : 1</div>
+            </div>
+            <div class="swatch-card">
+              <div class="swatch-block" style="background:#3a2e1c;border:1px solid #7a5b2b;"></div>
+              <div style="font-weight:600;font-size:12.5px;">暂停/待处理琥珀</div>
+              <div style="font-size:11.5px;color:#5c6475;">温和提醒不抢焦点</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  function renderAgentPopover(proj, isTaskTab) {
+    const task = proj.task;
+    if (!isTaskTab || !task.popoverOpen) {
+      el.agentPopover.classList.add('hidden');
+      return;
+    }
+
+    el.agentPopover.classList.remove('hidden');
+    let title = 'Agent 操作中';
+    let sub = '正在操作当前网页';
+    let actionBtnHtml = `<button class="pop-btn" id="pop-pause">暂停任务</button>`;
+
+    if (task.status === 'paused') {
+      title = '已暂停';
+      sub = '继续前将重新读取网页';
+      actionBtnHtml = `<button class="pop-btn" id="pop-resume">继续任务</button>`;
+    } else if (task.status === 'needs_verification') {
+      title = task.handlingVerification ? '人工处理中' : '需要验证';
+      sub = task.verifiedByUser ? '模拟验证已通过，可交还 Agent 继续' : '请在页面中完成模拟验证后再交还';
+      actionBtnHtml = task.verifiedByUser
+        ? `<button class="pop-btn primary" id="pop-handback">交还并继续</button>`
+        : `<button class="pop-btn primary" id="pop-handle">去处理</button>`;
+    }
+
+    el.agentPopover.innerHTML = `
+      <div class="popover-title">${title}</div>
+      <div class="popover-desc">${escapeHtml(task.title)}</div>
+      <div class="popover-sub">${sub}</div>
+      <div class="popover-actions">
+        <button class="pop-btn" id="pop-close">关闭</button>
+        ${actionBtnHtml}
+      </div>
+    `;
+
+    document.getElementById('pop-close').addEventListener('click', () => {
+      task.popoverOpen = false;
+      el.agentPopover.classList.add('hidden');
+    });
+    const pPause = document.getElementById('pop-pause');
+    if (pPause) pPause.addEventListener('click', () => pauseTask(proj.id));
+    const pResume = document.getElementById('pop-resume');
+    if (pResume) pResume.addEventListener('click', () => resumeTask(proj.id));
+    const pHandle = document.getElementById('pop-handle');
+    if (pHandle) pHandle.addEventListener('click', () => startHandleVerification(proj.id));
+    const pHandback = document.getElementById('pop-handback');
+    if (pHandback) pHandback.addEventListener('click', () => handBackAndContinue(proj.id));
+  }
+
+  function renderRightPanel() {
+    el.rightPanel.classList.toggle('collapsed', rightCollapsed);
+    const proj = getActiveProject();
+    const task = proj.task;
+
+    el.rightSessionTitle.textContent = task.title;
+    el.composerScopeTag.textContent = `仅限「${proj.name}」`;
+
+    const dotClass =
+      task.status === 'running' ? 'running-green' :
+      task.status === 'paused' ? 'paused' :
+      task.status === 'needs_verification' ? 'needs_verification' :
+      task.status === 'completed' ? 'completed' : '';
+    el.rightStatusChip.innerHTML = `<span class="dot ${dotClass}"></span><span>${statusLabel(task)}</span>`;
+
+    // Render Agent Mini-Bar (Agent 小条)
+    const activeTab = getProjectTab(proj, proj.activeTabId);
+    const viewTargetTabId = task.currentTabId || task.lastTabId;
+    const hasViewableWeb = !!(viewTargetTabId && getProjectTab(proj, viewTargetTabId));
+    const isViewingTaskWeb = activeTab && activeTab.type === 'web' && activeTab.id === viewTargetTabId;
+    const isViewingVerifyTab = !!(activeTab && activeTab.type === 'web' && activeTab.id === task.currentTabId);
+
+    if (task.status === 'idle') {
+      el.agentMinibarWrap.innerHTML = '';
+    } else {
+      let leftAction = '';
+      if (task.status === 'needs_verification') {
+        if (!task.handlingVerification || !isViewingVerifyTab) {
+          leftAction = `<button class="mini-btn amber" id="mb-handle">去处理</button>`;
+        } else {
+          leftAction = `<button class="mini-btn blue" id="mb-handback" ${task.verifiedByUser ? '' : 'disabled title="请先在左侧网页中点击完成模拟验证"'}>交还并继续</button>`;
+        }
+      } else if (hasViewableWeb && !isViewingTaskWeb) {
+        leftAction = `<button class="mini-btn blue" id="mb-view-web">查看网页</button>`;
+      }
+
+      let rightControls = '';
+      if (task.status === 'running') {
+        rightControls = `
+          <span class="minibar-state-text">运行中</span>
+          <button class="mini-btn" id="mb-pause">暂停</button>
+          <button class="mini-btn danger" id="mb-stop">终止</button>
+        `;
+      } else if (task.status === 'paused') {
+        rightControls = `
+          <span class="minibar-state-text">已暂停</span>
+          <button class="mini-btn" id="mb-resume">继续</button>
+          <button class="mini-btn danger" id="mb-stop">终止</button>
+        `;
+      } else if (task.status === 'needs_verification') {
+        rightControls = `
+          <span class="minibar-state-text">${task.handlingVerification ? '人工处理' : '需验证'}</span>
+          <button class="mini-btn danger" id="mb-stop">终止</button>
+        `;
+      } else if (task.status === 'completed') {
+        rightControls = `<span class="minibar-state-text" style="color:#7ee3ad;">已完成</span>`;
+      } else if (task.status === 'stopped') {
+        rightControls = `<span class="minibar-state-text">已停止</span>`;
+      }
+
+      el.agentMinibarWrap.innerHTML = `
+        <div class="agent-minibar ${task.status}">
+          <div class="minibar-left">
+            <span class="minibar-label">浏览器</span>
+            ${leftAction}
+          </div>
+          <div class="minibar-right">
+            ${rightControls}
+          </div>
+        </div>
+      `;
+
+      const mbView = document.getElementById('mb-view-web');
+      if (mbView) mbView.addEventListener('click', () => activateTab(proj.id, viewTargetTabId, true));
+      const mbPause = document.getElementById('mb-pause');
+      if (mbPause) mbPause.addEventListener('click', () => pauseTask(proj.id));
+      const mbResume = document.getElementById('mb-resume');
+      if (mbResume) mbResume.addEventListener('click', () => resumeTask(proj.id));
+      const mbStop = document.getElementById('mb-stop');
+      if (mbStop) mbStop.addEventListener('click', () => stopTask(proj.id));
+      const mbHandle = document.getElementById('mb-handle');
+      if (mbHandle) mbHandle.addEventListener('click', () => startHandleVerification(proj.id));
+      const mbHandback = document.getElementById('mb-handback');
+      if (mbHandback) mbHandback.addEventListener('click', () => handBackAndContinue(proj.id));
+    }
+
+    // Render Messages Stream (strictly current project only!)
+    if (proj.messages.length === 0 && proj.id === 'B') {
+      el.chatStream.innerHTML = `
+        <div class="b-starter-card">
+          <div style="color:#dce1eb;font-weight:500;margin-bottom:4px;">产品设计 · 独立会话</div>
+          <div>当前会话仅服务于「产品设计」项目，不会混入其他项目的网页、网址或对话记录。</div>
+          <button class="b-starter-btn" id="btn-start-b-task">
+            <span>试运行 B 独立任务：核对暗色对比度规范</span>
+            <span style="color:#7eb6ff;">启动 →</span>
+          </button>
+        </div>
+      `;
+      const bStart = document.getElementById('btn-start-b-task');
+      if (bStart) bStart.addEventListener('click', () => startIndependentTaskInB());
+    } else {
+      el.chatStream.innerHTML = proj.messages.map(m => {
+        if (m.role === 'result') {
+          const lis = (m.bullets || []).map(b => `<li>${escapeHtml(b)}</li>`).join('');
+          const webBtn = m.showViewWeb && hasViewableWeb
+            ? `<div class="msg-actions"><button class="mini-btn blue" data-msg-view-web="1">查看保留的网页</button></div>`
+            : '';
+          return `
+            <div class="msg-bubble result">
+              <div class="msg-head"><span style="color:#7ee3ad;font-weight:600;">${escapeHtml(m.title)}</span><span>${m.time}</span></div>
+              <ul class="result-list">${lis}</ul>
+              ${webBtn}
+            </div>
+          `;
+        }
+
+        let actionsHtml = '';
+        if (m.showHandleVerify && task.status === 'needs_verification') {
+          actionsHtml = (!task.handlingVerification || !isViewingVerifyTab)
+            ? `<div class="msg-actions"><button class="mini-btn amber" data-msg-handle="1">去处理</button></div>`
+            : `<div class="msg-actions"><button class="mini-btn blue" data-msg-handback="1" ${task.verifiedByUser ? '' : 'disabled title="请先在网页中完成模拟验证"'}>交还并继续</button></div>`;
+        } else if (m.showViewWeb && hasViewableWeb && !isViewingTaskWeb) {
+          actionsHtml = `<div class="msg-actions"><button class="mini-btn blue" data-msg-view-web="1">查看网页</button></div>`;
+        }
+
+        const roleLabel = m.role === 'user' ? '你' : (m.role === 'trace' ? '浏览器事件' : 'Agent');
+        return `
+          <div class="msg-bubble ${m.role}">
+            <div class="msg-head"><span>${roleLabel}</span><span>${m.time}</span></div>
+            <div>${escapeHtml(m.text)}</div>
+            ${actionsHtml}
+          </div>
+        `;
+      }).join('');
+
+      el.chatStream.querySelectorAll('[data-msg-view-web]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (viewTargetTabId) activateTab(proj.id, viewTargetTabId, true);
+        });
+      });
+      el.chatStream.querySelectorAll('[data-msg-handle]').forEach(btn => {
+        btn.addEventListener('click', () => startHandleVerification(proj.id));
+      });
+      el.chatStream.querySelectorAll('[data-msg-handback]').forEach(btn => {
+        btn.addEventListener('click', () => handBackAndContinue(proj.id));
+      });
+
+      el.chatStream.scrollTop = el.chatStream.scrollHeight;
+    }
+  }
+
+  function getTrackedBackgroundProjects() {
+    // Projects with non-idle tasks (for bottom 后台工作 popover)
+    const list = [];
+    ['A', 'B'].forEach(pid => {
+      const p = state.projects[pid];
+      if (p.task.status !== 'idle') {
+        list.push(p);
+      }
+    });
+    return list;
+  }
+
+  function renderStatusBar() {
+    const tracked = getTrackedBackgroundProjects();
+    const activeTasks = tracked.filter(p => ['running', 'paused', 'needs_verification'].includes(p.task.status));
+    const pendingVerifyCount = tracked.filter(p => p.task.status === 'needs_verification').length;
+
+    if (pendingVerifyCount > 0) {
+      el.bgCountBadge.textContent = `${activeTasks.length} · 待处理`;
+      el.bgCountBadge.classList.add('attention');
+    } else {
+      el.bgCountBadge.textContent = String(activeTasks.length);
+      el.bgCountBadge.classList.remove('attention');
+    }
+
+    el.btnBgWork.classList.toggle('open', bgPopoverOpen);
+
+    // STRICT ISOLATION: Status bar context shows ONLY current project info!
+    // Never leaks A's URL, tab title, account, or conversation while in B!
+    const proj = getActiveProject();
+    const activeTab = getProjectTab(proj, proj.activeTabId);
+    if (activeTab && activeTab.type === 'web') {
+      const page = WEB_PAGES[activeTab.pageKey];
+      el.statusContextText.textContent = `${proj.name} · ${page.url}`;
+    } else {
+      el.statusContextText.textContent = `${proj.name} · 本地笔记`;
+    }
+  }
+
+  function renderBgPopover() {
+    const tracked = getTrackedBackgroundProjects();
+    if (tracked.length === 0) {
+      el.bgPopBody.innerHTML = `<div class="sidebar-empty">当前没有运行中或待处理的后台工作</div>`;
+      return;
+    }
+
+    el.bgPopBody.innerHTML = tracked.map(p => {
+      const t = p.task;
+      const isCurrent = p.id === state.activeProjectId;
+      const isAttention = t.status === 'needs_verification';
+      const webCount = p.tabs.filter(x => x.type === 'web').length;
+
+      let summary = '';
+      if (t.status === 'running') {
+        summary = webCount > 0 ? `已打开 ${webCount} 个网页 · 自动执行中` : '任务运行中 · 准备打开网页';
+      } else if (t.status === 'paused') {
+        summary = `已暂停 · 网页 ${webCount} 个`;
+      } else if (t.status === 'needs_verification') {
+        summary = t.handlingVerification ? '人工处理中 · 等待交还继续' : '网页需要人工验证 · 待处理';
+      } else if (t.status === 'completed') {
+        summary = `已完成 · 结果已写入会话（保留 ${webCount} 个网页）`;
+      } else if (t.status === 'stopped') {
+        summary = '任务已停止';
+      }
+
+      return `
+        <div class="bg-group">
+          <div class="bg-group-label">
+            <span>项目：${escapeHtml(p.name)}</span>
+            <span>${isCurrent ? '当前项目' : '后台项目'}</span>
+          </div>
+          <button class="bg-row ${isAttention ? 'attention' : ''}" data-jump-project="${p.id}">
+            <div class="bg-row-top">
+              <span class="bg-row-title">
+                <span class="dot ${t.status === 'running' ? 'running-green' : t.status}"></span>
+                <span>${escapeHtml(t.title)}</span>
+              </span>
+              <span class="bg-state-pill ${t.status}">${statusLabel(t)}</span>
+            </div>
+            <div class="bg-row-sub">
+              <span>${escapeHtml(summary)}</span>
+              <span class="bg-row-cta">${isCurrent ? '聚焦会话 →' : '进入会话 →'}</span>
+            </div>
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    el.bgPopBody.querySelectorAll('[data-jump-project]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const pid = btn.getAttribute('data-jump-project');
+        rightCollapsed = false;
+        if (state.activeProjectId !== pid) {
+          // Switches to that project's session while preserving its active tab (e.g. A's Note tab!)
+          switchProject(pid);
+        } else {
+          closeBgPopover();
+          renderTopBar();
+          renderRightPanel();
+        }
+      });
+    });
+  }
+
+  function toggleBgPopover() {
+    bgPopoverOpen = !bgPopoverOpen;
+    el.bgPopover.classList.toggle('hidden', !bgPopoverOpen);
+    el.btnBgWork.classList.toggle('open', bgPopoverOpen);
+    if (bgPopoverOpen) renderBgPopover();
+  }
+
+  function closeBgPopover() {
+    if (!bgPopoverOpen) return;
+    bgPopoverOpen = false;
+    el.bgPopover.classList.add('hidden');
+    el.btnBgWork.classList.remove('open');
+  }
+
+  function renderAll() {
+    renderProtoStrip();
+    renderTopBar();
+    renderLeftSidebar();
+    renderTabsAndCenter();
+    renderRightPanel();
+    renderStatusBar();
+    if (bgPopoverOpen) renderBgPopover();
+  }
+
+  /* ==================== Reset & Initialization ==================== */
+  function resetPrototype() {
+    clearTimers();
+    bgPopoverOpen = false;
+    leftCollapsed = false;
+    rightCollapsed = false;
+    el.bgPopover.classList.add('hidden');
+    state = createInitialState();
+    el.noteInputA.value = INITIAL_NOTE_A;
+    el.noteInputB.value = INITIAL_NOTE_B;
+    el.composerInput.value = '';
+    updateNoteStat('A');
+    updateNoteStat('B');
+    renderAll();
+  }
+
+  function updateNoteStat(pid) {
+    if (pid === 'A') {
+      const len = el.noteInputA.value.length;
+      el.noteStatA.textContent = `${len} 字 · 本地草稿已保存`;
+    } else {
+      const len = el.noteInputB.value.length;
+      el.noteStatB.textContent = `${len} 字 · 本地草稿已保存`;
+    }
+  }
+
+  /* ==================== Event Wiring ==================== */
+  el.projectTabs.querySelectorAll('.project-tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      switchProject(btn.getAttribute('data-project'));
+    });
+  });
+
+  // Prevent prototype simulation buttons from stealing focus/selection from B's note editor
+  [el.btnOpenSubpage, el.btnSimVerify, el.btnSimComplete].forEach(btn => {
+    btn.addEventListener('mousedown', (e) => e.preventDefault());
+  });
+
+  el.btnOpenSubpage.addEventListener('click', () => triggerSubpageInA());
+  el.btnSimVerify.addEventListener('click', () => triggerVerificationInA());
+  el.btnSimComplete.addEventListener('click', () => completeTaskInA());
+  el.btnReset.addEventListener('click', () => resetPrototype());
+
+  el.btnToggleLeft.addEventListener('click', () => {
+    leftCollapsed = !leftCollapsed;
+    renderLeftSidebar();
+  });
+
+  el.btnToggleRight.addEventListener('click', () => {
+    rightCollapsed = !rightCollapsed;
+    renderTopBar();
+    renderRightPanel();
+  });
+
+  el.leftModeFiles.addEventListener('click', () => {
+    getActiveProject().leftMode = 'files';
+    renderLeftSidebar();
+  });
+
+  el.leftModeBrowser.addEventListener('click', () => {
+    getActiveProject().leftMode = 'browser';
+    renderLeftSidebar();
+  });
+
+  el.sessionsFilters.querySelectorAll('.filter-chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      getActiveProject().sessionFilter = btn.getAttribute('data-filter');
+      renderLeftSidebar();
+    });
+  });
+
+  el.btnFocusNote.addEventListener('click', () => {
+    const proj = getActiveProject();
+    const noteTab = proj.tabs.find(t => t.type === 'note');
+    if (noteTab) activateTab(proj.id, noteTab.id, false);
+  });
+
+  el.btnNavBack.addEventListener('click', () => {
+    const proj = getActiveProject();
+    const webTabs = proj.tabs.filter(t => t.type === 'web');
+    const idx = webTabs.findIndex(t => t.id === proj.activeTabId);
+    if (idx > 0) activateTab(proj.id, webTabs[idx - 1].id, false);
+  });
+
+  el.btnNavFwd.addEventListener('click', () => {
+    const proj = getActiveProject();
+    const webTabs = proj.tabs.filter(t => t.type === 'web');
+    const idx = webTabs.findIndex(t => t.id === proj.activeTabId);
+    if (idx >= 0 && idx < webTabs.length - 1) activateTab(proj.id, webTabs[idx + 1].id, false);
+  });
+
+  el.btnNavReload.addEventListener('click', () => {
+    const proj = getActiveProject();
+    const activeTab = getProjectTab(proj, proj.activeTabId);
+    if (activeTab && activeTab.type === 'web') {
+      renderWebViewport(proj, activeTab);
+    }
+  });
+
+  el.btnSendMsg.addEventListener('click', handleSendMessage);
+  el.composerInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      handleSendMessage();
+    }
+  });
+
+  // Note editors: update character count quietly, never re-rendering the editor itself
+  el.noteInputA.addEventListener('input', () => updateNoteStat('A'));
+  el.noteInputB.addEventListener('input', () => updateNoteStat('B'));
+
+  el.btnBgWork.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleBgPopover();
+  });
+
+  el.btnCloseBgPop.addEventListener('click', () => closeBgPopover());
+
+  document.addEventListener('click', (e) => {
+    if (bgPopoverOpen && !e.target.closest('#bg-popover') && !e.target.closest('#btn-bg-work')) {
+      closeBgPopover();
+    }
+  });
+
+  // Boot
+  resetPrototype();
+})();
+</script>
+</body>
+</html>

@@ -25,6 +25,7 @@ interface PendingSync {
   ownerKey: string | null
   snapshot?: TabProjectionSnapshot
   additions: WorkbenchTabDescriptor[]
+  removals: Set<string>
   waiters: Array<{ resolve: () => void; reject: (error: Error) => void }>
 }
 
@@ -60,9 +61,26 @@ export function backgroundTabRevision(
 export function appendBackgroundFileTab(tab: Tab, ownerKey: string | null): Promise<void> {
   if (tab.workspaceRef?.kind !== 'local' || !tab.filePath || !window.cclinkStudio?.workbenchTabs)
     return Promise.reject(new Error('后台文件标签缺少工作空间或工作台服务'))
-  const key = queueKey(tab.workspaceRef.path, ownerKey)
-  backgroundRevisions.set(key, (backgroundRevisions.get(key) ?? 0) + 1)
+  noteBackgroundWrite(tab.workspaceRef.path, ownerKey)
   return enqueue(tab.workspaceRef.path, ownerKey, undefined, JSON.parse(JSON.stringify(tab)))
+}
+
+export function noteBackgroundWrite(workspaceKey: string, ownerKey: string | null) {
+  const key = queueKey(workspaceKey, ownerKey)
+  backgroundRevisions.set(key, (backgroundRevisions.get(key) ?? 0) + 1)
+}
+
+export function changeBackgroundBrowserTab(
+  workspaceKey: string,
+  ownerKey: string,
+  tab: Tab | string,
+) {
+  if (workspaceRestoreBlocked(workspaceKey, ownerKey))
+    return Promise.reject(Error('原工作台未恢复'))
+  noteBackgroundWrite(workspaceKey, ownerKey)
+  return typeof tab === 'string'
+    ? enqueue(workspaceKey, ownerKey, undefined, undefined, tab)
+    : enqueue(workspaceKey, ownerKey, undefined, JSON.parse(JSON.stringify(tab)))
 }
 
 function enqueue(
@@ -70,6 +88,7 @@ function enqueue(
   ownerKey: string | null,
   snapshot?: TabProjectionSnapshot,
   addition?: WorkbenchTabDescriptor,
+  removal?: string,
 ): Promise<void> {
   const key = queueKey(workspaceKey, ownerKey)
   const queue = queues.get(key) ?? {
@@ -80,9 +99,16 @@ function enqueue(
   }
   queues.set(key, queue)
   const completion = new Promise<void>((resolve, reject) => {
-    const pending = (queue.pending ??= { workspaceKey, ownerKey, additions: [], waiters: [] })
+    const pending = (queue.pending ??= {
+      workspaceKey,
+      ownerKey,
+      additions: [],
+      removals: new Set<string>(),
+      waiters: [],
+    })
     if (snapshot) pending.snapshot = snapshot
     if (addition) pending.additions.push(addition)
+    if (removal) pending.removals.add(removal)
     pending.waiters.push({ resolve, reject })
   })
   if (!queue.running) void drainQueue(key, queue)
@@ -155,6 +181,13 @@ function applySnapshot(projection: WorkbenchTabProjection, pending: PendingSync)
   const base = pending.snapshot ?? projection
   const snapshot = { ...base, tabs: [...base.tabs] }
   for (const tab of pending.additions) {
+    if (tab.type === 'browser') {
+      const prior = snapshot.tabs.find((item) => item.id === tab.id)
+      if (!prior) snapshot.tabs.push(tab)
+      else if (prior.type !== 'browser' || prior.browserProfile !== tab.browserProfile)
+        throw Error('后台网页标签冲突')
+      continue
+    }
     const existing = snapshot.tabs.find(
       (t) =>
         t.filePath === tab.filePath &&
@@ -162,6 +195,13 @@ function applySnapshot(projection: WorkbenchTabProjection, pending: PendingSync)
     )
     if (!existing) snapshot.tabs.push(tab)
     snapshot.activeTabId = String((existing ?? tab).id)
+  }
+  if (pending.removals.size) {
+    snapshot.tabs = snapshot.tabs.filter(
+      (t) => t.type !== 'browser' || !pending.removals.has(String(t.id)),
+    )
+    if (snapshot.activeTabId && !snapshot.tabs.some((t) => t.id === snapshot.activeTabId))
+      snapshot.activeTabId = snapshot.tabs.length ? String(snapshot.tabs[0].id) : null
   }
   const currentById = new Map(projection.tabs.map((tab) => [String(tab.id), tab]))
   const nextById = new Map(snapshot.tabs.map((tab) => [String(tab.id), tab]))

@@ -309,6 +309,7 @@ export async function applyWorkspaceRuntimeTransition(
     await protectBriefDraft(outgoingKey, defer)
     if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
     const target = { workspaceKey: transition.key, ownerKey: getWorkspaceStateOwnerKey() }
+    await protectEditorDraftsBeforeSwitch('提交前')
     // A late Agent open must survive the incoming snapshot and its immediate write-back.
     while (
       transition.backgroundRevision !== undefined &&
@@ -317,12 +318,21 @@ export async function applyWorkspaceRuntimeTransition(
       transition.ref.kind === 'local'
     ) {
       transition.backgroundRevision = backgroundTabRevision(target.workspaceKey, target.ownerKey)
-      await flushPendingWorkbenchTabWrites(target)
-      const { tabs, activeTabId } = await window.cclinkStudio.workbenchTabs.getProjection(target)
+      await Promise.all([
+        flushPendingWorkbenchTabWrites(target),
+        flushPendingWorkbenchBrowserWrites(target),
+      ])
+      const api = window.cclinkStudio.workbenchTabs
+      const [{ tabs, activeTabId }, browser] = await Promise.all([
+        api.getProjection(target),
+        api.getBrowserProjection(target),
+      ])
       if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
-      if (transition.snapshot) transition.snapshot.sections.tabs = { tabs, activeTabId }
+      if (transition.snapshot) {
+        transition.snapshot.sections.tabs = { tabs, activeTabId }
+        transition.snapshot.sections.browserTabs = { tabs: browser.tabs }
+      }
     }
-    await protectEditorDraftsBeforeSwitch('提交前')
     if (discards.some((action) => !action.current())) throw Error('草稿有新的修改，已取消切换')
     if (
       useTabStore

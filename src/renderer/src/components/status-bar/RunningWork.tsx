@@ -4,6 +4,7 @@ import {
   wasHandled,
 } from '../../features/running-work/work-cleanup'
 import { useEffect, useRef, useState } from 'react'
+import { useBrowserTaskStore } from '../../stores/browser-task-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -99,6 +100,21 @@ export function RunningWork({
   const [ignored, setIgnored] = useState(readIgnored)
   const anchor = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
+  const [accountWaits, setAccountWaits] = useState(() => new Set<string>())
+  useEffect(
+    () =>
+      window.cclinkStudio.browser?.onAccountWait?.((event) => {
+        const key = JSON.stringify([event.workspaceKey, event.conversationId, event.agentRunId])
+        setAccountWaits((previous) => {
+          const next = new Set(previous)
+          if (event.waiting) next.add(key)
+          else next.delete(key)
+          return next
+        })
+      }),
+    [],
+  )
+  const browserTasks = useBrowserTaskStore((s) => s.tasks)
   const conversations = useAgentStore((s) => s.conversations)
   const generation = useWorkspaceStore((s) => s.generation)
   const { owners, bots, workspace } = useOwnerAttention()
@@ -108,6 +124,8 @@ export function RunningWork({
     {
       owners,
       bots,
+      browserTasks: Object.values(browserTasks),
+      accountWaits,
       conversations: Object.values(conversations).filter((c) => !wasHandled(c, handled)),
       projects,
     },

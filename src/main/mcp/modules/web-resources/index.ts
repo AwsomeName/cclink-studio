@@ -219,19 +219,57 @@ export class WebResourceToolModule implements ToolModule {
         throw new Error('本轮浏览器任务已中断，请重新发起任务')
     }
     assertCurrent()
-    const opened = await this.execution.launchCoordinator.requestLaunch(
-      { kind: 'local', path: context.trustedWorkspace.rootPath },
-      launch.data,
-    )
-    const bound = await this.execution.browserManager.waitForViewBinding(
-      opened.tabId,
-      context.trustedWorkspace.workspaceKey,
-      launch.data.browserProfileId,
-      accountId,
-      launch.data.entryUrl,
-      context.abortSignal,
-    )
-    if (!bound) throw new Error('账号 Tab 未能绑定到预期项目和隔离登录环境')
+    const manager = this.execution.browserManager
+    const interactive = !affairId && interactiveBrowserWorkspace(context)
+    let opened: { tabId: string }
+    if (interactive) {
+      if (currentTask?.correlation?.accountId !== accountId)
+        runtime.assertAccountAvailable(accountId)
+      const tabId = await manager.openWorkspaceTab(
+        workspaceKey,
+        'about:blank',
+        context.abortSignal,
+        {
+          profileId: launch.data.browserProfileId,
+          accountId,
+        },
+      )
+      try {
+        assertCurrent()
+        const current = this.service.resolveLaunch(accountId)
+        if (
+          !current.success ||
+          current.data.browserProfileId !== launch.data.browserProfileId ||
+          current.data.entryUrl !== launch.data.entryUrl ||
+          manager.getViewWorkspaceKey(tabId) !== workspaceKey ||
+          manager.getViewAccountId(tabId) !== accountId ||
+          manager.getViewProfileId(tabId) !== launch.data.browserProfileId ||
+          manager.getCurrentURL(tabId) !== 'about:blank'
+        )
+          throw Error('账号 Tab 未能绑定到预期项目和隔离登录环境')
+        if (currentTask?.correlation?.accountId !== accountId)
+          runtime.assertAccountAvailable(accountId)
+      } catch (error) {
+        if (manager.getCurrentURL(tabId) === 'about:blank' && !runtime.getActiveTaskForTab(tabId))
+          await manager.closeAgentView(tabId).catch(() => undefined)
+        throw error
+      }
+      opened = { tabId }
+    } else {
+      opened = await this.execution.launchCoordinator.requestLaunch(
+        { kind: 'local', path: context.trustedWorkspace.rootPath },
+        launch.data,
+      )
+      const bound = await this.execution.browserManager.waitForViewBinding(
+        opened.tabId,
+        context.trustedWorkspace.workspaceKey,
+        launch.data.browserProfileId,
+        accountId,
+        launch.data.entryUrl,
+        context.abortSignal,
+      )
+      if (!bound) throw new Error('账号 Tab 未能绑定到预期项目和隔离登录环境')
+    }
 
     const origin = new URL(launch.data.entryUrl).origin
     const articleOrigins =
@@ -268,6 +306,16 @@ export class WebResourceToolModule implements ToolModule {
     })
     if (currentTask) runtime.finishTask(currentTask.id)
     this.execution.browserManager.onAgentTaskStarted?.(task.tabId, task.id)
+    if (interactive) {
+      manager.bindProjectTask(task.tabId, task.id, workspaceKey)
+      try {
+        await manager.navigate(task.tabId, launch.data.entryUrl)
+        context.abortSignal?.throwIfAborted()
+      } catch (error) {
+        runtime.cancelTask(task.id)
+        throw error
+      }
+    }
     if (affairId && attemptId) {
       if (!this.execution.webAffairService || !this.execution.resolveWorkspaceId) {
         this.execution.browserTaskRuntime.cancelTask(task.id)

@@ -146,3 +146,16 @@ export function getWorkspaceDisplayTitle(ref: WorkspaceRef): string {
 export function getWorkspaceDisplayMeta(ref: WorkspaceRef): string {
   return workspaceRefSourceLabel(ref)
 }
+
+// During commit the renderer still shows the outgoing project but its snapshot
+// has already been captured. Resolve ownership only after hydration is complete.
+export function afterWorkspaceCommit() {
+  return new Promise<void>((resolve) => {
+    const off = useWorkspaceStore.subscribe((state) => {
+      if (!state.committing) {
+        off()
+        resolve()
+      }
+    })
+  })
+}

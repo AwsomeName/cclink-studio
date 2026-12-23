@@ -45,6 +45,32 @@ export class WorkbenchTabModel {
 
   constructor(private readonly workspaceStateService: WorkspaceStateService) {}
 
+  /** Only a committed, owner-scoped descriptor can admit a background native view. */
+  browserBinding(workspaceKey: string, ownerKey: string, tabId: string) {
+    const tab = this.states.get(stateKey(workspaceKey, ownerKey))?.descriptors.get(tabId)
+    if (tab?.type !== 'browser' || tab.tabScope !== undefined || tab.filePath) return
+    const account = tab.webResourceRef
+    const draft = tab.webResourceDraftRef
+    return {
+      tabId,
+      profileId: typeof tab.browserProfile === 'string' ? tab.browserProfile : null,
+      accountId:
+        account &&
+        typeof account === 'object' &&
+        !Array.isArray(account) &&
+        typeof account.accountId === 'string'
+          ? account.accountId
+          : null,
+      draftId:
+        draft &&
+        typeof draft === 'object' &&
+        !Array.isArray(draft) &&
+        typeof draft.draftId === 'string'
+          ? draft.draftId
+          : undefined,
+    }
+  }
+
   /** Read only the already loaded order. Never start a workspace read for a CPU sample. */
   diagnosticPosition(tabId: string, workspaceKey: string | null, detached: Set<string>) {
     let position: number | null = null
