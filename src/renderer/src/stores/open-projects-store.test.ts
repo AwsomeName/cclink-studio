@@ -1,10 +1,12 @@
+import { workspaceRefKey, remoteWorkspaceRef } from '@shared/workspace-ref'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   captureProjectOpening,
   getProjectCloseSuccessor,
   normalizeOpenProjectPaths,
+  projectStripEntries,
   recentClosedWorkspaces,
-  reorderOpenProjectPaths,
+  reorderWorkspaceKeys,
   resetOpenProjectsBootstrapForTests,
   restoreOpenProjects,
   useOpenProjectsStore,
@@ -223,7 +225,7 @@ describe('open-projects-store', () => {
 
   it('reorders by insertion position instead of swapping two projects', () => {
     expect(
-      reorderOpenProjectPaths(
+      reorderWorkspaceKeys(
         ['/workspace/a', '/workspace/b', '/workspace/c', '/workspace/d'],
         '/workspace/a',
         '/workspace/c',
@@ -251,6 +253,84 @@ describe('open-projects-store', () => {
       },
       null,
     )
+  })
+
+  const host = remoteWorkspaceRef(
+    { endpointId: 'host', workspaceId: 'same', path: '/a' },
+    'codexhost',
+  )
+  const cloud = remoteWorkspaceRef({ endpointId: 'host', workspaceId: 'same', path: '/a' })
+  const hostKey = workspaceRefKey(host)!
+  const cloudKey = workspaceRefKey(cloud)!
+  const visible = () => projectStripEntries(useOpenProjectsStore.getState()).map(workspaceRefKey)
+
+  it('persists mixed order without touching remote subscriptions or opening history', async () => {
+    const store = useOpenProjectsStore.getState()
+    store.hydrate(['/a', '/b'])
+    store.addRemoteProject(host)
+    store.addRemoteProject(cloud)
+    const before = useOpenProjectsStore.getState()
+    store.reorderProject(cloudKey, '/b', 'before')
+    store.reorderProject('/a', hostKey, 'after')
+    expect(visible()).toEqual([cloudKey, '/b', hostKey, '/a'])
+    const after = useOpenProjectsStore.getState()
+    expect(after.openRemoteWorkspaceRefs).toBe(before.openRemoteWorkspaceRefs)
+    expect(after.recentWorkspaceRefs).toBe(before.recentWorkspaceRefs)
+    expect(after.openedAt).toBe(before.openedAt)
+    await flushPendingWorkspaceStateWrites()
+    const snapshot = vi.mocked(window.cclinkStudio.workspaceState.setSection).mock.calls.at(-1)![2]
+    expect(snapshot).toMatchObject({ workspaceOrder: visible(), openProjectPaths: ['/b', '/a'] })
+    const get = window.cclinkStudio.workspaceState.get as ReturnType<typeof vi.fn>
+    get.mockResolvedValue({ sections: { projectStrip: snapshot } })
+    useOpenProjectsStore.setState(useOpenProjectsStore.getInitialState(), true)
+    await restoreOpenProjects('/a')
+    expect(visible()).toEqual([cloudKey, '/b', hostKey, '/a'])
+    store.addProject('/b')
+    store.addRemoteProject(host)
+    expect(visible()).toEqual([cloudKey, '/b', hostKey, '/a'])
+    store.removeRemoteProject(host)
+    store.addRemoteProject(host)
+    expect(visible()).toEqual([cloudKey, '/b', '/a', hostKey])
+  })
+
+  it('orders pinned items within their group and keeps the slot when a remote identity changes', () => {
+    const store = useOpenProjectsStore.getState()
+    store.hydrate(['/a', '/b'])
+    store.addRemoteProject(host)
+    store.addRemoteProject(cloud)
+    store.toggleWorkspacePinned('/a')
+    store.toggleWorkspacePinned(hostKey)
+    store.reorderProject(hostKey, '/a', 'before')
+    store.reorderProject(cloudKey, hostKey, 'before')
+    store.reorderProject('/a', '/b', 'after')
+    expect(visible()).toEqual([hostKey, '/a', '/b', cloudKey])
+    store.replaceRemoteProject(host, { ...host, workspaceId: 'confirmed' })
+    expect(visible()).toEqual(['codexhost://host/confirmed', '/a', '/b', cloudKey])
+    expect(useOpenProjectsStore.getState().pinnedWorkspaceKeys).toContain(
+      'codexhost://host/confirmed',
+    )
+  })
+
+  it('restores legacy order, ignores duplicate or missing keys and appends unlisted items', async () => {
+    const strip = {
+      version: 3,
+      openProjectPaths: ['/a', '/workspace/missing', '/b'],
+      openRemoteWorkspaceRefs: [host, cloud],
+    }
+    const get = window.cclinkStudio.workspaceState.get as ReturnType<typeof vi.fn>
+    get.mockResolvedValue({ sections: { projectStrip: strip } })
+    await restoreOpenProjects(null)
+    expect(visible()).toEqual(['/a', '/b', hostKey, cloudKey])
+    get.mockResolvedValue({
+      sections: {
+        projectStrip: {
+          ...strip,
+          workspaceOrder: [cloudKey, cloudKey, '/workspace/missing', '/b', '/ghost', null],
+        },
+      },
+    })
+    await restoreOpenProjects(null)
+    expect(visible()).toEqual([cloudKey, '/b', '/a', hostKey])
   })
 
   it('chooses the right neighbor before falling back to the left when closing', () => {

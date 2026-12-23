@@ -13,6 +13,7 @@ export interface ProjectStripSnapshot {
   openedAt?: Record<string, number>
   closedAt?: Record<string, number>
   pinnedWorkspaceKeys?: string[]
+  workspaceOrder?: string[]
   openProjectPaths: string[]
   openRemoteWorkspaceRefs?: RemoteWorkspaceRef[]
   recentWorkspaceRefs?: OpenableWorkspaceRef[]
@@ -28,6 +29,7 @@ interface OpenProjectsState {
   lastCreationParent: string
   replaceMovedWorkspace: (previous: string, current: string) => void
   pinnedWorkspaceKeys: string[]
+  openWorkspaceRefs: OpenableWorkspaceRef[]
   toggleWorkspacePinned: (key: string) => void
   openProjectPaths: string[]
   openRemoteWorkspaceRefs: RemoteWorkspaceRef[]
@@ -40,7 +42,7 @@ interface OpenProjectsState {
   removeRemoteProject: (ref: RemoteWorkspaceRef) => void
   removeProject: (path: string) => void
   forgetLocalProject: (path: string) => void
-  reorderProject: (sourcePath: string, targetPath: string, placement: DropPlacement) => void
+  reorderProject: (sourceKey: string, targetKey: string, placement: DropPlacement) => void
 }
 
 let openProjectsBootstrapPromise: Promise<void> | null = null
@@ -61,46 +63,86 @@ export function normalizeOpenProjectPaths(paths: unknown): string[] {
   return result
 }
 
-export function reorderOpenProjectPaths(
-  paths: string[],
-  sourcePath: string,
-  targetPath: string,
+export function reorderWorkspaceKeys(
+  keys: string[],
+  sourceKey: string,
+  targetKey: string,
   placement: DropPlacement,
 ): string[] {
-  if (sourcePath === targetPath) return paths
-  const sourceIndex = paths.indexOf(sourcePath)
-  const targetIndex = paths.indexOf(targetPath)
-  if (sourceIndex < 0 || targetIndex < 0) return paths
+  if (sourceKey === targetKey) return keys
+  const sourceIndex = keys.indexOf(sourceKey)
+  const targetIndex = keys.indexOf(targetKey)
+  if (sourceIndex < 0 || targetIndex < 0) return keys
 
-  const next = paths.filter((path) => path !== sourcePath)
-  const targetIndexAfterRemoval = next.indexOf(targetPath)
+  const next = keys.filter((key) => key !== sourceKey)
+  const targetIndexAfterRemoval = next.indexOf(targetKey)
   const insertionIndex =
     placement === 'after' ? targetIndexAfterRemoval + 1 : targetIndexAfterRemoval
-  next.splice(insertionIndex, 0, sourcePath)
+  next.splice(insertionIndex, 0, sourceKey)
   return next
 }
 
-export function workspaceStripGroup(key: string, pinnedKeys: string[]): number {
-  return pinnedKeys.includes(key) ? 1 : 2
+// One ordered list for the strip and close navigation. The local and remote
+// projections remain available to existing consumers and older snapshots.
+function workspaceLists(paths: string[], remoteRefs: RemoteWorkspaceRef[], order: string[]) {
+  const byKey = new Map<string, OpenableWorkspaceRef>()
+  for (const path of paths) byKey.set(path, localWorkspaceRef(path))
+  for (const ref of remoteRefs) byKey.set(workspaceRefKey(ref)!, ref)
+  const openWorkspaceRefs: OpenableWorkspaceRef[] = []
+  for (const key of order) {
+    const ref = byKey.get(key)
+    if (ref) {
+      openWorkspaceRefs.push(ref)
+      byKey.delete(key)
+    }
+  }
+  // Missing keys are ignored. New entries and legacy snapshots use input order.
+  openWorkspaceRefs.push(...byKey.values())
+  const locals = openWorkspaceRefs.flatMap((ref) => (ref.kind === 'local' ? [ref.path] : []))
+
+  return {
+    openWorkspaceRefs,
+    openProjectPaths: locals.every((path, i) => path === paths[i]) ? paths : locals,
+    // Connection watchers subscribe to membership. A drag must not restart them.
+    openRemoteWorkspaceRefs: remoteRefs,
+  }
+}
+
+function workspaceKeys(refs: OpenableWorkspaceRef[]) {
+  return refs.map((ref) => workspaceRefKey(ref)!)
+}
+
+function updateWorkspaceLists(
+  state: OpenProjectsState,
+  {
+    openProjectPaths = state.openProjectPaths,
+    openRemoteWorkspaceRefs = state.openRemoteWorkspaceRefs,
+  }: Partial<Pick<OpenProjectsState, 'openProjectPaths' | 'openRemoteWorkspaceRefs'>>,
+) {
+  if (
+    openProjectPaths === state.openProjectPaths &&
+    openRemoteWorkspaceRefs === state.openRemoteWorkspaceRefs
+  )
+    return {}
+  return workspaceLists(
+    openProjectPaths,
+    openRemoteWorkspaceRefs,
+    workspaceKeys(state.openWorkspaceRefs),
+  )
 }
 
 export function projectStripEntries(
   {
-    openProjectPaths,
-    openRemoteWorkspaceRefs,
+    openWorkspaceRefs,
     pinnedWorkspaceKeys,
-  }: Pick<
-    OpenProjectsState,
-    'openProjectPaths' | 'openRemoteWorkspaceRefs' | 'pinnedWorkspaceKeys'
-  >,
+  }: Pick<OpenProjectsState, 'openWorkspaceRefs' | 'pinnedWorkspaceKeys'>,
   spaces?: FixedSpaces | null,
 ) {
-  const local = openProjectPaths
-    .filter((path) => !isFixedSpacePath(spaces, path))
-    .map(localWorkspaceRef)
-  const group = (ref: OpenableWorkspaceRef) =>
-    workspaceStripGroup(workspaceRefKey(ref)!, pinnedWorkspaceKeys)
-  return [...local, ...openRemoteWorkspaceRefs].sort((a, b) => group(a) - group(b))
+  const pinned = new Set(pinnedWorkspaceKeys)
+  const group = (ref: OpenableWorkspaceRef) => Number(pinned.has(workspaceRefKey(ref)!))
+  return openWorkspaceRefs
+    .filter((ref) => ref.kind !== 'local' || !isFixedSpacePath(spaces, ref.path))
+    .sort((a, b) => group(b) - group(a))
 }
 
 export function getProjectCloseSuccessor(paths: string[], closingPath: string): string | null {
@@ -135,17 +177,24 @@ export function recentClosedWorkspaces() {
   const recent = recentClosures(closedAt, openProjectPaths)
   if (Object.keys(recent).length !== Object.keys(closedAt).length) {
     useOpenProjectsStore.setState({ closedAt: recent })
-    persistOpenProjects(openProjectPaths)
+    persistOpenProjects()
   }
   return recent
 }
 
-function persistOpenProjects(
-  paths: string[],
-  remoteRefs = useOpenProjectsStore.getState().openRemoteWorkspaceRefs,
-  recentRefs = useOpenProjectsStore.getState().recentWorkspaceRefs,
-): void {
-  const { pinnedWorkspaceKeys, openedAt, closedAt } = useOpenProjectsStore.getState()
+function persistOpenProjects(): void {
+  const {
+    openWorkspaceRefs,
+    openProjectPaths: paths,
+    openRemoteWorkspaceRefs: remoteRefs,
+    recentWorkspaceRefs: recentRefs,
+    pinnedWorkspaceKeys,
+    openedAt,
+    closedAt,
+  } = useOpenProjectsStore.getState()
+  const order = workspaceKeys(openWorkspaceRefs)
+  const defaultOrder = [...paths, ...workspaceKeys(remoteRefs)]
+  const mixed = order.some((key, index) => key !== defaultOrder[index])
   const closures = recentClosures(closedAt, paths)
   const recentTimes = recentTimestamps(recentRefs, openedAt)
   const snapshot: ProjectStripSnapshot = {
@@ -154,6 +203,7 @@ function persistOpenProjects(
     ...(pinnedWorkspaceKeys.length ? { pinnedWorkspaceKeys } : {}),
     version: 3,
     openProjectPaths: paths,
+    ...(mixed ? { workspaceOrder: order } : {}),
     ...(remoteRefs.length > 0 ? { openRemoteWorkspaceRefs: remoteRefs } : {}),
     ...(recentRefs.length > 0 ? { recentWorkspaceRefs: recentRefs } : {}),
   }
@@ -266,13 +316,17 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
       (ref) => ref.kind !== 'local' || ref.path !== previous,
     )
     set({
-      openProjectPaths,
+      ...workspaceLists(
+        openProjectPaths,
+        state.openRemoteWorkspaceRefs,
+        replace(workspaceKeys(state.openWorkspaceRefs)),
+      ),
       recentWorkspaceRefs,
       pinnedWorkspaceKeys: replace(state.pinnedWorkspaceKeys),
       closedAt: recentClosures(state.closedAt, [...openProjectPaths, previous]),
       openedAt: recentTimestamps(recentWorkspaceRefs, state.openedAt),
     })
-    persistOpenProjects(openProjectPaths)
+    persistOpenProjects()
   },
   pinnedWorkspaceKeys: [],
   toggleWorkspacePinned: (key) => {
@@ -287,8 +341,9 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
         ? pinnedWorkspaceKeys.filter((item) => item !== key)
         : [...pinnedWorkspaceKeys, key],
     })
-    persistOpenProjects(openProjectPaths)
+    persistOpenProjects()
   },
+  openWorkspaceRefs: [],
   openProjectPaths: [],
   openRemoteWorkspaceRefs: [],
   recentWorkspaceRefs: [],
@@ -297,7 +352,7 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
   hydrate: (paths) => {
     const openProjectPaths = normalizeOpenProjectPaths(paths)
     set({
-      openProjectPaths,
+      ...workspaceLists(openProjectPaths, get().openRemoteWorkspaceRefs, []),
       closedAt: recentClosures(get().closedAt, openProjectPaths),
       hydrated: true,
     })
@@ -314,7 +369,7 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
       localWorkspaceRef(normalized),
     )
     set({
-      openProjectPaths,
+      ...updateWorkspaceLists(get(), { openProjectPaths }),
       recentWorkspaceRefs,
       closedAt: recentClosures(get().closedAt, openProjectPaths),
       openedAt: recentTimestamps(
@@ -323,7 +378,7 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
         workspaceRefKey(localWorkspaceRef(normalized))!,
       ),
     })
-    persistOpenProjects(openProjectPaths, get().openRemoteWorkspaceRefs, recentWorkspaceRefs)
+    persistOpenProjects()
   },
 
   addRemoteProject: (ref) => {
@@ -335,11 +390,11 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
       : [...get().openRemoteWorkspaceRefs, ref]
     const recentWorkspaceRefs = promoteRecentWorkspace(get().recentWorkspaceRefs, ref)
     set({
-      openRemoteWorkspaceRefs,
+      ...updateWorkspaceLists(get(), { openRemoteWorkspaceRefs }),
       recentWorkspaceRefs,
       openedAt: recentTimestamps(recentWorkspaceRefs, get().openedAt, key!),
     })
-    persistOpenProjects(get().openProjectPaths, openRemoteWorkspaceRefs, recentWorkspaceRefs)
+    persistOpenProjects()
   },
 
   replaceRemoteProject: (current, confirmed) => {
@@ -366,8 +421,15 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
         get().pinnedWorkspaceKeys.map((key) => (key === currentKey ? confirmedKey! : key)),
       ),
     ]
-    set({ openRemoteWorkspaceRefs, recentWorkspaceRefs, pinnedWorkspaceKeys })
-    persistOpenProjects(get().openProjectPaths, openRemoteWorkspaceRefs, recentWorkspaceRefs)
+    const order = workspaceKeys(get().openWorkspaceRefs).map((key) =>
+      key === currentKey ? confirmedKey! : key,
+    )
+    set({
+      ...workspaceLists(get().openProjectPaths, openRemoteWorkspaceRefs, order),
+      recentWorkspaceRefs,
+      pinnedWorkspaceKeys,
+    })
+    persistOpenProjects()
   },
 
   removeRemoteProject: (ref) => {
@@ -377,21 +439,21 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
     )
     if (openRemoteWorkspaceRefs.length === get().openRemoteWorkspaceRefs.length) return
     set({
-      openRemoteWorkspaceRefs,
+      ...updateWorkspaceLists(get(), { openRemoteWorkspaceRefs }),
       pinnedWorkspaceKeys: get().pinnedWorkspaceKeys.filter((item) => item !== key),
     })
-    persistOpenProjects(get().openProjectPaths, openRemoteWorkspaceRefs, get().recentWorkspaceRefs)
+    persistOpenProjects()
   },
 
   removeProject: (path) => {
     const openProjectPaths = get().openProjectPaths.filter((item) => item !== path)
     if (openProjectPaths.length === get().openProjectPaths.length) return
     set({
-      openProjectPaths,
+      ...updateWorkspaceLists(get(), { openProjectPaths }),
       closedAt: { ...recentClosures(get().closedAt, openProjectPaths), [path]: Date.now() },
       pinnedWorkspaceKeys: get().pinnedWorkspaceKeys.filter((item) => item !== path),
     })
-    persistOpenProjects(openProjectPaths)
+    persistOpenProjects()
   },
 
   forgetLocalProject: (path) => {
@@ -408,26 +470,23 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
     )
       return
     set({
-      openProjectPaths,
+      ...updateWorkspaceLists(get(), { openProjectPaths }),
       recentWorkspaceRefs,
       closedAt: recentClosures(get().closedAt, [...openProjectPaths, normalized]),
       pinnedWorkspaceKeys: get().pinnedWorkspaceKeys.filter((item) => item !== normalized),
     })
-    persistOpenProjects(openProjectPaths, get().openRemoteWorkspaceRefs, recentWorkspaceRefs)
+    persistOpenProjects()
   },
 
-  reorderProject: (sourcePath, targetPath, placement) => {
-    const { pinnedWorkspaceKeys, openProjectPaths: current } = get()
-    if (pinnedWorkspaceKeys.includes(sourcePath) !== pinnedWorkspaceKeys.includes(targetPath))
-      return
-    const openProjectPaths = reorderOpenProjectPaths(current, sourcePath, targetPath, placement)
-    if (
-      openProjectPaths === current ||
-      openProjectPaths.every((path, index) => path === current[index])
-    )
-      return
-    set({ openProjectPaths })
-    persistOpenProjects(openProjectPaths)
+  reorderProject: (sourceKey, targetKey, placement) => {
+    const { pinnedWorkspaceKeys, openWorkspaceRefs, openProjectPaths, openRemoteWorkspaceRefs } =
+      get()
+    if (pinnedWorkspaceKeys.includes(sourceKey) !== pinnedWorkspaceKeys.includes(targetKey)) return
+    const current = workspaceKeys(openWorkspaceRefs)
+    const next = reorderWorkspaceKeys(current, sourceKey, targetKey, placement)
+    if (next.every((key, i) => key === current[i])) return
+    set(workspaceLists(openProjectPaths, openRemoteWorkspaceRefs, next))
+    persistOpenProjects()
   },
 }))
 
@@ -554,9 +613,14 @@ export async function restoreOpenProjects(
       recentWorkspaceRefs,
       (strip as Partial<ProjectStripSnapshot> | undefined)?.openedAt,
     ),
-    openProjectPaths,
+    ...workspaceLists(
+      openProjectPaths,
+      persistedRemoteRefs,
+      normalizeOpenProjectPaths(
+        (strip as Partial<ProjectStripSnapshot> | undefined)?.workspaceOrder,
+      ),
+    ),
     pinnedWorkspaceKeys,
-    openRemoteWorkspaceRefs: persistedRemoteRefs,
     recentWorkspaceRefs,
   })
 
@@ -571,7 +635,7 @@ export async function restoreOpenProjects(
         persistedRemoteRefs.length > 0 ||
         recentWorkspaceRefs.length > 0))
   ) {
-    persistOpenProjects(openProjectPaths, persistedRemoteRefs, recentWorkspaceRefs)
+    persistOpenProjects()
   }
 }
 

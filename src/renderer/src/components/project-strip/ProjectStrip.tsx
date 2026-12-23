@@ -113,13 +113,10 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
   const reorderProject = useOpenProjectsStore((state) => state.reorderProject)
   const openRemoteWorkspaceRefs = useOpenProjectsStore((state) => state.openRemoteWorkspaceRefs)
   const pinnedWorkspaceKeys = useOpenProjectsStore((state) => state.pinnedWorkspaceKeys)
+  const openWorkspaceRefs = useOpenProjectsStore((state) => state.openWorkspaceRefs)
   const stripEntries = useMemo(
-    () =>
-      projectStripEntries(
-        { openProjectPaths: allOpenProjectPaths, openRemoteWorkspaceRefs, pinnedWorkspaceKeys },
-        spaces,
-      ),
-    [allOpenProjectPaths, openRemoteWorkspaceRefs, pinnedWorkspaceKeys, spaces],
+    () => projectStripEntries({ openWorkspaceRefs, pinnedWorkspaceKeys }, spaces),
+    [openWorkspaceRefs, pinnedWorkspaceKeys, spaces],
   )
   const recentWorkspaceRefs = useOpenProjectsStore((state) => state.recentWorkspaceRefs)
   const switchingPath = useFsStore((state) => state.switchingPath)
@@ -132,9 +129,9 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
 
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyPosition, setHistoryPosition] = useState({ left: 8, top: 42 })
-  const [draggingPath, setDraggingPath] = useState<string | null>(null)
+  const [draggingKey, setDraggingKey] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState<{
-    path: string
+    key: string
     placement: DropPlacement
   } | null>(null)
   const showContextMenu = useContextMenuStore((state) => state.show)
@@ -143,7 +140,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
   const historyRef = useRef<HTMLDivElement>(null)
   const historyButtonRef = useRef<HTMLButtonElement>(null)
   const projectRefs = useRef(new Map<string, HTMLButtonElement>())
-  const draggingPathRef = useRef<string | null>(null)
+  const draggingKeyRef = useRef<string | null>(null)
   const suppressClickRef = useRef(false)
 
   useFloatingSurfaceRegistration(historyOpen)
@@ -208,11 +205,11 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
   }, [openProjectPaths, openRemoteWorkspaceRefs, recentWorkspaceRefs, spaces])
 
   useEffect(() => {
-    if (!activePath) return
+    if (!activeWorkspaceKey) return
     projectRefs.current
-      .get(activePath)
+      .get(activeWorkspaceKey)
       ?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
-  }, [activePath, openProjectPaths])
+  }, [activeWorkspaceKey, stripEntries])
 
   useEffect(() => {
     if (!historyOpen) return
@@ -281,19 +278,34 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
     setHistoryOpen(nextOpen)
   }
 
-  const handleDragOver = (event: React.DragEvent<HTMLButtonElement>, path: string): void => {
-    const sourcePath = draggingPathRef.current
+  const finishDrag = (): void => {
+    draggingKeyRef.current = null
+    setDraggingKey(null)
+    setDragOver(null)
+    requestAnimationFrame(() => {
+      if (!draggingKeyRef.current) suppressClickRef.current = false
+    })
+  }
+
+  const dropPlacement = (event: React.DragEvent<HTMLButtonElement>): DropPlacement => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    return event.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
+  }
+
+  const handleDragOver = (event: React.DragEvent<HTMLButtonElement>, key: string): void => {
+    const sourceKey = draggingKeyRef.current
     if (
-      !sourcePath ||
-      sourcePath === path ||
-      pinnedWorkspaceKeys.includes(sourcePath) !== pinnedWorkspaceKeys.includes(path)
-    )
+      !sourceKey ||
+      workspaceBusy ||
+      sourceKey === key ||
+      pinnedWorkspaceKeys.includes(sourceKey) !== pinnedWorkspaceKeys.includes(key)
+    ) {
+      setDragOver(null)
       return
+    }
     event.preventDefault()
     event.dataTransfer.dropEffect = 'move'
-    const rect = event.currentTarget.getBoundingClientRect()
-    const placement: DropPlacement = event.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
-    setDragOver({ path, placement })
+    setDragOver({ key, placement: dropPlacement(event) })
 
     const scrollElement = scrollRef.current
     if (!scrollElement) return
@@ -383,116 +395,101 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                 ref.kind === 'local'
                   ? { kind: 'project', workspaceKey: key, path: ref.path }
                   : { kind: 'remote-workspace', workspaceKey: key }
-              const menuHandlers = projectMenuHandlers(target)
-              if (ref.kind === 'remote') {
-                const active = key === activeWorkspaceKey
-                return (
-                  <div key={key} className="project-strip-remote-item">
-                    <button
-                      type="button"
-                      className={`project-strip-item ${active ? 'active' : ''}`}
-                      {...menuHandlers}
-                      data-workspace-key={key}
-                      title={`${pinned ? '已固定 · ' : ''}${remoteWorkspaceSubtitle(ref)} · ${ref.path}`}
-                      aria-current={active ? 'page' : undefined}
-                      disabled={workspaceBusy}
-                      onClick={() => void activateRemoteProject(ref)}
-                    >
-                      {pinned ? (
-                        <IconBookmark size={13} />
-                      ) : ref.transport === 'codexhost' ? (
-                        <IconMonitor size={13} />
-                      ) : (
-                        <IconCloud size={13} />
-                      )}
-                      <span className="project-strip-label">
-                        {ref.label || getProjectName(ref.path)}
-                      </span>
-                    </button>
-                    {!pinned && (
-                      <button
-                        type="button"
-                        className="project-strip-remote-close"
-                        aria-label={`移除远程项目 ${ref.label || getProjectName(ref.path)}`}
-                        title="从项目条移除"
-                        disabled={workspaceBusy}
-                        onClick={() =>
-                          void closeProjectView(ref).catch((error) =>
-                            showToast(String(error), 'error'),
-                          )
-                        }
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                )
-              }
+              const active = key === activeWorkspaceKey
+              const dropClass = dragOver?.key === key ? `drop-${dragOver.placement}` : ''
+              const remote = ref.kind === 'remote'
               const path = ref.path
-              const active = path === activePath
-              const runningCount = runningProjectCounts.get(path) ?? 0
-              const dropClass = dragOver?.path === path ? `drop-${dragOver.placement}` : ''
-              return (
+              const title = remote ? `${remoteWorkspaceSubtitle(ref)} · ${path}` : path
+              const label = remote
+                ? ref.label || getProjectName(path)
+                : active && settingsSnapshot
+                  ? settingsSnapshot.settings.name
+                  : labels.get(path)
+              const button = (
                 <button
-                  key={path}
+                  type="button"
+                  key={key}
                   ref={(element) => {
-                    if (element) projectRefs.current.set(path, element)
-                    else projectRefs.current.delete(path)
+                    if (element) projectRefs.current.set(key, element)
+                    else projectRefs.current.delete(key)
                   }}
-                  className={`project-strip-item ${active ? 'active' : ''} ${draggingPath === path ? 'dragging' : ''} ${dropClass}`}
-                  draggable
-                  data-project-path={path}
-                  title={pinned ? `已固定 · ${path}` : path}
+                  className={`project-strip-item ${active ? 'active' : ''} ${draggingKey === key ? 'dragging' : ''} ${dropClass}`}
+                  draggable={!workspaceBusy}
+                  data-project-path={remote ? undefined : path}
+                  data-workspace-key={remote ? key : undefined}
+                  title={pinned ? `已固定 · ${title}` : title}
                   aria-current={active ? 'page' : undefined}
                   disabled={workspaceBusy}
                   onClick={() => {
                     if (suppressClickRef.current) return
-                    void activateProject(path)
+                    if (remote) void activateRemoteProject(ref)
+                    else void activateProject(path)
                   }}
-                  {...menuHandlers}
+                  {...projectMenuHandlers(target)}
                   onDragStart={(event) => {
                     suppressClickRef.current = true
-                    draggingPathRef.current = path
-                    setDraggingPath(path)
+                    draggingKeyRef.current = key
+                    setDraggingKey(key)
                     event.dataTransfer.effectAllowed = 'move'
-                    event.dataTransfer.setData('text/project-path', path)
+                    // Keep workspace paths and remote identities inside this strip.
+                    event.dataTransfer.setData('application/x-studio-workspace', 'move')
                   }}
-                  onDragOver={(event) => handleDragOver(event, path)}
+                  onDragOver={(event) => handleDragOver(event, key)}
+                  onDragLeave={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                      setDragOver((current) => (current?.key === key ? null : current))
+                  }}
                   onDrop={(event) => {
+                    const sourceKey = draggingKeyRef.current
+                    if (!sourceKey) return
                     event.preventDefault()
-                    const sourcePath =
-                      event.dataTransfer.getData('text/project-path') || draggingPathRef.current
-                    const rect = event.currentTarget.getBoundingClientRect()
-                    const placement: DropPlacement =
-                      event.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
-                    if (sourcePath) {
-                      reorderProject(sourcePath, path, placement)
-                    }
-                    setDraggingPath(null)
-                    draggingPathRef.current = null
-                    setDragOver(null)
+                    if (!workspaceBusy) reorderProject(sourceKey, key, dropPlacement(event))
+                    finishDrag()
                   }}
-                  onDragEnd={() => {
-                    setDraggingPath(null)
-                    draggingPathRef.current = null
-                    setDragOver(null)
-                    requestAnimationFrame(() => {
-                      suppressClickRef.current = false
-                    })
-                  }}
+                  onDragEnd={finishDrag}
                 >
-                  {pinned && <IconBookmark size={13} />}
-                  {appPaths.has(path) && (
+                  {pinned ? (
+                    <IconBookmark size={13} />
+                  ) : remote ? (
+                    ref.transport === 'codexhost' ? (
+                      <IconMonitor size={13} />
+                    ) : (
+                      <IconCloud size={13} />
+                    )
+                  ) : null}
+                  {!remote && appPaths.has(path) && (
                     <span title="项目应用">
                       <IconProjects size={13} />
                     </span>
                   )}
-                  <span className="project-strip-label">
-                    {active && settingsSnapshot ? settingsSnapshot.settings.name : labels.get(path)}
-                  </span>
-                  {pendingMark(path, active)}
-                  <ProjectRunCount count={runningCount} />
+                  <span className="project-strip-label">{label}</span>
+                  {!remote && pendingMark(path, active)}
+                  {!remote && <ProjectRunCount count={runningProjectCounts.get(path) ?? 0} />}
                 </button>
+              )
+              if (!remote) return button
+              return (
+                <div key={key} className="project-strip-remote-item">
+                  {button}
+                  {!pinned && (
+                    <button
+                      type="button"
+                      className="project-strip-remote-close"
+                      aria-label={`移除远程项目 ${label}`}
+                      title="从项目条移除"
+                      disabled={workspaceBusy}
+                      style={draggingKey ? { pointerEvents: 'none' } : undefined}
+                      onClick={() => {
+                        if (suppressClickRef.current) return
+                        void closeProjectView(ref).catch((error) =>
+                          showToast(String(error), 'error'),
+                        )
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
               )
             })}
           </div>

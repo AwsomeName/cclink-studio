@@ -1,0 +1,1043 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Studio 项目条拖拽排序原型</title>
+  <style>
+    :root {
+      --page-bg: #111317;
+      --bar-bg: #1c1f24;
+      --bar-border: #2a2e36;
+      --capsule-bg: #14161a;
+      --divider: rgba(255, 255, 255, 0.14);
+      --tab-hover: rgba(255, 255, 255, 0.06);
+      --tab-active-bg: #33373f;
+      --text-muted: #9aa1ad;
+      --text-hover: #d3d8e0;
+      --text-active: #f3f5f8;
+      --icon-muted: #8b929f;
+      --icon-active: #d7dde7;
+      --accent-blue: #2188ff;
+      --panel-bg: #16191e;
+      --panel-border: #242830;
+      --btn-bg: #20242b;
+      --btn-hover: #292e38;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--page-bg);
+      color: #d6dbe3;
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 40px 20px 48px;
+    }
+
+    .stage {
+      width: 100%;
+      max-width: 1040px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* 实拍还原的 Studio 深色顶栏 */
+    .studio-topbar {
+      display: flex;
+      align-items: center;
+      height: 40px;
+      padding: 0 8px;
+      background: var(--bar-bg);
+      border: 1px solid var(--bar-border);
+      border-radius: 10px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+      min-width: 0;
+    }
+
+    /* 左侧固定空间胶囊（仅展示） */
+    .fixed-spaces {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      height: 28px;
+      padding: 0 3px;
+      background: var(--capsule-bg);
+      border-radius: 8px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 24px;
+      padding: 0;
+      border: none;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--icon-muted);
+      cursor: pointer;
+      transition: background-color 0.12s ease, color 0.12s ease;
+      flex-shrink: 0;
+    }
+
+    .icon-btn:hover {
+      background: var(--tab-hover);
+      color: var(--text-hover);
+    }
+
+    .icon-btn svg {
+      width: 15px;
+      height: 15px;
+      display: block;
+    }
+
+    .bar-divider {
+      width: 1px;
+      height: 14px;
+      background: var(--divider);
+      margin: 0 6px;
+      flex-shrink: 0;
+    }
+
+    /* 可横向滚动的项目条 */
+    .project-strip {
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 0 3px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+    }
+
+    .project-strip::-webkit-scrollbar {
+      height: 4px;
+    }
+
+    .project-strip::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    .project-strip::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.16);
+      border-radius: 999px;
+    }
+
+    /* 单个项目项：高28px、圆角6px、字号12.5px */
+    .project-tab {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      font-weight: 400;
+      line-height: 1;
+      color: var(--text-muted);
+      background: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+      transition: background-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+    }
+
+    .project-tab.has-close {
+      padding: 0 6px 0 9px;
+    }
+
+    .project-tab:hover {
+      background: var(--tab-hover);
+      color: var(--text-hover);
+    }
+
+    .project-tab.is-active {
+      background: var(--tab-active-bg);
+      color: var(--text-active);
+      font-weight: 500;
+    }
+
+    .project-tab.is-dragging {
+      opacity: 0.38;
+    }
+
+    /* 2px 蓝色插入竖线（左右半区悬停指示） */
+    .project-tab.drop-before::before,
+    .project-tab.drop-after::after {
+      content: "";
+      position: absolute;
+      top: 3px;
+      bottom: 3px;
+      width: 2px;
+      border-radius: 1px;
+      background: var(--accent-blue);
+      box-shadow: 0 0 6px rgba(33, 136, 255, 0.55);
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    .project-tab.drop-before::before {
+      left: -2px;
+    }
+
+    .project-tab.drop-after::after {
+      right: -2px;
+    }
+
+    /* 蓝色活动下划线 */
+    .active-underline {
+      position: absolute;
+      left: 7px;
+      right: 7px;
+      bottom: 0;
+      height: 2px;
+      border-radius: 2px 2px 0 0;
+      background: var(--accent-blue);
+      pointer-events: none;
+    }
+
+    .tab-icon {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+      color: var(--icon-muted);
+    }
+
+    .project-tab.is-active .tab-icon {
+      color: var(--icon-active);
+    }
+
+    .tab-label {
+      letter-spacing: 0.01em;
+    }
+
+    .tab-close {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      padding: 0;
+      margin-left: 1px;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: #7d8594;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background-color 0.12s ease, color 0.12s ease;
+    }
+
+    .tab-close:hover {
+      background: rgba(255, 255, 255, 0.12);
+      color: #f3f5f8;
+    }
+
+    .tab-close svg {
+      width: 10px;
+      height: 10px;
+      display: block;
+    }
+
+    .strip-empty {
+      font-size: 12px;
+      color: #6b7280;
+      padding: 0 8px;
+      white-space: nowrap;
+    }
+
+    /* 右侧快捷按钮（仅展示） */
+    .bar-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      margin-left: 4px;
+      padding-left: 4px;
+      flex-shrink: 0;
+    }
+
+    /* 下方精炼控制与试用引导 */
+    .controls-panel {
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .toolbar-left {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .segmented {
+      display: inline-flex;
+      padding: 2px;
+      background: #101216;
+      border: 1px solid #242830;
+      border-radius: 7px;
+      gap: 2px;
+    }
+
+    .seg-btn {
+      height: 26px;
+      padding: 0 10px;
+      border: none;
+      border-radius: 5px;
+      background: transparent;
+      color: #8f97a5;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background-color 0.12s ease, color 0.12s ease;
+    }
+
+    .seg-btn:hover {
+      color: #d5dae3;
+    }
+
+    .seg-btn.is-selected {
+      background: #2b303a;
+      color: #f3f5f8;
+      font-weight: 500;
+    }
+
+    .reset-btn {
+      height: 28px;
+      padding: 0 11px;
+      border: 1px solid #2c313b;
+      border-radius: 6px;
+      background: var(--btn-bg);
+      color: #cfd5df;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background-color 0.12s ease, border-color 0.12s ease;
+    }
+
+    .reset-btn:hover {
+      background: var(--btn-hover);
+      border-color: #3a414f;
+      color: #ffffff;
+    }
+
+    .status-note {
+      font-size: 12px;
+      color: #7f8796;
+      min-height: 18px;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .status-note.is-highlight {
+      color: #7ab7ff;
+    }
+
+    .guide-list {
+      margin: 0;
+      padding: 8px 0 0 16px;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12px;
+      line-height: 1.55;
+      color: #8f97a5;
+    }
+
+    .guide-list strong {
+      color: #cfd6e0;
+      font-weight: 500;
+    }
+
+    .guide-list code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11.5px;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.06);
+      color: #d7dde7;
+    }
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <!-- 顶栏项目条 -->
+    <header class="studio-topbar" aria-label="Studio 顶栏项目条原型">
+      <div class="fixed-spaces" aria-label="固定空间（仅展示）">
+        <button type="button" class="icon-btn" draggable="false" title="主页（仅展示，不参与排序）" data-demo-label="固定空间「主页」仅作展示，不参与排序">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2.5 7.2 8 2.6l5.5 4.6"/>
+            <path d="M4 6.2v6.6a.7.7 0 0 0 .7.7h6.6a.7.7 0 0 0 .7-.7V6.2"/>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" draggable="false" title="工作空间（仅展示，不参与排序）" data-demo-label="固定空间「空间」仅作展示，不参与排序">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 13.5h10"/>
+            <path d="M4.5 13.5V3.5a.8.8 0 0 1 .8-.8h5.4a.8.8 0 0 1 .8.8v10"/>
+            <path d="M7 5.5h.01M9 5.5h.01M7 8h.01M9 8h.01"/>
+            <path d="M7.2 13.5v-2.6h1.6v2.6"/>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" draggable="false" title="全部项目（仅展示，不参与排序）" data-demo-label="固定空间「总览」仅作展示，不参与排序">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2.6" y="2.6" width="4.4" height="4.4" rx="1"/>
+            <rect x="9" y="2.6" width="4.4" height="4.4" rx="1"/>
+            <rect x="2.6" y="9" width="4.4" height="4.4" rx="1"/>
+            <rect x="9" y="9" width="4.4" height="4.4" rx="1"/>
+          </svg>
+        </button>
+      </div>
+
+      <span class="bar-divider" aria-hidden="true"></span>
+
+      <nav id="projectStrip" class="project-strip" aria-label="项目列表"></nav>
+
+      <div class="bar-actions" aria-label="快捷操作（仅展示）">
+        <button type="button" class="icon-btn" draggable="false" title="新建项目（仅展示）" data-demo-label="「+」新建按钮仅作展示">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+            <path d="M8 3.2v9.6M3.2 8h9.6"/>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" draggable="false" title="历史记录（仅展示）" data-demo-label="历史下拉按钮仅作展示">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4.2 6.2 8 10l3.8-3.8"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 精炼控制区与试用引导 -->
+    <section class="controls-panel" aria-label="原型控制与试用引导">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <div class="segmented" role="tablist" aria-label="示例模式切换">
+            <button type="button" class="seg-btn" id="btnModeDefault" role="tab" aria-selected="true">默认示例</button>
+            <button type="button" class="seg-btn" id="btnModePinned" role="tab" aria-selected="false">固定分组示例</button>
+          </div>
+          <button type="button" class="reset-btn" id="btnReset">复位示例</button>
+        </div>
+        <span class="status-note" id="statusNote">离线交互模拟 · 排序自动保存至本地</span>
+      </div>
+
+      <ul class="guide-list">
+        <li>把 studio-demo 拖到「产品设计」和「调研笔记」之间，蓝线标记落点。按 Esc 取消，刷新可检查顺序。</li>
+        <li>单击项目切换，点 × 关闭未固定的远程项目。</li>
+        <li>切换到固定分组示例，带书签的项目只能在组内移动。</li>
+        <li>左侧固定空间、加号和历史按钮仅作展示。</li>
+      </ul>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const STORAGE_PREFIX = 'studio_strip_proto_v1_';
+      const MODE_STORAGE_KEY = STORAGE_PREFIX + 'mode';
+
+      const SCENARIOS = {
+        default: {
+          initialActiveId: 'remote-studio-demo',
+          items: [
+            { id: 'local-design', name: '产品设计', kind: 'local', group: 'normal', closable: false },
+            { id: 'local-research', name: '调研笔记', kind: 'local', group: 'normal', closable: false },
+            { id: 'local-workbench', name: '工作台', kind: 'local', group: 'normal', closable: false },
+            { id: 'remote-demo-cloud', name: 'demo-cloud', kind: 'monitor', group: 'normal', closable: true },
+            { id: 'remote-studio-demo', name: 'studio-demo', kind: 'monitor', group: 'normal', closable: true },
+            { id: 'remote-app-demo', name: 'app-demo', kind: 'cloud', group: 'normal', closable: true }
+          ]
+        },
+        pinned: {
+          initialActiveId: 'norm-remote-studio-demo',
+          items: [
+            { id: 'pin-local-design', name: '产品设计', kind: 'local', group: 'pinned', pinned: true, closable: false },
+            { id: 'pin-remote-demo-cloud', name: 'demo-cloud', kind: 'monitor', group: 'pinned', pinned: true, closable: false },
+            { id: 'pin-remote-cloud-docs', name: 'cloud-docs', kind: 'cloud', group: 'pinned', pinned: true, closable: false },
+            { id: 'norm-local-research', name: '调研笔记', kind: 'local', group: 'normal', closable: false },
+            { id: 'norm-local-workbench', name: '工作台', kind: 'local', group: 'normal', closable: false },
+            { id: 'norm-remote-studio-demo', name: 'studio-demo', kind: 'monitor', group: 'normal', closable: true },
+            { id: 'norm-remote-app-demo', name: 'app-demo', kind: 'cloud', group: 'normal', closable: true }
+          ]
+        }
+      };
+
+      const ICONS = {
+        monitor:
+          '<svg class="tab-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<rect x="2" y="2.6" width="12" height="8.2" rx="1.4"/>' +
+          '<path d="M8 10.8v2.5M5.6 13.3h4.8"/>' +
+          '</svg>',
+        cloud:
+          '<svg class="tab-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M4.6 12.2h7a2.6 2.6 0 0 0 .4-5.16A3.9 3.9 0 0 0 4.55 6.2a2.5 2.5 0 0 0 .05 6Z"/>' +
+          '</svg>',
+        bookmark:
+          '<svg class="tab-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M4.8 2.6h6.4a.8.8 0 0 1 .8.8v10L8 10.7l-4 2.7v-10a.8.8 0 0 1 .8-.8Z"/>' +
+          '</svg>',
+        close:
+          '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">' +
+          '<path d="M3 3l6 6M9 3 3 9"/>' +
+          '</svg>'
+      };
+
+      const stripEl = document.getElementById('projectStrip');
+      const btnModeDefault = document.getElementById('btnModeDefault');
+      const btnModePinned = document.getElementById('btnModePinned');
+      const btnReset = document.getElementById('btnReset');
+      const statusNoteEl = document.getElementById('statusNote');
+
+      let currentMode = loadMode();
+      let state = loadScenarioState(currentMode);
+
+      // 拖拽运行时状态
+      let dragState = {
+        draggingId: null,
+        draggingGroup: null,
+        targetId: null,
+        position: null // 'before' | 'after'
+      };
+      let pointerDownOnClose = false;
+      let suppressClick = false;
+      let suppressClickTimer = null;
+      let statusTimer = null;
+
+      function storageGet(key) {
+        try {
+          return window.localStorage.getItem(key);
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function storageSet(key, val) {
+        try {
+          window.localStorage.setItem(key, val);
+        } catch (_) {
+          // 忽略受限环境写入错误
+        }
+      }
+
+      function storageRemove(key) {
+        try {
+          window.localStorage.removeItem(key);
+        } catch (_) {
+          // 忽略受限环境删除错误
+        }
+      }
+
+      function loadMode() {
+        const saved = storageGet(MODE_STORAGE_KEY);
+        return saved === 'pinned' ? 'pinned' : 'default';
+      }
+
+      function getCatalogMap(mode) {
+        const map = new Map();
+        SCENARIOS[mode].items.forEach(function (item) {
+          map.set(item.id, item);
+        });
+        return map;
+      }
+
+      function buildDefaultState(mode) {
+        const cfg = SCENARIOS[mode];
+        return {
+          order: cfg.items.map(function (item) { return item.id; }),
+          closedIds: [],
+          activeId: cfg.initialActiveId
+        };
+      }
+
+      function normalizeState(mode, raw) {
+        const cfg = SCENARIOS[mode];
+        const catalog = getCatalogMap(mode);
+        const closedSet = new Set(
+          Array.isArray(raw && raw.closedIds)
+            ? raw.closedIds.filter(function (id) {
+                const item = catalog.get(id);
+                return item && item.closable && !item.pinned;
+              })
+            : []
+        );
+
+        const seen = new Set();
+        const pinnedIds = [];
+        const normalIds = [];
+
+        function pushId(id) {
+          if (seen.has(id) || !catalog.has(id)) return;
+          seen.add(id);
+          const item = catalog.get(id);
+          if (item.group === 'pinned') {
+            pinnedIds.push(id);
+          } else {
+            normalIds.push(id);
+          }
+        }
+
+        if (Array.isArray(raw && raw.order)) {
+          raw.order.forEach(pushId);
+        }
+        cfg.items.forEach(function (item) {
+          pushId(item.id);
+        });
+
+        const order = pinnedIds.concat(normalIds);
+        const visibleIds = order.filter(function (id) { return !closedSet.has(id); });
+
+        let activeId = raw && typeof raw.activeId === 'string' ? raw.activeId : cfg.initialActiveId;
+        if (!visibleIds.includes(activeId)) {
+          activeId = visibleIds.includes(cfg.initialActiveId)
+            ? cfg.initialActiveId
+            : (visibleIds[0] || null);
+        }
+
+        return {
+          order: order,
+          closedIds: Array.from(closedSet),
+          activeId: activeId
+        };
+      }
+
+      function loadScenarioState(mode) {
+        const rawText = storageGet(STORAGE_PREFIX + mode);
+        if (!rawText) {
+          return buildDefaultState(mode);
+        }
+        try {
+          return normalizeState(mode, JSON.parse(rawText));
+        } catch (_) {
+          return buildDefaultState(mode);
+        }
+      }
+
+      function saveScenarioState() {
+        storageSet(STORAGE_PREFIX + currentMode, JSON.stringify(state));
+      }
+
+      function getVisibleItems() {
+        const catalog = getCatalogMap(currentMode);
+        const closedSet = new Set(state.closedIds);
+        return state.order
+          .filter(function (id) { return !closedSet.has(id) && catalog.has(id); })
+          .map(function (id) { return catalog.get(id); });
+      }
+
+      function showStatus(text, highlight) {
+        if (statusTimer) {
+          clearTimeout(statusTimer);
+          statusTimer = null;
+        }
+        statusNoteEl.textContent = text;
+        statusNoteEl.classList.toggle('is-highlight', Boolean(highlight));
+        if (highlight) {
+          statusTimer = setTimeout(function () {
+            statusNoteEl.textContent = '离线交互模拟 · 排序自动保存至本地';
+            statusNoteEl.classList.remove('is-highlight');
+          }, 2200);
+        }
+      }
+
+      function clearDropIndicators() {
+        dragState.targetId = null;
+        dragState.position = null;
+        const tabs = stripEl.querySelectorAll('.project-tab.drop-before, .project-tab.drop-after');
+        tabs.forEach(function (el) {
+          el.classList.remove('drop-before', 'drop-after');
+        });
+      }
+
+      function setDropIndicator(targetId, position) {
+        if (dragState.targetId === targetId && dragState.position === position) {
+          return;
+        }
+        clearDropIndicators();
+        dragState.targetId = targetId;
+        dragState.position = position;
+        const targetEl = stripEl.querySelector('.project-tab[data-id="' + CSS.escape(targetId) + '"]');
+        if (targetEl) {
+          targetEl.classList.add(position === 'before' ? 'drop-before' : 'drop-after');
+        }
+      }
+
+      function scheduleClearSuppressClick() {
+        if (suppressClickTimer) {
+          clearTimeout(suppressClickTimer);
+        }
+        suppressClickTimer = setTimeout(function () {
+          suppressClick = false;
+          suppressClickTimer = null;
+        }, 60);
+      }
+
+      function resetDragState() {
+        const draggingEl = stripEl.querySelector('.project-tab.is-dragging');
+        if (draggingEl) {
+          draggingEl.classList.remove('is-dragging');
+        }
+        clearDropIndicators();
+        dragState.draggingId = null;
+        dragState.draggingGroup = null;
+        pointerDownOnClose = false;
+      }
+
+      function reorderItem(draggingId, targetId, position) {
+        if (!draggingId || !targetId || draggingId === targetId) return false;
+        const catalog = getCatalogMap(currentMode);
+        const dragItem = catalog.get(draggingId);
+        const targetItem = catalog.get(targetId);
+        if (!dragItem || !targetItem || dragItem.group !== targetItem.group) {
+          return false;
+        }
+
+        const prevOrder = state.order.slice();
+        const withoutDragged = state.order.filter(function (id) { return id !== draggingId; });
+        const targetIndex = withoutDragged.indexOf(targetId);
+        if (targetIndex === -1) return false;
+
+        const insertIndex = position === 'before' ? targetIndex : targetIndex + 1;
+        withoutDragged.splice(insertIndex, 0, draggingId);
+
+        const changed = withoutDragged.some(function (id, idx) {
+          return id !== prevOrder[idx];
+        });
+        if (!changed) return false;
+
+        state.order = withoutDragged;
+        saveScenarioState();
+        return true;
+      }
+
+      function closeProject(id) {
+        const visible = getVisibleItems();
+        const closeIndex = visible.findIndex(function (item) { return item.id === id; });
+        if (closeIndex === -1) return;
+        if (!visible[closeIndex].closable || visible[closeIndex].pinned) return;
+
+        if (!state.closedIds.includes(id)) {
+          state.closedIds.push(id);
+        }
+
+        if (state.activeId === id) {
+          // 选中项关闭优先选右邻，末项选左邻
+          if (closeIndex + 1 < visible.length) {
+            state.activeId = visible[closeIndex + 1].id;
+          } else if (closeIndex - 1 >= 0) {
+            state.activeId = visible[closeIndex - 1].id;
+          } else {
+            state.activeId = null;
+          }
+        }
+
+        saveScenarioState();
+        render();
+        showStatus('已关闭 ' + visible[closeIndex].name, true);
+      }
+
+      function selectProject(id) {
+        if (state.activeId === id) return;
+        state.activeId = id;
+        saveScenarioState();
+        render();
+      }
+
+      function render() {
+        btnModeDefault.classList.toggle('is-selected', currentMode === 'default');
+        btnModeDefault.setAttribute('aria-selected', String(currentMode === 'default'));
+        btnModePinned.classList.toggle('is-selected', currentMode === 'pinned');
+        btnModePinned.setAttribute('aria-selected', String(currentMode === 'pinned'));
+
+        const visible = getVisibleItems();
+        stripEl.innerHTML = '';
+
+        if (visible.length === 0) {
+          const empty = document.createElement('span');
+          empty.className = 'strip-empty';
+          empty.textContent = '暂无打开的项目，可点击「复位示例」恢复';
+          stripEl.appendChild(empty);
+          return;
+        }
+
+        visible.forEach(function (item) {
+          const canClose = Boolean(item.closable && !item.pinned);
+          const tab = document.createElement('div');
+          tab.className = 'project-tab';
+          if (canClose) tab.classList.add('has-close');
+          if (item.id === state.activeId) tab.classList.add('is-active');
+          tab.setAttribute('role', 'tab');
+          tab.setAttribute('aria-selected', String(item.id === state.activeId));
+          tab.setAttribute('draggable', 'true');
+          tab.dataset.id = item.id;
+          tab.dataset.group = item.group;
+          tab.title = item.pinned ? item.name + '（固定组内可排序）' : item.name;
+
+          let html = '';
+          if (item.pinned) {
+            html += ICONS.bookmark;
+          } else if (item.kind === 'monitor') {
+            html += ICONS.monitor;
+          } else if (item.kind === 'cloud') {
+            html += ICONS.cloud;
+          }
+          html += '<span class="tab-label">' + item.name + '</span>';
+          tab.innerHTML = html;
+
+          if (canClose) {
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'tab-close';
+            closeBtn.setAttribute('draggable', 'false');
+            closeBtn.setAttribute('aria-label', '关闭 ' + item.name);
+            closeBtn.title = '关闭 ' + item.name;
+            closeBtn.innerHTML = ICONS.close;
+
+            closeBtn.addEventListener('pointerdown', function () {
+              pointerDownOnClose = true;
+            });
+            closeBtn.addEventListener('mousedown', function () {
+              pointerDownOnClose = true;
+            });
+            closeBtn.addEventListener('click', function (e) {
+              e.stopPropagation();
+              if (suppressClick || dragState.draggingId) return;
+              closeProject(item.id);
+            });
+            tab.appendChild(closeBtn);
+          }
+
+          if (item.id === state.activeId) {
+            const underline = document.createElement('span');
+            underline.className = 'active-underline';
+            underline.setAttribute('aria-hidden', 'true');
+            tab.appendChild(underline);
+          }
+
+          tab.addEventListener('click', function () {
+            if (suppressClick || dragState.draggingId) return;
+            selectProject(item.id);
+          });
+
+          tab.addEventListener('dragstart', function (e) {
+            if (pointerDownOnClose) {
+              pointerDownOnClose = false;
+              e.preventDefault();
+              return;
+            }
+            if (suppressClickTimer) {
+              clearTimeout(suppressClickTimer);
+              suppressClickTimer = null;
+            }
+            suppressClick = true;
+            dragState.draggingId = item.id;
+            dragState.draggingGroup = item.group;
+            if (e.dataTransfer) {
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('text/plain', item.id);
+            }
+            requestAnimationFrame(function () {
+              if (dragState.draggingId === item.id) {
+                tab.classList.add('is-dragging');
+              }
+            });
+          });
+
+          tab.addEventListener('dragend', function () {
+            resetDragState();
+            scheduleClearSuppressClick();
+          });
+
+          stripEl.appendChild(tab);
+        });
+      }
+
+      // 统一容器级原生 HTML5 拖拽计算，消除项目 2px 间距抖动并严格限制同组排序
+      stripEl.addEventListener('dragover', function (e) {
+        if (!dragState.draggingId) return;
+
+        const tabEl = e.target.closest('.project-tab');
+        if (tabEl) {
+          const targetId = tabEl.dataset.id;
+          const targetGroup = tabEl.dataset.group;
+
+          if (targetGroup !== dragState.draggingGroup) {
+            clearDropIndicators();
+            return;
+          }
+
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+
+          if (targetId === dragState.draggingId) {
+            clearDropIndicators();
+            return;
+          }
+
+          const rect = tabEl.getBoundingClientRect();
+          const position = e.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
+          setDropIndicator(targetId, position);
+          return;
+        }
+
+        // 指针位于同组项目间的 2px 缝隙或同组边缘时，平滑吸附至最近同组项
+        const groupTabs = Array.from(
+          stripEl.querySelectorAll('.project-tab[data-group="' + dragState.draggingGroup + '"]')
+        );
+        if (groupTabs.length === 0) {
+          clearDropIndicators();
+          return;
+        }
+
+        const firstRect = groupTabs[0].getBoundingClientRect();
+        const lastRect = groupTabs[groupTabs.length - 1].getBoundingClientRect();
+        const rightAllowance = dragState.draggingGroup === 'normal' ? 40 : 4;
+
+        if (e.clientX < firstRect.left - 8 || e.clientX > lastRect.right + rightAllowance) {
+          clearDropIndicators();
+          return;
+        }
+
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+
+        let nearest = null;
+        let minDist = Infinity;
+        groupTabs.forEach(function (el) {
+          const r = el.getBoundingClientRect();
+          const center = r.left + r.width / 2;
+          const dist = Math.abs(e.clientX - center);
+          if (dist < minDist) {
+            minDist = dist;
+            nearest = { el: el, rect: r };
+          }
+        });
+
+        if (!nearest || nearest.el.dataset.id === dragState.draggingId) {
+          clearDropIndicators();
+          return;
+        }
+
+        const pos = e.clientX < nearest.rect.left + nearest.rect.width / 2 ? 'before' : 'after';
+        setDropIndicator(nearest.el.dataset.id, pos);
+      });
+
+      stripEl.addEventListener('dragleave', function (e) {
+        if (!dragState.draggingId) return;
+        if (!stripEl.contains(e.relatedTarget)) {
+          clearDropIndicators();
+        }
+      });
+
+      stripEl.addEventListener('drop', function (e) {
+        if (!dragState.draggingId) return;
+        const draggingId = dragState.draggingId;
+        const targetId = dragState.targetId;
+        const position = dragState.position;
+
+        if (!targetId || !position) {
+          resetDragState();
+          scheduleClearSuppressClick();
+          return;
+        }
+
+        e.preventDefault();
+        const changed = reorderItem(draggingId, targetId, position);
+        resetDragState();
+        scheduleClearSuppressClick();
+        if (changed) {
+          render();
+          showStatus('排序已更新并保存（刷新保留）', true);
+        }
+      });
+
+      window.addEventListener('pointerup', function () {
+        pointerDownOnClose = false;
+      });
+
+      // 窄屏时支持滚轮横向滚动项目条
+      stripEl.addEventListener('wheel', function (e) {
+        if (stripEl.scrollWidth <= stripEl.clientWidth) return;
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          stripEl.scrollLeft += e.deltaY;
+          e.preventDefault();
+        }
+      }, { passive: false });
+
+      // 模式切换
+      function switchMode(mode) {
+        if (currentMode === mode) return;
+        currentMode = mode;
+        storageSet(MODE_STORAGE_KEY, currentMode);
+        state = loadScenarioState(currentMode);
+        resetDragState();
+        render();
+        showStatus(
+          currentMode === 'pinned'
+            ? '已切换至固定分组示例（固定项与普通项各自组内排序）'
+            : '已切换至默认示例（本地与远程项目自由混排）',
+          true
+        );
+      }
+
+      btnModeDefault.addEventListener('click', function () {
+        switchMode('default');
+      });
+
+      btnModePinned.addEventListener('click', function () {
+        switchMode('pinned');
+      });
+
+      // 复位当前示例
+      btnReset.addEventListener('click', function () {
+        storageRemove(STORAGE_PREFIX + currentMode);
+        state = buildDefaultState(currentMode);
+        resetDragState();
+        render();
+        showStatus('已复位当前示例排序与初始选中状态', true);
+      });
+
+      // 仅展示控件提示
+      document.querySelectorAll('[data-demo-label]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          showStatus(btn.getAttribute('data-demo-label'), true);
+        });
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>
