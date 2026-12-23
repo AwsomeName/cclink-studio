@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { promisify } from 'node:util'
+import { monitor, observeCi } from './verification-job.mjs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { delivery, mainCiRuns, taskSummary } from './delivery.mjs'
@@ -284,6 +286,7 @@ test('preflight shows committed, excluded, checking and failed work without stag
   assert.deepEqual(status.commits, [
     {
       sha,
+      batch: sha,
       message: 'ready',
       registered: true,
       mac: 'failure',
@@ -714,4 +717,203 @@ test('superseding a release after a green UI group reports only actual earlier f
     assert.deepEqual(result.failures, fail ? ['verify'] : [])
     assert.deepEqual(states, ['pending', 'error'])
   }
+})
+
+test('independent delivery processes batch one push and hand off one verification without waiting for it', async (t) => {
+  const { source, origin, repo, git, common, remote, write, base } = fixture(t)
+  const names = ['a.txt', 'b.txt', 'c.txt']
+  names.forEach((name) => write(name))
+  writeFileSync(join(origin, 'hooks', 'post-receive'), '#!/bin/sh\necho push >> pushes\n', {
+    mode: 0o755,
+  })
+  const moduleUrl = new URL('./delivery.mjs', import.meta.url).href
+  const run = async (file) => {
+    const script = `
+      import { delivery } from ${JSON.stringify(moduleUrl)}
+      import { appendFileSync, writeFileSync, existsSync } from 'node:fs'
+      import { setTimeout as delay } from 'node:timers/promises'
+      const file = process.argv[1]
+      const repo = delivery(process.cwd(), {
+        trusted: url => url === process.argv[2],
+        check: async () => {
+          writeFileSync('.git/' + file, '')
+          for(let i = 0; i < 500; i++){
+            if (['a.txt','b.txt','c.txt'].every(name => existsSync('.git/' + name))) return
+            await delay(20)
+          }
+          throw Error('missing concurrent task')
+        },
+        batchMs: 100,
+        schedule: (sha, path) => {
+          appendFileSync('.git/dispatched', sha+'\\n')
+          writeFileSync(path, JSON.stringify({sha, state:'running',pid:process.ppid}))
+        }
+      })
+      console.log('member', await repo.submit(file, [file]))
+    `
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ['--input-type=module', '-e', script, file, origin],
+      { cwd: source },
+    )
+    return stdout.match(/member ([0-9a-f]{40})/)[1]
+  }
+  const tips = await Promise.all(names.map(run))
+  const tip = remote()
+  assert.equal(git('rev-list', '--count', base + '..' + tip), '3')
+  assert.equal(readFileSync(join(origin, 'pushes'), 'utf8'), 'push\n')
+  assert.equal(readFileSync(join(common, 'dispatched'), 'utf8'), tip + '\n')
+  for (const [i, member] of tips.entries()) {
+    assert.equal(git('show', '--format=', '--name-only', member), names[i])
+    assert.equal(repo.progress(member).sha, tip)
+    assert.equal(repo.progress(member).verification.state, 'running')
+  }
+  assert.equal(repo.status().localOnly.length, 0)
+  assert.equal(repo.status().commits.filter((entry) => entry.batch === tip).length, 3)
+})
+
+test('background failure or interruption remains visible and resumes without committing or duplicating active checks', async (t) => {
+  const { source, origin, git, write, remote } = fixture(t)
+  let calls = 0
+  let record
+  const repo = delivery(source, {
+    trusted: (url) => url === origin,
+    schedule: (sha, path) => {
+      record = path
+      if (++calls === 1) throw Error('startup failed')
+      saveRecord(path, { sha, state: 'running', pid: process.pid })
+    },
+  })
+  write('a')
+  await assert.rejects(repo.submit('task', ['a']), /startup failed/)
+  const tip = remote()
+  assert.equal(git('rev-parse', 'HEAD'), tip)
+  assert.equal(await repo.resume(), tip)
+  assert.equal(await repo.resume(), tip)
+  assert.equal(calls, 2)
+  saveRecord(record, { sha: tip, state: 'running', pid: -1 })
+  assert.equal(repo.status().verification.state, 'interrupted')
+  await repo.resume()
+  assert.equal(calls, 3)
+  assert.equal(git('rev-parse', 'HEAD'), tip)
+  await monitor(tip, record, repo, {
+    mac: async () => {
+      throw Error('broken')
+    },
+    ci: async () => 'success',
+  })
+  assert.equal(repo.progress(tip).verification.state, 'failure')
+  assert.equal(repo.progress(tip).verification.mac, 'failure')
+  await monitor(tip, record, repo, { mac: async () => 'superseded', ci: async () => 'success' })
+  assert.equal(repo.progress(tip).verification.state, 'superseded')
+  assert.equal(repo.status().mac.state, 'superseded')
+  await monitor(tip, record, repo, { mac: async () => {}, ci: async () => 'failure' })
+  assert.equal(repo.progress(tip).verification.state, 'failure')
+})
+
+test('observer retries discovery, follows only the exact batch run and never promotes missing CI', async () => {
+  const seen = []
+  let count = 0
+  const repo = { noteCi: (run) => seen.push(run.status) }
+  const sleep = async () => {}
+  const runs = () => {
+    count++
+    if (count === 1) throw Error('offline')
+    if (count === 2) return [{ headSha: 'other', status: 'completed', conclusion: 'success' }]
+    return [{ headSha: 'tip', status: count === 3 ? 'queued' : 'completed', conclusion: 'success' }]
+  }
+  assert.equal(await observeCi('tip', repo, { runs, sleep }), 'success')
+  assert.deepEqual(seen, ['queued', 'completed'])
+  assert.equal(await observeCi('tip', repo, { runs: () => [], sleep }), 'unknown')
+})
+
+test('an admitted headless check frees the desktop for focused smoke but excludes a second suite', async (t) => {
+  const common = queueFixture(t)
+  const events = []
+  let later
+  await scheduledVerification(common, 'first', {
+    report: false,
+    passed: () => false,
+    superseded: () => false,
+    interval: 5,
+    execute: async (run) => {
+      await run('verify', async () => {
+        assert.equal(existsSync(macLock(common)), false)
+        assert.equal(macQueue(common)[0].headless, 'verify')
+        later = withMacQueue(
+          common,
+          { kind: 'verify' },
+          (slot) => slot('prepare', () => events.push('later')),
+          { interval: 5 },
+        )
+        await withMacQueue(
+          common,
+          { kind: 'repair' },
+          (slot) =>
+            slot('focused', () => {
+              assert.equal(readRecord(macLock(common)).step, 'focused')
+              events.push('focused')
+            }),
+          { interval: 5 },
+        )
+        events.push('verified')
+      })
+      await run('local', () => {
+        assert.equal(readRecord(macLock(common)).step, 'local')
+        events.push('local')
+      })
+    },
+  })
+  await later
+  assert.deepEqual(events, ['focused', 'verified', 'local', 'later'])
+  assert.deepEqual(macQueue(common), [])
+  await assert.rejects(
+    withMacQueue(common, { kind: 'verify' }, (slot) =>
+      slot('verify', () => {}, { desktop: false }),
+    ),
+    /未经调度/,
+  )
+})
+
+test('detached observer confirms handoff and persists failed preflight and CI after the caller exits', async (t) => {
+  const { repo, source, common, git, write } = fixture(t)
+  write('ready')
+  const sha = await repo.submit('task', ['ready'])
+  // All Git operations after this point are local reads. The only gh on
+  // this child PATH is the fixture and it never authorizes a Mac run.
+  git('remote', 'set-url', 'origin', 'https://github.com/AwsomeName/cclink-studio.git')
+  const bin = join(common, 'bin')
+  mkdirSync(bin)
+  const jobs = join(common, 'studio-delivery', 'jobs')
+  mkdirSync(jobs)
+  const path = join(jobs, sha + '.json')
+  writeFileSync(
+    join(bin, 'gh'),
+    `#!/bin/sh
+if [ "$1" = run ]; then
+  echo '[{"headSha":"${sha}","status":"completed","conclusion":"failure","url":"test-ci"}]'
+elif [ "$2" = user ]; then
+  echo not-an-owner
+else
+  echo '[]'
+fi
+`,
+    { mode: 0o755 },
+  )
+  const moduleUrl = new URL('./verification-job.mjs', import.meta.url).href
+  const code = `import {schedule} from ${JSON.stringify(moduleUrl)}
+    await schedule(process.argv[1],process.argv[2])`
+  await promisify(execFile)(process.execPath, ['--input-type=module', '-e', code, sha, path], {
+    cwd: source,
+    env: { PATH: bin + ':' + process.env.PATH, HOME: source, GIT_CONFIG_NOSYSTEM: '1' },
+  })
+  for (let n = 0; n < 200 && readRecord(path)?.state === 'running'; n++)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  const job = readRecord(path)
+  assert.equal(job.sha, sha)
+  assert.equal(job.state, 'failure')
+  assert.equal(job.mac, 'failure')
+  assert.match(job.macError, /仅仓库所有者|Apple Silicon/)
+  assert.equal(job.ci, 'failure')
+  assert.equal(repo.progress(sha).ci.url, 'test-ci')
 })

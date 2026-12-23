@@ -1,25 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { delivery, printDeliveryStatus, mainCiRuns } from './delivery.mjs'
-import { verifyMac } from './verify-mac.mjs'
-
-async function reportCi(sha, repo) {
-  for (let i = 0; i < 6; i++) {
-    const runs = mainCiRuns(sha)
-    const run = runs.find((item) => item.headSha === sha)
-    if (run) {
-      repo.noteCi(run)
-      console.log('Ubuntu CI', sha, run.url, run.status, run.conclusion)
-      if (run.status === 'completed' && run.conclusion !== 'success')
-        throw Error('Ubuntu CI 未通过 ' + run.url)
-      return
-    }
-    await delay(3000)
-  }
-  throw Error('未查到对应 main CI，请核对 ' + sha)
-}
+import { delivery, printDeliveryStatus } from './delivery.mjs'
+import { schedule } from './verification-job.mjs'
 
 async function main([action, ...args]) {
-  const repo = delivery()
+  const repo = delivery(process.cwd(), { schedule, batchMs: 10000 })
   if (action === '--status' && (!args.length || (args.length === 1 && args[0] === '--refresh')))
     return printDeliveryStatus(repo.status({ refreshCi: args.length === 1 }))
   if (action === '--isolate' && args.length === 1) return console.log(repo.isolate(args[0]))
@@ -38,17 +22,27 @@ async function main([action, ...args]) {
       '用法 pnpm deliver -- [--repair] -m "说明" -- 文件… 或 --plan -- 文件… / --status [--refresh] / --resume / --isolate 名称',
     )
   console.log('已同步 main', sha)
-  const [ci, mac] = await Promise.allSettled([
-    reportCi(sha, repo),
-    verifyMac(sha, true, { queued: true }),
-  ])
-  if (mac.status === 'rejected') throw mac.reason
-  if (mac.value === 'superseded') {
-    repo.noteSuperseded(sha)
-    return console.log('Mac 检查已由更新的 main 提交接替，本次未登记通过', sha)
+  let result = repo.progress(sha)
+  for (let i = 0; i < 20 && !result.ci && result.verification?.state === 'running'; i++) {
+    await delay(1000)
+    result = repo.progress(sha)
   }
-  if (ci.status === 'rejected') throw ci.reason
-  await reportCi(sha, repo)
+  console.log(
+    '推送批次',
+    result.sha,
+    'Ubuntu CI',
+    result.ci ?? '待获取',
+    '后台验证',
+    result.verification,
+  )
+  if (
+    !result.verification ||
+    ['failure', 'interrupted'].includes(result.verification.state) ||
+    result.verification.mac === 'failure' ||
+    result.verification.ci === 'failure'
+  )
+    throw Error('本批次验证异常，先查 --status --refresh，禁止重复提交')
+  console.log('用 pnpm deliver -- --status --refresh 查看进度，未完成的检查不算通过')
 }
 const args = process.argv.slice(2)
 main(args[0] === '--' ? args.slice(1) : args).catch((error) => {
