@@ -17,6 +17,7 @@ import {
   browserIpc,
   browserIpcEvents,
   browserTaskIpc,
+  parseBrowserAccountWait,
 } from '../../shared/ipc/browser'
 import { defineIpcInvoke, defineNoArgsIpc } from '../../shared/ipc/contract'
 import { dataSourceIpcContracts } from '../../shared/ipc/data-source-contract'
@@ -626,7 +627,7 @@ describe('IPC invoke contracts', () => {
     expect(Object.keys(browserIpcContracts)).toEqual(Object.keys(browserIpc))
     expect(Object.keys(browserTaskIpcContracts)).toEqual(Object.keys(browserTaskIpc))
     expect(Object.keys(browserDownloadIpcContracts)).toEqual(Object.keys(browserDownloadIpc))
-    expect(Object.keys(browserIpcEvents)).toHaveLength(16)
+    expect(Object.keys(browserIpcEvents)).toHaveLength(17)
 
     expect(browserIpcContracts.createView.parseArgs(['tab-1'])).toEqual([
       'tab-1',
@@ -666,6 +667,27 @@ describe('IPC invoke contracts', () => {
       ).toThrow()
     }
     expect(() => browserDownloadIpcContracts.get.parseArgs(['id', 'extra'])).toThrow()
+  })
+
+  it('validates the project, conversation and run for browser account waits', () => {
+    const event = {
+      workspaceKey: '/project',
+      conversationId: 'conversation-1',
+      agentRunId: 'run-1',
+      waiting: true,
+    }
+    for (const waiting of [true, false]) {
+      expect(parseBrowserAccountWait({ ...event, waiting })).toEqual({ ...event, waiting })
+    }
+    for (const invalid of [
+      { workspaceKey: undefined },
+      { workspaceKey: 'x'.repeat(4097) },
+      { conversationId: 'x'.repeat(513) },
+      { agentRunId: 'x'.repeat(513) },
+      { waiting: 'false' },
+    ]) {
+      expect(parseBrowserAccountWait({ ...event, ...invalid })).toBeNull()
+    }
   })
 
   it('binds every Web Resources definition to a bounded runtime parser', () => {
