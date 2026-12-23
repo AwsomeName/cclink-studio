@@ -10,6 +10,7 @@ import type {
 } from '../codexhost-workspace'
 import type {
   CodexHostRequestId,
+  CodexHostHistoryPage,
   CodexHostSessionChangedEvent,
   CodexHostSessionHarness,
   CodexHostSessionSummary,
@@ -19,6 +20,16 @@ import type {
 import type { RemoteWorkspaceRef } from '../workspace-ref'
 import type { TransientImageAttachment } from '../image-attachment'
 
+export interface CodexHostHandoffInput extends CodexHostStopInput {
+  /** The newest turn and the last successful turn differ only after failure/interruption. */
+  completedTurnId: string
+  target: 'codex' | 'claude-code' | 'antigravity'
+}
+export interface CodexHostHistoryInput {
+  sessionId: string
+  sourceId: string
+  before?: number
+}
 export interface CodexHostResponseInput {
   sessionId: string
   requestId: CodexHostRequestId
@@ -96,6 +107,13 @@ export interface CodexHostWorkspaceApiContract {
   startReview(
     input: CodexHostReviewInput,
   ): Promise<CodexHostWorkspaceResult<{ sessionId: string; turnId?: string }>>
+  handoff(input: CodexHostHandoffInput): Promise<CodexHostWorkspaceResult<CodexHostSessionSummary>>
+  handoffHistory(
+    input: CodexHostHistoryInput,
+  ): Promise<CodexHostWorkspaceResult<CodexHostHistoryPage>>
+  reconcileHandoff(input: {
+    sessionId: string
+  }): Promise<CodexHostWorkspaceResult<CodexHostSessionSummary[]>>
   createSession(input: {
     purpose?: 'create-home'
     ref: RemoteWorkspaceRef
@@ -178,6 +196,18 @@ export const codexHostWorkspaceIpc = {
     [CodexHostReviewInput],
     CodexHostWorkspaceResult<{ sessionId: string; turnId?: string }>
   >('codexhost-workspace:start-review'),
+  handoff: defineIpcCall<
+    [CodexHostHandoffInput],
+    CodexHostWorkspaceResult<CodexHostSessionSummary>
+  >('codexhost-workspace:handoff'),
+  handoffHistory: defineIpcCall<
+    [CodexHostHistoryInput],
+    CodexHostWorkspaceResult<CodexHostHistoryPage>
+  >('codexhost-workspace:handoff-history'),
+  reconcileHandoff: defineIpcCall<
+    [{ sessionId: string }],
+    CodexHostWorkspaceResult<CodexHostSessionSummary[]>
+  >('codexhost-workspace:reconcile-handoff'),
   createSession: defineIpcCall<
     [
       {

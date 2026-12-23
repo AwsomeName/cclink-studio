@@ -126,3 +126,34 @@ it('preserves Host request ID types and only accepts bounded strings or safe int
     expect(() => parse([{ ...input, requestId }])).toThrow()
   }
 })
+
+it('restricts handoff to a scoped session, explicit turn and verified runtime', () => {
+  registerCodexHostSessionIpc(() => null, { assert: () => {}, isTrusted: () => true })
+  const parse = contracts.get(codexHostWorkspaceIpc.handoff.channel)!.parseArgs
+  const input = {
+    ref: {
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'host',
+      workspaceId: '/project',
+      path: '/project',
+    },
+    sessionId: 'ch1:' + 'a'.repeat(43),
+    epoch: 'epoch',
+    turnId: 'turn-2',
+    completedTurnId: 'turn-1',
+    target: 'claude-code',
+  }
+  expect(parse([input])).toEqual([input])
+  for (const patch of [
+    { target: 'custom' },
+    { sessionId: 'other' },
+    { completedTurnId: '' },
+    { targetModel: 'model' },
+    { rebindWatches: true },
+    { text: 'send' },
+    { allowUnattended: true },
+  ]) {
+    expect(() => parse([{ ...input, ...patch }])).toThrow()
+  }
+})

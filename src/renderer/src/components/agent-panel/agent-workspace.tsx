@@ -2,7 +2,6 @@ import { useContext, useEffect, useLayoutEffect, useRef } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useAgentStore, useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
 import {
-  SESSION_ACTIVITY_LABELS,
   conversationsByActivity,
   LocalSessionsList,
   type WorkspaceConversationGroups,
@@ -17,7 +16,6 @@ import type { SessionActivityFilter } from '../../stores/ui-store'
 import { useProjectSessions } from '../../features/agent-conversations/project-conversations'
 import { ReadingContext } from '../../features/agent-conversations/reading-context'
 import { AgentPanel } from './AgentPanel'
-import { OtherSessionCounts } from '../../features/agent-conversations/other-session-updates'
 import { ConversationSaveFailureBanner } from '../../features/agent-conversations/conversation-save-failure-banner'
 import './agent-workspace.css'
 
@@ -52,10 +50,10 @@ export function AgentWorkspace({
         0)
       : 0,
   )
-  const byStatus = conversationsByActivity(groups.current, activeId, pending)
-  const codexHostCounts = useCodexHostActivityCounts(codexHost ? workspace : null)
-  const countOf = (label: SessionActivityFilter): number =>
-    codexHost ? codexHostCounts[label] : byStatus[label].length
+  const filtered = filter
+    ? conversationsByActivity(groups.current, activeId, pending)[filter]
+    : null
+  const codexHostCounts = useCodexHostActivityCounts(codexHost && filter ? workspace : null)
   useEffect(() => {
     if (
       !listVisible &&
@@ -71,12 +69,6 @@ export function AgentWorkspace({
     if (listVisible && scrollRef.current)
       scrollRef.current.scrollTop = filter ? 0 : (listScrollPositions.get(listKey) ?? 0)
   }, [listKey, listVisible, filter])
-  const otherSessionCounts =
-    variant === 'side' && !listVisible && (workspace.kind !== 'remote' || codexHost)
-      ? SESSION_ACTIVITY_LABELS.map((label) => ({ label, count: countOf(label) })).filter(
-          ({ count }) => count > 0,
-        )
-      : []
   const showFilter = (next: SessionActivityFilter | null, archivedOnly = false) => {
     useUIStore.getState().setAgentArchivedOnly(archivedOnly)
     useUIStore.getState().setSessionActivityFilter(next)
@@ -91,9 +83,7 @@ export function AgentWorkspace({
       <ConversationSaveFailureBanner />
       <div className="agent-workspace-body">
         <div className="agent-workspace-chat" hidden={listVisible} inert={listVisible}>
-          <OtherSessionCounts.Provider value={otherSessionCounts}>
-            <AgentPanel variant={variant} />
-          </OtherSessionCounts.Provider>
+          <AgentPanel variant={variant} />
         </div>
         {listVisible && (
           <nav
@@ -107,7 +97,7 @@ export function AgentWorkspace({
                 (filter ? (
                   <>
                     <span>
-                      {filter} · {countOf(filter)}
+                      {filter} · {codexHost ? codexHostCounts[filter] : filtered?.length}
                     </span>
                     <button type="button" onClick={() => showFilter(null)}>
                       查看全部
@@ -146,7 +136,7 @@ export function AgentWorkspace({
                 activityFilter={filter}
                 archivedOnly={!filter && archived}
                 groups={{
-                  current: !filter && archived ? [] : filter ? byStatus[filter] : groups.current,
+                  current: filtered ?? (archived ? [] : groups.current),
                   closed: !filter && archived ? groups.closed : [],
                 }}
               />

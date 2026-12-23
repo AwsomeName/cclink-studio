@@ -21,6 +21,8 @@ export const CODEXHOST_READ_METHODS = [
   'thread/read',
   'thread/turns/list',
   'codexhost/thread/ownership/list',
+  'codexhost/thread/inspect',
+  'codexhost/thread/handoff/history',
   'codexhost/harness/plugins/list',
   'codexhost/harness/inspect',
   'codexhost/harness/accounts/sources',
@@ -45,6 +47,7 @@ export const CODEXHOST_CHAT_METHODS = [
   'turn/start',
   'turn/interrupt',
   'turn/steer',
+  'codexhost/thread/handoff',
 ] as const
 export type CodexHostChatMethod = (typeof CODEXHOST_CHAT_METHODS)[number]
 
@@ -369,6 +372,49 @@ export class CodexHostClient {
         return [{ id, name: text(project['name']) ?? path, path, threadIds }]
       }),
     }
+  }
+
+  /** Only the three read-only Web Git methods. Repository and thread are bound by the provider. */
+  async readGit(
+    sessionId: string,
+    query:
+      | { action: 'status' }
+      | { action: 'log'; repoPath: string }
+      | { action: 'diff'; repoPath: string; path: string; scope: 'staged' | 'unstaged' },
+    signal: AbortSignal,
+  ) {
+    const { action } = query
+    if (action !== 'status' && action !== 'log' && action !== 'diff')
+      throw new CodexHostError('protocol', '不支持此 Git 操作')
+    const method = 'codexhost/git/' + action
+    const args =
+      action === 'log'
+        ? { sessionId, repoPath: query.repoPath, limit: 30 }
+        : action === 'diff'
+          ? { sessionId, repoPath: query.repoPath, path: query.path, scope: query.scope }
+          : { sessionId }
+    const body = record(
+      await this.request(
+        'POST',
+        '/api/' + method,
+        { type: 'client-request', rpcId: crypto.randomUUID(), method, payload: { args } },
+        { signal },
+        4 * 1024 * 1024,
+      ),
+    )
+    const result = record(body.result)
+    if (result.ok !== true) {
+      const code = record(result.error).code
+      throw new CodexHostError(
+        code === 'gateway/lookup-not-found'
+          ? 'not-ready'
+          : code === 'method-not-found'
+            ? 'incompatible'
+            : 'remote-error',
+        '远程 Git 查询失败',
+      )
+    }
+    return record(result.value)
   }
 
   /**

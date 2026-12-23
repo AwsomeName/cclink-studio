@@ -136,7 +136,36 @@ export interface PersonalSpaceSyncStatus {
   recoveredAt?: string
 }
 
+export type RemoteGitRequest = { ref: import('../workspace-ref').RemoteWorkspaceRef } & (
+  | { action: 'status' }
+  | { action: 'diff'; revision: string; path: string; area: GitChangeArea }
+  | { action: 'log'; revision: string }
+)
+export type GitHistoryEntry = {
+  sha: string
+  subject: string
+  authorName: string
+  authoredAt: string
+}
+export type RemoteGitResult =
+  | { kind: 'status'; snapshot: GitRepositorySnapshot }
+  | { kind: 'diff'; diff: GitDiffResult }
+  | { kind: 'log'; commits: GitHistoryEntry[] }
+  | {
+      kind: 'error'
+      code:
+        | 'unsupported'
+        | 'offline'
+        | 'changed'
+        | 'denied'
+        | 'failed'
+        | 'outside'
+        | 'not-repository'
+        | 'too-large'
+    }
+
 export interface GitApiContract {
+  readRemote(input: RemoteGitRequest): Promise<RemoteGitResult>
   shareWorkspaceSettings(workspacePath: string): Promise<GitOperationResult>
   transfer(input: GitTransferInput): Promise<GitTransferResult>
   getSnapshot(workspacePath: string): Promise<GitRepositorySnapshot>

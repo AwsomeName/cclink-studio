@@ -1,6 +1,7 @@
 import { backgroundWorkRequest } from '../background-work'
 import { fixedSpaceRoles } from '../fixed-spaces'
 import { hubAction, hubImageInput } from '../project-hub'
+import { journalCommand } from '../hub-journal'
 import { workspaceRefSchema } from './workspace-ref-schema'
 import { anyRemoteWorkspaceRefSchema } from './remote-workspace-ref-schema'
 import { homeFileRequest } from '../studio-home'
@@ -377,6 +378,9 @@ export const workspaceStateIpcContracts = {
   ),
   verifyLocalIdentity: bindIpcParser(workspaceStateIpc.verifyLocalIdentity, (args) =>
     ipcArgs(absolutePathSchema.parse(args[0]), z.string().min(1).max(128).parse(args[1])),
+  ),
+  hubJournal: bindIpcParser(workspaceStateIpc.hubJournal, (args) =>
+    ipcArgs(journalCommand.parse(args[0])),
   ),
   hubImage: bindIpcParser(workspaceStateIpc.hubImage, (args) =>
     ipcArgs(hubImageInput.parse(args[0])),

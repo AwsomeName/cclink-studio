@@ -19,6 +19,47 @@ export function DiaryCalendar(): React.ReactElement | null {
   const days: Record<string, unknown> = tech ? techDaily.days : (personal?.calendar ?? diary.days)
   const dayPage = tech ? '科技日报' : '日记'
   if (!month || (personal && !personal.layout.pages.some((p) => p.id === dayPage))) return null
+  const open = (date: string): void => {
+    select(date)
+    useDiaryNavigation.getState().setPage(dayPage)
+    showWorkspaceHome(useWorkspaceStore.getState().activeWorkspaceRef)
+  }
+  return (
+    <MonthCalendar
+      today={today}
+      month={month}
+      selected={page === dayPage ? selected : ''}
+      setMonth={setMonth}
+      days={days}
+      open={open}
+      label={tech ? '科技日报' : '日记'}
+      unit={tech ? '份日报' : '篇'}
+      entry={tech ? '日报' : '日记'}
+    />
+  )
+}
+
+export function MonthCalendar({
+  today,
+  month,
+  selected,
+  setMonth,
+  days,
+  open,
+  label,
+  unit,
+  entry,
+}: {
+  today: string
+  month: string
+  selected: string
+  setMonth: (month: string) => void
+  days: Record<string, unknown>
+  open: (date: string) => void
+  label: string
+  unit: string
+  entry: string
+}) {
   const [year, monthNumber] = month.split('-').map(Number)
   const first = new Date(Date.UTC(year, monthNumber - 1, 1))
   const count = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()
@@ -28,13 +69,8 @@ export function DiaryCalendar(): React.ReactElement | null {
     ...Array.from({ length: count }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`),
   ]
   const monthCount = Object.keys(days).filter((key) => key.startsWith(month)).length
-  const open = (date: string): void => {
-    select(date)
-    useDiaryNavigation.getState().setPage(dayPage)
-    showWorkspaceHome(useWorkspaceStore.getState().activeWorkspaceRef)
-  }
   return (
-    <div className="diary-calendar" aria-label={tech ? '科技日报日历' : '日记日历'}>
+    <div className="diary-calendar" aria-label={label + '日历'}>
       <div className="diary-calendar-head">
         <button aria-label="上个月" onClick={() => setMonth(shiftMonth(month, -1))}>
           ‹
@@ -57,13 +93,13 @@ export function DiaryCalendar(): React.ReactElement | null {
             <button
               key={date}
               role="gridcell"
-              aria-label={`${date}${days[date] ? (tech ? ' 有日报' : ' 有日记') : ''}`}
-              aria-selected={page === dayPage && date === selected}
+              aria-label={`${date}${days[date] ? ' 有' + entry : ''}`}
+              aria-selected={date === selected}
               className={[
                 'diary-calendar-day',
                 days[date] ? 'has' : '',
                 date === today ? 'today' : '',
-                page === dayPage && date === selected ? 'selected' : '',
+                date === selected ? 'selected' : '',
               ].join(' ')}
               onClick={() => open(date)}
             >
@@ -75,7 +111,7 @@ export function DiaryCalendar(): React.ReactElement | null {
         )}
       </div>
       <div className="diary-calendar-foot">
-        本月 {monthCount} {tech ? '份日报' : '篇'}
+        本月 {monthCount} {unit}
       </div>
     </div>
   )

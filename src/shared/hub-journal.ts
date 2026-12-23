@@ -1,0 +1,153 @@
+import { z } from 'zod'
+import { hubRepo } from './project-hub'
+
+const key = z.string().regex(/^[a-z0-9][-a-z0-9:.]{0,219}$/)
+export const journalStates = ['推进中', '等我', '阻塞', 'Agent 在做', '暂缓', '已完成'] as const
+const text = z.string().max(32000)
+export const journalNode = z
+  .object({
+    id: key,
+    parent: key.nullable(),
+    title: z.string().trim().min(1).max(240),
+    progress: text,
+    plan: text,
+    links: z.array(key).max(1000),
+    status: z.enum(journalStates),
+    pinned: z.boolean(),
+    rank: z.number().finite(),
+  })
+  .strict()
+export type JournalNode = z.infer<typeof journalNode>
+const nodes = z.array(journalNode).max(5000)
+const sha = z.string().regex(/^[a-f0-9]{40}$/)
+export const journalCommit = z.object({
+  sha,
+  title: z.string().max(500),
+  date: z.iso.datetime({ offset: true }),
+})
+const source = z.object({
+  repo: hubRepo,
+  branch: z.string().max(255),
+  head: sha.optional(),
+  before: sha.optional(),
+  checked: z.number(),
+  status: z.enum(['首次读取', '有更新', '无新提交', '读取失败', '未授权', '部分记录']),
+  detail: z.string().max(500),
+  commits: z.array(journalCommit).max(50),
+  summary: z.string().max(600),
+  projects: z.array(key).max(1000),
+  lastUpdate: z
+    .object({ date: z.iso.date(), text: z.string().max(1200), ai: z.boolean().optional() })
+    .optional(),
+})
+export type JournalSource = z.infer<typeof source>
+export function journalBrief(s?: JournalSource) {
+  return s?.lastUpdate
+    ? [s.lastUpdate.date, s.lastUpdate.ai ? 'AI 摘要' : '提交记录', s.lastUpdate.text].join(' · ')
+    : ''
+}
+const edit = z.object({
+  time: z.number(),
+  before: journalNode.nullable(),
+  after: journalNode.nullable(),
+  undo: z.boolean(),
+})
+const date = z.iso.date()
+export const journalDay = z.object({
+  version: z.literal(1),
+  date,
+  revision: z.number().int().nonnegative(),
+  saved: z.number(),
+  previous: date.optional(),
+  nodes,
+  history: z.array(edit),
+  sources: z.array(source),
+  collected: z.number().optional(),
+  reports: z.array(
+    z.object({
+      id: key,
+      repo: hubRepo.nullable(),
+      name: z.string().max(240),
+      summary: text,
+      path: z.string().max(1024),
+    }),
+  ),
+  revisionId: z.string().max(128).optional(),
+})
+export type JournalDay = z.infer<typeof journalDay>
+export const journalPolicy = z.object({ repos: z.array(hubRepo).max(100), ai: z.boolean() })
+export type JournalPolicy = z.infer<typeof journalPolicy>
+const update = z.object({ date, revision: z.number().int().nonnegative() })
+export const journalCommand = z
+  .object({
+    source: z.string().min(1).max(4096),
+    readAt: z.number().int().positive(),
+    action: z.discriminatedUnion('kind', [
+      z
+        .object({
+          kind: z.literal('open'),
+          date: date.optional(),
+          seed: nodes.optional(),
+          reports: journalDay.shape.reports.max(1000).optional(),
+        })
+        .strict(),
+      update.extend({ kind: z.literal('edit'), node: journalNode }).strict(),
+      update.extend({ kind: z.literal('undo'), index: z.number().int().nonnegative() }).strict(),
+      update.extend({ kind: z.literal('policy'), policy: journalPolicy }).strict(),
+      update.extend({ kind: z.literal('collect'), manual: z.boolean() }).strict(),
+      update
+        .extend({
+          kind: z.literal('suggest'),
+          id: key,
+          instruction: z.string().trim().min(1).max(1500),
+        })
+        .strict(),
+    ]),
+  })
+  .strict()
+export type JournalCommand = z.infer<typeof journalCommand>
+export interface JournalView {
+  today: string
+  dates: string[]
+  day?: JournalDay
+  previous?: Pick<JournalDay, 'sources' | 'saved' | 'reports' | 'nodes' | 'date'>
+  policy: JournalPolicy
+  suggestion?: string
+}
+export type JournalResult = { ok: true; view: JournalView } | { ok: false; message: string }
+
+export function localJournalDate(now = new Date()) {
+  return [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+  ].join('-')
+}
+export function journalFields(a: JournalNode, b: JournalNode) {
+  return (Object.keys(a) as (keyof JournalNode)[]).filter(
+    (k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]),
+  )
+}
+// Revert only the affected fields. Never roll another row, or a later change to this field, back silently.
+export function undoJournalChange(day: JournalDay, index: number) {
+  const { before, after } = day.history[index] ?? {}
+  if (!before && !after) throw Error('修改记录不存在')
+  const current = day.nodes.find((n) => n.id === (after ?? before)!.id)
+  if (!after) {
+    if (current) throw Error('该事项已恢复')
+    return { before: null, after: before! }
+  }
+  if (!current) throw Error('该事项已移除')
+  if (!before) {
+    if (journalFields(current, after).length || day.nodes.some((n) => n.parent === after.id))
+      throw Error('请先撤销该项后续修改和新增的下级事项')
+    return { before: current, after: null }
+  }
+  const fields = journalFields(before, after)
+  if (journalFields(current, after).some((k) => fields.includes(k)))
+    throw Error('同一字段已再次修改，请先核对后续修改')
+  return {
+    before: current,
+    after: { ...current, ...Object.fromEntries(fields.map((k) => [k, before[k]])) },
+  }
+}

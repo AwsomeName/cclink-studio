@@ -22,6 +22,7 @@ import { conversationBusyStatus } from './conversation-state'
 import { matchesQuotaDraft, readHistoryImages } from './handoff-images'
 import { imageImportBlockReason } from './image-import-jobs'
 
+import { reserveHandoff, settleHandoff, type HandoffReservation } from './handoff-reservation'
 const store = useAgentStore.getState
 export interface HandoffOptions {
   /** In flight only. The workspace snapshot saves the grant, never an unconfirmed send. */
@@ -29,7 +30,7 @@ export interface HandoffOptions {
   auto?: boolean
   remote?: RemoteGrant
   api?: HandoffRequest['api']
-  pending?: { runId: string; targets: HandoffKind[]; stop: boolean }
+  pending?: HandoffReservation<HandoffKind>
   switching?: boolean
   handled?: string
   localImageRunId?: string
@@ -272,7 +273,7 @@ export async function switchAgent(
 export async function scheduleHandoff(id: string, targets: HandoffKind[], stop: boolean) {
   const c = store().conversations[id]
   if (!canHandoff(c) || !c.activeRunId || targets.some((target) => !canHandoff(c, target))) return
-  changeHandoff(id, { pending: { runId: c.activeRunId, targets, stop } })
+  changeHandoff(id, { pending: reserveHandoff(c.activeRunId, targets, stop) })
   if (!stop) {
     store().addSystemMessage('已安排本轮结束后交接，可在算力位菜单取消。', id)
     return
@@ -307,7 +308,7 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
   const pending = c.handoff?.pending
   if (pending?.runId === record.runId) {
     changeHandoff(id, { pending: undefined, handled: record.runId })
-    if (pending.stop && record.status !== 'cancelled') {
+    if (settleHandoff(pending, record.runId, record.status) === 'cancel') {
       store().addSystemMessage('原任务未确认取消，已保留当前算力位。', id)
       return
     }

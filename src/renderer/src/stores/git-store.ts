@@ -1,5 +1,8 @@
+import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { create } from 'zustand'
 import type {
+  GitHistoryEntry,
+  RemoteGitResult,
   GitChangeArea,
   GitDiffRequest,
   GitDiffResult,
@@ -8,7 +11,24 @@ import type {
   GitRepositorySnapshot,
 } from '@shared/git'
 
+type GitTab = 'changes' | 'commit' | 'history'
+export const remoteGitMessages = {
+  unsupported: '当前连接未提供 Git 接口',
+  offline: '远程 Git 连接失败，请重新检查',
+  denied: '没有权限访问远程 Git，请检查连接',
+  changed: '仓库或连接已变化，请刷新后重试',
+  failed: '远程 Git 读取失败，请重试',
+  outside: '请打开仓库根目录，当前目录与仓库根不一致',
+  'not-repository': '当前目录未建仓',
+  'too-large': '差异过大，无法显示',
+}
+type GitFailure = keyof typeof remoteGitMessages
 interface GitState {
+  remoteRef: RemoteWorkspaceRef | null
+  remoteFailure: GitFailure | null
+  history: GitHistoryEntry[] | null
+  historyError: string | null
+  loadHistory: () => Promise<void>
   workspacePath: string | null
   snapshot: GitRepositorySnapshot | null
   loading: boolean
@@ -22,19 +42,22 @@ interface GitState {
   sync: (commit?: GitSyncInput['commit']) => Promise<void>
   operationError: string | null
   operationDialogOpen: boolean
-  operationDialogTab: 'changes' | 'commit'
+  operationDialogTab: GitTab
   operationDialogWorkspacePath: string | null
   operationDialogBaselineRevision: string | null
   commitMessage: string
   selectedCommitPaths: string[]
   operationNotice: GitOperationNotice | null
-  loadWorkspace: (workspacePath: string | null) => Promise<void>
+  loadWorkspace: (
+    workspacePath: string | null,
+    remoteRef?: RemoteWorkspaceRef | null,
+  ) => Promise<void>
   refresh: () => Promise<void>
   loadDiff: (path: string, area: GitChangeArea) => Promise<void>
   clearDiff: () => void
-  openOperationDialog: (tab: 'changes' | 'commit', syncIntent?: boolean) => void
+  openOperationDialog: (tab: GitTab, syncIntent?: boolean) => void
   closeOperationDialog: () => void
-  setOperationDialogTab: (tab: 'changes' | 'commit') => void
+  setOperationDialogTab: (tab: GitTab) => void
   setCommitMessage: (message: string) => void
   setCommitPaths: (paths: string[]) => void
   clearCommitDraft: () => void
@@ -50,11 +73,16 @@ export interface GitOperationNotice {
   detail?: string
 }
 
+let historyGeneration = 0
 let loadGeneration = 0
 let diffGeneration = 0
 let workspaceGeneration = 0
 
 export const useGitStore = create<GitState>((set, get) => ({
+  remoteRef: null,
+  remoteFailure: null,
+  history: null,
+  historyError: null,
   workspacePath: null,
   snapshot: null,
   loading: false,
@@ -74,15 +102,21 @@ export const useGitStore = create<GitState>((set, get) => ({
   selectedCommitPaths: [],
   operationNotice: null,
 
-  loadWorkspace: async (workspacePath) => {
+  loadWorkspace: async (workspacePath, remoteRef = null) => {
+    // workspacePath is exclusively the local write target, even for identical paths.
+    if (remoteRef) workspacePath = null
     const generation = ++loadGeneration
-    if (get().workspacePath !== workspacePath) workspaceGeneration++
+    if (get().workspacePath !== workspacePath || get().remoteRef || remoteRef) workspaceGeneration++
     if (!workspacePath) {
       diffGeneration += 1
       set({
+        remoteRef,
+        remoteFailure: null,
+        history: null,
+        historyError: null,
         workspacePath: null,
         snapshot: null,
-        loading: false,
+        loading: !!remoteRef,
         error: null,
         selectedDiff: null,
         diff: null,
@@ -92,11 +126,17 @@ export const useGitStore = create<GitState>((set, get) => ({
         syncResult: null,
         ...emptyOperationDialogState(),
       })
+      if (remoteRef) await loadSnapshot(null, generation, set, get)
       return
     }
     const changed = get().workspacePath !== workspacePath
+    if (changed) diffGeneration++
     set({
       workspacePath,
+      remoteRef: null,
+      remoteFailure: null,
+      history: null,
+      historyError: null,
       loading: true,
       error: null,
       ...(changed ? { snapshot: null } : {}),
@@ -109,11 +149,17 @@ export const useGitStore = create<GitState>((set, get) => ({
 
   refresh: async () => {
     const workspacePath = get().workspacePath
-    if (!workspacePath) return
+    if (!workspacePath && !get().remoteRef) return
     const generation = ++loadGeneration
     const selected = get().selectedDiff
     set({ loading: true, error: null })
     await loadSnapshot(workspacePath, generation, set, get)
+    if (
+      generation === loadGeneration &&
+      get().operationDialogOpen &&
+      get().operationDialogTab === 'history'
+    )
+      void get().loadHistory()
     if (
       !selected ||
       generation !== loadGeneration ||
@@ -134,9 +180,21 @@ export const useGitStore = create<GitState>((set, get) => ({
     else get().clearDiff()
   },
 
+  loadHistory: async () => {
+    const { remoteRef: ref, snapshot } = get()
+    if (!ref || !snapshot) return
+    const request = ++historyGeneration
+    set({ history: null, historyError: null })
+    const result = await readRemote({ action: 'log', ref, revision: snapshot.revision })
+    if (request !== historyGeneration || get().snapshot !== snapshot || get().remoteRef !== ref)
+      return
+    if (result.kind === 'log') set({ history: result.commits })
+    else set({ historyError: failureMessage(result) })
+  },
   loadDiff: async (path, area) => {
-    const workspacePath = get().workspacePath
-    if (!workspacePath) return
+    const { remoteRef: ref, snapshot } = get()
+    const workspacePath = ref?.path ?? get().workspacePath
+    if (!workspacePath || (ref && !snapshot)) return
     const generation = ++diffGeneration
     const input: GitDiffRequest = { workspacePath, path, area }
     const previous = get().diff
@@ -144,10 +202,14 @@ export const useGitStore = create<GitState>((set, get) => ({
       previous?.workspacePath === workspacePath && previous.path === path && previous.area === area
     set({ selectedDiff: input, diff: keep ? previous : null, diffLoading: !keep })
     try {
-      const diff = await window.cclinkStudio.git.getDiff(input)
+      const remote = ref
+        ? await readRemote({ action: 'diff', path, area, ref, revision: snapshot!.revision })
+        : null
+      if (remote && remote.kind !== 'diff') throw Error(failureMessage(remote))
+      const diff = remote ? remote.diff : await window.cclinkStudio.git.getDiff(input)
       if (
         generation !== diffGeneration ||
-        get().workspacePath !== workspacePath ||
+        (get().remoteRef?.path ?? get().workspacePath) !== workspacePath ||
         get().selectedDiff?.path !== path ||
         get().selectedDiff?.area !== area
       ) {
@@ -155,7 +217,11 @@ export const useGitStore = create<GitState>((set, get) => ({
       }
       set({ diff, diffLoading: false })
     } catch (error: unknown) {
-      if (generation !== diffGeneration || get().workspacePath !== workspacePath) return
+      if (
+        generation !== diffGeneration ||
+        (get().remoteRef?.path ?? get().workspacePath) !== workspacePath
+      )
+        return
       set({
         diffLoading: false,
         diff: {
@@ -175,8 +241,15 @@ export const useGitStore = create<GitState>((set, get) => ({
   },
 
   openOperationDialog: (tab, syncIntent = false) => {
-    const { workspacePath, snapshot } = get()
-    if (!workspacePath || !snapshot || snapshot.availability !== 'available') return
+    const { remoteRef, snapshot } = get()
+    const workspacePath = remoteRef?.path ?? get().workspacePath
+    if (
+      !workspacePath ||
+      !snapshot ||
+      snapshot.availability !== 'available' ||
+      (remoteRef ? tab === 'commit' || syncIntent : tab === 'history')
+    )
+      return
     const stageablePaths = snapshot.changes
       .filter((change) => !change.conflicted && (change.unstagedStatus || change.untracked))
       .map((change) => change.path)
@@ -189,19 +262,27 @@ export const useGitStore = create<GitState>((set, get) => ({
       selectedCommitPaths: tab === 'commit' ? stageablePaths : get().selectedCommitPaths,
       operationNotice: null,
     })
+    if (tab === 'history') void get().loadHistory()
   },
 
   closeOperationDialog: () => {
+    historyGeneration++
     diffGeneration += 1
     set({
       ...emptyOperationDialogState(),
+      history: null,
+      historyError: null,
       selectedDiff: null,
       diff: null,
       diffLoading: false,
     })
   },
 
-  setOperationDialogTab: (tab) => set({ operationDialogTab: tab }),
+  setOperationDialogTab: (tab) => {
+    if (get().remoteRef ? tab === 'commit' : tab === 'history') return
+    set({ operationDialogTab: tab })
+    if (tab === 'history') void get().loadHistory()
+  },
   setCommitMessage: (commitMessage) => set({ commitMessage }),
   setCommitPaths: (paths) => set({ selectedCommitPaths: [...new Set(paths)] }),
   clearCommitDraft: () => set({ commitMessage: '', selectedCommitPaths: [] }),
@@ -336,13 +417,54 @@ function emptyOperationDialogState(): Pick<
   }
 }
 
+async function readRemote(input: import('@shared/git').RemoteGitRequest): Promise<RemoteGitResult> {
+  try {
+    return await window.cclinkStudio.git.readRemote(input)
+  } catch {
+    return { kind: 'error', code: 'failed' }
+  }
+}
+function failureMessage(result: RemoteGitResult) {
+  return remoteGitMessages[result.kind === 'error' ? result.code : 'failed']
+}
 async function loadSnapshot(
-  workspacePath: string,
+  workspacePath: string | null,
   generation: number,
   set: (partial: Partial<GitState>) => void,
   get: () => GitState,
 ): Promise<void> {
   try {
+    const ref = get().remoteRef
+    if (ref) {
+      const result = await readRemote({ ref, action: 'status' })
+      if (generation !== loadGeneration || get().remoteRef !== ref) return
+      diffGeneration++
+      if (result.kind === 'status') {
+        set({
+          snapshot: result.snapshot,
+          loading: false,
+          error: null,
+          remoteFailure: null,
+          history: null,
+          diff: null,
+          diffLoading: false,
+        })
+      } else {
+        set({
+          snapshot: null,
+          loading: false,
+          error: failureMessage(result),
+          remoteFailure: result.kind === 'error' ? result.code : 'failed',
+          history: null,
+          diff: null,
+          selectedDiff: null,
+          diffLoading: false,
+          ...emptyOperationDialogState(),
+        })
+      }
+      return
+    }
+    if (!workspacePath) return
     const snapshot = await window.cclinkStudio.git.getSnapshot(workspacePath)
     if (generation !== loadGeneration || get().workspacePath !== workspacePath) return
     set({ snapshot, loading: false, error: null })

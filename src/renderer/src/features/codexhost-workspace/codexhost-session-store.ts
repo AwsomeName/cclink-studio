@@ -7,6 +7,13 @@ import {
   type SubmissionPreview,
 } from '../agent-conversations/conversation-submission'
 import { cancelImageImport, useImageImportJobs } from '../agent-conversations/image-import-jobs'
+import type { CodexHostHandoffInput } from '@shared/ipc/codexhost-workspace'
+import {
+  reserveHandoff,
+  settleHandoff,
+  type HandoffReservation,
+} from '../agent-conversations/handoff-reservation'
+import { useToastStore } from '../../components/common/Toast'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import type { CodexHostStopInput } from '@shared/ipc/codexhost-workspace'
@@ -94,6 +101,7 @@ interface HeldMessage {
 export const EMPTY_DRAFT: Draft = { text: '', images: [] }
 
 interface CodexHostSessionState {
+  handoffs: Record<string, HostSwitch>
   steering: Record<
     string,
     {
@@ -319,6 +327,7 @@ export function enqueueCodexHostMessage(
         ? { turnId: view?.activeTurnId ?? view?.turns.at(-1)?.id, epoch: view?.epoch }
         : {}),
       items: insertWaiting(box.items, item),
+      ...(state.handoffs[sessionId] ? { pauseReason: HANDOFF_PAUSE } : {}),
     }),
   })
 }
@@ -513,6 +522,7 @@ function leaveSession(sessionId: string): void {
 }
 
 export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get) => ({
+  handoffs: {},
   drafts: {},
   draftHarness: {},
   restoring: {},
@@ -683,6 +693,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     }))
   },
   async advance(id, resumeIfCurrent, selectedId) {
+    if (get().handoffs[id]) return
     const resume = Boolean(resumeIfCurrent)
     if (resumeIfCurrent && !resumeIfCurrent()) return
     const state = get()
@@ -1004,6 +1015,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       restoring: omit(state.restoring, sessionId),
       steering: omit(state.steering, sessionId),
       drafts: omit(state.drafts, sessionId),
+      handoffs: omit(state.handoffs, sessionId),
       pendingActions: omit(state.pendingActions, sessionId),
       outboxes: omit(state.outboxes, sessionId),
       views: omit(state.views, sessionId),
@@ -1113,6 +1125,10 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         if (selectedOnline()) void get().loadSession(sessionId, true)
       }
       setTimeout(retryRead, 5000).unref?.()
+    }
+    if (get().handoffs[sessionId]) {
+      if (result.success) await settleHostSwitch(sessionId)
+      return
     }
     await get().advance(sessionId)
   },
@@ -1319,6 +1335,11 @@ export function startCodexHostSessionSync(): void {
     const selectedOnMachine = [...workspaceRefs.values()].flatMap((ref) =>
       ref.endpointId === event.machineId ? [...openedSessions(store, ref)] : [],
     )
+    if (!hasCodexHostStream(event.link) || recovering) {
+      for (const [id, job] of Object.entries(store.handoffs))
+        if (job.input.ref.endpointId === event.machineId && job.phase === 'reserved')
+          cancelHostSwitch(id)
+    }
     if (!hasCodexHostStream(event.link)) {
       for (const [key, ref] of workspaceRefs)
         if (ref.endpointId === event.machineId) activityPasses.delete(key)
@@ -1442,4 +1463,202 @@ export function startCodexHostSessionSync(): void {
       syncWatch(state.openRemoteWorkspaceRefs)
     }
   })
+}
+
+const HANDOFF_PAUSE = '交接期间暂停，消息留在原段，请核对后继续'
+type HostSwitch = {
+  input: CodexHostHandoffInput
+  phase: 'reserved' | 'sending' | 'unknown'
+  reservation: HandoffReservation<CodexHostHandoffInput['target']>
+  draft?: Draft
+  current: () => boolean
+  open: (id: string) => void
+}
+
+const host = useCodexHostSessionStore
+function clearSwitch(id: string, job: HostSwitch) {
+  host.setState((s) => (s.handoffs[id] === job ? { handoffs: omit(s.handoffs, id) } : s))
+}
+export function cancelHostSwitch(id: string) {
+  const current = host.getState().handoffs[id]
+  if (current?.phase === 'reserved') clearSwitch(id, current)
+}
+
+export function switchBlock(id: string, ref: RemoteWorkspaceRef, settling = false) {
+  const s = host.getState()
+  const view = s.views[id]
+  const info = codexHostWorkspaceEntry(s, ref)?.data
+  const latest = view?.turns.at(-1)
+  if (!info?.chatEnabled) return '请先开启这台主机的对话授权'
+  if (
+    s.links[ref.endpointId] !== 'online' ||
+    !view?.epoch ||
+    view.removed ||
+    s.restoring[id] ||
+    s.viewErrors[id] ||
+    !info.sessions.some((row) => row.id === id && !row.archivedAt) ||
+    !belongsToRef(view.session, ref)
+  )
+    return '请先核对连接和会话状态'
+  if (!settling && s.handoffs[id]) return '请先处理当前交接'
+  if (view.interactions.length) return '请先处理原段的审批或提问'
+  if (
+    s.held[id] ||
+    view.delivery?.state === 'unknown' ||
+    s.awaitingRead[id] ||
+    s.pendingActions[id] ||
+    s.outboxes[id]?.dispatchId ||
+    s.outboxes[id]?.replacement ||
+    ['pending', 'unknown'].includes(s.steering[id]?.status ?? '')
+  )
+    return '请先核对上一条操作'
+  if (!latest) return '请先完成一轮对话，再切换 AI'
+  if (view.activeTurnId === latest.id && latest.state === 'running') return
+  if (view.activeTurnId || !['completed', 'interrupted', 'failed'].includes(latest.state))
+    return '本轮状态未确认，暂不能切换'
+  if (!view.turns.some((t) => t.state === 'completed'))
+    return '尚无已完成轮次，请继续原会话或新建会话'
+}
+
+export async function requestHostSwitch(
+  input: CodexHostHandoffInput,
+  current: () => boolean,
+  open: (id: string) => void,
+) {
+  const id = input.sessionId
+  const s = host.getState()
+  const view = s.views[id]
+  if (
+    !current() ||
+    switchBlock(id, input.ref) ||
+    view?.epoch !== input.epoch ||
+    view.turns.at(-1)?.id !== input.turnId
+  )
+    return
+  const job: HostSwitch = {
+    input,
+    current,
+    open,
+    draft: s.drafts[id],
+    reservation: reserveHandoff(input.turnId, [input.target]),
+    phase: 'reserved',
+  }
+  host.setState({ handoffs: { ...s.handoffs, [id]: job } })
+  if (s.outboxes[id]?.items.length)
+    s.updateOutbox(id, (b) => ({ ...b, pauseReason: HANDOFF_PAUSE }))
+  await settleHostSwitch(id)
+}
+
+async function settleHostSwitch(id: string) {
+  const state = host.getState()
+  const job = state.handoffs[id]
+  if (job?.phase !== 'reserved') return
+  const { input } = job
+  const view = state.views[id]
+  const latest = view?.turns.at(-1)
+  const verdict = settleHandoff(
+    job.reservation,
+    view?.activeTurnId ?? latest?.id,
+    view?.activeTurnId ? 'running' : latest?.state === 'completed' ? 'succeeded' : 'failed',
+    true,
+  )
+  const fallback =
+    input.completedTurnId !== input.turnId &&
+    latest?.id === input.turnId &&
+    (latest.state === 'failed' || latest.state === 'interrupted')
+  if (view?.epoch === input.epoch && verdict === 'wait') return
+  const block = switchBlock(id, input.ref, true)
+  if (view?.epoch !== input.epoch || (!fallback && verdict !== 'switch') || block) {
+    clearSwitch(id, job)
+    useToastStore.getState().show(block ?? '轮次已变化或未成功完成，已取消交接', 'info')
+    return
+  }
+  const finish = state.beginAction(id)
+  if (!finish) {
+    clearSwitch(id, job)
+    return
+  }
+  const sending: HostSwitch = { ...job, phase: 'sending' }
+  host.setState({ handoffs: { ...state.handoffs, [id]: sending } })
+  try {
+    const reply = await window.cclinkStudio.codexHostWorkspace.handoff(input)
+    if (host.getState().handoffs[id] !== sending) return
+    if (!reply.success) {
+      if (reply.error.code !== 'HANDOFF_UNKNOWN') {
+        clearSwitch(id, sending)
+        useToastStore.getState().show(reply.error.message, 'error')
+        return
+      }
+    } else if (
+      reply.value.handoff?.sourceId === id &&
+      reply.value.id !== id &&
+      reply.value.harness === input.target &&
+      belongsToRef(reply.value, input.ref)
+    ) {
+      clearSwitch(id, sending)
+      await openHandoffTarget(sending, reply.value).catch(() => {
+        useToastStore.getState().show('交接已完成，打开新段失败。请刷新项目会话后打开。', 'error')
+      })
+      return
+    }
+  } catch {
+    /* The RPC may have reached the Host. A read is the only safe retry. */
+  } finally {
+    finish()
+  }
+  if (host.getState().handoffs[id] === sending)
+    host.setState((s) => ({ handoffs: { ...s.handoffs, [id]: { ...sending, phase: 'unknown' } } }))
+}
+
+async function openHandoffTarget(job: HostSwitch, target: CodexHostSessionSummary) {
+  const { ref, sessionId: id } = job.input
+  await host.getState().loadWorkspace(ref, true)
+  const state = host.getState()
+  if (
+    !job.current() ||
+    state.drafts[id] !== job.draft ||
+    !codexHostTabSession(state, ref, target.id)
+  ) {
+    useToastStore.getState().show('交接已完成，请在项目会话中打开新段。原稿保留在原段。', 'info')
+    return
+  }
+  if (job.draft?.text && !state.drafts[target.id]) {
+    state.updateDraft(target.id, () => ({ text: job.draft!.text, images: [] }))
+    state.updateDraft(id, (d) => ({ ...d, text: '' }))
+  } else if (job.draft?.text) useToastStore.getState().show('目标已有草稿，原稿保留在原段', 'info')
+  if (job.draft?.images.length)
+    useToastStore.getState().show('图片保留在原段，需要时请重新添加', 'info')
+  job.open(target.id)
+}
+
+export async function reconcileHostSwitch(
+  id: string,
+  current: () => boolean,
+  open: (id: string) => void,
+) {
+  const s = host.getState()
+  const job = s.handoffs[id]
+  if (job?.phase !== 'unknown' || !current()) return
+  const finish = s.beginAction(id)
+  if (!finish) return
+  try {
+    const result = await window.cclinkStudio.codexHostWorkspace.reconcileHandoff({ sessionId: id })
+    if (!result.success) throw Error(result.error.message)
+    if (!result.value.length) throw Error('尚未找到匹配的目标，请稍后核对，未再次创建')
+    clearSwitch(id, job)
+    if (
+      result.value.length === 1 &&
+      current() &&
+      window.confirm('已找到同一来源和交接点的目标，打开该段？')
+    ) {
+      await openHandoffTarget({ ...job, current, open }, result.value[0]!)
+    } else {
+      await s.loadWorkspace(job.input.ref, true)
+      useToastStore.getState().show('请展开项目会话，逐段核对交接记录', 'info')
+    }
+  } catch (e) {
+    useToastStore.getState().show(e instanceof Error ? e.message : '核对失败', 'error')
+  } finally {
+    finish()
+  }
 }

@@ -218,9 +218,10 @@ describe('AgentPanelView product contract', () => {
     (runtime) => {
       const view = model(runtime, 'idle')
       view.header.openTab = vi.fn()
+      view.header.status = { tone: 'working', label: '待审批', detail: '当前会话等待确认' }
       const html = renderToStaticMarkup(<AgentPanelView model={view} />)
       expect(html).toMatch(
-        /role="status".*data-agent-action="open-tab".*aria-label="在中间 Tab 打开".*data-agent-action="diagnostics"/s,
+        /role="status".*待审批.*data-agent-action="open-tab".*aria-label="在中间 Tab 打开".*data-agent-action="diagnostics"/s,
       )
       view.variant = 'center'
       expect(renderToStaticMarkup(<AgentPanelView model={view} />)).not.toContain(
@@ -231,12 +232,11 @@ describe('AgentPanelView product contract', () => {
 
   it('gives a CodexHost side chat the same compact chrome as a local chat', () => {
     const view = model('remote', 'idle')
-    view.header.device = { name: 'Mac B', detail: '在 Mac B 上运行' }
     view.composer.toolbar.onAddImages = vi.fn()
     const html = renderToStaticMarkup(<AgentPanelView model={view} />)
     expect(html).toContain('agent-chat-compact')
     expect(html).toContain('agent-input-top-slot')
-    expect(html).toContain('在 Mac B 上运行')
+    expect(html).not.toContain('agent-input-location')
     expect(html).toContain('data-agent-action="voice-input"')
     expect(html).not.toContain('<select')
   })

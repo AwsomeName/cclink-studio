@@ -186,28 +186,32 @@ try {
   await p.keyboard.press('Escape')
   await nav.first().click()
   const order = await timeline.locator('strong').allTextContents()
-  const before = order.indexOf('工作接续')
-  assert.equal(order[before + 1], '证据核对')
-  await stages.nth(before).click()
+  // Move the second stage ahead of the first, even when both are unscheduled.
+  const headings = raw.split(/\r?\n/).filter((s) => s.startsWith('### '))
+  const heading = (name) => headings.find((s) => s.split(' · ')[1] === name)
+  const firstDate = heading(order[0]).slice(4).split(' · ')[0]
+  const earlier = new Date(firstDate === '待排期' ? '2027-01-01' : firstDate)
+  earlier.setUTCDate(earlier.getUTCDate() - 1)
+  const date = earlier.toISOString().slice(0, 10)
+  const original = heading(order[1])
+  await stages.nth(1).click()
   await click('调整日期')
-  await ui.locator('input[type=date]').fill('2027-02-17')
+  await ui.locator('input[type=date]').fill(date)
   await click('保存改期')
-  await stages
-    .nth(before + 1)
-    .filter({ hasText: '工作接续' })
-    .waitFor()
-  assert.equal(await stages.nth(before + 1).getAttribute('aria-pressed'), 'true')
+  await stages.first().filter({ hasText: order[1] }).waitFor()
+  assert.equal(await stages.first().getAttribute('aria-pressed'), 'true')
   assert.equal(
     await readFile(file, 'utf8'),
-    raw.replace('2027-01-15 · 工作接续', '2027-02-17 · 工作接续'),
+    raw.replace(original, original.replace(/^### \S+/, '### ' + date)),
   )
   await writeFile(file, raw)
-  await stages.nth(before).filter({ hasText: '工作接续' }).waitFor()
+  await stages.nth(1).filter({ hasText: order[1] }).waitFor()
   console.log('Local: 8 tabs, risk search, S11 evidence, date save and external reload passed')
   await p.locator('.project-strip-spaces button').nth(2).click()
   const board = p.locator('.project-hub')
   await s.pickDirectory(hub)
   await board.getByText('选择汇总目录').click()
+  await p.locator('.hub-nav [data-route=engineering]').click()
   await board.getByLabel('搜索项目', { exact: true }).fill('cclink-studio')
   const card = board
     .locator('.hub-card')

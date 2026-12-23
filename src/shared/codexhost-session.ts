@@ -58,7 +58,24 @@ export const CODEXHOST_ORIGIN_LABEL: Record<CodexHostSessionOrigin, string> = {
   other: '其他客户端',
 }
 
+/** Only scoped IDs and counters cross IPC. The Host's preview is private. */
+export interface CodexHostHandoff {
+  sourceId: string
+  sourceHarness: string
+  boundary: number
+  included: number
+  omitted: number
+  createdAt: number
+}
+
+export interface CodexHostHistoryPage {
+  turns: CodexHostTurnView[]
+  before?: number
+}
+
 export interface CodexHostSessionSummary {
+  handoff?: CodexHostHandoff
+  handoffUnavailable?: boolean
   /** Opaque Studio session id at the IPC boundary. The Host adapter retains the raw Thread id. */
   id: string
   machineId: string
@@ -76,6 +93,7 @@ export interface CodexHostSessionSummary {
 }
 
 export interface CodexHostWorkspaceSessions {
+  canHandoff?: boolean
   remoteHost?: string
   harnesses?: CodexHostHarnessOption[]
   machineName: string

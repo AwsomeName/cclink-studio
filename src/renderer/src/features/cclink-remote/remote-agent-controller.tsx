@@ -630,7 +630,6 @@ export function RemoteAgentController({
       ],
     }))
 
-  const machineName = workspaceRef.endpointName || workspaceRef.endpointId
   return (
     <ProjectConversation
       session={{
@@ -639,10 +638,6 @@ export function RemoteAgentController({
         timelineKey: `remote:${remoteWorkspaceKey}:${activeSession?.id ?? 'pending'}`,
         title: activeSession?.name ?? 'Agent',
         workbenchSessionId: activeSessionId,
-        device: {
-          name: machineName,
-          detail: '在 ' + machineName + ' 上运行 · ' + workspaceRef.path,
-        },
         status: agentVisualStatus,
         diagnostics,
         context: { activeWorkspaceRef: workspaceRef, scope: { kind: 'all' } },

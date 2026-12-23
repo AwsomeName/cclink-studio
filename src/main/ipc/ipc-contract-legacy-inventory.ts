@@ -557,7 +557,7 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitionFile: 'src/shared/git/git-contract.ts',
     definitionName: 'gitIpc',
     definitions: gitIpc,
-    handlerFiles: ['src/main/git/git-ipc.ts'],
+    handlerFiles: ['src/main/git/git-ipc.ts', 'src/main/remote/remote-provider-ipc.ts'],
     preloadFiles: ['src/preload/git-api.ts'],
   }),
   ...expandInvokeGroup({

@@ -63,6 +63,8 @@ export function registerWorkspaceStateIpc(
   )
   trustedRendererGuard.assertWorkspaceOrigin =
     workspaceStateService.assertWorkspaceOrigin?.bind(workspaceStateService)
+  trustedRendererGuard.onWorkspaceChanged = (listener) =>
+    workspaceStateService.onActiveWorkspaceChanged(listener)
   trustedRendererGuard.workspaceActivation = () => {
     const { ref, generation } = workspaceStateService.getActivation()
     return { ref, generation, workspacePath: ref.kind === 'local' ? ref.path : null }
@@ -428,6 +430,29 @@ export function registerWorkspaceStateIpc(
       grant(event.sender, [fixed.personal!.workspacePath])
       return fixed
     },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.hubJournal,
+    trustedRendererGuard,
+    (event, input) =>
+      workspaceStateService.requestJournal(
+        input,
+        async (detail) => {
+          const { dialog, BrowserWindow } = await import('electron')
+          const parent = BrowserWindow.fromWebContents(event.sender)
+          if (!parent) return false
+          const choice = await dialog.showMessageBox(parent, {
+            type: 'question',
+            message: '允许项目管理按日读取所选资料？',
+            detail,
+            buttons: ['取消', '允许'],
+            cancelId: 0,
+            defaultId: 0,
+          })
+          return !event.sender.isDestroyed() && choice.response === 1
+        },
+        requestBriefText,
+      ),
   )
   registerTrustedIpcContract(
     workspaceStateIpcContracts.hubImage,

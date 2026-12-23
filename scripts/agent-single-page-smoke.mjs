@@ -126,7 +126,6 @@ try {
   await panel.locator('.agent-navigation-list').waitFor({ state: 'hidden' })
   await button('收起对话面板').click()
   await panel.waitFor({ state: 'detached' })
-  assert.equal(await panel.locator('.agent-other-updates').count(), 0)
   await create('生成摘要', '正在处理')
   await create('核验附件', '等待处理')
   await create('校对更新日志', '草稿核对')
@@ -227,9 +226,6 @@ try {
     assert.equal(await panel.locator('textarea:visible').inputValue(), draft)
   }
   await assertCurrentDraft()
-  const updates = panel.locator('.agent-other-updates')
-  const statusButton = (label) => updates.getByRole('button', { name: label + ' 1', exact: true })
-  // No standalone .agent-workspace-header strip: updates sit inside .agent-panel-header, and usage sits inside .agent-input-card top slot.
   assert.equal(await panel.locator('.agent-workspace-header').count(), 0)
   const bounds = async (selector) => {
     const box = await panel.locator(selector).boundingBox()
@@ -242,17 +238,23 @@ try {
   const usage = await bounds('.agent-chat-usage-button:visible')
   assert.deepEqual(await button('项目会话列表').boundingBox(), quietSwitch)
   await page.screenshot({ path: join(evidence, 'topbar-chat.png') })
-  assert.equal(await panel.locator('.agent-update-count:visible').count(), 3)
   assert.equal(
     await panel.getByRole('button', { name: '会话信息', includeHidden: true }).count(),
     0,
   )
   const assertHeaderLayout = async () => {
-    // The title and its pencil share one compact line; the annotation sits under it; updates sit on the right.
+    // Other sessions are active, but only the current conversation belongs in this header.
+    const header = panel.locator('.agent-panel-header:visible')
+    assert.equal(
+      await header
+        .locator('.agent-other-updates, .agent-header-vdiv, .agent-input-location')
+        .count(),
+      0,
+    )
+    assert.equal(await header.getByRole('status').count(), 1)
     const identity = await bounds('.agent-panel-header:visible')
     const titleLine = await bounds('.conversation-edit-title:visible')
     const note = await bounds('.agent-chat-note:visible')
-    const updatesBox = await bounds('.agent-other-updates:visible')
     assert.equal(await panel.locator('.agent-chat-info-toggle, .agent-chat-details').count(), 0)
     assert.ok(titleLine.height <= 30, 'title and pencil stay on one compact line')
     assert.ok(note.y >= titleLine.y + titleLine.height - 1, 'annotation sits under the title')
@@ -271,9 +273,8 @@ try {
     )
     const headerItems = [
       titleLine,
-      updatesBox,
-      await bounds('.agent-header-vdiv:visible'),
       await bounds('.agent-panel-status:visible'),
+      await bounds('[data-agent-action="open-tab"]:visible'),
       await bounds('[data-agent-action="diagnostics"]:visible'),
     ]
     let left = identity.x
@@ -332,23 +333,17 @@ try {
   await page.locator('.agent-context-usage-menu').waitFor({ state: 'hidden' })
   await panel.screenshot({ path: join(evidence, 'studio-chat.png') })
   const visibleRows = panel.locator('[data-conversation-id]:visible')
+  await button('项目会话列表').click()
+  const previewOf = (id) =>
+    panel.locator(`[data-conversation-id="${id}"] .session-sidebar-row-preview`)
   for (const [id, label] of [
     [waiting, '待确认'],
     [running, '运行中'],
     [completed, '新完成'],
   ]) {
-    await statusButton(label).click()
-    assert.equal(await visibleRows.count(), 1)
-    assert.equal(await visibleRows.getAttribute('data-conversation-id'), id)
-    assert.match(
-      await panel.locator('.agent-navigation-list-heading').innerText(),
-      new RegExp(label),
-    )
-    await button('当前对话').click()
+    assert.ok((await previewOf(id).innerText()).includes(label))
   }
-  await statusButton('运行中').click()
   await panel.screenshot({ path: join(evidence, 'studio-updates.png') })
-  await button('查看全部').click()
   assert.equal(await search.inputValue(), '')
   assert.equal(await visibleRows.count(), 5)
   await button('已归档 0').click()
@@ -358,18 +353,17 @@ try {
   await button('项目会话列表').click()
   assert.equal(await button('全部').getAttribute('aria-pressed'), 'true')
   assert.equal(await visibleRows.count(), 5)
-  await button('当前对话').click()
-  await statusButton('新完成').click()
   await lookup('校对更新日志').locator('[data-conversation-id]').click()
-  assert.equal(await statusButton('新完成').count(), 0)
-  for (const label of ['待确认', '运行中']) assert.ok(await statusButton(label).isVisible())
   await button('项目会话列表').click()
+  assert.doesNotMatch(await previewOf(completed).innerText(), /新完成/)
+  assert.match(await previewOf(waiting).innerText(), /待确认/)
+  assert.match(await previewOf(running).innerText(), /运行中/)
   const target = lookup('发布前检查')
   await target.locator('[data-conversation-id]').click()
   await assertCurrentDraft()
   await button('项目会话列表').click()
   console.log(
-    'PASS: independent status buttons show matching IDs, full list clears filters, empty archive is accessible',
+    'PASS: header stays scoped to current session, list retains other statuses and clears viewed completion',
   )
   // Only the isolated main-process write targeted by each test returns a failure.
   async function failWrite(action) {

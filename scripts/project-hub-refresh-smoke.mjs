@@ -193,6 +193,7 @@ async function connect(session, first, index) {
   const hub = page.locator('.project-hub')
   await hub.getByLabel('GitHub 汇总仓库').fill(repo)
   await hub.getByRole('button', { name: '连接 GitHub' }).click()
+  await page.locator('.hub-nav [data-route=engineering]').click()
 }
 
 async function inspect(session, revision, updated) {
@@ -323,12 +324,12 @@ async function inspect(session, revision, updated) {
   await click('项目看板')
   await click('所属产品 · ' + product)
   assert.deepEqual(await cards.allTextContents(), [updated ? 'new' : 'desk', '同步服务'])
-  await session.page.locator('.hub-sidebar').getByText('研发总览', { exact: true }).click()
+  await session.page.locator('.hub-sidebar').getByText('工程总览', { exact: true }).click()
   await sidebar.getByText('研发计划', { exact: true }).click()
   assert.deepEqual(await hub.locator('.hub-record b').allTextContents(), ['P0 · 跨端同步'])
   assert.equal(await hub.locator('.hub-change').count(), 0)
   assert.doesNotMatch(await view.innerText(), /本地保存|需要补交的材料/)
-  await sidebar.getByText('研发总览', { exact: true }).click()
+  await sidebar.getByText('工程总览', { exact: true }).click()
   const cache = JSON.parse(
     await readFile(join(session.profile, 'project-board-cache.json'), 'utf8'),
   )
@@ -353,7 +354,7 @@ try {
   const first = snapshot(false),
     second = snapshot(true)
   for (const name of ['a', 'b']) {
-    const client = await makeHome(root, name)
+    const client = await makeHome(root, name, { browserAutomationMode: 'legacy-cdp' })
     clients.push(client)
     await connect(client, first, clients.length - 1)
   }

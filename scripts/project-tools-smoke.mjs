@@ -46,6 +46,7 @@ try {
       })
     })
     assert.equal(labels.length, count)
+    assert.deepEqual(labels.slice(11), count === 14 ? ['写作', '视频创作', '全部'] : ['全部'])
     assert.deepEqual(labels.slice(0, 11), [
       '首页',
       '文件',
@@ -65,7 +66,7 @@ try {
   const startup = page.getByRole('button', { name: '关闭首次使用', exact: true }).first()
   if (await startup.isVisible()) await startup.click()
   await tile('同步').waitFor()
-  await checkGrid(19)
+  await checkGrid(14)
   await tile('同步').click()
   await dialog.getByRole('button', { name: '初始化本地 Git' }).waitFor()
   await page.keyboard.press('Escape')
@@ -160,7 +161,7 @@ try {
   for (const trigger of [
     tile('同步'),
     page.locator('.home-sync-button'),
-    page.getByText('Git · 暂不支持', { exact: true }),
+    page.locator('.status-remote-git').filter({ hasText: 'Git · 暂不支持' }),
   ]) {
     await trigger.click()
     await access.waitFor()

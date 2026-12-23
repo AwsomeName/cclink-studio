@@ -252,3 +252,67 @@ function snapshot(
     revision,
   }
 }
+
+it('isolates the same remote and local path and never grants a local write target', async () => {
+  const ref = {
+    kind: 'remote',
+    transport: 'codexhost',
+    endpointId: 'machine',
+    workspaceId: firstWorkspace,
+    path: firstWorkspace,
+  } as const
+  const api = {
+    getSnapshot: vi.fn().mockResolvedValue(snapshot(firstWorkspace, 'local')),
+    readRemote: vi.fn(),
+    commit: vi.fn(),
+    push: vi.fn(),
+    sync: vi.fn(),
+  }
+  const store = useGitStore.getState()
+  vi.stubGlobal('window', { cclinkStudio: { git: api } })
+  try {
+    api.readRemote.mockResolvedValueOnce({
+      kind: 'status',
+      snapshot: snapshot(firstWorkspace, 'remote'),
+    })
+    await store.loadWorkspace(null, ref)
+    expect(useGitStore.getState()).toMatchObject({
+      workspacePath: null,
+      snapshot: { branch: 'remote' },
+    })
+    store.openOperationDialog('commit')
+    expect(useGitStore.getState().operationDialogOpen).toBe(false)
+    await store.commit('no', [])
+    await store.push()
+    await store.sync()
+    for (const method of [api.commit, api.push, api.sync]) expect(method).not.toHaveBeenCalled()
+    let resolve!: (value: unknown) => void
+    api.readRemote.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done
+        }),
+    )
+    const pendingDiff = store.loadDiff('file', 'staged')
+    let resolveStatus!: (value: unknown) => void
+    api.readRemote.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolveStatus = done
+        }),
+    )
+    const pending = store.refresh()
+    await store.loadWorkspace(firstWorkspace)
+    resolveStatus({ kind: 'status', snapshot: snapshot(firstWorkspace, 'stale') })
+    resolve({ kind: 'error', code: 'changed' })
+    await Promise.all([pending, pendingDiff])
+    expect(useGitStore.getState()).toMatchObject({
+      remoteRef: null,
+      diff: null,
+      snapshot: { branch: 'local' },
+    })
+  } finally {
+    await store.loadWorkspace(null)
+    vi.unstubAllGlobals()
+  }
+})

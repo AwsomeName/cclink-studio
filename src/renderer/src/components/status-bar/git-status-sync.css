@@ -127,3 +127,28 @@
 .git-status-popover .git-status-error {
   background: rgb(248 113 113 / 12%);
 }
+
+.git-read-history {
+  list-style: none;
+  padding: 0 16px;
+  margin: 0;
+  overflow: auto;
+  height: 100%;
+  width: 100%;
+}
+.git-read-history li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  border-bottom: 1px solid var(--border-color);
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.git-read-history li small {
+  grid-column: 2;
+  opacity: 0.76;
+}
+.git-read-history code {
+  user-select: all;
+  color: var(--text-link);
+}

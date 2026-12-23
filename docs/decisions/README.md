@@ -153,3 +153,9 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0083 项目能力共用侧栏入口与布局偏好](0083-workspace-capabilities.md) proposed。仅提议统一入口和编排，不改变任务文件与执行权限。
 
 - [0084 新建 CodexHost 会话按轮使用本机网页](0084-codexhost-web-tab.md) proposed。先验证两个隔离端之间的请求归属、撤销和结果回传。
+
+- [0085 远程项目共用 Git 工作流](0085-codexhost-workspace-git.md) 已接受（只读）。先接入 CodexHost 的分支、变更、差异和历史，单独约束提交、推送与快进拉取。
+
+- [0086 CodexHost 远程项目内切换算力位](0086-codexhost-harness-handoff.md) accepted。同机同项目按已完成轮次交接，保留各段原始会话，由 Host 持有交接关系。
+
+- [0088 我的空间里的个人记忆](0088-personal-memory.md) accepted。GitHub 与 Cloudflare 独立选择文件夹并分别核验状态，Agent 搜索和单条注入另行控制。首版支持一键部署 Cloudflare 私人只读服务，上传范围另行确认。

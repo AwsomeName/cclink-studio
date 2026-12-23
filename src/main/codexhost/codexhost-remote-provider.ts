@@ -1,3 +1,5 @@
+import { readHostGit, gitFailure } from './codexhost-git'
+import type { RemoteGitRequest, RemoteGitResult } from '../../shared/git'
 import { detectImagePreview } from '../fs/image-preview'
 import { renderSharedPreview, unsupportedPreview } from '../fs/preview-results'
 import { resolveRemoteWorkspaceFilePath } from '../../shared/remote-file-path'
@@ -705,6 +707,46 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     return result
   }
 
+  async readGit(input: RemoteGitRequest, signal: AbortSignal): Promise<RemoteGitResult> {
+    const { ref } = input
+    try {
+      const connection = this.connection(ref.endpointId)
+      if (
+        connection.studioPeer ||
+        ref.transport !== 'codexhost' ||
+        ref.workspaceId !== ref.path ||
+        normalizeRoot(ref.path) !== ref.path
+      )
+        return { kind: 'error', code: 'unsupported' }
+      const key = scopeKey(ref)
+      for (let attempt = 0; attempt < 2; attempt++) {
+        signal.throwIfAborted()
+        const { client, scope } = await this.scoped(ref)
+        const pending = this.scopes.get(key)
+        const check = () => {
+          signal.throwIfAborted()
+          this.checkCurrent(connection)
+          if (!pending || this.scopes.get(key) !== pending)
+            throw new CodexHostError('cancelled', '工作空间已切换')
+        }
+        if (!pending || (await pending) !== scope || scope.root !== ref.path)
+          return { kind: 'error', code: 'changed' }
+        check()
+        try {
+          return await readHostGit(client, scope, input, signal, check)
+        } catch (error) {
+          if (!(error instanceof CodexHostError) || error.code !== 'not-ready' || attempt)
+            throw error
+          check()
+          this.scopes.delete(key)
+        }
+      }
+    } catch (error) {
+      return gitFailure(error)
+    }
+    return { kind: 'error', code: 'failed' }
+  }
+
   async getStatus(ref: RemoteWorkspaceRef): Promise<RemoteStatus> {
     const base = {
       ref,
@@ -722,11 +764,12 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         agentVersion: manifest.version,
         runtime: 'codexhost',
         compatibility: 'compatible',
-        capabilities: manifest.workspaceFiles
-          ? manifest.chat === false
-            ? { ...CODEXHOST_REMOTE_CAPABILITIES, agent: NO_CAPABILITIES.agent }
-            : CODEXHOST_REMOTE_CAPABILITIES
-          : { ...CODEXHOST_REMOTE_CAPABILITIES, file: NO_CAPABILITIES.file },
+        capabilities: {
+          ...CODEXHOST_REMOTE_CAPABILITIES,
+          ...(!manifest.workspaceFiles ? { file: NO_CAPABILITIES.file } : {}),
+          ...(manifest.chat === false ? { agent: NO_CAPABILITIES.agent } : {}),
+          ...(manifest.workspaceFiles && !connection.studioPeer ? { git: { read: true } } : {}),
+        },
       }
     } catch (error) {
       return {

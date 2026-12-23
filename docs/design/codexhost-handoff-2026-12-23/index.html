@@ -1,0 +1,3007 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CCLink Studio · 同主机切换算力位交互原型</title>
+<style>
+  :root {
+    --bg-outer: #101216;
+    --bg-canvas: #14161a;
+    --bg-sidebar: #15171b;
+    --bg-header: #17191e;
+    --bg-surface: #1d2026;
+    --bg-surface-hover: #242830;
+    --bg-user-bubble: #23272e;
+    --bg-item-active: #2b2e35;
+    --bg-blue-tint: #202b3a;
+    --bg-blue-tint-strong: #1e2d42;
+    --bg-green-tint: #1b2a24;
+    --bg-amber-tint: #262016;
+    --bg-red-tint: #2a1d20;
+
+    --border-subtle: #242830;
+    --border-default: #2f343f;
+    --border-strong: #3b4150;
+    --border-blue: #3b557a;
+    --border-blue-bright: #6ca6f2;
+    --border-green: #2b473a;
+    --border-amber: #5c4926;
+    --border-red: #522e35;
+
+    --text-primary: #e6e8ec;
+    --text-body: #d5d9e1;
+    --text-secondary: #9ba2ae;
+    --text-muted: #767d8a;
+    --text-dim: #5c626e;
+
+    --accent-blue: #5b9bf8;
+    --accent-blue-soft: #85b6f5;
+    --accent-green: #34d399;
+    --accent-amber: #e2a944;
+    --accent-red: #e56b6f;
+
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 11px;
+    --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.36);
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    height: 100%;
+    background: var(--bg-outer);
+    color: var(--text-body);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  button, textarea {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+  }
+
+  button {
+    background: none;
+    border: none;
+    cursor: pointer;
+    outline: none;
+  }
+
+  button:focus-visible, textarea:focus-visible, input:focus-visible {
+    outline: 1.5px solid var(--border-blue-bright);
+    outline-offset: 1px;
+  }
+
+  /* Custom thin dark scrollbars */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #2f343f;
+    border-radius: 3px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #424856;
+  }
+
+  /* App Root */
+  .app-root {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    width: 100%;
+  }
+
+  /* Top Prototype Strip */
+  .proto-bar {
+    flex-shrink: 0;
+    min-height: 36px;
+    background: #131519;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 5px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    z-index: 30;
+  }
+
+  .proto-inner {
+    width: 100%;
+    max-width: 1070px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .proto-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .proto-badge {
+    color: var(--text-secondary);
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+
+  .proto-sep {
+    width: 1px;
+    height: 12px;
+    background: var(--border-default);
+  }
+
+  .scenario-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    background: #181b21;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 2px;
+    flex-wrap: wrap;
+  }
+
+  .scenario-btn {
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    color: var(--text-muted);
+    transition: background 0.14s, color 0.14s, border-color 0.14s;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+
+  .scenario-btn:hover {
+    color: var(--text-primary);
+    background: #22262f;
+  }
+
+  .scenario-btn.active {
+    background: var(--bg-blue-tint);
+    border-color: var(--border-blue);
+    color: #dceaff;
+    font-weight: 500;
+  }
+
+  .reset-btn {
+    padding: 3px 9px;
+    border-radius: 5px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    border: 1px solid var(--border-default);
+    background: #191c22;
+    transition: background 0.14s, color 0.14s, border-color 0.14s;
+    white-space: nowrap;
+  }
+
+  .reset-btn:hover {
+    background: var(--bg-surface-hover);
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+
+  .proto-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .proto-hint-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent-blue);
+    flex-shrink: 0;
+  }
+
+  /* Main Centered Studio Workspace */
+  .workspace-outer {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    justify-content: center;
+    padding: 0 12px;
+    overflow: hidden;
+  }
+
+  .studio-shell {
+    width: 100%;
+    max-width: 1070px;
+    height: 100%;
+    display: flex;
+    background: var(--bg-canvas);
+    border-left: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--border-subtle);
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* Left Sidebar (~250px) */
+  .sidebar {
+    width: 250px;
+    flex-shrink: 0;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    transition: transform 0.18s ease, width 0.18s ease;
+    z-index: 20;
+  }
+
+  .sidebar.collapsed {
+    display: none;
+  }
+
+  .sidebar-header {
+    height: 46px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+
+  .sidebar-title-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-primary);
+    font-weight: 600;
+    font-size: 13.5px;
+    padding: 3px 4px;
+    border-radius: 5px;
+  }
+
+  .sidebar-title-btn:hover {
+    background: var(--bg-surface-hover);
+  }
+
+  .sidebar-count {
+    font-weight: 400;
+    color: var(--text-muted);
+    font-size: 12.5px;
+  }
+
+  .sidebar-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .icon-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: var(--radius-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    transition: background 0.14s, color 0.14s;
+  }
+
+  .icon-btn:hover:not(.is-disabled) {
+    background: var(--bg-surface-hover);
+    color: var(--text-primary);
+  }
+
+  .icon-btn.is-disabled {
+    color: var(--text-dim);
+    cursor: not-allowed;
+    opacity: 0.72;
+  }
+
+  .icon-btn.bordered {
+    border: 1px solid var(--border-default);
+    background: #1c1f26;
+  }
+
+  .sidebar-tabs {
+    margin: 2px 12px 10px;
+    background: #1b1d23;
+    border-radius: var(--radius-md);
+    padding: 3px;
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .sidebar-tab {
+    height: 26px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+  }
+
+  .sidebar-tab.active {
+    background: var(--bg-item-active);
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+
+  .sidebar-tab.is-disabled {
+    cursor: not-allowed;
+    opacity: 0.65;
+  }
+
+  .sidebar-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 4px 10px 12px;
+  }
+
+  .date-divider {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 4px 8px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .date-divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--border-subtle);
+  }
+
+  .session-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .session-parent-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 8px;
+    border-radius: var(--radius-md);
+    background: transparent;
+    border: 1px solid transparent;
+    transition: background 0.14s, border-color 0.14s;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .session-parent-row:hover {
+    background: #22252d;
+  }
+
+  .session-parent-row.is-active {
+    background: var(--bg-item-active);
+    border-color: #363a44;
+  }
+
+  .group-toggle-btn {
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  .group-toggle-btn:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-primary);
+  }
+
+  .group-toggle-btn svg {
+    transition: transform 0.15s ease;
+  }
+
+  .group-toggle-btn.expanded svg {
+    transform: rotate(90deg);
+  }
+
+  .session-title-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .session-meta-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .seg-count-pill {
+    padding: 0 5px;
+    height: 17px;
+    line-height: 17px;
+    border-radius: 4px;
+    background: var(--bg-blue-tint);
+    border: 1px solid var(--border-blue);
+    color: #bcd7ff;
+    font-size: 11px;
+  }
+
+  .segment-children {
+    margin-left: 14px;
+    padding-left: 9px;
+    border-left: 1px solid #2b2f39;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .segment-children.hidden {
+    display: none;
+  }
+
+  .segment-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    position: relative;
+    transition: background 0.14s, color 0.14s;
+    text-align: left;
+    width: 100%;
+  }
+
+  .segment-item:hover {
+    background: #20232b;
+    color: var(--text-primary);
+  }
+
+  .segment-item.is-selected {
+    background: var(--bg-blue-tint);
+    color: #eaf2ff;
+  }
+
+  .segment-item.is-selected::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 2.5px;
+    border-radius: 2px;
+    background: var(--accent-blue);
+  }
+
+  .segment-item-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .segment-item-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+
+  .segment-item-meta {
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .segment-item.is-selected .segment-item-meta {
+    color: #9dc2f7;
+  }
+
+  .sidebar-footer {
+    padding: 8px 12px;
+    border-top: 1px solid var(--border-subtle);
+    font-size: 11.5px;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+
+  /* Conversation Area (max ~820px) */
+  .main-pane {
+    flex: 1;
+    max-width: 820px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-canvas);
+    position: relative;
+  }
+
+  .conv-header {
+    height: 46px;
+    flex-shrink: 0;
+    background: var(--bg-header);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .conv-header-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .sidebar-open-btn {
+    display: none;
+  }
+
+  .sidebar-open-btn.visible {
+    display: inline-flex;
+  }
+
+  .title-accent-bar {
+    width: 3px;
+    height: 15px;
+    border-radius: 2px;
+    background: var(--accent-blue);
+    flex-shrink: 0;
+  }
+
+  .conv-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .header-seg-tag {
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    background: #232730;
+    border: 1px solid var(--border-default);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .conv-header-right {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex-shrink: 0;
+  }
+
+  .host-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .conn-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    background: var(--bg-green-tint);
+    border: 1px solid var(--border-green);
+    color: #cdeede;
+    white-space: nowrap;
+  }
+
+  .conn-pill.offline {
+    background: var(--bg-red-tint);
+    border-color: var(--border-red);
+    color: #f3c4c6;
+  }
+
+  .conn-pill.reconnecting {
+    background: var(--bg-amber-tint);
+    border-color: var(--border-amber);
+    color: #f2dfb9;
+  }
+
+  .conn-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent-green);
+  }
+
+  .conn-pill.offline .conn-dot {
+    background: var(--accent-red);
+  }
+
+  .conn-pill.reconnecting .conn-dot {
+    background: var(--accent-amber);
+    animation: pulse-dot 1s infinite;
+  }
+
+  /* Message Stream */
+  .messages-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 20px 24px 26px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .msg-user-wrap {
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  .msg-user-bubble {
+    max-width: 78%;
+    background: var(--bg-user-bubble);
+    border: 1px solid var(--border-default);
+    border-radius: 12px;
+    padding: 10px 14px;
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: var(--text-primary);
+    word-break: break-word;
+  }
+
+  .msg-assistant {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    max-width: 92%;
+  }
+
+  .msg-assistant-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+  }
+
+  .assistant-icon {
+    color: #6ea8fe;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .assistant-name {
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .assistant-runtime-tag {
+    font-size: 11px;
+    color: var(--text-secondary);
+    background: #1e222a;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    padding: 0 5px;
+    height: 18px;
+    line-height: 16px;
+  }
+
+  .assistant-time {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .msg-assistant-body {
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: var(--text-body);
+    word-break: break-word;
+  }
+
+  /* Running turn inline indicator */
+  .turn-running-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 9px 12px;
+    background: #191d24;
+    border: 1px solid var(--border-default);
+    border-left: 2px solid var(--accent-blue);
+    border-radius: var(--radius-md);
+    max-width: 560px;
+  }
+
+  .turn-running-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .running-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    color: #cfe1fc;
+  }
+
+  .running-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent-blue);
+    animation: pulse-dot 1.1s infinite;
+  }
+
+  .turn-running-stream {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+  }
+
+  /* Pending Approval inline bar */
+  .approval-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    background: #1c1d22;
+    border: 1px solid var(--border-amber);
+    border-left: 2.5px solid var(--accent-amber);
+    border-radius: var(--radius-md);
+    max-width: 560px;
+  }
+
+  .approval-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #f0d7a7;
+  }
+
+  .approval-cmd {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-body);
+    background: #14161a;
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+    padding: 5px 8px;
+  }
+
+  .approval-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* Interrupted turn block */
+  .interrupted-box {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 11px;
+    background: var(--bg-amber-tint);
+    border: 1px solid var(--border-amber);
+    border-radius: var(--radius-md);
+    font-size: 12.5px;
+    color: #ecd1a0;
+    max-width: 580px;
+  }
+
+  .status-chip {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border-default);
+    color: var(--text-secondary);
+    background: #1d2027;
+    white-space: nowrap;
+  }
+
+  .status-chip.amber {
+    border-color: var(--border-amber);
+    color: #ecd1a0;
+    background: #2b2316;
+  }
+
+  /* Expandable Handoff Divider */
+  .handoff-divider-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    margin: 4px 0;
+  }
+
+  .handoff-divider-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .handoff-line {
+    flex: 1;
+    height: 1px;
+    background: var(--border-subtle);
+    min-width: 14px;
+  }
+
+  .handoff-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 5px 10px;
+    background: #181b21;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    font-size: 12px;
+    color: var(--text-secondary);
+    max-width: 100%;
+  }
+
+  .handoff-route {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: #d6e6ff;
+    font-weight: 500;
+  }
+
+  .handoff-stats {
+    color: var(--text-muted);
+  }
+
+  .inline-link-btn {
+    color: var(--accent-blue-soft);
+    font-size: 12px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    transition: background 0.14s, color 0.14s;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .inline-link-btn:hover {
+    background: var(--bg-blue-tint);
+    color: #d9e9ff;
+  }
+
+  .handoff-details {
+    margin: 8px auto 0;
+    width: min(560px, 100%);
+    background: #181b21;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 9px 12px;
+    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .handoff-details.hidden {
+    display: none;
+  }
+
+  .kv-row {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    line-height: 1.5;
+  }
+
+  .kv-key {
+    width: 62px;
+    flex-shrink: 0;
+    color: var(--text-muted);
+  }
+
+  .kv-val {
+    flex: 1;
+    color: var(--text-body);
+  }
+
+  .empty-seg-note {
+    text-align: center;
+    font-size: 12px;
+    color: var(--text-muted);
+    padding: 8px 12px;
+  }
+
+  /* Compact Context Banners above Composer */
+  .context-banners {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .context-banner {
+    padding: 7px 16px;
+    border-top: 1px solid var(--border-subtle);
+    background: #181b21;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+
+  .context-banner.blue {
+    background: #18202c;
+    border-top-color: #2c3e58;
+    color: #cfe2ff;
+  }
+
+  .context-banner.amber {
+    background: var(--bg-amber-tint);
+    border-top-color: var(--border-amber);
+    color: #efd4a2;
+  }
+
+  .context-banner.red {
+    background: var(--bg-red-tint);
+    border-top-color: var(--border-red);
+    color: #f3c6c8;
+  }
+
+  .banner-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  /* Subtle Buttons */
+  .btn-soft {
+    padding: 3px 9px;
+    border-radius: 5px;
+    font-size: 12px;
+    background: #232731;
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    transition: background 0.14s, border-color 0.14s;
+    white-space: nowrap;
+  }
+
+  .btn-soft:hover:not(:disabled) {
+    background: #2c313e;
+  }
+
+  .btn-soft:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .btn-primary-soft {
+    padding: 3px 10px;
+    border-radius: 5px;
+    font-size: 12px;
+    background: var(--bg-blue-tint-strong);
+    border: 1px solid var(--border-blue-bright);
+    color: #e4f0ff;
+    font-weight: 500;
+    transition: background 0.14s;
+    white-space: nowrap;
+  }
+
+  .btn-primary-soft:hover:not(:disabled) {
+    background: #273c58;
+  }
+
+  .btn-primary-soft:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  /* Bottom Composer */
+  .composer-area {
+    flex-shrink: 0;
+    padding: 10px 16px 14px;
+    background: var(--bg-canvas);
+    border-top: 1px solid var(--border-subtle);
+    position: relative;
+  }
+
+  .composer-box {
+    background: var(--bg-surface);
+    border: 1.5px solid #353b47;
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    transition: border-color 0.15s;
+  }
+
+  .composer-box:focus-within,
+  .composer-box.is-focused-ring {
+    border-color: #7ab1f2;
+  }
+
+  .composer-box.is-readonly {
+    border-color: var(--border-subtle);
+    opacity: 0.85;
+  }
+
+  .composer-top {
+    padding: 7px 12px;
+    border-bottom: 1px solid #282c36;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .composer-top-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--text-muted);
+    font-size: 12px;
+    cursor: not-allowed;
+    text-align: left;
+  }
+
+  .composer-textarea {
+    width: 100%;
+    min-height: 76px;
+    max-height: 144px;
+    resize: none;
+    background: transparent;
+    border: none;
+    outline: none;
+    padding: 10px 12px 6px;
+    color: var(--text-primary);
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+
+  .composer-textarea::placeholder {
+    color: var(--text-muted);
+  }
+
+  .composer-textarea:disabled {
+    color: var(--text-muted);
+    cursor: not-allowed;
+  }
+
+  .composer-toolbar {
+    padding: 5px 10px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .toolbar-left {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    position: relative;
+  }
+
+  .toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .tool-dropdown-btn {
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12.5px;
+    color: var(--text-body);
+    border: 1px solid transparent;
+    transition: background 0.14s, border-color 0.14s, box-shadow 0.14s, color 0.14s;
+    white-space: nowrap;
+  }
+
+  .tool-dropdown-btn:hover:not(.is-disabled) {
+    background: #272c36;
+    color: var(--text-primary);
+  }
+
+  .tool-dropdown-btn.is-open {
+    background: var(--bg-blue-tint);
+    border-color: var(--border-blue);
+    color: #e4f0ff;
+  }
+
+  .tool-dropdown-btn.is-highlighted {
+    background: var(--bg-blue-tint-strong);
+    border-color: var(--border-blue-bright);
+    color: #eaf3ff;
+    box-shadow: 0 0 0 2px rgba(91, 155, 248, 0.22);
+    font-weight: 500;
+  }
+
+  .tool-dropdown-btn.is-disabled {
+    color: var(--text-muted);
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .tool-badge-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent-blue);
+  }
+
+  .tool-badge-dot.amber {
+    background: var(--accent-amber);
+  }
+
+  .send-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: #89b4fa;
+    color: #14161a;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.14s, opacity 0.14s;
+  }
+
+  .send-btn:hover:not(:disabled) {
+    background: #9ec3ff;
+  }
+
+  .send-btn:disabled {
+    background: #2c313c;
+    color: #636a78;
+    cursor: not-allowed;
+  }
+
+  /* AI Selector Popover (runtime.png fidelity) */
+  .ai-popover {
+    position: fixed;
+    width: 272px;
+    max-width: calc(100vw - 20px);
+    max-height: min(380px, calc(100vh - 100px));
+    overflow-y: auto;
+    background: #1d2026;
+    border: 1px solid #323744;
+    border-radius: 10px;
+    box-shadow: var(--shadow-popover);
+    padding: 8px;
+    z-index: 60;
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .ai-popover.open {
+    display: flex;
+  }
+
+  .popover-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 3px 6px 6px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    font-weight: 600;
+  }
+
+  .popover-sub {
+    font-weight: 400;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .popover-notice {
+    margin: 2px 2px 6px;
+    padding: 7px 9px;
+    border-radius: 7px;
+    background: var(--bg-amber-tint);
+    border: 1px solid var(--border-amber);
+    color: #eed3a0;
+    font-size: 12px;
+    line-height: 1.5;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .popover-notice.info {
+    background: #192230;
+    border-color: var(--border-blue);
+    color: #cfe2ff;
+  }
+
+  .ai-option {
+    width: 100%;
+    padding: 8px 9px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    text-align: left;
+    transition: background 0.12s, border-color 0.12s;
+  }
+
+  .ai-option:hover:not(.is-disabled):not(.is-current) {
+    background: #252932;
+  }
+
+  .ai-option.is-current {
+    background: var(--bg-blue-tint);
+    border-color: var(--border-blue);
+  }
+
+  .ai-option.is-disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
+
+  .ai-option-left {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ai-option-icon {
+    margin-top: 1px;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+    display: inline-flex;
+  }
+
+  .ai-option.is-current .ai-option-icon {
+    color: #a4c8fb;
+  }
+
+  .ai-option-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .ai-option-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.35;
+  }
+
+  .ai-option-reason {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    line-height: 1.4;
+    margin-top: 2px;
+  }
+
+  .ai-option-tag {
+    font-size: 11px;
+    color: #9ec4fb;
+    flex-shrink: 0;
+  }
+
+  .popover-divider {
+    height: 1px;
+    background: #2a2f3a;
+    margin: 5px 4px;
+  }
+
+  .popover-section-label {
+    padding: 4px 6px 4px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+
+  /* Confirmation Modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(8, 10, 14, 0.62);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+    z-index: 80;
+  }
+
+  .modal-backdrop.open {
+    display: flex;
+  }
+
+  .modal-dialog {
+    width: min(404px, 100%);
+    max-height: calc(100vh - 28px);
+    overflow-y: auto;
+    background: #1d2026;
+    border: 1px solid #343a47;
+    border-radius: 10px;
+    box-shadow: var(--shadow-popover);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .modal-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .modal-facts {
+    background: #171a20;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 12.5px;
+  }
+
+  .modal-warn {
+    background: var(--bg-amber-tint);
+    border: 1px solid var(--border-amber);
+    border-radius: 8px;
+    padding: 9px 11px;
+    font-size: 12px;
+    line-height: 1.55;
+    color: #efd4a2;
+  }
+
+  .modal-check-label {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 9px 10px;
+    border-radius: 8px;
+    background: #181c24;
+    border: 1px solid var(--border-default);
+    font-size: 12.5px;
+    color: var(--text-primary);
+    cursor: pointer;
+    line-height: 1.45;
+  }
+
+  .modal-check-label:hover {
+    border-color: var(--border-blue);
+  }
+
+  .modal-check-label input {
+    margin-top: 2px;
+    accent-color: var(--accent-blue);
+    flex-shrink: 0;
+  }
+
+  .modal-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 2px;
+  }
+
+  /* Subtle Toast */
+  .toast {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%) translateY(8px);
+    background: #232731;
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    padding: 6px 12px;
+    border-radius: 7px;
+    font-size: 12px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s, transform 0.16s;
+    z-index: 95;
+    max-width: calc(100vw - 28px);
+    text-align: center;
+  }
+
+  .toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  /* Mobile Backdrop for Narrow Screen Drawer */
+  .drawer-backdrop {
+    display: none;
+    position: absolute;
+    inset: 0;
+    background: rgba(8, 10, 14, 0.55);
+    z-index: 18;
+  }
+
+  .drawer-backdrop.open {
+    display: block;
+  }
+
+  .spin {
+    animation: spin-anim 0.65s linear infinite;
+  }
+
+  @keyframes spin-anim {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+
+  @keyframes pulse-dot {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+
+  /* Responsive Narrow Screen */
+  @media (max-width: 780px) {
+    .workspace-outer {
+      padding: 0;
+    }
+    .studio-shell {
+      border-left: none;
+      border-right: none;
+    }
+    .sidebar {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 252px;
+      box-shadow: 8px 0 28px rgba(0, 0, 0, 0.52);
+    }
+    .sidebar.mobile-closed {
+      transform: translateX(-100%);
+      pointer-events: none;
+    }
+    .sidebar-open-btn {
+      display: inline-flex;
+    }
+    .messages-scroll {
+      padding: 16px 14px 22px;
+    }
+    .composer-area {
+      padding: 8px 10px 12px;
+    }
+    .host-label span {
+      display: none;
+    }
+    .proto-bar {
+      padding: 5px 10px;
+    }
+  }
+</style>
+</head>
+<body>
+<div class="app-root">
+  <!-- Thin Top Prototype Strip -->
+  <header class="proto-bar" aria-label="原型控制条">
+    <div class="proto-inner">
+      <div class="proto-left">
+        <span class="proto-badge">交互原型 · 模拟数据</span>
+        <span class="proto-sep" aria-hidden="true"></span>
+        <div class="scenario-group" id="scenario-group" role="tablist" aria-label="场景选择">
+          <button class="scenario-btn active" data-scenario="idle" role="tab">空闲</button>
+          <button class="scenario-btn" data-scenario="running" role="tab">运行中</button>
+          <button class="scenario-btn" data-scenario="approval" role="tab">待审批</button>
+          <button class="scenario-btn" data-scenario="interrupted" role="tab">失败或中断</button>
+          <button class="scenario-btn" data-scenario="offline" role="tab">离线</button>
+          <button class="scenario-btn" data-scenario="unknown_receipt" role="tab">交接回执未知</button>
+        </div>
+        <button class="reset-btn" id="reset-btn" type="button">重置</button>
+      </div>
+      <div class="proto-hint" id="proto-hint">
+        <span class="proto-hint-dot" aria-hidden="true"></span>
+        <span id="proto-hint-text">点左下角 Codex 发起同主机切换</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Centered Studio Area -->
+  <div class="workspace-outer">
+    <div class="studio-shell">
+      <div class="drawer-backdrop" id="drawer-backdrop"></div>
+
+      <!-- Left Session Sidebar (~250px) -->
+      <aside class="sidebar" id="sidebar" aria-label="项目会话列表">
+        <div class="sidebar-header">
+          <button class="sidebar-title-btn" id="sidebar-collapse-btn" type="button" title="收起项目会话栏">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>
+            <span>项目会话</span>
+            <span class="sidebar-count">1</span>
+          </button>
+          <div class="sidebar-actions">
+            <button class="icon-btn is-disabled" type="button" data-demo-tip="搜索会话不在本次切换算力位演示范围" title="搜索会话（演示范围外）" aria-disabled="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+            </button>
+            <button class="icon-btn is-disabled" type="button" data-demo-tip="新建会话不在本次同主机切换演示范围" title="新建会话（演示范围外）" aria-disabled="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="sidebar-tabs" role="tablist">
+          <button class="sidebar-tab active" type="button">全部</button>
+          <button class="sidebar-tab is-disabled" type="button" data-demo-tip="待关注筛选不在本次演示范围" aria-disabled="true">待关注</button>
+          <button class="sidebar-tab is-disabled" type="button" data-demo-tip="归档列表不在本次演示范围" aria-disabled="true">归档 0</button>
+        </div>
+
+        <div class="sidebar-list">
+          <div class="date-divider">今天</div>
+          <div class="session-group" id="session-group"></div>
+        </div>
+
+        <div class="sidebar-footer">同主机分段合为一组 · 点父行回最新段</div>
+      </aside>
+
+      <!-- Conversation Area (max ~820px) -->
+      <main class="main-pane">
+        <div class="conv-header">
+          <div class="conv-header-left">
+            <button class="icon-btn sidebar-open-btn" id="sidebar-open-btn" type="button" title="展开项目会话栏">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="1.8"/><path d="M6 2.5v11"/></svg>
+            </button>
+            <span class="title-accent-bar" aria-hidden="true"></span>
+            <h1 class="conv-title" id="conv-title">为项目首页设计一个搜索框...</h1>
+            <span class="header-seg-tag" id="header-seg-tag" style="display:none"></span>
+            <button class="icon-btn is-disabled" type="button" data-demo-tip="重命名会话不在本次演示范围" title="重命名（演示范围外）" aria-disabled="true">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 2.8l2 2L5.6 12.4 3 13l.6-2.6 7.6-7.6z"/></svg>
+            </button>
+          </div>
+          <div class="conv-header-right">
+            <div class="host-label" title="远端 CodexHost 主机">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.8" width="12" height="8.2" rx="1.4"/><path d="M5.5 13.5h5M8 11v2.5"/></svg>
+              <span>Isolated Host</span>
+            </div>
+            <div class="conn-pill" id="conn-pill">
+              <span class="conn-dot"></span>
+              <span id="conn-text">已连接</span>
+            </div>
+            <button class="icon-btn bordered is-disabled" type="button" data-demo-tip="复制会话信息不在本次演示范围" title="复制信息（演示范围外）" aria-disabled="true">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3.5" width="7.5" height="9.5" rx="1.4"/><path d="M3.5 11V4.5A1.5 1.5 0 0 1 5 3h5"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="messages-scroll" id="messages-scroll" aria-live="polite"></div>
+
+        <div class="context-banners" id="context-banners"></div>
+
+        <div class="composer-area">
+          <div class="composer-box is-focused-ring" id="composer-box">
+            <div class="composer-top">
+              <button class="composer-top-btn" type="button" data-demo-tip="资源挂载不在本次同主机切换演示范围" aria-disabled="true">当前会话不支持挂资源，点击查看可添加内容</button>
+              <button class="composer-top-btn" type="button" data-demo-tip="用量上报不在本次同主机切换演示范围" aria-disabled="true">
+                <svg width="16" height="10" viewBox="0 0 18 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M1.5 5h2M5.5 5h2M9.5 5h2M13.5 5h3" stroke-dasharray="1.5 2"/></svg>
+                <span>待上报</span>
+              </button>
+            </div>
+            <textarea class="composer-textarea" id="composer-input" rows="3" placeholder="输入消息，按 Enter 发送，Shift + Enter 换行"></textarea>
+            <div class="composer-toolbar">
+              <div class="toolbar-left">
+                <button class="icon-btn is-disabled" type="button" data-demo-tip="附件功能不在演示范围，且切换算力位时附件不随行" title="附件（演示范围外）" aria-disabled="true">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M11.6 6.2L6.8 11a2.1 2.1 0 1 1-3-3l5.4-5.4a3.2 3.2 0 1 1 4.5 4.5l-5.6 5.6a4.3 4.3 0 0 1-6.1-6.1l4.8-4.8"/></svg>
+                </button>
+                <button class="tool-dropdown-btn is-highlighted" id="ai-trigger" type="button" aria-haspopup="true" aria-expanded="false">
+                  <span id="ai-trigger-label">Codex</span>
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.2L8 9.7l3.5-3.5"/></svg>
+                </button>
+                <button class="tool-dropdown-btn is-disabled" type="button" data-demo-tip="权限档位切换不在本次演示范围" aria-disabled="true">
+                  <span>权限 · 完全访问</span>
+                  <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.2L8 9.7l3.5-3.5"/></svg>
+                </button>
+                <button class="icon-btn is-disabled" type="button" data-demo-tip="运行环境详情不在本次演示范围" title="算力位状态（演示范围外）" aria-disabled="true" style="color:#5b9bf8">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="10" height="8" rx="1.8"/><path d="M6 2.5v2M10 2.5v2M6.2 8.4h.1M9.8 8.4h.1"/></svg>
+                </button>
+              </div>
+              <div class="toolbar-right">
+                <button class="icon-btn is-disabled" type="button" data-demo-tip="语音输入不在本次演示范围" title="语音输入（演示范围外）" aria-disabled="true">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="5.8" y="2.2" width="4.4" height="7" rx="2.2"/><path d="M3.6 7.5a4.4 4.4 0 0 0 8.8 0M8 11.9v2"/></svg>
+                </button>
+                <button class="send-btn" id="send-btn" type="button" title="发送消息（Enter）">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12.5V3.5M4.2 7.2L8 3.4l3.8 3.8"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<!-- AI Runtime Dropdown Popover -->
+<div class="ai-popover" id="ai-popover" role="menu" aria-label="选择 AI"></div>
+
+<!-- Confirmation Modal -->
+<div class="modal-backdrop" id="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="modal-dialog" id="modal-dialog"></div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  const HOST_NAME = 'Isolated Host';
+  const HISTORY_LIMIT = 3;
+  const AVAILABLE_AIS = ['Codex', 'agy', 'Claude Code'];
+  const UNAVAILABLE_AI = {
+    name: 'CodeBuddy',
+    reason: '未经 Studio 验证 · 远端 CodexHost 未启用'
+  };
+
+  const SVG_AI_ICON = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="10" height="8" rx="1.8"/><path d="M6 2.5v2M10 2.5v2M6.2 8.4h.1M9.8 8.4h.1"/></svg>`;
+  const SVG_CHECK = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg>`;
+  const SVG_REFRESH = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.3-3.4M13 2.8v2.7h-2.7"/></svg>`;
+  const SVG_CHEVRON_R = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>`;
+  const SVG_SWITCH = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.5h9.5M10 3l2.5 2.5L10 8M13 10.5H3.5M6 8l-2.5 2.5L6 13"/></svg>`;
+
+  let state = null;
+  let timers = [];
+  let toastTimer = null;
+
+  const els = {
+    scenarioBtns: Array.from(document.querySelectorAll('.scenario-btn')),
+    resetBtn: document.getElementById('reset-btn'),
+    protoHintText: document.getElementById('proto-hint-text'),
+    sidebar: document.getElementById('sidebar'),
+    sidebarCollapseBtn: document.getElementById('sidebar-collapse-btn'),
+    sidebarOpenBtn: document.getElementById('sidebar-open-btn'),
+    drawerBackdrop: document.getElementById('drawer-backdrop'),
+    sessionGroup: document.getElementById('session-group'),
+    headerSegTag: document.getElementById('header-seg-tag'),
+    connPill: document.getElementById('conn-pill'),
+    connText: document.getElementById('conn-text'),
+    messagesScroll: document.getElementById('messages-scroll'),
+    contextBanners: document.getElementById('context-banners'),
+    composerBox: document.getElementById('composer-box'),
+    composerInput: document.getElementById('composer-input'),
+    aiTrigger: document.getElementById('ai-trigger'),
+    aiTriggerLabel: document.getElementById('ai-trigger-label'),
+    sendBtn: document.getElementById('send-btn'),
+    aiPopover: document.getElementById('ai-popover'),
+    modalBackdrop: document.getElementById('modal-backdrop'),
+    modalDialog: document.getElementById('modal-dialog'),
+    toast: document.getElementById('toast')
+  };
+
+  function clearAllTimers() {
+    timers.forEach(t => clearTimeout(t));
+    timers = [];
+  }
+
+  function scheduleTimer(fn, ms) {
+    const id = setTimeout(() => {
+      timers = timers.filter(x => x !== id);
+      fn();
+    }, ms);
+    timers.push(id);
+    return id;
+  }
+
+  function showToast(msg) {
+    els.toast.textContent = msg;
+    els.toast.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      els.toast.classList.remove('show');
+    }, 2400);
+  }
+
+  function nextClockTime(offsetSteps) {
+    const baseMinutes = 17 * 60 + 57 + offsetSteps;
+    const hh = String(Math.floor(baseMinutes / 60) % 24).padStart(2, '0');
+    const mm = String(baseMinutes % 60).padStart(2, '0');
+    return `${hh}:${mm}`;
+  }
+
+  function createBaseTurns() {
+    return [
+      {
+        id: 't1',
+        user: '为项目首页设计一个搜索框。只用一句话介绍你的建议，不调用工具。',
+        assistant: '建议在首页主标题下方放置一个宽幅圆角搜索框，左侧搭配放大镜图标，中间显示“搜索项目、文件或成员”，右侧提供 ⌘K 快捷键提示，整体采用浅色背景与细描边设计。',
+        ai: 'Codex',
+        time: '17:55',
+        status: 'completed'
+      },
+      {
+        id: 't2',
+        user: '补充一下搜索结果浮层的布局和空状态处理。',
+        assistant: '结果浮层与搜索框同宽并按项目、文件、成员分组，每组最多展示三条匹配项，无结果时保留简短提示与清空入口，支持上下方向键高亮切换。',
+        ai: 'Codex',
+        time: '17:57',
+        status: 'completed'
+      }
+    ];
+  }
+
+  function buildScenarioState(scenario) {
+    clearAllTimers();
+    const seg1 = {
+      id: 'seg-1',
+      index: 1,
+      ai: 'Codex',
+      createdAt: '17:55',
+      turns: createBaseTurns(),
+      draft: '继续检查键盘操作',
+      handoff: null,
+      queuedItem: null,
+      pausedQueueNote: null
+    };
+
+    const st = {
+      scenario,
+      clockTick: 1,
+      hostStatus: 'connected', // connected | reconnecting | offline
+      segments: [seg1],
+      viewedSegmentId: 'seg-1',
+      groupExpanded: false,
+      menuOpen: false,
+      menuRefreshing: false,
+      lastRefreshedLabel: '',
+      initialHighlight: scenario === 'idle',
+      scheduledHandoff: null, // { targetAi }
+      pendingApproval: null,  // { turnId, cmd, summary }
+      unknownReceipt: null,   // { fromAi, targetAi, checking }
+      modal: null,            // { mode, targetAi, checkedBaseline }
+      expandedDividers: {},   // segId -> boolean
+      sidebarCollapsedDesktop: false,
+      sidebarMobileOpen: false
+    };
+
+    if (scenario === 'running') {
+      seg1.turns.push({
+        id: 't3',
+        user: '把快捷键提示的交互边界也补全一下。',
+        assistant: '正在梳理 ⌘K 触发条件与输入态冲突边界...',
+        ai: 'Codex',
+        time: '17:58',
+        status: 'running'
+      });
+      seg1.queuedItem = '补充焦点管理细节';
+      st.clockTick = 2;
+    } else if (scenario === 'approval') {
+      seg1.turns.push({
+        id: 't3',
+        user: '检查现有搜索框组件里是否已经绑定了全局快捷键。',
+        assistant: '',
+        ai: 'Codex',
+        time: '17:58',
+        status: 'approval'
+      });
+      st.pendingApproval = {
+        turnId: 't3',
+        summary: 'Codex 请求执行工作区检查 · 待审批',
+        cmd: '检查 SearchBox 组件键盘事件监听与 ⌘K 绑定'
+      };
+      st.clockTick = 2;
+    } else if (scenario === 'interrupted') {
+      seg1.turns.push({
+        id: 't3',
+        user: '直接修改搜索框组件并更新键盘事件监听。',
+        assistant: '本轮执行已中断，远端连接在写入阶段前中止。',
+        ai: 'Codex',
+        time: '17:58',
+        status: 'interrupted'
+      });
+      st.clockTick = 2;
+    } else if (scenario === 'offline') {
+      st.hostStatus = 'offline';
+    } else if (scenario === 'unknown_receipt') {
+      st.unknownReceipt = {
+        fromAi: 'Codex',
+        targetAi: 'agy',
+        checking: false
+      };
+    }
+
+    return st;
+  }
+
+  function getLatestSegment() {
+    return state.segments[state.segments.length - 1];
+  }
+
+  function getViewedSegment() {
+    return state.segments.find(s => s.id === state.viewedSegmentId) || getLatestSegment();
+  }
+
+  function isViewingLatest() {
+    return state.viewedSegmentId === getLatestSegment().id;
+  }
+
+  function getSegmentCompletedCount(seg) {
+    return seg.turns.filter(t => t.status === 'completed').length;
+  }
+
+  function getTotalCompletedBefore(segIndexExclusive) {
+    let count = 0;
+    for (let i = 0; i < segIndexExclusive; i++) {
+      count += getSegmentCompletedCount(state.segments[i]);
+    }
+    return count;
+  }
+
+  function hasRunningTurn(seg) {
+    return seg.turns.some(t => t.status === 'running' || t.status === 'generating');
+  }
+
+  function hasInterruptedLatestTurn(seg) {
+    if (!seg.turns.length) return false;
+    return seg.turns[seg.turns.length - 1].status === 'interrupted';
+  }
+
+  function getLastCompletedTurnInSegment(seg) {
+    for (let i = seg.turns.length - 1; i >= 0; i--) {
+      if (seg.turns[i].status === 'completed') {
+        return { turn: seg.turns[i], ordinal: seg.turns.slice(0, i + 1).filter(t => t.status === 'completed').length };
+      }
+    }
+    return null;
+  }
+
+  function generateCoherentReply(ai, userText) {
+    const text = userText.trim();
+    if (text.includes('键盘')) {
+      if (ai === 'agy') {
+        return '已接手搜索框键盘交互核对。建议 ⌘K 打开后自动聚焦输入框，上下方向键循环高亮结果项，Enter 打开当前项，Esc 先清空关键词再关闭浮层，Tab 在结果分组与清空入口间保持清晰顺序。';
+      }
+      if (ai === 'Claude Code') {
+        return '顺着前文方案补充键盘无障碍要点。输入框应通过 aria-activedescendant 同步高亮条目，无结果状态下按 Enter 保持静止避免误跳转，按 Esc 关闭后将焦点归还触发前的页面控件。';
+      }
+      return '已切回 Codex 继续核对键盘路径。建议 ⌘K 与 Esc 形成成对开关，上下键仅命中有效条目并跳过分组标题，同时在中文输入法组合态下屏蔽 Enter 提前提交。';
+    }
+    if (text.includes('焦点') || text.includes('无障碍') || text.includes('ARIA') || text.includes('aria')) {
+      return `${ai} 已承接当前上下文。焦点管理可在打开浮层时锁定在搜索容器内，提供屏幕阅读器命中条数播报，并在关闭后恢复原焦点位置。`;
+    }
+    if (text.includes('样式') || text.includes('视觉') || text.includes('颜色') || text.includes('深色')) {
+      return `${ai} 已基于前序设计建议补充视觉细节。保持 1px 低对比细描边与统一圆角，高亮项采用柔和蓝灰底色区分悬停与键盘选中状态。`;
+    }
+    if (text.includes('测试') || text.includes('验收') || text.includes('用例')) {
+      return `${ai} 建议覆盖四类核心验证。快捷键唤起、中文输入法组合态回车、无结果态键盘导航以及关闭后焦点回退。`;
+    }
+    const variants = {
+      'agy': `已基于已带入的搜索框设计上下文继续处理“${text.slice(0, 22)}”。建议保持输入框与结果浮层同宽并同步状态反馈，避免多处状态割裂。`,
+      'Claude Code': `已承接前序结论处理“${text.slice(0, 22)}”。建议将该交互约束沉淀为独立状态机，确保打开、筛选、空态与收起四阶段边界清晰。`,
+      'Codex': `已在新段中承接历史并推进“${text.slice(0, 22)}”。建议优先固化核心交互约束，再补充边缘输入与异常态兜底处理。`
+    };
+    return variants[ai] || variants['Codex'];
+  }
+
+  function updateProtoHint() {
+    const latest = getLatestSegment();
+    if (!isViewingLatest()) {
+      els.protoHintText.textContent = '当前在旧段浏览 · 点父行或“回到最新段”继续';
+      return;
+    }
+    if (state.hostStatus === 'offline') {
+      els.protoHintText.textContent = '主机离线已禁用切换 · 点下方模拟恢复连接';
+      return;
+    }
+    if (state.unknownReceipt) {
+      els.protoHintText.textContent = '回执未知禁止重复创建 · 点下方核对交接结果';
+      return;
+    }
+    if (state.pendingApproval) {
+      els.protoHintText.textContent = '先批准或拒绝原待审批请求，再点左下角切换';
+      return;
+    }
+    if (state.scheduledHandoff) {
+      els.protoHintText.textContent = `已预约切至 ${state.scheduledHandoff.targetAi} · 可点模拟本轮完成或取消`;
+      return;
+    }
+    if (latest.index > 1 && getSegmentCompletedCount(latest) === 0) {
+      els.protoHintText.textContent = `已切至 ${latest.ai} · 主动发送草稿完成一轮后可再次交接`;
+      return;
+    }
+    els.protoHintText.textContent = `点左下角 ${latest.ai} 发起同主机切换`;
+  }
+
+  function renderScenarioBar() {
+    els.scenarioBtns.forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.scenario === state.scenario);
+    });
+    updateProtoHint();
+  }
+
+  function renderSidebar() {
+    const isNarrow = window.innerWidth <= 780;
+    if (isNarrow) {
+      els.sidebar.classList.remove('collapsed');
+      els.sidebar.classList.toggle('mobile-closed', !state.sidebarMobileOpen);
+      els.drawerBackdrop.classList.toggle('open', state.sidebarMobileOpen);
+      els.sidebarOpenBtn.classList.add('visible');
+    } else {
+      els.sidebar.classList.remove('mobile-closed');
+      els.drawerBackdrop.classList.remove('open');
+      els.sidebar.classList.toggle('collapsed', state.sidebarCollapsedDesktop);
+      els.sidebarOpenBtn.classList.toggle('visible', state.sidebarCollapsedDesktop);
+    }
+
+    const latest = getLatestSegment();
+    const latestTime = latest.turns.length
+      ? latest.turns[latest.turns.length - 1].time
+      : latest.createdAt;
+    const totalSegs = state.segments.length;
+
+    const segItemsHtml = state.segments.map(seg => {
+      const isSelected = seg.id === state.viewedSegmentId;
+      const isLatestSeg = seg.id === latest.id;
+      const doneCount = getSegmentCompletedCount(seg);
+      let meta = `${doneCount} 轮`;
+      if (isLatestSeg) {
+        if (hasRunningTurn(seg)) meta = '运行中';
+        else if (state.pendingApproval) meta = '待审批';
+        else if (doneCount === 0) meta = '待完成';
+        else meta = '当前';
+      } else if (seg.pausedQueueNote) {
+        meta = '留队列';
+      } else if (hasInterruptedLatestTurn(seg)) {
+        meta = '含中断';
+      }
+      return `
+        <button class="segment-item ${isSelected ? 'is-selected' : ''}" data-seg-id="${seg.id}" type="button">
+          <span class="segment-item-left">
+            <span class="segment-item-name">段 ${seg.index} · ${seg.ai}</span>
+          </span>
+          <span class="segment-item-meta">${meta}</span>
+        </button>
+      `;
+    }).join('');
+
+    const showToggle = totalSegs > 1;
+    els.sessionGroup.innerHTML = `
+      <div class="session-parent-row ${isViewingLatest() ? 'is-active' : ''}" id="session-parent-row" role="button" tabindex="0">
+        ${showToggle ? `
+          <button class="group-toggle-btn ${state.groupExpanded ? 'expanded' : ''}" id="group-toggle-btn" type="button" title="${state.groupExpanded ? '收起分段' : '展开分段'}">
+            ${SVG_CHEVRON_R}
+          </button>
+        ` : ''}
+        <span class="session-title-text">为项目首页设计一个搜索框...</span>
+        <span class="session-meta-right">
+          ${totalSegs > 1 ? `<span class="seg-count-pill">${totalSegs} 段</span>` : ''}
+          <span>${latestTime}</span>
+        </span>
+      </div>
+      ${totalSegs > 1 ? `
+        <div class="segment-children ${state.groupExpanded ? '' : 'hidden'}" id="segment-children">
+          ${segItemsHtml}
+        </div>
+      ` : ''}
+    `;
+
+    const parentRow = document.getElementById('session-parent-row');
+    const toggleBtn = document.getElementById('group-toggle-btn');
+
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        state.groupExpanded = !state.groupExpanded;
+        renderSidebar();
+      });
+    }
+
+    parentRow.addEventListener('click', () => {
+      switchViewedSegment(getLatestSegment().id);
+      if (window.innerWidth <= 780) {
+        state.sidebarMobileOpen = false;
+        renderSidebar();
+      }
+    });
+
+    parentRow.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        switchViewedSegment(getLatestSegment().id);
+      }
+    });
+
+    els.sessionGroup.querySelectorAll('.segment-item').forEach(btn => {
+      btn.addEventListener('click', () => {
+        switchViewedSegment(btn.dataset.segId);
+        if (window.innerWidth <= 780) {
+          state.sidebarMobileOpen = false;
+          renderSidebar();
+        }
+      });
+    });
+  }
+
+  function renderHeader() {
+    const viewed = getViewedSegment();
+    if (!isViewingLatest()) {
+      els.headerSegTag.textContent = `历史段 · 段 ${viewed.index} · ${viewed.ai}`;
+      els.headerSegTag.style.display = '';
+    } else if (state.segments.length > 1) {
+      els.headerSegTag.textContent = `段 ${viewed.index} · ${viewed.ai}`;
+      els.headerSegTag.style.display = '';
+    } else {
+      els.headerSegTag.style.display = 'none';
+    }
+
+    els.connPill.classList.remove('offline', 'reconnecting');
+    if (state.hostStatus === 'offline') {
+      els.connPill.classList.add('offline');
+      els.connText.textContent = '已离线';
+    } else if (state.hostStatus === 'reconnecting') {
+      els.connPill.classList.add('reconnecting');
+      els.connText.textContent = '重连中';
+    } else {
+      els.connText.textContent = '已连接';
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function renderMessages() {
+    const viewedIdx = state.segments.findIndex(s => s.id === state.viewedSegmentId);
+    const sliceEnd = viewedIdx >= 0 ? viewedIdx : state.segments.length - 1;
+    const htmlParts = [];
+
+    for (let i = 0; i <= sliceEnd; i++) {
+      const seg = state.segments[i];
+
+      if (seg.handoff) {
+        const h = seg.handoff;
+        const expanded = !!state.expandedDividers[seg.id];
+        htmlParts.push(`
+          <div class="handoff-divider-wrap">
+            <div class="handoff-divider-row">
+              <span class="handoff-line"></span>
+              <div class="handoff-pill">
+                <span class="handoff-route">${SVG_SWITCH}<span>${escapeHtml(h.fromAi)} → ${escapeHtml(h.toAi)}</span></span>
+                <span class="handoff-stats">带入 ${h.carried} 轮 · 省略 ${h.omitted} 轮</span>
+                <button class="inline-link-btn" data-toggle-divider="${seg.id}" type="button">${expanded ? '收起详情' : '展开详情'}</button>
+                <button class="inline-link-btn" data-jump-seg="${h.fromSegId}" type="button">查看原段</button>
+              </div>
+              <span class="handoff-line"></span>
+            </div>
+            <div class="handoff-details ${expanded ? '' : 'hidden'}">
+              <div class="kv-row"><span class="kv-key">同主机</span><span class="kv-val">${HOST_NAME}</span></div>
+              <div class="kv-row"><span class="kv-key">交接上下文</span><span class="kv-val">Host 已向 ${escapeHtml(h.toAi)} 转交最近 ${h.carried} 轮已完成历史，省略 ${h.omitted} 轮更早内容，附件不随行</span></div>
+              ${h.skippedInterrupted ? `<div class="kv-row"><span class="kv-key">交接基线</span><span class="kv-val">从上一次已完成轮次（第 ${h.baselineOrdinal} 轮 · ${h.baselineTime}）交接，已跳过中断轮次</span></div>` : ''}
+              ${h.pausedQueue ? `<div class="kv-row"><span class="kv-key">原段队列</span><span class="kv-val">原段待发队列“${escapeHtml(h.pausedQueue)}”已暂停并留在原段，未自动发送</span></div>` : ''}
+              ${h.reconciled ? `<div class="kv-row"><span class="kv-key">回执核对</span><span class="kv-val">已向 ${HOST_NAME} 核对并接入既有段，未重复创建</span></div>` : ''}
+              <div class="kv-row"><span class="kv-key">来源段</span><span class="kv-val"><button class="inline-link-btn" style="padding:0" data-jump-seg="${h.fromSegId}" type="button">查看段 ${h.fromSegIndex} · ${escapeHtml(h.fromAi)}</button></span></div>
+            </div>
+          </div>
+        `);
+      }
+
+      seg.turns.forEach(turn => {
+        htmlParts.push(`
+          <div class="msg-user-wrap">
+            <div class="msg-user-bubble">${escapeHtml(turn.user)}</div>
+          </div>
+        `);
+
+        if (turn.status === 'generating') {
+          htmlParts.push(`
+            <div class="msg-assistant">
+              <div class="msg-assistant-meta">
+                <span class="assistant-icon">${SVG_AI_ICON}</span>
+                <span class="assistant-name">助手</span>
+                <span class="assistant-runtime-tag">${escapeHtml(turn.ai)}</span>
+                <span class="assistant-time">${turn.time}</span>
+              </div>
+              <div class="msg-assistant-body" style="color:var(--text-muted)">${escapeHtml(turn.assistant)}</div>
+            </div>
+          `);
+        } else if (turn.status === 'running') {
+          htmlParts.push(`
+            <div class="msg-assistant">
+              <div class="msg-assistant-meta">
+                <span class="assistant-icon">${SVG_AI_ICON}</span>
+                <span class="assistant-name">助手</span>
+                <span class="assistant-runtime-tag">${escapeHtml(turn.ai)}</span>
+                <span class="assistant-time">${turn.time}</span>
+              </div>
+              <div class="turn-running-box">
+                <div class="turn-running-top">
+                  <span class="running-label"><span class="running-dot"></span><span>${escapeHtml(turn.ai)} 正在生成本轮回复</span></span>
+                  <button class="btn-soft" id="inline-finish-turn-btn" type="button">模拟本轮完成</button>
+                </div>
+                <div class="turn-running-stream">${escapeHtml(turn.assistant)}</div>
+              </div>
+            </div>
+          `);
+        } else if (turn.status === 'approval') {
+          htmlParts.push(`
+            <div class="msg-assistant">
+              <div class="msg-assistant-meta">
+                <span class="assistant-icon">${SVG_AI_ICON}</span>
+                <span class="assistant-name">助手</span>
+                <span class="assistant-runtime-tag">${escapeHtml(turn.ai)}</span>
+                <span class="assistant-time">${turn.time}</span>
+              </div>
+              <div class="approval-box" id="approval-box">
+                <div class="approval-title">${escapeHtml(state.pendingApproval.summary)}</div>
+                <div class="approval-cmd">${escapeHtml(state.pendingApproval.cmd)}</div>
+                <div class="approval-actions">
+                  <button class="btn-primary-soft" id="approve-btn" type="button">批准执行</button>
+                  <button class="btn-soft" id="reject-btn" type="button">拒绝请求</button>
+                </div>
+              </div>
+            </div>
+          `);
+        } else if (turn.status === 'interrupted') {
+          const isOldSeg = i < sliceEnd;
+          htmlParts.push(`
+            <div class="msg-assistant">
+              <div class="msg-assistant-meta">
+                <span class="assistant-icon">${SVG_AI_ICON}</span>
+                <span class="assistant-name">助手</span>
+                <span class="assistant-runtime-tag">${escapeHtml(turn.ai)}</span>
+                <span class="assistant-time">${turn.time}</span>
+                <span class="status-chip amber">${isOldSeg ? '未带入新段' : '本轮中断'}</span>
+              </div>
+              <div class="interrupted-box">
+                <span>${escapeHtml(turn.assistant)}</span>
+              </div>
+            </div>
+          `);
+        } else {
+          htmlParts.push(`
+            <div class="msg-assistant">
+              <div class="msg-assistant-meta">
+                <span class="assistant-icon">${SVG_AI_ICON}</span>
+                <span class="assistant-name">助手</span>
+                <span class="assistant-runtime-tag">${escapeHtml(turn.ai)}</span>
+                <span class="assistant-time">${turn.time}</span>
+              </div>
+              <div class="msg-assistant-body">${escapeHtml(turn.assistant)}</div>
+            </div>
+          `);
+        }
+      });
+
+      if (i === sliceEnd && seg.index > 1 && seg.turns.length === 0) {
+        htmlParts.push(`
+          <div class="empty-seg-note">已进入段 ${seg.index} · ${escapeHtml(seg.ai)}，当前草稿仍留在输入框，请主动点击发送或按 Enter 开启新一轮</div>
+        `);
+      }
+    }
+
+    els.messagesScroll.innerHTML = htmlParts.join('');
+
+    els.messagesScroll.querySelectorAll('[data-toggle-divider]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const segId = btn.dataset.toggleDivider;
+        state.expandedDividers[segId] = !state.expandedDividers[segId];
+        renderMessages();
+      });
+    });
+
+    els.messagesScroll.querySelectorAll('[data-jump-seg]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        switchViewedSegment(btn.dataset.jumpSeg);
+      });
+    });
+
+    const finishBtn = document.getElementById('inline-finish-turn-btn');
+    if (finishBtn) finishBtn.addEventListener('click', completeRunningTurn);
+
+    const approveBtn = document.getElementById('approve-btn');
+    if (approveBtn) approveBtn.addEventListener('click', () => resolveApproval(true));
+
+    const rejectBtn = document.getElementById('reject-btn');
+    if (rejectBtn) rejectBtn.addEventListener('click', () => resolveApproval(false));
+  }
+
+  function renderBanners() {
+    const viewed = getViewedSegment();
+    const latest = getLatestSegment();
+    const parts = [];
+
+    if (!isViewingLatest()) {
+      parts.push(`
+        <div class="context-banner blue">
+          <span>正在查看历史段（段 ${viewed.index} · ${escapeHtml(viewed.ai)}），仅显示当时历史，不支持在此继续发送或切换</span>
+          <div class="banner-actions">
+            <button class="btn-primary-soft" id="back-to-latest-btn" type="button">回到最新段（段 ${latest.index} · ${escapeHtml(latest.ai)}）</button>
+          </div>
+        </div>
+      `);
+      if (viewed.pausedQueueNote) {
+        parts.push(`
+          <div class="context-banner">
+            <span style="color:var(--text-secondary)">原段保留暂停队列 1 条 · “${escapeHtml(viewed.pausedQueueNote)}” 未自动发送</span>
+          </div>
+        `);
+      }
+    } else {
+      if (state.hostStatus === 'offline') {
+        parts.push(`
+          <div class="context-banner red">
+            <span>远端主机 ${HOST_NAME} 当前离线，已禁用发送与算力位切换，草稿已保留</span>
+            <div class="banner-actions">
+              <button class="btn-primary-soft" id="reconnect-btn" type="button">模拟恢复连接</button>
+            </div>
+          </div>
+        `);
+      } else if (state.hostStatus === 'reconnecting') {
+        parts.push(`
+          <div class="context-banner amber">
+            <span>正在恢复与 ${HOST_NAME} 的连接...</span>
+          </div>
+        `);
+      }
+
+      if (state.unknownReceipt) {
+        parts.push(`
+          <div class="context-banner amber">
+            <span>上次交接请求（${escapeHtml(state.unknownReceipt.fromAi)} → ${escapeHtml(state.unknownReceipt.targetAi)}）回执未知，已保留原选择与草稿，不可重复创建</span>
+            <div class="banner-actions">
+              <button class="btn-primary-soft" id="reconcile-btn" type="button" ${state.unknownReceipt.checking ? 'disabled' : ''}>${state.unknownReceipt.checking ? '正在核对...' : '核对交接结果'}</button>
+            </div>
+          </div>
+        `);
+      }
+
+      if (state.scheduledHandoff) {
+        parts.push(`
+          <div class="context-banner blue">
+            <span>已预约本轮结束后切换至 ${escapeHtml(state.scheduledHandoff.targetAi)} · 原段待发队列将暂停并留在原段，绝不自动发送</span>
+            <div class="banner-actions">
+              <button class="btn-primary-soft" id="banner-finish-btn" type="button">模拟本轮完成</button>
+              <button class="btn-soft" id="cancel-schedule-btn" type="button">取消预约</button>
+            </div>
+          </div>
+        `);
+      } else if (hasRunningTurn(latest) && latest.queuedItem) {
+        parts.push(`
+          <div class="context-banner">
+            <span style="color:var(--text-secondary)">原段待发队列 1 条 · “${escapeHtml(latest.queuedItem)}” 等待本轮结束</span>
+            <div class="banner-actions">
+              <button class="btn-soft" id="banner-finish-btn" type="button">模拟本轮完成</button>
+            </div>
+          </div>
+        `);
+      }
+    }
+
+    els.contextBanners.innerHTML = parts.join('');
+
+    const backBtn = document.getElementById('back-to-latest-btn');
+    if (backBtn) backBtn.addEventListener('click', () => switchViewedSegment(getLatestSegment().id));
+
+    const reconnectBtn = document.getElementById('reconnect-btn');
+    if (reconnectBtn) reconnectBtn.addEventListener('click', simulateReconnect);
+
+    const reconcileBtn = document.getElementById('reconcile-btn');
+    if (reconcileBtn) reconcileBtn.addEventListener('click', reconcileUnknownReceipt);
+
+    const bannerFinishBtn = document.getElementById('banner-finish-btn');
+    if (bannerFinishBtn) bannerFinishBtn.addEventListener('click', completeRunningTurn);
+
+    const cancelSchedBtn = document.getElementById('cancel-schedule-btn');
+    if (cancelSchedBtn) {
+      cancelSchedBtn.addEventListener('click', () => {
+        state.scheduledHandoff = null;
+        showToast('已取消本轮结束后的算力位切换预约');
+        renderAll();
+      });
+    }
+  }
+
+  function renderComposer() {
+    const viewed = getViewedSegment();
+    const latest = getLatestSegment();
+    const viewingLatest = isViewingLatest();
+
+    els.composerInput.value = viewed.draft;
+    els.composerInput.disabled = !viewingLatest;
+    els.composerBox.classList.toggle('is-readonly', !viewingLatest);
+    els.composerBox.classList.toggle('is-focused-ring', viewingLatest && state.hostStatus === 'connected');
+    els.composerInput.placeholder = viewingLatest
+      ? '输入消息，按 Enter 发送，Shift + Enter 换行'
+      : '历史段只读，切回最新段后可继续编辑与发送';
+
+    let label = viewed.ai;
+    if (viewingLatest && state.scheduledHandoff) {
+      label = `${viewed.ai} → ${state.scheduledHandoff.targetAi}`;
+    }
+    els.aiTriggerLabel.textContent = label;
+
+    const triggerDisabled = state.hostStatus === 'offline' || state.hostStatus === 'reconnecting';
+    els.aiTrigger.classList.toggle('is-disabled', triggerDisabled);
+    els.aiTrigger.classList.toggle('is-open', state.menuOpen);
+    els.aiTrigger.classList.toggle('is-highlighted', state.initialHighlight && viewingLatest && !state.menuOpen && !triggerDisabled);
+    els.aiTrigger.setAttribute('aria-expanded', state.menuOpen ? 'true' : 'false');
+
+    const canSend =
+      viewingLatest &&
+      state.hostStatus === 'connected' &&
+      !state.unknownReceipt &&
+      !state.pendingApproval &&
+      !hasRunningTurn(latest) &&
+      viewed.draft.trim().length > 0;
+    els.sendBtn.disabled = !canSend;
+  }
+
+  function getMenuBlockState() {
+    const latest = getLatestSegment();
+    if (!isViewingLatest()) {
+      return {
+        blocked: true,
+        tone: 'info',
+        message: '当前正在查看历史段，请先回到最新段再切换算力位',
+        actionLabel: '回到最新段',
+        actionType: 'back_latest'
+      };
+    }
+    if (state.hostStatus !== 'connected') {
+      return {
+        blocked: true,
+        tone: 'warn',
+        message: `远端主机 ${HOST_NAME} 当前离线，恢复连接后可切换算力位`,
+        actionLabel: '模拟恢复连接',
+        actionType: 'reconnect'
+      };
+    }
+    if (state.unknownReceipt) {
+      return {
+        blocked: true,
+        tone: 'warn',
+        message: '存在回执未知的交接请求，需先核对结果，不可重复创建新段',
+        actionLabel: '核对交接结果',
+        actionType: 'reconcile'
+      };
+    }
+    if (state.pendingApproval) {
+      return {
+        blocked: true,
+        tone: 'warn',
+        message: '当前存在待审批请求，请先批准或拒绝原请求后再切换算力位',
+        actionLabel: '定位原请求',
+        actionType: 'focus_approval'
+      };
+    }
+    if (latest.index > 1 && getSegmentCompletedCount(latest) === 0) {
+      return {
+        blocked: true,
+        tone: 'info',
+        message: '当前新段尚无完成轮次，请先完成一轮对话后再发起交接',
+        actionLabel: '回到原段',
+        actionType: 'back_prev'
+      };
+    }
+    return { blocked: false };
+  }
+
+  function positionPopover() {
+    const rect = els.aiTrigger.getBoundingClientRect();
+    const pop = els.aiPopover;
+    pop.style.left = '0px';
+    pop.style.top = '0px';
+    const popRect = pop.getBoundingClientRect();
+    const margin = 10;
+
+    let left = rect.left;
+    if (left + popRect.width > window.innerWidth - margin) {
+      left = window.innerWidth - popRect.width - margin;
+    }
+    if (left < margin) left = margin;
+
+    let top = rect.top - popRect.height - 8;
+    if (top < margin) {
+      top = Math.min(window.innerHeight - popRect.height - margin, rect.bottom + 8);
+    }
+    if (top < margin) top = margin;
+
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  }
+
+  function renderPopover() {
+    if (!state.menuOpen) {
+      els.aiPopover.classList.remove('open');
+      return;
+    }
+
+    const viewed = getViewedSegment();
+    const latest = getLatestSegment();
+    const block = getMenuBlockState();
+
+    const noticeHtml = block.blocked ? `
+      <div class="popover-notice ${block.tone === 'info' ? 'info' : ''}">
+        <span>${escapeHtml(block.message)}</span>
+        <div>
+          <button class="btn-soft" id="popover-block-action" type="button">${escapeHtml(block.actionLabel)}</button>
+        </div>
+      </div>
+    ` : '';
+
+    const aiRowsHtml = AVAILABLE_AIS.map(ai => {
+      const isCurrent = viewed.ai === ai;
+      const isScheduled = state.scheduledHandoff && state.scheduledHandoff.targetAi === ai;
+      const disabled = block.blocked && !isCurrent;
+      return `
+        <button class="ai-option ${isCurrent ? 'is-current' : ''} ${disabled ? 'is-disabled' : ''}" data-select-ai="${ai}" type="button" role="menuitem" ${disabled ? 'aria-disabled="true"' : ''}>
+          <span class="ai-option-left">
+            <span class="ai-option-icon">${SVG_AI_ICON}</span>
+            <span class="ai-option-text">
+              <span class="ai-option-name">${escapeHtml(ai)}</span>
+            </span>
+          </span>
+          ${isCurrent ? `<span class="ai-option-tag">${SVG_CHECK}</span>` : isScheduled ? `<span class="ai-option-tag">已预约</span>` : ''}
+        </button>
+      `;
+    }).join('');
+
+    els.aiPopover.innerHTML = `
+      <div class="popover-head">
+        <span>选择 AI</span>
+        <span class="popover-sub">${state.lastRefreshedLabel || HOST_NAME}</span>
+      </div>
+      ${noticeHtml}
+      ${aiRowsHtml}
+      <button class="ai-option" id="refresh-ai-btn" type="button" role="menuitem">
+        <span class="ai-option-left">
+          <span class="ai-option-icon ${state.menuRefreshing ? 'spin' : ''}">${SVG_REFRESH}</span>
+          <span class="ai-option-text">
+            <span class="ai-option-name">${state.menuRefreshing ? '正在刷新 AI 状态...' : '刷新 AI 状态'}</span>
+          </span>
+        </span>
+      </button>
+      <div class="popover-divider"></div>
+      <div class="popover-section-label">暂不可用</div>
+      <button class="ai-option is-disabled" id="unavail-ai-btn" type="button" role="menuitem" aria-disabled="true">
+        <span class="ai-option-left">
+          <span class="ai-option-icon">${SVG_AI_ICON}</span>
+          <span class="ai-option-text">
+            <span class="ai-option-name">${escapeHtml(UNAVAILABLE_AI.name)}</span>
+            <span class="ai-option-reason">${escapeHtml(UNAVAILABLE_AI.reason)}</span>
+          </span>
+        </span>
+      </button>
+    `;
+
+    els.aiPopover.classList.add('open');
+    positionPopover();
+
+    const blockActionBtn = document.getElementById('popover-block-action');
+    if (blockActionBtn) {
+      blockActionBtn.addEventListener('click', () => {
+        state.menuOpen = false;
+        if (block.actionType === 'back_latest') {
+          switchViewedSegment(latest.id);
+        } else if (block.actionType === 'back_prev') {
+          const prevSeg = state.segments[state.segments.length - 2];
+          if (prevSeg) switchViewedSegment(prevSeg.id);
+        } else if (block.actionType === 'reconnect') {
+          simulateReconnect();
+        } else if (block.actionType === 'reconcile') {
+          reconcileUnknownReceipt();
+        } else if (block.actionType === 'focus_approval') {
+          renderAll();
+          const box = document.getElementById('approval-box');
+          if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      });
+    }
+
+    els.aiPopover.querySelectorAll('[data-select-ai]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const targetAi = btn.dataset.selectAi;
+        if (targetAi === viewed.ai) {
+          state.menuOpen = false;
+          renderComposer();
+          renderPopover();
+          return;
+        }
+        if (block.blocked) {
+          showToast(block.message);
+          return;
+        }
+        openConfirmModal(targetAi);
+      });
+    });
+
+    const refreshBtn = document.getElementById('refresh-ai-btn');
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', () => {
+        if (state.menuRefreshing) return;
+        state.menuRefreshing = true;
+        renderPopover();
+        scheduleTimer(() => {
+          state.menuRefreshing = false;
+          state.lastRefreshedLabel = '已刷新 · 3 项可用';
+          renderPopover();
+          showToast(`已刷新 ${HOST_NAME} 算力位状态，3 项可用`);
+        }, 420);
+      });
+    }
+
+    const unavailBtn = document.getElementById('unavail-ai-btn');
+    if (unavailBtn) {
+      unavailBtn.addEventListener('click', () => {
+        showToast(`${UNAVAILABLE_AI.name} 暂不可用 · ${UNAVAILABLE_AI.reason}`);
+      });
+    }
+  }
+
+  function openConfirmModal(targetAi) {
+    const latest = getLatestSegment();
+    state.menuOpen = false;
+
+    let mode = 'standard';
+    if (hasRunningTurn(latest)) {
+      mode = 'running';
+    } else if (hasInterruptedLatestTurn(latest)) {
+      mode = 'interrupted';
+    }
+
+    state.modal = {
+      mode,
+      targetAi,
+      checkedBaseline: false
+    };
+    renderComposer();
+    renderPopover();
+    renderModal();
+  }
+
+  function renderModal() {
+    if (!state.modal) {
+      els.modalBackdrop.classList.remove('open');
+      return;
+    }
+
+    const latest = getLatestSegment();
+    const { mode, targetAi, checkedBaseline } = state.modal;
+    const totalDone = getTotalCompletedBefore(state.segments.length);
+    const carried = Math.min(totalDone, HISTORY_LIMIT);
+    const omitted = Math.max(0, totalDone - HISTORY_LIMIT);
+
+    if (mode === 'running') {
+      els.modalDialog.innerHTML = `
+        <div class="modal-title">预约本轮结束后切换至 ${escapeHtml(targetAi)}</div>
+        <div class="modal-facts">
+          <div class="kv-row"><span class="kv-key">切换路径</span><span class="kv-val">${escapeHtml(latest.ai)} → ${escapeHtml(targetAi)}</span></div>
+          <div class="kv-row"><span class="kv-key">同一主机</span><span class="kv-val">${HOST_NAME}，不打断当前正在生成的回复</span></div>
+          <div class="kv-row"><span class="kv-key">原段队列</span><span class="kv-val">原段待发队列将暂停并留在原段，绝不会自动发送</span></div>
+          <div class="kv-row"><span class="kv-key">历史交接</span><span class="kv-val">Host 会将有限历史交给 ${escapeHtml(targetAi)}，长历史可能省略，附件不随行</span></div>
+          <div class="kv-row"><span class="kv-key">当前草稿</span><span class="kv-val">保留在输入框，切换后由你手动发送</span></div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn-soft" id="modal-cancel-btn" type="button">取消</button>
+          <button class="btn-primary-soft" id="modal-confirm-btn" type="button">确认预约</button>
+        </div>
+      `;
+    } else if (mode === 'interrupted') {
+      const lastDone = getLastCompletedTurnInSegment(latest);
+      const interruptedTurn = latest.turns[latest.turns.length - 1];
+      els.modalDialog.innerHTML = `
+        <div class="modal-title">从上一次已完成轮次切换至 ${escapeHtml(targetAi)}</div>
+        <div class="modal-warn">
+          最近一轮执行已中断，切换将遗漏最新请求“${escapeHtml(interruptedTurn.user)}”，且无法确认该请求是否已产生局部副作用，切换后请自行核对工作区状态。
+        </div>
+        <label class="modal-check-label">
+          <input type="checkbox" id="baseline-checkbox" ${checkedBaseline ? 'checked' : ''}>
+          <span>明确选择从上一次已完成轮次（第 ${lastDone ? lastDone.ordinal : 2} 轮 · ${lastDone ? lastDone.turn.time : '17:57'}）开始交接，跳过中断轮次</span>
+        </label>
+        <div class="modal-facts">
+          <div class="kv-row"><span class="kv-key">同一主机</span><span class="kv-val">${HOST_NAME} · ${escapeHtml(latest.ai)} → ${escapeHtml(targetAi)}</span></div>
+          <div class="kv-row"><span class="kv-key">历史交接</span><span class="kv-val">Host 将有限历史（预计带入 ${carried} 轮，省略 ${omitted} 轮）交给 ${escapeHtml(targetAi)}，附件不随行</span></div>
+          <div class="kv-row"><span class="kv-key">当前草稿</span><span class="kv-val">保留在输入框，不会自动发出</span></div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn-soft" id="modal-cancel-btn" type="button">取消</button>
+          <button class="btn-primary-soft" id="modal-confirm-btn" type="button" ${checkedBaseline ? '' : 'disabled'}>确认切换</button>
+        </div>
+      `;
+    } else {
+      els.modalDialog.innerHTML = `
+        <div class="modal-title">切换算力位至 ${escapeHtml(targetAi)}</div>
+        <div class="modal-facts">
+          <div class="kv-row"><span class="kv-key">切换目标</span><span class="kv-val">${escapeHtml(latest.ai)} → ${escapeHtml(targetAi)}</span></div>
+          <div class="kv-row"><span class="kv-key">同一主机</span><span class="kv-val">${HOST_NAME}</span></div>
+          <div class="kv-row"><span class="kv-key">历史交接</span><span class="kv-val">Host 会将有限历史（带入 ${carried} 轮，省略 ${omitted} 轮）交给 ${escapeHtml(targetAi)}，长历史可能省略，附件不随行</span></div>
+          <div class="kv-row"><span class="kv-key">当前草稿</span><span class="kv-val">保留在输入框，切换后不会自动发出</span></div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn-soft" id="modal-cancel-btn" type="button">取消</button>
+          <button class="btn-primary-soft" id="modal-confirm-btn" type="button">确认切换</button>
+        </div>
+      `;
+    }
+
+    els.modalBackdrop.classList.add('open');
+
+    const cancelBtn = document.getElementById('modal-cancel-btn');
+    const confirmBtn = document.getElementById('modal-confirm-btn');
+    const checkbox = document.getElementById('baseline-checkbox');
+
+    if (checkbox) {
+      checkbox.addEventListener('change', () => {
+        state.modal.checkedBaseline = checkbox.checked;
+        confirmBtn.disabled = !checkbox.checked;
+      });
+    }
+
+    cancelBtn.addEventListener('click', () => {
+      state.modal = null;
+      renderModal();
+    });
+
+    confirmBtn.addEventListener('click', () => {
+      if (mode === 'running') {
+        state.scheduledHandoff = { targetAi };
+        state.modal = null;
+        showToast(`已预约本轮结束后切换至 ${targetAi}`);
+        renderAll();
+      } else if (mode === 'interrupted') {
+        if (!state.modal.checkedBaseline) return;
+        const lastDone = getLastCompletedTurnInSegment(latest);
+        state.modal = null;
+        executeHandoff(targetAi, {
+          skippedInterrupted: true,
+          baselineOrdinal: lastDone ? lastDone.ordinal : 2,
+          baselineTime: lastDone ? lastDone.turn.time : '17:57'
+        });
+      } else {
+        state.modal = null;
+        executeHandoff(targetAi, {});
+      }
+    });
+  }
+
+  function executeHandoff(targetAi, extra) {
+    const prevSeg = getLatestSegment();
+    const totalDone = getTotalCompletedBefore(state.segments.length);
+    const carried = Math.min(totalDone, HISTORY_LIMIT);
+    const omitted = Math.max(0, totalDone - HISTORY_LIMIT);
+
+    const carriedDraft = prevSeg.draft;
+    let pausedQueue = null;
+    if (prevSeg.queuedItem) {
+      pausedQueue = prevSeg.queuedItem;
+      prevSeg.pausedQueueNote = prevSeg.queuedItem;
+      prevSeg.queuedItem = null;
+    }
+
+    const newIndex = state.segments.length + 1;
+    const newId = `seg-${newIndex}`;
+    const newSeg = {
+      id: newId,
+      index: newIndex,
+      ai: targetAi,
+      createdAt: nextClockTime(state.clockTick++),
+      turns: [],
+      draft: carriedDraft,
+      handoff: {
+        fromSegId: prevSeg.id,
+        fromSegIndex: prevSeg.index,
+        fromAi: prevSeg.ai,
+        toAi: targetAi,
+        carried,
+        omitted,
+        pausedQueue,
+        skippedInterrupted: !!extra.skippedInterrupted,
+        baselineOrdinal: extra.baselineOrdinal || null,
+        baselineTime: extra.baselineTime || null,
+        reconciled: !!extra.reconciled
+      },
+      queuedItem: null,
+      pausedQueueNote: null
+    };
+
+    state.segments.push(newSeg);
+    state.viewedSegmentId = newId;
+    state.groupExpanded = true;
+    state.initialHighlight = false;
+    state.scheduledHandoff = null;
+
+    renderAll();
+    scrollMessagesToBottom();
+    els.composerInput.focus();
+  }
+
+  function switchViewedSegment(segId) {
+    state.viewedSegmentId = segId;
+    state.menuOpen = false;
+    renderAll();
+    scrollMessagesToBottom();
+  }
+
+  function completeRunningTurn() {
+    const latest = getLatestSegment();
+    const runningTurn = latest.turns.find(t => t.status === 'running');
+    if (!runningTurn) return;
+
+    runningTurn.status = 'completed';
+    runningTurn.assistant = '已完成快捷键边界补充。输入法组合态及普通文本输入框聚焦时不拦截单键快捷操作，仅在 ⌘K 组合键触发时唤起并聚焦搜索框。';
+    runningTurn.time = nextClockTime(state.clockTick++);
+
+    if (state.scheduledHandoff) {
+      const targetAi = state.scheduledHandoff.targetAi;
+      showToast(`本轮已完成，已切至 ${targetAi}，原段队列暂停留在原段`);
+      executeHandoff(targetAi, {});
+    } else {
+      showToast('本轮回复已完成，原段队列待你手动处理');
+      renderAll();
+      scrollMessagesToBottom();
+    }
+  }
+
+  function resolveApproval(approved) {
+    const latest = getLatestSegment();
+    const turn = latest.turns.find(t => t.status === 'approval');
+    if (!turn) return;
+
+    if (approved) {
+      turn.status = 'completed';
+      turn.assistant = '已批准并完成检查。当前 SearchBox 尚未绑定全局 ⌘K 监听，可直接按新方案接入键盘事件与焦点控制。';
+      showToast('已批准执行并完成本轮，现在可发起算力位切换');
+    } else {
+      turn.status = 'completed';
+      turn.assistant = '已拒绝该检查请求，未对工作区执行任何命令。可继续对话或切换算力位。';
+      showToast('已拒绝原请求，现在可发起算力位切换');
+    }
+    state.pendingApproval = null;
+    renderAll();
+    scrollMessagesToBottom();
+  }
+
+  function simulateReconnect() {
+    if (state.hostStatus !== 'offline') return;
+    state.hostStatus = 'reconnecting';
+    renderAll();
+    scheduleTimer(() => {
+      state.hostStatus = 'connected';
+      showToast(`已恢复与 ${HOST_NAME} 的连接`);
+      renderAll();
+    }, 450);
+  }
+
+  function reconcileUnknownReceipt() {
+    if (!state.unknownReceipt || state.unknownReceipt.checking) return;
+    state.unknownReceipt.checking = true;
+    renderAll();
+    scheduleTimer(() => {
+      const targetAi = state.unknownReceipt.targetAi;
+      state.unknownReceipt = null;
+      showToast(`核对完成，已接入 ${HOST_NAME} 既有 ${targetAi} 段，未重复创建`);
+      executeHandoff(targetAi, { reconciled: true });
+    }, 480);
+  }
+
+  function sendMessage() {
+    const latest = getLatestSegment();
+    if (!isViewingLatest()) return;
+    if (state.hostStatus !== 'connected' || state.unknownReceipt || state.pendingApproval || hasRunningTurn(latest)) return;
+
+    const text = latest.draft.trim();
+    if (!text) return;
+
+    const time = nextClockTime(state.clockTick++);
+    const turnId = `t-${Date.now()}`;
+    latest.turns.push({
+      id: turnId,
+      user: text,
+      assistant: `${latest.ai} 正在回复...`,
+      ai: latest.ai,
+      time,
+      status: 'generating'
+    });
+    latest.draft = '';
+    state.initialHighlight = false;
+
+    renderAll();
+    scrollMessagesToBottom();
+
+    scheduleTimer(() => {
+      const targetTurn = latest.turns.find(t => t.id === turnId);
+      if (!targetTurn || targetTurn.status !== 'generating') return;
+      targetTurn.status = 'completed';
+      targetTurn.assistant = generateCoherentReply(latest.ai, text);
+      renderAll();
+      scrollMessagesToBottom();
+    }, 340);
+  }
+
+  function scrollMessagesToBottom() {
+    requestAnimationFrame(() => {
+      els.messagesScroll.scrollTop = els.messagesScroll.scrollHeight;
+    });
+  }
+
+  function renderAll() {
+    renderScenarioBar();
+    renderSidebar();
+    renderHeader();
+    renderMessages();
+    renderBanners();
+    renderComposer();
+    renderPopover();
+    renderModal();
+  }
+
+  function loadScenario(scenario) {
+    state = buildScenarioState(scenario);
+    renderAll();
+    scrollMessagesToBottom();
+  }
+
+  // Wire static event listeners
+  els.scenarioBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      loadScenario(btn.dataset.scenario);
+    });
+  });
+
+  els.resetBtn.addEventListener('click', () => {
+    loadScenario('idle');
+    showToast('已重置为默认空闲场景');
+  });
+
+  els.sidebarCollapseBtn.addEventListener('click', () => {
+    if (window.innerWidth <= 780) {
+      state.sidebarMobileOpen = false;
+    } else {
+      state.sidebarCollapsedDesktop = true;
+    }
+    renderSidebar();
+  });
+
+  els.sidebarOpenBtn.addEventListener('click', () => {
+    if (window.innerWidth <= 780) {
+      state.sidebarMobileOpen = true;
+    } else {
+      state.sidebarCollapsedDesktop = false;
+    }
+    renderSidebar();
+  });
+
+  els.drawerBackdrop.addEventListener('click', () => {
+    state.sidebarMobileOpen = false;
+    renderSidebar();
+  });
+
+  els.composerInput.addEventListener('input', () => {
+    const viewed = getViewedSegment();
+    if (!isViewingLatest()) return;
+    viewed.draft = els.composerInput.value;
+    renderComposer();
+  });
+
+  els.composerInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      sendMessage();
+    }
+  });
+
+  els.sendBtn.addEventListener('click', sendMessage);
+
+  els.aiTrigger.addEventListener('click', e => {
+    e.stopPropagation();
+    if (state.hostStatus === 'offline') {
+      showToast(`远端主机 ${HOST_NAME} 离线，请先模拟恢复连接`);
+      return;
+    }
+    if (state.hostStatus === 'reconnecting') return;
+    state.initialHighlight = false;
+    state.menuOpen = !state.menuOpen;
+    renderComposer();
+    renderPopover();
+  });
+
+  document.addEventListener('click', e => {
+    if (state.menuOpen && !els.aiPopover.contains(e.target) && !els.aiTrigger.contains(e.target)) {
+      state.menuOpen = false;
+      renderComposer();
+      renderPopover();
+    }
+  });
+
+  els.modalBackdrop.addEventListener('click', e => {
+    if (e.target === els.modalBackdrop) {
+      state.modal = null;
+      renderModal();
+    }
+  });
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      if (state.modal) {
+        state.modal = null;
+        renderModal();
+      } else if (state.menuOpen) {
+        state.menuOpen = false;
+        renderComposer();
+        renderPopover();
+      }
+    }
+  });
+
+  document.querySelectorAll('[data-demo-tip]').forEach(el => {
+    el.addEventListener('click', e => {
+      e.preventDefault();
+      showToast(el.dataset.demoTip);
+    });
+  });
+
+  window.addEventListener('resize', () => {
+    renderSidebar();
+    if (state.menuOpen) positionPopover();
+  });
+
+  // Initialize default idle scenario
+  loadScenario('idle');
+})();
+</script>
+</body>
+</html>

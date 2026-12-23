@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { workspaceRefKey, type RemoteWorkspaceRef, type WorkspaceRef } from '@shared/workspace-ref'
 import { useAgentStore, useCclinkStore, useUIStore } from '../../stores'
+import { groupSegments, HostSessionGroup } from '../codexhost-workspace/HostSessionGroup'
+import type { CodexHostSessionSummary } from '@shared/codexhost-session'
 import { useCodexHostSessionStore } from '../codexhost-workspace/codexhost-session-store'
 import { SidebarHeightSash } from '../../components/sidebar/SidebarHeightSash'
 import { MIN_LEFT_SESSIONS_HEIGHT } from '../../stores/ui-store'
@@ -74,6 +76,7 @@ export function sortedSessionRows<T extends SessionSortFields>(rows: T[]): T[] {
 
 /** One dock row, whichever store the session lives in. */
 export interface DockSession {
+  session?: CodexHostSessionSummary
   id: string
   title: string
   badge: Badge
@@ -136,7 +139,8 @@ function SessionRows({
     if (name) counts[name]++
   }
   let previous: string | null = null
-  return rows.map((row) => {
+  return groupSegments(rows).map((segments) => {
+    const row = segments.latest
     const stamp = calendar(row.updatedAt)
     const name = section(row)
     const group = name ?? (row.badge === '运行中' ? null : stamp.day)
@@ -150,19 +154,31 @@ function SessionRows({
             {name && <span>{counts[name]}</span>}
           </div>
         )}
-        <CompactSessionRow session={row} afterOpen={afterOpen} stamp={stamp} />
+        <HostSessionGroup
+          {...segments}
+          render={(item, title) => (
+            <CompactSessionRow
+              session={item}
+              displayTitle={title}
+              afterOpen={afterOpen}
+              stamp={item === row ? stamp : calendar(item.updatedAt)}
+            />
+          )}
+        />
       </React.Fragment>
     )
   })
 }
 
 function CompactSessionRow({
+  displayTitle,
   session: { id, title, pinOrder, badge, updatedAt, active, actions, archived, detail },
   afterOpen,
   stamp,
 }: {
   stamp: { day: string; time: string }
   session: DockSession
+  displayTitle?: string
   afterOpen: (archived: boolean) => void
 }): React.ReactElement {
   const [editing, setEditing] = useState(false)
@@ -298,7 +314,7 @@ function CompactSessionRow({
             onClick={() => void execute(openId)}
           >
             {pinOrder ? <IconPin className="dock-pin" size={14} /> : null}
-            <span className="dock-session-title">{title}</span>
+            <span className="dock-session-title">{displayTitle ?? title}</span>
           </button>
           <button
             type="button"
@@ -594,7 +610,7 @@ function DockContent({
   return (
     <>
       <header>
-        {heading(current.length)}
+        {heading(groupSegments(current).length)}
         {!expanded && <span className="dock-counts">{count}</span>}
         <span className="dock-spacer" />
         <button

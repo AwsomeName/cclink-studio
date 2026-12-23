@@ -1,3 +1,4 @@
+import { workspaceRefSourceLabel, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { useCallback, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -12,7 +13,10 @@ import { GitChangesView } from './GitChangesView'
 import { createDefaultCommitMessage, GitCommitView } from './GitCommitView'
 import { formatGitUpstream, getGitBranchLabel } from './git-status-view-model'
 
-export function GitOperationDialog(): React.ReactElement | null {
+export function GitOperationDialog({
+  remoteRef = null,
+}: { remoteRef?: RemoteWorkspaceRef | null } = {}): React.ReactElement | null {
+  const target = useGitStore((s) => s.remoteRef)
   const dialogOpen = useGitStore((state) => state.operationDialogOpen)
   const tab = useGitStore((state) => state.operationDialogTab)
   const dialogWorkspacePath = useGitStore((state) => state.operationDialogWorkspacePath)
@@ -38,7 +42,8 @@ export function GitOperationDialog(): React.ReactElement | null {
   const push = useGitStore((state) => state.push)
   const dialogRef = useRef<HTMLDivElement>(null)
 
-  const stale = Boolean(snapshot && baselineRevision && snapshot.revision !== baselineRevision)
+  const stale =
+    !remoteRef && Boolean(snapshot && baselineRevision && snapshot.revision !== baselineRevision)
   const requestClose = useCallback((): void => {
     closeDialog()
   }, [closeDialog])
@@ -79,6 +84,8 @@ export function GitOperationDialog(): React.ReactElement | null {
   }, [dialogOpen])
 
   if (
+    target !== remoteRef ||
+    (remoteRef ? tab === 'commit' : tab === 'history') ||
     !dialogOpen ||
     !snapshot ||
     snapshot.availability !== 'available' ||
@@ -164,20 +171,27 @@ export function GitOperationDialog(): React.ReactElement | null {
       >
         <header className="git-operation-header">
           <div className="git-operation-heading">
-            {tab === 'changes' && <h2 id="git-operation-title">Git</h2>}
+            {tab !== 'commit' && (
+              <h2 id="git-operation-title">
+                {remoteRef ? workspaceRefSourceLabel(remoteRef) + ' · Git 只读' : 'Git'}
+              </h2>
+            )}
             <div className="git-operation-repository" title={snapshot.repositoryRoot ?? undefined}>
               <IconBranch size={14} />
               <strong>{getGitBranchLabel(snapshot)}</strong>
-              {tab === 'changes' && (
+              {tab !== 'commit' && (
                 <>
                   <span>{snapshot.repositoryName ?? '未知仓库'}</span>
-                  <span>{formatGitUpstream(snapshot)}</span>
+                  <span>
+                    {formatGitUpstream(snapshot)}
+                    {remoteRef && snapshot.upstream ? ' · 远程电脑缓存，未联网检查' : ''}
+                  </span>
                 </>
               )}
             </div>
           </div>
           <div className="git-operation-header-actions">
-            {tab === 'changes' && (
+            {tab !== 'commit' && (
               <button
                 type="button"
                 disabled={loading || operation !== null}
@@ -194,8 +208,13 @@ export function GitOperationDialog(): React.ReactElement | null {
           </div>
         </header>
 
-        {tab === 'changes' && (
-          <GitOperationTabs tab={tab} changeCount={snapshot.changeCount} onTabChange={setTab} />
+        {tab !== 'commit' && (
+          <GitOperationTabs
+            remote={!!remoteRef}
+            tab={tab}
+            changeCount={snapshot.changeCount}
+            onTabChange={setTab}
+          />
         )}
 
         {stale && (
@@ -217,7 +236,9 @@ export function GitOperationDialog(): React.ReactElement | null {
         )}
 
         <main className="git-operation-content">
-          {tab === 'changes' ? (
+          {tab === 'history' ? (
+            <GitHistory />
+          ) : tab === 'changes' ? (
             <GitChangesView snapshot={snapshot} />
           ) : (
             <GitCommitView
@@ -254,14 +275,36 @@ export function GitOperationDialog(): React.ReactElement | null {
   )
 }
 
+function GitHistory() {
+  const history = useGitStore((s) => s.history)
+  const error = useGitStore((s) => s.historyError)
+  if (!history?.length)
+    return <p role="status">{error ?? (history ? '尚无提交' : '正在读取最近提交…')}</p>
+  return (
+    <ol className="git-read-history">
+      {history.map((item) => (
+        <li key={item.sha}>
+          <code title={item.sha}>{item.sha.slice(0, 7)}</code>
+          <strong>{item.subject}</strong>
+          <small>
+            {item.authorName} · {new Date(item.authoredAt).toLocaleString()}
+          </small>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
 function GitOperationTabs({
+  remote,
   tab,
   changeCount,
   onTabChange,
 }: {
-  tab: 'changes' | 'commit'
+  remote: boolean
+  tab: 'changes' | 'history'
   changeCount: number
-  onTabChange: (tab: 'changes' | 'commit') => void
+  onTabChange: (tab: 'changes' | 'commit' | 'history') => void
 }): React.ReactElement {
   return (
     <nav className="git-operation-tabs" aria-label="Git 操作">
@@ -275,11 +318,11 @@ function GitOperationTabs({
       </button>
       <button
         type="button"
-        className={tab === 'commit' ? 'active' : ''}
-        aria-current={tab === 'commit' ? 'page' : undefined}
-        onClick={() => onTabChange('commit')}
+        className={tab === 'history' ? 'active' : ''}
+        aria-current={tab === 'history' ? 'page' : undefined}
+        onClick={() => onTabChange(remote ? 'history' : 'commit')}
       >
-        提交与推送
+        {remote ? '最近提交' : '提交与推送'}
       </button>
     </nav>
   )

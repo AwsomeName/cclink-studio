@@ -1,5 +1,7 @@
 import { returnFromResearchBoard } from './navigation'
 import { HubExplorer } from './HubExplorer'
+import { MonthCalendar } from '../workspace-open/DiaryCalendar'
+import { Panorama } from './Panorama'
 import { ActivityFilesIcon } from '../../components/activity-bar/activity-bar-icons'
 import { CapabilityGrid, type Capability } from '../../components/activity-bar/capability-grid'
 import { useCallback, useState } from 'react'
@@ -32,6 +34,7 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import { dateTime } from './board-model'
 
 import './project-hub.css'
+import './panorama.css'
 
 type Load = (action: HubAction) => Promise<void>
 function Sources({ data, load, busy }: { data: HubOverview | null; load: Load; busy: boolean }) {
@@ -47,8 +50,8 @@ function Sources({ data, load, busy }: { data: HubOverview | null; load: Load; b
     <div className="hub-panel hub-sources">
       <h2>汇总仓库</h2>
       <p>
-        只读取汇总仓库的资料，不查询各项目仓库。可使用本机 GitHub CLI（gh）登录。若 Studio 已配置
-        GitHub Token，将优先使用该连接。
+        同步只读取汇总仓库。全景笔记在本机保存，在「更新依据」中单独授权后才查询所选项目的提交。可使用本机
+        GitHub CLI（gh）登录。若 Studio 已配置 GitHub Token，将优先使用该连接。
       </p>
       <form
         onSubmit={(e) => {
@@ -170,6 +173,7 @@ export function HubTools() {
     {
       id: 'hub:sync',
       label: '同步',
+      short: syncing ? '同步中' : undefined,
       Icon: IconCloudDownload,
       locked: true,
       hint: syncHint,
@@ -208,7 +212,18 @@ export function HubTools() {
   )
 }
 function HubNavigation() {
-  const { research: r, route, go, hidden, mode, projects, busy, refreshHint, load } = useHub()
+  const {
+    research: r,
+    route,
+    go,
+    hidden,
+    mode,
+    projects,
+    busy,
+    refreshHint,
+    load,
+    panorama,
+  } = useHub()
   const [expanded, setExpanded] = useState(['产品矩阵', '研发管理'])
   function group(title: string) {
     return {
@@ -273,7 +288,44 @@ function HubNavigation() {
       {r && (
         <>
           <div className="hub-tree-body">
-            {row('home', '研发总览', <IconHome />)}
+            {(
+              [
+                ['panorama', '研发全景', IconList],
+                ['today', '今日工作', IconHistory],
+                ['engineering', '工程总览', IconBranch],
+              ] as const
+            ).map(([dest, label, Icon]) => (
+              <button
+                type="button"
+                key={dest}
+                data-route={dest}
+                onClick={() => {
+                  panorama.switchDashboard(dest)
+                  go('home')
+                }}
+                aria-current={route === 'home' && panorama.dashboard === dest ? 'page' : undefined}
+              >
+                <Icon />
+                <span>{label}</span>
+              </button>
+            ))}
+            {panorama.view && panorama.dashboard !== 'engineering' && panorama.month && (
+              <MonthCalendar
+                month={panorama.month}
+                setMonth={panorama.setMonth}
+                selected={panorama.selected}
+                today={panorama.view.today}
+                days={Object.fromEntries(panorama.view.dates.map((date) => [date, true]))}
+                label="项目"
+                entry="记录"
+                unit="天有记录"
+                open={(date) => {
+                  panorama.switchDashboard('panorama')
+                  go('home')
+                  void panorama.select(date)
+                }}
+              />
+            )}
             {r.groups.length ? (
               <Tree {...group('产品矩阵')} count={r.groups.length}>
                 {r.groups.map((g) => row('product:' + g.id, g.name, <IconCube />))}
@@ -328,6 +380,8 @@ export function ProjectHub({ path }: { path: string[] }) {
 
 function HubContent() {
   const {
+    panorama,
+    source,
     research: r,
     busy,
     syncing,
@@ -409,7 +463,11 @@ function HubContent() {
             </button>
           </header>
           <div className="hub-view" key={route} ref={restoreScroll}>
-            <ResearchPage r={r} />
+            {route === 'home' && panorama.dashboard !== 'engineering' ? (
+              <Panorama key={source} />
+            ) : (
+              <ResearchPage r={r} />
+            )}
           </div>
           <footer className="hub-flex">
             <IconBranch />

@@ -1,4 +1,5 @@
 import { homeTabs } from '@shared/project-home-v2'
+import { usePanorama } from './use-panorama'
 import {
   createContext,
   useContext,
@@ -89,6 +90,8 @@ function useHubState(active: boolean) {
     return () => useAppPageStore.setState({ hubSource: undefined })
   }, [active, source])
   const research = useMemo(() => (data ? buildResearch(data) : null), [data])
+  const localRefresh = useRef(false)
+  const panorama = usePanorama(research, active, busy, localRefresh)
   useLayoutEffect(() => {
     if (!research || category.kind !== 'product') return
     if (research.groups.some((g) => !category.id || g.id === category.id)) return
@@ -212,6 +215,7 @@ function useHubState(active: boolean) {
     useToastStore.getState().show(p.name + (hidden(p) ? ' 已恢复' : ' 已在本机隐藏'), 'info')
   }
   async function load(action: HubAction, automatic = false) {
+    localRefresh.current = action === 'refresh'
     const id = ++request.current
     setPending(action)
     setError('')
@@ -290,6 +294,7 @@ function useHubState(active: boolean) {
     }
   }, [active])
   return {
+    panorama,
     source,
     research,
     busy,

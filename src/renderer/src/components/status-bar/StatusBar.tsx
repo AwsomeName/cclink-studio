@@ -1,3 +1,4 @@
+import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
 import { remoteHostPresence } from '../../stores/cclink-store'
 import { isAutomaticInstallPhase } from '@shared/update'
 import { useImageDownloadNotifications } from '../../features/browser/image-download-notifications'
@@ -54,6 +55,7 @@ import { AiStatusBarItem } from './AiStatusBarItem'
 import { RecordingStatusItem } from './RecordingStatusItem'
 import { StatusBarMore, useStatusBarLayout } from './StatusBarMore'
 import { StatusBarClock } from './StatusBarClock'
+import { getGitBranchLabel } from './git-status-view-model'
 import { GitOperationDialog } from './GitOperationDialog'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
@@ -69,7 +71,18 @@ export function StatusBar(): React.ReactElement {
   )
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const projectSettings = useWorkspaceStore((s) => s.settingsSnapshot)
-  const { root: workspacePath, refresh } = useProjectTools()
+  const { root: workspacePath, refresh, git, remoteLabel } = useProjectTools()
+  const remoteStatus = useWorkspaceStore((s) => s.remoteStatus)
+  const canReadRemote =
+    remoteStatus?.state === 'online' &&
+    remoteStatus.compatibility !== 'upgrade-required' &&
+    remoteStatus.capabilities.git?.read === true
+  const remoteRef =
+    canReadRemote && activeWorkspaceRef.kind === 'remote' ? activeWorkspaceRef : null
+  const remoteSnapshot = remoteRef ? git : null
+  const remoteTitle = remoteSnapshot
+    ? getGitBranchLabel(remoteSnapshot) + ' · ' + remoteSnapshot.changeCount + ' 个改动 · 远程只读'
+    : 'Git · ' + remoteLabel
   // A confirmed sync may outlive its sidebar, settings or home popover.
   const result = useGitStore((s) =>
     workspacePath && s.workspacePath === workspacePath ? s.syncResult : null,
@@ -79,16 +92,25 @@ export function StatusBar(): React.ReactElement {
     if (result !== previous.current && result?.success) void refresh()
     previous.current = result
   }, [result])
-  const realtime = useCclinkStore((s) => s.realtime.state)
+  const realtime = useCclinkStore((s) =>
+    activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'cclink'
+      ? s.realtime.state
+      : undefined,
+  )
   const hostPresence = useCclinkStore((s) =>
     activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'cclink'
       ? remoteHostPresence(s, activeWorkspaceRef.endpointId)
       : undefined,
   )
+  const hostLink = useCodexHostSessionStore((s) =>
+    activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'codexhost'
+      ? s.links[activeWorkspaceRef.endpointId]
+      : undefined,
+  )
   const generation = useWorkspaceStore((s) => s.generation)
   useEffect(() => {
     void useWorkspaceStore.getState().refreshRemoteStatus()
-  }, [generation, realtime, hostPresence])
+  }, [generation, realtime, hostPresence, hostLink])
   const switchingPath = useFsStore((s) => s.switchingPath)
   const updateSnapshot = useUpdateStore((state) => state.snapshot)
   const openUpdatePanel = useUpdateStore((state) => state.openPanel)
@@ -174,9 +196,13 @@ export function StatusBar(): React.ReactElement {
     // coalesces several switches. Drop the old confirmations synchronously.
     useGitStore.getState().closeOperationDialog()
     closeGitDialog()
-    void useGitStore.getState().loadWorkspace(workspacePath)
     void loadGitWorkspace(workspacePath)
   }, [loadGitWorkspace, workspacePath, generation, closeGitDialog])
+
+  useEffect(() => {
+    // A fresh capability check must retry Git even when React batches both status updates.
+    void useGitStore.getState().loadWorkspace(workspacePath, remoteRef)
+  }, [workspacePath, remoteRef, generation, remoteStatus])
 
   const handleFirstGitBackup = async (): Promise<void> => {
     const result = await submitFirstGitBackup()
@@ -234,14 +260,21 @@ export function StatusBar(): React.ReactElement {
           {activeWorkspaceRef.kind === 'remote' ? (
             <ProjectSyncButton
               className="status-bar-item status-remote-git"
-              data-overflow="Git · 暂不支持"
+              data-overflow={remoteTitle}
               placement="top-start"
-              title="当前设备未提供 Git 接口，查看可用操作"
+              title={remoteTitle}
             >
               <IconBranch size={12} />
-              <span>
-                Git<span className="status-git-reason"> · 暂不支持</span>
-              </span>
+              {remoteSnapshot ? (
+                <>
+                  <span className="status-bar-text">{getGitBranchLabel(remoteSnapshot)}</span>
+                  {remoteSnapshot.changeCount > 0 && <span>● {remoteSnapshot.changeCount}</span>}
+                </>
+              ) : (
+                <span>
+                  Git<span className="status-git-reason"> · {remoteLabel}</span>
+                </span>
+              )}
               <IconChevronDown size={11} />
             </ProjectSyncButton>
           ) : diaryPath ? (
@@ -353,7 +386,9 @@ export function StatusBar(): React.ReactElement {
         </div>
       </div>
 
-      {workspacePath && <GitOperationDialog key={workspacePath} />}
+      {(workspacePath || remoteRef) && (
+        <GitOperationDialog key={generation} remoteRef={remoteRef} />
+      )}
 
       {showGitDialog && (
         <div className="git-backup-dialog-overlay" onMouseDown={closeGitDialog}>

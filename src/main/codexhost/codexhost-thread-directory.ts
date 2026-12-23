@@ -1,3 +1,4 @@
+import { inspectHandoff } from './codexhost-handoff'
 import { sessionKey, matchesSession } from './codexhost-session-key'
 import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
@@ -50,6 +51,7 @@ const LIST_EVENTS = new Set([
 ])
 
 const cachedSessionSchema = z.object({
+  pendingCodex: z.literal(true).optional(),
   id: z.string().min(1).max(128),
   title: z.string().max(200),
   harness: z.string().regex(HARNESS_ID_PATTERN),
@@ -73,6 +75,7 @@ const cacheSchema = z.object({
 })
 
 interface Row {
+  inspected?: boolean
   session: CodexHostSessionSummary
   /** Anything here changing means the row must be read again. */
   signature: string
@@ -87,6 +90,7 @@ interface WorkspaceThreads {
   /** Working directories the Host counts as this workspace (path aliases included). */
   cwds: Set<string>
   hostFilters?: boolean
+  verifiedListCwd?: string
   syncedAt: number
   fullSyncAt: number
   error?: string
@@ -105,6 +109,7 @@ export interface CodexHostThreadList {
 
 export interface CodexHostThreadDirectoryOptions {
   userDataPath?: string
+  handoffSignal?: (machineId: string) => AbortSignal | undefined
   client: (machineId: string) => CodexHostClient
   /** False while asking is pointless (offline, invalid token): only the cache is used. */
   reachable: (machineId: string) => boolean
@@ -144,6 +149,58 @@ export class CodexHostThreadDirectory {
     return this.snapshot(entry)
   }
 
+  async refresh(machineId: string, path: string) {
+    const entry = this.entry(machineId, path)
+    await this.sync(entry, true)
+    return this.snapshot(entry)
+  }
+
+  /** Merge a verified receipt into the same directory used by polling and pagination. */
+  attach(
+    target: CodexHostSessionSummary,
+    handoff: NonNullable<CodexHostSessionSummary['handoff']>,
+  ) {
+    const entry = this.entry(target.machineId, target.workspacePath)
+    let row = entry.rows.get(target.id)
+    if (!row && target.harness === 'codex') {
+      // Host 0.55 returns the new native id but does not list it before turn 1.
+      // Only a direct read and a matching handoff receipt can create this row.
+      row = { session: target, signature: 'unlisted-codex' }
+      entry.rows.set(target.id, row)
+    }
+    if (!row || row.session.harness !== target.harness) return false
+    row.inspected = true
+    row.session = { ...row.session, handoff }
+    if (row.signature === 'unlisted-codex') this.persist()
+    this.options.changed(entry.machineId, [target.id])
+    return true
+  }
+
+  // Inspect a few new rows per poll, without opening/resuming native Threads or
+  // delaying the list. Keep the facts only in this live directory, never on disk.
+  inspectNext(machineId: string, path: string) {
+    const signal = this.options.handoffSignal?.(machineId)
+    if (!signal || signal.aborted) return
+    const entry = this.entry(machineId, path)
+    if (!entry.open || entry.cursor === undefined || entry.error) return
+    const rows = [...entry.rows.values()]
+      .filter((r) => !r.inspected && Object.hasOwn(CODEXHOST_HARNESS_LABEL, r.session.harness))
+      .sort((a, b) => newestFirst(a.session, b.session))
+    for (const row of rows.slice(0, 4)) {
+      row.inspected = true
+      const target = row.session
+      void Promise.resolve()
+        .then(() => inspectHandoff(this.options.client(machineId), target, signal))
+        .then((edge) => {
+          if (!signal.aborted && entry.open && entry.rows.get(target.id) === row && edge)
+            this.attach(target, edge)
+        })
+        .catch(() => {
+          row.inspected = undefined
+        })
+    }
+  }
+
   async more(machineId: string, path: string): Promise<CodexHostThreadList> {
     const entry = this.entry(machineId, path)
     await this.enqueue(entry, async () => {
@@ -162,6 +219,7 @@ export class CodexHostThreadDirectory {
       entry.cursor = page.cursor
       this.persist()
     })
+    this.inspectNext(machineId, path)
     return this.snapshot(entry)
   }
 
@@ -231,6 +289,7 @@ export class CodexHostThreadDirectory {
         const full = first || this.now() - entry.fullSyncAt >= FULL_SYNC_MS
         // The link reports connection problems; the list simply stays as it was.
         await this.sync(entry, full).catch(() => {})
+        this.inspectNext(machineId, entry.path)
       }
       const also = this.options.alsoPoll?.(machineId) ?? []
       if (also.length) this.options.changed(machineId, also)
@@ -333,6 +392,40 @@ export class CodexHostThreadDirectory {
       entry,
       full ? { limit: PAGE_SIZE } : { limit: POLL_SIZE, useStateDbOnly: true },
     )
+    // An empty native Codex handoff isn't in thread/list. On a cold start
+    // recheck only cached receipt IDs, never open or resume file-scope Threads.
+    for (const [id, row] of entry.rows) {
+      if (page.rows.has(id) || row.signature !== 'unlisted-codex') continue
+      if (row.session.handoff) {
+        page.rows.set(id, row)
+        continue
+      }
+      const client = this.options.client(entry.machineId)
+      try {
+        const edge = await inspectHandoff(client, row.session)
+        if (!edge) continue
+        const thread = record(
+          record(await client.call('thread/read', { threadId: id, includeTurns: false })).thread,
+        )
+        if (
+          thread.id !== id ||
+          !isUserThread(thread, true) ||
+          thread.archived === true ||
+          thread.modelProvider === 'codexhost' ||
+          !text(thread.cwd) ||
+          (normalizeCwd(text(thread.cwd)!) !== normalizeCwd(entry.path) &&
+            !entry.cwds.has(normalizeCwd(text(thread.cwd)!)))
+        )
+          continue
+        page.rows.set(id, {
+          session: { ...row.session, handoff: edge },
+          signature: 'unlisted-codex',
+          inspected: true,
+        })
+      } catch {
+        /* An unverified entry cannot expose a new thread. */
+      }
+    }
     const missing = [...entry.rows].filter(
       ([id, row]) =>
         !page.rows.has(id) && (page.cursor === null || row.session.updatedAt > page.floor),
@@ -349,12 +442,23 @@ export class CodexHostThreadDirectory {
       page.cursor !== null &&
       entry.rows.size > 0 &&
       ![...page.rows.keys()].some((id) => entry.rows.has(id))
-    if (first || gap) {
+    if (first || gap || entry.cursor === undefined) {
       for (const id of entry.rows.keys()) if (!page.rows.has(id)) entry.rows.delete(id)
       entry.cursor = page.cursor
     } else if (page.cursor === null) entry.cursor = null
     for (const [id, row] of page.rows) {
-      if (entry.rows.get(id)?.signature !== row.signature) changed.push(id)
+      const previous = entry.rows.get(id)
+      if (
+        previous?.signature === row.signature &&
+        previous.session.harness === row.session.harness &&
+        previous.session.handoff === row.session.handoff
+      )
+        continue
+      if (previous?.session.handoff && previous.session.harness === row.session.harness) {
+        row.session.handoff = previous.session.handoff
+        row.inspected = true
+      }
+      changed.push(id)
       entry.rows.set(id, row)
     }
     entry.syncedAt = this.now()
@@ -370,20 +474,61 @@ export class CodexHostThreadDirectory {
     options: { limit: number; cursor?: string; useStateDbOnly?: boolean },
   ): Promise<{ rows: Map<string, Row>; cursor: string | null; floor: number }> {
     const client = this.options.client(entry.machineId)
-    const result = record(
-      await client.call('thread/list', {
-        cwd: entry.path,
-        sortKey: 'updated_at',
-        sortDirection: 'desc',
-        archived: false,
-        ...options,
-      }),
-    )
+    const list = async (cwd: string) =>
+      record(
+        await client.call('thread/list', {
+          cwd,
+          sortKey: 'updated_at',
+          sortDirection: 'desc',
+          archived: false,
+          ...options,
+        }),
+      )
+    const root = normalizeCwd(entry.path)
+    let result = await list(entry.verifiedListCwd ?? entry.path)
     if (!Array.isArray(result['data'])) {
       throw new CodexHostError('protocol', 'CodexHost 返回的会话列表无法识别')
     }
-    const raw = result['data'].map(record)
-    const root = normalizeCwd(entry.path)
+    let raw = result['data'].map(record)
+    // On darwin Host 0.55 lists a Codex Thread under both spellings but
+    // an external handoff only under the canonical one. Never infer ownership
+    // from the prefix. Require the same source ID and cwd in both filtered lists.
+    if (
+      !entry.verifiedListCwd &&
+      !options.cursor &&
+      !options.useStateDbOnly &&
+      /^\/(var|tmp)\//.test(root) &&
+      !root.split('/').includes('..') &&
+      this.options.handoffSignal?.(entry.machineId) &&
+      raw.length
+    ) {
+      const candidate = '/private' + root
+      const shared = new Set(
+        raw.filter((t) => t.cwd === entry.path && isUserThread(t) && text(t.id)).map((t) => t.id),
+      )
+      if (shared.size && (await client.manifest().catch(() => undefined))?.platform === 'darwin') {
+        const other = await list(candidate).catch(() => undefined)
+        const rows = Array.isArray(other?.data) ? other.data.map(record) : []
+        if (
+          other &&
+          rows.some((t) => shared.has(t.id) && t.cwd === entry.path) &&
+          rows.every((t) => t.cwd === entry.path || t.cwd === candidate)
+        ) {
+          const probe = record(
+            await client
+              .call('thread/list', { cwd: candidate + '/.cclink-no-such-folder', limit: 1 })
+              .catch(() => null),
+          )
+          if (Array.isArray(probe.data) && !probe.data.length) {
+            entry.verifiedListCwd = candidate
+            entry.hostFilters = true
+            entry.cursor = undefined
+            result = other
+            raw = rows
+          }
+        }
+      }
+    }
     const foreign = raw.some((thread) => normalizeCwd(text(thread['cwd']) ?? '') !== root)
     if (foreign && entry.hostFilters === undefined) {
       // Different spelling of the same folder, or a Host that ignores `cwd`? Ask for a folder
@@ -409,6 +554,9 @@ export class CodexHostThreadDirectory {
           session.updatedAt,
           session.title,
           record(thread['status'])['type'],
+          session.origin,
+          session.createdAt,
+          session.harness,
         ]),
       })
     }
@@ -487,10 +635,10 @@ export class CodexHostThreadDirectory {
       for (const item of cache.workspaces) {
         const entry = this.entry(item.machineId, item.path)
         entry.syncedAt = item.syncedAt
-        for (const session of item.sessions)
+        for (const { pendingCodex, ...session } of item.sessions)
           entry.rows.set(session.id, {
             session: { ...session, machineId: item.machineId, workspacePath: item.path },
-            signature: 'cached',
+            signature: pendingCodex && session.harness === 'codex' ? 'unlisted-codex' : 'cached',
           })
       }
     } catch {
@@ -512,7 +660,11 @@ export class CodexHostThreadDirectory {
         machineId: entry.machineId,
         path: entry.path,
         syncedAt: entry.syncedAt,
-        sessions: this.snapshot(entry).sessions.slice(0, MAX_CACHED_ROWS),
+        sessions: this.snapshot(entry)
+          .sessions.slice(0, MAX_CACHED_ROWS)
+          .map((s) =>
+            entry.rows.get(s.id)?.signature === 'unlisted-codex' ? { ...s, pendingCodex: true } : s,
+          ),
       }))
     try {
       writePrivateJson(this.cachePath, cacheSchema.parse({ schemaVersion: 1, workspaces }))
@@ -523,7 +675,7 @@ export class CodexHostThreadDirectory {
 }
 
 /** Only conversations a person holds: no sub-agents, helper Threads or file-tree scope Threads. */
-function isUserThread(thread: Record<string, unknown>): boolean {
+export function isUserThread(thread: Record<string, unknown>, verifiedHandoff = false): boolean {
   if (thread['ephemeral'] === true) return false
   if (text(thread['parentThreadId']) || text(thread['agentRole']) || text(thread['agentNickname']))
     return false
@@ -533,7 +685,13 @@ function isUserThread(thread: Record<string, unknown>): boolean {
   if (threadSource && threadSource !== 'user') return false
   const preview = text(thread['preview'])
   // A Thread nobody has written in: the file tree's scope Thread, if a Host ever lists it.
-  if (!preview && !text(thread['name']) && thread['modelProvider'] !== 'codexhost') return false
+  if (
+    !verifiedHandoff &&
+    !preview &&
+    !text(thread['name']) &&
+    thread['modelProvider'] !== 'codexhost'
+  )
+    return false
   return !(
     preview &&
     text(thread['originator']) === 'cclink_studio' &&

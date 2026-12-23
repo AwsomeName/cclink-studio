@@ -47,7 +47,6 @@ import {
   IconChevronDown,
   IconClipboard,
   IconError,
-  IconMonitor,
   IconPencil,
   IconRobot,
   IconSend,
@@ -69,7 +68,6 @@ import {
   finishVoiceInput,
 } from '../../features/voice-input/voice-input-controller'
 import { MountedSkillStrip } from '../../features/agent-conversations/mounted-skill-strip'
-import { OtherSessionUpdates } from '../../features/agent-conversations/other-session-updates'
 import type { ImagePreparation } from '../../features/agent-conversations/use-image-import'
 import { ImageAttachmentStrip } from '../../features/agent-conversations/image-attachment-strip'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
@@ -102,7 +100,6 @@ export interface AgentPanelHeaderModel {
   tabOpen?: boolean
   editTitle?: { id: string; annotation?: string; save: (title: string, note: string) => void }
   title: string
-  device?: { name: string; detail: string }
   runtimeLabel: string
   status: {
     tone: AgentPanelStatusTone
@@ -534,12 +531,6 @@ export function PanelHeader({
     : model.diagnostics.label
   const statusAndDiagnostics = (
     <>
-      {model.device && (
-        <span className="agent-input-location" title={model.device.detail}>
-          <IconMonitor size={12} />
-          <span>{model.device.name}</span>
-        </span>
-      )}
       <div
         className={`agent-panel-status ${model.status.tone}`}
         role="status"
@@ -650,10 +641,7 @@ export function PanelHeader({
         (editor ?? (
           <div className={`agent-panel-header-main${edit?.annotation ? ' has-note' : ''}`}>
             {heading}
-            <div className="agent-panel-header-actions">
-              <OtherSessionUpdates />
-              {statusAndDiagnostics}
-            </div>
+            <div className="agent-panel-header-actions">{statusAndDiagnostics}</div>
           </div>
         ))
       ) : (

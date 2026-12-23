@@ -113,7 +113,8 @@ export class RelayV2Transport {
       if (
         this.disposed ||
         !String(input).startsWith(this.origin) ||
-        !/^\/api\/(peer|ch)\/v1\//.test(path) ||
+        (!/^\/api\/(peer|ch)\/v1\//.test(path) &&
+          !(init.method === 'POST' && /^\/api\/codexhost\/git\/(status|diff|log)$/.test(path))) ||
         (init.body != null && typeof init.body !== 'string') ||
         this.streams.size >= 64
       )

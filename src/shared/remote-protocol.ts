@@ -10,6 +10,8 @@ import type { RemoteError } from './remote-error'
 import type { RemoteWorkspaceRef, RemoteWorkspaceTransport } from './workspace-ref'
 
 export interface RemoteCapabilitySet {
+  /** Can attempt read-only Git. Each Web Git operation must still confirm support. */
+  git?: { read: boolean }
   file: {
     /** Optional read capabilities; absent on text-only peers. */
     preview?: boolean
@@ -171,6 +173,10 @@ export interface RemoteFileMutationResult {
 }
 
 export interface RemoteProvider {
+  readGit?(
+    request: import('./git').RemoteGitRequest,
+    signal: AbortSignal,
+  ): Promise<import('./git').RemoteGitResult>
   transport: RemoteWorkspaceTransport
   /** Main-process only. Never exposes arbitrary range reads through the bridge. */
   preview?(

@@ -24,6 +24,7 @@ export class UntrustedIpcSenderError extends Error {
 
 export interface TrustedRendererGuard {
   assertWorkspaceOrigin?: (root: string) => Promise<void>
+  onWorkspaceChanged?: (listener: () => void) => () => void
   workspaceActivation?: () => import('../../shared/ipc/workspace-state').ActiveLocalWorkspaceSnapshot & {
     ref?: WorkspaceRef
   }

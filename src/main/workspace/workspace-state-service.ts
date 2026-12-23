@@ -16,7 +16,9 @@ import { studioHomeFile, studioHomeRules } from '../../shared/studio-home'
 import { isMacPackagePath, packageOpenError } from '../../shared/local-open'
 import { imageInventory, readHubImage } from './project-hub-image'
 import { readHubOverview, readHubBinding } from './project-hub'
-import { readGithubCliBoard } from './project-hub-cli'
+import { hubCliTransport, readGithubCliBoard } from './project-hub-cli'
+import { HubJournal, journalMessage } from './hub-journal'
+import type { JournalCommand, JournalResult } from '../../shared/hub-journal'
 import { githubTransport, HubReadError, readGithubBoard } from './project-hub-github'
 import { readHubCache, writeHubCache } from './project-hub-cache'
 import {
@@ -950,6 +952,8 @@ export class WorkspaceStateService {
   private activeImage?: AbortController
   private hubQueue: Promise<unknown> = Promise.resolve()
   private readonly hubStop = new AbortController()
+  private journal?: HubJournal
+  private journalBoard?: HubOverview
   constructor(
     private readonly isOwnerSessionCurrent?: (id: string, sessionId: string) => boolean,
     private readonly githubToken: () => string | null = () => null,
@@ -1233,6 +1237,7 @@ export class WorkspaceStateService {
       return overview
     })
     const result = operation.then((board) => {
+      if (board) this.journalBoard = board
       // The current GitHub preview stays mounted and any explicit image read can finish.
       if (
         board &&
@@ -1247,6 +1252,71 @@ export class WorkspaceStateService {
     })
     this.hubQueue = result.catch(() => {})
     return this.trackOperation(result)
+  }
+
+  async requestJournal(
+    input: JournalCommand,
+    confirm: (detail: string) => Promise<boolean>,
+    generate?: (prompt: string, signal: AbortSignal) => Promise<string>,
+  ): Promise<JournalResult> {
+    const board = this.journalBoard
+    const workspace = this.getFixedSpaces().hub?.workspacePath
+    const activation = this.getActivation()
+    if (
+      !workspace ||
+      activation.ref.kind !== 'local' ||
+      activation.ref.path !== workspace ||
+      !board
+    )
+      return { ok: false, message: '请在当前项目管理工作空间打开全景' }
+    const controller = new AbortController()
+    const unsubscribe = this.onActiveWorkspaceChanged(() => controller.abort())
+    const signal = AbortSignal.any([
+      controller.signal,
+      this.hubStop.signal,
+      AbortSignal.timeout(120000),
+    ])
+    const check = () => {
+      signal.throwIfAborted()
+      this.assertActivation(activation)
+      if (this.journalBoard !== board || workspace !== this.getFixedSpaces().hub?.workspacePath)
+        throw Error('来源已变化')
+    }
+    try {
+      this.journal ??= new HubJournal(dirname(this.stateFilePath))
+      const view = await this.journal.run(input, {
+        workspace,
+        board,
+        check,
+        signal,
+        confirm,
+        connect: async () => {
+          check()
+          const token = this.githubToken()
+          const cli = token ? undefined : await hubCliTransport(signal)
+          if (board.repository && board.cliLogin !== cli?.login) throw Error('请重新同步')
+          const api = cli?.api ?? githubTransport(token!, signal)
+          return async (path, query) => {
+            check()
+            if (this.githubToken() !== token) throw Error('连接已变化')
+            const result = await api(path, query)
+            check()
+            if (this.githubToken() !== token) throw Error('连接已变化')
+            return result
+          }
+        },
+        generate: async (prompt) => {
+          check()
+          if (!generate) throw Error('AI 暂不可用')
+          return generate(prompt, signal)
+        },
+      })
+      return { ok: true, view }
+    } catch (error) {
+      return { ok: false, message: journalMessage(error) }
+    } finally {
+      unsubscribe()
+    }
   }
 
   async hubImage({ readAt, path }: HubImageInput) {

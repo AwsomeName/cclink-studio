@@ -1,3 +1,4 @@
+import { groupSegments, HostSessionGroup } from './HostSessionGroup'
 import { useClearArchivedPins, useSessionPins } from '../agent-conversations/session-pins'
 import { useMemo, useState } from 'react'
 import {
@@ -192,61 +193,67 @@ export function CodexHostSessionsList({
           {notice}
         </div>
       )}
-      {visible.map(({ session, activity, badge, active, actions }) => {
-        const status = rowStatus(activity, badge, active, archivedOnly)
-        const { updateSession, removeSession } = useCodexHostSessionStore.getState()
-        return (
-          <ManagedSessionRow
-            key={session.id}
-            sessionId={session.id}
-            title={session.title}
-            annotation={session.annotation}
-            busy={badge === '运行中' || badge === '待确认'}
-            removal={{
-              label: '从 Studio 移除',
-              question: `从 Studio 移除「${session.title}」？`,
-              consequence: `对话仍保留在 ${machineName} 的 CodexHost 里，但 Studio 不再显示它，也不能在 Studio 里恢复。只想收起请用归档。`,
-              confirm: '确认移除',
-              done: '会话已从 Studio 移除',
-            }}
-            onRename={(title, annotation) =>
-              updateSession({ sessionId: session.id, title, annotation })
-            }
-            onArchive={() => updateSession({ sessionId: session.id, archived: true })}
-            onRestore={
-              archivedOnly
-                ? () => updateSession({ sessionId: session.id, archived: false })
-                : undefined
-            }
-            onDelete={() => removeSession(session.id)}
-          >
-            <SessionSidebarRow
-              title={session.title}
-              conversationId={session.id}
-              pinned={!archivedOnly && !!pins.order(session)}
-              {...actions.rowProps}
-              statusKind={status.kind}
-              active={active}
-              muted={archivedOnly}
-              time={formatRelativeSessionTime(session.updatedAt)}
-              preview={[badge, sourceLabel(session), session.annotation || activity?.preview]
-                .filter(Boolean)
-                .join(' · ')}
-              compactStatus={status.label}
-              meta={harnessLabel(session)}
-              onOpen={async () => {
-                try {
-                  await openCodexHostSession({ source: 'toolbar', target: actions.target })
-                } catch (error) {
-                  useToastStore
-                    .getState()
-                    .show(error instanceof Error ? error.message : '打开会话失败', 'error')
+      {groupSegments(visible).map((group) => (
+        <HostSessionGroup
+          key={group.id}
+          {...group}
+          render={({ session, activity, badge, active, actions }, segmentTitle) => {
+            const status = rowStatus(activity, badge, active, archivedOnly)
+            const { updateSession, removeSession } = useCodexHostSessionStore.getState()
+            return (
+              <ManagedSessionRow
+                key={session.id}
+                sessionId={session.id}
+                title={session.title}
+                annotation={session.annotation}
+                busy={badge === '运行中' || badge === '待确认'}
+                removal={{
+                  label: '从 Studio 移除',
+                  question: `从 Studio 移除「${session.title}」？`,
+                  consequence: `对话仍保留在 ${machineName} 的 CodexHost 里，但 Studio 不再显示它，也不能在 Studio 里恢复。只想收起请用归档。`,
+                  confirm: '确认移除',
+                  done: '会话已从 Studio 移除',
+                }}
+                onRename={(title, annotation) =>
+                  updateSession({ sessionId: session.id, title, annotation })
                 }
-              }}
-            />
-          </ManagedSessionRow>
-        )
-      })}
+                onArchive={() => updateSession({ sessionId: session.id, archived: true })}
+                onRestore={
+                  archivedOnly
+                    ? () => updateSession({ sessionId: session.id, archived: false })
+                    : undefined
+                }
+                onDelete={() => removeSession(session.id)}
+              >
+                <SessionSidebarRow
+                  title={segmentTitle ?? session.title}
+                  conversationId={session.id}
+                  pinned={!archivedOnly && !!pins.order(session)}
+                  {...actions.rowProps}
+                  statusKind={status.kind}
+                  active={active}
+                  muted={archivedOnly}
+                  time={formatRelativeSessionTime(session.updatedAt)}
+                  preview={[badge, sourceLabel(session), session.annotation || activity?.preview]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  compactStatus={status.label}
+                  meta={harnessLabel(session)}
+                  onOpen={async () => {
+                    try {
+                      await openCodexHostSession({ source: 'toolbar', target: actions.target })
+                    } catch (error) {
+                      useToastStore
+                        .getState()
+                        .show(error instanceof Error ? error.message : '打开会话失败', 'error')
+                    }
+                  }}
+                />
+              </ManagedSessionRow>
+            )
+          }}
+        />
+      ))}
       {!visible.length && !error && (
         <div className="project-panel-empty">
           {!loaded

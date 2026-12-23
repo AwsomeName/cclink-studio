@@ -503,11 +503,6 @@
   gap: 6px;
   min-height: 24px;
 }
-.agent-header-vdiv {
-  flex: 0 0 1px;
-  height: 14px;
-  background: var(--chat-line);
-}
 .agent-chat-compact .agent-panel-status {
   height: 25px;
   padding-inline: 9px;
@@ -582,19 +577,6 @@
   outline: 2px solid var(--chat-blue);
   outline-offset: -1px;
 }
-@container agent-side (max-width: 480px) {
-  .agent-panel-header-actions .agent-input-location {
-    max-width: 15cqw;
-  }
-}
-@container agent-side (max-width: 410px) {
-  .agent-panel-header-actions .agent-input-location > span {
-    display: none;
-  }
-  .agent-panel-header-actions .agent-other-updates.is-segmented .agent-update-seg-text {
-    display: none;
-  }
-}
 @container agent-side (max-width: 320px) {
   .agent-chat-compact .agent-panel-status {
     padding-inline: 7px;
@@ -608,145 +590,6 @@
   }
   .agent-chat-compact .agent-panel-header-actions {
     gap: 3px;
-  }
-  .agent-chat-compact .agent-other-updates.is-segmented .agent-update-count {
-    padding: 0 2px;
-    gap: 2px;
-  }
-}
-.agent-other-updates {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-.agent-update-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  display: inline-block;
-  background: var(--chat-blue);
-}
-.agent-update-count[data-status='待确认'] .agent-update-dot {
-  background: var(--chat-amber);
-}
-.agent-update-count[data-status='新完成'] .agent-update-dot {
-  background: var(--chat-green);
-}
-
-/* Single-status capsule (e.g. "● 4 新完成") */
-.agent-other-updates.is-single .agent-update-count {
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 5px;
-  border: 1px solid var(--chat-blue-border);
-  background: var(--chat-blue-dim);
-  color: var(--chat-blue);
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 550;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  cursor: pointer;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  transition:
-    background 100ms ease-out,
-    border-color 100ms ease-out;
-}
-.agent-other-updates.is-single .agent-update-count[data-status='新完成'] {
-  border-color: var(--chat-green-border);
-  background: var(--chat-green-bg);
-  color: var(--chat-green-ink);
-}
-.agent-other-updates.is-single .agent-update-count[data-status='新完成']:hover {
-  border-color: var(--chat-green);
-}
-.agent-other-updates.is-single .agent-update-count[data-status='待确认'] {
-  border-color: var(--chat-amber-border);
-  background: var(--chat-amber-bg);
-  color: var(--chat-amber-ink);
-}
-.agent-other-updates.is-single .agent-update-count[data-status='待确认']:hover {
-  border-color: var(--chat-amber);
-}
-.agent-other-updates.is-single .agent-update-count[data-status='运行中']:hover {
-  border-color: var(--chat-blue);
-}
-.agent-other-updates.is-single .agent-update-short {
-  display: none;
-}
-
-/* Multi-status segmented capsule (each segment is an independent button) */
-.agent-other-updates.is-segmented {
-  height: 22px;
-  border-radius: 5px;
-  border: 1px solid var(--chat-pill-border);
-  background: var(--chat-seg-bg);
-  overflow: hidden;
-}
-.agent-other-updates.is-segmented .agent-update-count {
-  height: 100%;
-  padding: 0 6px;
-  border: 0;
-  border-right: 1px solid var(--chat-seg-divider);
-  background: transparent;
-  color: var(--chat-muted);
-  font-family: inherit;
-  font-size: 10.5px;
-  font-weight: 550;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  cursor: pointer;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  transition:
-    background 100ms ease-out,
-    color 100ms ease-out;
-}
-.agent-other-updates.is-segmented .agent-update-count:last-child {
-  border-right: 0;
-}
-.agent-other-updates.is-segmented .agent-update-count:hover {
-  background: var(--chat-pill-hover-bg);
-  color: var(--chat-ink);
-}
-.agent-other-updates.is-segmented .agent-update-count[data-status='待确认'] {
-  background: var(--chat-amber-bg);
-  color: var(--chat-amber-ink);
-}
-.agent-other-updates.is-segmented .agent-update-count[data-status='待确认']:hover {
-  filter: brightness(1.08);
-}
-.agent-other-updates.is-segmented .agent-update-num {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-weight: 650;
-}
-.agent-other-updates.is-segmented .agent-update-seg-text {
-  font-size: 10px;
-  opacity: 0.92;
-}
-.agent-update-count:focus-visible {
-  outline: 2px solid var(--chat-blue);
-  outline-offset: -2px;
-}
-
-@container agent-side (max-width: 385px) {
-  .agent-other-updates.is-segmented .agent-update-seg-text {
-    display: none;
-  }
-  .agent-other-updates.is-segmented .agent-update-count {
-    padding: 0 5px;
-  }
-}
-@container agent-side (max-width: 355px) {
-  .agent-other-updates.is-single .agent-update-label {
-    display: none;
-  }
-  .agent-other-updates.is-single .agent-update-short {
-    display: inline;
   }
 }
 
@@ -1452,24 +1295,6 @@
 }
 .agent-chat-compact .agent-composer-queue-hint {
   margin: 5px 0 0;
-}
-.agent-input-location {
-  max-width: min(28cqw, 180px);
-  min-width: 0;
-  min-height: 21px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--chat-muted);
-  font-size: 10.5px;
-}
-.agent-input-location > svg {
-  flex-shrink: 0;
-}
-.agent-input-location > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .agent-model-btn.agent-model-fixed {
   cursor: default;

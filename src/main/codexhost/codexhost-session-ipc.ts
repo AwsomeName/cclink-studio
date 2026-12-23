@@ -88,6 +88,7 @@ export function registerCodexHostSessionIpc(
           .then((list) => ({ ...list, sessions: list.sessions.map(projectSession) }))),
         ...(input.probeHarnesses
           ? {
+              canHandoff: await service.checkHandoff(input.ref),
               harnesses: await service.listHarnesses(
                 input.ref.endpointId,
                 input.probeHarnesses === 'refresh',
@@ -153,6 +154,52 @@ export function registerCodexHostSessionIpc(
           ...result,
           sessionId: service.studioSessionId(input.machineId, result.sessionId),
         })),
+      ),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.handoff,
+      one(
+        z
+          .object({
+            ...turnTarget,
+            completedTurnId: sessionIdSchema,
+            target: z.enum(['codex', 'claude-code', 'antigravity']),
+          })
+          .strict(),
+      ),
+      invalid,
+    ),
+    guard,
+    (_event, input) => result(async (service) => projectSession(await service.handoff(input))),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.handoffHistory,
+      one(
+        z
+          .object({
+            sessionId: ownedSession,
+            sourceId: ownedSession,
+            before: z.int().positive().optional(),
+          })
+          .strict(),
+      ),
+      invalid,
+    ),
+    guard,
+    (_event, input) => result((service) => service.handoffHistory(input)),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.reconcileHandoff,
+      one(z.object({ sessionId: ownedSession }).strict()),
+      invalid,
+    ),
+    guard,
+    (_event, input) =>
+      result(async (service) =>
+        (await service.reconcileHandoff(input.sessionId)).map(projectSession),
       ),
   )
   registerTrustedIpcContract(

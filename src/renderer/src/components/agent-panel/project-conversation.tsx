@@ -109,7 +109,6 @@ export interface ProjectSession extends Pick<
   workbenchSessionId?: string | null
   terminalUnavailable?: string
   title: string
-  device?: AgentPanelViewModel['header']['device']
   editTitle?: AgentPanelViewModel['header']['editTitle']
   status: AgentPanelViewModel['header']['status']
   diagnostics: AgentPanelViewModel['header']['diagnostics']
@@ -594,7 +593,6 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
           header: {
             title: session.title,
             editTitle: session.editTitle,
-            device: session.device,
             runtimeLabel: toolbar.runtime.label,
             openTab,
             tabOpen,

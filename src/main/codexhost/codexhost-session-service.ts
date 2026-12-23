@@ -4,6 +4,7 @@ import {
   type RemoteSuggestionSource,
   type PromptSuggestionTarget,
 } from '../agent-core/backends/prompt-suggestion'
+import { handoffOf, historyPage, inspectHandoff } from './codexhost-handoff'
 import { inspectCodexHostHarness } from './codexhost-probe'
 import type { CodexHostRoutes } from './codexhost-routes'
 import { CodexHostRetry } from './codexhost-retry'
@@ -17,6 +18,8 @@ import { homeCommand, matchesHomeCommand } from './codexhost-home'
 import { hostOperation, fingerprint } from './codexhost-approval'
 import { TurnSupplements, steerParams } from '../agent-core/turn-supplements'
 import type {
+  CodexHostHandoffInput,
+  CodexHostHistoryInput,
   CodexHostResponseInput,
   CodexHostSendReceipt,
   CodexHostSteerInput,
@@ -67,7 +70,11 @@ import { SnapshotTurns, knownTurns, restoreTurns } from './codexhost-snapshot-tu
 import { projectSnapshot } from './codexhost-session-projection'
 import type { CodexHostSessionStore } from './codexhost-session-store'
 import { RECENT_TURNS, readOlderTurns, readTurnPage } from './codexhost-turn-history'
-import { CodexHostThreadDirectory, type CodexHostThreadList } from './codexhost-thread-directory'
+import {
+  CodexHostThreadDirectory,
+  isUserThread,
+  type CodexHostThreadList,
+} from './codexhost-thread-directory'
 
 /**
  * Conversations of CodexHost remote workspaces (ADR 0045 §3, §6, §7; ADR 0058).
@@ -124,6 +131,7 @@ interface MachineLink {
   lastManual?: number
   localOffline?: boolean
   resets?: number
+  handoffReady?: boolean
   supportsKnownTurns?: boolean
   recent?: SnapshotTurns
   steady?: boolean
@@ -154,6 +162,12 @@ interface OwnedTurn {
 
 interface SessionRuntime {
   delivery?: CodexHostDelivery
+  unresolvedHandoff?: {
+    input: CodexHostHandoffInput
+    previous: Set<string>
+    targetId?: string
+    boundary: number
+  }
   submitting?: boolean
   home?: { command: string; turnId?: string }
   history?: {
@@ -195,6 +209,7 @@ export class CodexHostSessionError extends Error {
       | 'HOME_UNCONFIRMED'
       | 'DELIVERY_UNKNOWN'
       | 'THREAD_UNKNOWN'
+      | 'HANDOFF_UNKNOWN'
       /** A turn is running: CodexHost would merge the message into it. */
       | 'BUSY'
       /** Another program on that computer holds the Thread open for writing. */
@@ -313,6 +328,10 @@ export class CodexHostSessionService {
       userDataPath: options.userDataPath,
       now: this.now,
       client: (machineId) => this.createClient(this.connection(machineId)),
+      handoffSignal: (id) => {
+        const link = this.links.get(id)
+        return link?.handoffReady && link.state === 'online' ? link.attempt?.signal : undefined
+      },
       reachable: (machineId) =>
         !['reconnecting', 'offline', 'incompatible', 'identity-mismatch', 'auth-failed'].includes(
           this.links.get(machineId)?.state ?? 'idle',
@@ -349,6 +368,7 @@ export class CodexHostSessionService {
       ? await this.remote(connection, () => this.directory.more(connection.id, ref.path))
       : await this.directory.list(connection.id, ref.path)
     return {
+      canHandoff: this.links.get(connection.id)?.handoffReady === true,
       machineName: connection.name,
       ...(parseCodexHostOrigin(connection.origin).kind === 'loopback'
         ? {}
@@ -382,12 +402,25 @@ export class CodexHostSessionService {
           !listed.has(session.id) &&
           (list.cached || this.now() - session.updatedAt < LISTING_GRACE_MS),
       )
-    return [
+    const rows = [
       ...list.sessions
         .filter((session) => !store.isHidden(sessionKey(session)))
         .map((session) => this.describe(session)),
       ...own.map((session): CodexHostSessionSummary => ({ ...session, origin: 'studio' })),
     ].sort((a, b) => b.updatedAt - a.updatedAt)
+    const visible = new Map(rows.map((row) => [sessionKey(row), row]))
+    return rows.map((row) => {
+      if (!row.handoff) return row
+      const source = visible.get(row.handoff.sourceId)
+      if (
+        !row.archivedAt &&
+        source &&
+        !source.archivedAt &&
+        source.harness === row.handoff.sourceHarness
+      )
+        return row
+      return { ...row, handoff: undefined, handoffUnavailable: true }
+    })
   }
 
   /** A listed Thread with what only Studio knows: its own notes, and that it created it. */
@@ -510,6 +543,20 @@ export class CodexHostSessionService {
       }),
     )
     return selectedId ? external : [NATIVE_CODEX_OPTION, ...external]
+  }
+
+  async checkHandoff(ref: RemoteWorkspaceRef) {
+    const link = this.links.get(ref.endpointId)
+    if (!link?.attempt || link.state !== 'online') return false
+    const attempt = link.attempt
+    if (link.handoffReady === undefined) {
+      const client = this.createClient(this.connection(ref.endpointId))
+      const manifest = await client.manifest({ signal: attempt.signal }).catch(() => undefined)
+      if (!manifest || attempt.signal.aborted || link.attempt !== attempt) return false
+      link.handoffReady = manifest.version === '0.55.0'
+    }
+    if (link.handoffReady) this.directory.inspectNext(ref.endpointId, ref.path)
+    return link.handoffReady
   }
 
   async listHarnesses(machineId: string, refresh = false): Promise<CodexHostHarnessOption[]> {
@@ -864,6 +911,270 @@ export class CodexHostSessionService {
     runtime.delivery = undefined
   }
 
+  private ordinaryThread(key: string) {
+    const row = this.session(key)
+    const store = this.options.store
+    if (
+      sessionKey(row) !== key ||
+      row.archivedAt ||
+      store.isHidden(key) ||
+      store.relayOwner(key) ||
+      !Object.hasOwn(CODEXHOST_HARNESS_LABEL, row.harness)
+    )
+      throw new CodexHostSessionError('STALE', '仅可交接当前项目的普通会话')
+    return row
+  }
+
+  private async verifyHandoffThread(client: CodexHostClient, row: CodexHostSessionSummary) {
+    const thread = record(
+      record(await client.call('thread/read', { threadId: row.id, includeTurns: false })).thread,
+    )
+    if (
+      thread.id !== row.id ||
+      !text(thread.cwd) ||
+      !isUserThread(thread, !!row.handoff) ||
+      thread.archived === true ||
+      heldElsewhere(text(thread.nativeSendError)) ||
+      (thread.modelProvider === 'codexhost') !== (row.harness !== 'codex')
+    )
+      throw new CodexHostSessionError('STALE', '请先核对原会话、执行者和写入状态')
+    await this.requireOwnCwd(row, thread)
+  }
+
+  async handoff(input: CodexHostHandoffInput) {
+    const { sessionId: key, ref, target } = input
+    const source = this.ordinaryThread(key)
+    const { connection, client } = this.chatClient(source.machineId)
+    const link = this.links.get(connection.id)
+    const attempt = link?.attempt
+    const resets = link?.resets
+    const runtime = this.runtime(key)
+    const uncertain = () =>
+      new CodexHostSessionError('HANDOFF_UNKNOWN', '交接结果待核对，草稿已保留。请勿重复创建。')
+    if (runtime.unresolvedHandoff) throw uncertain()
+    if (
+      !link ||
+      !attempt ||
+      !link.handoffReady ||
+      ref.endpointId !== source.machineId ||
+      ref.path !== source.workspacePath ||
+      ref.transport !== 'codexhost' ||
+      target === source.harness ||
+      !Object.hasOwn(CODEXHOST_HARNESS_LABEL, target)
+    )
+      throw new CodexHostSessionError('STALE', '请检查当前项目和主机的交接支持')
+    if (
+      runtime.submitting ||
+      runtime.starting ||
+      runtime.home ||
+      runtime.delivery?.state === 'unknown' ||
+      runtime.stopping.size ||
+      runtime.elsewhere
+    )
+      throw new CodexHostSessionError('BUSY', '先核对正在执行或等待确认的操作')
+    const current = () => {
+      this.assertSendConnection(connection, attempt)
+      this.requireChat(connection.id)
+      if (
+        link.resets !== resets ||
+        this.runtimes.get(key) !== runtime ||
+        this.ordinaryThread(key).harness !== source.harness
+      )
+        throw new CodexHostSessionError('STALE', '会话状态已变化，请刷新后重试')
+    }
+    current()
+    runtime.submitting = true
+    try {
+      if (target !== 'codex') {
+        const option = (await this.discover(connection.id, target, true))[0]
+        if (!option?.verified || !option.ready)
+          throw new CodexHostSessionError('FAILED', option?.reason || '目标 AI 未就绪')
+      }
+      const before = await this.directory.refresh(connection.id, ref.path)
+      if (!before.sessions.some((s) => s.id === source.id && s.harness === source.harness))
+        throw new CodexHostSessionError('STALE', '主机列表未确认原会话')
+      await this.remote(connection, () => this.verifyHandoffThread(client, source))
+      const view = await this.readSession(key, true, false)
+      const last = view.turns.at(-1)
+      const index = view.turns.map((t) => t.state).lastIndexOf('completed')
+      if (
+        view.epoch !== input.epoch ||
+        view.historyIncomplete ||
+        view.removed ||
+        view.activeTurnId ||
+        view.interactions.length ||
+        last?.id !== input.turnId ||
+        !['completed', 'failed', 'interrupted'].includes(last.state) ||
+        index < 0 ||
+        view.turns[index]?.id !== input.completedTurnId
+      )
+        throw new CodexHostSessionError(
+          'STALE',
+          '交接点已变化，请等待本轮成功结束或重新选择已完成轮次',
+        )
+      current()
+      const pending: NonNullable<SessionRuntime['unresolvedHandoff']> = {
+        input,
+        previous: new Set(before.sessions.map((s) => s.id)),
+        boundary: index + 1,
+      }
+      runtime.unresolvedHandoff = pending
+      try {
+        const result = await client.chat(
+          'codexhost/thread/handoff',
+          {
+            sourceThreadId: source.id,
+            lastTurnId: input.completedTurnId,
+            targetHarnessId: target,
+            rebindGroupMembers: false,
+            rebindWatches: false,
+          },
+          { signal: attempt.signal },
+        )
+        current()
+        const id = text(result.threadId)
+        if (!id || id.length > 128 || pending.previous.has(id)) throw uncertain()
+        pending.targetId = id
+        let targetRow = (await this.directory.refresh(connection.id, ref.path)).sessions.find(
+          (row) => row.id === id,
+        )
+        if (!targetRow && target === 'codex') targetRow = this.pendingCodex(source, id)
+        if (!targetRow || targetRow.harness !== target) throw uncertain()
+        const receipt = handoffOf(result.handoff, targetRow)
+        if (
+          !receipt ||
+          receipt.sourceId !== key ||
+          receipt.sourceHarness !== source.harness ||
+          receipt.boundary !== pending.boundary
+        )
+          throw uncertain()
+        await this.verifyHandoffThread(client, { ...targetRow, handoff: receipt })
+        const edge = await inspectHandoff(client, targetRow, attempt.signal)
+        current()
+        if (
+          !edge ||
+          JSON.stringify(edge) !== JSON.stringify(receipt) ||
+          !this.directory.attach(targetRow, edge)
+        )
+          throw uncertain()
+        const verified = this.ordinaryThread(sessionKey(targetRow))
+        runtime.unresolvedHandoff = undefined
+        return verified
+      } catch (error) {
+        if (
+          error instanceof CodexHostError &&
+          [-32601, -32602].includes(error.detail.rpcCode ?? 0)
+        ) {
+          runtime.unresolvedHandoff = undefined
+          throw new CodexHostSessionError('FAILED', '该主机不支持当前交接请求，仍可继续原会话')
+        }
+        throw uncertain()
+      }
+    } finally {
+      runtime.submitting = false
+    }
+  }
+
+  // Host 0.55 may omit a new native Thread from thread/list until its first turn.
+  // A receipt ID is only a candidate. Both direct reads must match before attach.
+  private pendingCodex(
+    source: CodexHostSessionSummary,
+    id: string,
+  ): CodexHostSessionSummary | undefined {
+    if (this.owners(id, source.machineId).length) return
+    const createdAt = this.now()
+    return {
+      id,
+      machineId: source.machineId,
+      workspacePath: source.workspacePath,
+      harness: 'codex',
+      harnessName: 'Codex',
+      createdAt,
+      updatedAt: createdAt,
+      title: source.title,
+      origin: 'codexhost',
+    }
+  }
+
+  async reconcileHandoff(key: string) {
+    const source = this.ordinaryThread(key)
+    const runtime = this.runtime(key)
+    const pending = runtime.unresolvedHandoff
+    if (!pending || runtime.submitting)
+      throw new CodexHostSessionError('STALE', '请刷新会话列表核对交接记录')
+    const { connection, client } = this.chatClient(source.machineId)
+    const attempt = this.links.get(connection.id)?.attempt
+    this.assertSendConnection(connection, attempt)
+    const list = await this.directory.refresh(source.machineId, source.workspacePath)
+    const candidates = list.sessions.filter(
+      (row) =>
+        row.harness === pending.input.target &&
+        !pending.previous.has(row.id) &&
+        (!pending.targetId || pending.targetId === row.id),
+    )
+    if (!candidates.length && pending.input.target === 'codex' && pending.targetId) {
+      const candidate = this.pendingCodex(source, pending.targetId)
+      if (candidate) candidates.push(candidate)
+    }
+    const verified: CodexHostSessionSummary[] = []
+    for (const row of candidates.slice(0, 10)) {
+      const edge = await inspectHandoff(client, row, attempt?.signal)
+      if (
+        edge?.sourceId !== key ||
+        edge.boundary !== pending.boundary ||
+        edge.sourceHarness !== source.harness
+      )
+        continue
+      await this.verifyHandoffThread(client, { ...row, handoff: edge })
+      this.assertSendConnection(connection, attempt)
+      this.ordinaryThread(key)
+      this.requireChat(connection.id)
+      if (runtime.unresolvedHandoff !== pending || this.runtimes.get(key) !== runtime) break
+      if (this.directory.attach(row, edge)) verified.push(this.ordinaryThread(sessionKey(row)))
+    }
+    if (verified.length && runtime.unresolvedHandoff === pending)
+      runtime.unresolvedHandoff = undefined
+    return verified
+  }
+
+  async handoffHistory(input: CodexHostHistoryInput) {
+    const target = this.ordinaryThread(input.sessionId)
+    const edge = target.handoff
+    const source = this.ordinaryThread(input.sourceId)
+    if (
+      !edge ||
+      edge.sourceId !== input.sourceId ||
+      edge.sourceHarness !== source.harness ||
+      source.workspacePath !== target.workspacePath ||
+      source.machineId !== target.machineId ||
+      (input.before && input.before > edge.boundary)
+    )
+      throw new CodexHostSessionError('STALE', '交接来源已变化，请重新打开会话')
+    const connection = this.connection(target.machineId)
+    const attempt = this.links.get(target.machineId)?.attempt
+    const client = this.createClient(connection)
+    this.assertSendConnection(connection, attempt)
+    return this.remote(connection, async () => {
+      await Promise.all([
+        this.verifyHandoffThread(client, source),
+        this.verifyHandoffThread(client, target),
+      ])
+      const result = await client.call(
+        'codexhost/thread/handoff/history',
+        {
+          targetThreadId: target.id,
+          ...(input.before ? { beforeTurn: input.before } : {}),
+        },
+        { signal: attempt?.signal },
+      )
+      this.assertSendConnection(connection, attempt)
+      this.ordinaryThread(input.sourceId)
+      if (this.ordinaryThread(input.sessionId).handoff?.sourceId !== input.sourceId)
+        throw new CodexHostSessionError('STALE', '交接来源已变化')
+      return historyPage(result, edge, input.before)
+    })
+  }
+
   async sendMessage(input: {
     sessionId: string
     text: string
@@ -976,7 +1287,7 @@ export class CodexHostSessionService {
     snapshot: Record<string, unknown>,
   ) {
     const mode = text(record(snapshot['configuration'])['effectivePermissionModeId'])
-    const own = this.options.store.get(sessionKey(session)) !== null
+    const own = !session.handoff && this.options.store.get(sessionKey(session)) !== null
     const confined =
       session.harness === 'codex'
         ? // Studio never starts sessions with wider permissions, so a silent Host is fine there.
@@ -986,7 +1297,7 @@ export class CodexHostSessionService {
         : own || (mode !== undefined && !/bypass|danger|full|yolo|never|auto/i.test(mode))
     if (
       !confined &&
-      this.options.permissionMode?.() !== 'full' &&
+      (this.options.permissionMode?.() !== 'full' || (session.handoff && mode === undefined)) &&
       !this.runtime(sessionKey(session)).unattendedAccepted
     )
       throw new CodexHostSessionError(
@@ -2145,6 +2456,7 @@ export class CodexHostSessionService {
         try {
           attempt.signal.throwIfAborted()
           link.supportsKnownTurns = client.supportsKnownTurns
+          link.handoffReady = connection.studioPeer ? false : client.supportsKnownTurns || undefined
           stage = 'rpc'
           if (!prepared && !connection.studioPeer) await verifyCodexHostRpc(client, attempt.signal)
           stage = 'stream'

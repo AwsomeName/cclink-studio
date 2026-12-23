@@ -139,6 +139,7 @@ try {
   const fixed = (name) =>
     page.locator('.project-strip-spaces').getByRole('button', { name, exact: true })
   await fixed('项目管理').click()
+  await page.locator('.hub-nav [data-route=engineering]').click()
   await page.locator('.hub-card').first().waitFor()
   await page.locator('.hub-context select').waitFor()
   await settle()

@@ -62,6 +62,7 @@ try {
   let hub = await open()
   await session.pickDirectory(source)
   await hub.getByText('选择汇总目录').click()
+  await session.page.locator('.hub-nav [data-route=engineering]').click()
   const sync = () => session.page.locator('.hub-tools button[aria-label="同步"]')
   await hub.locator('.hub-toolbar button[aria-label="刷新"]:enabled').waitFor()
   assert.ok(await sync().isDisabled())
@@ -260,7 +261,7 @@ try {
   )
   await click('刷新')
   await hub.locator('.hub-toolbar button[aria-label="刷新"]:enabled').waitFor()
-  await session.page.locator('.hub-sidebar').getByText('研发总览', { exact: true }).click()
+  await session.page.locator('.hub-sidebar').getByText('工程总览', { exact: true }).click()
   await hub.locator('.hub-more summary').click()
   await hub.locator('button.hub-columns').filter({ hasText: '按当地时区导出' }).click()
   await click('产品规划')
@@ -352,6 +353,7 @@ try {
   hub = await open()
   await session.pickDirectory(source)
   await hub.getByText('选择汇总目录').click()
+  await session.page.locator('.hub-nav [data-route=engineering]').click()
   await hub.locator('.hub-more summary').click()
   await matrix().nth(4).waitFor()
   assert.deepEqual(await matrix().allTextContents(), clean)
@@ -477,6 +479,7 @@ try {
   }, projects)
   await hub.getByLabel('GitHub 汇总仓库').fill('https://github.com/demo/hub')
   await click('连接 GitHub')
+  await session.page.locator('.hub-nav [data-route=engineering]').click()
   await card().first().waitFor()
   const snapshotFile = join(session.profile, 'project-board-cache.json')
   await rm(snapshotFile)
@@ -582,6 +585,7 @@ try {
       JSON.stringify({ ...old, readerVersion: 2 }),
     )
     hub = await open()
+    await session.page.locator('.hub-nav [data-route=engineering]').click()
     await hub.getByText(/查看离线原因/).waitFor()
     assert.ok(!(await hub.innerText()).includes('stale override'))
     await card().first().waitFor()
@@ -592,6 +596,7 @@ try {
       const target = process.env.HUB_SMOKE_REPO || repository
       await hub.getByLabel('GitHub 汇总仓库').fill(target)
       await click('连接 GitHub')
+      await session.page.locator('.hub-nav [data-route=engineering]').click()
       await card().first().waitFor({ timeout: 70000 })
       const snapshot = async () =>
         JSON.parse(await readFile(join(session.profile, 'project-board-cache.json'), 'utf8'))
@@ -802,7 +807,7 @@ try {
         await click('项目概览')
       }
       console.log('Live membership, verification, to-dos, risks and feature counts PASS')
-      await session.page.locator('.hub-sidebar').getByText('研发总览', { exact: true }).click()
+      await session.page.locator('.hub-sidebar').getByText('工程总览', { exact: true }).click()
       if (await hub.locator('.hub-pages button').count()) {
         await click('下一页')
         assert.equal(await hub.locator('.hub-pages button[aria-pressed=true]').innerText(), '2')
@@ -834,7 +839,7 @@ try {
       await session.page.getByRole('button', { name: '引用预览' }).click()
       const preview = JSON.parse(await session.page.locator('.hub-context pre').innerText())
       assert.equal(preview.记录.filter((x) => x.项目).length, 1)
-      await session.page.locator('.hub-sidebar').getByText('研发总览', { exact: true }).click()
+      await session.page.locator('.hub-sidebar').getByText('工程总览', { exact: true }).click()
       await hub.getByRole('searchbox').fill('')
       await size(990, 690)
       await capture('narrow')

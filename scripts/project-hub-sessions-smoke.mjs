@@ -86,7 +86,7 @@ try {
         .nth(type === 'paste' ? 0 : 1)
         .waitFor()
     }
-    await panel.locator('input[type=file][accept*="image/png"]').setInputFiles({
+    await panel.locator('input[type=file]').setInputFiles({
       name: 'pick.png',
       mimeType: 'image/png',
       buffer: Buffer.from(png.split(',')[1], 'base64'),
@@ -168,15 +168,16 @@ try {
   await page.locator('.agent-side-shell.collapsed').waitFor({ state: 'attached' })
   await session.pickDirectory(source)
   await page.locator('.project-hub').getByText('选择汇总目录').click()
+  await page.locator('.hub-nav [data-route=engineering]').click()
   await page.locator('.hub-card').first().waitFor()
-  const tools = page.getByRole('navigation', { name: '项目管理工具' })
+  const tools = page.getByRole('group', { name: '项目管理工具' })
   const sidebar = page.locator('#workspace-sidebar')
   const nav = page.locator('[data-project-nav-button]')
   await tools.getByRole('button', { name: '文件', exact: true }).click()
   await sidebar.getByRole('tree').waitFor()
   assert.equal(await nav.getAttribute('aria-label'), '返回项目导览')
   await nav.click()
-  await sidebar.getByText('研发总览', { exact: true }).waitFor()
+  await sidebar.getByText('工程总览', { exact: true }).waitFor()
   await tools.getByRole('button', { name: '搜索', exact: true }).click()
   await sidebar.getByPlaceholder('搜索文件名和正文').fill('registry')
   await sidebar.getByRole('button', { name: '关闭面板' }).click()

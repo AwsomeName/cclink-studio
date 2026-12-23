@@ -1,3 +1,5 @@
+import { gitIpcContracts, type RemoteGitResult } from '../../shared/git'
+import { captureForegroundWorkspace } from '../ipc/trusted-renderer-guard'
 import { projectRemoteText } from './text-preview'
 import { basename } from 'node:path'
 import type { DocumentViews } from '../browser/document-views'
@@ -58,6 +60,40 @@ export function registerRemoteProviderIpc(
   guard: TrustedRendererGuard,
   documents?: () => DocumentViews | undefined,
 ): void {
+  const reads = new Map<string, AbortController>()
+  guard.ipcRegistrations?.onDispose(() => {
+    for (const controller of reads.values()) controller.abort()
+    reads.clear()
+  })
+  registerTrustedIpcContract(
+    gitIpcContracts.readRemote,
+    guard,
+    async (event, input): Promise<RemoteGitResult> => {
+      const current = captureForegroundWorkspace(guard, event)
+      const ref = guard.workspaceActivation?.().ref
+      const changed = { kind: 'error', code: 'changed' } as const
+      if (!event.sender || ref?.kind !== 'remote' || !current(input.ref)) return changed
+      const provider = resolve(ref.transport)
+      if (!provider?.readGit) return { kind: 'error', code: 'unsupported' }
+      const key = event.sender.id + '/' + input.action
+      reads.get(key)?.abort()
+      const controller = new AbortController()
+      reads.set(key, controller)
+      const cancel = () => controller.abort()
+      const unsubscribe = guard.onWorkspaceChanged?.(cancel)
+      event.sender.once('destroyed', cancel)
+      try {
+        const result = await provider.readGit({ ...input, ref }, controller.signal)
+        return !controller.signal.aborted && current(ref) ? result : changed
+      } catch {
+        return { kind: 'error', code: 'failed' }
+      } finally {
+        unsubscribe?.()
+        event.sender.removeListener('destroyed', cancel)
+        if (reads.get(key) === controller) reads.delete(key)
+      }
+    },
+  )
   const id = z.string().uuid()
   const file = z
     .object({ ref: anyRemoteWorkspaceRefSchema, path: remoteWorkspacePathSchema })

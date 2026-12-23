@@ -1,3 +1,6 @@
+import { HostHandoffDialog, useHandoffTimeline } from './HostHandoff'
+import { openRemoteConversationInWorkbench } from '../agent-conversations/conversation-workbench'
+import type { CodexHostHandoffInput } from '@shared/ipc/codexhost-workspace'
 import { ChatConsentDialog } from './ChatConsentDialog'
 import { refreshRemoteTree } from '../cclink-remote/remote-file-navigation'
 import { shouldEnqueue } from '../agent-conversations/conversation-queue'
@@ -36,6 +39,10 @@ import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useConversationDiagnostics } from '../../components/agent-panel/use-conversation-diagnostics'
 import {
+  cancelHostSwitch,
+  requestHostSwitch,
+  reconcileHostSwitch,
+  switchBlock,
   codexHostTabSession,
   codexHostWorkspaceEntry,
   EMPTY_DRAFT,
@@ -142,6 +149,7 @@ export function CodexHostAgentPanel({
   return (
     <CodexHostController
       key={JSON.stringify([workspaceRefKey(workspaceRef), workspaceRef.path, pinnedSessionId])}
+      tabId={tabId}
       pinnedSessionId={pinnedSessionId}
       entry={entry}
       link={link}
@@ -154,12 +162,14 @@ export function CodexHostAgentPanel({
 function CodexHostController({
   workspaceRef,
   variant,
+  tabId,
   pinnedSessionId,
   entry,
   link,
 }: {
   workspaceRef: RemoteWorkspaceRef
   variant: AgentPanelVariant
+  tabId?: string
   pinnedSessionId?: string | null
 } & ReturnType<typeof useWorkspaceEntry>): React.ReactElement {
   const sessionId =
@@ -209,6 +219,12 @@ function CodexHostController({
   const draftChoice = choice?.path === workspaceRef.path ? choice : undefined
   const harness = draftChoice?.id ?? 'codex'
   const acknowledged = draftChoice?.acknowledgedGeneration === generation
+  const [supported, setSupported] = useState(false)
+  const [proposed, setProposed] = useState<{
+    input: CodexHostHandoffInput
+    schedule: boolean
+  } | null>(null)
+  const handoff = useCodexHostSessionStore((s) => (sessionId ? s.handoffs[sessionId] : undefined))
   const [probeRevision, setProbeRevision] = useState(0)
   const lastProbeRevision = useRef(0)
   const [external, setExternal] = useState<CodexHostHarnessOption[] | null>(null)
@@ -223,7 +239,8 @@ function CodexHostController({
     setProbeError('')
     const refresh = probeRevision !== lastProbeRevision.current
     lastProbeRevision.current = probeRevision
-    if (!sessionId && hasStream) {
+    setSupported(false)
+    if (hasStream) {
       void window.cclinkStudio.codexHostWorkspace
         .listSessions({ ref: workspaceRef, probeHarnesses: refresh ? 'refresh' : true })
         .then((result) => {
@@ -232,6 +249,7 @@ function CodexHostController({
             setProbeError(result.error.message)
             return
           }
+          setSupported(result.value.canHandoff === true)
           const available = result.value.harnesses ?? []
           setExternal(available.filter((option) => option.id !== 'codex'))
         })
@@ -269,6 +287,7 @@ function CodexHostController({
   }>(null)
   useEffect(() => {
     setConsent(null)
+    setProposed(null)
     setError(null)
   }, [selection])
   const machineName = entry?.data?.machineName ?? workspaceRef.endpointName ?? 'CodexHost'
@@ -305,6 +324,8 @@ function CodexHostController({
         (option) => option.id === harness && option.ready && (option.verified || acknowledged),
       )) &&
     connected &&
+    !proposed &&
+    (!handoff || (handoff.phase === 'reserved' && active && enqueue)) &&
     !held &&
     !viewError &&
     (!enqueue || (entry?.data?.chatEnabled && !viewError && !stopping)) &&
@@ -321,6 +342,8 @@ function CodexHostController({
     const store = useCodexHostSessionStore.getState()
     if (!isCurrent() || store.links[workspaceRef.endpointId] !== 'online') return
     if (
+      (store.handoffs[draftKey] &&
+        !(store.handoffs[draftKey]?.phase === 'reserved' && active && enqueue)) ||
       store.viewErrors[draftKey] ||
       store.held[draftKey] ||
       store.restoring[draftKey] ||
@@ -520,6 +543,56 @@ function CodexHostController({
         ? CODEXHOST_HARNESS_LABEL[session.harness]
         : session.harness))
   const notices: ProjectSession['notices'] = []
+  const currentSwitchView = () =>
+    isCurrent() && (!tabId || useTabStore.getState().activeTabId === tabId)
+  const openSegment = (id: string) => {
+    if (!currentSwitchView()) return
+    if (pinnedSessionId !== undefined) openRemoteConversationInWorkbench(id, workspaceRef)
+    else select(id)
+  }
+  const selectedAI = session?.harness ?? harness
+  const switchReason = sessionId ? switchBlock(sessionId, workspaceRef) : undefined
+  const allowSwitch = sessionId && supported && Object.hasOwn(CODEXHOST_HARNESS_LABEL, selectedAI)
+  if (session?.handoffUnavailable)
+    notices.push({
+      id: 'missing-segment',
+      tone: 'info',
+      title: '原段不可见或尚未加载，可在项目会话中加载更早记录。',
+    })
+  if (handoff && sessionId) {
+    const name = CODEXHOST_HARNESS_LABEL[handoff.input.target]
+    notices.push(
+      handoff.phase === 'reserved'
+        ? {
+            id: 'handoff',
+            tone: 'info',
+            title: '已预约本轮成功结束后切换至 ' + name + '，队列暂停在原段',
+            actions: [
+              {
+                id: 'cancel-switch',
+                label: '取消预约',
+                onInvoke: () => cancelHostSwitch(sessionId),
+              },
+            ],
+          }
+        : handoff.phase === 'sending'
+          ? { id: 'handoff', tone: 'info', title: '正在交接至 ' + name + '，草稿不会发出' }
+          : {
+              id: 'handoff',
+              tone: 'warning',
+              title: '交接回执未知，原稿已保留，请核对结果',
+              actions: [
+                {
+                  id: 'reconcile',
+                  label: '核对交接结果',
+                  disabled: !connected || busy,
+                  onInvoke: () =>
+                    void reconcileHostSwitch(sessionId, currentSwitchView, openSegment),
+                },
+              ],
+            },
+    )
+  }
   const steering = useCodexHostSessionStore((state) =>
     sessionId ? state.steering[sessionId] : undefined,
   )
@@ -776,7 +849,14 @@ function CodexHostController({
     () => projectTurns(turns ?? [], sessionId ?? '', workspaceRefKey(workspaceRef), syncedIds),
     [turns, sessionId, workspaceRef, syncedIds],
   )
-  const timeline = [...projected]
+  const previous = useHandoffTimeline(
+    entry?.data?.sessions,
+    sessionId,
+    hasStream,
+    openSegment,
+    (items, id) => projectTurns(items, id, workspaceKey),
+  )
+  const timeline = [...previous, ...projected]
   const permissions: AgentPanelPermissionModel[] = []
   for (const interaction of view?.interactions ?? []) {
     const respond = async (actionId: string, answers?: Record<string, string[]>) => {
@@ -838,10 +918,6 @@ function CodexHostController({
             setError(saveError instanceof Error ? saveError.message : String(saveError)),
           ),
     },
-    device: {
-      name: machineName,
-      detail: '在 ' + machineName + ' 上运行。退出 Studio 不会停止这台设备上的任务。',
-    },
     status: {
       tone: connected
         ? held || viewError
@@ -859,7 +935,7 @@ function CodexHostController({
             : connected && viewError
               ? '会话读取失败'
               : LINK_TEXT[link],
-      detail: machineName,
+      detail: '退出 Studio 不会停止远程任务。',
     },
     diagnostics,
     notices,
@@ -987,28 +1063,36 @@ function CodexHostController({
             : undefined,
         runtime: {
           label: currentName || 'CodexHost',
-          fixedReason: '会话开始后不能更换 AI',
-          ...(!sessionId
+          fixedReason: !connected
+            ? '主机未连接，暂不能交接'
+            : external === null && !probeError
+              ? '正在核对主机交接能力'
+              : probeError || '该主机版本或当前 AI 不支持交接，可继续原会话或新建会话',
+          ...(!sessionId || allowSwitch
             ? {
                 selector: {
                   label: '选择 AI',
-                  value: harness,
+                  value: selectedAI,
                   options: [
                     ...options.map((o) => ({
                       value: o.id,
                       label: o.name,
                       detail:
-                        [o.verified ? '' : '未经 Studio 验证', o.reason]
-                          .filter(Boolean)
-                          .join(' · ') || undefined,
-                      disabled: !o.ready,
+                        sessionId && o.id !== selectedAI && o.ready && o.verified
+                          ? switchReason
+                          : [o.verified ? '' : '未经 Studio 验证', o.reason]
+                              .filter(Boolean)
+                              .join(' · ') || undefined,
+                      disabled:
+                        !o.ready ||
+                        Boolean(sessionId && o.id !== selectedAI && (!o.verified || switchReason)),
                     })),
-                    ...(!options.some((option) => option.id === harness)
+                    ...(!options.some((option) => option.id === selectedAI)
                       ? [
                           {
-                            value: harness,
+                            value: selectedAI,
                             label:
-                              harness +
+                              selectedAI +
                               (connected && !probeError && external === null
                                 ? '（检查中）'
                                 : '（不可用）'),
@@ -1023,6 +1107,33 @@ function CodexHostController({
                   onChange: (id: string) => {
                     const option = options.find((o) => o.id === id && o.ready)
                     if (!option) return
+                    if (sessionId) {
+                      if (
+                        !allowSwitch ||
+                        !view?.epoch ||
+                        !lastTurn ||
+                        switchReason ||
+                        id === selectedAI ||
+                        (id !== 'codex' && id !== 'antigravity' && id !== 'claude-code')
+                      )
+                        return
+                      const completedTurnId = active
+                        ? lastTurn.id
+                        : view.turns.findLast((t) => t.state === 'completed')?.id
+                      if (!completedTurnId) return
+                      setProposed({
+                        schedule: active,
+                        input: {
+                          ref: workspaceRef,
+                          sessionId,
+                          turnId: lastTurn.id,
+                          epoch: view.epoch,
+                          completedTurnId,
+                          target: id,
+                        },
+                      })
+                      return
+                    }
                     let confirmed = id === harness && acknowledged
                     if (!fullAccess && !option.verified && !confirmed) {
                       if (
@@ -1061,6 +1172,27 @@ function CodexHostController({
   return (
     <div className="chs-panel" data-codexhost-agent-panel={workspaceRef.endpointId}>
       <ProjectConversation session={facts} />
+      {proposed && proposed.input.sessionId === sessionId && (
+        <HostHandoffDialog
+          machine={machineName}
+          source={currentName ?? selectedAI}
+          {...proposed}
+          onClose={() => setProposed(null)}
+          onConfirm={() => {
+            setProposed(null)
+            if (
+              switchReason ||
+              proposed.input.epoch !== view?.epoch ||
+              proposed.input.turnId !== lastTurn?.id ||
+              proposed.schedule !== active
+            ) {
+              setError(switchReason ?? '轮次已变化，请重新选择交接点')
+              return
+            }
+            void requestHostSwitch(proposed.input, currentSwitchView, openSegment)
+          }}
+        />
+      )}
       {consent && consent.draft === sourceDraft && consent.harness === harness && (
         <ChatConsentDialog
           machineName={machineName}

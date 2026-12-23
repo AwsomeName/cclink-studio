@@ -2,6 +2,7 @@ import { gitIpc, type GitApiContract } from '../shared/git'
 import { invokeIpcContract } from './ipc-contract-client'
 
 export const gitApi: GitApiContract = {
+  readRemote: (input) => invokeIpcContract(gitIpc.readRemote, input),
   shareWorkspaceSettings: (path) => invokeIpcContract(gitIpc.shareWorkspaceSettings, path),
   transfer: (input) => invokeIpcContract(gitIpc.transfer, input),
   getSnapshot: (workspacePath) => invokeIpcContract(gitIpc.getSnapshot, workspacePath),

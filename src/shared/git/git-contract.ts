@@ -1,3 +1,5 @@
+import { anyRemoteWorkspaceRefSchema } from '../ipc/remote-workspace-ref-schema'
+import type { RemoteGitRequest, RemoteGitResult } from './git-types'
 import { z } from 'zod'
 import {
   gitTransferInputSchema,
@@ -49,7 +51,34 @@ const syncInputSchema = z
   })
   .strict()
 
+export const gitPathSchema = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine(
+    (path) =>
+      !/[\\\p{Cc}]/u.test(path) &&
+      !path
+        .split('/')
+        .some((part) => !part || part === '.' || part === '..' || part.toLowerCase() === '.git'),
+  )
+const target = { ref: anyRemoteWorkspaceRefSchema }
+const revision = z.string().regex(/^[a-f0-9]{64}$/)
+const remoteRead = z.discriminatedUnion('action', [
+  z.object({ ...target, action: z.literal('status') }).strict(),
+  z.object({ ...target, action: z.literal('log'), revision }).strict(),
+  z
+    .object({
+      ...target,
+      action: z.literal('diff'),
+      revision,
+      path: gitPathSchema,
+      area: z.enum(['staged', 'unstaged', 'untracked', 'conflicted']),
+    })
+    .strict(),
+])
 export const gitIpc = {
+  readRemote: defineIpcCall<[RemoteGitRequest], RemoteGitResult>('git:readRemote', 'workspace'),
   shareWorkspaceSettings: defineIpcCall<[string], GitOperationResult>(
     'git:shareWorkspaceSettings',
     'local-root',
@@ -83,6 +112,7 @@ export const gitIpc = {
 } as const
 
 export const gitIpcContracts = {
+  readRemote: bindIpcParser(gitIpc.readRemote, (args) => z.tuple([remoteRead]).parse(args)),
   shareWorkspaceSettings: bindIpcParser(gitIpc.shareWorkspaceSettings, (args) => {
     if (
       args.length !== 1 ||

@@ -27,7 +27,33 @@ export function useProjectTools(reread?: () => void | Promise<void>, dirty = fal
   const custom = useCustomNavigation((s) =>
     s.current?.root === root && s.current.generation === generation ? s.current : undefined,
   )
-  const git = useGitStore((s) => (root && s.workspacePath === root ? s.snapshot : null))
+  const git = useGitStore((s) =>
+    (ref.kind === 'remote' ? s.remoteRef === ref : !!root && s.workspacePath === root)
+      ? s.snapshot
+      : null,
+  )
+  const remoteFailure = useGitStore((s) => (s.remoteRef === ref ? s.remoteFailure : null))
+  const status = useWorkspaceStore((s) => s.remoteStatus)
+  const remoteLabel =
+    status?.state === 'offline'
+      ? '设备离线'
+      : status?.capabilities.git?.read
+        ? remoteFailure === 'not-repository'
+          ? '未建仓'
+          : remoteFailure === 'outside'
+            ? '非仓库根目录'
+            : remoteFailure === 'unsupported'
+              ? '暂不支持'
+              : remoteFailure
+                ? '读取失败'
+                : git
+                  ? git.changeCount + ' 个改动 · 远程只读'
+                  : '读取中…'
+        : status === undefined
+          ? '检查中…'
+          : status === null
+            ? '连接失败'
+            : '暂不支持'
   const operation = useGitStore((s) => (root && s.workspacePath === root ? s.operation : null))
   const error = useGitStore((s) => (root && s.workspacePath === root ? s.error : null))
   const project = useProjectSync(root)
@@ -101,7 +127,7 @@ export function useProjectTools(reread?: () => void | Promise<void>, dirty = fal
     ? '正在刷新…'
     : !root
       ? ref.kind === 'remote'
-        ? '设备未提供 Git 接口'
+        ? remoteLabel
         : '正在切换项目…'
       : operation || remote.pulling
         ? '同步中…'
@@ -114,5 +140,5 @@ export function useProjectTools(reread?: () => void | Promise<void>, dirty = fal
               : remote.error
                 ? '检查失败'
                 : homeGitStatus(git)
-  return { target, root, git, unsaved, pending, refresh, label }
+  return { target, root, git, unsaved, pending, refresh, label, remoteLabel }
 }
