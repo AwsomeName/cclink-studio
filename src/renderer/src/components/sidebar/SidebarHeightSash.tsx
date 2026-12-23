@@ -13,7 +13,7 @@ import './sidebar-height-sash.css'
 
 type Pane = 'shortcuts' | 'sessions'
 
-// The middle panel absorbs the delta. A temporary constraint never changes the saved size.
+// The middle panel or the filling session list absorbs the delta.
 function measure(sash: HTMLElement, pane: Pane) {
   const above = sash.previousElementSibling
   const below = sash.nextElementSibling
@@ -24,7 +24,13 @@ function measure(sash: HTMLElement, pane: Pane) {
     : below
   const height = target.offsetHeight
   const min = shortcuts ? (target === above ? 61 : MIN_SHORTCUT_HEIGHT) : MIN_LEFT_SESSIONS_HEIGHT
-  const free = (shortcuts ? below : above).clientHeight - 110
+  const adjacent = shortcuts ? below : above
+  const free =
+    adjacent.id === 'project-sessions'
+      ? adjacent.classList.contains('fill')
+        ? adjacent.offsetHeight - MIN_LEFT_SESSIONS_HEIGHT
+        : Infinity // A folded list leaves the rest of the sidebar empty.
+      : adjacent.clientHeight - 110
   const limit = shortcuts ? target.scrollHeight : (sash.parentElement?.clientHeight ?? 0) * 0.7
   const max = Math.max(min, Math.floor(Math.min(limit, height + free)))
   return { target, height, min, max }

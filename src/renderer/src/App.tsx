@@ -129,6 +129,7 @@ function WorkspaceSidebar({
   const shortcutHeight = useUIStore((s) => s.shortcutHeight)
   // Plan navigation shares the sidebar height from inside the activity bar.
   const hasPlanSidebar = useHasPlanSidebar(workspace.kind === 'local' ? workspace.path : undefined)
+  const shortcutsAboveSessions = workspace.kind !== 'global' && !diary && !hasPlanSidebar
   const settingsActive = inHub ? sourcesPath === path : projectSettingsActive
   return (
     <>
@@ -147,8 +148,11 @@ function WorkspaceSidebar({
           {inHub ? <HubTools /> : null}
         </ActivityBar>
       )}
-      {visible && hasPanel && (
-        <SidebarHeightSash key={workspaceRefKey(workspace)} pane="shortcuts" />
+      {visible && (hasPanel || shortcutsAboveSessions) && (
+        <SidebarHeightSash
+          key={JSON.stringify([workspaceRefKey(workspace), hasPanel])}
+          pane="shortcuts"
+        />
       )}
       {hasPanel && (
         <section

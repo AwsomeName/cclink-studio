@@ -1,4 +1,4 @@
-// Run against a built Studio. Check both sidebar separators in a disposable local workspace.
+// Run against a built Studio. Check both sidebar separators in disposable local and offline remote workspaces.
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,6 +9,7 @@ process.env.DIARY_BUILD ??= 'out'
 const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-shortcut-height-')))
 let session
 try {
+  console.log('Disposable sidebar profile', root)
   session = await makeHome(root, 'studio', { launchTimeout: 90000 })
   const project = join(session.home, 'project')
   await mkdir(project)
@@ -26,7 +27,32 @@ try {
     join(session.profile, 'workspace-state.json'),
     JSON.stringify({
       version: 2,
-      workspaces: {},
+      workspaces: {
+        global: {
+          version: 1,
+          workspaceId: 'global',
+          workspaceKey: null,
+          workspacePath: null,
+          ownerKey: null,
+          updatedAt: Date.now(),
+          sections: {
+            projectStrip: {
+              version: 3,
+              openProjectPaths: [project],
+              openRemoteWorkspaceRefs: [
+                {
+                  kind: 'remote',
+                  transport: 'codexhost',
+                  endpointId: 'sidebar-offline',
+                  workspaceId: 'fixture',
+                  path: '/fixture',
+                  label: '离线远程示例',
+                },
+              ],
+            },
+          },
+        },
+      },
       localWorkspaces: {
         [project]: {
           workspaceKey: project,
@@ -194,7 +220,7 @@ try {
     await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
     await page.getByRole('button', { name: /打开已有项目/ }).click()
     await page.locator(`.project-strip-item.active[data-project-path="${dir}"]:enabled`).waitFor()
-    if (!(await page.locator(sash).isVisible())) {
+    if (!(await page.locator('.activity-panel').isVisible())) {
       await page.locator(grid).getByRole('button', { name: '文件', exact: true }).click()
     }
     await page.locator(sash).waitFor()
@@ -211,6 +237,44 @@ try {
   await selectProject(other)
   assert.equal(await height(grid), 146)
   console.log('Workspace heights restored independently')
+
+  const checkDirectResize = async () => {
+    const close = page.locator('.activity-panel-close')
+    if (await close.isVisible()) await close.click()
+    const heading = page.locator('.dock-heading')
+    if ((await heading.getAttribute('aria-expanded')) === 'false') await heading.click()
+    await page.locator('.shortcut-sash + #project-sessions.fill').waitFor()
+    assert.equal(await page.locator('.sidebar-height-sash').count(), 1)
+    const start = await height(grid)
+    const sessions = await height('#project-sessions')
+    await drag(sash, -48)
+    assert.equal(await height(grid), start - 48)
+    assert.equal(await height('#project-sessions'), sessions + 48)
+    await drag(sash, 16)
+    assert.equal(await height(grid), start - 32)
+    assert.equal(await height('#project-sessions'), sessions + 32)
+    await page.locator(grid).getByRole('button', { name: '文件', exact: true }).click()
+    await page.locator('.activity-panel').waitFor()
+    assert.equal(await height(grid), start - 32)
+    await close.click()
+    assert.equal(await height(grid), start - 32)
+    return start - 32
+  }
+  const localHeight = await checkDirectResize()
+  const remote = page.locator('.project-strip-remote-item .project-strip-item')
+  const openRemote = async () => {
+    await remote.click()
+    await page.locator('.project-strip-remote-item .active:enabled').waitFor()
+  }
+  await openRemote()
+  const remoteHeight = await checkDirectResize()
+  await page.locator(sash).press('ArrowUp')
+  assert.equal(await height(grid), remoteHeight - 16)
+  await selectProject(other)
+  assert.equal(await height(grid), localHeight)
+  await openRemote()
+  assert.equal(await height(grid), remoteHeight - 16)
+  console.log('Direct resize, panel switch and local/remote height restoration passed')
 } catch (error) {
   if (session?.page && !session.page.isClosed())
     console.log((await session.page.locator('body').innerText()).slice(0, 800))
