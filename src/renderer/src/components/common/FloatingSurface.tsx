@@ -100,7 +100,8 @@ export function FloatingSurface({
     const animationFrame = window.requestAnimationFrame(updatePosition)
     const resizeObserver = new ResizeObserver(updatePosition)
     if (anchorRef.current) resizeObserver.observe(anchorRef.current)
-    if (alignToParent && anchorRef.current?.parentElement)
+    // A centered, width-capped anchor can move when only its parent resizes.
+    if ((alignToParent || matchAnchorWidth) && anchorRef.current?.parentElement)
       resizeObserver.observe(anchorRef.current.parentElement)
     if (surfaceRef.current) resizeObserver.observe(surfaceRef.current)
     window.addEventListener('resize', updatePosition)
@@ -112,7 +113,7 @@ export function FloatingSurface({
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
-  }, [anchorRef, alignToParent, open, updatePosition])
+  }, [anchorRef, alignToParent, matchAnchorWidth, open, updatePosition])
 
   const visible = open && position !== null
   useLayoutEffect(() => {

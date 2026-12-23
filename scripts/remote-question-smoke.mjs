@@ -133,6 +133,12 @@ try {
       const q = messages[0]
       const ref = React.useRef(null)
       const [draft, setDraft] = React.useState('')
+      const candidates = {
+        open: true,
+        items: [],
+        selectedIndex: 0,
+        onRequestClose: () => setDraft(''),
+      }
       const [variant, setVariant] = React.useState('center')
       const [source, setSource] = React.useState('remote')
       fixture.variant = setVariant
@@ -200,6 +206,10 @@ try {
           input: {
             textareaRef: ref,
             value: draft,
+            enhancements: {
+              resourceCandidates: draft === '@' ? candidates : undefined,
+              skillCandidates: draft === '/' ? candidates : undefined,
+            },
             available: true,
             running: true,
             stopCapability: { state: 'hidden' },
@@ -265,6 +275,34 @@ try {
     assert.deepEqual(layout.activity, layout.reply)
     assert.deepEqual(layout.input, layout.reply)
     assert.equal(layout.overflow, false)
+  }
+  // Resize only the pane. Above 992px the composer moves without changing width.
+  const composer = host.locator('textarea.agent-input')
+  for (const trigger of ['@', '/']) {
+    await host.evaluate((node) => (node.style.width = '1000px'))
+    await composer.fill(trigger)
+    const menu = page.locator(
+      trigger === '@' ? '.agent-resource-menu:not(.agent-slash-menu)' : '.agent-slash-menu',
+    )
+    await menu.waitFor({ state: 'visible' })
+    for (const width of [1000, 1200, 1100, 850, 1000]) {
+      await host.evaluate((node, width) => (node.style.width = width + 'px'), width)
+      await page.waitForFunction(
+        () => {
+          const input = document
+            .querySelector('#project-chat-smoke .agent-input-card')
+            .getBoundingClientRect()
+          const popup = document
+            .querySelector('.floating-surface.agent-resource-menu')
+            ?.getBoundingClientRect()
+          return popup && popup.left === input.left && popup.right === input.right
+        },
+        null,
+        { timeout: 3000 },
+      )
+    }
+    await composer.press('Escape')
+    await menu.waitFor({ state: 'hidden' })
   }
   await host.evaluate((node) => (node.style.width = ''))
   const answers = []
@@ -607,6 +645,7 @@ try {
         remoteWasStubbed: true,
         checked: [
           'centered message, tool progress and composer alignment at 2360, 960 and 360 px',
+          'open @ and / menus follow the centered composer when only the pane resizes',
           'single toolbar at 320, 420 and 820 px',
           'local and remote action positions match',
           'history navigation restores the draft and preserves edited history',
