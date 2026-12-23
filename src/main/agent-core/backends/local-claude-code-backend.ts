@@ -775,6 +775,8 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     const mcpServers: Record<string, McpServerConfig> = Object.create(null)
     if (!noTools) {
       this.mcpSessionToken = this.toolHost.createToolSession(toolExecutionContext)
+      if (nativeMcp) await this.toolHost.prepareExternalTools?.(this.mcpSessionToken)
+      if (abortController.signal.aborted) return
       const config = this.mcpClientMgr.composeMcpConfig(
         this.toolHost.getPort(),
         this.mcpSessionToken,
@@ -1835,7 +1837,7 @@ function createNativeMcpEventProjection(native = true) {
     native &&
     typeof name === 'string' &&
     name.startsWith('mcp__') &&
-    !name.startsWith('mcp__cclink_studio__')
+    (!name.startsWith('mcp__cclink_studio__') || name.startsWith('mcp__cclink_studio__ext_'))
   return (event: Record<string, unknown>) => {
     if (native && event.type === 'result' && Array.isArray(event.permission_denials))
       return {

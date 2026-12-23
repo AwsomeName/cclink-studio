@@ -61,7 +61,7 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
   }
 
   try {
-    runtime.toolHost = new McpToolHost(runtime.permissionManager)
+    runtime.toolHost = new McpToolHost(runtime.permissionManager, runtime.mcpClientMgr ?? undefined)
     runtime.toolHost.registerModule(ownerCodexCommand)
     runtime.toolHost.registerModule(workspaceCommandModule)
     runtime.toolHost.registerModule(terminalReadModule(runtime))

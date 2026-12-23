@@ -139,18 +139,18 @@ export function AgentCapabilitiesSettings({
 
   const toggleExternalServer = async (server: ExternalMcpServer): Promise<void> => {
     setError(null)
-    const updated = await window.cclinkStudio.agent.updateMcpServer(server.name, {
-      enabled: !server.enabled,
-    })
-    if (!updated) {
-      setError(`无法更新 MCP Server: ${server.name}`)
-      return
+    try {
+      const updated = await window.cclinkStudio.agent.updateMcpServer(server.name, {
+        enabled: !server.enabled,
+      })
+      if (!updated) throw Error('无法更新 MCP Server，检查当前本地项目')
+      const latest = await window.cclinkStudio.agent.listMcpServers()
+      setServers(latest)
+      if (!server.enabled && !latest.find((item) => item.name === server.name)?.enabled)
+        setError('请在普通本地项目中启用 MCP')
+    } catch (e) {
+      setError(errorMessage(e))
     }
-    setServers((current) =>
-      current.map((item) =>
-        item.name === server.name ? { ...item, enabled: !item.enabled } : item,
-      ),
-    )
   }
 
   const editServer = (server: ExternalMcpServer): void => {
@@ -183,7 +183,10 @@ export function AgentCapabilitiesSettings({
         if (!result.success) throw new Error(result.error ?? '添加 MCP Server 失败')
       }
       setForm(null)
-      setServers(await window.cclinkStudio.agent.listMcpServers())
+      const latest = await window.cclinkStudio.agent.listMcpServers()
+      setServers(latest)
+      if (server.enabled && !latest.find((item) => item.name === server.name)?.enabled)
+        setError('已保存，当前项目未启用。请在普通本地项目中核对地址或命令后打开开关。')
     } catch (nextError: unknown) {
       setError(errorMessage(nextError))
     } finally {
@@ -416,7 +419,10 @@ export function AgentCapabilitiesSettings({
         <div className="agent-capabilities-block-title">
           <div>
             <h3>外部 MCP</h3>
-            <p>全局配置；受控授权支持完成前不会交给 Agent Runtime 启动或发现工具。</p>
+            <p>
+              配置全局共享，开关仅对当前本地项目生效。本机 Codex 和本机 Claude
+              普通对话从下一轮开始连接。只启用可信的命令或地址。
+            </p>
           </div>
           <div className="agent-capabilities-actions">
             <button
@@ -448,7 +454,9 @@ export function AgentCapabilitiesSettings({
                 <strong>{server.name}</strong>
                 <span>
                   {server.transport.toUpperCase()} · {serverEndpoint(server)} ·{' '}
-                  {server.enabled ? '已配置，等待受控授权支持' : '已停用'}
+                  {server.enabled
+                    ? (server.runtimeStatus ?? '已启用，等待下一轮连接')
+                    : '当前项目已关闭'}
                   {server.credentialMissing
                     ? ' · 凭证引用缺失'
                     : server.credentialConfigured

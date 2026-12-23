@@ -2,13 +2,13 @@
  * McpClientManager — external MCP non-secret configuration owner.
  *
  * `mcp-servers.json` stores only connection metadata plus immutable CredentialService revision
- * references. External servers remain runtime-disabled until a separate authorization ADR lands.
+ * references. Only explicit project switches made after runtime support can start a server.
  */
 
 import { app } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type {
   ExternalMcpCredentialInput,
   ExternalMcpServer,
@@ -36,6 +36,7 @@ interface StoredMcpServer {
   args?: string[]
   url?: string
   enabled: boolean
+  enabledRoots?: string[]
   credentialRef?: McpCredentialRef
 }
 
@@ -50,6 +51,7 @@ interface LegacyMcpServer extends Omit<ExternalMcpServerInput, 'credentials'> {
 }
 
 interface McpClientManagerDependencies {
+  activeProject?: () => string | null
   writeConfig?: (configPath: string, config: McpServersConfigV2) => Promise<void>
   createServerId?: () => string
   createRevision?: () => string
@@ -57,10 +59,13 @@ interface McpClientManagerDependencies {
 
 export class McpClientManager {
   private servers: StoredMcpServer[] = []
+  private readonly lifetimes = new WeakMap<StoredMcpServer, AbortController>()
+  private readonly discovery = new WeakMap<StoredMcpServer, Map<string, string>>()
   private loaded = false
   private lifecycleState: 'loading' | 'ready' | 'migration-blocked' | 'cleanup-needed' = 'loading'
   private loadError: string | null = null
   private pendingMutation: Promise<void> = Promise.resolve()
+  readonly activeProject: () => string | null
   private readonly writeConfig: (configPath: string, config: McpServersConfigV2) => Promise<void>
   private readonly createServerId: () => string
   private readonly createRevision: () => string
@@ -70,6 +75,7 @@ export class McpClientManager {
     private readonly configPath = join(app.getPath('userData'), 'mcp-servers.json'),
     dependencies: McpClientManagerDependencies = {},
   ) {
+    this.activeProject = dependencies.activeProject ?? (() => null)
     this.writeConfig = dependencies.writeConfig ?? writeConfigAtomically
     this.createServerId = dependencies.createServerId ?? randomUUID
     this.createRevision = dependencies.createRevision ?? randomUUID
@@ -77,6 +83,7 @@ export class McpClientManager {
 
   async loadFromConfig(): Promise<void> {
     await this.enqueueMutation(async () => {
+      const previous = this.servers
       try {
         await this.credentialService.ensureLoaded()
         const raw = await readConfigFile(this.configPath)
@@ -100,6 +107,7 @@ export class McpClientManager {
         this.lifecycleState = 'migration-blocked'
         this.loadError = safeErrorMessage(error, '外部 MCP 配置加载或凭证迁移失败')
       } finally {
+        for (const server of previous) this.lifetimes.get(server)?.abort()
         this.loaded = true
       }
     })
@@ -115,17 +123,50 @@ export class McpClientManager {
     }
   }
 
-  getAllServers(): ExternalMcpServer[] {
+  getAllServers(root = this.activeProject()): ExternalMcpServer[] {
     if (!this.loaded) throw new Error('外部 MCP 配置尚未加载')
     if (this.lifecycleState === 'migration-blocked') {
       throw new Error(this.loadError ?? '外部 MCP 配置迁移被阻止')
     }
-    return this.servers.map((server) => this.toRendererDto(server))
+    return this.servers.map((server) => this.toRendererDto(server, root))
   }
 
-  /** External runtime remains disabled. This projection is for configuration UI only. */
-  getEnabledServers(): ExternalMcpServer[] {
-    return this.getAllServers().filter((server) => server.enabled)
+  /** Only the main-process transport receives credential values. A mutation invalidates old calls. */
+  runtimeServers(root: string) {
+    if (this.lifecycleState !== 'ready') return []
+    return this.servers.flatMap((server) => {
+      if (!server.enabled || !server.enabledRoots?.includes(root)) return []
+      const report = (status: string) => {
+        let reports = this.discovery.get(server)
+        if (!reports) {
+          reports = new Map()
+          this.discovery.set(server, reports)
+        }
+        reports.set(root, status)
+      }
+      const secrets = this.resolveCredential(server.credentialRef)
+      if (server.credentialRef && !secrets) {
+        report('凭证缺失，未连接')
+        return []
+      }
+      let lifetime = this.lifetimes.get(server)
+      if (!lifetime) {
+        lifetime = new AbortController()
+        this.lifetimes.set(server, lifetime)
+      }
+      return [
+        {
+          ...nonSecretFields(server),
+          credentials: secrets,
+          signal: lifetime.signal,
+          report,
+          current: () =>
+            this.lifecycleState === 'ready' &&
+            this.servers.includes(server) &&
+            (!server.credentialRef || !!this.resolveCredential(server.credentialRef)),
+        },
+      ]
+    })
   }
 
   composeMcpConfig(internalPort: number, sessionToken?: string): Record<string, unknown> {
@@ -138,17 +179,19 @@ export class McpClientManager {
     }
   }
 
-  async addServer(input: ExternalMcpServerInput): Promise<void> {
+  async addServer(input: ExternalMcpServerInput, root = this.activeProject()): Promise<void> {
     await this.enqueueMutation(async () => {
       this.assertMutable()
       assertValidInput(input)
       assertAvailableName(this.servers, input.name)
 
+      const activation = projectSwitch([], root, input.enabled)
       const serverId = this.createServerId()
       const credentialRef = await this.createCredentialRevision(serverId, input.credentials)
       const server: StoredMcpServer = {
         serverId,
         ...nonSecretFields(input),
+        ...activation,
         ...(credentialRef ? { credentialRef } : {}),
       }
       const next = [...this.servers, server]
@@ -162,7 +205,11 @@ export class McpClientManager {
     })
   }
 
-  async updateServer(name: string, updates: Partial<ExternalMcpServerInput>): Promise<boolean> {
+  async updateServer(
+    name: string,
+    updates: Partial<ExternalMcpServerInput>,
+    root = this.activeProject(),
+  ): Promise<boolean> {
     return this.enqueueMutation(async () => {
       this.assertMutable()
       const index = this.servers.findIndex((server) => server.name === name)
@@ -187,12 +234,25 @@ export class McpClientManager {
       if (candidateInput.name !== name) assertAvailableName(this.servers, candidateInput.name)
 
       const replacesCredential = Object.prototype.hasOwnProperty.call(updates, 'credentials')
+      const targetChanged =
+        current.transport !== candidateInput.transport ||
+        current.command !== candidateInput.command ||
+        current.url !== candidateInput.url ||
+        JSON.stringify(current.args ?? []) !== JSON.stringify(candidateInput.args ?? [])
+      if (targetChanged && current.credentialRef && !replacesCredential)
+        throw new Error('连接目标变更，请重新填写凭证或勾选清除原凭证')
+      const activation = projectSwitch(
+        targetChanged || replacesCredential ? [] : (current.enabledRoots ?? []),
+        root,
+        targetChanged ? false : updates.enabled,
+      )
       const nextCredentialRef = replacesCredential
         ? await this.createCredentialRevision(current.serverId, updates.credentials)
         : current.credentialRef
       const replacement: StoredMcpServer = {
         serverId: current.serverId,
         ...nonSecretFields(candidateInput),
+        ...activation,
         ...(nextCredentialRef ? { credentialRef: nextCredentialRef } : {}),
       }
       const next = [...this.servers]
@@ -204,6 +264,7 @@ export class McpClientManager {
         throw error
       }
       this.servers = next
+      this.lifetimes.get(current)?.abort()
       if (replacesCredential && !sameCredentialRef(current.credentialRef, nextCredentialRef)) {
         await this.removeCredentialRevision(current.credentialRef)
       }
@@ -219,6 +280,7 @@ export class McpClientManager {
       const next = this.servers.filter((server) => server.serverId !== current.serverId)
       await this.persist(next)
       this.servers = next
+      this.lifetimes.get(current)?.abort()
       await this.removeCredentialRevision(current.credentialRef)
       return true
     })
@@ -239,6 +301,8 @@ export class McpClientManager {
       const credentialRef = await this.createCredentialRevision(serverId, sourceCredential)
       const copy: StoredMcpServer = {
         ...source,
+        enabled: false,
+        enabledRoots: [],
         serverId,
         name: newName,
         ...(credentialRef ? { credentialRef } : { credentialRef: undefined }),
@@ -271,6 +335,7 @@ export class McpClientManager {
         migrated.push({
           serverId,
           ...nonSecretFields(legacy),
+          enabled: false,
           ...(credentialRef ? { credentialRef } : {}),
         })
       }
@@ -336,7 +401,7 @@ export class McpClientManager {
     }
   }
 
-  private toRendererDto(server: StoredMcpServer): ExternalMcpServer {
+  private toRendererDto(server: StoredMcpServer, root?: string | null): ExternalMcpServer {
     const credential = this.resolveCredential(server.credentialRef)
     return {
       serverId: server.serverId,
@@ -345,7 +410,8 @@ export class McpClientManager {
       ...(server.command ? { command: server.command } : {}),
       ...(server.args ? { args: [...server.args] } : {}),
       ...(server.url ? { url: server.url } : {}),
-      enabled: server.enabled,
+      enabled: !!(root && server.enabled && server.enabledRoots?.includes(root)),
+      runtimeStatus: root ? this.discovery.get(server)?.get(root) : undefined,
       credentialConfigured: Boolean(credential),
       credentialMissing: Boolean(server.credentialRef && !credential),
       envKeys: Object.keys(credential?.env ?? {}).sort(),
@@ -477,6 +543,7 @@ function parseStoredServer(value: unknown): StoredMcpServer {
     'url',
     'enabled',
     'credentialRef',
+    'enabledRoots',
   ])
   if (Object.keys(server).some((key) => !allowed.has(key)))
     throw new Error('外部 MCP Server 包含未知字段')
@@ -491,6 +558,13 @@ function parseStoredServer(value: unknown): StoredMcpServer {
     ...(server.args === undefined ? {} : { args: stringArrayField(server.args) }),
     ...(server.url === undefined ? {} : { url: stringField(server.url, 'MCP URL 无效') }),
   }
+  // The legacy global enabled flag predates execution and grants no launch permission.
+  if (server.enabledRoots !== undefined) {
+    const roots = stringArrayField(server.enabledRoots)
+    if (roots.some((root) => !isAbsolute(root) || resolve(root) !== root))
+      throw Error('MCP 项目路径无效')
+    stored.enabledRoots = roots
+  } else stored.enabled = false
   if (server.credentialRef !== undefined) {
     const ref = requireRecord(server.credentialRef, 'MCP credentialRef 无效')
     if (Object.keys(ref).some((key) => key !== 'credentialId' && key !== 'revision')) {
@@ -506,6 +580,17 @@ function parseStoredServer(value: unknown): StoredMcpServer {
   }
   assertValidInput(nonSecretFields(stored))
   return stored
+}
+
+function projectSwitch(roots: string[], root?: string | null, on?: boolean) {
+  const enabledRoots = new Set(roots)
+  if (root && on !== undefined) {
+    if (!isAbsolute(root) || resolve(root) !== root) throw Error('MCP 项目路径无效')
+    if (on) enabledRoots.add(root)
+    else enabledRoots.delete(root)
+  }
+  if (enabledRoots.size > 128) throw Error('此 MCP 启用项目数已达上限')
+  return { enabled: enabledRoots.size > 0, enabledRoots: [...enabledRoots] }
 }
 
 function nonSecretFields(input: ExternalMcpServerInput | LegacyMcpServer | StoredMcpServer) {

@@ -17,6 +17,8 @@
  */
 
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http'
+import type { McpClientManager } from '../../mcp/client-manager'
+import type { ExternalTool } from '../../mcp/external-session'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
@@ -47,6 +49,7 @@ interface JsonRpcRequest {
 }
 
 interface McpToolSession {
+  external?: Map<string, ExternalTool>
   context: ToolExecutionContext
   tools: readonly ToolDefinition[]
 }
@@ -105,7 +108,10 @@ export class McpToolHost {
   /** 已进入本机工具处理链的调用；取消终态必须等这些调用全部结束。 */
   private readonly activeToolCalls = new WeakMap<ToolExecutionContext, Set<Promise<unknown>>>()
 
-  constructor(private readonly permissionManager: ToolPermissionController) {
+  constructor(
+    private readonly permissionManager: ToolPermissionController,
+    private readonly configuredMcp?: McpClientManager,
+  ) {
     this.authorizationBroker = new AgentToolAuthorizationBroker(permissionManager)
   }
 
@@ -232,6 +238,53 @@ export class McpToolHost {
     })
     this.toolSessionAbortControllers.set(token, { cancel, release })
     return token
+  }
+
+  /** Both local backends await discovery before publishing the immutable turn inventory. */
+  async prepareExternalTools(token: string): Promise<void> {
+    const session = this.toolSessions.get(token)
+    if (!session || !this.configuredMcp || session.external) return
+    const { context } = session
+    const { trustedWorkspace: workspace, sessionEndSignal: end } = context
+    if (
+      !end ||
+      end.aborted ||
+      !context.nativeMcp ||
+      workspace?.kind !== 'local' ||
+      !context.conversationId ||
+      !context.agentRunId ||
+      context.boardDesign ||
+      context.ownerSession ||
+      context.ownerExecutionId ||
+      context.scheduledTaskPolicy ||
+      context.workTaskPolicy ||
+      context.articlePublishingPolicy ||
+      context.imageResearchPolicy ||
+      context.forceVisibleBrowser ||
+      !['codex', 'claude-code'].includes(context.agentBackend ?? '') ||
+      this.configuredMcp.activeProject() !== workspace.rootPath
+    )
+      return
+    const servers = this.configuredMcp.runtimeServers(workspace.rootPath)
+    if (!servers.length) return
+    session.external = new Map()
+    try {
+      const { discoverExternalTools } = await import('../../mcp/external-session')
+      if (end.aborted || this.configuredMcp.activeProject() !== workspace.rootPath) return
+      const tools = await discoverExternalTools(servers, workspace.rootPath, end)
+      if (end.aborted) return
+      for (const tool of tools) {
+        const name = tool.definition.name
+        if (!this.toolToModule.has(name) && !session.external.has(name))
+          session.external.set(name, tool)
+      }
+      session.tools = [
+        ...session.tools,
+        ...Array.from(session.external.values(), (t) => t.definition),
+      ]
+    } catch {
+      for (const server of servers) server.report('外部 MCP 加载失败')
+    }
   }
 
   getToolSessionTools(token: string): readonly ToolDefinition[] {
@@ -514,6 +567,29 @@ export class McpToolHost {
       return {
         content: [{ type: 'text' as const, text: scheduledPolicyFailure }],
         isError: true,
+      }
+    }
+    const external = session.external?.get(toolName)
+    if (external && context.trustedWorkspace?.kind === 'local') {
+      const root = context.trustedWorkspace.rootPath
+      const signal = AbortSignal.any([external.signal, ...(commandSignal ? [commandSignal] : [])])
+      const unavailable = () => signal.aborted || this.configuredMcp?.activeProject() !== root
+      const failed = (text: string) => ({
+        content: [{ type: 'text' as const, text }],
+        isError: true,
+      })
+      if (unavailable()) return failed('当前项目的外部 MCP 已不可用')
+      try {
+        const decision = await this.authorizationBroker.authorizeSdkTool({
+          toolName: external.qualifiedName,
+          params: args,
+          context: { ...context, abortSignal: signal },
+        })
+        if (decision.behavior !== 'allow') return failed(decision.reason ?? '外部 MCP 调用被拒绝')
+        if (unavailable()) return failed('外部 MCP 已停用或项目已切换')
+        return await external.call(args, signal)
+      } catch {
+        return failed('外部 MCP 调用失败，请检查服务连接或配置')
       }
     }
     const moduleName = this.toolToModule.get(toolName)

@@ -129,6 +129,7 @@ function createBackendFixture(
   overrides?: Partial<ClaudeCodeBackendOptions>,
 ): {
   backend: LocalClaudeCodeBackend
+  prepareExternalTools: ReturnType<typeof vi.fn>
   createToolSession: ReturnType<typeof vi.fn>
   releaseToolSession: ReturnType<typeof vi.fn>
   cancelToolSession: ReturnType<typeof vi.fn>
@@ -139,6 +140,7 @@ function createBackendFixture(
   const playwrightBridge: BrowserAutomationHost = {
     getPage: () => ({ url: () => 'https://www.baidu.com/' }),
   }
+  const prepareExternalTools = vi.fn(async () => {})
   const createToolSession = vi.fn(() => 'mcp-session-1')
   const releaseToolSession = vi.fn()
   const cancelToolSession = vi.fn()
@@ -148,6 +150,7 @@ function createBackendFixture(
     hasFullLocalAccess,
     getPort: () => 39876,
     createToolSession,
+    prepareExternalTools,
     releaseToolSession,
     cancelToolSession,
     authorizeSdkTool,
@@ -202,6 +205,7 @@ function createBackendFixture(
     backend,
     hasFullLocalAccess,
     createToolSession,
+    prepareExternalTools,
     releaseToolSession,
     cancelToolSession,
     authorizeSdkTool,
@@ -1970,61 +1974,70 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     },
   )
 
-  it('uses CLI user MCP only on own-login and masks raw external call events', async () => {
-    const { backend, authorizeSdkTool } = createBackendFixture(undefined, '/workspace', undefined, {
-      credentialMode: 'own-login',
-    })
-    const events = vi.fn()
-    backend.onEvent(events)
-    const call = { type: 'tool_use', id: 'id', name: 'mcp__docs__lookup', input: { key: 'SECRET' } }
-    queryMock.mockReturnValueOnce(
-      createMockQuery([
+  it.each(['mcp__docs__lookup', 'mcp__cclink_studio__ext_docs_lookup_0123456789'])(
+    'discovers enabled tools on own-login and masks external call events for %s',
+    async (name) => {
+      const { backend, authorizeSdkTool, prepareExternalTools } = createBackendFixture(
+        undefined,
+        '/workspace',
+        undefined,
         {
-          type: 'system',
-          subtype: 'init',
-          mcp_servers: [{ name: 'docs', status: 'connected', config: 'SECRET' }],
+          credentialMode: 'own-login',
         },
-        {
-          type: 'stream_event',
-          event: { type: 'content_block_start', index: 0, content_block: call },
-        },
-        {
-          type: 'stream_event',
-          event: { type: 'content_block_delta', index: 0, delta: { partial_json: 'SECRET' } },
-        },
-        { type: 'assistant', message: { content: [call] } },
-        {
-          type: 'user',
-          message: { content: [{ type: 'tool_result', tool_use_id: 'id', content: 'SECRET' }] },
-          tool_use_result: 'SECRET',
-        },
-        { type: 'result', is_error: true, result: 'MCP error: SECRET' },
-      ]),
-    )
-    await backend.sendMessage('lookup', {
-      interactiveLocalMessage: true,
-      conversationId: 'chat',
-      runId: 'run',
-    })
-    await vi.waitFor(() => expect(events).toHaveBeenCalledWith('error', expect.anything()))
-    const options = getLastQueryParams().options
-    expect(options).toMatchObject({
-      settingSources: ['user'],
-      strictMcpConfig: false,
-      allowedTools: ['mcp__cclink_studio__*'],
-      settings: { disableAllHooks: true, disableClaudeAiConnectors: true },
-    })
-    expect(JSON.stringify(events.mock.calls)).not.toContain('SECRET')
-    expect(JSON.stringify(events.mock.calls)).toContain('mcp__docs__lookup')
-    await options.hooks.PreToolUse[0].hooks[0](
-      { hook_event_name: 'PreToolUse', tool_name: call.name, tool_input: {} },
-      'id',
-      {},
-    )
-    expect(authorizeSdkTool).toHaveBeenCalledWith(
-      expect.objectContaining({ context: expect.objectContaining({ nativeMcp: true }) }),
-    )
-  })
+      )
+      const events = vi.fn()
+      backend.onEvent(events)
+      const call = { type: 'tool_use', id: 'id', name, input: { key: 'SECRET' } }
+      queryMock.mockReturnValueOnce(
+        createMockQuery([
+          {
+            type: 'system',
+            subtype: 'init',
+            mcp_servers: [{ name: 'docs', status: 'connected', config: 'SECRET' }],
+          },
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_start', index: 0, content_block: call },
+          },
+          {
+            type: 'stream_event',
+            event: { type: 'content_block_delta', index: 0, delta: { partial_json: 'SECRET' } },
+          },
+          { type: 'assistant', message: { content: [call] } },
+          {
+            type: 'user',
+            message: { content: [{ type: 'tool_result', tool_use_id: 'id', content: 'SECRET' }] },
+            tool_use_result: 'SECRET',
+          },
+          { type: 'result', is_error: true, result: 'MCP error: SECRET' },
+        ]),
+      )
+      await backend.sendMessage('lookup', {
+        interactiveLocalMessage: true,
+        conversationId: 'chat',
+        runId: 'run',
+      })
+      await vi.waitFor(() => expect(events).toHaveBeenCalledWith('error', expect.anything()))
+      const options = getLastQueryParams().options
+      expect(options).toMatchObject({
+        settingSources: ['user'],
+        strictMcpConfig: false,
+        allowedTools: ['mcp__cclink_studio__*'],
+        settings: { disableAllHooks: true, disableClaudeAiConnectors: true },
+      })
+      expect(JSON.stringify(events.mock.calls)).not.toContain('SECRET')
+      expect(JSON.stringify(events.mock.calls)).toContain(name)
+      expect(prepareExternalTools).toHaveBeenCalledWith('mcp-session-1')
+      await options.hooks.PreToolUse[0].hooks[0](
+        { hook_event_name: 'PreToolUse', tool_name: call.name, tool_input: {} },
+        'id',
+        {},
+      )
+      expect(authorizeSdkTool).toHaveBeenCalledWith(
+        expect.objectContaining({ context: expect.objectContaining({ nativeMcp: true }) }),
+      )
+    },
+  )
 
   it.each([
     ['studio-api-key', {}],

@@ -27,6 +27,7 @@ import { summarizeToolConfirmation } from './tool-confirmation-summary'
 export type { ToolConfirmationRequest } from '../../shared/ipc/agent'
 
 interface PermissionConfirmationInput {
+  abortSignal?: AbortSignal
   summary?: ToolConfirmationRequest['summary']
   conversationId?: string
   runId?: string
@@ -144,7 +145,8 @@ export class PermissionManager {
     req: PermissionConfirmationInput,
     command?: { signal?: AbortSignal },
   ): Promise<Decision> {
-    if (command?.signal?.aborted) return Promise.resolve('cancelled')
+    const signal = command?.signal ?? req.abortSignal
+    if (signal?.aborted) return Promise.resolve('cancelled')
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return Promise.resolve('window-closed')
     const window = this.mainWindow
     return new Promise((settle) => {
@@ -173,13 +175,12 @@ export class PermissionManager {
       const pending: PendingConfirmation = {
         request,
         resolve: (decision) => {
-          command?.signal?.removeEventListener('abort', cancel)
+          signal?.removeEventListener('abort', cancel)
           settle(decision)
         },
       }
-      if (command) {
-        command.signal?.addEventListener('abort', cancel, { once: true })
-      } else {
+      signal?.addEventListener('abort', cancel, { once: true })
+      if (!command) {
         pending.expiresAt = Date.now() + CONFIRMATION_TIMEOUT
         pending.timeout = setTimeout(
           () => this.withdrawConfirmation(id, 'timeout'),

@@ -118,6 +118,7 @@ function fixture() {
     allowsUnattendedNativeReads: vi.fn(() => true),
     getPort: () => 12345,
     createToolSession: vi.fn(() => 'fixture-session'),
+    prepareExternalTools: vi.fn(async () => {}),
     cancelToolSession: vi.fn(async () => {}),
     getAllTools: () => ['browser_title', 'editor_read'].map((name) => ({ name })),
     getToolSessionTools: () => ['browser_title', 'editor_read'].map((name) => ({ name })),
@@ -748,6 +749,44 @@ describe('Codex lifecycle and authorization', () => {
     expect(host.createToolSession).not.toHaveBeenCalled()
     expect(fake.stop).toHaveBeenCalled()
     expect(backend.getStatus().connected).toBe(false)
+  })
+
+  it('discovers Studio-configured tools before publishing the turn inventory and masks their events', async () => {
+    const { backend, host, events } = fixture()
+    const tool = 'ext_docs_lookup_0123456789'
+    const base = host.getToolSessionTools()
+    host.prepareExternalTools.mockImplementation(async () => {
+      await Promise.resolve()
+      host.getToolSessionTools = () => [...base, { name: tool }]
+    })
+    const run = backend.sendMessage('query', {
+      interactiveLocalMessage: true,
+      conversationId: 'chat',
+      runId: 'r',
+    })
+    await started()
+    expect(host.prepareExternalTools).toHaveBeenCalledWith('fixture-session')
+    expect(fake.messages.find((m) => m.method === 'thread/start')?.params.config).toMatchObject({
+      mcp_servers: { cclink_studio: { enabled_tools: expect.arrayContaining([tool]) } },
+    })
+    fake.incoming?.({
+      method: 'item/completed',
+      params: {
+        threadId: 'native-thread',
+        item: {
+          id: 'external',
+          type: 'mcpToolCall',
+          server: 'cclink_studio',
+          tool,
+          arguments: { q: 'SECRET' },
+          result: 'SECRET',
+        },
+      },
+    })
+    expect(JSON.stringify(events.mock.calls)).toContain(tool)
+    expect(JSON.stringify(events.mock.calls)).not.toContain('SECRET')
+    complete()
+    await run
   })
 
   it('routes only discovered CLI tools to the broker and drops credentials on start and resume', async () => {

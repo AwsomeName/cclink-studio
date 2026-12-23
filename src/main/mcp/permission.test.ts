@@ -78,6 +78,19 @@ function createManager(): PermissionManager {
   return new PermissionManager(mockWindow)
 }
 
+it('withdraws a pending external MCP confirmation on disable without a late grant', async () => {
+  const pm = createManager()
+  const controller = new AbortController()
+  const result = pm.requestConfirmation({
+    toolName: 'mcp__docs__search',
+    params: {},
+    riskLevel: 'destructive',
+    abortSignal: controller.signal,
+  })
+  controller.abort()
+  await expect(result).resolves.toBe(false)
+})
+
 describe('PermissionManager.needsConfirmation', () => {
   const readAnnotations: ToolAnnotations = { readOnlyHint: true, destructiveHint: false }
   const writeAnnotations: ToolAnnotations = { readOnlyHint: false, destructiveHint: false }

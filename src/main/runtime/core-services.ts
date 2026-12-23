@@ -1740,7 +1740,13 @@ export async function bootstrapMainProcessServices(
   )
   runtime.permissionManager.setMode(runtime.settingsService.getAll().permissionMode)
 
-  runtime.mcpClientMgr = new McpClientManager(runtime.credentialService)
+  runtime.mcpClientMgr = new McpClientManager(runtime.credentialService, undefined, {
+    activeProject: () => {
+      const service = runtime.workspaceStateService
+      const root = service?.getActiveLocalWorkspace().workspacePath
+      return service && root && !isFixedSpacePath(service.getFixedSpaces(), root) ? root : null
+    },
+  })
   await runtime.mcpClientMgr.loadFromConfig()
 
   registerAgentIpc({

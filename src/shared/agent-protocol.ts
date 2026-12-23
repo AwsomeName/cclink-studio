@@ -362,6 +362,7 @@ export interface ExternalMcpServer {
   enabled: boolean
   credentialConfigured: boolean
   credentialMissing: boolean
+  runtimeStatus?: string
   envKeys: string[]
   headerNames: string[]
 }

@@ -24,6 +24,7 @@ import {
 import { remoteToolConfirmationReason } from './remote-tool-authorization-input.js'
 
 export interface ToolConfirmationInput {
+  abortSignal?: AbortSignal
   permissionMode?: PermissionMode
   summary?: ToolExecutionPolicy['summary']
   conversationId?: string
@@ -810,6 +811,7 @@ export class AgentToolAuthorizationBroker {
           toolName,
           params,
           riskLevel: 'destructive',
+          abortSignal: context.abortSignal,
           guard: '本机外部 MCP，可能访问文件或外部服务，仅授权本次调用',
           allowAlways: false,
         },

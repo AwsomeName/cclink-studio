@@ -542,7 +542,11 @@ export class LocalCodexBackend implements IAgentBackend {
       }
       config.mcp_servers = mcpServers
       const noTools = options.disableBuiltinTools && allowed?.length === 0
-      if (!noTools) this.sessionToken = this.toolHost.createToolSession(this.context)
+      if (!noTools) {
+        this.sessionToken = this.toolHost.createToolSession(this.context)
+        if (this.context.nativeMcp) await this.toolHost.prepareExternalTools?.(this.sessionToken)
+        if (this.cancelled) return
+      }
       const tools = filterToolsByScope(
         this.sessionToken ? this.toolHost.getToolSessionTools(this.sessionToken) : [],
         this.scope,
@@ -1069,7 +1073,9 @@ export class LocalCodexBackend implements IAgentBackend {
           this.sawTool = true
         if (item.type === 'fileChange') this.items.set(text(item.id), item)
         if (!['mcpToolCall', 'commandExecution', 'fileChange'].includes(text(item.type))) break
-        const external = item.type === 'mcpToolCall' && item.server !== 'cclink_studio'
+        const external =
+          item.type === 'mcpToolCall' &&
+          (item.server !== 'cclink_studio' || text(item.tool).startsWith('ext_'))
         const name = external
           ? `mcp__${text(item.server)}__${text(item.tool)}`
           : (item.tool ?? item.type)
@@ -1081,7 +1087,7 @@ export class LocalCodexBackend implements IAgentBackend {
         const failed =
           denial ||
           item.status === 'declined' ||
-          ((workspaceTool || isTerminalRead(name)) && result.isError === true)
+          ((workspaceTool || external || isTerminalRead(name)) && result.isError === true)
         this.emit({
           type: 'tool',
           action: message.method === 'item/started' ? 'start' : 'update',
