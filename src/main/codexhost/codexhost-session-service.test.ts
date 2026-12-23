@@ -417,11 +417,14 @@ describe('CodexHostSessionService', () => {
       }),
     )
     expect(session.title).toBe('图片')
+    expect(session.turnId).toBe('t1')
     client.snapshot.mockResolvedValue({
       cursor: { epoch: 'e1', sequence: 4 },
       turnsPage: { data: [] },
     })
-    await service.sendMessage({ sessionId: 'th1', text: '看图', images: [image] })
+    await expect(
+      service.sendMessage({ sessionId: 'th1', text: '看图', images: [image] }),
+    ).resolves.toEqual({ turnId: 't1' })
     expect(client.chat).toHaveBeenLastCalledWith(
       'turn/start',
       expect.objectContaining({

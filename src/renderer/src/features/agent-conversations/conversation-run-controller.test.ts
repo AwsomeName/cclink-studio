@@ -144,7 +144,7 @@ describe('conversation-run-controller', () => {
       expect.objectContaining({ mountedResources: [mounts[1]] }),
       'agent-1',
     )
-    expect(store.setMessageQueuePauseReason).toHaveBeenCalledWith(
+    expect(store.addSystemMessage).toHaveBeenCalledWith(
       expect.stringContaining('已移除失效'),
       'agent-1',
     )

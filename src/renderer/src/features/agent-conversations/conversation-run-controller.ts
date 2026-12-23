@@ -419,11 +419,12 @@ export function createConversationRunController({
         : draft
       if (queued) store.restoreQueuedMessage({ ...queued, ...restored }, conversationId)
       else store.restoreFailedMessage(text, { ...conversation, ...restored }, conversationId)
-      if (
-        (images.length || hasPage) &&
-        !getStore().conversations[conversationId]?.queuedMessages?.length
-      )
+      // Restoring a direct draft must not force the next Enter into an empty paused queue.
+      if (!getStore().conversations[conversationId]?.queuedMessages?.length) {
+        if (invalidAffairIds?.length)
+          store.addSystemMessage('已移除失效的交办引用，请核对消息后重试', conversationId)
         return
+      }
       store.setMessageQueuePauseReason(
         invalidAffairIds?.length
           ? '已移除失效的交办引用，请核对消息后重试'

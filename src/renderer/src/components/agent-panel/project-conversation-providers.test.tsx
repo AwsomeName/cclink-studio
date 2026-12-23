@@ -188,14 +188,14 @@ it.each(['edit', 'refresh rejection', 'send rejection', 'edit then reject'])(
   async (scenario) => {
     let finish!: () => void
     const sendMessage = vi
-      .fn(async (): Promise<unknown> => ok(null))
+      .fn(async (): Promise<unknown> => ok({ turnId: 'next' }))
       .mockImplementationOnce(
         () =>
           new Promise((resolve) => {
             finish = () =>
               scenario === 'send rejection' || scenario === 'edit then reject'
                 ? resolve({ success: false, error: { message: 'send rejected' } })
-                : resolve(ok(null))
+                : resolve(ok({ turnId: 'first' }))
           }),
       )
     const api = window.cclinkStudio.codexHostWorkspace
@@ -782,7 +782,7 @@ it('does not ask for elevated execution or retry an old send after switching ses
 })
 
 it('keeps the last edited CodexHost queue item paused until explicit resume', async () => {
-  const sendMessage = vi.fn(async () => ok(null))
+  const sendMessage = vi.fn(async () => ok({ turnId: 'edited' }))
   Object.assign(window.cclinkStudio.codexHostWorkspace, { sendMessage })
   await show(ref)
   const store = useCodexHostSessionStore.getState

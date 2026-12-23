@@ -102,7 +102,7 @@ describe('CodexHost session store', () => {
   function activeSession() {
     const current = { ...view(0), activeTurnId: 't', epoch: 'e' }
     const readSession = vi.fn().mockResolvedValue({ success: true, value: current })
-    const sendMessage = vi.fn().mockResolvedValue({ success: true })
+    const sendMessage = vi.fn().mockResolvedValue({ success: true, value: { turnId: 'next' } })
     const interrupt = vi.fn().mockResolvedValue({ success: true })
     vi.stubGlobal('window', {
       cclinkStudio: { codexHostWorkspace: { readSession, sendMessage, interrupt } },
@@ -222,6 +222,7 @@ describe('CodexHost session store', () => {
     useCodexHostSessionStore.setState({ views: { th1: stopped } })
     store().updateOutbox('th1', (box) => ({ ...box, pauseReason: 'paused' }))
     await store().advance('th1', () => true, store().outboxes.th1.items[1].id)
+    expect(store().localSends.th1).toMatchObject([{ text: 'C', accepted: true, images: 0 }])
     expect(sendMessage).toHaveBeenCalledWith({ sessionId: 'th1', text: 'C' })
     expect(store().outboxes.th1).toMatchObject({ pauseReason: 'paused', items: [{ content: 'B' }] })
     expect(store().drafts.th1.text).toBe('D')
@@ -344,6 +345,42 @@ describe('CodexHost session store', () => {
     expect(useCodexHostSessionStore.getState().views['th1']!.interactions).toHaveLength(0)
   })
 
+  it('keeps an accepted preview across slow reads and identical messages from another turn', async () => {
+    vi.useFakeTimers()
+    try {
+      const get = useCodexHostSessionStore.getState
+      const snapshot = { ...view(0), epoch: 'e' }
+      const readSession = vi.fn(async () => ({
+        success: true,
+        value: { ...snapshot, turns: [...snapshot.turns] },
+      }))
+      vi.stubGlobal('window', { cclinkStudio: { codexHostWorkspace: { readSession } } })
+      await get().loadSession('th1')
+      const finish = get().beginAction('th1')!
+      const submission = get().submitDraft('th1', { text: 'same', images: [] }, 'scope')
+      submission.accept('th1', 'own')
+      finish()
+      vi.advanceTimersByTime(61_000)
+      snapshot.turns.push({
+        id: 'other',
+        state: 'completed',
+        items: [{ kind: 'user', id: 'u', text: 'same' }],
+      })
+      await get().loadSession('th1')
+      expect(get().localSends.th1).toMatchObject([{ text: 'same', accepted: true }])
+      snapshot.turns.push({
+        id: 'own',
+        state: 'completed',
+        items: [{ kind: 'user', id: 'u', text: 'normalized' }],
+      })
+      await get().loadSession('th1')
+      expect(get().localSends.th1).toBeUndefined()
+      expect(get().syncNotices.th1.messageIds).toEqual([JSON.stringify(['other', 'u'])])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('marks appended messages and closed approvals within the same Host epoch only', async () => {
     const before = { ...view(1), epoch: 'e1' }
     const after: CodexHostSessionView = {
@@ -371,7 +408,7 @@ describe('CodexHost session store', () => {
     store.trackLocalSend('th1', 'hello')
     await store.loadSession('th1')
     expect(useCodexHostSessionStore.getState().syncNotices.th1).toEqual({
-      messageIds: ['new'],
+      messageIds: [JSON.stringify(['turn', 'new'])],
       closedApproval: 'Allow?',
     })
     await store.loadSession('th1')
@@ -430,7 +467,9 @@ describe('CodexHost session store', () => {
         await store.loadSession('th1')
         snapshot.turns.push(turn('web'))
         await store.loadSession('th1')
-        expect(useCodexHostSessionStore.getState().syncNotices.th1?.messageIds).toEqual(['web'])
+        expect(useCodexHostSessionStore.getState().syncNotices.th1?.messageIds).toEqual([
+          JSON.stringify(['web', 'web']),
+        ])
       } finally {
         vi.useRealTimers()
       }

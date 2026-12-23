@@ -52,6 +52,7 @@ export interface CclinkApiContract {
     sessionId: string
     content: string
     images?: TransientImageAttachment[]
+    submissionId?: string
     imageUploadId?: string
     terminalMounts?: string[]
   }): Promise<{ success: boolean; error?: string }>
@@ -99,6 +100,8 @@ export interface CclinkRealtimeEvent {
   serverId: string
   sessionId?: string
   phase?: 'message' | 'started' | 'streaming' | 'completed' | 'error' | 'untracked'
+  /** Studio-only correlation for this window's outbound user row. */
+  submissionId?: string
   message?: CclinkRemoteMessage
   sessions?: CclinkRemoteSession[]
   permission?: { requestId: string; path: string; operation: string }
@@ -178,6 +181,8 @@ export function parseCclinkRealtimeEvent(value: unknown): CclinkRealtimeEvent | 
     )
       return null
   }
+  if (value.submissionId !== undefined && !isBoundedIpcEventString(value.submissionId, 36))
+    return null
   if (value.message !== undefined && !isCclinkRemoteMessage(value.message)) return null
   if (
     value.sessions !== undefined &&
@@ -385,16 +390,7 @@ export const cclinkIpc = {
     'cclink:listMessages',
   ),
   sendAgentMessage: defineIpcCall<
-    [
-      input: {
-        ref: RemoteWorkspaceRef
-        sessionId: string
-        content: string
-        images?: TransientImageAttachment[]
-        imageUploadId?: string
-        terminalMounts?: string[]
-      },
-    ],
+    Parameters<CclinkApiContract['sendAgentMessage']>,
     { success: boolean; error?: string }
   >('cclink:sendAgentMessage'),
   cancelAgentImageUpload: defineIpcCall<[input: { uploadId: string }], { success: boolean }>(

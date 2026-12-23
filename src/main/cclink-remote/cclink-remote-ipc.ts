@@ -36,6 +36,7 @@ export const cclinkSendAgentMessageInputSchema = z
     sessionId: idSchema,
     content: z.string().trim().max(8_192),
     images: agentImagesSchema.optional(),
+    submissionId: z.string().uuid().optional(),
     imageUploadId: uploadIdSchema.optional(),
     terminalMounts: z.array(z.string().uuid()).min(1).max(20).optional(),
   })
@@ -290,7 +291,8 @@ export function registerCclinkRemoteIpc(
         input.content,
         input.images,
         input.imageUploadId,
-        ...(input.terminalMounts ? [input.terminalMounts] : []),
+        input.terminalMounts,
+        input.submissionId,
       ),
   )
   registerTrustedIpcContract(

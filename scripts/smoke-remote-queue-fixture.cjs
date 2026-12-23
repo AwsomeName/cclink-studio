@@ -21,6 +21,7 @@ module.exports = () => {
     const sent = []
     const answers = []
     let holdSend = false
+    let projectUserRow
     let releaseSendReceipt
     let pendingAnswer
     let answerReady
@@ -30,7 +31,7 @@ module.exports = () => {
         signalAnswerReady = resolve
       })
     }
-    const emit = (phase, message) => {
+    const emit = (phase, message, submissionId) => {
       if (message) {
         const index = messages.findIndex((item) => item.id === message.id)
         if (index >= 0) messages[index] = message
@@ -42,6 +43,7 @@ module.exports = () => {
           serverId: ref.endpointId,
           sessionId: session.id,
           phase,
+          ...(submissionId ? { submissionId } : {}),
           ...(message ? { message } : {}),
         })
     }
@@ -74,18 +76,25 @@ module.exports = () => {
       assertIdle()
       sent.push(input.content)
       session.status = 'active'
-      emit('started', {
-        type: 'user',
-        id: `user-${sent.length}`,
-        timestamp: sent.length,
-        content: input.content,
-      })
+      const project = () =>
+        emit(
+          'started',
+          {
+            type: 'user',
+            id: `user-${sent.length}`,
+            timestamp: sent.length,
+            content: input.content,
+          },
+          input.submissionId,
+        )
       if (holdSend) {
         holdSend = false
+        projectUserRow = project
         return new Promise((resolve) => {
           releaseSendReceipt = resolve
         })
       }
+      project()
       return { success: true }
     })
     function assertIdle() {
@@ -107,6 +116,11 @@ module.exports = () => {
       session,
       holdNextSend() {
         holdSend = true
+      },
+      projectSend() {
+        if (!projectUserRow) throw new Error('No pending user message')
+        projectUserRow()
+        projectUserRow = null
       },
       acceptSend() {
         if (!releaseSendReceipt) throw new Error('No pending send receipt')
@@ -184,7 +198,15 @@ module.exports = () => {
       if (name === 'last') return sent.at(-1)
       if (name === 'answers') return answers.at(-1).answers
       if (
-        !['complete', 'fail', 'confirmAnswer', 'ask', 'holdNextSend', 'acceptSend'].includes(name)
+        ![
+          'complete',
+          'fail',
+          'confirmAnswer',
+          'ask',
+          'holdNextSend',
+          'projectSend',
+          'acceptSend',
+        ].includes(name)
       )
         throw Error('Unknown queue action')
       return queue[name](value)

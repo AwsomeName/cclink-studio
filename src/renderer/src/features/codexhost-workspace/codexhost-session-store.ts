@@ -1,4 +1,5 @@
 import {
+  submissionPreview,
   submitConversationDraft,
   recoverConversationDraft,
   omitKey as omit,
@@ -143,7 +144,7 @@ interface CodexHostSessionState {
     draft: Draft,
     imageScope: string,
   ): {
-    accept(sessionId: string): void
+    accept(sessionId: string, turnId: string): void
     cancel(): void
     restore(target?: string): void
   }
@@ -166,6 +167,7 @@ const readsStarted = new Map<string, number>()
 const readsLanded = new Map<string, number>()
 
 type LocalSend = (SubmissionPreview | { id: string; text: string; images?: undefined }) & {
+  turnId?: string
   timer?: ReturnType<typeof setTimeout>
 }
 
@@ -196,21 +198,41 @@ function matchesLocalSend(entry: LocalSend, item: CodexHostItemView) {
   )
 }
 
-function watchLocalSend(key: string, entry: LocalSend, from?: string) {
+function watchLocalSend(key: string, entry: LocalSend) {
   const cancel = () => removeLocalSend(key, entry)
+  // Only unconfirmed markers for in-turn supplements expire by time.
   entry.timer = setTimeout(cancel, 60_000)
   entry.timer.unref?.()
-  useCodexHostSessionStore.setState((state) => {
-    const sends = from
-      ? withLocalSends(
-          state.localSends,
-          from,
-          state.localSends[from].filter((item) => item.id !== entry.id),
-        )
-      : state.localSends
-    return { localSends: { ...sends, [key]: [...(sends[key] ?? []), entry] } }
-  })
+  useCodexHostSessionStore.setState(({ localSends }) => ({
+    localSends: { ...localSends, [key]: [...(localSends[key] ?? []), entry] },
+  }))
   return cancel
+}
+
+// The receipt and history can arrive in either order. Resolve against the Host's
+// turn, even when another client sent identical text or the Host normalized it.
+function acceptedSends(
+  state: CodexHostSessionState,
+  from: string,
+  id: string,
+  preview: SubmissionPreview,
+  turnId: string,
+) {
+  const current = state.localSends[from] ?? []
+  const sends = withLocalSends(
+    state.localSends,
+    from,
+    current.filter((entry) => entry.id !== preview.id),
+  )
+  const view = state.views[id]
+  if (
+    view?.removed ||
+    view?.turns.some(
+      (turn) => turn.id === turnId && turn.items.some((item) => item.kind === 'user'),
+    )
+  )
+    return sends
+  return { ...sends, [id]: [...(sends[id] ?? []), { ...preview, turnId, accepted: true }] }
 }
 
 /** Requests Studio itself answered or stopped: their closing is no news to the user. */
@@ -705,7 +727,13 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       dispatchId: item.id,
       pauseReason: selectedId ? b.pauseReason : replacement ? STOP_PAUSE : undefined,
     }))
-    const cancel = state.trackLocalSend(id, item.content)
+    const preview = { ...submissionPreview(item), text: clipCodexHostText(item.content) }
+    // The queue already displays the row until the receipt arrives.
+    const marker = { id: item.id, text: preview.text }
+    set(({ localSends }) => ({
+      localSends: { ...localSends, [id]: [...(localSends[id] ?? []), marker] },
+    }))
+    let acceptedTurn: string
     try {
       const result = await sendToCodexHostSession(
         id,
@@ -736,8 +764,9 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         }
         throw new Error(result.error.message)
       }
+      acceptedTurn = result.value.turnId
     } catch (error) {
-      cancel()
+      removeLocalSend(id, marker)
       state.updateOutbox(id, (b) =>
         b.dispatchId === item.id
           ? { ...b, dispatchId: undefined, pauseReason: String(error) + '，请核对后再继续' }
@@ -745,15 +774,20 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       )
       return
     }
-    if (get().outboxes[id]?.dispatchId !== item.id) return
-    state.updateOutbox(id, (b) => ({
-      ...b,
-      items: b.items.filter((entry) => entry.id !== item.id),
-      dispatchId: undefined,
-      turnId: undefined,
-      previousTurn: turnId,
-      epoch: view.epoch,
-    }))
+    const latest = get()
+    const boxAtReceipt = latest.outboxes[id]
+    if (boxAtReceipt?.dispatchId !== item.id) return removeLocalSend(id, marker)
+    set({
+      localSends: acceptedSends(latest, id, id, preview, acceptedTurn),
+      outboxes: withOutbox(latest.outboxes, id, {
+        ...boxAtReceipt,
+        items: boxAtReceipt.items.filter((entry) => entry.id !== item.id),
+        dispatchId: undefined,
+        turnId: undefined,
+        previousTurn: turnId,
+        epoch: view.epoch,
+      }),
+    })
     await get().readAfterSend(id)
   },
   workspaces: {},
@@ -854,19 +888,10 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     }
     return {
       cancel,
-      accept(sessionId) {
-        // A stream notification may already have replaced this row with the real message.
+      accept(sessionId, turnId) {
+        if (settled || get().pendingActions[key] !== owner) return
         settled = true
-        if (!get().localSends[key]?.includes(entry)) return
-        // A newly created thread can already be open when createSession returns.
-        if (
-          sessionId !== key &&
-          get().views[sessionId]?.turns.some((turn) =>
-            turn.items.some((item) => matchesLocalSend(entry, item)),
-          )
-        )
-          return cancel()
-        watchLocalSend(sessionId, { ...entry, accepted: true }, key)
+        set((state) => ({ localSends: acceptedSends(state, key, sessionId, entry, turnId) }))
       },
       restore(target = key) {
         if (settled) return
@@ -1102,11 +1127,14 @@ function syncNotice(state: CodexHostSessionState, next: CodexHostSessionView) {
     const prior = known.get(turn.id)
     for (const item of turn.items) {
       if (item.kind !== 'user') continue
-      messages.push(item.id)
+      const id = JSON.stringify([turn.id, item.id])
+      messages.push(id)
       if (prior?.has(item.id)) continue
-      const index = remaining.findIndex((entry) => matchesLocalSend(entry, item))
+      const index = remaining.findIndex((entry) =>
+        entry.turnId ? entry.turnId === turn.id : matchesLocalSend(entry, item),
+      )
       if (index >= 0) clearTimeout(remaining.splice(index, 1)[0].timer)
-      else appended.add(item.id)
+      else appended.add(id)
     }
   }
   const result = (notice: SyncNotice) => ({

@@ -250,38 +250,6 @@ describe('cclink session selection ownership', () => {
     })
   })
 
-  it('sends remote image bytes only through the bounded CCLink message IPC', async () => {
-    const image = {
-      id: 'image-1',
-      name: 'screen.png',
-      mediaType: 'image/png' as const,
-      data: 'AQID',
-      size: 3,
-    }
-    const sendAgentMessage = vi.fn().mockResolvedValue({ success: true })
-    vi.stubGlobal('window', { cclinkStudio: { cclink: { sendAgentMessage } } })
-
-    await expect(
-      useCclinkStore
-        .getState()
-        .sendAgentMessage(
-          workspaceRef,
-          'session-1',
-          '',
-          [image],
-          '6e168c6e-82d8-4c8c-8092-1a3666704368',
-        ),
-    ).resolves.toBe(true)
-
-    expect(sendAgentMessage).toHaveBeenCalledWith({
-      ref: workspaceRef,
-      sessionId: 'session-1',
-      content: '',
-      images: [image],
-      imageUploadId: '6e168c6e-82d8-4c8c-8092-1a3666704368',
-    })
-  })
-
   it('releases the local active projection after the user stops remote tracking', async () => {
     const stopTrackingAgentRun = vi.fn().mockResolvedValue({ success: true })
     const listMessages = vi.fn().mockResolvedValue([

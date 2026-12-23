@@ -202,6 +202,9 @@ export function RemoteAgentController({
       ? latestQuestion
       : null
   const replying = Boolean(questionControl?.submitting)
+  const preview = queue?.directSubmission
+    ? submissionPreview(queue.directSubmission)
+    : queue?.acceptedSubmission
   const sending = Boolean(queue?.dispatchId)
   const running = activeSession?.status === 'active' || Boolean(queue?.awaitingCompletion)
   const imageUploadProgress = queue?.uploadProgress ?? null
@@ -662,10 +665,10 @@ export function RemoteAgentController({
         activities: [],
         permissions: [...terminalPermissions, ...filePermissions, ...toolPermissions],
         timeline,
-        submissions: queue?.directSubmission && {
+        submissions: preview && {
           conversationId,
           workspaceKey: remoteWorkspaceKey,
-          items: [submissionPreview(queue.directSubmission)],
+          items: [preview],
         },
         fileWorkspace: workspaceRef,
         terminalUnavailable: !agentAvailable

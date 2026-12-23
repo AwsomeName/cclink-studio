@@ -10,6 +10,7 @@ import { homeCommand, matchesHomeCommand } from './codexhost-home'
 import { hostOperation, fingerprint } from './codexhost-approval'
 import { TurnSupplements, steerParams } from '../agent-core/turn-supplements'
 import type {
+  CodexHostSendReceipt,
   CodexHostSteerInput,
   CodexHostStopInput,
   CodexHostSteerResult,
@@ -698,7 +699,7 @@ export class CodexHostSessionService {
     harness: CodexHostSessionHarness
     text: string
     images?: TransientImageAttachment[]
-  }): Promise<CodexHostSessionSummary> {
+  }): Promise<CodexHostSessionSummary & CodexHostSendReceipt> {
     const { connection, client } = this.chatClient(input.ref.endpointId)
     const home = input.purpose === 'create-home'
     if (
@@ -787,7 +788,8 @@ export class CodexHostSessionService {
       this.assertSendConnection(connection, attempt)
       if (this.links.get(connection.id)?.resets !== resets)
         throw new CodexHostSessionError('STALE', '主机状态已重置，首句未发送')
-      await this.startTurn(connection, client, session, message, images, command)
+      const turnId = await this.startTurn(connection, client, session, message, images, command)
+      return { ...session, turnId }
     } catch (error) {
       if (!command) {
         const failure = this.mapError(error, connection)
@@ -805,7 +807,6 @@ export class CodexHostSessionService {
         '未收到远端确认，请核对创建会话和项目文件。',
       )
     }
-    return session
   }
 
   private assertSendConnection(connection: CodexHostConnection, attempt?: AbortController) {
@@ -835,7 +836,7 @@ export class CodexHostSessionService {
     images?: TransientImageAttachment[]
     allowUnattended?: boolean
     afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>
-  }): Promise<void> {
+  }): Promise<CodexHostSendReceipt> {
     const session = this.session(input.sessionId)
     const { connection, client } = this.chatClient(session.machineId)
     const images = imageInputs(input.images, session.harness)
@@ -853,6 +854,7 @@ export class CodexHostSessionService {
     if (runtime.submitting || runtime.starting)
       throw new CodexHostSessionError('STALE', '消息正在提交，请勿重复发送')
     this.assertSendConnection(connection, attempt)
+    let turnId: string
     runtime.submitting = true
     try {
       if (input.allowUnattended) runtime.unattendedAccepted = true
@@ -870,7 +872,7 @@ export class CodexHostSessionService {
           throw new CodexHostSessionError('OFFLINE', '会话核验失败，消息未发送。' + error.message)
         throw error
       }
-      await this.startTurn(connection, client, session, message, images)
+      turnId = await this.startTurn(connection, client, session, message, images)
     } catch (error) {
       if (
         session.harness === 'claude-code' &&
@@ -889,6 +891,7 @@ export class CodexHostSessionService {
       runtime.submitting = false
     }
     this.options.store.touch(sessionKey(session))
+    return { turnId }
   }
 
   /**
@@ -1573,13 +1576,12 @@ export class CodexHostSessionService {
     }
     if (home && runtime.home) runtime.home.turnId = id
     if (
-      !id ||
       !mode ||
       this.disposed ||
       runtime.generation !== generation ||
       !this.options.store.isChatEnabled(connection.id)
     )
-      return
+      return id
     runtime.automaticTurn = {
       id,
       epoch,
@@ -1592,6 +1594,7 @@ export class CodexHostSessionService {
     }
     // A fast Host may have emitted the first approval before turn/start returned.
     this.schedulePendingRead(sessionKey(session))
+    return id
   }
 
   private schedulePendingRead(id: string, sourceMachineId?: string) {

@@ -101,6 +101,7 @@ try {
   const sendDirect = async (text, screenshotName) => {
     if (!real) await queueFixture('holdNextSend')
     await input.fill(text)
+    await panel.locator('[data-agent-action="send"]:enabled').waitFor()
     await input.press('Enter')
     if (!real) {
       await panel.getByRole('button', { name: '发送中…', exact: true }).waitFor()
@@ -113,7 +114,15 @@ try {
         await panel.locator('.agent-composer-queue-hint').innerText(),
         '正在发送当前消息…',
       )
+      assert.equal(await input.inputValue(), '')
+      const row = panel.locator('.agent-message.user').filter({ hasText: text })
+      await row.waitFor({ state: 'visible' })
+      assert.match(await row.innerText(), /发送中/)
       await page.screenshot({ path: join(runDir, screenshotName) })
+      await queueFixture('projectSend')
+      await panel.getByRole('button', { name: '加入队列', exact: true }).waitFor()
+      assert.equal(await row.count(), 1)
+      assert.doesNotMatch(await row.innerText(), /发送中/)
       await queueFixture('acceptSend')
     }
   }

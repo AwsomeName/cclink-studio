@@ -171,7 +171,12 @@ export function registerCodexHostSessionIpc(
       invalid,
     ),
     guard,
-    (_event, input) => result((service) => service.createSession(input).then(projectSession)),
+    (_event, input) =>
+      result((service) =>
+        service
+          .createSession(input)
+          .then((session) => ({ ...projectSession(session), turnId: session.turnId })),
+      ),
   )
   registerTrustedIpcContract(
     bindIpcParser(
@@ -206,7 +211,7 @@ export function registerCodexHostSessionIpc(
       invalid,
     ),
     guard,
-    (_event, input) => result(async (service) => (await service.sendMessage(input), null)),
+    (_event, input) => result((service) => service.sendMessage(input)),
   )
   registerTrustedIpcContract(
     bindIpcParser(

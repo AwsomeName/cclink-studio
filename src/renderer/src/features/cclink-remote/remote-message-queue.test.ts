@@ -204,6 +204,35 @@ describe('remote conversation message queue', () => {
     unsubscribe()
   })
 
+  it('leaves the composer intact if the device is already unavailable', () => {
+    useCclinkStore.setState({ servers: [], serversCheckedAt: 1 })
+    expect(submit('offline')).toBe(false)
+    expect(store().remoteAgentDrafts[key]).toBe('offline')
+    expect(queue()?.directSubmission).toBeUndefined()
+  })
+
+  it('keeps an accepted preview until its own user row arrives', async () => {
+    submit('same')
+    const submissionId = queue().dispatchId!
+    await settle()
+    const row = {
+      type: 'conversation' as const,
+      serverId: ref.endpointId,
+      sessionId: 'session-1',
+      phase: 'started' as const,
+      message: { id: 'other', type: 'user' as const, content: 'same', timestamp: 1 },
+    }
+    store().handleRealtimeEvent(row)
+    expect(queue().acceptedSubmission).toMatchObject({
+      id: submissionId,
+      text: 'same',
+      accepted: true,
+    })
+    store().handleRealtimeEvent({ ...row, submissionId, message: { ...row.message, id: 'ours' } })
+    expect(queue().acceptedSubmission).toBeUndefined()
+    expect(store().messages[key]).toHaveLength(2)
+  })
+
   it('queues only later messages during a direct submission and waits for both completion and the receipt', async () => {
     const accepted = deferred<{ success: boolean }>()
     api.sendAgentMessage.mockReturnValueOnce(accepted.promise)
@@ -218,6 +247,7 @@ describe('remote conversation message queue', () => {
       serverId: ref.endpointId,
       sessionId: 'session-1',
       phase: 'started',
+      submissionId: queue().dispatchId!,
       message: { id: 'remote', type: 'user', content: 'one', timestamp: 1 },
     })
     expect(queue().directSubmission).toBeUndefined()
@@ -230,6 +260,56 @@ describe('remote conversation message queue', () => {
     await settle()
     expect(api.sendAgentMessage).toHaveBeenCalledTimes(2)
     expect(queue().items.map((item) => item.content)).toEqual(['three'])
+  })
+
+  it('sends remote image bytes only through the bounded CCLink message IPC', async () => {
+    const image = {
+      id: 'image-1',
+      name: 'screen.png',
+      mediaType: 'image/png' as const,
+      data: 'AQID',
+      size: 3,
+    }
+    store().addRemoteAgentImages(key, [image])
+    expect(submit('')).toBe(true)
+    const id = queue().dispatchId
+    await settle()
+    expect(api.sendAgentMessage).toHaveBeenCalledWith({
+      ref,
+      sessionId: 'session-1',
+      content: '',
+      images: [image],
+      imageUploadId: id,
+      submissionId: id,
+    })
+    expect(queue().acceptedSubmission).toEqual({ id, text: '', images: 1, accepted: true })
+  })
+
+  it('does not recover or retry a message already projected by main when the receipt fails', async () => {
+    const accepted = deferred<{ success: boolean }>()
+    api.sendAgentMessage.mockReturnValueOnce(accepted.promise)
+    submit('sent')
+    await settle()
+    const row = {
+      type: 'conversation' as const,
+      serverId: ref.endpointId,
+      sessionId: 'session-1',
+      phase: 'started' as const,
+      message: { id: 'other', type: 'user' as const, content: 'sent', timestamp: 1 },
+    }
+    store().handleRealtimeEvent(row)
+    expect(queue().directSubmission?.content).toBe('sent')
+    store().handleRealtimeEvent({
+      ...row,
+      submissionId: queue().dispatchId!,
+      message: { ...row.message, id: 'own' },
+    })
+    accepted.resolve({ success: false })
+    await settle()
+    expect(store().remoteAgentDrafts[key]).toBeUndefined()
+    expect(queue()).toMatchObject({ items: [], dispatchId: null, awaitingCompletion: true })
+    expect(store().error).toBeNull()
+    expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
   })
 
   it('restores a rejected direct submission and its images to the composer without leaving a paused empty queue', async () => {
@@ -291,6 +371,13 @@ describe('remote conversation message queue', () => {
     expect(queue().items.map((item) => item.content)).toEqual(['first'])
     expect(queue().pauseReason).toBeTruthy()
     expect(queue().directSubmission).toBeUndefined()
+    expect(store().error).toBeTruthy()
+    store().pauseRemoteMessageQueue(key, null)
+    await settle()
+    expect(store().error).toBeNull()
+    expect(queue().items).toEqual([])
+    expect(queue().acceptedSubmission).toMatchObject({ text: 'first', accepted: true })
+    expect(store().remoteAgentDrafts[key]).toBe('later')
   })
 
   it('creates a new session once while keeping its first direct submission out of the waiting list', async () => {

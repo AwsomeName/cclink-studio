@@ -561,6 +561,18 @@ describe('conversation message queue', () => {
     expect(conversation().queuedMessages ?? []).toEqual([])
   })
 
+  it('retries a rejected text draft immediately without requiring an empty queue to resume', async () => {
+    const { api, controller } = harness()
+    api.sendMessage.mockResolvedValueOnce({ success: false, error: 'busy' })
+    await expect(controller.send('retry me')).resolves.toMatchObject({ status: 'failed' })
+    expect(conversation().input).toBe('retry me')
+    await expect(controller.send(conversation().input)).resolves.toMatchObject({
+      status: 'accepted',
+    })
+    expect(api.sendMessage).toHaveBeenCalledTimes(2)
+    expect(conversation().queuedMessages ?? []).toEqual([])
+  })
+
   it('sends the preserved draft immediately after switching away from a failed launch', async () => {
     const { api, controller } = harness()
     useAgentStore.getState().setRuntimeBinding({ kind: 'claude-code' }, id)
@@ -569,7 +581,7 @@ describe('conversation message queue', () => {
       status: 'failed',
     })
     expect(conversation().input).toBe('preserve this request')
-    expect(conversation().messageQueuePauseReason).toBeTruthy()
+    expect(conversation().messageQueuePauseReason).toBeFalsy()
     expect(conversation().queuedMessages ?? []).toEqual([])
 
     expect(useAgentStore.getState().setRuntimeBinding({ kind: 'codex' }, id)).toBe(true)

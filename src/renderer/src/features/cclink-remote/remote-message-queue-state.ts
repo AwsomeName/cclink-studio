@@ -1,4 +1,6 @@
 import {
+  submissionPreview,
+  type SubmissionPreview,
   submitConversationDraft,
   recoverConversationDraft,
   omitKey,
@@ -39,11 +41,28 @@ export interface RemoteMessageQueue {
   dispatchId: string | null
   /** Current manual submission is never a waiting queue item. */
   directSubmission?: RemoteQueuedMessage
+  acceptedSubmission?: SubmissionPreview
+  projectedDispatch?: boolean
   /** A projection of the existing main-process conversation lifecycle, never a timer. */
   awaitingCompletion: boolean
   /** A disconnect may have hidden the terminal event. Wait for an online snapshot. */
   needsReconcile?: boolean
   uploadProgress?: CclinkImageUploadProgress
+}
+
+export function remoteHostPresence(
+  state: Pick<CclinkState, 'servers' | 'serversCheckedAt'>,
+  endpointId: string,
+) {
+  return (
+    state.servers.find((server) => server.id === endpointId)?.status ??
+    (state.serversCheckedAt !== null ? 'missing' : undefined)
+  )
+}
+
+function deviceAvailable(state: CclinkState, ref: RemoteWorkspaceRef) {
+  const presence = remoteHostPresence(state, ref.endpointId)
+  return state.realtime.state === 'online' && (!presence || presence === 'online')
 }
 
 // A completed or failed direct send can leave a transport pause on an empty outbox.
@@ -88,14 +107,19 @@ export function projectRemoteQueueEvent(
   if (!active && !terminal) return queues
   // The current item can still await its send receipt after the run has failed.
   // Only queued follow-ups need pausing; an empty queue must allow a fresh manual send.
+  const projected =
+    event.phase === 'started' && event.message?.type === 'user' && event.submissionId
   const hasPendingMessages = queue.items.some((item) => item.id !== queue.dispatchId)
   return {
     ...queues,
     [key]: {
       ...queue,
       // The user row can land before the IPC receipt. Keep the dispatch lock until both settle.
-      ...(event.phase === 'started' && event.message?.type === 'user' && queue.awaitingCompletion
-        ? { directSubmission: undefined }
+      ...(projected && projected === queue.dispatchId
+        ? { directSubmission: undefined, projectedDispatch: true }
+        : {}),
+      ...(terminal || (projected && projected === queue.acceptedSubmission?.id)
+        ? { acceptedSubmission: undefined }
         : {}),
       awaitingCompletion: active,
       needsReconcile: false,
@@ -178,7 +202,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
       current?.items,
       pendingRemotePause(current),
     )
-    if (!mustQueue && state.realtime.state !== 'online') {
+    if (!mustQueue && !deviceAvailable(state, ref)) {
       set({ error: '远程连接不可用，请恢复连接后发送' })
       return false
     }
@@ -256,12 +280,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
         : queue.pauseReason) ||
       get().remoteQuestionControls[key]?.submitting ||
       !get().session.loggedIn ||
-      get().realtime.state !== 'online' ||
-      (get().serversCheckedAt !== null &&
-        !get().servers.some((server) => server.id === queue.ref.endpointId)) ||
-      get().servers.some(
-        (server) => server.id === queue.ref.endpointId && server.status !== 'online',
-      ) ||
+      !deviceAvailable(get(), queue.ref) ||
       !sameWorkspaceIdentity(target.ref, queue.ref)
     )
       return
@@ -321,6 +340,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
       })
     }
     set((state) => ({
+      error: null,
       remoteMessageQueues: {
         ...state.remoteMessageQueues,
         [key]: { ...queue, dispatchId: item.id },
@@ -425,33 +445,54 @@ export const createRemoteMessageQueueSlice: StateCreator<
       }
       // Main emits started/completed; an IPC acceptance alone must never unlock the next item.
       update({ awaitingCompletion: true })
-      const sent = await get().sendAgentMessage(
-        queue.ref,
-        sessionId,
-        item.content,
-        item.pendingImages,
-        item.pendingImages.length ? item.id : undefined,
-        ...(item.terminalMounts ? [item.terminalMounts] : []),
-      )
+      const receipt = await window.cclinkStudio.cclink
+        .sendAgentMessage({
+          ref: queue.ref,
+          sessionId,
+          content: item.content,
+          submissionId: item.id,
+          ...(item.pendingImages.length
+            ? { images: item.pendingImages, imageUploadId: item.id }
+            : {}),
+          ...(item.terminalMounts ? { terminalMounts: item.terminalMounts } : {}),
+        })
+        .catch((error: unknown) => ({
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        }))
       if (!ownsDispatch()) return
-      if (!sent) {
-        fail(get().error || '发送结果未确认，请核对消息历史后重试')
+      const state = get()
+      const current = state.remoteMessageQueues[key]
+      if (!receipt.success && !current.projectedDispatch) {
+        fail(receipt.error || '远程消息发送失败')
         return
       }
-      if (!direct) {
-        const state = get()
-        const change = changeWaiting(
-          { ...state.remoteMessageQueues[key], dispatchId: null },
-          item.id,
-          'remove',
-          { text: state.remoteAgentDrafts[key] ?? '', images: state.remoteAgentImages[key] },
-        )
-        if (change) update({ items: change.items, pauseReason: change.pauseReason ?? null })
+      const acceptedSubmission =
+        !current.projectedDispatch && current.awaitingCompletion
+          ? { ...submissionPreview(item), accepted: true }
+          : undefined
+      if (direct) update({ directSubmission: undefined, acceptedSubmission })
+      else {
+        const change = changeWaiting({ ...current, dispatchId: null }, item.id, 'remove', {
+          text: state.remoteAgentDrafts[key] ?? '',
+          images: state.remoteAgentImages[key],
+        })
+        if (change)
+          update({
+            items: change.items,
+            pauseReason: change.pauseReason ?? null,
+            acceptedSubmission,
+          })
       }
     } catch (error) {
       fail(error instanceof Error ? error.message : String(error))
     } finally {
-      update({ dispatchId: null, directSubmission: undefined, uploadProgress: undefined })
+      update({
+        dispatchId: null,
+        projectedDispatch: undefined,
+        directSubmission: undefined,
+        uploadProgress: undefined,
+      })
     }
   },
 })

@@ -61,7 +61,7 @@ it('projects synchronized messages and unknown outcomes', () => {
       [{ id: 't', state: 'unknown', items: [{ id: 'u', kind: 'user', text: 'from web' }] }],
       's',
       null,
-      ['u'],
+      [JSON.stringify(['t', 'u'])],
     ),
   ).toMatchObject([
     {

@@ -76,10 +76,14 @@ describe('CCLink remote IPC schema', () => {
       sessionId: 'session-1',
       content: '',
       images: [image],
+      submissionId: '6e168c6e-82d8-4c8c-8092-1a3666704368',
       imageUploadId: '6e168c6e-82d8-4c8c-8092-1a3666704368',
     }
 
     expect(cclinkSendAgentMessageInputSchema.parse(input)).toEqual(input)
+    expect(() =>
+      cclinkSendAgentMessageInputSchema.parse({ ...input, submissionId: 'bad' }),
+    ).toThrow()
     expect(
       cclinkSendAgentMessageInputSchema.safeParse({
         ...input,

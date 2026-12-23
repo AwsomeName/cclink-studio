@@ -739,6 +739,7 @@ export class CclinkRemoteService implements RemoteProvider {
     images: TransientImageAttachment[] = [],
     imageUploadId?: string,
     terminalKeys?: string[],
+    submissionId?: string,
   ): Promise<{ success: boolean; error?: string }> {
     let uploadController: AbortController | null = null
     let ownsSubmissionLock = false
@@ -884,6 +885,7 @@ export class CclinkRemoteService implements RemoteProvider {
           serverId: ref.endpointId,
           sessionId,
           phase: 'started',
+          ...(submissionId ? { submissionId } : {}),
           message: userMessage,
         })
       }

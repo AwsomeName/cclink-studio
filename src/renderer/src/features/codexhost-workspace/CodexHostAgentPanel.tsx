@@ -357,7 +357,7 @@ function CodexHostController({
           return
         }
         if (!result.success) throw new Error(result.error.message)
-        submission.accept(sessionId)
+        submission.accept(sessionId, result.value.turnId)
         await store.readAfterSend(sessionId)
       } else {
         const result = await api.createSession({
@@ -393,7 +393,7 @@ function CodexHostController({
           }
           throw new Error(result.error.message)
         }
-        submission.accept(result.value.id)
+        submission.accept(result.value.id, result.value.turnId)
         const openCreated =
           isCurrent() &&
           !useCodexHostSessionStore.getState().drafts[draftKey] &&
@@ -1086,7 +1086,7 @@ export function projectTurns(
             {
               type: 'text',
               text:
-                (synced?.includes(item.id) ? '同步追加 · ' : '') +
+                (synced?.includes(id) ? '同步追加 · ' : '') +
                 item.text +
                 (item.images ? (item.text ? '\n\n' : '') + '🖼 ' + item.images + ' 张图片' : ''),
             },

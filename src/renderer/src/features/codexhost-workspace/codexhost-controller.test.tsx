@@ -92,7 +92,7 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     ),
     sendMessage: vi.fn(async () => {
       running = !completed
-      return ok(null)
+      return ok({ turnId: completed ? 'second' : 'turn' })
     }),
     interrupt: vi.fn(async () => {
       running = false
@@ -164,7 +164,7 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
         new Promise((resolve) => {
           create = () => {
             created = true
-            resolve(ok(session))
+            resolve(ok({ ...session, turnId: 'first' }))
           }
         }),
     )
@@ -210,7 +210,7 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     api.sendMessage.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          accept = () => resolve(ok(null))
+          accept = () => resolve(ok({ turnId: 'second' }))
         }),
     )
     api.readSession.mockImplementationOnce(
@@ -241,7 +241,7 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     api.sendMessage.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          accept = () => resolve(ok(null))
+          accept = () => resolve(ok({ turnId: 'third' }))
         }),
     )
     await act(async () => model.composer.onSubmit())
@@ -511,7 +511,7 @@ it('continues another client’s session: older pages, permission, and a turn al
   })
   const refuse = (code: string) => ({ success: false, error: { code, message: code } })
   const sendMessage = vi.fn(async (input: { allowUnattended?: boolean }) =>
-    input.allowUnattended ? ok(null) : refuse('UNATTENDED'),
+    input.allowUnattended ? ok({ turnId: 'follow-up' }) : refuse('UNATTENDED'),
   )
   Object.defineProperty(window, 'cclinkStudio', {
     configurable: true,

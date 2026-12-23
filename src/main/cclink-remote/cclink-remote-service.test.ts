@@ -729,7 +729,11 @@ describe('CclinkRemoteService runtime protocol', () => {
       installOnlineServer(service)
       vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
       const phases: string[] = []
+      const submissionId = '6e168c6e-82d8-4c8c-8092-1a3666704368'
+      const submissions: string[] = []
       service.onRealtimeEvent((event) => {
+        if (event.message?.type === 'user' && event.submissionId)
+          submissions.push(event.submissionId)
         if (event.type === 'conversation' && event.phase) phases.push(event.phase)
       })
       const send = vi.spyOn(service.getRequestRouter(), 'send').mockResolvedValue(undefined)
@@ -745,9 +749,21 @@ describe('CclinkRemoteService runtime protocol', () => {
         })
         if (outcome === 'failed') throw new Error('late receipt failure')
       })
-      expect(await service.sendAgentMessage(remoteRef, 'session-1', 'one')).toEqual({
+      expect(
+        await service.sendAgentMessage(
+          remoteRef,
+          'session-1',
+          'one',
+          [],
+          undefined,
+          undefined,
+          submissionId,
+        ),
+      ).toEqual({
         success: true,
       })
+      expect(submissions).toEqual([submissionId])
+      expect(send.mock.calls[0][1]).not.toHaveProperty('submissionId')
       expect(phases).toEqual(['started', outcome === 'completed' ? 'completed' : 'error'])
       expect(service.listMessages('session-1').map((m) => m.type)).toEqual([
         'user',

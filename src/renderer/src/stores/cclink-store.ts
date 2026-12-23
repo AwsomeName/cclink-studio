@@ -26,15 +26,7 @@ import {
   type RemoteControlSlice,
 } from '../features/cclink-remote/remote-control-state'
 
-export function remoteHostPresence(
-  state: Pick<CclinkState, 'servers' | 'serversCheckedAt'>,
-  endpointId: string,
-) {
-  return (
-    state.servers.find((server) => server.id === endpointId)?.status ??
-    (state.serversCheckedAt ? 'missing' : undefined)
-  )
-}
+export { remoteHostPresence } from '../features/cclink-remote/remote-message-queue-state'
 
 export interface CclinkState
   extends RemoteMessageQueueSlice, RemoteQuestionSlice, RemoteControlSlice {
@@ -70,14 +62,6 @@ export interface CclinkState
   setSessionArchived(sessionId: string, archived: boolean): Promise<boolean>
   selectSession(sessionId: string | null): void
   loadMessages(sessionId: string, ref?: RemoteWorkspaceRef): Promise<void>
-  sendAgentMessage(
-    ref: RemoteWorkspaceRef,
-    sessionId: string,
-    content: string,
-    images?: TransientImageAttachment[],
-    imageUploadId?: string,
-    terminalMounts?: string[],
-  ): Promise<boolean>
   deleteSession(ref: RemoteWorkspaceRef, sessionId: string): Promise<boolean>
   stopTrackingAgentRun(ref: RemoteWorkspaceRef, sessionId: string): Promise<boolean>
   setRemoteAgentDraft(workspaceKey: string, content: string): void
@@ -146,7 +130,12 @@ function projectSessionList(
       if (!queue?.needsReconcile || queue.dispatchId) continue
       if (queues === state.remoteMessageQueues) queues = { ...queues }
       // An idle snapshot releases only the stale run. Only the user can resume a paused queue.
-      queues[key] = { ...queue, awaitingCompletion: false, needsReconcile: false }
+      queues[key] = {
+        ...queue,
+        acceptedSubmission: undefined,
+        awaitingCompletion: false,
+        needsReconcile: false,
+      }
     }
   }
   return { sessions, selectedSessionId, remoteMessageQueues: queues }
@@ -478,28 +467,6 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
       if (current()) set({ error: message(error) })
     } finally {
       if (messageReads.get(key) === read) messageReads.delete(key)
-    }
-  },
-
-  sendAgentMessage: async (ref, sessionId, content, images, imageUploadId, terminalMounts) => {
-    set({ error: null })
-    try {
-      const result = await window.cclinkStudio.cclink.sendAgentMessage({
-        ref,
-        sessionId,
-        content,
-        ...(images?.length ? { images } : {}),
-        ...(terminalMounts?.length ? { terminalMounts } : {}),
-        ...(imageUploadId ? { imageUploadId } : {}),
-      })
-      if (!result.success) {
-        set({ error: result.error || '远程消息发送失败' })
-        return false
-      }
-      return true
-    } catch (error) {
-      set({ error: message(error) })
-      return false
     }
   },
 

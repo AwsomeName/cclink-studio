@@ -18,6 +18,10 @@ import type {
 import type { RemoteWorkspaceRef } from '../workspace-ref'
 import type { TransientImageAttachment } from '../image-attachment'
 
+export interface CodexHostSendReceipt {
+  turnId: string
+}
+
 export interface CodexHostSteerInput extends Pick<AgentSupplementInput, 'messageId' | 'content'> {
   /** Queue sends must never fall back to stopping and replacing the active turn. */
   sameTurnOnly?: true
@@ -90,7 +94,7 @@ export interface CodexHostWorkspaceApiContract {
     text: string
     /** Sent as data-URL image input; never persisted by Studio. */
     images?: TransientImageAttachment[]
-  }): Promise<CodexHostWorkspaceResult<CodexHostSessionSummary>>
+  }): Promise<CodexHostWorkspaceResult<CodexHostSessionSummary & CodexHostSendReceipt>>
   /** User has reviewed the original thread. Does not send or acknowledge anything on the Host. */
   resolveDelivery(input: {
     sessionId: string
@@ -103,7 +107,7 @@ export interface CodexHostWorkspaceApiContract {
     /** The user accepted that this session's AI may act without asking. */
     allowUnattended?: boolean
     afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>
-  }): Promise<CodexHostWorkspaceResult<null>>
+  }): Promise<CodexHostWorkspaceResult<CodexHostSendReceipt>>
   /** `recent` skips older history: enough for a list row's status and preview. */
   readSession(input: {
     sessionId: string
@@ -181,7 +185,7 @@ export const codexHostWorkspaceIpc = {
         images?: TransientImageAttachment[]
       },
     ],
-    CodexHostWorkspaceResult<CodexHostSessionSummary>
+    Awaited<ReturnType<CodexHostWorkspaceApiContract['createSession']>>
   >('codexhost-workspace:create-session'),
   resolveDelivery: defineIpcCall<
     [{ sessionId: string; messageId: string }],
@@ -197,7 +201,7 @@ export const codexHostWorkspaceIpc = {
         afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>
       },
     ],
-    CodexHostWorkspaceResult<null>
+    Awaited<ReturnType<CodexHostWorkspaceApiContract['sendMessage']>>
   >('codexhost-workspace:send-message'),
   readSession: defineIpcCall<
     [{ sessionId: string; recent?: boolean }],
