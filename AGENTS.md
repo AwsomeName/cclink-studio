@@ -51,7 +51,7 @@
   `pnpm release -- --patch` 或明确版本的 `pnpm release -- --version X.Y.Z`；不要自行拼装
   版本提交、Tag、签名、公证、上传或 GitHub Release 流程。用户已明确要求发布时即视为
   对该次正式发布的确认，Codex 使用 `--yes`，不得再要求二次口令或发布后人工批准。
-- GitHub 普通 CI 只运行 Ubuntu 检查。`deliver` 推送后并行调度本机 Apple Silicon Mac 对已核对提交的完整 `pnpm verify` 和六组 smoke，与 `pnpm verify:mac --report` 共用验证实现。Mac 桌面按阻塞修复、普通专项、全检的顺序排队，同级先到先执行。修复已复现的发布阻塞时，开发会话可用 `pnpm deliver -- --repair -m "说明" -- 文件…`，用户无需额外指定。已登记推送且包含旧目标的更新提交可接替排队或运行中的开发全检，当前步骤结束后才让出桌面。接替不算通过，最终提交必须全检。不得让公开 PR 自动在开发机运行。
+- GitHub 普通 CI 只运行 Ubuntu 检查。`deliver` 推送后并行调度本机 Apple Silicon Mac 对已核对提交的完整 `pnpm verify` 和六组 smoke，与 `pnpm verify:mac --report` 共用验证实现。Mac 桌面按阻塞修复、普通专项、全检的顺序排队，同级先到先执行。修复已复现的发布阻塞时，开发会话可用 `pnpm deliver -- --repair -m "说明" -- 文件…`，用户无需额外指定。已登记推送且包含旧目标的更新提交只能接替尚未启动的开发全检。已启动的全检固定 SHA，步骤之间优先处理当时已在排队的专项，后来任务等下一个步骤边界。main 的 Ubuntu CI 按 SHA 分组。接替不算通过，最终提交必须全检。不得让公开 PR 自动在开发机运行。
 - 正式发布同时要求当前 `main` 精确 SHA 的 Linux CI 和本机 Mac 完整检查成功。发布脚本缺少
   Mac 结果时自动补跑。已通过同一 SHA 的检查直接复用，禁止另行重复运行。
 - 常规正式发版禁止默认增加 `--local-artifacts`、运行 `pnpm package:local`、下载远端 DMG

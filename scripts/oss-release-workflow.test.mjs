@@ -54,6 +54,12 @@ test('release validation reuses exact successful main CI without rerunning the f
 const groups = ['local', 'ui', 'workflow', 'restore', 'update-recovery', 'auth-window']
 const { version, 'linux-verify': verify } = parse(ciWorkflow).jobs
 
+test('main pushes keep Linux evidence for every SHA while PRs still replace stale runs', () => {
+  const concurrency = parse(ciWorkflow).concurrency
+  assert.match(concurrency.group, /github\.ref == 'refs\/heads\/main' && github\.sha \|\| 'latest'/)
+  assert.equal(concurrency['cancel-in-progress'], "${{ github.ref != 'refs/heads/main' }}")
+})
+
 test('only the protected release job requests a hosted Mac', () => {
   for (const job of Object.values(parse(ciWorkflow).jobs))
     assert.equal(job['runs-on'], 'ubuntu-latest')

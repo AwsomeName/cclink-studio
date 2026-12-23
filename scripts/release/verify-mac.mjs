@@ -165,6 +165,7 @@ export async function scheduledVerification(
   sha,
   {
     report,
+    release = false,
     superseded,
     passed,
     setStatus,
@@ -176,6 +177,10 @@ export async function scheduledVerification(
   const path = macResultPath(common, sha)
   const attempt = randomUUID()
   const result = { sha, attempt, pid: process.pid }
+  // Development deliveries coalesce only until admitted. A release must still
+  // stop on source drift even after its isolated worktree has started running.
+  let started = false
+  const shouldStop = () => (!started || release) && superseded()
   function record(state) {
     if (!report) return
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
@@ -195,6 +200,7 @@ export async function scheduledVerification(
           ['failure', 'superseded'].includes(last.state)
         )
           throw Error('同一提交的 Mac 检查未通过，请核对日志后重试 ' + sha)
+        started = true
         return 'start'
       })
       if (decision === 'superseded') return decision
@@ -208,9 +214,9 @@ export async function scheduledVerification(
         if (report) setStatus('pending')
         await execute(async (step, check) => {
           result.step = step
-          if ((await run(step, check)) === 'superseded' || superseded()) throw cancelled
+          if ((await run(step, check)) === 'superseded' || shouldStop()) throw cancelled
         })
-        if (superseded()) throw cancelled
+        if (shouldStop()) throw cancelled
         if (report) setStatus('success')
         record('success')
         console.log('Mac 完整检查通过 ' + sha)
@@ -231,7 +237,7 @@ export async function scheduledVerification(
         throw error
       }
     },
-    { superseded, interval },
+    { superseded: shouldStop, interval },
   )
 }
 
@@ -271,6 +277,7 @@ export async function verifyMac(sha, report = false, { queued = false, release =
   }
   return scheduledVerification(locks, sha, {
     report,
+    release,
     superseded,
     before,
     passed: () => macPassed(repo, sha),

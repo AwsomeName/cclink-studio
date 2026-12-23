@@ -96,7 +96,7 @@ export function records(directory) {
 const priority = ['repair', 'affected', 'verify']
 const queueDir = (common) => join(common, 'studio-mac-queue')
 export function macQueue(common) {
-  return records(queueDir(common))
+  const jobs = records(queueDir(common))
     .filter((job) => isAlive(job.pid) && priority.includes(job.kind))
     .sort(
       (a, b) =>
@@ -104,6 +104,19 @@ export function macQueue(common) {
         Number(BigInt(a.order) - BigInt(b.order)) ||
         a.id.localeCompare(b.id),
     )
+  // Only the focused jobs present at the step boundary may overtake this
+  // verification. Later arrivals get priority at the next boundary.
+  const index = jobs.findIndex((job) => job.kind === 'verify')
+  const next = jobs[index]
+  if (!next?.yieldThrough) return jobs
+  const cutoff = BigInt(next.yieldThrough)
+  const focused = jobs.slice(0, index)
+  return [
+    ...focused.filter((job) => BigInt(job.order) <= cutoff),
+    next,
+    ...focused.filter((job) => BigInt(job.order) > cutoff),
+    ...jobs.slice(index + 1),
+  ]
 }
 
 // Keep one ticket for the whole suite, but only hold the desktop during a step.
@@ -122,12 +135,17 @@ export async function withMacQueue(common, record, task, { superseded, interval 
   }
   saveRecord(path, ticket)
   try {
-    const run = (step, execute) =>
-      withLock(macLock(common), { ...ticket, step }, execute, {
+    const run = (step, execute) => {
+      if (ticket.kind === 'verify') {
+        ticket.yieldThrough = process.hrtime.bigint().toString()
+        saveRecord(path, ticket)
+      }
+      return withLock(macLock(common), { ...ticket, step }, execute, {
         interval,
         superseded,
         canEnter: () => macQueue(common)[0]?.id === id,
       })
+    }
     return await task(run)
   } finally {
     rmSync(path, { force: true })

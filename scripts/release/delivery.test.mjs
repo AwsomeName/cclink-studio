@@ -393,7 +393,6 @@ test('repair wins at a step boundary, then focused tasks FIFO, continuing all or
               queue('affected', 'second'),
               queue('repair', 'fix'),
             )
-            assert.equal(macQueue(common)[0].kind, 'repair')
             assert.equal(readRecord(macLock(common)).step, 'verify')
           }
         }),
@@ -419,7 +418,114 @@ test('repair wins at a step boundary, then focused tasks FIFO, continuing all or
   assert.ok(!existsSync(macLock(common)))
 })
 
-test('old running check exits between groups, preserves non-green status, latest runs all checks', async (t) => {
+test('focused arrivals during a yield cannot keep extending the same break', async (t) => {
+  const common = queueFixture(t)
+  const order = []
+  const waiting = []
+  const focused = (name, enqueueNext) =>
+    withMacQueue(
+      common,
+      { kind: 'repair' },
+      (run) =>
+        run(name, () => {
+          order.push(name)
+          enqueueNext?.()
+        }),
+      { interval: 5 },
+    )
+  await withMacQueue(
+    common,
+    { kind: 'verify' },
+    async (run) => {
+      await run('verify', () => {
+        order.push('verify')
+        waiting.push(focused('first', () => waiting.push(focused('late'))))
+      })
+      await run('local', () => order.push('local'))
+      await run('ui', () => order.push('ui'))
+    },
+    { interval: 5 },
+  )
+  await Promise.all(waiting)
+  assert.deepEqual(order, ['verify', 'first', 'local', 'late', 'ui'])
+  assert.deepEqual(macQueue(common), [])
+})
+
+test('continuous pushes finish the active delivery and coalesce only unstarted descendants', async (t) => {
+  const common = queueFixture(t)
+  let latest = 0
+  const states = []
+  const steps = []
+  const pending = []
+  const request = (sha) =>
+    scheduledVerification(common, sha, {
+      report: true,
+      superseded: () => sha !== String(latest),
+      passed: () => false,
+      setStatus: (state) => states.push([sha, state]),
+      interval: 5,
+      execute: (run) =>
+        runMacSteps(common, (step) =>
+          run(step.name, () => {
+            steps.push([sha, step.name])
+            if (sha === '0') pending.push(request(String(++latest)))
+          }),
+        ),
+    })
+  await request('0')
+  const outcomes = await Promise.all(pending)
+  const suite = [
+    'install',
+    'verify',
+    'local',
+    'ui',
+    'workflow',
+    'restore',
+    'update-recovery',
+    'auth-window',
+  ]
+  assert.deepEqual(outcomes, [...Array(7).fill('superseded'), undefined])
+  assert.deepEqual(
+    steps,
+    ['0', '8'].flatMap((sha) => suite.map((name) => [sha, name])),
+  )
+  assert.deepEqual(states, [
+    ['0', 'pending'],
+    ['0', 'success'],
+    ['8', 'pending'],
+    ['8', 'success'],
+  ])
+  assert.equal(readRecord(macResultPath(common, '0')).state, 'success')
+  assert.equal(readRecord(macResultPath(common, '8')).state, 'success')
+  assert.deepEqual(macQueue(common), [])
+})
+
+test('a newer push cannot hide a running delivery failure or skip later smoke groups', async (t) => {
+  const common = queueFixture(t)
+  const steps = []
+  const states = []
+  await assert.rejects(
+    scheduledVerification(common, 'broken', {
+      report: true,
+      superseded: () => steps.includes('verify'),
+      passed: () => false,
+      setStatus: (state) => states.push(state),
+      execute: (run) =>
+        runMacSteps(common, (step) =>
+          run(step.name, () => {
+            steps.push(step.name)
+            if (step.name === 'verify') throw Error('fixture failure')
+          }),
+        ),
+    }),
+    /Mac 检查失败 verify/,
+  )
+  assert.equal(steps.at(-1), 'auth-window')
+  assert.deepEqual(states, ['pending', 'failure'])
+  assert.deepEqual(readRecord(macResultPath(common, 'broken')).failures, ['verify'])
+})
+
+test('a release candidate still stops between groups on source drift', async (t) => {
   const common = queueFixture(t)
   const states = []
   const steps = []
@@ -427,6 +533,7 @@ test('old running check exits between groups, preserves non-green status, latest
   const verify = (sha) =>
     scheduledVerification(common, sha, {
       report: true,
+      release: true,
       superseded: () => sha === 'old' && newer,
       passed: () => false,
       setStatus: (state) => states.push([sha, state]),
@@ -581,7 +688,7 @@ test('retry summaries preserve prior failure counts and both active sessions', (
   assert.deepEqual(taskSummary(attempts), summary)
 })
 
-test('superseding after a green UI group reports only actual earlier failures', async (t) => {
+test('superseding a release after a green UI group reports only actual earlier failures', async (t) => {
   const common = queueFixture(t)
   for (const fail of [true, false]) {
     let newer = false
@@ -589,6 +696,7 @@ test('superseding after a green UI group reports only actual earlier failures', 
     const states = []
     const outcome = await scheduledVerification(common, sha, {
       report: true,
+      release: true,
       superseded: () => newer,
       passed: () => false,
       setStatus: (state) => states.push(state),
