@@ -11,7 +11,7 @@ import {
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
 import {
-  messageImageLocalPath,
+  messageImageFile,
   messageImageRecord,
   type MessageImageTarget,
   type MessageImageAction,
@@ -19,14 +19,19 @@ import {
 import { formatImageSize } from '../../features/markdown/markdown-image-budget'
 import { useToastStore } from './Toast'
 
+const outsideWorkspace =
+  '图片不在当前工作空间内，Studio 不能读取；请让 Agent 把图片保存到工作空间里'
+
 export function MessageImageCard({
   src,
   title,
   workspaceKey,
+  onOpenFilePath,
 }: {
   src: string
   title: string
   workspaceKey?: string | null
+  onOpenFilePath?: (path: string) => void
 }): React.ReactElement {
   const displayTitle = title || '未命名图片'
   const active = useWorkspaceStore((s) => workspaceRefKey(s.activeWorkspaceRef))
@@ -39,9 +44,10 @@ export function MessageImageCard({
   const record = useBrowserDownloadStore((s) => messageImageRecord(target, s.downloads))
   const saved = record && !record.fileMissing
   const url = normalizeHttpUrl(src)
-  const localPath = saved || url ? undefined : messageImageLocalPath(target)
+  const file = saved || url ? undefined : messageImageFile(target)
+  const localPath = file?.kind === 'local' ? file.path : undefined
   const local = useLocalImage(localPath)
-  const openable = Boolean(localPath && !local.error)
+  const openable = file?.kind === 'remote' ? !!onOpenFilePath : !!localPath && !local.error
   const [preview, setPreview] = useState<{ id: string; data: string }>()
   const showMenu = useContextMenuStore((s) => s.show)
   const execute = async (
@@ -68,8 +74,10 @@ export function MessageImageCard({
         .show(error instanceof Error ? error.message : '图片预览失败', 'error')
     }
   }
-  const openLocal = () => {
-    if (!localPath || !openable) return
+  const openImage = () => {
+    if (!openable || !file || file.kind === 'outside') return
+    if (onOpenFilePath) return onOpenFilePath(file.path)
+    if (!localPath) return
     useTabStore.getState().openTab({
       type: 'file-preview',
       title: localPath.split('/').pop() || displayTitle,
@@ -77,17 +85,15 @@ export function MessageImageCard({
       filePath: localPath,
     })
   }
-  const status = record?.fileMissing
-    ? '文件已移动或删除'
-    : saved
-      ? '已保存'
-      : url
-        ? '未保存 · 在线链接'
-        : localPath
-          ? local.error
-            ? local.error
-            : '本地图片'
-          : '未找到已登记的本地图片'
+  function imageStatus() {
+    if (record?.fileMissing) return '文件已移动或删除'
+    if (saved) return '已保存'
+    if (url) return '未保存 · 在线链接'
+    if (file?.kind === 'remote') return openable ? '远程图片' : '当前会话无法打开远程图片'
+    if (file?.kind === 'outside') return outsideWorkspace
+    if (localPath) return local.error ?? '本地图片'
+    return '未找到已登记的本地图片'
+  }
   return (
     <span
       className="message-image-card"
@@ -100,7 +106,7 @@ export function MessageImageCard({
         e.stopPropagation()
         if ((e.target as Element).closest('button') || window.getSelection()?.toString()) return
         e.currentTarget.focus()
-        openLocal()
+        openImage()
       }}
       onContextMenu={(e) => {
         e.preventDefault()
@@ -117,7 +123,7 @@ export function MessageImageCard({
         }
         if (openable && e.key === 'Enter' && e.target === e.currentTarget) {
           e.preventDefault()
-          openLocal()
+          openImage()
           return
         }
         if (
@@ -148,14 +154,14 @@ export function MessageImageCard({
           <span
             className="message-image-status"
             data-state={
-              record?.fileMissing || local.error
+              record?.fileMissing || local.error || file?.kind === 'outside'
                 ? 'missing'
                 : saved || localPath
                   ? 'saved'
                   : 'online'
             }
           >
-            {status}
+            {imageStatus()}
           </span>
           <span className="message-image-location" title={record?.savedPath ?? localPath}>
             {saved ? record.savedPath : url ? new URL(url).hostname : (localPath ?? src)}
@@ -167,7 +173,7 @@ export function MessageImageCard({
       {local.data && <img className="message-image-local" src={local.data} alt={displayTitle} />}
       <span className="message-image-buttons">
         {openable && (
-          <button type="button" onClick={openLocal}>
+          <button type="button" onClick={openImage}>
             在标签页打开
           </button>
         )}
@@ -238,8 +244,7 @@ function useLocalImage(path: string | undefined): { data?: string; error?: strin
 /** Main-process read failures arrive as raw IPC text; say what the person can do about them. */
 export function localImageError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
-  if (/OUTSIDE_WORKSPACE|NOT_AUTHORIZED|EACCES|EPERM/.test(message))
-    return '图片不在当前工作空间内，Studio 不能读取；请让 Agent 把图片保存到工作空间里'
+  if (/OUTSIDE_WORKSPACE|NOT_AUTHORIZED|EACCES|EPERM/.test(message)) return outsideWorkspace
   if (/ENOENT|not found|不存在/i.test(message)) return '图片文件不存在，可能已被移动或删除'
   const detail = message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')
   return '本地图片读取失败：' + detail

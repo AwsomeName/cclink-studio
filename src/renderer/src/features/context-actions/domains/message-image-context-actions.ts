@@ -1,5 +1,7 @@
 import type { BrowserDownloadRecord } from '@shared/ipc/browser'
-import { isImageFileExtension } from '@shared/file-types'
+import { fileFormat } from '@shared/file-types'
+import { decodeFileLinkPath } from '@shared/remote-file-path'
+import { isWorkspaceFile } from '@shared/tab-workspace'
 import {
   useBrowserDownloadStore,
   type BrowserDownloadsById,
@@ -37,15 +39,17 @@ function localSourcePath(src: string, workspaceKey: string | null): string | und
   }
 }
 
-/**
- * The file an Agent's Markdown image points at on this machine: a path relative to the
- * conversation's local workspace, an absolute path or a file:// URL. Only image files qualify,
- * and the main process still decides whether the path may be read.
- */
-export function messageImageLocalPath(target: MessageImageTarget): string | undefined {
-  if (target.workspaceKey?.includes('://')) return
+// Only explicit workbench browsing may use machine-wide file access. A remote
+// image stays a link until the conversation opener checks the owning workspace.
+export function messageImageFile(target: MessageImageTarget) {
   const src = target.src.trim()
-  if (!src || src.startsWith('//') || /[\0\r\n]/.test(src)) return
+  if (!src || /^[\\/]{2}/.test(src) || /[\0\r\n]/.test(src)) return
+  if (target.workspaceKey?.includes('://')) {
+    const path = decodeFileLinkPath(src)
+    if (!path || /^[\\/]{2}/.test(path) || fileFormat(path) !== 'image') return
+    if (/^[a-z][a-z\d+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path)) return
+    return { kind: 'remote', path } as const
+  }
   let path: string | undefined
   try {
     if (/^file:/i.test(src)) path = decodeURI(new URL(src).pathname)
@@ -54,9 +58,15 @@ export function messageImageLocalPath(target: MessageImageTarget): string | unde
   } catch {
     return
   }
-  if (!path) return
-  const extension = /\.[^./]+$/.exec(path)?.[0]
-  return isImageFileExtension(extension) ? path : undefined
+  if (!path || fileFormat(path) !== 'image') return
+  if (target.workspaceKey && !isWorkspaceFile(path, target.workspaceKey))
+    return { kind: 'outside' } as const
+  return { kind: 'local', path } as const
+}
+
+export function messageImageLocalPath(target: MessageImageTarget): string | undefined {
+  const file = messageImageFile(target)
+  return file?.kind === 'local' ? file.path : undefined
 }
 
 export function messageImageRecord(

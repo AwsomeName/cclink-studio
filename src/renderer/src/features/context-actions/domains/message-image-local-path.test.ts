@@ -16,6 +16,10 @@ describe('messageImageLocalPath', () => {
     expect(messageImageLocalPath(target('/tmp/图 1.webp', null))).toBe('/tmp/图 1.webp')
     expect(messageImageLocalPath(target('file:///tmp/a%20b.svg', null))).toBe('/tmp/a b.svg')
   })
+  it('does not read or copy files outside the conversation project', () => {
+    for (const src of ['../other.png', '/Users/me/My Notes2/a.png', 'file:///tmp/a.png'])
+      expect(messageImageLocalPath(target(src))).toBeUndefined()
+  })
   it('rejects web URLs, non-images and relative paths without a local workspace', () => {
     expect(messageImageLocalPath(target('https://e.test/a.png'))).toBeUndefined()
     expect(messageImageLocalPath(target('//e.test/a.png'))).toBeUndefined()

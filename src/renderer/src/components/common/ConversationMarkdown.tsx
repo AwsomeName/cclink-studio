@@ -69,6 +69,8 @@ export function ConversationMarkdown({
     <div className="conversation-markdown">
       {renderTokens(tokens, {
         onOpenFilePath,
+        // A linked image keeps its own target even when prose links are disabled inside the link.
+        onOpenImagePath: onOpenFilePath,
         resolveLocalLink,
         commandContext,
         partLinkEnv: partLinkEnv && partLinkEnv.catalog.totalParts > 0 ? partLinkEnv : undefined,
@@ -103,6 +105,7 @@ function collectTokenText(token: Token): string[] {
 }
 
 interface ConversationMarkdownRenderOptions {
+  onOpenImagePath?: (path: string) => void
   commands?: ReturnType<typeof inlineCommands>
   resolveLocalLink?: (href: string) => (() => void) | undefined
   onOpenFilePath?: (path: string) => void
@@ -383,6 +386,7 @@ function renderLeafToken(
           src={token.attrGet('src') ?? ''}
           title={token.content.trim() || token.attrGet('title')?.trim() || ''}
           workspaceKey={options.workspaceKey}
+          onOpenFilePath={options.onOpenImagePath}
         />
       )
     case 'html_block':
