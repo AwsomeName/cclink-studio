@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentSendResource } from '../../shared/ipc/agent'
 import { AgentBridge } from './agent-bridge'
+import { BrowserTaskRuntime } from '../browser/browser-task-runtime'
 
 describe('AgentBridge browser send plan', () => {
   it('switches the automation page without overriding the renderer active Tab', async () => {
@@ -88,15 +89,7 @@ describe('AgentBridge browser send plan', () => {
         getViewAccountId: () => 'account-a',
       },
       { startTask },
-    ) as ReturnType<typeof createBridge> & {
-      startBrowserTaskIfNeeded: (
-        conversationId: string,
-        message: string,
-        tabId: string,
-        workspaceKey: string,
-        runId: string,
-      ) => { id: string } | null
-    }
+    )
 
     const task = bridge.startBrowserTaskIfNeeded(
       'conversation-a',
@@ -163,9 +156,124 @@ describe('AgentBridge browser send plan', () => {
       type: 'error',
       data: {
         code: 'visible_browser_action_not_verified',
-        message: expect.stringContaining('页面没有被打开或修改'),
+        message: expect.stringContaining('成功记录'),
       },
     })
+  })
+
+  function mountedTurn(message: string, interactive = true, scoped = false) {
+    const runtime = new BrowserTaskRuntime({ isDestroyed: () => true } as never)
+    const bridge = createBridge(
+      scoped ? { kind: 'browser', instanceId: 'page' } : { kind: 'all' },
+      { getViewProfileId: () => null },
+      runtime,
+    )
+    const task = bridge.startBrowserTaskIfNeeded(
+      'agent-default',
+      message,
+      scoped ? null : 'page',
+      null,
+      'run-a',
+      interactive,
+    )!
+    const finish = (result: string) =>
+      bridge.normalizeBrowserTerminalEvent({
+        conversationId: 'agent-default',
+        runId: 'run-a',
+        type: 'complete',
+        data: { result },
+      })
+    const act = (action: string, status = 'succeeded') => {
+      const log = runtime.startActionLog({
+        action,
+        tabId: 'page',
+        taskRunId: task.id,
+        paramsSummary: '',
+      })
+      if (status === 'succeeded') runtime.succeedActionLog(log.id)
+      if (status === 'failed') runtime.failActionLog(log.id, { reason: 'unknown' })
+    }
+    return { runtime, task, finish, act }
+  }
+
+  it.each([
+    '入口在哪里？',
+    '这个页面是什么意思？',
+    '为什么登录失败？',
+    '帮我分析这张截图',
+    '截图里的提交按钮在哪里？',
+    '我应该点击哪个按钮？',
+    '怎么打开控制台？',
+    '帮我解释一下这张截图',
+    'Where is the login button?',
+    '不要操作网页，只告诉我应该怎么填。',
+    '点击这个按钮会发生什么？',
+  ])('accepts a text answer without any page action for %s', (message) => {
+    for (const scoped of [true, false]) {
+      const { finish } = mountedTurn(message, true, scoped)
+      expect(finish('点击数据库名称，再选 Console。').type).toBe('complete')
+    }
+  })
+
+  it.each([
+    '帮我查看当前页面的数据',
+    '请点击登录按钮',
+    '可以帮我点一下吗？',
+    '入口在哪里？顺便帮我打开',
+    '打开页面告诉我入口在哪里',
+    'Can you click it?',
+    '这个页面现在显示什么？',
+    '帮我提交表单',
+    '打开页面告诉我怎么填？',
+    '点击提交按钮可以吗？',
+    '继续',
+    '入口在哪里？' + '背景'.repeat(110) + '点击它',
+  ])('requires a real action for %s', (message) => {
+    expect(mountedTurn(message).finish('在左侧。').type).toBe('error')
+  })
+
+  it('does not exempt automatic tasks, empty replies, claims, or failed attempts', () => {
+    expect(mountedTurn('入口在哪里？', false).finish('左侧').type).toBe('error')
+    const { finish, act } = mountedTurn('入口在哪里？')
+    for (const text of ['', '   ', '已为你打开了控制台', '我点击了按钮', 'I clicked the button.']) {
+      expect(finish(text).type).toBe('error')
+    }
+    act('screenshot')
+    expect(finish('已为你打开控制台').type).toBe('error')
+    act('extract', 'failed')
+    expect(finish('左侧').type).toBe('error')
+  })
+
+  it('keeps request evidence on the exact task, including instructions added mid-turn', () => {
+    const { runtime, task, finish, act } = mountedTurn('入口在哪里？')
+    runtime.supplementRequirement(task.id, '帮我点击它')
+    runtime.supplementRequirement(task.id, '这是什么？')
+    act('screenshot')
+    expect(finish('已点击').type).toBe('error')
+    act('click', 'failed')
+    act('extract')
+    expect(finish('已点击').type).toBe('error')
+    act('mouseClick')
+    expect(finish('已点击').type).toBe('complete')
+  })
+
+  it('requires live evidence for inspection, and input plus a post-submit read for a form', () => {
+    const read = mountedTurn('帮我查看当前页面的数据')
+    read.act('listTabs')
+    expect(read.finish('已查看').type).toBe('error')
+    read.act('extract')
+    expect(read.finish('页面显示 3 条').type).toBe('complete')
+    const form = mountedTurn('填写表单并提交')
+    form.act('screenshot')
+    form.act('click')
+    form.act('fill')
+    form.act('extract')
+    expect(form.finish('已提交').type).toBe('error')
+    form.act('click')
+    form.act('title')
+    expect(form.finish('已提交').type).toBe('error')
+    form.act('extract')
+    expect(form.finish('已提交').type).toBe('complete')
   })
 
   it('keeps browser completion only after a visible Studio action succeeds', () => {
@@ -438,7 +546,7 @@ describe('AgentBridge browser send plan', () => {
 function createBridge(
   scope: { kind: 'all' } | { kind: 'browser'; instanceId: string },
   browserManager: Record<string, unknown>,
-  browserTaskRuntime?: Record<string, unknown>,
+  browserTaskRuntime?: Record<string, unknown> | BrowserTaskRuntime,
   onCorrelatedBrowserTaskEnded?: (input: Record<string, unknown>) => void,
 ): {
   resolveSendPlan: (
@@ -450,6 +558,14 @@ function createBridge(
     workspaceKey: string | null
   }
   finishActiveBrowserTask: (conversationId: string) => void
+  startBrowserTaskIfNeeded: (
+    conversationId: string,
+    message: string,
+    tabId: string | null,
+    workspaceKey: string | null,
+    runId: string,
+    interactive?: boolean,
+  ) => { id: string } | null
   failActiveBrowserTask: (
     conversationId: string,
     error: unknown,

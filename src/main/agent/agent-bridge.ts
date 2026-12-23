@@ -46,6 +46,7 @@ import type { BrowserTaskRun } from '../browser/browser-task-types'
 import { DEFAULT_SETTINGS, type AppSettings } from '../settings/types'
 import type { AgentScope } from './scope'
 import { browserTaskGoal } from '../browser/browser-task-goal'
+import { browserEvidenceSatisfied, browserRequirement } from '../browser/browser-task-completion'
 import { buildAgentMessageWithContext, type AgentSendMessageContext } from './message-context'
 import { buildAgentResourceContext } from './resource-context'
 import { isOwnerConversationId } from '../../shared/owner/profile'
@@ -478,9 +479,8 @@ export class AgentBridge {
     const workspaceKey = context?.workspaceRef ? workspaceRefKey(context.workspaceRef) : null
     const previous = this.runtimeStateStore.getSession(conversationId)
     const continuingBoard = this.runtimeStateStore.hasBoardDesign(conversationId, workspaceKey)
-    const ordinaryLocalTools =
+    const interactiveChat =
       context?.interactiveLocalMessage &&
-      context.workspaceRef?.kind === 'local' &&
       ordinaryAgentChat(conversationId) &&
       !context.automaticRuntime &&
       !context.ownerSession &&
@@ -489,6 +489,7 @@ export class AgentBridge {
       !context.disableBuiltinTools &&
       !context.articlePublishingPolicy &&
       !context.imageResearchPolicy
+    const ordinaryLocalTools = interactiveChat && context?.workspaceRef?.kind === 'local'
     const boardDesign = !!(
       ordinaryLocalTools &&
       (continuingBoard ||
@@ -622,6 +623,7 @@ export class AgentBridge {
         sendPlan.browserTabId,
         sendPlan.workspaceKey,
         runId,
+        !!interactiveChat && !workTask && !ownerSession,
       )
       const syncAddress =
         context?.interactiveLocalMessage &&
@@ -1163,8 +1165,12 @@ export class AgentBridge {
     const backend = this.runtime.getBackend(conversationId)
     if (!backend.supplement) return { status: 'rejected', error: '当前 Runtime 不支持补充当前任务' }
     const result = await backend.supplement(input)
-    if (result.status === 'received')
+    if (result.status === 'received') {
       this.permissionManager.reviews?.remember(conversationId, input.content)
+      const runtime = this.deps.browserTaskRuntime
+      const task = runtime?.getTaskForAgentRun(conversationId, input.runId, run.workspaceKey)
+      if (task) runtime?.supplementRequirement(task.id, input.content)
+    }
     return result
   }
 
@@ -1932,13 +1938,13 @@ export class AgentBridge {
     event: AgentRuntimeEvent,
     tracked: AgentRuntimeRunRecord,
   ): Promise<void> {
+    // 取消流程独占 cancelled 终态，等待后端退出和在途工具排空。
+    if (tracked.status === 'cancelling') return
+    const terminalEvent = this.normalizeBrowserTerminalEvent(event)
+    let terminal: AgentRuntimeRunRecord | null = null
     try {
-      // 取消流程独占 cancelled 终态：Runtime 的尾部 complete/error 不能绕过
-      // backend.abort() 对 Query 退出和在途 Studio 工具排空的等待。
-      if (tracked.status === 'cancelling') return
-      const terminalEvent = this.normalizeBrowserTerminalEvent(event)
       const failed = terminalEvent.type === 'error' || this.isErrorResult(terminalEvent.data)
-      const terminal = await this.runtimeStateStore.finishRun(
+      terminal = await this.runtimeStateStore.finishRun(
         terminalEvent.conversationId,
         terminalEvent.runId!,
         failed ? 'failed' : 'succeeded',
@@ -1949,15 +1955,15 @@ export class AgentBridge {
             }
           : undefined,
       )
-      this.deliverRuntimeEvent(terminalEvent)
-      if (terminal) this.forwardRunStatus(terminal)
     } catch (error) {
       console.error(
         `[AgentBridge] 写入 run 终态失败 conversation=${event.conversationId} run=${event.runId}:`,
         this.extractErrorMessage(error),
       )
-      this.deliverRuntimeEvent(event)
     }
+    // 写盘失败也只能投递核验后的结果，不能把已拒绝的完成事件重新判为成功。
+    this.deliverRuntimeEvent(terminalEvent)
+    if (terminal) this.forwardRunStatus(terminal)
   }
 
   private deliverRuntimeEvent(event: AgentRuntimeEvent): void {
@@ -2000,14 +2006,14 @@ export class AgentBridge {
             : task.errorMessage || '浏览器操作失败，请检查网页后重试。',
       )
     }
-    if (task.status === 'paused' && task.takeoverReason) {
+    if (task.status === 'paused') {
       return this.browserCompletionError(
         event,
         'browser_task_waiting_human',
-        `浏览器任务已暂停，等待用户处理：${task.takeoverReason}`,
+        `浏览器任务已暂停，等待用户处理：${task.takeoverReason || '请检查当前页面'}`,
       )
     }
-    if (task.reobservationRequired) {
+    if (task.reobservationRequired || task.actionResultUnknown) {
       return this.browserCompletionError(
         event,
         'browser_reobservation_required',
@@ -2015,13 +2021,13 @@ export class AgentBridge {
       )
     }
     const actionLogs = this.deps.browserTaskRuntime.listActionLogs(taskId)
-    if (actionLogs.some((log) => log.status === 'succeeded')) return event
+    const requirement = this.deps.browserTaskRuntime.getRequirement?.(taskId)
+    if (browserEvidenceSatisfied(requirement, actionLogs, event.data)) return event
 
     return this.browserCompletionError(
       event,
       'visible_browser_action_not_verified',
-      'Agent 没有在绑定的可见浏览器 Tab 完成任何可验证操作，本轮已判定失败。' +
-        '页面没有被打开或修改，请根据浏览器工具的失败信息处理。',
+      '缺少所请求的网页操作或结果的成功记录，请核对当前页面和浏览器工具记录。',
     )
   }
 
@@ -2072,6 +2078,7 @@ export class AgentBridge {
     browserTabId: string | null = null,
     workspaceKey: string | null = null,
     agentRunId: string | null = null,
+    interactiveChat = false,
   ): BrowserTaskRun | null {
     const scope = this.runtime.getScope(conversationId)
     const tabId = browserTabId ?? (scope.kind === 'browser' ? scope.instanceId : null)
@@ -2089,6 +2096,7 @@ export class AgentBridge {
     const task = runtime.startTask({
       tabId,
       goal,
+      ...(interactiveChat && { requirement: browserRequirement(message) }),
       correlation: {
         workspaceKey,
         conversationId,

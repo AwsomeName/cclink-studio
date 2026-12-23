@@ -2,6 +2,7 @@ import { workspaceDirectoryIdentity } from '../workspace/workspace-output'
 import type { BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { browserIpcEvents } from '../../shared/ipc/browser'
+import { browserRequirement, type BrowserRequirement } from './browser-task-completion'
 import type {
   BrowserActionLog,
   BrowserActionLogChangedPayload,
@@ -63,6 +64,7 @@ export class BrowserTaskRuntime {
   // One revocable grant per running task. Owning a page connection never grants an account lease.
   private readonly automationGrants = new Map<string, AutomationGrant>()
   private readonly tasks = new Map<string, BrowserTaskRun>()
+  private readonly requirements = new WeakMap<BrowserTaskRun, BrowserRequirement>()
   // Keep physical identity in main only. Download events can arrive after a
   // directory was replaced, including on a derived tab or a detached window.
   private readonly outputOrigins = new WeakMap<BrowserTaskRun, string>()
@@ -167,6 +169,9 @@ export class BrowserTaskRuntime {
       startedAt: Date.now(),
       downloadIds: [],
     }
+    const requirement = source ? this.requirements.get(source) : options.requirement
+    if (requirement)
+      this.requirements.set(task, source && requirement === 'answer' ? 'action' : requirement)
     if (origin) this.outputOrigins.set(task, origin)
     this.tasks.set(task.id, task)
     this.activeTaskByTab.set(task.tabId, task.id)
@@ -393,6 +398,24 @@ export class BrowserTaskRuntime {
   getTask(taskRunId: string): BrowserTaskRun | null {
     const task = this.tasks.get(taskRunId)
     return task ? cloneTask(task) : null
+  }
+
+  getRequirement(taskId: string): BrowserRequirement | undefined {
+    const task = this.tasks.get(taskId)
+    return task && !task.correlation?.affairId ? this.requirements.get(task) : undefined
+  }
+
+  supplementRequirement(taskId: string, message: string): void {
+    const task = this.tasks.get(taskId)
+    const current = this.getRequirement(taskId)
+    if (!task || !current || FINAL_STATUSES.has(task.status)) return
+    const next = browserRequirement(message)
+    if (next === 'answer') return
+    if (Array.isArray(current) && Array.isArray(next)) {
+      this.requirements.set(task, [...new Set([...current, ...next])])
+    } else if (current === 'answer' || Array.isArray(next)) {
+      this.requirements.set(task, next)
+    }
   }
 
   getTaskOutputOrigin(taskId: string, root: string | null): string | null {

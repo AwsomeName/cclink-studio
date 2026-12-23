@@ -19,6 +19,8 @@ export type {
 export interface StartBrowserTaskOptions {
   tabId: string
   goal: string
+  /** Main-only, derived before the display goal is truncated. */
+  requirement?: import('./browser-task-completion').BrowserRequirement
   /** Main-only handoff from the pinned source page to its derived tab. */
   sourceTaskId?: string
   /** Target account and profile were resolved independently for another site. */
