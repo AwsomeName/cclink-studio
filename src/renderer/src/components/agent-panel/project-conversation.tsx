@@ -157,8 +157,10 @@ export function composerPresentation(
             ? '加入队列'
             : '发送'
   const shortcut = running && followUp?.steerSupported && steerKey
+  // A transient receipt must not add a row below the composer and move it up.
   const placeholder =
     input.unavailable ||
+    (input.directSending && !reply && '正在发送当前消息…') ||
     (reply
       ? '直接输入你的回复，Enter 发送，无需逐项选择'
       : reading
@@ -186,14 +188,12 @@ export function composerPresentation(
         ? images?.items.length
           ? '当前问题只接收文字回复，请先处理图片附件。'
           : '可直接用文字回复当前提问，无需逐项选择；这条回复不会进入待发送队列。'
-        : input.directSending
-          ? '正在发送当前消息…'
-          : shortcut && followUp?.restart
-            ? shortcut +
-              (followUp.restart === 'required'
-                ? ' 停止本轮后继续，原队列暂停'
-                : ' 改变方向，部分远端 AI 会停止本轮后继续并暂停队列')
-            : undefined
+        : shortcut && followUp?.restart
+          ? shortcut +
+            (followUp.restart === 'required'
+              ? ' 停止本轮后继续，原队列暂停'
+              : ' 改变方向，部分远端 AI 会停止本轮后继续并暂停队列')
+          : undefined
   return {
     submitting,
     canSubmit,

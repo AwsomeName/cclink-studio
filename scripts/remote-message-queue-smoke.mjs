@@ -98,11 +98,15 @@ try {
   const panel = page.locator('[data-agent-panel-runtime="remote"]').first()
   const input = panel.locator('textarea')
   const queue = panel.getByRole('region', { name: '待发送消息' })
+  const inputTop = () => input.evaluate((node) => node.getBoundingClientRect().top)
   const sendDirect = async (text, screenshotName) => {
     if (!real) await queueFixture('holdNextSend')
     await input.fill(text)
-    await panel.locator('[data-agent-action="send"]:enabled').waitFor()
-    await input.press('Enter')
+    const send = panel.locator('[data-agent-action="send"]:enabled')
+    await send.waitFor()
+    const before = await inputTop()
+    if ((await panel.getAttribute('data-agent-panel-variant')) === 'center') await send.click()
+    else await input.press('Enter')
     if (!real) {
       await panel.getByRole('button', { name: '发送中…', exact: true }).waitFor()
       assert.equal(
@@ -110,10 +114,8 @@ try {
         0,
         'The current direct submission must never be a waiting item',
       )
-      assert.equal(
-        await panel.locator('.agent-composer-queue-hint').innerText(),
-        '正在发送当前消息…',
-      )
+      assert.equal(await input.getAttribute('placeholder'), '正在发送当前消息…')
+      assert.equal(await inputTop(), before, 'Waiting for a receipt moved the composer')
       assert.equal(await input.inputValue(), '')
       const row = panel.locator('.agent-message.user').filter({ hasText: text })
       await row.waitFor({ state: 'visible' })
@@ -121,6 +123,7 @@ try {
       await page.screenshot({ path: join(runDir, screenshotName) })
       await queueFixture('projectSend')
       await panel.getByRole('button', { name: '加入队列', exact: true }).waitFor()
+      assert.equal(await inputTop(), before, 'Receiving a receipt moved the composer')
       assert.equal(await row.count(), 1)
       assert.doesNotMatch(await row.innerText(), /发送中/)
       await queueFixture('acceptSend')
