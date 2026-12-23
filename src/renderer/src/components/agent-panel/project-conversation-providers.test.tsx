@@ -183,7 +183,7 @@ const secondImage = { ...firstImage, id: 'second', name: 'two.png' }
 const clickSend = () =>
   act(async () => host.querySelector<HTMLButtonElement>('[data-agent-action="send"]')!.click())
 
-it.each(['edit', 'refresh rejection', 'send rejection'])(
+it.each(['edit', 'refresh rejection', 'send rejection', 'edit then reject'])(
   'settles only submitted CodexHost attachments on %s',
   async (scenario) => {
     let finish!: () => void
@@ -193,7 +193,7 @@ it.each(['edit', 'refresh rejection', 'send rejection'])(
         () =>
           new Promise((resolve) => {
             finish = () =>
-              scenario === 'send rejection'
+              scenario === 'send rejection' || scenario === 'edit then reject'
                 ? resolve({ success: false, error: { message: 'send rejected' } })
                 : resolve(ok(null))
           }),
@@ -208,7 +208,9 @@ it.each(['edit', 'refresh rejection', 'send rejection'])(
     })
     await clickSend()
     expect(sendMessage).toHaveBeenCalledTimes(1)
-    if (scenario === 'edit') {
+    expect(store().drafts.s).toBeUndefined()
+    expect(host.querySelector('.agent-messages')?.textContent).toContain('发送中 · 🖼 1 张图片')
+    if (scenario === 'edit' || scenario === 'edit then reject') {
       const importer = vi
         .spyOn(attachments, 'importAgentImageFiles')
         .mockResolvedValueOnce({ attachments: [secondImage], errors: [] })
@@ -222,7 +224,13 @@ it.each(['edit', 'refresh rejection', 'send rejection'])(
       vi.spyOn(api, 'readSession').mockRejectedValueOnce(new Error('read failed'))
     }
     await act(async () => finish())
-    if (scenario === 'edit') {
+    if (scenario === 'edit then reject') {
+      expect(store().drafts.s).toEqual({ text: 'next', images: [secondImage] })
+      expect(store().outboxes.s.items[0].pendingImages).toEqual([firstImage])
+      expect(store().outboxes.s.pauseReason).toBeTruthy()
+      expect(host.querySelector('.agent-messages')?.textContent).not.toContain('发送中')
+      expect(sendMessage).toHaveBeenCalledTimes(1)
+    } else if (scenario === 'edit') {
       expect(store().drafts.s).toEqual({ text: 'next', images: [secondImage] })
       await clickSend()
       expect(sendMessage).toHaveBeenLastCalledWith({
@@ -285,6 +293,8 @@ it.each([false, true])(
     try {
       await show(workspace)
       await clickSend()
+      expect(host.querySelector('textarea')!.value).toBe('')
+      expect(host.querySelector('.agent-messages')?.textContent).toContain('发送中 · first')
       await pasteImage()
       if (submitEarly) {
         await act(async () => {
@@ -696,8 +706,13 @@ it('keeps a pending CodexHost send locked across project remounts', async () => 
   const send = () => host.querySelector<HTMLButtonElement>('[data-agent-action="send"]')!
   await act(async () => store().updateDraft(draftKey, (d) => ({ ...d, text: 'once' })))
   await act(async () => send().click())
+  const timeline = () => host.querySelector('.agent-messages')?.textContent
+  expect(host.querySelector('textarea')!.value).toBe('')
+  expect(timeline()).toContain('发送中 · once')
   await show({ ...ref, endpointId: 'other-machine' })
+  expect(timeline()).not.toContain('发送中 · once')
   await show(ref)
+  expect(timeline()).toContain('发送中 · once')
   const disabled = send().disabled
   await act(async () => send().click())
   await act(async () => finish())
@@ -706,6 +721,32 @@ it('keeps a pending CodexHost send locked across project remounts', async () => 
   expect(store().drafts[draftKey]).toBeUndefined()
   await act(async () => store().updateDraft(draftKey, (d) => ({ ...d, text: 'next' })))
   expect(send().disabled).toBe(false)
+})
+
+it('keeps both drafts when creation fails after the user starts typing again', async () => {
+  let fail!: () => void
+  createSession.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        fail = () => resolve({ success: false, error: { message: 'failed' } } as never)
+      }),
+  )
+  await show(ref)
+  const store = useCodexHostSessionStore.getState
+  const draftKey = 'new:' + key
+  const type = (text: string) =>
+    act(async () => store().updateDraft(draftKey, () => ({ text, images: [] })))
+  await type('first')
+  await clickSend()
+  await type('second')
+  await act(async () => fail())
+  expect(host.querySelector('textarea')!.value).toBe('second')
+  expect(store().held[draftKey].submitted?.text).toBe('first')
+  await type('')
+  const restore = [...host.querySelectorAll('button')].find((b) => b.textContent === '取回原稿')
+  await act(async () => restore!.click())
+  expect(host.querySelector('textarea')!.value).toBe('first')
+  expect(createSession).toHaveBeenCalledTimes(1)
 })
 
 it('does not ask for elevated execution or retry an old send after switching sessions', async () => {

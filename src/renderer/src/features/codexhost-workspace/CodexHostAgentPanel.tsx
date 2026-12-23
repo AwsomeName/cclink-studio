@@ -1,3 +1,4 @@
+import { remoteSubmission } from '../../components/agent-panel/remote-submission'
 import { ChatConsentDialog } from './ChatConsentDialog'
 import { refreshRemoteTree } from '../cclink-remote/remote-file-navigation'
 import { shouldEnqueue } from '../agent-conversations/conversation-queue'
@@ -210,6 +211,7 @@ function CodexHostController({
   )
 
   const pendingAction = useCodexHostSessionStore((state) => state.pendingActions[draftKey])
+  const localSends = useCodexHostSessionStore((state) => state.localSends[draftKey])
   const busy = Boolean(pendingAction)
   const [error, setError] = useState<string | { questionKey: string; message: string } | null>(null)
   const questionError = typeof error === 'string' ? null : error
@@ -275,16 +277,6 @@ function CodexHostController({
       return
     const message = draft.trim()
     const attached = images
-    // A receipt owns only the submitted attachments. The composer stays editable in flight.
-    const clearDraft = () =>
-      updateDraft(draftKey, (current) => {
-        if (current === sourceDraft) return EMPTY_DRAFT
-        const submitted = new Set(attached.map((image) => image.id))
-        return {
-          text: current.text === draft ? '' : current.text,
-          images: current.images.filter((image) => !submitted.has(image.id)),
-        }
-      })
     if ((!message && attached.length === 0) || !canSend) return
     if (imageImportBlockReason(imageScope) || (attached.length && imagesUnavailable)) return
     if (!fullAccess && !chatConfirmed && !entry?.data?.chatEnabled) {
@@ -295,7 +287,7 @@ function CodexHostController({
       try {
         enqueueCodexHostMessage(sessionId, message, attached, view)
         setError(null)
-        clearDraft()
+        updateDraft(draftKey, () => EMPTY_DRAFT)
       } catch (error) {
         setError(error instanceof Error ? error.message : String(error))
       }
@@ -304,6 +296,7 @@ function CodexHostController({
     const withImages = attached.length > 0 ? { images: attached } : {}
     const finish = store.beginAction(draftKey)
     if (!finish) return
+    const submission = store.submitDraft(draftKey, sourceDraft)
     setError(null)
     try {
       const api = window.cclinkStudio.codexHostWorkspace
@@ -319,7 +312,7 @@ function CodexHostController({
         const latest = useCodexHostSessionStore.getState()
         if (
           !isCurrent() ||
-          latest.drafts[draftKey] !== sourceDraft ||
+          latest.drafts[draftKey] !== undefined ||
           imageImportBlockReason(imageScope)
         )
           return
@@ -330,48 +323,40 @@ function CodexHostController({
           throw new Error('对话授权尚未确认，草稿已保留')
       }
       if (sessionId) {
-        const cancel = useCodexHostSessionStore.getState().trackLocalSend(sessionId, message)
-        try {
-          const canConfirm = () => {
-            const latest = useCodexHostSessionStore.getState()
-            return (
-              isCurrent() &&
-              !imageImportBlockReason(imageScope) &&
-              latest.drafts[draftKey] === sourceDraft &&
-              latest.links[workspaceRef.endpointId] === 'online' &&
-              Boolean(latest.workspaces[workspaceRefKey(workspaceRef)!]?.data?.chatEnabled) &&
-              latest.views[sessionId]?.epoch === view?.epoch &&
-              !latest.views[sessionId]?.removed &&
-              !latest.views[sessionId]?.session.archivedAt
-            )
-          }
-          const result = await sendToCodexHostSession(sessionId, message, attached, canConfirm)
-          if (!result.success && result.error.code === 'BUSY') {
-            // Another client started a turn meanwhile: send after it, not into it.
-            cancel()
-            await store.loadSession(sessionId, true)
-            if (!isCurrent()) return
-            const latest = useCodexHostSessionStore.getState().views[sessionId]
-            enqueueCodexHostMessage(sessionId, message, attached, latest)
-            clearDraft()
-            return
-          }
-          if (!result.success && result.error.pendingMessageId) {
-            cancel()
-            store.hold(sessionId, {
-              messageId: result.error.pendingMessageId,
-              submitted: sourceDraft,
-            })
-            clearDraft()
-            await store.loadSession(sessionId, true)
-            return
-          }
-          if (!result.success) throw new Error(result.error.message)
-        } catch (error) {
-          cancel()
-          throw error
+        const canConfirm = () => {
+          const latest = useCodexHostSessionStore.getState()
+          return (
+            isCurrent() &&
+            !imageImportBlockReason(imageScope) &&
+            !latest.drafts[draftKey] &&
+            latest.links[workspaceRef.endpointId] === 'online' &&
+            Boolean(latest.workspaces[workspaceRefKey(workspaceRef)!]?.data?.chatEnabled) &&
+            latest.views[sessionId]?.epoch === view?.epoch &&
+            !latest.views[sessionId]?.removed &&
+            !latest.views[sessionId]?.session.archivedAt
+          )
         }
-        clearDraft()
+        const result = await sendToCodexHostSession(sessionId, message, attached, canConfirm)
+        if (!result.success && result.error.code === 'BUSY') {
+          // Another client started a turn meanwhile: send after it, not into it.
+          await store.loadSession(sessionId, true)
+          if (!isCurrent()) return
+          const latest = useCodexHostSessionStore.getState().views[sessionId]
+          enqueueCodexHostMessage(sessionId, message, attached, latest)
+          submission.cancel()
+          return
+        }
+        if (!result.success && result.error.pendingMessageId) {
+          submission.cancel()
+          store.hold(sessionId, {
+            messageId: result.error.pendingMessageId,
+            submitted: sourceDraft,
+          })
+          await store.loadSession(sessionId, true)
+          return
+        }
+        if (!result.success) throw new Error(result.error.message)
+        submission.accept(sessionId)
         await store.readAfterSend(sessionId)
       } else {
         const result = await api.createSession({
@@ -383,37 +368,42 @@ function CodexHostController({
         if (!result.success) {
           const created = result.error.createdSessionId
           if (created) {
-            if (result.error.pendingMessageId)
+            if (result.error.pendingMessageId) {
+              submission.cancel()
               store.hold(created, {
                 messageId: result.error.pendingMessageId,
                 submitted: sourceDraft,
               })
-            else store.updateDraft(created, () => sourceDraft)
-            clearDraft()
-            if (isCurrent()) store.select(workspaceRef, created)
+            } else submission.restore(created)
+            if (
+              isCurrent() &&
+              !useCodexHostSessionStore.getState().drafts[draftKey] &&
+              !imageImportBlockReason(imageScope)
+            )
+              store.select(workspaceRef, created)
             await store.loadWorkspace(workspaceRef, true)
             return
           }
           if (result.error.code === 'THREAD_UNKNOWN') {
             store.hold(draftKey, { messageId: '', submitted: sourceDraft })
-            clearDraft()
+            submission.cancel()
             await store.loadWorkspace(workspaceRef)
             return
           }
           throw new Error(result.error.message)
         }
-        store.trackLocalSend(result.value.id, message)
+        submission.accept(result.value.id)
         const openCreated =
           isCurrent() &&
-          useCodexHostSessionStore.getState().drafts[draftKey] === sourceDraft &&
+          !useCodexHostSessionStore.getState().drafts[draftKey] &&
           !imageImportBlockReason(imageScope)
-        clearDraft()
         if (openCreated) store.select(workspaceRef, result.value.id, true)
         await store.loadWorkspace(workspaceRef, true)
       }
     } catch (sendError) {
       if (isCurrent()) setError(sendError instanceof Error ? sendError.message : String(sendError))
     } finally {
+      submission.restore()
       finish()
     }
   }
@@ -500,6 +490,7 @@ function CodexHostController({
       if (
         !isCurrent() ||
         (retry &&
+          !held.unsent &&
           !window.confirm(
             held.submitted
               ? '原消息可能已送达。再次发送可能导致重复执行，仍要恢复为待发送内容吗？'
@@ -517,9 +508,11 @@ function CodexHostController({
     notices.push({
       id: 'delivery',
       tone: 'warning',
-      title: sessionId
-        ? '送达待核对，后续发送已暂停'
-        : '创建会话未确认，首句未发送。请先核对会话列表。',
+      title: held.unsent
+        ? '首句未发送，请移走当前草稿后取回原稿'
+        : sessionId
+          ? '送达待核对，后续发送已暂停'
+          : '创建会话未确认，首句未发送。请先核对会话列表。',
       detail: [
         held.submitted?.text.slice(0, 300),
         held.submitted?.images.length ? held.submitted.images.length + ' 张图片' : '',
@@ -536,9 +529,11 @@ function CodexHostController({
               ? useCodexHostSessionStore.getState().loadSession(sessionId, true)
               : useCodexHostSessionStore.getState().loadWorkspace(workspaceRef)),
         },
-        ...(sessionId
-          ? [{ id: 'seen', label: '已在远端看到', onInvoke: () => resolve(false) }]
-          : []),
+        ...(held.unsent
+          ? [{ id: 'discard', label: '放弃原稿', onInvoke: () => resolve(false) }]
+          : sessionId
+            ? [{ id: 'seen', label: '已在远端看到', onInvoke: () => resolve(false) }]
+            : []),
         {
           id: 'restore',
           label: held.queueId ? '恢复待发队列' : held.submitted ? '取回原稿' : '确认解除暂停',
@@ -715,6 +710,18 @@ function CodexHostController({
     [turns, sessionId, workspaceRef, syncedIds],
   )
   const timeline = [...projected]
+  for (const entry of localSends ?? [])
+    if (entry.images !== undefined)
+      timeline.push(
+        remoteSubmission(
+          draftKey,
+          workspaceRefKey(workspaceRef),
+          entry.id,
+          entry.text,
+          entry.images,
+          entry.accepted,
+        ),
+      )
   const permissions: AgentPanelPermissionModel[] = []
   for (const interaction of view?.interactions ?? []) {
     const respond = async (actionId: string, answers?: Record<string, string[]>) => {
@@ -805,6 +812,10 @@ function CodexHostController({
       textareaRef: inputRef,
       maxLength: 100000,
       value: draft,
+      directSending:
+        !draft &&
+        !images.length &&
+        localSends?.some((entry) => entry.images !== undefined && !entry.accepted),
       onChange: setDraft,
       followUp: target
         ? {

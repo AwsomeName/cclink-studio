@@ -88,6 +88,10 @@ export function projectRemoteQueueEvent(
     ...queues,
     [key]: {
       ...queue,
+      // The user row can land before the IPC receipt. Keep the dispatch lock until both settle.
+      ...(event.phase === 'started' && event.message?.type === 'user' && queue.awaitingCompletion
+        ? { directSubmission: undefined }
+        : {}),
       awaitingCompletion: active,
       needsReconcile: false,
       pauseReason: editingLastQueuedMessage(queue)

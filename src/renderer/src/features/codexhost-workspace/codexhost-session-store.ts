@@ -21,6 +21,7 @@ import type { TransientImageAttachment } from '@shared/image-attachment'
 import { create } from 'zustand'
 import { clipCodexHostText, hasCodexHostStream } from '@shared/codexhost-session'
 import type {
+  CodexHostItemView,
   CodexHostLinkState,
   CodexHostSessionSummary,
   CodexHostSessionView,
@@ -71,6 +72,7 @@ export interface CodexHostSessionActivity {
 
 interface HeldMessage {
   messageId: string
+  unsent?: boolean
   submitted?: Draft
   queueId?: string
 }
@@ -132,7 +134,16 @@ interface CodexHostSessionState {
   /** Older sessions of that computer, one page at a time. */
   loadMore(ref: RemoteWorkspaceRef): Promise<void>
   select(ref: RemoteWorkspaceRef, sessionId: string | null, afterSend?: boolean): void
+  localSends: Record<string, LocalSend[]>
   trackLocalSend(sessionId: string, text: string): () => void
+  submitDraft(
+    key: string,
+    draft: Draft,
+  ): {
+    accept(sessionId: string): void
+    cancel(): void
+    restore(target?: string): void
+  }
   forgetView(sessionId: string): void
   loadSession(sessionId: string, recent?: boolean): Promise<void>
 }
@@ -151,8 +162,58 @@ function belongsToRef(session: CodexHostSessionView['session'], ref: RemoteWorks
 const readsStarted = new Map<string, number>()
 const readsLanded = new Map<string, number>()
 
-type LocalSend = { text: string; cancel: () => void }
-const localSends = new Map<string, Set<LocalSend>>()
+interface LocalSend {
+  id: string
+  text: string
+  /** Only direct submissions need a timeline row. Never retain image bytes here. */
+  images?: number
+  accepted?: boolean
+  timer?: ReturnType<typeof setTimeout>
+}
+
+function withLocalSends(sends: Record<string, LocalSend[]>, key: string, entries: LocalSend[]) {
+  return entries.length ? { ...sends, [key]: entries } : omit(sends, key)
+}
+
+function removeLocalSend(key: string, entry: LocalSend) {
+  clearTimeout(entry.timer)
+  useCodexHostSessionStore.setState((state) => {
+    const current = state.localSends[key]
+    if (!current?.includes(entry)) return state
+    return {
+      localSends: withLocalSends(
+        state.localSends,
+        key,
+        current.filter((item) => item !== entry),
+      ),
+    }
+  })
+}
+
+function matchesLocalSend(entry: LocalSend, item: CodexHostItemView) {
+  return (
+    item.kind === 'user' &&
+    item.text === entry.text &&
+    (entry.images === undefined || entry.images === (item.images ?? 0))
+  )
+}
+
+function watchLocalSend(key: string, entry: LocalSend, from?: string) {
+  const cancel = () => removeLocalSend(key, entry)
+  entry.timer = setTimeout(cancel, 60_000)
+  entry.timer.unref?.()
+  useCodexHostSessionStore.setState((state) => {
+    const sends = from
+      ? withLocalSends(
+          state.localSends,
+          from,
+          state.localSends[from].filter((item) => item.id !== entry.id),
+        )
+      : state.localSends
+    return { localSends: { ...sends, [key]: [...(sends[key] ?? []), entry] } }
+  })
+  return cancel
+}
 
 /** Requests Studio itself answered or stopped: their closing is no news to the user. */
 const settledHere = new Set<string>()
@@ -272,10 +333,6 @@ export function settleHere(
   const keys = requests.map((item) => requestKey(sessionId, item.epoch, item.requestId))
   for (const key of keys) settledHere.add(key)
   return () => keys.forEach((key) => settledHere.delete(key))
-}
-
-function clearLocalSends(sessionId: string) {
-  for (const entry of localSends.get(sessionId) ?? []) entry.cancel()
 }
 
 const ACTIVITY_LIMIT = 50
@@ -773,32 +830,73 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       else void get().loadSession(sessionId)
     }
   },
+  localSends: {},
   trackLocalSend(sessionId, text) {
-    const queue = localSends.get(sessionId) ?? new Set<LocalSend>()
+    return watchLocalSend(sessionId, { id: crypto.randomUUID(), text: clipCodexHostText(text) })
+  },
+  submitDraft(key, draft) {
+    const owner = get().pendingActions[key]
     const entry = {
-      text: clipCodexHostText(text),
-      cancel() {
-        clearTimeout(timer)
-        queue.delete(entry)
-        if (!queue.size && localSends.get(sessionId) === queue) localSends.delete(sessionId)
+      id: crypto.randomUUID(),
+      text: clipCodexHostText(draft.text.trim()),
+      images: draft.images.length,
+    }
+    set((state) => ({
+      drafts: omit(state.drafts, key),
+      localSends: { ...state.localSends, [key]: [...(state.localSends[key] ?? []), entry] },
+    }))
+    let settled = false
+    const cancel = () => {
+      settled = true
+      removeLocalSend(key, entry)
+    }
+    return {
+      cancel,
+      accept(sessionId) {
+        // A stream notification may already have replaced this row with the real message.
+        settled = true
+        if (!get().localSends[key]?.includes(entry)) return
+        // A newly created thread can already be open when createSession returns.
+        if (
+          sessionId !== key &&
+          get().views[sessionId]?.turns.some((turn) =>
+            turn.items.some((item) => matchesLocalSend(entry, item)),
+          )
+        )
+          return cancel()
+        watchLocalSend(sessionId, { ...entry, accepted: true }, key)
+      },
+      restore(target = key) {
+        if (settled) return
+        cancel()
+        if (get().pendingActions[key] !== owner) return
+        if (!get().drafts[target]) {
+          get().updateDraft(target, () => draft)
+        } else if (target.startsWith('new:')) {
+          get().hold(target, { messageId: '', submitted: draft, unsent: true })
+        } else {
+          // Keep subsequent typing intact. Recovery must never dispatch automatically.
+          get().updateOutbox(target, (box) => ({
+            ...box,
+            items: [queueMessage(draft.text, draft.images), ...box.items],
+            pauseReason: '发送失败，原消息已保留，请核对后继续',
+          }))
+        }
       },
     }
-    const timer = setTimeout(entry.cancel, 60_000)
-    queue.add(entry)
-    localSends.set(sessionId, queue)
-    return entry.cancel
   },
   forgetView(sessionId) {
     for (const scope of Object.keys(useImageImportJobs.getState().jobs))
       if (scope.startsWith('codexhost:') && scope.endsWith(':' + sessionId))
         cancelImageImport(scope)
-    clearLocalSends(sessionId)
+    for (const entry of get().localSends[sessionId] ?? []) clearTimeout(entry.timer)
     clearTimeout(pending.get(sessionId))
     pending.delete(sessionId)
     const ticket = (readsStarted.get(sessionId) ?? 0) + 1
     readsStarted.set(sessionId, ticket)
     readsLanded.set(sessionId, ticket)
     set((state) => ({
+      localSends: omit(state.localSends, sessionId),
       held: omit(state.held, sessionId),
       awaitingRead: omit(state.awaitingRead, sessionId),
       restoring: omit(state.restoring, sessionId),
@@ -883,14 +981,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         ? {
             ...landActivity(state, activityTicket, result.value),
             awaitingRead: omit(state.awaitingRead, sessionId),
-            syncNotices: {
-              ...state.syncNotices,
-              [sessionId]: syncNotice(
-                state.views[sessionId],
-                result.value,
-                state.syncNotices[sessionId],
-              ),
-            },
+            ...syncNotice(state, result.value),
             views: { ...state.views, [sessionId]: result.value },
             viewErrors: omit(state.viewErrors, sessionId),
           }
@@ -983,25 +1074,38 @@ export async function sendToCodexHostSession(
   return result
 }
 
-function syncNotice(
-  previous: CodexHostSessionView | undefined,
-  next: CodexHostSessionView,
-  old?: SyncNotice,
-) {
+function syncNotice(state: CodexHostSessionState, next: CodexHostSessionView) {
   const sessionId = next.session.id
-  if (next.removed) clearLocalSends(sessionId)
+  const previous = state.views[sessionId]
+  const old = state.syncNotices[sessionId]
   const sameEpoch = Boolean(previous && next.epoch && next.epoch === previous.epoch)
-  const messages = (view?: CodexHostSessionView) =>
-    view?.turns.flatMap((t) => t.items.filter((i) => i.kind === 'user')) ?? []
-  const known = new Set(messages(sameEpoch ? previous : undefined).map((i) => i.id))
+  // Some hosts reuse item IDs across turns. Only a newly observed row can replace a preview.
+  const known = new Map(
+    previous?.turns.map((turn) => [
+      turn.id,
+      new Set(turn.items.filter((item) => item.kind === 'user').map((item) => item.id)),
+    ]),
+  )
+  const messages: string[] = []
   const appended = new Set<string>()
-  for (const item of messages(next)) {
-    if (known.has(item.id)) continue
-    const local = [...(localSends.get(sessionId) ?? [])].find((entry) => entry.text === item.text)
-    if (local) local.cancel()
-    else appended.add(item.id)
+  const remaining = [...(state.localSends[sessionId] ?? [])]
+  if (next.removed) for (const entry of remaining.splice(0)) clearTimeout(entry.timer)
+  for (const turn of next.turns) {
+    const prior = known.get(turn.id)
+    for (const item of turn.items) {
+      if (item.kind !== 'user') continue
+      messages.push(item.id)
+      if (prior?.has(item.id)) continue
+      const index = remaining.findIndex((entry) => matchesLocalSend(entry, item))
+      if (index >= 0) clearTimeout(remaining.splice(index, 1)[0].timer)
+      else appended.add(item.id)
+    }
   }
-  if (!previous || !sameEpoch || next.removed) return { messageIds: [] }
+  const result = (notice: SyncNotice) => ({
+    localSends: withLocalSends(state.localSends, sessionId, remaining),
+    syncNotices: { ...state.syncNotices, [sessionId]: notice },
+  })
+  if (!previous || !sameEpoch || next.removed) return result({ messageIds: [] })
   const marked = new Set(old?.messageIds)
   const closed = previous.interactions.find(
     (i) =>
@@ -1011,13 +1115,11 @@ function syncNotice(
   )
   // It is about the turn it happened in, not about the ones after it.
   const sameTurn = previous.turns.at(-1)?.id === next.turns.at(-1)?.id
-  return {
-    messageIds: messages(next)
-      .map((i) => i.id)
-      .filter((id) => marked.has(id) || appended.has(id)),
+  return result({
+    messageIds: messages.filter((id) => marked.has(id) || appended.has(id)),
     closedApproval:
       closed?.title ?? (sameTurn && !next.interactions.length ? old?.closedApproval : undefined),
-  }
+  })
 }
 
 function withOutbox(outboxes: Record<string, Outbox>, id: string, box: Outbox) {

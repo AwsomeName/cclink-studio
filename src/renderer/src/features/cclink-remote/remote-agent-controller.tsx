@@ -1,3 +1,4 @@
+import { remoteSubmission } from '../../components/agent-panel/remote-submission'
 import { studioToolPermissions } from '../../components/agent-panel/studio-tool-permissions'
 import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
@@ -539,6 +540,17 @@ export function RemoteAgentController({
       },
     ]
   })
+  const submission = queue?.directSubmission
+  if (submission)
+    timeline.push(
+      remoteSubmission(
+        conversationId,
+        remoteWorkspaceKey,
+        submission.id,
+        submission.content,
+        submission.pendingImages.length,
+      ),
+    )
   const pending = useAgentStore((s) => s.pendingConfirmations)
   const terminalPermissions = studioToolPermissions(
     pending.filter(

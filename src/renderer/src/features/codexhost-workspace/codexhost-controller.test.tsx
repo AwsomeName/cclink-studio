@@ -48,6 +48,10 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
   let completed = false
   let running = false
   const ok = (value: unknown) => ({ success: true, value })
+  const userRows = () =>
+    model.timeline.flatMap((item) =>
+      item.kind === 'message' && item.message.role === 'user' ? [item.message] : [],
+    )
   let failProbe: (() => void) | undefined
   let firstProbe = true
   const api = {
@@ -152,12 +156,26 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     await act(async () => model.composer.onSubmit())
     expect(host.querySelector('[role=dialog]')).toBeTruthy()
     expect(api.createSession).not.toHaveBeenCalled()
+    let create!: () => void
+    api.createSession.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          create = () => {
+            created = true
+            resolve(ok(session))
+          }
+        }),
+    )
     await act(async () => host.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
     await act(async () =>
       host.querySelector<HTMLButtonElement>('.chs-dialog-actions button:last-child')!.click(),
     )
     expect(api.setChatEnabled).toHaveBeenCalledWith({ machineId: 'mac', enabled: true })
     expect(api.createSession).toHaveBeenCalledWith({ ref, harness: 'cursor-cli', text: 'hello' })
+    expect(model.composer.value).toBe('')
+    expect(userRows().map((row) => row.rawText)).toEqual(['hello'])
+    await act(async () => create())
+    expect(userRows().map((row) => row.rawText)).toEqual(['hello'])
     expect(toolbar().label).toBe('Cursor CLI')
     expect(model.header.device?.name).toBe('Mac')
     expect(toolbar().selector).toBeUndefined()
@@ -170,6 +188,71 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     await act(async () => useCodexHostSessionStore.setState({ links: { mac: 'online' } }))
     expect(model.header.status.label).toBe('已连接')
     expect(model.composer.value).toBe('continue')
+    // Hold the write and the read independently. A stale read must not erase the row.
+    let accept!: () => void
+    let refresh!: () => void
+    const turn = (id: string) => ({
+      id,
+      state: 'completed',
+      items: [{ kind: 'user', id: 'reused', text: 'hello' }],
+    })
+    const snapshot = (...ids: string[]) =>
+      ok({
+        session,
+        turns: ids.map(turn),
+        interactions: [],
+        epoch: 'epoch',
+      })
+    api.readSession.mockResolvedValueOnce(snapshot('first') as never)
+    await act(async () => useCodexHostSessionStore.getState().loadSession('s'))
+    api.sendMessage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          accept = () => resolve(ok(null))
+        }),
+    )
+    api.readSession.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          refresh = () => resolve(snapshot('first') as never)
+        }),
+    )
+    await act(async () => model.composer.onChange('hello'))
+    await act(async () => model.composer.onSubmit())
+    expect(model.composer.value).toBe('')
+    expect(userRows().map((row) => row.rawText)).toEqual(['hello', 'hello'])
+    expect(userRows()[1].content[0]).toMatchObject({ text: '发送中 · hello' })
+    await act(async () => model.composer.onChange('hello'))
+    await act(async () => model.composer.onSubmit())
+    expect(api.sendMessage).toHaveBeenCalledTimes(1)
+    await act(async () => accept())
+    expect(model.composer.value).toBe('hello')
+    expect(userRows()[1].content[0]).toMatchObject({ text: '已接收，正在同步 · hello' })
+    await act(async () => refresh())
+    expect(userRows()).toHaveLength(2)
+    api.readSession.mockResolvedValueOnce(snapshot('first', 'second') as never)
+    await act(async () => useCodexHostSessionStore.getState().loadSession('s'))
+    expect(userRows()).toHaveLength(2)
+    expect(userRows()[1].content[0]).toMatchObject({ text: 'hello' })
+
+    // A pushed snapshot can win the race with the write receipt.
+    api.sendMessage.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          accept = () => resolve(ok(null))
+        }),
+    )
+    await act(async () => model.composer.onSubmit())
+    api.readSession
+      .mockResolvedValueOnce(snapshot('first', 'second', 'third') as never)
+      .mockResolvedValueOnce(snapshot('first', 'second', 'third') as never)
+    await act(async () => useCodexHostSessionStore.getState().loadSession('s'))
+    expect(userRows()).toHaveLength(3)
+    await act(async () => accept())
+    expect(userRows()).toHaveLength(3)
+    expect(userRows()[2].content[0]).toMatchObject({ text: 'hello' })
+    api.sendMessage.mockClear()
+    await act(async () => model.composer.onChange('continue'))
     // An earlier submission may still be pending in main after the renderer reopens.
     api.sendMessage.mockResolvedValueOnce({
       success: false,

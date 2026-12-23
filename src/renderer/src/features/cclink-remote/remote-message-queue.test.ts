@@ -213,7 +213,16 @@ describe('remote conversation message queue', () => {
     await settle()
     expect(queue().items.map((item) => item.content)).toEqual(['two', 'three'])
     expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
-    event('started')
+    store().handleRealtimeEvent({
+      type: 'conversation',
+      serverId: ref.endpointId,
+      sessionId: 'session-1',
+      phase: 'started',
+      message: { id: 'remote', type: 'user', content: 'one', timestamp: 1 },
+    })
+    expect(queue().directSubmission).toBeUndefined()
+    expect(queue().dispatchId).toBeTruthy()
+    expect(store().messages[key].map((item) => item.id)).toEqual(['remote'])
     event('completed')
     await settle()
     expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
