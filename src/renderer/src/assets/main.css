@@ -15722,6 +15722,7 @@ h6.file-preview-office-heading {
 .component-row-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
   gap: 5px;
 }

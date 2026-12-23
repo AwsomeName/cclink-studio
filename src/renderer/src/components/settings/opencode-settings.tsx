@@ -44,12 +44,18 @@ export function useOpenCode() {
   }, [status, run])
   return { status, run, error, notice }
 }
-export function Controls({ state }: { state: ReturnType<typeof useOpenCode> }) {
+export function Controls({
+  state,
+  componentRow = false,
+}: {
+  state: ReturnType<typeof useOpenCode>
+  componentRow?: boolean
+}) {
   const { status: s, run, error, notice } = state
   const latest = s?.version && s.version === s.available
   return (
     <>
-      <div className="connections-actions">
+      <div className={componentRow ? 'component-row-actions' : 'connections-actions'}>
         {s?.phase ? (
           <>
             <span>
@@ -80,6 +86,15 @@ export function Controls({ state }: { state: ReturnType<typeof useOpenCode> }) {
                   : '一键安装'}
           </button>
         )}
+        {componentRow && (
+          <button
+            type="button"
+            className="connections-inline-link"
+            onClick={() => useAppPageStore.getState().openSettings('connections:opencode')}
+          >
+            配置 API Key ↗
+          </button>
+        )}
       </div>
       {(error || s?.error || notice) && (
         <p
@@ -105,13 +120,7 @@ export function OpenCodeComponentRow() {
       <td>{state.status?.available ?? '—'}</td>
       <td>{state.status?.version ?? '—'}</td>
       <td>
-        <Controls state={state} />
-        <button
-          className="connections-inline-link"
-          onClick={() => useAppPageStore.getState().openSettings('connections:opencode')}
-        >
-          配置 API Key ↗
-        </button>
+        <Controls state={state} componentRow />
       </td>
     </tr>
   )
