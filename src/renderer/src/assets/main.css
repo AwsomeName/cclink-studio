@@ -7465,6 +7465,7 @@ body.is-resizing-panels .main-area > div {
 }
 
 .agent-panel-side {
+  --agent-column-inset: 10px;
   width: 100%;
   min-width: 0;
   max-width: 100%;
@@ -7476,14 +7477,17 @@ body.is-resizing-panels .main-area > div {
   background: var(--bg-agent);
 }
 
-.agent-panel-center .agent-messages {
+.agent-panel > .agent-conversation-main > .agent-messages {
   /* Keep the full pane scrollable without shifting the column when the scrollbar appears. */
   scrollbar-gutter: stable both-edges;
-  padding-block: 22px;
   padding-inline: calc(var(--agent-column-inset) - var(--scrollbar-size));
 }
 
-.agent-panel-center
+.agent-panel-center .agent-messages {
+  padding-block: 22px;
+}
+
+.agent-panel
   > .agent-conversation-main
   > :is(
     .agent-composer-wrap,
@@ -7494,7 +7498,7 @@ body.is-resizing-panels .main-area > div {
   margin-inline: var(--agent-column-inset);
 }
 
-.agent-panel-center
+.agent-panel
   > .agent-conversation-main
   > :is(.agent-cost, .agent-panel-notice-area, .ai-reviews-inline) {
   padding-inline: var(--agent-column-inset);
@@ -7506,6 +7510,11 @@ body.is-resizing-panels .main-area > div {
 
 .agent-panel-center .agent-composer-wrap {
   padding-bottom: 14px;
+}
+
+/* The composer is also the width anchor for both candidate menus. */
+.agent-panel-side > .agent-conversation-main > .agent-composer-wrap {
+  padding-inline: 0;
 }
 
 .agent-panel-center .agent-input-card {
@@ -9324,7 +9333,7 @@ summary.agent-panel-activity-heading {
   border-radius: 0;
 }
 
-.agent-panel-center .agent-message.assistant {
+.agent-panel .agent-message.assistant {
   width: 100%;
   max-width: 100%;
 }
@@ -10350,7 +10359,7 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
 }
 
 .agent-composer-wrap.resized {
-  min-height: 118px;
+  min-height: min-content;
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
@@ -10358,18 +10367,12 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
 }
 
 .agent-composer-wrap.resized .agent-input-card {
-  min-height: 92px;
+  min-height: min-content;
   flex: 1;
 }
 
-/* A wrapped toolbar must keep its actual height even at the smallest drag setting. */
-.agent-panel-center .agent-composer-wrap.resized,
-.agent-panel-center .agent-composer-wrap.resized .agent-input-card {
-  min-height: min-content;
-}
-
-.agent-panel-center .agent-composer-wrap.resized .agent-composer-entry {
-  /* Only the toolbar determines extra height. Long drafts scroll inside the textarea. */
+.agent-panel .agent-composer-wrap.resized .agent-composer-entry {
+  /* Reserve controls and attachments while long drafts scroll inside the textarea. */
   contain: size;
   min-height: 64px;
 }
@@ -10594,10 +10597,14 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
   display: flex;
   align-items: center;
   gap: 5px;
+  flex-wrap: wrap;
 }
 
-.agent-panel-center .agent-composer-tools {
-  flex-wrap: wrap;
+/* Move the send group to a new line before the two selectors lose their labels. */
+.agent-panel-side
+  .agent-composer-menu-wrap:has(> :is(.agent-model-btn, [data-agent-action='permissionMode'])) {
+  flex: 1 1 60px;
+  max-width: max-content;
 }
 
 .agent-panel-center .agent-composer-tools:last-child {
