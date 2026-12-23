@@ -134,7 +134,7 @@ export function createAgentCommands(): Command[] {
     },
     {
       id: 'agent.newConversation',
-      ...macShortcut('global'),
+      ...macShortcut('global', { code: 'KeyN', modifiers: ['primary'] }),
       label: '新建项目会话',
       category: 'Agent',
       action: async () => {

@@ -51,6 +51,7 @@ export function installMacCommandMenu(win: BrowserWindow): (keys: MenuKeys) => v
       {
         label: '文件',
         submenu: [
+          item('agent.newConversation', '新建项目会话'),
           item('workbench.newTab', '新建标签'),
           item('editor.newMarkdown', '新建 Markdown'),
           item('terminal.newTab', '新建终端'),

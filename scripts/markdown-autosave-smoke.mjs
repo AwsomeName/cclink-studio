@@ -31,6 +31,7 @@ await Promise.all(
   [workspace, otherWorkspace, profile, evidence].map((path) => mkdir(path, { recursive: true })),
 )
 await writeFile(join(workspace, 'auto.md'), 'INITIAL_MARKDOWN\n')
+await writeFile(join(workspace, 'spacing.md'), '# Title\n\nAlpha\n\n\n\nBeta\n')
 const imageDoc = 'illustrated.md'
 const imageName = 'diagram.png'
 const pixel = Buffer.from(
@@ -178,6 +179,42 @@ async function restorePermissions() {
 }
 try {
   await launch()
+  await openFile('spacing.md')
+  await editor().locator('h1').click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' edited')
+  const readSpacing = () => readFile(join(workspace, 'spacing.md'), 'utf8')
+  await waitFor(
+    async () => (await readSpacing()) === '# Title edited\n\nAlpha\n\n\n\nBeta\n',
+    'unrelated edit preserves blank lines on disk',
+  )
+  await editor()
+    .getByText('Alpha', { exact: true })
+    .click({ position: { x: 5, y: 8 } })
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End')
+  // Native caret movement and the editor's selection can arrive in different frames.
+  await waitFor(
+    () =>
+      editor().evaluate((element) => {
+        const { $from, empty } = element.editor.state.selection
+        return empty && $from.parent.textContent === 'Alpha' && $from.parentOffset === 5
+      }),
+    'editor caret at end of Alpha',
+  )
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('ControlOrMeta+s')
+  await waitFor(
+    async () => (await readSpacing()) === '# Title edited\n\nAlpha\n\n\n\n\n\nBeta\n',
+    'new empty paragraphs saved',
+  )
+  await page.keyboard.press('ControlOrMeta+w')
+  await page.locator('.tab-title').filter({ hasText: 'spacing.md' }).waitFor({ state: 'detached' })
+  await openFile('spacing.md')
+  await editor().getByText('Beta', { exact: true }).waitFor()
+  assert.equal(await editor().locator(':scope > p').count(), 6)
+  await page.keyboard.press('ControlOrMeta+w')
+  pass('正文修改自动保存保留空行，连续回车后保存重开仍有可编辑的空段落')
   await openFile('auto.md')
   const editorBeforeSave = await editor().boundingBox()
   const saveControlBeforeSave = await page.locator('.toolbar-save-control').boundingBox()
@@ -403,6 +440,10 @@ try {
     JSON.stringify({ results, verifiedAt: new Date().toISOString() }, null, 2),
   )
 } catch (error) {
+  console.error(
+    'Disk spacing.md:',
+    JSON.stringify(await readFile(join(workspace, 'spacing.md'), 'utf8')),
+  )
   console.error('Disk auto.md:', await readFile(join(workspace, 'auto.md'), 'utf8'))
   if (page && !page.isClosed())
     await page.screenshot({ path: join(evidence, 'failure.png') }).catch(() => {})

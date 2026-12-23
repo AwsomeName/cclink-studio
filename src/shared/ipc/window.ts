@@ -59,6 +59,7 @@ export function parseShortcutCaptureInputEvent(value: unknown): ShortcutCaptureI
 
 // Native menu click targets are fixed. The renderer supplies keyboard labels only.
 export const menuCommandIds = [
+  'agent.newConversation',
   'workbench.newTab',
   'editor.newMarkdown',
   'file.openLocal',

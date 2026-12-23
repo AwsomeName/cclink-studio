@@ -1,5 +1,5 @@
 import { useTabStore } from '../../stores/tab-store'
-import { topLevelMarkdownBlocks } from './markdown-codec'
+import { markdownEditorBlocks, normalizeMarkdownSource } from './markdown-codec'
 
 // Only the last departing view can hand its position to the next presentation of the same tab.
 let departing: { key: string; mode: 'source' | 'rich'; line: number } | undefined
@@ -56,7 +56,7 @@ export function richReadingLine(
   content: HTMLElement,
   source: string,
 ): number {
-  const blocks = topLevelMarkdownBlocks(source)
+  const blocks = markdownEditorBlocks(normalizeMarkdownSource(source))
   const top = container.getBoundingClientRect().top
   for (let i = 0; i < content.children.length; i++) {
     const rect = content.children[i].getBoundingClientRect()
@@ -74,7 +74,7 @@ export function revealReadingLine(
   source: string,
   line: number,
 ): void {
-  const blocks = topLevelMarkdownBlocks(source)
+  const blocks = markdownEditorBlocks(normalizeMarkdownSource(source))
   const index = blocks.findIndex((block) => line <= block.endLine)
   const block = blocks[index]
   const element =

@@ -70,7 +70,7 @@ export function createTabCommands(standard = false, terminalFirst = false): Comm
     },
     {
       id: 'editor.newMarkdown',
-      ...macShortcut('global', { code: 'KeyN', modifiers: ['primary'] }),
+      ...macShortcut('global'),
       label: '新建 Markdown 草稿',
       category: 'Tab',
       action: () =>

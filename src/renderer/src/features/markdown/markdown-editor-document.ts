@@ -2,6 +2,7 @@ import type { Editor, JSONContent } from '@tiptap/core'
 import { protectMarkdownLiterals } from './markdown-html-blocks'
 import {
   analyzeEditableMarkdown,
+  markdownEditorBlocks,
   scanMarkdownBlocks,
   type MarkdownDiagnostic,
   prepareMarkdownEditorInput,
@@ -9,6 +10,16 @@ import {
   normalizeMarkdownSource,
 } from './markdown-codec'
 import { maskTableCellBreaks, restoreTableCellBreaks } from './markdown-table-breaks'
+
+function spacerMarker(source: string, reference?: string): string {
+  let marker = 'CCLINKEMPTYPARAGRAPH'
+  while (source.includes(marker) || reference?.includes(marker)) marker += 'X'
+  return marker
+}
+
+function emptyParagraph(node: JSONContent) {
+  return node.type === 'paragraph' && !node.content?.length
+}
 
 /** Serialize literal dollars as text and TeX as TeX, including after an unrelated edit.
  * Tiptap's Markdown writer escapes inline Markdown punctuation but does not escape dollars. */
@@ -22,17 +33,32 @@ export function serializeMarkdownEditorDocument(
   const children = json.content ?? []
   const penultimate = children.at(-2)
   const tail = children.at(-1)
-  // StarterKit appends a cursor paragraph after a final code block or display formula.
+  // StarterKit appends a cursor paragraph after a final non-paragraph block.
   if (
     nativeMath &&
     tail?.type === 'paragraph' &&
     !tail.content?.length &&
-    (penultimate?.type === 'displayMath' || penultimate?.type === 'codeBlock')
+    penultimate &&
+    penultimate.type !== 'paragraph' &&
+    !/\r?\n[ \t]*\r?\n$/.test(reference ?? '')
   ) {
     json = { ...json, content: children.slice(0, -1) }
   }
+  // Tiptap otherwise writes consecutive empty paragraphs as &nbsp;. Keep their
+  // positions through table padding cleanup, then give each one a single line.
+  let marker: string | undefined
+  if (editor.markdown && json.content?.some(emptyParagraph)) {
+    marker = spacerMarker(JSON.stringify(json), reference)
+    json = {
+      ...json,
+      content: json.content.map((node) =>
+        emptyParagraph(node) ? { ...node, content: [{ type: 'text', text: marker }] } : node,
+      ),
+    }
+  }
   function normalize(source: string): string {
-    const result = normalizeMarkdownEditorOutput(source, reference, nativeMath)
+    let result = normalizeMarkdownEditorOutput(source, reference, nativeMath)
+    if (marker) result = result.replaceAll(marker + '\n', '').replaceAll(marker, '')
     if (reference?.includes('\r')) {
       if (normalizeMarkdownSource(reference) === result) return reference
       if (!reference.replaceAll('\r\n', '').match(/[\r\n]/)) return result.replaceAll('\n', '\r\n')
@@ -134,13 +160,39 @@ export function parseMarkdownEditorDocument(editor: Editor, source: string): JSO
 
   const literal = editor.schema.nodes.markdownLiteralBlock ? protectMarkdownLiterals(source) : null
   const cellBreaks = maskTableCellBreaks(literal?.source ?? source)
+  const input = prepareMarkdownEditorInput(
+    cellBreaks.source,
+    Boolean(editor.schema.nodes.inlineMath),
+  )
+  if (/^\n+$/.test(input)) {
+    return { type: 'doc', content: input.split('\n').map(() => ({ type: 'paragraph' })) }
+  }
+  let text = input
+  let marker: string | undefined
+  // Tiptap consumes different amounts of whitespace after headings, tables
+  // and paragraphs. Mark only the extra top-level lines before parsing.
+  if (/^[ \t]*\n|\n[ \t]*\n(?:[ \t]*\n|$)/.test(input)) {
+    marker = spacerMarker(input)
+    const lines = input.split('\n')
+    let trailing = true
+    for (const block of markdownEditorBlocks(input).reverse()) {
+      if (!block.spacer) trailing = false
+      else lines[block.startLine - 1] = trailing ? '\n' + marker : marker + '\n'
+    }
+    text = lines.join('\n')
+  }
   const parsed = restoreTableCellBreaks(
-    editor.markdown.parse(
-      prepareMarkdownEditorInput(cellBreaks.source, Boolean(editor.schema.nodes.inlineMath)),
-    ),
+    editor.markdown.parse(text),
     cellBreaks.breaks,
     Boolean(editor.schema.nodes.cellBreak),
   )
+  if (marker && parsed.content) {
+    parsed.content = parsed.content.map((node) =>
+      node.type === 'paragraph' && node.content?.length === 1 && node.content[0].text === marker
+        ? { type: 'paragraph' }
+        : node,
+    )
+  }
   if (literal?.blocks.length && parsed.content) {
     parsed.content = parsed.content.map((node) => {
       if (node.type !== 'codeBlock' || node.attrs?.language !== literal.language) return node

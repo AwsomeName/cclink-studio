@@ -50,6 +50,20 @@ function registry(standard = true) {
   ].filter((c) => c.shortcutPolicy)
 }
 afterEach(() => vi.unstubAllGlobals())
+it.each([true, false])('uses Cmd+N for project chat unless remapped (standard=%s)', (standard) => {
+  const commands = registry(standard)
+  const chord = { code: 'KeyN', modifiers: ['primary' as const] }
+  const owners = (saved: { commandId: string; bindings: (typeof chord)[] }[]) =>
+    resolveEffectiveKeybindings(commands, resolveOverrides(commands, saved))
+      .filter((binding) => keyChordId(binding.chord) === 'primary:KeyN')
+      .map((binding) => binding.commandId)
+  expect(owners([])).toEqual(['agent.newConversation'])
+  expect(owners([{ commandId: 'editor.newMarkdown', bindings: [chord] }])).toEqual([
+    'editor.newMarkdown',
+  ])
+  expect(owners([{ commandId: 'agent.newConversation', bindings: [] }])).toEqual([])
+})
+
 it('keeps all standard Mac shortcuts reachable with only disjoint defaults', () => {
   const commands = registry()
   const bindings = resolveEffectiveKeybindings(commands, [])

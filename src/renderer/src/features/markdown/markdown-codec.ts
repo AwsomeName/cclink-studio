@@ -1072,6 +1072,44 @@ export function topLevelMarkdownBlocks(
   return blocks
 }
 
+/** One blank line separates Markdown blocks. Each additional line is an editable
+ * paragraph. Only consider gaps between blocks, never the contents of a list or fence. */
+export function markdownEditorBlocks(source: string) {
+  const lines = source.split('\n')
+  let structure = source
+  if (source.includes('$$')) {
+    // markdown-it doesn't know the editor's display formulas. Hide their contents
+    // while retaining line numbers, including blank lines inside a formula.
+    const masked = maskInlineCode(maskFencedBlocks(source, scanMarkdownBlocks(source)))
+    const parts: string[] = []
+    let cursor = 0
+    for (const { start, end, display } of scanMathExpressions(masked)) {
+      if (!display) continue
+      parts.push(
+        source.slice(cursor, start),
+        source.slice(start, end).split('\n').fill('X').join('\n'),
+      )
+      cursor = end
+    }
+    structure = parts.join('') + source.slice(cursor)
+  }
+  const result: Array<{ startLine: number; endLine: number; spacer?: boolean }> = []
+  let previous = 0
+  function addSpacers(end: number) {
+    for (let i = previous; i < end; i++) {
+      if (/^[ \t]*$/.test(lines[i])) result.push({ startLine: i + 1, endLine: i + 1, spacer: true })
+    }
+  }
+  for (const block of topLevelMarkdownBlocks(structure)) {
+    if (previous) previous++ // standard block separator
+    addSpacers(block.startLine - 1)
+    result.push(block)
+    previous = block.endLine
+  }
+  addSpacers(lines.length - 1) // the final newline terminates the last line
+  return result
+}
+
 const blockRenderCache = new Map<string, string>()
 const BLOCK_RENDER_CACHE_LIMIT = 4000
 
@@ -1183,9 +1221,9 @@ export function restoreUntouchedMarkdownBlocks(
 const FENCE_PATTERN = /^\s{0,3}(`{3,}|~{3,})/
 
 /**
- * The Tiptap serializer pads blocks such as tables with an extra blank line on each side. Markdown
- * treats any run of blank lines as one break and the editor cannot keep extra ones anyway, so
- * outside fenced code a run collapses to a single blank line.
+ * The Tiptap serializer pads blocks such as tables with an extra blank line on each side.
+ * User-authored empty paragraphs are masked by serializeMarkdownEditorDocument before
+ * this pass, so only the writer's padding should remain here.
  */
 export function collapseSerializerBlankLines(markdown: string): string {
   const out: string[] = []

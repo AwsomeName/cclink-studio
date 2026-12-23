@@ -290,7 +290,7 @@ try {
   await writeFile(join(workspace, 'original.md'), originalMarkdown)
   await writeFile(
     join(profile, 'settings.json'),
-    JSON.stringify({ componentSetupPageSeenVersion: 2 }),
+    JSON.stringify({ componentSetupPageSeenVersion: 2, browserAutomationMode: 'legacy-cdp' }),
   )
   if (process.argv.includes('--source')) {
     const { createServer: vite, loadConfigFromFile } = await import('vite')
@@ -366,7 +366,28 @@ try {
   console.log('PASS upgrade, conflict preview, cancel and native menu')
   await page.locator('#studio-settings-page').getByRole('button', { name: '返回工作台' }).click()
   await page.locator('.tiptap:visible').first().click()
+  assert.ok((await menuLabels()).includes('新建项目会话　⌘N'))
+  const drafts = page.locator('.tab-title', { hasText: '未命名' })
+  const conversation = () =>
+    page
+      .locator('[data-agent-command-conversation]:visible')
+      .first()
+      .getAttribute('data-agent-command-conversation')
+  const composerInput = page.getByRole('textbox', { name: '对话消息', exact: true })
   await press('Meta+KeyN')
+  await focused('textarea[aria-label="对话消息"]')
+  const first = await conversation()
+  assert.ok(first)
+  await composerInput.fill('unsent draft')
+  await press('Meta+KeyN')
+  await waitFor(async () => (await conversation()) !== first, 'second conversation')
+  await focused('textarea[aria-label="对话消息"]')
+  assert.equal(await composerInput.inputValue(), '')
+  assert.equal(await drafts.count(), 1)
+  console.log(
+    'PASS Cmd+N opens project chat from Markdown and the composer without creating a file',
+  )
+  await createFromTabMenu(page, 'Markdown')
   await page.locator('.tab-title', { hasText: '未命名' }).nth(1).waitFor()
   await focused('.tiptap')
   console.log('New draft focused')
@@ -395,7 +416,7 @@ try {
   await page.locator('.tiptap:visible s').waitFor()
   await press('Meta+Shift+KeyX')
   console.log('PASS Save As cancel and independent strikethrough')
-  await press('Meta+KeyN')
+  await createFromTabMenu(page, 'Markdown')
   await page.locator('.tab-title', { hasText: '未命名' }).nth(2).waitFor()
   await focused('.tiptap')
   await press('Control+Shift+Tab')

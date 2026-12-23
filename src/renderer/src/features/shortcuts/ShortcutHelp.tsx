@@ -22,6 +22,7 @@ const PRIMARY_COMMANDS = new Set([
   'workbench.saveAs',
   'workbench.findNext',
   'workbench.findPrevious',
+  'agent.newConversation',
   'editor.newMarkdown',
   'terminal.newTab',
   'terminal.focusRecent',
