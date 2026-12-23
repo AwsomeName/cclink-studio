@@ -649,15 +649,24 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     const view = state.views[id]
     const pause = (pauseReason: string) => state.updateOutbox(id, (b) => ({ ...b, pauseReason }))
     if (box.pauseReason && !resume && !box.replacement) return
+    const activeRef = useWorkspaceStore.getState().activeWorkspaceRef
+    if (
+      activeRef.kind !== 'remote' ||
+      activeRef.transport !== 'codexhost' ||
+      (view && !belongsToRef(view.session, activeRef))
+    ) {
+      if (box.replacement) pause('工作空间已切换，新消息已保留')
+      return
+    }
+    const workspace = state.workspaces[workspaceRefKey(activeRef)!]?.data
     if (
       !view ||
       view.removed ||
       view.session.archivedAt ||
       state.viewErrors[id] ||
       state.links[view.session.machineId] !== 'online' ||
-      !Object.values(state.workspaces).some(
-        (w) => w.data?.chatEnabled && w.data.sessions.some((s) => s.id === id && !s.archivedAt),
-      )
+      !workspace?.chatEnabled ||
+      !workspace.sessions.some((s) => s.id === id && !s.archivedAt)
     )
       return pause('请检查远程连接、会话和对话授权后继续')
     const last = view.turns.at(-1)
@@ -783,7 +792,9 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         ...boxAtReceipt,
         items: boxAtReceipt.items.filter((entry) => entry.id !== item.id),
         dispatchId: undefined,
-        turnId: undefined,
+        // A stale read may still show previousTurn. Only the turn just accepted
+        // by this Host can authorize automatic dispatch of the following row.
+        turnId: acceptedTurn,
         previousTurn: turnId,
         epoch: view.epoch,
       }),
@@ -1220,12 +1231,24 @@ export function startCodexHostSessionSync(): void {
   useWorkspaceStore.subscribe((state, previous) => {
     if (state.activeWorkspaceRef === previous.activeWorkspaceRef) return
     const store = useCodexHostSessionStore.getState()
-    for (const [id, box] of Object.entries(store.outboxes))
-      if (
-        box.replacement &&
-        box.replacement.workspaceKey !== workspaceRefKey(state.activeWorkspaceRef)
-      )
+    const ref = state.activeWorkspaceRef
+    for (const [id, box] of Object.entries(store.outboxes)) {
+      if (box.replacement && box.replacement.workspaceKey !== workspaceRefKey(ref))
         store.updateOutbox(id, (b) => ({ ...b, pauseReason: '工作空间已切换，新消息已保留' }))
+      // A background session may have finished while another project was active.
+      // Re-check its real turn on return, including when its panel is closed.
+      const view = store.views[id]
+      if (
+        !box.pauseReason &&
+        !box.dispatchId &&
+        box.items.length &&
+        view &&
+        ref.kind === 'remote' &&
+        ref.transport === 'codexhost' &&
+        belongsToRef(view.session, ref)
+      )
+        scheduleSessionRefresh(id)
+    }
   })
   window.cclinkStudio.codexHostWorkspace.onSessionChanged((event) => {
     const store = useCodexHostSessionStore.getState()

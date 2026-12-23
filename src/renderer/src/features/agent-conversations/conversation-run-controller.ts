@@ -390,6 +390,20 @@ export function createConversationRunController({
       return pruneBrowserSnapshot(pending, () => true)
     }
     const sendSnapshot = getStore().conversations[conversationId]
+    // Stream events can settle or replace a run before the IPC call returns.
+    // A late transport error must never restore an already completed request.
+    const settledResult = (
+      phase: 'preparing' | 'accepted' | 'rejected',
+    ): ConversationCommandResult | undefined => {
+      const latest = getStore().conversations[conversationId]
+      if (!latest || latest.lastRunId !== runId || latest.runStatus === 'idle')
+        return { status: 'ignored', reason: 'no-active-run' }
+      if (phase === 'accepted') return
+      if (latest.runStatus === 'completed') return { status: 'accepted', runId }
+      if (latest.runStatus === 'cancelled') return { status: 'ignored', reason: 'aborting' }
+      if (phase === 'preparing' && !latest.activeRunId)
+        return { status: 'ignored', reason: 'no-active-run' }
+    }
     // A terminal event can consume the Run's image draft before sendMessage settles.
     // Never undo edits or deletion of that recovery when the receipt arrives later.
     const imageRecoveryHandled = () => {
@@ -439,6 +453,8 @@ export function createConversationRunController({
           success: false as const,
           error: '图片附件保存失败，当前会话仍可预览，重启后可能无法恢复',
         }))
+        const stale = settledResult('preparing')
+        if (stale) return stale
         if (saved.success) store.setMessageImageAssets(conversationId, saved.assets)
         else store.addSystemMessage(saved.error, conversationId)
       }
@@ -472,6 +488,8 @@ export function createConversationRunController({
       // Codex may keep the IPC call open until the entire turn finishes.
       pendingSends.set(conversationId, runId)
       const result = await agentApi.sendMessage(conversationId, payload)
+      const stale = settledResult(result.success ? 'accepted' : 'rejected')
+      if (stale) return stale
       if (!result.success) {
         const error = result.error ?? 'Agent 拒绝接收消息'
         restoreFailed(result.invalidAffairIds)
@@ -488,6 +506,8 @@ export function createConversationRunController({
       }
       if (
         !result.configurationReceipt ||
+        result.configurationReceipt.conversationId !== conversationId ||
+        result.configurationReceipt.runId !== runId ||
         !store.setRunConfigurationReceipt(result.configurationReceipt)
       ) {
         const error = '本轮 Agent 实际角色配置与当前会话不一致，已请求停止运行'
@@ -508,6 +528,8 @@ export function createConversationRunController({
       }
       return { status: 'accepted', runId }
     } catch (cause) {
+      const stale = settledResult('rejected')
+      if (stale) return stale
       const error = errorMessage(cause)
       restoreFailed()
       store.cancelStreaming(conversationId, 'error', runId)

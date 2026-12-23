@@ -314,11 +314,15 @@ export const createRemoteMessageQueueSlice: StateCreator<
               item,
               { text: state.remoteAgentDrafts[key], images: state.remoteAgentImages[key] },
               current.items,
-              { imageScope: 'remote:' + key, keepOrder: true },
+              { imageScope: 'remote:' + key },
             )
           : { draft: undefined, items: current.items }
         return {
-          error: reason,
+          ...(isWorkspaceTargetCurrent(target) &&
+          (state.selectedSessionId === selectedAtDispatch ||
+            state.selectedSessionId === current.sessionId)
+            ? { error: reason }
+            : {}),
           ...(draft
             ? {
                 remoteAgentDrafts: { ...state.remoteAgentDrafts, [key]: draft.text },
@@ -487,12 +491,25 @@ export const createRemoteMessageQueueSlice: StateCreator<
     } catch (error) {
       fail(error instanceof Error ? error.message : String(error))
     } finally {
+      // An idle snapshot received while the IPC write was unresolved cannot prove
+      // this run ended. Re-read after releasing the lock, leaving follow-ups paused.
+      const reconcile = ownsDispatch() && get().remoteMessageQueues[key].needsReconcile
       update({
         dispatchId: null,
         projectedDispatch: undefined,
         directSubmission: undefined,
         uploadProgress: undefined,
       })
+      const state = get()
+      if (
+        reconcile &&
+        state.remoteMessageQueues[key]?.needsReconcile &&
+        deviceAvailable(state, queue.ref) &&
+        state.activeSessionsRef &&
+        sameWorkspaceIdentity(state.activeSessionsRef, queue.ref) &&
+        sameWorkspaceIdentity(captureActiveWorkspaceTarget().ref, queue.ref)
+      )
+        void state.loadSessions(queue.ref)
     }
   },
 })

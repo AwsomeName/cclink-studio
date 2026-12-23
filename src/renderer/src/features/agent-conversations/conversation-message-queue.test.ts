@@ -561,6 +561,58 @@ describe('conversation message queue', () => {
     expect(conversation().queuedMessages ?? []).toEqual([])
   })
 
+  it('keeps a failed direct send ahead of later messages even with a blank composer', async () => {
+    const { api, controller } = harness()
+    api.sendMessage.mockResolvedValueOnce({ success: false, error: 'offline' })
+    const sending = controller.send('first')
+    await controller.send('second')
+    await sending
+    await settle()
+    expect(conversation().queuedMessages?.map((m) => m.content)).toEqual(['first', 'second'])
+    expect(conversation().input).toBe('')
+    expect(conversation().messageQueuePauseReason).toBeTruthy()
+    expect(api.sendMessage).toHaveBeenCalledTimes(1)
+    useAgentStore.getState().setMessageQueuePauseReason(null, id)
+    await settle()
+    expect(api.sendMessage.mock.calls[1][1]).toMatchObject({ message: 'first' })
+  })
+
+  it.each(['rejected', 'exception'])(
+    'ignores a late %s receipt after confirmed completion',
+    async (kind) => {
+      const { api, controller } = harness()
+      if (kind === 'exception') api.sendMessage.mockRejectedValueOnce(new Error('late'))
+      else api.sendMessage.mockResolvedValueOnce({ success: false, error: 'late' })
+      const sending = controller.send('first')
+      const run = conversation().activeRunId!
+      useAgentStore.getState().finishStreamingMessage(id, run)
+      const completed = conversation().messages
+      useAgentStore.getState().setInput('later', id)
+      await expect(sending).resolves.toMatchObject({ status: 'accepted', runId: run })
+      expect(conversation()).toMatchObject({
+        runStatus: 'completed',
+        input: 'later',
+        backendState: 'connected',
+      })
+      expect(conversation().queuedMessages ?? []).toEqual([])
+      expect(conversation().messages).toEqual(completed)
+    },
+  )
+
+  it('does not let an old failure cancel a newer runtime run', async () => {
+    const { api, controller } = harness()
+    api.sendMessage.mockResolvedValueOnce({ success: false, error: 'late' })
+    const sending = controller.send('first')
+    const next = useAgentStore.getState().beginRun(id)
+    await sending
+    expect(conversation()).toMatchObject({
+      activeRunId: next,
+      runStatus: 'starting',
+      input: '',
+      loading: true,
+    })
+  })
+
   it('retries a rejected text draft immediately without requiring an empty queue to resume', async () => {
     const { api, controller } = harness()
     api.sendMessage.mockResolvedValueOnce({ success: false, error: 'busy' })
@@ -614,7 +666,10 @@ describe('conversation message queue', () => {
 
     expect(useAgentStore.getState().setRuntimeBinding({ kind: 'codex' }, id)).toBe(true)
     await settle()
-    expect(conversation().queuedMessages).toEqual([original])
+    expect(conversation().queuedMessages).toEqual([
+      expect.objectContaining({ content: 'first request', contextKey: original.contextKey }),
+      original,
+    ])
     expect(conversation().messageQueuePauseReason).toBeTruthy()
     expect(api.sendMessage).toHaveBeenCalledTimes(1)
   })

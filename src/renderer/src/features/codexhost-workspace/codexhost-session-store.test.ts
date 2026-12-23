@@ -133,6 +133,52 @@ describe('CodexHost session store', () => {
     }
     return { sendMessage, interrupt, target, readSession, stopped, current }
   }
+  it('waits for the original workspace before dispatching a completed turn’s follow-up', async () => {
+    const { readSession, sendMessage } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    const done = { ...view(0), epoch: 'e', turns: [{ id: 't', state: 'completed', items: [] }] }
+    readSession.mockResolvedValue({ success: true, value: done })
+    const read = get().loadSession('th1')
+    useWorkspaceStore
+      .getState()
+      .commitActiveWorkspace({ ...ref, path: '/other', workspaceId: '/other' })
+    await read
+    expect(sendMessage).not.toHaveBeenCalled()
+    expect(get().outboxes.th1.items.map((item) => item.content)).toEqual(['B', 'C'])
+    useWorkspaceStore.getState().commitActiveWorkspace(ref)
+    await get().loadSession('th1')
+    expect(sendMessage).toHaveBeenCalledTimes(1)
+    expect(sendMessage).toHaveBeenCalledWith({ sessionId: 'th1', text: 'B' })
+  })
+
+  it('restores a failed draft before any queued follow-ups', () => {
+    activeSession()
+    const get = useCodexHostSessionStore.getState
+    const finish = get().beginAction('th1')!
+    const submission = get().submitDraft('th1', { text: 'A', images: [] }, 'scope')
+    submission.restore()
+    finish()
+    expect(get().outboxes.th1.items.map((item) => item.content)).toEqual(['A', 'B', 'C'])
+    expect(get().outboxes.th1.pauseReason).toBeTruthy()
+    expect(get().drafts.th1).toBeUndefined()
+  })
+
+  it('does not release another queued message on an unrelated completed turn after a stale read', async () => {
+    const { sendMessage, readSession } = activeSession()
+    const get = useCodexHostSessionStore.getState
+    const done = (id: string) => ({
+      success: true,
+      value: { ...view(0), epoch: 'e', turns: [{ id, state: 'completed', items: [] }] },
+    })
+    readSession.mockResolvedValue(done('t'))
+    await get().loadSession('th1')
+    expect(sendMessage).toHaveBeenCalledTimes(1)
+    readSession.mockResolvedValue(done('foreign'))
+    await get().loadSession('th1')
+    expect(sendMessage).toHaveBeenCalledTimes(1)
+    expect(get().outboxes.th1.pauseReason).toContain('已变化')
+  })
+
   it('refreshes once when a competing read has already retired the turn', async () => {
     const { readSession, sendMessage } = activeSession()
     const get = useCodexHostSessionStore.getState

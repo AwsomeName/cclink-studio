@@ -73,7 +73,15 @@ function createHarness(conversation = createConversation()) {
     addUserMessage: vi.fn(),
     setMessageImageAssets: vi.fn(),
     addSystemMessage: vi.fn(),
-    beginRun: vi.fn(() => 'run-1'),
+    beginRun: vi.fn(() => {
+      store.conversations['agent-1'] = {
+        ...store.conversations['agent-1'],
+        activeRunId: 'run-1',
+        lastRunId: 'run-1',
+        runStatus: 'starting',
+      }
+      return 'run-1'
+    }),
     cancelStreaming: vi.fn(),
     markRunCancelling: vi.fn(),
     applyRuntimeRunStatus: vi.fn(),
@@ -578,6 +586,18 @@ describe('conversation-run-controller', () => {
       'agent-1',
     )
     expect(store.restoreFailedMessage).not.toHaveBeenCalled()
+  })
+
+  it.each(['conversationId', 'runId'])('拒绝写入其他任务的配置回执 %s', async (key) => {
+    const { controller, store, agentApi } = createHarness()
+    const receipt = await agentApi.sendMessage.getMockImplementation()!()
+    agentApi.sendMessage.mockResolvedValueOnce({
+      ...receipt,
+      configurationReceipt: { ...receipt.configurationReceipt, [key]: 'another' },
+    })
+    await expect(controller.send('hello')).resolves.toMatchObject({ status: 'failed' })
+    expect(store.setRunConfigurationReceipt).not.toHaveBeenCalled()
+    expect(agentApi.abort).toHaveBeenCalledWith('agent-1', 'run-1')
   })
 
   it('后端拒绝发送命令时按 runId 收敛失败投影', async () => {

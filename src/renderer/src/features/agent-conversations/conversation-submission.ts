@@ -59,13 +59,13 @@ export function recoverConversationDraft<T extends QueueMessage>(
   item: T,
   current: { text?: string; images?: TransientImageAttachment[] } | undefined,
   items: T[] = [],
-  options: { imageScope: string; contextChanged?: boolean; keepOrder?: boolean },
+  options: { imageScope: string; contextChanged?: boolean },
 ) {
   if (
     !current?.text &&
     !current?.images?.length &&
     !options.contextChanged &&
-    !(options.keepOrder && items.length) &&
+    !items.length &&
     // A finished import error still blocks sending, but cannot append a late image.
     !useImageImportJobs.getState().jobs[options.imageScope]?.busy
   )
