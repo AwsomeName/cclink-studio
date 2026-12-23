@@ -31,7 +31,8 @@ await Promise.all(
   [workspace, otherWorkspace, profile, evidence].map((path) => mkdir(path, { recursive: true })),
 )
 await writeFile(join(workspace, 'auto.md'), 'INITIAL_MARKDOWN\n')
-await writeFile(join(workspace, 'spacing.md'), '# Title\n\nAlpha\n\n\n\nBeta\n')
+const spacingTail = 'Beta\n\n[Link][a]\n\n[a]: https://example.org\n\nEnd\n'
+await writeFile(join(workspace, 'spacing.md'), '# Title\n\nAlpha\n\n\n\n' + spacingTail)
 const imageDoc = 'illustrated.md'
 const imageName = 'diagram.png'
 const pixel = Buffer.from(
@@ -185,7 +186,7 @@ try {
   await page.keyboard.insertText(' edited')
   const readSpacing = () => readFile(join(workspace, 'spacing.md'), 'utf8')
   await waitFor(
-    async () => (await readSpacing()) === '# Title edited\n\nAlpha\n\n\n\nBeta\n',
+    async () => (await readSpacing()) === '# Title edited\n\nAlpha\n\n\n\n' + spacingTail,
     'unrelated edit preserves blank lines on disk',
   )
   await editor()
@@ -205,14 +206,19 @@ try {
   await page.keyboard.press('Enter')
   await page.keyboard.press('ControlOrMeta+s')
   await waitFor(
-    async () => (await readSpacing()) === '# Title edited\n\nAlpha\n\n\n\n\n\nBeta\n',
+    async () => (await readSpacing()) === '# Title edited\n\nAlpha\n\n\n\n\n\n' + spacingTail,
     'new empty paragraphs saved',
   )
   await page.keyboard.press('ControlOrMeta+w')
   await page.locator('.tab-title').filter({ hasText: 'spacing.md' }).waitFor({ state: 'detached' })
   await openFile('spacing.md')
   await editor().getByText('Beta', { exact: true }).waitFor()
-  assert.equal(await editor().locator(':scope > p').count(), 6)
+  assert.equal(await editor().locator(':scope > p').count(), 8)
+  const link = editor().getByRole('link', { name: 'Link', exact: true })
+  assert.equal(
+    (await link.getAttribute('data-document-link')) ?? (await link.getAttribute('href')),
+    'https://example.org',
+  )
   await page.keyboard.press('ControlOrMeta+w')
   pass('正文修改自动保存保留空行，连续回车后保存重开仍有可编辑的空段落')
   await openFile('auto.md')

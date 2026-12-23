@@ -2,9 +2,11 @@ import type { Editor, JSONContent } from '@tiptap/core'
 import { protectMarkdownLiterals } from './markdown-html-blocks'
 import {
   analyzeEditableMarkdown,
+  decodeMarkdownEntity,
   markdownEditorBlocks,
-  scanMarkdownBlocks,
+  markdownRecoveryBlocks,
   type MarkdownDiagnostic,
+  prepareMarkdownEditorBlock,
   prepareMarkdownEditorInput,
   normalizeMarkdownEditorOutput,
   normalizeMarkdownSource,
@@ -57,6 +59,16 @@ export function serializeMarkdownEditorDocument(
     }
   }
   function normalize(source: string): string {
+    // Tiptap emits an empty string for a document made of a single NBSP paragraph.
+    if (
+      !source &&
+      children.length === 1 &&
+      tail?.type === 'paragraph' &&
+      tail.content?.length === 1
+    ) {
+      const only: JSONContent = tail.content[0]
+      if (!only.marks?.length && only.text && /^[^\S\r\n]+$/.test(only.text)) source = only.text
+    }
     let result = normalizeMarkdownEditorOutput(source, reference, nativeMath)
     if (marker) result = result.replaceAll(marker + '\n', '').replaceAll(marker, '')
     if (reference?.includes('\r')) {
@@ -113,7 +125,11 @@ export function editableMarkdownDocument(editor: Editor, source: string) {
   }
   const content: JSONContent[] = []
   const diagnostics: MarkdownDiagnostic[] = []
-  for (const block of scanMarkdownBlocks(source)) {
+  for (const block of markdownRecoveryBlocks(source)) {
+    if (block.spacer) {
+      content.push({ type: 'paragraph' })
+      continue
+    }
     let threw = false
     try {
       const parsed = checked(block.raw)
@@ -164,20 +180,32 @@ export function parseMarkdownEditorDocument(editor: Editor, source: string): JSO
     cellBreaks.source,
     Boolean(editor.schema.nodes.inlineMath),
   )
-  if (/^\n+$/.test(input)) {
+  if (input && /^[ \t\n]+$/.test(input)) {
     return { type: 'doc', content: input.split('\n').map(() => ({ type: 'paragraph' })) }
   }
   let text = input
   let marker: string | undefined
+  let pendingSpacers = 0
   // Tiptap consumes different amounts of whitespace after headings, tables
   // and paragraphs. Mark only the extra top-level lines before parsing.
-  if (/^[ \t]*\n|\n[ \t]*\n(?:[ \t]*\n|$)/.test(input)) {
-    marker = spacerMarker(input)
+  if (/^[ \t]*\n|\n[ \t]*\n(?:[ \t]*\n|$)|[^\S \t\r\n]/.test(input)) {
     const lines = input.split('\n')
+    const supportsEntities = editor.extensionManager.extensions.some(
+      (ext) => ext.name === 'markdownEntity',
+    )
     let trailing = true
     for (const block of markdownEditorBlocks(input).reverse()) {
-      if (!block.spacer) trailing = false
-      else lines[block.startLine - 1] = trailing ? '\n' + marker : marker + '\n'
+      if (!block.spacer) {
+        trailing = false
+        const start = block.startLine - 1
+        const raw = lines.slice(start, block.endLine).join('\n')
+        const prepared = prepareMarkdownEditorBlock(raw, supportsEntities)
+        if (prepared !== raw) lines.splice(start, block.endLine - start, prepared)
+        continue
+      }
+      marker ??= spacerMarker(input, input.includes('&') ? decodeMarkdownEntity(input) : undefined)
+      lines[block.startLine - 1] = trailing ? '\n' + marker : marker + '\n'
+      pendingSpacers++
     }
     text = lines.join('\n')
   }
@@ -186,12 +214,18 @@ export function parseMarkdownEditorDocument(editor: Editor, source: string): JSO
     cellBreaks.breaks,
     Boolean(editor.schema.nodes.cellBreak),
   )
-  if (marker && parsed.content) {
-    parsed.content = parsed.content.map((node) =>
-      node.type === 'paragraph' && node.content?.length === 1 && node.content[0].text === marker
-        ? { type: 'paragraph' }
-        : node,
-    )
+  if (marker) {
+    parsed.content = parsed.content?.map((node) => {
+      if (
+        node.type !== 'paragraph' ||
+        node.content?.length !== 1 ||
+        node.content[0].text !== marker
+      )
+        return node
+      pendingSpacers--
+      return { type: 'paragraph' }
+    })
+    if (pendingSpacers !== 0) throw new Error('空行未能还原')
   }
   if (literal?.blocks.length && parsed.content) {
     parsed.content = parsed.content.map((node) => {

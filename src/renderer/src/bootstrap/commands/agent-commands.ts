@@ -1,3 +1,4 @@
+import { cancelPendingDeskSelection } from '../../features/owner/owner-workbench'
 import { captureWorkbenchIntent } from '../../utils/workbench-intent'
 import { macShortcut } from '@shared/keybindings'
 import {
@@ -15,6 +16,7 @@ import {
 } from '../../stores/workspace-store'
 import {
   activeProjectSource,
+  revealChatLayout,
   startProjectConversation,
   selectedProjectConversation,
 } from '../../features/agent-conversations/project-conversations'
@@ -140,6 +142,8 @@ export function createAgentCommands(): Command[] {
       action: async () => {
         const target = captureActiveWorkspaceTarget()
         const activeWorkspaceRef = target.ref
+        cancelPendingDeskSelection()
+        revealChatLayout()
         if (activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'codexhost') {
           // CodexHost creates the session with its first message, so this only opens a blank draft.
           useCodexHostSessionStore.getState().select(activeWorkspaceRef, null)

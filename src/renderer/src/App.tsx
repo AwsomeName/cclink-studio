@@ -3,6 +3,7 @@ import { useWorkspaceMemory } from './features/workspace-open/use-workspace-memo
 import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
 import {
   ensureProjectConversation,
+  revealChatLayout,
   runNewConversationCommand,
 } from './features/agent-conversations/project-conversations'
 import { useStore } from 'zustand'
@@ -110,12 +111,10 @@ import { useReminderNavigation } from './features/reminders/reminder-navigation'
 
 function WorkspaceSidebar({
   inHub,
-  revealChatLayout,
   projectSettingsActive,
   settingsDisabled,
 }: {
   inHub: boolean
-  revealChatLayout: () => void
   projectSettingsActive: boolean
   settingsDisabled: boolean
 }) {
@@ -299,11 +298,6 @@ function MainLayout(): React.ReactElement {
   // 中间入口背后有打开的 Tab（如「专注 Agent 对话」）时，开关键照样能收起、回到工作台。
   const agentCollapsible = !agentInCenter || tabs.some((tab) => tab.tabScope === undefined)
   const otherConversationsWaiting = useOtherConversationsWaiting()
-  function revealChatLayout(): void {
-    const { tabs, activeTabId, setTabLayout } = useTabStore.getState()
-    if (activeTabId && tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout === 'focus')
-      setTabLayout(activeTabId, 'standard')
-  }
   /** 顶栏开关键收起右栏后，当前 Tab 记为专注布局，切回该 Tab 时不被 TabBar 重新展开。 */
   function syncCollapsedTabLayout(): void {
     const { activeTabId, setTabLayout } = useTabStore.getState()
@@ -644,10 +638,7 @@ function MainLayout(): React.ReactElement {
               className="app-topbar-icon app-topbar-new"
               title="新建项目会话"
               aria-label="新建项目会话"
-              onClick={() => {
-                cancelPendingDeskSelection()
-                void runNewConversationCommand(activeWorkspaceRef, revealChatLayout)
-              }}
+              onClick={() => void runNewConversationCommand(activeWorkspaceRef)}
             >
               <IconPlus size={14} />
             </button>
@@ -702,7 +693,6 @@ function MainLayout(): React.ReactElement {
             >
               <WorkspaceSidebar
                 inHub={inHub}
-                revealChatLayout={revealChatLayout}
                 projectSettingsActive={projectSettingsActive}
                 settingsDisabled={workspaceLoading || workspacePicking || workspaceSwitching}
               />

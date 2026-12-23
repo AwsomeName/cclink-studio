@@ -22,7 +22,10 @@ import { focusConversationComposer } from '../markdown/markdown-navigation'
 import { projectConversationGroups } from '../agent-conversations/local-session-sidebar'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
 import { rememberWorkspaceActiveConversation } from '../agent-conversations/conversation-workspace-state'
-import { selectedProjectConversation } from '../agent-conversations/project-conversations'
+import {
+  revealChatLayout,
+  selectedProjectConversation,
+} from '../agent-conversations/project-conversations'
 
 export type OwnerHomeView = 'list' | 'new' | 'settings' | 'new-owner'
 
@@ -80,9 +83,7 @@ export function finishNewAffair(draftTabId: string, affairId: string): void {
 
 /** Reveal the active conversation even when the current tab used the focus layout. */
 export function revealCurrentChat(): void {
-  const { tabs, activeTabId, setTabLayout } = useTabStore.getState()
-  if (activeTabId && tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout === 'focus')
-    setTabLayout(activeTabId, 'standard')
+  revealChatLayout()
   const ui = useUIStore.getState()
   ui.setAgentContentMode('chat')
   if (ui.agentPanelMode === 'hidden') ui.setAgentPanelMode('right', 'user')

@@ -365,6 +365,9 @@ try {
   )
   console.log('PASS upgrade, conflict preview, cancel and native menu')
   await page.locator('#studio-settings-page').getByRole('button', { name: '返回工作台' }).click()
+  const collapse = page.getByRole('button', { name: '收起对话面板', exact: true })
+  await collapse.click()
+  await page.getByRole('button', { name: '当前对话', exact: true }).waitFor()
   await page.locator('.tiptap:visible').first().click()
   assert.ok((await menuLabels()).includes('新建项目会话　⌘N'))
   const drafts = page.locator('.tab-title', { hasText: '未命名' })
@@ -384,6 +387,12 @@ try {
   await focused('textarea[aria-label="对话消息"]')
   assert.equal(await composerInput.inputValue(), '')
   assert.equal(await drafts.count(), 1)
+  const second = await conversation()
+  await page.locator('.tab-title', { hasText: 'original.md' }).first().click()
+  await drafts.first().click()
+  await focused('.tiptap')
+  await collapse.waitFor({ timeout: 3000 })
+  assert.equal(await conversation(), second)
   console.log(
     'PASS Cmd+N opens project chat from Markdown and the composer without creating a file',
   )

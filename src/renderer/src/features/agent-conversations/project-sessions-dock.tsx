@@ -364,7 +364,7 @@ export function ProjectSessionsDock({
   const compact = short && hasPanel
   const expanded = compact ? (manual ?? false) : preferred
   const height = useUIStore((s) => s.leftSessionsHeight)
-  const newConversation = () => runNewConversationCommand(workspace, revealChatLayout)
+  const newConversation = () => runNewConversationCommand(workspace)
   const setExpanded = (value: boolean) =>
     compact ? setManual(value) : useUIStore.getState().setLeftSessionsExpanded(value)
   const heading = (count?: number) => (

@@ -157,8 +157,10 @@ export function ConversationQuickSwitcher({
     if (!result.ok) showToast(result.message ?? '会话切换失败', 'error')
   }
 
-  const createConversation = () =>
-    runNewConversationCommand(activeWorkspaceRef, () => setOverflowOpen(false))
+  const createConversation = () => {
+    setOverflowOpen(false)
+    return runNewConversationCommand(activeWorkspaceRef)
+  }
 
   const closeConversation = async (conversationId: string): Promise<void> => {
     const target = getConversationTarget(conversationId)

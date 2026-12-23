@@ -1066,7 +1066,10 @@ export function topLevelMarkdownBlocks(
   for (const token of markdownStructureParser.parse(source, {})) {
     if (token.level !== 0 || !token.map || token.nesting === -1) continue
     let end = token.map[1]
-    while (end > token.map[0] && (lines[end - 1] ?? '').trim() === '') end -= 1
+    // An unclosed fence owns every remaining line, including trailing blank lines.
+    if (token.type !== 'fence') {
+      while (end > token.map[0] && /^[ \t]*$/.test(lines[end - 1])) end -= 1
+    }
     if (end > token.map[0]) blocks.push({ startLine: token.map[0] + 1, endLine: end })
   }
   return blocks
@@ -1075,7 +1078,6 @@ export function topLevelMarkdownBlocks(
 /** One blank line separates Markdown blocks. Each additional line is an editable
  * paragraph. Only consider gaps between blocks, never the contents of a list or fence. */
 export function markdownEditorBlocks(source: string) {
-  const lines = source.split('\n')
   let structure = source
   if (source.includes('$$')) {
     // markdown-it doesn't know the editor's display formulas. Hide their contents
@@ -1093,25 +1095,62 @@ export function markdownEditorBlocks(source: string) {
     }
     structure = parts.join('') + source.slice(cursor)
   }
-  const result: Array<{ startLine: number; endLine: number; spacer?: boolean }> = []
+  return withMarkdownSpacers(source, topLevelMarkdownBlocks(structure))
+}
+
+export function markdownRecoveryBlocks(source: string) {
+  const normalized = normalizeMarkdownSource(stripCclinkMarkdownMetadata(source))
+  return withMarkdownSpacers(normalized, scanMarkdownBlocks(normalized))
+}
+
+function withMarkdownSpacers<T extends { startLine: number; endLine: number }>(
+  source: string,
+  blocks: T[],
+) {
+  const lines = source.split('\n')
+  const result: Array<
+    (T & { spacer?: false }) | { startLine: number; endLine: number; spacer: true }
+  > = []
   let previous = 0
-  function addSpacers(end: number) {
-    for (let i = previous; i < end; i++) {
-      if (/^[ \t]*$/.test(lines[i])) result.push({ startLine: i + 1, endLine: i + 1, spacer: true })
+  function addSpacers(end: number, trailing = false) {
+    // markdown-it omits link definitions. Their preceding whitespace is already
+    // restored with the reference, so only count the uninterrupted final gap.
+    let start = end
+    while (start > previous && /^[ \t]*$/.test(lines[start - 1])) start--
+    if (start > 0 && !trailing) start++ // standard block separator
+    for (let i = start; i < end; i++) {
+      result.push({ startLine: i + 1, endLine: i + 1, spacer: true })
     }
   }
-  for (const block of topLevelMarkdownBlocks(structure)) {
-    if (previous) previous++ // standard block separator
+  for (const block of blocks) {
     addSpacers(block.startLine - 1)
     result.push(block)
     previous = block.endLine
   }
-  addSpacers(lines.length - 1) // the final newline terminates the last line
+  if (/^[ \t]*$/.test(lines[lines.length - 1])) addSpacers(lines.length - 1, true)
   return result
 }
 
 const blockRenderCache = new Map<string, string>()
 const BLOCK_RENDER_CACHE_LIMIT = 4000
+
+/** Tiptap drops gaps in ordered lists and turns long gaps in bullet lists into
+ * literal &nbsp; items. Only compact flat, single-line items for parsing and
+ * comparison. An unchanged list gets its original source back on save. */
+function compactFlatList(text: string): string {
+  if (!LIST_ITEM.test(text) || !/\n[ \t]*\n/.test(text)) return text
+  const items = text.split('\n').filter((line) => !/^[ \t]*$/.test(line))
+  return items.every((line) => /^(?:[-+*]|\d{1,9}[.)])[ \t]+\S/.test(line))
+    ? items.join('\n')
+    : text
+}
+
+export function prepareMarkdownEditorBlock(text: string, supportsEntities: boolean): string {
+  // Whitespace such as NBSP is paragraph content. Tiptap trims it unless encoded.
+  if (supportsEntities && /^[^\S\r\n]+$/.test(text)) return encodeCellEdges(text)
+  // Keep editable paragraphs wherever Tiptap can represent them without artifacts.
+  return /^[-+*] /.test(text) && /\n(?:[ \t]*\n){4}/.test(text) ? compactFlatList(text) : text
+}
 
 /** Compare rendered markup without discarding edits to whitespace (memoized on every edit). */
 export function renderedBlockKey(text: string): string {
@@ -1180,7 +1219,20 @@ export function restoreUntouchedMarkdownBlocks(
       const label = /^\s*\[([^\]\n]+)\]:[^\n]+$/.exec(gap)?.[1]
       if (label && text.includes('][' + label + ']')) text += '\n' + gap
     }
-    return { text, key: renderedBlockKey(text) }
+    // The last newline can belong to the code inside an unclosed fence.
+    const openFence =
+      block.endLine === referenceLines.length - 1 &&
+      referenceSource.endsWith('\n') &&
+      text.endsWith('\n') &&
+      FENCE_START.test(referenceLines[block.startLine - 1])
+    if (openFence) text += '\n'
+    const compact = compactFlatList(text)
+    return {
+      text,
+      key: renderedBlockKey(text),
+      openFence,
+      compactKey: compact === text ? undefined : renderedBlockKey(compact),
+    }
   })
   if (referenceBlocks.length === 0) return markdown
   const lines = markdown.split('\n')
@@ -1192,7 +1244,10 @@ export function restoreUntouchedMarkdownBlocks(
     const key = renderedBlockKey(text)
     if (!key) continue
     const match = referenceBlocks.findIndex(
-      (candidate, index) => index >= cursor && candidate.key === key,
+      (candidate, position) =>
+        position >= cursor &&
+        (!candidate.openFence || index === blocks.length - 1) &&
+        (candidate.key === key || candidate.compactKey === key),
     )
     if (match < 0) {
       // Only compare corresponding blocks; a moved or deleted block has no known local source.
@@ -1234,8 +1289,11 @@ export function collapseSerializerBlankLines(markdown: string): string {
       fence = fence === null ? marker : null
     }
     // A document that starts with a table is serialized with a leading blank line.
-    if (fence === null && line.trim() === '' && out.length === 0) continue
-    if (fence === null && line.trim() === '' && out.length > 0 && out[out.length - 1].trim() === '')
+    if (
+      fence === null &&
+      /^[ \t]*$/.test(line) &&
+      (!out.length || /^[ \t]*$/.test(out[out.length - 1]))
+    )
       continue
     out.push(line)
   }

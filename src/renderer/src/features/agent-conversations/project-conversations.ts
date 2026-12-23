@@ -1,5 +1,6 @@
 import { useClearArchivedPins } from './session-pins'
 import { useAppPageStore } from '../../stores/app-page-store'
+import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { isHubWorkspace } from '../workspace-open/fixed-spaces-store'
 import { useCommandStore } from '../../stores/command-store'
@@ -98,8 +99,13 @@ export function useProjectSessions(workspace: WorkspaceRef, source?: string) {
   return { groups, active, activeId: active?.id ?? '', pending }
 }
 
-export async function runNewConversationCommand(workspace: WorkspaceRef, beforeOpen: () => void) {
-  beforeOpen()
+export function revealChatLayout(): void {
+  const { tabs, activeTabId, setTabLayout } = useTabStore.getState()
+  if (activeTabId && tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout === 'focus')
+    setTabLayout(activeTabId, 'standard')
+}
+
+export async function runNewConversationCommand(workspace: WorkspaceRef) {
   const result = await useCommandStore.getState().executeCommand('agent.newConversation', {
     source: 'toolbar',
     target: { kind: 'layout', workspaceKey: workspaceRefKey(workspace), area: 'agent' },
