@@ -48,6 +48,7 @@ import {
 } from '../../features/workspace-open/fixed-spaces-store'
 
 type DropPlacement = 'before' | 'after'
+type DropTarget = { key: string; placement: DropPlacement }
 
 function getProjectName(path: string): string {
   return path.split('/').filter(Boolean).at(-1) ?? path
@@ -130,10 +131,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyPosition, setHistoryPosition] = useState({ left: 8, top: 42 })
   const [draggingKey, setDraggingKey] = useState<string | null>(null)
-  const [dragOver, setDragOver] = useState<{
-    key: string
-    placement: DropPlacement
-  } | null>(null)
+  const [dragOver, setDragOver] = useState<DropTarget | null>(null)
   const showContextMenu = useContextMenuStore((state) => state.show)
 
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -204,12 +202,15 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
     )
   }, [openProjectPaths, openRemoteWorkspaceRefs, recentWorkspaceRefs, spaces])
 
+  // Reveal an activated or restored item without pulling the viewport away from a drop.
+  const activeListed = stripEntries.some((ref) => workspaceRefKey(ref) === activeWorkspaceKey)
+  const activePinned = !!activeWorkspaceKey && pinnedWorkspaceKeys.includes(activeWorkspaceKey)
   useEffect(() => {
     if (!activeWorkspaceKey) return
     projectRefs.current
       .get(activeWorkspaceKey)
       ?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' })
-  }, [activeWorkspaceKey, stripEntries])
+  }, [activeWorkspaceKey, activeListed, activePinned])
 
   useEffect(() => {
     if (!historyOpen) return
@@ -287,25 +288,46 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
     })
   }
 
-  const dropPlacement = (event: React.DragEvent<HTMLButtonElement>): DropPlacement => {
-    const rect = event.currentTarget.getBoundingClientRect()
-    return event.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
+  // The gap between buttons belongs to the list. At the pin boundary it
+  // represents either the end of the pinned group or the start of the next.
+  const dropTarget = (x: number): DropTarget | null => {
+    const sourceKey = draggingKeyRef.current
+    if (!sourceKey || workspaceBusy) return null
+    const pinned = pinnedWorkspaceKeys.includes(sourceKey)
+    let previous: string | null = null
+    for (const ref of stripEntries) {
+      const key = workspaceRefKey(ref)!
+      const rect = projectRefs.current.get(key)?.getBoundingClientRect()
+      if (!rect) continue
+      if (x >= rect.right) {
+        previous = key
+        continue
+      }
+      if (pinnedWorkspaceKeys.includes(key) !== pinned) {
+        if (
+          x < rect.left &&
+          previous &&
+          previous !== sourceKey &&
+          pinnedWorkspaceKeys.includes(previous) === pinned
+        )
+          return { key: previous, placement: 'after' }
+        return null
+      }
+      if (key === sourceKey) return null
+      return { key, placement: x < rect.left + rect.width / 2 ? 'before' : 'after' }
+    }
+    return null
   }
 
-  const handleDragOver = (event: React.DragEvent<HTMLButtonElement>, key: string): void => {
-    const sourceKey = draggingKeyRef.current
-    if (
-      !sourceKey ||
-      workspaceBusy ||
-      sourceKey === key ||
-      pinnedWorkspaceKeys.includes(sourceKey) !== pinnedWorkspaceKeys.includes(key)
-    ) {
-      setDragOver(null)
-      return
-    }
+  const updateDropTarget = (event: React.DragEvent<HTMLDivElement>): void => {
+    const target = dropTarget(event.clientX)
+    setDragOver(target)
+    if (!target) return
     event.preventDefault()
     event.dataTransfer.dropEffect = 'move'
-    setDragOver({ key, placement: dropPlacement(event) })
+    // Entering a gap can be the final movement before release. Show the
+    // marker immediately, but only drive edge scrolling on dragover.
+    if (event.type !== 'dragover') return
 
     const scrollElement = scrollRef.current
     if (!scrollElement) return
@@ -387,7 +409,23 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
             event.currentTarget.scrollLeft += event.deltaY
           }}
         >
-          <div className="project-strip-list">
+          <div
+            className="project-strip-list"
+            onDragEnter={updateDropTarget}
+            onDragOver={updateDropTarget}
+            onDragLeave={(event) => {
+              const next = event.relatedTarget
+              if (!(next instanceof Node) || !event.currentTarget.contains(next)) setDragOver(null)
+            }}
+            onDrop={(event) => {
+              const sourceKey = draggingKeyRef.current
+              if (!sourceKey) return
+              event.preventDefault()
+              const target = dropTarget(event.clientX)
+              if (target) reorderProject(sourceKey, target.key, target.placement)
+              finishDrag()
+            }}
+          >
             {stripEntries.map((ref) => {
               const key = workspaceRefKey(ref)!
               const pinned = pinnedWorkspaceKeys.includes(key)
@@ -433,18 +471,6 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                     event.dataTransfer.effectAllowed = 'move'
                     // Keep workspace paths and remote identities inside this strip.
                     event.dataTransfer.setData('application/x-studio-workspace', 'move')
-                  }}
-                  onDragOver={(event) => handleDragOver(event, key)}
-                  onDragLeave={(event) => {
-                    if (!event.currentTarget.contains(event.relatedTarget as Node | null))
-                      setDragOver((current) => (current?.key === key ? null : current))
-                  }}
-                  onDrop={(event) => {
-                    const sourceKey = draggingKeyRef.current
-                    if (!sourceKey) return
-                    event.preventDefault()
-                    if (!workspaceBusy) reorderProject(sourceKey, key, dropPlacement(event))
-                    finishDrag()
                   }}
                   onDragEnd={finishDrag}
                 >

@@ -1,6 +1,6 @@
 // Real Electron project strip with an isolated profile and offline remote entries.
 import { makeHome } from './diary-acceptance-lib.mjs'
-import { mkdir, writeFile, rm, mkdtemp, realpath } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, rm, mkdtemp, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
@@ -91,24 +91,35 @@ try {
     )
     console.log(actual.join(' | '))
   }
-  const drag = async (source, target, after = false, cancel = false) => {
+  const drag = async (source, target, placement = 'before', cancel = false) => {
     const from = item(source),
       to = item(target)
     assert.equal(await from.getAttribute('draggable'), 'true')
     await from.hover()
     await page.mouse.down()
     const box = await to.boundingBox()
-    await page.mouse.move(box.x + box.width * (after ? 0.75 : 0.25), box.y + box.height / 2, {
-      steps: 15,
-    })
+    const y = box.y + box.height / 2
+    if (placement === 'gap') {
+      // Move directly into the gap without first hovering over the insertion line.
+      await page.mouse.move(box.x + box.width * 0.55, y, { steps: 8 })
+      await page.mouse.move(Math.round(box.x - 1), y)
+      await page
+        .locator(selector + '.drop-before')
+        .filter({ hasText: target })
+        .waitFor()
+    } else {
+      await page.mouse.move(box.x + box.width * (placement === 'after' ? 0.75 : 0.25), y, {
+        steps: 15,
+      })
+    }
     if (cancel) await page.keyboard.press('Escape')
     await page.mouse.up()
     await page.locator(selector + '.dragging').waitFor({ state: 'hidden' })
   }
   await verify(a, d, b, c, e, f)
-  await drag(e, c)
+  await drag(e, c, 'gap')
   await verify(a, d, b, e, c, f)
-  await drag(b, f, true)
+  await drag(b, f, 'after')
   await verify(a, d, e, c, f, b)
   await drag(f, e)
   await verify(a, d, f, e, c, b)
@@ -116,7 +127,7 @@ try {
   await verify(d, a, f, e, c, b)
   await drag(f, a)
   await verify(d, a, f, e, c, b)
-  await drag(b, f, false, true)
+  await drag(b, f, 'before', true)
   await verify(d, a, f, e, c, b)
   await session.close()
   page = await launch()
@@ -132,7 +143,35 @@ try {
   await page.getByRole('button', { name: '移除远程项目 ' + e }).click()
   await item(e).waitFor({ state: 'detached' })
   assert.equal(await page.locator(selector + '.active').getAttribute('data-project-path'), paths[2])
-  console.log('Mixed drag, pins, cancellation, restart and remote close passed')
+  await session.close()
+  const file = join(session.profile, 'workspace-state.json')
+  const snapshot = JSON.parse(await readFile(file, 'utf8'))
+  const extra = Array.from({ length: 12 }, (_, i) => ({
+    ...remotes[0],
+    workspaceId: 'tail-' + i,
+    label: 'sample-project-' + String(i).padStart(2, '0'),
+    path: '/demo/tail-' + i,
+  }))
+  snapshot.workspaces.global.sections.projectStrip.openRemoteWorkspaceRefs.push(...extra)
+  await writeFile(file, JSON.stringify(snapshot))
+  page = await launch()
+  const scroll = page.locator('.project-strip-scroll')
+  const end = await scroll.evaluate((el) => {
+    el.scrollLeft = el.scrollWidth
+    return el.scrollLeft
+  })
+  assert.ok(end > 0)
+  await drag(extra[11].label, extra[10].label)
+  // A smooth scroll back to the active item starts after the order has changed.
+  await page.waitForTimeout(800)
+  assert.deepEqual(
+    (await page.locator(selector + ' .project-strip-label').allTextContents()).slice(-2),
+    [extra[11].label, extra[10].label],
+  )
+  assert.equal(await scroll.evaluate((el) => el.scrollLeft), end)
+  console.log(
+    'Mixed drag, gaps, pins, cancellation, restart, remote close and scroll position passed',
+  )
 } finally {
   try {
     await session?.close()
