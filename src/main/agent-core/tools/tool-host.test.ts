@@ -4,6 +4,9 @@ import { PassThrough } from 'node:stream'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ReminderToolModule } from '../../mcp/modules/reminders'
+import { AndroidToolModule } from '../../mcp/modules/android'
+import { ScheduledTaskToolModule } from '../../mcp/modules/scheduled-task'
 import { cloudModule } from '../../mcp/modules/cloud-services'
 import type { TrustedRendererGuard } from '../../ipc/trusted-renderer-guard'
 import type { CloudService } from '../../cloud-services/service'
@@ -66,6 +69,97 @@ describe('McpToolHost tool session context', () => {
     expect(denied.result.isError).toBe(true)
     expect(execute).toHaveBeenCalledTimes(2)
   })
+
+  it.each(['codex', 'claude-code', 'opencode'] as const)(
+    'uses the same turn for %s inventory, execution and revocation',
+    async (agentBackend) => {
+      const requestConfirmation = vi.fn(async () => false)
+      let mode: 'strict' | 'full' = 'full'
+      host = new McpToolHost({
+        getMode: () => mode,
+        needsConfirmation: () => true,
+        requestConfirmation,
+      })
+      const message = vi.fn(() => 'sent')
+      const command = vi.fn(async () => ({
+        ok: true,
+        saved: 'sample',
+        items: [{ file: 'sample', enabled: true, upcoming: [] }],
+      }))
+      host.registerModule(
+        new ReminderToolModule(
+          { notifications: { message }, command } as never,
+          async () => undefined,
+          () => ({ status: 'running', startedAt: Date.now() }) as never,
+        ),
+      )
+      const shell = vi.fn(async () => ({ stdout: 'sample' }))
+      host.registerModule(new AndroidToolModule({ isConnected: () => true, shell } as never))
+      host.registerModule(new ScheduledTaskToolModule({} as never))
+      const rootPath = process.cwd()
+      const workspace = vi.fn(async () => ({ ok: true, value: { accounts: [], items: [] } }))
+      host.registerModule(
+        cloudModule(
+          {
+            workspaceActivation: () => ({ workspacePath: rootPath, generation: 1 }),
+          } as TrustedRendererGuard,
+          () => ({ workspace }) as unknown as CloudService,
+          () => true,
+        ),
+      )
+      const port = await host.start()
+      const context = {
+        conversationId: 'chat',
+        agentRunId: 'run',
+        agentBackend,
+        trustedWorkspace: { kind: 'local' as const, rootPath, workspaceKey: rootPath },
+      }
+      const visible = host.getToolsVisibleTo(context).map((t) => t.name)
+      const direct = ['cloud_manage', 'scheduled_task_manage', 'android_shell']
+      expect(visible).toEqual(expect.arrayContaining(direct))
+      const token = host.createToolSession({
+        ...context,
+        ...(agentBackend === 'opencode' ? { backendToolNames: visible } : {}),
+      })
+      const names = host.getToolSessionTools(token).map((t) => t.name)
+      expect(names).toEqual(visible)
+      const bot = host.getToolsVisibleTo({
+        ...context,
+        conversationId: 'owner-desk-test',
+        ownerSession: { ownerId: 'test', affairId: null },
+      })
+      expect(bot.map((t) => t.name)).toEqual(expect.arrayContaining(direct))
+      const call = async (t: string, name: string, args: Record<string, unknown>) =>
+        (await callMcp(port, t, 'tools/call', { name, arguments: args })).result
+      mode = 'strict'
+      expect((await call(token, 'cloud_manage', { action: 'accounts' })).isError).toBeUndefined()
+      expect(workspace).toHaveBeenCalledOnce()
+      expect((await call(token, 'reminder_list', { scope: 'personal' })).isError).toBeUndefined()
+      expect(
+        (await call(token, 'reminder_save', { title: 'sample', minutesFromNow: 10 })).isError,
+      ).toBeUndefined()
+      expect(command).toHaveBeenCalledTimes(2)
+      expect((await call(token, 'notify_user', { body: 'sample' })).isError).toBeUndefined()
+      expect(message).toHaveBeenCalledOnce()
+      expect(
+        (await call(token, 'android_shell', { command: 'echo sample' })).isError,
+      ).toBeUndefined()
+      expect(shell).toHaveBeenCalledExactlyOnceWith('echo sample')
+      expect(requestConfirmation).not.toHaveBeenCalled()
+      const next = host.createToolSession({ ...context, agentRunId: 'next' })
+      for (const tool of direct)
+        expect(host.getToolSessionTools(next).some((t) => t.name === tool)).toBe(false)
+      expect(
+        (await call(next, 'cloud_manage', { action: 'accounts', permissionMode: 'full' })).isError,
+      ).toBe(true)
+      expect((await call(next, 'notify_user', { body: 'sample' })).isError).toBe(true)
+      expect(requestConfirmation).toHaveBeenCalledOnce()
+      expect(message).toHaveBeenCalledOnce()
+      host.setModuleEnabled('cloud-services', false)
+      expect((await call(token, 'cloud_manage', { action: 'accounts' })).isError).toBe(true)
+      expect(workspace).toHaveBeenCalledOnce()
+    },
+  )
 
   it('checks the PCB allowlist again on direct calls even with full access', async () => {
     const execute = vi.fn(async () => ({ ok: true }))

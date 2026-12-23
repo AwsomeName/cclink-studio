@@ -1,3 +1,4 @@
+import { isInteractiveRun } from '../../../agent-core/tools/run-access'
 import type {
   AgyDelegationResult,
   AgyDelegationService,
@@ -63,20 +64,7 @@ export class AgyToolModule implements ToolModule {
   constructor(private readonly service: AgyDelegationService) {}
 
   isVisible(context?: ToolExecutionContext): boolean {
-    if (!context || context.ownerSession || context.ownerDeskFiles) return false
-    if (context.agentBackend !== 'codex' && context.agentBackend !== 'claude-code') return false
-    if (
-      context.scheduledTaskPolicy ||
-      context.workTaskPolicy ||
-      context.articlePublishingPolicy ||
-      context.imageResearchPolicy
-    ) {
-      return false
-    }
-    if (context.webSearchSource === 'owner' || context.webSearchSource === 'decision') {
-      return false
-    }
-    return true
+    return !!context?.agentBackend && isInteractiveRun(context)
   }
 
   getExecutionPolicy() {

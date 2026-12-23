@@ -1,3 +1,5 @@
+import { authorizeCloudRequest } from '../agent-core/tools/run-access'
+import type { ToolExecutionContext } from '../agent-core/tools/types'
 import { MemoryAccount } from '../personal-memory/cloudflare'
 import { observe } from './observability'
 import { randomUUID } from 'node:crypto'
@@ -36,7 +38,7 @@ type Credentials = Pick<
   'resolveCredential' | 'listMetadata' | 'setCredential' | 'removeCredential'
 >
 export type CloudScope = {
-  agent?: { conversation: string; run: string }
+  agent?: { conversation: string; run: string; grant?: ToolExecutionContext }
   directory: string
   root: string
   generation: number
@@ -44,6 +46,7 @@ export type CloudScope = {
   checkOrigin: () => Promise<void>
 }
 type Ticket = Review & {
+  directRun?: string
   directory: string
   root: string
   generation: number
@@ -180,11 +183,8 @@ export class CloudService {
     })
   }
   async workspace(scope: CloudScope, input: CloudWorkspaceInput): Promise<CloudResult> {
-    if (
-      scope.agent &&
-      !['list', 'status', 'review', 'versions', 'usage', 'logs'].includes(input.action)
-    )
-      return { ok: false, code: 'permission', error: 'Agent 只能读取和提出建议' }
+    if (scope.agent && !authorizeCloudRequest(scope.agent, input, scope.root))
+      return { ok: false, code: 'permission', error: '缺少本轮云服务操作授权' }
     if (input.action === 'proposal' || input.action === 'cancel') {
       const value: CloudSnapshot = { items: [], accounts: [] }
       for (const [key, t] of this.tickets) {
@@ -202,6 +202,7 @@ export class CloudService {
         if (input.action === 'cancel') {
           if (key === input.ticket) this.tickets.delete(key)
         } else if (
+          !t.directRun &&
           t.proposedBy === input.conversation &&
           t.proposedRun === input.run &&
           this.revision(t.binding.account) === t.credentialRevision
@@ -337,11 +338,12 @@ export class CloudService {
           proposedBy: scope.agent?.conversation,
           proposedRun: scope.agent?.run,
         }
-        if (scope.agent)
+        if (scope.agent && !scope.agent.grant)
           for (const [k, t] of this.tickets)
-            if (t.proposedBy === scope.agent.conversation) this.tickets.delete(k)
+            if (!t.directRun && t.proposedBy === scope.agent.conversation) this.tickets.delete(k)
         this.tickets.set(review.ticket, {
           ...review,
+          directRun: scope.agent?.grant?.agentRunId ?? undefined,
           directory,
           root,
           generation,
@@ -353,6 +355,8 @@ export class CloudService {
       }
       const valid = () =>
         ticket &&
+        ticket.directRun === (scope.agent?.grant?.agentRunId ?? undefined) &&
+        (!ticket.directRun || ticket.proposedBy === scope.agent?.conversation) &&
         ticket.root === root &&
         ticket.directory === directory &&
         ticket.generation === generation &&

@@ -10,9 +10,13 @@ const MODULE_CATALOG: Record<string, { label: string; description: string }> = {
   editor: { label: '编辑器与文件', description: '读取目录和文档，并写入、追加、插入或保存内容。' },
   'cloud-services': {
     label: '项目云服务',
-    description: '查看已关联服务的状态、用量和脱敏日志。部署与回滚仅能提案，需在项目页确认。',
+    description:
+      '查询服务或提出部署建议。完全访问可发现和关联资源、提交已适配 Worker 的部署与回滚。',
   },
-  'data-source': { label: '数据源', description: '查询本机配置的数据源、集合、记录和保存的查询。' },
+  'data-source': {
+    label: '数据源',
+    description: '查询本机配置的数据源、集合和记录。完全访问可保存和更新本地查询定义。',
+  },
   hardware: { label: '硬件工作区', description: '管理硬件项目结构、生产资料和工程工作流。' },
   cad: { label: 'CAD', description: '检测、转换和检查 STEP/STP 等结构件模型。' },
   meshy: { label: 'Meshy 3D', description: '通过 Meshy 生成、查询并保存 3D 资产。' },
@@ -20,7 +24,10 @@ const MODULE_CATALOG: Record<string, { label: string; description: string }> = {
     label: 'Markdown 自动配图',
     description: '根据用户明确要求生成图片，保存到文档资源目录并插入 Markdown。',
   },
-  android: { label: 'Android 真机', description: '通过 ADB 检查和操作用户连接的 Android 真机。' },
+  android: {
+    label: 'Android 真机',
+    description: '通过 ADB 操作已连接的自有真机，完全访问可执行设备命令。',
+  },
   'agent-device': { label: '设备语义操作', description: '基于界面快照执行语义点击、输入和滑动。' },
   'web-affairs': {
     label: '网页事务',
@@ -42,7 +49,7 @@ const MODULE_CATALOG: Record<string, { label: string; description: string }> = {
   },
   'scheduled-task': {
     label: '定时任务',
-    description: '只读查询当前工作空间的 Studio 定时任务、运行状态和历史。',
+    description: '查询当前工作空间的定时任务、运行状态和历史。完全访问可管理任务和运行。',
   },
 }
 

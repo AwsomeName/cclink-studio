@@ -87,9 +87,7 @@ const TOOLS: ToolDefinition[] = [
 /** Which caller a host-signed tool session belongs to; the model cannot set this. */
 function sourceOf(context?: ToolExecutionContext): WebSearchSource | null {
   if (context?.webSearchSource) return context.webSearchSource
-  if (context?.agentBackend === 'codex') return 'codex'
-  if (context?.agentBackend === 'claude-code') return 'claude-code'
-  return null
+  return context?.agentBackend ?? null
 }
 
 export class WebSearchToolModule implements ToolModule {
@@ -125,7 +123,7 @@ export class WebSearchToolModule implements ToolModule {
     const source = sourceOf(context)
     if (source === 'owner' || source === 'decision')
       return context.webSearchAllowed === true && this.service.isAvailableFor('owner')
-    if (source === 'codex') return this.service.isAvailableFor('codex')
+    if (source === 'codex' || source === 'opencode') return this.service.isAvailableFor(source)
     if (source === 'claude-code') return this.service.isAvailableFor('claudeCode')
     return false
   }

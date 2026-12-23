@@ -283,7 +283,7 @@ async function main() {
     scheduledTaskModule?.enabled &&
       scheduledTaskModule.available &&
       scheduledTaskModule.tools.map((tool) => tool.name).join(',') ===
-        'scheduled_task_list,scheduled_task_get_runtime_status,scheduled_task_list_runs',
+        'scheduled_task_list,scheduled_task_get_runtime_status,scheduled_task_list_runs,scheduled_task_manage',
     `scheduled-task capability is not ready: ${JSON.stringify(scheduledTaskModule)}`,
   )
   assert(

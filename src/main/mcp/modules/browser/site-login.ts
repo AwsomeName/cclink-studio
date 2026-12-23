@@ -2,6 +2,7 @@ import {
   allowsAccountNavigation,
   browserSiteKey,
 } from '../../../../shared/web-resources/browser-site-key'
+import { isInteractiveRun } from '../../../agent-core/tools/run-access'
 import type { ToolExecutionContext } from '../../types'
 import { browserWorkspaceError } from '../../../browser/browser-task-errors'
 import type { BrowserManager } from '../../../browser/browser-manager'
@@ -17,14 +18,7 @@ export function interactiveBrowserWorkspace(context?: ToolExecutionContext) {
     workspace.rootPath !== workspace.workspaceKey ||
     !context.conversationId ||
     !context.agentRunId ||
-    context.scheduledTaskPolicy ||
-    context.ownerExecutionId ||
-    context.ownerSession ||
-    context.ownerAllowedTools ||
-    context.workTaskPolicy ||
-    context.webSearchSource ||
-    context.articlePublishingPolicy ||
-    context.imageResearchPolicy
+    !isInteractiveRun(context)
   )
     return
   return workspace

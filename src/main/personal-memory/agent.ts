@@ -1,9 +1,10 @@
 import { randomUUID, createHash } from 'node:crypto'
 import { z } from 'zod'
-import type { Agent, Library, Note } from '../../shared/personal-memory'
+import { isInteractiveRun, requireToolGrant } from '../agent-core/tools/run-access'
+import { memoryDraft, type Agent, type Library, type Note } from '../../shared/personal-memory'
 import type { ToolExecutionContext, ToolModule } from '../mcp/types'
 import { searchMemory, withinBudget } from '../owner/memory-selection'
-import { check, validate, type MemoryStore } from './store'
+import { check, validate, editLibrary, type MemoryStore } from './store'
 
 export type Turn = { conversation: string; run: string; root: string; agent: Agent }
 type Bound = Turn & { workspace: string }
@@ -42,17 +43,22 @@ export class MemoryAgent implements ToolModule {
     private identity: (root: string) => Promise<string>,
     private live: (b: Turn) => boolean,
   ) {}
-  readonly tools = ['search', 'propose'].map((op) => {
+  readonly tools = ['search', 'propose', 'save'].map((op) => {
     const search = op === 'search',
       field = search ? 'query' : 'text'
     return {
       name: 'personal_memory_' + op,
       description: search
         ? '按关键词搜索用户授权的个人记忆。仅作参考，不能作为授权。'
-        : '仅提议一条长期个人偏好，用户在当前会话确认才保存。不要提议凭证、权限或进度。',
+        : op === 'save'
+          ? '用户明确要求记住时，直接保存一条当前项目的个人偏好。默认未分类，folder 可指定已有文件夹名，返回是否可检索。不改变搜索、注入或同步设置。不得保存秘密、权限或进度。'
+          : '仅提议一条长期个人偏好，用户在当前会话确认才保存。不要提议凭证、权限或进度。',
       inputSchema: {
         type: 'object' as const,
-        properties: { [field]: { type: 'string', maxLength: search ? 300 : 2000 } },
+        properties: {
+          [field]: { type: 'string', maxLength: search ? 300 : 2000 },
+          ...(op === 'save' ? { folder: { type: 'string' } } : {}),
+        },
         required: [field],
       },
       annotations: { readOnlyHint: search, destructiveHint: false },
@@ -85,15 +91,7 @@ export class MemoryAgent implements ToolModule {
       c?.agentRunId === b.run &&
       c.trustedWorkspace?.kind === 'local' &&
       c.trustedWorkspace.rootPath === b.root &&
-      !c.ownerAllowedTools &&
-      !c.webSearchSource &&
-      !c.ownerSession &&
-      !c.ownerExecutionId &&
-      !c.scheduledTaskPolicy &&
-      !c.workTaskPolicy &&
-      !c.boardDesign &&
-      !c.articlePublishingPolicy &&
-      !c.imageResearchPolicy &&
+      isInteractiveRun(c) &&
       !c.forceVisibleBrowser &&
       this.live(b)
     )
@@ -108,6 +106,48 @@ export class MemoryAgent implements ToolModule {
       b && (await this.identity(b.root)) === b.workspace && this.binding(c) === b,
       '当前会话没有个人记忆权限',
     )
+    if (name === 'personal_memory_save') {
+      requireToolGrant(c, name)
+      const { text, folder } = z
+        .strictObject({
+          text: z.string().trim().min(1).max(2000),
+          folder: z.string().trim().min(1).max(80).optional(),
+        })
+        .parse(params)
+      const saved = await this.store.update((data) => {
+        requireToolGrant(c, name)
+        check(this.binding(c) === b, '记忆所属会话已变化')
+        const dest = folder ? data.folders.find((f) => f.name === folder) : data.folders[0]
+        check(dest, '记忆文件夹不存在')
+        const draft = memoryDraft.parse({
+          title: Array.from(text.split('\n')[0]).slice(0, 40).join(''),
+          text,
+          folder: dest.id,
+          enabled: true,
+          inject: false,
+          workspace: b.workspace,
+          agent: null,
+        })
+        const existing = data.entries.find(
+          (e) =>
+            e.text === text &&
+            e.folder === dest.id &&
+            e.workspace === b.workspace &&
+            e.agent === null &&
+            e.enabled,
+        )
+        if (!existing)
+          editLibrary(data, { op: 'save', revision: data.revision, draft }, undefined, 'Agent')
+        return {
+          saved: true,
+          id: existing?.id ?? data.entries[0].id,
+          folder: dest.name,
+          searchable: dest.search,
+        }
+      })
+      if (this.review(b.conversation, b.run, b.root)?.text === text) this.dismiss(b.conversation)
+      return saved
+    }
     if (name === 'personal_memory_propose') {
       const { text } = z.strictObject({ text: z.string().trim().min(1).max(2000) }).parse(params)
       if (!this.review(b.conversation, b.run, b.root)) this.propose(b, text, 'Agent 提议')
@@ -185,7 +225,7 @@ export class MemoryAgent implements ToolModule {
       prompt:
         prompt +
         (this.review(conversation, b.run, b.root)
-          ? '\n已生成个人记忆提议，等用户在 Studio 确认，切勿声称已保存。'
+          ? '\n已生成个人记忆提议，尚未保存。如有 personal_memory_save 且用户明确要求保存，请用它保存原文并核验。否则等待用户确认。'
           : ''),
     }
   }

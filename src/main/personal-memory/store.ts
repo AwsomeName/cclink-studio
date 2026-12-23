@@ -167,7 +167,7 @@ export function editLibrary(
     data.entries = data.entries.filter((e) => e.id !== input.id)
     data.uses = data.uses.filter((e) => e.id !== input.id)
   } else if (input.op === 'save')
-    saveNote(data, input.draft, input.file ? '导入 · ' + input.file : '手写', input.id)
+    saveNote(data, input.draft, source ?? (input.file ? '导入 · ' + input.file : '手写'), input.id)
   else if (input.op === 'decide' && input.draft && source) saveNote(data, input.draft, source)
   else throw new MemoryError('操作无效')
   data.revision++

@@ -362,8 +362,9 @@ export function AgentCapabilitiesSettings({
         </div>
         <p className="agent-capabilities-note">
           “完全访问”允许本机 Agent 和所有 Bot
-          以你的系统权限跨项目读写、删除、联网和执行命令，跳过人工审批和 AI 审核。此档覆盖 Bot
-          原有权限级别和外来内容确认，切回后恢复。在 CodexHost
+          以你的系统权限跨项目读写、删除、联网和执行命令，跳过人工审批和 AI
+          审核。可直接关联云资源、部署和回滚已适配的 Worker、管理提醒与定时任务、操作已连接的自有
+          Android 真机。此档覆盖 Bot 原有权限级别和外来内容确认，切回后恢复。在 CodexHost
           发送消息会开启该主机的对话。远程命令和文件修改会自动批准，提问交由 Agent
           自行处理。恶意网页或文件可能诱导 Agent 泄露数据或误删文件。
         </p>

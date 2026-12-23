@@ -450,7 +450,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         '### CCLink Studio 定时任务',
         '- Studio 的 ScheduledTaskService 是定时任务、启用状态、下次运行和运行历史的唯一事实源。',
         '- 用户询问“当前有哪些定时任务”或任务运行状态时，必须使用 scheduled_task_list、scheduled_task_get_runtime_status 或 scheduled_task_list_runs；不要根据文件、记忆或 Claude 原生 Cron 推断。',
-        '- 当前只开放查询。不能通过 Agent 创建、启用、暂停、删除或立即运行任务；需要修改时请引导用户使用 Studio 定时任务侧栏和 Tab。',
+        '- 本轮提供 scheduled_task_manage 时，用它在 Studio 内保存、启停、删除或立即运行任务；未提供时可从定时任务页管理。',
         '- 禁止使用 CronCreate、CronDelete、CronList、ScheduleWakeup、RemoteTrigger、/loop、系统计划任务或 .claude/scheduled_tasks.json。它们不属于 Studio 任务。',
         '',
       )

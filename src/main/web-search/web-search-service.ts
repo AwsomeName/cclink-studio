@@ -3,6 +3,7 @@ import { dirname } from 'node:path'
 import { z } from 'zod'
 import {
   SEARCH_IDS,
+  webSearchBackendEnabled,
   DEFAULT_POLICY,
   SEARCH_CREDENTIAL_PREFIX,
   type SearchProviderId,
@@ -267,7 +268,12 @@ export class WebSearchService {
   }
   isAvailableFor(agent: keyof WebSearchBackendAccess): boolean {
     const s = this.getStatus()
-    return !this.changing && !this.verifying && s.state === 'ready' && s.backends[agent]
+    return (
+      !this.changing &&
+      !this.verifying &&
+      s.state === 'ready' &&
+      webSearchBackendEnabled(s.backends, agent)
+    )
   }
   private async commit(next: State, updateCredential?: () => Promise<unknown>) {
     // Keep the previous key until the new settings are durable. While changing,
@@ -457,12 +463,13 @@ export class WebSearchService {
     const status = this.getStatus()
     if (this.changing || this.verifying || !status.enabled)
       throw new WebSearchError('DISABLED', '联网搜索未启用或正在更新')
-    if (
-      source !== 'techdaily' &&
-      !status.backends[
-        source === 'claude-code' ? 'claudeCode' : source === 'codex' ? 'codex' : 'owner'
-      ]
-    )
+    const backend =
+      source === 'claude-code'
+        ? 'claudeCode'
+        : source === 'codex' || source === 'opencode'
+          ? source
+          : 'owner'
+    if (source !== 'techdaily' && !webSearchBackendEnabled(status.backends, backend))
       throw new WebSearchError('DISABLED', '未授权此调用方使用联网搜索')
     if (status.state === 'limit-reached') throw new WebSearchError('LIMIT_REACHED', status.reason!)
     const plan = planSearch(

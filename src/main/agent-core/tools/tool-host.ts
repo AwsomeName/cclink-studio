@@ -23,6 +23,7 @@ import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { ToolModule, ToolDefinition, ToolAnnotations, ToolExecutionContext } from './types.js'
+import { canUseTool } from './run-access'
 import { boardDesignTools } from '../../eda/board-design'
 import { commandReport, isWorkspaceCommand, type WorkspaceCommandResult } from './workspace-command'
 import { MIND_RECORD_FILE } from '../../../shared/personal-mind'
@@ -55,6 +56,11 @@ interface McpToolSession {
 }
 
 function permittedInRun(context: ToolExecutionContext, name: string): boolean {
+  if (
+    !canUseTool(context, name) ||
+    (context.backendToolNames && !context.backendToolNames.includes(name))
+  )
+    return false
   if (context.scheduledTaskPolicy && !context.scheduledTaskPolicy.allowedTools.includes(name))
     return false
   if (context.boardDesign && !boardDesignTools(context.pdfMounts).some((tool) => tool === name))
@@ -128,7 +134,7 @@ export class McpToolHost {
   }
 
   hasFullLocalAccess(context: ToolExecutionContext): boolean {
-    return !context.boardDesign && this.authorizationBroker.hasFullLocalAccess(context)
+    return this.authorizationBroker.hasFullLocalAccess(context)
   }
 
   /** Native Codex auto-runs trusted reads; disable that executor when Studio requires read confirmation. */
@@ -227,6 +233,7 @@ export class McpToolHost {
     const release = new AbortController()
     const sessionContext = {
       ...context,
+      permissionMode: context.permissionMode ?? this.getPermissionMode(),
       abortSignal: cancel.signal,
       sessionEndSignal: AbortSignal.any([cancel.signal, release.signal]),
     }
@@ -776,6 +783,7 @@ export class McpToolHost {
 
   /** Tools a session with this host-signed context may see; modules can hide themselves per session. */
   getToolsVisibleTo(context: Omit<ToolExecutionContext, 'confirmationGranted'>): ToolDefinition[] {
+    context = { ...context, permissionMode: context.permissionMode ?? this.getPermissionMode() }
     const visible: ToolDefinition[] = []
     for (const module of this.modules.values()) {
       if (this.disabledModules.has(module.name)) continue

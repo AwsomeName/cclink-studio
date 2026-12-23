@@ -179,20 +179,13 @@ export class OpenCodeBackend implements IAgentBackend {
         }
       }
       const visible = filterToolsByScope(this.host.getToolsVisibleTo(context), this.scope)
-      // Prefer project operations when the host exposes more tools than one request can carry.
-      context.ownerAllowedTools = visible
-        .map((t) => t.name)
-        .sort(
-          (a, b) =>
-            Number(b === 'terminal_read_output') - Number(a === 'terminal_read_output') ||
-            Number(/^(editor_|owner_command)/.test(b)) - Number(/^(editor_|owner_command)/.test(a)),
-        )
-        .slice(0, 128)
+      // Scope is selected by the user. A transport inventory must not change the run identity.
+      context.backendToolNames = visible.map((t) => t.name)
       if (!visible.length || !this.host.getPort()) throw Error('Studio 工具服务未就绪，未发送请求')
       token = this.host.createToolSession(context)
       endpoint = await openResponsesEndpoint(
         lease,
-        new Set(context.ownerAllowedTools.map((name) => 'studio_' + name)),
+        new Set(context.backendToolNames.map((name) => 'studio_' + name)),
         signal,
         (event) => usage?.observe(event),
       )

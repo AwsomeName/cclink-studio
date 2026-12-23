@@ -1,3 +1,4 @@
+import { canUseTool, isScopedRun, hasFullLocalAccess } from '../../../agent-core/tools/run-access'
 import type { AgentRuntimeRunRecord } from '../../../../shared/agent-protocol'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
@@ -26,7 +27,7 @@ const tools: ToolDefinition[] = [
   {
     name: 'reminder_list',
     description:
-      '查看本机提醒。当前项目可列清单；加 file 返回该文件的 Markdown 和 revision。个人提醒必须由用户指定准确文件名。修改前先读取，重名或时段不明确先询问。',
+      '查看本机提醒。当前项目可列清单；加 file 返回该文件的 Markdown 和 revision。完全访问可列个人提醒，其他档查看个人提醒需指定准确文件名。修改前先读取，重名或时段不明确先询问。',
     inputSchema: { type: 'object', properties: { scope, file: string } },
     annotations: { readOnlyHint: true, destructiveHint: false },
   },
@@ -145,10 +146,7 @@ export class ReminderToolModule implements ToolModule {
       c.trustedWorkspace.kind !== 'remote' &&
       !c.ownerExecutionId &&
       !c.ownerSession?.affairId &&
-      !c.scheduledTaskPolicy &&
-      !c.workTaskPolicy &&
-      !c.imageResearchPolicy &&
-      !c.articlePublishingPolicy
+      !isScopedRun(c)
     )
   }
   getExecutionPolicy(
@@ -166,7 +164,7 @@ export class ReminderToolModule implements ToolModule {
         .regex(/^[\w-]+$/)
         .parse(p.taskId)
     return {
-      humanOnly: true,
+      userConfirmation: true,
       requireConfirmation: true,
       allowAlways: false,
       riskLevel: read ? 'read' : 'write',
@@ -197,7 +195,7 @@ export class ReminderToolModule implements ToolModule {
     if (!this.isVisible(c) || !c?.agentRunId || !c.conversationId || c.abortSignal?.aborted)
       throw Error('当前运行不可操作本机提醒')
     if (this.getExecutionPolicy(name, p, c) && !c.confirmationGranted)
-      throw Error('需要本次人工确认')
+      throw Error('缺少本次工具授权')
     const owner = c.ownerSession?.ownerId
     if (name === 'notify_user') {
       const { body } = z
@@ -234,7 +232,7 @@ export class ReminderToolModule implements ToolModule {
         ),
       }
     }
-    if (owner) throw Error('请在普通 Agent 会话中修改提醒计划')
+    if (!canUseTool(c, name)) throw Error('本轮未授权提醒计划操作')
     const path = personal(p, c)
       ? null
       : c.trustedWorkspace?.kind === 'local'
@@ -246,7 +244,8 @@ export class ReminderToolModule implements ToolModule {
         .object({ scope: location, file: z.string().min(1).max(200).optional() })
         .strict()
         .parse(p)
-      if (!path && !file) throw Error('请在 Studio 个人提醒中选择一份文档')
+      if (!path && !file && !hasFullLocalAccess(c))
+        throw Error('请在 Studio 个人提醒中选择一份文档')
       const data = await this.store.command({ action: 'list', scope: path }, true)
       if (!data.ok) throw Error('无法读取提醒文档')
       return {

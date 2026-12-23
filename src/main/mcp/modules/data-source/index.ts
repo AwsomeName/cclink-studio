@@ -1,4 +1,6 @@
-import type { ToolDefinition, ToolModule } from '../../types'
+import { saveQuerySchema } from '../../../../shared/ipc/data-source-contract'
+import { requireToolGrant } from '../../../agent-core/tools/run-access'
+import type { ToolDefinition, ToolModule, ToolExecutionContext } from '../../types'
 import type { DataSourceService } from '../../../data-source/data-source-service'
 import type {
   DataQuerySnapshot,
@@ -82,6 +84,25 @@ const DATA_SOURCE_TOOL_DEFINITIONS: ToolDefinition[] = [
     },
     annotations: { readOnlyHint: true, destructiveHint: false },
   },
+  {
+    name: 'data_source_save_query',
+    description:
+      '在本机保存查询定义。更新已有查询时传入原 id，必须属于指定数据源。不会改动远端数据。',
+    inputSchema: {
+      type: 'object',
+      required: ['sourceId', 'collection', 'name', 'query'],
+      properties: {
+        id: { type: 'string' },
+        sourceId: { type: 'string' },
+        collection: { type: 'string' },
+        name: { type: 'string' },
+        query: { type: 'object' },
+        fieldMapping: { type: 'object' },
+        maxRows: { type: 'integer' },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
 ]
 
 export class DataSourceToolModule implements ToolModule {
@@ -90,8 +111,19 @@ export class DataSourceToolModule implements ToolModule {
 
   constructor(private readonly service: DataSourceService) {}
 
-  async execute(toolName: string, params: Record<string, unknown>): Promise<unknown> {
+  async execute(
+    toolName: string,
+    params: Record<string, unknown>,
+    context?: ToolExecutionContext,
+  ): Promise<unknown> {
     switch (toolName) {
+      case 'data_source_save_query': {
+        requireToolGrant(context, toolName)
+        const { id, name, sourceId, collection, updatedAt } = await this.service.saveQuery(
+          saveQuerySchema.parse(params),
+        )
+        return { id, name, sourceId, collection, updatedAt }
+      }
       case 'data_source_list_sources':
         return this.listSources()
       case 'data_source_list_collections':

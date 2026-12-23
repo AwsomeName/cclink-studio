@@ -1,3 +1,4 @@
+import { isInteractiveRun } from '../../../agent-core/tools/run-access'
 import { z } from 'zod'
 import { FOOD_PURCHASE_FILE } from '../../../../shared/diet/food-purchase'
 import type { FoodPurchaseService } from '../../../diet/food-purchase-service'
@@ -61,17 +62,7 @@ export class FoodPurchaseToolModule implements ToolModule {
   constructor(private readonly service: FoodPurchaseService) {}
 
   isVisible(context?: ToolExecutionContext): boolean {
-    if (
-      !context ||
-      context.ownerSession ||
-      context.ownerDeskFiles ||
-      context.ownerExecutionId ||
-      context.scheduledTaskPolicy ||
-      context.workTaskPolicy ||
-      context.articlePublishingPolicy ||
-      context.imageResearchPolicy
-    )
-      return false
+    if (!context || !isInteractiveRun(context)) return false
     const workspace = context.trustedWorkspace
     return workspace?.kind === 'local' && this.service.isPersonalRoot(workspace.rootPath)
   }

@@ -47,6 +47,7 @@ export type TaskSearchChoice = {
 export type WebSearchSource =
   | 'codex'
   | 'claude-code'
+  | 'opencode'
   | 'owner'
   | 'decision'
   | 'verify'
@@ -55,6 +56,7 @@ export type WebSearchSource =
 export const WEB_SEARCH_SOURCE_LABELS: Record<WebSearchSource, string> = {
   codex: 'Codex 会话',
   'claude-code': 'Claude Code 会话',
+  opencode: 'OpenCode 会话',
   owner: 'Bot 调研',
   decision: '公司 · 帮我想清楚',
   verify: '设置 · 验证',
@@ -65,7 +67,15 @@ export const WEB_SEARCH_SOURCE_LABELS: Record<WebSearchSource, string> = {
 export interface WebSearchBackendAccess {
   codex: boolean
   claudeCode: boolean
+  opencode?: boolean
   owner: boolean
+}
+
+export function webSearchBackendEnabled(
+  backends: WebSearchBackendAccess,
+  key: keyof WebSearchBackendAccess,
+) {
+  return backends[key] ?? key === 'opencode'
 }
 
 export type WebSearchKeySource = 'agent' | 'own'

@@ -450,3 +450,65 @@ it('withholds legacy production-only Pages snapshots until the selected environm
     'preview-latest',
   )
 })
+
+it.each(['deploy', 'rollback'] as const)(
+  'full local tools discover, bind, %s and verify with shared services',
+  async (action) => {
+    ok(await service.settings(setup))
+    const root = paths.dir
+    const guard = {
+      workspaceActivation: () => ({ workspacePath: root, generation: 2 }),
+    } as unknown as TrustedRendererGuard
+    const mod = cloudModule(
+      guard,
+      () => service,
+      () => true,
+    )
+    const ctx = {
+      permissionMode: 'full' as const,
+      agentBackend: 'codex' as const,
+      confirmationGranted: true,
+      conversationId: 'chat',
+      agentRunId: 'run',
+      trustedWorkspace: {
+        kind: 'local' as const,
+        rootPath: root,
+        workspaceKey: root,
+        fullLocalAccess: true as const,
+      },
+    }
+    const call = (params: Record<string, unknown>) => mod.execute('cloud_manage', params, ctx)
+    expect(await mod.execute('cloud_service', { action: 'list' }, ctx)).toEqual([])
+    await expect(
+      mod.execute('cloud_manage', { action: 'accounts' }, { ...ctx, permissionMode: 'strict' }),
+    ).rejects.toThrow('完全访问')
+    await expect(call({ action: 'accounts', permissionMode: 'full' })).rejects.toThrow()
+    expect(await call({ action: 'accounts' })).toMatchObject([{ account, alias: 'Demo' }])
+    const found = await call({ action: 'discover', account })
+    expect(found).toMatchObject({
+      resources: expect.arrayContaining([
+        expect.objectContaining({ key: target.key }),
+        expect.objectContaining({ kind: 'Pages' }),
+        expect.objectContaining({ kind: 'D1' }),
+      ]),
+    })
+    expect(JSON.stringify(found)).not.toMatch(/demoToken|gitToken/)
+    const readOnly = (await call({ action: 'bind', target })) as { id: string }
+    expect(await call({ action: 'unbind', id: readOnly.id })).toEqual({ unbound: readOnly.id })
+    const { id } = (await call({ action: 'bind', target, enableDeployment: true })) as {
+      id: string
+    }
+    history = [full(historic)]
+    const params = { action, id, ...(action === 'rollback' ? { version: historic } : {}) }
+    const result = await call(params)
+    expect(result).toMatchObject({ operation: { phase: 'queued', run: 72 } })
+    expect(JSON.stringify(result)).not.toMatch(/ticket|demoToken|gitToken/)
+    await expect(call(params)).rejects.toThrow()
+    expect(posts).toBe(1)
+    version = action === 'rollback' ? historic : fresh
+    expect(await mod.execute('cloud_service', { action: 'status', id }, ctx)).toMatchObject({
+      history: [{ phase: 'verified', version }],
+    })
+    expect(ok(await service.workspace(other, { action: 'list' })).items).toEqual([])
+  },
+)

@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react'
-import type { WebSearchBackendAccess, WebSearchStatus } from '@shared/web-search/web-search-types'
+import {
+  webSearchBackendEnabled,
+  type WebSearchBackendAccess,
+  type WebSearchStatus,
+} from '@shared/web-search/web-search-types'
 import { Toggle } from '../common/Toggle'
 
 const ROWS: Array<{ key: keyof WebSearchBackendAccess; label: string; note: string }> = [
@@ -9,6 +13,7 @@ const ROWS: Array<{ key: keyof WebSearchBackendAccess; label: string; note: stri
     label: 'Claude Code',
     note: '使用 DeepSeek 模型时 Claude Code 已有内置搜索，默认不重复提供。',
   },
+  { key: 'opencode', label: 'OpenCode', note: '使用相同的 Studio 搜索服务和额度。' },
   { key: 'owner', label: 'Bot 调研', note: '每个事务仍需在简报里勾选“允许联网搜索”。' },
 ]
 
@@ -49,7 +54,7 @@ export function WebSearchAccess({ onChanged }: { onChanged: () => void }): React
             <div>
               <span>{row.label}</span>
               <Toggle
-                checked={status.backends[row.key]}
+                checked={webSearchBackendEnabled(status.backends, row.key)}
                 disabled={pending}
                 onChange={(value) => void toggle(row.key, value)}
               />

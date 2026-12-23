@@ -119,7 +119,7 @@ const CAD_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'cad_modify_step',
     description:
-      '按 cad_plan_modification 返回的完整参数快照生成一个新的 STEP 副本并自动核验。每次调用都强制用户确认；不得省略或改写快照字段。',
+      '按 cad_plan_modification 返回的完整参数快照生成一个新的 STEP 副本并自动核验。按本轮统一权限执行，不得省略或改写快照字段。',
     inputSchema: {
       type: 'object',
       properties: {

@@ -8,6 +8,7 @@
  * IPC 处理器也使用同一个 executor，避免重复代码。
  */
 
+import { requireToolGrant } from '../../../agent-core/tools/run-access'
 import type { ToolModule, ToolDefinition, ToolExecutionContext } from '../../types'
 import type { AdbBridge } from '../../../android/adb-bridge'
 import type { ScrcpyBridge } from '../../../android/scrcpy-bridge'
@@ -30,6 +31,17 @@ export function toolNameToActionType(toolName: string): string {
  * 15 个 Android 工具定义
  */
 const ANDROID_TOOL_DEFINITIONS: ToolDefinition[] = [
+  {
+    name: 'android_shell',
+    description:
+      '在当前已连接的用户自有 Android 真机上运行一条 ADB shell 命令。按用户明确指定的设备和操作执行。',
+    inputSchema: {
+      type: 'object',
+      properties: { command: { type: 'string', minLength: 1, maxLength: 8192 } },
+      required: ['command'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
   // ── 只读工具 ──────────────────────────────
   {
     name: 'android_screenshot',
@@ -209,8 +221,17 @@ export class AndroidToolModule implements ToolModule {
     context?: ToolExecutionContext,
   ): Promise<unknown> {
     const actionType = toolNameToActionType(toolName)
+    if (!this.tools.some((t) => t.name === toolName) || 'type' in params)
+      throw Error('Android 工具参数无效')
     if (actionType === 'shell') {
-      throw new Error('Android 任意 shell 不向普通 Agent 开放；请在可见 Terminal/ADB 中人工接管')
+      requireToolGrant(context, toolName)
+      if (
+        typeof params.command !== 'string' ||
+        !params.command.trim() ||
+        params.command.length > 8192 ||
+        params.command.includes('\0')
+      )
+        throw Error('Android 命令无效')
     }
     if (!this.adbBridge.isConnected()) {
       throw new Error('ADB 未连接，Android 设备可能未启动')
@@ -227,6 +248,6 @@ export class AndroidToolModule implements ToolModule {
         () => this.fileService!.assertReadableFile(localPath),
       )
     }
-    return executeAndroidAction(this.adbBridge, { type: actionType, ...params }, this.scrcpyBridge)
+    return executeAndroidAction(this.adbBridge, { ...params, type: actionType }, this.scrcpyBridge)
   }
 }

@@ -18,15 +18,17 @@ afterEach(async () => {
 })
 
 describe('ScheduledTaskToolModule', () => {
-  it('exposes only the three read-only ST-A1 tools without workspace path parameters', () => {
+  it('keeps three read tools separate from management and never accepts a workspace parameter', () => {
     const module = new ScheduledTaskToolModule({} as never)
     expect(module.tools.map((tool) => tool.name)).toEqual([
       'scheduled_task_list',
       'scheduled_task_get_runtime_status',
       'scheduled_task_list_runs',
+      'scheduled_task_manage',
     ])
     for (const tool of module.tools) {
-      expect(tool.annotations).toEqual({ readOnlyHint: true, destructiveHint: false })
+      const write = tool.name === 'scheduled_task_manage'
+      expect(tool.annotations).toEqual({ readOnlyHint: !write, destructiveHint: write })
       expect(tool.inputSchema.properties).not.toHaveProperty('workspacePath')
     }
   })
@@ -161,3 +163,31 @@ function localContext() {
     },
   }
 }
+
+it('routes task management through the existing service and fixes the workspace to the turn', async () => {
+  const runNow = vi.fn(async () => ({ success: true }))
+  const mod = new ScheduledTaskToolModule({ runNow } as never)
+  const c = {
+    permissionMode: 'full' as const,
+    agentBackend: 'codex' as const,
+    conversationId: 'c',
+    agentRunId: 'r',
+    confirmationGranted: true,
+    trustedWorkspace: {
+      kind: 'local' as const,
+      rootPath: workspace,
+      workspaceKey: workspace,
+      fullLocalAccess: true as const,
+    },
+  }
+  const taskId = '12345678-1234-4321-8123-123456789abc'
+  const args = { action: 'runNow', taskId }
+  await expect(
+    mod.execute('scheduled_task_manage', args, { ...c, permissionMode: 'auto' }),
+  ).rejects.toThrow()
+  await expect(
+    mod.execute('scheduled_task_manage', { ...args, workspacePath: root }, c),
+  ).rejects.toThrow()
+  expect(await mod.execute('scheduled_task_manage', args, c)).toEqual({ success: true })
+  expect(runNow).toHaveBeenCalledExactlyOnceWith({ taskId, workspacePath: workspace })
+})

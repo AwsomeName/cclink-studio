@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { planSearch } from '@shared/web-search/search-plan'
 import {
   SEARCH_NAMES,
+  webSearchBackendEnabled,
   SEARCH_STRATEGIES,
   WEB_SEARCH_RESULT_COUNTS,
   type SearchProviderId,
@@ -298,16 +299,16 @@ export function WebSearchConnectionForm({
         <div className="mc-row">
           <div className="mc-inline">
             允许调用{' '}
-            {(['codex', 'claudeCode', 'owner'] as const).map((k, i) => (
+            {(['codex', 'claudeCode', 'opencode', 'owner'] as const).map((k, i) => (
               <label key={k}>
                 <input
                   type="checkbox"
-                  checked={settings.backends[k]}
+                  checked={webSearchBackendEnabled(settings.backends, k)}
                   onChange={(e) =>
                     update({ backends: { ...settings.backends, [k]: e.target.checked } })
                   }
                 />{' '}
-                {['Codex', '内置 Claude Code', 'Bot'][i]}
+                {['Codex', '内置 Claude Code', 'OpenCode', 'Bot'][i]}
               </label>
             ))}
           </div>

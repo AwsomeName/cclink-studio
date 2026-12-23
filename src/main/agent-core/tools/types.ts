@@ -112,6 +112,8 @@ export interface ToolExecutionContext {
   agentGoal?: string
   /** Exact Studio tools available to a restricted Bot affair run (bare names). */
   ownerAllowedTools?: string[]
+  /** Backend transport capacity only. Never identifies a Bot. */
+  backendToolNames?: readonly string[]
   ownerSession?: import('../../owner/owner-identity-context').OwnerSession
   ownerDeskFiles?: import('../../owner/owner-identity-context').OwnerDeskFiles
   scheduledTaskPolicy?: {
@@ -182,6 +184,8 @@ export interface ToolExecutionContext {
 export interface ToolExecutionPolicy {
   requireConfirmation: boolean
   humanOnly?: boolean
+  /** Require the user in non-full modes, without classifying this as a personal action. */
+  userConfirmation?: boolean
   riskLevel?: 'read' | 'write' | 'destructive'
   reason?: string
   summary?: import('../../../shared/agent-protocol').ToolConfirmationSummaryRow[]

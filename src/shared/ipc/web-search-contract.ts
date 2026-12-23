@@ -47,7 +47,12 @@ export const webSearchSettingsInputSchema = z
       .int()
       .refine((value) => (WEB_SEARCH_RESULT_COUNTS as readonly number[]).includes(value)),
     backends: z
-      .object({ codex: z.boolean(), claudeCode: z.boolean(), owner: z.boolean() })
+      .object({
+        codex: z.boolean(),
+        claudeCode: z.boolean(),
+        opencode: z.boolean().optional(),
+        owner: z.boolean(),
+      })
       .strict(),
   })
   .strict()

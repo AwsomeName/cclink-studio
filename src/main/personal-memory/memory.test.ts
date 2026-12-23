@@ -220,3 +220,43 @@ it('uses the shared Git engine, verifies a dedicated branch, handles a lost rece
   expect(git('-C', repo, 'show', input.branch + ':memory.json')).toBe('[]')
   expect(git('-C', repo, 'rev-parse', 'main')).toBe(main)
 }, 120000)
+
+it('uses one store for direct saves and proposals without granting search or sync', async () => {
+  const agent = new MemoryAgent(
+    store,
+    async (p) => p,
+    () => true,
+  )
+  await agent.prepare(
+    { conversation: 'c', run: 'r', root: 'A', agent: 'opencode' },
+    'c',
+    '记住，先写结论',
+  )
+  const c = {
+    permissionMode: 'full' as const,
+    agentBackend: 'opencode' as const,
+    conversationId: 'c',
+    agentRunId: 'r',
+    confirmationGranted: true,
+    backendToolNames: ['personal_memory_save'],
+    trustedWorkspace: {
+      kind: 'local' as const,
+      rootPath: 'A',
+      workspaceKey: 'A',
+      fullLocalAccess: true as const,
+    },
+  }
+  const save = (text: string) => agent.execute('personal_memory_save', { text }, c)
+  await expect(
+    agent.execute('personal_memory_save', { text: '先写结论' }, { ...c, permissionMode: 'auto' }),
+  ).rejects.toThrow()
+  await expect(save('token=demo')).rejects.toThrow()
+  expect(await save('先写结论')).toMatchObject({ saved: true, searchable: false })
+  await save('先写结论')
+  expect(agent.review('c', 'r', 'A')).toBeUndefined()
+  expect((await store.read()).entries).toMatchObject([
+    { text: '先写结论', workspace: 'A', inject: false, source: 'Agent' },
+  ])
+  agent.end('c', 'r')
+  await expect(save('结束后')).rejects.toThrow()
+})

@@ -70,7 +70,7 @@ function createServiceMock(): DataSourceService {
 }
 
 describe('DataSourceToolModule', () => {
-  it('defines only read-only tools with schemas', () => {
+  it('separates local query management from read-only data operations', () => {
     const module = new DataSourceToolModule(createServiceMock())
 
     expect(module.tools.map((tool) => tool.name)).toEqual([
@@ -80,10 +80,14 @@ describe('DataSourceToolModule', () => {
       'data_source_search',
       'data_source_get_record',
       'data_source_run_saved_query',
+      'data_source_save_query',
     ])
     for (const tool of module.tools) {
       expect(tool.inputSchema.type).toBe('object')
-      expect(tool.annotations).toEqual({ readOnlyHint: true, destructiveHint: false })
+      expect(tool.annotations).toEqual({
+        readOnlyHint: tool.name !== 'data_source_save_query',
+        destructiveHint: false,
+      })
     }
   })
 
@@ -155,4 +159,27 @@ describe('DataSourceToolModule', () => {
     })
     expect(JSON.stringify(snapshot)).not.toContain('raw-value')
   })
+})
+
+it('saves query metadata only after a host grant and never returns raw content', async () => {
+  const saveQuery = vi.fn(async (input) => ({ ...input, id: 'saved-1' }))
+  const mod = new DataSourceToolModule({ saveQuery } as never)
+  const input = {
+    sourceId: 'source-1',
+    name: 'Recent',
+    collection: 'articles',
+    query: { query: { match_all: {} } },
+  }
+  await expect(mod.execute('data_source_save_query', input)).rejects.toThrow()
+  const result = await mod.execute('data_source_save_query', input, {
+    agentBackend: 'claude-code',
+    permissionMode: 'full',
+    agentRunId: 'r',
+    conversationId: 'chat',
+    confirmationGranted: true,
+    trustedWorkspace: { kind: 'local', workspaceKey: '/w', rootPath: '/w', fullLocalAccess: true },
+  })
+  expect(result).toMatchObject({ id: 'saved-1' })
+  expect(result).not.toHaveProperty('query')
+  expect(saveQuery).toHaveBeenCalledOnce()
 })

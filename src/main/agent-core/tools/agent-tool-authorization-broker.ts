@@ -1,3 +1,4 @@
+import { hasFullLocalAccess, canUseTool } from './run-access'
 import { automaticAccessRisk } from './automatic-access-policy'
 import { commandCard, isWorkspaceCommand } from './workspace-command'
 import { sanitizeDiagnosticText } from '../../../shared/diagnostics'
@@ -304,18 +305,7 @@ export class AgentToolAuthorizationBroker {
 
   /** ADR 0062. Restricted task runs never inherit the interactive user's file grant. */
   hasFullLocalAccess(context: ToolExecutionContext): boolean {
-    return (
-      this.currentMode(context) === 'full' &&
-      (context.agentBackend === 'codex' ||
-        context.agentBackend === 'claude-code' ||
-        context.agentBackend === 'opencode') &&
-      (context.trustedWorkspace?.kind === 'local' || context.trustedWorkspace?.kind === 'global') &&
-      !context.scheduledTaskPolicy &&
-      !context.workTaskPolicy &&
-      !context.articlePublishingPolicy &&
-      !context.imageResearchPolicy &&
-      !context.conversationId?.startsWith('internal-ai-review-')
-    )
+    return hasFullLocalAccess(context, this.currentMode(context))
   }
 
   /** Remote transport owns the pending request/card; the same broker owns the decision. */
@@ -411,9 +401,13 @@ export class AgentToolAuthorizationBroker {
   ): Promise<ToolAuthorizationResult> {
     const denied = await sourceDenial(request)
     if (denied) return { behavior: 'deny', reason: denied }
-    const humanExclusiveReason = humanExclusiveReasonFor(request.toolName)
-    if (humanExclusiveReason) return { behavior: 'deny', reason: humanExclusiveReason }
-
+    if (
+      !canUseTool(
+        { ...request.context, permissionMode: this.currentMode(request.context) },
+        request.toolName,
+      )
+    )
+      return { behavior: 'deny', reason: '该操作需要本轮完全访问' }
     if (!request.annotations) {
       return {
         behavior: 'deny',
@@ -469,6 +463,7 @@ export class AgentToolAuthorizationBroker {
       workspace?.kind === 'local' &&
       workspace.machineAccess?.automaticProject &&
       !executionPolicy?.humanOnly &&
+      !executionPolicy?.userConfirmation &&
       this.currentMode(context) === 'auto'
     ) {
       const risk = await automaticAccessRisk(
@@ -522,7 +517,7 @@ export class AgentToolAuthorizationBroker {
         ...(plan.allowAlways === false ? { allowAlways: false } : {}),
       },
       undefined,
-      executionPolicy?.humanOnly,
+      executionPolicy?.humanOnly || executionPolicy?.userConfirmation,
       context.abortSignal,
       undefined,
       !!context.workspaceCommands && isWorkspaceCommand(toolName),
@@ -633,7 +628,9 @@ export class AgentToolAuthorizationBroker {
             allowAlways: false,
           },
           fullAccess || (authority.level === 'delegate' && !studioAsks),
-          !!executionPolicy?.humanOnly || tainted,
+          !!executionPolicy?.humanOnly ||
+            (!fullLocal && !!executionPolicy?.userConfirmation) ||
+            tainted,
           context.abortSignal,
         )
         if (outcome.behavior === 'deny') return outcome
@@ -767,8 +764,14 @@ export class AgentToolAuthorizationBroker {
   ): Promise<ToolAuthorizationResult> {
     const denied = await sourceDenial(request)
     if (denied) return { behavior: 'deny', reason: denied }
-    const humanExclusiveReason = humanExclusiveReasonFor(request.toolName)
-    if (humanExclusiveReason) return { behavior: 'deny', reason: humanExclusiveReason }
+    const name = request.toolName.replace(/^mcp__cclink_studio__/, '')
+    if (
+      !canUseTool({ ...request.context, permissionMode: this.currentMode(request.context) }, name)
+    )
+      return {
+        behavior: 'deny',
+        reason: humanExclusiveReasonFor(request.toolName) ?? '该操作需要本轮完全访问',
+      }
 
     const workTaskDenial = workTaskDenialFor(request.context, request.toolName, request.params)
     if (workTaskDenial) return { behavior: 'deny', reason: workTaskDenial }
@@ -897,7 +900,7 @@ export class AgentToolAuthorizationBroker {
   /**
    * 统一确认决策（ADR 0020）。
    *
-   * - 删除/终止类（deleteKillReason）在所有模式下逐次确认，且不可「始终允许」、
+   * - 删除/终止类先建立确认计划，完全访问由 authorizeLocal 统一放行。其他档不可「始终允许」、
    *   不可被任务预授权（authorizationSatisfied）豁免。
    */
   private planConfirmation(input: {

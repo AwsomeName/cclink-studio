@@ -1,6 +1,14 @@
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
-import { parseScheduledTaskId } from '../../../../shared/scheduled-task/scheduled-task-schema'
+import { requireToolGrant } from '../../../agent-core/tools/run-access'
+import {
+  parseScheduledTaskId,
+  parseSaveScheduledTaskInput,
+  parseSetScheduledTaskEnabledInput,
+  parseRunScheduledTaskInput,
+  parseCancelScheduledTaskRunInput,
+  parseDeleteScheduledTaskInput,
+} from '../../../../shared/scheduled-task/scheduled-task-schema'
 import type {
   ScheduledTaskFailure,
   ScheduledTaskRun,
@@ -16,7 +24,7 @@ const TOOLS: ToolDefinition[] = [
   {
     name: 'scheduled_task_list',
     description:
-      '列出当前 Agent 会话所绑定本地工作空间中的 Studio 定时任务。返回名称、instructionFile、revision、本机启用状态、下次运行和最近运行摘要；不返回任务指令正文、资源正文或其他工作空间路径。instructionFile 是保存该任务要求的 Markdown 文件（相对工作空间）：用户要改定时任务做什么、每日起草的要求、日记模板或日记里的固定提醒时，先用本工具找到它，再用 editor_read / editor_write 直接改这个文件，下次运行生效。「每日起草」的文件里，第一条分隔线以上是起草要求，以下是每天日记的模板，固定提醒写在模板里；还没有分隔线时，在文末空一行加 --- 再写完整模板。时间、资源和输出位置只能由用户在定时任务页修改。',
+      '列出当前 Agent 会话所绑定本地工作空间中的 Studio 定时任务。返回名称、instructionFile、revision、本机启用状态、下次运行和最近运行摘要；不返回任务指令正文、资源正文或其他工作空间路径。instructionFile 是保存该任务要求的 Markdown 文件（相对工作空间）：用户要改定时任务做什么、每日起草的要求、日记模板或日记里的固定提醒时，先用本工具找到它，再用 editor_read / editor_write 直接改这个文件，下次运行生效。「每日起草」的文件里，第一条分隔线以上是起草要求，以下是每天日记的模板，固定提醒写在模板里；还没有分隔线时，在文末空一行加 --- 再写完整模板。如需更改时间、资源和输出位置，用 scheduled_task_manage 或打开定时任务页。',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true, destructiveHint: false },
   },
@@ -41,6 +49,48 @@ const TOOLS: ToolDefinition[] = [
     },
     annotations: { readOnlyHint: true, destructiveHint: false },
   },
+  {
+    name: 'scheduled_task_manage',
+    description:
+      '管理当前项目的 Studio 定时任务。get 用 taskId 读定义，save 新建或按当前版本更新，setEnabled 启停，runNow 立即运行，cancelRun 取消指定运行，delete 删除指定版本。编辑前读取并核对 revision 和执行摘要。工作空间由宿主指定。',
+    inputSchema: {
+      type: 'object',
+      required: ['action'],
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['get', 'save', 'setEnabled', 'runNow', 'cancelRun', 'delete'],
+        },
+        taskId: { type: 'string' },
+        runId: { type: 'string' },
+        expectedRevision: { type: 'integer' },
+        expectedExecutionDigest: { type: 'string' },
+        expectedSource: { type: 'string', enum: ['local', 'shared'] },
+        definitionSource: { type: 'string', enum: ['local', 'shared'] },
+        enabled: { type: 'boolean', description: 'setEnabled 使用' },
+        enable: { type: 'boolean', description: 'save 必填，是否立即启用' },
+        title: { type: 'string' },
+        instruction: { type: 'string' },
+        expectedInstruction: { type: 'string' },
+        allowWebSearch: { type: 'boolean' },
+        schedule: {
+          type: 'object',
+          description:
+            '必填。kind 为 once 时提供 runAt 毫秒时间戳，daily 等提供 time HH:mm，均需 timezone。',
+        },
+        resources: {
+          type: 'array',
+          items: { type: 'object' },
+          description: '必须包括 kind 为 workspace 的资源，可另加 file 或 directory 及相对 path。',
+        },
+        outputPolicy: {
+          type: 'object',
+          description: '提供相对 directory、以 .md 结尾的 fileNameTemplate 和 mode=create-only。',
+        },
+      },
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
 ]
 
 export class ScheduledTaskToolModule implements ToolModule {
@@ -58,6 +108,28 @@ export class ScheduledTaskToolModule implements ToolModule {
     if (!workspace.success) return workspace
 
     switch (toolName) {
+      case 'scheduled_task_manage': {
+        requireToolGrant(context, toolName)
+        const { action, ...values } = params
+        if ('workspacePath' in values) throw Error('工作空间由本轮指定')
+        const input = { ...values, workspacePath: workspace.workspacePath }
+        switch (action) {
+          case 'get':
+            return this.service.get(workspace.workspacePath, parseScheduledTaskId(params.taskId))
+          case 'save':
+            return this.service.save(parseSaveScheduledTaskInput(input))
+          case 'setEnabled':
+            return this.service.setEnabled(parseSetScheduledTaskEnabledInput(input))
+          case 'delete':
+            return this.service.delete(parseDeleteScheduledTaskInput(input))
+          case 'runNow':
+            return this.service.runNow(parseRunScheduledTaskInput(input))
+          case 'cancelRun':
+            return this.service.cancelRun(parseCancelScheduledTaskRunInput(input))
+          default:
+            throw Error('未知定时任务操作')
+        }
+      }
       case 'scheduled_task_list':
         return this.list(workspace.workspacePath)
       case 'scheduled_task_get_runtime_status':
