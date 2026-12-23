@@ -59,8 +59,10 @@ interface McpClientManagerDependencies {
 
 export class McpClientManager {
   private servers: StoredMcpServer[] = []
-  private readonly lifetimes = new WeakMap<StoredMcpServer, AbortController>()
-  private readonly discovery = new WeakMap<StoredMcpServer, Map<string, string>>()
+  private readonly projects = new Map<
+    string,
+    Map<string, { lifetime: AbortController; status?: string }>
+  >()
   private loaded = false
   private lifecycleState: 'loading' | 'ready' | 'migration-blocked' | 'cleanup-needed' = 'loading'
   private loadError: string | null = null
@@ -83,31 +85,29 @@ export class McpClientManager {
 
   async loadFromConfig(): Promise<void> {
     await this.enqueueMutation(async () => {
-      const previous = this.servers
       try {
         await this.credentialService.ensureLoaded()
         const raw = await readConfigFile(this.configPath)
         if (raw === null) {
           const empty: McpServersConfigV2 = { schemaVersion: CONFIG_SCHEMA_VERSION, servers: [] }
           await this.writeConfig(this.configPath, empty)
-          this.servers = []
+          this.replaceServers([])
         } else {
           const parsed = parseJson(raw)
           if (isV2Config(parsed)) {
-            this.servers = parseV2Config(parsed).servers
+            this.replaceServers(parseV2Config(parsed).servers)
           } else {
-            this.servers = await this.migrateLegacyConfig(parsed)
+            this.replaceServers(await this.migrateLegacyConfig(parsed))
           }
         }
         await this.cleanupOrphanRevisions(referencedCredentialIds(this.servers))
         this.lifecycleState = 'ready'
         this.loadError = null
       } catch (error) {
-        this.servers = []
+        this.replaceServers([])
         this.lifecycleState = 'migration-blocked'
         this.loadError = safeErrorMessage(error, '外部 MCP 配置加载或凭证迁移失败')
       } finally {
-        for (const server of previous) this.lifetimes.get(server)?.abort()
         this.loaded = true
       }
     })
@@ -131,38 +131,60 @@ export class McpClientManager {
     return this.servers.map((server) => this.toRendererDto(server, root))
   }
 
-  /** Only the main-process transport receives credential values. A mutation invalidates old calls. */
+  /** Compare persisted identities, not the object instances created by a reload. */
+  private replaceServers(next: StoredMcpServer[]): void {
+    const previous = this.servers
+    this.servers = next
+    for (const server of previous) {
+      const projects = this.projects.get(server.serverId)
+      if (!projects) continue
+      const replacement = next.find((item) => item.serverId === server.serverId)
+      const keep =
+        replacement?.enabled &&
+        replacement.name === server.name &&
+        sameTarget(server, replacement) &&
+        sameCredentialRef(server.credentialRef, replacement.credentialRef)
+      for (const [root, project] of projects) {
+        if (keep && replacement.enabledRoots?.includes(root)) continue
+        projects.delete(root)
+        project.lifetime.abort()
+      }
+      if (!projects.size) this.projects.delete(server.serverId)
+    }
+  }
+
+  /** Only the main-process transport receives credential values. */
   runtimeServers(root: string) {
     if (this.lifecycleState !== 'ready') return []
     return this.servers.flatMap((server) => {
       if (!server.enabled || !server.enabledRoots?.includes(root)) return []
-      const report = (status: string) => {
-        let reports = this.discovery.get(server)
-        if (!reports) {
-          reports = new Map()
-          this.discovery.set(server, reports)
-        }
-        reports.set(root, status)
+      let projects = this.projects.get(server.serverId)
+      if (!projects) {
+        projects = new Map()
+        this.projects.set(server.serverId, projects)
       }
+      let project = projects.get(root)
+      if (!project) {
+        project = { lifetime: new AbortController() }
+        projects.set(root, project)
+      }
+      const { signal } = project.lifetime
       const secrets = this.resolveCredential(server.credentialRef)
       if (server.credentialRef && !secrets) {
-        report('凭证缺失，未连接')
+        project.status = '凭证缺失，未连接'
         return []
-      }
-      let lifetime = this.lifetimes.get(server)
-      if (!lifetime) {
-        lifetime = new AbortController()
-        this.lifetimes.set(server, lifetime)
       }
       return [
         {
           ...nonSecretFields(server),
           credentials: secrets,
-          signal: lifetime.signal,
-          report,
+          signal,
+          report: (status: string) => {
+            if (!signal.aborted) project.status = status
+          },
           current: () =>
             this.lifecycleState === 'ready' &&
-            this.servers.includes(server) &&
+            !signal.aborted &&
             (!server.credentialRef || !!this.resolveCredential(server.credentialRef)),
         },
       ]
@@ -201,7 +223,7 @@ export class McpClientManager {
         await this.removeCredentialRevision(credentialRef)
         throw error
       }
-      this.servers = next
+      this.replaceServers(next)
     })
   }
 
@@ -234,11 +256,7 @@ export class McpClientManager {
       if (candidateInput.name !== name) assertAvailableName(this.servers, candidateInput.name)
 
       const replacesCredential = Object.prototype.hasOwnProperty.call(updates, 'credentials')
-      const targetChanged =
-        current.transport !== candidateInput.transport ||
-        current.command !== candidateInput.command ||
-        current.url !== candidateInput.url ||
-        JSON.stringify(current.args ?? []) !== JSON.stringify(candidateInput.args ?? [])
+      const targetChanged = !sameTarget(current, candidateInput)
       if (targetChanged && current.credentialRef && !replacesCredential)
         throw new Error('连接目标变更，请重新填写凭证或勾选清除原凭证')
       const activation = projectSwitch(
@@ -263,8 +281,7 @@ export class McpClientManager {
         if (replacesCredential) await this.removeCredentialRevision(nextCredentialRef)
         throw error
       }
-      this.servers = next
-      this.lifetimes.get(current)?.abort()
+      this.replaceServers(next)
       if (replacesCredential && !sameCredentialRef(current.credentialRef, nextCredentialRef)) {
         await this.removeCredentialRevision(current.credentialRef)
       }
@@ -279,8 +296,7 @@ export class McpClientManager {
       if (!current) return false
       const next = this.servers.filter((server) => server.serverId !== current.serverId)
       await this.persist(next)
-      this.servers = next
-      this.lifetimes.get(current)?.abort()
+      this.replaceServers(next)
       await this.removeCredentialRevision(current.credentialRef)
       return true
     })
@@ -314,7 +330,7 @@ export class McpClientManager {
         await this.removeCredentialRevision(credentialRef)
         throw error
       }
-      this.servers = next
+      this.replaceServers(next)
       return true
     })
   }
@@ -411,7 +427,7 @@ export class McpClientManager {
       ...(server.args ? { args: [...server.args] } : {}),
       ...(server.url ? { url: server.url } : {}),
       enabled: !!(root && server.enabled && server.enabledRoots?.includes(root)),
-      runtimeStatus: root ? this.discovery.get(server)?.get(root) : undefined,
+      runtimeStatus: root ? this.projects.get(server.serverId)?.get(root)?.status : undefined,
       credentialConfigured: Boolean(credential),
       credentialMissing: Boolean(server.credentialRef && !credential),
       envKeys: Object.keys(credential?.env ?? {}).sort(),
@@ -580,6 +596,15 @@ function parseStoredServer(value: unknown): StoredMcpServer {
   }
   assertValidInput(nonSecretFields(stored))
   return stored
+}
+
+function sameTarget(a: StoredMcpServer, b: ExternalMcpServerInput): boolean {
+  return (
+    a.transport === b.transport &&
+    a.command === b.command &&
+    a.url === b.url &&
+    JSON.stringify(a.args ?? []) === JSON.stringify(b.args ?? [])
+  )
 }
 
 function projectSwitch(roots: string[], root?: string | null, on?: boolean) {

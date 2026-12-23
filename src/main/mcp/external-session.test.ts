@@ -1,6 +1,6 @@
 import { createServer, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
-import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, expect, vi } from 'vitest'
@@ -93,6 +93,153 @@ const list = {
     },
   ],
 }
+
+const docs = {
+  name: 'docs',
+  transport: 'stdio' as const,
+  command: process.execPath,
+  enabled: true,
+  args: [
+    '-e',
+    `
+    require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+      const {method,id}=JSON.parse(line)
+      if(id===undefined)return
+      const structuredContent={rows:[{id:123}],detail:process.env.TEST_CREDENTIAL}
+      const text=process.argv[1]==='json'?JSON.stringify(structuredContent):'Found 12 items '+(process.env.TEST_CREDENTIAL || '')
+      const result=method==='initialize'?${JSON.stringify(init)}:method==='tools/list'?${JSON.stringify(list)}:{
+        content:[{type:'text',text}],
+        structuredContent
+      }
+      console.log(JSON.stringify({jsonrpc:'2.0',id,result}))
+    })`,
+  ],
+}
+
+it('keeps the original turn live while enabling and disabling the same server in another project', async () => {
+  const f = await fixture()
+  try {
+    await f.manager.addServer(docs)
+    const a = await f.turn()
+    const other = join(f.root, 'other')
+    await mkdir(other)
+    f.switchTo(other)
+    await f.manager.updateServer('docs', { enabled: true })
+    const b = await f.turn('claude-code')
+    expect((await b.call()).content[0].text).toContain('Found')
+    f.switchTo(f.root)
+    expect((await a.call()).content[0].text).toContain('Found')
+    f.switchTo(other)
+    await f.manager.updateServer('docs', { enabled: false })
+    await f.manager.updateServer('docs', { enabled: true })
+    expect((await b.call()).isError).toBe(true)
+    f.switchTo(f.root)
+    expect(f.manager.getAllServers()[0].runtimeStatus).toBe('上次发现 1 个工具')
+    expect((await a.call()).content[0].text).toContain('Found')
+  } finally {
+    await f.close()
+  }
+})
+
+it('preserves live tools and discovery on unchanged reload but revokes a changed target', async () => {
+  const f = await fixture()
+  try {
+    await f.manager.addServer(docs)
+    const a = await f.turn()
+    await f.manager.loadFromConfig()
+    expect(f.manager.getAllServers()[0].runtimeStatus).toBe('上次发现 1 个工具')
+    expect((await a.call()).content[0].text).toContain('Found')
+    const config = JSON.parse(await readFile(f.config, 'utf8'))
+    config.servers[0].args = ['-v']
+    await writeFile(f.config, JSON.stringify(config))
+    await f.manager.loadFromConfig()
+    expect(f.manager.getAllServers()[0].runtimeStatus).toBeUndefined()
+    expect((await a.call()).isError).toBe(true)
+  } finally {
+    await f.close()
+  }
+})
+
+it('preserves numbers with DEBUG=1 without exposing a short private value', async () => {
+  const f = await fixture()
+  try {
+    await f.manager.addServer({
+      ...docs,
+      credentials: { env: { DEBUG: '1', TEST_CREDENTIAL: 'k9' } },
+    })
+    const a = await f.turn()
+    const result = await a.call()
+    expect(result.content[0].text).toContain('Found 12 items [已隐藏]')
+    expect(JSON.stringify(result)).not.toContain('k9')
+  } finally {
+    await f.close()
+  }
+})
+
+it('returns the summary and redacted structured data to both structured and text clients', async () => {
+  const f = await fixture()
+  try {
+    await f.manager.addServer({
+      ...docs,
+      credentials: { env: { TEST_CREDENTIAL: 'private-"value"' } },
+    })
+    const a = await f.turn('claude-code')
+    const result = await a.call()
+    expect(result.content[0].text).toContain('Found 12 items')
+    expect(result.content[0].text).toContain('"id":123')
+    expect(result.structuredContent).toEqual({ rows: [{ id: 123 }], detail: '[已隐藏]' })
+    expect(JSON.stringify(result)).not.toContain('private-')
+  } finally {
+    await f.close()
+  }
+})
+
+it('does not duplicate serialized JSON or reveal escaped credential values on rotation', async () => {
+  const f = await fixture()
+  try {
+    await f.manager.addServer({
+      ...docs,
+      args: [...docs.args, 'json'],
+      credentials: { env: { TEST_CREDENTIAL: 'private-"quoted"' } },
+    })
+    const a = await f.turn()
+    await f.manager.loadFromConfig()
+    const result = await a.call()
+    expect(JSON.stringify(result)).not.toContain('private-')
+    expect(result.content).toEqual([
+      { type: 'text', text: JSON.stringify(result.structuredContent) },
+    ])
+    await f.manager.updateServer('docs', {
+      credentials: { env: { TEST_CREDENTIAL: 'next-private' } },
+      enabled: true,
+    })
+    expect((await a.call()).isError).toBe(true)
+    const b = await f.turn()
+    const fresh = await b.call()
+    expect(fresh.structuredContent.detail).toBe('[已隐藏]')
+    expect(JSON.stringify(fresh)).not.toContain('next-private')
+  } finally {
+    await f.close()
+  }
+})
+
+it('discovers and calls an accepted double-underscore server through the external gate', async () => {
+  const f = await fixture()
+  try {
+    await f.manager.addServer({ ...docs, name: 'team__docs' })
+    await f.manager.addServer({ ...docs, name: 'team_docs' })
+    const a = await f.turn('codex', true, 'strict')
+    expect(a.tools).toHaveLength(2)
+    expect(a.tools[0].name).not.toBe(a.tools[1].name)
+    expect(a.tools[0].name).not.toContain('__')
+    expect((await a.call()).content[0].text).toContain('Found')
+    expect((await a.call(a.tools[1].name)).content[0].text).toContain('Found')
+    expect(f.confirm).toHaveBeenCalledTimes(2)
+  } finally {
+    await f.close()
+  }
+})
+
 it('keeps old switches inert, discovers a real stdio server only in its project and revokes live tools', async () => {
   const f = await fixture()
   const log = join(f.root, 'calls')

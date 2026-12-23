@@ -15,7 +15,11 @@ export interface ExternalTool {
   call(
     args: Record<string, unknown>,
     signal: AbortSignal,
-  ): Promise<{ content: { type: 'text'; text: string }[]; isError?: boolean }>
+  ): Promise<{
+    content: { type: 'text'; text: string }[]
+    structuredContent?: Record<string, unknown>
+    isError?: boolean
+  }>
 }
 
 function transport(server: Server, root: string, signal: AbortSignal) {
@@ -57,9 +61,64 @@ function publicName(server: string, tool: string) {
   return 'ext_' + (label || 'tool') + '_' + suffix
 }
 
+// The credential store also holds ordinary process settings. Only exempt known
+// non-secret flag/value pairs. Short tokens and unknown fields still need masking.
+function credentialValues(credentials: Server['credentials']) {
+  const flags = /^(DEBUG|VERBOSE|NO_COLOR|FORCE_COLOR|CI|NODE_NO_WARNINGS)$/i
+  const env = Object.entries(credentials?.env ?? {})
+    .filter(([key, value]) => !(flags.test(key) && /^(0|1|true|false)$/i.test(value)))
+    .map(([, value]) => value)
+  const values = [...env, ...Object.values(credentials?.headers ?? {})]
+    .flatMap((v) => [v, v.replace(/^Bearer\s+/i, '')])
+    .filter(Boolean)
+    .flatMap((v) => [v, JSON.stringify(v).slice(1, -1)])
+  return [...new Set(values)].sort((a, b) => b.length - a.length)
+}
+
 function redact(text: string, secrets: string[]) {
   for (const secret of secrets) text = text.replaceAll(secret, '[已隐藏]')
   return text
+}
+
+function redactFields(value: unknown, secrets: string[]): unknown {
+  if (!secrets.length) return value
+  if (typeof value === 'string') return redact(value, secrets)
+  if (typeof value === 'number' && secrets.includes(String(value))) return '[已隐藏]'
+  if (Array.isArray(value)) return value.map((item) => redactFields(item, secrets))
+  if (!value || typeof value !== 'object') return value
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [redact(key, secrets), redactFields(item, secrets)]),
+  )
+}
+
+function toolResult(response: Awaited<ReturnType<Client['callTool']>>, secrets: string[]) {
+  const content = response.content
+  const text = Array.isArray(content)
+    ? content
+        .filter((p) => p.type === 'text')
+        .map((p) => p.text)
+        .join('\n')
+    : ''
+  const data = response.structuredContent
+  const structuredContent =
+    data && typeof data === 'object' && !Array.isArray(data)
+      ? (redactFields(data, secrets) as Record<string, unknown>)
+      : undefined
+  // Some CLI clients read only text. Include the data once in that representation,
+  // even when the server supplied a separate human-readable summary.
+  let output = redact(text, secrets)
+  if (structuredContent) {
+    const json = JSON.stringify(structuredContent)
+    if (!output.includes(json)) output = output ? output + '\n' + json : json
+  } else if (!output) {
+    output = JSON.stringify(redactFields(content ?? null, secrets))
+  }
+  if (output.length > 1_048_576) throw Error()
+  return {
+    content: [{ type: 'text' as const, text: output }],
+    ...(structuredContent ? { structuredContent } : {}),
+    isError: !!response.isError,
+  }
 }
 
 async function discover(
@@ -82,12 +141,10 @@ async function discover(
     signal.addEventListener('abort', () => reject(Error('MCP 已停止')), { once: true }),
   )
   try {
-    const secrets = [
-      ...Object.values(server.credentials?.env ?? {}),
-      ...Object.values(server.credentials?.headers ?? {}),
-    ]
-      .flatMap((v) => [v, v.replace(/^Bearer\s+/i, '')])
-      .filter(Boolean)
+    const secrets = credentialValues(server.credentials)
+    // Configured names cannot contain dots. Escape separator runs only for the
+    // broker, keeping the original name in the published tool description.
+    const brokerName = server.name.replace(/_{2,}|_$/g, (match) => '.'.repeat(match.length))
     const tools: ExternalTool[] = []
     const names = new Set<string>()
     const load = async () => {
@@ -100,12 +157,11 @@ async function discover(
         for (const tool of page.tools) {
           if (tools.length >= 128 || names.has(tool.name)) throw Error()
           names.add(tool.name)
-          const qualifiedName = 'mcp__' + server.name + '__' + tool.name
+          const qualifiedName = 'mcp__' + brokerName + '__' + tool.name
           if (
             !/^[A-Za-z0-9_.-]+$/.test(tool.name) ||
             qualifiedName.length > 200 ||
             tool.name.includes('__') ||
-            server.name.includes('__') ||
             qualifiedName.startsWith('mcp__cclink_studio__') ||
             tool.name === 'android_shell' ||
             secrets.some((v) => v.length >= 6 && tool.name.includes(v))
@@ -142,19 +198,7 @@ async function discover(
               )
               if (!server.current() || signal.aborted || callSignal.aborted)
                 throw Error('外部 MCP 连接已关闭')
-              const content = response.content
-              const text = Array.isArray(content)
-                ? content
-                    .filter((p) => p.type === 'text')
-                    .map((p) => p.text)
-                    .join('\n')
-                : ''
-              const output = text || JSON.stringify(response.structuredContent ?? content ?? null)
-              if (output.length > 1_048_576) throw Error()
-              return {
-                content: [{ type: 'text', text: redact(output, secrets) }],
-                isError: !!response.isError,
-              }
+              return toolResult(response, secrets)
             },
           })
         }
