@@ -11,7 +11,8 @@ process.env.DIARY_BUILD ??= 'out'
 const root = await realpath(await mkdtemp(join(tmpdir(), 'home-v2-')))
 let s
 try {
-  s = await makeHome(root, 'session', { browserAutomationMode: 'legacy-cdp' })
+  console.log('Isolated Studio profile:', root)
+  s = await makeHome(root, 'session', { browserAutomationMode: 'legacy-cdp', background: true })
   const project = join(s.home, 'Studio'),
     file = join(project, 'STUDIO_HOME.md')
   const raw = await readFile(process.env.HOME_V2_SAMPLE ?? 'STUDIO_HOME.md', 'utf8')
@@ -93,6 +94,53 @@ try {
     await p.locator('.studio-home.ph-host:visible').first().screenshot({ path, scale: 'css' })
   }
   await capture(process.env.HOME_SHOT)
+  const timeline = ui.locator('.ph-time')
+  const stages = timeline.locator('button')
+  const checkPlan = async (editable) => {
+    const tasks = timeline.locator('.ph-tasks > span')
+    const original = await tasks.allTextContents()
+    assert(original.length > 0)
+    assert(
+      await tasks.evaluateAll((all) =>
+        all.every((el) => el.clientHeight <= 2 * parseFloat(getComputedStyle(el).lineHeight) + 1),
+      ),
+    )
+    await stages.first().press('End')
+    assert.equal(await stages.last().getAttribute('aria-pressed'), 'true')
+    assert(await timeline.evaluate((el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1))
+    await stages.last().press('Home')
+    await stages.first().press('ArrowRight')
+    const name = await stages.nth(1).locator('strong').innerText()
+    await ui.locator('.ph-expand').click()
+    await click('全部规划')
+    await ui.locator('.ph-time[data-expanded=true]').waitFor()
+    assert.equal(await ui.locator('.ph-box b').first().innerText(), name)
+    assert.equal(await ui.locator('.ph-jobs').count(), 0)
+    assert.deepEqual(await tasks.allTextContents(), original)
+    assert(
+      await tasks.evaluateAll((all) => all.every((el) => el.scrollHeight <= el.clientHeight + 1)),
+    )
+    const tracks = await timeline.locator('.ph-axis').evaluateAll((all) =>
+      all.map((el) => {
+        const { top, left, right } = el.getBoundingClientRect()
+        return { top, left, right }
+      }),
+    )
+    assert.equal(new Set(tracks.map((t) => t.top)).size, 1)
+    assert(tracks.every((t, i) => i === 0 || Math.abs(tracks[i - 1].right - t.left) < 1))
+    await ui.locator('.ph-expand').click()
+    await timeline.locator('[aria-current=step]').click()
+    const active = timeline.locator('[aria-pressed=true]')
+    assert.deepEqual(
+      await ui.locator('.ph-jobs span').allTextContents(),
+      await active.locator('.ph-tasks > span').allTextContents(),
+    )
+    assert.equal(await ui.getByRole('button', { name: '调整日期' }).count(), editable ? 1 : 0)
+    if (editable) await capture(process.env.HOME_PLAN_SHOT)
+    await nav.first().click()
+    return original
+  }
+  const jobs = await checkPlan(true)
   const side = ui.locator('aside .ph-card h2').first()
   assert.equal(await side.innerText(), '项目资料')
   await writeFile(
@@ -137,17 +185,24 @@ try {
   await ui.locator('dialog pre').filter({ hasText: '| S11 |' }).waitFor()
   await p.keyboard.press('Escape')
   await nav.first().click()
-  await ui.locator('.ph-time button').filter({ hasText: '工作接续' }).click()
+  const order = await timeline.locator('strong').allTextContents()
+  const before = order.indexOf('工作接续')
+  assert.equal(order[before + 1], '证据核对')
+  await stages.nth(before).click()
   await click('调整日期')
   await ui.locator('input[type=date]').fill('2027-02-17')
   await click('保存改期')
-  await ui.locator('.ph-time button').nth(2).filter({ hasText: '工作接续' }).waitFor()
+  await stages
+    .nth(before + 1)
+    .filter({ hasText: '工作接续' })
+    .waitFor()
+  assert.equal(await stages.nth(before + 1).getAttribute('aria-pressed'), 'true')
   assert.equal(
     await readFile(file, 'utf8'),
     raw.replace('2027-01-15 · 工作接续', '2027-02-17 · 工作接续'),
   )
   await writeFile(file, raw)
-  await ui.locator('.ph-time button').nth(1).filter({ hasText: '工作接续' }).waitFor()
+  await stages.nth(before).filter({ hasText: '工作接续' }).waitFor()
   console.log('Local: 8 tabs, risk search, S11 evidence, date save and external reload passed')
   await p.locator('.project-strip-spaces button').nth(2).click()
   const board = p.locator('.project-hub')
@@ -163,6 +218,7 @@ try {
   await card.getByRole('button', { name: '查看详情', exact: true }).click()
   const reported = await collect()
   assert.deepEqual(reported, local)
+  assert.deepEqual(await checkPlan(false), jobs)
   assert.deepEqual(await ui.locator('[data-count] b').allTextContents(), counts)
   assert.equal(await ui.getByText('编辑原文').count(), 0)
   await click('查看原文')

@@ -1,3 +1,4 @@
+import { StageTimeline, useStageSelection } from './StageTimeline'
 import { ReportHome } from './ReportHome'
 import { HomeTabs, HomeBlocks } from './MarkdownHome'
 import { homeLayout } from './home-layout'
@@ -108,15 +109,15 @@ export function ProjectHome({
   const focus = selected ?? layout.pages[0]?.key ?? '项目概览'
   const [pending, onlyPending] = useState(false)
   const [search, query] = useState('')
-  const [chosen, choose] = useState('')
+  const selection = useStageSelection(d.plans)
+  const [expanded, setExpanded] = useState(false)
   const [drawer, show] = useState('')
   const [dateBase, setDateBase] = useState('')
   const [error, fail] = useState('')
   const [saving, busy] = useState(false)
   const [notice, notify] = useState('')
   const empty = <small>未登记</small>
-  const stage =
-    d.plans.find((p) => p.name === chosen) ?? d.plans.find((p) => p.current) ?? d.plans[0]
+  const stage = selection.active
   const targetTab =
     focus === 'done' || focus === 'todo' || focus === 'risk'
       ? '研发进度'
@@ -233,50 +234,41 @@ export function ProjectHome({
     </button>
   )
   const plan = (
-    <Panel title="开发计划" action={tab === '项目概览' && next('未来规划', '全部规划')}>
+    <Panel
+      title="开发计划"
+      action={
+        <div className="ph-line">
+          {d.plans.some((p) => p.jobs.length > 0) && (
+            <button
+              className="ph-expand"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? '收起' : '展开全部'}
+            </button>
+          )}
+          {tab === '项目概览' && next('未来规划', '全部规划')}
+        </div>
+      }
+    >
       {stage ? (
         <>
-          <div className="ph-time" aria-label="阶段时间轴">
-            {d.plans.map((p, i) => (
-              <button
-                key={p.name}
-                aria-pressed={p === stage}
-                aria-current={p.current ? 'step' : undefined}
-                onKeyDown={(e) => {
-                  if (!['Home', 'End', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return
-                  e.preventDefault()
-                  const index =
-                    e.key === 'Home'
-                      ? 0
-                      : e.key === 'End'
-                        ? d.plans.length - 1
-                        : i + (e.key === 'ArrowLeft' ? -1 : 1)
-                  const el = e.currentTarget.parentElement?.children[index]
-                  if (el instanceof HTMLButtonElement) {
-                    el.focus()
-                    el.click()
-                  }
-                }}
-                onClick={() => choose(p.name)}
-              >
-                <small>{p.date}</small>
-                <i />
-                <strong>{p.name}</strong>
-              </button>
-            ))}
-          </div>
+          <StageTimeline selection={selection} expanded={expanded} />
           <div className="ph-box" aria-live="polite">
             <div className="ph-line">
               <b>{stage.name}</b>
               {stage.current && <span className="ph-label blue">当前阶段</span>}
+              <small>{stage.date}</small>
               <span className="ph-grow" />
               {stage.refs.map(link)}
             </div>
-            <div className="ph-line ph-jobs">
-              {stage.jobs.map((s, i) => (
-                <span key={i}>{s}</span>
-              ))}
-            </div>
+            {!expanded && stage.jobs.length > 0 && (
+              <div className="ph-line ph-jobs">
+                {stage.jobs.map((s, i) => (
+                  <span key={i}>{s}</span>
+                ))}
+              </div>
+            )}
             <p>
               <strong>验收　</strong>
               {stage.acceptance}
@@ -566,8 +558,8 @@ export function ProjectHome({
           {plan}
           <Panel title="全部阶段">
             {d.plans.length
-              ? d.plans.map((p) => (
-                  <button className="ph-row ph-pick" key={p.name} onClick={() => choose(p.name)}>
+              ? d.plans.map((p, i) => (
+                  <button className="ph-row ph-pick" key={p.name} onClick={() => selection.step(i)}>
                     <small>{p.date}</small>
                     <span className="ph-grow">
                       {p.name}
@@ -672,7 +664,7 @@ export function ProjectHome({
               try {
                 if (dateBase !== raw) throw Error('首页已更新，关闭后重新选择阶段。')
                 await saveDate(stage, date)
-                choose(stage.name)
+                selection.step(selection.index)
                 show('')
                 notify('已保存并重新读取计划')
               } catch (e) {

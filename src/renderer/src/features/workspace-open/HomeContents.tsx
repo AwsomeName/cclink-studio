@@ -1,5 +1,6 @@
 import { useTerminalReason } from './project-tools'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
+import { StageTimeline, useStageSelection } from '../project-home/StageTimeline'
 import { studioHomeFile } from '@shared/studio-home'
 import type { LocalWorkspaceRef, RemoteWorkspaceRef } from '@shared/workspace-ref'
 import logo from '../../../../../resources/icon.png'
@@ -19,41 +20,10 @@ type Props = {
 
 export function HomeContents({ doc, name, workspace, electronics, open, onLegacy }: Props) {
   const { stages } = doc
-  const [choice, select] = useState<string>()
+  const selection = useStageSelection(stages)
+  const { active, index, current, step } = selection
   const [notice, setNotice] = useState('')
-  const track = useRef<HTMLOListElement>(null)
   const local = workspace.kind === 'local'
-  const occurrences = new Map<string, number>()
-  const keys = stages.map(({ name }) => {
-    const count = occurrences.get(name) ?? 0
-    occurrences.set(name, count + 1)
-    return name + '\n' + count
-  })
-  const chosen = keys.indexOf(choice ?? '')
-  const current = stages.findIndex((s) => s.current)
-  const index = chosen >= 0 ? chosen : Math.max(0, current)
-  const active = stages[index]
-  useEffect(() => {
-    const list = track.current
-    const node = list?.children[index]
-    if (!list || !(node instanceof HTMLElement)) return
-    const center = () => {
-      if (
-        node.offsetLeft < list.scrollLeft ||
-        node.offsetLeft + node.offsetWidth > list.scrollLeft + list.clientWidth
-      )
-        list.scrollLeft = node.offsetLeft + (node.offsetWidth - list.clientWidth) / 2
-    }
-    center()
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(center)
-    observer?.observe(list)
-    return () => observer?.disconnect()
-  }, [index, doc])
-  function step(to: number, focus = false) {
-    if (!keys[to]) return
-    select(keys[to])
-    if (focus) track.current?.querySelectorAll('button')[to]?.focus({ preventScroll: true })
-  }
   function link({ target, label }: HomeLink, i: number) {
     return (
       <button key={i} className="sh-link" title={target} onClick={() => open(target)}>
@@ -140,42 +110,7 @@ export function HomeContents({ doc, name, workspace, electronics, open, onLegacy
           </div>
           {active && (
             <>
-              <ol className="sh-stages" ref={track} aria-label="按预计完成日排列的阶段">
-                {stages.map((s, i) => (
-                  <li key={keys[i]}>
-                    <button
-                      aria-current={s.current ? 'step' : undefined}
-                      aria-pressed={i === index}
-                      onClick={() => step(i)}
-                      onKeyDown={(e) => {
-                        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
-                        e.preventDefault()
-                        step(
-                          e.key === 'Home'
-                            ? 0
-                            : e.key === 'End'
-                              ? stages.length - 1
-                              : i + (e.key === 'ArrowRight' ? 1 : -1),
-                          true,
-                        )
-                      }}
-                    >
-                      <span className="sh-date">
-                        {s.date ? s.date.replaceAll('-', '.') : '待排期'}
-                      </span>
-                      <span aria-hidden="true" className="sh-axis">
-                        <i />
-                      </span>
-                      <strong>{s.name}</strong>
-                      <span className="sh-tasks">
-                        {s.work.map((text, j) => (
-                          <span key={j}>{text}</span>
-                        ))}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ol>
+              <StageTimeline selection={selection} />
               <div className="sh-detail" aria-live="polite">
                 <div className="sh-bar">
                   <h2>{active.name}</h2>
