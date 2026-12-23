@@ -124,7 +124,10 @@ try {
       questions[1].options[1].label = label
       fixture.patch({ questions })
     }
+    const image = document.createElement('canvas').toDataURL()
     function Harness() {
+      const [checkLayout, setCheckLayout] = React.useState(true)
+      fixture.finishLayout = () => setCheckLayout(false)
       const messages = useCclinkStore((state) => state.messages[messageKey])
       const [historyOnly, setHistoryOnly] = React.useState(false)
       fixture.historyOnly = setHistoryOnly
@@ -183,6 +186,17 @@ try {
                 role: 'user',
                 timestamp: 1,
                 rawText: '上一条',
+                resources: checkLayout
+                  ? [
+                      {
+                        id: 'image',
+                        kind: 'image',
+                        label: '图.png',
+                        ref: {},
+                        previewDataUrl: image,
+                      },
+                    ]
+                  : [],
                 content: [{ type: 'text', text: '上一条' }],
               },
             },
@@ -212,13 +226,23 @@ try {
             },
             available: true,
             running: true,
-            stopCapability: { state: 'hidden' },
+            stopCapability: { state: checkLayout ? 'enabled' : 'hidden' },
             onChange: setDraft,
             onSubmit() {
               fixture.enqueued = draft
               setDraft('')
             },
-            toolbar: { runtime: { label: '隔离测试' } },
+            toolbar: checkLayout
+              ? {
+                  runtime: { label: '本机 Claude', detail: '我的登录' },
+                  roleRef: { roleId: 'assistant', version: 1 },
+                  roles: [
+                    { roleId: 'assistant', version: 1, label: '通用助手', icon: 'assistant' },
+                  ],
+                  permissionMode: 'auto',
+                  activePermissionMode: 'strict',
+                }
+              : { runtime: { label: '隔离测试' } },
           },
         },
       })
@@ -253,7 +277,16 @@ try {
   const card = page.locator('#project-chat-smoke .agent-question-card')
   await card.waitFor()
   const host = page.locator('#project-chat-smoke')
-  for (const width of [2360, 960, 360]) {
+  const composer = host.locator('textarea.agent-input')
+  const separator = host.locator('.agent-composer-resize-handle')
+  await composer.fill('长草稿'.repeat(600))
+  await separator.evaluate((handle) => {
+    handle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientY: 0 }))
+    window.dispatchEvent(new PointerEvent('pointermove', { clientY: window.innerHeight }))
+    window.dispatchEvent(new PointerEvent('pointerup'))
+  })
+  await host.locator('.agent-composer-wrap.resized').waitFor()
+  for (const width of [2360, 960, 840, 720, 453, 360, 320]) {
     const layout = await host.evaluate((node, width) => {
       node.style.width = width + 'px'
       const bounds = (selector) => {
@@ -261,7 +294,32 @@ try {
         return [left, right]
       }
       const list = node.querySelector('.agent-messages')
+      const toolbar = node.querySelector('.agent-composer-toolbar')
+      const toolbarBox = toolbar.getBoundingClientRect()
+      const textarea = node.querySelector('textarea.agent-input')
+      const buttons = [...toolbar.querySelectorAll('button')].map((b) => b.getBoundingClientRect())
+      // AI reviews and cloud proposals use the same inline row, without a live service here.
+      const review = document.createElement('div')
+      review.className = 'ai-reviews ai-reviews-inline'
+      review.append(document.createElement('div'))
+      node.querySelector('.agent-composer-resize-handle').before(review)
+      const reviewBounds = bounds('.ai-reviews-inline > div')
+      review.remove()
       return {
+        reviewBounds,
+        draftFits:
+          textarea.scrollHeight > textarea.clientHeight &&
+          textarea.getBoundingClientRect().bottom <= toolbarBox.top &&
+          toolbarBox.bottom <= node.getBoundingClientRect().bottom,
+        imageActions: bounds('.agent-message.user.has-images > .message-actions'),
+        overlapping: buttons.some((a, i) =>
+          buttons
+            .slice(i + 1)
+            .some(
+              (b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom,
+            ),
+        ),
+        toolbarOverflow: toolbar.scrollWidth > toolbar.clientWidth + 1,
         reply: bounds('.agent-message.assistant'),
         userRight: bounds('.agent-message.user')[1],
         activity: bounds('.agent-panel-activity'),
@@ -274,10 +332,45 @@ try {
     assert.equal(layout.userRight, layout.reply[1])
     assert.deepEqual(layout.activity, layout.reply)
     assert.deepEqual(layout.input, layout.reply)
+    assert.deepEqual(layout.reviewBounds, layout.input)
+    assert(layout.draftFits, 'long draft must scroll without covering the toolbar at ' + width)
+    assert(layout.imageActions[0] >= inset && layout.imageActions[1] <= layout.userRight)
+    assert.equal(layout.overlapping, false, 'overlapping toolbar buttons at ' + width)
+    assert.equal(layout.toolbarOverflow, false, 'toolbar overflow at ' + width)
     assert.equal(layout.overflow, false)
   }
+  await separator.dblclick()
+  await host.locator('.agent-composer-wrap.resized').waitFor({ state: 'detached' })
+  await composer.fill('')
   // Resize only the pane. Above 992px the composer moves without changing width.
-  const composer = host.locator('textarea.agent-input')
+  for (const action of ['addContext', 'role', 'permissionMode', 'contextUsage', 'runtime']) {
+    await host.evaluate((node) => (node.style.width = '1000px'))
+    const trigger = host.locator('[data-agent-action="' + action + '"]')
+    await trigger.click()
+    const menu = page.locator('.floating-surface.agent-composer-menu')
+    await menu.waitFor({ state: 'visible' })
+    for (const width of [1000, 1200, 1100]) {
+      await host.evaluate((node, width) => (node.style.width = width + 'px'), width)
+      await page.waitForFunction(
+        (action) => {
+          const anchor = document.querySelector(
+            '#project-chat-smoke [data-agent-action="' + action + '"]',
+          ).parentElement
+          const popup = document.querySelector('.floating-surface.agent-composer-menu')
+          const edge = popup.dataset.placement.endsWith('end') ? 'right' : 'left'
+          return (
+            Math.abs(anchor.getBoundingClientRect()[edge] - popup.getBoundingClientRect()[edge]) < 1
+          )
+        },
+        action,
+        { timeout: 3000 },
+      )
+    }
+    await trigger.click()
+    await menu.waitFor({ state: 'hidden' })
+  }
+  await page.evaluate(() => window.questionSmoke.finishLayout())
+  await host.locator('.agent-message.user.has-images').waitFor({ state: 'detached' })
   for (const trigger of ['@', '/']) {
     await host.evaluate((node) => (node.style.width = '1000px'))
     await composer.fill(trigger)
@@ -644,7 +737,8 @@ try {
         ok: true,
         remoteWasStubbed: true,
         checked: [
-          'centered message, tool progress and composer alignment at 2360, 960 and 360 px',
+          'centered timeline, inline reviews, image actions and toolbar from 320 to 2360 px',
+          'five open toolbar menus follow their triggers when only the pane resizes',
           'open @ and / menus follow the centered composer when only the pane resizes',
           'single toolbar at 320, 420 and 820 px',
           'local and remote action positions match',

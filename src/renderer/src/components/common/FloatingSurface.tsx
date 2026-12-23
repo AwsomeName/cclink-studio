@@ -99,10 +99,10 @@ export function FloatingSurface({
 
     const animationFrame = window.requestAnimationFrame(updatePosition)
     const resizeObserver = new ResizeObserver(updatePosition)
-    if (anchorRef.current) resizeObserver.observe(anchorRef.current)
-    // A centered, width-capped anchor can move when only its parent resizes.
-    if ((alignToParent || matchAnchorWidth) && anchorRef.current?.parentElement)
-      resizeObserver.observe(anchorRef.current.parentElement)
+    // A pane resize can move a nested trigger without resizing it or its toolbar.
+    for (let element = anchorRef.current; element; element = element.parentElement) {
+      resizeObserver.observe(element)
+    }
     if (surfaceRef.current) resizeObserver.observe(surfaceRef.current)
     window.addEventListener('resize', updatePosition)
     window.addEventListener('scroll', updatePosition, true)
@@ -113,7 +113,7 @@ export function FloatingSurface({
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
-  }, [anchorRef, alignToParent, matchAnchorWidth, open, updatePosition])
+  }, [anchorRef, open, updatePosition])
 
   const visible = open && position !== null
   useLayoutEffect(() => {
