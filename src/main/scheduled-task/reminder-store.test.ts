@@ -199,7 +199,7 @@ it('rejects links, path traversal and unauthorized cross-scope access', async ()
   }
   await expect(
     tool.execute('reminder_list', { scope: 'personal', file: i.file }, ctx),
-  ).rejects.toThrow(/确认/)
+  ).rejects.toThrow('缺少本次工具授权')
   await expect(
     tool.execute('reminder_list', { scope: 'personal' }, { ...ctx, confirmationGranted: true }),
   ).rejects.toThrow(/选择/)
@@ -210,7 +210,10 @@ it('rejects links, path traversal and unauthorized cross-scope access', async ()
       { ...ctx, confirmationGranted: true },
     ),
   ).resolves.toMatchObject({ items: [{ raw: i.raw }] })
-  await expect(tool.execute('notify_user', { body: '第一版完成' }, ctx)).rejects.toThrow(/确认/)
+  await expect(tool.execute('notify_user', { body: '第一版完成' }, ctx)).rejects.toThrow(
+    '缺少本次工具授权',
+  )
+  expect(send).not.toHaveBeenCalled()
   await expect(
     tool.execute(
       'reminder_save',
@@ -356,7 +359,8 @@ it('shows and saves the same final row when the preceding notes exceed the old p
   }
   const policy = tool.getExecutionPolicy('reminder_save', params, ctx)
   expect(policy?.summary?.at(-1)?.value).toBe(raw)
-  await expect(tool.execute('reminder_save', params, ctx)).rejects.toThrow('需要本次人工确认')
+  await expect(tool.execute('reminder_save', params, ctx)).rejects.toThrow('缺少本次工具授权')
+  expect(await readFile(join(scope, '提醒/本机', i.file), 'utf8')).toBe(i.raw)
   await expect(
     tool.execute('reminder_save', params, { ...ctx, confirmationGranted: true }),
   ).resolves.toMatchObject({ enabled: true, rows: [{ rule: '每天 10:25' }] })
