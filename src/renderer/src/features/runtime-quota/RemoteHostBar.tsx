@@ -37,7 +37,9 @@ export function RemoteHostBar({
   // Any change to what is drawn or to the available room restarts from the fullest layout.
   const key = [
     width,
-    ...hosts.map((host) => [host.id, host.short, hostTone(host), isHighUsage(host)].join(':')),
+    ...hosts.map((host) =>
+      [host.id, host.short, hostTone(host), host.label, isHighUsage(host)].join(':'),
+    ),
   ].join('|')
   const step = fit.key === key ? fit.step : 0
   const maxStep = COMPACT_STEP + hosts.length
@@ -93,6 +95,8 @@ export function RemoteHostBar({
         .map((host) => {
           const tone = hostTone(host)
           const high = isHighUsage(host)
+          const stateText =
+            tone === 'unchecked' && host.label === '待核实' ? host.label : BAR_TEXT[tone]
           const title = `${host.name} · ${host.source} · ${host.label}${host.quotaFailed ? ' · 额度查询失败' : ''}${high ? ' · 高用量' : ''} · 最近检查：${host.checked}`
           return (
             <button
@@ -113,9 +117,7 @@ export function RemoteHostBar({
                   高
                 </span>
               )}
-              {step < NAMES_STEP && BAR_TEXT[tone] && (
-                <span className="rq-chip-state">{BAR_TEXT[tone]}</span>
-              )}
+              {step < NAMES_STEP && stateText && <span className="rq-chip-state">{stateText}</span>}
             </button>
           )
         })}

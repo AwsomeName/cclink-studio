@@ -2242,7 +2242,15 @@ export class CodexHostSessionService {
     if (!hadStream && state === 'online' && !link.deferBackground) this.directory.resume(machineId)
     else if (changed && !hasCodexHostStream(state)) this.directory.pause(machineId)
     if (state !== 'reconnecting') clearTimeout(link.offlineTimer)
-    if (changed || sessionIds === 'all' || sessionIds.length || link.retryAt || refreshFiles) {
+    // Losing this machine's network must replace the old retry notice even if already offline.
+    if (
+      changed ||
+      sessionIds === 'all' ||
+      sessionIds.length ||
+      link.retryAt ||
+      link.localOffline ||
+      refreshFiles
+    ) {
       this.options.emit({
         machineId,
         link: state,

@@ -43,11 +43,39 @@ export interface RemoteHostView {
   canRefresh: boolean
 }
 
+/** CCLink is observed every 15 s; older lists no longer prove that a host is online. */
+const CCLINK_LIST_FRESH_MS = 60_000
+
+export function isCclinkListStale(
+  state: {
+    session: { offline?: boolean }
+    realtime: { state: string }
+    serversStale: boolean
+    serversCheckedAt: number | null
+  },
+  now: number,
+): boolean {
+  const checkedAt = state.serversCheckedAt
+  return (
+    !!state.session.offline ||
+    state.serversStale ||
+    state.realtime.state !== 'online' ||
+    checkedAt === null ||
+    now - checkedAt > CCLINK_LIST_FRESH_MS
+  )
+}
+
+/** A successful one-off probe taken before the latest disconnect no longer proves reachability. */
+export function isProbeOutdated(node: ComputeSlotNode, interruptedAt: number): boolean {
+  return node.online && (node.probedAt ?? 0) < interruptedAt
+}
+
 type Connection = ReturnType<typeof hostConnection>
 function connectionStatus(
   node: ComputeSlotNode,
   live: Connection,
   busy: boolean,
+  outdated: boolean,
 ): RemoteHostView['status'] {
   if (live) {
     if (live.localOffline) return 'network'
@@ -59,7 +87,7 @@ function connectionStatus(
   }
   if (busy) return 'checking'
   if (needsRemoteRepair(node)) return 'auth'
-  if (node.probedAt === null) return 'unchecked'
+  if (node.probedAt === null || outdated) return 'unchecked'
   return node.online ? 'checked' : 'offline'
 }
 
@@ -72,7 +100,8 @@ export function quotaHost(
   error?: string,
 ): RemoteHostView {
   const busy = node.status === 'probing' || pending
-  const status = connectionStatus(node, live, busy)
+  const outdated = !live && isProbeOutdated(node, interruptedAt)
+  const status = connectionStatus(node, live, busy, outdated)
   const reachable = status === 'online' || status === 'checked'
   const runtimes = subscriptionRuntimes(node)
   const windows = runtimes
@@ -119,7 +148,9 @@ export function quotaHost(
     (status === 'checked'
       ? '上次可达'
       : status === 'unchecked'
-        ? '待检查'
+        ? outdated
+          ? '待核实'
+          : '待检查'
         : busy
           ? '检查中'
           : NODE_STATUS[node.status].label)
@@ -143,9 +174,11 @@ export function quotaHost(
             ? '额度查询失败，旧读数仅供参考。'
             : reachable && stale && windows.length
               ? '上次读数已失效，请刷新额度。'
-              : !live
-                ? '未建立持续连接，仅显示单次检查结果。'
-                : ''),
+              : outdated && status === 'unchecked'
+                ? '连接曾中断，旧读数仅供参考，请手动检查。'
+                : !live
+                  ? '未建立持续连接，仅显示单次检查结果。'
+                  : ''),
     checked: formatRelative(node.probedAt, now),
     high,
     quotaFailed,
@@ -260,7 +293,7 @@ export function useRemoteHosts(now: number): RemoteHostView[] {
   const interruptions = useCodexHostSessionStore((s) => s.interruptedAt)
   const servers = useCclinkStore((s) => s.servers)
   const paired = useCclinkStore((s) => s.session.loggedIn && !s.session.accountOnly)
-  const stale = useCclinkStore((s) => s.serversStale || s.realtime.state !== 'online')
+  const stale = useCclinkStore((s) => isCclinkListStale(s, now))
   const checkedAt = useCclinkStore((s) => s.serversCheckedAt)
   const thisId = useAgentHostStatusStore((s) => s.status?.agentId)
   const hasCloudHosts = paired && servers.length > 0

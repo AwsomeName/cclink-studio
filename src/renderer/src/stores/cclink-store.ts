@@ -215,7 +215,13 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
         const changed = get().session.user?.id !== session.user?.id || !session.loggedIn
         set(changed ? { ...resetRemoteSessions(), session } : { session })
       })
-      window.cclinkStudio.cclink.onRealtimeStatus((realtime) => set({ realtime }))
+      window.cclinkStudio.cclink.onRealtimeStatus((realtime) => {
+        if (realtime.state === 'online') return set({ realtime })
+        // A list requested before the disconnect must not be written as a fresh one.
+        ++serverListRequest
+        refreshingServers = false
+        set({ realtime, ...(get().serversCheckedAt !== null && { serversStale: true }) })
+      })
       window.cclinkStudio.cclink.onRealtimeEvent((event) => get().handleRealtimeEvent(event))
     }
     initializePromise = (async () => {

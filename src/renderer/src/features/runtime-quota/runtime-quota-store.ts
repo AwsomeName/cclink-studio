@@ -24,6 +24,8 @@ interface RuntimeQuotaState {
   candidate: LocalCodexHostCandidate | null
   /** Reads the snapshot (no probe) and starts following changes. */
   load(): Promise<void>
+  /** Takes a board returned outside {@link run} (connection dialog), then reconciles it. */
+  acceptBoard(board: ComputeSlotBoard, nodeId?: string): void
   run(key: string, action: () => Promise<ComputeSlotResult<ComputeSlotBoard>>): Promise<boolean>
   refreshAll(): Promise<boolean>
   refreshThisMachine(): Promise<boolean>
@@ -51,9 +53,110 @@ export const useRuntimeQuotaStore = create<RuntimeQuotaState>((set, get) => {
       return { busy: next }
     })
 
-  const reread = async (): Promise<void> => {
-    const result = await api().getBoard()
-    if (result.success) set({ board: result.value })
+  // The board carries no revision, so ordering is tracked here: `revision` counts applied boards.
+  // A response that overlapped another write may be older than it, and is replaced by a re-read.
+  let revision = 0
+  let dirty = false
+  let reconciling: Promise<string | null> | null = null
+  /** When each node error happened; only a later successful probe may clear it. */
+  const errorAt = new Map<string, { at: number }>()
+  /** Failure counts, so a late success does not swallow a failure that happened meanwhile. */
+  let failures = 0
+  let localFailures = 0
+  /** Node whose failed action currently owns the shared `error`. */
+  let errorNode: string | null = null
+  /** Which errors came from a failed `load`, so only those are cleared by a later read. */
+  let readError = { error: false, localError: false }
+
+  const commit = (board: ComputeSlotBoard, savedNodeId?: string): void => {
+    revision++
+    set((state) => {
+      const nodeErrors = new Map(state.nodeErrors)
+      let error = state.error
+      for (const nodeId of nodeErrors.keys()) {
+        const node = board.nodes.find((item) => item.nodeId === nodeId)
+        const recovered =
+          !node ||
+          (node.online &&
+            (nodeId === savedNodeId ||
+              (node.probedAt ?? 0) > (errorAt.get(nodeId)?.at ?? Infinity)))
+        if (!recovered) continue
+        nodeErrors.delete(nodeId)
+        errorAt.delete(nodeId)
+        if (errorNode === nodeId) {
+          error = null
+          errorNode = null
+        }
+      }
+      return { board, nodeErrors, error }
+    })
+  }
+
+  /** Coalesced read-only `getBoard`; never probes. Resolves to the failure message, if any. */
+  const reconcile = (): Promise<string | null> => {
+    dirty = true
+    reconciling ??= (async () => {
+      let failure: string | null = null
+      try {
+        while (dirty) {
+          dirty = false
+          const seen = revision
+          try {
+            const result = await api().getBoard()
+            // Notified again while reading: this answer is outdated, take the next one.
+            if (dirty || seen !== revision) {
+              dirty = true
+              continue
+            }
+            if (!result.success) {
+              failure = result.error.message
+              continue
+            }
+            failure = null
+            commit(result.value)
+            set((state) => ({
+              error: readError.error ? null : state.error,
+              localError: readError.localError ? null : state.localError,
+            }))
+            readError = { error: false, localError: false }
+          } catch {
+            failure = '读取额度失败，请稍后重试。'
+          }
+        }
+      } finally {
+        reconciling = null
+      }
+      return failure
+    })()
+    return reconciling
+  }
+
+  /**
+   * Fallback when the re-read after a successful probe failed: finishes only the probed nodes
+   * that still show `probing`. Returns false if one of them could not be recovered.
+   */
+  const settleProbing = (key: string, result: ComputeSlotBoard): boolean => {
+    const { board, busy } = get()
+    if (!board) return true
+    let settled = false
+    let stuck = false
+    const nodes = board.nodes.map((node) => {
+      const target =
+        key === '*' ||
+        (key === 'this-machine' ? node.thisMachine || node.nodeId === 'local' : node.nodeId === key)
+      // A node with its own running action is finished by that action.
+      if (!target || node.status !== 'probing' || (node.nodeId !== key && busy.has(node.nodeId)))
+        return node
+      const done = result.nodes.find((item) => item.nodeId === node.nodeId)
+      if (!done || done.status === 'probing' || (done.probedAt ?? 0) < (node.probedAt ?? 0)) {
+        stuck = true
+        return node
+      }
+      settled = true
+      return done
+    })
+    if (settled) commit({ ...board, nodes })
+    return !stuck
   }
 
   return {
@@ -69,36 +172,73 @@ export const useRuntimeQuotaStore = create<RuntimeQuotaState>((set, get) => {
     async load() {
       if (!subscribed) {
         subscribed = true
-        api().onChanged(() => void reread())
+        api().onChanged(() => void reconcile())
       }
-      const result = await api().getBoard()
-      if (result.success) set({ board: result.value, error: null })
-      else set({ error: result.error.message, localError: result.error.message })
+      const failure = await reconcile()
+      if (failure === null) set({ error: null })
+      else {
+        readError = { error: true, localError: true }
+        set({ error: failure, localError: failure })
+      }
+    },
+
+    acceptBoard(board, nodeId) {
+      commit(board, nodeId)
+      set({ error: null })
+      void reconcile()
     },
 
     async run(key, action) {
       if (get().busy.has(key)) return false
       setBusy(key, true)
-      const finish = (error: string | null, board?: ComputeSlotBoard) => {
+      const seen = revision
+      const local = key === 'this-machine' || key === '*'
+      const errorsBefore = new Map(errorAt)
+      const failuresBefore = failures
+      const localFailuresBefore = localFailures
+      const finish = (error: string | null) => {
+        const keepError = !error && failures !== failuresBefore
+        const keepLocal = !local || (!error && localFailures !== localFailuresBefore)
+        if (error) failures++
+        if (error && local) localFailures++
+        if (!keepError) {
+          readError.error = false
+          errorNode = null
+        }
+        if (!keepLocal) readError.localError = false
         set((state) => {
           const nodeErrors = new Map(state.nodeErrors)
-          if (key === '*' && !error) nodeErrors.clear()
-          else if (state.board?.nodes.some((node) => node.nodeId === key)) {
-            if (error) nodeErrors.set(key, error)
-            else nodeErrors.delete(key)
+          if (key === '*' && !error) {
+            for (const nodeId of nodeErrors.keys()) {
+              if (errorAt.get(nodeId) !== errorsBefore.get(nodeId)) continue
+              nodeErrors.delete(nodeId)
+              errorAt.delete(nodeId)
+            }
+          } else if (state.board?.nodes.some((node) => node.nodeId === key)) {
+            if (error) {
+              nodeErrors.set(key, error)
+              errorAt.set(key, { at: Date.now() })
+              errorNode = key
+            } else {
+              nodeErrors.delete(key)
+              errorAt.delete(key)
+            }
           }
           return {
-            board: board ?? state.board,
-            error,
+            error: keepError ? state.error : error,
             nodeErrors,
-            localError: key === 'this-machine' || key === '*' ? error : state.localError,
+            localError: keepLocal ? state.localError : error,
           }
         })
         return error === null
       }
       try {
         const result = await action()
-        return result.success ? finish(null, result.value) : finish(result.error.message)
+        if (!result.success) return finish(result.error.message)
+        if (seen === revision) commit(result.value)
+        else if ((await reconcile()) !== null && !settleProbing(key, result.value))
+          return finish('检查结果未能核实，请重新刷新。')
+        return finish(null)
       } catch {
         return finish('读取额度失败，请稍后重试。')
       } finally {
@@ -154,8 +294,12 @@ export const useRuntimeQuotaStore = create<RuntimeQuotaState>((set, get) => {
     },
 
     async discoverLocal() {
-      const result = await api().discoverLocalCodexHost()
-      set({ candidate: result.success ? result.value : null })
+      try {
+        const result = await api().discoverLocalCodexHost()
+        set({ candidate: result.success ? result.value : null })
+      } catch {
+        set({ candidate: null })
+      }
     },
 
     async importLocal(origin) {

@@ -154,6 +154,151 @@ describe('ComputeSlotService', () => {
     expect(board.nodes[0]).toMatchObject({ status: 'online', errorCode: null })
   })
 
+  it('探测抛错时远端转为不可达，旧读数灰显且不更新观测时间', async () => {
+    const probe = vi
+      .fn()
+      .mockResolvedValueOnce(node())
+      .mockRejectedValueOnce(new Error('ENOENT: /Users/someone/.secret/token'))
+    const service = new ComputeSlotService([fakeAdapter(probe)], null, () => 300)
+    await service.refresh()
+    const board = await service.refresh()
+    expect(board.nodes[0]).toMatchObject({
+      online: false,
+      status: 'unreachable',
+      observedAt: 100,
+      probedAt: 300,
+      errorCode: 'UNKNOWN',
+      detail: '读取节点信息失败，请稍后重试',
+    })
+    expect(JSON.stringify(board)).not.toContain('.secret')
+    expect(board.nodes[0].runtimes[0].status).toBe('node-offline')
+  })
+
+  it('首次探测抛错也记录失败状态', async () => {
+    const probe = vi.fn().mockRejectedValue(new Error('boom'))
+    const service = new ComputeSlotService([fakeAdapter(probe)], null, () => 300)
+    const board = await service.refresh()
+    expect(board.nodes[0]).toMatchObject({
+      online: false,
+      status: 'unreachable',
+      observedAt: null,
+      probedAt: 300,
+      errorCode: 'UNKNOWN',
+    })
+  })
+
+  it.each([
+    ['超时', 'timeout', 'TIMEOUT'],
+    ['显式取消', 'online', null],
+  ] as const)('%s 后适配器抛错按各自语义处理', async (kind, status, errorCode) => {
+    vi.useFakeTimers()
+    try {
+      let calls = 0
+      const service = new ComputeSlotService(
+        [
+          fakeAdapter((_id, { signal }) => {
+            if (++calls === 1) return Promise.resolve(node())
+            return new Promise((_, reject) =>
+              signal.addEventListener('abort', () => reject(signal.reason)),
+            )
+          }),
+        ],
+        null,
+      )
+      await service.refresh()
+      const pending = service.refresh()
+      await vi.advanceTimersByTimeAsync(0)
+      if (kind === '超时') await vi.advanceTimersByTimeAsync(20_000)
+      else service.cancel()
+      const board = await pending
+      expect(board.nodes[0]).toMatchObject({ status, errorCode, observedAt: 100 })
+      await service.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    ['迟到的成功结果按超时处理', node({ probedAt: 500 }), '节点探测超时', 300],
+    [
+      '保留适配器给出的超时结果',
+      node({
+        online: false,
+        status: 'timeout',
+        observedAt: null,
+        probedAt: 500,
+        runtimes: [],
+        errorCode: 'TIMEOUT',
+        detail: '适配器超时说明',
+      }),
+      '适配器超时说明',
+      500,
+    ],
+  ])('忽略 abort 时%s', async (_name, late, detail, probedAt) => {
+    vi.useFakeTimers()
+    try {
+      let release: (value: ComputeSlotNode) => void = () => {}
+      const probe = vi
+        .fn()
+        .mockResolvedValueOnce(node())
+        .mockImplementationOnce(
+          () => new Promise<ComputeSlotNode>((resolve) => (release = resolve)),
+        )
+      const service = new ComputeSlotService([fakeAdapter(probe)], null, () => 300)
+      await service.refresh()
+      const pending = service.refresh()
+      await vi.advanceTimersByTimeAsync(20_000)
+      release(late)
+      const board = await pending
+      expect(board.nodes[0]).toMatchObject({
+        online: false,
+        status: 'timeout',
+        errorCode: 'TIMEOUT',
+        detail,
+        probedAt,
+        observedAt: 100,
+      })
+      expect(board.nodes[0].runtimes[0].status).toBe('node-offline')
+      await service.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('超时后适配器返回 null 时不写缓存，也不制造超时', async () => {
+    vi.useFakeTimers()
+    try {
+      let release: (value: null) => void = () => {}
+      const probe = vi
+        .fn()
+        .mockResolvedValueOnce(node())
+        .mockImplementationOnce(() => new Promise<null>((resolve) => (release = resolve)))
+      const service = new ComputeSlotService([fakeAdapter(probe)], null, () => 300)
+      await service.refresh()
+      const pending = service.refresh()
+      await vi.advanceTimersByTimeAsync(20_000)
+      release(null)
+      const board = await pending
+      expect(board.nodes[0]).toMatchObject({ status: 'online', errorCode: null, observedAt: 100 })
+      await service.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('取消后迟到的结果不写回缓存', async () => {
+    let release: (value: ComputeSlotNode) => void = () => {}
+    const probe = () => new Promise<ComputeSlotNode>((resolve) => (release = resolve))
+    const service = new ComputeSlotService([fakeAdapter(probe)], null)
+    const pending = service.refresh()
+    await Promise.resolve()
+    await Promise.resolve()
+    service.cancel()
+    release(node())
+    const board = await pending
+    expect(board.nodes[0]).toMatchObject({ status: 'not-probed', probedAt: null })
+  })
+
   it('this-machine 范围只探测本机节点，不碰远端', async () => {
     const remote = { ...descriptor, nodeId: 'codexhost:far', thisMachine: false }
     const loopback = { ...descriptor, nodeId: 'codexhost:near', thisMachine: true }

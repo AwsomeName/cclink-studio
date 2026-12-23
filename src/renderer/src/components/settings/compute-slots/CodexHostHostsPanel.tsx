@@ -3,6 +3,8 @@ import {
   hostConnection,
   useHostConnections,
 } from '../../../features/codexhost-workspace/host-connection'
+import { useCodexHostSessionStore } from '../../../features/codexhost-workspace/codexhost-session-store'
+import { isProbeOutdated } from '../../../features/runtime-quota/remote-hosts'
 import { LoginStartupRow } from '../LoginStartupRow'
 import { IconLink } from '../../common/Icons'
 import { useAppPageStore } from '../../../stores/app-page-store'
@@ -187,7 +189,7 @@ export function CodexHostHostsPanel({
           }}
           hasRemoteHost={otherComputers > 0}
           onSaved={(next, id) => {
-            useRuntimeQuotaStore.setState({ board: next, error: null })
+            store().acceptBoard(next, id)
             const node = next.nodes.find((item) => item.nodeId === id)
             if (node)
               setCompleted(
@@ -265,6 +267,10 @@ function CodexHostCard({
   const connection = machineId
     ? hostConnection(machineId, connections, connections.openRemoteWorkspaceRefs)
     : undefined
+  const interruptedAt = useCodexHostSessionStore((s) =>
+    machineId ? (s.interruptedAt[machineId] ?? 0) : 0,
+  )
+  const outdated = !connection && isProbeOutdated(node, interruptedAt)
   const live = connection?.link
   const online = connection ? live === 'online' && !connection.localOffline : node.online
   const blocked =
@@ -276,7 +282,9 @@ function CodexHostCard({
           label: connection.label,
           tone: online ? ('ok' as const) : blocked ? ('bad' as const) : ('warn' as const),
         }
-      : NODE_STATUS[node.status]
+      : outdated
+        ? { label: '待核实', tone: 'warn' as const }
+        : NODE_STATUS[node.status]
   const extraActions: HostCardAction[] = []
   if (node.thisMachine && node.status === 'auth-failed' && detectedHere)
     extraActions.push({ label: '重新读取本机令牌', onClick: onImport })

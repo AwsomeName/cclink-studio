@@ -20,7 +20,12 @@ import {
   readLocalCodexHostToken,
   type LocalCodexHostReady,
 } from '../codexhost/codexhost-local-discovery'
-import { unprobedNode, type ComputeSlotSourceAdapter } from './source-adapter'
+import {
+  failedNode,
+  unprobedNode,
+  type ComputeSlotNodeDescriptor,
+  type ComputeSlotSourceAdapter,
+} from './source-adapter'
 import { LOCAL_NODE_ID } from './local-slot-adapter'
 
 const PROBE_CONCURRENCY = 4
@@ -152,13 +157,16 @@ export class ComputeSlotService {
     scope: ComputeSlotRefreshScope = 'all',
   ): Promise<ComputeSlotBoard> {
     if (this.disposed) throw new Error('运行时额度看板已停止')
-    const targets: Array<{ adapter: ComputeSlotSourceAdapter; nodeId: string }> = []
+    const targets: Array<{
+      adapter: ComputeSlotSourceAdapter
+      descriptor: ComputeSlotNodeDescriptor
+    }> = []
     for (const adapter of this.adapters) {
       for (const descriptor of await adapter.listNodes().catch(() => [])) {
         const wanted = nodeId
           ? descriptor.nodeId === nodeId
           : scope === 'all' || descriptor.thisMachine
-        if (wanted) targets.push({ adapter, nodeId: descriptor.nodeId })
+        if (wanted) targets.push({ adapter, descriptor })
       }
     }
     if (nodeId && targets.length === 0) throw new Error('找不到这台机器，请刷新看板')
@@ -166,7 +174,7 @@ export class ComputeSlotService {
     const worker = async (): Promise<void> => {
       while (next < targets.length) {
         const target = targets[next++]
-        await this.probe(target.adapter, target.nodeId)
+        await this.probe(target.adapter, target.descriptor)
       }
     }
     await Promise.all(Array.from({ length: Math.min(PROBE_CONCURRENCY, targets.length) }, worker))
@@ -312,8 +320,9 @@ export class ComputeSlotService {
 
   private probe(
     adapter: ComputeSlotSourceAdapter,
-    nodeId: string,
+    descriptor: ComputeSlotNodeDescriptor,
   ): Promise<ComputeSlotNode | null> {
+    const { nodeId } = descriptor
     const existing = this.inFlight.get(nodeId)
     if (existing) return existing.promise
     const controller = new AbortController()
@@ -321,21 +330,33 @@ export class ComputeSlotService {
       () => controller.abort(new DOMException('节点探测超时', 'TimeoutError')),
       NODE_TIMEOUT_MS,
     )
+    const timedOut = () => controller.signal.reason?.name === 'TimeoutError'
+    const cancelled = () => controller.signal.aborted && !timedOut()
+    const timeoutNode = () =>
+      failedNode(descriptor, adapter.source, 'timeout', 'TIMEOUT', '节点探测超时', this.now())
     const promise = adapter
       .probeNode(nodeId, { signal: controller.signal, previous: this.cache.get(nodeId) })
-      .catch((error: unknown) => {
-        const previous = this.cache.get(nodeId)
-        if (!previous) return null
-        return {
-          ...previous,
-          status: controller.signal.aborted ? previous.status : ('unreachable' as const),
-          errorCode: controller.signal.aborted ? ('CANCELLED' as const) : ('UNKNOWN' as const),
-          detail: messageOf(error),
-          probedAt: this.now(),
-        }
-      })
+      .then(
+        // A result arriving after the deadline is still a timeout; keep the adapter's own if it is one.
+        // null means the node is gone or was skipped, so there is nothing to mark as timed out.
+        (node) => (node && timedOut() && node.status !== 'timeout' ? timeoutNode() : node),
+        () => {
+          if (cancelled()) return null
+          if (timedOut()) return timeoutNode()
+          // Unexpected errors may carry paths or other internals; never show their message.
+          return failedNode(
+            descriptor,
+            adapter.source,
+            'unreachable',
+            'UNKNOWN',
+            '读取节点信息失败，请稍后重试',
+            this.now(),
+          )
+        },
+      )
       .then((node) => {
-        if (node) this.cache.set(nodeId, this.mergeWithPrevious(node))
+        // A cancelled or removed node must not be written back by a late result.
+        if (node && !cancelled()) this.cache.set(nodeId, this.mergeWithPrevious(node))
         return node
       })
       .finally(() => {

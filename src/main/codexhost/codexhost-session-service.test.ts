@@ -1246,6 +1246,43 @@ describe('CodexHostSessionService', () => {
     }
     expect(offResume).toHaveBeenCalledOnce()
   })
+
+  it('replaces a rate-limit notice when an already offline host loses the local network', async () => {
+    vi.useFakeTimers()
+    let online = true
+    const isolated = new CodexHostSessionService({
+      connections: {
+        list: () => [],
+        get: () => ({ ...connection, origin: 'http://192.168.1.20:4410' }),
+      },
+      networkOnline: () => online,
+      random: () => 0.5,
+      store,
+      emit: (event) => events.push(event),
+      createClient: () => client as unknown as CodexHostClient,
+    })
+    try {
+      client.openEvents.mockRejectedValueOnce(
+        new CodexHostError('rate-limited', 'slow', { retryAfterSec: 30 }),
+      )
+      isolated.watch([MACHINE])
+      await vi.advanceTimersByTimeAsync(16000)
+      expect(events.at(-1)).toMatchObject({ link: 'offline', rateLimited: true })
+      online = false
+      await vi.advanceTimersByTimeAsync(15000)
+      expect(events.at(-1)).toMatchObject({ link: 'offline', localOffline: true })
+      expect(events.at(-1)).not.toHaveProperty('retryAt')
+      expect(events.at(-1)).not.toHaveProperty('rateLimited')
+      expect(client.openEvents).toHaveBeenCalledOnce()
+      online = true
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(client.openEvents).toHaveBeenCalledTimes(2)
+    } finally {
+      isolated.dispose()
+      vi.useRealTimers()
+    }
+  })
+
   it('bounds ten minutes of hello then EOF flapping with two workspaces on one machine', async () => {
     vi.useFakeTimers()
     try {

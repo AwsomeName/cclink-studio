@@ -23,7 +23,7 @@ export function hostPriority(host: RemoteHostView): number {
 }
 
 export function hostTone(host: RemoteHostView): string {
-  if (host.quotaFailed && host.status === 'online') return 'qfail'
+  if (host.quotaFailed && (host.status === 'online' || host.status === 'checked')) return 'qfail'
   return host.status
 }
 

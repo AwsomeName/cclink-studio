@@ -307,6 +307,8 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
       useCclinkStore.setState({
         session: { loggedIn: true, user: null },
         realtime: { ...cloud.realtime, state: 'online' },
+        serversCheckedAt: Date.now(),
+        serversStale: false,
         servers: ['self', 'far'].map((id) => ({
           id,
           name: 'Studio',
@@ -357,13 +359,27 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
         }),
       )
       expect(document.body.querySelector('.rq-notice')?.textContent).toContain('仅共享')
-      act(() => useCclinkStore.setState({ serversStale: true }))
+      act(() => useCclinkStore.setState({ serversCheckedAt: NOW - 90_000 }))
+      expect(chips()[1].textContent).toContain('待核实')
+      expect(chips()[1].querySelector('.rq-glyph-online')).toBeNull()
+      act(() => useCclinkStore.setState({ serversCheckedAt: NOW, serversStale: true }))
       expect(chips()[1].title).toContain('待核实')
       act(() => useCclinkStore.setState({ session: { loggedIn: false, user: null } }))
       studioPairing.mockResolvedValue({ state: { devices: [] } })
       await act(async () => notify())
       expect(chips().map((c) => c.dataset.hostId)).toEqual(['codexhost:far'])
       expect(document.body.querySelector('.rq-popover-body')).toBeNull()
+      act(() => useOpenProjectsStore.setState({ openRemoteWorkspaceRefs: [] }))
+      expect(chips()[0].textContent).toContain('待核实')
+      const autoRefresh = vi.mocked(useRuntimeQuotaStore.getState().refreshIfStale)
+      autoRefresh.mockClear()
+      click('[data-host-id="codexhost:far"]')
+      expect(autoRefresh).not.toHaveBeenCalled()
+      expect(document.body.querySelector('.rq-card')?.textContent).toContain('上次 95%')
+      click('[data-host-action]')
+      expect(useRuntimeQuotaStore.getState().refreshNodes).toHaveBeenLastCalledWith([
+        'codexhost:far',
+      ])
       expect(refreshServers).not.toHaveBeenCalled()
       expect(studioPairing.mock.calls).toEqual([[{ action: 'status' }], [{ action: 'status' }]])
     } finally {
