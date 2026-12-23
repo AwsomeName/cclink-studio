@@ -84,11 +84,22 @@ it('keeps all standard Mac shortcuts reachable with only disjoint defaults', () 
       .map((b) => b.scope)
       .sort(),
   ).toEqual(['browser', 'editor', 'terminal'])
-  expect(commands).toHaveLength(74)
-  expect(new Set(bindings.map((b) => b.commandId)).size).toBe(64)
-  expect(bindings).toHaveLength(69)
-  expect(new Set(bindings.map((b) => keyChordId(b.chord))).size).toBe(59)
+  expect(commands).toHaveLength(75)
+  expect(new Set(bindings.map((b) => b.commandId)).size).toBe(65)
+  expect(bindings).toHaveLength(70)
+  expect(new Set(bindings.map((b) => keyChordId(b.chord))).size).toBe(60)
 })
+it.each([true, false])(
+  'keeps global search, command palette and in-page find distinct (standard=%s)',
+  (standard) => {
+    const bindings = resolveEffectiveKeybindings(registry(standard), [])
+    const owners = (key: string) =>
+      bindings.filter((b) => keyChordId(b.chord) === key).map((b) => b.commandId)
+    expect(owners('primary:KeyP')).toEqual(['workbench.globalSearch'])
+    expect(owners('primary+shift:KeyP')).toEqual(['workbench.showCommands'])
+    expect(owners('primary:KeyF')).toEqual(['workbench.find'])
+  },
+)
 it('retains legacy habits without exposing shell or window reload to a web page', () => {
   const bindings = resolveEffectiveKeybindings(registry(false), [])
   const ids = (key: string) =>
