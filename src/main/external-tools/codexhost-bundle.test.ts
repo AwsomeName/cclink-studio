@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, readFile, rm, writeFile, mkdir, rename } from 'node:fs/promises'
+import { lstat, mkdtemp, readFile, realpath, rm, writeFile, mkdir, rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { it, expect } from 'vitest'
+import { it, expect, vi } from 'vitest'
 import {
   bundleParts,
   hostParts,
@@ -40,6 +40,53 @@ it('rejects a receipt pointing outside the managed directory', async () => {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it.each(['uninstall', 'repair'])(
+  'preserves a directory swapped during the %s idle check',
+  async (action) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'host-ownership-')))
+    try {
+      const stateDir = join(root, 'external-tools')
+      const path = join(stateDir, 'codexhost')
+      await mkdir(path, { recursive: true })
+      await mkdir(join(stateDir, 'receipts'))
+      await writeFile(
+        join(stateDir, 'receipts/codexhost.json'),
+        JSON.stringify({
+          path,
+          toolId: 'codexhost',
+          version: hostRelease.version,
+          directoryId: (await lstat(path)).ino.toString(),
+        }),
+      )
+      const trash = vi.fn(async () => {})
+      const fetch = vi.fn(async () => {
+        throw new Error('unexpected download')
+      })
+      const installer = new UserAppInstaller({
+        stateDir,
+        studioDir: root,
+        trash,
+        fetch,
+        platform: { os: 'darwin', arch: 'arm64' },
+        runCommand: async () => ({ stdout: '', stderr: '' }),
+        beforeReplace: async () => {
+          await rename(path, path + '.old')
+          await mkdir(path)
+        },
+      })
+      const result =
+        action === 'uninstall'
+          ? installer.uninstall('codexhost')
+          : installer.install(hostRelease, new AbortController().signal, () => {})
+      await expect(result).rejects.toThrow('安装目录已变化')
+      expect(trash).not.toHaveBeenCalled()
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  },
+)
 
 const fixtures = process.env.CCLINK_HOST_PACKAGE_FIXTURES
 it.runIf(!!fixtures)(

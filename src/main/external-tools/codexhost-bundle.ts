@@ -3,10 +3,30 @@ import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { EXTERNAL_TOOLS } from '../../shared/external-tools'
 import { extractNpmArchive } from '../runtime-components/npm-archive'
+import { compareStableVersions } from '../update/version'
 import type { UserAppRelease } from './user-app-installer'
 
 export const hostTarget = 'external-tools/codexhost'
 export const hostVersion = EXTERNAL_TOOLS.codexhost.oneClickInstall!.version
+
+// A Studio rollback can leave a newer managed tree on disk. Its digest will
+// differ from this build's pin, but that does not make it a repair candidate.
+export function hostMaintenance(version: string) {
+  let order: number
+  try {
+    order = compareStableVersions(version, hostVersion)
+  } catch {
+    return { installAction: 'blocked', detail: '安装记录中的版本无效，已保留原文件。' } as const
+  }
+  if (order > 0)
+    return {
+      installAction: 'blocked',
+      detail: '已安装的 CodexHost 版本更高，请先更新 Studio。',
+    } as const
+  if (order < 0) return { installAction: 'update', detail: `可更新至 ${hostVersion}` } as const
+  return { installAction: 'repair' } as const
+}
+
 const platform = 'cli-darwin-arm64'
 const registry = 'registry.npmjs.org'
 // https://registry.npmjs.org/-/npm/v1/keys · SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U

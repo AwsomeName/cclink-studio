@@ -242,6 +242,10 @@ describe('ExternalToolService', () => {
     expect((await service.check('codexhost')).installAction).toBe('update')
     version = hostRelease.version
     expect((await service.check('codexhost')).installAction).toBe('repair')
+    for (version of ['0.100.0', '1.0.0', 'invalid']) {
+      expect((await service.install('codexhost')).installAction).toBe('blocked')
+      expect(install).not.toHaveBeenCalled()
+    }
   })
 
   it('keeps a paused install as cancelled so the next click resumes it', async () => {

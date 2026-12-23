@@ -46,6 +46,7 @@ export function CodexHostHostsPanel({
   const [completed, setCompleted] = useState<string | null>(null)
   const [installed, setInstalled] = useState(0)
   const [desktopCheck, setDesktopCheck] = useState(0)
+  const [componentCheck, setComponentCheck] = useState(0)
   const [importing, setImporting] = useState(false)
 
   useEffect(() => {
@@ -66,6 +67,7 @@ export function CodexHostHostsPanel({
         <>
           {onManageHost && (
             <ExternalToolCard
+              key={componentCheck}
               toolId="codexhost"
               summary
               link={{ label: '去组件管理 →', action: onManageHost }}
@@ -76,7 +78,11 @@ export function CodexHostHostsPanel({
             />
           )}
           <div className="rd-card">
-            <LocalCodexDesktop computer={local?.endpointSummary} refresh={desktopCheck} />
+            <LocalCodexDesktop
+              computer={local?.endpointSummary}
+              refresh={desktopCheck}
+              onRecheck={() => setComponentCheck((i) => i + 1)}
+            />
             <LocalCodexHostAccess
               key={installed}
               onReady={() => {

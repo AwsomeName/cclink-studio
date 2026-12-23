@@ -1,4 +1,10 @@
-import { bundleParts, hostTarget, unpackHost, verifyHostTree } from './codexhost-bundle'
+import {
+  bundleParts,
+  hostMaintenance,
+  hostTarget,
+  unpackHost,
+  verifyHostTree,
+} from './codexhost-bundle'
 import { verifyFreeroutingApp } from './freerouting-component'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -168,6 +174,16 @@ export class UserAppInstaller {
     }
   }
 
+  private async confirmDirectory(receipt: InstallReceipt): Promise<void> {
+    const current = await this.readReceipt(receipt.toolId)
+    if (
+      !current ||
+      current.directoryId !== receipt.directoryId ||
+      current.version !== receipt.version
+    )
+      throw new InstallError('安装目录已变化，已停止操作并保留原文件')
+  }
+
   async install(
     release: UserAppRelease,
     signal: AbortSignal,
@@ -196,16 +212,14 @@ export class UserAppInstaller {
     // someone else signed, is the user's and is never touched. Checked again just before the
     // swap, since a download can take minutes.
     const bundle = release.layout.kind === 'npm-bundle'
+    const original = bundle ? await this.readReceipt(release.toolId) : null
     const owned = async () => {
-      const receipt = await this.readReceipt(release.toolId)
-      if (
-        !receipt ||
-        receipt.path !== target ||
-        (await realpath(target)) !== target ||
-        !(await lstat(target)).isDirectory()
-      )
+      if (!original || original.path !== target)
         throw new InstallError('目标目录未通过安装记录核验，已保留原文件')
+      const policy = hostMaintenance(original.version)
+      if (policy.installAction === 'blocked') throw new InstallError(policy.detail)
       await this.options.beforeReplace?.(release.toolId, target)
+      await this.confirmDirectory(original)
       return true
     }
     const replaceDamaged = (await present(target))
@@ -298,14 +312,15 @@ export class UserAppInstaller {
         await this.verify(partial, release)
         signal.throwIfAborted()
         let trashedOld = false
-        if (bundle && (await present(target))) {
+        const targetExists = await present(target)
+        if (bundle && targetExists) {
           if (!replaceDamaged || (await present(backup)))
             throw new InstallError('安装目录已变化，已保留现有文件，请重新检测')
           await owned()
           signal.throwIfAborted()
           await rename(target, backup)
           backedUp = true
-        } else if (await present(target)) {
+        } else if (targetExists) {
           if (!replaceDamaged || !(await this.assessExisting(target, release, signal))) {
             throw new InstallError('安装过程中目标位置出现了另一份，已停止，没有改动它')
           }
@@ -393,6 +408,7 @@ export class UserAppInstaller {
             : '应用正在运行，请先退出再卸载',
         )
       }
+      if (toolId === 'codexhost') await this.confirmDirectory(receipt)
       await this.options.trash(receipt.path)
     }
     await rm(this.receiptPath(toolId), { force: true })

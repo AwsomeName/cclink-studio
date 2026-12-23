@@ -28,9 +28,11 @@ async function request(action: DesktopAction): Promise<LocalDesktopStatus> {
 export function LocalCodexDesktop({
   computer,
   refresh = 0,
+  onRecheck,
 }: {
   computer?: string
   refresh?: number
+  onRecheck?: () => void
 }): React.ReactElement | null {
   const [status, setStatus] = useState<LocalDesktopStatus>()
   const [phase, setPhase] = useState<'checking' | 'idle' | 'confirm' | 'waiting' | 'opening'>(
@@ -124,7 +126,13 @@ export function LocalCodexDesktop({
             </>
           ) : (
             <>
-              <button disabled={busy} onClick={() => void run('inspect')}>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  onRecheck?.()
+                  void run('inspect')
+                }}
+              >
                 重新检测
               </button>
               {status?.state === 'closed' && (

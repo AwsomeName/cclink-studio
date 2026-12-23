@@ -144,6 +144,8 @@ try {
       await writeFile(file, '')
     await card.getByRole('button', { name: '重新检测' }).click()
     await card.getByText('CodexHost 0.41.0', { exact: true }).waitFor()
+    await hostTool.getByText('版本 0.41.0', { exact: true }).waitFor()
+    assert.equal(await hostTool.getByText('未安装', { exact: true }).count(), 0)
     const restart = card.getByRole('button', { name: '用 CodexHost 重启…' })
     if (await restart.isVisible()) {
       await restart.click()

@@ -1,4 +1,5 @@
 import { homedir } from 'node:os'
+import { hostMaintenance } from './codexhost-bundle'
 import {
   EXTERNAL_TOOLS,
   EXTERNAL_TOOL_IDS,
@@ -286,8 +287,12 @@ export class ExternalToolService {
         if (!receipt) {
           status.installAction = 'blocked'
           status.detail = '组件目录缺少有效的安装记录，已保留原文件。'
-        } else if (receipt.version !== EXTERNAL_TOOLS[id].oneClickInstall?.version)
-          status.installAction = 'update'
+        } else {
+          const policy = hostMaintenance(receipt.version)
+          status.installAction = policy.installAction
+          if (policy.detail) status.detail = policy.detail
+          if (policy.installAction !== 'blocked') status.version = receipt.version
+        }
       }
     }
     this.statuses.set(id, status)
