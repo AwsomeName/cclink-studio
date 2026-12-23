@@ -1,9 +1,12 @@
 import { execFileSync } from 'node:child_process'
 import {
+  access,
   chmod,
+  constants,
   cp,
   mkdir,
   mkdtemp,
+  readFile,
   realpath,
   rm,
   symlink,
@@ -204,8 +207,8 @@ describe('Wrangler external tool', () => {
       await installLauncher(kind)
       const node = join(kind === 'pnpm' ? bin : dir, 'node')
       if (kind === 'pnpm') await writeFile(launcher, localNodeShim)
-      await cp('/usr/bin/false', node)
-      await chmod(node, 0o755)
+      await writeFile(node, await readFile('/usr/bin/false'), { flag: 'wx', mode: 0o755 })
+      await access(node, constants.X_OK)
       expect(await check()).toMatchObject({
         state: 'unusable',
         detail: expect.stringContaining('Node'),
