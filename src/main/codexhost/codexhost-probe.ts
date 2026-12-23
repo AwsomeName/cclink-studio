@@ -13,7 +13,12 @@ import {
  * treat CodexHost as one source among others (local, CCLink). Quotas are observations with a
  * timestamp, never authorization facts; missing values stay `null`, never 0 % or 100 %.
  */
-export type CodexHostRuntimeStatus = 'ready' | 'not-installed' | 'unavailable' | 'error'
+export type CodexHostRuntimeStatus =
+  | 'ready'
+  | 'not-installed'
+  | 'not-logged-in'
+  | 'unavailable'
+  | 'error'
 
 export interface CodexHostRuntime {
   harnessId: string
@@ -142,24 +147,50 @@ async function inspectRuntime(
   const harnessId = plugin.id
   const name = plugin.name
   try {
-    const result = record(await client.call('codexhost/harness/inspect', { harnessId }, request))
-    const status = result['status']
-    const detail = text(record(result['error'])['message'])
-    if (status === 'ready') return { harnessId, name, status: 'ready' }
-    if (status === 'notInstalled') return { harnessId, name, status: 'not-installed' }
-    if (status === 'unavailable') {
-      return { harnessId, name, status: 'unavailable', ...(detail ? { detail } : {}) }
-    }
-    return { harnessId, name, status: 'error', ...(detail ? { detail } : {}) }
+    const { status, detail } = await inspectCodexHostHarness(client, harnessId, request)
+    return { harnessId, name, status, ...(detail ? { detail } : {}) }
   } catch (error) {
     if (error instanceof CodexHostError && error.code === 'cancelled') throw error
     return { harnessId, name, status: 'error', detail: messageOf(error) }
   }
 }
 
-async function readFreshQuota(
+/** Host discovery concerns the executable visible to the service, independent of account usage.
+ * Never pass through the plugin's stderr, local paths or authentication messages. */
+export async function inspectCodexHostHarness(
   client: CodexHostClient,
-  method: 'codexhost/harness/accounts/list' | 'codexhost/account/usage/inspect',
+  harnessId: string,
+  request: CodexHostRequestOptions,
+  refresh = false,
+): Promise<{ status: CodexHostRuntimeStatus; detail?: string; permissionModes?: unknown }> {
+  const method = 'codexhost/harness/inspect'
+  const result = refresh
+    ? await readFreshObservation(client, method, { harnessId }, request)
+    : record(await client.call(method, { harnessId }, request))
+  if (result.status === 'ready') return { status: 'ready', permissionModes: result.permissionModes }
+  if (result.status === 'notInstalled') {
+    return {
+      status: 'not-installed',
+      detail:
+        harnessId === 'claude-code'
+          ? '远端 CodexHost 找不到 claude 命令，请检查被控端的 CLI 路径'
+          : '远端 CodexHost 未找到 CLI',
+    }
+  }
+  if (record(result.error).code === 'authenticationRequired')
+    return { status: 'not-logged-in', detail: '请在被控端登录该 CLI 后刷新' }
+  return {
+    status: result.status === 'unavailable' ? 'unavailable' : 'error',
+    detail: '远端 CLI 未就绪或无法确认',
+  }
+}
+
+async function readFreshObservation(
+  client: CodexHostClient,
+  method:
+    | 'codexhost/harness/inspect'
+    | 'codexhost/harness/accounts/list'
+    | 'codexhost/account/usage/inspect',
   params: Record<string, unknown>,
   request: CodexHostRequestOptions,
 ): Promise<Record<string, unknown>> {
@@ -169,6 +200,7 @@ async function readFreshQuota(
     // Older hosts reject the extra parameter. Never repeat an auth failure or timeout.
     if (
       !(error instanceof CodexHostError) ||
+      error.code !== 'remote-error' ||
       error.detail.rpcCode !== -32602 ||
       request.signal?.aborted
     )
@@ -181,7 +213,7 @@ async function readAccounts(
   client: CodexHostClient,
   request: CodexHostRequestOptions,
 ): Promise<CodexHostAccount[]> {
-  const result = await readFreshQuota(client, 'codexhost/harness/accounts/list', {}, request)
+  const result = await readFreshObservation(client, 'codexhost/harness/accounts/list', {}, request)
   if (!Array.isArray(result.accounts))
     throw new CodexHostError('protocol', 'CodexHost 未返回账号列表')
   return arrayOf(result['accounts']).flatMap((value) => {
@@ -209,7 +241,7 @@ async function readCodexAccount(
   const account = arrayOf(list['accounts'])
     .map(record)
     .find((item) => item['accountId'] === accountId)
-  const usage = await readFreshQuota(
+  const usage = await readFreshObservation(
     client,
     'codexhost/account/usage/inspect',
     { accountId },

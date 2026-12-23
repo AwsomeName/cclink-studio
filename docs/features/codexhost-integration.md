@@ -14,6 +14,10 @@
 >
 > **订阅额度（开发版）**　无需先发消息。点击底栏刷新键，展开额度浮窗，在主机菜单切换本机和远端，核对各自的 Claude 用量与重置时间。手动刷新会向 CodexHost 请求最新的账号额度，旧版本明确拒绝刷新参数时兼容原调用。已检查过的机器在会话完成后按三分钟间隔更新。账号查询失败时，上次读数不参与当前额度告警。
 >
+> **选择远端 AI（开发版）**　在远程项目新建会话，打开「选择 AI → 刷新 AI 状态」。Studio 请求当前主机重新检测各插件，旧版明确拒绝刷新参数时再按原方式读取一次。仅在主机报告就绪且通过权限检查后，才能选择对应的外部 AI。账号登录、额度与命令可见性分开判断。
+>
+> 如果 Claude Code 已登录却仍不可选，在被控端运行 `codexhost harness inspect claude-code --refresh true --format json`。若返回 `notInstalled` 且阶段是 `resolve-executable`，请确认该用户运行的 CodexHost 能找到 `claude` 命令。让命令可用后刷新，确认可以选择 Claude Code。指向桌面版具体版本的链接可能随升级失效。
+>
 > 远端数据由对应机器的 CodexHost 提供。仅安装 Claude 桌面版的 Mac 上，Studio 启动新 Host 时会检测已验证的 Claude CLI 路径。已经运行的 Host 保留原启动环境，需要在被控端保存工作并重新启动 Host 才能应用这项修复。系统登录自启和跨机效果待实测。
 >
 > **Relay v2（开发版，尚未发布）**　在目标电脑的 CodexHost「设置 → 连接设备」复制当前 HTTPS 登录链接，到 Studio 的「设置 → CodexHost → 我连接的主机 → 添加主机」粘贴、测试并确认。支持长链接和紧凑链接，保留 v1 入口和记录。已有 v2 配置由 CodexHost 管理，无需在 Studio 启用本机中转。Studio 不添加、删除或同步 CodexHost 的 Peer。已通过本地协议互通测试，真实双机仍待[按步骤验收](../design/codexhost-relay-v2-2026-12-22/README.md)。

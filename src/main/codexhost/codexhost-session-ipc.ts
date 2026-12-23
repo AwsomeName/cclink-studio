@@ -72,7 +72,7 @@ export function registerCodexHostSessionIpc(
         z
           .object({
             ref: codexHostWorkspaceRefSchema,
-            probeHarnesses: z.boolean().optional(),
+            probeHarnesses: z.union([z.boolean(), z.literal('refresh')]).optional(),
             more: z.boolean().optional(),
           })
           .strict(),
@@ -86,7 +86,12 @@ export function registerCodexHostSessionIpc(
           .listWorkspace(input.ref, { more: input.more })
           .then((list) => ({ ...list, sessions: list.sessions.map(projectSession) }))),
         ...(input.probeHarnesses
-          ? { harnesses: await service.listHarnesses(input.ref.endpointId) }
+          ? {
+              harnesses: await service.listHarnesses(
+                input.ref.endpointId,
+                input.probeHarnesses === 'refresh',
+              ),
+            }
           : {}),
       })),
   )

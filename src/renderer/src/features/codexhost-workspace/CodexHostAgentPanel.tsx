@@ -164,6 +164,7 @@ function CodexHostController({
   }, [sessionId, activity, chatVisible])
   const [harness, setHarness] = useState<CodexHostSessionHarness>('codex')
   const [probeRevision, setProbeRevision] = useState(0)
+  const lastProbeRevision = useRef(0)
   const [external, setExternal] = useState<CodexHostHarnessOption[] | null>(null)
   const options: CodexHostHarnessOption[] = [NATIVE_CODEX_OPTION, ...(external ?? [])]
   const permission = useStudioPermission()
@@ -175,9 +176,11 @@ function CodexHostController({
     let current = true
     setExternal(null)
     setProbeError('')
+    const refresh = probeRevision !== lastProbeRevision.current
+    lastProbeRevision.current = probeRevision
     if (!sessionId && hasStream) {
       void window.cclinkStudio.codexHostWorkspace
-        .listSessions({ ref: workspaceRef, probeHarnesses: true })
+        .listSessions({ ref: workspaceRef, probeHarnesses: refresh ? 'refresh' : true })
         .then((result) => {
           if (!current) return
           if (!result.success) {

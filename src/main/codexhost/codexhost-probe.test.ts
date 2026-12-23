@@ -231,7 +231,12 @@ describe('probeCodexHost', () => {
     expect(snapshot.runtimes).toEqual([
       { harnessId: 'codex', name: 'Codex', status: 'ready' },
       { harnessId: 'antigravity', name: 'Antigravity CLI', status: 'ready' },
-      { harnessId: 'claude-code', name: 'Claude Code', status: 'not-installed' },
+      {
+        harnessId: 'claude-code',
+        name: 'Claude Code',
+        status: 'not-installed',
+        detail: '远端 CodexHost 找不到 claude 命令，请检查被控端的 CLI 路径',
+      },
     ])
     expect(snapshot.accounts[0]).toEqual({
       harnessId: 'codex',

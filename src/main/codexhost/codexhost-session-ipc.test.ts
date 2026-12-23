@@ -17,6 +17,11 @@ it('accepts bounded Host plugin IDs on create and rejects routes, unsafe IDs and
     workspaceId: '/w',
     path: '/w',
   }
+  const list = contracts.get(codexHostWorkspaceIpc.listSessions.channel)!.parseArgs
+  for (const probeHarnesses of [true, false, 'refresh']) {
+    expect(list([{ ref, probeHarnesses }])).toEqual([{ ref, probeHarnesses }])
+  }
+  expect(() => list([{ ref, probeHarnesses: { command: 'claude' } }])).toThrow()
   const input = { ref, harness: 'new-ai', text: 'hello' }
   expect(parse([input])).toMatchObject([input])
   for (const harness of ['', '../bad', 'a'.repeat(129), 'A', 'a--b', 'codexhost/plugin-v1@61']) {

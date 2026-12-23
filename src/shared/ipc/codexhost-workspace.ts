@@ -65,7 +65,7 @@ export interface CodexHostWorkspaceApiContract {
     path: string
   }): Promise<CodexHostWorkspaceResult<CodexHostPrepareOpenResult>>
   listSessions(input: {
-    probeHarnesses?: boolean
+    probeHarnesses?: boolean | 'refresh'
     /** Loads the next page of older sessions first. */
     more?: boolean
     ref: RemoteWorkspaceRef
@@ -156,7 +156,7 @@ export const codexHostWorkspaceIpc = {
     CodexHostWorkspaceResult<CodexHostPrepareOpenResult>
   >('codexhost-workspace:prepare-open'),
   listSessions: defineIpcCall<
-    [{ ref: RemoteWorkspaceRef; probeHarnesses?: boolean; more?: boolean }],
+    Parameters<CodexHostWorkspaceApiContract['listSessions']>,
     CodexHostWorkspaceResult<CodexHostWorkspaceSessions>
   >('codexhost-workspace:list-sessions'),
   watch: defineIpcCall<

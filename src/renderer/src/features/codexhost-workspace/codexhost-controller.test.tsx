@@ -55,7 +55,7 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
   let failProbe: (() => void) | undefined
   let firstProbe = true
   const api = {
-    listSessions: vi.fn(async ({ probeHarnesses }: { probeHarnesses?: boolean }) => {
+    listSessions: vi.fn(async ({ probeHarnesses }: { probeHarnesses?: boolean | 'refresh' }) => {
       if (probeHarnesses && firstProbe) {
         firstProbe = false
         return new Promise((resolve) => {
@@ -122,6 +122,7 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     ])
     await act(async () => model.composer.onChange('hello'))
     expect(model.composer.canSubmit).toBe(true)
+    expect(api.listSessions).toHaveBeenCalledWith({ ref, probeHarnesses: true })
     await act(async () => failProbe!())
     expect(toolbar().selector?.options).toContainEqual({
       value: '',
@@ -130,6 +131,7 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     })
     expect(model.composer.canSubmit).toBe(true)
     await act(async () => toolbar().action?.onInvoke())
+    expect(api.listSessions).toHaveBeenCalledWith({ ref, probeHarnesses: 'refresh' })
     const bar = model.composer.toolbar.runtime
     await act(async () => {
       bar.selector?.onChange('cursor-cli')

@@ -604,6 +604,74 @@ describe('CodexHostSessionService', () => {
     }
   })
 
+  it('distinguishes missing commands and authentication, only enabling Claude after a safe fresh inspection', async () => {
+    const harnessId = 'claude-code'
+    const plugins = [{ id: harnessId }]
+    const responses = [
+      { status: 'notInstalled', error: { stage: 'resolve-executable', message: 'private path' } },
+      { status: 'error', error: { code: 'authenticationRequired', message: 'private account' } },
+      { status: 'ready', permissionModes: { modes: [{ id: 'default', dangerous: true }] } },
+      { status: 'ready', permissionModes: { modes: [{ id: 'default' }] } },
+    ]
+    client.call.mockImplementation(async (method) =>
+      method.endsWith('/list') ? { plugins } : responses.shift(),
+    )
+    expect((await service.listHarnesses(MACHINE))[1]).toMatchObject({
+      ready: false,
+      reason: '远端 CodexHost 找不到 claude 命令，请检查被控端的 CLI 路径',
+    })
+    expect(client.call).toHaveBeenLastCalledWith(
+      'codexhost/harness/inspect',
+      { harnessId },
+      expect.anything(),
+    )
+    expect((await service.listHarnesses(MACHINE, true))[1]).toMatchObject({
+      ready: false,
+      reason: '请在被控端登录该 CLI 后刷新',
+    })
+    expect(client.call).toHaveBeenLastCalledWith(
+      'codexhost/harness/inspect',
+      { harnessId, refresh: true },
+      expect.anything(),
+    )
+    expect((await service.listHarnesses(MACHINE, true))[1]).toMatchObject({
+      ready: false,
+      reason: '远端默认权限跳过审批',
+    })
+    expect((await service.listHarnesses(MACHINE, true))[1]).toMatchObject({
+      id: harnessId,
+      ready: true,
+    })
+    expect(client.chat).not.toHaveBeenCalled()
+  })
+
+  it('retries only invalid refresh parameters, never a failed authentication or timeout', async () => {
+    const plugins = [{ id: 'claude-code' }]
+    client.call
+      .mockResolvedValueOnce({ plugins })
+      .mockRejectedValueOnce(
+        new CodexHostError('remote-error', 'invalid params', { rpcCode: -32602 }),
+      )
+      .mockResolvedValueOnce({ status: 'ready' })
+    expect((await service.listHarnesses(MACHINE, true))[1].ready).toBe(true)
+    expect(client.call.mock.calls.slice(1).map((call) => call[1])).toEqual([
+      { harnessId: 'claude-code', refresh: true },
+      { harnessId: 'claude-code' },
+    ])
+    client.call
+      .mockClear()
+      .mockResolvedValueOnce({ plugins })
+      .mockRejectedValueOnce(new CodexHostError('timeout', 'timeout'))
+    expect((await service.listHarnesses(MACHINE, true))[1].reason).toBe('远端检测超时')
+    expect(client.call).toHaveBeenCalledTimes(2)
+    client.call
+      .mockClear()
+      .mockResolvedValueOnce({ plugins })
+      .mockRejectedValueOnce(new CodexHostError('auth', 'auth'))
+    await expect(service.listHarnesses(MACHINE, true)).rejects.toThrow()
+    expect(client.call).toHaveBeenCalledTimes(2)
+  })
+
   it('discovers only bounded conversation IDs and uses the inspected default on creation', async () => {
     const plugins = [
       { id: 'cursor-cli', name: 'Cursor CLI' },
@@ -625,7 +693,13 @@ describe('CodexHostSessionService', () => {
     expect(await service.listHarnesses(MACHINE)).toEqual([
       { id: 'codex', name: 'Codex', ready: true, verified: true },
       { id: 'cursor-cli', name: 'Cursor CLI', ready: true, verified: false },
-      { id: 'missing', name: 'missing', ready: false, verified: false, reason: '远端 CLI 未安装' },
+      {
+        id: 'missing',
+        name: 'missing',
+        ready: false,
+        verified: false,
+        reason: '远端 CodexHost 未找到 CLI',
+      },
     ])
     service.setChatEnabled(MACHINE, true)
     await service.createSession({ ref, harness: 'cursor-cli', text: 'hello' })

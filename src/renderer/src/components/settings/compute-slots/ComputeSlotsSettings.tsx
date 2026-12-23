@@ -174,7 +174,7 @@ function NodeCard(props: {
       ))}
       {hidden.length > 0 && (
         <button className="cs-link" onClick={() => setShowHidden((value) => !value)}>
-          {showHidden ? '收起' : `另有 ${hidden.length} 个未安装的 Agent`}
+          {showHidden ? '收起' : `另有 ${hidden.length} 个未检测到的 Agent`}
         </button>
       )}
       {showHidden &&

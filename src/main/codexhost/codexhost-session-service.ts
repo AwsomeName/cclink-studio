@@ -1,3 +1,4 @@
+import { inspectCodexHostHarness } from './codexhost-probe'
 import { CodexHostRetry } from './codexhost-retry'
 import { sessionKey } from './codexhost-session-key'
 import type { PermissionMode } from '../../shared/settings-constants'
@@ -420,7 +421,7 @@ export class CodexHostSessionService {
     }
   }
 
-  private async discover(machineId: string, selectedId?: string) {
+  private async discover(machineId: string, selectedId?: string, refresh = false) {
     const connection = this.connection(machineId)
     const client = this.createClient(connection)
     const { plugins } = record(
@@ -456,19 +457,20 @@ export class CodexHostSessionService {
         const controller = new AbortController()
         const timer = setTimeout(() => controller.abort(), 8000)
         try {
-          const result = await client.call(
-            'codexhost/harness/inspect',
-            { harnessId: id },
+          const result = await inspectCodexHostHarness(
+            client,
+            id,
             { signal: controller.signal },
+            refresh,
           )
-          return inspectSessionOption(id, name, record(result))
+          return inspectSessionOption(id, name, result)
         } catch (error) {
           if (
             error instanceof CodexHostError &&
             (error.code === 'auth' || error.code === 'local-token-rejected')
           )
             throw this.mapError(error, connection)
-          const option = inspectSessionOption(id, name, {})
+          const option = inspectSessionOption(id, name, { status: 'error' })
           if (
             controller.signal.aborted ||
             (error instanceof CodexHostError && error.code === 'timeout')
@@ -483,14 +485,16 @@ export class CodexHostSessionService {
     return selectedId ? external : [NATIVE_CODEX_OPTION, ...external]
   }
 
-  async listHarnesses(machineId: string): Promise<CodexHostHarnessOption[]> {
-    return (await this.discover(machineId)).map(({ id, name, ready, verified, reason }) => ({
-      id,
-      name,
-      ready,
-      verified,
-      reason,
-    }))
+  async listHarnesses(machineId: string, refresh = false): Promise<CodexHostHarnessOption[]> {
+    return (await this.discover(machineId, undefined, refresh)).map(
+      ({ id, name, ready, verified, reason }) => ({
+        id,
+        name,
+        ready,
+        verified,
+        reason,
+      }),
+    )
   }
 
   private invalidate(runtime: SessionRuntime) {
@@ -2293,7 +2297,7 @@ const INTERACTIVE_MODE = new Map([
 function inspectSessionOption(
   id: string,
   name: string,
-  inspection: Record<string, unknown>,
+  inspection: Awaited<ReturnType<typeof inspectCodexHostHarness>>,
 ): CodexHostHarnessOption & { permissionModeId?: string } {
   const catalog = record(inspection['permissionModes'])
   const preferred =
@@ -2302,9 +2306,7 @@ function inspectSessionOption(
   const modes = Array.isArray(catalog['modes']) ? catalog['modes'].map(record) : []
   const advertised = modes.find((mode) => mode['id'] === preferred)
   let reason: string | undefined
-  if (inspection['status'] !== 'ready')
-    reason =
-      inspection['status'] === 'notInstalled' ? '远端 CLI 未安装' : '远端 CLI 未就绪或无法确认'
+  if (inspection['status'] !== 'ready') reason = inspection.detail ?? '远端 CLI 未就绪或无法确认'
   else if (
     id !== 'codex' &&
     ((preferred !== undefined && !validMode) || (modes.length > 0 && !advertised))

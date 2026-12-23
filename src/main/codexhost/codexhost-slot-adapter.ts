@@ -584,8 +584,9 @@ function mapRuntimeStatus(status: CodexHostRuntimeStatus): ComputeSlotRuntimeSta
   switch (status) {
     case 'ready':
       return 'ready'
+    case 'not-logged-in':
     case 'not-installed':
-      return 'not-installed'
+      return status
     case 'unavailable':
       return 'unavailable'
     default:

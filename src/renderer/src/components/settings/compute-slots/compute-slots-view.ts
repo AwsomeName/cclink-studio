@@ -60,7 +60,7 @@ export const RUNTIME_STATUS: Record<ComputeSlotRuntimeStatus, { label: string; t
   cooldown: { label: '冷却中', tone: 'warn' },
   exhausted: { label: '已耗尽', tone: 'bad' },
   'not-logged-in': { label: '未登录', tone: 'warn' },
-  'not-installed': { label: '未安装', tone: 'muted' },
+  'not-installed': { label: '未检测到', tone: 'muted' },
   incompatible: { label: '版本过低', tone: 'muted' },
   unavailable: { label: '不可用', tone: 'muted' },
   'node-offline': { label: '机器离线', tone: 'muted' },
