@@ -122,6 +122,11 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     ])
     await act(async () => model.composer.onChange('hello'))
     expect(model.composer.canSubmit).toBe(true)
+    const loaded = useCodexHostSessionStore.getState().workspaces
+    await act(async () => useCodexHostSessionStore.setState({ workspaces: {} }))
+    expect(model.composer.canSubmit).toBe(false)
+    await act(async () => useCodexHostSessionStore.setState({ workspaces: loaded }))
+    expect(model.composer.canSubmit).toBe(true)
     expect(api.listSessions).toHaveBeenCalledWith({ ref, probeHarnesses: true })
     await act(async () => failProbe!())
     expect(toolbar().selector?.options).toContainEqual({

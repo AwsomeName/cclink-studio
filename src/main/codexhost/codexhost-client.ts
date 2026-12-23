@@ -1,3 +1,5 @@
+import type { CodexHostRequestId } from '../../shared/codexhost-session'
+import { z } from 'zod'
 import { RelayFailure, type RelayV2Transport } from './relay-v2-transport'
 /**
  * HTTP client for one CodexHost Web server (client channel v1, `/api/ch/v1`, and the peer
@@ -9,6 +11,9 @@ import { RelayFailure, type RelayV2Transport } from './relay-v2-transport'
  * a turn on a machine where chat is enabled.
  */
 export const CODEXHOST_CHANNEL_VERSION = 1
+
+// External harnesses use negative integers for elicitation. Preserve the wire type.
+export const codexHostRequestIdSchema = z.union([z.string().max(512).regex(/\S/), z.int()])
 
 export const CODEXHOST_READ_METHODS = [
   // Session list and content without loading the Thread on the Host (ADR 0058 §1, §3).
@@ -482,7 +487,7 @@ export class CodexHostClient {
 
   /** Answers a pending approval; the caller enforces the chat switch. */
   async respond(
-    input: { epoch: string; threadId: string; requestId: string; result: unknown },
+    input: { epoch: string; threadId: string; requestId: CodexHostRequestId; result: unknown },
     options: CodexHostRequestOptions = {},
   ): Promise<void> {
     const body = record(await this.request('POST', '/api/ch/v1/respond', input, options))

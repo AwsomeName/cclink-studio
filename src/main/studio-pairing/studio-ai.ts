@@ -124,7 +124,7 @@ export async function openAI(
         case 'snapshot':
           return client.snapshot(threadId, { signal })
         case 'respond': {
-          const requestId = id.parse(args.requestId)
+          const requestId = id.or(z.int()).parse(args.requestId)
           const snap = await client.snapshot(threadId, { signal })
           if (
             !Array.isArray(snap.interactions) ||

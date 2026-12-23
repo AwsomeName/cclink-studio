@@ -1,3 +1,4 @@
+import { codexHostRequestIdSchema } from './codexhost-client'
 import { projectSession, scopedSessionId } from './codexhost-session-key'
 import { supplementFields } from '../../shared/ipc/agent-schema'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
@@ -297,7 +298,7 @@ export function registerCodexHostSessionIpc(
         z
           .object({
             sessionId: ownedSession,
-            requestId: z.string().min(1).max(512),
+            requestId: codexHostRequestIdSchema,
             actionId: z.string().min(1).max(128),
             epoch: z.string().max(512).optional(),
             answers: z

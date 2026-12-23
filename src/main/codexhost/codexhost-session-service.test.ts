@@ -759,6 +759,79 @@ describe('CodexHostSessionService', () => {
     },
   )
 
+  function pluginApproval(requestId: number | string, actionId: boolean) {
+    return {
+      requestId,
+      threadId: 'th1',
+      kind: 'approval',
+      request: {
+        method: 'mcpServer/elicitation/request',
+        params: {
+          threadId: 'th1',
+          turnId: 't1',
+          requestedSchema: { type: 'object', properties: actionId ? { actionId: {} } : {} },
+        },
+      },
+      interaction: {
+        actions: [
+          { id: 'allowOnce', effect: 'allowOnce' },
+          { id: 'deny', effect: 'deny' },
+        ],
+      },
+    }
+  }
+
+  it.each(['claude-code', 'antigravity'])(
+    'answers numeric %s requests once without confusing them with string IDs',
+    async (harness) => {
+      fullAccess = true
+      service.setChatEnabled(MACHINE, true)
+      client.call.mockResolvedValueOnce({ plugins: [{ id: harness }] })
+      await service.createSession({ ref, harness, text: 'test' })
+      const entry = pluginApproval(-1000004, false)
+      const other = pluginApproval('-1000004', true)
+      client.snapshot.mockResolvedValue({
+        ...approvalSnapshot(),
+        interactions: [entry, { ...other, interaction: { actions: [] } }],
+      })
+      const views = await Promise.all([service.readSession('th1'), service.readSession('th1')])
+      expect(client.respond).toHaveBeenCalledTimes(1)
+      expect(client.respond).toHaveBeenCalledWith({
+        threadId: 'th1',
+        epoch: 'e1',
+        requestId: -1000004,
+        result: { action: 'accept', content: {} },
+      })
+      for (const view of views) {
+        expect(view.interactions.map((i) => i.requestId)).toEqual(['-1000004'])
+        expect(view.turns[0]?.state).toBe('waiting-approval')
+      }
+    },
+  )
+
+  it('keeps external approvals manual outside full mode and rejects stale or coerced IDs', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'antigravity', text: 'test' })
+    client.snapshot.mockResolvedValue({
+      ...approvalSnapshot(),
+      interactions: [pluginApproval(0, true)],
+    })
+    const view = await service.readSession('th1')
+    expect(view.turns[0]?.state).toBe('waiting-approval')
+    expect(view.interactions[0]).toMatchObject({ requestId: 0, turnId: 't1', native: false })
+    const reply = { sessionId: 'th1', epoch: 'e1', requestId: 0, actionId: 'allowOnce' }
+    await expect(service.respond({ ...reply, requestId: '0' })).rejects.toThrow('失效')
+    await expect(service.respond({ ...reply, epoch: 'old' })).rejects.toThrow('失效')
+    expect(client.respond).not.toHaveBeenCalled()
+    await service.respond(reply)
+    expect(client.respond).toHaveBeenCalledWith({
+      threadId: 'th1',
+      epoch: 'e1',
+      requestId: 0,
+      result: { action: 'accept', content: { actionId: 'allowOnce' } },
+    })
+  })
+
   async function startOwned() {
     service.setChatEnabled(MACHINE, true)
     await service.createSession({ ref, harness: 'codex', text: 'write it' })

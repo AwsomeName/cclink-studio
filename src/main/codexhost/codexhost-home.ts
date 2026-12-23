@@ -1,3 +1,4 @@
+import type { CodexHostRequestId } from '../../shared/codexhost-session'
 import { studioHomeFile, studioHomeLimit } from '../../shared/studio-home'
 import { containsBriefSecretText } from '../git/cclink-studio-path-policy'
 import { hostOperation } from './codexhost-approval'
@@ -24,7 +25,7 @@ export function homeCommand(draft: string) {
 
 export function matchesHomeCommand(
   snapshot: Record<string, unknown>,
-  requestId: string,
+  requestId: CodexHostRequestId,
   threadId: string,
   turnId: string,
   root: string,

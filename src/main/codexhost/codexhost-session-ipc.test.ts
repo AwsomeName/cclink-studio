@@ -102,3 +102,27 @@ it('limits steering to the selected CodexHost workspace, exact turn, epoch and p
     expect(() => parse([{ ...input, ...patch }])).toThrow()
   }
 })
+
+it('preserves Host request ID types and only accepts bounded strings or safe integers', () => {
+  registerCodexHostSessionIpc(() => null, { assert: () => {}, isTrusted: () => true })
+  const parse = contracts.get(codexHostWorkspaceIpc.respond.channel)!.parseArgs
+  const input = { sessionId: 'ch1:' + 'a'.repeat(43), actionId: 'allowOnce', epoch: 'e' }
+  for (const requestId of [-1000004, '-1000004', 0, 42, 'r1']) {
+    const args = [{ ...input, requestId }]
+    expect(parse(args)).toEqual(args)
+  }
+  for (const requestId of [
+    null,
+    false,
+    {},
+    1.5,
+    NaN,
+    Infinity,
+    2 ** 53,
+    '',
+    ' ',
+    'x'.repeat(513),
+  ]) {
+    expect(() => parse([{ ...input, requestId }])).toThrow()
+  }
+})

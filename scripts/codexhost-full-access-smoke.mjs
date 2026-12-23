@@ -15,6 +15,17 @@ import { endSmokeProcesses } from './codexhost-smoke-processes.mjs'
 const local = process.argv.includes('--local')
 const auto = local || process.argv.includes('--auto')
 const replace = process.argv.includes('--replace')
+const harness = process.argv.find((arg) => arg.startsWith('--harness='))?.slice(10)
+const manual = process.argv.includes('--manual')
+if (manual) assert.ok(harness, '--manual needs a plugin harness')
+const permissionMode = auto || replace || manual ? 'auto' : 'full'
+if (harness !== undefined) {
+  assert.ok(!auto && !replace && ['claude-code', 'antigravity'].includes(harness))
+  // Use the CLI's own login, as with a Host started by Studio.
+  for (const key of Object.keys(process.env)) {
+    if (/^(ANTHROPIC_|CLAUDE_|CLAUDECODE$)/.test(key)) delete process.env[key]
+  }
+}
 const root = await mkdtemp(join(tmpdir(), 'studio-host-approval-'))
 console.log('Isolated smoke:', root)
 const project = join(root, 'project'),
@@ -82,7 +93,8 @@ try {
   await writeFile(
     join(profile, 'settings.json'),
     JSON.stringify({
-      permissionMode: auto || replace ? 'auto' : 'full',
+      browserAutomationMode: 'legacy-cdp',
+      permissionMode,
       componentSetupPageSeenVersion: 99,
       startupWorkspaceTarget: 'unfiled',
     }),
@@ -90,7 +102,11 @@ try {
   const env = { ...process.env, CCLINK_STUDIO_TEST_USER_DATA_PATH: profile }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_RENDERER_URL
-  app = await electron.launch({ args: [resolve(process.env.CCLINK_SMOKE_APP_ROOT ?? '.')], env })
+  app = await electron.launch({
+    args: [resolve(process.env.CCLINK_SMOKE_APP_ROOT ?? '.')],
+    env,
+    timeout: 30000,
+  })
   const page = await app.firstWindow()
   await page.waitForSelector('.main-window')
   const close = page.getByRole('button', { name: '关闭首次使用' })
@@ -123,7 +139,7 @@ try {
   if (!local) await panel.locator('.agent-panel-status', { hasText: '已连接' }).waitFor()
   assert.equal(
     await page.evaluate(() => window.cclinkStudio.agent.getPermissionMode()),
-    auto || replace ? 'auto' : 'full',
+    permissionMode,
   )
   await page.evaluate(() => {
     window.__cards = 0
@@ -139,6 +155,10 @@ try {
     }).observe(document.body, { subtree: true, childList: true })
   })
   const composer = panel.getByRole('textbox', { name: '对话消息', exact: true })
+  if (!local) {
+    await panel.locator('button[data-agent-action="runtime"]').click()
+    await page.locator(`[data-runtime-option="${harness ?? 'codex'}"]`).click({ timeout: 30000 })
+  }
   await composer.fill(
     replace
       ? '这是临时验收。请逐条列出 100 条开发建议，每条至少两句话。不要调用工具。'
@@ -150,9 +170,19 @@ try {
     .locator('[data-agent-landmark="action-bar"]')
     .getByRole('button', { name: '发送' })
     .click()
-  if (!local && (auto || replace)) {
+  if (!local && permissionMode === 'auto') {
     await panel.locator('.chs-dialog input').check({ timeout: 10000 })
     await panel.getByRole('button', { name: '确认开启并发送' }).click()
+  }
+  if (manual) {
+    const allow = panel.getByRole('button', { name: '仅本次允许', exact: true })
+    await allow.waitFor({ timeout: 60000 })
+    await assert.rejects(stat(join(project, 'probe.txt')), { code: 'ENOENT' })
+    await allow.click()
+    await allow.waitFor({ state: 'hidden', timeout: 10000 })
+    await page.evaluate(() => {
+      window.__cards = 0
+    })
   }
   if (replace) {
     await panel.locator('[data-agent-command-run]').waitFor({ timeout: 60000 })
@@ -233,8 +263,37 @@ try {
       assert.deepEqual(decisions, ['allow'])
       console.log('PASS: one independent review before deleting the requested disposable file')
     }
-  } else assert.equal(await readFile(join(project, 'probe.txt'), 'utf8'), 'passed')
-  console.log('PASS:', local ? 'Local Codex' : 'CodexHost', 'completed without any approval card')
+  } else {
+    assert.equal(await readFile(join(project, 'probe.txt'), 'utf8'), 'passed')
+    if (harness) {
+      const facts = await page.evaluate(
+        async ({ project, machineId, harness }) => {
+          const api = window.cclinkStudio.codexHostWorkspace
+          const ref = {
+            kind: 'remote',
+            transport: 'codexhost',
+            endpointId: machineId,
+            path: project,
+            workspaceId: project,
+          }
+          const list = await api.listSessions({ ref })
+          const session = list.value?.sessions.find((s) => s.harness === harness)
+          if (!session) return
+          const view = (await api.readSession({ sessionId: session.id })).value
+          return [view?.turns.at(-1)?.state, view?.approval?.outcome, view?.interactions.length]
+        },
+        { project, machineId, harness },
+      )
+      assert.equal(facts?.[0], 'completed')
+      assert.equal(facts?.[2], 0)
+      if (!manual) assert.equal(facts[1], '完全访问')
+    }
+  }
+  console.log(
+    'PASS:',
+    harness ?? (local ? 'Local Codex' : 'CodexHost'),
+    manual ? 'completed after manual approval' : 'completed without any approval card',
+  )
 } finally {
   await app?.close().catch(() => {})
   if (host?.pid) {

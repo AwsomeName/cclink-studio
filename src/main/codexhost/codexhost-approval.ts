@@ -1,3 +1,4 @@
+import type { CodexHostRequestId } from '../../shared/codexhost-session'
 import { createHash } from 'node:crypto'
 import { codexCommand, codexPatch, expandsCodexGrant } from '../agent-core/tools/codex-approval'
 import { posix } from 'node:path'
@@ -13,7 +14,7 @@ function entries(value: unknown) {
 /** Never classify a display title, truncated description or the executing agent's reason. */
 export function hostOperation(
   snapshot: Snapshot,
-  requestId: string,
+  requestId: CodexHostRequestId,
   threadId: string,
   turnId: string,
   workspacePath: string,

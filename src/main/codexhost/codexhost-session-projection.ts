@@ -3,11 +3,12 @@ import type {
   CodexHostInteractionView,
   CodexHostInterruptReason,
   CodexHostItemView,
+  CodexHostRequestId,
   CodexHostTurnState,
   CodexHostTurnView,
 } from '../../shared/codexhost-session'
 import { clipCodexHostText as clip } from '../../shared/codexhost-session'
-import { record, text } from './codexhost-client'
+import { codexHostRequestIdSchema, record, text } from './codexhost-client'
 
 /**
  * Turns a CodexHost snapshot (`/api/ch/v1/snapshot`, an absolute state) into what the renderer
@@ -46,14 +47,20 @@ export interface ProjectionHints {
   elsewhere?: string
 }
 
-export function projectSnapshot(snapshot: Record<string, unknown>, hints: ProjectionHints) {
+export function projectSnapshot(
+  snapshot: Record<string, unknown>,
+  hints: ProjectionHints,
+  handled?: ReadonlySet<CodexHostRequestId>,
+) {
   const cursor = record(snapshot['cursor'])
   const interactions: CodexHostInteractionView[] = []
   const waitingTurns = new Set<string>()
   for (const raw of Array.isArray(snapshot['interactions']) ? snapshot['interactions'] : []) {
     const entry = record(raw)
-    const requestId = text(entry['requestId'])
-    if (!requestId || !['question', 'approval'].includes(String(entry['kind']))) continue
+    const parsedId = codexHostRequestIdSchema.safeParse(entry['requestId'])
+    if (!parsedId.success || !['question', 'approval'].includes(String(entry['kind']))) continue
+    const requestId = parsedId.data
+    if (handled?.has(requestId)) continue
     const interaction = record(entry['interaction'])
     const method = text(record(entry['request'])['method']) ?? ''
     const params = record(record(entry['request'])['params'])

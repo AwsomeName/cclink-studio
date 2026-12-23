@@ -152,9 +152,12 @@ export interface CodexHostQuestion {
   freeText: boolean
   optional: boolean
 }
+/** Host JSON-RPC IDs are opaque. A number and its decimal string are different requests. */
+export type CodexHostRequestId = string | number
+
 export interface CodexHostInteractionView {
   epoch?: string
-  requestId: string
+  requestId: CodexHostRequestId
   turnId?: string
   title: string
   description: string

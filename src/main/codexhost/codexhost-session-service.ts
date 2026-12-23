@@ -10,6 +10,7 @@ import { homeCommand, matchesHomeCommand } from './codexhost-home'
 import { hostOperation, fingerprint } from './codexhost-approval'
 import { TurnSupplements, steerParams } from '../agent-core/turn-supplements'
 import type {
+  CodexHostResponseInput,
   CodexHostSendReceipt,
   CodexHostSteerInput,
   CodexHostStopInput,
@@ -24,6 +25,7 @@ import {
   NATIVE_CODEX_OPTION,
   type CodexHostHarnessOption,
   type CodexHostInteractionView,
+  type CodexHostRequestId,
   type CodexHostDelivery,
   type CodexHostInterruptReason,
   hasCodexHostStream,
@@ -130,7 +132,7 @@ interface OwnedTurn {
   mode: PermissionMode
   messages: string[]
   controller: AbortController
-  replies: Map<string, { digest: string; result: Promise<boolean> }>
+  replies: Map<CodexHostRequestId, { digest: string; result: Promise<boolean> }>
 }
 
 interface SessionRuntime {
@@ -1174,24 +1176,14 @@ export class CodexHostSessionService {
       projected.activeTurnId === turn.id
     ) {
       turn.epoch = epoch
-      const handled = new Set<string>()
+      const handled = new Set<CodexHostRequestId>()
       for (const item of projected.interactions) {
         if (
           await this.answerOwned(session, connection, client, runtime, turn, epoch, item, snapshot)
         )
           handled.add(item.requestId)
       }
-      if (handled.size && Array.isArray(snapshot['interactions'])) {
-        projected = projectSnapshot(
-          {
-            ...snapshot,
-            interactions: snapshot['interactions'].filter(
-              (item) => !handled.has(String(record(item)['requestId'])),
-            ),
-          },
-          runtime,
-        )
-      }
+      if (handled.size) projected = projectSnapshot(snapshot, runtime, handled)
     }
     if (
       turn &&
@@ -1408,13 +1400,7 @@ export class CodexHostSessionService {
     }
   }
 
-  async respond(input: {
-    sessionId: string
-    requestId: string
-    actionId: string
-    epoch?: string
-    answers?: Record<string, string[]>
-  }): Promise<void> {
+  async respond(input: CodexHostResponseInput): Promise<void> {
     const session = this.session(input.sessionId)
     const { connection, client } = this.chatClient(session.machineId)
     const runtime = this.runtime(sessionKey(session))

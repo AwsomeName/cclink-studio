@@ -18,6 +18,8 @@
 >
 > **选择远端 AI（开发版）**　在远程项目新建会话，打开「选择 AI → 刷新 AI 状态」。Studio 请求当前主机重新检测各插件，旧版明确拒绝刷新参数时再按原方式读取一次。仅在主机报告就绪且通过权限检查后，才能选择对应的外部 AI。账号登录、额度与命令可见性分开判断。
 >
+> **Claude Code 和 agy 的命令审批（开发版）**　在空白测试项目分别新建两个会话，选择对应 AI，让它用 shell 创建一个测试文件并回复结果。默认「自动」下，遇到需要本人审批的插件命令，核对卡片后点「仅本次允许」，再检查文件和最终回复。「完全访问」只自动应答本端发起且仍有权限的轮次。重新打开旧会话时，若主机仍在等待审批，可直接核对卡片，无需重发消息。
+>
 > 如果 Claude Code 已登录却仍不可选，在被控端运行 `codexhost harness inspect claude-code --refresh true --format json`。若返回 `notInstalled` 且阶段是 `resolve-executable`，请确认该用户运行的 CodexHost 能找到 `claude` 命令。让命令可用后刷新，确认可以选择 Claude Code。指向桌面版具体版本的链接可能随升级失效。
 >
 > 远端数据由对应机器的 CodexHost 提供。仅安装 Claude 桌面版的 Mac 上，Studio 启动新 Host 时会检测已验证的 Claude CLI 路径。已经运行的 Host 保留原启动环境，需要在被控端保存工作并重新启动 Host 才能应用这项修复。系统登录自启和跨机效果待实测。
@@ -43,7 +45,7 @@
 >
 > **还不能做：** 在 Studio 里直接修改远程文件、打开远程 Terminal、让 Bot 使用 CodexHost 算力位（ADR 0043 §4）。
 >
-> **验收：** 单机真机脚本已通过；跨两台电脑的连接与断网恢复、远端 Claude Code 对话、提问卡片的真实触发
+> **验收：** 在单机回环的 Electron 和 CodexHost 0.55.0 上，Claude Code 与 agy 均通过了手动审批和完全访问下的命令执行验证。使用 `node scripts/codexhost-full-access-smoke.mjs --harness=claude-code` 或 `--harness=antigravity` 复测，追加 `--manual` 验证手动审批。跨两台电脑的连接与断网恢复、外部 AI 对话、提问卡片的真实触发
 > 尚未验收，见
 > [P4 实现记录](../design/codexhost-conversation-2026-12-06/p4-implementation.md)。
 >

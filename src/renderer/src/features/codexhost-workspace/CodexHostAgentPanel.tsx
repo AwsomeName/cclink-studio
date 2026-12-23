@@ -233,7 +233,11 @@ function CodexHostController({
     Boolean(view?.activeTurnId) || (lastTurn ? ACTIVE_STATES.has(lastTurn.state) : false)
   const awaitingRead = useCodexHostSessionStore((state) => state.awaitingRead[draftKey])
   const held = useCodexHostSessionStore((state) => state.held[draftKey])
-  const restoring = useCodexHostSessionStore((state) => sessionId && state.restoring[sessionId])
+  // The stream may connect before loadWorkspace establishes the selection.
+  // Until then isCurrent() would silently discard the first submit.
+  const restoring =
+    useCodexHostSessionStore((state) => sessionId && state.restoring[sessionId]) ||
+    (link === 'online' && !entry)
   const schedule = useCodexHostSessionStore((state) => state.retries[workspaceRef.endpointId])
   const localOffline = useCodexHostSessionStore(
     (state) => state.localOffline[workspaceRef.endpointId],

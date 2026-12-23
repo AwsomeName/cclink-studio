@@ -29,6 +29,7 @@ import { create } from 'zustand'
 import { clipCodexHostText, hasCodexHostStream } from '@shared/codexhost-session'
 import type {
   CodexHostItemView,
+  CodexHostRequestId,
   CodexHostLinkState,
   CodexHostSessionSummary,
   CodexHostSessionView,
@@ -248,8 +249,11 @@ function acceptedSends(
 
 /** Requests Studio itself answered or stopped: their closing is no news to the user. */
 const settledHere = new Set<string>()
-const requestKey = (sessionId: string, epoch: string | undefined, requestId: string): string =>
-  JSON.stringify([sessionId, epoch, requestId])
+const requestKey = (
+  sessionId: string,
+  epoch: string | undefined,
+  requestId: CodexHostRequestId,
+): string => JSON.stringify([sessionId, epoch, requestId])
 
 /** Bind only the first queued item to a turn. A later BUSY reply must not retarget it. */
 export function enqueueCodexHostMessage(
@@ -366,7 +370,7 @@ async function interruptTurn(input: CodexHostStopInput, replace: boolean) {
 /** Call before answering; the returned function takes it back when the answer did not go through. */
 export function settleHere(
   sessionId: string,
-  requests: { epoch?: string; requestId: string }[],
+  requests: { epoch?: string; requestId: CodexHostRequestId }[],
 ): () => void {
   const keys = requests.map((item) => requestKey(sessionId, item.epoch, item.requestId))
   for (const key of keys) settledHere.add(key)

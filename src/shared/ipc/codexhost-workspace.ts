@@ -9,6 +9,7 @@ import type {
   CodexHostWorkspaceResult,
 } from '../codexhost-workspace'
 import type {
+  CodexHostRequestId,
   CodexHostSessionChangedEvent,
   CodexHostSessionHarness,
   CodexHostSessionSummary,
@@ -17,6 +18,14 @@ import type {
 } from '../codexhost-session'
 import type { RemoteWorkspaceRef } from '../workspace-ref'
 import type { TransientImageAttachment } from '../image-attachment'
+
+export interface CodexHostResponseInput {
+  sessionId: string
+  requestId: CodexHostRequestId
+  actionId: string
+  epoch?: string
+  answers?: Record<string, string[]>
+}
 
 export interface CodexHostSendReceipt {
   turnId: string
@@ -122,13 +131,7 @@ export interface CodexHostWorkspaceApiContract {
   forgetRemoved(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<null>>
   steer(input: CodexHostSteerInput): Promise<CodexHostWorkspaceResult<CodexHostSteerResult>>
   interrupt(input: CodexHostStopInput): Promise<CodexHostWorkspaceResult<null>>
-  respond(input: {
-    sessionId: string
-    requestId: string
-    actionId: string
-    epoch?: string
-    answers?: Record<string, string[]>
-  }): Promise<CodexHostWorkspaceResult<null>>
+  respond(input: CodexHostResponseInput): Promise<CodexHostWorkspaceResult<null>>
   onSessionChanged(callback: (event: CodexHostSessionChangedEvent) => void): () => void
 }
 
@@ -223,18 +226,9 @@ export const codexHostWorkspaceIpc = {
   interrupt: defineIpcCall<[CodexHostStopInput], CodexHostWorkspaceResult<null>>(
     'codexhost-workspace:interrupt',
   ),
-  respond: defineIpcCall<
-    [
-      {
-        sessionId: string
-        requestId: string
-        actionId: string
-        epoch?: string
-        answers?: Record<string, string[]>
-      },
-    ],
-    CodexHostWorkspaceResult<null>
-  >('codexhost-workspace:respond'),
+  respond: defineIpcCall<[CodexHostResponseInput], CodexHostWorkspaceResult<null>>(
+    'codexhost-workspace:respond',
+  ),
 }
 
 /** Main → renderer: a session or machine connection changed; payload never carries content. */
