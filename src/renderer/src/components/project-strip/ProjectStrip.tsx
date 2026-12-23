@@ -39,7 +39,6 @@ import { openResearchBoard } from '../../features/project-hub/navigation'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
 
-import { CompanySpaceDialog } from '../../features/workspace-open/CompanySpaceDialog'
 import {
   dismissIdleFirstUse,
   useFixedSpacesStore,
@@ -91,10 +90,10 @@ function ProjectRunCount({ count = 0 }: { count?: number }): React.ReactElement 
 
 export function ProjectStrip({
   openButton,
-  personalSetup,
+  fixedSetup,
 }: {
   openButton: React.ReactNode
-  personalSetup: boolean
+  fixedSetup: 'personal' | 'company' | undefined
 }): React.ReactElement {
   const spaces = useFixedSpacesStore((state) => state.spaces)
   const affairs = useOwners((s) => s.items),
@@ -364,22 +363,19 @@ export function ProjectStrip({
 
   return (
     <div className="project-strip">
-      <CompanySpaceDialog />
       <ProjectCloseDialog />
       <WorkCleanupDialog />
       <div className="project-strip-shell">
         <div className="project-strip-spaces" role="group" aria-label="固定空间">
           {(
             [
-              ['我的空间', personalPath, openPersonalSpace, IconHome],
-              ['我的公司', companyPath, openCompanySpaceHome, IconBuilding],
-              ['项目管理', hubPath, openResearchBoard, IconProjects],
+              ['personal', '我的空间', personalPath, openPersonalSpace, IconHome],
+              ['company', '我的公司', companyPath, openCompanySpaceHome, IconBuilding],
+              ['hub', '项目管理', hubPath, openResearchBoard, IconProjects],
             ] as const
-          ).map(([label, path, open, Icon]) => {
+          ).map(([role, label, path, open, Icon]) => {
             // Setup is the visible page; the underlying project stays bound until confirmation.
-            const active = personalSetup
-              ? open === openPersonalSpace
-              : !!path && path === activePath
+            const active = fixedSetup ? role === fixedSetup : !!path && path === activePath
             return (
               <button
                 key={label}
@@ -397,7 +393,7 @@ export function ProjectStrip({
                 }}
                 {...(path && projectMenuHandlers({ kind: 'project', workspaceKey: path, path }))}
                 onClick={() => {
-                  if (personalSetup) {
+                  if (fixedSetup === 'personal') {
                     if (active) return
                     dismissIdleFirstUse()
                     if (path && path === activePath) return
@@ -447,7 +443,7 @@ export function ProjectStrip({
                 ref.kind === 'local'
                   ? { kind: 'project', workspaceKey: key, path: ref.path }
                   : { kind: 'remote-workspace', workspaceKey: key }
-              const active = !personalSetup && key === activeWorkspaceKey
+              const active = !fixedSetup && key === activeWorkspaceKey
               const dropClass = dragOver?.key === key ? `drop-${dragOver.placement}` : ''
               const remote = ref.kind === 'remote'
               const path = ref.path
@@ -474,7 +470,8 @@ export function ProjectStrip({
                   disabled={workspaceBusy}
                   onClick={() => {
                     if (suppressClickRef.current) return
-                    if (personalSetup && key === activeWorkspaceKey) return dismissIdleFirstUse()
+                    if (fixedSetup === 'personal' && key === activeWorkspaceKey)
+                      return dismissIdleFirstUse()
                     if (remote) void activateRemoteProject(ref)
                     else void activateProject(path)
                   }}

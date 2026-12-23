@@ -92,6 +92,7 @@ import {
 import { WechatInbox, WechatEntry } from './features/wechat-inbox/WechatInbox'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
 import { useAppPageStore } from './stores/app-page-store'
+import { CompanySpaceDialog } from './features/workspace-open/CompanySpaceDialog'
 import { PersonalFirstUseOverlay } from './features/workspace-open/PersonalFirstUseOverlay'
 import { isHubWorkspace, useFixedSpacesStore } from './features/workspace-open/fixed-spaces-store'
 import { isStandardProject } from './stores/workspace-store'
@@ -292,10 +293,14 @@ function MainLayout(): React.ReactElement {
   const agentInCenter = !inHub && agentPanelMode === 'center'
   const agentInRight = agentPanelMode === 'right' || (inHub && agentPanelMode === 'center')
   const searchAgentOpen = useAppPageStore((s) => s.page === 'settings' && s.searchAgentOpen)
-  const firstUse = useFixedSpacesStore((s) => s.firstUse)
+  const otherPage = appPage === 'settings' || inWechat
+  // Unbound spaces cover the whole project until their normal workspace transition commits.
+  const fixedSetup = useFixedSpacesStore((s) => {
+    if (s.setup) return 'company'
+    if (s.firstUse && !otherPage) return 'personal'
+  })
   const firstUseBusy = useFixedSpacesStore((s) => s.firstUseBusy)
-  const firstUseVisible = firstUse && appPage !== 'settings' && !inWechat
-  const workbenchCovered = appPage === 'settings' || inWechat || firstUseVisible
+  const workbenchCovered = otherPage || !!fixedSetup
   const agentPanelVisible = !workbenchCovered && agentPanelMode !== 'hidden'
   const listVisible = agentPanelVisible && agentContentMode === 'list'
   const deskSelected = useAgentStore((s) => s.activeConversationId.startsWith('owner-desk-'))
@@ -470,10 +475,10 @@ function MainLayout(): React.ReactElement {
   }
 
   return (
-    <div className="main-window" data-personal-setup={firstUseVisible || undefined}>
+    <div className="main-window" data-fixed-setup={fixedSetup} inert={fixedSetup === 'company'}>
       <div
         className="app-topbar"
-        inert={firstUseVisible && firstUseBusy}
+        inert={fixedSetup === 'personal' && firstUseBusy}
         onClickCapture={(e) => {
           if (appPage === 'workbench' || !(e.target instanceof Element)) return
           const button = e.target.closest('button')
@@ -538,7 +543,7 @@ function MainLayout(): React.ReactElement {
           <WorkbenchBrand />
         </div>
         <ProjectStrip
-          personalSetup={firstUseVisible}
+          fixedSetup={fixedSetup}
           openButton={
             <button
               ref={workspaceOpenButtonRef}
@@ -684,7 +689,8 @@ function MainLayout(): React.ReactElement {
           />
         )}
       </WechatConnectionContext.Provider>
-      <PersonalFirstUseOverlay visible={firstUseVisible} />
+      <CompanySpaceDialog />
+      <PersonalFirstUseOverlay visible={fixedSetup === 'personal'} />
       <HubProvider active={hubWorkspace}>
         <div className="main-area" style={workbenchCovered ? { display: 'none' } : undefined}>
           <div
